@@ -514,6 +514,52 @@ impl EngineDocument {
         })
     }
 
+    /// 문단 번호 적용 on a paragraph of a document without one: appends 한글 2024's own new
+    /// numbering (1. 가. 1) 가) (1) (가) ① ㉮ and two blank levels) and gives it to `target`.
+    pub(crate) fn create_default_numbering(&mut self, target: BodyParagraph, level: u8) -> Result<u16, EditDocumentError> {
+        if level > 6 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let (id, _) = self.basic_numbering_source(target)?;
+        let definition = hangul_default_numbering(self.stores_extended_numbering_levels());
+        self.append_stored_numbering(target, id, level, definition)
+    }
+
+    /// 문단 번호 새 번호로 시작: appends a copy of numbering `source` that starts again, as Hangul's
+    /// copy does (`start` 1), and gives it to `target` at `level`.
+    pub(crate) fn restart_numbering(
+        &mut self, target: BodyParagraph, source: u16, level: u8,
+    ) -> Result<u16, EditDocumentError> {
+        if level > 6 || source == 0 || source > self.paragraph_numbering_definition_count() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let (id, _) = self.basic_numbering_source(target)?;
+        let mut definition = self.core.document().doc_info.numberings[usize::from(source - 1)].clone();
+        definition.raw_data = None;
+        definition.start_number = 1;
+        self.append_stored_numbering(target, id, level, definition)
+    }
+
+    /// HWP before 5.1 has no numbering levels 8 to 10; HWPX always has them.
+    fn stores_extended_numbering_levels(&self) -> bool {
+        let version = &self.core.document().header.version;
+        (version.major, version.minor, version.build, version.revision) >= (5, 1, 0, 0)
+    }
+
+    fn append_stored_numbering(
+        &mut self, target: BodyParagraph, id: u16, level: u8, definition: Numbering,
+    ) -> Result<u16, EditDocumentError> {
+        let staged = definition.clone();
+        let request = serde_json::json!({"headType": "Number", "numberingId": id, "paraLevel": level}).to_string();
+        self.append_numbering_and_apply(target, id, level, definition, move |core| {
+            let resources = &mut core.document_mut().doc_info;
+            resources.numberings.push(staged);
+            resources.raw_stream_dirty = true;
+            core.apply_para_format_native(target.section, target.paragraph, &request)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })
+    }
+
     fn append_numbering_and_apply(
         &mut self, target: BodyParagraph, id: u16, level: u8, definition: Numbering,
         apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
@@ -2637,6 +2683,57 @@ pub(super) fn basic_numbering_formats(pattern: BasicNumberingPattern) -> [String
     })
 }
 
+/// The number kinds of 한글 2024's new 문단 번호, by HWP code, for levels 1 to 10: 1. 가. 1) 가)
+/// (1) (가) ① ㉮, and two levels with no text.
+const HANGUL_NUMBER_FORMATS: [u8; 10] = [0, 8, 0, 8, 0, 8, 1, 9, 0, 0];
+const HANGUL_NUMBER_TEXTS: [&str; 10] = ["^1.", "^2.", "^3)", "^4)", "(^5)", "(^6)", "^7", "^8", "", ""];
+/// Left aligned, 번호 너비를 실제 문자열 너비에 따름 and 자동 내어 쓰기, 본문과의 거리 50%.
+const HANGUL_NUMBER_HEAD_ATTR: u32 = (1 << 2) | (1 << 3);
+
+/// 한글 2024's new 문단 번호 (measured 2026-12-13: 문단 번호 적용 on a new document, saved as HWP
+/// and HWPX). Levels 8 to 10 are stored as the extension the engine writes to both formats; HWP
+/// before 5.1 has no room for them.
+pub(super) fn hangul_default_numbering(extended: bool) -> Numbering {
+    let head = |level: usize| {
+        let number_format = HANGUL_NUMBER_FORMATS[level];
+        NumberingHead {
+            attr: HANGUL_NUMBER_HEAD_ATTR | (u32::from(number_format) << 5),
+            width_adjust: 0,
+            text_distance: 50,
+            char_shape_id: u32::MAX,
+            number_format,
+        }
+    };
+    let extension = (0..10).map(|level| {
+        let head = head(level);
+        let checkable = u8::from(matches!(head.number_format, 1 | 9));
+        let format = match head.number_format {
+            1 => "CIRCLED_DIGIT",
+            8 => "HANGUL_SYLLABLE",
+            9 => "CIRCLED_HANGUL_SYLLABLE",
+            _ => "DIGIT",
+        };
+        let attributes = format!(
+            "start=\"1\" level=\"{}\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" \
+             textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"{format}\" charPrIDRef=\"4294967295\" checkable=\"{checkable}\"",
+            level + 1,
+        );
+        match HANGUL_NUMBER_TEXTS[level] {
+            "" => format!("<hh:paraHead {attributes}/>"),
+            text => format!("<hh:paraHead {attributes}>{text}</hh:paraHead>"),
+        }
+    }).collect::<String>();
+    Numbering {
+        heads: std::array::from_fn(head),
+        level_formats: std::array::from_fn(|level| HANGUL_NUMBER_TEXTS[level].to_owned()),
+        start_number: 0,
+        level_start_numbers: [1; 7],
+        raw_para_heads: extended.then_some(extension),
+        raw_para_heads_namespaces: extended.then(|| vec![("hh".to_owned(), "http://www.hancom.co.kr/hwpml/2011/head".to_owned())]),
+        ..Numbering::default()
+    }
+}
+
 pub(super) fn is_basic_numbering(definition: &Numbering) -> bool {
     use BasicNumberingPattern::*;
     definition.heads.iter().all(|head| head.number_format == 0)
@@ -4369,6 +4466,82 @@ mod tests {
         assert_eq!(seed.create_basic_numbering(BODY, BasicNumbering {
             pattern: BasicNumberingPattern::Decimal, level: 0, start: 1,
         }), Err(EditDocumentError::UnsupportedContent));
+    }
+
+    /// The levels 한글 2024 stored for its new 문단 번호 (header.xml of a new document after
+    /// 문단 번호 적용, 2026-12-13).
+    const HANGUL_NEW_NUMBERING_XML: &str = concat!(
+        "<hh:paraHead start=\"1\" level=\"1\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"DIGIT\" charPrIDRef=\"4294967295\" checkable=\"0\">^1.</hh:paraHead>",
+        "<hh:paraHead start=\"1\" level=\"2\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"HANGUL_SYLLABLE\" charPrIDRef=\"4294967295\" checkable=\"0\">^2.</hh:paraHead>",
+        "<hh:paraHead start=\"1\" level=\"3\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"DIGIT\" charPrIDRef=\"4294967295\" checkable=\"0\">^3)</hh:paraHead>",
+        "<hh:paraHead start=\"1\" level=\"4\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"HANGUL_SYLLABLE\" charPrIDRef=\"4294967295\" checkable=\"0\">^4)</hh:paraHead>",
+        "<hh:paraHead start=\"1\" level=\"5\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"DIGIT\" charPrIDRef=\"4294967295\" checkable=\"0\">(^5)</hh:paraHead>",
+        "<hh:paraHead start=\"1\" level=\"6\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"HANGUL_SYLLABLE\" charPrIDRef=\"4294967295\" checkable=\"0\">(^6)</hh:paraHead>",
+        "<hh:paraHead start=\"1\" level=\"7\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"CIRCLED_DIGIT\" charPrIDRef=\"4294967295\" checkable=\"1\">^7</hh:paraHead>",
+        "<hh:paraHead start=\"1\" level=\"8\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"CIRCLED_HANGUL_SYLLABLE\" charPrIDRef=\"4294967295\" checkable=\"1\">^8</hh:paraHead>",
+        "<hh:paraHead start=\"1\" level=\"9\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"DIGIT\" charPrIDRef=\"4294967295\" checkable=\"0\"/>",
+        "<hh:paraHead start=\"1\" level=\"10\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"DIGIT\" charPrIDRef=\"4294967295\" checkable=\"0\"/>",
+    );
+
+    /// The HWPTAG_NUMBERING record 한글 2024 stored for the same list in HWP: seven heads, start 0,
+    /// seven level starts, then levels 8 to 10 and their starts.
+    const HANGUL_NEW_NUMBERING_RECORD: &[u8] = &[
+        0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x03, 0x00, 0x5e, 0x00, 0x31, 0x00, 0x2e, 0x00,
+        0x0c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x03, 0x00, 0x5e, 0x00, 0x32, 0x00, 0x2e, 0x00,
+        0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x03, 0x00, 0x5e, 0x00, 0x33, 0x00, 0x29, 0x00,
+        0x0c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x03, 0x00, 0x5e, 0x00, 0x34, 0x00, 0x29, 0x00,
+        0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0x28, 0x00, 0x5e, 0x00, 0x35, 0x00,
+        0x29, 0x00, 0x0c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0x28, 0x00, 0x5e, 0x00,
+        0x36, 0x00, 0x29, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x02, 0x00, 0x5e, 0x00,
+        0x37, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x2c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00,
+        0xff, 0xff, 0xff, 0xff, 0x02, 0x00, 0x5e, 0x00, 0x38, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff,
+        0xff, 0xff, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x01, 0x00,
+        0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    ];
+
+    #[test]
+    fn default_numbering_stores_hangul_2024s_new_list_in_both_formats() {
+        let mut seed = EngineDocument::create(crate::NewDocument::default()).unwrap();
+        seed.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "가나다").unwrap();
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            assert!(doc.stores_extended_numbering_levels(), "{format:?}: new documents are 5.1");
+            let count = doc.paragraph_numbering_definition_count();
+            assert_eq!(doc.create_default_numbering(BODY, 7), Err(EditDocumentError::InvalidRange));
+            assert_eq!(doc.create_default_numbering(BODY, 0), Ok(count + 1), "{format:?}");
+            assert_eq!(doc.create_default_numbering(BODY, 0), Err(EditDocumentError::UnsupportedContent), "already numbered");
+            let saved = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(saved.body_paragraph_numbering(BODY), Ok(Some(ParagraphNumbering { definition_id: count + 1, level: 0 })));
+            let added = &saved.core.document().doc_info.numberings[usize::from(count)];
+            assert_eq!(added.level_formats, ["^1.", "^2.", "^3)", "^4)", "(^5)", "(^6)", "^7"].map(String::from), "{format:?}");
+            assert_eq!(added.heads.map(|head| head.number_format), [0, 8, 0, 8, 0, 8, 1]);
+            assert!(added.heads.iter().all(|head| head.attr & 0x1f == 0x0c && head.width_adjust == 0
+                && head.text_distance == 50 && head.char_shape_id == u32::MAX), "{format:?}: {:?}", added.heads);
+            assert_eq!((added.start_number, added.level_start_numbers), (0, [1; 7]));
+            if format == crate::DocumentFormat::Hwpx {
+                assert_eq!(added.raw_para_heads.as_deref(), Some(HANGUL_NEW_NUMBERING_XML), "HWPX keeps Hangul's ten levels");
+            } else {
+                assert_eq!(added.raw_data.as_deref(), Some(HANGUL_NEW_NUMBERING_RECORD), "HWP keeps Hangul's record with levels 8 to 10");
+            }
+            // 새 번호로 시작 copies it as Hangul does: the same levels, `start` 1.
+            let mut next = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+            next.split_paragraph(crate::TextPosition { paragraph: BODY, byte: "가".len() }).unwrap();
+            let second = BodyParagraph { paragraph: 1, ..BODY };
+            next.set_body_paragraph_numbering(second, None).unwrap();
+            assert_eq!(next.restart_numbering(second, count + 2, 0), Err(EditDocumentError::InvalidRange));
+            assert_eq!(next.restart_numbering(second, count + 1, 2), Ok(count + 2));
+            let restarted = EngineDocument::open(&next.encode(format).unwrap()).unwrap();
+            let definitions = &restarted.core.document().doc_info.numberings;
+            assert_eq!(definitions[usize::from(count + 1)].start_number, 1);
+            assert_eq!(definitions[usize::from(count + 1)].level_formats, definitions[usize::from(count)].level_formats);
+            assert_eq!(definitions[usize::from(count + 1)].raw_para_heads, definitions[usize::from(count)].raw_para_heads);
+            assert_eq!(restarted.body_paragraph_numbering(second), Ok(Some(ParagraphNumbering { definition_id: count + 2, level: 2 })));
+        }
+        // Without room for levels 8 to 10 the definition keeps seven.
+        let numbering = hangul_default_numbering(false);
+        assert!(numbering.raw_para_heads.is_none() && numbering.raw_para_heads_namespaces.is_none());
+        assert_eq!(hangul_default_numbering(true).raw_para_heads.as_deref(), Some(HANGUL_NEW_NUMBERING_XML));
     }
 
     #[test]

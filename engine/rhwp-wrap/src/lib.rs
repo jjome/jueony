@@ -3039,6 +3039,20 @@ impl Document {
         self.inner.create_basic_numbering(paragraph, numbering)
     }
 
+    /// 문단 번호 적용 with nothing to continue: appends 한글 2024's own new numbering (1. 가. 1) 가)
+    /// (1) (가) ① ㉮, 10 levels) and gives it to the paragraph at `level`.
+    pub fn create_default_numbering(&mut self, paragraph: BodyParagraph, level: u8) -> Result<u16, EditDocumentError> {
+        self.inner.create_default_numbering(paragraph, level)
+    }
+
+    /// 문단 번호 새 번호로 시작: appends a copy of numbering `source` that starts again and gives it
+    /// to the paragraph at `level`. The paragraph must have no list.
+    pub fn restart_numbering(
+        &mut self, paragraph: BodyParagraph, source: u16, level: u8,
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.restart_numbering(paragraph, source, level)
+    }
+
     pub fn cloneable_basic_numberings(&self) -> Result<Vec<u16>, EditDocumentError> {
         self.inner.cloneable_basic_numberings()
     }

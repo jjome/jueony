@@ -671,6 +671,13 @@ impl Host {
         self.editing.create_basic_numbering(document, version, paragraph, numbering)
     }
 
+    pub(crate) fn apply_paragraph_lists(
+        &mut self, version: DocumentVersion, edit: &crate::ParagraphListEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_paragraph_lists(document, version, edit)
+    }
+
     pub(crate) fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         self.editing.paragraph_numbering(self.current_document(version)?, paragraph)
     }

@@ -4,7 +4,7 @@
 //! 증가·감소 (Ctrl+Num- / Ctrl+Num+).
 
 use super::*;
-use jueony_editor_native::{BasicNumbering, BasicNumberingPattern, ParagraphNumbering};
+use jueony_editor_native::{BulletChoice, NumberingChoice, ParagraphListChange, ParagraphListEdit, ParagraphNumbering};
 
 /// The list a 적용/해제 key turns on or off.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -103,34 +103,25 @@ impl Preview {
     }
 
     /// 문단 번호 or 글머리표 적용/해제: when the caret's paragraph has that list, every paragraph of
-    /// the block loses it; otherwise each takes it, in place of any other list it had. A number
-    /// continues the nearest numbered paragraph above; without one, a new 1. list starts. A bullet
-    /// is the one above, or the document's filled circle.
+    /// the block that has it loses it; otherwise each takes it, in place of any other list it had. A
+    /// number continues the nearest numbered paragraph above; without one, Hangul's new list (1. 가.
+    /// 1) …) starts. A bullet is the one above, or the document's filled circle. The whole block is
+    /// one edit, undone in one step as in Hangul.
     pub(crate) fn toggle_body_list(&mut self, list: BodyList) -> Result<ListToggled, DocumentError> {
         let paragraphs = self.list_key_paragraphs()?;
         let first = paragraphs[0];
-        let has = |preview: &Self, paragraph| match list {
-            BodyList::Numbering => preview.editor.paragraph_numbering(preview.version, paragraph).ok().flatten().is_some(),
-            BodyList::Bullet => preview.editor.paragraph_bullet(preview.version, paragraph).ok().flatten().is_some(),
+        let has = match list {
+            BodyList::Numbering => self.editor.paragraph_numbering(self.version, first).ok().flatten().is_some(),
+            BodyList::Bullet => self.editor.paragraph_bullet(self.version, first).ok().flatten().is_some(),
+        };
+        let (change, toggled) = if has {
+            let numbering = list == BodyList::Numbering;
+            (ParagraphListChange::Remove { numbering, bullet: !numbering, outline: false }, ListToggled::Off)
+        } else {
+            (self.body_list_change(list, first, false)?, ListToggled::On)
         };
         self.cancel_pending_input();
-        let start = self.version;
-        let mut version = start;
-        let result = if has(self, first) {
-            paragraphs.iter().try_for_each(|&paragraph| {
-                version = match list {
-                    BodyList::Numbering => self.editor.set_paragraph_numbering(version, paragraph, None)?,
-                    BodyList::Bullet => self.editor.set_paragraph_bullet(version, paragraph, None)?,
-                };
-                Ok(())
-            }).map(|()| ListToggled::Off)
-        } else {
-            self.apply_body_list(&mut version, list, &paragraphs, false).map(|()| ListToggled::On)
-        };
-        if version != start {
-            self.refresh_formatted_body(version);
-        }
-        result
+        self.apply_list_edit(ParagraphListEdit { paragraphs, list: change, style: None }).map(|()| toggled)
     }
 
     /// 문단 번호 새 번호로 시작 (Alt+Shift+Insert): the caret's paragraph starts a new list at 1,
@@ -138,14 +129,9 @@ impl Preview {
     /// numbering into a new definition; a paragraph without a number takes a new 1. list.
     pub(crate) fn restart_body_numbering(&mut self) -> Result<(), DocumentError> {
         let paragraph = *self.list_key_paragraphs()?.first().ok_or(DocumentError::Unsupported)?;
+        let change = self.body_list_change(BodyList::Numbering, paragraph, true)?;
         self.cancel_pending_input();
-        let start = self.version;
-        let mut version = start;
-        let result = self.apply_body_list(&mut version, BodyList::Numbering, &[paragraph], true);
-        if version != start {
-            self.refresh_formatted_body(version);
-        }
-        result
+        self.apply_list_edit(ParagraphListEdit { paragraphs: vec![paragraph], list: change, style: None })
     }
 
     /// 한 수준 증가·감소 on a numbered paragraph: `step` -1 goes up a level (Ctrl+Num-), 1 down
@@ -166,101 +152,65 @@ impl Preview {
         Ok(Some(level))
     }
 
-    /// Takes a number or bullet off `paragraph`, for a key that gives it 개요 or another list.
-    pub(crate) fn clear_paragraph_list(&mut self, paragraph: Paragraph) -> Result<(), DocumentError> {
-        let mut version = self.version;
-        self.clear_list_at(&mut version, paragraph, None)?;
-        if version != self.version {
-            self.refresh_formatted_body(version);
+    /// 개요 적용/해제 and 개요 수준 (Ctrl+Insert, Ctrl+Num ±) as one edit: `level` None takes 개요
+    /// off; a level replaces a number or bullet the paragraph had. With 개요 번호 삽입 문단에 개요
+    /// 스타일 자동 적용 (`styled`, on in Hangul by default) the paragraph also takes the "개요 N" style
+    /// of its level, or 바탕글 again when 개요 comes off a paragraph in an 개요 style.
+    pub(crate) fn set_body_outline(&mut self, paragraph: Paragraph, level: Option<u8>, styled: bool) -> Result<(), DocumentError> {
+        let style = if styled { self.outline_style(paragraph, level)? } else { None };
+        let list = match level {
+            Some(level) => ParagraphListChange::Outline(level),
+            None => ParagraphListChange::Remove { numbering: false, bullet: false, outline: true },
+        };
+        self.cancel_pending_input();
+        self.apply_list_edit(ParagraphListEdit { paragraphs: vec![paragraph], list, style })
+    }
+
+    fn apply_list_edit(&mut self, edit: ParagraphListEdit) -> Result<(), DocumentError> {
+        let updated = self.editor.apply_paragraph_lists(self.version, &edit)?;
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
         }
         Ok(())
     }
 
-    /// Removes every list from `paragraph` but `keep`: Hangul's list keys replace one list kind by
-    /// another, and the engine sets one only on a paragraph without the others.
-    fn clear_list_at(
-        &mut self, version: &mut DocumentVersion, paragraph: Paragraph, keep: Option<BodyList>,
-    ) -> Result<(), DocumentError> {
-        if keep != Some(BodyList::Numbering) && self.editor.paragraph_numbering(*version, paragraph).ok().flatten().is_some() {
-            *version = self.editor.set_paragraph_numbering(*version, paragraph, None)?;
-        }
-        if keep != Some(BodyList::Bullet) && self.editor.paragraph_bullet(*version, paragraph).ok().flatten().is_some() {
-            *version = self.editor.set_paragraph_bullet(*version, paragraph, None)?;
-        }
-        if self.editor.paragraph_outline(*version, paragraph).is_ok_and(|outline| outline.level.is_some()) {
-            *version = self.editor.set_paragraph_outline(*version, paragraph, None)?;
-        }
-        Ok(())
-    }
-
-    /// Gives each of `paragraphs` the list. `restart` makes a new numbering for the first one
-    /// whatever lies above it.
-    fn apply_body_list(
-        &mut self, version: &mut DocumentVersion, list: BodyList, paragraphs: &[Paragraph], restart: bool,
-    ) -> Result<(), DocumentError> {
-        let Some(&first) = paragraphs.first() else { return Ok(()) };
-        match list {
+    /// The list `paragraph` (the first of a block) takes. `restart` makes a new numbering whatever
+    /// lies above it, copying the paragraph's own as Hangul does.
+    fn body_list_change(&self, list: BodyList, paragraph: Paragraph, restart: bool) -> Result<ParagraphListChange, DocumentError> {
+        let version = self.version;
+        Ok(match list {
             BodyList::Numbering => {
-                let own = self.editor.paragraph_numbering(*version, first).ok().flatten();
-                let above = if restart { None } else { self.numbering_above(*version, first) };
-                for &paragraph in paragraphs {
-                    self.clear_list_at(version, paragraph, None)?;
-                }
-                let numbering = match above {
-                    Some(numbering) => numbering,
-                    None => {
-                        // A restarted number copies the paragraph's own numbering, as Hangul does.
-                        let copied = own.and_then(|own| {
-                            self.editor.clone_basic_numbering(*version, first, own.definition_id, own.level).ok()
-                                .map(|(updated, id)| (updated, ParagraphNumbering { definition_id: id, level: own.level }))
-                        });
-                        let (updated, numbering) = match copied {
-                            Some(copied) => copied,
-                            None => {
-                                let level = own.map_or(0, |own| own.level);
-                                let plan = BasicNumbering { pattern: BasicNumberingPattern::Decimal, level, start: 1 };
-                                let (updated, id) = self.editor.create_basic_numbering(*version, first, plan)?;
-                                (updated, ParagraphNumbering { definition_id: id, level })
-                            }
-                        };
-                        *version = updated;
-                        numbering
-                    }
-                };
-                for &paragraph in paragraphs {
-                    if self.editor.paragraph_numbering(*version, paragraph).ok().flatten() != Some(numbering) {
-                        *version = self.editor.set_paragraph_numbering(*version, paragraph, Some(numbering))?;
-                    }
-                }
+                let own = self.editor.paragraph_numbering(version, paragraph).ok().flatten();
+                let above = if restart { None } else { self.numbering_above(version, paragraph) };
+                ParagraphListChange::Numbering(match (above, own) {
+                    (Some(numbering), _) => NumberingChoice::Existing(numbering),
+                    (None, Some(own)) => NumberingChoice::Restart { source: own.definition_id, level: own.level },
+                    (None, None) => NumberingChoice::New { level: 0 },
+                })
             }
             BodyList::Bullet => {
-                let above = self.bullet_above(*version, first);
-                for &paragraph in paragraphs {
-                    self.clear_list_at(version, paragraph, Some(BodyList::Bullet))?;
-                }
-                let declared = self.editor.paragraph_bullet_declarations(*version).unwrap_or_default();
-                let id = match above.or_else(|| declared.iter().find(|(_, mark)| *mark == DEFAULT_BULLET).map(|(id, _)| *id)) {
-                    Some(id) => id,
-                    None => {
-                        let new = self.editor.new_basic_bullet_characters(*version, first).unwrap_or_default();
-                        match new.iter().copied().find(|mark| *mark == DEFAULT_BULLET).or_else(|| new.first().copied()) {
-                            Some(mark) => {
-                                let (updated, id) = self.editor.create_basic_bullet(*version, first, mark)?;
-                                *version = updated;
-                                id
-                            }
-                            None => declared.first().map(|(id, _)| *id).ok_or(DocumentError::Unsupported)?,
-                        }
-                    }
-                };
-                for &paragraph in paragraphs {
-                    if self.editor.paragraph_bullet(*version, paragraph).ok().flatten() != Some(id) {
-                        *version = self.editor.set_paragraph_bullet(*version, paragraph, Some(id))?;
-                    }
-                }
+                let declared = self.editor.paragraph_bullet_declarations(version).unwrap_or_default();
+                let stored = self.bullet_above(version, paragraph)
+                    .or_else(|| declared.iter().find(|(_, mark)| *mark == DEFAULT_BULLET).map(|(id, _)| *id));
+                // Without a filled circle yet, the edit declares one; the paragraphs lose their
+                // other lists first, as a new bullet needs.
+                ParagraphListChange::Bullet(stored.map_or(BulletChoice::New(DEFAULT_BULLET), BulletChoice::Existing))
             }
-        }
-        Ok(())
+        })
+    }
+
+    /// The style 개요 스타일 자동 적용 gives `paragraph` for 개요 `level`, if it changes.
+    fn outline_style(&self, paragraph: Paragraph, level: Option<u8>) -> Result<Option<u8>, DocumentError> {
+        let styles = self.editor.paragraph_style_declarations(self.version)?;
+        let current = self.editor.paragraph_style(self.version, paragraph)?;
+        let wanted = match level {
+            Some(level) => {
+                let name = format!("개요 {}", level + 1);
+                styles.iter().find(|(_, style)| *style == name).map(|(id, _)| *id)
+            }
+            None => styles.iter().any(|(id, name)| *id == current && name.starts_with("개요 ")).then_some(0),
+        };
+        Ok(wanted.filter(|&style| style != current))
     }
 
     /// The numbering of the nearest numbered paragraph above `paragraph` in its section.
@@ -405,6 +355,80 @@ mod tests {
             assert!(preview.step_body_numbering_level(1).is_ok());
         }
         assert_eq!(preview.step_body_numbering_level(1), Err(DocumentError::InvalidRange), "the seventh level is the last");
+    }
+
+    #[test]
+    fn a_new_number_list_is_hangul_2024s_default() {
+        // Hangul 2024 (PutParaNumber on a new document): 1. 가. 1) 가) (1) (가) ① ㉮, ten levels.
+        let mut preview = paragraphs(&["가나다"]);
+        assert_eq!(preview.toggle_body_list(BodyList::Numbering), Ok(ListToggled::On));
+        let list = numbering(&preview, 0).expect("numbered");
+        let previews = preview.editor.paragraph_numbering_previews(preview.version).unwrap();
+        assert_eq!(previews.iter().find(|(id, _)| *id == list.definition_id).map(|(_, text)| text.as_str()), Some("1. 가. 1)"));
+        // Alt+Shift+Insert copies that list into a new one, as Hangul's 새 번호로 시작 does.
+        assert_eq!(preview.restart_body_numbering(), Ok(()));
+        let restarted = numbering(&preview, 0).unwrap();
+        assert_ne!(restarted.definition_id, list.definition_id);
+        let previews = preview.editor.paragraph_numbering_previews(preview.version).unwrap();
+        assert_eq!(previews.iter().find(|(id, _)| *id == restarted.definition_id).map(|(_, text)| text.as_str()), Some("1. 가. 1)"));
+    }
+
+    #[test]
+    fn a_block_takes_or_loses_its_list_in_one_undo_step() {
+        let mut preview = paragraphs(&["가나다", "라마바", "사아자"]);
+        let before = preview.version;
+        assert!(preview.select_all_body());
+        assert_eq!(preview.toggle_body_list(BodyList::Numbering), Ok(ListToggled::On));
+        assert_eq!(preview.version.revision, before.revision + 1, "one edit for the block");
+        assert!((0..3).all(|index| numbering(&preview, index).is_some()));
+        preview.restore_history(false);
+        assert!((0..3).all(|index| numbering(&preview, index).is_none()), "one undo takes all three back");
+        preview.restore_history(true);
+        assert!((0..3).all(|index| numbering(&preview, index).is_some()));
+        // Bullets replace the numbers in one step too, and come off in one.
+        assert!(preview.select_all_body());
+        let numbered = preview.version;
+        assert_eq!(preview.toggle_body_list(BodyList::Bullet), Ok(ListToggled::On));
+        assert_eq!(preview.version.revision, numbered.revision + 1);
+        assert!(preview.select_all_body());
+        assert_eq!(preview.toggle_body_list(BodyList::Bullet), Ok(ListToggled::Off));
+        assert_eq!(preview.version.revision, numbered.revision + 2);
+        assert!((0..3).all(|index| bullet(&preview, index).is_none() && numbering(&preview, index).is_none()));
+        preview.restore_history(false);
+        assert!((0..3).all(|index| bullet(&preview, index).is_some()));
+    }
+
+    #[test]
+    fn ctrl_insert_applies_the_outline_style_in_the_same_step() {
+        // 개요 번호 삽입 문단에 개요 스타일 자동 적용 is on in Hangul 2024's factory settings.
+        assert!(crate::phrases::PREFERENCES.contains(&(crate::phrases::OUTLINE_STYLE, true)));
+        let mut preview = paragraphs(&["가나다"]);
+        let paragraph = preview.caret.paragraph;
+        let styles = preview.editor.paragraph_style_declarations(preview.version).unwrap();
+        let style_of = |name: &str| styles.iter().find(|(_, style)| style == name).map(|(id, _)| *id).unwrap();
+        assert_eq!(preview.toggle_body_list(BodyList::Numbering), Ok(ListToggled::On));
+        let before = preview.version;
+        assert_eq!(preview.set_body_outline(paragraph, Some(0), true), Ok(()));
+        assert_eq!(preview.version.revision, before.revision + 1, "style, 개요 and the number's removal are one edit");
+        assert_eq!(preview.editor.paragraph_style(preview.version, paragraph), Ok(style_of("개요 1")));
+        assert_eq!(preview.editor.paragraph_outline(preview.version, paragraph).unwrap().level, Some(0));
+        assert_eq!(numbering(&preview, 0), None, "개요 replaced the number");
+        assert_eq!(preview.set_body_outline(paragraph, Some(1), true), Ok(()));
+        assert_eq!(preview.editor.paragraph_style(preview.version, paragraph), Ok(style_of("개요 2")));
+        assert_eq!(preview.set_body_outline(paragraph, None, true), Ok(()));
+        assert_eq!(preview.editor.paragraph_style(preview.version, paragraph), Ok(0), "back to 바탕글");
+        assert_eq!(preview.editor.paragraph_outline(preview.version, paragraph).unwrap().level, None);
+        preview.restore_history(false);
+        preview.restore_history(false);
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph_style(preview.version, paragraph), Ok(0));
+        assert!(numbering(&preview, 0).is_some(), "three undos return to the numbered paragraph");
+        // With the option off only 개요 changes.
+        let mut plain = paragraphs(&["가나다"]);
+        assert_eq!(plain.set_body_outline(plain.caret.paragraph, Some(0), false), Ok(()));
+        assert_eq!(plain.editor.paragraph_style(plain.version, plain.caret.paragraph), Ok(0));
+        assert_eq!(plain.editor.paragraph_outline(plain.version, plain.caret.paragraph).unwrap().level, Some(0));
+        assert_eq!(text(&plain, 0).as_deref(), Ok("가나다"));
     }
 
     #[test]

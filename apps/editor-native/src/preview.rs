@@ -5910,25 +5910,6 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok((paragraph, self.editor.paragraph_outline(self.version, paragraph)?))
     }
 
-    /// 개요 번호 삽입 문단에 개요 스타일 자동 적용: the paragraph takes the "개요 N" style of its new
-    /// level, or 바탕글 again when 개요 is taken off a paragraph in an 개요 style.
-    pub(crate) fn apply_outline_style(&mut self, paragraph: Paragraph, level: Option<u8>) -> Result<(), DocumentError> {
-        let styles = self.editor.paragraph_style_declarations(self.version)?;
-        let current = self.editor.paragraph_style(self.version, paragraph)?;
-        let wanted = match level {
-            Some(level) => {
-                let name = format!("개요 {}", level + 1);
-                styles.iter().find(|(_, style)| *style == name).map(|(id, _)| *id)
-            }
-            None => styles.iter().any(|(id, name)| *id == current && name.starts_with("개요 ")).then_some(0),
-        };
-        if let Some(style) = wanted.filter(|&style| style != current) {
-            let updated = self.editor.set_paragraph_style(self.version, paragraph, style)?;
-            self.refresh_formatted_body(updated);
-        }
-        Ok(())
-    }
-
     pub(crate) fn apply_paragraph_outline(&mut self, paragraph: Paragraph, level: Option<u8>) -> Result<(), DocumentError> {
         let updated = self.editor.set_paragraph_outline(self.version, paragraph, level)?;
         if updated != self.version {
@@ -10234,10 +10215,9 @@ mod tests {
         let paragraph = preview.caret.paragraph;
         let styles = preview.editor.paragraph_style_declarations(preview.version).unwrap();
         let style_of = |name: &str| styles.iter().find(|(_, style)| style == name).map(|(id, _)| *id).unwrap();
-        preview.apply_outline_style(paragraph, Some(1)).unwrap();
+        preview.set_body_outline(paragraph, Some(1), true).unwrap();
         assert_eq!(preview.editor.paragraph_style(preview.version, paragraph).unwrap(), style_of("개요 2"));
-        preview.apply_paragraph_outline(paragraph, Some(1)).unwrap();
-        preview.apply_outline_style(paragraph, None).unwrap();
+        preview.set_body_outline(paragraph, None, true).unwrap();
         assert_eq!(preview.editor.paragraph_style(preview.version, paragraph).unwrap(), 0);
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "가");
     }

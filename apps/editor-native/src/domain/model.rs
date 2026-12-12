@@ -334,6 +334,43 @@ pub struct BasicNumbering {
     pub start: u16,
 }
 
+/// One change to the lists of body paragraphs, made as a single edit (one undo step), as Hangul's
+/// 문단 번호, 글머리표 and 개요 commands are. A list replaces any other list a paragraph had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParagraphListEdit {
+    pub paragraphs: Vec<Paragraph>,
+    pub list: ParagraphListChange,
+    /// The paragraph style each paragraph takes first (개요 스타일 자동 적용).
+    pub style: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParagraphListChange {
+    /// Takes the chosen kinds off the paragraphs that have them.
+    Remove { numbering: bool, bullet: bool, outline: bool },
+    Numbering(NumberingChoice),
+    /// A stored bullet definition, or a new one with this character.
+    Bullet(BulletChoice),
+    /// A zero-based level of the section's 개요.
+    Outline(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumberingChoice {
+    /// A stored definition and level, continued.
+    Existing(ParagraphNumbering),
+    /// 한글 2024's new 문단 번호 (1. 가. 1) …), at a zero-based level.
+    New { level: u8 },
+    /// 새 번호로 시작: a copy of the `source` definition that starts again, at `level`.
+    Restart { source: u16, level: u8 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulletChoice {
+    Existing(u16),
+    New(char),
+}
+
 /// Outline levels are zero-based and use the stored definition of the paragraph's section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphOutline {

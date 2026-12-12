@@ -1459,6 +1459,16 @@ impl DocumentEngine for RhwpWrap {
         document.create_basic_numbering(body_paragraph(paragraph), numbering).map_err(edit_error)
     }
 
+    fn create_default_numbering(&self, document: &mut Document, paragraph: Paragraph, level: u8) -> Result<u16, DocumentError> {
+        document.create_default_numbering(body_paragraph(paragraph), level).map_err(edit_error)
+    }
+
+    fn restart_numbering(
+        &self, document: &mut Document, paragraph: Paragraph, source: u16, level: u8,
+    ) -> Result<u16, DocumentError> {
+        document.restart_numbering(body_paragraph(paragraph), source, level).map_err(edit_error)
+    }
+
     fn set_paragraph_outline(
         &self, document: &mut Document, paragraph: Paragraph, level: Option<u8>,
     ) -> Result<bool, DocumentError> {

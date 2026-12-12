@@ -233,15 +233,10 @@ impl WindowState {
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let outcome = std::cell::Cell::new(None);
+        let styled = crate::phrases::preference(crate::phrases::OUTLINE_STYLE);
         self.run_formatting_edit(hwnd, scope, |preview| {
-            // 개요 replaces a number or bullet the paragraph had.
-            let cleared = if step == 0 && level.is_some() { preview.clear_paragraph_list(paragraph) } else { Ok(()) };
-            let styled = cleared.and_then(|()| if crate::phrases::preference(crate::phrases::OUTLINE_STYLE) {
-                preview.apply_outline_style(paragraph, level)
-            } else {
-                Ok(())
-            });
-            outcome.set(Some(styled.and_then(|()| preview.apply_paragraph_outline(paragraph, level))));
+            // One edit, as in Hangul: 개요 replaces a number or bullet, and takes its "개요 N" style.
+            outcome.set(Some(preview.set_body_outline(paragraph, level, styled)));
         });
         match (outcome.take(), level) {
             (Some(Ok(())), Some(level)) => self.set_notice(hwnd, &format!("개요 {} 수준으로 바꿨습니다.", level + 1)),

@@ -759,6 +759,14 @@ impl Jueony {
         self.host.create_basic_numbering(version, paragraph, numbering)
     }
 
+    /// 문단 번호, 글머리표 or 개요 for several paragraphs as one edit (one undo step). Nothing
+    /// changes when a paragraph refuses it.
+    pub fn apply_paragraph_lists(
+        &mut self, version: DocumentVersion, edit: &crate::ParagraphListEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.apply_paragraph_lists(version, edit)
+    }
+
     pub fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         self.host.paragraph_numbering(version, paragraph)
     }

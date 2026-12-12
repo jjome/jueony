@@ -25,7 +25,7 @@ pub(super) fn record_shows_icon(ole: &OleShape) -> bool {
 }
 
 /// HWP's OLE record as Hangul writes it: property, extent, binary item (u16), border colour,
-/// width and kind (none), instance id.
+/// width and kind, instance id.
 fn hangul_ole_record(ole: &OleShape) -> Vec<u8> {
     let aspect: u32 = match ole.drawing_aspect {
         OleDrawingAspect::Content => 1,
@@ -44,7 +44,11 @@ fn hangul_ole_record(ole: &OleShape) -> Vec<u8> {
     record.extend_from_slice(&ole.extent_x.to_le_bytes());
     record.extend_from_slice(&ole.extent_y.to_le_bytes());
     record.extend_from_slice(&u16::try_from(ole.bin_data_id).unwrap_or(0).to_le_bytes());
-    record.extend_from_slice(&[0; 12]);
+    // 테두리 색·두께·속성, as Hangul 2024 writes an OLE object's 선.
+    let line = &ole.drawing.border_line;
+    record.extend_from_slice(&line.color.to_le_bytes());
+    record.extend_from_slice(&line.width.to_le_bytes());
+    record.extend_from_slice(&line.attr.to_le_bytes());
     record.extend_from_slice(&ole.common.instance_id.to_le_bytes());
     record
 }

@@ -2944,6 +2944,7 @@ impl DocumentEngine for RhwpWrap {
             vert_offset: frame.vert_offset, limit_to_page: frame.limit_to_page, allow_overlap: frame.allow_overlap,
             keep_with_anchor: frame.keep_with_anchor, locked: frame.locked, numbering: frame.numbering,
             description: frame.description, margin: frame.margin,
+            line_color: frame.line_color, line_width: frame.line_width, line_kind: frame.line_kind,
         })
     }
 
@@ -2954,6 +2955,7 @@ impl DocumentEngine for RhwpWrap {
             vert_offset: frame.vert_offset, limit_to_page: frame.limit_to_page, allow_overlap: frame.allow_overlap,
             keep_with_anchor: frame.keep_with_anchor, locked: frame.locked, numbering: frame.numbering,
             description: frame.description.clone(), margin: frame.margin,
+            line_color: frame.line_color, line_width: frame.line_width, line_kind: frame.line_kind,
         };
         document.set_ole_object_frame(engine_body_object(owner), &frame).map_err(edit_error)
     }

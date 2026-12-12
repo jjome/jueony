@@ -1191,6 +1191,12 @@ pub struct OleFrame {
     pub description: String,
     /// 바깥 여백: 왼쪽, 오른쪽, 위쪽, 아래쪽.
     pub margin: [i16; 4],
+    /// 선 색.
+    pub line_color: [u8; 3],
+    /// 선 굵기 (HWP units).
+    pub line_width: i32,
+    /// 선 종류: 0 선 없음, 1 실선 … 11 삼중선, as 종류 lists them.
+    pub line_kind: u8,
 }
 
 /// A paragraph's 테두리/배경, as 문단 모양 shows it.

@@ -1,0 +1,44 @@
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -4166,8 +4166,9 @@
+                     // bit 6 이 endCap(bit 6~9)에 겹쳐 써져 소실됐다(#1531).
+                     "NONE" => 0,
+                     "SOLID" => 1,
+-                    "DASH" => 2,
+-                    "DOT" => 3,
++                    // 한글 2024 실측: 그리기 개체 선 코드 2 = DOT, 3 = DASH (표 borderFill 과 다르다).
++                    "DOT" => 2,
++                    "DASH" => 3,
+                     "DASH_DOT" => 4,
+                     "DASH_DOT_DOT" => 5,
+                     "LONG_DASH" => 6,
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -802,11 +802,13 @@
+     // style 은 attr 하위 6비트. 정본 코드(0=NONE/1=SOLID/2=DASH…)는 표 borderFill 의
+     // border_line_type_from_code 및 HWP5 doc_info 와 동일. 종전에는 0 이 _ => SOLID 로
+     // 떨어져 "선 없음" 도형 외곽선이 라운드트립에서 사각형 박스로 살아났다(#1531).
++    // 2 와 3 은 한글 2024 실측 순서다: 그리기 개체 선 속성 코드 2 를 한글은 DOT, 3 을 DASH 로
++    // 저장한다(코드 1~11 을 HWP 로 넣고 한글이 HWPX 로 다시 저장한 결과). 표 borderFill 순서와 다르다.
+     let style = match bl.attr & 0x3F {
+         0 => "NONE",
+         1 => "SOLID",
+-        2 => "DASH",
+-        3 => "DOT",
++        2 => "DOT",
++        3 => "DASH",
+         4 => "DASH_DOT",
+         5 => "DASH_DOT_DOT",
+         6 => "LONG_DASH",
+@@ -1400,7 +1402,8 @@
+     fn task1531_line_shape_none_preserved() {
+         assert_eq!(line_shape_style(0), "NONE"); // 정본 코드 0 = NONE
+         assert_eq!(line_shape_style(1), "SOLID"); // 1 = SOLID
+-        assert_eq!(line_shape_style(2), "DASH"); // 2 = DASH (회귀 방지)
++        assert_eq!(line_shape_style(2), "DOT"); // 2 = DOT (한글 2024 실측)
++        assert_eq!(line_shape_style(3), "DASH"); // 3 = DASH (한글 2024 실측)
+         let none_with_flat_end_cap = 1 << 6;
+         assert_eq!(line_shape_style(none_with_flat_end_cap), "NONE");
+     }

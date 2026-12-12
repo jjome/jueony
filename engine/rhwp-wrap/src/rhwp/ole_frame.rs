@@ -1,8 +1,7 @@
 //! 개체 속성 for a body OLE object, as Hangul 2024's three-tab dialog (기본, 여백/캡션, 선) sets
 //! it: size, 크기 고정, 글자처럼 취급, 본문과의 배치, 가로/세로 기준과 거리, 쪽 영역 안으로 제한,
 //! 서로 겹침 허용, 개체와 조판 부호를 항상 같은 쪽에 놓기, 개체 보호하기, 번호 종류, 개체 설명문,
-//! 바깥 여백. Every change is checked again after HWP and HWPX saves. The 선 tab is not here:
-//! the engine's HWP writer keeps no border line for an OLE object, so a line would be lost.
+//! 바깥 여백 and the 선. Every change is checked again after HWP and HWPX saves.
 
 use ::rhwp::model::control::Control;
 use ::rhwp::model::shape::{HorzRelTo, ObjectNumberingType, OleShape, ShapeObject, TextWrap, VertRelTo};
@@ -36,6 +35,13 @@ pub struct OleFrame {
     pub description: String,
     /// 바깥 여백: 왼쪽, 오른쪽, 위쪽, 아래쪽.
     pub margin: [i16; 4],
+    /// 선 색.
+    pub line_color: [u8; 3],
+    /// 선 굵기 (HWPUNIT).
+    pub line_width: i32,
+    /// 선 종류, in Hangul 2024's own codes: 0 선 없음, 1 실선, 2 점선, 3 파선, 4 일점 쇄선, 5 이점 쇄선, 6 긴 파선, 7 원형 점선,
+    /// 8 이중선, 9 가는선-굵은선, 10 굵은선-가는선, 11 삼중선.
+    pub line_kind: u8,
 }
 
 fn wrap_code(wrap: TextWrap) -> u8 {
@@ -81,6 +87,9 @@ fn frame_of(ole: &OleShape) -> OleFrame {
         },
         description: common.description.clone(),
         margin: [common.margin.left, common.margin.right, common.margin.top, common.margin.bottom],
+        line_color: { let color = ole.drawing.border_line.color; [(color & 0xFF) as u8, ((color >> 8) & 0xFF) as u8, ((color >> 16) & 0xFF) as u8] },
+        line_width: ole.drawing.border_line.width,
+        line_kind: (ole.drawing.border_line.attr & 0x3F) as u8,
     }
 }
 
@@ -106,7 +115,7 @@ impl EngineDocument {
         }
         let wrap = wrap_of(frame.wrap).ok_or(InvalidRange)?;
         if frame.width == 0 || frame.height == 0 || frame.horz_rel > 3 || frame.vert_rel > 2 || frame.numbering > 3
-            || frame.margin.iter().any(|side| *side < 0)
+            || frame.margin.iter().any(|side| *side < 0) || frame.line_width < 0 || frame.line_kind > 11
             || i32::try_from(frame.width).is_err() || i32::try_from(frame.height).is_err()
         {
             return Err(InvalidRange);
@@ -141,6 +150,10 @@ impl EngineDocument {
             common.margin.right = frame.margin[1];
             common.margin.top = frame.margin[2];
             common.margin.bottom = frame.margin[3];
+            let [red, green, blue] = frame.line_color;
+            ole.drawing.border_line.color = u32::from(red) | (u32::from(green) << 8) | (u32::from(blue) << 16);
+            ole.drawing.border_line.width = frame.line_width;
+            ole.drawing.border_line.attr = (ole.drawing.border_line.attr & !0x3F) | u32::from(frame.line_kind);
             ole.drawing.shape_attr.current_width = frame.width;
             ole.drawing.shape_attr.current_height = frame.height;
             ole.extent_x = frame.width as i32;
@@ -186,6 +199,8 @@ mod tests {
         (doc, BodyObjectAddress { anchor: object.paragraph, control: object.control })
     }
 
+    pub(super) fn sample_document_with_object() -> (crate::Document, BodyObjectAddress) { document_with_object() }
+
     #[test]
     fn every_frame_setting_survives_both_formats() {
         let (mut doc, object) = document_with_object();
@@ -206,6 +221,9 @@ mod tests {
         frame.numbering = 1;
         frame.description = "개체 설명".to_owned();
         frame.margin = [100, 200, 300, 400];
+        frame.line_color = [0x12, 0x34, 0x56];
+        frame.line_width = 283;
+        frame.line_kind = 1;
         assert_eq!(doc.set_ole_object_frame(object, &frame), Ok(true));
         for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
             let reopened = crate::open_document(&doc.encode(format).unwrap()).unwrap();
@@ -224,3 +242,54 @@ mod tests {
     }
 }
 
+
+
+
+#[cfg(test)]
+mod hangul_file_tests {
+    /// Hangul 2024 saved this HWP with a red 1 mm solid line on an OLE object (a scratch file
+    /// made on the coordinator's machine; the test skips where it is missing).
+    #[test]
+    fn hanguls_ole_line_and_binary_item_read_from_hwp() {
+        let path = "C:/Users/jjome/AppData/Local/Temp/claude/s/365521214871/scratchpad/oleline/hangul-line.hwp";
+        let Ok(bytes) = std::fs::read(path) else { return };
+        let doc = crate::open_document(&bytes).unwrap();
+        let object = doc.body_ole_objects().into_iter().next().expect("the object");
+        assert!(!object.storage.is_empty(), "its storage is found: the binary item id read as UINT16");
+        let address = crate::BodyObjectAddress { anchor: object.paragraph, control: object.control };
+        let frame = doc.ole_object_frame(address).unwrap();
+        assert_eq!((frame.line_color, frame.line_width, frame.line_kind), ([0xFF, 0, 0], 283, 1));
+    }
+
+    /// Hangul 2024 resaved, as HWPX, one Jueony HWP per line kind 1–11: each reads back as that kind.
+    #[test]
+    fn hanguls_hwpx_line_names_read_as_the_hwp_kinds() {
+        let folder = "C:/Users/jjome/AppData/Local/Temp/claude/s/365521214871/scratchpad/oleline/kinds/";
+        for kind in 1..=11_u8 {
+            let Ok(bytes) = std::fs::read(format!("{folder}kind{kind:02}.hwpx")) else { return };
+            let doc = crate::open_document(&bytes).unwrap();
+            let object = doc.body_ole_objects().into_iter().next().expect("the object");
+            let frame = doc.ole_object_frame(crate::BodyObjectAddress { anchor: object.paragraph, control: object.control }).unwrap();
+            assert_eq!(frame.line_kind, kind, "kind {kind}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod hangul_sample {
+    /// Writes an HWP whose OLE object has a blue 0.5 mm dashed line, for checking in Hangul.
+    /// Runs only when JUEONY_OLE_LINE_SAMPLE names the output file.
+    #[test]
+    fn write_an_ole_line_sample_for_hangul() {
+        let Ok(folder) = std::env::var("JUEONY_OLE_LINE_SAMPLE") else { return };
+        for kind in 1..=11_u8 {
+            let (mut doc, object) = super::tests::sample_document_with_object();
+            let mut frame = doc.ole_object_frame(object).unwrap();
+            frame.line_color = [0, 0, 0xFF];
+            frame.line_width = 141;
+            frame.line_kind = kind;
+            assert_eq!(doc.set_ole_object_frame(object, &frame), Ok(true));
+            std::fs::write(format!("{folder}/kind{kind:02}.hwp"), doc.encode(crate::DocumentFormat::Hwp).unwrap()).unwrap();
+        }
+    }
+}

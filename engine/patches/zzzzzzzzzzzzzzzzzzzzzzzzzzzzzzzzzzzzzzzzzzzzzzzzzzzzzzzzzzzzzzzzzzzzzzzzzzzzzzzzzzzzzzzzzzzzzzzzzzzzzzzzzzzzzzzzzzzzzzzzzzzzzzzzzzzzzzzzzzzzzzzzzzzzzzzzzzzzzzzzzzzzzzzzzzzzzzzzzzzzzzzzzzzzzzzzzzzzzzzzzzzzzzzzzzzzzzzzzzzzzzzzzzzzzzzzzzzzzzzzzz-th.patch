@@ -1,0 +1,25 @@
+diff --git a/src/parser/control/shape.rs b/src/parser/control/shape.rs
+--- a/src/parser/control/shape.rs
++++ b/src/parser/control/shape.rs
+@@ -332,7 +332,20 @@
+     ole.object_type = crate::model::shape::OleObjectType::from_hwp_code((property >> 16) & 0x3F);
+     ole.extent_x = r.read_i32().unwrap_or(0);
+     ole.extent_y = r.read_i32().unwrap_or(0);
+-    ole.bin_data_id = r.read_u32().unwrap_or(0);
++    // 한글 2024 실측: BinData ID 는 UINT16 이고, 바로 뒤에 테두리 색(COLORREF)·두께(INT32)·
++    // 속성(UINT32)이 온다. 종전처럼 UINT32 로 읽으면 테두리 색의 하위 바이트가 ID 에 섞여
++    // (빨간 선 → 0x00FF0001) 개체의 BinData 를 잃었다.
++    ole.bin_data_id = u32::from(r.read_u16().unwrap_or(0));
++    if r.remaining() >= 12 {
++        let color = r.read_u32().unwrap_or(0);
++        let width = r.read_i32().unwrap_or(0);
++        let attr = r.read_u32().unwrap_or(0);
++        if color != 0 || width != 0 || attr != 0 {
++            ole.drawing.border_line.color = color;
++            ole.drawing.border_line.width = width;
++            ole.drawing.border_line.attr = attr;
++        }
++    }
+     // 뒤에 flags/aspect 필드가 있을 수 있으나 스펙 불확실 — 기본값 유지
+     ole.flags = 0;
+     ole.drawing_aspect = OleDrawingAspect::Content;

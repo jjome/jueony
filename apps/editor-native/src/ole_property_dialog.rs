@@ -1,7 +1,7 @@
 //! Hangul 2024's 개체 속성 for an OLE object: 기본, 여백/캡션 and 선 tabs, laid out from Hangul's
 //! own (670x715, measured through UI Automation). 개체 회전, 기울이기, 본문 위치 and the 가로/세로
-//! 정렬 stay greyed as Hangul greys the rotation for OLE; 캡션 and 선 stay greyed because the
-//! engine keeps no caption for an OLE object and its HWP writer drops an OLE border line.
+//! 정렬 stay greyed as Hangul greys the rotation for OLE; 캡션 stays greyed because the engine
+//! keeps no caption for an OLE object.
 
 use std::cell::{Cell, RefCell};
 
@@ -46,6 +46,13 @@ const BASIC_TAB: std::ops::RangeInclusive<u16> = 3400..=3449;
 const MARGINS: [u16; 4] = [3452, 3454, 3456, 3458];
 const MARGIN_TAB: std::ops::RangeInclusive<u16> = 3450..=3479;
 const LINE_TAB: std::ops::RangeInclusive<u16> = 3480..=3499;
+// 선
+const LINE_COLOUR: u16 = 3484;
+const LINE_COLOUR_TEXT: u16 = 3485;
+const LINE_KIND: u16 = 3486;
+const LINE_WIDTH: u16 = 3488;
+/// 종류, in the order of the line style codes.
+const LINE_KINDS: [&str; 12] = ["선 없음", "실선", "점선", "파선", "일점 쇄선", "이점 쇄선", "긴 파선", "원형 점선", "이중선", "가는선-굵은선", "굵은선-가는선", "삼중선"];
 
 const HORZ_RELS: [&str; 4] = ["종이", "쪽", "단", "문단"];
 const VERT_RELS: [&str; 3] = ["종이", "쪽", "문단"];
@@ -58,7 +65,7 @@ static LAYOUT: Layout = Layout {
     decor: &[Decor::Tabs { x: 16, y: 11, labels: &["기본", "여백/캡션", "선"] }, Decor::Frame([15, 40, 549, 619])],
 };
 
-static CONTROLS: [Control; 59] = [
+static CONTROLS: [Control; 63] = [
     c(OK, Kind::DefaultButton, [576, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [576, 45, 80, 28], "취소"),
     // 기본: 크기
@@ -121,13 +128,18 @@ static CONTROLS: [Control; 59] = [
     c(3461, Kind::Status, [44, 161, 480, 36], "Jueony는 OLE 개체에 캡션을 넣지 않습니다."),
     // 선
     c(3480, Kind::Section, [29, 51, 521, 16], "선"),
-    off(3481, Kind::Label, [44, 76, 30, 24], "색"),
-    off(3482, Kind::Label, [197, 76, 30, 24], "종류"),
-    c(3483, Kind::Status, [44, 110, 480, 36], "HWP로 저장할 때 OLE 개체의 선이 남지 않아 지금은 바꿀 수 없습니다."),
+    c(3481, Kind::Label, [44, 76, 22, 24], "색"),
+    c(LINE_COLOUR, Kind::Button, [72, 76, 91, 24], "색(&C)..."),
+    c(LINE_COLOUR_TEXT, Kind::Label, [170, 76, 70, 24], ""),
+    c(3482, Kind::Label, [246, 76, 30, 24], "종류"),
+    c(LINE_KIND, Kind::Combo, [280, 76, 140, 240], ""),
+    c(3487, Kind::Label, [44, 106, 22, 24], "굵기"),
+    field(LINE_WIDTH, [72, 109, 91, 18], "mm"),
 ];
 
 struct State {
     frame: OleFrame,
+    line_colour: Cell<[u8; 3]>,
     description: RefCell<String>,
     tab: Cell<usize>,
     chosen: RefCell<Option<OleFrame>>,
@@ -138,6 +150,7 @@ struct State {
 pub(crate) fn edit(owner: HWND, frame: OleFrame) -> Option<OleFrame> {
     let state = State {
         description: RefCell::new(frame.description.clone()),
+        line_colour: Cell::new(frame.line_color),
         frame, tab: Cell::new(0), chosen: RefCell::new(None), status: RefCell::new(String::new()),
     };
     let template = hd::template("개체 속성", &LAYOUT);
@@ -169,6 +182,11 @@ pub(crate) fn hwp_units(text: &str, minimum: i64, maximum: i64) -> Option<i64> {
     let millimetres: f64 = text.trim().trim_end_matches("mm").trim().parse().ok()?;
     let units = (millimetres * 7200.0 / 25.4).round();
     (units.is_finite() && units >= minimum as f64 && units <= maximum as f64).then_some(units as i64)
+}
+
+/// A colour as Hangul's colour fields name it in hex.
+fn colour_text([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02X}{green:02X}{blue:02X}")
 }
 
 fn set_text(window: HWND, id: u16, value: &str) {
@@ -236,6 +254,9 @@ fn fill(window: HWND, frame: &OleFrame) {
     for (id, side) in MARGINS.into_iter().zip(frame.margin) {
         set_text(window, id, &mm_text(i64::from(side)));
     }
+    hd::fill_combo(window, LINE_KIND, &LINE_KINDS, usize::from(frame.line_kind.min(11)));
+    set_text(window, LINE_WIDTH, &mm_text(i64::from(frame.line_width)));
+    set_text(window, LINE_COLOUR_TEXT, &colour_text(frame.line_color));
     enable_placement(window, frame.treat_as_char);
 }
 
@@ -252,6 +273,7 @@ fn read(window: HWND, state: &State) -> Result<OleFrame, u16> {
     for ((slot, id), original) in margin.iter_mut().zip(MARGINS).zip(frame.margin) {
         *slot = length(id, i64::from(original), 0, i64::from(i16::MAX))? as i16;
     }
+    let line_width = length(LINE_WIDTH, i64::from(frame.line_width), 0, 7200)? as i32;
     let wrap = WRAP.iter().position(|&id| checked(window, id)).unwrap_or(0) as u8;
     Ok(OleFrame {
         width, height,
@@ -269,6 +291,9 @@ fn read(window: HWND, state: &State) -> Result<OleFrame, u16> {
         numbering: hd::combo_selection(window, NUMBERING).unwrap_or(usize::from(state.frame.numbering)) as u8,
         description: state.description.borrow().clone(),
         margin,
+        line_color: state.line_colour.get(),
+        line_width,
+        line_kind: hd::combo_selection(window, LINE_KIND).unwrap_or(usize::from(state.frame.line_kind)) as u8,
     })
 }
 
@@ -304,6 +329,18 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 let _ = unsafe { EndDialog(window, CANCEL as isize) };
             }
             (TREAT, 0) => enable_placement(window, checked(window, TREAT)),
+            (LINE_COLOUR, 0) => {
+                if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(LINE_COLOUR)) } {
+                    let mut rect = windows::Win32::Foundation::RECT::default();
+                    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(button, &mut rect) }.is_ok() {
+                        let anchor = windows::Win32::Foundation::POINT { x: rect.left, y: rect.bottom };
+                        if let Some(colour) = crate::color_palette::pick_colour(window, anchor) {
+                            state.line_colour.set(colour);
+                            set_text(window, LINE_COLOUR_TEXT, &colour_text(colour));
+                        }
+                    }
+                }
+            }
             (DESCRIPTION, 0) => {
                 let current = state.description.borrow().clone();
                 if let Ok(Some(edited)) = crate::story_dialog::edit_single_line(window, "개체 설명문", "설명", &current) {

@@ -97,6 +97,24 @@ mod tests {
         ole
     }
 
+    /// Writes an HWP holding a bitmap linked through Paint, for opening in Hangul. Runs only when
+    /// JUEONY_OLE_LINK_SAMPLE names the output file.
+    #[test]
+    fn write_a_linked_object_sample_for_hangul() {
+        let Some(out) = std::env::var_os("JUEONY_OLE_LINK_SAMPLE") else { return };
+        let out = std::path::PathBuf::from(out);
+        let path = out.with_extension("bmp");
+        std::fs::write(&path, crate::ole_insert::tests::bitmap(0, 128, 0)).unwrap();
+        let linked = crate::ole_insert::link_file(&path).unwrap();
+        let mut preview = Preview::new().unwrap();
+        for ch in "연결".chars() {
+            assert!(preview.insert_character(ch));
+        }
+        assert_eq!(preview.insert_ole_object(&linked.storage, linked.width, linked.height, false, true), Ok(()));
+        let bytes = preview.editor.encode_document(preview.version, jueony_editor_native::DocumentFormat::Hwp).unwrap();
+        std::fs::write(&out, bytes).unwrap();
+    }
+
     #[test]
     fn the_property_dialog_frame_changes_the_chosen_object() {
         let (mut preview, _) = preview_with_object("frame", false);

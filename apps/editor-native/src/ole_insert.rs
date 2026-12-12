@@ -585,7 +585,7 @@ pub(crate) fn edit(owner: HWND, data: &[u8], new: bool) -> Result<Option<OleEdit
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     const CFB: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
     fn with_file(name: &str, test: impl FnOnce(&std::path::Path)) {
@@ -616,6 +616,52 @@ mod tests {
             let embedded = super::embed_file(path, false).unwrap();
             assert!(super::update_link(&embedded.storage).unwrap().is_none(), "an embedded object has no link to update");
         });
+    }
+
+    /// A 4x4 24-bit bitmap of one colour.
+    pub(crate) fn bitmap(blue: u8, green: u8, red: u8) -> Vec<u8> {
+        let (width, height) = (4_u32, 4_u32);
+        let row = (width * 3).div_ceil(4) * 4;
+        let size = 54 + row * height;
+        let mut bytes = Vec::with_capacity(size as usize);
+        bytes.extend_from_slice(b"BM");
+        for value in [size, 0, 54, 40] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&(width as i32).to_le_bytes());
+        bytes.extend_from_slice(&(height as i32).to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&24_u16.to_le_bytes());
+        for value in [0_u32, row * height, 2835, 2835, 0, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for _ in 0..height {
+            for _ in 0..width {
+                bytes.extend_from_slice(&[blue, green, red]);
+            }
+            bytes.resize(bytes.len() + (row - width * 3) as usize, 0);
+        }
+        bytes
+    }
+
+    /// OLE 연결 on a real link: a bitmap linked through Paint's OLE server takes the file's new
+    /// content. It starts Paint, so it runs only when JUEONY_OLE_LINK_TEST is set.
+    #[test]
+    fn a_linked_bitmap_takes_its_files_new_picture() {
+        if std::env::var_os("JUEONY_OLE_LINK_TEST").is_none() {
+            return;
+        }
+        let folder = std::env::temp_dir().join(format!("jueony-ole-link-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("linked.bmp");
+        std::fs::write(&path, bitmap(0, 0, 255)).unwrap();
+        let linked = super::link_file(&path).unwrap();
+        assert!(super::link_source(&linked.storage).is_some_and(|source| source.ends_with("linked.bmp")), "a real link");
+        std::fs::write(&path, bitmap(255, 0, 0)).unwrap();
+        let updated = super::update_link(&linked.storage);
+        let _ = std::fs::remove_dir_all(&folder);
+        let updated = updated.unwrap().expect("a linked object updates");
+        assert_ne!(updated.storage, linked.storage, "the new picture is stored");
     }
 
     #[test]

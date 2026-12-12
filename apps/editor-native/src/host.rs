@@ -960,6 +960,10 @@ impl Host {
         })
     }
 
+    pub(crate) fn text_changes_since(&self, since: DocumentVersion) -> Vec<crate::TextChange> {
+        self.documents.get(&since.document).map_or_else(Vec::new, |document| document.text_changes_since(since))
+    }
+
     pub(crate) fn restore(
         &mut self,
         version: DocumentVersion,
@@ -974,6 +978,11 @@ impl Host {
         &self, version: DocumentVersion, page: u32, at: TextPosition,
     ) -> Option<std::ops::Range<usize>> {
         self.engine().body_line_range(self.current_document(version).ok()?.engine_document(), page, at)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn first_line_advance(&self, version: DocumentVersion, page: u32, at: TextPosition) -> Option<f64> {
+        self.engine().first_line_advance(self.current_document(version).ok()?.engine_document(), page, at)
     }
 
     #[cfg(windows)]

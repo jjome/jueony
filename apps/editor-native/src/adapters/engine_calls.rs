@@ -179,6 +179,11 @@ impl RhwpWrap {
         document.body_line_range(page, engine_position(at))
     }
 
+    /// Unrounded width in DIPs from the paragraph's first-line start to `at` on that line.
+    pub(crate) fn first_line_advance(document: &Document, page: u32, at: TextPosition) -> Option<f64> {
+        document.first_line_advance(page, engine_position(at))
+    }
+
     /// The visible source line and its wrapped trailing caret, when the layout verifies it.
     pub(crate) fn visible_body_line_end(
         document: &Document, page: u32, at: TextPosition,

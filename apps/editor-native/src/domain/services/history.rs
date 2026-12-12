@@ -8,9 +8,11 @@ pub(crate) enum Direction {
     Redo,
 }
 
+/// Each entry keeps the text changes of its edit when they are known (empty otherwise), so
+/// undo and redo can move recorded caret positions with the text.
 pub(crate) struct History<Checkpoint> {
-    undo: VecDeque<Checkpoint>,
-    redo: VecDeque<Checkpoint>,
+    undo: VecDeque<(Checkpoint, Vec<crate::TextChange>)>,
+    redo: VecDeque<(Checkpoint, Vec<crate::TextChange>)>,
 }
 
 impl<Checkpoint> History<Checkpoint> {
@@ -25,7 +27,7 @@ impl<Checkpoint> History<Checkpoint> {
         match direction {
             Direction::Undo => self.undo.back(),
             Direction::Redo => self.redo.back(),
-        }
+        }.map(|(checkpoint, _)| checkpoint)
     }
 
     pub(crate) fn record_edit(&mut self, previous: Checkpoint) {
@@ -33,16 +35,25 @@ impl<Checkpoint> History<Checkpoint> {
         if self.undo.len() == HISTORY_LIMIT {
             self.undo.pop_front();
         }
-        self.undo.push_back(previous);
+        self.undo.push_back((previous, Vec::new()));
     }
 
-    pub(crate) fn record_restore(&mut self, direction: Direction, previous: Checkpoint) {
+    /// Gives the edit just recorded its text changes.
+    pub(crate) fn describe_last_edit(&mut self, changes: Vec<crate::TextChange>) {
+        if let Some((_, known)) = self.undo.back_mut() {
+            *known = changes;
+        }
+    }
+
+    /// Moves the entry to the other list and returns its edit's text changes (as done, not undone).
+    pub(crate) fn record_restore(&mut self, direction: Direction, previous: Checkpoint) -> Vec<crate::TextChange> {
         let (from, to) = match direction {
             Direction::Undo => (&mut self.undo, &mut self.redo),
             Direction::Redo => (&mut self.redo, &mut self.undo),
         };
-        from.pop_back();
-        to.push_back(previous);
+        let changes = from.pop_back().map(|(_, changes)| changes).unwrap_or_default();
+        to.push_back((previous, changes.clone()));
+        changes
     }
 }
 

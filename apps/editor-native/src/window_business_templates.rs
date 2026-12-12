@@ -140,6 +140,14 @@ fn field_summary(form: &InspectedForm) -> String {
 }
 
 impl WindowState {
+    /// 문서마당: the active 업무's name and its templates; `None` without an active 업무.
+    pub(super) fn active_business_templates(&self) -> Option<(String, Vec<BusinessTemplate>)> {
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).ok()?;
+        let scope = TemplateScope::observe(&profile).ok()?;
+        let templates = scope.templates().ok()?;
+        Some((shown(&scope.workspace_name), templates))
+    }
+
     pub(super) fn open_business_templates(&self, hwnd: HWND) {
         let outcome = self.browse_business_templates(hwnd, ProfileDirectory::for_current_user(ProfileArea::Workspaces));
         match outcome {

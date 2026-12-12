@@ -218,10 +218,11 @@ const fn missing(
 
 pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     // 파일
-    mapped(1, A::File, "새 문서", "Alt+N", X::Document, &[M::New], "Alt+N / Ctrl+N", C::Always, V::Full, ""),
+    mapped(1, A::File, "새 문서", "Alt+N", X::Document, &[M::NewWindow, M::New], "Alt+N / Ctrl+N", C::Always, V::Full,
+        "Alt+N은 한글처럼 새 창에 빈 문서를 연다. Ctrl+N은 지금 탭의 문서를 새 문서로 바꾼다."),
     mapped(2, A::File, "새 탭", "Ctrl+Alt+T", X::Document, &[M::NewTab], "Ctrl+Alt+T / Ctrl+T", C::Always, V::Full, ""),
-    mapped(3, A::File, "문서마당", "Ctrl+Alt+N", X::Document, &[M::BusinessTemplates], "업무 메뉴", C::Always, V::Partial,
-        "기관 양식 업무 템플릿에서 새 문서를 만든다. 한글 서식 파일 갤러리와 Ctrl+Alt+N은 없다."),
+    mapped(3, A::File, "문서마당", "Ctrl+Alt+N", X::Document, &[M::DocumentMadang, M::BusinessTemplates], "Ctrl+Alt+N", C::Always, V::Partial,
+        "Jueony의 서식과 고른 업무의 기관 양식을 고른다. 한컴 서식 파일 꾸러미, 최근·내려받은 문서마당 탭은 없다."),
     mapped(4, A::File, "문서 시작 도우미", "", X::Document, &[M::BusinessTemplates, M::ModelBodyDraft], "업무·AI 메뉴",
         C::Always, V::Partial, "기관 양식 템플릿과 AI 새 문서 초안으로 시작한다. 시작 도우미 화면은 없다."),
     mapped(5, A::File, "불러오기", "Alt+O", X::Document, &[M::Open, M::OpenInNewTab], "Alt+O", C::Always, V::Full, ""),
@@ -235,7 +236,8 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     mapped(11, A::File, "다른 이름 저장", "Alt+V", X::Document, &[M::SaveAs], "Alt+V / Ctrl+Shift+S", C::Always, V::Full, ""),
     mapped(12, A::File, "PDF 저장", "", X::Document, &[M::ExportPdf], "파일 메뉴", C::Always, V::Full, ""),
     missing(13, A::File, "모바일 문서 저장", "", X::Document, "모바일 최적화 저장이 없다."),
-    missing(14, A::File, "문서 정보", "Ctrl+Q,I / Ctrl+Q,D", X::Document, "문서 정보 창이 없다."),
+    mapped(14, A::File, "문서 정보", "Ctrl+Q,I / Ctrl+Q,D", X::Document, &[M::DocumentInfo], "Ctrl+Q,I / Ctrl+Q,D", C::Always, V::Partial,
+        "일반·문서 요약·문서 통계 탭이 있다. 글꼴 정보·그림 정보·사용자 지정 탭과 요약의 날짜·태그는 없다."),
     missing(15, A::File, "DAISY 문서", "", X::Document, "DAISY 출력이 없다."),
     missing(16, A::File, "CCL·공공누리 표시", "", X::Document, "저작권 표시 넣기가 없다."),
     missing(17, A::File, "점자 변환", "", X::Document, "점자 변환이 없다."),

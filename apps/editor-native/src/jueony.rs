@@ -1475,6 +1475,16 @@ impl Jueony {
         self.host.set_linked_document(version, path)
     }
 
+    /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드 and 설명, and whether they can change.
+    pub fn document_summary(&self, version: DocumentVersion) -> Result<([String; 5], bool), DocumentError> {
+        self.host.document_summary(version)
+    }
+
+    /// Replaces the five summary strings as one undo step; the version stays when they are the same.
+    pub fn set_document_summary(&mut self, version: DocumentVersion, values: &[String; 5]) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_document_summary(version, values)
+    }
+
     pub fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
         self.host.body_hyperlinks(version, paragraph)
     }

@@ -1,0 +1,302 @@
+//! Hangul 2024's 문서 정보 dialog (Ctrl+Q,I · Ctrl+Q,D): 일반, 문서 요약 and 문서 통계 tabs, laid
+//! out from Hangul's own (문서 요약 measured through UI Automation). It opens on 문서 요약 as
+//! Hangul does. 날짜 and 태그 stay greyed: the document keeps no summary date or tag Jueony writes.
+
+use std::cell::RefCell;
+
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    IDCANCEL, IDOK, SW_HIDE, SW_SHOW, SendMessageW, SetWindowLongPtrW, SetWindowTextW, ShowWindow, WINDOW_LONG_PTR_INDEX,
+    WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WM_LBUTTONDOWN,
+};
+use windows::core::PCWSTR;
+
+use crate::document_info::{DocumentStatistics, grouped};
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field, off};
+
+const OK: u16 = IDOK.0 as u16;
+const CANCEL: u16 = IDCANCEL.0 as u16;
+const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
+
+/// 일반: labels from 3100, values from 3110.
+const GENERAL_LABEL: u16 = 3100;
+const GENERAL_VALUE: u16 = 3110;
+const GENERAL_TAB: std::ops::RangeInclusive<u16> = 3100..=3129;
+/// 문서 요약's fields, in the engine's order: 제목, 주제, 지은이, 키워드, 설명.
+pub(crate) const SUMMARY_FIELDS: [u16; 5] = [3131, 3133, 3135, 3143, 3145];
+const AUTHOR: u16 = 3136;
+const SUMMARY_NOTE: u16 = 3146;
+const SUMMARY_TAB: std::ops::RangeInclusive<u16> = 3130..=3159;
+/// 문서 통계: labels from 3161, values from 3171.
+const STATISTIC_LABEL: u16 = 3161;
+const STATISTIC_VALUE: u16 = 3171;
+const STATISTICS_TAB: std::ops::RangeInclusive<u16> = 3160..=3189;
+/// Which tab Hangul opens on.
+const FIRST_TAB: usize = 1;
+
+const fn general_label(row: u16, text: &'static str) -> Control {
+    c(GENERAL_LABEL + row, Kind::Label, [32, 60 + row as i32 * 30, 80, 24], text)
+}
+
+const fn general_value(row: u16) -> Control {
+    c(GENERAL_VALUE + row, Kind::Label, [120, 60 + row as i32 * 30, 380, 24], "")
+}
+
+const fn statistic_label(row: u16, text: &'static str) -> Control {
+    c(STATISTIC_LABEL + row, Kind::Label, [48, 86 + row as i32 * 28, 200, 24], text)
+}
+
+const fn statistic_value(row: u16) -> Control {
+    c(STATISTIC_VALUE + row, Kind::LabelRight, [300, 86 + row as i32 * 28, 120, 24], "")
+}
+
+/// The 일반 rows, in the order `document_info::general_rows` gives them.
+pub(crate) const GENERAL_LABELS: [&str; 7] = ["종류", "위치", "크기", "만든 날짜", "수정한 날짜", "사용한 날짜", "속성"];
+pub(crate) const STATISTIC_LABELS: [&str; 7] =
+    ["글자(공백 포함)", "글자(공백 제외)", "글자에 포함된 한자 수", "낱말", "줄", "문단", "쪽"];
+
+// Hangul 2024's 문서 정보 is 620 x 520 with its title bar.
+static LAYOUT: Layout = Layout {
+    width: 618,
+    height: 489,
+    controls: &CONTROLS,
+    decor: &[Decor::Tabs { x: 26, y: 11, labels: &["일반", "문서 요약", "문서 통계"] }, Decor::Frame([15, 40, 499, 433])],
+};
+
+static CONTROLS: [Control; 48] = [
+    c(OK, Kind::DefaultButton, [526, 11, 80, 28], "확인(&D)"),
+    c(CANCEL, Kind::Button, [526, 45, 80, 28], "취소"),
+    general_label(0, GENERAL_LABELS[0]), general_value(0),
+    general_label(1, GENERAL_LABELS[1]), general_value(1),
+    general_label(2, GENERAL_LABELS[2]), general_value(2),
+    general_label(3, GENERAL_LABELS[3]), general_value(3),
+    general_label(4, GENERAL_LABELS[4]), general_value(4),
+    general_label(5, GENERAL_LABELS[5]), general_value(5),
+    general_label(6, GENERAL_LABELS[6]), general_value(6),
+    c(3130, Kind::Label, [32, 60, 22, 24], "제목"),
+    field(SUMMARY_FIELDS[0], [75, 63, 418, 18], ""),
+    c(3132, Kind::Label, [32, 90, 22, 24], "주제"),
+    field(SUMMARY_FIELDS[1], [75, 93, 418, 18], ""),
+    c(3134, Kind::Label, [32, 120, 33, 24], "지은이"),
+    field(SUMMARY_FIELDS[2], [75, 123, 353, 18], ""),
+    c(AUTHOR, Kind::Button, [438, 120, 59, 24], "지은이"),
+    c(3137, Kind::Label, [32, 150, 22, 24], "날짜"),
+    Control { enabled: false, ..field(3138, [75, 153, 353, 18], "") },
+    off(3139, Kind::Button, [438, 150, 59, 24], "오늘 날짜"),
+    c(3140, Kind::Label, [32, 187, 22, 24], "태그"),
+    Control { enabled: false, ..field(3141, [75, 190, 418, 18], "") },
+    c(3142, Kind::Label, [32, 217, 33, 24], "키워드"),
+    c(SUMMARY_FIELDS[3], Kind::TextArea, [75, 220, 418, 108], ""),
+    c(3144, Kind::Label, [32, 336, 22, 24], "설명"),
+    c(SUMMARY_FIELDS[4], Kind::TextArea, [75, 340, 418, 107], ""),
+    c(SUMMARY_NOTE, Kind::Status, [75, 452, 418, 18], ""),
+    c(3160, Kind::Section, [32, 60, 465, 16], "통계"),
+    statistic_label(0, STATISTIC_LABELS[0]), statistic_value(0),
+    statistic_label(1, STATISTIC_LABELS[1]), statistic_value(1),
+    statistic_label(2, STATISTIC_LABELS[2]), statistic_value(2),
+    statistic_label(3, STATISTIC_LABELS[3]), statistic_value(3),
+    statistic_label(4, STATISTIC_LABELS[4]), statistic_value(4),
+    statistic_label(5, STATISTIC_LABELS[5]), statistic_value(5),
+    statistic_label(6, STATISTIC_LABELS[6]), statistic_value(6),
+];
+
+/// What the dialog shows.
+pub(crate) struct DocumentInfo {
+    /// 일반's values, in `GENERAL_LABELS` order.
+    pub(crate) general: Vec<String>,
+    /// 제목, 주제, 지은이, 키워드, 설명.
+    pub(crate) summary: [String; 5],
+    /// False when the summary cannot be changed; the fields are then read-only.
+    pub(crate) editable: bool,
+    pub(crate) statistics: DocumentStatistics,
+    /// What 지은이 puts in the 지은이 field.
+    pub(crate) author: String,
+}
+
+struct State {
+    info: DocumentInfo,
+    tab: std::cell::Cell<usize>,
+    chosen: RefCell<Option<[String; 5]>>,
+}
+
+/// Shows 문서 정보; returns the summary strings when 확인 closes an editable summary.
+pub(crate) fn show(owner: HWND, info: DocumentInfo) -> Option<[String; 5]> {
+    let state = State { info, tab: std::cell::Cell::new(FIRST_TAB), chosen: RefCell::new(None) };
+    let template = hd::template("문서 정보", &LAYOUT);
+    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(dialog_proc), LPARAM((&state as *const State) as isize),
+        )
+    };
+    state.chosen.take()
+}
+
+/// 문서 통계's values, in `STATISTIC_LABELS` order.
+pub(crate) fn statistic_values(counts: &DocumentStatistics) -> [String; 7] {
+    [
+        counts.characters, counts.characters_without_spaces, counts.hanja, counts.words, counts.lines,
+        counts.paragraphs, counts.pages,
+    ].map(|count| grouped(count as u64))
+}
+
+/// 지은이: Hangul's 회사 이름, 부서 이름, 직책 이름 and 사용자 이름 from 환경 설정, the empty ones left out.
+pub(crate) fn author_text(parts: &[&str]) -> String {
+    parts.iter().map(|part| part.trim()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// Line breaks as an edit box shows them.
+fn shown_lines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+/// The typed values, except that a field left as it was shown keeps the document's own line breaks.
+pub(crate) fn kept_or_typed(original: &[String; 5], typed: [String; 5]) -> [String; 5] {
+    let mut index = 0;
+    typed.map(|value| {
+        let before = &original[index];
+        index += 1;
+        if value == shown_lines(before) { before.clone() } else { value }
+    })
+}
+
+fn set_text(window: HWND, id: u16, value: &str) {
+    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+        let wide: Vec<u16> = value.encode_utf16().chain([0]).collect();
+        let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
+    }
+}
+
+fn text(window: HWND, id: u16) -> String {
+    let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { return String::new() };
+    let length = unsafe { GetWindowTextLengthW(control) }.max(0) as usize;
+    let mut buffer = vec![0_u16; length + 1];
+    let read = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
+    String::from_utf16_lossy(&buffer[..read])
+}
+
+fn show_tab(window: HWND, tab: usize) {
+    for (index, ids) in [GENERAL_TAB, SUMMARY_TAB, STATISTICS_TAB].into_iter().enumerate() {
+        for id in ids {
+            if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                let _ = unsafe { ShowWindow(control, if index == tab { SW_SHOW } else { SW_HIDE }) };
+            }
+        }
+    }
+    let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(window), None, true) };
+}
+
+fn fill(window: HWND, state: &State) {
+    for (row, value) in state.info.general.iter().enumerate().take(GENERAL_LABELS.len()) {
+        set_text(window, GENERAL_VALUE + row as u16, value);
+    }
+    for (id, value) in SUMMARY_FIELDS.into_iter().zip(&state.info.summary) {
+        set_text(window, id, &shown_lines(value));
+        if !state.info.editable {
+            // EM_SETREADONLY
+            if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                unsafe { SendMessageW(control, 0x00CF, Some(WPARAM(1)), None) };
+            }
+        }
+    }
+    if !state.info.editable {
+        if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(AUTHOR)) } {
+            let _ = unsafe { EnableWindow(button, false) };
+        }
+        set_text(window, SUMMARY_NOTE, "이 문서의 요약은 고칠 수 없습니다.");
+    }
+    for (row, value) in statistic_values(&state.info.statistics).iter().enumerate() {
+        set_text(window, STATISTIC_VALUE + row as u16, value);
+    }
+}
+
+unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
+    if message == WM_INITDIALOG {
+        unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
+        let Some(state) = (unsafe { (parameter.0 as *const State).as_ref() }) else { return 0 };
+        let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
+        hd::place(window, owner, &LAYOUT);
+        fill(window, state);
+        hd::set_active_tab(window, FIRST_TAB);
+        show_tab(window, FIRST_TAB);
+        return 0;
+    }
+    let Some(state) = (unsafe { (GetWindowLongPtrW(window, STATE) as *const State).as_ref() }) else { return 0 };
+    if let Some(result) = hd::handle(window, message, word, parameter) {
+        return result;
+    }
+    match message {
+        WM_CLOSE => {
+            let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = ((parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32);
+            if let Some(tab) = hd::tab_at(window, x, y).filter(|&tab| tab != state.tab.get()) {
+                state.tab.set(tab);
+                hd::set_active_tab(window, tab);
+                show_tab(window, tab);
+            }
+        }
+        WM_COMMAND => match (word.0 as u16, (word.0 >> 16) as u16) {
+            (CANCEL, 0) => {
+                let _ = unsafe { EndDialog(window, CANCEL as isize) };
+            }
+            (AUTHOR, 0) => set_text(window, SUMMARY_FIELDS[2], &state.info.author),
+            (OK, 0) => {
+                if state.info.editable {
+                    let typed = SUMMARY_FIELDS.map(|id| text(window, id));
+                    *state.chosen.borrow_mut() = Some(kept_or_typed(&state.info.summary, typed));
+                }
+                let _ = unsafe { EndDialog(window, OK as isize) };
+            }
+            _ => return 0,
+        },
+        _ => return 0,
+    }
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_control_belongs_to_one_tab_or_the_buttons() {
+        let tabs = [GENERAL_TAB, SUMMARY_TAB, STATISTICS_TAB];
+        for control in CONTROLS.iter() {
+            let pages = tabs.iter().filter(|tab| tab.contains(&control.id)).count();
+            assert!(pages == 1 || matches!(control.id, OK | CANCEL), "{} sits on {pages} tabs", control.id);
+        }
+        for id in SUMMARY_FIELDS {
+            assert!(SUMMARY_TAB.contains(&id));
+        }
+        assert!(CONTROLS.iter().all(|control| control.rect[0] + control.rect[2] <= LAYOUT.width));
+        assert!(CONTROLS.iter().all(|control| control.rect[1] + control.rect[3] <= LAYOUT.height));
+    }
+
+    #[test]
+    fn statistics_read_with_thousands_separators() {
+        let counts = DocumentStatistics {
+            characters: 12_345, characters_without_spaces: 10_000, hanja: 3, words: 2_001, lines: 400, paragraphs: 120, pages: 7,
+        };
+        assert_eq!(statistic_values(&counts), ["12,345", "10,000", "3", "2,001", "400", "120", "7"].map(str::to_owned));
+    }
+
+    #[test]
+    fn the_author_joins_the_filled_user_facts() {
+        assert_eq!(author_text(&["회사", "", " 부서 ", "홍길동"]), "회사 부서 홍길동");
+        assert_eq!(author_text(&["", ""]), "");
+        assert_eq!(shown_lines("가\n나\r\n다"), "가\r\n나\r\n다");
+    }
+
+    #[test]
+    fn untouched_fields_keep_their_line_breaks() {
+        let original = ["제목", "", "", "가\n나", "설명"].map(str::to_owned);
+        let typed = ["제목", "새 주제", "", "가\r\n나", "설명\r\n더"].map(str::to_owned);
+        assert_eq!(kept_or_typed(&original, typed), ["제목", "새 주제", "", "가\n나", "설명\r\n더"].map(str::to_owned));
+    }
+}

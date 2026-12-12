@@ -620,6 +620,12 @@ pub(crate) enum MenuCommand {
     RunKeyMacro = 2503,
     /// 스크립트 매크로 중지 (Alt+Shift+X): end the macro being recorded.
     StopKeyMacro = 2504,
+    /// 새 문서 (Alt+N): a blank document in a new Jueony window, as Hangul opens one.
+    NewWindow = 2510,
+    /// 문서 정보 (Ctrl+Q,I · Ctrl+Q,D): 일반, 문서 요약 and 문서 통계.
+    DocumentInfo = 2511,
+    /// 문서마당 (Ctrl+Alt+N): Jueony's templates and the active 업무's 기관 양식.
+    DocumentMadang = 2512,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -647,13 +653,16 @@ const FONT_ITEMS: MenuItems = &[
 
 const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("파일(&F)"), &[
-        (MenuCommand::New, w!("새 문서\tAlt+N / Ctrl+N")),
+        (MenuCommand::NewWindow, w!("새 창에 새 문서\tAlt+N")),
+        (MenuCommand::New, w!("새 문서\tCtrl+N")),
+        (MenuCommand::DocumentMadang, w!("문서마당…\tCtrl+Alt+N")),
         (MenuCommand::Open, w!("열기\tAlt+O")),
         (MenuCommand::NewTab, w!("새 문서 탭\tCtrl+T")),
         (MenuCommand::OpenInNewTab, w!("새 탭에서 열기")),
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::CurrentDocumentHistory, w!("현재 문서의 버전 이력…")),
+        (MenuCommand::DocumentInfo, w!("문서 정보…\tCtrl+Q,I")),
         (MenuCommand::SavePasswordCopy, w!("암호 사본 저장…")),
         (MenuCommand::ProtectOriginal, w!("원본에 암호 걸기…")),
         (MenuCommand::ImportDocxCopy, w!("Word 문서를 HWPX 텍스트 사본으로 가져오기…")),
@@ -1515,6 +1524,24 @@ mod tests {
             assert_eq!(unsafe { text.to_string() }.unwrap(), label);
             assert_eq!(unsafe { GetMenuItemID(popup, (at + offset) as i32) }, id);
             assert_eq!(MenuCommand::from_window_message(WPARAM(id as usize), LPARAM(0)), Some(command));
+        }
+    }
+
+    /// Hangul 2024's 새 문서 (Alt+N, new window), 문서 정보 and 문서마당 have their own ids in
+    /// 2510–2519 and advertise Hangul's keys; Ctrl+N stays on the current window's 새 문서.
+    #[test]
+    fn hangul_file_commands_advertise_hanguls_keys() {
+        for (command, id, keys) in [
+            (MenuCommand::NewWindow, Some(2510), "Alt+N"),
+            (MenuCommand::DocumentInfo, Some(2511), "Ctrl+Q,I"),
+            (MenuCommand::DocumentMadang, Some(2512), "Ctrl+Alt+N"),
+            (MenuCommand::New, None, "Ctrl+N"),
+        ] {
+            if let Some(id) = id {
+                assert_eq!(command as usize, id, "{command:?}");
+            }
+            assert_eq!(MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command));
+            assert_eq!(command_shortcut(command).as_deref(), Some(keys), "{command:?}");
         }
     }
 

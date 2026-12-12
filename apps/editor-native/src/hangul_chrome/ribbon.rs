@@ -172,7 +172,7 @@ const MACRO: &[M] = &[M::MacroLibrary, M::MacroReplace, M::BusinessTemplates];
 const SCROLL: &[M] = &[M::PreviousPage, M::NextPage];
 const PRINT: &[M] = &[M::Print, M::PrintFit, M::PrintOrdered, M::PrintTwoUp, M::PrintFourUp];
 const SAVE: &[M] = &[M::Save, M::SaveAs, M::SavePasswordCopy, M::ExportPdf];
-const NEW: &[M] = &[M::New, M::NewTab];
+const NEW: &[M] = &[M::NewWindow, M::NewTab, M::New];
 const OPEN: &[M] = &[M::Open, M::OpenInNewTab, M::ReopenPreviousTabs];
 const ALIGN: &[M] = &[M::ParagraphJustify, M::ParagraphLeft, M::ParagraphCenter, M::ParagraphRight,
     M::ParagraphDistribute, M::ParagraphSplit];

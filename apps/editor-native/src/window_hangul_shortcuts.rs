@@ -82,7 +82,7 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
             HangulAlias::Menu(MenuCommand::ParagraphBullet)
         }
         // 문서마당(Ctrl+Alt+N)과 상용구 내용 보기(Ctrl+F3): 한글 메뉴의 같은 행이 여는 창
-        (true, true, false) if key == VK_N.0 => HangulAlias::Menu(MenuCommand::BusinessTemplates),
+        (true, true, false) if key == VK_N.0 => HangulAlias::Menu(MenuCommand::DocumentMadang),
         (true, false, false) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0 => {
             HangulAlias::Menu(MenuCommand::InputHelperPhrases)
         }
@@ -210,7 +210,7 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         // 날짜/시간 형식: 형식을 고르는 날짜·시간 창
         (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::InsertCalendarStamp),
         // 문서 정보(Ctrl+Q,I와 Ctrl+Q,D): 한글 메뉴의 문서 정보 행과 같은 명령
-        (LEAD_Q, key) if key == VK_I.0 || key == VK_D.0 => ChordAction::Menu(MenuCommand::CurrentDocumentHistory),
+        (LEAD_Q, key) if key == VK_I.0 || key == VK_D.0 => ChordAction::Menu(MenuCommand::DocumentInfo),
         // 화면 확대 100%
         (LEAD_G, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0 => ChordAction::Menu(MenuCommand::ActualSize),
         (lead, key) if missing_chord(lead, key).is_some() => ChordAction::Missing(missing_chord(lead, key).unwrap_or_default()),
@@ -842,7 +842,7 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_K, VK_S.0), menu(MenuCommand::HideContents));
         assert_eq!(chord_action(LEAD_K, VK_I.0), menu(MenuCommand::IndexMark));
         assert_eq!(chord_action(LEAD_K, VK_F.0), menu(MenuCommand::InsertCalendarStamp));
-        assert_eq!(chord_action(LEAD_Q, VK_I.0), menu(MenuCommand::CurrentDocumentHistory));
+        assert_eq!(chord_action(LEAD_Q, VK_I.0), menu(MenuCommand::DocumentInfo));
         // Documented chords Jueony lacks are taken, so their second key is never typed as text.
         use windows::Win32::UI::Input::KeyboardAndMouse::{VK_1, VK_C, VK_K, VK_M, VK_Z};
         assert_eq!(chord_action(LEAD_K, VK_C.0), Some(ChordAction::Missing("날짜/시간 코드")));
@@ -868,13 +868,13 @@ mod key_tests {
         assert_eq!(hangul_alias(WM_KEYDOWN, VK_INSERT.0, true, false, false), None, "Ctrl+Insert stays copy");
         assert_eq!(hangul_alias(system, VK_UP.0, false, true, true), Some(HangulAlias::MoveParagraph(false)));
         assert_eq!(hangul_alias(system, VK_DOWN.0, false, true, true), Some(HangulAlias::MoveParagraph(true)));
-        assert_eq!(chord_action(LEAD_Q, VK_D.0), menu(MenuCommand::CurrentDocumentHistory));
+        assert_eq!(chord_action(LEAD_Q, VK_D.0), menu(MenuCommand::DocumentInfo));
         // Ctrl+Q,F·A·L stay with the find prefix.
         for find in [VK_F.0, VK_A.0, VK_L.0] {
             assert_eq!(chord_action(LEAD_Q, find), None);
         }
         let down = WM_KEYDOWN;
-        assert_eq!(hangul_alias(down, VK_N.0, true, true, false), Some(HangulAlias::Menu(MenuCommand::BusinessTemplates)));
+        assert_eq!(hangul_alias(down, VK_N.0, true, true, false), Some(HangulAlias::Menu(MenuCommand::DocumentMadang)));
         assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0, true, false, false),
             Some(HangulAlias::Menu(MenuCommand::InputHelperPhrases)));
         assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0, false, false, false), None,

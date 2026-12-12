@@ -3044,6 +3044,14 @@ impl DocumentEngine for RhwpWrap {
         document.set_linked_document(path).map(|applied| applied.changed).map_err(edit_error)
     }
 
+    fn document_summary(&self, document: &Document) -> Result<([String; 5], bool), DocumentError> {
+        document.document_summary().map(|summary| (summary.values, summary.editable)).ok_or(DocumentError::Unsupported)
+    }
+
+    fn set_document_summary(&self, document: &mut Document, values: &[String; 5]) -> Result<bool, DocumentError> {
+        document.set_document_summary(values).map(|applied| applied.changed).map_err(edit_error)
+    }
+
     fn body_hyperlinks(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
         let paragraph = engine_position(TextPosition { paragraph, byte: 0 }).paragraph;
         Ok(document.body_hyperlinks(paragraph))

@@ -21,6 +21,7 @@ mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, FormSourceParagraph, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::DocumentSummary;
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -4582,6 +4583,18 @@ impl Document {
     /// link in `linkinfo`, HWP in its `_LinkDoc` stream, as Hangul 2024 reads them.
     pub fn set_linked_document(&mut self, path: Option<&str>) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_linked_document(path)
+    }
+
+    /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드 and 설명, and whether they can change;
+    /// `None` when the summary storage cannot be read.
+    pub fn document_summary(&self) -> Option<DocumentSummary> {
+        self.inner.document_summary()
+    }
+
+    /// Replaces 제목, 주제, 지은이, 키워드 and 설명 as one undo step, in HWP's summary stream and
+    /// HWPX's `content.hpf` alike.
+    pub fn set_document_summary(&mut self, values: &[String; 5]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_document_summary(values)
     }
 
     /// Gives linked text at `ranges` the look `colour`, an underline or none, and `shade` or

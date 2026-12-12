@@ -1333,6 +1333,15 @@ impl Host {
         self.editing.set_linked_document(doc, version, path)
     }
 
+    pub(crate) fn document_summary(&self, version: DocumentVersion) -> Result<([String; 5], bool), DocumentError> {
+        self.engine().document_summary(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn set_document_summary(&mut self, version: DocumentVersion, values: &[String; 5]) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_document_summary(doc, version, values)
+    }
+
     pub(crate) fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
         self.engine().body_hyperlinks(self.current_document(version)?.engine_document(), paragraph)
     }

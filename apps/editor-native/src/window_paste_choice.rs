@@ -26,6 +26,8 @@ impl WindowState {
             ready = self.formatting_target_matches(preview, &target) && preview.can_paste_choice();
         });
         if !ready { return; }
+        // Hangul opens no 골라 붙이기 over an empty clipboard. Only the format count is read.
+        if !paste_choice_opens(clipboard_format_count()) { return; }
 
         let initial = match paste_choice_clipboard(hwnd) {
             Ok(text) => text.unwrap_or_default(),
@@ -49,6 +51,26 @@ impl WindowState {
     }
 }
 
+/// Whether 골라 붙이기 opens over a clipboard holding `formats` formats.
+pub(super) fn paste_choice_opens(formats: i32) -> bool {
+    formats > 0
+}
+
+/// How many formats the clipboard holds; the clipboard is neither opened nor changed.
+#[cfg(not(test))]
+fn clipboard_format_count() -> i32 {
+    unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() }
+}
+
+/// A test clipboard holds a format exactly when a synthetic text is set.
+#[cfg(test)]
+fn clipboard_format_count() -> i32 {
+    let synthetic = SYNTHETIC_PASTE_CHOICE.take();
+    let count = i32::from(synthetic.is_some());
+    SYNTHETIC_PASTE_CHOICE.set(synthetic);
+    count
+}
+
 #[cfg(not(test))]
 fn paste_choice_clipboard(hwnd: HWND) -> Result<Option<String>, crate::clipboard::ClipboardError> {
     use crate::clipboard::{TextClipboard, WindowsClipboard};
@@ -69,3 +91,18 @@ thread_local! {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_paste_choice_test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod empty_clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_clipboard_opens_no_paste_choice() {
+        assert!(!paste_choice_opens(0));
+        assert!(paste_choice_opens(1));
+        assert_eq!(clipboard_format_count(), 0, "no synthetic text");
+        SYNTHETIC_PASTE_CHOICE.set(Some(Ok(Some("글자".into()))));
+        assert_eq!(clipboard_format_count(), 1);
+        assert_eq!(paste_choice_clipboard(HWND::default()), Ok(Some("글자".into())), "counting leaves the text");
+    }
+}

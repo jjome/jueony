@@ -102,6 +102,12 @@ pub(crate) trait DocumentReads: DocumentEngine {
     #[cfg(windows)]
     fn body_line_range(&self, document: &Self::Document, page: u32, at: TextPosition) -> Option<std::ops::Range<usize>>;
 
+    /// Unrounded width in DIPs from a body paragraph's first-line start to `at` on that line.
+    #[cfg(windows)]
+    fn first_line_advance(&self, _document: &Self::Document, _page: u32, _at: TextPosition) -> Option<f64> {
+        None
+    }
+
     /// The visible source line and its wrapped trailing caret, when the layout verifies it.
     #[cfg(windows)]
     fn visible_body_line_end(

@@ -9,6 +9,12 @@ const MEASURE_LIMIT: i32 = 999 * 200;
 const PICTURE_NUDGE_MIN: u32 = 283;
 const PICTURE_NUDGE_MAX: u32 = 283_465;
 
+/// 첫 줄 글자 폭(DIP)을 문단 거리 단위로. 1~`MEASURE_LIMIT`만 받는다.
+fn hanging_indent_units(width: f64) -> Option<i32> {
+    let units = (width * UNITS_PER_DIP).round();
+    (units >= 1.0 && units <= f64::from(MEASURE_LIMIT)).then_some(units as i32)
+}
+
 impl Preview {
     pub(crate) fn can_insert_column_break(&self) -> bool {
         self.page_break_position().is_ok_and(|(version, at)| self.editor.can_insert_column_break(version, at))
@@ -152,26 +158,50 @@ impl Preview {
         if start.page_index != caret.page_index || (start.y - caret.y).abs() > 0.5 || caret.x <= start.x {
             return None;
         }
-        let units = ((caret.x - start.x) * UNITS_PER_DIP).round();
-        (units >= 1.0 && units <= f64::from(MEASURE_LIMIT)).then_some(units as i32)
+        // Caret rectangles round x to 0.1 DIP (15 units here); the layout's own glyph positions
+        // give the width Hangul stores (12-13: "가나다 " -6832, the rounded carets -6825).
+        let width = self.editor.first_line_advance(self.version, caret.page_index, self.caret)
+            .filter(|width| (width - (caret.x - start.x)).abs() <= 0.1)
+            .unwrap_or(caret.x - start.x);
+        hanging_indent_units(width)
     }
 
-    /// 커서 위치 이력의 본문 위치로 캐럿을 옮긴다. 옮긴 캐럿의 화면 위치를 돌려준다.
-    pub(crate) fn move_body_caret_to(&mut self, target: TextPosition) -> Option<BodyCaretRect> {
-        if self.cell_focus.is_some() || self.cell_view_active() || self.has_read_only_body_span()
+    /// 커서 위치 이력의 본문·표 셀 위치로 캐럿을 옮긴다. 옮긴 캐럿의 화면 위치를 돌려준다.
+    /// 문서가 바뀌어 없는 자리면 `None`이다.
+    pub(crate) fn move_caret_to_story(&mut self, target: jueony_editor_native::StoryPosition) -> Option<BodyCaretRect> {
+        if self.cell_view_active() || self.has_read_only_body_span()
             || self.has_read_only_direct_objects() || self.pending_high_surrogate.is_some()
         {
             return None;
         }
-        let text = self.editor.paragraph(self.version, target.paragraph).ok()?;
-        if !text.is_char_boundary(target.byte) {
-            return None;
-        }
-        let destination = self.editor.caret_rect(self.version, target).ok()?;
-        self.set_body_selection(target, target, true)?;
+        let destination = match target.paragraph {
+            DocumentSourceLocation::Body(paragraph) => {
+                let target = TextPosition { paragraph, byte: target.byte };
+                let text = self.editor.paragraph(self.version, paragraph).ok()?;
+                if !text.is_char_boundary(target.byte) {
+                    return None;
+                }
+                let destination = self.editor.caret_rect(self.version, target).ok()?;
+                self.set_body_selection(target, target, true)?;
+                destination
+            }
+            DocumentSourceLocation::Cell(paragraph) => {
+                let target = CellTextPosition { paragraph, byte: target.byte };
+                let text = self.editor.cell_paragraph(self.version, paragraph).ok()?;
+                if !text.is_char_boundary(target.byte) {
+                    return None;
+                }
+                self.focus_direct_cell_caret(target).ok()?
+            }
+        };
         self.block_selection = None;
         self.clear_wrapped_line_end();
         Some(destination)
+    }
+
+    /// 판 `since` 뒤의 본문·셀 글자 변경(커서 위치 이력이 기록한 자리를 옮길 때 쓴다).
+    pub(crate) fn text_changes_since(&self, since: DocumentVersion) -> Vec<jueony_editor_native::TextChange> {
+        self.editor.text_changes_since(since)
     }
 
     pub(crate) fn can_nudge_selected_picture(&self) -> bool {
@@ -229,14 +259,22 @@ impl Preview {
         Ok(true)
     }
 
-    /// 커서 위치 이력이 기록할 현재 본문 캐럿. 표·개체·읽기 선택에서는 `None`.
-    pub(crate) fn body_caret_mark(&self) -> Option<(DocumentVersion, TextPosition)> {
-        if self.cell_focus.is_some() || self.cell_view_active() || self.has_read_only_body_span()
-            || self.has_read_only_direct_objects()
-        {
+    /// 커서 위치 이력이 기록할 현재 캐럿(본문 또는 표 셀)과 블록이 있는지. 셀 보기·개체·읽기
+    /// 선택에서는 `None`.
+    pub(crate) fn caret_history_mark(&self) -> Option<(DocumentVersion, jueony_editor_native::StoryPosition, bool)> {
+        if self.cell_view_active() || self.has_read_only_body_span() || self.has_read_only_direct_objects() {
             return None;
         }
-        Some((self.version, self.caret))
+        if let Some(cell) = self.cell_focus {
+            let position = jueony_editor_native::StoryPosition {
+                paragraph: DocumentSourceLocation::Cell(cell.caret.paragraph), byte: cell.caret.byte,
+            };
+            return Some((self.version, position, cell.anchor.is_some_and(|anchor| anchor != cell.caret.byte)));
+        }
+        let position = jueony_editor_native::StoryPosition {
+            paragraph: DocumentSourceLocation::Body(self.caret.paragraph), byte: self.caret.byte,
+        };
+        Some((self.version, position, self.selection.anchor().is_some_and(|anchor| anchor != self.caret)))
     }
 }
 
@@ -249,5 +287,47 @@ mod tests {
         // 1pt는 200단위, 1DIP는 0.75pt이다.
         assert_eq!(UNITS_PER_DIP, 200.0 * 0.75);
         assert_eq!(MEASURE_LIMIT, 199_800);
+    }
+
+    #[test]
+    fn n021_quick_hanging_indent_stores_the_width_hangul_stores() {
+        // 한글 2024(12-13): 기본 함초롬바탕 10pt 문단의 "가나다 " 뒤에서 Shift+Tab을 누르면 첫 줄 -6832
+        // (972 × 3 + 500 HWPUNIT). 0.1 DIP로 반올림한 캐럿 좌표로 재면 -6825였다.
+        let mut preview = super::Preview::new().unwrap();
+        for unit in "가나다 라마바".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let paragraph = preview.caret.paragraph;
+        let at = jueony_editor_native::StoryPosition {
+            paragraph: jueony_editor_native::DocumentSourceLocation::Body(paragraph), byte: "가나다 ".len(),
+        };
+        assert!(preview.move_caret_to_story(at).is_some());
+        assert_eq!(preview.quick_hanging_indent_offset(), Some(6832));
+        preview.quick_hanging_indent();
+        let geometry = preview.editor.paragraph_geometry(preview.version, paragraph).unwrap();
+        assert_eq!(geometry.indent, -6832);
+    }
+
+    #[test]
+    fn n021_caret_history_moves_between_body_and_cells() {
+        let mut preview = super::Preview::new().unwrap();
+        for unit in "가나다".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let paragraph = preview.caret.paragraph;
+        let body = jueony_editor_native::StoryPosition {
+            paragraph: jueony_editor_native::DocumentSourceLocation::Body(paragraph), byte: 3,
+        };
+        assert!(preview.move_caret_to_story(body).is_some());
+        let (_, position, block) = preview.caret_history_mark().unwrap();
+        assert_eq!((position, block), (body, false));
+        // 없는 자리(글자 가운데, 없는 문단)로는 옮기지 않는다.
+        assert!(preview.move_caret_to_story(jueony_editor_native::StoryPosition { byte: 1, ..body }).is_none());
+        let missing = jueony_editor_native::Paragraph { index: 9, ..paragraph };
+        let missing = jueony_editor_native::StoryPosition {
+            paragraph: jueony_editor_native::DocumentSourceLocation::Body(missing), byte: 0,
+        };
+        assert!(preview.move_caret_to_story(missing).is_none());
+        assert_eq!(preview.caret_history_mark().unwrap().1, body);
     }
 }

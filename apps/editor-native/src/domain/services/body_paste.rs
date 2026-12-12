@@ -58,9 +58,19 @@ impl<E: DocumentEngine> Editing<E> {
         }
         let normalized = clipboard.replace("\r\n", "\n").replace('\r', "\n");
         let paragraphs: Vec<_> = normalized.split('\n').collect();
+        let before = document.version();
+        let removed_breaks_first = start.paragraph != end.paragraph
+            && self.paragraph(document, start.paragraph)?.len() == start.byte;
         let (version, caret) = self.record_optional_change(document, |engine, document| {
             engine.paste_body(document, start, end, &paragraphs)
         })?;
+        let at = |position: TextPosition| crate::StoryPosition {
+            paragraph: crate::DocumentSourceLocation::Body(position.paragraph), byte: position.byte,
+        };
+        document.describe_edit(before, vec![crate::TextChange {
+            start: at(start), removed_end: at(end), inserted_end: at(caret), removed_breaks_first,
+            inserted_breaks_first: paragraphs.len() > 1 && paragraphs[0].is_empty(),
+        }]);
         Ok(EditReceipt { version, caret })
     }
 }

@@ -37,14 +37,26 @@ mod gallery_before_save;
 
 const MAX_BODY_MATCHES: usize = 4096;
 
+/// What typing `request` into a cell paragraph whose text is `text` changes, if anything.
+fn cell_text_change(text: &str, request: &ReplaceCellText<'_>) -> Option<crate::TextChange> {
+    (text.get(request.range.bytes.clone()) != Some(request.replacement)).then(|| crate::TextChange::in_paragraph(
+        DocumentSourceLocation::Cell(request.range.paragraph), request.range.bytes.clone(), request.replacement.len(),
+    ))
+}
+
 pub(crate) struct Editing<E> {
     engine: E,
 }
+
+/// How many revisions' text changes a document keeps for caret history (Ctrl+=).
+const TEXT_CHANGE_LIMIT: usize = 256;
 
 pub(crate) struct OpenDocument<D, C> {
     document: D,
     version: DocumentVersion,
     history: History<C>,
+    /// The text changes known for recent revisions, oldest first, by the revision they made.
+    text_changes: std::collections::VecDeque<(u64, Vec<crate::TextChange>)>,
     #[cfg(windows)]
     content_read_only: bool,
     #[cfg(windows)]
@@ -82,6 +94,35 @@ impl<D, C> OpenDocument<D, C> {
     }
 
     pub(crate) fn document(&self) -> &D { &self.document }
+
+    /// Records what the edit from `before` to the current revision did to the text. Nothing is
+    /// recorded when the edit changed nothing.
+    pub(crate) fn describe_edit(&mut self, before: DocumentVersion, changes: Vec<crate::TextChange>) {
+        if self.version == before || changes.is_empty() {
+            return;
+        }
+        self.history.describe_last_edit(changes.clone());
+        self.push_text_changes(changes);
+    }
+
+    fn push_text_changes(&mut self, changes: Vec<crate::TextChange>) {
+        if self.text_changes.len() == TEXT_CHANGE_LIMIT {
+            self.text_changes.pop_front();
+        }
+        self.text_changes.push_back((self.version.revision, changes));
+    }
+
+    /// The known text changes after `since`, in the order they were made. Revisions whose
+    /// changes are unknown (formatting, objects, older than the kept ones) add nothing.
+    pub(crate) fn text_changes_since(&self, since: DocumentVersion) -> Vec<crate::TextChange> {
+        if since.document != self.version.document {
+            return Vec::new();
+        }
+        self.text_changes.iter()
+            .filter(|(revision, _)| *revision > since.revision && *revision <= self.version.revision)
+            .flat_map(|(_, changes)| changes.iter().copied())
+            .collect()
+    }
 
     pub(crate) fn version(&self) -> DocumentVersion {
         self.version
@@ -700,6 +741,7 @@ impl<E: DocumentEngine> Editing<E> {
             document,
             version: DocumentVersion::initial(id),
             history: History::new(),
+            text_changes: std::collections::VecDeque::new(),
             #[cfg(windows)]
             content_read_only: false,
             #[cfg(windows)]
@@ -716,6 +758,7 @@ impl<E: DocumentEngine> Editing<E> {
             document: self.engine.open(bytes)?,
             version: DocumentVersion::initial(id),
             history: History::new(),
+            text_changes: std::collections::VecDeque::new(),
             #[cfg(windows)]
             content_read_only: false,
             #[cfg(windows)]
@@ -812,11 +855,17 @@ impl<E: DocumentEngine> Editing<E> {
             let next = self.replace_batch(document, version, requests)?;
             return Ok(BodyReplacementReceipt { version: next, replaced: if next == version { 0 } else { replaced } });
         }
-        let (version, replaced) = self.record_optional_change(document, |engine, document| {
+        let (next, replaced) = self.record_optional_change(document, |engine, document| {
             let count = engine.replace_body_ranges(document, &found.ranges, replacement)?;
             Ok((count, count != 0))
         })?;
-        Ok(BodyReplacementReceipt { version, replaced })
+        if replaced == found.ranges.len() {
+            // The matches are in document order and do not overlap: describe them last first.
+            document.describe_edit(version, found.ranges.iter().rev().map(|range| crate::TextChange::in_paragraph(
+                DocumentSourceLocation::Body(range.paragraph), range.bytes.clone(), replacement.len(),
+            )).collect());
+        }
+        Ok(BodyReplacementReceipt { version: next, replaced })
     }
 
     pub(crate) fn replace(
@@ -837,9 +886,14 @@ impl<E: DocumentEngine> Editing<E> {
         let next = document.version().next().ok_or(DocumentError::RevisionExhausted)?;
         #[cfg(windows)]
         let _policy = document.hold_edit_policy()?;
+        let before = document.version;
+        let change = crate::TextChange::in_paragraph(
+            DocumentSourceLocation::Body(request.range.paragraph), request.range.bytes.clone(), request.replacement.len(),
+        );
         let previous = self.engine.replace_with_checkpoint(&mut document.document, request.range, request.replacement)?;
         document.history.record_edit(previous);
         document.version = next;
+        document.describe_edit(before, vec![change]);
         Ok(next)
     }
 
@@ -891,6 +945,10 @@ impl<E: DocumentEngine> Editing<E> {
         #[cfg(windows)]
         let _policy = document.hold_edit_policy()?;
         let previous = self.engine.checkpoint(&mut document.document)?;
+        // Right-to-left, as applied: each change leaves the offsets before it as they were.
+        let described: Vec<_> = changes.iter().rev().map(|request| crate::TextChange::in_paragraph(
+            DocumentSourceLocation::Body(request.range.paragraph), request.range.bytes.clone(), request.replacement.len(),
+        )).collect();
         // Right-to-left keeps the remaining UTF-8 offsets anchored to the reviewed revision.
         for request in changes.into_iter().rev() {
             if let Err(error) = self.engine.replace(&mut document.document, request.range, request.replacement) {
@@ -907,6 +965,7 @@ impl<E: DocumentEngine> Editing<E> {
         };
         document.history.record_edit(previous);
         document.version = next;
+        document.describe_edit(version, described);
         Ok((next, Some(projection)))
     }
 
@@ -1118,9 +1177,15 @@ impl<E: DocumentEngine> Editing<E> {
         if !self.paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
             return Err(DocumentError::InvalidRange);
         }
+        let before = document.version();
         let (version, caret) = self.record_change(document, |engine, document| {
             engine.split_paragraph(document, at)
         })?;
+        let at = crate::StoryPosition { paragraph: DocumentSourceLocation::Body(at.paragraph), byte: at.byte };
+        let next = crate::StoryPosition { paragraph: DocumentSourceLocation::Body(caret.paragraph), byte: caret.byte };
+        document.describe_edit(before, vec![crate::TextChange {
+            start: at, removed_end: at, inserted_end: next, removed_breaks_first: false, inserted_breaks_first: true,
+        }]);
         Ok(EditReceipt { version, caret })
     }
 
@@ -1188,9 +1253,17 @@ impl<E: DocumentEngine> Editing<E> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
+        let before = document.version();
+        let length = self.paragraph(document, first)?.len();
         let (version, caret) = self.record_change(document, |engine, document| {
             engine.join_paragraphs(document, first)
         })?;
+        let joined = crate::StoryPosition { paragraph: DocumentSourceLocation::Body(first), byte: length };
+        let next = Paragraph { index: first.index + 1, ..first };
+        document.describe_edit(before, vec![crate::TextChange {
+            start: joined, removed_end: crate::StoryPosition { paragraph: DocumentSourceLocation::Body(next), byte: 0 },
+            inserted_end: joined, removed_breaks_first: true, inserted_breaks_first: false,
+        }]);
         Ok(EditReceipt { version, caret })
     }
 
@@ -3243,10 +3316,12 @@ impl<E: DocumentEngine> Editing<E> {
         if text.get(request.range.bytes.clone()).is_none() {
             return Err(DocumentError::InvalidRange);
         }
-
+        let before = document.version();
+        let change = cell_text_change(text, &request);
         let (version, caret) = self.record_optional_change(document, |engine, document| {
             engine.replace_cell_text(document, request.range, request.replacement)
         })?;
+        document.describe_edit(before, change.into_iter().collect());
         Ok(CellEditReceipt { version, caret })
     }
 
@@ -3266,11 +3341,14 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::InvalidRange);
         }
         let input = request.range.paragraph;
+        let before = document.version();
+        let change = cell_text_change(text, &request);
         let (version, caret) = self.record_optional_change(document, |engine, document| {
             let (caret, changed) = engine.replace_cell_text(document, request.range, request.replacement)?;
             let refreshed = changed && engine.refresh_formulas_reading(document, input).unwrap_or(false);
             Ok((caret, changed || refreshed))
         })?;
+        document.describe_edit(before, change.into_iter().collect());
         Ok(CellEditReceipt { version, caret })
     }
 
@@ -3343,8 +3421,16 @@ impl<E: DocumentEngine> Editing<E> {
         let _policy = document.hold_edit_policy()?;
         let previous = self.engine.checkpoint(&mut document.document)?;
         self.engine.restore(&mut document.document, target)?;
-        document.history.record_restore(direction, previous);
+        let changes = document.history.record_restore(direction, previous);
         document.version = next;
+        // 한글 2024: undo moves recorded caret positions back with the text.
+        let changes = match direction {
+            Direction::Undo => changes.into_iter().rev().map(crate::TextChange::inverse).collect(),
+            Direction::Redo => changes,
+        };
+        if !changes.is_empty() {
+            document.push_text_changes(changes);
+        }
         Ok(next)
     }
 

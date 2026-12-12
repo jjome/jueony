@@ -1,3 +1,4 @@
+use ::rhwp::renderer::layout::{EmbeddedTextMeasurer, TextMeasurer};
 use super::{page_rect, structurally_editable_paragraph, EngineDocument, RenderNode, RenderNodeType};
 use crate::{CaretRect, Rect, TextPosition};
 use std::ops::Range;
@@ -85,6 +86,48 @@ impl EngineDocument {
         Some((target, range.start, affinity))
     }
 
+    /// The unrounded distance in DIPs from the start of a body paragraph's first line to `at`
+    /// on that line. The engine's caret rectangles round x to 0.1 DIP (7.5 HWPUNIT), while
+    /// Hangul 2024's 빠른 내어쓰기 (Shift+Tab) keeps this width in whole HWPUNITs. `None` when the
+    /// line holds anything but plain horizontal text runs of the paragraph from its start.
+    pub(crate) fn first_line_advance(&self, page: u32, at: TextPosition) -> Option<f64> {
+        let paragraph = structurally_editable_paragraph(&self.core, at.paragraph).ok()?;
+        let source = paragraph.text.as_str();
+        let scalar = source.get(..at.byte)?.chars().count();
+        let tree = self.core.reuse_cached_page_render_tree(page).ok()?;
+        let line = first_text_line(&tree.root, at)?;
+        let mut origin = None;
+        for child in line.children.iter().filter(|node| visible(node)) {
+            let RenderNodeType::TextRun(run) = &child.node_type else { return None; };
+            if run.section_index != Some(at.paragraph.section) || run.para_index != Some(at.paragraph.paragraph)
+                || run.cell_context.is_some() || run.rotation != 0.0 || run.is_vertical || run.char_overlap.is_some()
+                || run.display_or_text() != run.text || !child.bbox.x.is_finite()
+            {
+                return None;
+            }
+            let start = run.char_start?;
+            let count = run.text.chars().count();
+            if origin.is_none() && start != 0 {
+                return None;
+            }
+            let origin = *origin.get_or_insert(child.bbox.x);
+            if !source.chars().skip(start).take(count).eq(run.text.chars()) {
+                return None;
+            }
+            if (start..=start + count).contains(&scalar) {
+                let local = scalar - start;
+                let advance = match &run.layout_positions {
+                    Some(positions) if positions.len() == count + 1 => positions[local],
+                    Some(_) => return None,
+                    None => *EmbeddedTextMeasurer.compute_char_positions(&run.text, &run.style).get(local)?,
+                };
+                let width = child.bbox.x + advance - origin;
+                return width.is_finite().then_some(width);
+            }
+        }
+        None
+    }
+
     fn visible_body_line(&self, page: u32, at: TextPosition) -> Option<VisibleBodyLine> {
         let paragraph = structurally_editable_paragraph(&self.core, at.paragraph).ok()?;
         let source = paragraph.text.as_str();
@@ -101,6 +144,23 @@ impl EngineDocument {
 
 fn visible(node: &RenderNode) -> bool {
     node.visible && !node.editor_only
+}
+
+/// The first line (line index 0) of `at`'s body paragraph anywhere on the page.
+fn first_text_line(node: &RenderNode, at: TextPosition) -> Option<&RenderNode> {
+    if !visible(node) {
+        return None;
+    }
+    if let RenderNodeType::TextLine(line) = &node.node_type {
+        // A cell's lines carry the cell paragraph's index: they are known by their runs' cell context.
+        let in_cell = node.children.iter().any(|child| {
+            matches!(&child.node_type, RenderNodeType::TextRun(run) if run.cell_context.is_some())
+        });
+        let owned = line.section_index == Some(at.paragraph.section) && line.para_index == Some(at.paragraph.paragraph)
+            && line.line_index == Some(0) && line.caption_owner.is_none() && !in_cell;
+        return if owned { Some(node) } else { None };
+    }
+    node.children.iter().find_map(|child| first_text_line(child, at))
 }
 
 const TOLERANCE: f64 = 0.01;
@@ -248,6 +308,27 @@ mod tests {
             let body = root.children.iter_mut().find(|node| matches!(node.node_type, RenderNodeType::Body { .. })).unwrap();
             body.node_type = RenderNodeType::FootnoteArea;
             assert!(projected_body_line(&root, &text, at(inside)).is_none(), "identical tags inside footnote");
+        }
+    }
+
+    #[test]
+    fn first_line_advance_is_the_unrounded_layout_width() {
+        // Hangul 2024 (12-13): Shift+Tab after "가나다 " in the default 함초롬바탕 10pt stores a
+        // first line of -6832/14400 inch, 3 × 972 + 500 HWPUNIT. Caret rectangles say 45.5 DIP.
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let at = |byte| TextPosition { paragraph, byte };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut seed = new_document(NewDocument::default()).unwrap();
+            seed.paste_body(at(0), at(0), &["가나다 라마바"]).unwrap();
+            let document = open_document(&seed.encode(format).unwrap()).unwrap();
+            let caret = |byte| document.inner.caret_rect(at(byte)).unwrap();
+            let width = document.first_line_advance(0, at("가나다 ".len())).unwrap();
+            assert!((width * 75.0 - 3416.0).abs() < 1e-6, "{format:?}: {}", width * 75.0);
+            assert!((caret("가나다 ".len()).x - caret(0).x - width).abs() <= 0.1, "{format:?}");
+            assert_eq!(document.first_line_advance(0, at(0)), Some(0.0), "{format:?}");
+            let whole = document.first_line_advance(0, at("가나다 라마바".len())).unwrap();
+            assert!((whole * 75.0 - (6.0 * 972.0 + 500.0)).abs() < 1e-6, "{format:?}: {}", whole * 75.0);
+            assert_eq!(document.first_line_advance(0, at(1)), None, "{format:?}: inside a character");
         }
     }
 }

@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_F1, VK_F2, VK_F4, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F12, VK_G, VK_I, VK_INSERT, VK_J, VK_K, VK_L, VK_LCONTROL, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
-use jueony_editor_native::DocumentId;
+use jueony_editor_native::{DocumentId, StoryPosition, TextChange};
 use jueony_editor_native::floating_picture_editing::FloatingPictureEdit;
 
 const CHORD_MS: u32 = 500;
@@ -308,43 +308,103 @@ pub(super) fn cancel_hangul_chord() {
     HANGUL_CHORD.set(None);
 }
 
-/// 커서 위치 이력의 한 지점.
+/// 커서 위치 이력의 한 지점: 본문 또는 표 셀 문단의 자리.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct CaretMark {
     owner: isize,
     document: DocumentId,
-    position: TextPosition,
+    position: StoryPosition,
+}
+
+/// 메시지를 처리하기 전에 본 캐럿: 그 문서의 판과 블록이 있었는지.
+#[derive(Clone, Copy, Debug)]
+struct ObservedCaret {
+    mark: CaretMark,
+    version: DocumentVersion,
+    block: bool,
 }
 
 /// 한글의 이전·다음 커서 위치(B039). 한글 2024처럼(12-13 실제 키로 측정) 캐럿이 바뀔 때마다
-/// 바뀌기 전 자리를 기록한다: 한 글자·한 줄 이동, 글자 입력, 줄 처음·끝, 블록을 넓히는 이동도
-/// 하나씩 쌓이고, Ctrl+=는 그 자리를 하나씩 되짚는다.
+/// 바뀌기 전 자리를 기록한다: 한 글자·한 줄 이동, 글자 입력, 줄 처음·끝, 블록을 넓히는 이동,
+/// 표 셀 안의 자리도 하나씩 쌓이고, Ctrl+=는 그 자리를 하나씩 되짚는다. 기록한 자리는 글자를
+/// 넣고 지우고 문단을 나누고 붙이고 되돌릴 때 글과 함께 옮겨진다(`TextChange::map`).
 #[derive(Default)]
 pub(super) struct CaretHistory {
     last: Option<CaretMark>,
+    /// `last`에 블록이 있었는지.
+    last_block: bool,
     back: Vec<CaretMark>,
     forward: Vec<CaretMark>,
+    /// 문서마다 기록한 자리를 어느 판까지 옮겨 두었는지.
+    seen: Vec<DocumentVersion>,
+    /// 앞 메시지가 블록 없는 Delete(`true`)나 Backspace(`false`)였는지.
+    deleting: Option<bool>,
 }
 
 /// 한글 2024는 앞 자리를 127개까지 되짚는다(12-13: → 150번 뒤 Ctrl+=가 127번째에서 멈춤).
 const CARET_HISTORY_LIMIT: usize = 127;
 
 impl CaretHistory {
-    /// 메시지를 처리하기 전의 캐럿을 본다. 앞 메시지가 캐럿을 옮겼으면(거리와 상관없이) 옮기기 전 위치를 쌓는다.
-    fn observe(&mut self, current: Option<CaretMark>) {
+    /// 메시지를 처리하기 전의 캐럿을 본다. 기록한 자리를 앞 메시지의 편집에 맞춰 옮긴 뒤, 앞 메시지가
+    /// 캐럿을 옮겼으면(거리와 상관없이) 옮기기 전 위치를 쌓는다. `changes_since`는 그 문서가 어느
+    /// 판 뒤에 받은 글자 변경을 돌려준다.
+    fn observe(&mut self, current: Option<ObservedCaret>, changes_since: impl FnOnce(DocumentVersion) -> Vec<TextChange>) {
+        let deleting = self.deleting.take();
         let Some(current) = current else { return };
-        if let Some(last) = self.last.filter(|last| {
-            last.owner == current.owner && last.document == current.document && last.position != current.position
-        }) {
-            if self.back.last() != Some(&last) {
+        let document = current.mark.document;
+        let changes = match self.seen.iter().position(|seen| seen.document == document) {
+            Some(index) if self.seen[index] == current.version => Vec::new(),
+            Some(index) => changes_since(std::mem::replace(&mut self.seen[index], current.version)),
+            None => {
+                self.seen.push(current.version);
+                Vec::new()
+            }
+        };
+        self.follow(document, &changes);
+        if let Some(last) = self.last.filter(|last| last.owner == current.mark.owner && last.document == document) {
+            let repeat = if last.position != current.mark.position {
+                1
+            } else {
+                // 한글 2024는 블록 없이 Delete·Backspace로 지운 자리를 두 번 기록한다(Delete로 문단을
+                // 붙이면 네 번). 그래서 지운 뒤 처음 두 번의 Ctrl+=는 그 자리에 머문다.
+                match (deleting, changes.as_slice()) {
+                    (Some(forward), [change]) if !self.last_block && change.inserted_end == change.start
+                        && change.removed_end != change.start && change.start == last.position =>
+                    {
+                        if forward && change.removed_breaks_first { 4 } else { 2 }
+                    }
+                    _ => 0,
+                }
+            };
+            for _ in 0..repeat {
                 self.back.push(last);
                 if self.back.len() > CARET_HISTORY_LIMIT {
                     self.back.remove(0);
                 }
             }
-            self.forward.clear();
+            if repeat != 0 {
+                self.forward.clear();
+            }
         }
-        self.last = Some(current);
+        self.last = Some(current.mark);
+        self.last_block = current.block;
+    }
+
+    /// 이번 메시지가 블록 없이 글자를 지우는 Delete·Backspace인지 적어 둔다. 다음 `observe`가 쓴다.
+    fn note_key(&mut self, deleting: Option<bool>) {
+        self.deleting = deleting;
+    }
+
+    /// 같은 문서의 기록한 자리를 글자 변경에 맞춰 옮긴다.
+    fn follow(&mut self, document: DocumentId, changes: &[TextChange]) {
+        if changes.is_empty() {
+            return;
+        }
+        for mark in self.back.iter_mut().chain(self.forward.iter_mut()).chain(self.last.iter_mut()) {
+            if mark.document == document {
+                mark.position = changes.iter().fold(mark.position, |position, change| change.map(position));
+            }
+        }
     }
 
     /// 같은 창·문서의 이전(`back`) 또는 다음 위치를 꺼내고 현재 위치를 반대쪽에 쌓는다.
@@ -354,6 +414,7 @@ impl CaretHistory {
         let target = from.remove(index);
         to.push(current);
         self.last = Some(target);
+        self.last_block = false;
         Some(target)
     }
 
@@ -375,8 +436,7 @@ impl WindowState {
     /// 메시지 루프가 다른 키 처리보다 먼저 부른다. 받은 키만 `true`를 돌려준다.
     pub(super) fn route_hangul_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
         if message.hwnd == hwnd && matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_COMMAND) {
-            let current = self.caret_mark(hwnd);
-            CARET_HISTORY.with_borrow_mut(|history| history.observe(current));
+            self.observe_caret(hwnd, message);
         }
         if message.hwnd != hwnd || !matches!(message.message, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP) {
             return false;
@@ -393,9 +453,27 @@ impl WindowState {
         handled
     }
 
+    /// 커서 위치 이력에 이번 메시지 전의 캐럿과 그 사이의 글자 변경을 알린다.
+    fn observe_caret(&self, hwnd: HWND, message: &MSG) {
+        let key = message.wParam.0 as u16;
+        let deleting = (message.message == WM_KEYDOWN && (key == VK_DELETE.0 || key == VK_BACK.0)
+            && !pressed(VK_CONTROL.0) && !pressed(VK_MENU.0) && !pressed(VK_SHIFT.0))
+            .then_some(key == VK_DELETE.0);
+        let Ok(preview) = self.preview.try_borrow() else {
+            return CARET_HISTORY.with_borrow_mut(|history| history.note_key(None));
+        };
+        let current = preview.caret_history_mark().map(|(version, position, block)| ObservedCaret {
+            mark: CaretMark { owner: hwnd.0 as isize, document: version.document, position }, version, block,
+        });
+        CARET_HISTORY.with_borrow_mut(|history| {
+            history.observe(current, |since| preview.text_changes_since(since));
+            history.note_key(deleting);
+        });
+    }
+
     fn caret_mark(&self, hwnd: HWND) -> Option<CaretMark> {
         let preview = self.preview.try_borrow().ok()?;
-        let (version, position) = preview.body_caret_mark()?;
+        let (version, position, _) = preview.caret_history_mark()?;
         Some(CaretMark { owner: hwnd.0 as isize, document: version.document, position })
     }
 
@@ -413,7 +491,7 @@ impl WindowState {
             };
             let destination = {
                 let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
-                let destination = preview.move_body_caret_to(target.position);
+                let destination = preview.move_caret_to_story(target.position);
                 if destination.is_some() {
                     self.sync_active_tsf(&mut preview);
                 }
@@ -1034,20 +1112,26 @@ mod key_tests {
     #[test]
     fn n021_caret_history_records_every_caret_change_and_walks_both_directions() {
         let document = jueony_editor_native::open().create_document().unwrap().document;
+        let version = DocumentVersion { document, revision: 0 };
         let at = |section, index, byte| CaretMark {
             owner: 1, document,
-            position: TextPosition { paragraph: jueony_editor_native::Paragraph { section, index }, byte },
+            position: StoryPosition {
+                paragraph: jueony_editor_native::DocumentSourceLocation::Body(jueony_editor_native::Paragraph { section, index }),
+                byte,
+            },
         };
+        let seen = |mark| Some(ObservedCaret { mark, version, block: false });
+        let none = |_| Vec::new();
         // 한글 2024(12-13): ↓ 세 번 뒤 Ctrl+=는 한 줄씩 되짚는다(1→2→3→4, 다시 3, 2, 1).
         let mut history = CaretHistory::default();
         for index in 1..=4 {
-            history.observe(Some(at(0, index, 2)));
+            history.observe(seen(at(0, index, 2)), none);
         }
         let mut current = at(0, 4, 2);
         for expected in [3, 2, 1] {
             current = history.step(current, true).unwrap();
             assert_eq!(current, at(0, expected, 2));
-            history.observe(Some(current));
+            history.observe(seen(current), none);
         }
         assert_eq!(history.step(current, true), None);
         assert_eq!(history.step(current, false), Some(at(0, 2, 2)), "Ctrl+Shift+= walks forward one step");
@@ -1055,14 +1139,14 @@ mod key_tests {
         // 글자 입력도 하나씩 기록한다(1,2에서 세 글자 → 되짚기 1,4, 1,3, 1,2). 같은 자리는 쌓지 않는다.
         let mut history = CaretHistory::default();
         for byte in [2, 2, 3, 4, 5] {
-            history.observe(Some(at(0, 1, byte)));
+            history.observe(seen(at(0, 1, byte)), none);
         }
         assert_eq!(history.back, [at(0, 1, 2), at(0, 1, 3), at(0, 1, 4)]);
 
         let mut history = CaretHistory::default();
-        history.observe(Some(at(0, 1, 0)));
-        history.observe(Some(at(0, 9, 2)));
-        history.observe(Some(at(1, 0, 0)));
+        history.observe(seen(at(0, 1, 0)), none);
+        history.observe(seen(at(0, 9, 2)), none);
+        history.observe(seen(at(1, 0, 0)), none);
         assert_eq!(history.back, [at(0, 1, 0), at(0, 9, 2)]);
         let current = at(1, 0, 0);
         assert_eq!(history.step(current, true), Some(at(0, 9, 2)));
@@ -1070,12 +1154,120 @@ mod key_tests {
         assert_eq!(history.step(at(0, 9, 2), false), Some(current));
         let other = CaretMark { owner: 2, ..current };
         assert_eq!(history.step(other, true), None, "another window has its own positions");
-        history.observe(Some(at(0, 20, 0)));
+        history.observe(seen(at(0, 20, 0)), none);
         assert!(history.forward.is_empty(), "a new jump clears the forward list");
         for index in 0..(CARET_HISTORY_LIMIT + 8) {
-            history.observe(Some(at(2, index * 3, 0)));
+            history.observe(seen(at(2, index * 3, 0)), none);
         }
         assert_eq!(history.back.len(), CARET_HISTORY_LIMIT);
+    }
+
+    /// A document's journal for `CaretHistory::observe`: the changes made after a revision.
+    struct Journal(Vec<(u64, TextChange)>);
+
+    impl Journal {
+        fn since(&self, since: DocumentVersion) -> Vec<TextChange> {
+            self.0.iter().filter(|(revision, _)| *revision > since.revision).map(|(_, change)| *change).collect()
+        }
+    }
+
+    #[test]
+    fn n021_caret_history_follows_edits_as_hangul_does() {
+        use jueony_editor_native::{CellParagraph, DocumentSourceLocation, Paragraph, TableAddress};
+        let document = jueony_editor_native::open().create_document().unwrap().document;
+        let body = |index, byte| StoryPosition { paragraph: DocumentSourceLocation::Body(Paragraph { section: 0, index }), byte };
+        let at = |index, byte| CaretMark { owner: 1, document, position: body(index, byte) };
+        let seen = |mark, revision| Some(ObservedCaret { mark, version: DocumentVersion { document, revision }, block: false });
+        let typed = |index, byte, length| TextChange::in_paragraph(body(index, 0).paragraph, byte..byte, length);
+        let deleted = |index, bytes: std::ops::Range<usize>| TextChange::in_paragraph(body(index, 0).paragraph, bytes, 0);
+        let join = |index, length| TextChange {
+            start: body(index, length), removed_end: body(index + 1, 0), inserted_end: body(index, length),
+            removed_breaks_first: true, inserted_breaks_first: false,
+        };
+        let backs = |history: &CaretHistory| history.back.iter().rev().map(|mark| mark.position).collect::<Vec<_>>();
+
+        // 한글 2024(12-13, 실제 키): 3,5와 1,8을 기록하고 Home 뒤 "12"를 치면 Ctrl+=는 1,1, 1,0, 1,10(옮겨진 1,8), 3,5.
+        let mut journal = Journal(Vec::new());
+        let mut history = CaretHistory::default();
+        for (mark, revision) in [(at(3, 5), 0), (at(1, 8), 0), (at(1, 0), 0)] {
+            history.observe(seen(mark, revision), |since| journal.since(since));
+        }
+        journal.0.push((1, typed(1, 0, 1)));
+        history.observe(seen(at(1, 1), 1), |since| journal.since(since));
+        journal.0.push((2, typed(1, 1, 1)));
+        history.observe(seen(at(1, 2), 2), |since| journal.since(since));
+        assert_eq!(backs(&history), [body(1, 1), body(1, 0), body(1, 10), body(3, 5)]);
+        // 되돌리면(두 글자를 다시 지우면) 1,10은 1,8로, 1,1은 1,0으로 돌아간다.
+        journal.0.push((3, typed(1, 0, 2).inverse()));
+        history.observe(seen(at(1, 0), 3), |since| journal.since(since));
+        assert_eq!(backs(&history), [body(1, 0), body(1, 0), body(1, 8), body(3, 5)]);
+
+        // Home 뒤 블록 없는 Delete: 1,8은 1,7로, 지운 자리는 두 번 쌓인다(Ctrl+= 1,0, 1,0, 1,7, 3,5).
+        let mut journal = Journal(Vec::new());
+        let mut history = CaretHistory::default();
+        for mark in [at(3, 5), at(1, 8), at(1, 0)] {
+            history.observe(seen(mark, 0), |since| journal.since(since));
+        }
+        history.note_key(Some(true));
+        journal.0.push((1, deleted(1, 0..1)));
+        history.observe(seen(at(1, 0), 1), |since| journal.since(since));
+        assert_eq!(backs(&history), [body(1, 0), body(1, 0), body(1, 7), body(3, 5)]);
+
+        // 1,10에서 Delete로 다음 문단을 붙이면 네 번, 2,0에서 Backspace로 붙이면 두 번 쌓인다. 2,6은 1,16으로.
+        for (forward, caret, count) in [(true, at(1, 10), 4), (false, at(2, 0), 2)] {
+            let mut journal = Journal(Vec::new());
+            let mut history = CaretHistory::default();
+            for mark in [at(2, 6), at(1, 8), caret] {
+                history.observe(seen(mark, 0), |since| journal.since(since));
+            }
+            history.note_key(Some(forward));
+            journal.0.push((1, join(1, 10)));
+            history.observe(seen(at(1, 10), 1), |since| journal.since(since));
+            let mut expected = vec![body(1, 10); count];
+            expected.extend([body(1, 8), body(1, 16)]);
+            assert_eq!(backs(&history)[..count + 2].to_vec(), expected, "forward {forward}");
+        }
+
+        // Enter는 자리를 쌓지 않고, 나눈 자리 뒤는 새 문단으로 간다(1,8 → 2,4).
+        let mut journal = Journal(Vec::new());
+        let mut history = CaretHistory::default();
+        for mark in [at(1, 8), at(1, 4)] {
+            history.observe(seen(mark, 0), |since| journal.since(since));
+        }
+        journal.0.push((1, TextChange {
+            start: body(1, 4), removed_end: body(1, 4), inserted_end: body(2, 0),
+            removed_breaks_first: false, inserted_breaks_first: true,
+        }));
+        history.observe(seen(at(2, 0), 1), |since| journal.since(since));
+        assert_eq!(backs(&history), [body(2, 4)]);
+
+        // 블록(1,3~2,3)을 지우면 아무것도 쌓지 않고 3,5는 2,5로 간다.
+        let mut journal = Journal(Vec::new());
+        let mut history = CaretHistory::default();
+        history.observe(seen(at(3, 5), 0), |since| journal.since(since));
+        history.observe(Some(ObservedCaret { mark: at(2, 3), version: DocumentVersion { document, revision: 0 }, block: true }), |since| journal.since(since));
+        history.note_key(Some(true));
+        journal.0.push((1, TextChange {
+            start: body(1, 3), removed_end: body(2, 3), inserted_end: body(1, 3),
+            removed_breaks_first: false, inserted_breaks_first: false,
+        }));
+        history.observe(seen(at(1, 3), 1), |since| journal.since(since));
+        assert_eq!(backs(&history), [body(2, 5)]);
+
+        // 표 셀 안의 자리도 쌓이고 그 셀의 입력을 따라간다(한글: 셀에서 5, 6을 치면 2,0,4·2,0,5가 쌓인다).
+        let table = TableAddress { anchor: Paragraph { section: 0, index: 2 }, control: 0 };
+        let cell = |byte| StoryPosition {
+            paragraph: DocumentSourceLocation::Cell(CellParagraph { table, row: 0, column: 0, paragraph: 0 }), byte,
+        };
+        let in_cell = |byte| CaretMark { owner: 1, document, position: cell(byte) };
+        let mut journal = Journal(Vec::new());
+        let mut history = CaretHistory::default();
+        for mark in [at(1, 8), in_cell(4), in_cell(2)] {
+            history.observe(seen(mark, 0), |since| journal.since(since));
+        }
+        journal.0.push((1, TextChange::in_paragraph(cell(0).paragraph, 2..2, 1)));
+        history.observe(seen(in_cell(3), 1), |since| journal.since(since));
+        assert_eq!(backs(&history), [cell(2), cell(5), body(1, 8)]);
     }
 
     #[test]

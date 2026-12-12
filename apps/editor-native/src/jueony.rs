@@ -882,6 +882,13 @@ impl Jueony {
         self.host.history_availability(version)
     }
 
+    /// The known body and cell text changes made after `since`, oldest first, so positions
+    /// recorded then can follow the text (이전 커서 위치). Changes the editor cannot describe,
+    /// such as formatting or objects, are left out.
+    pub fn text_changes_since(&self, since: DocumentVersion) -> Vec<crate::TextChange> {
+        self.host.text_changes_since(since)
+    }
+
     pub fn undo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         self.host.restore(version, Direction::Undo)
     }
@@ -897,6 +904,14 @@ impl Jueony {
         &self, version: DocumentVersion, page: u32, at: TextPosition,
     ) -> Option<std::ops::Range<usize>> {
         self.host.body_line_range(version, page, at)
+    }
+
+    /// The unrounded width in DIPs from the start of a body paragraph's first line to `at` on
+    /// that line, when the line is plain text. Caret rectangles round x to 0.1 DIP.
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn first_line_advance(&self, version: DocumentVersion, page: u32, at: TextPosition) -> Option<f64> {
+        self.host.first_line_advance(version, page, at)
     }
 
     #[cfg(windows)]

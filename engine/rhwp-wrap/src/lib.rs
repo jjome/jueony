@@ -4347,6 +4347,12 @@ impl Document {
         self.inner.body_line_range(page, at)
     }
 
+    /// The unrounded width in DIPs from a body paragraph's first-line start to a position on
+    /// that line, when the line is plain horizontal text (caret rectangles round x to 0.1 DIP).
+    pub fn first_line_advance(&self, page: u32, at: TextPosition) -> Option<f64> {
+        self.inner.first_line_advance(page, at)
+    }
+
     /// Resolve the first or last complete ordinary body line in a page-local viewport.
     pub fn viewport_body_line(
         &self, page: u32, viewport: Rect, end: bool,

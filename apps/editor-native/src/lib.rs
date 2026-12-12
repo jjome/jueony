@@ -64,6 +64,9 @@ pub mod macro_store;
 pub mod search;
 #[path = "domain/model.rs"]
 mod model;
+#[path = "domain/text_change.rs"]
+mod text_change;
+pub use text_change::{StoryPosition, TextChange};
 #[cfg(windows)]
 pub mod model_runtime;
 #[cfg(windows)]

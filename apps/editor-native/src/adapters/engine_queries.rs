@@ -119,6 +119,11 @@ impl DocumentReads for RhwpWrap {
     }
 
     #[cfg(windows)]
+    fn first_line_advance(&self, document: &Document, page: u32, at: TextPosition) -> Option<f64> {
+        RhwpWrap::first_line_advance(document, page, at)
+    }
+
+    #[cfg(windows)]
     fn visible_body_line_end(
         &self, document: &Document, page: u32, at: TextPosition,
     ) -> Option<(Range<usize>, Option<BodyCaretRect>)> {

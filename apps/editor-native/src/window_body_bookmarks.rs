@@ -21,7 +21,7 @@ impl WindowState {
         self.finish_bookmark_navigation(hwnd, result);
     }
 
-    fn finish_bookmark_navigation(&self, hwnd: HWND, result: std::result::Result<bool, DocumentError>) {
+    pub(super) fn finish_bookmark_navigation(&self, hwnd: HWND, result: std::result::Result<bool, DocumentError>) {
         match result {
             Ok(true) => {
                 let _ = unsafe { SetFocus(Some(hwnd)) };

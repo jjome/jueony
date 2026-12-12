@@ -84,6 +84,14 @@ mod inplace_editor;
 mod paragraph_shape_dialog;
 #[cfg(windows)]
 mod dictionary_dialog;
+#[cfg(windows)]
+mod hancom_dictionary_dialog;
+#[cfg(windows)]
+mod hanja_lookup_dialog;
+#[cfg(windows)]
+mod keyboard_layout;
+#[cfg(windows)]
+mod presentation;
 mod font_search_dialog;
 mod font_list_dialog;
 mod document_link_dialog;

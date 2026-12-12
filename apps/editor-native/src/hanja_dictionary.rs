@@ -101,6 +101,27 @@ pub(crate) fn by_meaning(text: &str, limit: usize) -> Vec<(char, &'static str)> 
     found
 }
 
+/// The radical and strokes of one Hanja, if Unihan lists it.
+pub(crate) fn radical_of(hanja: char) -> Option<RadicalEntry> {
+    tables().radicals.iter().copied().find(|entry| entry.hanja == hanja)
+}
+
+/// 한자 사전: dictionary words written with `hanja`, as (Hangul, Hanja) pairs, shortest first.
+pub(crate) fn words_with(hanja: char, limit: usize) -> Vec<(&'static str, &'static str)> {
+    let mut found: Vec<(&'static str, &'static str)> = tables().words.iter()
+        .flat_map(|(hangul, written)| written.iter().map(move |written| (*hangul, *written)))
+        .filter(|(_, written)| written.chars().count() > 1 && written.contains(hanja))
+        .collect();
+    found.sort_by_key(|(hangul, written)| (written.chars().count(), *hangul, *written));
+    found.truncate(limit);
+    found
+}
+
+/// The Hangul reading the dictionary gives a Hanja word, such as 한국 for 韓國.
+pub(crate) fn word_reading(written: &str) -> Option<&'static str> {
+    tables().words.iter().filter(|(_, list)| list.contains(&written)).map(|(hangul, _)| *hangul).min()
+}
+
 /// The Hanja words written for a Hangul word, as the dictionary lists them.
 pub(crate) fn words(hangul: &str) -> &'static [&'static str] {
     tables().words.get(hangul).map_or(&[], Vec::as_slice)

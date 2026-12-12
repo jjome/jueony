@@ -8,7 +8,7 @@ use super::window_equation_context::choose_canvas_context_command;
 use super::*;
 use std::time::Duration;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_F4, VK_F7, VK_F8, VK_F10, VK_G, VK_I, VK_INSERT, VK_J, VK_K, VK_L, VK_LCONTROL, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU,
+    VK_F1, VK_F2, VK_F4, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F12, VK_G, VK_I, VK_INSERT, VK_J, VK_K, VK_L, VK_LCONTROL, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
 use jueony_editor_native::DocumentId;
@@ -19,6 +19,10 @@ const LEAD_N: u16 = VK_N.0;
 const LEAD_K: u16 = VK_K.0;
 const LEAD_G: u16 = VK_G.0;
 const LEAD_Q: u16 = windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0;
+/// Ctrl+W: Hangul's 창 lead (Ctrl+W,M 모두 아이콘으로). Alone it keeps Jueony's 탭 닫기, run when
+/// no second key follows within the chord time.
+const LEAD_W: u16 = windows::Win32::UI::Input::KeyboardAndMouse::VK_W.0;
+pub(super) const CLOSE_TAB_CHORD_TIMER: usize = 0x4A57_2610;
 
 /// 한 번에 누르는 한글 단축키가 가리키는 동작.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -141,6 +145,14 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, false, true) if !system && key == VK_END.0 => HangulAlias::FloatingObject(FloatingPictureEdit::Back),
         (true, false, true) if key == VK_HOME.0 => HangulAlias::FloatingObject(FloatingPictureEdit::OverText(true)),
         (true, false, true) if key == VK_END.0 => HangulAlias::FloatingObject(FloatingPictureEdit::OverText(false)),
+        // 한자 사전 (Shift+F9), 한컴 사전 (Shift+F6 · F12), 유의어/반의어 사전 (Ctrl+F12),
+        // 글자판 보기 (Alt+F1) and 글자판 바꾸기 (Alt+F2), as in Hangul.
+        (false, false, true) if !system && key == VK_F9.0 => HangulAlias::Menu(MenuCommand::HanjaDictionary),
+        (false, false, true) if !system && key == VK_F6.0 => HangulAlias::Menu(MenuCommand::HancomDictionary),
+        (false, false, false) if !system && key == VK_F12.0 => HangulAlias::Menu(MenuCommand::HancomDictionary),
+        (true, false, false) if key == VK_F12.0 => HangulAlias::Menu(MenuCommand::Thesaurus),
+        (false, true, false) if system && key == VK_F1.0 => HangulAlias::Menu(MenuCommand::ShowKeyboardLayout),
+        (false, true, false) if system && key == VK_F2.0 => HangulAlias::Menu(MenuCommand::ChangeKeyboardLayout),
         _ => return None,
     })
 }
@@ -161,20 +173,20 @@ pub(super) enum ChordAction {
 
 /// 한글 도움말의 단축키 일람에 있는 연속키 가운데 Jueony에 없는 기능.
 fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_0, VK_9, VK_B, VK_C, VK_D, VK_K, VK_M, VK_O, VK_P, VK_R, VK_Z};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_0, VK_9, VK_B, VK_C, VK_D, VK_K, VK_R};
     let digit = (VK_0.0..=VK_9.0).contains(&key);
     Some(match (lead, key) {
         (LEAD_N, key) if key == VK_K.0 => "고치기",
         (LEAD_N, key) if key == VK_D.0 => "호환 문서",
         (LEAD_N, key) if key == VK_C.0 => "캡션 넣기(개체를 고른 뒤 캡션 메뉴를 쓰세요)",
         (LEAD_K, key) if key == VK_C.0 => "날짜/시간 코드",
-        (LEAD_K, key) if key == VK_P.0 => "프레젠테이션 실행",
         (LEAD_K, _) if digit => "책갈피 바로 넣기",
         (LEAD_Q, _) if digit => "기억된 책갈피 위치로 이동",
         (LEAD_Q, key) if key == VK_B.0 => "하이퍼링크 뒤로",
         (LEAD_Q, key) if key == VK_R.0 => "하이퍼링크 앞으로",
         (LEAD_G, key) if key == VK_R.0 || key == VK_D.0 => "필드 그룹",
-        (LEAD_G, key) if key == VK_Z.0 => "전체 화면",
+        // 화면 이동 between 편집 화면 나누기 panes.
+        (LEAD_W, key) if key == VK_N.0 => "나눈 화면 이동",
         _ => return None,
     })
 }
@@ -214,6 +226,10 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_Q, key) if key == VK_I.0 || key == VK_D.0 => ChordAction::Menu(MenuCommand::DocumentInfo),
         // 화면 확대 100%
         (LEAD_G, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0 => ChordAction::Menu(MenuCommand::ActualSize),
+        // 전체 화면, 프레젠테이션 실행 and 모두 아이콘으로.
+        (LEAD_G, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Z.0 => ChordAction::Menu(MenuCommand::FullScreen),
+        (LEAD_K, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::RunPresentation),
+        (LEAD_W, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_M.0 => ChordAction::Menu(MenuCommand::MinimizeAllWindows),
         (lead, key) if missing_chord(lead, key).is_some() => ChordAction::Missing(missing_chord(lead, key).unwrap_or_default()),
         (LEAD_G, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::FitPage),
         (LEAD_G, key) if key == VK_W.0 => ChordAction::Menu(MenuCommand::FitWidth),
@@ -254,6 +270,8 @@ fn chord_expired(lead_time: u32, started: Instant, key_time: u32) -> bool {
 thread_local! {
     // 창은 한 UI 스레드에서만 키를 받는다. 창 핸들을 함께 기록해 다른 창의 대기 상태와 섞지 않는다.
     static HANGUL_CHORD: Cell<Option<HangulChord>> = const { Cell::new(None) };
+    // Ctrl+W waiting for a second key: the window and the tab epoch whose tab it would close.
+    static PENDING_CLOSE_TAB: Cell<Option<(isize, u64)>> = const { Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -449,6 +467,26 @@ impl WindowState {
         })
     }
 
+    /// Ctrl+W's wait ended without M (the timer, or another key): close the tab it was pressed
+    /// on, as Jueony's Ctrl+W always did. A tab switch in between cancels it.
+    pub(super) fn expire_close_tab_chord(&self, hwnd: HWND) {
+        let owner = hwnd.0 as isize;
+        let Some((pending_owner, epoch)) = PENDING_CLOSE_TAB.get() else { return };
+        if pending_owner != owner {
+            return;
+        }
+        PENDING_CLOSE_TAB.set(None);
+        let _ = unsafe { KillTimer(Some(hwnd), CLOSE_TAB_CHORD_TIMER) };
+        if let Some(chord) = HANGUL_CHORD.get().filter(|chord| chord.owner == owner && chord.lead == LEAD_W) {
+            if chord.chosen.is_none() {
+                HANGUL_CHORD.set(None);
+            }
+        }
+        if self.manual_model_tab_epoch.get() == epoch && !self.file_prompt.get() {
+            self.menu_command(hwnd, WPARAM(MenuCommand::CloseTab as usize), LPARAM(0));
+        }
+    }
+
     fn hangul_shortcut_ready(&self, hwnd: HWND) -> bool {
         self.canvas_context_ready(hwnd) && !self.file_prompt.get() && self.paint_error.get().is_none()
     }
@@ -509,7 +547,7 @@ impl WindowState {
         let control = pressed(VK_CONTROL.0);
         let modified = pressed(VK_SHIFT.0) || pressed(VK_MENU.0) || flags & (1 << 29) != 0;
         let repeated = flags & PREVIOUS_KEY_STATE != 0;
-        let lead = control && !modified && [LEAD_N, LEAD_K, LEAD_G, LEAD_Q].contains(&key);
+        let lead = control && !modified && [LEAD_N, LEAD_K, LEAD_G, LEAD_Q, LEAD_W].contains(&key);
 
         if let Some(chord) = pending {
             if chord.chosen == Some(key) && repeated {
@@ -521,12 +559,16 @@ impl WindowState {
                     return false;
                 }
                 if lead && key == chord.lead && repeated {
-                    return chord.lead == LEAD_G;
+                    return chord.lead == LEAD_G || chord.lead == LEAD_W;
                 }
                 if !control && !modified && !repeated && !chord.expired(key_time)
                     && self.chord_for(chord.lead, key).is_some() && self.hangul_chord_current(hwnd, chord)
                 {
                     HANGUL_CHORD.set(Some(HangulChord { chosen: Some(key), ..chord }));
+                    if chord.lead == LEAD_W {
+                        PENDING_CLOSE_TAB.set(None);
+                        let _ = unsafe { KillTimer(Some(hwnd), CLOSE_TAB_CHORD_TIMER) };
+                    }
                     // 같은 첫 키를 기다리던 기존 연속키가 만료되면서 새 문서를 열지 않게 한다.
                     self.find_prefix.set(None);
                     self.cancel_page_number_prefix(hwnd);
@@ -536,6 +578,10 @@ impl WindowState {
             }
             HANGUL_CHORD.set(None);
         }
+        // Another key, or Ctrl+W pressed again, ends the wait: a pending Ctrl+W was 탭 닫기 after all.
+        if !(lead && key == LEAD_W && repeated) {
+            self.expire_close_tab_chord(hwnd);
+        }
         if !lead || repeated || !self.hangul_shortcut_ready(hwnd) {
             return false;
         }
@@ -544,6 +590,15 @@ impl WindowState {
             owner: hwnd.0 as isize, lead: key, key_time, started: Instant::now(),
             tab_epoch: self.manual_model_tab_epoch.get(), version, chosen: None,
         }));
+        if key == LEAD_W {
+            if unsafe { SetTimer(Some(hwnd), CLOSE_TAB_CHORD_TIMER, CHORD_MS, None) } == 0 {
+                // Without the timer nothing would close the tab; leave Ctrl+W to its own handler.
+                HANGUL_CHORD.set(None);
+                return false;
+            }
+            PENDING_CLOSE_TAB.set(Some((hwnd.0 as isize, self.manual_model_tab_epoch.get())));
+            return true;
+        }
         // Ctrl+N과 Ctrl+K는 기존 처리기가 이어서 받는다. Ctrl+G는 다른 뜻이 없어 여기서 끝낸다.
         // 표 셀 안에서는 Ctrl+N을 기다리는 처리기가 없어 새 문서가 열리므로, 한글처럼 연속키로만 받는다.
         // 표를 고른 상태도 같다(Ctrl+N,C 캡션 넣기).
@@ -854,7 +909,7 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_Q, VK_B.0), Some(ChordAction::Missing("하이퍼링크 뒤로")));
         assert_eq!(chord_action(LEAD_N, VK_K.0), Some(ChordAction::Missing("고치기")));
         assert_eq!(chord_action(LEAD_K, VK_M.0), menu(MenuCommand::InsertMailMergeField));
-        assert_eq!(chord_action(LEAD_G, VK_Z.0), Some(ChordAction::Missing("전체 화면")));
+        assert_eq!(chord_action(LEAD_G, VK_Z.0), menu(MenuCommand::FullScreen));
         assert_eq!(chord_action(LEAD_G, windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0), menu(MenuCommand::ActualSize));
         let system = WM_SYSKEYDOWN;
         assert_eq!(hangul_alias(system, VK_Z.0, false, true, true), Some(HangulAlias::LineSpacing(10)));
@@ -882,6 +937,38 @@ mod key_tests {
             Some(HangulAlias::Menu(MenuCommand::InputHelperPhrases)));
         assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0, false, false, false), None,
             "plain F3 stays the block key");
+    }
+
+    #[test]
+    fn hangul_view_and_dictionary_keys_reach_their_windows() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_M, VK_P, VK_Z};
+        let menu = |command| Some(ChordAction::Menu(command));
+        assert_eq!(chord_action(LEAD_G, VK_Z.0), menu(MenuCommand::FullScreen));
+        assert_eq!(chord_action(LEAD_K, VK_P.0), menu(MenuCommand::RunPresentation));
+        assert_eq!(chord_action(LEAD_W, VK_M.0), menu(MenuCommand::MinimizeAllWindows));
+        assert_eq!(chord_action(LEAD_W, VK_N.0), Some(ChordAction::Missing("나눈 화면 이동")));
+        assert_eq!(chord_action(LEAD_W, VK_S.0), None, "Ctrl+W then another key closes the tab and types the key");
+        let alias = |command| Some(HangulAlias::Menu(command));
+        let (down, system) = (WM_KEYDOWN, WM_SYSKEYDOWN);
+        assert_eq!(hangul_alias(down, VK_F9.0, false, false, true), alias(MenuCommand::HanjaDictionary));
+        assert_eq!(hangul_alias(down, VK_F6.0, false, false, true), alias(MenuCommand::HancomDictionary));
+        assert_eq!(hangul_alias(down, VK_F12.0, false, false, false), alias(MenuCommand::HancomDictionary));
+        assert_eq!(hangul_alias(down, VK_F12.0, true, false, false), alias(MenuCommand::Thesaurus));
+        assert_eq!(hangul_alias(system, VK_F1.0, false, true, false), alias(MenuCommand::ShowKeyboardLayout));
+        assert_eq!(hangul_alias(system, VK_F2.0, false, true, false), alias(MenuCommand::ChangeKeyboardLayout));
+        // The neighbouring keys keep their meaning: F9 한자로 바꾸기, F6 스타일, Ctrl+Shift+F6 문서 집중 보기.
+        assert_eq!(hangul_alias(down, VK_F9.0, false, false, false), None);
+        assert_eq!(hangul_alias(down, VK_F6.0, false, false, false), None);
+        assert_eq!(hangul_alias(down, VK_F6.0, true, false, true), None);
+        assert_eq!(hangul_alias(down, VK_F9.0, true, false, true), None);
+        for command in [
+            MenuCommand::FullScreen, MenuCommand::MinimizeAllWindows, MenuCommand::RunPresentation, MenuCommand::HanjaDictionary,
+            MenuCommand::HancomDictionary, MenuCommand::Thesaurus, MenuCommand::ShowKeyboardLayout, MenuCommand::ChangeKeyboardLayout,
+        ] {
+            assert!((2610..=2629).contains(&(command as usize)), "{command:?} is outside its id range");
+            assert_eq!(MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command));
+            assert!(crate::hangul_command_map::activation_for(command).is_some(), "{command:?} has no Hangul row");
+        }
     }
 
     #[test]

@@ -644,6 +644,24 @@ pub(crate) enum MenuCommand {
     SectionSettings = 2532,
     /// 문단 번호 모양 (Ctrl+K,N): 글머리표 및 문단 번호 창을 문단 번호 탭으로 연다.
     NumberBulletDialog = 2533,
+    /// 전체 화면 (Ctrl+G,Z): the title row, menu row and toolbox give way to the document; the
+    /// same key or the floating 전체 화면 닫기 button brings them back.
+    FullScreen = 2610,
+    /// 모두 아이콘으로 (Ctrl+W,M): every Jueony document window is minimized to the taskbar.
+    MinimizeAllWindows = 2611,
+    /// 프레젠테이션 실행 (Ctrl+K,P): the pages full screen, one at a time; Esc ends it.
+    RunPresentation = 2612,
+    /// 한자 사전 (Shift+F9): look a Hanja or a Hangul word up in the shipped Hanja tables.
+    HanjaDictionary = 2613,
+    /// 한컴 사전 (Shift+F6 · F12): Hangul's own dictionary program; Jueony has no dictionary data,
+    /// so the window says so and offers the Hanja and Internet dictionaries.
+    HancomDictionary = 2614,
+    /// 유의어/반의어 사전 (Ctrl+F12): the same window with the thesaurus pane.
+    Thesaurus = 2615,
+    /// 글자판 보기 (Alt+F1): the keys of the current input layout.
+    ShowKeyboardLayout = 2616,
+    /// 글자판 바꾸기 (Alt+F2): choose among the input layouts Windows has, for Jueony only.
+    ChangeKeyboardLayout = 2617,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -980,6 +998,12 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PrivacyRelease, w!("개인 정보 보호 해제(&R)...")),
         (MenuCommand::PrivacyPasswordChange, w!("개인 정보 보호 암호 변경(&C)...")),
         (MenuCommand::WordDictionary, w!("낱말 사전(&D)...")),
+        (MenuCommand::HancomDictionary, w!("한컴 사전...\tF12")),
+        (MenuCommand::HanjaDictionary, w!("한자 사전...\tShift+F9")),
+        (MenuCommand::Thesaurus, w!("유의어/반의어 사전...\tCtrl+F12")),
+        (MenuCommand::RunPresentation, w!("프레젠테이션 실행\tCtrl+K,P")),
+        (MenuCommand::ChangeKeyboardLayout, w!("글자판 바꾸기...\tAlt+F2")),
+        (MenuCommand::ShowKeyboardLayout, w!("글자판 보기\tAlt+F1")),
         (MenuCommand::LabelDocument, w!("라벨 문서 만들기(&L)...")),
         (MenuCommand::LabelAddPage, w!("라벨 새 쪽 추가하기(&I)")),
         (MenuCommand::ShapeTextBox, w!("가로 글상자")),
@@ -1044,6 +1068,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ZoomOut, w!("화면 축소\tCtrl+-")),
         (MenuCommand::SetZoomPercent, w!("확대율 지정…")),
         (MenuCommand::DocumentFocusView, w!("문서 집중 보기\tCtrl+Shift+F6")),
+        (MenuCommand::FullScreen, w!("전체 화면\tCtrl+G,Z")),
+        (MenuCommand::MinimizeAllWindows, w!("모두 아이콘으로\tCtrl+W,M")),
         (MenuCommand::NextDocumentTab, w!("다음 문서 탭\tCtrl+Tab")),
         (MenuCommand::PreviousDocumentTab, w!("이전 문서 탭\tCtrl+Shift+Tab")),
         (MenuCommand::ToggleBasicToolbar, w!("기본 도구 상자")),

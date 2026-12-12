@@ -51,6 +51,16 @@ fn word_at(text: &str, byte: usize) -> Option<Range<usize>> {
     Some(start..end)
 }
 
+/// 낱말 블록 (F3 twice), as Hangul takes it: the word under the caret with the spaces after it.
+fn word_block_at(text: &str, byte: usize) -> Option<Range<usize>> {
+    let word = word_at(text, byte)?;
+    if !text[word.clone()].chars().next().is_some_and(word_character) {
+        return Some(word);
+    }
+    let end = text.len() - text[word.end..].trim_start_matches(' ').len();
+    Some(word.start..end)
+}
+
 impl Preview {
     pub(crate) fn block_selection_active(&self) -> bool {
         self.block_selection.is_some_and(|block| block.version == self.version)
@@ -462,6 +472,17 @@ impl Preview {
         }
         let Ok(snapshot) = self.text_snapshot() else { return };
         let current = BlockSelection { version: snapshot.version, origin: snapshot.paragraph, byte: snapshot.caret };
+        // After the third press the block runs from the paragraph where it began to the next
+        // paragraph's start, where the caret now is: the fourth press takes the whole document.
+        if let Some(BlockSelection { origin: DocumentSourceLocation::Body(paragraph), version, .. }) = self.block_selection {
+            let next = Paragraph { index: paragraph.index + 1, ..paragraph };
+            if version == current.version && self.selection.anchor() == Some(TextPosition { paragraph, byte: 0 })
+                && self.caret == (TextPosition { paragraph: next, byte: 0 })
+            {
+                self.select_all_body();
+                return;
+            }
+        }
         let previous = self.block_selection.filter(|block| block.version == current.version && block.origin == current.origin);
         // Hangul's F3: the first press starts a block at the caret, the second takes the word,
         // the third the paragraph and the fourth the whole document.
@@ -483,7 +504,7 @@ impl Preview {
         let selected = snapshot.anchor.filter(|anchor| *anchor != snapshot.caret)
             .map(|anchor| anchor.min(snapshot.caret)..anchor.max(snapshot.caret));
         let whole = 0..snapshot.text.len();
-        let word = word_at(snapshot.text, block.byte);
+        let word = word_block_at(snapshot.text, block.byte);
         let range = match selected {
             None => word.or(Some(whole.clone())),
             Some(range) if range == whole => {
@@ -493,10 +514,19 @@ impl Preview {
                 }
                 return;
             }
-            Some(_) => Some(whole),
+            Some(_) => Some(whole.clone()),
         };
         let Some(range) = range else { return };
         let applied = match current.origin {
+            // 한 문단 블록 (the third press) takes the paragraph's end too, as in Hangul: the block
+            // runs to the next paragraph's start, so typing over it joins the two.
+            DocumentSourceLocation::Body(paragraph)
+                if selected.is_some() && range == whole
+                    && self.editor.paragraph(self.version, Paragraph { index: paragraph.index + 1, ..paragraph }).is_ok() =>
+            {
+                let next = Paragraph { index: paragraph.index + 1, ..paragraph };
+                self.set_body_selection(TextPosition { paragraph: next, byte: 0 }, TextPosition { paragraph, byte: 0 }, true)
+            }
             DocumentSourceLocation::Body(paragraph) => self.set_body_selection(
                 TextPosition { paragraph, byte: range.end },
                 TextPosition { paragraph, byte: range.start }, true,

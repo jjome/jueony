@@ -878,9 +878,9 @@ mod tests {
         assert_eq!(selection(&preview).1, at(0, "가".len()));
         assert!(selection(&preview).0.is_none_or(|anchor| anchor == preview.caret), "the first press selects nothing");
         preview.expand_block_selection();
-        assert_eq!(selection(&preview), (Some(at(0, 0)), at(0, "가나다".len())));
+        assert_eq!(selection(&preview), (Some(at(0, 0)), at(0, "가나다 ".len())), "the word with the space after it, as Hangul takes it");
         preview.expand_block_selection();
-        assert_eq!(selection(&preview), (Some(at(0, 0)), at(0, "가나다 라마바".len())));
+        assert_eq!(selection(&preview), (Some(at(0, 0)), at(1, 0)), "the paragraph with its end, up to the next paragraph");
         preview.expand_block_selection();
         assert!(preview.has_body_span(), "the fourth press takes the whole document");
     }

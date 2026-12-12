@@ -311,7 +311,8 @@ mod tests {
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
             for document in [&document, &reopened] {
                 assert_eq!(document.region_columns_at(at(1, 0).paragraph), Ok((1, PageLength(0))), "{format:?}");
-                assert!(!document.can_insert_column_break(at(1, "한".len())), "{format:?}: one column uses a page break");
+                // 한글처럼 한 단 영역에서도 단을 나눌 수 있다(다음 단은 다음 쪽).
+                assert!(document.can_insert_column_break(at(1, "한".len())), "{format:?}: a one-column region breaks too");
             }
         }
     }

@@ -1,11 +1,11 @@
-//! 다단 구역의 단 나누기 (N021 2차, 한글 Ctrl+Shift+Enter).
+//! 단 나누기 (N021 2차, 한글 Ctrl+Shift+Enter).
 //!
-//! 쪽 나누기와 같은 방식으로 문단을 나누되 뒤 문단을 다음 단에서 시작한다. 캐럿 문단을
-//! 다스리는 단 정의가 둘 이상의 단일 때만 허용한다. 단 하나인 구역은 쪽 나누기를 쓴다.
+//! 쪽 나누기와 같은 방식으로 문단을 나누되 뒤 문단을 다음 단에서 시작한다. 한글 2024처럼
+//! 단 하나인 구역에서도 나누며, 그때 다음 단은 다음 쪽의 단이다. 한글도 이때 뒤 문단에
+//! 단 나누기(HWPX `columnBreak="1"`, HWP 나누기 비트 0x08)를 적고 쪽 나누기로 바꾸지 않는다.
 //! 결과는 예상 구역 모델과 비교하고 맞지 않으면 원자적으로 되돌린다.
 
 use ::rhwp::model::{
-    control::Control,
     document::Section,
     paragraph::ColumnBreakType,
     raw_provenance::section_model_digest,
@@ -58,17 +58,6 @@ impl EngineDocument {
         let section = &self.core.document().sections[section_index];
         let setup = self.section_page_setup(section_index).map_err(|_| EditDocumentError::UnsupportedContent)?;
         if !super::page_setup::valid_geometry(setup) || section.section_def.text_direction != 0 {
-            return Err(EditDocumentError::UnsupportedContent);
-        }
-        // 캐럿 문단까지 마지막으로 선언된 단 정의가 다단이어야 한다.
-        let columns = section.paragraphs.iter().take(at.paragraph.paragraph + 1)
-            .flat_map(|paragraph| &paragraph.controls)
-            .filter_map(|control| match control {
-                Control::ColumnDef(columns) => Some(columns.column_count),
-                _ => None,
-            })
-            .last();
-        if columns.is_none_or(|count| count < 2) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let plan = ColumnBreak { at, offset };
@@ -183,9 +172,6 @@ mod tests {
         for format in FORMATS {
             let mut single = open_document(&source.encode(format).unwrap()).unwrap();
             let split = at(0, "왼쪽 단🙂".len());
-            assert!(!single.can_insert_column_break(split), "{format:?}: one column uses a page break");
-            assert_eq!(single.insert_column_break(split), Err(EditDocumentError::UnsupportedContent));
-
             assert_eq!(single.set_section_columns(0, 2, PageLength(1200)), Ok(true));
             let mut document = open_document(&single.encode(format).unwrap()).unwrap();
             let before = document.encode(format).unwrap();
@@ -205,6 +191,35 @@ mod tests {
             }
             document.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(document.encode(format).unwrap(), before);
+        }
+    }
+
+    /// 한글 2024(12-13 측정): 단 하나인 구역에서도 Ctrl+Shift+Enter가 뒤 문단에 단 나누기를
+    /// 적고(`columnBreak="1"`), 뒤 문단은 다음 쪽 맨 위(vertpos 0)에서 시작한다.
+    #[test]
+    fn n021_column_break_in_one_column_section_starts_the_next_page_as_hangul_does() {
+        use ::rhwp::model::paragraph::ColumnBreakType;
+        let mut source = new_document(NewDocument::default()).unwrap();
+        source.inner.core.insert_text_native(0, 0, 0, "가나다라마").unwrap();
+        for format in FORMATS {
+            let mut document = open_document(&source.encode(format).unwrap()).unwrap();
+            let split = at(0, "가나다".len());
+            assert!(document.can_insert_column_break(split), "{format:?}");
+            let applied = document.insert_column_break(split).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert_eq!(applied.insertion_end, Some(at(1, 0)));
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            for document in [&document, &reopened] {
+                assert_eq!(document.paragraph_text(FIRST).unwrap(), "가나다");
+                assert_eq!(document.paragraph_text(at(1, 0).paragraph).unwrap(), "라마");
+                let stored = &document.inner.core.document().sections[0].paragraphs[1];
+                assert_eq!(stored.column_type, ColumnBreakType::Column, "{format:?}: a column break, not a page break");
+                assert_eq!(stored.raw_break_type & 0x0C, 0x08, "{format:?}");
+                let left = document.caret_rect(at(0, 0)).unwrap();
+                let right = document.caret_rect(at(1, 0)).unwrap();
+                assert_eq!(right.page_index, left.page_index + 1, "{format:?}: the next column is on the next page");
+                assert!((right.x - left.x).abs() < 1.0, "{format:?}: same body column");
+                assert!(right.y <= left.y + 1.0, "{format:?}: at the top of the next page");
+            }
         }
     }
 

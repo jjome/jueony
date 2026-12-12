@@ -718,16 +718,11 @@ fn n021_second_round_body_keys_in_both_formats() {
             assert_eq!(reader.body_character_format_at(saved, inside).unwrap().weight,
                 jueony_editor_native::FontWeight::Regular, "{ext}: Alt+Shift+C cleared bold");
 
-            // Ctrl+Shift+Enter: 한 단 구역은 바꾸지 않고, 2단 구역에서는 다음 단으로 보낸다.
+            // Ctrl+Shift+Enter: 한글 2024처럼 한 단 구역에서도 단을 나눈다(다음 단은 다음 쪽).
             place(1, "둘".len());
             let before = revision();
             press(&window, VK_RETURN.0, (true, false, true));
-            assert_eq!(revision(), before, "{ext}: one-column section keeps the text");
-            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::SectionTwoColumns as usize)), None) };
-            place(1, "둘".len());
-            let before = revision();
-            press(&window, VK_RETURN.0, (true, false, true));
-            assert_eq!(revision(), before + 1, "{ext}: column break applied once");
+            assert_eq!(revision(), before + 1, "{ext}: column break applied once in a one-column section");
             assert_eq!(take_chars(hwnd), 0);
             save(&window);
             let (reader, saved) = reopen(&path);

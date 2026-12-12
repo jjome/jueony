@@ -297,7 +297,9 @@ struct CaretMark {
     position: TextPosition,
 }
 
-/// 한글의 이전·다음 커서 위치(B039). 두 문단 이상 떨어지거나 다른 구역으로 옮긴 캐럿만 기록한다.
+/// 한글의 이전·다음 커서 위치(B039). 한글 2024처럼(12-13 실제 키로 측정) 캐럿이 바뀔 때마다
+/// 바뀌기 전 자리를 기록한다: 한 글자·한 줄 이동, 글자 입력, 줄 처음·끝, 블록을 넓히는 이동도
+/// 하나씩 쌓이고, Ctrl+=는 그 자리를 하나씩 되짚는다.
 #[derive(Default)]
 pub(super) struct CaretHistory {
     last: Option<CaretMark>,
@@ -305,18 +307,15 @@ pub(super) struct CaretHistory {
     forward: Vec<CaretMark>,
 }
 
-const CARET_HISTORY_LIMIT: usize = 32;
+/// 한글 2024는 앞 자리를 127개까지 되짚는다(12-13: → 150번 뒤 Ctrl+=가 127번째에서 멈춤).
+const CARET_HISTORY_LIMIT: usize = 127;
 
 impl CaretHistory {
-    fn is_jump(from: TextPosition, to: TextPosition) -> bool {
-        from.paragraph.section != to.paragraph.section || from.paragraph.index.abs_diff(to.paragraph.index) >= 2
-    }
-
-    /// 메시지를 처리하기 전의 캐럿을 본다. 앞 메시지가 캐럿을 멀리 옮겼으면 옮기기 전 위치를 쌓는다.
+    /// 메시지를 처리하기 전의 캐럿을 본다. 앞 메시지가 캐럿을 옮겼으면(거리와 상관없이) 옮기기 전 위치를 쌓는다.
     fn observe(&mut self, current: Option<CaretMark>) {
         let Some(current) = current else { return };
         if let Some(last) = self.last.filter(|last| {
-            last.owner == current.owner && last.document == current.document && Self::is_jump(last.position, current.position)
+            last.owner == current.owner && last.document == current.document && last.position != current.position
         }) {
             if self.back.last() != Some(&last) {
                 self.back.push(last);
@@ -972,17 +971,35 @@ mod key_tests {
     }
 
     #[test]
-    fn n021_caret_history_records_only_jumps_and_walks_both_directions() {
+    fn n021_caret_history_records_every_caret_change_and_walks_both_directions() {
         let document = jueony_editor_native::open().create_document().unwrap().document;
         let at = |section, index, byte| CaretMark {
             owner: 1, document,
             position: TextPosition { paragraph: jueony_editor_native::Paragraph { section, index }, byte },
         };
+        // 한글 2024(12-13): ↓ 세 번 뒤 Ctrl+=는 한 줄씩 되짚는다(1→2→3→4, 다시 3, 2, 1).
         let mut history = CaretHistory::default();
-        for mark in [at(0, 0, 0), at(0, 0, 3), at(0, 1, 0)] {
-            history.observe(Some(mark));
+        for index in 1..=4 {
+            history.observe(Some(at(0, index, 2)));
         }
-        assert!(history.back.is_empty(), "typing and adjacent paragraphs are not jumps");
+        let mut current = at(0, 4, 2);
+        for expected in [3, 2, 1] {
+            current = history.step(current, true).unwrap();
+            assert_eq!(current, at(0, expected, 2));
+            history.observe(Some(current));
+        }
+        assert_eq!(history.step(current, true), None);
+        assert_eq!(history.step(current, false), Some(at(0, 2, 2)), "Ctrl+Shift+= walks forward one step");
+
+        // 글자 입력도 하나씩 기록한다(1,2에서 세 글자 → 되짚기 1,4, 1,3, 1,2). 같은 자리는 쌓지 않는다.
+        let mut history = CaretHistory::default();
+        for byte in [2, 2, 3, 4, 5] {
+            history.observe(Some(at(0, 1, byte)));
+        }
+        assert_eq!(history.back, [at(0, 1, 2), at(0, 1, 3), at(0, 1, 4)]);
+
+        let mut history = CaretHistory::default();
+        history.observe(Some(at(0, 1, 0)));
         history.observe(Some(at(0, 9, 2)));
         history.observe(Some(at(1, 0, 0)));
         assert_eq!(history.back, [at(0, 1, 0), at(0, 9, 2)]);

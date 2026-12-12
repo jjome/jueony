@@ -194,7 +194,7 @@ impl EngineDocument {
         }
         let shape_type = match kind {
             0 | 7 | 9 => "textbox",
-            1 => "rectangle",
+            1 | 8 => "rectangle",
             2 => "ellipse",
             3 => "line",
             4 => "arc",
@@ -213,6 +213,8 @@ impl EngineDocument {
             .ok_or(EditDocumentError::InvalidRange)?
             .chars()
             .count();
+        // 문단 띠 goes before the paragraph's text wherever the caret is, as Hangul anchors it.
+        let start = if kind == 8 { 0 } else { start };
         // A 다각형 starts as a closed triangle in its box, as a drawn one ends where it began.
         let (w, h) = (size.0.0 as i32, size.1.0 as i32);
         let triangle = [(w / 2, 0), (w, h), (0, h), (w / 2, 0)].map(|(x, y)| ::rhwp::model::Point { x, y });
@@ -228,6 +230,7 @@ impl EngineDocument {
                     return Err(EditDocumentError::InvalidRange);
                 }
             }
+            let earlier_shapes = shape_instances(core, target);
             core.create_shape_control_native(
                 target.section, target.paragraph, start, size.0.0, size.1.0, offset.0.0, offset.1.0,
                 // Text flows around a rectangle (Square), which is also how Jueony can draw it; a
@@ -270,6 +273,9 @@ impl EngineDocument {
                 core.set_section_def_all_native("{}").map_err(|_| EditDocumentError::EditFailed)?;
                 core.delete_text_native(target.section, target.paragraph, 0, 1).map_err(|_| EditDocumentError::EditFailed)?;
             }
+            if kind == 8 {
+                paragraph_band(core, target, &earlier_shapes)?;
+            }
             if kind == 7 {
                 // 세로 글상자: the box's list writes top to bottom (direction 1 in bits 0 to 2).
                 let paragraph = core.document_mut().sections.get_mut(target.section)
@@ -308,10 +314,166 @@ impl EngineDocument {
     }
 }
 
+fn shape_instances(core: &::rhwp::DocumentCore, target: crate::BodyParagraph) -> Vec<u32> {
+    core.document().sections.get(target.section)
+        .and_then(|section| section.paragraphs.get(target.paragraph))
+        .map(|paragraph| paragraph.controls.iter().filter_map(|control| match control {
+            Control::Shape(shape) => Some(shape.common().instance_id),
+            _ => None,
+        }).collect())
+        .unwrap_or_default()
+}
+
+/// 문단 띠 as Hangul 2024 stores it (measured 2026-12-13 from a band it inserted, HWP and HWPX):
+/// a rectangle 100% of the paragraph wide and 300 HWPUNIT (1.06 mm) tall, placed at the
+/// paragraph's corner (both offsets 0, relative to the paragraph), text above and below it, no
+/// line and a solid black face. Its box keeps the absolute width it was made with as its
+/// original and current size.
+fn paragraph_band(
+    core: &mut ::rhwp::DocumentCore, target: crate::BodyParagraph, earlier: &[u32],
+) -> Result<(), EditDocumentError> {
+    use ::rhwp::model::shape::SizeCriterion;
+    let failed = EditDocumentError::EditFailed;
+    let control = core.document().sections[target.section].paragraphs[target.paragraph].controls.iter()
+        .position(|control| matches!(control, Control::Shape(shape) if !earlier.contains(&shape.common().instance_id)))
+        .ok_or(failed)?;
+    {
+        let paragraph = core.document_mut().sections.get_mut(target.section)
+            .and_then(|section| section.paragraphs.get_mut(target.paragraph))
+            .ok_or(failed)?;
+        let Some(Control::Shape(shape)) = paragraph.controls.get_mut(control) else { return Err(failed) };
+        let common = shape.common_mut();
+        common.width = 10000;
+        common.width_criterion = SizeCriterion::Para;
+        common.height_criterion = SizeCriterion::Absolute;
+        common.flow_with_text = true;
+        common.text_flow = ::rhwp::model::shape::TextFlow::BothSides;
+        common.margin = ::rhwp::model::Padding { left: 0, right: 0, top: 0, bottom: 0 };
+        let drawing = shape.drawing_mut().ok_or(failed)?;
+        drawing.border_line.color = 0;
+        drawing.border_line.width = 0;
+        drawing.border_line.attr = 0;
+        drawing.fill.fill_type = ::rhwp::model::style::FillType::Solid;
+        drawing.fill.solid = Some(::rhwp::model::style::SolidFill { background_color: 0, pattern_color: 0, pattern_type: -1 });
+        drawing.fill.gradient = None;
+        drawing.fill.image = None;
+        drawing.fill.alpha = 0;
+        let height = i32::try_from(shape.common().height).map_err(|_| failed)?;
+        // Hangul lays the paragraph's lines out below the band and stores them there (its first
+        // line at 300); the engine draws from the stored positions, so they move down by the
+        // band's height, as do the lines after it up to the next page or column start.
+        let section = core.document_mut().sections.get_mut(target.section).ok_or(failed)?;
+        let mut previous = i32::MIN;
+        'shift: for paragraph in section.paragraphs.iter_mut().skip(target.paragraph) {
+            for seg in paragraph.line_segs.iter_mut() {
+                if seg.vertical_pos < previous {
+                    break 'shift;
+                }
+                previous = seg.vertical_pos;
+                seg.vertical_pos = seg.vertical_pos.saturating_add(height);
+            }
+        }
+    }
+    core.set_shape_properties_native(target.section, target.paragraph, control, concat!(
+        r#"{"textWrap":"TopAndBottom","vertRelTo":"Para","horzRelTo":"Para","vertAlign":"Top","horzAlign":"Left","#,
+        r#""vertOffset":0,"horzOffset":0,"treatAsChar":false,"allowOverlap":false,"#,
+        r#""lineType":0,"borderWidth":0,"borderColor":0,"fillType":"solid","fillBgColor":0,"fillPatColor":0,"#,
+        r#""description":"문단띠로 사각형입니다."}"#,
+    )).map_err(|_| failed)?;
+    // The call above redraws the corners from the relative width (10000); Hangul keeps them on the
+    // box's own size.
+    let paragraph = core.document_mut().sections.get_mut(target.section)
+        .and_then(|section| section.paragraphs.get_mut(target.paragraph))
+        .ok_or(failed)?;
+    let Some(Control::Shape(shape)) = paragraph.controls.get_mut(control) else { return Err(failed) };
+    let ::rhwp::model::shape::ShapeObject::Rectangle(rectangle) = shape.as_mut() else { return Err(failed) };
+    let width = i32::try_from(rectangle.drawing.shape_attr.original_width).map_err(|_| failed)?;
+    let height = i32::try_from(rectangle.drawing.shape_attr.original_height).map_err(|_| failed)?;
+    rectangle.x_coords = [0, width, width, 0];
+    rectangle.y_coords = [0, 0, height, height];
+    Ok(())
+}
+
 #[cfg(test)]
 mod shape_tests {
     use ::rhwp::model::control::Control;
     use crate::{BodyObjectKind, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, PageLength, TextPosition, new_document, open_document};
+
+    /// Ctrl+N,L 문단 띠 stores what Hangul 2024 stored for a band it put on "가나다" (12-13,
+    /// HWP and HWPX): the rectangle's attributes, its place before the text, and the text line
+    /// moved down below the band. It draws as a black bar across the body.
+    #[test]
+    fn paragraph_band_matches_hangul() {
+        use ::rhwp::model::shape::{HorzAlign, HorzRelTo, ShapeObject, SizeCriterion, TextFlow, TextWrap, VertAlign, VertRelTo};
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: body, bytes: 0..0 }, replacement: "가나다" }).unwrap();
+        document.inner.core.split_paragraph_native(0, 0, 3, None).unwrap();
+        document.inner.core.insert_text_native(0, 1, 0, "둘째").unwrap();
+        let before = document.inner.core.document().sections[0].paragraphs[1].line_segs[0].vertical_pos;
+        // The editor passes the body width (A4, 30 mm margins) and Hangul's 1.06 mm height.
+        document.apply(DocumentEdit::InsertShape {
+            at: TextPosition { paragraph: body, byte: "가나다".len() }, kind: 8,
+            size: (PageLength(42520), PageLength(300)), offset: (PageLength(0), PageLength(0)), text: "",
+        }).unwrap();
+        // Typing in the band's paragraph keeps the lines where Hangul stores them.
+        document.inner.core.insert_text_native(0, 0, 3, "라").unwrap();
+        document.inner.core.delete_text_native(0, 0, 3, 1).unwrap();
+        let reopened = [DocumentFormat::Hwp, DocumentFormat::Hwpx].map(|format| open_document(&document.encode(format).unwrap()).unwrap());
+        for (label, document) in [("edited", &document), ("hwp", &reopened[0]), ("hwpx", &reopened[1])] {
+            let paragraphs = &document.inner.core.document().sections[0].paragraphs;
+            let paragraph = &paragraphs[0];
+            assert_eq!(paragraph.text, "가나다", "{label}");
+            // Section and column definitions, then the band, then the text (Hangul: 24, 25, 26).
+            assert_eq!(paragraph.char_offsets, [24, 25, 26], "{label}");
+            assert_eq!(paragraph.line_segs[0].vertical_pos, 300, "{label}: the text starts below the band");
+            assert_eq!(paragraphs[1].line_segs[0].vertical_pos, before + 300, "{label}: the next paragraph moves down too");
+            let bands: Vec<_> = paragraph.controls.iter().filter_map(|control| match control {
+                Control::Shape(shape) => match shape.as_ref() { ShapeObject::Rectangle(rectangle) => Some(rectangle), _ => None },
+                _ => None,
+            }).collect();
+            let [band] = bands.as_slice() else { panic!("{label}: one band, {bands:?}") };
+            let common = &band.common;
+            assert_eq!((common.width, common.width_criterion, common.height, common.height_criterion), (10000, SizeCriterion::Para, 300, SizeCriterion::Absolute), "{label}");
+            assert_eq!((common.vert_rel_to, common.vert_align, common.vertical_offset), (VertRelTo::Para, VertAlign::Top, 0), "{label}");
+            assert_eq!((common.horz_rel_to, common.horz_align, common.horizontal_offset), (HorzRelTo::Para, HorzAlign::Left, 0), "{label}");
+            assert_eq!((common.text_wrap, common.text_flow), (TextWrap::TopAndBottom, TextFlow::BothSides), "{label}");
+            assert!(common.flow_with_text && !common.allow_overlap && !common.treat_as_char, "{label}");
+            assert_eq!((common.margin.left, common.margin.right, common.margin.top, common.margin.bottom), (0, 0, 0, 0), "{label}");
+            assert_eq!(common.description, "문단띠로 사각형입니다.", "{label}");
+            let attr = &band.drawing.shape_attr;
+            assert_eq!((attr.original_width, attr.original_height, attr.current_width, attr.current_height), (42520, 300, 42520, 300), "{label}");
+            assert_eq!((band.x_coords, band.y_coords, band.round_rate), ([0, 42520, 42520, 0], [0, 0, 300, 300], 0), "{label}");
+            let line = &band.drawing.border_line;
+            assert_eq!((line.color, line.width, line.attr & 0x3F), (0, 0, 0), "{label}: no line");
+            let fill = &band.drawing.fill;
+            assert_eq!(fill.fill_type, ::rhwp::model::style::FillType::Solid, "{label}");
+            let solid = fill.solid.as_ref().unwrap();
+            assert_eq!((solid.background_color, solid.pattern_type), (0, -1), "{label}: a black face");
+            assert!(band.drawing.text_box.is_none(), "{label}");
+
+            // Drawn as a 566.9 x 4 DIP bar at the body's top left corner (30 mm, 35 mm).
+            type Boxes = Vec<::rhwp::renderer::render_tree::BoundingBox>;
+            fn walk(node: &RenderNode, bars: &mut Boxes, lines: &mut Boxes) {
+                match &node.node_type {
+                    RenderNodeType::Rectangle(rectangle) if rectangle.control_index.is_some() => bars.push(node.bbox),
+                    RenderNodeType::TextLine(_) => lines.push(node.bbox),
+                    _ => {}
+                }
+                node.children.iter().for_each(|child| walk(child, bars, lines));
+            }
+            let (mut bars, mut lines) = (Vec::new(), Vec::new());
+            walk(&document.inner.core.build_page_render_tree(0).unwrap().root, &mut bars, &mut lines);
+            let [bar] = bars.as_slice() else { panic!("{label}: {bars:?}") };
+            let dip = |units: f64| units * 96.0 / 7200.0;
+            assert!((bar.width - dip(42520.0)).abs() < 0.5 && (bar.height - dip(300.0)).abs() < 0.5, "{label}: {bar:?}");
+            assert!((bar.x - dip(8504.0)).abs() < 0.5 && (bar.y - dip(5668.0 + 4252.0)).abs() < 0.5, "{label}: {bar:?}");
+            // The band's paragraph is drawn just below the bar, as Hangul draws a band it made.
+            let first = lines.iter().map(|line| line.y).fold(f64::INFINITY, f64::min);
+            assert!((first - (bar.y + bar.height)).abs() < 0.5, "{label}: first line at {first}, bar {bar:?}");
+        }
+    }
 
     #[test]
     fn text_boxes_and_rectangles_are_inserted_and_saved() {

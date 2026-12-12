@@ -160,26 +160,27 @@ fn n020_multi_column_prompt_is_owned_modal_and_returns_focus_in_both_formats() {
             state.preview.borrow_mut().return_from_story(TextPosition { paragraph: BODY, byte: "가나다라".len() });
             let before = revision();
 
-            let ctrl_alt_enter = || press(&window, VK_RETURN.0, (true, true, false));
+            // 다단 설정 나누기 창은 메뉴에서 연다. Ctrl+Alt+Enter는 묻지 않고 바로 나눈다(아래 시험).
+            let open_dialog = || state.run_hangul_menu_command(hwnd, MenuCommand::MultiColumnBreakDialog);
             // 취소: 창은 편집 창이 소유한 모달이고, 닫히면 문서는 그대로이며 포커스와 입력이 돌아온다.
-            let seen = run_multi_column_prompt(&window, None, ctrl_alt_enter);
+            let seen = run_multi_column_prompt(&window, None, open_dialog);
             assert_eq!(seen, Some([true; 4]), "{ext}: owner, disabled owner, focus inside, prompt guard");
             assert_eq!(revision(), before, "{ext}: cancel keeps the document");
             assert_eq!(unsafe { GetFocus() }, hwnd, "{ext}: focus returns to the editor");
             assert!(!state.file_prompt.get(), "{ext}: the prompt guard is released");
-            assert_eq!(take_chars(hwnd), 0, "{ext}: Ctrl+Alt+Enter types nothing");
+            assert_eq!(take_chars(hwnd), 0, "{ext}: the dialog types nothing");
 
             // 다른 입력 창이 열린 것으로 표시된 동안에는 명령이 와도 두 번째 창을 띄우지 않는다.
             state.file_prompt.set(true);
             let nested = run_multi_column_prompt(&window, None, || {
-                state.run_hangul_menu_command(hwnd, MenuCommand::InsertMultiColumnBreak);
+                state.run_hangul_menu_command(hwnd, MenuCommand::MultiColumnBreakDialog);
             });
             state.file_prompt.set(false);
             assert_eq!(nested, None, "{ext}: no nested prompt");
             assert_eq!(revision(), before);
 
             // 확인: 입력한 단 수·간격으로 한 번 나누고 포커스가 돌아온다.
-            let seen = run_multi_column_prompt(&window, Some(w!("2, 1200")), ctrl_alt_enter);
+            let seen = run_multi_column_prompt(&window, Some(w!("2, 1200")), open_dialog);
             assert_eq!(seen, Some([true; 4]), "{ext}");
             assert_eq!(revision(), before + 1, "{ext}: one multi-column break");
             assert_eq!(unsafe { GetFocus() }, hwnd, "{ext}: focus returns after applying");
@@ -189,6 +190,36 @@ fn n020_multi_column_prompt_is_owned_modal_and_returns_focus_in_both_formats() {
             assert_eq!(reader.region_columns_at(saved, BODY), Ok((1, PageLength(0))), "{ext}");
             assert_eq!(reader.region_columns_at(saved, Paragraph { index: 1, ..BODY }), Ok((2, PageLength(1200))), "{ext}");
             println!("{ext}: the multi-column prompt was an owned modal, refused nesting and returned focus");
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn ctrl_alt_enter_breaks_column_settings_at_once_keeping_the_current_columns_in_both_formats() {
+    on_test_desktop("ColumnSettingsBreak", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        let revision = || state.preview.borrow().document_version().revision;
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("column-settings.{ext}"));
+            std::fs::write(&path, paragraphs_source(format)).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            state.preview.borrow_mut().return_from_story(TextPosition { paragraph: BODY, byte: "가나다라".len() });
+            let before = revision();
+            // Hangul asks nothing: no dialog opens and one break goes in.
+            let seen = run_multi_column_prompt(&window, None, || press(&window, VK_RETURN.0, (true, true, false)));
+            assert_eq!(seen, None, "{ext}: Ctrl+Alt+Enter opens no dialog");
+            assert_eq!(revision(), before + 1, "{ext}: one column settings break");
+            assert_eq!(take_chars(hwnd), 0, "{ext}: Ctrl+Alt+Enter types nothing");
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            assert_eq!(reader.paragraph(saved, BODY), Ok("가나다라"), "{ext}");
+            // The new region keeps the one-column settings the caret had.
+            assert_eq!(reader.region_columns_at(saved, Paragraph { index: 1, ..BODY }), Ok((1, PageLength(0))), "{ext}");
         }
     });
 }

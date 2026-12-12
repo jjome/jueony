@@ -60,7 +60,9 @@ impl WindowState {
         }
     }
 
-    pub(super) fn create_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+    /// 머리말/꼬리말 창을 열고 고른 머리말이나 꼬리말을 만든다. `edit_existing`이면(Ctrl+N,H)
+    /// 한글처럼 그 자리에 이미 있는 것을 편집하러 들어간다.
+    pub(super) fn create_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind, edit_existing: bool) {
         let target = self.preview.borrow().header_footer_target();
         // Hangul's 머리말/꼬리말 dialog, which can also switch between header and footer.
         let Some((kind, pages, template)) = crate::header_footer_dialog::choose_header_footer(hwnd, kind) else { return };
@@ -76,6 +78,7 @@ impl WindowState {
                     self.edit_header_footer(hwnd, kind);
                 }
             }
+            Err(DocumentError::HeaderFooterAlreadyDeclared) if edit_existing => self.edit_header_footer(hwnd, kind),
             Err(DocumentError::HeaderFooterAlreadyDeclared) => self.set_notice(hwnd, format!("현재 구역에 {name}이 이미 있습니다.")),
             Err(_) => self.set_notice(hwnd, format!("현재 구역에 {name}을 만들 수 없습니다.")),
         }

@@ -328,7 +328,7 @@ const PAGE: &[Item] = &[
     la(Icon::ColumnSetting, "단", Split(M::SectionColumnsDialog, COLUMNS)),
     l(Icon::ColumnSetBreak, "단 설정\n나누기", Cmd(M::InsertMultiColumnBreak)),
     Item::Sep,
-    l(Icon::SectionSetting, "구역\n설정", Cmd(M::AllSectionsPageSetup)),
+    l(Icon::SectionSetting, "구역\n설정", Cmd(M::SectionSettings)),
     l(Icon::SectionBreak, "구역\n나누기", Cmd(M::InsertSectionBreak)),
     Item::Sep,
     la(Icon::Label, "라벨", Menu(&[M::LabelDocument, M::LabelAddPage])),

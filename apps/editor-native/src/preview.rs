@@ -84,6 +84,9 @@ mod g068_agent_render_test;
 #[path = "preview/g069_agent_section_tabs_test.rs"]
 mod g069_agent_section_tabs_test;
 #[cfg(test)]
+#[path = "preview/section_settings_test.rs"]
+mod section_settings_test;
+#[cfg(test)]
 #[path = "preview/g070_agent_terminal_owner_test.rs"]
 mod g070_agent_terminal_owner_test;
 pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
@@ -1314,6 +1317,72 @@ impl Preview {
             self.refresh_formatted_body(version);
         }
         Ok(version)
+    }
+
+    /// 구역 설정 창(Ctrl+N,G)이 여는 캐럿 구역: 판, 구역, 설정, 기본 탭 간격(읽을 수 없으면 `None`).
+    pub(crate) fn current_section_settings(
+        &self,
+    ) -> Result<(DocumentVersion, usize, jueony_editor_native::SectionSettings, Option<PageLength>), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
+        let section = self.active_section();
+        let settings = self.editor.section_settings(self.version, section)?;
+        let tabs = self.editor.section_default_tab_spacing(self.version, section).ok();
+        Ok((self.version, section, settings, tabs))
+    }
+
+    /// 창을 연 뒤 판과 구역이 그대로일 때만 구역 설정과 기본 탭 간격을 쓴다. `everywhere`면
+    /// 문서의 모든 구역에 쓴다. 바뀐 것이 있으면 `true`.
+    pub(crate) fn apply_section_settings(
+        &mut self, captured: (DocumentVersion, usize), settings: jueony_editor_native::SectionSettings,
+        tabs: Option<PageLength>, everywhere: bool,
+    ) -> Result<bool, DocumentError> {
+        let (version, section, _, _) = self.current_section_settings()?;
+        if (version, section) != captured {
+            return Err(DocumentError::StaleVersion);
+        }
+        let mut updated = version;
+        let mut tabs_refused = false;
+        let mut failure = None;
+        let sections = if everywhere { 0..usize::MAX } else { section..section + 1 };
+        for index in sections {
+            let written = self.editor.section_settings(updated, index).and_then(|current| {
+                if current == settings { Ok(updated) } else { self.editor.set_section_settings(updated, index, settings) }
+            });
+            match written {
+                Ok(next) => updated = next,
+                Err(DocumentError::InvalidRange) if everywhere && index > 0 => break,
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            }
+            let current_tabs = self.editor.section_default_tab_spacing(updated, index).ok();
+            if let Some(spacing) = tabs.filter(|spacing| Some(*spacing) != current_tabs) {
+                match self.editor.set_section_default_tab_spacing(updated, index, spacing) {
+                    Ok(next) => updated = next,
+                    Err(_) => tabs_refused = true,
+                }
+            }
+        }
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if tabs_refused {
+            // 구역 속성은 들어갔다. 다단 구역 등 탭 간격을 쓰지 못한 구역만 알린다.
+            self.show_notice("기본 탭 간격은 이 구역에 적용할 수 없어 그대로 두었습니다.");
+        }
+        Ok(updated != version)
+    }
+
+    /// 문단 번호 정의마다 견본 글자(글머리표 및 문단 번호 창).
+    pub(crate) fn numbering_previews(&self, version: DocumentVersion) -> Vec<(u16, String)> {
+        self.editor.paragraph_numbering_previews(version).unwrap_or_default()
     }
 
     pub(crate) fn apply_section_columns(&mut self, count: u8, gap: PageLength) {

@@ -414,6 +414,9 @@ impl WindowState {
             MenuCommand::ExportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, true),
             MenuCommand::ImportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, false),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
+            MenuCommand::NumberBulletDialog => self.open_number_bullet_dialog(hwnd, crate::bullet_dialog::Tab::Numbering),
+            MenuCommand::HeaderFooterDialog => self.run_file_command(hwnd, FileCommand::HeaderFooterDialog),
+            MenuCommand::SectionSettings => self.open_section_settings(hwnd),
             MenuCommand::CreateBasicNumbering => self.create_basic_numbering(hwnd),
             MenuCommand::CloneBasicNumbering => self.clone_basic_numbering(hwnd),
             MenuCommand::ParagraphOutline => self.change_paragraph_outline(hwnd),
@@ -652,7 +655,7 @@ impl WindowState {
             | MenuCommand::QuickHangingIndent | MenuCommand::NormalCharacterShape | MenuCommand::InsertColumnBreak
             | MenuCommand::PreviousCaretPosition | MenuCommand::NextCaretPosition | MenuCommand::ToggleBasicToolbar
             | MenuCommand::ToggleFormatToolbar | MenuCommand::CustomizeToolbars
-            | MenuCommand::InsertMultiColumnBreak => self.run_hangul_menu_command(hwnd, command),
+            | MenuCommand::InsertMultiColumnBreak | MenuCommand::MultiColumnBreakDialog => self.run_hangul_menu_command(hwnd, command),
             MenuCommand::ShowProductLicense => self.show_license_notice(hwnd, crate::license_notices::NoticeView::Product),
             MenuCommand::ShowThirdPartyNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::ThirdParty),
             MenuCommand::ShowEngineNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::Engine),

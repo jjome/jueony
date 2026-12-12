@@ -501,6 +501,9 @@ pub(crate) trait DocumentEngine {
 
     fn paragraph_bullet_declarations(&self, _: &Self::Document) -> Vec<(u16, char)> { Vec::new() }
 
+    /// 문서의 문단 번호 정의마다 1–3수준 견본 글자(예: "1. 가. 1)").
+    fn paragraph_numbering_previews(&self, _: &Self::Document) -> Vec<(u16, String)> { Vec::new() }
+
     fn paragraph_bullet(&self, _: &Self::Document, _: Paragraph) -> Result<Option<u16>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -1766,6 +1769,17 @@ pub(crate) trait DocumentEngine {
     fn set_section_default_tab_spacing(
         &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,
     ) -> Result<bool, DocumentError>;
+
+    /// 구역 설정 창의 값(시작 번호, 첫 쪽 감추기, 빈 줄 감추기, 단 사이 간격).
+    fn section_settings(&self, _: &Self::Document, _: usize) -> Result<crate::SectionSettings, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_section_settings(
+        &self, _: &mut Self::Document, _: usize, _: crate::SectionSettings,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn section_columns(&self, document: &Self::Document, section: usize) -> Result<(u8, crate::PageLength), DocumentError>;
 

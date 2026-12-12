@@ -1317,6 +1317,56 @@ impl DocumentEngine for RhwpWrap {
         document.paragraph_bullet_declarations()
     }
 
+    fn paragraph_numbering_previews(&self, document: &Document) -> Vec<(u16, String)> {
+        document.paragraph_numbering_previews()
+    }
+
+    fn section_settings(&self, document: &Document, section: usize) -> Result<crate::SectionSettings, DocumentError> {
+        let settings = document.section_settings(section).map_err(edit_error)?;
+        Ok(crate::SectionSettings {
+            page_start: match settings.page_start {
+                rhwp_wrap::SectionPageStart::Continue => crate::SectionPageStart::Continue,
+                rhwp_wrap::SectionPageStart::Odd => crate::SectionPageStart::Odd,
+                rhwp_wrap::SectionPageStart::Even => crate::SectionPageStart::Even,
+                rhwp_wrap::SectionPageStart::Number(number) => crate::SectionPageStart::Number(number),
+            },
+            picture_start: settings.picture_start,
+            table_start: settings.table_start,
+            equation_start: settings.equation_start,
+            hide_first_header: settings.hide_first_header,
+            hide_first_footer: settings.hide_first_footer,
+            hide_first_master_page: settings.hide_first_master_page,
+            hide_first_border: settings.hide_first_border,
+            hide_first_fill: settings.hide_first_fill,
+            hide_empty_lines: settings.hide_empty_lines,
+            column_spacing: crate::PageLength(settings.column_spacing.0),
+        })
+    }
+
+    fn set_section_settings(
+        &self, document: &mut Document, section: usize, settings: crate::SectionSettings,
+    ) -> Result<bool, DocumentError> {
+        let settings = rhwp_wrap::SectionSettings {
+            page_start: match settings.page_start {
+                crate::SectionPageStart::Continue => rhwp_wrap::SectionPageStart::Continue,
+                crate::SectionPageStart::Odd => rhwp_wrap::SectionPageStart::Odd,
+                crate::SectionPageStart::Even => rhwp_wrap::SectionPageStart::Even,
+                crate::SectionPageStart::Number(number) => rhwp_wrap::SectionPageStart::Number(number),
+            },
+            picture_start: settings.picture_start,
+            table_start: settings.table_start,
+            equation_start: settings.equation_start,
+            hide_first_header: settings.hide_first_header,
+            hide_first_footer: settings.hide_first_footer,
+            hide_first_master_page: settings.hide_first_master_page,
+            hide_first_border: settings.hide_first_border,
+            hide_first_fill: settings.hide_first_fill,
+            hide_empty_lines: settings.hide_empty_lines,
+            column_spacing: rhwp_wrap::PageLength(settings.column_spacing.0),
+        };
+        document.set_section_settings(section, settings).map_err(edit_error)
+    }
+
     fn paragraph_bullet(&self, document: &Document, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
         document.body_paragraph_bullet(body_paragraph(paragraph)).map_err(edit_error)
     }

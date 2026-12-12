@@ -33,7 +33,7 @@ impl Preview {
         changed
     }
 
-    /// 다단 설정 나누기(Ctrl+Alt+Enter)의 대상 캐럿과 그 자리 단 영역의 단 수·간격.
+    /// 다단 설정 나누기(메뉴 창)와 단 설정 나누기(Ctrl+Alt+Enter)의 대상 캐럿과 그 자리 단 영역의 단 수·간격.
     /// 같은 너비 단이 아닌 영역은 단 수를 읽을 수 없어 한 단으로 제안한다.
     pub(crate) fn multi_column_break_target(
         &self,
@@ -48,6 +48,23 @@ impl Preview {
 
     pub(crate) fn can_insert_multi_column_break(&self) -> bool {
         self.multi_column_break_target().is_ok()
+    }
+
+    /// 단 설정 나누기(Ctrl+Alt+Enter): 한글처럼 묻지 않고, 캐럿 자리 단 영역의 단 수·간격
+    /// 그대로 캐럿 뒤에 새 단 영역을 연다. 같은 너비 단이 아닌 영역은 단 정의를 그대로 옮길 수
+    /// 없어 다단 설정 나누기 창으로 보낸다.
+    pub(crate) fn insert_column_settings_break(&mut self) -> bool {
+        let target = self.page_break_position().ok()
+            .filter(|(version, at)| self.editor.can_insert_multi_column_break(*version, *at));
+        let Some((version, at)) = target else {
+            self.show_notice("개체나 필드가 없는 본문 문단에 캐럿을 놓고 단 설정을 나누세요.");
+            return false;
+        };
+        let Ok((count, gap)) = self.editor.region_columns_at(version, at.paragraph) else {
+            self.show_notice("너비가 다른 단 영역은 다단 설정 나누기 창에서 단 수와 간격을 정하세요.");
+            return false;
+        };
+        self.insert_captured_multi_column_break((version, at), count, gap)
     }
 
     /// 단 수를 묻는 동안 캐럿·문서가 그대로였을 때만 캐럿 뒤를 새 단 영역으로 나눈다.

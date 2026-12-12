@@ -887,6 +887,39 @@ pub struct SectionLineNumbers {
     pub distance: u16,
 }
 
+/// 구역 첫 쪽의 쪽 번호를 매기는 방식(구역 설정의 시작 쪽 번호).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionPageStart {
+    /// 앞 구역에 이어서.
+    Continue,
+    /// 다음 홀수 번호에서.
+    Odd,
+    /// 다음 짝수 번호에서.
+    Even,
+    /// 사용자가 정한 번호(1–65535)에서.
+    Number(u16),
+}
+
+/// 구역 설정 창(Ctrl+N,G)이 다루는 한 구역의 속성. 기본 탭 간격은 따로 읽고 쓴다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionSettings {
+    pub page_start: SectionPageStart,
+    /// 그림·표·수식 시작 번호. 0이면 앞 구역에 이어서 매긴다.
+    pub picture_start: u16,
+    pub table_start: u16,
+    pub equation_start: u16,
+    /// 구역 첫 쪽에만 감추는 것들.
+    pub hide_first_header: bool,
+    pub hide_first_footer: bool,
+    pub hide_first_master_page: bool,
+    pub hide_first_border: bool,
+    pub hide_first_fill: bool,
+    /// 쪽 머리의 빈 줄 두 개까지 감추기.
+    pub hide_empty_lines: bool,
+    /// 단 사이 간격(HWPUNIT, 0–32767).
+    pub column_spacing: PageLength,
+}
+
 impl Default for SectionLineNumbers {
     fn default() -> Self {
         Self { enabled: false, restart: LineNumberRestart::Section, start: 1, interval: 1, distance: 0 }

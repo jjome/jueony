@@ -605,6 +605,30 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_bullet_declarations(&document.document)
     }
 
+    pub(crate) fn paragraph_numbering_previews(&self, document: &EngineDocument<E>) -> Vec<(u16, String)> {
+        self.engine.paragraph_numbering_previews(&document.document)
+    }
+
+    pub(crate) fn section_settings(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::SectionSettings, DocumentError> {
+        self.engine.section_settings(&document.document, section)
+    }
+
+    /// 구역 설정을 한 번의 되돌리기 단계로 쓴다. 바뀐 것이 없으면 판을 그대로 둔다.
+    pub(crate) fn set_section_settings(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
+        settings: crate::SectionSettings,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_settings(document, section, settings)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_bullet(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
         self.engine.paragraph_bullet(&document.document, paragraph)
     }

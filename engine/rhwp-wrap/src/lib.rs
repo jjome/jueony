@@ -16,6 +16,7 @@ pub struct ParagraphTabs {
 
 pub use rhwp::line_numbers::{LineNumberRestart, SectionLineNumbers};
 pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
+pub use rhwp::section_settings::{SectionPageStart, SectionSettings};
 
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
@@ -2959,6 +2960,12 @@ impl Document {
         self.inner.paragraph_bullet_declarations()
     }
 
+    /// Each paragraph numbering definition (1-based id) with its first three levels written out,
+    /// such as "1. 가. 1)", for the 글머리표 및 문단 번호 grid.
+    pub fn paragraph_numbering_previews(&self) -> Vec<(u16, String)> {
+        self.inner.paragraph_numbering_previews()
+    }
+
     /// Apply a stored character bullet to an unlisted or character-bulleted body paragraph.
     /// Pass `None` to clear the bullet.
     pub fn set_body_paragraph_bullet(
@@ -4809,6 +4816,16 @@ impl Document {
         &mut self, section: usize, spacing: PageLength,
     ) -> Result<bool, PageSetupError> {
         self.inner.set_section_default_tab_spacing(section, spacing)
+    }
+
+    /// 구역 설정 창의 값: 시작 쪽·개체 번호, 첫 쪽 감추기, 빈 줄 감추기, 단 사이 간격.
+    pub fn section_settings(&self, section: usize) -> Result<SectionSettings, EditDocumentError> {
+        self.inner.section_settings(section)
+    }
+
+    /// 구역 설정을 쓴다. HWP·HWPX로 저장해 다시 열어도 같은지 확인하고, 아니면 되돌린다.
+    pub fn set_section_settings(&mut self, section: usize, settings: SectionSettings) -> Result<bool, EditDocumentError> {
+        self.inner.set_section_settings(section, settings)
     }
 
     /// Returns the equal-width, left-to-right column count and gap in HWPUNIT.

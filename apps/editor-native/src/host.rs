@@ -2344,6 +2344,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.insert_table_formula_at(document, version, at, formula, value, precision, group_thousands)
     }
 
+    pub(crate) fn insert_table_in_cell(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, rows: u16, columns: u16,
+    ) -> Result<(DocumentVersion, crate::CellParagraph), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_table_in_cell(document, version, at, rows, columns)
+    }
+
     pub(crate) fn fill_table_formulas(
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -2988,6 +2995,16 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.delete_cell_word(document, address, bytes, join_next)
     }
 
+    pub(crate) fn type_nested_cell_text(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.editing.type_nested_cell_text(document, address, bytes, replacement)
+    }
+
     pub(crate) fn replace_nested_cell_match(
         &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
     ) -> Result<crate::CellReplacementReceipt, DocumentError> {
@@ -3048,6 +3065,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_cell_text(doc, request)
+    }
+
+    pub(crate) fn type_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_cell_text(doc, request)
     }
 
     pub(crate) fn replace_cell_text_with_recording<P>(

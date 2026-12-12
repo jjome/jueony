@@ -92,6 +92,7 @@ mod cell_fill;
 mod table_picture_fill;
 mod mail_merge;
 mod table_formula_at;
+mod table_in_cell;
 mod ole_object;
 mod ole_edit;
 pub use ole_object::BodyOleObject;
@@ -238,7 +239,7 @@ impl EngineDocument {
         &self,
         paragraph: CellParagraph,
     ) -> Result<&str, ReadDocumentError> {
-        let cell = resolve_cell_paragraph(&self.core, paragraph)
+        let cell = resolve_typing_cell_paragraph(&self.core, paragraph)
             .map_err(|_| ReadDocumentError::ParagraphNotFound)?;
         Ok(cell.paragraph.text.as_str())
     }
@@ -271,11 +272,11 @@ impl EngineDocument {
         core: &mut DocumentCore, range: CellTextRange, replacement: &str,
     ) -> Result<AppliedCellEdit, EditDocumentError> {
         let target = range.paragraph;
-        let resolved = resolve_cell_paragraph(core, target)?;
+        let resolved = resolve_typing_cell_paragraph(core, target)?;
         if resolved.cell.cell_protect()
             || resolved.cell.field_name.is_some()
             || resolved.cell.text_direction != 0
-            || has_unmapped_annotations(resolved.paragraph)
+            || (has_unmapped_annotations(resolved.paragraph) && !is_text_with_formula(resolved.paragraph))
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
@@ -306,7 +307,7 @@ impl EngineDocument {
                     target.paragraph, start, replacement,
                 ).map_err(|_| EditDocumentError::EditFailed)?;
             }
-            let after = resolve_cell_paragraph(core, target)
+            let after = resolve_typing_cell_paragraph(core, target)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             if after.index != cell_index || after.paragraph.text != expected {
                 return Err(EditDocumentError::EditFailed);
@@ -2014,6 +2015,35 @@ fn resolve_cell_paragraph(
     let (index, cell) = unmerged_cell(table, target.row, target.column)?;
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
     if !paragraph.controls.is_empty() {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(ResolvedCellParagraph { cell, paragraph, index })
+}
+
+/// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell
+/// that already had text. Its text, the field's value included, is read and typed in as Hangul
+/// does: text typed at the value's start goes into the field.
+fn is_text_with_formula(paragraph: &Paragraph) -> bool {
+    use ::rhwp::model::control::FieldType;
+    let ([Control::Field(field)], [range]) = (paragraph.controls.as_slice(), paragraph.field_ranges.as_slice()) else {
+        return false;
+    };
+    field.field_type == FieldType::Formula && range.control_idx == 0
+        && range.start_char_idx <= range.end_char_idx
+        && range.end_char_idx - range.start_char_idx < paragraph.text.chars().count()
+        && !has_unmapped_paragraph_metadata(paragraph)
+}
+
+/// [`resolve_cell_paragraph`], also taking a paragraph [`is_text_with_formula`] accepts.
+fn resolve_typing_cell_paragraph(
+    core: &DocumentCore,
+    target: CellParagraph,
+) -> Result<ResolvedCellParagraph<'_>, EditDocumentError> {
+    let missing = EditDocumentError::ParagraphNotFound;
+    let table = body_table(core, target.table).ok_or(missing)?;
+    let (index, cell) = unmerged_cell(table, target.row, target.column)?;
+    let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
+    if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) {
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok(ResolvedCellParagraph { cell, paragraph, index })

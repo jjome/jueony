@@ -23,6 +23,32 @@ fn cell_formulas(document: &EngineDocument, target: CellParagraph) -> Option<(St
 }
 
 impl EngineDocument {
+    /// Hangul: "계산식에서 사용한 셀의 내용을 수정하면 그 결과가 자동으로 반영된다". After the text
+    /// of `input` changed, every calculation field of its table that reads it, directly or
+    /// through another field, shows its new value: fields filling a cell and fields among a
+    /// cell's text alike. Returns whether any field changed; a table the engine cannot calculate
+    /// is left as it is.
+    pub(crate) fn refresh_formulas_reading(&mut self, input: CellParagraph) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, ParagraphNotFound, UnsupportedContent};
+        let table = super::body_table(&self.core, input.table).ok_or(ParagraphNotFound)?;
+        let has_formula = table.cells.iter().flat_map(|cell| &cell.paragraphs).flat_map(|paragraph| &paragraph.controls)
+            .any(|control| matches!(control, Control::Field(field) if field.field_type == FieldType::Formula));
+        if !has_formula || input.paragraph != 0 {
+            return Ok(false);
+        }
+        let (index, _) = super::unmerged_cell(table, input.row, input.column)?;
+        let anchor = input.table.anchor;
+        let control = input.table.control;
+        if !self.core.table_formula_input_has_dependents(anchor.section, anchor.paragraph, control, index).unwrap_or(false) {
+            return Ok(false);
+        }
+        let reply = self.atomic_edit(|core| {
+            core.refresh_table_formula_input(anchor.section, anchor.paragraph, control, index).map_err(|_| UnsupportedContent)
+        })?;
+        let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| EditFailed)?;
+        Ok(reply["changed"].as_u64().ok_or(EditFailed)? > 0)
+    }
+
     /// Puts a calculation field for `formula` (such as `=SUM(LEFT)`) showing `value` at `at` in a plain
     /// one-paragraph cell, keeping its text, stored as Hangul stores one. It must survive HWP and
     /// HWPX saves.
@@ -105,6 +131,71 @@ mod tests {
             let reopened = open_document(&copy.encode(format_kind).unwrap()).unwrap();
             let read = super::cell_formulas(&reopened.inner, cell(2)).unwrap();
             assert_eq!(read, ("합계: 42원".to_owned(), vec![("=SUM(LEFT)".to_owned(), "42".to_owned())]), "{format_kind:?}");
+        }
+    }
+
+    /// The comparison's case: the field before the cell's text, reading the cells to its right.
+    #[test]
+    fn a_field_before_a_cells_text_follows_the_cells_it_reads() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 1, 3, PageLength(30000)).unwrap().table;
+        let cell = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
+        for (column, text) in [(0, "11"), (1, "22"), (2, "33")] {
+            doc.replace_cell_text(CellTextRange { paragraph: cell(column), bytes: 0..0 }, text).unwrap();
+        }
+        let format = TableNumberFormat { precision: TablePrecision::Integer, group_thousands: true };
+        doc.insert_table_formula_at(CellTextPosition { paragraph: cell(0), byte: 0 }, "=SUM(RIGHT)", "55", format).unwrap();
+        doc.replace_cell_text(CellTextRange { paragraph: cell(1), bytes: 2..2 }, "0").unwrap();
+        let anchor = table.anchor;
+        let direct = doc.inner.core.refresh_table_formula_input(anchor.section, anchor.paragraph, table.control, 1);
+        assert!(direct.is_ok(), "{direct:?}");
+        assert_eq!(doc.cell_paragraph_text(cell(0)), Ok("25311"));
+        assert_eq!(super::cell_formulas(&doc.inner, cell(0)).unwrap().1, [("=SUM(RIGHT)".to_owned(), "253".to_owned())]);
+    }
+
+    /// Hangul 2024 (measured through COM with its window shown): after 12 → 120 in A1 and leaving
+    /// the cell, both `합계: 42원` (a field among text) and a whole-cell field show 150.
+    #[test]
+    fn fields_follow_the_cells_they_read() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 2, 3, PageLength(30000)).unwrap().table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        for (row, column, text) in [(0, 0, "12"), (0, 1, "30"), (0, 2, "합계: 원"), (1, 0, "5"), (1, 1, "6")] {
+            doc.replace_cell_text(CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, text).unwrap();
+        }
+        let format = TableNumberFormat { precision: TablePrecision::Integer, group_thousands: true };
+        let at = CellTextPosition { paragraph: cell(0, 2), byte: "합계: ".len() };
+        doc.insert_table_formula_at(at, "=SUM(LEFT)", "42", format).unwrap();
+        doc.fill_table_formulas(cell(1, 2), (1, 2), "=SUM(A2:B2)", format).unwrap();
+        assert_eq!(doc.stored_formula_parts(cell(1, 2)), Some(("=SUM(A2:B2)", "%.0f,", "11")));
+        // A cell no field reads changes nothing.
+        doc.replace_cell_text(CellTextRange { paragraph: cell(1, 1), bytes: 0..1 }, "6").unwrap();
+        for format_kind in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format_kind).unwrap()).unwrap();
+            copy.replace_cell_text(CellTextRange { paragraph: cell(0, 0), bytes: 2..2 }, "0").unwrap();
+            assert_eq!(copy.inner.refresh_formulas_reading(cell(0, 0)), Ok(true), "{format_kind:?}");
+            assert_eq!(super::cell_formulas(&copy.inner, cell(0, 2)).unwrap().0, "합계: 150원", "{format_kind:?}");
+            copy.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, "1,000").unwrap();
+            assert_eq!(copy.inner.refresh_formulas_reading(cell(1, 0)), Ok(true), "{format_kind:?}");
+            assert_eq!(copy.stored_formula_parts(cell(1, 2)), Some(("=SUM(A2:B2)", "%.0f,", "1,006")), "{format_kind:?}");
+            assert_eq!(copy.inner.refresh_formulas_reading(cell(1, 0)), Ok(false), "already current");
+            assert_eq!(copy.inner.refresh_formulas_reading(cell(0, 2)), Ok(false), "the field's own cell");
+            let reopened = open_document(&copy.encode(format_kind).unwrap()).unwrap();
+            let read = super::cell_formulas(&reopened.inner, cell(0, 2)).unwrap();
+            assert_eq!(read, ("합계: 150원".to_owned(), vec![("=SUM(LEFT)".to_owned(), "150".to_owned())]), "{format_kind:?}");
+            assert_eq!(reopened.stored_formula_parts(cell(1, 2)), Some(("=SUM(A2:B2)", "%.0f,", "1,006")), "{format_kind:?}");
+            // Typing at the value's start goes into the field, as in Hangul; that result is then
+            // the user's and stays, while the other field still follows its cells.
+            copy.replace_cell_text(CellTextRange { paragraph: cell(0, 2), bytes: "합계: ".len().."합계: ".len() }, "x").unwrap();
+            assert_eq!(copy.cell_paragraph_text(cell(0, 2)), Ok("합계: x150원"), "{format_kind:?}");
+            copy.replace_cell_text(CellTextRange { paragraph: cell(0, 1), bytes: 0..2 }, "31").unwrap();
+            assert_eq!(copy.inner.refresh_formulas_reading(cell(0, 1)), Ok(false), "{format_kind:?}: the changed result stays");
+            copy.replace_cell_text(CellTextRange { paragraph: cell(1, 1), bytes: 0..1 }, "7").unwrap();
+            assert_eq!(copy.inner.refresh_formulas_reading(cell(1, 1)), Ok(true), "{format_kind:?}");
+            assert_eq!(copy.stored_formula_parts(cell(1, 2)), Some(("=SUM(A2:B2)", "%.0f,", "1,007")), "{format_kind:?}");
+            assert_eq!(copy.cell_paragraph_text(cell(0, 2)), Ok("합계: x150원"), "{format_kind:?}");
         }
     }
 }

@@ -1,0 +1,131 @@
+diff --git a/src/document_core/queries/table_formula_field.rs b/src/document_core/queries/table_formula_field.rs
+--- a/src/document_core/queries/table_formula_field.rs
++++ b/src/document_core/queries/table_formula_field.rs
+@@ -50,6 +50,65 @@
+             "저장된 계산식의 표시값 또는 형식을 확인할 수 없습니다.",
+         ));
+     }
++    check_formula_parameters(f, formula, format, value)?;
++    Ok(f)
++}
++
++/// A calculation field in a one-paragraph cell: the whole cell ([`plain_field`]) or, as Hangul
++/// puts 쉬운 계산식 into a cell that already has text, one field among the cell's text. The
++/// second value is true when the field fills the cell.
++fn cell_formula(p: &Paragraph) -> Result<(&Field, bool), HwpError> {
++    if let Ok(field) = plain_field(p) {
++        return Ok((field, true));
++    }
++    let ([Control::Field(f)], [range]) = (p.controls.as_slice(), p.field_ranges.as_slice()) else {
++        return Err(err("셀 전체를 차지하는 계산식 필드 하나를 선택하세요."));
++    };
++    if f.field_type != FieldType::Formula
++        || range.control_idx != 0
++        || range.start_char_idx > range.end_char_idx
++        || range.end_char_idx > p.text.chars().count()
++        || !p.range_tags.is_empty()
++        || !p.orphan_field_ends.is_empty()
++        || !p.tab_extended.is_empty()
++        || !p.title_marks.is_empty()
++        || !p.markpen_marks.is_empty()
++        || p.ctrl_data_records.iter().any(Option::is_some)
++    {
++        return Err(err("복합 셀 계산식 필드는 지원하지 않습니다."));
++    }
++    let (formula, tail) = f
++        .command
++        .rsplit_once("??")
++        .ok_or_else(|| err("계산식 필드의 원문을 확인할 수 없습니다."))?;
++    let (format, value) = tail
++        .split_once(";;")
++        .ok_or_else(|| err("계산식 표시 형식이 없습니다."))?;
++    let shown: String = p.text.chars().skip(range.start_char_idx)
++        .take(range.end_char_idx - range.start_char_idx).collect();
++    if !formula.starts_with('=') || value != shown || !valid_format(format) {
++        return Err(err(
++            "저장된 계산식의 표시값 또는 형식을 확인할 수 없습니다.",
++        ));
++    }
++    check_formula_parameters(f, formula, format, value)?;
++    Ok((f, false))
++}
++
++/// One calculation field whose shown text is no longer the value its command stores: the user
++/// typed over the result.
++fn hand_edited_formula(p: &Paragraph) -> bool {
++    let ([Control::Field(f)], [range]) = (p.controls.as_slice(), p.field_ranges.as_slice()) else {
++        return false;
++    };
++    let shown: String = p.text.chars().skip(range.start_char_idx)
++        .take(range.end_char_idx.saturating_sub(range.start_char_idx)).collect();
++    f.field_type == FieldType::Formula
++        && f.command.rsplit_once("??").and_then(|(_, tail)| tail.split_once(";;")).is_some_and(|(_, value)| value != shown)
++}
++
++/// A field's typed parameters, when it has them, must say what its command says.
++fn check_formula_parameters(f: &Field, formula: &str, format: &str, value: &str) -> Result<(), HwpError> {
+     if !f.parameters.is_empty() || f.raw_parameters_xml.is_some() {
+         if f.parameters.items.len() != 5
+             || f.parameters.name.as_deref() != Some("")
+@@ -89,7 +148,7 @@
+             return Err(err("계산식 필드의 속성 원문이 일치하지 않습니다."));
+         }
+     }
+-    Ok(f)
++    Ok(())
+ }
+ 
+ fn valid_format(format: &str) -> bool {
+@@ -236,7 +295,7 @@
+         } else if p.controls.is_empty() && p.field_ranges.is_empty() {
+             return numeric(&p.text);
+         } else {
+-            plain_field(p)?.command.rsplit_once("??").unwrap().0
++            cell_formula(p)?.0.command.rsplit_once("??").unwrap().0
+         };
+         self.stack.borrow_mut().push(index);
+         let failure = RefCell::new(None);
+@@ -280,7 +339,12 @@
+             if cell.paragraphs.len() != 1 {
+                 return Err(err("복합 셀의 역참조를 확인할 수 없습니다."));
+             }
+-            let field = plain_field(p)?;
++            let field = match cell_formula(p) {
++                Ok((field, _)) => field,
++                // Hangul leaves a result the user changed as it is until its formula is edited.
++                Err(_) if hand_edited_formula(p) => continue,
++                Err(error) => return Err(error),
++            };
+             let ctx = TableContext {
+                 row_count: table.row_count.into(), col_count: table.col_count.into(),
+                 current_row: cell.row.into(), current_col: cell.col.into(),
+@@ -397,7 +461,7 @@
+         for i in affected_formula_cells(table, index)? {
+             let candidate = &table.cells[i];
+             let p = &candidate.paragraphs[0];
+-            let field = plain_field(p)?;
++            let (field, _) = cell_formula(p)?;
+             if id_counts.get(&field.field_id) != Some(&1) {
+                 return Err(err("중복된 계산식 필드 ID가 있습니다."));
+             }
+@@ -470,7 +534,7 @@
+             for change in &plan.changes {
+                 let stored_end = self.field_body_flow_end(&change.location);
+                 let para = self.get_para_mut_at_location(&change.location)?;
+-                let original = plain_field(para)?;
++                let (original, _) = cell_formula(para)?;
+                 if original.command != change.previous_command { return Err(err("계산식 원문이 변경되었습니다.")); }
+                 let original_props = original.properties;
+                 Self::replace_field_text_model(para, 0, &change.value)?;
+diff --git a/src/document_core/queries/table_formula_input.rs b/src/document_core/queries/table_formula_input.rs
+--- a/src/document_core/queries/table_formula_input.rs
++++ b/src/document_core/queries/table_formula_input.rs
+@@ -51,7 +51,7 @@
+         }
+         for index in affected {
+             let cell = &table.cells[index];
+-            let field = plain_field(&cell.paragraphs[0])?;
++            let (field, _) = cell_formula(&cell.paragraphs[0])?;
+             if counts.get(&field.field_id) != Some(&1) { return Err(err("중복된 계산식 필드 ID가 있습니다.")); }
+             let (expr, tail) = field.command.rsplit_once("??").unwrap();
+             let (fmt, _) = tail.split_once(";;").unwrap();

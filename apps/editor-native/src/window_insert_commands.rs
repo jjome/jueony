@@ -90,6 +90,38 @@ impl WindowState {
         }
     }
 
+    /// 표 안에 표 만들기 (Ctrl+N,T in a cell): Hangul's 표 만들기 window, then the table goes into the
+    /// caret's cell, split at the caret.
+    pub(super) fn insert_table_in_cell(&self, hwnd: HWND) {
+        if self.tsf_is_composing() { return; }
+        if !self.preview.borrow().can_insert_table_in_cell() {
+            return self.set_notice(hwnd, "셀 블록이 아닌 셀 안에 캐럿을 놓고 표를 만드세요.");
+        }
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서의 셀에는 표를 만들 수 없습니다.");
+        }
+        let source_tab = self.active_document_tab();
+        let source_tab_epoch = self.manual_model_tab_epoch.get();
+        let options = match insert_table_options(hwnd) {
+            Ok(Some(options)) => options,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        // 표마당 is not applied to a table in a cell.
+        let _ = crate::insert_table_dialog::take_table_look();
+        if self.active_document_tab() != source_tab || self.manual_model_tab_epoch.get() != source_tab_epoch
+            || self.tsf_is_composing()
+        {
+            return self.set_notice(hwnd, "표 만들기 창을 열었을 때의 편집 대상이 변경되었습니다.");
+        }
+        let (rows, columns) = (options.dimensions.rows, options.dimensions.columns);
+        self.run_edit_key(hwnd, |preview| {
+            if preview.insert_table_in_cell(rows, columns).is_err() {
+                preview.show_notice("이 셀에는 표를 만들 수 없습니다. 셀이 좁거나 표가 너무 큽니다.");
+            }
+        });
+    }
+
     pub(super) fn insert_symbol(&self, hwnd: HWND) {
         if self.tsf_is_composing() { return; }
         // Hangul's 문자표: 넣기 inserts everything collected in 입력 문자 (or the selected glyph).

@@ -184,6 +184,12 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(byte.map(|byte| (version, byte)))
     }
 
+    pub(crate) fn type_nested_cell_text(
+        &self, doc: &mut EngineDocument<E>, address: &NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.record_optional_change(doc, |engine, doc| engine.type_nested_cell_text(doc, address, bytes, replacement))
+    }
+
     pub(crate) fn replace_nested_cell_match(
         &self, doc: &mut EngineDocument<E>, found: NestedCellTextMatch, needle: &str, replacement: &str,
     ) -> Result<CellReplacementReceipt, DocumentError> {

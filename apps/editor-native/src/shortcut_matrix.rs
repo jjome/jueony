@@ -204,7 +204,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+K,N", "문단 번호 모양", Some(M::NumberBulletDialog), Same, [R, X, X, X, X, X, X],
         "글머리표 및 문단 번호 창을 문단 번호 탭으로 연다."),
     // 입력
-    row("Ctrl+N,T", "표 만들기", Some(M::InsertTable), Same, [R, X, X, X, X, X, X], "본문 밖의 Ctrl+N은 새 문서를 바로 연다."),
+    row("Ctrl+N,T", "표 만들기 · 셀 안에서 표 안에 표 만들기", Some(M::InsertTable), Same, [R, R, X, X, X, X, X],
+        "셀 안에서는 한글처럼 표 만들기 창을 열고, 캐럿 자리에서 셀 문단을 나눠 새 표를 그 사이에 넣는다(빈 셀은 표 뒤에 빈 문단). 본문 밖의 Ctrl+N은 새 문서를 바로 연다."),
     row("Ctrl+N,I", "PNG 그림 넣기", Some(M::InsertPng), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+N,M", "수식", Some(M::InsertEquation), Same, [R, X, X, X, X, X, X], "한글처럼 수식 편집기 창을 연다."),
     row("Ctrl+N,N", "각주 넣기", Some(M::AddFootnote), Same, [R, X, X, X, X, X, X], ""),
@@ -383,8 +384,14 @@ mod tests {
 
     #[test]
     fn n021_special_areas_never_run_document_structure_shortcuts() {
+        // 표 안에 표 만들기: Ctrl+N,T makes a table in a cell too, as in Hangul, and nowhere else.
+        let table = SHORTCUT_MATRIX.iter().find(|row| row.keys == "Ctrl+N,T").expect("Ctrl+N,T");
+        assert_eq!(table.effect(KeyArea::TableCell), KeyEffect::Runs);
+        for area in [KeyArea::CellBlock, KeyArea::Object, KeyArea::ReadOnlyView, KeyArea::StoryDialog] {
+            assert_ne!(table.effect(area), KeyEffect::Runs, "Ctrl+N,T must not run in {area:?}");
+        }
         let structural = [
-            "Ctrl+N,T", "Ctrl+N,I", "Ctrl+N,M", "Ctrl+N,N", "Ctrl+N,E", "Ctrl+N,P", "Ctrl+N,S", "Ctrl+N,H",
+            "Ctrl+N,I", "Ctrl+N,M", "Ctrl+N,N", "Ctrl+N,E", "Ctrl+N,P", "Ctrl+N,S", "Ctrl+N,H",
             "Ctrl+Enter / Ctrl+J", "Alt+Shift+Enter", "Ctrl+K,N", "Ctrl+K,B", "Ctrl+K,D",
             "Ctrl+Shift+Enter", "Ctrl+Alt+Enter",
         ];

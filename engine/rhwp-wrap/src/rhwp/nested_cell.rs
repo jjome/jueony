@@ -302,6 +302,38 @@ impl EngineDocument {
             Ok(changed)
         })
     }
+
+    /// Typing in a nested table's cell: `bytes` of the cell paragraph at `address` (empty to
+    /// insert) becomes `replacement`. Returns the caret byte after the new text.
+    pub(crate) fn type_nested_cell_text(
+        &mut self, address: &NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<usize, EditDocumentError> {
+        let caret = bytes.start + replacement.len();
+        self.atomic_edit(|core| {
+            let (original, path) = resolve(core, address)?;
+            let (before, selected) = replacement_source(original, &bytes, replacement)?;
+            if selected == replacement {
+                return Ok(caret);
+            }
+            let offset = before.chars().count();
+            let count = selected.chars().count();
+            let mut expected = original.to_owned();
+            expected.replace_range(bytes.clone(), replacement);
+            let BodyParagraph { section, paragraph } = address.anchor;
+            if count != 0 {
+                core.delete_text_in_cell_by_path(section, paragraph, &path, offset, count)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if !replacement.is_empty() {
+                core.insert_text_in_cell_by_path(section, paragraph, &path, offset, replacement)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if resolve(core, address)?.0 != expected {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(caret)
+        })
+    }
 }
 
 const STYLE_UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;

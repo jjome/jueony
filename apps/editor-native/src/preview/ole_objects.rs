@@ -54,8 +54,8 @@ impl Preview {
 mod tests {
     use super::*;
 
-    fn preview_with_object(icon: bool) -> (Preview, crate::ole_insert::OleEmbedding) {
-        let folder = std::env::temp_dir().join(format!("jueony-ole-objects-{}-{icon}", std::process::id()));
+    fn preview_with_object(name: &str, icon: bool) -> (Preview, crate::ole_insert::OleEmbedding) {
+        let folder = std::env::temp_dir().join(format!("jueony-ole-objects-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("embedded.txt");
         std::fs::write(&path, "개체").unwrap();
@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn a_click_chooses_the_object_and_moving_the_caret_lets_it_go() {
-        let (mut preview, embedded) = preview_with_object(false);
+        let (mut preview, embedded) = preview_with_object("click", false);
         let ole = choose_object(&mut preview);
         assert_eq!(preview.selected_ole_object(), Some(ole));
         let stored = preview.selected_ole_storage().expect("its storage");
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn an_edited_object_keeps_its_new_storage_and_size_and_stays_chosen() {
-        let (mut preview, embedded) = preview_with_object(false);
+        let (mut preview, embedded) = preview_with_object("edit", false);
         let ole = choose_object(&mut preview);
         // What the program saved: here the same object loaded, saved and drawn again.
         let changed = crate::ole_insert::refresh(&embedded.storage).unwrap();
@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn an_object_put_in_as_an_icon_is_kept_as_one() {
-        let (preview, embedded) = preview_with_object(true);
+        let (preview, embedded) = preview_with_object("icon", true);
         let objects = preview.editor.body_ole_objects(preview.version).unwrap();
         assert_eq!((objects.len(), objects[0].icon, objects[0].storage == embedded.storage), (1, true, true));
         let page = preview.page().unwrap();

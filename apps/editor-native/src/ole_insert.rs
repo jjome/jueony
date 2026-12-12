@@ -59,6 +59,17 @@ const MAX_HEIGHT: u32 = 50_000;
 /// DVASPECT_ICON.
 const ICON_ASPECT: u32 = 4;
 
+/// Tests run side by side, and OLE's packager fails (E_FAIL) when two threads embed at once; the
+/// app does all its OLE work on its one window thread.
+#[cfg(test)]
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(not(test))]
+fn serial() {}
+
 fn new_storage() -> windows::core::Result<(ILockBytes, IStorage)> {
     let bytes = unsafe { CreateILockBytesOnHGlobal(None, true) }?;
     let storage = unsafe { StgCreateDocfileOnILockBytes(&bytes, STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0) }?;
@@ -242,6 +253,7 @@ fn write_presentation(storage: &IStorage, picture: &[u8], cx: i32, cy: i32, aspe
 /// 개체 삽입: Windows' dialog (새로 만들기 or 파일로부터 만들기, 아이콘으로 표시); `None` when
 /// cancelled.
 pub(crate) fn choose(owner: HWND) -> Result<Option<OleEmbedding>, String> {
+    let _serial = serial();
     let _ = unsafe { OleInitialize(None) };
     let (bytes, storage) = new_storage().map_err(|error| error.message())?;
     let mut file = [0_u16; 260];
@@ -273,6 +285,7 @@ pub(crate) fn choose(owner: HWND) -> Result<Option<OleEmbedding>, String> {
 /// 파일로부터 만들기 without the dialog: the file at `path` embedded as an OLE object, shown as
 /// its icon when `icon`.
 pub(crate) fn embed_file(path: &std::path::Path, icon: bool) -> Result<OleEmbedding, String> {
+    let _serial = serial();
     let _ = unsafe { OleInitialize(None) };
     let (bytes, storage) = new_storage().map_err(|error| error.message())?;
     let name = HSTRING::from(path.as_os_str());
@@ -290,6 +303,7 @@ pub(crate) fn embed_file(path: &std::path::Path, icon: bool) -> Result<OleEmbedd
 
 /// A stored object loaded and saved again with a fresh picture, without opening its program.
 pub(crate) fn refresh(data: &[u8]) -> Result<OleEmbedding, String> {
+    let _serial = serial();
     let _ = unsafe { OleInitialize(None) };
     let (bytes, storage) = open_storage(data).map_err(|error| error.message())?;
     let mut object: *mut c_void = std::ptr::null_mut();
@@ -402,6 +416,7 @@ fn wait_for_program(owner: HWND, object: &IOleObject, state: &EditState) {
 /// when it is done. `None` when nothing changed; `new` opens a just-made object for its first
 /// content (Hangul shows it).
 pub(crate) fn edit(owner: HWND, data: &[u8], new: bool) -> Result<Option<OleEdit>, String> {
+    let _serial = serial();
     let _ = unsafe { OleInitialize(None) };
     let (bytes, storage) = open_storage(data).map_err(|error| error.message())?;
     let state = Rc::new(EditState::default());
@@ -491,8 +506,8 @@ mod tests {
             let embedded = super::embed_file(path, true).unwrap();
             assert!(embedded.icon && embedded.storage.starts_with(&CFB));
             assert_eq!(presentation(&embedded.storage), Some((14, super::ICON_ASPECT)), "the icon, as OLE keeps one");
-            // An icon with its label stays small, as Hangul's (about 1 × 1.4 cm).
-            assert!(embedded.width < 7200 && embedded.height < 7200, "{} × {}", embedded.width, embedded.height);
+            // An icon with the file's name under it stays small (Windows gives about 2.5 × 2 cm).
+            assert!(embedded.width <= 14400 && embedded.height <= 14400, "{} × {}", embedded.width, embedded.height);
         });
     }
 

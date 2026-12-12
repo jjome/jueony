@@ -1,8 +1,8 @@
 //! Hangul 2024's 메일 머지 필드 넣기 (Ctrl+K,M) and 메일 머지 만들기 (Alt+M) dialogs, laid out
 //! from Hangul's own. Jueony makes a field by name (Hangul's 필드 만들기 tab) and merges from the
 //! Windows address book, a Hangul data file, a CSV file or a DBF table onto the printer, the
-//! screen, a file or mail. Outlook 주소록 stays greyed (see `make`), as do 인쇄 설정 (Jueony's
-//! 인쇄 dialog follows the merge) and 필드 위치에 반영 (fields are always filled in place).
+//! screen, a file or mail. 인쇄 설정 opens Jueony's 인쇄 dialog and keeps its choice for 프린터.
+//! Outlook 주소록 stays greyed (see `make`), as does 필드 위치에 반영 (see `MAKE_CONTROLS`).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -23,7 +23,7 @@ use crate::hangul_dialog::{self as hd, Control, Kind, Layout, c, field, off};
 
 const OK: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
-const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
+pub(crate) const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 /// EN_CHANGE, LBN_SELCHANGE and LBN_DBLCLK.
 const EDIT_CHANGED: u16 = 0x0300;
 const LIST_CHANGED: u16 = 1;
@@ -43,7 +43,7 @@ fn set_text(window: HWND, id: u16, value: &str) {
     }
 }
 
-fn enable(window: HWND, id: u16, on: bool) {
+pub(crate) fn enable(window: HWND, id: u16, on: bool) {
     if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
         let _ = unsafe { EnableWindow(control, on) };
     }
@@ -53,7 +53,7 @@ fn checked(window: HWND, id: u16) -> bool {
     (unsafe { IsDlgButtonChecked(window, i32::from(id)) }) == BST_CHECKED.0
 }
 
-fn run<T>(owner: HWND, title: &str, layout: &'static Layout, state: &T, proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> isize) {
+pub(crate) fn run<T>(owner: HWND, title: &str, layout: &'static Layout, state: &T, proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> isize) {
     let template = hd::template(title, layout);
     let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else { return };
     unsafe {
@@ -216,8 +216,8 @@ static MAKE_CONTROLS: [Control; 32] = [
     c(SCREEN, Kind::Radio, [107, 311, 52, 18], "화면"),
     c(FILE, Kind::Radio, [162, 311, 52, 18], "파일"),
     off(MAIL, Kind::Radio, [217, 311, 52, 18], "메일"),
-    // Jueony asks for the printer and its settings in 인쇄 once the merge is made.
-    off(PRINT_SETUP, Kind::Button, [41, 335, 71, 24], "인쇄 설정..."),
+    // Jueony's 인쇄 dialog; without it, 인쇄 opens on the merged pages once they are made.
+    c(PRINT_SETUP, Kind::Button, [41, 335, 71, 24], "인쇄 설정..."),
     c(FILE_LABEL, Kind::Label, [41, 335, 54, 24], "파일 이름"),
     field(FILE_PATH, [99, 338, 236, 18], ""),
     c(FILE_PICK, Kind::Button, [344, 335, 24, 24], "..."),
@@ -228,7 +228,11 @@ static MAKE_CONTROLS: [Control; 32] = [
     c(ADDRESS_LABEL, Kind::Label, [41, 389, 54, 24], "주소 필드"),
     field(ADDRESS_FIELD, [99, 392, 266, 18], ""),
     c(CONTINUE, Kind::Check, [41, 365, 90, 18], "쪽 번호 잇기"),
-    // Jueony fills fields wherever they are; there is nothing to turn on.
+    // Hangul's help says only that, with this on, fields in a table are filled where they stand.
+    // Jueony always fills every field in place, one copy of the document per record, so it acts
+    // as if this were on. What Hangul does with it off (likely the 라벨 문서 flow, records running
+    // on from label to label) could not be checked: the merge never ran in the shared automation
+    // Hangul, so the check stays greyed rather than guess.
     off(FIELD_PLACE, Kind::Check, [135, 365, 115, 18], "필드 위치에 반영"),
 ];
 
@@ -255,28 +259,79 @@ pub(crate) enum MergeOutput {
     Mail(crate::mail_merge_mail::MailPlan),
 }
 
+/// 인쇄 설정's choice, kept for 프린터: what Jueony's 인쇄 dialog chose over the document, applied
+/// to every page of the merged result.
+#[derive(Clone)]
+pub(crate) struct PrintSetup {
+    pub(crate) settings: crate::print_dialog::PrintSettings,
+    pub(crate) order: crate::print_workflow::PageOrder,
+    pub(crate) mode: crate::n_up::NUpMode,
+    pub(crate) extras: crate::print_extras::PrintExtras,
+    /// 파일로 인쇄: the print job asks where the printer's output goes.
+    pub(crate) to_file: bool,
+    pub(crate) scale: crate::print_sink::PrintScale,
+}
+
+impl std::fmt::Debug for PrintSetup {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.debug_struct("PrintSetup").field("mode", &self.mode).field("to_file", &self.to_file).finish_non_exhaustive()
+    }
+}
+
+impl PrintSetup {
+    /// 인쇄's answer; 미리 보기 keeps nothing.
+    pub(crate) fn from_choice(choice: crate::hangul_print_dialog::PrintChoice) -> Option<Self> {
+        match choice {
+            crate::hangul_print_dialog::PrintChoice::Print { settings, order, mode, extras, to_file, scale } => {
+                Some(Self { settings, order, mode, extras, to_file, scale })
+            }
+            crate::hangul_print_dialog::PrintChoice::Preview => None,
+        }
+    }
+
+    /// The job for a merged document of `pages` pages: every page goes (Hangul prints one copy
+    /// per record), on the same printer and in the same way. 일부분's list and the blank pages
+    /// named the document's own pages, so they are dropped.
+    pub(crate) fn for_merged(&self, pages: u32) -> Self {
+        let mut job = self.clone();
+        job.settings = self.settings.with_pages(0..pages);
+        job.extras.page_list = None;
+        job.extras.blank_pages.clear();
+        job
+    }
+}
+
 /// What 메일 머지 만들기 chose.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct MergeChoice {
     pub(crate) source: MergeSource,
     pub(crate) output: MergeOutput,
     /// 쪽 번호 잇기: page numbers run on across records instead of restarting at each.
     pub(crate) continue_pages: bool,
+    /// 인쇄 설정 for 프린터; `None` opens 인쇄 on the merged pages.
+    pub(crate) print_setup: Option<PrintSetup>,
 }
 
 struct MakeState {
     address_book: bool,
     mail: bool,
+    /// The document's pages, for 인쇄 설정.
+    pages: u32,
+    print_setup: RefCell<Option<PrintSetup>>,
     chosen: RefCell<Option<MergeChoice>>,
 }
 
-/// 메일 머지 만들기. 주소록 needs the user's 연락처 folder and 메일 a default mail program with
-/// Simple MAPI. Outlook 주소록 stays greyed: classic Outlook is an optional program whose contacts
-/// open only by starting Outlook itself (its object model), and the new Outlook offers no local
-/// interface at all, so Windows 11 has no offline way in that Jueony could rely on.
-pub(crate) fn make(owner: HWND) -> Option<MergeChoice> {
+/// 메일 머지 만들기 over a document of `pages` pages. 주소록 needs the user's 연락처 folder and 메일
+/// a default mail program with Simple MAPI. Outlook 주소록 stays greyed: classic Outlook is an
+/// optional program whose contacts open only by starting Outlook itself (its object model), and
+/// the new Outlook offers no local interface at all, so Windows 11 has no offline way in that
+/// Jueony could rely on.
+pub(crate) fn make(owner: HWND, pages: u32) -> Option<MergeChoice> {
     let address_book = crate::mail_merge_contacts::contacts_folder().is_some_and(|folder| folder.is_dir());
-    let state = MakeState { address_book, mail: crate::mail_merge_mail::mail_available(), chosen: RefCell::new(None) };
+    let state = MakeState {
+        address_book, mail: crate::mail_merge_mail::mail_available(), pages: pages.max(1),
+        print_setup: RefCell::new(None), chosen: RefCell::new(None),
+    };
     run(owner, "메일 머지 만들기", &MAKE_LAYOUT, &state, make_proc);
     state.chosen.take()
 }
@@ -329,6 +384,8 @@ fn refresh_make(window: HWND) {
     for id in PRINT_PANEL.iter().chain(&FILE_PANEL).chain(&MAIL_PANEL) {
         show(window, *id, panel.contains(id));
     }
+    // 화면 opens a document tab, which prints through its own 인쇄.
+    enable(window, PRINT_SETUP, output == PRINTER);
     // The painted field boxes follow the fields shown.
     let _ = unsafe { InvalidateRect(Some(window), None, true) };
     let data = source_path(source).is_none_or(|path| !text(window, path).is_empty());
@@ -337,7 +394,7 @@ fn refresh_make(window: HWND) {
 }
 
 /// The choice the dialog shows, or `None` while it is incomplete.
-fn read_choice(window: HWND) -> Option<MergeChoice> {
+fn read_choice(window: HWND, print_setup: Option<PrintSetup>) -> Option<MergeChoice> {
     let source = source_radio(window);
     let path = |id: u16| Some(PathBuf::from(Some(text(window, id)).filter(|path| !path.is_empty())?));
     let source = match source {
@@ -347,6 +404,7 @@ fn read_choice(window: HWND) -> Option<MergeChoice> {
         DBF_FILE => MergeSource::Dbf { path: path(DBF_PATH)?, code: hd::combo_selection(window, DBF_CODE).unwrap_or(0) },
         _ => return None,
     };
+    let printer = output_radio(window) == PRINTER;
     let output = match output_radio(window) {
         PRINTER => MergeOutput::Printer,
         FILE => MergeOutput::File(path(FILE_PATH)?),
@@ -359,7 +417,7 @@ fn read_choice(window: HWND) -> Option<MergeChoice> {
         }
         _ => MergeOutput::Screen,
     };
-    Some(MergeChoice { source, output, continue_pages: checked(window, CONTINUE) })
+    Some(MergeChoice { source, output, continue_pages: checked(window, CONTINUE), print_setup: print_setup.filter(|_| printer) })
 }
 
 unsafe extern "system" fn make_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -400,7 +458,7 @@ unsafe extern "system" fn make_proc(window: HWND, message: u32, word: WPARAM, pa
                     set_text(window, FILE_PATH, &path.to_string_lossy());
                 }
             }
-            if let Some(choice) = read_choice(window) {
+            if let Some(choice) = read_choice(window, state.print_setup.borrow().clone()) {
                 *state.chosen.borrow_mut() = Some(choice);
                 let _ = unsafe { EndDialog(window, OK as isize) };
             }
@@ -416,6 +474,17 @@ unsafe extern "system" fn make_proc(window: HWND, message: u32, word: WPARAM, pa
                 let _ = unsafe { CheckRadioButton(window, i32::from(ADDRESS_BOOK), i32::from(DBF_FILE), i32::from(radio)) };
             }
             refresh_make(window);
+        }
+        (PRINT_SETUP, 0) => {
+            // The document's own pages; 프린터 later prints every merged page this way.
+            crate::hangul_print_dialog::offer_printed_numbers(None);
+            crate::hangul_print_dialog::offer_selected_pages(None);
+            crate::hangul_print_dialog::offer_linked_documents(0);
+            if let Ok(Some(choice)) = crate::hangul_print_dialog::hangul_print(window, state.pages, 0, None) {
+                if let Some(setup) = PrintSetup::from_choice(choice) {
+                    *state.print_setup.borrow_mut() = Some(setup);
+                }
+            }
         }
         (FILE_PICK, 0) => {
             if let Ok(Some(path)) = crate::file_dialog::save_mail_merge(window) {

@@ -1,11 +1,13 @@
-//! 메일 머지 만들기 (Alt+M): reads the chosen data, merges it into the document and sends the
-//! result where 출력 방향 says: 프린터 (Jueony's 인쇄 dialog, then the print queue), 화면 (a new
-//! document tab), 파일 (a new HWPX file) or 메일 (one message per record).
+//! 메일 머지 만들기 (Alt+M): reads the chosen data, lets the user pick its records (주소록 레코드
+//! 선택) and connect fields it does not name (필드 이름 연결), merges it into the document and
+//! sends the result where 출력 방향 says: 프린터 (인쇄 설정's choice or Jueony's 인쇄 dialog, then
+//! the print queue), 화면 (a new document tab), 파일 (a new HWPX file) or 메일 (one message per
+//! record).
 
 use super::*;
 
 use crate::mail_merge_data::Record;
-use crate::mail_merge_dialog::{MergeOutput, MergeSource};
+use crate::mail_merge_dialog::{MergeOutput, MergeSource, PrintSetup};
 use crate::mail_merge_mail::{MailError, MailPlan, OutgoingMail};
 
 /// The records `source` holds, or the notice to show.
@@ -37,6 +39,27 @@ fn read_records(preview: &RefCell<Preview>, source: &MergeSource) -> std::result
             crate::mail_merge_dbf::read(&bytes, *code).map_err(crate::mail_merge_dbf::DbfError::message)
         }
     }
+}
+
+/// 주소록 레코드 선택 (주소록, 한셀/엑셀 and DBF data, as in Hangul) and, when the document has
+/// fields the data does not name, 필드 이름 연결: the records to merge, each with the document's
+/// fields filled from their data fields, or `None` when either dialog was cancelled.
+fn pick_records(hwnd: HWND, source: &MergeSource, records: Vec<Record>, fields: &[String]) -> Option<Vec<Record>> {
+    use crate::mail_merge_records as picked;
+    let data = picked::data_fields(&records);
+    let records = if picked::asks_for_records(source) {
+        let rows = records.iter().map(|record| picked::record_row(record, &data)).collect();
+        let chosen = crate::mail_merge_pick_dialog::choose_records(hwnd, data.clone(), rows)?;
+        picked::chosen_records(&records, &chosen)
+    } else {
+        records
+    };
+    if records.is_empty() {
+        return None;
+    }
+    let missing = picked::unmatched_fields(fields, &data);
+    let links = if missing.is_empty() { Vec::new() } else { crate::mail_merge_pick_dialog::link_fields(hwnd, missing, data)? };
+    Some(picked::linked_records(&records, fields, &links))
 }
 
 /// A merged document opened for printing, and its page count.
@@ -76,8 +99,9 @@ impl WindowState {
         if self.preview.borrow().mail_merge_fields().is_empty() {
             return self.set_notice(hwnd, "문서에 메일 머지 필드가 없습니다. 메일 머지 필드 넣기(Ctrl+K,M)로 먼저 넣으세요.");
         }
+        let pages = self.preview.borrow().page_count().unwrap_or(1);
         self.file_prompt.set(true);
-        let chosen = crate::mail_merge_dialog::make(hwnd);
+        let chosen = crate::mail_merge_dialog::make(hwnd, pages);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(choice) = chosen else { return };
@@ -85,6 +109,12 @@ impl WindowState {
             Ok(records) => records,
             Err(notice) => return self.set_notice(hwnd, notice),
         };
+        let fields = self.preview.borrow().mail_merge_fields();
+        self.file_prompt.set(true);
+        let records = pick_records(hwnd, &choice.source, records, &fields);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(records) = records else { return };
         if let MergeOutput::Mail(plan) = &choice.output {
             return self.mail_mail_merge(hwnd, &records, plan);
         }
@@ -102,7 +132,7 @@ impl WindowState {
                     Err(_) => self.set_notice(hwnd, "메일 머지 결과를 저장하지 못했습니다."),
                 }
             }
-            MergeOutput::Printer => self.print_mail_merge(hwnd, &merged),
+            MergeOutput::Printer => self.print_mail_merge(hwnd, &merged, choice.print_setup.as_ref()),
             MergeOutput::Screen | MergeOutput::Mail(_) => {
                 if self.open_merged_document(hwnd, &merged) {
                     self.set_notice(hwnd, &format!("메일 머지 결과 {}건을 새 문서로 열었습니다.", records.len()));
@@ -111,30 +141,40 @@ impl WindowState {
         }
     }
 
-    /// 출력 방향 › 프린터: Jueony's 인쇄 dialog on the merged document, then the print queue.
-    fn print_mail_merge(&self, hwnd: HWND, merged: &[u8]) {
+    /// 출력 방향 › 프린터: the merged pages printed as 인쇄 설정 chose or, without it, as Jueony's
+    /// 인쇄 dialog on the merged document chooses; then the print queue.
+    fn print_mail_merge(&self, hwnd: HWND, merged: &[u8], setup: Option<&PrintSetup>) {
         if self.print_job.borrow().is_some() {
             return self.set_notice(hwnd, "다른 인쇄 작업이 끝난 뒤 다시 만드세요.");
         }
         let Ok(MergedPrint { preview, pages }) = merged_print_source(merged) else {
             return self.set_notice(hwnd, "메일 머지 결과를 인쇄할 쪽으로 만들 수 없습니다.");
         };
-        crate::hangul_print_dialog::offer_printed_numbers(preview.printed_page_numbers().ok());
-        crate::hangul_print_dialog::offer_selected_pages(None);
-        crate::hangul_print_dialog::offer_linked_documents(0);
-        self.file_prompt.set(true);
-        let chosen = crate::hangul_print_dialog::hangul_print(hwnd, pages, 0, None);
-        self.file_prompt.set(false);
-        let (settings, order, mode, mut extras, to_file, scale) = match chosen {
-            Ok(Some(crate::hangul_print_dialog::PrintChoice::Print { settings, order, mode, extras, to_file, scale })) => (settings, order, mode, extras, to_file, scale),
-            // 미리 보기 shows the merged pages, as Hangul's 화면 does.
-            Ok(Some(crate::hangul_print_dialog::PrintChoice::Preview)) => {
-                let _ = self.open_merged_document(hwnd, merged);
-                return;
+        let job = match setup {
+            Some(setup) => setup.for_merged(pages),
+            None => {
+                crate::hangul_print_dialog::offer_printed_numbers(preview.printed_page_numbers().ok());
+                crate::hangul_print_dialog::offer_selected_pages(None);
+                crate::hangul_print_dialog::offer_linked_documents(0);
+                self.file_prompt.set(true);
+                let chosen = crate::hangul_print_dialog::hangul_print(hwnd, pages, 0, None);
+                self.file_prompt.set(false);
+                match chosen {
+                    // 미리 보기 shows the merged pages, as Hangul's 화면 does.
+                    Ok(Some(crate::hangul_print_dialog::PrintChoice::Preview)) => {
+                        let _ = self.open_merged_document(hwnd, merged);
+                        return;
+                    }
+                    Ok(Some(choice)) => match PrintSetup::from_choice(choice) {
+                        Some(job) => job,
+                        None => return,
+                    },
+                    Ok(None) => return,
+                    Err(error) => return show_file_error(hwnd, &format!("인쇄 설정을 열 수 없습니다. {error:?}")),
+                }
             }
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &format!("인쇄 설정을 열 수 없습니다. {error:?}")),
         };
+        let PrintSetup { settings, order, mode, mut extras, to_file, scale } = job;
         let output = if to_file {
             match file_dialog::save_print_file(hwnd) {
                 Ok(Some(path)) => Some(path),
@@ -248,6 +288,35 @@ mod tests {
         let (restarted, _) = merged_letters(false);
         assert_eq!(merged_print_source(&restarted).unwrap().preview.printed_page_numbers().unwrap(), vec![1, 1, 1]);
         assert!(merged_print_source(b"not a document").is_err());
+    }
+
+    /// 인쇄 설정 over a one-page letter: a stand-in printer (no driver is opened or printed to).
+    fn letter_setup() -> PrintSetup {
+        let mode = vec![std::mem::MaybeUninit::new(0_u32); size_of::<windows::Win32::Graphics::Gdi::DEVMODEW>().div_ceil(4)];
+        let settings = crate::print_dialog::printer_settings("메일 머지 시험 프린터", mode, 0..1, 1).unwrap();
+        let extras = crate::print_extras::PrintExtras { page_list: Some(vec![0]), blank_pages: vec![0], toner_saving: true, ..Default::default() };
+        let order = crate::print_workflow::PageOrder { reverse: true, ..Default::default() };
+        let choice = crate::hangul_print_dialog::PrintChoice::Print {
+            settings, order, mode: crate::n_up::NUpMode::Two, extras, to_file: true, scale: crate::print_sink::PrintScale::ActualSize,
+        };
+        PrintSetup::from_choice(choice).expect("인쇄 keeps its choice")
+    }
+
+    #[test]
+    fn print_setup_carries_over_to_every_merged_page() {
+        assert!(PrintSetup::from_choice(crate::hangul_print_dialog::PrintChoice::Preview).is_none(), "미리 보기 keeps nothing");
+        let setup = letter_setup();
+        assert_eq!(setup.settings.pages(), 0..1, "chosen over the letter's own page");
+        let (merged, records) = merged_letters(true);
+        let source = merged_print_source(&merged).unwrap();
+        let job = setup.for_merged(source.pages);
+        assert_eq!(job.settings.pages(), 0..records.len() as u32, "every merged page, one per record");
+        assert_eq!(job.settings.device_name_for_test(), "메일 머지 시험 프린터");
+        assert_eq!((job.mode, job.to_file, job.order.reverse, job.extras.toner_saving), (crate::n_up::NUpMode::Two, true, true, true));
+        assert_eq!((job.extras.page_list.as_ref(), job.extras.blank_pages.len()), (None, 0), "the letter's page list does not apply");
+        // The job's pages, built as far as the print queue and no further.
+        let pdf = source.preview.print_pdf(job.settings.pages(), job.extras.omit).unwrap();
+        assert!(pdf.starts_with(b"%PDF"));
     }
 
     #[test]

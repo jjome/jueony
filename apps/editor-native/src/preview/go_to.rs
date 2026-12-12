@@ -589,7 +589,7 @@ mod mail_merge_tests {
     #[test]
     fn a_field_and_a_hangul_data_file_make_a_merged_document() {
         let mut data = Preview::new().unwrap();
-        for (index, line) in ["1", "이름", "김철수", "이영희"].iter().enumerate() {
+        for (index, line) in ["1", "김철수", "이영희"].iter().enumerate() {
             if index > 0 {
                 assert!(data.committed_unit(13));
             }
@@ -603,8 +603,8 @@ mod mail_merge_tests {
             assert!(preview.insert_character(ch));
         }
         preview.caret.byte = 0;
-        assert_eq!(preview.insert_mail_merge_field("이름"), Ok(()));
-        assert_eq!(preview.mail_merge_fields(), vec!["이름".to_owned()]);
+        assert_eq!(preview.insert_mail_merge_field("1"), Ok(()), "Hangul data files go by field number");
+        assert_eq!(preview.mail_merge_fields(), vec!["1".to_owned()]);
         let lines = preview.document_lines(&bytes).unwrap();
         let records = crate::mail_merge_data::from_lines(&lines).expect("two records");
         assert_eq!(records.len(), 2);

@@ -1,6 +1,6 @@
 //! 메일 머지 만들기's data: records read from a CSV file (first row: field names) or from a
-//! Hangul data file, whose lines (or paragraphs) give the field count, then the field names,
-//! then each record's values one per line.
+//! Hangul data file, whose lines (or paragraphs) give the field count, then each record's
+//! values one per line; its fields go by number.
 
 /// A field name 메일 머지 필드 넣기 takes (the wrapper checks the same rule): some text without
 /// line breaks, tabs or braces, at most 64 characters.
@@ -59,14 +59,13 @@ fn csv_rows(text: &str) -> Vec<Vec<String>> {
     rows
 }
 
-/// Records from Hangul's data layout: the field count, the names, then the values, one per line.
+/// Records from Hangul's data layout: the field count, then the values, one per line (or
+/// paragraph), `count` lines to a record. Hangul's help names the fields by number only, so
+/// they are called "1", "2" and so on, which is what 메일 머지 필드 넣기 takes for them.
 pub(crate) fn from_lines(lines: &[String]) -> Option<Vec<Record>> {
     let mut lines = lines.iter().map(|line| line.trim_end_matches('\r'));
     let count: usize = lines.next()?.trim().parse().ok().filter(|count| (1..=255).contains(count))?;
-    let names: Vec<String> = lines.by_ref().take(count).map(|name| name.trim().to_owned()).collect();
-    if names.len() != count {
-        return None;
-    }
+    let names: Vec<String> = (1..=count).map(|number| number.to_string()).collect();
     let values: Vec<&str> = lines.collect();
     let records: Vec<Record> = values.chunks(count)
         .filter(|chunk| chunk.iter().any(|value| !value.trim().is_empty()))
@@ -97,10 +96,12 @@ mod tests {
         assert_eq!(records.len(), 2);
         assert_eq!(pairs(&records[0]), vec![("이름", "김철수"), ("주소", "서울, 종로")]);
         assert_eq!(pairs(&records[1]), vec![("이름", "이영희"), ("주소", "부산 \"해운대\"")]);
-        let lines: Vec<String> = ["2", "이름", "주소", "김철수", "서울", "이영희"].iter().map(|line| (*line).to_owned()).collect();
+        // Hangul's layout: the field count, then the values; fields go by number.
+        let lines: Vec<String> = ["2", "김철수", "서울", "이영희"].iter().map(|line| (*line).to_owned()).collect();
         let records = from_lines(&lines).unwrap();
-        assert_eq!(pairs(&records[1]), vec![("이름", "이영희"), ("주소", "")], "a short last record");
-        assert_eq!(from_text("2\n이름\n주소\n김철수\n서울\n").unwrap().len(), 1);
+        assert_eq!(pairs(&records[0]), vec![("1", "김철수"), ("2", "서울")]);
+        assert_eq!(pairs(&records[1]), vec![("1", "이영희"), ("2", "")], "a short last record");
+        assert_eq!(from_text("2\n김철수\n서울\n이영희\n부산\n").unwrap().len(), 2);
         assert_eq!(from_text("이름\n김철수\n").unwrap().len(), 1, "one-column CSV");
         assert!(from_csv("").is_none());
         assert!(from_lines(&["0".to_owned()]).is_none());

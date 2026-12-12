@@ -1304,7 +1304,12 @@ pub struct PageTextBox {
     pub restorable_plain_paragraph_count: Option<usize>,
     /// Two to sixteen paragraphs of a captioned direct text box story; see the engine flag.
     pub captioned_story_paragraphs: Option<usize>,
+    /// The page runs of the one-paragraph story; an empty story has none (`count` and
+    /// `utf16_len` zero) and then `empty_caret` holds its caret.
     pub story_runs: Option<TextBoxStoryRuns>,
+    /// The caret of an empty one-paragraph story (zero width), at the start of its first line
+    /// inside the box margins, as Hangul shows it.
+    pub empty_caret: Option<PageRect>,
     /// The frame line (colour and width in DIPs), when the box has a visible one.
     pub stroke: Option<([u8; 3], f64)>,
 }

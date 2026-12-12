@@ -2656,9 +2656,17 @@ fn collect_preview(
     }
     if let Some((item, first)) = story {
         let textbox = page.text_boxes[item];
-        page.text_boxes[item].story_runs = cell_search_geometry::owned_direct_story_runs(
-            core, node, page.index, textbox.owner, textbox.bounds, first, &page.text[first..],
-        );
+        // An empty story has no runs; its proof is an empty range and the caret Hangul shows.
+        let empty_caret = (first == page.text.len()).then(|| {
+            cell_search_geometry::empty_direct_story_caret(core, node, textbox.owner, textbox.bounds)
+        }).flatten();
+        page.text_boxes[item].empty_caret = empty_caret;
+        page.text_boxes[item].story_runs = match empty_caret {
+            Some(_) => Some(crate::TextBoxStoryRuns { first, count: 0, utf16_len: 0 }),
+            None => cell_search_geometry::owned_direct_story_runs(
+                core, node, page.index, textbox.owner, textbox.bounds, first, &page.text[first..],
+            ),
+        };
     }
     if let Some((item, first)) = rotated_story {
         let rotated = page.rotated_text_boxes[item];

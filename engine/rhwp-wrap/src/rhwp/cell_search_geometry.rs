@@ -249,6 +249,64 @@ pub(super) fn owned_direct_story_runs(
     Some(crate::TextBoxStoryRuns { first, count: projected.len(), utf16_len: source.encode_utf16().count().try_into().ok()? })
 }
 
+/// The caret of a direct box whose one paragraph is empty, in page DIPs. Hangul puts it at the
+/// start of the first line inside the box margins. The engine lays an empty paragraph out with
+/// one empty run for the caret, which the page leaves out; its place follows the engine's own
+/// caret rule (baseline less 0.8 of the font size, one font size high). Without that run, the
+/// caret stands at the inner top-left of the box, one default character (10 pt) high.
+pub(super) fn empty_direct_story_caret(
+    core: &DocumentCore, rectangle: &RenderNode, owner: crate::BodyObjectAddress, outer: crate::Rect,
+) -> Option<crate::Rect> {
+    use ::rhwp::model::shape::ShapeObject;
+    let host = body_paragraph(core, owner.anchor)?;
+    let Control::Shape(shape) = host.controls.get(owner.control)? else { return None };
+    let ShapeObject::Rectangle(model) = shape.as_ref() else { return None };
+    let [paragraph] = model.drawing.text_box.as_ref()?.paragraphs.as_slice() else { return None };
+    if !paragraph.text.is_empty() {
+        return None;
+    }
+    let mut empty_run = None;
+    let mut inner = None;
+    let mut pending = vec![rectangle];
+    while let Some(node) = pending.pop() {
+        if !node.visible || node.editor_only {
+            continue;
+        }
+        match &node.node_type {
+            RenderNodeType::TextBox if inner.is_none() => inner = Some(node.bbox),
+            RenderNodeType::TextRun(run) => {
+                let owned = run.cell_context.as_ref().is_some_and(|context| {
+                    matches!(context.path.as_slice(), [entry] if context.in_textbox
+                        && context.parent_para_index == owner.anchor.paragraph
+                        && entry.control_index == owner.control && entry.cell_index == 0
+                        && entry.cell_para_index == 0 && entry.text_direction == 0)
+                }) && run.section_index == Some(owner.anchor.section) && run.char_start == Some(0);
+                // Any run with text means the page shows something other than an empty story.
+                if !run.display_or_text().is_empty() {
+                    return None;
+                }
+                if owned && empty_run.is_none() && run.rotation == 0.0 && !run.is_vertical {
+                    let size = run.style.font_size;
+                    empty_run = Some(crate::Rect {
+                        x: node.bbox.x, y: node.bbox.y + run.baseline - size * 0.8, width: 0.0, height: size,
+                    });
+                }
+            }
+            _ => {}
+        }
+        pending.extend(node.children.iter().rev());
+    }
+    let caret = empty_run.or_else(|| {
+        let inner = inner?;
+        Some(crate::Rect { x: inner.x, y: inner.y, width: 0.0, height: 10.0 * 96.0 / 72.0 })
+    })?;
+    // A low box may cut the caret off below, but its top stays inside the box.
+    let (right, bottom) = (outer.x + outer.width, outer.y + outer.height);
+    ([caret.x, caret.y, caret.height, right, bottom].into_iter().all(f64::is_finite) && caret.height > 0.0
+        && outer.x <= caret.x && caret.x < right && outer.y <= caret.y && caret.y < bottom)
+        .then_some(caret)
+}
+
 fn page_fragments(
     root: &RenderNode, page_index: u32,
     mut scalar_span: impl FnMut(&TextRunNode, bool) -> Option<Range<usize>>,

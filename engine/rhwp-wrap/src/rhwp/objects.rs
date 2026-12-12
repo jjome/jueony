@@ -1017,7 +1017,7 @@ pub(super) fn preview_text_box(
     Some(PageTextBox {
         owner: BodyObjectAddress { anchor, control }, bounds,
         restorable_selection, restorable_second_paragraph, restorable_middle_paragraph,
-        restorable_plain_paragraph_count, captioned_story_paragraphs, story_runs: None, stroke,
+        restorable_plain_paragraph_count, captioned_story_paragraphs, story_runs: None, empty_caret: None, stroke,
     })
 }
 

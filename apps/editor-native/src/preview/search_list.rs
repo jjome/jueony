@@ -157,6 +157,22 @@ impl Preview {
         Some((TextRange { paragraph, bytes: start..end }, hangul, written))
     }
 
+    /// A Hanja dictionary word ending at the caret (two syllables or more, no block): its range, the
+    /// Hangul word and the Hanja words the dictionary lists for it.
+    pub(crate) fn hanja_dictionary_target(&self) -> Option<(TextRange, String, Vec<String>)> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some()
+            || self.selected_bytes().ok()?.is_some_and(|bytes| !bytes.is_empty())
+        {
+            return None;
+        }
+        let paragraph = self.caret.paragraph;
+        let text = self.editor.paragraph(self.version, paragraph).ok()?;
+        let end = self.caret.byte;
+        let (length, hangul, written) = crate::hanja_dictionary::word_ending(text.get(..end)?)?;
+        let written = written.iter().map(|word| (*word).to_owned()).collect();
+        Some((TextRange { paragraph, bytes: end - length..end }, hangul.to_owned(), written))
+    }
+
     /// The Hangul word 한자 단어 등록 starts with: the selection when it is all Hangul syllables,
     /// or the syllables just before the caret.
     pub(crate) fn hangul_word_before_caret(&self) -> Option<String> {
@@ -1174,6 +1190,14 @@ mod hanja_word_tests {
         let (range, hangul, written) = preview.hanja_word_target(&words).expect("the registered word");
         assert_eq!((hangul.as_str(), written), ("한국", vec!["韓國".to_owned()]));
         assert_eq!(range.bytes, "우리 ".len().."우리 한국".len());
+        // The dictionary knows longer words: 대한민국 before the caret.
+        let mut other = Preview::new().unwrap();
+        for ch in "우리 대한민국".chars() {
+            assert!(other.insert_character(ch));
+        }
+        let (found, hangul, written) = other.hanja_dictionary_target().expect("a dictionary word");
+        assert_eq!((found.bytes, hangul.as_str()), ("우리 ".len().."우리 대한민국".len(), "대한민국"));
+        assert!(written.contains(&"大韓民國".to_owned()));
         assert_eq!(preview.replace_body_range(range, "韓國"), Ok(()));
         assert_eq!(preview.editor.paragraph(preview.version, preview.caret.paragraph).unwrap(), "우리 韓國");
     }

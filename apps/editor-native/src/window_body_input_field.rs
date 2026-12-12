@@ -976,7 +976,11 @@ impl WindowState {
         // With 바꾸기 set to a 등록된 단어 mode, a registered word at the caret goes first.
         let words = crate::hanja_words::load();
         if words.mode != crate::hanja_words::MODE_SYLLABLES {
-            let found = self.preview.borrow().hanja_word_target(&words);
+            // The user's own words first, then the Hanja dictionary's.
+            let found = {
+                let preview = self.preview.borrow();
+                preview.hanja_word_target(&words).or_else(|| preview.hanja_dictionary_target())
+            };
             if let Some((range, hangul, written)) = found {
                 self.file_prompt.set(true);
                 let choice = crate::hanja_dialog::choose_hanja_word(hwnd, &hangul, written);
@@ -1014,6 +1018,32 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "이 위치의 글자는 한자로 바꿀 수 없습니다."),
+        }
+    }
+
+    /// Hangul's 한자 부수/총획수로 입력 (Ctrl+F9) or 한자 새김 입력 (Ctrl+Shift+F9, `meaning`): the
+    /// chosen Hanja goes in at the caret.
+    pub(super) fn input_hanja(&self, hwnd: HWND, meaning: bool) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.file_prompt.set(true);
+        let chosen = if meaning {
+            crate::hanja_input_dialogs::choose_by_meaning(hwnd)
+        } else {
+            crate::hanja_input_dialogs::choose_by_radical(hwnd)
+        };
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(hanja) = chosen else { return };
+        let mut preview = self.preview.borrow_mut();
+        if preview.insert_character(hanja) {
+            self.sync_active_tsf(&mut preview);
+            drop(preview);
+            self.refresh_file_view(hwnd);
+        } else {
+            drop(preview);
+            self.set_notice(hwnd, "이 위치에는 한자를 넣을 수 없습니다.");
         }
     }
 

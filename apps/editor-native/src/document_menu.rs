@@ -604,6 +604,10 @@ pub(crate) enum MenuCommand {
     InsertDocument = 2495,
     /// 한자 단어 등록 (Ctrl+Alt+F9): the user's Hangul → Hanja words for 한자로 바꾸기.
     RegisterHanjaWord = 2496,
+    /// 한자 부수/총획수로 입력 (Ctrl+F9).
+    InputHanjaByRadical = 2500,
+    /// 한자 새김 입력 (Ctrl+Shift+F9).
+    InputHanjaByMeaning = 2501,
     /// 메일 머지 필드 넣기 (Ctrl+K,M).
     InsertMailMergeField = 2497,
     /// 메일 머지 만들기 (Alt+M).
@@ -903,6 +907,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ReleaseProtectedObjects, w!("모든 보호 개체 해제하기(&C)")),
         (MenuCommand::ConvertHanja, w!("한자로 바꾸기...	F9")),
         (MenuCommand::RegisterHanjaWord, w!("한자 단어 등록...\tCtrl+Alt+F9")),
+        (MenuCommand::InputHanjaByRadical, w!("한자 부수/총획수로 입력...\tCtrl+F9")),
+        (MenuCommand::InputHanjaByMeaning, w!("한자 새김 입력...\tCtrl+Shift+F9")),
         (MenuCommand::InsertMailMergeField, w!("메일 머지 필드 넣기(&I)...\tCtrl+K,M")),
         (MenuCommand::MakeMailMerge, w!("메일 머지 만들기(&M)...\tAlt+M")),
         (MenuCommand::ToggleHanjaReading, w!("한자 발음 표시(&H)")),

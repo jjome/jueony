@@ -271,6 +271,16 @@ impl WindowState {
             }
             return true;
         }
+        // Ctrl+F9 opens 한자 부수/총획수로 입력 and Ctrl+Shift+F9 한자 새김 입력, as in Hangul.
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F9.0 && control
+            && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(i32::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)) } >= 0
+        {
+            if state.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing() {
+                let command = if shift { MenuCommand::InputHanjaByMeaning } else { MenuCommand::InputHanjaByRadical };
+                self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
+            }
+            return true;
+        }
         // F9 opens 한자로 바꾸기 for the syllable before the caret, as in Hangul.
         if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F9.0 && !control && !shift {
             if state.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing() {

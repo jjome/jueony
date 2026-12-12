@@ -309,6 +309,8 @@ impl WindowState {
             MenuCommand::ReleaseProtectedObjects => self.release_body_objects(hwnd),
             MenuCommand::ConvertHanja => self.convert_body_hanja(hwnd),
             MenuCommand::RegisterHanjaWord => self.register_hanja_word(hwnd),
+            MenuCommand::InputHanjaByRadical => self.input_hanja(hwnd, false),
+            MenuCommand::InputHanjaByMeaning => self.input_hanja(hwnd, true),
             MenuCommand::InsertMailMergeField => self.insert_mail_merge_field(hwnd),
             MenuCommand::MakeMailMerge => self.make_mail_merge(hwnd),
             MenuCommand::RomanizeSelection => self.romanize_body_selection(hwnd),

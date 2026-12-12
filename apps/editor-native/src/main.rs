@@ -42,6 +42,8 @@ mod new_number_dialog;
 mod control_codes_dialog;
 mod hanja;
 mod hanja_dialog;
+mod hanja_dictionary;
+mod hanja_input_dialogs;
 mod hanja_word_dialog;
 mod hanja_words;
 mod mail_merge_data;

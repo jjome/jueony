@@ -136,6 +136,10 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "필드 만들기처럼 이름으로 필드를 만들고 {{이름}}을 보인다. 주소록 필드 탭은 없다."),
     row("Alt+M", "메일 머지 만들기", Some(M::MakeMailMerge), Same, [R, X, X, X, X, X, X],
         "한글 자료 파일이나 CSV 파일의 레코드마다 문서를 채워 화면(새 문서)이나 HWPX 파일로 낸다."),
+    row("Ctrl+F9", "한자 부수/총획수로 입력", Some(M::InputHanjaByRadical), Same, [R, X, X, X, X, X, X],
+        "부수와 나머지 획수, 또는 총획수로 한자를 찾아 넣는다(Unihan 자료)."),
+    row("Ctrl+Shift+F9", "한자 새김 입력", Some(M::InputHanjaByMeaning), Same, [R, X, X, X, X, X, X],
+        "하늘천처럼 뜻과 음을 붙여 써서 한자를 넣는다(libhangul 자료)."),
     row("Ctrl+Alt+F9", "한자 단어 등록", Some(M::RegisterHanjaWord), Same, [R, X, X, X, X, X, X],
         "캐럿 앞 한글 낱말과 한자를 등록하고 한자로 바꾸기가 쓸 바꾸기 방식을 정한다."),
     // 편집

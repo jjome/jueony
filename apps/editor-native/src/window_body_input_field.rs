@@ -84,15 +84,20 @@ impl WindowState {
         self.put_body_text(hwnd, &text.replace(['\r', '\n'], " "));
     }
 
-    /// Alt+I: the 준말 just before the caret becomes its saved 본말; without one, 상용구 opens.
+    /// Alt+I, as in Hangul 2024: over a block it opens 글자 상용구 등록 for the block; otherwise the
+    /// 준말 just before the caret becomes its saved 본말, and without a 준말 nothing happens.
     pub(super) fn expand_body_phrase(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        let block = self.preview.borrow().selected_body_text().filter(|text| !text.trim().is_empty());
+        if let Some(block) = block {
+            return self.register_body_phrase(hwnd, &block);
+        }
         let phrases = crate::phrases::load();
         let before = self.preview.borrow().text_before_caret();
-        let Some((caret, before)) = before else { return self.open_body_phrases(hwnd) };
-        let Some((text, length)) = crate::phrases::expansion(&phrases, &before) else { return self.open_body_phrases(hwnd) };
+        let Some((caret, before)) = before else { return };
+        let Some((text, length)) = crate::phrases::expansion(&phrases, &before) else { return };
         let range = jueony_editor_native::TextRange { paragraph: caret.paragraph, bytes: caret.byte - length..caret.byte };
         let text = text.replace(['\r', '\n'], " ");
         let result = self.preview.borrow_mut().replace_body_range(range, &text);
@@ -102,6 +107,40 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "이 위치에서는 상용구를 넣을 수 없습니다."),
+        }
+    }
+
+    /// 글자 상용구 등록 (Alt+I over a block): saves the block under the 준말 typed in the dialog.
+    fn register_body_phrase(&self, hwnd: HWND, block: &str) {
+        self.file_prompt.set(true);
+        let chosen = crate::phrase_register_dialog::register(hwnd, block);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some((short, text)) = chosen else { return };
+        let mut phrases = crate::phrases::load();
+        crate::phrases::upsert(&mut phrases, &short, &text);
+        if !crate::phrases::save(&phrases) {
+            self.set_notice(hwnd, "상용구를 저장하지 못했습니다.");
+        }
+    }
+
+    /// Shift+Alt+F10, as in Hangul 2024: the hexadecimal code before the caret becomes its
+    /// character (also 한중일 통합 확장 한자-B, U+20000–U+2A6DF), or the character there its code.
+    pub(super) fn swap_character_code(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let before = self.preview.borrow().text_before_body_caret();
+        let Some((caret, before)) = before else { return };
+        let Some(swap) = crate::char_code::code_swap(&before) else { return };
+        let range = jueony_editor_native::TextRange { paragraph: caret.paragraph, bytes: swap.start..caret.byte };
+        let result = self.preview.borrow_mut().replace_body_range(range, &swap.text);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에서는 코드 값을 바꿀 수 없습니다."),
         }
     }
 

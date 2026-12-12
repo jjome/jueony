@@ -632,6 +632,16 @@ impl Preview {
         Some((self.caret, text.get(..self.caret.byte)?.to_owned()))
     }
 
+    /// The body caret and the paragraph text before it, whatever is selected: Hangul's 코드 변환
+    /// (Shift+Alt+F10) reads at the caret and the edit drops the selection.
+    pub(crate) fn text_before_body_caret(&self) -> Option<(TextPosition, String)> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
+            return None;
+        }
+        let text = self.editor.paragraph(self.version, self.caret.paragraph).ok()?;
+        Some((self.caret, text.get(..self.caret.byte)?.to_owned()))
+    }
+
     /// The selected body text within one paragraph, with its range.
     pub(crate) fn selected_body_range(&self) -> Option<(TextRange, String)> {
         let text = self.selected_body_text()?;

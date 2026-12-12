@@ -2684,6 +2684,9 @@ mod terminal_page_owner_tests;
 mod paragraph_direction_tests;
 
 #[cfg(test)]
+mod supplementary_text_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

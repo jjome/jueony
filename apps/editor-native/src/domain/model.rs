@@ -1155,7 +1155,7 @@ pub struct PageOleObject {
 }
 
 /// An OLE object in the body with what it keeps: its compound-file storage, its size in HWP
-/// units and whether it is drawn as its program's icon.
+/// units, whether it is drawn as its program's icon and whether it is linked to a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BodyOleObject {
     pub owner: BodyObjectAddress,
@@ -1163,6 +1163,7 @@ pub struct BodyOleObject {
     pub width: u32,
     pub height: u32,
     pub icon: bool,
+    pub link: bool,
 }
 
 /// A paragraph's 테두리/배경, as 문단 모양 shows it.

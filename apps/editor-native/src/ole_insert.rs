@@ -7,8 +7,11 @@
 //! with a fresh picture, when it closes.
 //!
 //! 아이콘으로 표시 keeps the program's icon with the file's name as the object's picture, stored
-//! the way OLE stores one (`\x02OlePres000`, aspect 4), as Hangul shows it. 연결 is not offered:
-//! the document format Jueony writes cannot mark an object as linked.
+//! the way OLE stores one (`\x02OlePres000`, aspect 4), as Hangul shows it.
+//!
+//! 연결 (파일로부터 만들기): the storage is OLE's link object (`\x01Ole` keeps the file's moniker),
+//! and the document marks the object as linked. A file whose program cannot link (a text file,
+//! say) gets Windows' package, which is embedded. Opening a linked object opens its file.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -21,21 +24,21 @@ use windows::Win32::System::Com::StructuredStorage::{
     StgOpenStorageOnILockBytes,
 };
 use windows::Win32::System::Com::{
-    ADVF_PRIMEFIRST, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IAdviseSink_Impl, IMoniker, STATFLAG_NONAME, STATSTG, STGC_DEFAULT,
-    STGM_CREATE, STGM_READ, STGM_READWRITE, STGM_SHARE_EXCLUSIVE, STGM_WRITE, STGMEDIUM, TYMED_ENHMF,
+    ADVF_PRIMEFIRST, CoTaskMemFree, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IAdviseSink_Impl, IMoniker, STATFLAG_NONAME,
+    STATSTG, STGC_DEFAULT, STGM_CREATE, STGM_READ, STGM_READWRITE, STGM_SHARE_EXCLUSIVE, STGM_WRITE, STGMEDIUM, TYMED_ENHMF,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::{
-    CF_ENHMETAFILE, IOF_CHECKDISPLAYASICON, IOF_CREATEFILEOBJECT, IOF_CREATENEWOBJECT, IOF_DISABLELINK, IOF_SELECTCREATENEW, IOleCache,
-    IOleClientSite, IOleClientSite_Impl, IOleContainer, IOleObject, OLECLOSE_NOSAVE, OLEGETMONIKER, OLEIVERB_PRIMARY, OLEIVERB_SHOW,
-    OLERENDER_DRAW, OLEUI_OK, OLEUIINSERTOBJECTW, OLEWHICHMK, OleCreateFromFile, OleDraw, OleGetIconOfFile, OleInitialize, OleIsRunning,
-    OleLoad, OleRun, OleSave, OleSetContainedObject, OleUIInsertObjectW,
+    CF_ENHMETAFILE, IOF_CHECKDISPLAYASICON, IOF_CREATEFILEOBJECT, IOF_CREATELINKOBJECT, IOF_CREATENEWOBJECT, IOF_SELECTCREATENEW, IOleCache,
+    IOleClientSite, IOleClientSite_Impl, IOleContainer, IOleLink, IOleObject, OLECLOSE_NOSAVE, OLEGETMONIKER, OLEIVERB_PRIMARY, OLEIVERB_SHOW,
+    OLERENDER_DRAW, OLEUI_OK, OLEUIINSERTOBJECTW, OLEWHICHMK, OleCreateFromFile, OleDraw, OleGetIconOfFile,
+    OleInitialize, OleIsRunning, OleLoad, OleRun, OleSave, OleSetContainedObject, OleUIInsertObjectW,
 };
 use windows::core::{BOOL, GUID, HSTRING, Interface, PCWSTR, PWSTR, Ref, implement, w};
 
-/// An embedded OLE object ready for the document: its compound-file storage, its size in HWP
-/// units (1/7200 inch), whether it shows as an icon, and whether it was made new (its program
-/// then opens it, as in Hangul).
+/// An OLE object ready for the document: its compound-file storage, its size in HWP units
+/// (1/7200 inch), whether it shows as an icon, whether it was made new (its program then opens
+/// it, as in Hangul), and whether it is linked to a file rather than embedded.
 #[derive(Clone, Debug)]
 pub(crate) struct OleEmbedding {
     pub(crate) storage: Vec<u8>,
@@ -43,6 +46,7 @@ pub(crate) struct OleEmbedding {
     pub(crate) height: u32,
     pub(crate) icon: bool,
     pub(crate) new: bool,
+    pub(crate) link: bool,
 }
 
 /// What a program's editing left: the storage it saved, and a new size when the object's own
@@ -162,10 +166,12 @@ fn finish(object: &IOleObject, storage: &IStorage, bytes: &ILockBytes, icon: Opt
     unsafe { persist.SaveCompleted(None) }?;
     store_picture(object, storage, icon.as_ref(), cx, cy);
     unsafe { storage.Commit(STGC_DEFAULT.0 as u32) }?;
+    // OLE's own link object, not a package that only names a file.
+    let link = object.cast::<IOleLink>().is_ok();
     let _ = unsafe { object.Close(OLECLOSE_NOSAVE) };
     let data = storage_bytes(bytes)?;
     let (width, height) = hwp_size(cx, cy);
-    Ok(OleEmbedding { storage: data, width, height, icon: icon.is_some(), new })
+    Ok(OleEmbedding { storage: data, width, height, icon: icon.is_some(), new, link })
 }
 
 /// The object drawn by itself into an enhanced metafile of `cx`×`cy` HIMETRIC.
@@ -250,8 +256,8 @@ fn write_presentation(storage: &IStorage, picture: &[u8], cx: i32, cy: i32, aspe
     unsafe { target.Write(stream.as_ptr().cast(), stream.len() as u32, None) }.ok()
 }
 
-/// 개체 삽입: Windows' dialog (새로 만들기 or 파일로부터 만들기, 아이콘으로 표시); `None` when
-/// cancelled.
+/// 개체 삽입: Windows' dialog (새로 만들기 or 파일로부터 만들기, 연결, 아이콘으로 표시); `None`
+/// when cancelled.
 pub(crate) fn choose(owner: HWND) -> Result<Option<OleEmbedding>, String> {
     let _serial = serial();
     let _ = unsafe { OleInitialize(None) };
@@ -260,7 +266,7 @@ pub(crate) fn choose(owner: HWND) -> Result<Option<OleEmbedding>, String> {
     let mut object: *mut c_void = std::ptr::null_mut();
     let mut request = OLEUIINSERTOBJECTW {
         cbStruct: size_of::<OLEUIINSERTOBJECTW>() as u32,
-        dwFlags: IOF_SELECTCREATENEW | IOF_CREATENEWOBJECT | IOF_CREATEFILEOBJECT | IOF_DISABLELINK,
+        dwFlags: IOF_SELECTCREATENEW | IOF_CREATENEWOBJECT | IOF_CREATEFILEOBJECT | IOF_CREATELINKOBJECT,
         hWndOwner: owner,
         lpszFile: PWSTR(file.as_mut_ptr()),
         cchFile: file.len() as u32,
@@ -299,6 +305,60 @@ pub(crate) fn embed_file(path: &std::path::Path, icon: bool) -> Result<OleEmbedd
     let object = unsafe { IOleObject::from_raw(object) };
     let picture = if icon { Some(take_icon(unsafe { OleGetIconOfFile(&name, true) }).ok_or("아이콘을 얻지 못했습니다.")?) } else { None };
     finish(&object, &storage, &bytes, picture, false).map_err(|error| error.message())
+}
+
+/// 연결 without the dialog or the file's program: OLE's link object for the file at `path`, shown
+/// as the file's icon (it keeps no picture of the file itself).
+#[cfg(test)]
+pub(crate) fn link_file(path: &std::path::Path) -> Result<OleEmbedding, String> {
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let (bytes, storage) = new_storage().map_err(|error| error.message())?;
+    let name = HSTRING::from(path.as_os_str());
+    let moniker = unsafe { windows::Win32::System::Com::CreateFileMoniker(&name) }.map_err(|error| error.message())?;
+    let mut object: *mut c_void = std::ptr::null_mut();
+    unsafe { windows::Win32::System::Ole::OleCreateLink(&moniker, &IOleObject::IID, windows::Win32::System::Ole::OLERENDER_NONE, std::ptr::null(), None, &storage, &mut object) }
+        .map_err(|error| error.message())?;
+    if object.is_null() {
+        return Err("개체를 만들지 못했습니다.".to_owned());
+    }
+    let object = unsafe { IOleObject::from_raw(object) };
+    let icon = take_icon(unsafe { OleGetIconOfFile(&name, true) }).ok_or("아이콘을 얻지 못했습니다.")?;
+    finish(&object, &storage, &bytes, Some(icon), false).map_err(|error| error.message())
+}
+
+/// The file a linked object (`data`, its stored compound file) refers to, as its moniker names
+/// it; `None` for an embedded object.
+pub(crate) fn link_source(data: &[u8]) -> Option<String> {
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let (_bytes, storage) = open_storage(data).ok()?;
+    let mut raw: *mut c_void = std::ptr::null_mut();
+    unsafe { OleLoad(&storage, &IOleObject::IID, None, &mut raw) }.ok()?;
+    if raw.is_null() {
+        return None;
+    }
+    let object = unsafe { IOleObject::from_raw(raw) };
+    let link: IOleLink = object.cast().ok()?;
+    let name = unsafe { link.GetSourceDisplayName() }.ok()?;
+    let text = (!name.is_null()).then(|| unsafe { name.to_string() }.ok()).flatten();
+    unsafe { CoTaskMemFree(Some(name.0.cast_const().cast())) };
+    let _ = unsafe { object.Close(OLECLOSE_NOSAVE) };
+    text.filter(|text| !text.is_empty())
+}
+
+/// 두 번 누르기 on a linked object: its file opens in the program Windows opens it with, as
+/// Hangul opens it.
+pub(crate) fn open_link(owner: HWND, data: &[u8]) -> Result<(), String> {
+    windows::core::link!("shell32.dll" "system" fn ShellExecuteW(
+        owner: HWND, operation: PCWSTR, file: PCWSTR, parameters: PCWSTR, directory: PCWSTR, show: i32
+    ) -> isize);
+    const SW_SHOWNORMAL: i32 = 1;
+    let source = link_source(data).ok_or("연결된 파일을 알 수 없습니다.")?;
+    let wide: Vec<u16> = source.encode_utf16().chain([0]).collect();
+    let opened = unsafe { ShellExecuteW(owner, w!("open"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    // ShellExecute reports success with a value above 32.
+    (opened > 32).then_some(()).ok_or_else(|| format!("연결된 파일을 열지 못했습니다: {source}"))
 }
 
 /// A stored object loaded and saved again with a fresh picture, without opening its program.
@@ -383,8 +443,37 @@ impl IAdviseSink_Impl for Sink_Impl {
     }
 }
 
-/// Pumps messages until the program editing `object` is done: it closed its window, or the
-/// object stopped running. `owner` takes no input meanwhile.
+/// Windows' Packager (a file packed into the document, CLSID_Package): opening one hands the file
+/// to the program Windows opens it with and keeps nothing to write back.
+const CLSID_PACKAGE: GUID = GUID::from_u128(0x0003000c_0000_0000_c000_000000000046);
+
+fn is_package(class: &GUID) -> bool {
+    *class == CLSID_PACKAGE
+}
+
+/// The class a stored object's compound file names.
+#[cfg(test)]
+fn stored_class(data: &[u8]) -> Option<GUID> {
+    let (_bytes, storage) = open_storage(data).ok()?;
+    let mut stat = STATSTG::default();
+    unsafe { storage.Stat(&mut stat, STATFLAG_NONAME.0 as u32) }.ok()?;
+    Some(stat.clsid)
+}
+
+/// Whether Esc is down while one of Jueony's own windows is in front: the way out of a wait for a
+/// program that never says it is done.
+fn escape_pressed_here() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let front = unsafe { GetForegroundWindow() };
+    let mut process = 0_u32;
+    let _ = unsafe { GetWindowThreadProcessId(front, Some(&mut process)) };
+    process == std::process::id() && unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) } as u16 & 0x8000 != 0
+}
+
+/// Pumps messages until the program editing `object` is done: it closed its window, the object
+/// stopped running, or Esc was pressed in Jueony (a server can stay running with no window).
+/// `owner` takes no other input meanwhile.
 fn wait_for_program(owner: HWND, object: &IOleObject, state: &EditState) {
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -392,7 +481,7 @@ fn wait_for_program(owner: HWND, object: &IOleObject, state: &EditState) {
     };
     let enabled = !unsafe { EnableWindow(owner, false) }.as_bool();
     let mut quit = None;
-    while !state.closed.get() && unsafe { OleIsRunning(object) }.as_bool() && quit.is_none() {
+    while !state.closed.get() && unsafe { OleIsRunning(object) }.as_bool() && quit.is_none() && !escape_pressed_here() {
         let _ = unsafe { MsgWaitForMultipleObjects(None, false, 250, QS_ALLINPUT) };
         let mut message = MSG::default();
         while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
@@ -427,6 +516,15 @@ pub(crate) fn edit(owner: HWND, data: &[u8], new: bool) -> Result<Option<OleEdit
         return Err("개체를 읽지 못했습니다.".to_owned());
     }
     let object = unsafe { IOleObject::from_raw(raw) };
+    // A package opens its file in another program and keeps running here with nothing to wait
+    // for, so Jueony stays usable, as Hangul does.
+    if unsafe { object.GetUserClassID() }.is_ok_and(|class| is_package(&class)) {
+        let place = RECT { left: 0, top: 0, right: 1, bottom: 1 };
+        let opened = unsafe { object.DoVerb(OLEIVERB_PRIMARY.0, std::ptr::null(), &site, 0, owner, &place) };
+        let _ = unsafe { object.Close(OLECLOSE_NOSAVE) };
+        let _ = unsafe { object.SetClientSite(None) };
+        return opened.map(|()| None).map_err(|error| error.message());
+    }
     state.object.replace(Some(object.clone()));
     let before = unsafe { object.GetExtent(DVASPECT_CONTENT) }.ok();
     let _ = unsafe { object.SetHostNames(w!("Jueony"), w!("Jueony 문서")) };
@@ -508,6 +606,31 @@ mod tests {
             assert_eq!(presentation(&embedded.storage), Some((14, super::ICON_ASPECT)), "the icon, as OLE keeps one");
             // An icon with the file's name under it stays small (Windows gives about 2.5 × 2 cm).
             assert!(embedded.width <= 14400 && embedded.height <= 14400, "{} × {}", embedded.width, embedded.height);
+        });
+    }
+
+    #[test]
+    fn a_linked_file_keeps_its_link_and_names_its_file() {
+        with_file("link", |path| {
+            let linked = super::link_file(path).unwrap();
+            assert!(linked.link && linked.icon && linked.storage.starts_with(&CFB));
+            assert_eq!(super::link_source(&linked.storage).as_deref(), path.to_str(), "the file it opens");
+            // An embedded object names no file.
+            let embedded = super::embed_file(path, false).unwrap();
+            assert!(!embedded.link);
+            assert_eq!(super::link_source(&embedded.storage), None);
+        });
+    }
+
+    #[test]
+    fn a_packed_file_is_known_as_a_package_and_a_link_is_not() {
+        with_file("package", |path| {
+            // A text file has no program that embeds it, so Windows packs it: opening it then must
+            // not wait for the program (it never reports back).
+            let embedded = super::embed_file(path, false).unwrap();
+            assert!(super::stored_class(&embedded.storage).is_some_and(|class| super::is_package(&class)));
+            let linked = super::link_file(path).unwrap();
+            assert!(super::stored_class(&linked.storage).is_some_and(|class| !super::is_package(&class)));
         });
     }
 

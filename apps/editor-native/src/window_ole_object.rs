@@ -1,5 +1,5 @@
 //! OLE objects in the window: 두 번 누르기 or 개체 > 편집 opens the chosen object in its program,
-//! and 개체 속성 (P, 서식 > 개체 속성) sizes it, as in Hangul.
+//! or, for a linked object, its file; 개체 속성 (P, 서식 > 개체 속성) sizes it, as in Hangul.
 use super::*;
 
 impl WindowState {
@@ -33,6 +33,13 @@ impl WindowState {
     /// The program that made `object` opens it; what it saves goes back into the document as one
     /// edit. `new` is a just-inserted object getting its first content.
     pub(super) fn edit_ole_object(&self, hwnd: HWND, object: jueony_editor_native::BodyOleObject, new: bool) {
+        // 연결: Hangul opens the linked file itself; the document keeps only the link.
+        if object.link {
+            if let Err(message) = crate::ole_insert::open_link(hwnd, &object.storage) {
+                self.set_notice(hwnd, message);
+            }
+            return;
+        }
         self.file_prompt.set(true);
         let edited = crate::ole_insert::edit(hwnd, &object.storage, new);
         self.file_prompt.set(false);

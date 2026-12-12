@@ -3937,7 +3937,7 @@ impl Document {
     }
 
     /// OLE 개체 삽입: an embedded OLE object (`storage`, a compound file as OleSave writes it) of
-    /// `width`×`height` at `at` as an inline object; returns the caret after it.
+    /// `width`×`height` at `at`, placed 어울림 as Hangul places one; returns the caret after it.
     pub fn insert_ole_object(&mut self, at: TextPosition, storage: &[u8], width: PageLength, height: PageLength) -> Result<TextPosition, EditDocumentError> {
         self.inner.insert_ole_object(at, storage, width, height)
     }
@@ -3956,6 +3956,12 @@ impl Document {
     /// 아이콘으로 표시 (or the content again) for the body OLE object at `object`.
     pub fn set_ole_object_icon(&mut self, object: BodyObjectAddress, icon: bool) -> Result<(), EditDocumentError> {
         self.inner.set_ole_object_icon(object, icon)
+    }
+
+    /// 연결 (or embedded again) for the body OLE object at `object`: a linked object's storage
+    /// keeps the linked file's moniker.
+    pub fn set_ole_object_link(&mut self, object: BodyObjectAddress, link: bool) -> Result<(), EditDocumentError> {
+        self.inner.set_ole_object_link(object, link)
     }
 
     /// Every 메일 머지 field in the body.

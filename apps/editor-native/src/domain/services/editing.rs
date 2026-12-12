@@ -912,6 +912,7 @@ impl<E: DocumentEngine> Editing<E> {
 
     pub(crate) fn insert_ole_object(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool,
+        link: bool,
     ) -> Result<EditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
@@ -919,13 +920,20 @@ impl<E: DocumentEngine> Editing<E> {
         let (version, caret) = self.record_change(document, |engine, document| {
             let before = engine.body_ole_objects(document);
             let caret = engine.insert_ole_object(document, at, storage, width, height)?;
-            if icon {
-                // 아이콘으로 표시: the object's picture already is its icon; the document records
-                // the display too. Without that mark it still shows the icon it stores.
+            if icon || link {
                 let inserted = engine.body_ole_objects(document).into_iter()
                     .find(|object| object.owner.anchor == at.paragraph && object.storage == storage && !before.contains(object));
                 if let Some(object) = inserted {
-                    let _ = engine.set_ole_object_icon(document, object.owner, true);
+                    // 아이콘으로 표시: the object's picture already is its icon; the document
+                    // records the display too. Without that mark it still shows the icon it stores.
+                    if icon {
+                        let _ = engine.set_ole_object_icon(document, object.owner, true);
+                    }
+                    // 연결: the document records the link too. Without that mark the storage is
+                    // still OLE's link object, which opens its file when its program opens it.
+                    if link {
+                        let _ = engine.set_ole_object_link(document, object.owner, true);
+                    }
                 }
             }
             Ok(caret)

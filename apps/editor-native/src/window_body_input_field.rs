@@ -1162,7 +1162,7 @@ impl WindowState {
             Err(_) => return self.set_notice(hwnd, "개체를 만들지 못했습니다. 그 개체를 만드는 프로그램이 설치되어 있는지 확인하세요."),
         };
         let before = self.preview.borrow().body_ole_objects();
-        let result = self.preview.borrow_mut().insert_ole_object(&embedding.storage, embedding.width, embedding.height, embedding.icon);
+        let result = self.preview.borrow_mut().insert_ole_object(&embedding.storage, embedding.width, embedding.height, embedding.icon, embedding.link);
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

@@ -951,8 +951,8 @@ impl Jueony {
 
     /// OLE 개체 삽입: an embedded OLE object (its compound-file storage) of `width`×`height` HWP
     /// units at `at`, as one edit.
-    pub fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool) -> Result<EditReceipt, DocumentError> {
-        self.host.insert_ole_object(version, at, storage, width, height, icon)
+    pub fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool, link: bool) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_ole_object(version, at, storage, width, height, icon, link)
     }
 
     /// Every OLE object directly in the body, with its storage, size and display.

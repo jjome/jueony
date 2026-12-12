@@ -1,0 +1,182 @@
+diff --git a/src/model/shape.rs b/src/model/shape.rs
+--- a/src/model/shape.rs
++++ b/src/model/shape.rs
+@@ -877,6 +877,63 @@
+     DocPrint,
+ }
+ 
++/// OLE 개체 종류 — HWP OLE 레코드 속성 bit 16–21, HWPX `objectType`.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
++pub enum OleObjectType {
++    #[default]
++    Unknown,
++    Embedded,
++    Link,
++    Static,
++    Equation,
++}
++
++impl OleObjectType {
++    /// HWP 레코드 속성의 bit 16–21 값.
++    pub fn hwp_code(self) -> u32 {
++        match self {
++            OleObjectType::Unknown => 0,
++            OleObjectType::Embedded => 1,
++            OleObjectType::Link => 2,
++            OleObjectType::Static => 3,
++            OleObjectType::Equation => 4,
++        }
++    }
++
++    /// HWP 레코드 속성의 bit 16–21 값에서.
++    pub fn from_hwp_code(code: u32) -> Self {
++        match code {
++            1 => OleObjectType::Embedded,
++            2 => OleObjectType::Link,
++            3 => OleObjectType::Static,
++            4 => OleObjectType::Equation,
++            _ => OleObjectType::Unknown,
++        }
++    }
++
++    /// HWPX `objectType` 값.
++    pub fn hwpx_name(self) -> &'static str {
++        match self {
++            OleObjectType::Unknown => "UNKNOWN",
++            OleObjectType::Embedded => "EMBEDDED",
++            OleObjectType::Link => "LINK",
++            OleObjectType::Static => "STATIC",
++            OleObjectType::Equation => "EQUATION",
++        }
++    }
++
++    /// HWPX `objectType` 값에서.
++    pub fn from_hwpx_name(name: &str) -> Self {
++        match name.to_ascii_uppercase().as_str() {
++            "EMBEDDED" => OleObjectType::Embedded,
++            "LINK" => OleObjectType::Link,
++            "STATIC" => OleObjectType::Static,
++            "EQUATION" => OleObjectType::Equation,
++            _ => OleObjectType::Unknown,
++        }
++    }
++}
++
+ /// OLE 개체 (HWPTAG_SHAPE_COMPONENT_OLE)
+ #[derive(Debug, Clone, Default, serde::Serialize)]
+ pub struct OleShape {
+@@ -892,6 +949,13 @@
+     pub flags: u8,
+     /// 표시 방식
+     pub drawing_aspect: OleDrawingAspect,
++    /// 개체 종류(포함/연결 등) — HWP 레코드 속성 bit 16–21, HWPX `objectType`.
++    /// 종전 HWPX 저장기는 "UNKNOWN" 을 하드코딩해 연결 개체를 저장할 수 없었다.
++    pub object_type: OleObjectType,
++    /// 모니커 지정 여부(연결 개체) — HWP 레코드 속성 bit 8, HWPX `hasMoniker`.
++    pub has_moniker: bool,
++    /// 베이스라인 — HWP 레코드 속성 bit 9–15(0 = 기본 85%), HWPX `eqBaseLine`.
++    pub eq_baseline: u8,
+     /// BinData 참조 ID (`BinData/BIN000N.OLE`)
+     pub bin_data_id: u32,
+     /// 프리뷰 이미지 (단계 4 이후 선택적 채움)
+diff --git a/src/parser/control/shape.rs b/src/parser/control/shape.rs
+--- a/src/parser/control/shape.rs
++++ b/src/parser/control/shape.rs
+@@ -324,7 +324,12 @@
+     ole.raw_tag_data = tag_data.to_vec();
+ 
+     let mut r = ByteReader::new(tag_data);
+-    let _property = r.read_u32().unwrap_or(0);
++    let property = r.read_u32().unwrap_or(0);
++    // 속성(스펙 표 118): bit 8 모니커 지정, bit 9–15 베이스라인, bit 16–21 개체 종류
++    // (0 Unknown, 1 Embedded, 2 Link, 3 Static, 4 Equation).
++    ole.has_moniker = property & 0x100 != 0;
++    ole.eq_baseline = ((property >> 9) & 0x7F) as u8;
++    ole.object_type = crate::model::shape::OleObjectType::from_hwp_code((property >> 16) & 0x3F);
+     ole.extent_x = r.read_i32().unwrap_or(0);
+     ole.extent_y = r.read_i32().unwrap_or(0);
+     ole.bin_data_id = r.read_u32().unwrap_or(0);
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -7606,9 +7606,17 @@
+     // [#5716] hp:ole 자신의 groupLevel — shape_attr 는 자식 파싱 단계에서 만들어지므로
+     // 지역에 받아 두었다가 채운다.
+     let mut group_level: u16 = 0;
++    // 개체 종류(포함/연결)·모니커·베이스라인 — 종전 미파싱으로 연결 개체가 왕복 시
++    // 사라졌다(직렬화기 하드코딩도 같은 수정에서 제거).
++    let mut object_type = crate::model::shape::OleObjectType::Unknown;
++    let mut has_moniker = false;
++    let mut eq_baseline: u8 = 0;
+ 
+     for attr in e.attributes().flatten() {
+         match attr.key.as_ref().as_bytes() {
++            b"objectType" => object_type = crate::model::shape::OleObjectType::from_hwpx_name(&attr_str(&attr)),
++            b"hasMoniker" => has_moniker = matches!(attr_str(&attr).as_str(), "1" | "true"),
++            b"eqBaseLine" => eq_baseline = attr_str(&attr).parse().unwrap_or(0),
+             // [#2882] common.numbering_type(ObjectNumberingType) 도 함께 채운다.
+             // 직렬화기(numbering_type_str, serializer/hwpx/shape.rs)가 참조하는
+             // 필드는 이것뿐이라, bool 지역 변수만으로는 저장 시 항상 NONE 으로
+@@ -7710,6 +7718,9 @@
+     ole.hwpx_ole_id = id_attr;
+     ole.bin_data_id = bin_id;
+     ole.drawing_aspect = draw_aspect;
++    ole.object_type = object_type;
++    ole.has_moniker = has_moniker;
++    ole.eq_baseline = eq_baseline;
+     // <hc:extent> 가 있으면 원본 개체 크기를 보존한다(없으면 종전 기본값 7200).
+     let (ext_x, ext_y) = extent.unwrap_or((7200, 7200));
+     ole.extent_x = if ext_x > 0 { ext_x } else { 7200 };
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -2092,8 +2092,20 @@
+         return ole.raw_tag_data.clone();
+     }
+ 
++    // 속성(스펙 표 118): bit 0–7 표시 방식, bit 8 모니커, bit 9–15 베이스라인, bit 16–21
++    // 개체 종류. 종류·모니커가 없는 종전 모델은 종전 값(1, 내용 표시)과 같다.
++    let aspect: u32 = match ole.drawing_aspect {
++        crate::model::shape::OleDrawingAspect::Content => 1,
++        crate::model::shape::OleDrawingAspect::Thumbnail => 2,
++        crate::model::shape::OleDrawingAspect::Icon => 4,
++        crate::model::shape::OleDrawingAspect::DocPrint => 8,
++    };
++    let property = aspect
++        | (u32::from(ole.has_moniker) << 8)
++        | ((u32::from(ole.eq_baseline) & 0x7F) << 9)
++        | (ole.object_type.hwp_code() << 16);
+     let mut w = ByteWriter::new();
+-    w.write_u32(1).unwrap(); // property/type
++    w.write_u32(property).unwrap(); // property/type
+     w.write_i32(ole.extent_x).unwrap();
+     w.write_i32(ole.extent_y).unwrap();
+     w.write_u32(ole.bin_data_id).unwrap();
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -380,6 +380,9 @@
+     // [#5716] groupLevel — 컨테이너와 동형. IR(drawing.shape_attr.group_level)을
+     // 보존한다(종전 "0" 하드코딩은 그룹 내 OLE 의 중첩 레벨을 저장 시 유실).
+     let group_level = ole.drawing.shape_attr.group_level.to_string();
++    // 개체 종류·모니커·베이스라인 — IR 보존(종전 "UNKNOWN"/"0"/"0" 하드코딩은 연결 개체를
++    // 포함 개체로 바꿔 저장했다).
++    let eq_base_line = ole.eq_baseline.to_string();
+ 
+     start_tag_attrs(
+         w,
+@@ -396,11 +399,11 @@
+             ("href", ""),
+             ("groupLevel", &group_level),
+             ("instid", &instid_str),
+-            ("objectType", "UNKNOWN"),
++            ("objectType", ole.object_type.hwpx_name()),
+             ("binaryItemIDRef", &bidref),
+-            ("hasMoniker", "0"),
++            ("hasMoniker", bool01(ole.has_moniker)),
+             ("drawAspect", draw_aspect),
+-            ("eqBaseLine", "0"),
++            ("eqBaseLine", &eq_base_line),
+         ],
+     )?;
+ 

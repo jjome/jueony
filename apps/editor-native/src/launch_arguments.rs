@@ -17,7 +17,13 @@ const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 pub(crate) enum LaunchArguments {
     Blank,
     Open(PathBuf),
+    /// 새 문서 (Alt+N) from a running window: a blank document, without the startup recovery
+    /// check that the first window already made, as Hangul's new window opens.
+    NewWindow,
 }
+
+/// The option a running window passes when Alt+N starts another window.
+pub(crate) const NEW_WINDOW_OPTION: &str = "--new-window";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LaunchArgumentError {
@@ -58,6 +64,9 @@ pub(crate) fn parse_launch_arguments(
     let Some(argument) = args.next() else { return Ok(LaunchArguments::Blank) };
     if args.next().is_some() {
         return Err(LaunchArgumentError::TooManyArguments);
+    }
+    if argument == NEW_WINDOW_OPTION {
+        return Ok(LaunchArguments::NewWindow);
     }
     local_document_path(argument, env::current_dir).map(LaunchArguments::Open)
 }
@@ -204,6 +213,8 @@ mod tests {
     #[test]
     fn blank_launch_and_extra_arguments_are_distinct() {
         assert_eq!(parse(&[]), Ok(LaunchArguments::Blank));
+        assert_eq!(parse(&[NEW_WINDOW_OPTION]), Ok(LaunchArguments::NewWindow), "Alt+N's new window");
+        assert_eq!(parse(&["--new-window-x"]), Err(LaunchArgumentError::UnknownOption));
         assert_eq!(parse(&["first.hwp", "second.hwpx"]), Err(LaunchArgumentError::TooManyArguments));
         assert_eq!(parse(&[""]), Err(LaunchArgumentError::InvalidPath));
         for option in ["--help", "-test.hwp", "/?", "/open.hwp"] {

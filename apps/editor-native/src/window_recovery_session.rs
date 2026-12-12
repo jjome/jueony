@@ -57,6 +57,24 @@ impl WindowState {
         self.restore_recovery_chat_transcript_focus(hwnd, transcript_focus);
     }
 
+    /// A window opened by 새 문서 (Alt+N): a blank document with the 새 문서 defaults and the
+    /// autosave timer, but no startup draft offer; the first window owns that check.
+    pub(super) fn start_new_window(&self, hwnd: HWND) {
+        if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::Recovery).and_then(ProfileDirectory::scope_recovery) {
+            self.start_recovery_timer(hwnd, profile);
+        }
+        {
+            let mut preview = self.preview.borrow_mut();
+            let defaults = self.new_document_defaults().unwrap_or_default();
+            if (defaults.paper.is_some() || defaults.font_ids.is_some() || crate::phrases::new_document_binding().is_some())
+                && preview.restart_blank_with_defaults(defaults).is_ok()
+            {
+                self.sync_active_tsf(&mut preview);
+            }
+        }
+        self.refresh_file_view(hwnd);
+    }
+
     pub(super) fn start_recovery_timer(&self, hwnd: HWND, profile: ProfileDirectory) {
         if unsafe { SetTimer(Some(hwnd), RECOVERY_TIMER, 1000, None) } != 0 {
             self.load_auto_recovery_settings(hwnd, &profile);

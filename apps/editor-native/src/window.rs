@@ -921,6 +921,7 @@ impl Window {
     fn open_initial_document(&self, launch: LaunchArguments) {
         match launch {
             LaunchArguments::Blank => self.state.restore_on_startup(self.hwnd),
+            LaunchArguments::NewWindow => self.state.start_new_window(self.hwnd),
             LaunchArguments::Open(path) => {
                 if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::Recovery)
                     .and_then(ProfileDirectory::scope_recovery)

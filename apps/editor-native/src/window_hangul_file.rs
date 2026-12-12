@@ -148,8 +148,9 @@ fn madang_template_row(template: &jueony_editor_native::business_template::Busin
 
 #[cfg(not(test))]
 fn launch_new_window() -> std::io::Result<()> {
-    // No arguments: the new window starts with a blank document, as Hangul's does.
-    std::process::Command::new(std::env::current_exe()?).spawn().map(drop)
+    // The new window starts with a blank document and skips the startup recovery check, as
+    // Hangul's does: the first window already offered the drafts.
+    std::process::Command::new(std::env::current_exe()?).arg(crate::launch_arguments::NEW_WINDOW_OPTION).spawn().map(drop)
 }
 
 #[cfg(test)]

@@ -1174,17 +1174,24 @@ impl WindowState {
         usize::try_from(chosen.0).ok().filter(|chosen| *chosen > 0).map(|chosen| chosen - 1)
     }
 
-    /// 서식 도구 상자에서 글꼴 미리 보기: the font list with each name drawn in its own font.
+    /// The 글꼴 list, in 탭별 목록's tabs when given; with 서식 도구 상자에서 글꼴 미리 보기
+    /// (`preview`) each name is drawn in its own font.
     fn chrome_font_choice(
         &self, source: HWND, anchor: POINT, names: &[String], checked: Option<usize>,
-        tabs: Option<&[(&str, std::ops::Range<usize>)]>, declared: usize,
+        tabs: Option<&[(&str, std::ops::Range<usize>)]>, declared: usize, preview: bool,
     ) -> Option<usize> {
         use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_OWNERDRAW, MF_POPUP, MF_SEPARATOR, TPM_NONOTIFY, TPM_RETURNCMD};
         let menu = unsafe { CreatePopupMenu() }.ok()?;
         let add = |menu: HMENU, index: usize| {
-            let flags = if checked == Some(index) { MF_OWNERDRAW | MF_CHECKED } else { MF_OWNERDRAW };
-            // An owner-drawn item's "text" is its item data: the index into FONT_PREVIEW.
-            let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(index as *const u16)) };
+            let kind = if preview { MF_OWNERDRAW } else { MF_STRING };
+            let flags = if checked == Some(index) { kind | MF_CHECKED } else { kind };
+            if preview {
+                // An owner-drawn item's "text" is its item data: the index into FONT_PREVIEW.
+                let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(index as *const u16)) };
+            } else {
+                let text: Vec<u16> = names[index].encode_utf16().chain([0]).collect();
+                let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
+            }
         };
         match tabs {
             // 탭별 목록: one submenu per kind of font; the menu owns and frees them.
@@ -1247,8 +1254,9 @@ impl WindowState {
         let mut names: Vec<String> = order.iter().map(|&index| declared[index].clone()).collect();
         let current = order.iter().position(|&index| fonts[index].0 == target.shape.fonts[slot]);
         // Hangul lists every installed font after the document's own ones. 탭별 목록 groups them
-        // as Hangul's tabs do: 모든 글꼴, 한컴 글꼴, 시스템 글꼴, and 글꼴 목록 설정's own list.
-        // (Hangul's 제목/본문/꾸미기 tabs come from its own font catalogue, which Jueony lacks.)
+        // as Hangul's tabs do: 모든 글꼴, 제목, 본문, 꾸미기, 한컴 글꼴, 시스템 글꼴, and 글꼴 목록
+        // 설정's own list. Hangul fills 제목/본문/꾸미기 from its own catalogue; Jueony sorts each
+        // installed family by its name and OS/2 table (crate::font_category).
         let own = names.len();
         let tabs = crate::phrases::font_list_tabs();
         let details = crate::font_check::installed_font_details();
@@ -1261,6 +1269,10 @@ impl WindowState {
         let all = push_group(&mut names, installed.iter().map(|font| font.name.clone()).collect());
         let mut groups = vec![("모든 글꼴".to_owned(), 0..all.end)];
         if tabs {
+            for (category, label) in crate::font_category::TABS {
+                let part = push_group(&mut names, details.iter().filter(|font| font.category == category).map(|font| font.name.clone()).collect());
+                groups.push((label.to_owned(), part));
+            }
             let hancom = push_group(&mut names, details.iter().filter(|font| font.hancom).map(|font| font.name.clone()).collect());
             let system = push_group(&mut names, details.iter().filter(|font| !font.hancom).map(|font| font.name.clone()).collect());
             groups.push(("한컴 글꼴".to_owned(), hancom));
@@ -1272,8 +1284,9 @@ impl WindowState {
             }
         }
         let tab_view: Vec<(&str, std::ops::Range<usize>)> = groups.iter().map(|(label, range)| (label.as_str(), range.clone())).collect();
-        let chosen = if crate::phrases::preference(crate::phrases::FONT_PREVIEW) {
-            self.chrome_font_choice(source, anchor, &names, current, if tabs { Some(&tab_view) } else { None }, own)
+        let preview = crate::phrases::preference(crate::phrases::FONT_PREVIEW);
+        let chosen = if preview || tabs {
+            self.chrome_font_choice(source, anchor, &names, current, if tabs { Some(&tab_view) } else { None }, own, preview)
         } else {
             self.chrome_choice(source, anchor, &names, current)
         };

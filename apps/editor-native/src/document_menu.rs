@@ -632,6 +632,8 @@ pub(crate) enum MenuCommand {
     DocumentMadang = 2512,
     /// 날짜/시간 문자열 (Ctrl+K,D): today in the last 날짜/시간 형식, with no dialog.
     InsertCalendarStampNow = 2520,
+    /// 날짜/시간 코드 (Ctrl+K,C): a date code field in the last 날짜/시간 형식, with no dialog.
+    InsertCalendarCode = 2522,
     /// 필드 입력 (Ctrl+K,E): the dialog with the 누름틀, 사용자 정보, 문서 요약, 작성한 날짜 and
     /// 파일 이름/경로 tabs.
     FieldInput = 2521,
@@ -830,6 +832,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::NextCaretPosition, w!("다음 커서 위치\tCtrl+Shift+=")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertCalendarStampNow, w!("날짜/시간 문자열\tCtrl+K,D")),
+        (MenuCommand::InsertCalendarCode, w!("날짜/시간 코드\tCtrl+K,C")),
         (MenuCommand::InsertCalendarStamp, w!("날짜/시간 형식…\tCtrl+K,F")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
@@ -1373,6 +1376,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     let calendar = preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok());
     MenuCommand::InsertCalendarStamp.set_available(menu, calendar);
     MenuCommand::InsertCalendarStampNow.set_available(menu, calendar);
+    MenuCommand::InsertCalendarCode.set_available(menu, calendar);
     MenuCommand::ParagraphStyleNext.set_available(menu, preview.is_some_and(|preview| {
         preview.current_style_rename_id().is_some()
     }));

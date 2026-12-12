@@ -61,6 +61,8 @@ pub enum FieldInputSpec {
     Summary { command: String, shown: String },
     /// 작성한 날짜: Hangul's date command and the format it names.
     DocDate { command: String, format: String, shown: String },
+    /// 날짜/시간 코드: today in a 날짜/시간 형식, as Hangul's date code with its command and format.
+    Date { command: String, format: String, shown: String },
     /// 파일 이름/경로: `$F` for the file name.
     Path { command: String, shown: String },
 }

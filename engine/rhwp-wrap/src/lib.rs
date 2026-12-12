@@ -21,7 +21,7 @@ pub use rhwp::section_settings::{SectionPageStart, SectionSettings};
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::DocumentSummary;
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
@@ -4003,6 +4003,18 @@ impl Document {
     /// the field's text (a 누름틀 leaves it at `at`).
     pub fn insert_field_input(&mut self, at: TextPosition, input: &FieldInput, editable: bool) -> Result<TextPosition, EditDocumentError> {
         self.inner.insert_field_input(at, input, editable)
+    }
+
+    /// 제목 차례 표시 (Ctrl+K,T; `hide` false) or 차례 숨기기 (Ctrl+K,S; `hide` true) at the start of
+    /// body paragraph `at`, stored as Hangul 2024 stores them. Returns false when the paragraph
+    /// has that mark already; nothing changes when the marks would not survive a save.
+    pub fn mark_contents(&mut self, at: BodyParagraph, hide: bool) -> Result<bool, EditDocumentError> {
+        self.inner.mark_contents(at, hide)
+    }
+
+    /// The body paragraphs carrying 제목 차례 표시 or 차례 숨기기, in document order.
+    pub fn body_contents_marks(&self) -> Vec<(BodyParagraph, ContentsMarks)> {
+        self.inner.body_contents_marks()
     }
 
     /// 문서 끼워 넣기: another HWP or HWPX file's body, tables and pictures go in at `at`, with their

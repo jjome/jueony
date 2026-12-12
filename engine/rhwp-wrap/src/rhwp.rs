@@ -100,6 +100,8 @@ pub use document_summary::DocumentSummary;
 pub use mail_merge::MailMergeField;
 mod field_input;
 pub use field_input::FieldInput;
+mod contents_marks;
+pub use contents_marks::ContentsMarks;
 mod cell_vertical_alignment;
 mod cell_alignment;
 mod table_pagination;
@@ -2311,7 +2313,7 @@ fn has_unmapped_paragraph_metadata(paragraph: &Paragraph) -> bool {
         .is_some_and(|extension| extension.iter().any(|&byte| byte != 0));
     !paragraph.orphan_field_ends.is_empty()
         || !paragraph.range_tags.is_empty()
-        || !paragraph.title_marks.is_empty()
+        || paragraph.title_marks.iter().any(|mark| mark.char_idx != 0)
         || !paragraph.markpen_marks.is_empty()
         || extended_revision
 }

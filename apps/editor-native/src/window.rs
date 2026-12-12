@@ -351,6 +351,7 @@ enum FileCommand {
     InsertSymbol,
     InsertCalendarStamp,
     InsertCalendarStampNow,
+    InsertCalendarCode,
     InsertTable,
     ExportPdf,
     Print(NUpMode),

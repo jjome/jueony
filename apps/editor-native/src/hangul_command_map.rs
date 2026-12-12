@@ -359,7 +359,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         &[M::AddEndnote, M::EditEndnote, M::ViewBodyEndnote, M::ViewDirectCellEndnote, M::PreviousEndnote, M::NextEndnote],
         "Ctrl+N,E", C::BodyText, V::Full, ""),
     missing(87, A::Insert, "각주·미주 모양", "", X::Document, "각주·미주 모양 창이 없다."),
-    mapped(88, A::Insert, "날짜·시간·파일명", "", X::Document, &[M::InsertCalendarStampNow, M::InsertCalendarStamp], "Ctrl+K,D / Ctrl+K,F", C::BodyText, V::Partial,
+    mapped(88, A::Insert, "날짜·시간·파일명", "", X::Document, &[M::InsertCalendarStampNow, M::InsertCalendarCode, M::InsertCalendarStamp], "Ctrl+K,D / Ctrl+K,C / Ctrl+K,F", C::BodyText, V::Partial,
         "날짜·시간 문자열만 넣는다."),
     missing(89, A::Insert, "덧말", "", X::Document, "덧말이 없다."),
     mapped(90, A::Insert, "문자표", "Ctrl+F10", X::Document, &[M::InsertSymbol], "Ctrl+F10", C::BodyText, V::Full, ""),

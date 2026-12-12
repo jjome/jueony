@@ -837,6 +837,17 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 제목 차례 표시 (`hide` false) or 차례 숨기기 (true) at the start of `paragraph`; false when it
+    /// carries that mark already.
+    fn mark_contents(&self, _document: &mut Self::Document, _paragraph: Paragraph, _hide: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The body paragraphs carrying 제목 차례 표시 (`.1`) or 차례 숨기기 (`.2`), in document order.
+    fn contents_marks(&self, _document: &Self::Document) -> Vec<(Paragraph, bool, bool)> {
+        Vec::new()
+    }
+
     /// The names of the mail merge fields in the body, in order.
     fn mail_merge_fields(&self, _document: &Self::Document) -> Vec<String> {
         Vec::new()

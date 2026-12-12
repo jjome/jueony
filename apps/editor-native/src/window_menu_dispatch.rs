@@ -122,6 +122,7 @@ impl WindowState {
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
             MenuCommand::InsertCalendarStamp => self.run_file_command(hwnd, FileCommand::InsertCalendarStamp),
             MenuCommand::InsertCalendarStampNow => self.run_file_command(hwnd, FileCommand::InsertCalendarStampNow),
+            MenuCommand::InsertCalendarCode => self.run_file_command(hwnd, FileCommand::InsertCalendarCode),
             MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),

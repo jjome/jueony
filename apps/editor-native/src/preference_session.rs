@@ -154,6 +154,17 @@ pub(crate) fn save_calendar_format(
         .is_some_and(|store| store.save_calendar_format(format).is_ok())
 }
 
+/// The 날짜/시간 형식 chosen last: None before one was chosen or when it cannot be read.
+pub(crate) fn calendar_style(profile: &ProfileDirectory) -> Option<jueony_editor_native::view_preferences::CalendarDateStyle> {
+    ViewPreferencesStore::open(&profile.existing().ok()??).ok()?.load_calendar_style().ok()?
+}
+
+/// Saves the 날짜/시간 형식 chosen in Ctrl+K,F. False when it could not be saved.
+pub(crate) fn save_calendar_style(profile: &ProfileDirectory, style: jueony_editor_native::view_preferences::CalendarDateStyle) -> bool {
+    profile.ensure().ok().and_then(|directory| ViewPreferencesStore::open(&directory).ok())
+        .is_some_and(|store| store.save_calendar_style(style).is_ok())
+}
+
 /// The common snippet store and the revision a snippet dialog saves over.
 pub(crate) fn common_snippets(profile: &ProfileDirectory) -> Option<(
     std::path::PathBuf, ViewPreferencesStore, jueony_editor_native::view_preferences::CommonSnippetSetting,

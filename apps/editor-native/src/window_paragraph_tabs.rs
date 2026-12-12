@@ -196,10 +196,24 @@ impl WindowState {
         });
     }
 
-    /// 개요 적용/해제 (`step` 0) and 한 수준 증가/감소 (`step` 1 / -1) on the caret's paragraph.
+    /// 개요 적용/해제 (`step` 0, Ctrl+Insert) and 한 수준 감소/증가 (`step` 1 / -1, Ctrl+Num + / -) on
+    /// the caret's paragraph. As in Hangul, the level keys step a 문단 번호 as well as an 개요, and
+    /// 개요 적용 takes the place of a number or bullet.
     pub(super) fn step_paragraph_outline(&self, hwnd: HWND, step: i8) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
+        }
+        let numbered = self.preview.borrow().current_paragraph_numbering().is_ok_and(|(_, _, numbering, _)| numbering.is_some());
+        if step != 0 && numbered {
+            let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+            let outcome = std::cell::Cell::new(None);
+            self.run_formatting_edit(hwnd, scope, |preview| outcome.set(Some(preview.step_body_numbering_level(step))));
+            return match outcome.take() {
+                Some(Ok(Some(level))) => self.set_notice(hwnd, &format!("문단 번호 {} 수준으로 바꿨습니다.", level + 1)),
+                Some(Ok(None)) | Some(Err(jueony_editor_native::DocumentError::InvalidRange)) => self.set_notice(hwnd, "더 바꿀 문단 번호 수준이 없습니다."),
+                Some(Err(_)) => self.set_notice(hwnd, "현재 문단의 번호 수준을 바꿀 수 없습니다."),
+                None => self.set_notice(hwnd, "서식을 바꿀 대상이 달라졌습니다. 다시 시도하세요."),
+            };
         }
         let target = self.preview.borrow().current_paragraph_outline();
         let Ok((paragraph, outline)) = target else {
@@ -211,7 +225,7 @@ impl WindowState {
                 Some(level) => Some(level),
                 None => return self.set_notice(hwnd, "이 구역의 개요 정의에는 쓸 수 있는 수준이 없습니다."),
             },
-            (_, None) => return self.set_notice(hwnd, "개요가 적용된 문단이 아닙니다. 개요 적용/해제를 먼저 고르세요."),
+            (_, None) => return self.set_notice(hwnd, "개요나 문단 번호가 있는 문단이 아닙니다. 개요 적용/해제를 먼저 고르세요."),
             (step, Some(level)) => match u8::try_from(i16::from(level) + i16::from(step)) {
                 Ok(next) if next < 7 && outline.supports_level(next) => Some(next),
                 _ => return self.set_notice(hwnd, "더 바꿀 개요 수준이 없습니다."),
@@ -220,11 +234,13 @@ impl WindowState {
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let outcome = std::cell::Cell::new(None);
         self.run_formatting_edit(hwnd, scope, |preview| {
-            let styled = if crate::phrases::preference(crate::phrases::OUTLINE_STYLE) {
+            // 개요 replaces a number or bullet the paragraph had.
+            let cleared = if step == 0 && level.is_some() { preview.clear_paragraph_list(paragraph) } else { Ok(()) };
+            let styled = cleared.and_then(|()| if crate::phrases::preference(crate::phrases::OUTLINE_STYLE) {
                 preview.apply_outline_style(paragraph, level)
             } else {
                 Ok(())
-            };
+            });
             outcome.set(Some(styled.and_then(|()| preview.apply_paragraph_outline(paragraph, level))));
         });
         match (outcome.take(), level) {
@@ -232,6 +248,40 @@ impl WindowState {
             (Some(Ok(())), None) => self.set_notice(hwnd, "개요를 해제했습니다."),
             (Some(Err(_)), _) => self.set_notice(hwnd, "현재 문단의 개요 수준을 바꿀 수 없습니다."),
             (None, _) => self.set_notice(hwnd, "서식을 바꿀 대상이 달라졌습니다. 다시 시도하세요."),
+        }
+    }
+
+    /// 문단 번호 적용/해제 (Ctrl+Shift+Insert) and 글머리표 적용/해제 (Ctrl+Shift+Delete), straight away
+    /// as in Hangul: the caret's paragraph, or each paragraph of the block.
+    pub(super) fn toggle_paragraph_list(&self, hwnd: HWND, list: crate::preview::BodyList) {
+        use crate::preview::{BodyList, ListToggled};
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let outcome = std::cell::Cell::new(None);
+        self.run_formatting_edit(hwnd, scope, |preview| outcome.set(Some(preview.toggle_body_list(list))));
+        let name = if list == BodyList::Numbering { "문단 번호" } else { "글머리표" };
+        match outcome.take() {
+            Some(Ok(ListToggled::On)) => self.set_notice(hwnd, &format!("{name}를 적용했습니다.")),
+            Some(Ok(ListToggled::Off)) => self.set_notice(hwnd, &format!("{name}를 해제했습니다.")),
+            Some(Err(_)) => self.set_notice(hwnd, &format!("이 위치에는 {name}를 적용할 수 없습니다. 본문 문단에 커서를 놓으세요.")),
+            None => self.set_notice(hwnd, "서식을 바꿀 대상이 달라졌습니다. 다시 시도하세요."),
+        }
+    }
+
+    /// 문단 번호 새 번호로 시작 (Alt+Shift+Insert): the caret's paragraph starts its list again at 1.
+    pub(super) fn restart_paragraph_numbering(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let outcome = std::cell::Cell::new(None);
+        self.run_formatting_edit(hwnd, scope, |preview| outcome.set(Some(preview.restart_body_numbering())));
+        match outcome.take() {
+            Some(Ok(())) => self.set_notice(hwnd, "문단 번호를 1부터 새로 시작합니다."),
+            Some(Err(_)) => self.set_notice(hwnd, "이 위치에서는 문단 번호를 새로 시작할 수 없습니다. 본문 문단에 커서를 놓으세요."),
+            None => self.set_notice(hwnd, "서식을 바꿀 대상이 달라졌습니다. 다시 시도하세요."),
         }
     }
 

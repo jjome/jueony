@@ -977,6 +977,8 @@ impl WindowState {
             LIST_SORT => self.sort_body_paragraphs(owner),
             LIST_BOOKMARKS => self.open_body_bookmarks(owner),
             LIST_BULLETS => self.open_bullet_gallery(owner),
+            LIST_NUMBER_TOGGLE => self.toggle_paragraph_list(owner, crate::preview::BodyList::Numbering),
+            LIST_BULLET_TOGGLE => self.toggle_paragraph_list(owner, crate::preview::BodyList::Bullet),
             LIST_TRACK_DISPLAY => self.open_track_display(owner),
             LIST_OUTLINE_SHAPE => {
                 use crate::outline_number_dialog::{engine_levels, scheme_of, show};
@@ -1095,10 +1097,10 @@ impl WindowState {
         ];
         const FORMAT: &[FileEntry] = &[
             Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), List("문단 첫 글자 장식(&D)...", LIST_DROP_CAP), Separator,
-            Item("문단 번호 모양(&N)...", M::NumberBulletDialog), Item("문단 번호 적용/해제(&U)", M::CreateBasicNumbering),
-            Item("글머리표 적용/해제(&B)", M::ParagraphBullet), Separator,
-            List("개요 번호 모양(&T)...", LIST_OUTLINE_SHAPE), List("개요 적용/해제(&O)", LIST_OUTLINE_TOGGLE), Separator,
-            List("한 수준 증가(&A)", LIST_OUTLINE_DEEPER), List("한 수준 감소(&C)", LIST_OUTLINE_SHALLOWER), Separator,
+            Item("문단 번호 모양(&N)...", M::NumberBulletDialog), List("문단 번호 적용/해제(&U)\tCtrl+Shift+Insert", LIST_NUMBER_TOGGLE),
+            List("글머리표 적용/해제(&B)\tCtrl+Shift+Delete", LIST_BULLET_TOGGLE), Separator,
+            List("개요 번호 모양(&T)...", LIST_OUTLINE_SHAPE), List("개요 적용/해제(&O)\tCtrl+Insert", LIST_OUTLINE_TOGGLE), Separator,
+            List("한 수준 증가(&A)\tCtrl+Num -", LIST_OUTLINE_SHALLOWER), List("한 수준 감소(&C)\tCtrl+Num +", LIST_OUTLINE_DEEPER), Separator,
             Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::PreviewStyleGallery), Separator,
             List("개체 속성(&P)...", LIST_OBJECT_PROPERTIES),
         ];
@@ -1709,6 +1711,9 @@ const LIST_MOBILE_SAVE: usize = 0xE11D;
 const LIST_COM_ADDINS: usize = 0xE11E;
 const LIST_OLE: usize = 0xE11F;
 const LIST_DISTRIBUTED: usize = 0xE120;
+/// 서식 › 문단 번호·글머리표 적용/해제: toggled straight away, as Hangul's Ctrl+Shift+Insert and Ctrl+Shift+Delete.
+const LIST_NUMBER_TOGGLE: usize = 0xE1F0;
+const LIST_BULLET_TOGGLE: usize = 0xE1F1;
 /// Menu ids of the view flags: `FLAG_BASE` + the flag's place in `VIEW_FLAGS`.
 const FLAG_BASE: usize = 0xE200;
 

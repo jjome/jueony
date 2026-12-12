@@ -114,7 +114,7 @@ impl Preview {
 
     /// The body position one visual line above or below `from`, at about the same x, crossing
     /// paragraphs and pages as Hangul's ↑ and ↓ do. None at the first or last line.
-    fn body_line_neighbour(&self, from: TextPosition, x: f64, down: bool) -> Option<TextPosition> {
+    pub(super) fn body_line_neighbour(&self, from: TextPosition, x: f64, down: bool) -> Option<TextPosition> {
         let rect = self.editor.caret_rect(self.version, from).ok()?;
         let height = if rect.height.is_finite() && rect.height > 0.0 { rect.height } else { 10.0 };
         let different_line = |at: TextPosition| {

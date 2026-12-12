@@ -119,8 +119,7 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "한글처럼 지금 창은 그대로 두고 새 Jueony 창에 빈 문서를 연다."),
     row("Ctrl+N", "현재 탭에 새 문서", Some(M::New), Differs, [R, R, R, R, X, R, X],
         "한글의 Ctrl+N은 연속키의 앞 키다. Jueony는 0.5초 안에 둘째 키가 없으면 현재 탭의 문서를 새 문서로 바꾼다(저장 여부를 묻는다)."),
-    row("Ctrl+Alt+T / Ctrl+T", "새 문서 탭", Some(M::NewTab), Same, [R, R, R, R, X, R, X],
-        "본문 선택이 있을 때의 Ctrl+T는 선택을 지운다."),
+    row("Ctrl+Alt+T", "새 문서 탭", Some(M::NewTab), Same, [R, R, R, R, X, R, X], "Ctrl+T는 한글처럼 한 단어 지우기다."),
     row("Alt+O", "열기", Some(M::Open), Same, [R, R, R, R, X, R, X], ""),
     row("Ctrl+O", "문서 끼워 넣기", Some(M::InsertDocument), Same, [R, X, X, X, X, X, X], "구역이 하나이고 본문·표·그림만 있는 HWP·HWPX 문서를 캐럿 자리에 넣는다."),
     row("Alt+S / Ctrl+S", "저장", Some(M::Save), Same, [R, R, R, R, R, R, X], ""),
@@ -157,15 +156,18 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "캐럿 앞 한글 낱말과 한자를 등록하고 한자로 바꾸기가 쓸 바꾸기 방식을 정한다."),
     // 편집
     row("Ctrl+Z", "실행 취소", Some(M::Undo), Same, [R, R, R, R, R, X, D], ""),
-    row("Ctrl+Shift+Z / Ctrl+Y", "다시 실행", Some(M::Redo), Differs, [R, R, R, R, X, X, X], "한글의 Ctrl+Y는 한 줄 지우기다."),
+    row("Ctrl+Shift+Z", "다시 실행", Some(M::Redo), Same, [R, R, R, R, X, X, X], ""),
     row("Ctrl+X / Shift+Delete", "잘라내기", Some(M::Cut), Same, [R, R, R, R, X, X, D], ""),
-    row("Ctrl+C / Ctrl+Insert", "복사", Some(M::Copy), Same, [R, R, R, R, X, R, D], "셀 블록은 표 전체 선택만 복사한다."),
+    row("Ctrl+C / Ctrl+Insert", "복사", Some(M::Copy), Same, [R, R, R, R, X, R, D],
+        "셀 블록은 표 전체 선택만 복사한다. 블록이나 개체 없이 본문에서 누른 Ctrl+Insert는 한글처럼 개요 적용/해제다."),
     row("Ctrl+V / Shift+Insert", "붙여넣기", Some(M::Paste), Same, [R, R, X, R, X, X, D], ""),
     row("Ctrl+Alt+V", "골라 붙이기", Some(M::PasteChoice), Same, [R, X, X, X, X, X, X],
         "한글처럼 클립보드가 비어 있으면 창을 열지 않는다."),
     row("Ctrl+E / Delete", "지우기", Some(M::DeleteSelection), Same, [R, R, R, R, R, X, D],
         "글상자 캐럿과 입력란은 Delete만 받는다. 블록 없이 누른 Ctrl+E는 한글처럼 아무것도 지우지 않는다."),
     row("Alt+Y", "줄 뒤 지우기", None, Same, [R, X, X, X, X, X, D], ""),
+    row("Ctrl+Y", "한 줄 지우기", None, Same, [R, X, X, X, X, X, X],
+        "캐럿이 있는 줄을 문단 나눔째 지우고 아랫줄의 처음에 캐럿을 둔다. 마지막 줄은 글자만 지운다. 다시 실행은 Ctrl+Shift+Z다."),
     row("Alt+Shift+← / Alt+Shift+→", "낱말 이동(문단 나눔 포함)", None, Same, [R, X, X, X, X, X, D], ""),
     row("Alt+Shift+↑ / Alt+Shift+↓", "문단 위·아래로 이동", None, Same, [R, X, X, X, X, X, X],
         "옮긴 문단을 블록으로 남긴다. 문단의 글자를 바꿔 넣으므로 문단 모양은 제자리에 남는다."),
@@ -176,7 +178,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "한국어 입력기일 때 Jueony 입력에만 한글·영문 모드를 바꾼다. 오른쪽 Shift+SpaceBar(3, 4 글자판)는 Windows가 앱별 배열 전환을 주지 않아 빈칸을 넣는다."),
     row("Alt+Shift+Z / Ctrl+Shift+W / Alt+Shift+A / Ctrl+Shift+Q", "줄 간격 넓게·좁게(10%)", None, Same, [R, X, X, X, X, X, X],
         "0%~500% 안에서 바꾼다. 업무와 채팅 관리는 메뉴로 연다."),
-    row("Ctrl+Backspace / Ctrl+Delete", "앞·뒤 낱말 지우기", None, Same, [R, R, X, X, X, X, D], ""),
+    row("Ctrl+Backspace / Ctrl+Delete / Ctrl+T", "앞·뒤 낱말 지우기", None, Same, [R, R, X, X, X, X, D],
+        "Ctrl+T는 한글의 한 단어 지우기로 Ctrl+Delete와 같다. 블록이 있으면 블록을 지운다."),
     row("Ctrl+A", "전체 선택", Some(M::SelectAllBody), Same, [R, X, X, X, X, R, D], ""),
     row("F3", "블록 설정·확대", Some(M::ExpandBlockSelection), Same, [R, R, X, X, X, X, X], "한글처럼 처음에는 블록을 시작하고, 다시 누르면 낱말, 문단, 문서 전체 순서로 넓힌다."),
     row("F5", "셀 블록", Some(M::ToggleCellBlock), Same, [X, R, R, X, X, X, X], ""),
@@ -239,8 +242,15 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Alt+I", "상용구 등록·실행", Some(M::ExpandPhrase), Same, [R, X, X, X, X, X, X],
         "블록(F3)이 있으면 글자 상용구 등록 창을 연다(준말은 블록의 첫 글자, 설명은 블록). 블록이 없으면 캐럿 앞 준말을 본말로 바꾸고, \
          맞는 준말이 없으면 아무것도 하지 않는다. 글자 속성 유지(본문 상용구)는 없다."),
-    row("Ctrl+Shift+Insert / Alt+Shift+Insert / Ctrl+Shift+Delete", "문단 번호 적용·새 번호·글머리표", Some(M::CreateBasicNumbering),
-        Same, [R, X, X, X, X, X, X], "한글 서식 메뉴의 문단 번호 적용/해제, 새 번호로 시작, 글머리표 행과 같은 명령을 연다."),
+    row("Ctrl+Shift+Insert / Ctrl+Shift+Delete", "문단 번호·글머리표 적용/해제", None, Same, [R, X, X, X, X, X, X],
+        "창 없이 바로 켜고 끈다. 블록이면 블록의 문단마다 적용한다. 번호는 위쪽 번호 문단의 목록을 잇고, 없으면 1.로 새로 시작한다. \
+         글머리표는 위쪽 글머리표나 ●를 쓴다. 다른 목록이나 개요가 있던 문단은 그것을 바꾼다."),
+    row("Alt+Shift+Insert", "문단 번호 새 번호로 시작", None, Same, [R, X, X, X, X, X, X],
+        "캐럿 문단의 번호를 새 정의로 복사해 1부터 다시 매긴다. 번호가 없던 문단은 1.로 시작한다."),
+    row("블록 없는 Ctrl+Insert", "개요 적용/해제", None, Same, [R, X, X, X, X, X, X],
+        "블록이나 개체를 고른 때는 복사하기다. 번호·글머리표가 있던 문단은 개요로 바꾼다."),
+    row("Ctrl+Num+ / Ctrl+Num-", "한 수준 감소·증가(문단 번호·개요)", None, Same, [R, X, X, X, X, X, X],
+        "문단 번호는 1~7수준, 개요는 구역 개요 정의의 수준 안에서 바꾼다. 읽기 선택에서는 화면 확대·축소다."),
     row("Alt+G", "찾아가기", Some(M::GoTo), Same, [R, X, X, X, X, X, X], "쪽·구역·책갈피로 간다. 줄·스타일·조판 부호는 아직 없다."),
     row("Ctrl+F10", "문자표", Some(M::InsertSymbol), Same, [R, R, X, X, X, X, X], ""),
     row("Shift+Alt+F10", "코드 값을 문자로(한중일 통합 확장 한자-B 포함)", None, Same, [R, X, X, X, X, X, X],
@@ -278,8 +288,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+= / Ctrl+Shift+=", "이전·다음 커서 위치", Some(M::PreviousCaretPosition), Same, [R, X, X, X, X, X, X],
         "두 문단 이상 떨어진 본문 이동만 기록한다. 읽기 선택에서는 Ctrl+=가 화면 확대다."),
     // 보기와 탭
-    row("Ctrl+Num+ / Ctrl+Num- / Ctrl+-", "화면 확대·축소", Some(M::ZoomIn), JueonyOnly, [R, R, R, R, X, R, X],
-        "본문의 Ctrl+=는 이전 커서 위치다."),
+    row("Ctrl+-", "화면 축소", Some(M::ZoomOut), JueonyOnly, [R, R, R, R, X, R, X],
+        "화면 확대는 Ctrl+휠과 보기 메뉴로 한다. 본문의 Ctrl+=는 이전 커서 위치, Ctrl+Num +/-는 한 수준 감소·증가다."),
     row("Ctrl+G,P / Ctrl+G,W", "쪽 맞춤·폭 맞춤", Some(M::FitPage), Same, [R, R, R, R, X, R, X], ""),
     row("Ctrl+G,N", "표 셀 다음 각주 보기", Some(M::NextCellFootnote), JueonyOnly, [R, R, X, X, X, X, X],
         "같은 셀의 다음 각주를 읽기 전용으로 열고, 마지막 다음에는 그 셀의 첫 각주로 돌아간다."),
@@ -442,6 +452,37 @@ mod tests {
         for row in SHORTCUT_MATRIX {
             for jueony in [MenuCommand::ExportPdf, MenuCommand::Open, MenuCommand::Workspaces, MenuCommand::ModelOpenAi] {
                 assert!(row.command != Some(jueony) || !row.keys.contains("Ctrl+Shift+"), "{} still opens {jueony:?}", row.keys);
+            }
+        }
+    }
+
+    #[test]
+    fn hangul_delete_and_list_keys_are_not_jueony_features() {
+        // 한 단어 지우기 (Ctrl+T), 한 줄 지우기 (Ctrl+Y), 개요 적용/해제 (Ctrl+Insert without a block),
+        // 한 수준 감소·증가 (Ctrl+Num + / -) and the three list keys, as in Hangul 2024.
+        assert!(row_of("Ctrl+T").action.contains("낱말 지우기"));
+        assert_eq!(row_of("Ctrl+Y").action, "한 줄 지우기");
+        assert_eq!(row_of("블록 없는 Ctrl+Insert").action, "개요 적용/해제");
+        assert!(row_of("Ctrl+Num+").action.starts_with("한 수준"));
+        assert!(row_of("Ctrl+Shift+Insert").action.contains("적용/해제"));
+        assert_eq!(row_of("Alt+Shift+Insert").action, "문단 번호 새 번호로 시작");
+        for keys in ["Ctrl+T", "Ctrl+Y", "Ctrl+Num+", "Ctrl+Num-", "Ctrl+Shift+Insert", "Ctrl+Shift+Delete", "Alt+Shift+Insert"] {
+            let row = row_of(keys);
+            assert_eq!(row.parity, HangulParity::Same, "{keys}");
+            assert_ne!(row.command, Some(MenuCommand::CreateBasicNumbering), "{keys} acts straight away, without a window");
+            assert_eq!(row.effect(KeyArea::Body), KeyEffect::Runs, "{keys}");
+        }
+        // The Jueony features those keys had stay on other keys and the menus.
+        assert_eq!(row_of("Ctrl+Alt+T").command, Some(MenuCommand::NewTab));
+        assert_eq!(row_of("Ctrl+Shift+Z").command, Some(MenuCommand::Redo));
+        assert_eq!(row_of("Ctrl+C").command, Some(MenuCommand::Copy));
+        assert_eq!(row_of("Ctrl+-").command, Some(MenuCommand::ZoomOut));
+        for row in SHORTCUT_MATRIX {
+            for jueony in [MenuCommand::NewTab, MenuCommand::Redo, MenuCommand::ZoomIn, MenuCommand::ZoomOut] {
+                for key in ["Ctrl+T", "Ctrl+Y", "Ctrl+Num+", "Ctrl+Num-"] {
+                    assert!(row.command != Some(jueony) || !row.keys.split(" / ").any(|listed| listed == key),
+                        "{key} still runs {jueony:?}");
+                }
             }
         }
     }

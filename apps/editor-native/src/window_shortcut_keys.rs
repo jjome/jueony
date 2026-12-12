@@ -9,7 +9,6 @@ pub(super) fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<File
     }
     match key {
         key if key == VK_N.0 && !shift => Some(FileCommand::New),
-        key if key == VK_T.0 && !shift => Some(FileCommand::NewTab),
         key if key == VK_W.0 && !shift => Some(FileCommand::CloseTab),
         key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
         key if key == VK_S.0 => Some(FileCommand::Save),
@@ -88,7 +87,8 @@ pub(super) fn body_selection_edge_key(key: u16, shift: bool) -> Option<bool> {
 pub(super) fn word_delete_direction(key: u16, control: bool, shift: bool) -> Option<Direction> {
     match (control, shift, key) {
         (true, false, key) if key == VK_BACK.0 => Some(Direction::Left),
-        (true, false, key) if key == VK_DELETE.0 => Some(Direction::Right),
+        // Hangul's 한 단어 지우기 is Ctrl+T as well as Ctrl+Delete.
+        (true, false, key) if key == VK_DELETE.0 || key == VK_T.0 => Some(Direction::Right),
         _ => None,
     }
 }
@@ -125,6 +125,10 @@ mod tests {
         assert!(matches!(page_shortcut(VK_NEXT.0, true, false), Some(PageDirection::Next)));
         assert!(matches!(word_delete_direction(VK_BACK.0, true, false), Some(Direction::Left)));
         assert!(word_delete_direction(VK_BACK.0, true, true).is_none());
+        // Ctrl+T is Hangul's 한 단어 지우기, like Ctrl+Delete; 새 문서 탭 is Ctrl+Alt+T and the menu.
+        assert!(matches!(word_delete_direction(VK_T.0, true, false), Some(Direction::Right)));
+        assert!(word_delete_direction(VK_T.0, true, true).is_none());
+        assert_eq!(file_shortcut(VK_T.0, true, false), None);
         assert_eq!(cell_view_arrow(VK_UP.0), Some((0, -1)));
         assert_eq!(cell_view_arrow(VK_TAB.0), None);
     }

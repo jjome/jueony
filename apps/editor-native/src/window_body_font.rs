@@ -1221,7 +1221,7 @@ pub(super) mod tests {
             shortcut(state, hwnd, VK_Z.0, true, false);
             assert_eq!(revision(), after_undo, "the menu created more than one undo unit");
             if language == 0 {
-                shortcut(state, hwnd, VK_Y.0, true, false);
+                shortcut(state, hwnd, VK_Z.0, true, true);
                 assert_eq!(revision().revision, after_undo.revision + 1);
                 let redo_file = scratch.path().join(format!("redo.{ext}"));
                 state.preview.borrow_mut().save_new_file(redo_file.clone()).unwrap();
@@ -1567,7 +1567,7 @@ pub(super) mod tests {
                     "{:?}", state.preview.borrow().notice());
                 assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
                 shortcut(state, hwnd, VK_Z.0, true, false);
-                shortcut(state, hwnd, VK_Y.0, true, false);
+                shortcut(state, hwnd, VK_Z.0, true, true);
                 let output = scratch.path().join(format!("applied.{extension}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let mut reopened = jueony_editor_native::open();

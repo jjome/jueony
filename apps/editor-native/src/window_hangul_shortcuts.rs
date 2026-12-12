@@ -53,6 +53,16 @@ pub(super) enum HangulAlias {
     ObjectResize(i8, i8),
     /// 줄 뒤 지우기(Alt+Y).
     DeleteToLineEnd,
+    /// 한 줄 지우기(Ctrl+Y).
+    DeleteLine,
+    /// 개요 적용/해제(Ctrl+Insert). 블록이나 개체를 골랐으면 한글처럼 복사하기로 남는다.
+    OutlineToggle,
+    /// 한 수준 증가(-1, Ctrl+Num -)·감소(1, Ctrl+Num +): 문단 번호나 개요의 수준.
+    ListLevel(i8),
+    /// 문단 번호(Ctrl+Shift+Insert)·글머리표(Ctrl+Shift+Delete) 적용/해제.
+    ListToggle(crate::preview::BodyList),
+    /// 문단 번호 새 번호로 시작(Alt+Shift+Insert).
+    RestartNumbering,
     /// 캐럿 앞 코드 값을 문자로, 문자를 코드 값으로 바꾼다(Shift+Alt+F10, 확장 한자-B 포함).
     CodeToCharacter,
     /// 문단 위·아래로 이동(Alt+Shift+↑ / Alt+Shift+↓).
@@ -80,13 +90,19 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, false) if key == VK_J.0 => HangulAlias::Menu(MenuCommand::InsertPageBreak),
         (true, false, false) if key == VK_F10.0 => HangulAlias::Menu(MenuCommand::InsertSymbol),
         (true, true, false) if key == VK_T.0 => HangulAlias::Menu(MenuCommand::NewTab),
-        // 문단 번호 적용/해제(Ctrl+Shift+Insert), 새 번호로 시작(Alt+Shift+Insert), 글머리표(Ctrl+Shift+Delete):
-        // 한글 서식 메뉴의 같은 행이 쓰는 명령
-        (true, false, true) if key == VK_INSERT.0 => HangulAlias::Menu(MenuCommand::CreateBasicNumbering),
-        (false, true, true) if system && key == VK_INSERT.0 => HangulAlias::Menu(MenuCommand::InsertNewNumber),
+        // 문단 번호 적용/해제(Ctrl+Shift+Insert), 문단 번호 새 번호로 시작(Alt+Shift+Insert),
+        // 글머리표 적용/해제(Ctrl+Shift+Delete): 한글처럼 창 없이 바로 켜고 끈다.
+        (true, false, true) if key == VK_INSERT.0 => HangulAlias::ListToggle(crate::preview::BodyList::Numbering),
+        (false, true, true) if system && key == VK_INSERT.0 => HangulAlias::RestartNumbering,
         (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_DELETE.0 => {
-            HangulAlias::Menu(MenuCommand::ParagraphBullet)
+            HangulAlias::ListToggle(crate::preview::BodyList::Bullet)
         }
+        // 한 줄 지우기(Ctrl+Y), 개요 적용/해제(Ctrl+Insert), 한 수준 감소(Ctrl+Num +)·증가(Ctrl+Num -), as in
+        // Hangul. 다시 실행 is Ctrl+Shift+Z; 화면 확대·축소 keeps Ctrl+-, the wheel and the 보기 menu.
+        (true, false, false) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Y.0 => HangulAlias::DeleteLine,
+        (true, false, false) if key == VK_INSERT.0 => HangulAlias::OutlineToggle,
+        (true, false, false) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_ADD.0 => HangulAlias::ListLevel(1),
+        (true, false, false) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_SUBTRACT.0 => HangulAlias::ListLevel(-1),
         // 문서마당(Ctrl+Alt+N)과 상용구 내용 보기(Ctrl+F3): 한글 메뉴의 같은 행이 여는 창
         (true, true, false) if key == VK_N.0 => HangulAlias::Menu(MenuCommand::DocumentMadang),
         (true, false, false) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F3.0 => {
@@ -652,6 +668,38 @@ impl WindowState {
             }
             return true;
         }
+        if alias == HangulAlias::DeleteLine {
+            // Held down, the key goes on deleting lines, as in Hangul.
+            if !self.tsf_is_composing() && self.active_document_allows_cell_edit() {
+                self.run_edit_key(hwnd, Preview::delete_line);
+            }
+            return true;
+        }
+        if matches!(alias, HangulAlias::OutlineToggle | HangulAlias::ListLevel(_) | HangulAlias::ListToggle(_) | HangulAlias::RestartNumbering) {
+            let Ok((read_only, bare)) = self.preview.try_borrow().map(|preview| {
+                (preview.has_read_only_body_span() || preview.has_read_only_direct_objects(), preview.list_key_bare_caret())
+            }) else { return false };
+            // 읽기 선택 keeps its copy and zoom keys; a block or object makes Ctrl+Insert 복사하기.
+            if read_only || (alias == HangulAlias::OutlineToggle && !bare) {
+                return false;
+            }
+            let first = message.lParam.0 & PREVIOUS_KEY_STATE == 0;
+            if !self.active_document_allows_cell_edit() {
+                if first {
+                    self.set_notice(hwnd, "보호된 문서의 문단 모양은 바꿀 수 없습니다.");
+                }
+                return true;
+            }
+            match alias {
+                // Held down, the level keys keep stepping; the 적용/해제 keys act once per press.
+                HangulAlias::ListLevel(step) => self.step_paragraph_outline(hwnd, step),
+                HangulAlias::OutlineToggle if first => self.step_paragraph_outline(hwnd, 0),
+                HangulAlias::ListToggle(list) if first => self.toggle_paragraph_list(hwnd, list),
+                HangulAlias::RestartNumbering if first => self.restart_paragraph_numbering(hwnd),
+                _ => {}
+            }
+            return true;
+        }
         if alias == HangulAlias::CodeToCharacter {
             // Held down, the key would swap back and forth; Hangul acts once per press.
             if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
@@ -842,8 +890,11 @@ mod key_tests {
         assert_eq!(hangul_alias(down, VK_TAB.0, false, false, false), None, "plain Tab stays with the cell and text paths");
         assert_eq!(hangul_alias(down, VK_TAB.0, true, false, true), None, "Ctrl+Shift+Tab switches document tabs");
         assert_eq!(hangul_alias(down, VK_F7.0, true, false, false), None);
-        assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_ADD.0, true, false, false), None,
-            "numpad Ctrl++ keeps zooming");
+        // Hangul's 한 수준 감소 (Ctrl+Num +) and 증가 (Ctrl+Num -); Ctrl+- (not the numpad) keeps zooming out.
+        assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_ADD.0, true, false, false), Some(HangulAlias::ListLevel(1)));
+        assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_SUBTRACT.0, true, false, false), Some(HangulAlias::ListLevel(-1)));
+        assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_MINUS.0, true, false, false), None);
+        assert_eq!(hangul_alias(down, windows::Win32::UI::Input::KeyboardAndMouse::VK_ADD.0, true, true, false), None);
 
         // 기존 단축키와 글자 입력은 그대로 둔다.
         assert_eq!(hangul_alias(down, VK_T.0, true, false, false), None);
@@ -920,10 +971,16 @@ mod key_tests {
             Some(HangulAlias::Menu(MenuCommand::GoTo)));
         assert_eq!(hangul_alias(system, windows::Win32::UI::Input::KeyboardAndMouse::VK_Y.0, false, true, false),
             Some(HangulAlias::DeleteToLineEnd));
-        assert_eq!(hangul_alias(WM_KEYDOWN, VK_INSERT.0, true, false, true), Some(HangulAlias::Menu(MenuCommand::CreateBasicNumbering)));
-        assert_eq!(hangul_alias(system, VK_INSERT.0, false, true, true), Some(HangulAlias::Menu(MenuCommand::InsertNewNumber)));
-        assert_eq!(hangul_alias(WM_KEYDOWN, VK_DELETE.0, true, false, true), Some(HangulAlias::Menu(MenuCommand::ParagraphBullet)));
-        assert_eq!(hangul_alias(WM_KEYDOWN, VK_INSERT.0, true, false, false), None, "Ctrl+Insert stays copy");
+        // 문단 번호·글머리표 적용/해제 and 새 번호로 시작 act straight away, as in Hangul.
+        use crate::preview::BodyList;
+        assert_eq!(hangul_alias(WM_KEYDOWN, VK_INSERT.0, true, false, true), Some(HangulAlias::ListToggle(BodyList::Numbering)));
+        assert_eq!(hangul_alias(system, VK_INSERT.0, false, true, true), Some(HangulAlias::RestartNumbering));
+        assert_eq!(hangul_alias(WM_KEYDOWN, VK_DELETE.0, true, false, true), Some(HangulAlias::ListToggle(BodyList::Bullet)));
+        // Ctrl+Insert is 개요 적용/해제; the router leaves it to 복사하기 when a block or object is chosen.
+        assert_eq!(hangul_alias(WM_KEYDOWN, VK_INSERT.0, true, false, false), Some(HangulAlias::OutlineToggle));
+        // 한 줄 지우기 (Ctrl+Y); 다시 실행 is Ctrl+Shift+Z, which stays with the history key.
+        assert_eq!(hangul_alias(WM_KEYDOWN, windows::Win32::UI::Input::KeyboardAndMouse::VK_Y.0, true, false, false), Some(HangulAlias::DeleteLine));
+        assert_eq!(hangul_alias(WM_KEYDOWN, VK_Z.0, true, false, true), None);
         assert_eq!(hangul_alias(system, VK_UP.0, false, true, true), Some(HangulAlias::MoveParagraph(false)));
         assert_eq!(hangul_alias(system, VK_DOWN.0, false, true, true), Some(HangulAlias::MoveParagraph(true)));
         assert_eq!(chord_action(LEAD_Q, VK_D.0), menu(MenuCommand::DocumentInfo));

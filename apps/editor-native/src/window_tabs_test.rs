@@ -423,7 +423,6 @@ fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
 
         state.file_prompt.set(true);
         command(hwnd, MenuCommand::NewTab);
-        shortcut(state, hwnd, VK_T.0, true, false);
         assert_eq!(tab_count(), 1);
         assert_eq!(state.active_document_tab(), Some(initial));
         state.file_prompt.set(false);
@@ -435,7 +434,8 @@ fn g012_native_file_menu_and_tab_shortcuts_share_the_document_owner() {
         assert_eq!(tab_count(), 1);
         assert_eq!(state.active_document_tab(), Some(initial));
 
-        shortcut(state, hwnd, VK_T.0, true, false);
+        // 새 문서 탭 is Ctrl+Alt+T and the menu; Ctrl+T is Hangul's 한 단어 지우기.
+        command(hwnd, MenuCommand::NewTab);
         assert_eq!(tab_count(), 2);
         assert!(state.preview.borrow().file_path().is_none());
         command(hwnd, MenuCommand::CloseTab);
@@ -466,7 +466,6 @@ fn g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items() {
         };
         for (command, shortcut, key, shift, expected) in [
             (MenuCommand::New, "Ctrl+N", VK_N.0, false, FileCommand::New),
-            (MenuCommand::NewTab, "Ctrl+T", VK_T.0, false, FileCommand::NewTab),
             (MenuCommand::CloseTab, "Ctrl+W", VK_W.0, false, FileCommand::CloseTab),
             (MenuCommand::Save, "Ctrl+S", VK_S.0, false, FileCommand::Save),
             (MenuCommand::SaveAs, "Ctrl+Shift+S", VK_S.0, true, FileCommand::SaveNew),
@@ -479,6 +478,9 @@ fn g012_file_menu_shortcut_labels_reach_the_file_commands_of_their_items() {
             assert_eq!(file_shortcut(key, true, shift), Some(expected), "{shortcut}");
             assert_eq!(file_shortcut(key, false, shift), None, "{shortcut} without Ctrl");
         }
+        // 새 문서 탭 is Hangul's Ctrl+Alt+T; Ctrl+T is 한 단어 지우기.
+        assert!(label(MenuCommand::NewTab).ends_with("\tCtrl+Alt+T"));
+        assert_eq!(file_shortcut(VK_T.0, true, false), None);
     });
 }
 
@@ -2480,9 +2482,10 @@ fn s014_s015_native_zoom_limits_and_corrupt_document_view() {
             assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
             for _ in 0..32 { wheel(-120); }
             g025_assert_geometry(state, g025_percent(15));
-            shortcut(state, hwnd, VK_SUBTRACT.0, true, false);
+            // Ctrl+Num +/- are Hangul's 한 수준 감소·증가 in the body; Ctrl+- and the menu zoom.
+            shortcut(state, hwnd, VK_OEM_MINUS.0, true, false);
             g025_assert_geometry(state, g025_percent(15));
-            for _ in 0..32 { shortcut(state, hwnd, VK_ADD.0, true, false); }
+            for _ in 0..32 { command(hwnd, MenuCommand::ZoomIn); }
             g025_assert_geometry(state, g025_percent(300));
             wheel(120);
             g025_assert_geometry(state, g025_percent(300));
@@ -3142,7 +3145,7 @@ fn native_directed_body_drag_delete_roundtrips_both_formats() {
             for (index, expected) in original_paragraphs.iter().enumerate() {
                 assert_eq!(editor.paragraph(undone, at(index, 0).paragraph), Ok(*expected), "{name}");
             }
-            shortcut(state, hwnd, VK_Y.0, true, false);
+            shortcut(state, hwnd, VK_Z.0, true, true);
             assert_eq!(visible(), "앞뒤", "{name}");
             command(hwnd, MenuCommand::Save);
             let edited = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
@@ -4838,7 +4841,7 @@ fn exercise_tabs(desktop: usize) {
     assert_scope(&window, desktop, &second, "둘", 1);
     verify_recovery(&window, &recovery);
 
-    shortcut(state, hwnd, VK_T.0, true, false);
+    command(hwnd, MenuCommand::NewTab);
     assert!(state.preview.borrow().file_path().is_none());
     assert_eq!(tab_index(hwnd), 2);
     shortcut(state, hwnd, VK_TAB.0, true, false);

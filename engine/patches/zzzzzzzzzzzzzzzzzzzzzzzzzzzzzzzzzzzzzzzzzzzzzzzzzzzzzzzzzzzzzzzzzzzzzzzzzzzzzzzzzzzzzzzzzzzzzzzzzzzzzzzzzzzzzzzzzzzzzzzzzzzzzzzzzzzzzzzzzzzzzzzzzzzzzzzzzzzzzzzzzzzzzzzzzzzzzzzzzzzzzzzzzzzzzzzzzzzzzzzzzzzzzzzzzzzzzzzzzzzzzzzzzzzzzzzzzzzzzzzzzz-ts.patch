@@ -1,0 +1,100 @@
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -3250,6 +3250,57 @@
+         && matches!(common.vert_rel_to, VertRelTo::Para)
+ }
+ 
++/// [문단 띠] 문단 기준 자리차지 **도형**의 자리를 호스트 문단의 저장 줄이 이미 비켜 두었는지.
++///
++/// 한글 2024 는 문단 띠(문단 왼쪽 위, 위쪽 정렬, 높이 300 의 위아래 사각형)를 넣으면 그
++/// 문단의 첫 줄을 도형 아래(300)에 저장하고, 다음 문단도 그만큼만 내려 저장한다
++/// (가나다/라마바/사아자: 300·1900·3500). 이 경우 도형의 자리는 저장 사다리가 이미
++/// 차지했으므로 흐름을 도형 높이만큼 한 번 더 밀면 다음 문단이 띠 높이만큼 처진다.
++/// 판별: 호스트 첫 줄 vpos 가 문단 시작(앞 문단 마지막 줄 끝, 구역 첫 문단·저장 리셋이면 0)
++/// 에서 도형 하단(세로 오프셋 + 높이 + 아래 여백) 이상 떨어져 있다. 그림은 #1079 의 저장
++/// 간격 판별을 따로 가지므로 여기서 다루지 않는다.
++pub(crate) fn stored_host_lines_clear_para_shape(
++    paragraphs: &[Paragraph],
++    para_index: usize,
++    common: &CommonObjAttr,
++) -> bool {
++    if !is_para_topbottom_float(common)
++        || !matches!(common.vert_align, VertAlign::Top)
++        || signed_hwpunit(common.vertical_offset) < 0
++    {
++        return false;
++    }
++    let Some(host) = paragraphs.get(para_index) else {
++        return false;
++    };
++    let Some(first) = host.line_segs.first() else {
++        return false;
++    };
++    if first.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0 {
++        return false;
++    }
++    let previous_end = para_index
++        .checked_sub(1)
++        .and_then(|index| paragraphs.get(index))
++        .and_then(|previous| previous.line_segs.last())
++        .map(|line| {
++            line.vertical_pos
++                .saturating_add(line.line_height)
++                .saturating_add(line.line_spacing)
++        })
++        .unwrap_or(0);
++    // 저장 사다리가 쪽·단에서 0 으로 되돌아갔으면 문단은 그 맨 위에서 시작한다.
++    let start = if previous_end > first.vertical_pos {
++        0
++    } else {
++        previous_end
++    };
++    let shape_bottom = signed_hwpunit(common.vertical_offset)
++        .saturating_add(signed_hwpunit(common.height))
++        .saturating_add(i32::from(common.margin.bottom));
++    shape_bottom > 0 && first.vertical_pos.saturating_sub(start) >= shape_bottom
++}
++
+ /// With no line box, an empty block host places its sole flow table
+ /// inside the before/after space already reserved by table formatting. Text and
+ /// whitespace hosts retain their own line boxes; negative/absolute positions
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -16751,6 +16751,11 @@
+                             crate::model::shape::TextWrap::TopAndBottom
+                         )
+                         && matches!(common.vert_rel_to, crate::model::shape::VertRelTo::Para)
++                        // [문단 띠] 호스트 줄이 저장에서 이미 도형 아래에 놓였으면 흐름은
++                        // 저장 사다리를 따른다 — 도형 높이를 다시 더하지 않는다.
++                        && !super::float_placement::stored_host_lines_clear_para_shape(
++                            paragraphs, para_index, common,
++                        )
+                     {
+                         // [Issue #1156] 비-TAC 자리차지(TopAndBottom) 객체(차트 OLE 등):
+                         // 자리차지 객체는 본문 텍스트를 위/아래로 밀어내므로, 후속 콘텐츠
+diff --git a/src/renderer/typeset/section/controls.rs b/src/renderer/typeset/section/controls.rs
+--- a/src/renderer/typeset/section/controls.rs
++++ b/src/renderer/typeset/section/controls.rs
+@@ -442,7 +442,19 @@
+                             // pushdown 가산은 이중 계상. gap 이 그림 높이 미만(파일 vpos
+                             // 미반영, Task #409 계열)일 때만 가산.
+                             const PUSHDOWN_GAP_TOL_PX: f64 = 8.0;
+-                            let already_accounted = para_idx > 0 && {
++                            // [문단 띠] 호스트 줄이 저장에서 이미 도형 아래에 놓인 도형은
++                            // 배치(`layout_shape_item`)와 같은 판별로 가산하지 않는다.
++                            let stored_ladder_clears_shape = match ctrl {
++                                Control::Shape(s) => {
++                                    crate::renderer::float_placement::stored_host_lines_clear_para_shape(
++                                        paragraphs,
++                                        para_idx,
++                                        s.common(),
++                                    )
++                                }
++                                _ => false,
++                            };
++                            let already_accounted = stored_ladder_clears_shape || para_idx > 0 && {
+                                 let v_cur = para.line_segs.first().map(|s| s.vertical_pos);
+                                 let prev_end = paragraphs[para_idx - 1]
+                                     .line_segs

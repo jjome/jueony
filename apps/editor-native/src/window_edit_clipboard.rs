@@ -30,6 +30,9 @@ impl WindowState {
                 return;
             }
         }
+        if command == ClipboardCommand::Paste && self.paste_copied_object(hwnd) {
+            return;
+        }
         self.run_edit_key(hwnd, |preview| {
             let tab = self.active_document_tab();
             preview.clipboard_with_tab_guard(command, &mut WindowsClipboard(hwnd), || self.active_document_tab() == tab);

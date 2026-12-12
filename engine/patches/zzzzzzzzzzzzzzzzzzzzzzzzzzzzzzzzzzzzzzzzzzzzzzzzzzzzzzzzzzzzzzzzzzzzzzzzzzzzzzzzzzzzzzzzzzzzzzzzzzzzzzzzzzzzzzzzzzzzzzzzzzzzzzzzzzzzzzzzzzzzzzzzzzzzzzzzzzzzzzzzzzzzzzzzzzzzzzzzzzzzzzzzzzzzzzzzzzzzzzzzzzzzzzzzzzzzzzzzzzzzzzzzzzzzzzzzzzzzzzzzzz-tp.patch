@@ -1,0 +1,108 @@
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1757,6 +1757,62 @@
+             ))
+     }
+ 
++    /// Whether a stored body or body-table-cell line goes against 금칙 문자 사용자 설정.
++    pub fn has_custom_line_break_violations(&self) -> bool {
++        use crate::renderer::composer::stored_lines_break_custom_rule;
++        self.document.sections.iter().flat_map(|section| section.paragraphs.iter()).any(|para| {
++            stored_lines_break_custom_rule(para) || para.controls.iter().any(|control| match control {
++                Control::Table(table) => table.cells.iter().flat_map(|cell| cell.paragraphs.iter()).any(stored_lines_break_custom_rule),
++                _ => false,
++            })
++        })
++    }
++
++    /// 금칙 문자 사용자 설정 on lines a file stored: every body paragraph, and every paragraph in a
++    /// table cell of the body, whose stored breaks go against the user's lists is laid out again
++    /// as an edit would; the others keep their stored lines. Returns how many were laid out.
++    pub fn reflow_custom_line_break_violations(&mut self) -> usize {
++        if !self.has_custom_line_break_violations() {
++            return 0;
++        }
++        use crate::renderer::composer::stored_lines_break_custom_rule;
++        let mut count = 0;
++        for section_idx in 0..self.document.sections.len() {
++            let mut changed = false;
++            for para_idx in 0..self.document.sections[section_idx].paragraphs.len() {
++                let para = &self.document.sections[section_idx].paragraphs[para_idx];
++                let body = stored_lines_break_custom_rule(para);
++                let mut cells = Vec::new();
++                for (control_idx, control) in para.controls.iter().enumerate() {
++                    if let Control::Table(table) = control {
++                        for (cell_idx, cell) in table.cells.iter().enumerate() {
++                            for (cell_para_idx, cell_para) in cell.paragraphs.iter().enumerate() {
++                                if stored_lines_break_custom_rule(cell_para) {
++                                    cells.push((control_idx, cell_idx, cell_para_idx));
++                                }
++                            }
++                        }
++                    }
++                }
++                if body {
++                    self.reflow_paragraph(section_idx, para_idx);
++                    count += 1;
++                    changed = true;
++                }
++                for (control_idx, cell_idx, cell_para_idx) in cells {
++                    self.reflow_cell_paragraph(section_idx, para_idx, control_idx, cell_idx, cell_para_idx);
++                    count += 1;
++                    changed = true;
++                }
++            }
++            if changed {
++                self.document.sections[section_idx].raw_stream = None;
++                self.rebuild_section(section_idx);
++            }
++        }
++        count
++    }
++
+     /// 지정된 문단의 line_segs를 컬럼 너비 기반으로 재계산한다.
+     pub(crate) fn reflow_paragraph(&mut self, section_idx: usize, para_idx: usize) {
+         if self.keeps_uncached_hwpx_body(section_idx, para_idx) {
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -4649,7 +4649,7 @@
+ /// 금칙 문자 사용자 설정 for the layout that follows.
+ pub use line_breaking::set_custom_line_break_forbidden;
+ pub(crate) use line_breaking::{
+-    control_is_width_neutral_marker, frame_metrics_for_line, text_word_ranges,
++    control_is_width_neutral_marker, frame_metrics_for_line, stored_lines_break_custom_rule, text_word_ranges,
+ };
+ pub mod lineseg_compare;
+ 
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -181,6 +181,26 @@
+     })
+ }
+ 
++/// 금칙 문자 사용자 설정 against lines a file stored: whether a stored line of `para` starts with
++/// a character the user's 줄 앞 list forbids, or the line before it ends (spaces aside) with one
++/// the 줄 뒤 list forbids. Always false while the built-in lists rule.
++pub(crate) fn stored_lines_break_custom_rule(para: &Paragraph) -> bool {
++    if para.line_segs.len() < 2 || CUSTOM_FORBIDDEN.with_borrow(|lists| lists.is_none()) {
++        return false;
++    }
++    let chars: Vec<char> = para.text.chars().collect();
++    if chars.len() != para.char_offsets.len() {
++        return false;
++    }
++    para.line_segs.iter().skip(1).any(|line| {
++        let at = para.char_offsets.partition_point(|&offset| offset < line.text_start);
++        let starts = chars.get(at).is_some_and(|&ch| custom_forbidden(ch, true) == Some(true));
++        let ends = chars[..at.min(chars.len())].iter().rev().find(|ch| !ch.is_whitespace())
++            .is_some_and(|&ch| custom_forbidden(ch, false) == Some(true));
++        starts || ends
++    })
++}
++
+ /// 줄 머리 금칙: 줄 시작에 올 수 없는 문자
+ pub(crate) fn is_line_start_forbidden(ch: char) -> bool {
+     if let Some(forbidden) = custom_forbidden(ch, true) {

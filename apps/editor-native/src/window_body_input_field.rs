@@ -1162,6 +1162,43 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "개체를 만들지 못했습니다. 그 개체를 만드는 프로그램이 설치되어 있는지 확인하세요."),
         };
+        self.place_ole_object(hwnd, embedding);
+    }
+
+    /// 붙이기 of an OLE object another program copied, when nothing Jueony pastes before it (its own
+    /// formats, HTML or text) is on the clipboard: embedded as copied, as Hangul does, or with
+    /// 환경 설정's 그림(메타 파일) 형식으로 개체 붙이기 as a picture of it. Returns whether it took
+    /// the paste.
+    pub(super) fn paste_copied_object(&self, hwnd: HWND) -> bool {
+        use crate::clipboard::{PasteFormat, WindowsClipboard};
+        if !matches!(WindowsClipboard::paste_format(), None | Some(PasteFormat::Png)) || !crate::ole_insert::clipboard_has_object() {
+            return false;
+        }
+        if crate::phrases::preference(crate::phrases::OBJECT_PASTE_AS_PICTURE) {
+            // Without a picture of it the clipboard's own picture, if any, goes in as usual.
+            let Some(png) = crate::ole_insert::clipboard_picture() else { return false };
+            self.run_edit_key(hwnd, |preview| {
+                let tab = self.active_document_tab();
+                preview.clipboard_with_tab_guard(ClipboardCommand::Paste, &mut crate::clipboard::PictureClipboard(Some(png)), || self.active_document_tab() == tab);
+            });
+            return true;
+        }
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return true;
+        }
+        if !self.preview.borrow().can_insert_document() {
+            self.set_notice(hwnd, "OLE 개체는 본문의 캐럿 자리에 붙입니다. 블록을 풀고 본문에 캐럿을 두세요.");
+            return true;
+        }
+        match crate::ole_insert::paste_object() {
+            Ok(embedding) => self.place_ole_object(hwnd, embedding),
+            Err(_) => self.set_notice(hwnd, "복사한 개체를 붙이지 못했습니다. 그 개체를 만든 프로그램이 설치되어 있는지 확인하세요."),
+        }
+        true
+    }
+
+    /// The object at the caret, placed 어울림 as in Hangul; a new one opens in its program.
+    fn place_ole_object(&self, hwnd: HWND, embedding: crate::ole_insert::OleEmbedding) {
         let before = self.preview.borrow().body_ole_objects();
         let result = self.preview.borrow_mut().insert_ole_object(&embedding.storage, embedding.width, embedding.height, embedding.icon, embedding.link);
         match result {

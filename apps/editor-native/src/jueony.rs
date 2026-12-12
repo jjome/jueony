@@ -970,6 +970,13 @@ impl Jueony {
         self.host.insert_ole_object(version, at, storage, width, height, icon, link)
     }
 
+    /// 금칙 문자 사용자 설정 (see [`set_line_break_forbidden`]) on lines the document stored: the
+    /// paragraphs whose stored lines go against it are laid out again, as one edit. `None` when
+    /// none does. A document opened while the rule is set gets this on opening.
+    pub fn apply_line_break_rule(&mut self, version: DocumentVersion) -> Result<Option<DocumentVersion>, DocumentError> {
+        self.host.apply_line_break_rule(version)
+    }
+
     /// Every OLE object directly in the body, with its storage, size and display.
     pub fn body_ole_objects(&self, version: DocumentVersion) -> Result<Vec<crate::BodyOleObject>, DocumentError> {
         self.host.body_ole_objects(version)

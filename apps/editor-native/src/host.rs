@@ -1043,6 +1043,11 @@ impl Host {
         self.editing.insert_ole_object(document, version, at, storage, width, height, icon, link)
     }
 
+    pub(crate) fn apply_line_break_rule(&mut self, version: DocumentVersion) -> Result<Option<DocumentVersion>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_line_break_rule(document, version)
+    }
+
     pub(crate) fn body_ole_objects(&self, version: DocumentVersion) -> Result<Vec<crate::model::BodyOleObject>, DocumentError> {
         Ok(self.editing.body_ole_objects(self.current_document(version)?))
     }

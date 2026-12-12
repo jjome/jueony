@@ -101,6 +101,24 @@ pub trait TextClipboard {
 
 pub struct WindowsClipboard(pub HWND);
 
+/// A picture made from a copied OLE object (그림(메타 파일) 형식으로 개체 붙이기), pasted the
+/// way a copied picture is.
+pub(crate) struct PictureClipboard(pub(crate) Option<Vec<u8>>);
+
+impl TextClipboard for PictureClipboard {
+    fn read(&mut self) -> Result<Option<String>, ClipboardError> {
+        Ok(None)
+    }
+
+    fn write(&mut self, _text: &str) -> Result<(), ClipboardError> {
+        Err(ClipboardError::UnsupportedFormat)
+    }
+
+    fn read_paste(&mut self) -> Result<PasteInput, ClipboardError> {
+        self.0.take().map(PasteInput::Png).ok_or(ClipboardError::UnsupportedFormat)
+    }
+}
+
 impl WindowsClipboard {
     fn publish_confirmed_cut(&self, text: &str, markup: Option<&[u8]>) -> Result<(), ClipboardError> {
         let unicode: Vec<_> = encode(text)?.into_iter().flat_map(u16::to_le_bytes).collect();

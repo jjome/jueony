@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::{
 const MAX_SIDE: u32 = 2048;
 
 /// The metafile drawn at `width`×`height` pixels on white, as a PNG; `None` when GDI cannot read it.
-pub(crate) fn metafile_png(metafile: &[u8], wmf: bool, width: u32, height: u32) -> Option<Vec<u8>> {
+pub fn metafile_png(metafile: &[u8], wmf: bool, width: u32, height: u32) -> Option<Vec<u8>> {
     let (width, height) = (width.clamp(1, MAX_SIDE), height.clamp(1, MAX_SIDE));
     let picture = unsafe { if wmf { SetWinMetaFileBits(metafile, None, None) } else { SetEnhMetaFileBits(metafile) } };
     if picture.is_invalid() {

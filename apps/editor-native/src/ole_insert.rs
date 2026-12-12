@@ -24,7 +24,7 @@ use windows::Win32::System::Com::StructuredStorage::{
     StgOpenStorageOnILockBytes,
 };
 use windows::Win32::System::Com::{
-    ADVF_PRIMEFIRST, CoTaskMemFree, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IAdviseSink_Impl, IMoniker, STATFLAG_NONAME,
+    ADVF_PRIMEFIRST, CoTaskMemFree, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IAdviseSink_Impl, IDataObject, IMoniker, STATFLAG_NONAME,
     STATSTG, STGC_DEFAULT, STGM_CREATE, STGM_READ, STGM_READWRITE, STGM_SHARE_EXCLUSIVE, STGM_WRITE, STGMEDIUM, TYMED_ENHMF,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
@@ -286,6 +286,85 @@ pub(crate) fn choose(owner: HWND) -> Result<Option<OleEmbedding>, String> {
     }
     let object = unsafe { IOleObject::from_raw(object) };
     finish(&object, &storage, &bytes, picture.filter(|_| icon), new).map(Some).map_err(|error| error.message())
+}
+
+/// Whether the clipboard holds an OLE object another program copied (OLE's "Embed Source" or
+/// "Embedded Object").
+pub(crate) fn clipboard_has_object() -> bool {
+    use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+    [w!("Embed Source"), w!("Embedded Object")].into_iter().any(|name| {
+        let format = unsafe { RegisterClipboardFormatW(name) };
+        format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+    })
+}
+
+/// 붙이기 of a copied OLE object: it goes into the document embedded, as it was copied.
+pub(crate) fn paste_object() -> Result<OleEmbedding, String> {
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let data = unsafe { windows::Win32::System::Ole::OleGetClipboard() }.map_err(|error| error.message())?;
+    embed_data(&data)
+}
+
+/// 그림(메타 파일) 형식으로 개체 붙이기: a picture of the copied object, from the metafile its
+/// program offers (or, offering none, one the object draws of itself), as a PNG at its own size.
+pub(crate) fn clipboard_picture() -> Option<Vec<u8>> {
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let data = unsafe { windows::Win32::System::Ole::OleGetClipboard() }.ok()?;
+    data_picture(&data)
+}
+
+/// A new OLE object made from `data` (what a program put on the clipboard), in its own storage.
+fn object_from_data(data: &IDataObject) -> Result<(IOleObject, ILockBytes, IStorage), String> {
+    let (bytes, storage) = new_storage().map_err(|error| error.message())?;
+    let mut object: *mut c_void = std::ptr::null_mut();
+    unsafe {
+        windows::Win32::System::Ole::OleCreateFromData(data, &IOleObject::IID, OLERENDER_DRAW, std::ptr::null(), None, &storage, &mut object)
+    }.map_err(|error| error.message())?;
+    if object.is_null() {
+        return Err("개체를 만들지 못했습니다.".to_owned());
+    }
+    Ok((unsafe { IOleObject::from_raw(object) }, bytes, storage))
+}
+
+fn embed_data(data: &IDataObject) -> Result<OleEmbedding, String> {
+    let (object, bytes, storage) = object_from_data(data)?;
+    finish(&object, &storage, &bytes, None, false).map_err(|error| error.message())
+}
+
+fn data_picture(data: &IDataObject) -> Option<Vec<u8>> {
+    let emf = data_metafile(data).or_else(|| {
+        let (object, _bytes, _storage) = object_from_data(data).ok()?;
+        let _ = unsafe { OleRun(&object) };
+        let extent = unsafe { object.GetExtent(DVASPECT_CONTENT) }.ok().filter(|size| size.cx > 0 && size.cy > 0);
+        let (cx, cy) = extent.map_or((5000, 3000), |size| (size.cx, size.cy));
+        let drawn = draw_emf(&object, cx, cy);
+        let _ = unsafe { object.Close(OLECLOSE_NOSAVE) };
+        drawn
+    })?;
+    metafile_picture(&emf)
+}
+
+/// The enhanced metafile `data` offers for the object's content.
+fn data_metafile(data: &IDataObject) -> Option<Vec<u8>> {
+    let format = FORMATETC {
+        cfFormat: CF_ENHMETAFILE.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0 as u32, lindex: -1, tymed: TYMED_ENHMF.0 as u32,
+    };
+    let mut medium = unsafe { data.GetData(&format) }.ok()?;
+    let picture = (medium.tymed == TYMED_ENHMF.0 as u32).then(|| unsafe { medium.u.hEnhMetaFile });
+    let bytes = picture.filter(|picture| !picture.is_invalid()).and_then(emf_bits);
+    unsafe { windows::Win32::System::Ole::ReleaseStgMedium(&mut medium) };
+    bytes
+}
+
+/// An EMF drawn at the size its frame gives (0.01 mm), at 96 dots an inch, as a PNG.
+pub(crate) fn metafile_picture(emf: &[u8]) -> Option<Vec<u8>> {
+    // ENHMETAHEADER: type, size, bounds (16 bytes), then the frame: left, top, right, bottom.
+    let read = |at: usize| Some(i32::from_le_bytes(emf.get(at..at + 4)?.try_into().ok()?));
+    let (left, top, right, bottom) = (read(24)?, read(28)?, read(32)?, read(36)?);
+    let pixels = |hundredths: i32| u32::try_from(i64::from(hundredths) * 96 / 2540).ok().filter(|&count| count > 0);
+    jueony_editor_native::metafile_png(emf, false, pixels(right - left)?, pixels(bottom - top)?)
 }
 
 /// 파일로부터 만들기 without the dialog: the file at `path` embedded as an OLE object, shown as
@@ -608,6 +687,50 @@ pub(crate) mod tests {
         unsafe { stream.Read(header.as_mut_ptr().cast(), 16, Some(&mut read)) }.ok().ok()?;
         let word = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]);
         (read == 16).then(|| (word(4), word(12)))
+    }
+
+    /// What Explorer puts on the clipboard for a copied file: a data object naming it.
+    fn file_data(path: &std::path::Path) -> windows::Win32::System::Com::IDataObject {
+        use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
+        let _ = unsafe { super::OleInitialize(None) };
+        let item: IShellItem = unsafe { SHCreateItemFromParsingName(&windows::core::HSTRING::from(path.as_os_str()), None) }.unwrap();
+        unsafe { item.BindToHandler(None, &BHID_DataObject) }.unwrap()
+    }
+
+    #[test]
+    fn copied_data_becomes_an_embedded_object_or_a_picture_of_it() {
+        with_file("paste", |path| {
+            let _serial = super::serial();
+            let data = file_data(path);
+            let embedded = super::embed_data(&data).unwrap();
+            assert!(embedded.storage.starts_with(&CFB) && !embedded.link && !embedded.new);
+            assert!(embedded.width > 0 && embedded.height > 0);
+            // Offering no metafile, the object draws one of itself for 그림(메타 파일) 형식.
+            let png = super::data_picture(&data).expect("a picture of the object");
+            assert!(png.starts_with(b"\x89PNG"));
+        });
+    }
+
+    #[test]
+    fn a_metafile_becomes_a_picture_at_its_own_size() {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::{CloseEnhMetaFile, CreateEnhMetaFileW, DeleteEnhMetaFile, GetStockObject, BLACK_BRUSH, FillRect, HBRUSH};
+        // One inch by half an inch, filled black.
+        let frame = RECT { left: 0, top: 0, right: 2540, bottom: 1270 };
+        let canvas = unsafe { CreateEnhMetaFileW(None, None, Some(&frame), None) };
+        let area = RECT { left: 0, top: 0, right: 96, bottom: 48 };
+        unsafe { FillRect(canvas, &area, HBRUSH(GetStockObject(BLACK_BRUSH).0)) };
+        let picture = unsafe { CloseEnhMetaFile(canvas) };
+        let emf = super::emf_bits(picture).unwrap();
+        let _ = unsafe { DeleteEnhMetaFile(Some(picture)) };
+        let png = super::metafile_picture(&emf).unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(&png));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((info.width, info.height), (96, 48));
+        assert!(pixels[(24 * 96 + 48) * 3] < 64, "drawn black in the middle");
+        assert_eq!(super::metafile_picture(b"not a metafile"), None);
     }
 
     #[test]

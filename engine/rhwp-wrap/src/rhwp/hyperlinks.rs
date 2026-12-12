@@ -223,6 +223,51 @@ mod tests {
         assert_ne!(custom, plain);
     }
 
+    /// Lines a saved file stored follow 금칙 문자 사용자 설정 too: on opening, and when the rule
+    /// is set while the document is open. Stored lines the rule allows keep their breaks.
+    #[test]
+    fn custom_line_break_lists_reach_stored_lines() {
+        let line_starts = |document: &crate::Document| {
+            let page = document.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+            let mut lines: Vec<(f64, f64, char)> = page.text.iter().filter_map(|run| {
+                Some((run.baseline_y, run.bounds.x, run.text.chars().next()?))
+            }).collect();
+            lines.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            lines.dedup_by(|later, earlier| (later.0 - earlier.0).abs() < 0.5);
+            lines.into_iter().map(|(_, _, first)| first).collect::<Vec<char>>()
+        };
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let text = "가나다라마바사아자차#".repeat(60);
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: &text }).unwrap();
+        let stored = line_starts(&document);
+        assert!(stored.contains(&'#'), "{stored:?}");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = document.encode(format).unwrap();
+            let opened_plain = open_document(&bytes).unwrap();
+            assert!(!opened_plain.breaks_line_break_rule(), "{format:?}: the built-in lists leave stored lines alone");
+            crate::Document::set_line_break_forbidden(Some(("#", "")));
+            let opened = open_document(&bytes).unwrap();
+            let mut kept_open = opened_plain;
+            let breaks_before = kept_open.breaks_line_break_rule();
+            let applied = kept_open.apply_line_break_rule();
+            let breaks_after = kept_open.breaks_line_break_rule();
+            // A rule the stored lines already keep changes nothing.
+            crate::Document::set_line_break_forbidden(Some(("※", "")));
+            let mut unaffected = open_document(&bytes).unwrap();
+            let untouched = unaffected.apply_line_break_rule();
+            crate::Document::set_line_break_forbidden(None);
+            let opened_starts = line_starts(&opened);
+            assert!(!opened_starts.contains(&'#'), "{format:?} opened: {opened_starts:?}");
+            assert!(breaks_before && applied > 0 && !breaks_after, "{format:?}: {breaks_before} {applied} {breaks_after}");
+            let applied_starts = line_starts(&kept_open);
+            assert!(!applied_starts.contains(&'#'), "{format:?} applied: {applied_starts:?}");
+            assert_eq!(untouched, 0, "{format:?}");
+            assert_eq!(line_starts(&unaffected), stored, "{format:?}: allowed lines keep their breaks");
+            assert_eq!(kept_open.paragraph_text(paragraph).unwrap(), text, "{format:?}: only the breaks change");
+        }
+    }
+
     #[test]
     fn highlight_shades_runs_and_white_removes_it() {
         let mut document = new_document(NewDocument::default()).unwrap();

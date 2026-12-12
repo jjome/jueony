@@ -4636,14 +4636,29 @@ impl Document {
         self.inner.body_shade_color_at(at)
     }
 
-    /// Sets the 형광펜 shade behind body text; white removes it.
     /// 금칙 문자 사용자 설정: the characters no line may start with and those no line may end
     /// with, for every document laid out on this thread from now on; `None` keeps the
-    /// built-in 기본 값. Lines kept from a saved file stay as they were until edited.
+    /// built-in 기본 값. A document opened while the lists are set lays out again the stored
+    /// lines that go against them; for documents already open, see
+    /// [`Document::apply_line_break_rule`].
     pub fn set_line_break_forbidden(lists: Option<(&str, &str)>) {
         ::rhwp::renderer::composer::set_custom_line_break_forbidden(lists);
     }
 
+    /// Whether a stored line of the body or of a body table's cells goes against the 금칙 문자
+    /// 사용자 설정 set on this thread; always false under the built-in lists.
+    pub fn breaks_line_break_rule(&self) -> bool {
+        self.inner.breaks_line_break_rule()
+    }
+
+    /// Lays out again, as an edit would, each paragraph whose stored lines go against the 금칙
+    /// 문자 사용자 설정 set on this thread; lines the rule allows keep their stored breaks.
+    /// Returns how many paragraphs changed.
+    pub fn apply_line_break_rule(&mut self) -> usize {
+        self.inner.apply_line_break_rule()
+    }
+
+    /// Sets the 형광펜 shade behind body text; white removes it.
     pub fn set_body_shade_color(&mut self, range: TextRange, rgb: [u8; 3]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_shade_color(range, rgb)
     }

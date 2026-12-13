@@ -490,7 +490,7 @@ fn a047_protected_locked_or_page_breaking_tables_refuse_split_in_both_formats() 
     for (case, tag, old, new) in [
         ("protected merged cell", "<hp:tc ", " protect=\"0\"", " protect=\"1\""),
         ("locked table", "<hp:tbl ", " lock=\"0\"", " lock=\"1\""),
-        ("table allowed to break across pages", "<hp:tbl ", " pageBreak=\"NONE\"", " pageBreak=\"CELL\""),
+        ("table allowed to break inside rows across pages", "<hp:tbl ", " pageBreak=\"NONE\"", " pageBreak=\"TABLE\""),
     ] {
         let seed = editor.open_document(&patch_first_tag(VERTICAL, tag, old, new)).unwrap();
         for (format, _) in FORMATS {

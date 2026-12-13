@@ -158,7 +158,7 @@ fn approved_merge_moves_only_one_direct_complete_table_below_right_boundary() {
             start: (0, 0), end: (0, 1),
         }).unwrap();
         let row_break = editor.open_document(&input).unwrap();
-        let row_break = editor.set_table_page_break(row_break, table, jueony_editor_native::TablePageBreak::Row).unwrap();
+        let row_break = editor.set_table_page_break(row_break, table, jueony_editor_native::TablePageBreak::Cell).unwrap();
         for excluded in [merged_cells, row_break] {
             let bytes = editor.encode_document(excluded, format).unwrap();
             assert!(matches!(editor.preview_section_merge(excluded, 1), Err(DocumentError::Unsupported)));

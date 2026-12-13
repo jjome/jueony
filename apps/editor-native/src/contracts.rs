@@ -53,6 +53,15 @@ pub enum CharacterConversion {
     Kana { katakana: bool },
 }
 
+/// One change of 한글로 바꾸기: `range` (in a body paragraph's text before the edit) becomes
+/// `text`, which takes the shape of the first replaced character or, for an insertion, of the
+/// character before it. Fields, notes and other controls keep their places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterReplacement {
+    pub range: TextRange,
+    pub text: String,
+}
+
 /// Cell margins in HWP units, ordered left, right, top, bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellPadding {
@@ -1093,6 +1102,11 @@ pub(crate) trait DocumentEngine {
     fn convert_characters(
         &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition, _conversion: CharacterConversion,
     ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 한글로 바꾸기: every replacement as one edit; true when something changed.
+    fn replace_characters(&self, _document: &mut Self::Document, _replacements: &[CharacterReplacement]) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

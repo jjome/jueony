@@ -154,8 +154,8 @@ const COLUMNS: &[M] = &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionCol
 const PICTURE: &[M] = &[M::InsertPng, M::ResizePicture, M::DeletePicture];
 const TABLE: &[M] = &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::CalculateTableCell];
 const FIND: &[M] = &[M::Find, M::Replace, M::FindNext, M::MacroReplace];
-/// Hangul's 글자 바꾸기 button: 한자로 바꾸기 first, then the block conversions.
-const CHANGE_TEXT: &[M] = &[M::ConvertHanja, M::ConvertCase, M::ConvertWidth, M::ConvertKana];
+/// Hangul's 글자 바꾸기 button: 한자로 바꾸기 first, then 한글로 바꾸기 and the block conversions.
+const CHANGE_TEXT: &[M] = &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana];
 const EQUATION: &[M] = &[M::InsertEquation, M::EditEquation, M::InspectEquation, M::DeleteEquation];
 const FOOTNOTE: &[M] = &[M::AddFootnote, M::EditFootnote, M::PreviousFootnote, M::NextFootnote];
 const ENDNOTE: &[M] = &[M::AddEndnote, M::EditEndnote, M::PreviousEndnote, M::NextEndnote];
@@ -1374,7 +1374,7 @@ mod tests {
         let edit = TABS.iter().position(|name| *name == "편집").unwrap();
         let insert = TABS.iter().position(|name| *name == "입력").unwrap();
         assert!(matches!(large(edit, "글자\n바꾸기").act, Act::Split(M::ConvertHanja, list)
-            if list == [M::ConvertHanja, M::ConvertCase, M::ConvertWidth, M::ConvertKana]));
+            if list == [M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana]));
         assert!(matches!(large(edit, "찾기").act, Act::Split(M::Find, list) if list.contains(&M::Replace)));
         assert!(matches!(large(insert, "OLE\n개체").act, Act::Cmd(M::InsertOleObject)));
     }

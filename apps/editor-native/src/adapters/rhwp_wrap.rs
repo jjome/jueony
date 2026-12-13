@@ -3319,6 +3319,16 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn replace_characters(&self, document: &mut Document, replacements: &[crate::CharacterReplacement]) -> Result<bool, DocumentError> {
+        let replacements: Vec<rhwp_wrap::CharacterReplacement> = replacements.iter().map(|replacement| rhwp_wrap::CharacterReplacement {
+            range: rhwp_wrap::TextRange { paragraph: body_paragraph(replacement.range.paragraph), bytes: replacement.range.bytes.clone() },
+            text: replacement.text.clone(),
+        }).collect();
+        document.apply(DocumentEdit::ReplaceCharacters { replacements: &replacements })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
     fn control_code_counts(&self, document: &Document) -> [usize; 6] {
         document.control_code_counts()
     }

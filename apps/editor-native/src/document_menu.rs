@@ -670,6 +670,8 @@ pub(crate) enum MenuCommand {
     ConvertCase = 2620,
     ConvertWidth = 2621,
     ConvertKana = 2622,
+    /// 한글로 바꾸기 (Alt+F9, 편집 > 글자 바꾸기): the Hanja (and 구결) of the block as Hangul.
+    ConvertToHangul = 2623,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -968,6 +970,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ConvertCase, w!("대문자/소문자 바꾸기(&L)...")),
         (MenuCommand::ConvertWidth, w!("전각/반각 바꾸기(&M)...")),
         (MenuCommand::ConvertKana, w!("일어 바꾸기(&J)...")),
+        (MenuCommand::ConvertToHangul, w!("한글로 바꾸기(&K)...\tAlt+F9")),
         (MenuCommand::SelectObjectMode, w!("개체 선택(&C)")),
         (MenuCommand::ProtectObject, w!("개체 보호하기(&K)")),
         (MenuCommand::ReleaseProtectedObjects, w!("모든 보호 개체 해제하기(&C)")),

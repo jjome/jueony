@@ -137,6 +137,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("F8", "셀 블록에서 줄 전체 블록", Some(M::SelectBlockRows), Same, [X, X, R, X, X, X, X], ""),
     row("F9", "한자로 바꾸기", Some(M::ConvertHanja), Same, [R, X, X, X, X, X, X],
         "캐럿 앞 낱말(등록 단어, 사전 낱말)을 먼저, 없으면 한 글자를 바꾼다. 바꿀 것이 없으면 한글처럼 오류 상자를 띄운다."),
+    row("Alt+F9", "한글로 바꾸기", Some(M::ConvertToHangul), Same, [R, X, X, X, X, X, X],
+        "본문 블록의 한자를 한글로(또는 漢字(한글)로), 구결을 한글로 바꾼다. 음이 여럿인 한자는 한글처럼 하나씩 물어본다."),
     row("Alt+Shift+H", "스크립트 매크로 정의", Some(M::DefineKeyMacro), Same, [R, X, X, X, X, X, X],
         "22칸 가운데 하나를 골라 그 뒤 누르는 키를 Alt+Shift+X까지 기록한다(키 매크로)."),
     row("Alt+Shift+L", "매크로 실행", Some(M::RunKeyMacro), Same, [R, X, X, X, X, X, X],

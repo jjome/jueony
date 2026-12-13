@@ -1576,6 +1576,14 @@ impl Jueony {
         self.host.convert_characters(version, start, end, conversion)
     }
 
+    /// 한글로 바꾸기: replaces body characters as one undo step, each new text taking the shape
+    /// of what it replaces (or of the character before an insertion).
+    pub fn replace_characters(
+        &mut self, version: DocumentVersion, replacements: &[crate::CharacterReplacement],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_characters(version, replacements)
+    }
+
     /// 개체 선택's 지우기: removes the body objects at `objects` (pictures, drawings, text boxes,
     /// tables, equations) as one undo step.
     pub fn delete_body_objects(&mut self, version: DocumentVersion, objects: &[BodyObjectAddress]) -> Result<DocumentVersion, DocumentError> {

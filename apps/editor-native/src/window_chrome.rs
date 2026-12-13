@@ -296,7 +296,7 @@ impl WindowState {
             MenuCommand::Redo => preview.history_menu_availability().1,
             MenuCommand::CalculateTableCell => preview.calculation_target().is_some(),
             // Hangul runs 글자 바꾸기 only on a block (한자로 바꾸기 works at the caret too).
-            MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana => preview.character_conversion_span().is_some(),
+            MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana | MenuCommand::ConvertToHangul => preview.character_conversion_span().is_some(),
             MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
                 .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
             _ => true,
@@ -1070,7 +1070,7 @@ impl WindowState {
             Item("골라 붙이기(&S)...", M::PasteChoice), Item("모양 복사(&Q)...", M::CaptureBodyFormat), Separator,
             Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("모두 선택(&L)", M::SelectAllBody), Separator,
             Sub("찾기(&F)", &[M::Find, M::Replace, M::FindNext, M::GoTo, M::PreviousCaretPosition, M::NextCaretPosition, M::MacroReplace]),
-            Sub("글자 바꾸기(&N)", &[M::ConvertHanja, M::ConvertCase, M::ConvertWidth, M::ConvertKana]), List("정렬(&B)...", LIST_SORT), Separator,
+            Sub("글자 바꾸기(&N)", &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana]), List("정렬(&B)...", LIST_SORT), Separator,
             List("고치기(&M)...", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), Item("OLE 개체 속성(&E)...", M::OleObjectProperties), Separator,
             Attach("기타 편집 명령", 1),
         ];

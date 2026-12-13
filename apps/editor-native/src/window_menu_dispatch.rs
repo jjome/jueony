@@ -310,6 +310,7 @@ impl WindowState {
             MenuCommand::ConvertCase => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Case),
             MenuCommand::ConvertWidth => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Width),
             MenuCommand::ConvertKana => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Kana),
+            MenuCommand::ConvertToHangul => self.convert_body_to_hangul(hwnd),
             MenuCommand::SelectObjectMode => self.toggle_object_box_mode(hwnd),
             MenuCommand::ProtectObject => self.protect_body_object(hwnd),
             MenuCommand::ReleaseProtectedObjects => self.release_body_objects(hwnd),

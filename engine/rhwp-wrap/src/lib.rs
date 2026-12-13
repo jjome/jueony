@@ -1087,6 +1087,19 @@ pub enum DocumentEdit<'a> {
     /// 글자 바꾸기 (대문자/소문자, 전각/반각, 일어) over a body selection in one section; each
     /// character changes one for one and keeps its shape.
     ConvertCharacters { start: TextPosition, end: TextPosition, conversion: CharacterConversion },
+    /// 한글로 바꾸기 and other edits that change characters in place: each replacement's text
+    /// takes the place of its range (an empty range inserts), all as one edit.
+    ReplaceCharacters { replacements: &'a [CharacterReplacement] },
+}
+
+/// One change of [`DocumentEdit::ReplaceCharacters`]. `range` is in a body paragraph's text
+/// before the edit, and replacements must not overlap. The new text takes the character shape of
+/// the first replaced character, or for an insertion that of the character before it (the one
+/// after it at a paragraph's start); fields, notes and other controls keep their places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterReplacement {
+    pub range: TextRange,
+    pub text: String,
 }
 
 /// Hangul 2024's 글자 바꾸기 choices.

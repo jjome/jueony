@@ -1516,6 +1516,18 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn replace_characters(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, replacements: &[crate::CharacterReplacement],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.replace_characters(document, replacements)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn delete_body_objects(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, objects: &[BodyObjectAddress],
     ) -> Result<DocumentVersion, DocumentError> {

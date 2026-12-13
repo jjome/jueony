@@ -1424,6 +1424,13 @@ impl Host {
         self.editing.convert_characters(doc, version, start, end, conversion)
     }
 
+    pub(crate) fn replace_characters(
+        &mut self, version: DocumentVersion, replacements: &[crate::CharacterReplacement],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_characters(doc, version, replacements)
+    }
+
     pub(crate) fn delete_body_objects(&mut self, version: DocumentVersion, objects: &[BodyObjectAddress]) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_body_objects(doc, version, objects)

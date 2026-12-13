@@ -156,6 +156,8 @@ pub struct Renderer {
     body_gutter: (f32, u8),
     /// Paragraph ends (x, y, height in page DIPs) shown by 보기 > 문단 부호.
     paragraph_marks: Vec<[f32; 3]>,
+    /// 쉬운 책갈피: where each marked paragraph starts (x, y, height in page DIPs) and its key.
+    quick_marks: Vec<([f32; 3], char)>,
     /// Empty 누름틀 prompts (x, y, height in page DIPs, text), drawn in red as Hangul does.
     field_guides: Vec<([f32; 3], String)>,
     /// Memos (anchor x, y, height in page DIPs, text) drawn in the right margin.
@@ -215,6 +217,7 @@ impl Renderer {
                 surface: None,
                 body_margins: None,
                 body_gutter: (0.0, 0),
+                quick_marks: Vec::new(),
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
@@ -251,6 +254,11 @@ impl Renderer {
     /// Sets the paragraph-end marks to draw; empty hides them.
     pub fn set_paragraph_marks(&mut self, marks: Vec<[f32; 3]>) {
         self.paragraph_marks = marks;
+    }
+
+    /// Sets the 쉬운 책갈피 marks to draw on the shown page; empty draws none.
+    pub fn set_quick_marks(&mut self, marks: Vec<([f32; 3], char)>) {
+        self.quick_marks = marks;
     }
 
     /// Sets the empty 누름틀 prompts to draw on the shown page.
@@ -320,6 +328,7 @@ impl Renderer {
         surface.body_margins = self.body_margins;
         surface.body_gutter = self.body_gutter;
         surface.paragraph_marks.clone_from(&self.paragraph_marks);
+        surface.quick_marks.clone_from(&self.quick_marks);
         surface.field_guides.clone_from(&self.field_guides);
         surface.memos.clone_from(&self.memos);
         surface.form_marks.clone_from(&self.form_marks);
@@ -354,6 +363,7 @@ struct Surface {
     body_margins: Option<[f32; 4]>,
     body_gutter: (f32, u8),
     paragraph_marks: Vec<[f32; 3]>,
+    quick_marks: Vec<([f32; 3], char)>,
     field_guides: Vec<([f32; 3], String)>,
     memos: Vec<([f32; 3], String)>,
     form_marks: Vec<([f32; 4], u8, String, bool)>,
@@ -402,6 +412,7 @@ impl Surface {
                 body_margins: None,
                 body_gutter: (0.0, 0),
                 paragraph_marks: Vec::new(),
+                quick_marks: Vec::new(),
                 field_guides: Vec::new(),
                 memos: Vec::new(),
                 form_marks: Vec::new(),
@@ -762,6 +773,38 @@ impl Surface {
                         let bounds = D2D_RECT_F { left, top: bottom - 14.0, right: left + 160.0, bottom };
                         let wide: Vec<u16> = label.encode_utf16().collect();
                         self.target.DrawText(&wide, status_format, &bounds, &self.paper,
+                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
+                if !self.quick_marks.is_empty() {
+                    // 쉬운 책갈피: Jueony's own marker, a small green tag pointing at the start of the
+                    // marked paragraph with the slot's digit in it. Several slots on one paragraph line up
+                    // leftwards.
+                    const HEIGHT: f32 = 14.0;
+                    const BODY: f32 = 11.0;
+                    const TIP: f32 = 5.0;
+                    for (index, ([x, y, height], digit)) in self.quick_marks.iter().enumerate() {
+                        let before = self.quick_marks[..index].iter().filter(|(at, _)| at == &[*x, *y, *height]).count() as f32;
+                        let tip = paper.left + x * page.zoom - 1.0 - before * (BODY + TIP + 2.0);
+                        let middle = paper.top + (y + height / 2.0) * page.zoom;
+                        let (top, bottom) = ((middle - HEIGHT / 2.0).round(), (middle + HEIGHT / 2.0).round());
+                        let body_right = (tip - TIP).round();
+                        let body = D2D_RECT_F { left: body_right - BODY, top, right: body_right, bottom };
+                        self.paper.SetColor(&rgb(28, 132, 100));
+                        self.target.FillRectangle(&body, &self.paper);
+                        for column in 0..TIP as i32 {
+                            let inset = (column as f32 + 1.0) * HEIGHT / 2.0 / (TIP + 1.0);
+                            self.target.FillRectangle(&D2D_RECT_F {
+                                left: body_right + column as f32, top: top + inset,
+                                right: body_right + column as f32 + 1.0, bottom: bottom - inset,
+                            }, &self.paper);
+                        }
+                        self.paper.SetColor(&rgb(255, 255, 255));
+                        let wide: Vec<u16> = digit.to_string().encode_utf16().collect();
+                        let text = D2D_RECT_F { left: body.left + 2.0, top: top - 1.0, right: body.right + TIP, bottom: bottom + 1.0 };
+                        self.target.DrawText(&wide, status_format, &text, &self.paper,
                             windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
                             windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
                     }

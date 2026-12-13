@@ -1491,6 +1491,27 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// 덧말 넣기 as one history entry: the selection (if any) becomes the 덧말.
+    pub(crate) fn insert_ruby(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_ruby(document, range.clone(), ruby))
+            .map(|(version, ())| version)
+    }
+
+    /// 덧말 고치기 (`Some`) or 지우기 (`None`) as one history entry; returns the caret after it.
+    pub(crate) fn change_ruby(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, ruby: Option<&crate::BodyRuby>,
+    ) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.change_ruby(document, at, ruby))
+    }
+
     pub(crate) fn remove_control_codes(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: Option<(TextPosition, TextPosition)>, kinds: u8,
     ) -> Result<DocumentVersion, DocumentError> {

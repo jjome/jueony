@@ -74,7 +74,8 @@ static CONTROLS: [Control; 31] = [
     c(FORM, Kind::Radio, [41, 347, 55, 18], "漢字"),
     c(FORM + 1, Kind::Radio, [98, 347, 87, 18], "漢字(한글)"),
     c(FORM_LAST, Kind::Radio, [187, 347, 87, 18], "한글(漢字)"),
-    // 덧말 forms: Jueony cannot set text above or below a line yet (see ruby_dialog.rs).
+    // 덧말 forms: 덧말 넣기 makes 덧말 (ruby_dialog.rs), but 한자 바꾸기 does not put its result
+    // in one yet.
     off(2123, Kind::Radio, [41, 371, 76, 20], "한글 위"),
     off(2124, Kind::Radio, [121, 371, 76, 20], "한글 아래"),
     off(2125, Kind::Radio, [201, 371, 76, 20], "漢字 위"),

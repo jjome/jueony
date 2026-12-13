@@ -1,0 +1,634 @@
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -464,4 +464,58 @@ impl crate::document_core::DocumentCore {
+             insert_idx
+         )))
+     }
++
++    /// [Jueony] 덧말(`tdut`)을 본문 문단의 `char_offset` 자리에 넣는다. 본말은 컨트롤 안에만
++    /// 있고 PARA_TEXT 에는 8 유닛 확장 제어문자(0x17)만 남는다 (한/글 2024 `DutmalChars`).
++    pub fn insert_ruby_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        char_offset: usize,
++        ruby: crate::model::control::Ruby,
++    ) -> Result<String, crate::error::HwpError> {
++        use crate::error::HwpError;
++        use crate::model::control::Control;
++
++        let paragraph = self
++            .document
++            .sections
++            .get(section_idx)
++            .and_then(|section| section.paragraphs.get(para_idx))
++            .ok_or_else(|| HwpError::RenderError("덧말을 넣을 문단이 없음".to_string()))?;
++        if char_offset > paragraph.text.chars().count() {
++            return Err(HwpError::RenderError(format!(
++                "글자 위치 {} 범위 초과",
++                char_offset
++            )));
++        }
++
++        self.document.sections[section_idx].raw_stream = None;
++        let paragraph = &mut self.document.sections[section_idx].paragraphs[para_idx];
++        let insert_idx = {
++            let positions = crate::document_core::helpers::find_control_text_positions(paragraph);
++            positions
++                .iter()
++                .position(|&pos| pos > char_offset)
++                .unwrap_or(paragraph.controls.len())
++        };
++        paragraph.align_ctrl_data_records();
++        paragraph.controls.insert(insert_idx, Control::Ruby(ruby));
++        paragraph.ctrl_data_records.insert(insert_idx, None);
++        paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++        paragraph.char_count += 8;
++        paragraph.control_mask |= 1u32 << 0x0017;
++        paragraph.has_para_text = true;
++        self.shift_active_field_for_control_insert(section_idx, para_idx, insert_idx);
++
++        self.reflow_paragraph(section_idx, para_idx);
++        self.recompose_section(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++
++        Ok(crate::document_core::helpers::json_ok_with(&format!(
++            "\"controlIdx\":{}",
++            insert_idx
++        )))
++    }
+ }
+diff --git a/src/model/control.rs b/src/model/control.rs
+--- a/src/model/control.rs
++++ b/src/model/control.rs
+@@ -334,7 +334,8 @@ pub struct Ruby {
+     pub ruby_text: String,
+     /// 위치 (`posType`): 0=TOP, 1=BOTTOM. (#1587)
+     pub pos_type: u8,
+-    /// 정렬 (`align`): 0=LEFT, 1=RIGHT, 2=CENTER. (#1587)
++    /// 정렬: HWP5 표 151 코드 0=양쪽, 1=왼쪽, 2=오른쪽, 3=가운데, 4=배분, 5=나눔.
++    /// HWPX `align` 은 JUSTIFY·LEFT·RIGHT·CENTER·DISTRIBUTE·DISTRIBUTE_SPACE 로 옮긴다. (#1587)
+     pub align: u8,
+     /// 덧말 크기 비율 (`szRatio`, %). (#1587)
+     pub sz_ratio: u8,
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -6833,11 +6833,16 @@ fn parse_dutmal(
+                 };
+             }
+             b"align" => {
++                // [Jueony] HWP5 표 151 의 정렬 코드(0 양쪽·1 왼쪽·2 오른쪽·3 가운데·4 배분·
++                // 5 나눔)로 둔다. 한/글 2024 는 같은 덧말을 HWP 에 3, HWPX 에 CENTER 로 쓴다
++                // (12-14 실측) — 종전 0/1/2 는 HWPX→HWP 저장에서 가운데를 오른쪽으로 바꿨다.
+                 ruby.align = match attr_str(&attr).as_str() {
+-                    "LEFT" => 0,
+-                    "RIGHT" => 1,
+-                    "CENTER" => 2,
+-                    _ => 0,
++                    "JUSTIFY" => 0,
++                    "LEFT" => 1,
++                    "RIGHT" => 2,
++                    "DISTRIBUTE" => 4,
++                    "DISTRIBUTE_SPACE" => 5,
++                    _ => 3,
+                 };
+             }
+             b"szRatio" => {
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -456,6 +456,22 @@ fn compose_paragraph_scoped(
+                     let table_width: u32 = t.flow_width_hu();
+                     Some((pos, table_width as i32, i))
+                 }
++                // [Jueony] 덧말: 본말이 글자처럼 줄 안 자리를 차지한다. 그리는 폭은 배치가
++                // 글자 모양으로 다시 잰다 (paragraph_layout 의 tac_offsets_px).
++                Control::Ruby(ruby) => {
++                    let width = match metric_styles {
++                        Some(styles) => crate::renderer::px_to_hwpunit(
++                            crate::renderer::ruby_layout::main_width(
++                                styles,
++                                crate::renderer::ruby_layout::char_style_at(para, i),
++                                ruby,
++                            ),
++                            crate::renderer::DEFAULT_DPI,
++                        ),
++                        None => ruby.main_text.chars().count() as i32 * 1000,
++                    };
++                    Some((pos, width, i))
++                }
+                 _ => None,
+             }
+         })
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -2911,6 +2911,100 @@ fn flow_inline_controls_with_tac_tables(para: &Paragraph) -> Vec<FlowInlineContr
+     controls
+ }
+ 
++/// [Jueony] 덧말의 본말 폭을 줄 채움의 인라인 폭으로 더한다. 본말은 PARA_TEXT 에 없고
++/// 컨트롤 자리에 그려진다 (`ruby_layout`). 문단 끝 덧말은 다른 인라인 개체처럼 제외한다.
++fn push_ruby_flow_controls(
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    controls: &mut Vec<FlowInlineControl>,
++) {
++    let text_len = para.text.chars().count();
++    let before = controls.len();
++    for (index, (control, char_position)) in para
++        .controls
++        .iter()
++        .zip(para.control_text_positions())
++        .enumerate()
++    {
++        let Control::Ruby(ruby) = control else {
++            continue;
++        };
++        if char_position >= text_len {
++            continue;
++        }
++        let char_style = crate::renderer::ruby_layout::char_style_at(para, index);
++        let width = crate::renderer::ruby_layout::main_width(styles, char_style, ruby);
++        controls.push(FlowInlineControl {
++            char_position,
++            width_hwp: (width * 75.0).round() as i32,
++            height_hwp: 0,
++            baseline_distance_hwp: None,
++        });
++    }
++    if controls.len() != before {
++        controls.sort_by_key(|control| control.char_position);
++    }
++}
++
++/// [Jueony] 덧말이 놓인 줄의 높이·기준선·줄 간격 — 한/글 2024 실측(12-14, `ruby_layout`).
++/// 위 덧말이 하나라도 있으면 기준선 위만 늘고(위·아래가 섞인 줄도 1500), 아래 덧말만
++/// 있으면 기준선 아래가 는다. 퍼센트 줄 간격은 늘어난 높이로 다시 잰다.
++fn apply_ruby_line_metrics(
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++    seg: &mut LineSeg,
++    range: Range<usize>,
++    is_last_line: bool,
++    spacing: (LineSpacingType, f64),
++) {
++    let text_len = para.text.chars().count();
++    let (mut above, mut below) = (0, 0);
++    for (index, (control, position)) in para
++        .controls
++        .iter()
++        .zip(para.control_text_positions())
++        .enumerate()
++    {
++        let Control::Ruby(ruby) = control else {
++            continue;
++        };
++        if !(range.contains(&position) || (is_last_line && position >= text_len)) {
++            continue;
++        }
++        let char_style = crate::renderer::ruby_layout::char_style_at(para, index);
++        let declared = styles
++            .char_styles
++            .get(char_style as usize)
++            .map(|style| style.font_size)
++            .filter(|size| *size > 0.0)
++            .unwrap_or(12.0);
++        let (up, down) =
++            crate::renderer::ruby_layout::line_reach_hwp(round_px_to_hwpunit(declared, dpi), ruby);
++        above = above.max(up);
++        below = below.max(down);
++    }
++    let baseline = seg.baseline_distance;
++    let descent = seg.line_height - baseline;
++    let (new_baseline, new_descent) = if above > 0 {
++        (baseline.max(above), descent)
++    } else {
++        (baseline, descent.max(below))
++    };
++    if (new_baseline, new_descent) == (baseline, descent) {
++        return;
++    }
++    let height = new_baseline + new_descent;
++    seg.line_height = height;
++    seg.text_height = height;
++    seg.baseline_distance = new_baseline;
++    // 한/글은 퍼센트 간격을 늘어난 높이에서 버림으로 낸다 (1408 → 844, 1708 → 1024).
++    seg.line_spacing = match spacing.0 {
++        LineSpacingType::Percent => (f64::from(height) * (spacing.1 - 100.0) / 100.0) as i32,
++        other => compute_line_spacing_hwp(other, spacing.1, height, dpi),
++    };
++}
++
+ fn flow_inline_controls(para: &Paragraph) -> Vec<FlowInlineControl> {
+     let text_len = para.text.chars().count();
+     para.controls
+@@ -4638,6 +4732,7 @@ fn reflow_line_segs_impl(
+             if let Some(height_hwp) = inline_control_line_height_hwp(para) {
+                 apply_inline_control_line_height(&mut seg, height_hwp);
+             }
++            apply_ruby_line_metrics(para, styles, dpi, &mut seg, 0..0, true, (ls_type, ls_value));
+             mark_indented_lines(
+                 std::slice::from_mut(&mut seg),
+                 0,
+@@ -4651,7 +4746,8 @@ fn reflow_line_segs_impl(
+ 
+     let text_chars: Vec<char> = para.text.chars().collect();
+     let text_len = text_chars.len();
+-    let inline_controls = flow_inline_controls(para);
++    let mut inline_controls = flow_inline_controls(para);
++    push_ruby_flow_controls(para, styles, &mut inline_controls);
+ 
+     // 문단 스타일에서 들여쓰기 및 줄 나눔 설정 조회 (들여쓰기는 목록 마커를 얹은 값)
+     let para_style = styles.para_styles.get(para.para_shape_id as usize);
+@@ -4917,6 +5013,15 @@ fn reflow_line_segs_impl(
+         {
+             apply_inline_control_line_height(&mut text_seg, height_hwp);
+         }
++        apply_ruby_line_metrics(
++            para,
++            styles,
++            dpi,
++            &mut text_seg,
++            lb.start_idx..lb.end_idx,
++            lb.end_idx == text_len,
++            (ls_type, ls_value),
++        );
+         new_line_segs.push(text_seg);
+ 
+         // control이 text line 한가운데/끝에 있으면 먼저 text prefix를 확정하고,
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -4914,6 +4914,14 @@ impl LayoutEngine {
+                                     tac_object_outer_margins_px(shape.common(), self.dpi);
+                                 Some(hwpunit_to_px(*w_hu, self.dpi) + margin_left + margin_right)
+                             }
++                            // [Jueony] 덧말: 본말 폭 (컨트롤 자리의 글자 모양).
++                            Control::Ruby(ruby) => para.map(|p| {
++                                crate::renderer::ruby_layout::main_width(
++                                    styles,
++                                    crate::renderer::ruby_layout::char_style_at(p, *ci),
++                                    ruby,
++                                )
++                            }),
+                             _ => None,
+                         })
+                         .unwrap_or_else(|| hwpunit_to_px(*w_hu, self.dpi));
+@@ -7030,6 +7038,27 @@ impl LayoutEngine {
+                 },
+             );
+ 
++            // [Jueony] 글자 없는 줄의 덧말: 줄 머리(정렬 반영)부터 차례로 그린다.
++            if comp_line.runs.is_empty() {
++                if let Some(p) = para {
++                    let mut ruby_x = x_start;
++                    for &(_, width, control_index) in &line_tac_offsets {
++                        if push_ruby_nodes(
++                            tree,
++                            &mut line_node,
++                            styles,
++                            p,
++                            control_index,
++                            composed.para_style_id,
++                            (section_index, para_index, cell_ctx.as_ref()),
++                            (ruby_x, y, baseline, line_height),
++                        ) {
++                            ruby_x += width;
++                        }
++                    }
++                }
++            }
++
+             // ClickHere 필드 처리: 안내문 + 조판부호 마커 — #1925 추출
+             if let Some(p) = para {
+                 x += self.layout_click_here_and_bookmark_markers(
+@@ -8808,6 +8837,19 @@ impl LayoutEngine {
+                             );
+                         }
+                     }
++                    // [Jueony] 덧말: 본말을 줄 기준선에, 덧말을 그 위나 아래에 그린다.
++                    let tac_is_ruby = para.is_some_and(|p| {
++                        push_ruby_nodes(
++                            tree,
++                            line_node,
++                            styles,
++                            p,
++                            tac_ci,
++                            composed.para_style_id,
++                            (section_index, para_index, cell_ctx.as_ref()),
++                            (x, y, baseline, line_height),
++                        )
++                    });
+                     // 인라인 TAC 표: 텍스트 흐름 위치에 직접 렌더링
+                     // 표 하단 = 베이스라인 + outer_margin_bottom
+                     if let (Some(p), Some(bdc)) = (para, bin_data_content) {
+@@ -9006,7 +9048,9 @@ impl LayoutEngine {
+                     // A virtual picture character here shifted the following
+                     // TextRun into the next line's source range. Line-end and
+                     // path cursors then selected a run on the previous line.
+-                    if !stored_picture_field_offsets {
++                    // [Jueony] 덧말은 PARA_TEXT 글자 없이 8 유닛 자리만 차지한다 — 뒤 글자의
++                    // 문서 좌표를 밀지 않는다.
++                    if !stored_picture_field_offsets && !tac_is_ruby {
+                         sub_char_offset += 1;
+                     }
+                     seg_start = tac_rel;
+@@ -11540,3 +11584,60 @@ mod jueony_generated_trailing_space_tests {
+         assert!(!generated_uncached_plain_rows(&stored,&c));
+     }
+ }
++
++/// [Jueony] 덧말 컨트롤 `control_index` 를 그린다: 본말은 `x` 에서 줄 기준선에, 덧말은 그 위나
++/// 아래에 (`ruby_layout`). 덧말이 아니면 아무것도 하지 않고 false 다. 두 글줄 모두 문서
++/// 좌표 밖이다 (`char_start: None`) — 본말은 PARA_TEXT 에 없다.
++fn push_ruby_nodes(
++    tree: &mut PageLayoutContext,
++    line_node: &mut RenderNode,
++    styles: &ResolvedStyleSet,
++    para: &Paragraph,
++    control_index: usize,
++    para_style_id: u16,
++    owner: (usize, usize, Option<&CellContext>),
++    (x, y, baseline, line_height): (f64, f64, f64, f64),
++) -> bool {
++    let Some(Control::Ruby(ruby)) = para.controls.get(control_index) else {
++        return false;
++    };
++    let char_style = crate::renderer::ruby_layout::char_style_at(para, control_index);
++    let placed = crate::renderer::ruby_layout::layout(styles, char_style, ruby);
++    let main = placed
++        .main
++        .iter()
++        .map(|piece| (piece, baseline, y, line_height));
++    let sub = placed.sub.as_ref().map(|piece| {
++        let ascent = piece.style.font_size * 0.85;
++        let top = y + baseline + placed.sub_baseline - ascent;
++        (piece, ascent, top, piece.style.font_size)
++    });
++    for (piece, run_baseline, top, height) in main.chain(sub) {
++        let node = RenderNode::new(
++            tree.next_id(),
++            RenderNodeType::TextRun(TextRunNode {
++                text: piece.text.clone(),
++                style: piece.style.clone(),
++                char_shape_id: Some(char_style),
++                para_shape_id: Some(para_style_id),
++                section_index: Some(owner.0),
++                para_index: Some(owner.1),
++                char_start: None,
++                cell_context: owner.2.cloned(),
++                is_para_end: false,
++                is_line_break_end: false,
++                rotation: 0.0,
++                is_vertical: false,
++                char_overlap: None,
++                border_fill_id: 0,
++                baseline: run_baseline,
++                field_marker: FieldMarkerType::None,
++                layout_positions: None,
++                display_text: None,
++            }),
++            BoundingBox::new(x + piece.x, top, piece.width, height),
++        );
++        line_node.children.push(node);
++    }
++    true
++}
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -57,6 +57,8 @@ pub mod pdf_raster_fidelity;
+ pub mod pua_oldhangul;
+ pub mod render_normalization;
+ pub mod render_tree;
++// [Jueony] 덧말(Ruby) 조판.
++pub(crate) mod ruby_layout;
+ pub mod scheduler;
+ pub(crate) mod shaping;
+ pub(crate) mod shaping_composition;
+diff --git a/src/renderer/ruby_layout.rs b/src/renderer/ruby_layout.rs
+new file mode 100644
+--- /dev/null
++++ b/src/renderer/ruby_layout.rs
+@@ -0,0 +1,174 @@
++//! [Jueony] 덧말(`tdut` / `hp:dutmal`) 조판.
++//!
++//! 한/글 2024 실측(12-14, `DutmalChars` 로 넣고 300dpi 쪽 그림과 저장 줄 정보를 읽음):
++//! - 본말은 컨트롤 자리의 글자 모양으로 줄 안에 놓이고, 그 폭만큼 줄을 차지한다.
++//! - 덧말 크기는 본말 크기 × `szRatio`% 이며 0 은 50% 다.
++//! - 위 덧말은 본말 상자 바로 위에 붙는다. 줄의 글자 높이와 기준선이 덧말 크기만큼 늘고
++//!   퍼센트 줄 간격도 늘어난 높이로 다시 잰다(10pt 160%: 1500/1350/900).
++//! - 아래 덧말은 본말 상자 바로 아래에 붙고, 줄 높이는 기준선 아래로 0.06 × 본말 + 덧말
++//!   (10pt: 1408~1410, 20pt: 2820)이 된다.
++//! - 덧말이 본말보다 넓으면 본말 폭에 맞춰 좁힌다. 절반보다 더 좁혀야 하면 크기를
++//!   75% 로 줄이고 장평은 2/3 까지만 좁혀, 그래도 넘치면 본말 시작에서 오른쪽으로 넘친다.
++//! - 덧말이 좁으면 정렬(가운데·왼쪽·오른쪽)을 따른다.
++
++use crate::model::control::Ruby;
++use crate::model::paragraph::Paragraph;
++use crate::renderer::composer::{char_lang_slot, find_active_char_shape};
++use crate::renderer::layout::{estimate_text_width_exact, resolved_to_text_style};
++use crate::renderer::style_resolver::ResolvedStyleSet;
++use crate::renderer::TextStyle;
++
++/// 기준선이 글자 상자 위에서 떨어진 비율 (조판의 `baseline_distance_hwp` 와 같다).
++const ASCENT: f64 = 0.85;
++/// 아래 덧말 줄에서 본말 기준선과 덧말 상자 사이로 잡히는 높이 (본말 크기 비율).
++const BOTTOM_GAP: f64 = 0.06;
++
++/// 덧말 글자 크기 비율(%). 0 은 한/글 기본값 50% 다.
++pub(crate) fn size_percent(ruby: &Ruby) -> f64 {
++    if ruby.sz_ratio == 0 {
++        50.0
++    } else {
++        f64::from(ruby.sz_ratio)
++    }
++}
++
++/// 덧말이 본말 아래에 놓이는지.
++pub(crate) fn is_below(ruby: &Ruby) -> bool {
++    ruby.pos_type == 1
++}
++
++/// 컨트롤 자리의 글자 모양 (본말과 덧말이 따르는 모양).
++pub(crate) fn char_style_at(para: &Paragraph, control_index: usize) -> u32 {
++    let position = para
++        .control_utf16_positions()
++        .get(control_index)
++        .copied()
++        .unwrap_or(0);
++    find_active_char_shape(&para.char_shapes, position)
++}
++
++/// 글자 모양의 선언 크기(px).
++fn declared_size(styles: &ResolvedStyleSet, char_style_id: u32) -> f64 {
++    styles
++        .char_styles
++        .get(char_style_id as usize)
++        .map(|style| style.font_size)
++        .filter(|size| *size > 0.0)
++        .unwrap_or(12.0)
++}
++
++/// 줄 안에 그릴 본말 조각 (언어마다 글꼴이 다를 수 있다).
++#[derive(Debug, Clone)]
++pub(crate) struct RubyPiece {
++    pub text: String,
++    pub style: TextStyle,
++    /// 조각의 왼쪽 끝 (본말 시작 기준, px).
++    pub x: f64,
++    pub width: f64,
++}
++
++/// 덧말 한 개의 배치 (px, 본말 시작·본말 기준선 기준).
++#[derive(Debug, Clone)]
++pub(crate) struct RubyLayout {
++    pub main: Vec<RubyPiece>,
++    pub main_width: f64,
++    pub sub: Option<RubyPiece>,
++    /// 덧말 기준선 − 본말 기준선 (위 덧말은 음수).
++    pub sub_baseline: f64,
++}
++
++fn split_by_language(text: &str) -> Vec<(usize, String)> {
++    let mut pieces: Vec<(usize, String)> = Vec::new();
++    let mut carry = 0usize;
++    for ch in text.chars() {
++        let lang = char_lang_slot(ch, &mut carry, false);
++        match pieces.last_mut() {
++            Some((last, piece)) if *last == lang => piece.push(ch),
++            _ => pieces.push((lang, ch.to_string())),
++        }
++    }
++    pieces
++}
++
++/// 본말의 폭(px).
++pub(crate) fn main_width(styles: &ResolvedStyleSet, char_style_id: u32, ruby: &Ruby) -> f64 {
++    split_by_language(&ruby.main_text)
++        .iter()
++        .map(|(lang, text)| estimate_text_width_exact(text, &resolved_to_text_style(styles, char_style_id, *lang)))
++        .sum()
++}
++
++/// `ruby` 를 글자 모양 `char_style_id` 로 배치한다.
++pub(crate) fn layout(styles: &ResolvedStyleSet, char_style_id: u32, ruby: &Ruby) -> RubyLayout {
++    let mut main = Vec::new();
++    let mut x = 0.0;
++    for (lang, text) in split_by_language(&ruby.main_text) {
++        let style = resolved_to_text_style(styles, char_style_id, lang);
++        let width = estimate_text_width_exact(&text, &style);
++        main.push(RubyPiece { text, style, x, width });
++        x += width;
++    }
++    let main_width = x;
++    let percent = size_percent(ruby) / 100.0;
++    let declared = declared_size(styles, char_style_id);
++    let ruby_size = declared * percent;
++    let sub_text = ruby.ruby_text.as_str();
++    let lang = split_by_language(sub_text).first().map(|(lang, _)| *lang).unwrap_or(0);
++    let base = resolved_to_text_style(styles, char_style_id, lang);
++    let scaled = |factor: f64| {
++        let mut style = base.clone();
++        style.font_size = base.font_size * percent * factor;
++        style.letter_spacing = base.letter_spacing * percent * factor;
++        style
++    };
++    // 본래 폭은 본말 크기로 재어 비율을 곱한다 — 작은 크기의 글자 폭 반올림이 맞춤 판정을
++    // 흔들지 않게 (한/글은 HWPUNIT 로 잰다).
++    let natural = estimate_text_width_exact(sub_text, &base) * percent;
++    let count = sub_text.chars().count();
++    let (factor, squeeze) = if sub_text.is_empty() || natural <= main_width + 0.01 || main_width <= 0.0 {
++        (1.0, 1.0)
++    } else if main_width / natural > 0.5 + 1e-3 {
++        // 한/글은 HWPUNIT 로 잰다: 본말 1000 위 덧말 4 × 500 은 정확히 절반이라 아래 갈래다.
++        (1.0, main_width / natural)
++    } else {
++        (0.75, (main_width / natural / 0.75).max(2.0 / 3.0))
++    };
++    let sub = (count > 0).then(|| {
++        let mut style = scaled(factor);
++        let drawn = estimate_text_width_exact(sub_text, &style);
++        if squeeze < 1.0 {
++            style.letter_spacing -= drawn * (1.0 - squeeze) / count as f64;
++        }
++        let width = estimate_text_width_exact(sub_text, &style);
++        let x = if squeeze < 1.0 || width >= main_width {
++            0.0
++        } else {
++            // HWP5 정렬 코드: 1 왼쪽, 2 오른쪽, 그 밖(3 가운데 등)은 가운데.
++            match ruby.align {
++                1 => 0.0,
++                2 => main_width - width,
++                _ => (main_width - width) / 2.0,
++            }
++        };
++        RubyPiece { text: sub_text.to_owned(), style, x, width }
++    });
++    let sub_ascent = ASCENT * ruby_size * factor;
++    let sub_baseline = if is_below(ruby) {
++        (1.0 - ASCENT) * declared + sub_ascent
++    } else {
++        -ASCENT * declared - ruby_size + sub_ascent
++    };
++    RubyLayout { main, main_width, sub, sub_baseline }
++}
++
++/// 덧말이 줄에 더하는 높이 (HWPUNIT): `(위, 아래)` — 위는 기준선 위 높이, 아래는 기준선
++/// 아래 높이다. 같은 줄의 가장 큰 값을 줄 높이에 반영한다.
++pub(crate) fn line_reach_hwp(declared_hwp: i32, ruby: &Ruby) -> (i32, i32) {
++    let size = f64::from(declared_hwp);
++    let ruby_size = size * size_percent(ruby) / 100.0;
++    if is_below(ruby) {
++        (0, (BOTTOM_GAP * size + ruby_size).round() as i32)
++    } else {
++        ((ASCENT * size + ruby_size).round() as i32, 0)
++    }
++}
+diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
+--- a/src/serializer/hwpx/mod.rs
++++ b/src/serializer/hwpx/mod.rs
+@@ -1232,7 +1232,7 @@ mod tests {
+             main_text: "기준글".to_string(),
+             ruby_text: "덧말".to_string(),
+             pos_type: 1, // BOTTOM
+-            align: 2,    // CENTER
++            align: 3,    // CENTER (HWP5 정렬 코드)
+             sz_ratio: 80,
+             option: 3,
+             style_id_ref: 5,
+@@ -1261,7 +1261,7 @@ mod tests {
+         assert_eq!(r.main_text, "기준글", "mainText 보존");
+         assert_eq!(r.ruby_text, "덧말", "subText(덧말) 보존");
+         assert_eq!(r.pos_type, 1, "posType(BOTTOM) 보존");
+-        assert_eq!(r.align, 2, "align(CENTER) 보존");
++        assert_eq!(r.align, 3, "align(CENTER) 보존");
+         assert_eq!(r.sz_ratio, 80, "szRatio 보존");
+         assert_eq!(r.option, 3, "option 보존");
+         assert_eq!(r.style_id_ref, 5, "styleIDRef 보존");
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -2702,10 +2702,14 @@ fn render_dutmal(r: &Ruby) -> String {
+         1 => "BOTTOM",
+         _ => "TOP",
+     };
++    // [Jueony] 모델은 HWP5 정렬 코드다 (parse_dutmal 참고).
+     let align = match r.align {
+-        1 => "RIGHT",
+-        2 => "CENTER",
+-        _ => "LEFT",
++        0 => "JUSTIFY",
++        1 => "LEFT",
++        2 => "RIGHT",
++        4 => "DISTRIBUTE",
++        5 => "DISTRIBUTE_SPACE",
++        _ => "CENTER",
+     };
+     format!(
+         r#"<hp:dutmal posType="{}" szRatio="{}" option="{}" styleIDRef="{}" align="{}"><hp:mainText>{}</hp:mainText><hp:subText>{}</hp:subText></hp:dutmal>"#,

@@ -1,0 +1,347 @@
+//! 덧말 넣기·고치기·지우기: a 본말 with small text over or under it (Hangul's 입력 > 덧말 넣기).
+//!
+//! Hangul 2024 (12-14, a private COM instance running `DutmalChars` with its `Dutmal` parameter
+//! set, fixture `hangul-ruby.*`): the 본말 lives only in the control (`tdut` / `hp:dutmal`), the
+//! paragraph text keeps an eight-unit slot for it, and the dialog's insert stores size ratio 0
+//! (half size), option 0, style 0 and alignment 가운데 (3 in HWP, `CENTER` in HWPX). The engine
+//! draws it and gives its line the height Hangul gives (`renderer::ruby_layout`).
+
+use ::rhwp::model::control::{Control, Ruby};
+
+use super::{body_paragraph, typable_paragraph, EngineDocument};
+use crate::{AppliedEdit, BodyParagraph, BodyRuby, EditDocumentError, TextPosition, TextRange};
+
+/// HWP5 표 151's 가운데, which Hangul's 덧말 넣기 always stores.
+const CENTER: u8 = 3;
+
+/// The 덧말 Hangul's dialog makes for `main` and `ruby`; None when either is blank or holds a
+/// control character.
+fn new_ruby(main: &str, ruby: &str, below: bool) -> Option<Ruby> {
+    let usable = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
+    (usable(main) && usable(ruby)).then(|| Ruby {
+        main_text: main.to_owned(),
+        ruby_text: ruby.to_owned(),
+        pos_type: u8::from(below),
+        align: CENTER,
+        sz_ratio: 0,
+        option: 0,
+        style_id_ref: 0,
+    })
+}
+
+fn byte_at(text: &str, scalar: usize) -> usize {
+    text.char_indices().nth(scalar).map_or(text.len(), |(byte, _)| byte)
+}
+
+impl EngineDocument {
+    pub(crate) fn body_rubies(&self, target: BodyParagraph) -> Vec<BodyRuby> {
+        let Some(paragraph) = body_paragraph(&self.core, target) else { return Vec::new() };
+        paragraph.controls.iter().zip(paragraph.control_text_positions()).filter_map(|(control, position)| match control {
+            Control::Ruby(ruby) => Some(BodyRuby {
+                at: TextPosition { paragraph: target, byte: byte_at(&paragraph.text, position) },
+                main: ruby.main_text.clone(),
+                ruby: ruby.ruby_text.clone(),
+                below: ruby.pos_type == 1,
+            }),
+            _ => None,
+        }).collect()
+    }
+
+    /// The control index and text scalar of the first 덧말 at the caret `at`.
+    fn ruby_at(&self, at: TextPosition) -> Result<(usize, usize), EditDocumentError> {
+        let paragraph = body_paragraph(&self.core, at.paragraph).ok_or(EditDocumentError::ParagraphNotFound)?;
+        let scalar = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        paragraph.controls.iter().zip(paragraph.control_text_positions()).enumerate()
+            .find(|(_, (control, position))| matches!(control, Control::Ruby(_)) && *position == scalar)
+            .map(|(index, _)| (index, scalar))
+            .ok_or(EditDocumentError::InvalidRange)
+    }
+
+    pub(super) fn insert_ruby(&mut self, range: TextRange, main: &str, ruby: &str, below: bool) -> Result<AppliedEdit, EditDocumentError> {
+        let control = new_ruby(main, ruby, below).ok_or(EditDocumentError::InvalidRange)?;
+        let target = range.paragraph;
+        let paragraph = typable_paragraph(&self.core, target, &range.bytes)?;
+        if range.bytes.start > range.bytes.end {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let start = paragraph.text.get(..range.bytes.start).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        let count = paragraph.text.get(range.bytes.clone()).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        let before = self.body_rubies(target).len();
+        let links = super::control_codes::field_ids(&self.core, target);
+        self.atomic_edit(|core| {
+            if count > 0 {
+                core.delete_text_native(target.section, target.paragraph, start, count).map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            core.insert_ruby_native(target.section, target.paragraph, start, control).map_err(|_| EditDocumentError::EditFailed)?;
+            super::control_codes::repoint_field_ranges(core, target, &links)
+        })?;
+        if self.body_rubies(target).len() != before + 1 {
+            return Err(EditDocumentError::EditFailed);
+        }
+        Ok(AppliedEdit {
+            changed: true,
+            affected_from: target,
+            insertion_end: Some(TextPosition { paragraph: target, byte: range.bytes.start }),
+        })
+    }
+
+    pub(super) fn edit_ruby(&mut self, at: TextPosition, main: &str, ruby: &str, below: bool) -> Result<AppliedEdit, EditDocumentError> {
+        let mut control = new_ruby(main, ruby, below).ok_or(EditDocumentError::InvalidRange)?;
+        let (index, scalar) = self.ruby_at(at)?;
+        let target = at.paragraph;
+        if let Some(Control::Ruby(old)) = body_paragraph(&self.core, target).and_then(|paragraph| paragraph.controls.get(index)) {
+            // 고치기 keeps what the dialog does not show.
+            control.align = old.align;
+            control.sz_ratio = old.sz_ratio;
+            control.option = old.option;
+            control.style_id_ref = old.style_id_ref;
+            if old.main_text == control.main_text && old.ruby_text == control.ruby_text && old.pos_type == control.pos_type {
+                return Ok(AppliedEdit { changed: false, affected_from: target, insertion_end: Some(at) });
+            }
+        }
+        let links = super::control_codes::field_ids(&self.core, target);
+        self.atomic_edit(|core| {
+            core.delete_control_native(target.section, target.paragraph, index).map_err(|_| EditDocumentError::EditFailed)?;
+            core.insert_ruby_native(target.section, target.paragraph, scalar, control).map_err(|_| EditDocumentError::EditFailed)?;
+            super::control_codes::repoint_field_ranges(core, target, &links)
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: Some(at) })
+    }
+
+    pub(super) fn remove_ruby(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        let (index, scalar) = self.ruby_at(at)?;
+        let target = at.paragraph;
+        let main = match body_paragraph(&self.core, target).and_then(|paragraph| paragraph.controls.get(index)) {
+            Some(Control::Ruby(ruby)) => ruby.main_text.clone(),
+            _ => return Err(EditDocumentError::EditFailed),
+        };
+        let links = super::control_codes::field_ids(&self.core, target);
+        self.atomic_edit(|core| {
+            core.delete_control_native(target.section, target.paragraph, index).map_err(|_| EditDocumentError::EditFailed)?;
+            core.insert_text_native(target.section, target.paragraph, scalar, &main).map_err(|_| EditDocumentError::EditFailed)?;
+            super::control_codes::repoint_field_ranges(core, target, &links)
+        })?;
+        Ok(AppliedEdit {
+            changed: true,
+            affected_from: target,
+            insertion_end: Some(TextPosition { paragraph: target, byte: at.byte + main.len() }),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ::rhwp::model::control::Control;
+    use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+
+    use crate::{new_document, open_document, BodyParagraph, BodyRuby, DocumentEdit, DocumentFormat, NewDocument, TextPosition, TextRange};
+
+    const HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-ruby.hwp");
+    const HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-ruby.hwpx");
+
+    fn body(paragraph: usize) -> BodyParagraph {
+        BodyParagraph { section: 0, paragraph }
+    }
+
+    /// Text runs on page 0: (text, x, y of the baseline, font size), in DIPs.
+    fn runs(node: &RenderNode, out: &mut Vec<(String, f64, f64, f64)>) {
+        if let RenderNodeType::TextRun(run) = &node.node_type {
+            out.push((run.text.clone(), node.bbox.x, node.bbox.y + run.baseline, run.style.font_size));
+        }
+        for child in &node.children {
+            runs(child, out);
+        }
+    }
+
+    fn page_runs(document: &crate::Document) -> Vec<(String, f64, f64, f64)> {
+        let tree = document.inner.core.build_page_render_tree(0).unwrap();
+        let mut out = Vec::new();
+        runs(&tree.root, &mut out);
+        out
+    }
+
+    fn find<'a>(runs: &'a [(String, f64, f64, f64)], text: &str, nth: usize) -> &'a (String, f64, f64, f64) {
+        runs.iter().filter(|run| run.0 == text).nth(nth).unwrap_or_else(|| panic!("{text} #{nth} in {runs:#?}"))
+    }
+
+    fn near(actual: f64, expected: f64, slack: f64, what: &str) {
+        assert!((actual - expected).abs() <= slack, "{what}: {actual:.2} vs {expected:.2}");
+    }
+
+    fn segs(document: &crate::Document, paragraph: usize) -> Vec<(i32, i32, i32, i32)> {
+        document.inner.core.document().sections[0].paragraphs[paragraph].line_segs.iter()
+            .map(|seg| (seg.line_height.max(seg.text_height), seg.text_height, seg.baseline_distance, seg.line_spacing)).collect()
+    }
+
+    #[test]
+    fn hanguls_ruby_records_read_the_same_from_hwp_and_hwpx() {
+        for bytes in [HWP, HWPX] {
+            let document = open_document(bytes).unwrap();
+            let rubies = |paragraph| document.body_rubies(body(paragraph));
+            assert_eq!(rubies(1), [BodyRuby { at: TextPosition { paragraph: body(1), byte: "앞".len() }, main: "가".into(), ruby: "가나".into(), below: false }]);
+            assert_eq!(rubies(7)[0].main, "漢字");
+            assert!(rubies(7)[0].below);
+            let paragraphs = &document.inner.core.document().sections[0].paragraphs;
+            let ruby = |paragraph: usize, index: usize| match paragraphs[paragraph].controls.iter().filter(|control| matches!(control, Control::Ruby(_))).nth(index) {
+                Some(Control::Ruby(ruby)) => (ruby.align, ruby.sz_ratio, ruby.option, ruby.style_id_ref, ruby.pos_type),
+                _ => panic!("no ruby in paragraph {paragraph}"),
+            };
+            // 가운데 is 3 in both files, 왼쪽 1, 오른쪽 2; 크기 비율 0 except the 80% one.
+            assert_eq!(ruby(1, 0), (3, 0, 0, 0, 0));
+            assert_eq!(ruby(5, 0).0, 1);
+            assert_eq!(ruby(6, 0).0, 2);
+            assert_eq!(ruby(8, 0), (3, 80, 0, 0, 1));
+            assert_eq!((ruby(10, 0).4, ruby(10, 1).4), (0, 1));
+            assert_eq!(paragraphs[1].text, "앞뒤");
+            assert_eq!(paragraphs[1].char_offsets, [0, 9]);
+        }
+    }
+
+    #[test]
+    fn hanguls_ruby_survives_saving_as_either_format() {
+        for bytes in [HWP, HWPX] {
+            let document = open_document(bytes).unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let saved = document.encode(format).unwrap();
+                let reopened = open_document(&saved).unwrap();
+                for paragraph in 1..13 {
+                    assert_eq!(reopened.body_rubies(body(paragraph)), document.body_rubies(body(paragraph)), "{format:?} paragraph {paragraph}");
+                }
+                if format == DocumentFormat::Hwpx {
+                    let section = ::rhwp::parser::hwpx::reader::HwpxReader::open(&saved).unwrap().read_file("Contents/section0.xml").unwrap();
+                    // Hangul's own element, attribute for attribute.
+                    assert!(section.contains(r#"<hp:t>앞</hp:t><hp:dutmal posType="TOP" szRatio="0" option="0" styleIDRef="0" align="CENTER"><hp:mainText>가</hp:mainText><hp:subText>가나</hp:subText></hp:dutmal><hp:t>뒤</hp:t>"#), "{section}");
+                    assert!(section.contains(r#"<hp:dutmal posType="TOP" szRatio="0" option="0" styleIDRef="0" align="LEFT">"#));
+                    assert!(section.contains(r#"<hp:dutmal posType="BOTTOM" szRatio="80" option="0" styleIDRef="0" align="CENTER"><hp:mainText>漢字</hp:mainText>"#));
+                }
+            }
+        }
+    }
+
+    /// Positions measured on Hangul's 300 dpi page image, in DIPs (÷ 3.125): the 본말 takes its
+    /// own width in the line, the 덧말 sits right over or under its box at half size.
+    #[test]
+    fn hanguls_ruby_is_drawn_where_hangul_draws_it() {
+        for bytes in [HWP, HWPX] {
+            let document = open_document(bytes).unwrap();
+            let runs = page_runs(&document);
+            let size = 1000.0 / 75.0;
+            // Line 2 (paragraph 1) starts at 1600 HWPUNIT under line 1's top (132.28 DIP);
+            // its baseline is 1350 down, the 본말 starts after "앞".
+            let top = 132.28 + 1600.0 / 75.0;
+            let main = find(&runs, "가", 0);
+            let before = find(&runs, "앞", 0);
+            near(main.2, top + 18.0, 0.05, "본말 baseline");
+            near(main.3, size, 0.01, "본말 size");
+            let ruby = find(&runs, "가나", 0);
+            near(ruby.3, size / 2.0, 0.01, "덧말 size");
+            near(ruby.2, top + 0.85 * size / 2.0, 0.05, "덧말 baseline on the line top");
+            near(ruby.1, main.1, 0.5, "덧말 as wide as its 본말 starts with it");
+            assert!(main.1 > before.1 + 12.0, "본말 after 앞: {main:?} {before:?}");
+            // 뒤 is drawn after the 본말: the run after the 앞 run starts past the 본말.
+            let after = runs.iter().find(|run| run.0 == "뒤" && (run.2 - main.2).abs() < 0.1).unwrap_or_else(|| panic!("{runs:#?}"));
+            near(after.1, main.1 + size, 0.6, "뒤 after the 본말");
+            // Paragraph 7: 한자 under 漢字, centred; Hangul's ink 417-456 px of 漢字 at 398.7-482.
+            let below = find(&runs, "한자", 0);
+            let hanja = find(&runs, "漢字", 0);
+            near(below.2 - hanja.2, 0.15 * size + 0.85 * size / 2.0, 0.05, "아래 덧말 baseline");
+            near(below.1 - hanja.1, (2.0 * size - size) / 2.0, 0.6, "아래 덧말 centred");
+            // Paragraph 5 (왼쪽) and 6 (오른쪽) squeeze 가나다라 to the 본말's width.
+            let left = find(&runs, "가나다라", 1);
+            let right = find(&runs, "가나다라", 2);
+            near(left.1, right.1, 0.01, "squeezed 덧말 starts with its 본말");
+            near(left.3, size / 2.0 * 0.75, 0.01, "75% size when halving is not enough");
+        }
+    }
+
+    #[test]
+    fn inserting_a_ruby_gives_hanguls_line_and_keeps_typing() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = body(0);
+        let at = |byte| TextPosition { paragraph, byte };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
+        let before = segs(&document, 0);
+        assert!(document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: " ", ruby: "한자", below: false }).is_err());
+        let applied = document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false }).unwrap();
+        assert_eq!(applied.insertion_end, Some(at(3)));
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "앞뒤");
+        assert_eq!(document.body_rubies(paragraph), [BodyRuby { at: at(3), main: "漢字".into(), ruby: "한자".into(), below: false }]);
+        // Hangul's line for 10pt 160%: 1000 high becomes 1500 with the baseline at 1350, spacing 900.
+        assert_eq!(before, [(1000, 1000, 850, 600)]);
+        assert_eq!(segs(&document, 0), [(1500, 1500, 1350, 900)]);
+        let runs = page_runs(&document);
+        let main = find(&runs, "漢字", 0);
+        let ruby = find(&runs, "한자", 0);
+        near(ruby.2 - main.2, -(0.85 * 1000.0 + 500.0) / 75.0 + 0.85 * 500.0 / 75.0, 0.05, "위 덧말");
+        // Typing after it goes after the 본말, and the caret is drawn there.
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 6..6 }, replacement: "다" }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "앞뒤다");
+        let caret = document.caret_rect(at(3)).unwrap();
+        let end = document.caret_rect(at("앞뒤다".len())).unwrap();
+        assert!(end.x > caret.x, "{caret:?} {end:?}");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_rubies(paragraph), document.body_rubies(paragraph), "{format:?}");
+            assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "앞뒤다");
+        }
+        // Under it: 10pt grows to Hangul's 1408~1410 below the baseline rule.
+        document.apply(DocumentEdit::EditRuby { at: at(3), main: "漢字", ruby: "한자", below: true }).unwrap();
+        assert!(document.body_rubies(paragraph)[0].below);
+        assert_eq!(segs(&document, 0), [(1410, 1410, 850, 846)]);
+    }
+
+    #[test]
+    fn a_selection_becomes_the_ruby_and_removing_keeps_its_main_text() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = body(0);
+        let at = |byte| TextPosition { paragraph, byte };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "가漢字나" }).unwrap();
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..9 }, main: "漢字", ruby: "한자", below: false }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "가나");
+        assert_eq!(document.body_rubies(paragraph)[0].at, at(3));
+        // An edit over the 덧말 itself is refused; next to it, it is not.
+        assert!(document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..6 }, replacement: "" }).is_err());
+        document.apply(DocumentEdit::EditRuby { at: at(3), main: "漢子", ruby: "한자", below: false }).unwrap();
+        assert_eq!(document.body_rubies(paragraph)[0].main, "漢子");
+        // Enter after 가 takes the 덧말 to the new line with 나; joining brings it back.
+        document.apply(DocumentEdit::SplitParagraph { at: at(3) }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "가");
+        assert_eq!(document.body_rubies(body(1)).len() + document.body_rubies(paragraph).len(), 1);
+        document.apply(DocumentEdit::JoinParagraphs { first: paragraph }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "가나");
+        assert_eq!(document.body_rubies(paragraph)[0].at, at(3));
+        assert!(document.apply(DocumentEdit::RemoveRuby { at: at(0) }).is_err());
+        let applied = document.apply(DocumentEdit::RemoveRuby { at: at(3) }).unwrap();
+        assert_eq!(applied.insertion_end, Some(at(9)));
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "가漢子나");
+        assert!(document.body_rubies(paragraph).is_empty());
+        assert_eq!(segs(&document, 0), [(1000, 1000, 850, 600)]);
+    }
+
+    #[test]
+    fn a_ruby_alone_in_its_paragraph_is_drawn() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = body(0);
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 0..0 }, main: "본말", ruby: "덧말", below: false }).unwrap();
+        assert_eq!(segs(&document, 0), [(1500, 1500, 1350, 900)]);
+        let runs = page_runs(&document);
+        let main = find(&runs, "본말", 0);
+        let ruby = find(&runs, "덧말", 0);
+        // 덧말 is half as wide as 본말 and centred over it.
+        near(ruby.1 - main.1, (2.0 - 1.0) * 1000.0 / 75.0 / 2.0, 0.5, "덧말 over 본말");
+        assert!(ruby.2 < main.2);
+        // Typing right after it, at the end of the paragraph, goes after it.
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "다" }).unwrap();
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "다");
+        assert_eq!(document.body_rubies(paragraph)[0].at.byte, 0);
+        let runs = page_runs(&document);
+        assert!(find(&runs, "다", 0).1 > find(&runs, "본말", 0).1 + 20.0, "{runs:#?}");
+        let mut text_after = new_document(NewDocument::default()).unwrap();
+        text_after.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞" }).unwrap();
+        text_after.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "본말", ruby: "덧말", below: false }).unwrap();
+        text_after.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 3..3 }, replacement: "뒤" }).unwrap();
+        assert_eq!(text_after.body_rubies(paragraph)[0].at.byte, 3);
+        let runs = page_runs(&text_after);
+        assert!(find(&runs, "뒤", 0).1 > find(&runs, "본말", 0).1 + 20.0, "{runs:#?}");
+    }
+}

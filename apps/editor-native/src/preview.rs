@@ -49,6 +49,9 @@ pub(crate) use table_properties::TableProperties;
 #[path = "preview/template_document_test.rs"]
 mod template_document_test;
 #[cfg(test)]
+#[path = "preview/ruby_insert_test.rs"]
+mod ruby_insert_test;
+#[cfg(test)]
 #[path = "preview/hyperlink_typing_test.rs"]
 mod hyperlink_typing_test;
 #[cfg(test)]

@@ -103,6 +103,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 mod pdf_driver;
 #[path = "window_excel_reference_test.rs"]
 mod excel_reference_test;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_office_reference_test.rs"]
 mod office_reference_test;
 #[path = "window_reference_evidence_test.rs"]

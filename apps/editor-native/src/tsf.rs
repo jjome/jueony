@@ -218,7 +218,7 @@ impl TsfSession {
         self.state.redraw.replace(false)
     }
 
-    #[cfg(all(test, feature = "model-loopback-tests"))]
+    #[cfg(all(test, any(feature = "model-loopback-tests", feature = "native-isolated-desktop-tests")))]
     pub(crate) fn set_test_composition(&self, composing: bool) -> bool {
         let mut store = self.state.projection.borrow_mut();
         if composing { store.begin_composition() } else { store.end_composition() }

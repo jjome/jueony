@@ -4,8 +4,10 @@ use crate::selection::Direction::{Left, Right};
 use jueony_editor_native::TextPosition;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_body_weight_test.rs"]
 mod body_weight_test;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_body_paragraph_format_test.rs"]
 mod body_paragraph_format_test;
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]

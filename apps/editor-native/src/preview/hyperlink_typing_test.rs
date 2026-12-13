@@ -55,6 +55,66 @@ fn a_followed_link_and_then_every_link_take_their_looks_in_one_step_each() {
     assert_eq!(colour_at(&preview, 8)[..3], [0, 0, 255], "one undo step");
 }
 
+/// A link to a bookmark as Hangul stores it (`?name;0;0;0;`) gives its address and where it
+/// starts, wherever in it the click was, and the bookmark gives its place (하이퍼링크 이전·다음).
+#[test]
+fn a_followed_bookmark_link_gives_its_start_and_its_bookmark_place() {
+    use jueony_editor_native::{DocumentFormat, DocumentSourceLocation, Paragraph, ReplaceText, StoryPosition, TextPosition, TextRange};
+    use std::io::{Read, Write};
+    let mut editor = jueony_editor_native::open();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let blank = editor.create_document().unwrap();
+    let text = editor.replace_text(ReplaceText {
+        version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞 go there 끝",
+    }).unwrap();
+    let split = editor.split_paragraph(text, TextPosition { paragraph, byte: "앞 go there 끝".len() }).unwrap();
+    let second_paragraph = split.caret.paragraph;
+    let second = editor.replace_text(ReplaceText {
+        version: split.version, range: TextRange { paragraph: second_paragraph, bytes: 0..0 }, replacement: "target",
+    }).unwrap();
+    let mark = TextPosition { paragraph: second_paragraph, byte: "tar".len() };
+    let marked = editor.add_body_bookmark(second, mark, "mark").unwrap().version;
+    let link = "앞 ".len().."앞 go there".len();
+    let linked = editor.insert_hyperlink(marked, TextRange { paragraph, bytes: link.clone() }, "https://placeholder.example/").unwrap();
+    let hwpx = editor.encode_document(linked, DocumentFormat::Hwpx).unwrap();
+    // Rewrite the web address into Hangul's same-document bookmark form.
+    let mut source = zip::ZipArchive::new(std::io::Cursor::new(hwpx)).unwrap();
+    let mut target = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut rewritten = false;
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name.ends_with(".xml") {
+            let xml = String::from_utf8(bytes).unwrap();
+            let replaced = xml.replace("https\\://placeholder.example/;1;0;0;", "?mark;0;0;0;");
+            rewritten |= replaced != xml;
+            bytes = replaced.into_bytes();
+        }
+        let options = zip::write::SimpleFileOptions::default().compression_method(if name == "mimetype" {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        });
+        target.start_file(name, options).unwrap();
+        target.write_all(&bytes).unwrap();
+    }
+    assert!(rewritten, "the link command was not found in the package");
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("bookmark-link.hwpx");
+    std::fs::write(&path, target.finish().unwrap().into_inner()).unwrap();
+
+    let mut preview = Preview::new().unwrap();
+    preview.open_file(path).unwrap();
+    let place = |paragraph, byte| StoryPosition { paragraph: DocumentSourceLocation::Body(paragraph), byte };
+    let inside = preview.editor.caret_rect(preview.version, TextPosition { paragraph, byte: link.start + "go t".len() }).unwrap();
+    assert_eq!(preview.visit_hyperlink_from_at(inside.x + 2.0, inside.y + inside.height / 2.0),
+        Some(("?mark".to_owned(), place(paragraph, link.start))));
+    assert_eq!(preview.body_bookmark_story_position("mark"), Some(place(second_paragraph, mark.byte)));
+    assert_eq!(preview.body_bookmark_story_position("없는 책갈피"), None);
+}
+
 /// A point over "two", which is not linked.
 fn rect_free_point(preview: &Preview, paragraph: jueony_editor_native::Paragraph) -> (f64, f64) {
     let rect = preview.editor.caret_rect(preview.version, jueony_editor_native::TextPosition { paragraph, byte: 4 }).unwrap();

@@ -225,6 +225,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "마지막으로 고른 날짜/시간 형식으로 날짜 코드(DATE 필드)를 바로 넣는다."),
     row("Ctrl+K,F", "날짜/시간 형식", Some(M::InsertCalendarStamp), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,H", "하이퍼링크", Some(M::InsertHyperlink), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+Q,B / Ctrl+Q,R", "하이퍼링크 이전·다음", Some(M::HyperlinkBack), Same, [R, X, X, X, X, X, X],
+        "한글처럼 따라간 링크마다 링크의 시작과 간 자리를 기록해 되짚는다. 다른 문서의 자리면 그 탭으로 가고, 닫힌 문서는 파일을 다시 연다."),
     row("Ctrl+K,R", "상호 참조", Some(M::InsertCrossReference), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,E", "필드 입력", Some(M::FieldInput), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,O", "개요 번호 모양", None, Same, [R, X, X, X, X, X, X], ""),

@@ -241,7 +241,8 @@ const VIEW: &[Item] = &[
 ];
 
 const INSERT_HELP: &[Small] = &[sa(Icon::InputHelper, "입력 도우미", Menu(&[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister])), sa(Icon::Hanja, "한자 입력", Cmd(M::ConvertHanja))];
-const INSERT_LINKS: &[Small] = &[s(Icon::PreviousChange, "", Cmd(M::BackBodyBookmark)), s(Icon::NextChange, "", Cmd(M::ForwardBodyBookmark))];
+// 하이퍼링크 이전·다음, beside 하이퍼링크 as in Hangul 2024's 입력 tab.
+const INSERT_LINKS: &[Small] = &[s(Icon::PreviousChange, "", Cmd(M::HyperlinkBack)), s(Icon::NextChange, "", Cmd(M::HyperlinkForward))];
 
 const INSERT: &[Item] = &[
     Item::Shapes,

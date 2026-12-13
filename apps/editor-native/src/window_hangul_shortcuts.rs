@@ -243,6 +243,9 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::InsertCalendarStamp),
         // 문서 정보(Ctrl+Q,I와 Ctrl+Q,D): 한글 메뉴의 문서 정보 행과 같은 명령
         (LEAD_Q, key) if key == VK_I.0 || key == VK_D.0 => ChordAction::Menu(MenuCommand::DocumentInfo),
+        // 하이퍼링크 이전(Ctrl+Q,B)·다음(Ctrl+Q,R)
+        (LEAD_Q, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::HyperlinkBack),
+        (LEAD_Q, key) if key == VK_R.0 => ChordAction::Menu(MenuCommand::HyperlinkForward),
         // 화면 확대 100%
         (LEAD_G, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0 => ChordAction::Menu(MenuCommand::ActualSize),
         // 전체 화면, 프레젠테이션 실행 and 모두 아이콘으로.
@@ -469,6 +472,7 @@ impl WindowState {
             history.observe(current, |since| preview.text_changes_since(since));
             history.note_key(deleting);
         });
+        super::window_hyperlink_history::note_link_document(&preview);
     }
 
     fn caret_mark(&self, hwnd: HWND) -> Option<CaretMark> {
@@ -1038,7 +1042,8 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_K, VK_C.0), menu(MenuCommand::InsertCalendarCode));
         assert_eq!(chord_action(LEAD_K, VK_1.0), Some(ChordAction::Missing("책갈피 바로 넣기")));
         assert_eq!(chord_action(LEAD_Q, VK_1.0), Some(ChordAction::Missing("기억된 책갈피 위치로 이동")));
-        assert_eq!(chord_action(LEAD_Q, VK_B.0), Some(ChordAction::Missing("하이퍼링크 뒤로")));
+        assert_eq!(chord_action(LEAD_Q, VK_B.0), menu(MenuCommand::HyperlinkBack));
+        assert_eq!(chord_action(LEAD_Q, VK_R.0), menu(MenuCommand::HyperlinkForward));
         assert_eq!(chord_action(LEAD_N, VK_K.0), Some(ChordAction::Missing("고치기")));
         assert_eq!(chord_action(LEAD_K, VK_M.0), menu(MenuCommand::InsertMailMergeField));
         assert_eq!(chord_action(LEAD_G, VK_Z.0), menu(MenuCommand::FullScreen));

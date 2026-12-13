@@ -666,6 +666,10 @@ pub(crate) enum MenuCommand {
     PresentationSettings = 2618,
     /// 프레젠테이션 범위: which sections the show goes through (문서 전체 or 일부분).
     PresentationRange = 2619,
+    /// 하이퍼링크 이전 (Ctrl+Q,B): back to the start of the last followed link.
+    HyperlinkBack = 2660,
+    /// 하이퍼링크 다음 (Ctrl+Q,R): on to where that link led.
+    HyperlinkForward = 2661,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -959,6 +963,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertFormRadioButton, w!("라디오 단추")),
         (MenuCommand::InsertFormEdit, w!("입력 상자")),
         (MenuCommand::InsertHyperlink, w!("하이퍼링크...")),
+        (MenuCommand::HyperlinkBack, w!("하이퍼링크 이전\tCtrl+Q,B")),
+        (MenuCommand::HyperlinkForward, w!("하이퍼링크 다음\tCtrl+Q,R")),
         (MenuCommand::InsertNewNumber, w!("새 번호로 시작...")),
         (MenuCommand::RemoveControlCodes, w!("조판 부호 지우기...")),
         (MenuCommand::SelectObjectMode, w!("개체 선택(&C)")),

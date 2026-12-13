@@ -295,6 +295,8 @@ impl WindowState {
             MenuCommand::Undo => preview.history_menu_availability().0,
             MenuCommand::Redo => preview.history_menu_availability().1,
             MenuCommand::CalculateTableCell => preview.calculation_target().is_some(),
+            MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
+            MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
             MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
                 .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
             _ => true,

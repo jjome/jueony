@@ -41,23 +41,21 @@ impl Candidate {
 
 struct Tables {
     by_reading: HashMap<char, Vec<Candidate>>,
-    by_hanja: HashMap<char, char>,
+    by_hanja: HashMap<char, Vec<char>>,
 }
 
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
         let mut by_reading: HashMap<char, Vec<Candidate>> = HashMap::new();
-        let mut by_hanja = HashMap::new();
+        let mut by_hanja: HashMap<char, Vec<char>> = HashMap::new();
         for line in TABLE.lines() {
             let Some((hanja, readings)) = line.split_once('\t') else { continue };
             let Some(hanja) = hanja.chars().next() else { continue };
-            for (index, entry) in readings.split(' ').enumerate() {
+            for entry in readings.split(' ') {
                 let (reading, sources) = entry.split_once(':').unwrap_or((entry, ""));
                 let Some(reading) = reading.chars().next() else { continue };
-                if index == 0 {
-                    by_hanja.insert(hanja, reading);
-                }
+                by_hanja.entry(hanja).or_default().push(reading);
                 by_reading.entry(reading).or_default().push(Candidate {
                     hanja,
                     ks: sources.contains('0') || sources.contains('1'),
@@ -81,7 +79,12 @@ pub(crate) fn candidates(syllable: char) -> &'static [Candidate] {
 
 /// The usual Korean reading of a Hanja.
 pub(crate) fn reading(hanja: char) -> Option<char> {
-    tables().by_hanja.get(&hanja).copied()
+    tables().by_hanja.get(&hanja).and_then(|list| list.first()).copied()
+}
+
+/// Every Korean reading Unihan gives a Hanja, in the table's order.
+pub(crate) fn readings(hanja: char) -> Vec<char> {
+    tables().by_hanja.get(&hanja).cloned().unwrap_or_default()
 }
 
 /// Whether `ch` is a precomposed Hangul syllable.

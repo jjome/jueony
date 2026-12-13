@@ -14,7 +14,9 @@ impl EngineDocument {
     ) -> Result<(), TableStructureError> {
         use TableStructureError::{TableNotFound, UnsupportedContent};
         let table = body_table(&self.core, address).ok_or(TableNotFound)?;
-        let options = self.table_pagination(address)?;
+        let mut options = self.table_pagination(address)?;
+        // 제목 줄 자동 반복 with no title row (Hangul 2024's new table, 12-13) repeats nothing.
+        options.repeat_header &= options.header_rows > 0;
         let rows = usize::from(table.row_count);
         let columns = usize::from(table.col_count);
         if rows == 0 || columns == 0 || rows * columns > 200
@@ -97,8 +99,10 @@ impl EngineDocument {
         use TableStructureError::{TableNotFound, UnsupportedContent, UpdateFailed};
 
         let table = body_table(&self.core, address).ok_or(TableNotFound)?;
+        // 제목 줄 자동 반복 may stay on with no title row, as Hangul 2024 makes new tables (12-13):
+        // it then repeats nothing. With every row a title nothing would be left to repeat it over.
         if !simple_table_anchor(&self.core, address) || options.header_rows > table.row_count
-            || (options.repeat_header && (options.header_rows == 0 || options.header_rows == table.row_count))
+            || (options.repeat_header && options.header_rows == table.row_count)
         {
             return Err(UnsupportedContent);
         }

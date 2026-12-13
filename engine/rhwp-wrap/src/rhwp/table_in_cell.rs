@@ -340,7 +340,8 @@ mod tests {
         }
         let hwpx = doc.encode(DocumentFormat::Hwpx).unwrap();
         let section = ::rhwp::parser::hwpx::reader::HwpxReader::open(&hwpx).unwrap().read_file("Contents/section0.xml").unwrap();
-        assert_eq!(section.matches(r#"pageBreak="CELL" repeatHeader="1""#).count(), 2, "the two tables in cells");
+        // The body table is made so too since 12-13 (patch `-ug` lays it out over pages as Hangul does).
+        assert_eq!(section.matches(r#"pageBreak="CELL" repeatHeader="1""#).count(), 3, "the body table and the two tables in cells");
         assert_eq!(section.matches(r#"horzsize="19956""#).count(), 3);
     }
 

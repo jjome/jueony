@@ -194,4 +194,37 @@ mod tests {
             assert_eq!(layout.pages[1], neighbor);
         }
     }
+
+    /// A section whose second paragraph holds a new body table, which splits at a page edge with
+    /// 제목 줄 자동 반복 and no title cell as Hangul 2024's Ctrl+N,T table does (12-13), merges
+    /// with the section before it; with a title row the table stays out.
+    #[test]
+    fn section_with_a_new_body_table_merges_unless_it_has_a_title_row() {
+        let mut source = new_document(NewDocument::default()).unwrap();
+        let core = &mut source.inner.core;
+        core.insert_text_native(0, 0, 0, "앞뒤").unwrap();
+        core.insert_section_break_native(0, 0, 1).unwrap();
+        core.split_paragraph_native(1, 0, 1, None).unwrap();
+        let host = BodyParagraph { section: 1, paragraph: 1 };
+        let table = source.insert_table_with_width(TextPosition { paragraph: host, byte: 0 }, 2, 2, crate::PageLength(41_954)).unwrap().table;
+        assert_eq!(table.anchor, host);
+        assert_eq!(source.table_pagination(table).unwrap(),
+            crate::TablePagination { page_break: crate::TablePageBreak::Row, header_rows: 0, repeat_header: true });
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = source.encode(format).unwrap();
+            let mut document = open_document(&bytes).unwrap();
+            document.merge_section_boundary(1).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let merged = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(merged.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }).unwrap(), "앞뒤", "{format:?}");
+            assert_eq!(merged.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).unwrap().len(), 1, "{format:?}");
+
+            let mut titled = open_document(&bytes).unwrap();
+            titled.set_table_pagination(table, crate::TablePagination {
+                page_break: crate::TablePageBreak::Row, header_rows: 1, repeat_header: true,
+            }).unwrap();
+            let before = titled.encode(format).unwrap();
+            assert_eq!(titled.merge_section_boundary(1), Err(EditDocumentError::UnsupportedContent), "{format:?}");
+            assert!(titled.encode(format).unwrap() == before, "{format:?}");
+        }
+    }
 }

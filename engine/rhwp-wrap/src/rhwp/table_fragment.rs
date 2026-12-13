@@ -1,7 +1,7 @@
 use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild, resource_state};
 use super::table_rows::complete_grid_on_one_page;
 use ::rhwp::model::raw_provenance::section_model_digest;
-use super::{EngineDocument, body_table, supports_plain_body_edit, table_rows::{simple_table_anchor, supports_simple_table}};
+use super::{EngineDocument, body_table, supports_plain_body_edit, table_rows::{simple_table_anchor, supports_unbroken_simple_table}};
 use crate::{
     BodyParagraph, CellParagraph, CellTextRange, CellVerticalAlignment, Document, EditDocumentError,
     DocumentFormat, NewDocument, PageLength, PageRange, ParagraphAlignment, TableAddress,
@@ -136,11 +136,14 @@ fn cell(table: TableAddress, (row, column): (u16, u16)) -> CellParagraph {
 fn extract(source: &Document, address: TableAddress) -> Result<Grid, EditDocumentError> {
     let core = &source.inner.core;
     let table = body_table(core, address).ok_or(EditDocumentError::InvalidRange)?;
-    // A copied fragment becomes a plain table, so one that splits at a page edge or repeats a
-    // title row stays out rather than losing that.
-    if !simple_table_anchor(core, address) || !supports_simple_table(table)
-        || table.page_break != ::rhwp::model::table::TablePageBreak::None || table.repeat_header
+    // A copied fragment becomes a new table, which splits at a page edge with 제목 줄 자동 반복
+    // and no title cell as Hangul's Ctrl+N,T table does (the seal then requires the source to be
+    // made so too). One with a title row stays out rather than losing it, and a table that
+    // splits at a page edge is copied only while it lies on one page.
+    if !simple_table_anchor(core, address) || !supports_unbroken_simple_table(table)
         || source.flat_source_table_size(address, 4) != Some((2, 2))
+        || (table.page_break != ::rhwp::model::table::TablePageBreak::None
+            && !complete_grid_on_one_page(core, address, 2, 2, &SLOTS)?)
     {
         return Err(EditDocumentError::UnsupportedContent);
     }
@@ -770,9 +773,19 @@ mod tests {
             held.cells[0].paragraphs[0].char_shapes.push(change);
             mixed.inner.core.set_document(model);
             assert!(matches!(mixed.extract_plain_table_fragment(table), Err(EditDocumentError::UnsupportedContent)));
+            // A new table splits at a page edge with 제목 줄 반복 like Hangul's and copies; a
+            // title row would be lost, and a table that does not split would lose that.
+            assert!(extract(&open_document(&source_bytes).unwrap(), table).is_ok());
             let mut pagination = open_document(&source_bytes).unwrap();
-            pagination.set_table_page_break(table, TablePageBreak::Row).unwrap();
+            pagination.set_table_pagination(table, crate::TablePagination {
+                page_break: TablePageBreak::Row, header_rows: 1, repeat_header: true,
+            }).unwrap();
             assert!(extract(&pagination, table).is_err());
+            let mut unsplit = open_document(&source_bytes).unwrap();
+            unsplit.set_table_pagination(table, crate::TablePagination {
+                page_break: TablePageBreak::None, header_rows: 0, repeat_header: false,
+            }).unwrap();
+            assert!(matches!(unsplit.extract_plain_table_fragment(table), Err(EditDocumentError::UnsupportedContent)));
             let mut unsupported = open_document(&source_bytes).unwrap();
             unsupported.set_cell_character_format(cell(table, (0, 1)), CellCharacterFormat::TextColor([22, 45, 79])).unwrap();
             let unsupported = open_document(&unsupported.encode(format).unwrap()).unwrap();

@@ -1,0 +1,229 @@
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -497,6 +497,26 @@ pub(crate) fn stored_body_filling_rowbreak_frame(
+ 
+ /// 바깥 여백은 셀 열 수와 무관하게 개체 프레임에 속한다.
+ /// 이미 결정된 배치 원점과 중첩 프레임은 호출자가 처리한다.
++/// 한글 2024 대조(12-13): 셀 높이에 안 여백만 저장해 두고 행을 내용으로 키우는
++/// 문단 기준 자리차지 `CELL`(RowBreak) 표 — 한글 2024가 Ctrl+N,T로 만들어 글을 넣은 표와
++/// Jueony가 만든 표가 이 형상이다. 이 표가 쪽을 넘으면 한글은 조각마다 표의 바깥 위 여백을
++/// 열고(첫 조각은 나누지 않는 표와 같은 자리), 바깥 아래 여백까지 본문 안에 들어가는 행만
++/// 그 쪽에 둔다(90행 표: 1쪽 40행, 41행은 아래 여백 283HU 때문에 다음 쪽). 저장 행 사다리가
++/// 쪽 조각을 증언하지 않는 형상이라 원본 저장 계약과 겹치지 않는다.
++pub(crate) fn padding_stub_rowbreak_frame(table: &Table) -> bool {
++    !table.common.treat_as_char
++        && is_para_topbottom_float(&table.common)
++        && table.page_break == TablePageBreak::RowBreak
++        && table.common.vert_rel_to == VertRelTo::Para
++        && !table.cells.is_empty()
++        && table.cells.iter().all(|cell| {
++            let padding = cell.effective_padding(&table.padding);
++            cell.height > 0
++                && i64::from(cell.height)
++                    <= i64::from(padding.top.max(0)) + i64::from(padding.bottom.max(0))
++        })
++}
++
+ pub(crate) fn column_rowbreak_fragment_opens_outer_top(
+     hwpx_stored: bool,
+     native_host: Option<&Paragraph>,
+@@ -3342,7 +3362,9 @@ pub(crate) fn empty_table_host_uses_formatted_box(para: &Paragraph, table: &Tabl
+ 
+ /// 저장 원점이 별도로 입증되어야 하는 통째 빈 개체 앵커의 속성 계약.
+ fn saved_whole_empty_table_anchor(para: &Paragraph, table: &Table) -> bool {
+-    table.page_break == TablePageBreak::None
++    // 안 여백만 저장한 셀의 `CELL` 표는 저장 사다리가 조각을 증언하지 않으므로, 통째로
++    // 들어갈 때 나누지 않는 표와 같은 개체 상자를 쓴다(한글 2024 대조 12-13).
++    (table.page_break == TablePageBreak::None || padding_stub_rowbreak_frame(table))
+         && object_only_saved_table_anchor(para, table)
+         && !para.stored_text_partition_is_dirty()
+         && !para.cell_format_vpos_dirty
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -14856,11 +14856,15 @@ impl LayoutEngine {
+         let Some(para) = cell.paragraphs.get(closing.para_idx) else {
+             return 0.0;
+         };
++        // 안 여백만 저장한 셀의 `CELL` 표(`padding_stub_rowbreak_frame`)는 저장 줄도 같은
++        // 계약이다: 한글 2024는 쪽 끝에서 나눈 행의 마지막 줄 간격을 그 쪽에 두지 않는다
++        // (열 줄짜리 행을 다섯 줄에서 나눌 때 다섯째 줄 아래 간격 600HU가 없어야 들어간다, 12-13).
+         if !para.controls.is_empty()
+             || para.line_segs.is_empty()
+-            || para.line_segs.iter().any(|seg| {
+-                seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
+-            })
++            || (!crate::renderer::float_placement::padding_stub_rowbreak_frame(table)
++                && para.line_segs.iter().any(|seg| {
++                    seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++                }))
+         {
+             return 0.0;
+         }
+@@ -20356,7 +20360,7 @@ impl LayoutEngine {
+             let content: f64 =
+                 (units[su..eu].iter().map(|u| u.height).sum::<f64>() - trailing_trim).max(0.0)
+                     + mixed_nested_extra;
+-            let (_, _, pad_top, pad_bottom) = self.resolve_cell_padding(cell, table);
++            let (pad_top, pad_bottom) = self.cut_cell_vertical_padding(cell, table, content);
+             let has_visible_cut = units[su..eu]
+                 .iter()
+                 .any(|unit| Self::cell_unit_has_visible_content(cell, unit));
+@@ -20702,12 +20706,36 @@ impl LayoutEngine {
+             }) {
+                 continue;
+             }
+-            let (_, _, pad_top, pad_bottom) = self.resolve_cell_padding(cell, table);
++            let content: f64 = units[su..].iter().map(|unit| unit.height).sum();
++            let (pad_top, pad_bottom) = self.cut_cell_vertical_padding(cell, table, content);
+             max_padding = max_padding.max(pad_top + pad_bottom);
+         }
+         max_padding
+     }
+ 
++    /// 행 컷이 쓰는 셀의 위·아래 안 여백. 한글은 글이 늘어나는 행의 셀에 안 여백만큼의
++    /// 높이(282HU)만 저장하기도 한다(한글 2024 COM으로 만든 표, 12-13). 내용이 그 저장
++    /// 높이를 넘으면 `HeightMeasurer`와 그리기는 내용+저장 안 여백으로 행을 세우므로,
++    /// 컷도 비정상 여백 축소(#501) 없이 같은 여백을 쓴다. 내용이 저장 높이 안이면 종전대로.
++    fn cut_cell_vertical_padding(
++        &self,
++        cell: &crate::model::table::Cell,
++        table: &crate::model::table::Table,
++        content: f64,
++    ) -> (f64, f64) {
++        let (_, _, pad_top, pad_bottom) = self.resolve_cell_padding(cell, table);
++        let guard = cell.vertical_padding_guard_height_hu(table);
++        if guard < 0x8000_0000 && content > hwpunit_to_px(guard as i32, self.dpi) + 0.01 {
++            let padding = cell.effective_padding(&table.padding);
++            (
++                hwpunit_to_px(padding.top as i32, self.dpi),
++                hwpunit_to_px(padding.bottom as i32, self.dpi),
++            )
++        } else {
++            (pad_top, pad_bottom)
++        }
++    }
++
+     /// [#5585] 행을 처음부터 그리는 조각의 위 안 여백 — 보이는 내용이 있는 `row_span == 1`
+     /// 칸 중 최댓값. 행을 쪽 경계에서 자르면 위 안 여백과 자른 지점까지의 내용 영역만
+     /// 이 쪽에 남고, 아래 안 여백은 행의 나머지와 함께 다음 쪽으로 간다.
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -4749,7 +4749,18 @@ impl LayoutEngine {
+                     || (is_continuation
+                         && col_node.children.is_empty()
+                         && (y_start - col_area.y).abs() <= 0.5));
++        // 안 여백만 저장한 셀의 `CELL` 표 첫 조각은 나누지 않는 표와 같은 자리, 곧 문단 위치에
++        // 바깥 위 여백을 더한 자리에서 시작한다(한글 2024 대조 12-13). 예산은 이 여백을 이미
++        // 호스트 앞 간격으로 예약한다. 이어받는 조각은 위 `rowbreak_reopens_outer_top`이 연다.
++        let padding_stub_first_fragment_opens_outer_top = enclosing_cell_ctx.is_none()
++            && !is_continuation
++            && start_row == 0
++            && start_cut.is_empty()
++            && !repeat_fragment_outer_margin
++            && table.outer_margin_top > 0
++            && crate::renderer::float_placement::padding_stub_rowbreak_frame(table);
+         let y_start = if (single_cell_page_fragment
++            || padding_stub_first_fragment_opens_outer_top
+             || terminal_multirow_reopens_outer_top
+             || rowbreak_reopens_outer_top
+             || stored_body_frame_opens_outer_top
+@@ -5630,7 +5641,9 @@ impl LayoutEngine {
+                 start_cut.first().copied().unwrap_or(0),
+                 end_cut.first().copied().unwrap_or(0),
+             );
+-            if eu > 0 {
++            // 안 여백만 저장한 셀의 `CELL` 표는 행 컷 높이(`row_cut_content_height`)가 이미
++            // 마지막 줄 간격을 빼고 아래 안 여백을 더한 한글 상자다. 줄 간격을 또 접지 않는다.
++            if eu > 0 && !crate::renderer::float_placement::padding_stub_rowbreak_frame(table) {
+                 for cell in table.cells.iter().filter(|c| c.row as usize == fold_row) {
+                     let ranges = self.cell_line_ranges_from_cut(cell, table, styles, su, eu);
+                     let Some(pi2) = ranges
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -593,7 +593,11 @@ fn partial_rowbreak_fragment_spacing_px(
+     } else {
+         first_fragment_host_before
+     };
+-    let bottom = if repeats_outer_margin {
++    // 안 여백만 저장한 셀로 내용이 키우는 표는 한글 2024처럼 조각마다 아래 바깥 여백까지
++    // 본문 안에 둔다 (`padding_stub_rowbreak_frame`). 위 여백은 호출자가 종전대로 계산한다.
++    let bottom = if repeats_outer_margin
++        || crate::renderer::float_placement::padding_stub_rowbreak_frame(table)
++    {
+         hwpunit_to_px(table.outer_margin_bottom as i32, dpi)
+     } else {
+         0.0
+diff --git a/src/renderer/typeset/table/host_spacing.rs b/src/renderer/typeset/table/host_spacing.rs
+--- a/src/renderer/typeset/table/host_spacing.rs
++++ b/src/renderer/typeset/table/host_spacing.rs
+@@ -140,6 +140,9 @@ pub(super) fn resolve(
+         && is_empty_host_float
+         && !para.line_segs.is_empty()
+         && positive_empty_host_rowbreak_tail <= 0.0
++        // 안 여백만 저장한 셀의 `CELL` 표는 저장 기하가 쪽 조각을 증언하지 않는다. 한글 2024처럼
++        // 아래 바깥 여백까지 들어가야 통째로 둔다 (`padding_stub_rowbreak_frame`).
++        && !crate::renderer::float_placement::padding_stub_rowbreak_frame(table)
+     {
+         outer_bottom
+     } else {
+diff --git a/src/document_core/commands/table_ops/subdivision_grid.rs b/src/document_core/commands/table_ops/subdivision_grid.rs
+--- a/src/document_core/commands/table_ops/subdivision_grid.rs
++++ b/src/document_core/commands/table_ops/subdivision_grid.rs
+@@ -131,8 +131,10 @@ impl DocumentCore {
+         let source = table.cells.iter().find(|c| (c.row, c.col) == (row, col)).ok_or_else(invalid)?;
+         let merged = source.row_span > 1 || source.col_span > 1;
+         let nested = if merged && !distribute { retained_nested_size(source) } else { None };
++        // 제목 줄 자동 반복은 제목 칸이 있을 때만 쪽마다 칸을 되풀이한다. 한글 2024의 새 표
++        // (Ctrl+N,T)는 반복을 켜 두고 제목 칸이 없으므로 나눌 수 있다; 제목 칸은 아래에서 거절한다.
+         if table.common.locked || table.common.size_protect || table.attr & (1 << 30) != 0
+-            || !table.zones.is_empty() || table.repeat_header || table.caption.is_some()
++            || !table.zones.is_empty() || table.caption.is_some()
+             || table.cells.iter().any(|c| {
+                 let is_target = (c.row, c.col) == (row, col);
+                 // Named targets always retain paragraph zero (the virtual
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -12794,7 +12794,10 @@ impl LayoutEngine {
+                                     || (para_index==2 && crate::renderer::float_placement::negative_pair_has_frame_anchor(paragraphs))))
+                             && !is_current_empty_square_sibling_float
+                             && is_para_topbottom_float(&t.common)
+-                            && matches!(t.page_break, TablePageBreak::None)
++                            // 안 여백만 저장한 셀의 `CELL` 표(한글 2024·Jueony 새 표)도 나누지
++                            // 않는 표와 같은 자리에 선다(12-13, `padding_stub_rowbreak_frame`).
++                            && (matches!(t.page_break, TablePageBreak::None)
++                                || crate::renderer::float_placement::padding_stub_rowbreak_frame(t))
+                         {
+                             return hwpunit_to_px(t.outer_margin_top as i32, self.dpi);
+                         }
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -716,8 +716,10 @@ impl DocumentCore {
+             return Err(invalid());
+         }
+         let table = self.get_table_mut(section, para, ctrl)?;
++        // 제목 줄 자동 반복만 켜고 제목 칸이 없는 표(한글 2024의 새 표, 12-13)도 나눈다.
++        // 제목 칸은 아래에서 거절한다.
+         if table.common.locked || table.common.size_protect || table.attr & (1 << 30) != 0
+-            || !table.zones.is_empty() || table.repeat_header || table.caption.is_some()
++            || !table.zones.is_empty() || table.caption.is_some()
+             || usize::from(table.row_count) * usize::from(table.col_count) > 200
+             || table.cells.iter().any(|cell| cell.cell_protect() || cell.is_header
+                 || cell.field_name.is_some() || cell.text_direction != 0
+@@ -5051,7 +5053,10 @@ impl DocumentCore {
+             || table.common.vert_rel_to != VertRelTo::Para || table.common.vert_align != VertAlign::Top
+             || table.common.vertical_offset >= 0x8000_0000
+             || table.caption.is_some() || !table.zones.is_empty()
+-            || table.page_break != TablePageBreak::None
++            // 한 쪽짜리 문서의 표만 다룬다. 한글 2024의 새 표처럼 쪽 경계에서 나누되 제목 칸이
++            // 없는 표(제목 줄 반복은 켜져 있어도 되풀이할 칸이 없다)는 나누지 않는 표와 같다(12-13).
++            || !(table.page_break == TablePageBreak::None
++                || (table.page_break == TablePageBreak::RowBreak && table.cells.iter().all(|cell| !cell.is_header)))
+             || table.row_count == 0 || table.row_count > 128 || table.col_count == 0 || table.col_count > 64
+             || table.cells.len() != usize::from(table.row_count) * usize::from(table.col_count) || table.cells.len() > 4096 {
+             return Err(unsupported());

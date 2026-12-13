@@ -77,6 +77,13 @@ impl EngineDocument {
                 section_index, at.paragraph.paragraph, scalar, rows, columns, &options,
             ).map_err(|_| EditFailed)?;
             let address = placement.address;
+            match core.document_mut().sections.get_mut(section_index)
+                .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
+                .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+            {
+                Some(Control::Table(made)) => split_at_page_edge_like_hangul(made),
+                _ => return Err(EditFailed),
+            }
             let document = core.document();
             let actual = document.sections.get(section_index).ok_or(EditFailed)?;
             let table = body_table(core, address).ok_or(EditFailed)?;
@@ -315,6 +322,16 @@ fn plain_empty(paragraph: &Paragraph) -> bool {
         && !super::has_unmapped_annotations(paragraph)
 }
 
+/// Hangul 2024's Ctrl+N,T table splits at a page edge (HWPX pageBreak="CELL", the engine's row
+/// break; HWP table attribute bits 0-1 = 2) with 제목 줄 자동 반복 on (bit 2) and no title cell,
+/// so the repeat repeats nothing (12-13, as cell tables already are made). The engine lays such a
+/// table out over pages as Hangul does (patch `-ug`).
+pub(super) fn split_at_page_edge_like_hangul(table: &mut ::rhwp::model::table::Table) {
+    table.page_break = ::rhwp::model::table::TablePageBreak::RowBreak;
+    table.repeat_header = true;
+    table.raw_table_record_attr = (table.raw_table_record_attr & !0x07) | 0x06;
+}
+
 fn new_table_matches(
     table: &::rhwp::model::table::Table, rows: u16, lengths: &[u32], width: PageLength, border_id: u16,
 ) -> bool {
@@ -533,6 +550,240 @@ mod tests {
             plain.inner.core.set_document(staged);
             report(&format!("{file} NONE"), &plain);
         }
+    }
+
+    /// Five lines, then a body table made by the engine primitive Ctrl+N,T uses, with Hangul
+    /// 2024's widths (3 columns of 13984) and Ctrl+N,T's page split settings, each row labelled
+    /// `rN` in its first cell; the rows in `tall` hold `lines` paragraphs (`rN`, `rN line 2`,
+    /// ...). "end" follows the table. (Ctrl+N,T itself refuses a table taller than a page.)
+    /// Hangul 2024 made the same documents through COM for the 12-13 comparison (`long-table-*`
+    /// fixtures).
+    fn long_table(rows: u16, tall: &[u16], lines: usize) -> Document {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let core = &mut document.inner.core;
+        for line in 1..=5 {
+            core.insert_text_native(0, line - 1, 0, &format!("before {line}")).unwrap();
+            core.split_paragraph_native(0, line - 1, 8, None).unwrap();
+        }
+        let options = TableCreationOptions {
+            column_widths: Some(TableColumnWidths::Absolute(vec![13_984; 3])),
+            ..TableCreationOptions::default()
+        };
+        core.create_table_with_options_native(0, 5, 0, rows, 3, &options).unwrap();
+        let (paragraph, control) = (5, 0);
+        let mut staged = core.document().clone();
+        let Control::Table(table) = &mut staged.sections[0].paragraphs[paragraph].controls[control] else { panic!("no table") };
+        split_at_page_edge_like_hangul(table);
+        staged.sections[0].raw_stream = None;
+        core.set_document(staged);
+        for row in 1..=rows {
+            let cell = usize::from(row - 1) * 3;
+            core.insert_text_in_cell_native(0, paragraph, control, cell, 0, 0, &format!("r{row}")).unwrap();
+            if tall.contains(&row) {
+                for line in 2..=lines {
+                    let previous = if line == 2 { format!("r{row}") } else { format!("r{row} line {}", line - 1) };
+                    core.split_paragraph_in_cell_native(0, paragraph, control, cell, line - 2, previous.len(), None).unwrap();
+                    core.insert_text_in_cell_native(0, paragraph, control, cell, line - 1, 0, &format!("r{row} line {line}")).unwrap();
+                }
+            }
+        }
+        let last = core.document().sections[0].paragraphs.len() - 1;
+        core.insert_text_native(0, last, 0, "end").unwrap();
+        document
+    }
+
+    /// The document with its body tables set to 나누지 않음 without 제목 줄 반복.
+    fn unsplit(document: &Document) -> Document {
+        use ::rhwp::model::table::TablePageBreak;
+        let mut copy = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let mut staged = copy.inner.core.document().clone();
+        for control in staged.sections[0].paragraphs.iter_mut().flat_map(|paragraph| &mut paragraph.controls) {
+            if let Control::Table(table) = control {
+                table.page_break = TablePageBreak::None;
+                table.repeat_header = false;
+                table.raw_table_record_attr &= !0x07;
+            }
+        }
+        staged.sections[0].raw_stream = None;
+        copy.inner.core.set_document(staged);
+        copy
+    }
+
+    /// Checks a long body table's pages against Hangul 2024 (12-13, `CreatePageImage` at 96 DPI):
+    /// `pages` gives each page's first and last row label, `bottoms` the y of the table's last
+    /// line on each page in Hangul's image. Nothing may be painted below the body, the table's
+    /// 283 HWPUNIT bottom outer margin included; continued parts open the top outer margin; the
+    /// first part starts where the unsplit table does.
+    fn assert_hangul_long_table(document: &Document, label: &str, pages: &[(&str, &str)], bottoms: &[f64]) {
+        let section = &document.inner.core.document().sections[0];
+        let body = ::rhwp::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+        let (body_top, body_bottom) = (f64::from(body.top) / 75.0, f64::from(body.bottom) / 75.0);
+        let margin = 283.0 / 75.0;
+        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+        assert_eq!(layout.pages.len(), pages.len(), "{label}");
+        let unsplit_top = unsplit(document).layout(PageRange(0..1)).unwrap().pages[0].tables[0].y;
+        for (index, page) in layout.pages.iter().enumerate() {
+            let labels: Vec<&str> = page.text.iter().map(|run| run.text.trim())
+                .filter(|text| text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit())).collect();
+            assert_eq!((labels.first().copied(), labels.last().copied()), (Some(pages[index].0), Some(pages[index].1)), "{label} page {index}: {labels:?}");
+            let table = page.tables[0];
+            let top = if index == 0 { unsplit_top } else { body_top + margin };
+            assert!((table.y - top).abs() < 0.01, "{label} page {index}: top {} != {top}", table.y);
+            let bottom = table.y + table.height;
+            assert!(bottom + margin <= body_bottom + 0.01, "{label} page {index}: {bottom} + margin below {body_bottom}");
+            assert!((bottom - bottoms[index]).abs() < 1.0, "{label} page {index}: bottom {bottom}, Hangul {}", bottoms[index]);
+            for run in &page.text {
+                assert!(run.bounds.y + run.bounds.height <= body_bottom + 0.01, "{label} page {index}: {run:?}");
+            }
+        }
+        assert!(layout.pages.last().unwrap().text.iter().any(|run| run.text == "end"), "{label}");
+    }
+
+    fn reopened(document: &Document) -> [(DocumentFormat, Document); 2] {
+        FORMATS.map(|format| (format, open_document(&document.encode(format).unwrap()).unwrap()))
+    }
+
+    /// Hangul 2024's Ctrl+N,T table is saved with pageBreak="CELL" repeatHeader="1" and no title
+    /// cell (12-13); Jueony's new body table is the same, live and in HWP and HWPX.
+    #[test]
+    fn new_body_table_splits_at_page_edge_with_repeat_and_no_title_cell() {
+        use ::rhwp::model::table::TablePageBreak;
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        let address = document.insert_table_with_width(at, 3, 3, PageLength(41_952)).unwrap().table;
+        let settings = |document: &Document| {
+            let table = body_table(&document.inner.core, address).unwrap();
+            (table.page_break, table.repeat_header, table.cells.iter().filter(|cell| cell.is_header).count())
+        };
+        assert_eq!(settings(&document), (TablePageBreak::RowBreak, true, 0));
+        for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
+            assert_eq!(settings(&open_document(&bytes).unwrap()), (TablePageBreak::RowBreak, true, 0), "{format:?}");
+        }
+        let hwpx = document.encode(DocumentFormat::Hwpx).unwrap();
+        let section = ::rhwp::parser::hwpx::reader::HwpxReader::open(&hwpx).unwrap().read_file("Contents/section0.xml").unwrap();
+        assert!(section.contains(r#"pageBreak="CELL" repeatHeader="1""#), "{section}");
+        assert!(!section.contains(r#"header="1""#), "{section}");
+    }
+
+    /// 셀 높이를 같게 on a new body table whose rows were set to different heights works as on a
+    /// table that does not split, also with a common height above the rows (the G049 product
+    /// fixture); the engine's content-height plan takes a page-split table with no title cell.
+    #[test]
+    fn new_body_table_rows_equalize_like_an_unsplit_table() {
+        for slack in [0u32, 3000] {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let at = TextPosition { paragraph: FIRST, byte: 0 };
+            let table = document.insert_table_with_width(at, 4, 2, PageLength(24_002)).unwrap().table;
+            for (row, height) in (0..4u16).zip([2900u32, 3200, 5000, 6802]) {
+                let (width, _) = document.table_cell_size(table, (row, 0)).unwrap();
+                document.set_table_cell_size(table, (row, 0), (width, PageLength(height))).unwrap();
+            }
+            let mut staged = document.inner.core.document().clone();
+            if let Control::Table(model) = &mut staged.sections[0].paragraphs[0].controls[table.control] {
+                model.common.height = 2900 + 3200 + 5000 + 6802 + slack;
+                if let Some(raw) = model.raw_ctrl_data.get_mut(16..20) { raw.copy_from_slice(&model.common.height.to_le_bytes()); }
+            }
+            staged.sections[0].raw_stream = None;
+            document.inner.core.set_document(staged);
+            let mut copy = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+            copy.equalize_rows(table, 2, (1, 3)).unwrap_or_else(|error| panic!("slack {slack}: {error:?}"));
+            let heights: Vec<u32> = (1..4u16).map(|row| copy.table_cell_size(table, (row, 0)).unwrap().1.0).collect();
+            // Rows 2-4 share their height as evenly as HWPUNITs allow.
+            assert!(heights.iter().max().unwrap() - heights.iter().min().unwrap() <= 1, "slack {slack}: {heights:?}");
+        }
+    }
+
+    /// The new body table's cells merge and split while it lies on one page, as before it split
+    /// at a page edge; a title row, or a table running over a page, still stays out.
+    #[test]
+    fn new_body_table_cells_merge_and_split_on_one_page_only() {
+        use crate::{TablePageBreak, TablePagination, TableStructureError};
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        let table = document.insert_table_with_width(at, 3, 3, PageLength(24_000)).unwrap().table;
+        for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
+            let mut copy = open_document(&bytes).unwrap();
+            copy.merge_table_cells(table, (0, 0), (1, 1)).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            copy.split_table_cell(table, (0, 0)).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            // 셀 나누기 (the grid split) is checked by the `cell_subdivision` tests, whose seeds
+            // are new body tables; the engine's grid split now takes a repeat with no title cell.
+            let saved = open_document(&copy.encode(format).unwrap()).unwrap();
+            let model = body_table(&saved.inner.core, table).unwrap();
+            assert_eq!((model.page_break, model.repeat_header), (::rhwp::model::table::TablePageBreak::RowBreak, true), "{format:?}");
+
+            // Typing in a merged cell and adding a row below a merged table work as on a table
+            // that does not split.
+            let mut merged = open_document(&bytes).unwrap();
+            merged.merge_table_cells(table, (0, 0), (0, 1)).unwrap();
+            let primary = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            merged.replace_merged_primary_paragraph(primary, "", "가").unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let saved = open_document(&merged.encode(format).unwrap()).unwrap();
+            assert_eq!(saved.merged_primary_paragraph(primary).unwrap(), "가", "{format:?}");
+            // A column added to the table keeps it where the unsplit table stands.
+            let mut widened = open_document(&bytes).unwrap();
+            widened.insert_table_column(table, 0, TableColumnSide::Right).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let mut spanned = open_document(&bytes).unwrap();
+            spanned.merge_table_cells(table, (0, 0), (0, 1)).unwrap();
+            assert_eq!(spanned.edit_span_grid(table, crate::SpanGridEdit::InsertRow { index: 3 }), Ok((4, 3)), "{format:?}");
+            let saved = open_document(&spanned.encode(format).unwrap()).unwrap();
+            assert_eq!(body_table(&saved.inner.core, table).unwrap().row_count, 4, "{format:?}");
+
+            let mut titled = open_document(&bytes).unwrap();
+            titled.set_table_pagination(table, TablePagination { page_break: TablePageBreak::Row, header_rows: 1, repeat_header: true }).unwrap();
+            assert_eq!(titled.merge_table_cells(table, (1, 0), (2, 1)), Err(TableStructureError::UnsupportedContent), "{format:?}");
+        }
+        let mut long = long_table(60, &[], 1);
+        let address = long.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 5 }).unwrap()[0];
+        assert_eq!(long.inner.core.page_count(), 2);
+        assert_eq!(long.merge_table_cells(address, (0, 0), (1, 1)), Err(TableStructureError::UnsupportedContent));
+    }
+
+    /// Hangul 2024 puts rows 1-40 of this 90-row table on page 1, 41-83 on page 2 and 84-90 on
+    /// page 3: a one-line row is 1282 HWPUNITs (cells store only their 282 of padding), and row
+    /// 41 would end 1.9 px above the body bottom but its bottom outer margin would not fit.
+    /// Jueony's own table, live and reopened, and Hangul's saved files lay out the same.
+    #[test]
+    fn long_body_table_splits_rows_like_hangul() {
+        let pages = [("r1", "r40"), ("r41", "r83"), ("r84", "r90")];
+        let bottoms = [990.0, 999.0, 256.0];
+        let document = long_table(90, &[20, 47, 52], 4);
+        assert_hangul_long_table(&document, "own", &pages, &bottoms);
+        for (format, document) in reopened(&document) {
+            assert_hangul_long_table(&document, &format!("own {format:?}"), &pages, &bottoms);
+        }
+        for (name, bytes) in [
+            ("Hangul HWPX", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-90rows.hwpx").as_slice()),
+            ("Hangul HWP", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-90rows.hwp").as_slice()),
+        ] {
+            assert_hangul_long_table(&open_document(bytes).unwrap(), name, &pages, &bottoms);
+        }
+    }
+
+    /// A ten-line row at the page edge: Hangul 2024 splits it by lines, keeping on page 1 as
+    /// many lines as fit with the row's bottom padding and the table's bottom margin, the last
+    /// line's spacing not counted (six lines here, five when a blank line precedes the table).
+    #[test]
+    fn long_body_table_splits_a_tall_row_by_lines_like_hangul() {
+        let pages = [("r1", "r38 line 6"), ("r38 line 7", "r60")];
+        let bottoms = [999.0, 593.0];
+        let document = long_table(60, &[38], 10);
+        assert_hangul_long_table(&document, "own", &pages, &bottoms);
+        for (format, document) in reopened(&document) {
+            assert_hangul_long_table(&document, &format!("own {format:?}"), &pages, &bottoms);
+        }
+        for (name, bytes) in [
+            ("Hangul HWPX", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-row.hwpx").as_slice()),
+            ("Hangul HWP", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-row.hwp").as_slice()),
+        ] {
+            assert_hangul_long_table(&open_document(bytes).unwrap(), name, &pages, &bottoms);
+        }
+        let blank = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-row-after-blank.hwpx")).unwrap();
+        let layout = blank.layout(PageRange(0..2)).unwrap();
+        let last = |page: &crate::Page| page.text.iter().filter(|run| run.text.starts_with("r38")).map(|run| run.text.clone()).last();
+        assert_eq!((last(&layout.pages[0]), layout.pages[1].text.iter().find(|run| run.text.starts_with("r38")).map(|run| run.text.clone())),
+            (Some("r38 line 5".to_owned()), Some("r38 line 6".to_owned())));
+        let table = layout.pages[0].tables[0];
+        assert!((table.y + table.height - 999.0).abs() < 1.0, "{table:?}");
     }
 
     #[test]

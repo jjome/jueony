@@ -1171,7 +1171,9 @@ mod tests {
             let inserted = seed.insert_table_with_width(blank, TextPosition { paragraph, byte: 0 },
                 2, 2, PageLength(24000)).unwrap();
             let table = inserted.table;
-            let baseline = seed.set_table_page_break(inserted.version, table, NoBreak).unwrap();
+            // A new table splits at a page edge with 제목 줄 반복 like Hangul's (12-13); start from neither.
+            let baseline = seed.set_table_pagination(inserted.version, table,
+                TablePagination { page_break: NoBreak, header_rows: 0, repeat_header: false }).unwrap();
             let original = seed.encode_document(baseline, format).unwrap();
             let revised = seed.set_table_page_break(baseline, table, Row).unwrap();
             let revised_bytes = seed.encode_document(revised, format).unwrap();

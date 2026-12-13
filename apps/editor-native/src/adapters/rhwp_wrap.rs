@@ -4599,6 +4599,25 @@ mod tests {
         assert_eq!(engine.rectangle_size(&document, 0, owner), Err(DocumentError::Unsupported));
     }
 
+    /// 표 만들기 (Ctrl+N,T) makes a body table as Hangul 2024 does: it splits at a page edge
+    /// (HWPX "CELL", the engine's row break) with 제목 줄 자동 반복 and no title row, saved too.
+    #[test]
+    fn new_body_table_splits_at_page_edge_with_title_repeat_like_hangul() {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let created = editor.insert_table_with_layout(
+            blank, at, 3, 3, PageLength(41_952), None, crate::TablePlacement::default(),
+        ).unwrap();
+        let expected = crate::TablePagination { page_break: crate::TablePageBreak::Row, header_rows: 0, repeat_header: true };
+        assert_eq!(editor.table_pagination(created.version, created.table), Ok(expected));
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(created.version, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.table_pagination(reopened, created.table), Ok(expected), "{format:?}");
+        }
+    }
+
     /// 그림 글머리표: the page paints the bullet's stored picture as an owner-less picture (a
     /// paragraph head, never selected), in both of Hangul's files; check and plain bullets add none.
     #[test]

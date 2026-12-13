@@ -31,8 +31,13 @@ impl EngineDocument {
         // Its table may break across pages. A field-tail edit stays on a one-page table.
         let vertical = self.opened_format.is_some()
             && self.core.page_count() <= spanning::MAX_COMPARED_PAGES && vertical_primary_shape(table, target);
-        if !simple_table_anchor(&self.core, address) || table.caption.is_some() || table.repeat_header
-            || (table.page_break != TablePageBreak::None && (field_tail || !vertical))
+        // Hangul's Ctrl+N,T table (splits at a page edge, 제목 줄 자동 반복 with no title cell,
+        // 12-13) is edited as one that does not split while its grid lies on one page.
+        let one_page_new_table = || -> Result<bool, EditDocumentError> {
+            Ok(table.page_break == TablePageBreak::RowBreak && complete_grid(&self.core, address, table)?)
+        };
+        if !simple_table_anchor(&self.core, address) || table.caption.is_some()
+            || (table.page_break != TablePageBreak::None && (field_tail || !vertical) && !one_page_new_table()?)
             || table.cells.iter().any(|cell| cell.is_header)
             || !table.zones.is_empty() || table.common.locked || table.common.size_protect
             || table.common.treat_as_char

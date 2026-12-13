@@ -1,0 +1,258 @@
+diff --git a/src/document_core/commands/agent_paragraph_lists.rs b/src/document_core/commands/agent_paragraph_lists.rs
+--- a/src/document_core/commands/agent_paragraph_lists.rs
++++ b/src/document_core/commands/agent_paragraph_lists.rs
+@@ -10,7 +10,7 @@
+         for key in ["numberings","bullets"]{for entry in v[key].as_array_mut().unwrap(){let o=entry.as_object_mut().unwrap();o.remove("raw_data");o.remove("raw_para_heads");o.remove("raw_para_head");o.remove("raw_para_heads_namespaces");o.remove("raw_para_head_namespaces");}}
+         v.to_string()
+     }
+-    fn agent_basic_bullet(&self,id:u16)->bool{id>0&&self.document.doc_info.bullets.get(id as usize-1).is_some_and(|b|b.image_bullet==0&&b.image_data==[0;4]&&b.check_bullet_char==char::from(0))}
++    fn agent_basic_bullet(&self,id:u16)->bool{id>0&&self.document.doc_info.bullets.get(id as usize-1).is_some_and(|b|b.image_bullet==0&&b.image_data==[0;4]&&b.image_id_high==0&&b.check_bullet_char==char::from(0))}
+     // 한글 2024: 8~10수준(level 7~9)은 그 수준을 저장한 번호 정의에서만 쓴다.
+     fn agent_numbering_level(&self,id:u16,level:u8)->bool{id>0&&self.document.doc_info.numberings.get(id as usize-1).is_some_and(|n|n.level(usize::from(level)).is_some())}
+     fn agent_list_token(&self,s:usize,p:usize)->Result<String,HwpError>{
+diff --git a/src/document_core/commands/agent_paragraph_outline.rs b/src/document_core/commands/agent_paragraph_outline.rs
+--- a/src/document_core/commands/agent_paragraph_outline.rs
++++ b/src/document_core/commands/agent_paragraph_outline.rs
+@@ -8,25 +8,28 @@
+         let tabs:serde_json::Value=serde_json::from_str(&self.get_agent_paragraph_tabs_native(s,p)?).map_err(|_|fail("Invalid body source"))?;
+         if tabs["editable"]!=true{return Err(fail("개요 설정은 일반 본문과 기본 탭 원본만 지원합니다."));}
+         let section=&self.document.sections[s];let body=&section.paragraphs[p];let ps=&self.document.doc_info.para_shapes[body.para_shape_id as usize];
+-        if body.numbering_restart.is_some()||ps.para_level>6{return Err(fail("명시적 번호 다시 시작·확장 수준은 읽기 전용입니다."));}
+         let id=section.section_def.outline_numbering_id;
+         let n=self.document.doc_info.numberings.get(id.checked_sub(1).ok_or_else(||fail("저장된 구역 개요 번호 정의가 없습니다."))? as usize).ok_or_else(||fail("구역 개요 번호 참조가 올바르지 않습니다."))?;
++        // [Jueony] 한글 2024 의 개요는 10수준이다. 8~10수준은 개요 번호 정의가 그 수준을 저장할 때만(HWPX paraHead 8~10, HWP 5.1 확장).
++        if body.numbering_restart.is_some()||ps.para_level>6&&n.level(ps.para_level as usize).is_none(){return Err(fail("명시적 번호 다시 시작·확장 수준은 읽기 전용입니다."));}
+         if n.level_formats.iter().any(|f|f.chars().count()>500)||n.heads.iter().any(|h|h.char_shape_id!=u32::MAX&&h.char_shape_id as usize>=self.document.doc_info.char_shapes.len()){return Err(fail("개요 번호 형식과 글자 모양 참조를 확인하세요."));}
+         if ps.head_type==HeadType::Outline{if ps.numbering_id!=0&&ps.numbering_id!=id{return Err(fail("구역과 다른 개요 번호 원본은 읽기 전용입니다."));}}
+         else{let list:serde_json::Value=serde_json::from_str(&self.get_agent_paragraph_list_native(s,p)).map_err(|_|fail("Invalid list source"))?;if list["editable"]!=true{return Err(fail("현재 목록 원본은 개요로 바꿀 수 없습니다."));}}
+         let value=serde_json::json!({"body":tabs,"outlineDefinitionId":id,"numberings":self.document.doc_info.numberings,"bullets":self.document.doc_info.bullets});
+         Ok((blake3::hash(value.to_string().as_bytes()).to_hex().to_string(),id))
+     }
++    /// [Jueony] 개요 번호 정의 `id` 가 저장한 수준 수: 7, 또는 8~10수준을 저장하면 10. 한글처럼 번호 형식이 빈 수준도 센다.
++    fn agent_outline_level_count(&self,id:u16)->usize{self.document.doc_info.numberings.get(usize::from(id).wrapping_sub(1)).map_or(0,|n|(0..10).take_while(|l|n.level(*l).is_some()).count())}
+     pub fn get_agent_paragraph_outline_native(&self,s:usize,p:usize)->String{
+-        match self.agent_outline_token(s,p){Ok((token,id))=>serde_json::json!({"editable":true,"token":token,"definitionId":id,"levelFormats":self.document.doc_info.numberings[id as usize-1].level_formats}),Err(e)=>serde_json::json!({"editable":false,"reason":e.to_string()})}.to_string()
++        match self.agent_outline_token(s,p){Ok((token,id))=>serde_json::json!({"editable":true,"token":token,"definitionId":id,"levelFormats":self.document.doc_info.numberings[id as usize-1].level_formats,"levelCount":self.agent_outline_level_count(id)}),Err(e)=>serde_json::json!({"editable":false,"reason":e.to_string()})}.to_string()
+     }
+     pub fn set_agent_paragraph_outline_native(&mut self,s:usize,p:usize,json:&str)->Result<String,HwpError>{
+         let v:serde_json::Value=serde_json::from_str(json).map_err(|_|fail("Invalid outline command"))?;
+         if !v.as_object().is_some_and(|o|o.len()==3&&o.keys().all(|k|["token","enabled","level"].contains(&k.as_str()))){return Err(fail("Invalid outline fields"));}
+         let (token,id)=self.agent_outline_token(s,p)?;if v["token"].as_str()!=Some(token.as_str()){return Err(fail("문단 원문·서식·개요 번호 정의가 바뀌었습니다."));}
+-        let enabled=v["enabled"].as_bool().ok_or_else(||fail("Invalid outline mode"))?;let level=v["level"].as_u64().filter(|n|*n<=6).ok_or_else(||fail("Invalid outline level"))? as u8;
++        let enabled=v["enabled"].as_bool().ok_or_else(||fail("Invalid outline mode"))?;let level=v["level"].as_u64().filter(|n|*n<=9).ok_or_else(||fail("Invalid outline level"))? as u8;
+         let ps=&self.document.doc_info.para_shapes[self.document.sections[s].paragraphs[p].para_shape_id as usize];
+-        if !enabled&&(level!=0||ps.head_type!=HeadType::Outline)||enabled&&self.document.doc_info.numberings[id as usize-1].level_formats[level as usize].is_empty(){return Err(fail("개요 해제는 현재 개요 문단에서 수준 0으로 요청하고 빈 번호 형식은 적용하지 않습니다."));}
++        if !enabled&&(level!=0||ps.head_type!=HeadType::Outline)||enabled&&self.document.doc_info.numberings[id as usize-1].level(level as usize).is_none(){return Err(fail("개요 해제는 현재 개요 문단에서 수준 0으로 요청하고 개요 번호 정의에 없는 수준은 적용하지 않습니다."));}
+         if enabled&&ps.head_type==HeadType::Outline&&ps.numbering_id==0&&ps.para_level==level{return Err(fail("개요 수준의 변경 내용이 없습니다."));}
+         let before=self.document.clone();let events=self.event_log.len();let head=if enabled{"Outline"}else{"None"};
+         let result=(||{self.apply_para_format_native(s,p,&serde_json::json!({"headType":head,"numberingId":0,"paraLevel":level}).to_string())?;
+diff --git a/src/model/style.rs b/src/model/style.rs
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -584,6 +584,14 @@
+     pub image_data: [u8; 4],
+     /// 체크 글머리표 문자
+     pub check_bullet_char: char,
++    /// [Jueony] 한글 2024 의 25바이트 HWP 레코드에서 그림 정보의 BinItem ID 윗바이트.
++    /// 그림 정보는 대비·밝기·효과(각 1바이트) + BinItem ID(UINT16) 5바이트이고
++    /// `image_data[3]` 이 ID 아랫바이트다(한글이 저장한 ID 257 = `01 01`).
++    pub image_id_high: u8,
++    /// [Jueony] 체크 글머리표가 아닐 때(`check_bullet_char == '\0'`) HWP 레코드가 체크
++    /// 문자 자리에 저장한 값. 한글 2024 는 새 글머리표에 빈칸 U+0020 을, HWPX 에서 읽은
++    /// 글머리표에 0 을 쓴다. `None` 은 빈칸.
++    pub blank_check_char: Option<u16>,
+     /// HWPX `<hh:bullet>` 자식 `<hh:paraHead>`(+`<hh:img>`) 원본 구간 (무손실 splice 용).
+     /// align/useInstWidth/autoIndent/textOffsetType/checkable 등 7수준 필드로 표현
+     /// 못하는 HWPX 전용 속성 보존. [#2790]
+diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
+--- a/src/parser/doc_info.rs
++++ b/src/parser/doc_info.rs
+@@ -926,13 +926,10 @@
+     for byte in &mut image_data {
+         *byte = r.read_u8().unwrap_or(0);
+     }
+-    // 한글 2024 는 이미지 글머리를 그림 정보(밝기·명암·효과 각 1바이트 + BinItem ID UINT16)
+-    // 5바이트로 써서 레코드가 25바이트다. ID 의 윗바이트는 모델에 자리가 없어 건너뛴다
+-    // (바뀌지 않은 레코드는 raw_data 로 그대로 저장된다).
++    // 한글 2024 는 이미지 글머리를 그림 정보(대비·밝기·효과 각 1바이트 + BinItem ID UINT16)
++    // 5바이트로 써서 레코드가 25바이트다. ID 의 윗바이트는 `image_id_high` 에 둔다.
+     let hangul_record = data.len() >= 25;
+-    if hangul_record {
+-        let _ = r.read_u8();
+-    }
++    let image_id_high = if hangul_record { r.read_u8().unwrap_or(0) } else { 0 };
+ 
+     // 체크 글머리표 문자 (WCHAR, 2바이트). 25바이트 레코드에서 한글은 체크 글머리표가
+     // 아닐 때 빈칸(U+0020)을 쓰고 HWPX 에는 checkedChar 를 쓰지 않는다 → 없음('\0').
+@@ -942,6 +939,9 @@
+     } else {
+         char::from_u32(check_char_u16 as u32).unwrap_or('\0')
+     };
++    // 체크 글머리표가 아니면 그 자리에 저장된 값을 그대로 다시 쓴다(빈칸이 기본이라 `None`).
++    let blank_check_char = (check_bullet_char == '\0').then_some(check_char_u16)
++        .filter(|stored| *stored != 0x0020);
+ 
+     Ok(Bullet {
+         raw_data: None,
+@@ -953,6 +953,8 @@
+         image_bullet,
+         image_data,
+         check_bullet_char,
++        image_id_high,
++        blank_check_char,
+         raw_para_head: None,
+         raw_para_head_namespaces: None,
+     })
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -2100,6 +2100,9 @@
+     raw_namespaces: &super::raw_namespace::Contexts,
+ ) -> Result<Bullet, HwpxError> {
+     let mut bullet = Bullet::default();
++    // [Jueony] HWPX 에서 읽은 글머리표를 HWP 로 저장할 때 한글 2024 는 체크 문자 자리에 0 을
++    // 쓴다(새 글머리표의 빈칸 U+0020 과 다르다). `checkedChar` 가 있으면 그 문자를 쓴다.
++    bullet.blank_check_char = Some(0);
+     bullet.raw_para_head_namespaces = raw_namespaces.get(&(reader.buffer_position() as usize)).cloned();
+ 
+     for attr in e.attributes().flatten() {
+@@ -2201,6 +2204,12 @@
+             b"charPrIDRef" => bullet.char_shape_id = parse_u32(&attr),
+             b"widthAdjust" => bullet.width_adjust = parse_i16(&attr),
+             b"textOffset" => bullet.text_distance = parse_i16(&attr),
++            // [Jueony] 체크 글머리표: 한글 2024 는 HWP 글머리표 속성의 bit5 로 저장한다(□/☑ 글머리표
++            // 0x28 = 자동 내어 쓰기 + bit5). 번호 머리에서는 이 자리가 번호 형식이라 글머리표만.
++            b"checkable" => {
++                let on = matches!(attr_str(&attr).as_str(), "1" | "true");
++                bullet.attr = if on { bullet.attr | 1 << 5 } else { bullet.attr & !(1 << 5) };
++            }
+             key => bullet.attr = apply_para_head_attr_bit(bullet.attr, key, &attr_str(&attr)),
+         }
+     }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4388,6 +4388,7 @@
+     body_page_border_outset, border_line_visual_span, border_width_to_px, create_border_line_nodes,
+ };
+ pub use paragraph_layout::map_pua_bullet_char;
++pub use paragraph_layout::is_symbol_font_family;
+ // para_relative_float_table_lead 는 통합 테스트(tests/issue_6697_square_float_lead.rs)
+ // 에서 어울림 wrap 리드 계약을 직접 검증한다.
+ pub use table_layout::para_relative_float_table_lead;
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -615,6 +615,29 @@
+     ))
+ }
+ 
++/// [Jueony] 기호 글꼴의 PUA(U+F020~U+F0FF)에 둔 글머리표 문자. 한글 2024 는 이 글머리표를
++/// 기호 글꼴의 글자로 그린다 — 기본 글머리표 U+F06C 는 Wingdings 의 검은 원이다. 글머리표가
++/// 아니거나 다른 문자면 `None`(표준 문자로 바꾼 [`bullet_marker_text`] 를 그대로 그린다).
++fn symbol_bullet_char(styles: &ResolvedStyleSet, para_style_id: u16) -> Option<char> {
++    let para_style = styles.para_styles.get(usize::from(para_style_id))?;
++    if para_style.head_type != HeadType::Bullet {
++        return None;
++    }
++    let bullet = styles.bullets.get(usize::from(para_style.numbering_id).checked_sub(1)?)?;
++    (0xF020..=0xF0FF).contains(&(bullet.bullet_char as u32)).then_some(bullet.bullet_char)
++}
++
++/// [Jueony] 기호 글꼴 이름(Wingdings 1~3, Webdings, Symbol)인지.
++pub fn is_symbol_font_family(family: &str) -> bool {
++    let name = family.trim().trim_matches(|c| c == '\'' || c == '"').to_ascii_lowercase();
++    name.starts_with("wingdings") || name == "webdings" || name == "symbol"
++}
++
++/// 기호 글머리표를 그릴 글꼴: 머리 모양의 글자 모양이 기호 글꼴이면 그 글꼴, 아니면 Wingdings.
++fn symbol_marker_family(current: &str) -> String {
++    if is_symbol_font_family(current) { current.to_owned() } else { "Wingdings".to_owned() }
++}
++
+ /// 번호·개요 문단의 번호 문자열과 그 수준의 문단 머리 속성. 계수기를 한 칸 진행한다.
+ ///
+ /// 배치의 계수기 경로와 문서 순서 사전 계산([`assign_numbering_markers`])이 같은 규칙을
+@@ -6653,16 +6676,24 @@
+                     composed.numbering_text.as_ref(),
+                     marker_geometry.filter(|g| g.marker_visible),
+                 ) {
+-                    let num_style =
++                    let mut num_style =
+                         marker_char_style(styles, *head, num_text).unwrap_or_else(|| {
+                             numbering_marker_text_style(styles, para, comp_line.runs.first())
+                         });
+                     let num_width = estimate_text_width(num_text, &num_style);
++                    // [Jueony] 기호 글꼴 PUA 글머리표는 한글처럼 그 글꼴의 글자로 그린다.
++                    let num_text = match symbol_bullet_char(styles, composed.para_style_id) {
++                        Some(symbol) => {
++                            num_style.font_family = symbol_marker_family(&num_style.font_family);
++                            symbol.to_string()
++                        }
++                        None => num_text.clone(),
++                    };
+                     let num_id = tree.next_id();
+                     let num_node = RenderNode::new(
+                         num_id,
+                         RenderNodeType::TextRun(TextRunNode {
+-                            text: num_text.clone(),
++                            text: num_text,
+                             style: num_style,
+                             char_shape_id: None,
+                             para_shape_id: Some(composed.para_style_id),
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -3315,7 +3315,11 @@
+         // [Task #509] 한컴은 폰트 지정과 상관없이 PUA 를 자체 처리. 지정 폰트에 글리프
+         // 부재 시 한컴 내부 매핑이 발행. rhwp 도 동일 동작 모방 — 일반 텍스트도 PUA
+         // 변환 적용 (PR #251 정합). 매핑 표는 한컴 PDF 정답지 기준.
+-        let text = &expand_pua_render_text(&text);
++        // [Jueony] 기호 글꼴(Wingdings·Symbol 등)로 지정된 기호 PUA(U+F020~U+F0FF)는 그 글꼴에
++        // 글리프가 있으므로 한글처럼 그 글꼴의 글자로 그린다(기본 글머리표 U+F06C).
++        let symbol_run = super::layout::is_symbol_font_family(&style.font_family)
++            && text.chars().all(|c| (0xF020..=0xF0FF).contains(&(c as u32)));
++        let text = &if symbol_run { text.clone() } else { expand_pua_render_text(&text) };
+         // [Task #528] Hanyang-PUA 옛한글 → KS X 1026-1:2007 자모 시퀀스.
+         // 한/글 2010 이전 옛한글 PUA 인코딩을 표준 자모로 변환 (KTUG 매핑).
+         let text = &expand_pua_old_hangul(text);
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -755,15 +755,19 @@
+     w.write_i32(bullet.image_bullet).unwrap();
+ 
+     // 이미지 글머리 데이터: 한글 2024 와 같이 그림 정보 5바이트(밝기·명암·효과 + BinItem
+-    // ID UINT16)로 쓴다. 모델의 4바이트 뒤에 ID 윗바이트 0.
++    // ID UINT16)로 쓴다. 모델의 4바이트 뒤에 ID 윗바이트.
+     for &byte in &bullet.image_data {
+         w.write_u8(byte).unwrap();
+     }
+-    w.write_u8(0).unwrap();
++    w.write_u8(bullet.image_id_high).unwrap();
+ 
+-    // 체크 글머리표 문자 (WCHAR). 체크 글머리표가 아니면 한글처럼 빈칸(U+0020).
+-    let check = if bullet.check_bullet_char == '\0' { ' ' } else { bullet.check_bullet_char };
+-    w.write_u16(char_to_wchar(check)).unwrap();
++    // 체크 글머리표 문자 (WCHAR). 체크 글머리표가 아니면 읽은 레코드의 값을, 새 글머리표는
++    // 한글처럼 빈칸(U+0020)을 쓴다.
++    let check = match bullet.check_bullet_char {
++        '\0' => bullet.blank_check_char.unwrap_or(0x0020),
++        other => char_to_wchar(other),
++    };
++    w.write_u16(check).unwrap();
+ 
+     w.into_bytes()
+ }
+diff --git a/src/serializer/doc_info/tests.rs b/src/serializer/doc_info/tests.rs
+--- a/src/serializer/doc_info/tests.rs
++++ b/src/serializer/doc_info/tests.rs
+@@ -806,6 +806,8 @@
+         image_bullet: 0,
+         image_data: [0; 4],
+         check_bullet_char: '\0',
++        image_id_high: 0,
++        blank_check_char: None,
+         raw_para_head: None,
+         raw_para_head_namespaces: None,
+     };

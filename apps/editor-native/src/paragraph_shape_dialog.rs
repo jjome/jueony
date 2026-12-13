@@ -310,13 +310,13 @@ pub(crate) fn edit_paragraph_shape(
 thread_local! {
     /// The caret paragraph's 개요 수준 and the levels its definition supports, while 문단 종류 can
     /// be changed here.
-    static OUTLINE_OFFER: Cell<Option<(Option<u8>, [bool; 7])>> = const { Cell::new(None) };
+    static OUTLINE_OFFER: Cell<Option<(Option<u8>, [bool; 10])>> = const { Cell::new(None) };
     /// What 설정 chose for 문단 종류, when it differs from the paragraph's own.
     static OUTLINE_CHOICE: Cell<Option<Option<u8>>> = const { Cell::new(None) };
 }
 
 /// Lets the next 문단 모양 change 없음 / 개요 문단 and 수준; `None` keeps them greyed.
-pub(crate) fn offer_outline(offer: Option<(Option<u8>, [bool; 7])>) {
+pub(crate) fn offer_outline(offer: Option<(Option<u8>, [bool; 10])>) {
     OUTLINE_OFFER.with(|cell| cell.set(offer));
     OUTLINE_CHOICE.with(|cell| cell.set(None));
 }
@@ -344,7 +344,7 @@ fn store_outline_choice(window: HWND) -> Result<(), &'static str> {
         None
     } else if checked(window, KIND_FIRST + 1) {
         match hd::combo_selection(window, LEVEL) {
-            Some(level) if level < 7 && supported[level] => Some(level as u8),
+            Some(level) if level < 10 && supported[level] => Some(level as u8),
             _ => return Err("이 구역의 개요 정의가 지원하지 않는 수준입니다. 다른 수준을 고르세요."),
         }
     } else {
@@ -444,9 +444,9 @@ fn show_options(window: HWND, options: Option<ParagraphOptions>) {
     });
     let kind = u16::from(shown.kind.min(3));
     let _ = unsafe { CheckRadioButton(window, i32::from(KIND_FIRST), i32::from(KIND_FIRST + 3), i32::from(KIND_FIRST + kind)) };
-    let levels: Vec<String> = (1..=7).map(|level| format!("{level} 수준")).collect();
+    let levels: Vec<String> = (1..=10).map(|level| format!("{level} 수준")).collect();
     let levels: Vec<&str> = levels.iter().map(String::as_str).collect();
-    hd::fill_combo(window, LEVEL, &levels, usize::from(shown.level.min(6)));
+    hd::fill_combo(window, LEVEL, &levels, usize::from(shown.level.min(9)));
     hd::fill_combo(window, VERTICAL_ALIGN, &VERTICAL_ALIGNMENTS, usize::from(shown.vertical_align.min(3)));
     for (id, on) in OPTION_CHECKS.into_iter().zip(option_flags(&shown)) {
         set_check(window, id, on);

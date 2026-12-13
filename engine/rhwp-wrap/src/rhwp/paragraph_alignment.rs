@@ -622,14 +622,12 @@ impl EngineDocument {
         let token = state["token"].as_str().ok_or(EditDocumentError::UnsupportedContent)?;
         let definition_id = state["definitionId"].as_u64().and_then(|id| u16::try_from(id).ok())
             .ok_or(EditDocumentError::EditFailed)?;
-        let formats = state["levelFormats"].as_array().filter(|formats| formats.len() >= 7)
+        // Hangul 2024 steps 개요 through every level the definition stores, ten with its
+        // extension, whatever the level's number format (levels 9 and 10 of its default 개요 are
+        // empty).
+        let count = state["levelCount"].as_u64().filter(|count| (7..=10).contains(count))
             .ok_or(EditDocumentError::EditFailed)?;
-        let mut available_levels = 0;
-        for (index, format) in formats.iter().take(7).enumerate() {
-            if !format.as_str().ok_or(EditDocumentError::EditFailed)?.is_empty() {
-                available_levels |= 1 << index;
-            }
-        }
+        let available_levels = (1_u16 << count) - 1;
         Ok((ParagraphOutline { definition_id, level, available_levels }, token.to_owned()))
     }
 
@@ -645,12 +643,8 @@ impl EngineDocument {
             let definition = definition_id.checked_sub(1)
                 .and_then(|index| document.doc_info.numberings.get(usize::from(index)))
                 .ok_or(EditDocumentError::UnsupportedContent)?;
-            let mut available_levels = 0;
-            for (index, format) in definition.level_formats.iter().take(7).enumerate() {
-                if !format.is_empty() {
-                    available_levels |= 1 << index;
-                }
-            }
+            let count = (0..10).take_while(|level| definition.level(*level).is_some()).count();
+            let available_levels = (1_u16 << count) - 1;
             return Ok(ParagraphOutline { definition_id, level: None, available_levels });
         }
         self.paragraph_outline_state(target).map(|(outline, _)| outline)
@@ -774,7 +768,7 @@ impl EngineDocument {
         let resources = &self.core.document().doc_info;
         let bullet = id.checked_sub(1).and_then(|index| resources.bullets.get(usize::from(index)))
             .ok_or(EditDocumentError::InvalidRange)?;
-        if bullet.image_bullet != 0 || bullet.image_data != [0; 4] || bullet.check_bullet_char != '\0'
+        if bullet.image_bullet != 0 || bullet.image_data != [0; 4] || bullet.image_id_high != 0 || bullet.check_bullet_char != '\0'
             || (bullet.char_shape_id != u32::MAX && bullet.char_shape_id as usize >= resources.char_shapes.len())
         {
             return Err(EditDocumentError::UnsupportedContent);
@@ -4669,7 +4663,13 @@ mod tests {
         for format in FORMATS {
             let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
             let id = doc.create_basic_bullet(BODY, Bullet::HANGUL_DEFAULT_CHAR).unwrap();
-            assert!(doc.core.render_page_svg_native(0).unwrap().contains('●'), "{format:?}: drawn as a filled circle");
+            // Drawn as Hangul draws it: the Wingdings character, not a ● from the text font.
+            let svg = doc.core.render_page_svg_native(0).unwrap();
+            assert!(svg.contains('\u{F06C}') && svg.contains("Wingdings") && !svg.contains('●'), "{format:?}: {svg}");
+            let page = &doc.layout(crate::PageRange(0..1)).unwrap().pages[0];
+            assert!(page.text.iter().any(|run| run.text == "\u{F06C}" && run.font_family == "Wingdings"),
+                "{format:?}: the view draws the bullet in Wingdings");
+            assert_eq!(crate::readable_bullet_char(Bullet::HANGUL_DEFAULT_CHAR), '●', "dialogs read it as a filled circle");
             let bytes = doc.encode(format).unwrap();
             let saved = EngineDocument::open(&bytes).unwrap();
             assert_eq!(saved.body_paragraph_bullet(BODY), Ok(Some(id)), "{format:?}");
@@ -4683,6 +4683,135 @@ mod tests {
             } else {
                 assert_eq!(saved_hwp_record(&saved, HWPTAG_BULLET, usize::from(id - 1)), HANGUL_DEFAULT_BULLET_RECORD);
             }
+        }
+    }
+
+    #[test]
+    fn hangul_default_bullet_prints_in_wingdings() {
+        let mut doc = EngineDocument::create(NewDocument::default()).unwrap();
+        doc.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "가나다").unwrap();
+        doc.create_basic_bullet(BODY, Bullet::HANGUL_DEFAULT_CHAR).unwrap();
+        let pdf = doc.export_print_pdf(crate::PageRange(0..1), 0).unwrap();
+        assert!(pdf.windows(b"Wingdings".len()).any(|window| window == b"Wingdings"), "the print embeds Wingdings");
+    }
+
+    /// The bullet records 한글 2024 saved (an HWPX it was given, resaved as HWP 12-13): an image
+    /// bullet whose picture is BinData 257 (ID bytes `01 01`, contrast 20, brightness 10), a check
+    /// bullet (Wingdings □ U+F06F, checked ☑ U+F0FE) and a plain one, whose check character Hangul
+    /// writes as 0 after reading HWPX.
+    const HANGUL_IMAGE_BULLET_RECORD: [u8; 25] = [
+        0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x6c, 0xf0,
+        0x01, 0x00, 0x00, 0x00, 0x14, 0x0a, 0x00, 0x01, 0x01, 0x00, 0x00,
+    ];
+    const HANGUL_CHECK_BULLET_RECORD: [u8; 25] = [
+        0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x6f, 0xf0,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfe, 0xf0,
+    ];
+    const HANGUL_PLAIN_BULLET_RECORD: [u8; 25] = [
+        0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x6c, 0xf0,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+
+    #[test]
+    fn image_and_check_bullets_keep_hangul_records_through_edits() {
+        use ::rhwp::parser::tags::HWPTAG_BULLET;
+        let original = EngineDocument::open(include_bytes!("../../tests/fixtures/hangul-image-check-bullets.hwp")).unwrap();
+        let records = [HANGUL_IMAGE_BULLET_RECORD, HANGUL_CHECK_BULLET_RECORD, HANGUL_PLAIN_BULLET_RECORD];
+        for (index, record) in records.iter().enumerate() {
+            assert_eq!(saved_hwp_record(&original, HWPTAG_BULLET, index), record, "the fixture is Hangul's record {index}");
+        }
+        let bullets = &original.core.document().doc_info.bullets;
+        assert_eq!((bullets[0].image_bullet, bullets[0].image_data, bullets[0].image_id_high), (1, [20, 10, 0, 1], 1));
+        assert_eq!((bullets[1].bullet_char, bullets[1].check_bullet_char), ('\u{F06F}', '\u{F0FE}'));
+        assert_eq!((bullets[2].check_bullet_char, bullets[2].blank_check_char), ('\0', Some(0)));
+        // An edit that rebuilds DocInfo (the plain bullet's paragraph loses its bullet) writes
+        // every bullet record back as Hangul stored it.
+        let mut edited = EngineDocument::open(include_bytes!("../../tests/fixtures/hangul-image-check-bullets.hwp")).unwrap();
+        let plain = BodyParagraph { paragraph: 2, ..BODY };
+        assert!(edited.set_body_paragraph_bullet(plain, None).unwrap().changed);
+        edited.core.document_mut().doc_info.raw_stream_dirty = true;
+        let saved = EngineDocument::open(&edited.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        assert_eq!(saved.body_paragraph_bullet(plain), Ok(None), "the edit was saved");
+        for (index, record) in records.iter().enumerate() {
+            assert_eq!(saved_hwp_record(&saved, HWPTAG_BULLET, index), record, "bullet {index} after the edit");
+        }
+        // Image and check bullets stay out of the basic bullet commands.
+        assert_eq!(saved.paragraph_bullet_declarations(), [(3, '\u{F06C}')]);
+        // Hangul's HWPX keeps the picture reference and the checked character through the edit.
+        let mut hwpx_doc = EngineDocument::open(include_bytes!("../../tests/fixtures/hangul-image-check-bullets.hwpx")).unwrap();
+        assert!(hwpx_doc.set_body_paragraph_bullet(plain, None).unwrap().changed);
+        let header = hwpx_header(&hwpx_doc.encode(DocumentFormat::Hwpx).unwrap());
+        assert!(header.contains("checkedChar=\"\u{F0FE}\"")
+            && header.contains("<hc:img binaryItemIDRef=\"image1\" bright=\"10\" contrast=\"20\" effect=\"REAL_PIC\" alpha=\"0\"/>"), "{header}");
+        // Hangul's own HWPX: a bullet read from HWPX is written to HWP with check character 0, and a
+        // check bullet with its checked character, as Hangul writes them.
+        let from_hwpx = EngineDocument::open(include_bytes!("../../tests/fixtures/hangul-image-check-bullets.hwpx")).unwrap();
+        let converted = EngineDocument::open(&from_hwpx.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        assert_eq!(saved_hwp_record(&converted, HWPTAG_BULLET, 1), HANGUL_CHECK_BULLET_RECORD);
+        assert_eq!(saved_hwp_record(&converted, HWPTAG_BULLET, 2), HANGUL_PLAIN_BULLET_RECORD);
+    }
+
+    /// The `hh:heading` 한글 2024 wrote for a 개요 paragraph at level 9 (eight Ctrl+Num + after 개요
+    /// 적용, saved as HWPX 12-13): a 2016 paragraph `hp:switch`, NONE as the fallback.
+    const HANGUL_OUTLINE_LEVEL9_HEADING: &str = "<hp:switch><hp:case hp:required-namespace=\"http://www.hancom.co.kr/hwpml/2016/paragraph\">\
+        <hh:heading type=\"OUTLINE\" idRef=\"0\" level=\"8\"/></hp:case><hp:default>\
+        <hh:heading type=\"NONE\" idRef=\"0\" level=\"0\"/></hp:default></hp:switch>";
+
+    #[test]
+    fn outline_levels_eight_to_ten_step_and_store_as_hangul_does() {
+        use ::rhwp::parser::tags::HWPTAG_PARA_SHAPE;
+        // Hangul's own files: an 개요 paragraph at level 9 reads as level 9 (0-based 8) of a
+        // ten-level 개요, whose levels 9 and 10 have no number.
+        for bytes in [
+            &include_bytes!("../../tests/fixtures/hangul-outline-level9.hwp")[..],
+            &include_bytes!("../../tests/fixtures/hangul-outline-level9.hwpx")[..],
+        ] {
+            let hangul = EngineDocument::open(bytes).unwrap();
+            let outline = hangul.body_paragraph_outline(BODY).unwrap();
+            assert_eq!((outline.level, outline.level_count()), (Some(8), 10));
+            assert!(outline.supports_level(9) && !outline.supports_level(10));
+        }
+        let hangul_hwp = EngineDocument::open(include_bytes!("../../tests/fixtures/hangul-outline-level9.hwp")).unwrap();
+        let hangul_shape = hangul_hwp.core.document().sections[0].paragraphs[0].para_shape_id;
+        let hangul_record = saved_hwp_record(&hangul_hwp, HWPTAG_PARA_SHAPE, usize::from(hangul_shape));
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "가나다").unwrap();
+        for format in FORMATS {
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            assert_eq!(doc.body_paragraph_outline(BODY).unwrap().level_count(), 10, "{format:?}: new documents have Hangul's ten-level 개요");
+            assert!(doc.set_body_paragraph_outline(BODY, Some(0)).unwrap().changed);
+            for level in 1..=9 {
+                assert!(doc.set_body_paragraph_outline(BODY, Some(level)).unwrap().changed, "{format:?} {level}");
+                assert_eq!(doc.body_paragraph_outline(BODY).unwrap().level, Some(level));
+            }
+            assert_eq!(doc.set_body_paragraph_outline(BODY, Some(10)), Err(EditDocumentError::InvalidRange), "ten levels");
+            // Level 8 is ㉮ in Hangul's default 개요; levels 9 and 10 draw no number.
+            doc.set_body_paragraph_outline(BODY, Some(7)).unwrap();
+            assert!(doc.core.render_page_svg_native(0).unwrap().contains('㉮'), "{format:?}: level 8 draws ㉮");
+            doc.set_body_paragraph_outline(BODY, Some(8)).unwrap();
+            assert!(!doc.core.render_page_svg_native(0).unwrap().contains('㉮'));
+            let bytes = doc.encode(format).unwrap();
+            let saved = EngineDocument::open(&bytes).unwrap();
+            assert_eq!(saved.body_paragraph_outline(BODY).unwrap().level, Some(8), "{format:?}");
+            if format == DocumentFormat::Hwpx {
+                assert!(hwpx_header(&bytes).contains(HANGUL_OUTLINE_LEVEL9_HEADING), "{format:?}: Hangul's switch");
+            } else {
+                // As Hangul stores it: 개요 in the head bits, the level bits full at 6, the level
+                // itself in the record's last four bytes.
+                let shape = saved.core.document().sections[0].paragraphs[0].para_shape_id;
+                let record = saved_hwp_record(&saved, HWPTAG_PARA_SHAPE, usize::from(shape));
+                let bits = |record: &[u8]| {
+                    let attr1 = u32::from_le_bytes(record[0..4].try_into().unwrap());
+                    ((attr1 >> 23) & 3, (attr1 >> 25) & 7, record[record.len() - 4..].to_vec())
+                };
+                assert_eq!(bits(&record), (1, 6, vec![8, 0, 0, 0]));
+                assert_eq!(bits(&record), bits(&hangul_record), "the bits Hangul wrote");
+            }
+            // Back up from the tenth level, and off.
+            let mut back = EngineDocument::open(&bytes).unwrap();
+            assert!(back.set_body_paragraph_outline(BODY, Some(9)).unwrap().changed);
+            assert!(back.set_body_paragraph_outline(BODY, Some(6)).unwrap().changed);
+            assert!(back.set_body_paragraph_outline(BODY, None).unwrap().changed);
         }
     }
 
@@ -4957,7 +5086,7 @@ mod tests {
             let mut doc = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
             let before = doc.body_paragraph_outline(BODY).unwrap();
             assert_eq!(before, initial);
-            assert_eq!(doc.set_body_paragraph_outline(BODY, Some(7)), Err(EditDocumentError::InvalidRange));
+            assert_eq!(doc.set_body_paragraph_outline(BODY, Some(10)), Err(EditDocumentError::InvalidRange), "ten levels");
             assert!(doc.set_body_paragraph_outline(BODY, Some(1)).unwrap().changed);
             assert!(!doc.set_body_paragraph_outline(BODY, Some(1)).unwrap().changed);
             let mut again = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();

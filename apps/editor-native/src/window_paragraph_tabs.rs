@@ -219,17 +219,10 @@ impl WindowState {
         let Ok((paragraph, outline)) = target else {
             return self.set_notice(hwnd, "유효한 구역 개요 정의를 가진 일반 본문 문단을 확인하세요.");
         };
-        let level = match (step, outline.level) {
-            (0, Some(_)) => None,
-            (0, None) => match (0..7).find(|&level| outline.supports_level(level)) {
-                Some(level) => Some(level),
-                None => return self.set_notice(hwnd, "이 구역의 개요 정의에는 쓸 수 있는 수준이 없습니다."),
-            },
-            (_, None) => return self.set_notice(hwnd, "개요나 문단 번호가 있는 문단이 아닙니다. 개요 적용/해제를 먼저 고르세요."),
-            (step, Some(level)) => match u8::try_from(i16::from(level) + i16::from(step)) {
-                Ok(next) if next < 7 && outline.supports_level(next) => Some(next),
-                _ => return self.set_notice(hwnd, "더 바꿀 개요 수준이 없습니다."),
-            },
+        // Hangul 2024 steps 개요 to the tenth level when the definition stores ten.
+        let level = match crate::preview::stepped_outline_level(outline, step) {
+            Ok(level) => level,
+            Err(message) => return self.set_notice(hwnd, message),
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let outcome = std::cell::Cell::new(None);
@@ -290,7 +283,7 @@ impl WindowState {
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let initial = outline.level.map_or(0, |level| level + 1).to_string();
-        let levels: Vec<_> = (0..7).filter(|&level| outline.supports_level(level))
+        let levels: Vec<_> = (0..10).filter(|&level| outline.supports_level(level))
             .map(|level| (level + 1).to_string()).collect();
         let label = format!("구역 개요 {} · 지원 수준 {} · 해제 0", outline.definition_id, levels.join(", "));
         self.file_prompt.set(true);

@@ -551,6 +551,11 @@ fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
 }
 
 /// 금칙 문자 사용자 설정 for layout on this thread (see [`crate::set_line_break_forbidden`]).
+/// See [`crate::readable_bullet_char`].
+pub(crate) fn readable_bullet_char(mark: char) -> char {
+    rhwp_wrap::readable_bullet_char(mark)
+}
+
 pub(crate) fn set_line_break_forbidden(lists: Option<(&str, &str)>) {
     rhwp_wrap::Document::set_line_break_forbidden(lists);
 }
@@ -1506,8 +1511,8 @@ impl DocumentEngine for RhwpWrap {
 
     fn paragraph_outline(&self, document: &Document, paragraph: Paragraph) -> Result<crate::ParagraphOutline, DocumentError> {
         let outline = document.body_paragraph_outline(body_paragraph(paragraph)).map_err(edit_error)?;
-        let available_levels = (0..7).filter(|&level| outline.supports_level(level))
-            .fold(0_u8, |mask, level| mask | (1 << level));
+        let available_levels = (0..10).filter(|&level| outline.supports_level(level))
+            .fold(0_u16, |mask, level| mask | (1 << level));
         Ok(crate::ParagraphOutline::new(outline.definition_id, outline.level, available_levels))
     }
 

@@ -243,7 +243,7 @@ impl EngineDocument {
         // its asset and rewrote its stored HWPX XML; any other picture bullet
         // has a negative image ID there and is refused.
         let picture = bullet.image_bullet > 0;
-        if bullet.image_bullet < 0 || (!picture && bullet.image_data != [0; 4])
+        if bullet.image_bullet < 0 || (!picture && (bullet.image_data != [0; 4] || bullet.image_id_high != 0))
             || (picture && (formats != (DocumentFormat::Hwpx, DocumentFormat::Hwpx) || bullet.raw_para_head.is_none()))
             || (bullet.char_shape_id != u32::MAX && bullet.char_shape_id as usize >= from.char_shapes.len())
         {
@@ -276,7 +276,7 @@ impl EngineDocument {
                 && if picture {
                     candidate.raw_para_head == bullet.raw_para_head
                 } else {
-                    candidate.image_bullet == 0 && candidate.image_data == [0; 4]
+                    candidate.image_bullet == 0 && candidate.image_data == [0; 4] && candidate.image_id_high == 0
                 }
         }) {
             return u16::try_from(index + 1).map_err(|_| unsupported);
@@ -574,7 +574,7 @@ fn numbering_fingerprint(definition: &Numbering) -> [u8; 32] {
 
 fn bullet_fingerprint(bullet: &Bullet) -> [u8; 32] {
     record_digest(&(
-        bullet.bullet_char, bullet.char_shape_id, bullet.image_bullet, bullet.image_data, bullet.check_bullet_char,
+        bullet.bullet_char, bullet.char_shape_id, bullet.image_bullet, bullet.image_data, bullet.image_id_high, bullet.check_bullet_char,
         bullet.attr, bullet.width_adjust, bullet.text_distance,
     ))
 }

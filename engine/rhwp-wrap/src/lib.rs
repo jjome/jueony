@@ -614,13 +614,29 @@ pub struct BasicNumbering {
 pub struct ParagraphOutline {
     pub definition_id: u16,
     pub level: Option<u8>,
-    available_levels: u8,
+    available_levels: u16,
 }
 
 impl ParagraphOutline {
+    /// Hangul 2024's 개요 has ten levels: the first seven always, the eighth to tenth when the
+    /// section's outline definition stores them (HWPX `paraHead` 8-10, the HWP 5.1 extension).
+    /// A level whose number format is empty is still a level, as in Hangul (its default 개요
+    /// draws nothing at levels 9 and 10).
     pub fn supports_level(self, level: u8) -> bool {
-        level < 7 && self.available_levels & (1 << level) != 0
+        level < 10 && self.available_levels & (1 << level) != 0
     }
+
+    /// How many levels the outline definition stores (7, or 10 with Hangul 2024's extension).
+    pub fn level_count(self) -> u8 {
+        (0..10).take_while(|level| self.supports_level(*level)).count() as u8
+    }
+}
+
+/// The standard character a bullet stored as a symbol-font private-use character (Wingdings
+/// U+F020-U+F0FF, like Hangul's default bullet U+F06C) reads as where the symbol font is not
+/// used: dialogs and menus. The document view and printing draw it in its symbol font.
+pub fn readable_bullet_char(mark: char) -> char {
+    ::rhwp::renderer::layout::map_pua_bullet_char(mark)
 }
 
 /// The pages to which a stored header or footer declaration applies.

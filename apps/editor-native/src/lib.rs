@@ -172,6 +172,12 @@ pub use model::{
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
 pub use model::{MergedTableEdit, NestedTableFill};
+/// The standard character a bullet stored as a Wingdings or Symbol private-use character (Hangul's
+/// default bullet U+F06C) reads as in dialogs and menus (●); the document draws it in its font.
+pub fn readable_bullet_char(mark: char) -> char {
+    adapters::readable_bullet_char(mark)
+}
+
 /// Whether the edit adds or removes one trailing ASCII letter.
 pub fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
     adapters::RhwpWrap::is_nested_caption_end_change(source, replacement)

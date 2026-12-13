@@ -376,16 +376,16 @@ pub enum BulletChoice {
 pub struct ParagraphOutline {
     pub definition_id: u16,
     pub level: Option<u8>,
-    available_levels: u8,
+    available_levels: u16,
 }
 
 impl ParagraphOutline {
-    pub(crate) fn new(definition_id: u16, level: Option<u8>, available_levels: u8) -> Self {
+    pub(crate) fn new(definition_id: u16, level: Option<u8>, available_levels: u16) -> Self {
         Self { definition_id, level, available_levels }
     }
 
     pub fn supports_level(self, level: u8) -> bool {
-        level < 7 && self.available_levels & (1 << level) != 0
+        level < 10 && self.available_levels & (1 << level) != 0
     }
 }
 

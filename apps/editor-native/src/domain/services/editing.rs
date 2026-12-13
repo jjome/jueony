@@ -1781,24 +1781,26 @@ impl<E: DocumentEngine> Editing<E> {
 
     pub(crate) fn convert_tabular_text(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, start: TextPosition, end: TextPosition,
-        delimiter: crate::TableDelimiter,
+        delimiter: &crate::TableDelimiter, keep_delimiter: bool,
     ) -> Result<EditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, ()) = self.record_change(document, |engine, document| engine.convert_tabular_text(document, start, end, delimiter))?;
+        let (version, ()) = self.record_change(document, |engine, document| {
+            engine.convert_tabular_text(document, start, end, delimiter, keep_delimiter)
+        })?;
         Ok(EditReceipt { version, caret: start })
     }
 
     pub(crate) fn convert_table_to_text(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress,
-        delimiter: crate::TableDelimiter,
+        delimiter: &crate::TableDelimiter,
     ) -> Result<EditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, ()) = self.record_change(document, |engine, document| engine.convert_table_to_text(document, table, delimiter))?;
-        Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } })
+        let (version, caret) = self.record_change(document, |engine, document| engine.convert_table_to_text(document, table, delimiter))?;
+        Ok(EditReceipt { version, caret })
     }
 
     pub(crate) fn tables(

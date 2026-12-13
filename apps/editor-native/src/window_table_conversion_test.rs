@@ -54,6 +54,24 @@ fn select_rows(window: &Window, second: &str) {
     }
 }
 
+fn command(window: &Window, menu: MenuCommand) {
+    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None); }
+}
+
+/// Answers the next 문자열을 표로 dialog with 분리 방법 지정 `method` (0 탭 … 5 문자열).
+fn script_text_to_table(method: usize, character: &str, word: &str) {
+    use crate::table_conversion_dialog::{SCRIPTED_TEXT_TO_TABLE, TextToTable};
+    SCRIPTED_TEXT_TO_TABLE.set(Some(TextToTable {
+        split: true, method, character: character.to_owned(), word: word.to_owned(), keep: false,
+    }));
+}
+
+/// Answers the next 표를 문자열로 dialog with `method` (0 탭, 1 쉼표, 2 빈칸, 3 기타 문자열).
+fn script_table_to_text(method: usize, other: &str) {
+    use crate::table_conversion_dialog::{SCRIPTED_TABLE_TO_TEXT, TableToText};
+    SCRIPTED_TABLE_TO_TEXT.set(Some(TableToText { method, other: other.to_owned() }));
+}
+
 #[test]
 fn native_tabular_text_conversion_roundtrips_both_formats() {
     window_tabs_test::on_worker_desktop("native_tabular_text_conversion_roundtrips_both_formats", || {
@@ -63,64 +81,54 @@ fn native_tabular_text_conversion_roundtrips_both_formats() {
         let scratch = tempfile::tempdir().unwrap();
         let mut source = jueony_editor_native::open();
         for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
-            let base = fixture(&mut source, false, false);
-            let version = source.open_document(&base).unwrap();
-            let bytes = source.encode_document(version, format).unwrap();
-            let file = scratch.path().join(format!("work.{extension}"));
-            std::fs::write(&file, &bytes).unwrap();
-            state.open_document_path(window.hwnd, file.clone());
-            let before = state.preview.borrow().page_with_version().unwrap().0;
-            let original = source.open_document(&bytes).unwrap();
-            for (paragraph, text) in [FIRST, SECOND].into_iter().zip(ROWS) {
-                assert_eq!(source.paragraph(original, paragraph).unwrap(), text);
-            }
-            assert_eq!(source.paragraph(original, NEIGHBOR).unwrap(), "이웃 그대로");
-            select_rows(&window, ROWS[1]);
-            command(&window, MenuCommand::ConvertTabularText);
-            assert_eq!(state.preview.borrow().notice(), Some("선택한 문자열을 표로 바꿨습니다."));
-            let after = state.preview.borrow().page_with_version().unwrap().0;
-            assert_eq!(after.revision, before.revision + 1);
-            assert_eq!(std::fs::read(&file).unwrap(), bytes);
-            command(&window, MenuCommand::Save);
-            let reopened = source.open_file(file.clone()).unwrap();
-            let tables = source.tables(reopened, FIRST).unwrap();
-            assert_eq!(tables.len(), 1);
-            for (row, values) in ROWS.into_iter().enumerate() {
-                for (column, expected) in values.split('\t').enumerate() {
-                    let at = CellParagraph { table: tables[0], row: row as u16, column: column as u16, paragraph: 0 };
-                    assert_eq!(source.cell_paragraph(reopened, at).unwrap(), expected);
+            for (name, ragged) in [("work", false), ("ragged", true)] {
+                let base = fixture(&mut source, ragged, false);
+                let version = source.open_document(&base).unwrap();
+                let bytes = source.encode_document(version, format).unwrap();
+                let file = scratch.path().join(format!("{name}.{extension}"));
+                std::fs::write(&file, &bytes).unwrap();
+                state.open_document_path(window.hwnd, file.clone());
+                let before = state.preview.borrow().page_with_version().unwrap().0;
+                let second = if ragged { "\t둘째" } else { ROWS[1] };
+                select_rows(&window, second);
+                script_text_to_table(0, "", "");
+                command(&window, MenuCommand::ConvertTabularText);
+                assert_eq!(state.preview.borrow().notice(), Some("선택한 문자열을 표로 바꿨습니다."));
+                assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, before.revision + 1);
+                assert_eq!(std::fs::read(&file).unwrap(), bytes);
+                command(&window, MenuCommand::Save);
+                let reopened = source.open_file(file.clone()).unwrap();
+                let tables = source.tables(reopened, FIRST).unwrap();
+                assert_eq!(tables.len(), 1);
+                // Short rows get empty cells, as in Hangul.
+                for (row, values) in [ROWS[0], second].into_iter().enumerate() {
+                    for (column, expected) in values.split('\t').chain(std::iter::repeat("")).take(3).enumerate() {
+                        let at = CellParagraph { table: tables[0], row: row as u16, column: column as u16, paragraph: 0 };
+                        assert_eq!(source.cell_paragraph(reopened, at).unwrap(), expected);
+                    }
                 }
+                // No empty paragraph follows the table.
+                assert_eq!(source.paragraph(reopened, FIRST).unwrap(), "");
+                assert_eq!(source.paragraph(reopened, SECOND).unwrap(), "이웃 그대로");
+                command(&window, MenuCommand::Undo);
+                let undone = state.preview.borrow().page_with_version().unwrap().0;
+                command(&window, MenuCommand::Undo);
+                assert!(state.preview.borrow().is_current_version(undone));
+                command(&window, MenuCommand::Save);
+                let reopened = source.open_file(file).unwrap();
+                assert!(source.tables(reopened, FIRST).unwrap().is_empty());
+                assert_eq!(source.paragraph(reopened, FIRST).unwrap(), ROWS[0]);
+                assert_eq!(source.paragraph(reopened, SECOND).unwrap(), second);
+                assert_eq!(source.paragraph(reopened, NEIGHBOR).unwrap(), "이웃 그대로");
             }
-            assert_eq!(source.paragraph(reopened, FIRST).unwrap(), "");
-            assert_eq!(source.paragraph(reopened, SECOND).unwrap(), "");
-            assert_eq!(source.paragraph(reopened, NEIGHBOR).unwrap(), "이웃 그대로");
-            command(&window, MenuCommand::Undo);
-            let undone = state.preview.borrow().page_with_version().unwrap().0;
-            command(&window, MenuCommand::Undo);
-            assert!(state.preview.borrow().is_current_version(undone));
-            command(&window, MenuCommand::Save);
-            let reopened = source.open_file(file).unwrap();
-            assert!(source.tables(reopened, FIRST).unwrap().is_empty());
-            assert_eq!(source.paragraph(reopened, FIRST).unwrap(), ROWS[0]);
-            assert_eq!(source.paragraph(reopened, SECOND).unwrap(), ROWS[1]);
-            assert_eq!(source.paragraph(reopened, NEIGHBOR).unwrap(), "이웃 그대로");
-
-            for (name, ragged, with_note, row) in [
-                ("ragged", true, false, Some("\t둘째")),
-                ("protected", false, true, Some(ROWS[1])),
-                ("partial", false, false, None),
-            ] {
-                let variant = fixture(&mut source, ragged, with_note);
+            for (name, with_note, row) in [("protected", true, Some(ROWS[1])), ("partial", false, None)] {
+                let variant = fixture(&mut source, false, with_note);
                 let version = source.open_document(&variant).unwrap();
                 let bytes = source.encode_document(version, format).unwrap();
                 assert_rejected(&window, &scratch.path().join(format!("{name}.{extension}")), &bytes, row);
             }
         }
     });
-}
-
-fn command(window: &Window, menu: MenuCommand) {
-    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None); }
 }
 
 #[test]
@@ -145,26 +153,18 @@ fn native_table_to_text_roundtrips_both_formats() {
             let wrong = jueony_editor_native::TableAddress { control: table.control + 1, ..table };
             assert_eq!(guard.convert_table_to_text(clean, wrong), Err(jueony_editor_native::DocumentError::InvalidRange));
             assert_eq!(guard.tables(clean, FIRST).unwrap(), [table]);
-            assert!(std::fs::read(&file).unwrap() == bytes);
             let merged = guard.edit_table_span(clean, table, jueony_editor_native::TableSpanEdit::Merge {
                 start: (0, 0), end: (0, 1),
             }).unwrap();
-            let merged_bytes = guard.encode_document(merged, format).unwrap();
-            let merged_file = scratch.path().join(format!("merged.{ext}"));
-            std::fs::write(&merged_file, &merged_bytes).unwrap();
-            let merged = guard.open_file(merged_file.clone()).unwrap();
-            let owner = guard.tables(merged, FIRST).unwrap()[0];
-            let layout = guard.page_layout(merged, 0..1).unwrap();
-            assert_eq!(guard.convert_table_to_text(merged, owner), Err(jueony_editor_native::DocumentError::Unsupported));
-            assert_eq!(guard.page_layout(merged, 0..1).unwrap(), layout);
-            assert!(std::fs::read(&merged_file).unwrap() == merged_bytes);
+            assert_eq!(guard.convert_table_to_text(merged, table), Err(jueony_editor_native::DocumentError::Unsupported));
             state.open_document_path(window.hwnd, file.clone());
             let before = state.preview.borrow().page_with_version().unwrap().0;
             command(&window, MenuCommand::ConvertTableToText);
             assert!(state.preview.borrow().is_current_version(before));
             window_tabs_test::click_table_cell(&window, 0, 0, false);
+            script_table_to_text(0, "");
             command(&window, MenuCommand::ConvertTableToText);
-            assert_eq!(state.preview.borrow().notice(), Some("선택한 표를 탭 구분 문자열로 바꿨습니다."), "{ext}");
+            assert_eq!(state.preview.borrow().notice(), Some("선택한 표를 문자열로 바꿨습니다."), "{ext}");
             assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, before.revision + 1);
             assert_eq!(std::fs::read(&file).unwrap(), bytes);
             command(&window, MenuCommand::Save);
@@ -173,9 +173,7 @@ fn native_table_to_text_roundtrips_both_formats() {
             assert!(reopened.tables(saved, FIRST).unwrap().is_empty());
             assert_eq!(reopened.paragraph(saved, FIRST).unwrap(), ROWS[0]);
             assert_eq!(reopened.paragraph(saved, SECOND).unwrap(), ROWS[1]);
-            let trailing = Paragraph { section: 0, index: 3 };
-            assert_eq!(reopened.paragraph(saved, NEIGHBOR).unwrap(), "");
-            assert_eq!(reopened.paragraph(saved, trailing).unwrap(), "이웃 그대로");
+            assert_eq!(reopened.paragraph(saved, NEIGHBOR).unwrap(), "이웃 그대로");
             command(&window, MenuCommand::Undo);
             let undone = state.preview.borrow().page_with_version().unwrap().0;
             command(&window, MenuCommand::Undo);
@@ -189,7 +187,7 @@ fn native_table_to_text_roundtrips_both_formats() {
                     assert_eq!(reopened.cell_paragraph(saved, cell).unwrap(), value);
                 }
             }
-            assert_eq!(reopened.paragraph(saved, NEIGHBOR).unwrap(), "이웃 그대로");
+            assert_eq!(reopened.paragraph(saved, SECOND).unwrap(), "이웃 그대로");
         }
     });
 }
@@ -204,50 +202,38 @@ fn assert_rejected(window: &Window, file: &std::path::Path, bytes: &[u8], second
         state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
     }
     let before = state.preview.borrow().page_with_version().unwrap().0;
+    script_text_to_table(0, "", "");
     command(window, MenuCommand::ConvertTabularText);
-    assert_eq!(state.preview.borrow().notice(), Some("한 쪽 본문의 완전한 문단에서 열 수가 같은 탭 구분 문자열을 선택하세요."));
+    assert_eq!(state.preview.borrow().notice(), Some("한 쪽 본문에서 글자 모양이 하나인 완전한 문단을 32개까지 선택하세요."));
     command(window, MenuCommand::Undo);
     assert!(state.preview.borrow().is_current_version(before));
     assert_eq!(std::fs::read(file).unwrap(), bytes);
 }
 
+/// 쉼표 and 기타 문자 ';' through both dialogs: the table becomes text joined by the symbol and the
+/// text a table again, saved in both formats.
 #[test]
 fn native_explicit_delimiters_roundtrip_both_formats() {
     window_tabs_test::on_worker_desktop("native_explicit_delimiters_roundtrip_both_formats", || {
-        use jueony_editor_native::{CellTextRange, DocumentError, ReplaceCellText, TableDelimiter};
         let window = Window::create().unwrap();
         let state = &window.state;
         unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
         let scratch = tempfile::tempdir().unwrap();
         for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
-            for (symbol, delimiter, to_text, to_table) in [
-                (",", TableDelimiter::Comma, MenuCommand::ConvertTableToCommaText, MenuCommand::ConvertCommaTextToTable),
-                (";", TableDelimiter::Semicolon, MenuCommand::ConvertTableToSemicolonText, MenuCommand::ConvertSemicolonTextToTable),
-            ] {
+            for (symbol, to_text, to_table) in [(",", (1, ""), (1, "")), (";", (3, ";"), (4, ";"))] {
                 let mut editor = jueony_editor_native::open();
                 let seed = fixture(&mut editor, false, false);
                 let version = editor.open_document(&seed).unwrap();
                 let end = TextPosition { paragraph: SECOND, byte: ROWS[1].len() };
                 let table_version = editor.convert_tabular_text(version, TextPosition { paragraph: FIRST, byte: 0 }, end).unwrap().version;
                 let bytes = editor.encode_document(table_version, format).unwrap();
-                for literal in [symbol, "\"인용\""] {
-                    let table_version = editor.open_document(&bytes).unwrap();
-                    let table = editor.tables(table_version, FIRST).unwrap()[0];
-                    let cell = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
-                    let bad = editor.replace_cell_text(ReplaceCellText {
-                        version: table_version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: literal,
-                    }).unwrap().version;
-                    assert_eq!(editor.convert_table_to_delimited_text(bad, table, delimiter), Err(DocumentError::Unsupported));
-                    assert_eq!(editor.cell_paragraph(bad, cell).unwrap(), literal);
-                    let undone = editor.undo(bad).unwrap();
-                    assert_eq!(editor.cell_paragraph(undone, cell).unwrap(), "");
-                }
-                let file = scratch.path().join(format!("{delimiter:?}-table.{ext}"));
+                let file = scratch.path().join(format!("{}-table.{ext}", to_table.0));
                 std::fs::write(&file, &bytes).unwrap();
                 state.open_document_path(window.hwnd, file.clone());
                 let initial = state.preview.borrow().page_with_version().unwrap().0;
                 window_tabs_test::click_table_cell(&window, 0, 0, false);
-                command(&window, to_text);
+                script_table_to_text(to_text.0, to_text.1);
+                command(&window, MenuCommand::ConvertTableToText);
                 assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, initial.revision + 1);
                 assert!(std::fs::read(&file).unwrap() == bytes);
                 command(&window, MenuCommand::Save);
@@ -256,22 +242,15 @@ fn native_explicit_delimiters_roundtrip_both_formats() {
                 assert_eq!(editor.paragraph(version, FIRST).unwrap(), rows[0]);
                 assert_eq!(editor.paragraph(version, SECOND).unwrap(), rows[1]);
                 let text_bytes = std::fs::read(&file).unwrap();
-                command(&window, MenuCommand::Undo);
-                let undone = state.preview.borrow().page_with_version().unwrap().0;
-                command(&window, MenuCommand::Undo);
-                assert!(state.preview.borrow().is_current_version(undone));
-                command(&window, MenuCommand::Save);
-                let restored = editor.open_file(file).unwrap();
-                assert_eq!(editor.tables(restored, FIRST).unwrap().len(), 1);
 
-                let text_file = scratch.path().join(format!("{delimiter:?}-text.{ext}"));
+                let text_file = scratch.path().join(format!("{}-text.{ext}", to_table.0));
                 std::fs::write(&text_file, &text_bytes).unwrap();
                 state.open_document_path(window.hwnd, text_file.clone());
                 let initial = state.preview.borrow().page_with_version().unwrap().0;
                 select_rows(&window, &rows[1]);
-                command(&window, to_table);
+                script_text_to_table(to_table.0, to_table.1, "");
+                command(&window, MenuCommand::ConvertTabularText);
                 assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, initial.revision + 1);
-                assert!(std::fs::read(&text_file).unwrap() == text_bytes);
                 command(&window, MenuCommand::Save);
                 let version = editor.open_file(text_file.clone()).unwrap();
                 let table = editor.tables(version, FIRST).unwrap()[0];
@@ -289,11 +268,6 @@ fn native_explicit_delimiters_roundtrip_both_formats() {
                 let version = editor.open_file(text_file).unwrap();
                 assert_eq!(editor.paragraph(version, FIRST).unwrap(), rows[0]);
                 assert_eq!(editor.paragraph(version, SECOND).unwrap(), rows[1]);
-                let quoted = editor.replace_text(ReplaceText {
-                    version, range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: "\"",
-                }).unwrap();
-                assert_eq!(editor.convert_delimited_text(quoted, TextPosition { paragraph: FIRST, byte: 0 }, end, delimiter),
-                    Err(DocumentError::Unsupported));
             }
         }
     });

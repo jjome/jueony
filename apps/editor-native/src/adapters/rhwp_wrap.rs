@@ -771,11 +771,13 @@ fn table_row_dimensions(
     Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
 }
 
-fn engine_table_delimiter(delimiter: crate::TableDelimiter) -> rhwp_wrap::TableDelimiter {
+fn engine_table_delimiter(delimiter: &crate::TableDelimiter) -> rhwp_wrap::TableDelimiter {
     match delimiter {
+        crate::TableDelimiter::Auto => rhwp_wrap::TableDelimiter::Auto,
         crate::TableDelimiter::Tab => rhwp_wrap::TableDelimiter::Tab,
         crate::TableDelimiter::Comma => rhwp_wrap::TableDelimiter::Comma,
-        crate::TableDelimiter::Semicolon => rhwp_wrap::TableDelimiter::Semicolon,
+        crate::TableDelimiter::Spaces => rhwp_wrap::TableDelimiter::Spaces,
+        crate::TableDelimiter::Text(text) => rhwp_wrap::TableDelimiter::Text(text.clone()),
     }
 }
 
@@ -3490,17 +3492,22 @@ impl DocumentEngine for RhwpWrap {
         Ok((app_table(created.table), dimensions, PageLength(created.width.0)))
     }
 
-    fn convert_tabular_text(&self, document: &mut Document, start: TextPosition, end: TextPosition, delimiter: crate::TableDelimiter) -> Result<(), DocumentError> {
+    fn convert_tabular_text(
+        &self, document: &mut Document, start: TextPosition, end: TextPosition, delimiter: &crate::TableDelimiter,
+        keep_delimiter: bool,
+    ) -> Result<(), DocumentError> {
         document.apply(DocumentEdit::ConvertDelimitedText {
             start: engine_position(start), end: engine_position(end), delimiter: engine_table_delimiter(delimiter),
+            keep_delimiter,
         })
             .map(|_| ()).map_err(edit_error)
     }
 
-    fn convert_table_to_text(&self, document: &mut Document, table: TableAddress, delimiter: crate::TableDelimiter) -> Result<(), DocumentError> {
-        document.apply(DocumentEdit::ConvertTableToDelimitedText {
+    fn convert_table_to_text(&self, document: &mut Document, table: TableAddress, delimiter: &crate::TableDelimiter) -> Result<TextPosition, DocumentError> {
+        let applied = document.apply(DocumentEdit::ConvertTableToDelimitedText {
             table: engine_table(table), delimiter: engine_table_delimiter(delimiter),
-        }).map(|_| ()).map_err(edit_error)
+        }).map_err(edit_error)?;
+        Ok(applied.insertion_end.map_or(TextPosition { paragraph: table.anchor, byte: 0 }, app_position))
     }
 
     fn tables(&self, document: &Document, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
@@ -4616,6 +4623,38 @@ mod tests {
             let reopened = editor.open_document(&bytes).unwrap();
             assert_eq!(editor.table_pagination(reopened, created.table), Ok(expected), "{format:?}");
         }
+    }
+
+    /// 문자열을 표로 and 표를 문자열로 with Hangul 2024's 분리 방법: 문자열 "XY" with 구분자 유지
+    /// keeps the delimiter in the cells (Hangul: "aXYbXYc" → "aXY", "bXY", "c"), the table takes
+    /// the paragraph with none after it, and 표를 문자열로 by one 빈칸 leaves the caret at the end.
+    #[test]
+    fn text_and_table_convert_with_hanguls_delimiters() {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: "aXYbXYc",
+        }).unwrap();
+        let start = TextPosition { paragraph: first, byte: 0 };
+        let end = TextPosition { paragraph: first, byte: "aXYbXYc".len() };
+        let delimiter = crate::TableDelimiter::Text("XY".to_owned());
+        let converted = editor.convert_text_to_table(typed, start, end, &delimiter, true).unwrap();
+        assert_eq!(converted.caret, start);
+        let table = editor.tables(converted.version, first).unwrap()[0];
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let reopened = editor.open_document(&editor.encode_document(converted.version, format).unwrap()).unwrap();
+            let cells: Vec<String> = (0..3).map(|column| {
+                editor.cell_paragraph(reopened, crate::CellParagraph { table, row: 0, column, paragraph: 0 }).unwrap().to_owned()
+            }).collect();
+            assert_eq!(cells, ["aXY", "bXY", "c"], "{format:?}");
+            assert!(editor.paragraph(reopened, Paragraph { section: 0, index: 1 }).is_err(), "{format:?}: no paragraph after the table");
+        }
+        let text = editor.convert_table_to_delimited_text(converted.version, table, crate::TableDelimiter::Spaces).unwrap();
+        assert_eq!(editor.paragraph(text.version, first).unwrap(), "aXY bXY c");
+        assert_eq!(text.caret, TextPosition { paragraph: first, byte: "aXY bXY c".len() });
+        assert_eq!(editor.convert_text_to_table(text.version, start, TextPosition { paragraph: first, byte: 9 },
+            &crate::TableDelimiter::Spaces, false).map(|_| ()), Ok(()), "one space is not 3칸 이상의 빈칸: a 1 × 1 table");
     }
 
     /// 그림 글머리표: the page paints the bullet's stored picture as an owner-less picture (a

@@ -68,6 +68,9 @@ pub(crate) enum Kind {
     DefaultButton,
     Check,
     Radio,
+    /// A radio that heads a group of options: bold text followed by a rule to the control's
+    /// right edge, as 문자열을 표로's 분리 방법 지정.
+    SectionRadio,
     /// Radio that holds state for an icon button; it is never shown.
     HiddenRadio,
     Combo,
@@ -183,7 +186,7 @@ pub(crate) fn template(title: &str, layout: &Layout) -> Vec<u32> {
             Kind::Button => (Some(BUTTON), WS_TABSTOP),
             Kind::DefaultButton => (Some(BUTTON), WS_TABSTOP | BS_DEFPUSHBUTTON),
             Kind::Check => (Some(BUTTON), WS_TABSTOP | BS_AUTOCHECKBOX),
-            Kind::Radio => (Some(BUTTON), WS_TABSTOP | BS_AUTORADIOBUTTON),
+            Kind::Radio | Kind::SectionRadio => (Some(BUTTON), WS_TABSTOP | BS_AUTORADIOBUTTON),
             Kind::HiddenRadio => (Some(BUTTON), BS_AUTORADIOBUTTON),
             Kind::Combo => (Some(COMBO), WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST),
             Kind::IconButton(_) | Kind::OwnerButton => (Some(BUTTON), WS_TABSTOP | BS_OWNERDRAW),
@@ -199,8 +202,8 @@ pub(crate) fn template(title: &str, layout: &Layout) -> Vec<u32> {
         if !control.enabled {
             style |= WS_DISABLED;
         }
-        if matches!(control.kind, Kind::Radio | Kind::HiddenRadio) && index > 0
-            && !matches!(layout.controls[index - 1].kind, Kind::Radio | Kind::HiddenRadio)
+        if matches!(control.kind, Kind::Radio | Kind::HiddenRadio | Kind::SectionRadio) && index > 0
+            && !matches!(layout.controls[index - 1].kind, Kind::Radio | Kind::HiddenRadio | Kind::SectionRadio)
         {
             style |= WS_GROUP;
         }
@@ -229,6 +232,11 @@ struct Resources {
     active_tab: usize,
     /// Decor entries from this index on belong to the first tab page only.
     first_page_decor: usize,
+}
+
+/// The width a heading's bold text takes, at 13 pixels a Hangul and 7 an ASCII character.
+fn label_width(text: &str) -> i32 {
+    text.chars().map(|ch| if ch.is_ascii() { 7 } else { 13 }).sum()
 }
 
 fn tab_label_width(label: &str) -> i32 {
@@ -301,13 +309,14 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
         let [x, y, w, h] = control.rect;
         let h = if matches!(control.kind, Kind::Combo) { h + 200 } else { h };
         // A section heading only covers its text so the painted rule after it stays visible.
-        let w = if matches!(control.kind, Kind::Section) {
-            control.text.chars().map(|ch| if ch.is_ascii() { 7 } else { 13 }).sum::<i32>() + 4
-        } else {
-            w
+        let w = match control.kind {
+            Kind::Section => label_width(control.text) + 4,
+            // A heading radio covers its circle and text; the rule follows it.
+            Kind::SectionRadio => label_width(control.text) + 8,
+            _ => w,
         };
         let _ = unsafe { MoveWindow(child, scale(x, dpi), scale(y, dpi), scale(w, dpi), scale(h, dpi), false) };
-        let chosen = if matches!(control.kind, Kind::Section) { bold } else { font };
+        let chosen = if matches!(control.kind, Kind::Section | Kind::SectionRadio) { bold } else { font };
         unsafe { SendMessageW(child, WM_SETFONT, Some(WPARAM(chosen.0 as usize)), Some(LPARAM(0))) };
         if matches!(control.kind, Kind::List | Kind::MultiList) {
             // LB_SETITEMHEIGHT: Hangul's list rows are 24 pixels.
@@ -592,6 +601,12 @@ fn paint(dialog: HWND) {
                         let _ = MoveToEx(hdc, s(x + text_width + 8), s(y + h / 2), None);
                         let _ = LineTo(hdc, s(x + w), s(y + h / 2));
                     }
+                },
+                Kind::SectionRadio => unsafe {
+                    // Hangul's rule starts ten pixels after the radio's circle and text.
+                    SelectObject(hdc, HGDIOBJ(rule.0));
+                    let _ = MoveToEx(hdc, s(x + label_width(control.text) + 18), s(y + h / 2), None);
+                    let _ = LineTo(hdc, s(x + w), s(y + h / 2));
                 },
                 Kind::List | Kind::MultiList => unsafe {
                     SelectObject(hdc, HGDIOBJ(edge.0));

@@ -38,6 +38,8 @@ pub enum TableDelimiter {
     Spaces,
     /// 기타 문자 or 문자열 for 문자열을 표로; 기타 문자열 for 표를 문자열로.
     Text(String),
+    /// 선 그리기 문자: a Hangul 97 box drawn with ─│┌┐└┘├┤┬┴┼ (문자열을 표로 only).
+    LineDrawing,
 }
 
 /// Cell margins in HWP units, ordered left, right, top, bottom.

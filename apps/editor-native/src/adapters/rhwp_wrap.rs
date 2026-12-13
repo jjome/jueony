@@ -778,6 +778,7 @@ fn engine_table_delimiter(delimiter: &crate::TableDelimiter) -> rhwp_wrap::Table
         crate::TableDelimiter::Comma => rhwp_wrap::TableDelimiter::Comma,
         crate::TableDelimiter::Spaces => rhwp_wrap::TableDelimiter::Spaces,
         crate::TableDelimiter::Text(text) => rhwp_wrap::TableDelimiter::Text(text.clone()),
+        crate::TableDelimiter::LineDrawing => rhwp_wrap::TableDelimiter::LineDrawing,
     }
 }
 
@@ -4655,6 +4656,41 @@ mod tests {
         assert_eq!(text.caret, TextPosition { paragraph: first, byte: "aXY bXY c".len() });
         assert_eq!(editor.convert_text_to_table(text.version, start, TextPosition { paragraph: first, byte: 9 },
             &crate::TableDelimiter::Spaces, false).map(|_| ()), Ok(()), "one space is not 3칸 이상의 빈칸: a 1 × 1 table");
+    }
+
+    /// A block inside a paragraph becomes a table between the text around it (Hangul 2024,
+    /// 12-14), and 선 그리기 문자 turns a Hangul 97 box into a table.
+    #[test]
+    fn a_block_inside_a_paragraph_and_a_line_drawing_box_convert() {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: "xy AB\tCD zw",
+        }).unwrap();
+        let start = TextPosition { paragraph: first, byte: 3 };
+        let converted = editor.convert_text_to_table(typed, start, TextPosition { paragraph: first, byte: 8 },
+            &crate::TableDelimiter::Tab, false).unwrap();
+        assert_eq!(converted.caret, start);
+        assert_eq!(editor.paragraph(converted.version, first).unwrap(), "xy  zw");
+        let table = editor.tables(converted.version, first).unwrap()[0];
+        let cell = |version, column| editor.cell_paragraph(version, crate::CellParagraph { table, row: 0, column, paragraph: 0 }).unwrap().to_owned();
+        assert_eq!([cell(converted.version, 0), cell(converted.version, 1)], ["AB", "CD"]);
+
+        let blank = editor.create_document().unwrap();
+        let mut version = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: "┌─┬─┐│가│나│└─┴─┘",
+        }).unwrap();
+        for byte in ["┌─┬─┐│가│나│".len(), "┌─┬─┐".len()] {
+            version = editor.split_paragraph(version, TextPosition { paragraph: first, byte }).unwrap().version;
+        }
+        let last = Paragraph { section: 0, index: 2 };
+        let converted = editor.convert_text_to_table(version, TextPosition { paragraph: first, byte: 0 },
+            TextPosition { paragraph: last, byte: "└─┴─┘".len() }, &crate::TableDelimiter::LineDrawing, false).unwrap();
+        let table = editor.tables(converted.version, first).unwrap()[0];
+        let cell = |column| editor.cell_paragraph(converted.version, crate::CellParagraph { table, row: 0, column, paragraph: 0 }).unwrap().to_owned();
+        assert_eq!([cell(0), cell(1)], ["가", "나"]);
+        assert_eq!(editor.paragraph(converted.version, last).unwrap(), "");
     }
 
     /// 표 만들기 taller than a page: Hangul 2024 makes it at once over pages (a 90-row table filled

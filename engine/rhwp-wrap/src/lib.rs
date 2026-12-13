@@ -1078,7 +1078,7 @@ pub enum DocumentEdit<'a> {
         kind: u8,
         start: u16,
     },
-    /// Convert complete body paragraphs into rows of a tab-separated table (문자열을 표로).
+    /// Convert a block of body text, one row per paragraph, into a tab-separated table (문자열을 표로).
     ConvertTabularText { start: TextPosition, end: TextPosition },
     ConvertTableToText { table: TableAddress },
     /// 문자열을 표로 with Hangul 2024's 분리 방법 and 구분자 유지 (`keep_delimiter`).
@@ -1097,13 +1097,15 @@ pub enum TableDelimiter {
     Spaces,
     /// 기타 문자 (one character) or 문자열 for 문자열을 표로; 기타 문자열 for 표를 문자열로.
     Text(String),
+    /// 선 그리기 문자: a Hangul 97 box drawn with ─│┌┐└┘├┤┬┴┼ (문자열을 표로 only).
+    LineDrawing,
 }
 
 impl TableDelimiter {
     /// What 표를 문자열로 puts between two cells.
     fn joiner(&self) -> Option<&str> {
         match self {
-            Self::Auto => None,
+            Self::Auto | Self::LineDrawing => None,
             Self::Tab => Some("\t"),
             Self::Comma => Some(","),
             Self::Spaces => Some(" "),
@@ -1123,6 +1125,7 @@ impl TableDelimiter {
             Self::Tab => rest.starts_with('\t').then_some(1),
             Self::Comma => rest.starts_with(',').then_some(1),
             Self::Text(text) => rest.starts_with(text.as_str()).then_some(text.len()),
+            Self::LineDrawing => None,
         }
     }
 

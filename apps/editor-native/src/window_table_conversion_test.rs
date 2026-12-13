@@ -121,12 +121,26 @@ fn native_tabular_text_conversion_roundtrips_both_formats() {
                 assert_eq!(source.paragraph(reopened, SECOND).unwrap(), second);
                 assert_eq!(source.paragraph(reopened, NEIGHBOR).unwrap(), "이웃 그대로");
             }
-            for (name, with_note, row) in [("protected", true, Some(ROWS[1])), ("partial", false, None)] {
-                let variant = fixture(&mut source, false, with_note);
-                let version = source.open_document(&variant).unwrap();
-                let bytes = source.encode_document(version, format).unwrap();
-                assert_rejected(&window, &scratch.path().join(format!("{name}.{extension}")), &bytes, row);
-            }
+            let variant = fixture(&mut source, false, true);
+            let version = source.open_document(&variant).unwrap();
+            let bytes = source.encode_document(version, format).unwrap();
+            assert_rejected(&window, &scratch.path().join(format!("protected.{extension}")), &bytes, Some(ROWS[1]));
+            // A block inside a paragraph converts, as in Hangul: the text after it follows the table.
+            let base = fixture(&mut source, false, false);
+            let version = source.open_document(&base).unwrap();
+            let file = scratch.path().join(format!("partial.{extension}"));
+            std::fs::write(&file, source.encode_document(version, format).unwrap()).unwrap();
+            state.open_document_path(window.hwnd, file.clone());
+            state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
+            script_text_to_table(0, "", "");
+            command(&window, MenuCommand::ConvertTabularText);
+            assert_eq!(state.preview.borrow().notice(), Some("선택한 문자열을 표로 바꿨습니다."), "{extension}");
+            command(&window, MenuCommand::Save);
+            let reopened = source.open_file(file).unwrap();
+            let table = source.tables(reopened, FIRST).unwrap()[0];
+            assert_eq!(source.cell_paragraph(reopened, CellParagraph { table, row: 0, column: 0, paragraph: 0 }).unwrap(), "가");
+            assert_eq!(source.paragraph(reopened, FIRST).unwrap(), "😀\t\t끝");
+            assert_eq!(source.paragraph(reopened, SECOND).unwrap(), ROWS[1]);
         }
     });
 }
@@ -204,7 +218,7 @@ fn assert_rejected(window: &Window, file: &std::path::Path, bytes: &[u8], second
     let before = state.preview.borrow().page_with_version().unwrap().0;
     script_text_to_table(0, "", "");
     command(window, MenuCommand::ConvertTabularText);
-    assert_eq!(state.preview.borrow().notice(), Some("한 쪽 본문에서 글자 모양이 하나인 완전한 문단을 32개까지 선택하세요."));
+    assert_eq!(state.preview.borrow().notice(), Some("한 쪽 본문에서 개체와 필드가 없는 문자열을 선택하세요."));
     command(window, MenuCommand::Undo);
     assert!(state.preview.borrow().is_current_version(before));
     assert_eq!(std::fs::read(file).unwrap(), bytes);

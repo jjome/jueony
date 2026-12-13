@@ -63,7 +63,7 @@ diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core
 diff --git a/src/model/control.rs b/src/model/control.rs
 --- a/src/model/control.rs
 +++ b/src/model/control.rs
-@@ -334,7 +334,8 @@ pub struct Ruby {
+@@ -337,7 +337,8 @@ pub struct Ruby {
      pub ruby_text: String,
      /// 위치 (`posType`): 0=TOP, 1=BOTTOM. (#1587)
      pub pos_type: u8,
@@ -126,7 +126,7 @@ diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -2911,6 +2911,100 @@ fn flow_inline_controls_with_tac_tables(para: &Paragraph) -> Vec<FlowInlineContr
+@@ -2949,6 +2949,100 @@ fn flow_inline_controls_with_tac_tables(para: &Paragraph) -> Vec<FlowInlineContr
      controls
  }
  
@@ -227,7 +227,7 @@ diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line
  fn flow_inline_controls(para: &Paragraph) -> Vec<FlowInlineControl> {
      let text_len = para.text.chars().count();
      para.controls
-@@ -4638,6 +4732,7 @@ fn reflow_line_segs_impl(
+@@ -4676,6 +4770,7 @@ fn reflow_line_segs_impl(
              if let Some(height_hwp) = inline_control_line_height_hwp(para) {
                  apply_inline_control_line_height(&mut seg, height_hwp);
              }
@@ -235,7 +235,7 @@ diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line
              mark_indented_lines(
                  std::slice::from_mut(&mut seg),
                  0,
-@@ -4651,7 +4746,8 @@ fn reflow_line_segs_impl(
+@@ -4689,7 +4784,8 @@ fn reflow_line_segs_impl(
  
      let text_chars: Vec<char> = para.text.chars().collect();
      let text_len = text_chars.len();
@@ -245,7 +245,7 @@ diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line
  
      // 문단 스타일에서 들여쓰기 및 줄 나눔 설정 조회 (들여쓰기는 목록 마커를 얹은 값)
      let para_style = styles.para_styles.get(para.para_shape_id as usize);
-@@ -4917,6 +5013,15 @@ fn reflow_line_segs_impl(
+@@ -4955,6 +5051,15 @@ fn reflow_line_segs_impl(
          {
              apply_inline_control_line_height(&mut text_seg, height_hwp);
          }
@@ -264,7 +264,7 @@ diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -4914,6 +4914,14 @@ impl LayoutEngine {
+@@ -5001,6 +5001,14 @@ impl LayoutEngine {
                                      tac_object_outer_margins_px(shape.common(), self.dpi);
                                  Some(hwpunit_to_px(*w_hu, self.dpi) + margin_left + margin_right)
                              }
@@ -279,7 +279,7 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
                              _ => None,
                          })
                          .unwrap_or_else(|| hwpunit_to_px(*w_hu, self.dpi));
-@@ -7030,6 +7038,27 @@ impl LayoutEngine {
+@@ -7117,6 +7125,27 @@ impl LayoutEngine {
                  },
              );
  
@@ -307,7 +307,7 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
              // ClickHere 필드 처리: 안내문 + 조판부호 마커 — #1925 추출
              if let Some(p) = para {
                  x += self.layout_click_here_and_bookmark_markers(
-@@ -8808,6 +8837,19 @@ impl LayoutEngine {
+@@ -8909,6 +8938,19 @@ impl LayoutEngine {
                              );
                          }
                      }
@@ -327,7 +327,7 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
                      // 인라인 TAC 표: 텍스트 흐름 위치에 직접 렌더링
                      // 표 하단 = 베이스라인 + outer_margin_bottom
                      if let (Some(p), Some(bdc)) = (para, bin_data_content) {
-@@ -9006,7 +9048,9 @@ impl LayoutEngine {
+@@ -9107,7 +9149,9 @@ impl LayoutEngine {
                      // A virtual picture character here shifted the following
                      // TextRun into the next line's source range. Line-end and
                      // path cursors then selected a run on the previous line.
@@ -338,7 +338,7 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
                          sub_char_offset += 1;
                      }
                      seg_start = tac_rel;
-@@ -11540,3 +11584,60 @@ mod jueony_generated_trailing_space_tests {
+@@ -11641,3 +11685,60 @@ mod jueony_generated_trailing_space_tests {
          assert!(!generated_uncached_plain_rows(&stored,&c));
      }
  }
@@ -614,7 +614,7 @@ diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
-@@ -2702,10 +2702,14 @@ fn render_dutmal(r: &Ruby) -> String {
+@@ -2713,10 +2713,14 @@ fn render_dutmal(r: &Ruby) -> String {
          1 => "BOTTOM",
          _ => "TOP",
      };

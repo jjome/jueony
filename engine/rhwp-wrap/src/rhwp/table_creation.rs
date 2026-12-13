@@ -413,6 +413,128 @@ mod tests {
         assert_eq!(layout.pages[0].table_cells.iter().filter(|cell| cell.table == address).count(), usize::from(table.row_count) * widths.len());
     }
 
+    /// Hangul 2024 (표 만들기 through COM, 12-13) stores a new cell's line as wide as the cell less
+    /// its inner margins (510 each side), rounded down to 4: 20977-wide cells of a 2-column table
+    /// get 19956, 13984-wide cells of a 3-column table 12964. Jueony's new tables store the same,
+    /// live and in HWP and HWPX.
+    #[test]
+    fn new_table_cells_take_hanguls_line_width() {
+        for (columns, width, cell_width, line) in [(2u16, 41_954, 20_977, 19_956), (3, 41_952, 13_984, 12_964)] {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let at = TextPosition { paragraph: FIRST, byte: 0 };
+            let table = document.insert_table_with_width(at, 2, columns, PageLength(width)).unwrap().table;
+            let lines = |document: &Document| -> Vec<(u32, i32)> {
+                let table = body_table(&document.inner.core, table).unwrap();
+                table.cells.iter().flat_map(|cell| cell.paragraphs.iter()
+                    .flat_map(|paragraph| paragraph.line_segs.iter().map(|line| (cell.width, line.segment_width)))).collect()
+            };
+            let expected = vec![(cell_width, line); 2 * usize::from(columns)];
+            assert_eq!(lines(&document), expected, "{columns} columns");
+            for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
+                assert_eq!(lines(&open_document(&bytes).unwrap()), expected, "{columns} columns {format:?}");
+            }
+            let hwpx = document.encode(DocumentFormat::Hwpx).unwrap();
+            let section = ::rhwp::parser::hwpx::reader::HwpxReader::open(&hwpx).unwrap().read_file("Contents/section0.xml").unwrap();
+            assert_eq!(section.matches(&format!(r#"horzsize="{line}""#)).count(), 2 * usize::from(columns), "{section}");
+        }
+    }
+
+    /// Measurement aid for the body-table page split comparison with Hangul 2024 (12-13): prints,
+    /// for each file named in JUEONY_UE_PROBE (separated by `;`), the rows of its body tables on
+    /// each page as laid out, as saved and with the page split settings cleared (`NONE`). With
+    /// JUEONY_UE_OWN set it first builds Jueony's own copies of the two documents Hangul made
+    /// (5 lines, a labelled 90×3 table with three 4-line rows, or a 60×3 table with a 10-line row
+    /// 38) and prints them unsplit and as `CELL` with 제목 줄 반복, live and reopened.
+    #[test]
+    #[ignore]
+    fn probe_long_table_pages() {
+        use ::rhwp::model::table::TablePageBreak;
+        let Ok(files) = std::env::var("JUEONY_UE_PROBE") else { return };
+        let report = |label: &str, document: &Document| {
+            let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+            for page in &layout.pages {
+                let mut rows: Vec<u16> = page.table_cells.iter().filter(|cell| cell.column == 0).map(|cell| cell.row).collect();
+                rows.dedup();
+                let first = page.table_cells.iter().find(|cell| cell.column == 0);
+                let last = page.table_cells.iter().filter(|cell| cell.column == 0).last();
+                let text: Vec<&str> = page.text.iter().map(|run| run.text.as_str()).filter(|text| text.starts_with('r') || text.starts_with("end") || text.starts_with("bef")).collect();
+                println!(
+                    "{label} page {}: rows {:?}..{:?} top {:?} bottom {:?} tables {:?} text {} .. {}",
+                    page.index, rows.first(), rows.last(), first.map(|cell| cell.bounds.y),
+                    last.map(|cell| cell.bounds.y + cell.bounds.height), page.tables,
+                    text.first().unwrap_or(&""), text.last().unwrap_or(&""),
+                );
+            }
+        };
+        // Jueony's own copies of Hangul's documents: 5 lines, a 3-column table with each row
+        // labelled, some rows of several lines, and "end".
+        let own = if std::env::var("JUEONY_UE_OWN").is_ok() {
+            vec![("own full90", 90usize, vec![20usize, 47, 52], 4usize), ("own straddle", 60, vec![38], 10)]
+        } else {
+            Vec::new()
+        };
+        for (name, rows, tall, lines) in own {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let core = &mut document.inner.core;
+            for line in 1..=5 {
+                core.insert_text_native(0, line - 1, 0, &format!("before {line}")).unwrap();
+                core.split_paragraph_native(0, line - 1, 8, None).unwrap();
+            }
+            core.create_table_native(0, 5, 0, rows as u16, 3).unwrap();
+            for row in 0..rows {
+                let cell = row * 3;
+                core.insert_text_in_cell_native(0, 5, 0, cell, 0, 0, &format!("r{}", row + 1)).unwrap();
+                if tall.contains(&(row + 1)) {
+                    for line in 2..=lines {
+                        let at = format!("r{}", row + 1).len();
+                        let previous = line - 2;
+                        let offset = if line == 2 { at } else { format!("r{} line {}", row + 1, line - 1).len() };
+                        core.split_paragraph_in_cell_native(0, 5, 0, cell, previous, offset, None).unwrap();
+                        core.insert_text_in_cell_native(0, 5, 0, cell, previous + 1, 0, &format!("r{} line {line}", row + 1)).unwrap();
+                    }
+                }
+            }
+            let last = core.document().sections[0].paragraphs.len() - 1;
+            core.insert_text_native(0, last, 0, "end").unwrap();
+            report(&format!("{name} NONE"), &document);
+            let saved = document.encode(crate::DocumentFormat::Hwpx).unwrap();
+            report(&format!("{name} NONE reopened"), &open_document(&saved).unwrap());
+            let mut staged = document.inner.core.document().clone();
+            if let Control::Table(table) = &mut staged.sections[0].paragraphs[5].controls[0] {
+                table.page_break = TablePageBreak::RowBreak;
+                table.repeat_header = true;
+                table.raw_table_record_attr = (table.raw_table_record_attr & !0x07) | 0x06;
+            }
+            staged.sections[0].raw_stream = None;
+            document.inner.core.set_document(staged);
+            report(&format!("{name} CELL"), &document);
+            let saved = document.encode(crate::DocumentFormat::Hwpx).unwrap();
+            if let Ok(folder) = std::env::var("JUEONY_UE_OUT") {
+                std::fs::write(std::path::Path::new(&folder).join(format!("{}.hwpx", name.replace(' ', "-"))), &saved).unwrap();
+            }
+            report(&format!("{name} CELL reopened"), &open_document(&saved).unwrap());
+        }
+        for file in files.split(';').filter(|file| !file.is_empty()) {
+            let bytes = std::fs::read(file).unwrap();
+            let document = open_document(&bytes).unwrap();
+            report(&format!("{file} as saved"), &document);
+            let mut plain = open_document(&bytes).unwrap();
+            let mut staged = plain.inner.core.document().clone();
+            for paragraph in &mut staged.sections[0].paragraphs {
+                for control in &mut paragraph.controls {
+                    if let Control::Table(table) = control {
+                        table.page_break = TablePageBreak::None;
+                        table.repeat_header = false;
+                        table.raw_table_record_attr &= !0x07;
+                    }
+                }
+            }
+            staged.sections[0].raw_stream = None;
+            plain.inner.core.set_document(staged);
+            report(&format!("{file} NONE"), &plain);
+        }
+    }
+
     #[test]
     fn creation_layout_sets_row_heights_and_inline_placement_and_survives_saving() {
         let mut document = new_document(NewDocument::default()).unwrap();

@@ -1,0 +1,14 @@
+diff --git a/src/document_core/commands/object_ops/table.rs b/src/document_core/commands/object_ops/table.rs
+--- a/src/document_core/commands/object_ops/table.rs
++++ b/src/document_core/commands/object_ops/table.rs
+@@ -529,7 +529,9 @@ impl DocumentCore {
+                         cp.raw_header_extra = rhe;
+                     }
+                     // line_segs 보정: new_empty()의 기본 LineSeg는 line_height=0이므로 항상 교체
+-                    let seg_w = (col_width as i32) - 141 - 141; // 셀 폭 - 좌우 패딩
++                    // 한컴: 셀 폭 - 좌우 안 여백을 4의 배수로 내린 값 (20977 → 19956, 6122 → 5100)
++                    let text_w = (col_width as i32) - cell_pad.left as i32 - cell_pad.right as i32;
++                    let seg_w = text_w - text_w.rem_euclid(4);
+                     cp.line_segs = vec![LineSeg {
+                         text_start: 0,
+                         line_height: 1000,

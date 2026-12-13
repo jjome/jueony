@@ -683,6 +683,40 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 프레젠테이션 범위: `chosen[i]`인 구역만 프레젠테이션 구역으로 남긴다. 새로 고른 구역에는
+    /// `added`를 쓰고 빠진 구역의 설정은 지우며, 그대로인 구역은 건드리지 않는다. 한 번의 되돌리기
+    /// 단계이고, 중간에 실패하면 처음 상태로 돌린다.
+    pub(crate) fn set_presentation_range(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, chosen: Vec<bool>, added: crate::Presentation,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let stored = engine.presentation_sections(document)?;
+            if stored.len() != chosen.len() {
+                return Err(DocumentError::InvalidRange);
+            }
+            let start = engine.checkpoint(document)?;
+            let mut changed = false;
+            for (index, (stored, keep)) in stored.iter().zip(&chosen).enumerate() {
+                let value = match (stored.is_some(), *keep) {
+                    (false, true) => Some(added.clone()),
+                    (true, false) => None,
+                    _ => continue,
+                };
+                match engine.set_presentation_sections(document, index..index + 1, value, Vec::new()) {
+                    Ok(done) => changed |= done,
+                    Err(error) => {
+                        let _ = engine.restore(document, &start);
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     /// 구역 설정을 한 번의 되돌리기 단계로 쓴다. 바뀐 것이 없으면 판을 그대로 둔다.
     pub(crate) fn set_section_settings(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,

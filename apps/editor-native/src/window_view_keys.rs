@@ -173,7 +173,7 @@ impl WindowState {
             self.file_prompt.set(true);
             let create = crate::presentation_dialog::ask_create(hwnd);
             self.end_file_prompt(hwnd);
-            if !create || self.edit_presentation_settings(hwnd, Some(jueony_editor_native::Presentation::default())) != Some(true) {
+            if !create || self.edit_presentation_settings(hwnd, Some(jueony_editor_native::Presentation::default()), None) != Some(true) {
                 return;
             }
         }
@@ -185,18 +185,74 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if self.edit_presentation_settings(hwnd, None) == Some(true) {
+        if self.edit_presentation_settings(hwnd, None, None) == Some(true) {
             self.start_presentation(hwnd);
         }
     }
 
-    /// Opens 프레젠테이션 설정 over the caret section's settings (or `fresh` ones) and stores the
-    /// choice as one undo step; `Some(run)` once stored, where `run` is 실행.
-    fn edit_presentation_settings(&self, hwnd: HWND, fresh: Option<jueony_editor_native::Presentation>) -> Option<bool> {
+    /// 프레젠테이션 범위 (도구 > 프레젠테이션): 문서 전체 or the chosen sections take part in the show,
+    /// stored as one undo step. A double click on a section opens 프레젠테이션 설정 for it and then
+    /// this window again.
+    pub(super) fn open_presentation_range(&self, hwnd: HWND) {
+        use crate::presentation_range_dialog::{Outcome, Range};
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let sections = self.preview.borrow().presentation_sections();
+        let Ok(sections) = sections else {
+            return self.set_notice(hwnd, "이 문서의 프레젠테이션 설정을 읽을 수 없습니다.");
+        };
+        let mut range = Range::of(&sections.iter().map(Option::is_some).collect::<Vec<_>>());
+        loop {
+            let (version, _) = self.preview.borrow().presentation_target();
+            self.cancel_text_drag(hwnd);
+            self.file_prompt.set(true);
+            let outcome = crate::presentation_range_dialog::show(hwnd, range.clone());
+            self.end_file_prompt(hwnd);
+            match outcome {
+                None => return,
+                Some(Outcome::Set(chosen)) => {
+                    if !self.active_document_allows_cell_edit() {
+                        return self.set_notice(hwnd, "보호된 문서에서는 프레젠테이션 범위를 바꿀 수 없습니다.");
+                    }
+                    return self.run_edit_key(hwnd, |preview| match preview.apply_presentation_range(version, chosen.clone()) {
+                        Ok(_) => {}
+                        Err(DocumentError::StaleVersion) => preview.show_notice("프레젠테이션 범위를 연 뒤 문서가 바뀌었습니다."),
+                        Err(_) => preview.show_notice("프레젠테이션 범위를 저장하지 못했습니다."),
+                    });
+                }
+                Some(Outcome::Edit { section, pending }) => {
+                    range = pending;
+                    match self.edit_presentation_settings(hwnd, None, Some(section)) {
+                        Some(run) => {
+                            // The section holds settings now, so it is one of the chosen.
+                            if let Some(on) = range.selected.get_mut(section) {
+                                *on = true;
+                            }
+                            if run {
+                                return self.start_presentation(hwnd);
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Opens 프레젠테이션 설정 over the caret section's settings (or `section`'s, from 프레젠테이션
+    /// 범위, or `fresh` ones) and stores the choice as one undo step; `Some(run)` once stored, where
+    /// `run` is 실행. As Hangul 2024 does (12-13), 문서 전체 and 현재 구역 both write only that section
+    /// (문서 전체 marks it as applying to the whole document); 새 구역으로 splits at the caret first.
+    fn edit_presentation_settings(
+        &self, hwnd: HWND, fresh: Option<jueony_editor_native::Presentation>, section: Option<usize>,
+    ) -> Option<bool> {
         use crate::presentation_dialog::{Scope, Start, offered_scopes};
         let (target, sections, can_split) = {
             let preview = self.preview.borrow();
-            (preview.presentation_target(), preview.presentation_sections(), preview.section_scope_selection().is_none())
+            let (version, caret) = preview.presentation_target();
+            let can_split = section.is_none() && preview.section_scope_selection().is_none();
+            ((version, section.unwrap_or(caret)), preview.presentation_sections(), can_split)
         };
         let Ok(sections) = sections else {
             self.set_notice(hwnd, "이 문서의 프레젠테이션 설정을 읽을 수 없습니다.");
@@ -225,10 +281,7 @@ impl WindowState {
         if let Some(bytes) = choice.sound.clone() {
             assets.push(jueony_editor_native::PresentationAsset::Sound(bytes));
         }
-        let range = match choice.scope {
-            Scope::Document => 0..sections.len(),
-            Scope::Section | Scope::NewSection => target.1..target.1 + 1,
-        };
+        let range = target.1..target.1 + 1;
         let stored = Cell::new(false);
         self.run_edit_key(hwnd, |preview| {
             match preview.apply_presentation(target, range, choice.scope == Scope::NewSection, Some(choice.value.clone()), assets) {

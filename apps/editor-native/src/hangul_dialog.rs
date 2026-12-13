@@ -81,6 +81,9 @@ pub(crate) enum Kind {
     OwnerStatic,
     /// A list box inside a painted light frame.
     List,
+    /// A `List` where a click turns a row's selection on or off (LBS_MULTIPLESEL), as
+    /// 프레젠테이션 범위's 구역 list.
+    MultiList,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -187,6 +190,8 @@ pub(crate) fn template(title: &str, layout: &Layout) -> Vec<u32> {
             Kind::OwnerStatic => (Some(STATIC), 0x000D | 0x0100),
             // LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT
             Kind::List => (Some(0x0083), WS_TABSTOP | WS_VSCROLL | 0x0001 | 0x0010 | 0x0040 | 0x0100),
+            // The same with LBS_MULTIPLESEL.
+            Kind::MultiList => (Some(0x0083), WS_TABSTOP | WS_VSCROLL | 0x0001 | 0x0008 | 0x0010 | 0x0040 | 0x0100),
         };
         if !matches!(control.kind, Kind::HiddenRadio) {
             style |= WS_VISIBLE;
@@ -304,7 +309,7 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
         let _ = unsafe { MoveWindow(child, scale(x, dpi), scale(y, dpi), scale(w, dpi), scale(h, dpi), false) };
         let chosen = if matches!(control.kind, Kind::Section) { bold } else { font };
         unsafe { SendMessageW(child, WM_SETFONT, Some(WPARAM(chosen.0 as usize)), Some(LPARAM(0))) };
-        if matches!(control.kind, Kind::List) {
+        if matches!(control.kind, Kind::List | Kind::MultiList) {
             // LB_SETITEMHEIGHT: Hangul's list rows are 24 pixels.
             unsafe { SendMessageW(child, 0x01A0, Some(WPARAM(0)), Some(LPARAM(scale(24, dpi) as isize))) };
         }
@@ -588,7 +593,7 @@ fn paint(dialog: HWND) {
                         let _ = LineTo(hdc, s(x + w), s(y + h / 2));
                     }
                 },
-                Kind::List => unsafe {
+                Kind::List | Kind::MultiList => unsafe {
                     SelectObject(hdc, HGDIOBJ(edge.0));
                     let _ = Rectangle(hdc, s(x - 1), s(y - 1), s(x + w + 1), s(y + h + 1));
                 },
@@ -662,10 +667,12 @@ fn draw_list_item(dialog: HWND, item: &DRAWITEMSTRUCT) {
     }.0.max(0) as usize;
     text.truncate(read);
     let font = with_resources(dialog, |resources| resources.font);
+    // A disabled list (프레젠테이션 범위 under 문서 전체) greys its rows' text.
+    let enabled = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(item.hwndItem) }.as_bool();
     unsafe {
         let old = font.map(|font| SelectObject(hdc, HGDIOBJ(font.0)));
         SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, rgb(34, 34, 34));
+        SetTextColor(hdc, if enabled { rgb(34, 34, 34) } else { rgb(160, 160, 160) });
         // Text after a tab goes in a second column at 65% of the row, as 스타일's 단축키; with two
         // tabs the columns start at 48% and 71%, as 매크로's 이름, 종류 and 단축키.
         let columns: Vec<Vec<u16>> = text.split(|&unit| unit == 9).map(<[u16]>::to_vec).collect();

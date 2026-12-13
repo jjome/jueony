@@ -718,6 +718,14 @@ impl Jueony {
         self.host.set_presentation_sections(version, sections, value, assets)
     }
 
+    /// 프레젠테이션 범위: `chosen[i]`인 구역만 프레젠테이션 구역으로 남긴다. 새로 고른 구역은
+    /// `added`를 받고, 빠진 구역은 설정을 잃고, 그대로인 구역은 바뀌지 않는다. 한 번의 되돌리기 단계다.
+    pub fn set_presentation_range(
+        &mut self, version: DocumentVersion, chosen: Vec<bool>, added: crate::Presentation,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_presentation_range(version, chosen, added)
+    }
+
     /// 구역 설정을 쓴다. 바뀐 것이 없으면 같은 판을 돌려준다.
     pub fn set_section_settings(
         &mut self, version: DocumentVersion, section: usize, settings: crate::SectionSettings,

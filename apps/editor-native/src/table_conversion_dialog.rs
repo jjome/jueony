@@ -3,8 +3,8 @@
 //!
 //! 문자열을 표로 offers 자동으로 넣기 or 분리 방법 지정 (탭, 쉼표, 3칸 이상의 빈칸, 선 그리기
 //! 문자, 기타 문자 with one character, 문자열 with a word) and 구분자 유지. The options under 분리
-//! 방법 지정 are greyed while 자동으로 넣기 is chosen. Jueony does not read Hangul 97's line drawing
-//! tables, so 선 그리기 문자 stays greyed. 표를 문자열로 offers 탭, 쉼표, 빈칸 and 기타 문자열.
+//! 방법 지정 are greyed while 자동으로 넣기 is chosen. 선 그리기 문자 reads a Hangul 97 box drawn
+//! with ─│┌┐└┘├┤┬┴┼. 표를 문자열로 offers 탭, 쉼표, 빈칸 and 기타 문자열.
 //! Both remember the last choice while Jueony runs, as Hangul does.
 
 use std::cell::RefCell;
@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::HSTRING;
 
-use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field, off};
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field};
 
 const SET: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -65,7 +65,7 @@ static TEXT_TO_TABLE_CONTROLS: [Control; 14] = [
     c(TAB, Kind::Radio, [41, 79, 38, 18], "탭"),
     c(COMMA, Kind::Radio, [41, 103, 49, 18], "쉼표"),
     c(SPACES, Kind::Radio, [41, 127, 105, 18], "3칸 이상의 빈칸"),
-    off(LINES, Kind::Radio, [41, 151, 100, 18], "선 그리기 문자"),
+    c(LINES, Kind::Radio, [41, 151, 100, 18], "선 그리기 문자"),
     c(CHARACTER, Kind::Radio, [41, 175, 72, 24], "기타 문자"),
     c(WORD, Kind::Radio, [41, 205, 58, 24], "문자열"),
     field(CHARACTER_TEXT, [119, 178, 95, 18], ""),
@@ -122,7 +122,7 @@ impl Default for TableToText {
 
 impl TextToTable {
     /// The delimiter and 구분자 유지 these settings convert with, or None when the chosen 기타
-    /// 문자 or 문자열 is empty or 선 그리기 문자 is chosen.
+    /// 문자 or 문자열 is empty.
     pub(crate) fn choice(&self) -> Option<(TableDelimiter, bool)> {
         let delimiter = if !self.split {
             TableDelimiter::Auto
@@ -131,6 +131,7 @@ impl TextToTable {
                 0 => TableDelimiter::Tab,
                 1 => TableDelimiter::Comma,
                 2 => TableDelimiter::Spaces,
+                3 => TableDelimiter::LineDrawing,
                 4 => TableDelimiter::Text(self.character.chars().next()?.to_string()),
                 5 if !self.word.is_empty() => TableDelimiter::Text(self.word.clone()),
                 _ => return None,
@@ -263,7 +264,7 @@ fn refresh(window: HWND, settings: &Settings) {
     match settings {
         Settings::TextToTable(_) => {
             let split = checked(window, SPLIT);
-            for id in [TAB, COMMA, SPACES, CHARACTER, WORD] {
+            for id in [TAB, COMMA, SPACES, LINES, CHARACTER, WORD] {
                 enable(window, id, split);
             }
             enable(window, CHARACTER_TEXT, split && checked(window, CHARACTER));
@@ -373,7 +374,7 @@ mod tests {
         assert_eq!(split(0, false).choice(), Some((TableDelimiter::Tab, false)));
         assert_eq!(split(1, true).choice(), Some((TableDelimiter::Comma, true)));
         assert_eq!(split(2, false).choice(), Some((TableDelimiter::Spaces, false)));
-        assert_eq!(split(3, false).choice(), None, "선 그리기 문자");
+        assert_eq!(split(3, false).choice(), Some((TableDelimiter::LineDrawing, false)), "선 그리기 문자");
         assert_eq!(split(4, false).choice(), Some((TableDelimiter::Text("|".into()), false)));
         assert_eq!(split(5, true).choice(), Some((TableDelimiter::Text("XY".into()), true)));
         assert_eq!(TextToTable { word: String::new(), ..split(5, false) }.choice(), None);

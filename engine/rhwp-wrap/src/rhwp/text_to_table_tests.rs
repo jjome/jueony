@@ -1,7 +1,10 @@
 //! 문자열을 표로 and 표를 문자열로 against Hangul 2024. A private COM instance (12-13) converted
 //! text typed in a new document with `TableStringToTable` / `TableTableToString` and saved HWP and
 //! HWPX (fixtures `hangul-text-to-table-*` and `hangul-table-to-text-*`); the delimiter cases
-//! below are the cells Hangul made from the same text.
+//! below are the cells Hangul made from the same text. On 12-14 it converted blocks inside
+//! paragraphs, cells with several character shapes, tables whose cells differ and Hangul 97 line
+//! drawing boxes (fixtures `hangul-text-to-table-inside…`, `hangul-table-to-text-mixed…`,
+//! `hangul-line-drawing-*`).
 use ::rhwp::model::control::Control;
 use ::rhwp::model::paragraph::{CharShapeRef, Paragraph};
 use ::rhwp::model::style::CharShapeMods;
@@ -53,15 +56,50 @@ fn char_class(doc: &crate::Document, id: u32) -> String {
     match info.char_shapes.get(id as usize) {
         Some(_) if info.styles.first().is_some_and(|style| u32::from(style.char_shape_id) == id) => "normal".to_owned(),
         Some(shape) if shape.bold => "bold".to_owned(),
+        Some(shape) if shape.italic => "italic".to_owned(),
         _ => format!("char {id}"),
     }
+}
+
+/// The paragraph's text with `◆` where an object sits, so that the place of a table in the
+/// text is compared too.
+fn text_with_objects(paragraph: &Paragraph) -> String {
+    let mut text = String::new();
+    let (mut position, mut placed) = (0, 0);
+    for (ch, offset) in paragraph.text.chars().zip(&paragraph.char_offsets) {
+        while position + 8 <= *offset && placed < paragraph.controls.len() {
+            text.push('◆');
+            position += 8;
+            placed += 1;
+        }
+        text.push(ch);
+        position = offset + ch.len_utf16() as u32;
+    }
+    text.extend(std::iter::repeat_n('◆', paragraph.controls.len() - placed));
+    text
+}
+
+/// Each character's shape class, as runs.
+fn char_runs(doc: &crate::Document, paragraph: &Paragraph) -> Vec<String> {
+    let mut runs: Vec<String> = Vec::new();
+    for offset in &paragraph.char_offsets {
+        let id = paragraph.char_shapes.iter().take_while(|shape| shape.start_pos <= *offset).last()
+            .or(paragraph.char_shapes.first()).map_or(0, |shape| shape.char_shape_id);
+        let class = char_class(doc, id);
+        if runs.last() != Some(&class) {
+            runs.push(class);
+        }
+    }
+    runs
 }
 
 fn describe_paragraph(doc: &crate::Document, paragraph: &Paragraph) -> String {
     let chars: Vec<String> = paragraph.char_shapes.iter().map(|shape| char_class(doc, shape.char_shape_id)).collect();
     let mut chars = chars;
     chars.dedup();
-    format!("{:?} style={} {} {chars:?}", paragraph.text, paragraph.style_id, para_class(doc, paragraph.para_shape_id))
+    let first = chars.first().cloned().unwrap_or_default();
+    format!("{:?} style={} {} first={first} runs={:?}", text_with_objects(paragraph), paragraph.style_id,
+        para_class(doc, paragraph.para_shape_id), char_runs(doc, paragraph))
 }
 
 /// The attributes Hangul's 문자열을 표로 table was compared on.
@@ -177,7 +215,7 @@ fn styled_text_keeps_its_shapes_in_the_cells_as_hanguls() {
     convert(&mut doc, 0, 1, TableDelimiter::Tab, false);
     assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-styled.hwpx"))]);
     let found = describe(&doc);
-    assert!(found[0].contains("style=0 normal [\"normal\"]"), "{found:#?}");
+    assert!(found[0].contains("style=0 normal first=normal"), "{found:#?}");
     assert!(found[2].contains("style=1 style 1") && found[2].contains("bold"), "{found:#?}");
 }
 
@@ -194,21 +232,150 @@ fn each_cell_takes_the_character_shape_of_its_text() {
     doc.inner.core.set_document(staged);
     convert(&mut doc, 0, 0, TableDelimiter::Tab, false);
     assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-mixed.hwpx"))]);
+}
 
-    // A cell whose text changes shape stays text in Jueony.
-    let mut mixed = document_with(&["가나\t다라"]);
-    let mut staged = mixed.inner.core.document().clone();
-    let strong = staged.find_or_create_char_shape(0, &CharShapeMods { bold: Some(true), ..CharShapeMods::default() });
-    let paragraph = &mut staged.sections[0].paragraphs[0];
-    let at = paragraph.char_offsets[1];
-    paragraph.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: 0 }, CharShapeRef { start_pos: at, char_shape_id: strong }];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Plain,
+    Bold,
+    Italic,
+}
+
+/// Gives paragraph `index` style `styles[index]` with its paragraph shape, and each character
+/// the look `look(paragraph, character)` on that style's character shape.
+fn restyle(doc: &mut crate::Document, styles: &[u8], look: impl Fn(usize, usize) -> Look) {
+    let mut staged = doc.inner.core.document().clone();
+    let mut shapes = Vec::new();
+    for &style in styles {
+        let plain = u32::from(staged.doc_info.styles[usize::from(style)].char_shape_id);
+        let bold = staged.find_or_create_char_shape(plain, &CharShapeMods { bold: Some(true), ..CharShapeMods::default() });
+        let italic = staged.find_or_create_char_shape(plain, &CharShapeMods { italic: Some(true), ..CharShapeMods::default() });
+        shapes.push((plain, bold, italic, staged.doc_info.styles[usize::from(style)].para_shape_id));
+    }
+    for (index, paragraph) in staged.sections[0].paragraphs.iter_mut().enumerate() {
+        let (plain, bold, italic, para) = shapes[index];
+        paragraph.style_id = styles[index];
+        paragraph.para_shape_id = para;
+        let offsets = paragraph.char_offsets.clone();
+        let mut runs: Vec<CharShapeRef> = Vec::new();
+        for (char_index, offset) in offsets.iter().enumerate() {
+            let id = match look(index, char_index) { Look::Plain => plain, Look::Bold => bold, Look::Italic => italic };
+            if runs.last().is_none_or(|last| last.char_shape_id != id) {
+                runs.push(CharShapeRef { start_pos: if runs.is_empty() { 0 } else { *offset }, char_shape_id: id });
+            }
+        }
+        if runs.is_empty() {
+            runs.push(CharShapeRef { start_pos: 0, char_shape_id: plain });
+        }
+        paragraph.char_shapes = runs;
+    }
     staged.sections[0].raw_stream = None;
-    mixed.inner.core.set_document(staged);
-    let start = TextPosition { paragraph: body(0), byte: 0 };
-    let end = TextPosition { paragraph: body(0), byte: "가나\t다라".len() };
-    let edit = DocumentEdit::ConvertDelimitedText { start, end, delimiter: TableDelimiter::Tab, keep_delimiter: false };
-    assert_eq!(mixed.inner.apply(edit).unwrap_err(), crate::EditDocumentError::UnsupportedContent);
-    assert_eq!(mixed.inner.core.document().sections[0].paragraphs[0].text, "가나\t다라");
+    doc.inner.core.set_document(staged);
+}
+
+/// 문자열을 표로 of the block from byte `from` of paragraph `first` to byte `to` of `last`.
+fn convert_block(doc: &mut crate::Document, (first, from): (usize, usize), (last, to): (usize, usize), delimiter: TableDelimiter) -> crate::AppliedEdit {
+    let start = TextPosition { paragraph: body(first), byte: from };
+    let end = TextPosition { paragraph: body(last), byte: to };
+    doc.inner.apply(DocumentEdit::ConvertDelimitedText { start, end, delimiter, keep_delimiter: false }).unwrap()
+}
+
+fn texts(doc: &crate::Document) -> Vec<String> {
+    doc.inner.core.document().sections[0].paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect()
+}
+
+/// Hangul (12-14) converted "AB\tCD" out of "xy AB\tCD zw": the table follows "xy " in the same
+/// paragraph and " zw" follows the table there; the caret goes after the table. A block from the
+/// middle of one paragraph to the middle of the next did the same with both rows.
+#[test]
+fn a_block_inside_paragraphs_leaves_the_text_around_the_table_as_hanguls() {
+    let mut doc = document_with(&["xy AB\tCD zw"]);
+    let applied = convert_block(&mut doc, (0, 3), (0, 8), TableDelimiter::Tab);
+    assert_eq!(applied.insertion_end, Some(TextPosition { paragraph: body(0), byte: 3 }));
+    assert_eq!(texts(&doc), ["xy  zw"]);
+    assert_like_hangul(&doc, &[
+        ("HWP", include_bytes!("../../tests/fixtures/hangul-text-to-table-inside.hwp")),
+        ("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-inside.hwpx")),
+    ]);
+    assert!(describe(&doc)[0].starts_with("\"◆◆xy ◆ zw\""), "{:#?}", describe(&doc));
+
+    let mut doc = document_with(&["xy AB\tCD", "EF\tGH zw"]);
+    convert_block(&mut doc, (0, 3), (1, 5), TableDelimiter::Tab);
+    assert_eq!(texts(&doc), ["xy  zw"]);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-across.hwpx"))]);
+
+    // A block ending at the start of a paragraph ends with the paragraph before it.
+    let mut doc = document_with(&["가\t나", "다\t라", "뒤"]);
+    convert_block(&mut doc, (0, 0), (2, 0), TableDelimiter::Tab);
+    assert_eq!(texts(&doc), ["", "뒤"]);
+}
+
+/// The paragraph holding text before the block keeps its style (본문) and the text its bold;
+/// without text before the block the paragraph is 바탕글 and the text after the block keeps its
+/// italic. Each row's cells take its paragraph's style (본문, 개요 1).
+#[test]
+fn text_around_the_block_keeps_its_shapes_as_hanguls() {
+    let mut doc = document_with(&["xy AB\tCD", "EF\tGH zw"]);
+    restyle(&mut doc, &[1, 2], |paragraph, character| if paragraph == 0 && character < 3 { Look::Bold } else { Look::Plain });
+    convert_block(&mut doc, (0, 3), (1, 5), TableDelimiter::Tab);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-prefix-styled.hwpx"))]);
+    assert!(describe(&doc)[0].contains("style=1 style 1 first=bold runs=[\"bold\", \"normal\"]"), "{:#?}", describe(&doc));
+
+    let mut doc = document_with(&["AB\tCD", "EF\tGH zw"]);
+    restyle(&mut doc, &[0, 1], |paragraph, character| if paragraph == 1 && character >= 5 { Look::Italic } else { Look::Plain });
+    convert_block(&mut doc, (0, 0), (1, 5), TableDelimiter::Tab);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-suffix-styled.hwpx"))]);
+    assert!(describe(&doc)[0].contains("style=0 normal first=normal runs=[\"italic\"]"), "{:#?}", describe(&doc));
+}
+
+/// A block starting at a tab and ending after one: the tabs make an empty first cell in the first
+/// row and an empty last cell in the second.
+#[test]
+fn delimiters_at_the_block_edges_make_empty_cells_as_hanguls() {
+    let mut doc = document_with(&["xy\tAB\tCD", "EF\tGH\tzw"]);
+    convert_block(&mut doc, (0, 2), (1, 6), TableDelimiter::Tab);
+    assert_eq!(texts(&doc), ["xyzw"]);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-edge-tabs.hwpx"))]);
+}
+
+/// "가나다\t라마" with "나" bold, and "가나\t다라\t마바" with "나\t다" bold and "마바" italic:
+/// every run keeps its shape in its cell.
+#[test]
+fn cells_keep_every_character_shape_run_as_hanguls() {
+    let mut doc = document_with(&["가나다\t라마"]);
+    restyle(&mut doc, &[0], |_, character| if character == 1 { Look::Bold } else { Look::Plain });
+    convert(&mut doc, 0, 0, TableDelimiter::Tab, false);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-runs.hwpx"))]);
+    let Some(Control::Table(made)) = doc.inner.core.document().sections[0].paragraphs[0].controls.last() else { panic!() };
+    assert_eq!(char_runs(&doc, &made.cells[0].paragraphs[0]), ["normal", "bold", "normal"]);
+
+    let mut doc = document_with(&["가나\t다라\t마바"]);
+    restyle(&mut doc, &[0], |_, character| match character { 1..=3 => Look::Bold, 6.. => Look::Italic, _ => Look::Plain });
+    convert(&mut doc, 0, 0, TableDelimiter::Tab, false);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-runs-across.hwpx"))]);
+}
+
+/// More than 32 rows or columns convert (Hangul has no such bound) and come back as text.
+#[test]
+fn many_rows_and_columns_convert_both_ways() {
+    let lines: Vec<String> = (0..36).map(|row| format!("a{row}\tb")).collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut doc = document_with(&refs);
+    convert(&mut doc, 0, 35, TableDelimiter::Tab, false);
+    let table = TableAddress { anchor: body(0), control: doc.inner.core.document().sections[0].paragraphs[0].controls.len() - 1 };
+    let Some(Control::Table(made)) = doc.inner.core.document().sections[0].paragraphs[0].controls.get(table.control) else { panic!() };
+    assert_eq!((made.row_count, made.col_count), (36, 2));
+    doc.inner.apply(DocumentEdit::ConvertTableToDelimitedText { table, delimiter: TableDelimiter::Tab }).unwrap();
+    assert_eq!(texts(&doc), lines);
+
+    let wide: String = (0..40).map(|column| char::from(b'a' + (column % 26) as u8).to_string()).collect::<Vec<_>>().join("\t");
+    let mut doc = document_with(&[&wide]);
+    convert(&mut doc, 0, 0, TableDelimiter::Tab, false);
+    let table = TableAddress { anchor: body(0), control: doc.inner.core.document().sections[0].paragraphs[0].controls.len() - 1 };
+    let Some(Control::Table(made)) = doc.inner.core.document().sections[0].paragraphs[0].controls.get(table.control) else { panic!() };
+    assert_eq!((made.row_count, made.col_count), (1, 40));
+    doc.inner.apply(DocumentEdit::ConvertTableToDelimitedText { table, delimiter: TableDelimiter::Tab }).unwrap();
+    assert_eq!(texts(&doc), [wide]);
 }
 
 /// The cells Hangul made from one paragraph with each 분리 방법 (AutoOrDefine, DelimiterType,
@@ -308,4 +475,81 @@ fn table_to_text_joins_cells_with_hanguls_delimiters() {
     assert_eq!(auto.unwrap_err(), crate::EditDocumentError::UnsupportedContent);
     doc.inner.apply(DocumentEdit::ConvertTableToDelimitedText { table, delimiter: TableDelimiter::Comma }).unwrap();
     assert_eq!(doc.inner.core.document().sections[0].paragraphs[0].text, "a,b,c");
+}
+
+/// Hangul (12-14) wrote "가가\t나나\t다다" and the other rows of a table whose cells differ: each
+/// row paragraph took the style and paragraph shape of its first cell (centred, 본문), every
+/// character kept its shape (bold "나나", a half bold "아아", italic "자자"), and each tab took
+/// the shape of the end of the cell before it.
+#[test]
+fn table_to_text_joins_cells_of_different_shapes_as_hanguls() {
+    let mut doc = open_document(include_bytes!("../../tests/fixtures/hangul-table-to-text-mixed-before.hwpx")).unwrap();
+    let table = TableAddress { anchor: body(0), control: 2 };
+    let applied = doc.inner.apply(DocumentEdit::ConvertTableToDelimitedText { table, delimiter: TableDelimiter::Tab }).unwrap();
+    assert_eq!(applied.insertion_end, Some(TextPosition { paragraph: body(2), byte: "사사\t아아\t자자".len() }));
+    assert_like_hangul(&doc, &[
+        ("HWP", include_bytes!("../../tests/fixtures/hangul-table-to-text-mixed.hwp")),
+        ("HWPX", include_bytes!("../../tests/fixtures/hangul-table-to-text-mixed.hwpx")),
+    ]);
+    let found = describe(&doc);
+    assert!(found[0].contains("runs=[\"normal\", \"bold\", \"normal\"]"), "{found:#?}");
+    assert!(found[2].contains("style=1 style 1") && found[2].contains("runs=[\"normal\", \"bold\", \"italic\"]"), "{found:#?}");
+}
+
+/// A cell of two paragraphs ("가가", centred "하하"): the second paragraph starts a paragraph of
+/// its own that the next cell joins ("하하\t나나"), in its own shape.
+#[test]
+fn table_to_text_writes_a_cells_later_paragraphs_as_paragraphs_as_hanguls() {
+    let mut doc = open_document(include_bytes!("../../tests/fixtures/hangul-table-to-text-paragraphs-before.hwpx")).unwrap();
+    let table = TableAddress { anchor: body(0), control: 2 };
+    let applied = doc.inner.apply(DocumentEdit::ConvertTableToDelimitedText { table, delimiter: TableDelimiter::Tab }).unwrap();
+    assert_eq!(applied.insertion_end, Some(TextPosition { paragraph: body(2), byte: "라라\t마마".len() }));
+    assert_eq!(texts(&doc), ["가가", "하하\t나나", "라라\t마마"]);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-table-to-text-paragraphs.hwpx"))]);
+}
+
+const BOX: [&str; 6] = ["┌──┬──┐", "│AB│CD│", "│EF│GH│", "├──┼──┤", "│IJ│KL│", "└──┴──┘"];
+
+/// 선 그리기 문자: Hangul (12-14) made a 2 × 2 table of this box, the two text lines of its first
+/// row as two paragraphs of each cell, in the first paragraph, and left the other five lines as
+/// empty paragraphs.
+#[test]
+fn a_line_drawing_box_becomes_hanguls_table() {
+    let mut doc = document_with(&BOX);
+    let applied = convert(&mut doc, 0, 5, TableDelimiter::LineDrawing, false);
+    assert_eq!(applied.insertion_end, Some(TextPosition { paragraph: body(0), byte: 0 }));
+    assert_eq!(texts(&doc), ["", "", "", "", "", ""]);
+    assert_like_hangul(&doc, &[
+        ("HWP", include_bytes!("../../tests/fixtures/hangul-line-drawing-table.hwp")),
+        ("HWPX", include_bytes!("../../tests/fixtures/hangul-line-drawing-table.hwpx")),
+    ]);
+    // The first row of two lines is 2882 tall, as in Hangul.
+    assert!(describe(&doc)[1].contains("size 41954x4164"), "{:#?}", describe(&doc));
+
+    // The cells take each line's style and character shapes; the empty lines keep their style.
+    let mut doc = document_with(&["┌─┬─┐", "│가│나│", "└─┴─┘"]);
+    restyle(&mut doc, &[0, 1, 1], |paragraph, character| if paragraph == 1 && character == 1 { Look::Bold } else { Look::Plain });
+    convert(&mut doc, 0, 2, TableDelimiter::LineDrawing, false);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-line-drawing-styled.hwpx"))]);
+}
+
+/// Hangul refused a box with a merged cell; Jueony also keeps a box whose block does not cover
+/// it whole as text.
+#[test]
+fn line_drawing_refuses_merged_or_partial_boxes() {
+    let refused = |lines: &[&str], start: (usize, usize), end: (usize, usize)| {
+        let mut doc = document_with(lines);
+        let edit = DocumentEdit::ConvertDelimitedText {
+            start: TextPosition { paragraph: body(start.0), byte: start.1 },
+            end: TextPosition { paragraph: body(end.0), byte: end.1 },
+            delimiter: TableDelimiter::LineDrawing, keep_delimiter: false,
+        };
+        assert_eq!(doc.inner.apply(edit).unwrap_err(), crate::EditDocumentError::UnsupportedContent, "{lines:?}");
+        assert_eq!(texts(&doc), lines, "{lines:?}");
+    };
+    let merged = ["┌─┬─┐", "│a│b│", "├─┴─┤", "│cd │", "└───┘"];
+    refused(&merged, (0, 0), (4, merged[4].len()));
+    refused(&BOX, (0, 0), (4, BOX[4].len()));
+    refused(&BOX, (1, 0), (5, BOX[5].len()));
+    refused(&["앞", BOX[0], BOX[1], BOX[5]], (0, 0), (3, BOX[5].len()));
 }

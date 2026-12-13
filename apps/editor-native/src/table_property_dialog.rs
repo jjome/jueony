@@ -15,7 +15,8 @@ use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, CheckDlgButton, C
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CBN_SELCHANGE, DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowRect, GetWindowTextW, IDCANCEL, IDOK,
-    SW_HIDE, SW_SHOW, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG, WM_LBUTTONDOWN,
+    LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, LBN_SELCHANGE, SW_HIDE, SW_SHOW, SendMessageW, SetWindowTextW, ShowWindow,
+    WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG, WM_LBUTTONDOWN,
 };
 use windows::core::PCWSTR;
 
@@ -303,7 +304,8 @@ static CONTROLS: [Control; 152] = {
         c(4622, Kind::Label, [220, 208, 30, 24], "끝 색"),
         c(GRAD_END, Kind::OwnerButton, [252, 208, 91, 24], "끝 색"),
         c(4624, Kind::Label, [64, 238, 24, 24], "유형"),
-        c(GRAD_PRESET, Kind::Combo, [89, 238, 224, 24], ""),
+        // Hangul keeps 유형 an open list box (224 x 235, 24-pixel rows; 12-13).
+        c(GRAD_PRESET, Kind::List, [89, 235, 224, 235], ""),
         c(4626, Kind::OwnerButton, [316, 320, 30, 30], "줄무늬"),
         c(4627, Kind::OwnerButton, [352, 320, 30, 30], "원형"),
         c(4628, Kind::OwnerButton, [316, 356, 30, 30], "사각형"),
@@ -844,8 +846,31 @@ fn fill_gradient(window: HWND, gradient: Option<jueony_editor_native::TableGradi
         let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_GRADIENT)) };
     }
     let shown = gradient.unwrap_or(FIRST_GRADIENT);
-    hd::fill_combo(window, GRAD_PRESET, &GRAD_PRESETS.map(|(name, _)| name), preset_of(&shown));
+    fill_types(window, preset_of(&shown));
     show_gradient_fields(window, &shown);
+}
+
+/// Fills the 유형 list box with Hangul's entries and selects entry `selected`.
+fn fill_types(window: HWND, selected: usize) {
+    let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(GRAD_PRESET)) }) else { return };
+    unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
+    for (name, _) in GRAD_PRESETS {
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) };
+    }
+    select_type(window, selected);
+}
+
+/// Selects 유형 entry `index` without applying it (a 형태 button shows 사용자 정의 this way).
+fn select_type(window: HWND, index: usize) {
+    let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(GRAD_PRESET)) }) else { return };
+    unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(index)), None) };
+}
+
+/// The selected 유형 entry.
+fn type_selection(window: HWND) -> Option<usize> {
+    let list = unsafe { GetDlgItem(Some(window), i32::from(GRAD_PRESET)) }.ok()?;
+    usize::try_from(unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0).ok()
 }
 
 /// 기울임, the centres and 번짐 of a gradient in their fields.
@@ -962,10 +987,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         // A 유형 sets the 형태, 기울임 and centres (a named one its colours and 번짐 too), and turns
         // 그러데이션 on.
-        WM_COMMAND if (word.0 >> 16) as u16 == CBN_SELCHANGE as u16 && word.0 as u16 == GRAD_PRESET => {
+        WM_COMMAND if (word.0 >> 16) as u16 == LBN_SELCHANGE as u16 && word.0 as u16 == GRAD_PRESET => {
             CURRENT.with_borrow(|current| {
                 let Some((_, choices)) = current else { return };
-                let Some(index) = hd::combo_selection(window, GRAD_PRESET) else { return };
+                let Some(index) = type_selection(window) else { return };
                 let Some(chosen) = apply_preset(index, gradient_in_fields(window, choices)) else { return };
                 choices.gradient_kind.set(chosen.kind);
                 choices.gradient_start.set(chosen.start);
@@ -1032,7 +1057,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                         if let Some(&(_, kind)) = GRAD_SHAPES.iter().find(|(shape, _)| *shape == id) {
                             choices.gradient_kind.set(kind);
                         }
-                        hd::fill_combo(window, GRAD_PRESET, &GRAD_PRESETS.map(|(name, _)| name), GRAD_PRESETS.len() - 1);
+                        select_type(window, GRAD_PRESETS.len() - 1);
                         let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_GRADIENT)) };
                         repaint(window, &GRAD_SHAPES.map(|(shape, _)| shape));
                     }
@@ -1098,6 +1123,11 @@ mod tests {
         // 나르시스 is RADIAL (원형), 사막의 빛 SQUARE (사각형).
         assert_eq!((apply_preset(6, own).unwrap().kind, apply_preset(21, own).unwrap().kind), (2, 4));
         assert_eq!(apply_preset(22, own), None, "사용자 정의 keeps the fields");
+        // 12-13: with 번짐 중심 typed to 30, Hangul saved stepCenter="50" after picking 클래식, 사막의
+        // 빛 or 세로, and kept stepCenter="30" after 사용자 정의.
+        for index in [5, 21, 0] {
+            assert_eq!(apply_preset(index, own).unwrap().blur_center, 50, "{}", GRAD_PRESETS[index].0);
+        }
         // Every entry is shown again for its own values; anything else is 사용자 정의.
         for index in 0..22 {
             assert_eq!(preset_of(&apply_preset(index, own).unwrap()), index, "{}", GRAD_PRESETS[index].0);
@@ -1109,6 +1139,22 @@ mod tests {
         assert_eq!(GRAD_PRESETS[preset_of(&tinted_mist)].0, "가운데에서");
         // Hangul's first gradient.
         assert_eq!(GRAD_PRESETS[preset_of(&FIRST_GRADIENT)].0, "세로");
+    }
+
+    #[test]
+    fn gradient_type_is_an_open_list_box_where_hangul_has_it() {
+        // 12-13: Hangul's 유형 is a list box at 90,266 (224 x 235) in its window, the 유형 caption at
+        // 65,269, rows 24 high; Jueony's captions sit 1 left and 31 up from Hangul's window places.
+        let list = CONTROLS.iter().find(|control| control.id == GRAD_PRESET).unwrap();
+        assert!(matches!(list.kind, Kind::List));
+        assert_eq!(list.rect, [89, 235, 224, 235]);
+        let caption = CONTROLS.iter().find(|control| control.id == 4624).unwrap();
+        assert_eq!((caption.rect[0], caption.rect[1]), (65 - 1, 269 - 31));
+        // The list stays clear of the 형태 buttons on its right and 그림 under it.
+        let shapes = CONTROLS.iter().find(|control| control.id == GRAD_SHAPES[0].0).unwrap();
+        let picture = CONTROLS.iter().find(|control| control.id == PICTURE_ON).unwrap();
+        assert!(list.rect[0] + list.rect[2] <= shapes.rect[0]);
+        assert!(list.rect[1] + list.rect[3] <= picture.rect[1]);
     }
 
     #[test]

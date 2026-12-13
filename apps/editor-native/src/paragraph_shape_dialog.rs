@@ -46,6 +46,9 @@ const PREVIEW: u16 = 974;
 const EXTENDED: u16 = 1100;
 const KIND_FIRST: u16 = 1110;
 const LEVEL: u16 = 1114;
+/// 번호 문단's level list: Hangul shows it empty and greyed beside 번호 문단, which Jueony cannot
+/// choose here.
+const NUMBER_LEVEL: u16 = 1115;
 const WIDOW_ORPHAN: u16 = 1120;
 const KEEP_WITH_NEXT: u16 = 1121;
 const KEEP_LINES: u16 = 1122;
@@ -124,7 +127,7 @@ static LAYOUT: Layout = Layout { width: 551, height: 611, controls: &CONTROLS, d
     Decor::Frame([33, 421, 399, 118]),
 ] };
 
-static CONTROLS: [Control; 126] = {
+static CONTROLS: [Control; 127] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(565, 457);
     [
         c(APPLY, Kind::DefaultButton, [460, 11, 81, 28], "설정(&D)"),
@@ -172,11 +175,13 @@ static CONTROLS: [Control; 126] = {
         c(MIN_SPACE + SPIN, Kind::Spin, [373, 355, 15, 25], ""),
         c(EXTENDED, Kind::Section, [32, 58, 400, 16], "문단 종류"),
         off(KIND_FIRST, Kind::Radio, [44, 80, 60, 20], "없음"),
-        off(KIND_FIRST + 1, Kind::Radio, [44, 106, 82, 20], "개요 문단"),
-        off(KIND_FIRST + 2, Kind::Radio, [44, 136, 82, 20], "번호 문단"),
+        off(KIND_FIRST + 1, Kind::Radio, [44, 106, 74, 20], "개요 문단"),
+        off(KIND_FIRST + 2, Kind::Radio, [44, 136, 74, 20], "번호 문단"),
         off(KIND_FIRST + 3, Kind::Radio, [44, 164, 110, 20], "글머리표 문단"),
-        c(EXTENDED + 1, Kind::Label, [140, 105, 30, 23], "수준"),
-        off(LEVEL, Kind::Combo, [173, 104, 100, 23], ""),
+        // Hangul puts the level lists right after 개요 문단 and 번호 문단, without a caption (12-13).
+        c(EXTENDED + 1, Kind::Label, [0, 0, 0, 0], ""),
+        off(LEVEL, Kind::Combo, [119, 104, 91, 23], ""),
+        off(NUMBER_LEVEL, Kind::Combo, [119, 134, 91, 23], ""),
         c(EXTENDED + 2, Kind::Section, [32, 191, 400, 16], "기타"),
         c(WIDOW_ORPHAN, Kind::Check, [44, 213, 300, 20], "외톨이줄 보호"),
         c(KEEP_WITH_NEXT, Kind::Check, [44, 237, 300, 20], "다음 문단과 함께"),
@@ -199,11 +204,11 @@ static CONTROLS: [Control; 126] = {
         c(TABS + 2, Kind::Label, [44, 134, 52, 23], "탭 위치"),
         field(TAB_POSITION, [103, 137, 44, 18], "pt"),
         c(TAB_POSITION + SPIN, Kind::Spin, [176, 133, 15, 25], ""),
-        c(TAB_ADD, Kind::Button, [197, 133, 38, 24], "추가"),
+        c(TAB_ADD, Kind::Button, [195, 134, 34, 24], "추가"),
         c(TABS + 3, Kind::Section, [32, 167, 400, 16], "탭 목록"),
         c(TAB_LIST, Kind::List, [44, 217, 186, 205], ""),
         c(TAB_DELETE, Kind::Button, [44, 427, 70, 24], "지우기"),
-        c(TAB_CLEAR, Kind::Button, [121, 427, 84, 24], "모두 지우기"),
+        c(TAB_CLEAR, Kind::Button, [121, 427, 70, 24], "모두 지우기"),
         c(TABS + 4, Kind::Section, [32, 461, 172, 16], "자동 탭"),
         c(TAB_AUTO_LEFT, Kind::Check, [44, 482, 150, 20], "내어쓰기용 자동 탭"),
         c(TAB_AUTO_RIGHT, Kind::Check, [44, 506, 160, 20], "문단 오른쪽 끝 자동 탭"),
@@ -211,8 +216,8 @@ static CONTROLS: [Control; 126] = {
         c(1163, Kind::Label, [235, 190, 80, 20], "지운 탭 목록"),
         off(1164, Kind::List, [234, 217, 186, 205], ""),
         c(1165, Kind::Section, [226, 461, 206, 16], "기본 탭"),
-        c(1166, Kind::Label, [236, 484, 100, 20], "구역 기본 탭 간격"),
-        Control { enabled: false, ..field(1167, [342, 485, 44, 18], "pt") },
+        c(1166, Kind::Label, [236, 484, 90, 20], "구역 기본 탭 간격"),
+        Control { enabled: false, ..field(1167, [332, 485, 59, 18], "pt") },
         off(1168, Kind::Button, [236, 512, 46, 24], "변경"),
         c(DECOR, Kind::Section, [32, 58, 400, 16], "테두리"),
         c(1300, Kind::Label, [44, 81, 26, 20], "종류"),
@@ -436,6 +441,12 @@ fn option_flags(options: &ParagraphOptions) -> [bool; 8] {
     ]
 }
 
+/// 개요 문단's level list as Hangul 2024 opens it on an outline paragraph (12-13): "1 수준" to
+/// "10 수준".
+fn outline_levels() -> Vec<String> {
+    (1..=10).map(|level| format!("{level} 수준")).collect()
+}
+
 fn show_options(window: HWND, options: Option<ParagraphOptions>) {
     let shown = options.unwrap_or(ParagraphOptions {
         kind: 0, level: 0, widow_orphan: false, keep_with_next: false, keep_lines: false, page_break_before: false,
@@ -444,7 +455,7 @@ fn show_options(window: HWND, options: Option<ParagraphOptions>) {
     });
     let kind = u16::from(shown.kind.min(3));
     let _ = unsafe { CheckRadioButton(window, i32::from(KIND_FIRST), i32::from(KIND_FIRST + 3), i32::from(KIND_FIRST + kind)) };
-    let levels: Vec<String> = (1..=10).map(|level| format!("{level} 수준")).collect();
+    let levels = outline_levels();
     let levels: Vec<&str> = levels.iter().map(String::as_str).collect();
     hd::fill_combo(window, LEVEL, &levels, usize::from(shown.level.min(9)));
     hd::fill_combo(window, VERTICAL_ALIGN, &VERTICAL_ALIGNMENTS, usize::from(shown.vertical_align.min(3)));
@@ -1014,4 +1025,47 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         _ => return 0,
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn control(id: u16) -> &'static Control {
+        CONTROLS.iter().find(|control| control.id == id).unwrap()
+    }
+
+    #[test]
+    fn outline_level_list_and_place_are_hanguls() {
+        // 12-13, 한글 2024 문단 모양 > 확장 on an outline paragraph: the drop-down lists 1 수준 to 10 수준.
+        let levels = outline_levels();
+        assert_eq!(levels.len(), 10);
+        assert_eq!((levels[0].as_str(), levels[9].as_str()), ("1 수준", "10 수준"));
+        // The level lists sit right after 개요 문단 and 번호 문단 (Hangul 119,134 and 119,164 in its
+        // window, 91 wide) with no 수준 caption; 번호 문단's stays greyed.
+        assert_eq!(control(LEVEL).rect, [119, 104, 91, 23]);
+        assert_eq!(control(NUMBER_LEVEL).rect, [119, 134, 91, 23]);
+        assert!(!control(NUMBER_LEVEL).enabled);
+        assert!(control(EXTENDED + 1).text.is_empty());
+        let outline = control(KIND_FIRST + 1).rect;
+        assert!(outline[0] + outline[2] <= control(LEVEL).rect[0]);
+        let mut ids: Vec<u16> = CONTROLS.iter().map(|control| control.id).filter(|id| *id != 0).collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "control ids repeat");
+    }
+
+    #[test]
+    fn tab_settings_buttons_and_base_field_sit_where_hangul_has_them() {
+        // 12-13 접근성 dump of Hangul's 탭 설정 (window places, 30 below Jueony's client places):
+        // 추가 195,164 34x24; 모두 지우기 121,458 70 wide; 구역 기본 탭 간격 edit 328,513 91 wide.
+        assert_eq!(control(TAB_ADD).rect, [195, 134, 34, 24]);
+        assert_eq!(control(TAB_CLEAR).rect[2], 70);
+        // A field's box starts 4 left of it and ends past its 24-pixel unit and 4 more.
+        let [x, _, w, _] = control(1167).rect;
+        assert_eq!((x - 4, x + w + 24 + 4), (328, 328 + 91));
+        let label = control(1166).rect;
+        assert!(label[0] + label[2] <= x - 4);
+    }
 }

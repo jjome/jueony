@@ -190,7 +190,9 @@ impl EngineDocument {
         };
         let cell = outer.cells.get_mut(cell_index).ok_or(EditFailed)?;
         let source = cell.paragraphs.get_mut(parent.paragraph).ok_or(EditFailed)?;
-        // The table's paragraph takes the cell paragraph's shapes, as Hangul's does.
+        // The table's paragraph takes the cell paragraph's shapes, as Hangul's does; the new
+        // table's own cells keep 바탕글 and its shapes, as the engine makes them (Hangul 2024 does
+        // not pass the caret paragraph's shapes into a new table's cells, measured 12-13).
         host.para_shape_id = source.para_shape_id;
         host.style_id = source.style_id;
         if let (Some(shape), Some(id)) = (host.char_shapes.first_mut(), source.char_shape_id_at(offset)) {

@@ -24,8 +24,12 @@ pub(crate) enum ListToggled {
     Off,
 }
 
-/// The bullet Hangul gives a paragraph when the document has none yet (a filled circle).
-const DEFAULT_BULLET: char = '●';
+/// The bullet Hangul 2024 gives a paragraph when the document has none yet: Wingdings U+F06C, a
+/// filled circle (measured 12-13 from the HWP and HWPX Hangul saved after 글머리표 적용).
+const DEFAULT_BULLET: char = '\u{F06C}';
+
+/// Hangul 2024's numbering has ten levels (0-based 9 is the tenth).
+const LAST_NUMBERING_LEVEL: u8 = 9;
 
 impl Preview {
     /// 한 줄 지우기 (Ctrl+Y): removes the caret's line. The caret goes to the start of the line that
@@ -136,14 +140,15 @@ impl Preview {
 
     /// 한 수준 증가·감소 on a numbered paragraph: `step` -1 goes up a level (Ctrl+Num-), 1 down
     /// (Ctrl+Num+). `Ok(None)` when the paragraph has no number; `InvalidRange` past the first or
-    /// seventh level.
+    /// last level: the tenth with Hangul 2024's ten-level numbering, the seventh with a definition
+    /// that stores seven (HWP before 5.1), which the engine refuses.
     pub(crate) fn step_body_numbering_level(&mut self, step: i8) -> Result<Option<u8>, DocumentError> {
         let paragraph = *self.list_key_paragraphs()?.first().ok_or(DocumentError::Unsupported)?;
         let Some(current) = self.editor.paragraph_numbering(self.version, paragraph).ok().flatten() else {
             return Ok(None);
         };
         let level = u8::try_from(i16::from(current.level) + i16::from(step))
-            .ok().filter(|level| *level <= 6).ok_or(DocumentError::InvalidRange)?;
+            .ok().filter(|level| *level <= LAST_NUMBERING_LEVEL).ok_or(DocumentError::InvalidRange)?;
         self.cancel_pending_input();
         let updated = self.editor.set_paragraph_numbering(self.version, paragraph, Some(ParagraphNumbering { level, ..current }))?;
         if updated != self.version {
@@ -351,10 +356,29 @@ mod tests {
         assert_eq!(numbering(&preview, 0).map(|numbering| numbering.level), Some(1));
         assert_eq!(preview.step_body_numbering_level(-1), Ok(Some(0)));
         assert_eq!(preview.step_body_numbering_level(-1), Err(DocumentError::InvalidRange), "already at the first level");
-        for _ in 0..6 {
-            assert!(preview.step_body_numbering_level(1).is_ok());
+        // Hangul 2024 goes on past the seventh level to the tenth (HWPX `hp:switch`, level="9").
+        for level in 1..=9 {
+            assert_eq!(preview.step_body_numbering_level(1), Ok(Some(level)));
         }
-        assert_eq!(preview.step_body_numbering_level(1), Err(DocumentError::InvalidRange), "the seventh level is the last");
+        assert_eq!(numbering(&preview, 0).map(|numbering| numbering.level), Some(9));
+        assert_eq!(preview.step_body_numbering_level(1), Err(DocumentError::InvalidRange), "the tenth level is the last");
+        assert_eq!(preview.step_body_numbering_level(-1), Ok(Some(8)), "and back up from it");
+    }
+
+    #[test]
+    fn a_seven_level_numbering_stops_at_its_seventh_level() {
+        // A definition without levels 8 to 10 (HWP before 5.1, the basic numbering) keeps seven.
+        let mut preview = paragraphs(&["가나다"]);
+        let paragraph = preview.caret.paragraph;
+        let basic = jueony_editor_native::BasicNumbering {
+            pattern: jueony_editor_native::BasicNumberingPattern::Decimal, level: 0, start: 1,
+        };
+        assert_eq!(preview.create_basic_numbering(paragraph, basic), Ok(()));
+        for level in 1..=6 {
+            assert_eq!(preview.step_body_numbering_level(1), Ok(Some(level)));
+        }
+        assert_eq!(preview.step_body_numbering_level(1), Err(DocumentError::InvalidRange), "the seventh level is its last");
+        assert_eq!(numbering(&preview, 0).map(|numbering| numbering.level), Some(6));
     }
 
     #[test]

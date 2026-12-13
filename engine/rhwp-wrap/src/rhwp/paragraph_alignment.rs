@@ -517,11 +517,11 @@ impl EngineDocument {
     /// 문단 번호 적용 on a paragraph of a document without one: appends 한글 2024's own new
     /// numbering (1. 가. 1) 가) (1) (가) ① ㉮ and two blank levels) and gives it to `target`.
     pub(crate) fn create_default_numbering(&mut self, target: BodyParagraph, level: u8) -> Result<u16, EditDocumentError> {
-        if level > 6 {
+        let definition = hangul_default_numbering(self.stores_extended_numbering_levels());
+        if definition.level(usize::from(level)).is_none() {
             return Err(EditDocumentError::InvalidRange);
         }
         let (id, _) = self.basic_numbering_source(target)?;
-        let definition = hangul_default_numbering(self.stores_extended_numbering_levels());
         self.append_stored_numbering(target, id, level, definition)
     }
 
@@ -530,7 +530,7 @@ impl EngineDocument {
     pub(crate) fn restart_numbering(
         &mut self, target: BodyParagraph, source: u16, level: u8,
     ) -> Result<u16, EditDocumentError> {
-        if level > 6 || source == 0 || source > self.paragraph_numbering_definition_count() {
+        if !self.numbering_stores_level(source, level) {
             return Err(EditDocumentError::InvalidRange);
         }
         let (id, _) = self.basic_numbering_source(target)?;
@@ -538,6 +538,14 @@ impl EngineDocument {
         definition.raw_data = None;
         definition.start_number = 1;
         self.append_stored_numbering(target, id, level, definition)
+    }
+
+    /// Whether numbering definition `id` has `level` (0-based): levels 1 to 7 always, 8 to 10 (Hangul
+    /// 2024) when the definition stores them.
+    fn numbering_stores_level(&self, id: u16, level: u8) -> bool {
+        id.checked_sub(1)
+            .and_then(|index| self.core.document().doc_info.numberings.get(usize::from(index)))
+            .is_some_and(|definition| definition.level(usize::from(level)).is_some())
     }
 
     /// HWP before 5.1 has no numbering levels 8 to 10; HWPX always has them.
@@ -580,8 +588,7 @@ impl EngineDocument {
         let (_, shape) = supported_shape(&self.core, target)?;
         match shape.head_type {
             HeadType::None => Ok(None),
-            HeadType::Number if shape.numbering_id != 0 && shape.para_level <= 6
-                && usize::from(shape.numbering_id) <= self.core.document().doc_info.numberings.len() =>
+            HeadType::Number if self.numbering_stores_level(shape.numbering_id, shape.para_level) =>
                 Ok(Some(ParagraphNumbering { definition_id: shape.numbering_id, level: shape.para_level })),
             _ => Err(EditDocumentError::UnsupportedContent),
         }
@@ -594,8 +601,7 @@ impl EngineDocument {
         // so the request is checked before the paragraph's current list is read.
         let (head, id, level) = match numbering {
             None => (HeadType::None, 0, 0),
-            Some(value) if value.level <= 6 && value.definition_id != 0
-                && usize::from(value.definition_id) <= self.core.document().doc_info.numberings.len() =>
+            Some(value) if self.numbering_stores_level(value.definition_id, value.level) =>
                 (HeadType::Number, value.definition_id, value.level),
             Some(_) => return Err(EditDocumentError::InvalidRange),
         };
@@ -728,12 +734,13 @@ impl EngineDocument {
 
     pub(crate) fn create_basic_bullet(&mut self, target: BodyParagraph, character: char) -> Result<u16, EditDocumentError> {
         let (id, token) = self.basic_bullet_source(target)?;
-        if !BASIC_BULLET_CHARACTERS.contains(&character)
+        if !(BASIC_BULLET_CHARACTERS.contains(&character) || character == Bullet::HANGUL_DEFAULT_CHAR)
             || self.core.document().doc_info.bullets.iter().any(|bullet| bullet.bullet_char == character)
         {
             return Err(EditDocumentError::InvalidRange);
         }
-        let definition = Bullet { bullet_char: character, attr: 1 << 3, text_distance: 50, ..Bullet::default() };
+        // Hangul's own default bullet (Wingdings U+F06C) is stored as Hangul stores it.
+        let definition = Bullet::basic(character);
         let mods = ParaShapeMods {
             head_type: Some(HeadType::Bullet), numbering_id: Some(id), para_level: Some(0),
             ..ParaShapeMods::default()
@@ -4508,7 +4515,7 @@ mod tests {
             let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
             assert!(doc.stores_extended_numbering_levels(), "{format:?}: new documents are 5.1");
             let count = doc.paragraph_numbering_definition_count();
-            assert_eq!(doc.create_default_numbering(BODY, 7), Err(EditDocumentError::InvalidRange));
+            assert_eq!(doc.create_default_numbering(BODY, 10), Err(EditDocumentError::InvalidRange), "ten levels");
             assert_eq!(doc.create_default_numbering(BODY, 0), Ok(count + 1), "{format:?}");
             assert_eq!(doc.create_default_numbering(BODY, 0), Err(EditDocumentError::UnsupportedContent), "already numbered");
             let saved = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
@@ -4542,6 +4549,141 @@ mod tests {
         let numbering = hangul_default_numbering(false);
         assert!(numbering.raw_para_heads.is_none() && numbering.raw_para_heads_namespaces.is_none());
         assert_eq!(hangul_default_numbering(true).raw_para_heads.as_deref(), Some(HANGUL_NEW_NUMBERING_XML));
+    }
+
+    /// The `hh:heading` 한글 2024 wrote for a numbered paragraph at level 9 (eight Ctrl+Num + after
+    /// 문단 번호 적용, saved as HWPX 12-13): a 2016 paragraph `hp:switch`, NONE as the fallback.
+    fn hangul_extended_heading(id: u16, level: u8) -> String {
+        format!(
+            "<hp:switch><hp:case hp:required-namespace=\"http://www.hancom.co.kr/hwpml/2016/paragraph\">\
+             <hh:heading type=\"NUMBER\" idRef=\"{id}\" level=\"{level}\"/></hp:case><hp:default>\
+             <hh:heading type=\"NONE\" idRef=\"0\" level=\"0\"/></hp:default></hp:switch>"
+        )
+    }
+
+    fn hwpx_header(bytes: &[u8]) -> String {
+        ::rhwp::parser::hwpx::reader::HwpxReader::open(bytes).unwrap().read_file("Contents/header.xml").unwrap()
+    }
+
+    fn saved_hwp_record(document: &EngineDocument, tag: u16, index: usize) -> Vec<u8> {
+        use ::rhwp::parser::record::Record;
+        let raw = document.core.document().doc_info.raw_stream.as_deref().expect("an opened HWP keeps its DocInfo");
+        Record::read_all(raw).unwrap().into_iter().filter(|record| record.tag_id == tag).nth(index)
+            .expect("the record").data
+    }
+
+    #[test]
+    fn numbering_levels_eight_to_ten_read_store_and_draw_as_hangul_does() {
+        use ::rhwp::parser::tags::HWPTAG_PARA_SHAPE;
+        // Hangul's own files: a numbered paragraph at level 9 reads as level 9 (0-based 8).
+        for bytes in [
+            &include_bytes!("../../tests/fixtures/hangul-numbering-level9.hwp")[..],
+            &include_bytes!("../../tests/fixtures/hangul-numbering-level9.hwpx")[..],
+        ] {
+            let hangul = EngineDocument::open(bytes).unwrap();
+            assert_eq!(hangul.body_paragraph_numbering(BODY), Ok(Some(ParagraphNumbering { definition_id: 2, level: 8 })));
+        }
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "가나다").unwrap();
+        for format in FORMATS {
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let id = doc.create_default_numbering(BODY, 0).unwrap();
+            for level in 7..=9 {
+                let numbering = ParagraphNumbering { definition_id: id, level };
+                assert!(doc.set_body_paragraph_numbering(BODY, Some(numbering)).unwrap().changed, "{format:?} {level}");
+                assert_eq!(doc.body_paragraph_numbering(BODY), Ok(Some(numbering)));
+            }
+            let past = ParagraphNumbering { definition_id: id, level: 10 };
+            assert_eq!(doc.set_body_paragraph_numbering(BODY, Some(past)), Err(EditDocumentError::InvalidRange), "ten levels");
+            // Level 8 is ㉮ in Hangul's new list; levels 9 and 10 have no text, so nothing is drawn.
+            doc.set_body_paragraph_numbering(BODY, Some(ParagraphNumbering { definition_id: id, level: 7 })).unwrap();
+            assert!(doc.core.render_page_svg_native(0).unwrap().contains('㉮'), "{format:?}: level 8 draws ㉮");
+            doc.set_body_paragraph_numbering(BODY, Some(ParagraphNumbering { definition_id: id, level: 8 })).unwrap();
+            assert!(!doc.core.render_page_svg_native(0).unwrap().contains('㉮'));
+            let bytes = doc.encode(format).unwrap();
+            let saved = EngineDocument::open(&bytes).unwrap();
+            assert_eq!(saved.body_paragraph_numbering(BODY), Ok(Some(ParagraphNumbering { definition_id: id, level: 8 })), "{format:?}");
+            let shape_id = saved.core.document().sections[0].paragraphs[0].para_shape_id;
+            if format == DocumentFormat::Hwpx {
+                let header = hwpx_header(&bytes);
+                assert!(header.contains(&hangul_extended_heading(id, 8)), "{format:?}: Hangul's switch");
+                assert!(!header.contains("level=\"8\"/><hh:breakSetting"), "no plain heading past level 7");
+            } else {
+                // As Hangul stores it: 번호 in the head bits, the three-bit level full at 6, the
+                // level itself in the record's last four bytes.
+                let record = saved_hwp_record(&saved, HWPTAG_PARA_SHAPE, usize::from(shape_id));
+                let attr1 = u32::from_le_bytes(record[0..4].try_into().unwrap());
+                assert_eq!(((attr1 >> 23) & 3, (attr1 >> 25) & 7), (2, 6));
+                assert_eq!(record[record.len() - 4..], [8, 0, 0, 0]);
+            }
+            // Back up past the seventh level, and a plain heading again at it.
+            let mut back = EngineDocument::open(&bytes).unwrap();
+            back.set_body_paragraph_numbering(BODY, Some(ParagraphNumbering { definition_id: id, level: 6 })).unwrap();
+            let again = EngineDocument::open(&back.encode(format).unwrap()).unwrap();
+            assert_eq!(again.body_paragraph_numbering(BODY), Ok(Some(ParagraphNumbering { definition_id: id, level: 6 })));
+            // 새 번호로 시작 keeps a level past the seventh.
+            let mut restarted = EngineDocument::open(&bytes).unwrap();
+            restarted.split_paragraph(crate::TextPosition { paragraph: BODY, byte: "가".len() }).unwrap();
+            let second = BodyParagraph { paragraph: 1, ..BODY };
+            restarted.set_body_paragraph_numbering(second, None).unwrap();
+            let copy = restarted.restart_numbering(second, id, 9).unwrap();
+            assert_eq!(restarted.body_paragraph_numbering(second), Ok(Some(ParagraphNumbering { definition_id: copy, level: 9 })));
+        }
+    }
+
+    #[test]
+    fn a_seven_level_numbering_keeps_its_seven_levels() {
+        let mut doc = EngineDocument::create(NewDocument::default()).unwrap();
+        doc.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "가나다").unwrap();
+        let plan = BasicNumbering { pattern: BasicNumberingPattern::Decimal, level: 6, start: 1 };
+        let id = doc.create_basic_numbering(BODY, plan).unwrap();
+        assert!(!doc.core.document().doc_info.numberings[usize::from(id - 1)].stores_extended_levels());
+        let eighth = ParagraphNumbering { definition_id: id, level: 7 };
+        assert_eq!(doc.set_body_paragraph_numbering(BODY, Some(eighth)), Err(EditDocumentError::InvalidRange));
+        assert_eq!(doc.body_paragraph_numbering(BODY), Ok(Some(ParagraphNumbering { definition_id: id, level: 6 })));
+    }
+
+    /// The bullet record 한글 2024 saved for its default bullet (글머리표 적용 on a new document,
+    /// HWP 12-13): no image, Wingdings U+F06C, 25 bytes.
+    const HANGUL_DEFAULT_BULLET_RECORD: [u8; 25] = [
+        0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x32, 0x00, 0xff, 0xff, 0xff, 0xff, 0x6c, 0xf0,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
+    ];
+    /// And its HWPX `hh:bullet` children.
+    const HANGUL_DEFAULT_BULLET_HEAD: &str = "<hh:paraHead level=\"0\" align=\"LEFT\" useInstWidth=\"0\" autoIndent=\"1\" \
+        widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"DIGIT\" charPrIDRef=\"4294967295\" checkable=\"0\"/>";
+
+    #[test]
+    fn hangul_default_bullet_is_stored_and_drawn_as_hangul_does() {
+        use ::rhwp::parser::tags::HWPTAG_BULLET;
+        for bytes in [
+            &include_bytes!("../../tests/fixtures/hangul-default-bullet.hwp")[..],
+            &include_bytes!("../../tests/fixtures/hangul-default-bullet.hwpx")[..],
+        ] {
+            let hangul = EngineDocument::open(bytes).unwrap();
+            assert_eq!(hangul.body_paragraph_bullet(BODY), Ok(Some(1)), "Hangul's own bullet is a plain bullet");
+            assert_eq!(hangul.paragraph_bullet_declarations(), [(1, Bullet::HANGUL_DEFAULT_CHAR)]);
+        }
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "가나다").unwrap();
+        for format in FORMATS {
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let id = doc.create_basic_bullet(BODY, Bullet::HANGUL_DEFAULT_CHAR).unwrap();
+            assert!(doc.core.render_page_svg_native(0).unwrap().contains('●'), "{format:?}: drawn as a filled circle");
+            let bytes = doc.encode(format).unwrap();
+            let saved = EngineDocument::open(&bytes).unwrap();
+            assert_eq!(saved.body_paragraph_bullet(BODY), Ok(Some(id)), "{format:?}");
+            let bullet = &saved.core.document().doc_info.bullets[usize::from(id - 1)];
+            assert_eq!((bullet.bullet_char, bullet.attr, bullet.width_adjust, bullet.text_distance, bullet.char_shape_id),
+                (Bullet::HANGUL_DEFAULT_CHAR, 8, 0, 50, u32::MAX));
+            assert_eq!((bullet.image_bullet, bullet.image_data, bullet.check_bullet_char), (0, [0; 4], '\0'));
+            if format == DocumentFormat::Hwpx {
+                let expected = format!("<hh:bullet id=\"{id}\" char=\"\u{F06C}\" useImage=\"0\">{HANGUL_DEFAULT_BULLET_HEAD}</hh:bullet>");
+                assert!(hwpx_header(&bytes).contains(&expected), "{format:?}: Hangul's bullet");
+            } else {
+                assert_eq!(saved_hwp_record(&saved, HWPTAG_BULLET, usize::from(id - 1)), HANGUL_DEFAULT_BULLET_RECORD);
+            }
+        }
     }
 
     #[test]

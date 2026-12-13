@@ -474,7 +474,7 @@ fn swatch(id: u16) -> bool {
 }
 
 /// A small picture of a 형태: grey steps as stripes, rings, nested squares or a fan.
-fn draw_gradient_shape(dc: windows::Win32::Graphics::Gdi::HDC, rect: RECT, kind: u8, disabled: bool) {
+pub(crate) fn draw_gradient_shape(dc: windows::Win32::Graphics::Gdi::HDC, rect: RECT, kind: u8, disabled: bool) {
     let inner = RECT { left: rect.left + 5, top: rect.top + 5, right: rect.right - 5, bottom: rect.bottom - 5 };
     let (width, height) = (inner.right - inner.left, inner.bottom - inner.top);
     for step in 0..4_i32 {

@@ -967,6 +967,66 @@ fn engine_position(position: TextPosition) -> rhwp_wrap::TextPosition {
     rhwp_wrap::TextPosition { paragraph: body_paragraph(position.paragraph), byte: position.byte }
 }
 
+fn colour_ref([r, g, b]: [u8; 3]) -> u32 {
+    u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16)
+}
+
+fn colour_rgb(value: u32) -> [u8; 3] {
+    [value as u8, (value >> 8) as u8, (value >> 16) as u8]
+}
+
+fn app_presentation(value: rhwp_wrap::Presentation) -> crate::Presentation {
+    let fill = value.fill;
+    crate::Presentation {
+        effect: value.effect.min(19) as u8,
+        sound: value.sound,
+        invert_text: value.invert_text,
+        autoshow: value.autoshow,
+        show_time: value.show_time,
+        apply_to: value.apply_to,
+        fill: crate::PresentationFill {
+            color: fill.color.map(|color| crate::PresentationColor {
+                face: colour_rgb(color.face), hatch: colour_rgb(color.hatch), hatch_style: color.hatch_style, alpha: color.alpha,
+            }),
+            gradation: fill.gradation.map(|gradation| crate::PresentationGradation {
+                kind: gradation.kind, angle: gradation.angle, center_x: gradation.center_x, center_y: gradation.center_y,
+                step: gradation.step, step_center: gradation.step_center,
+                colors: gradation.colors.into_iter().map(colour_rgb).collect(), alpha: gradation.alpha,
+            }),
+            image: fill.image.map(|image| crate::PresentationImage {
+                asset: image.bin_data_id, mode: image.mode, bright: image.bright, contrast: image.contrast,
+                effect: image.effect, alpha: image.alpha,
+            }),
+        },
+    }
+}
+
+fn engine_presentation(value: crate::Presentation) -> rhwp_wrap::Presentation {
+    let fill = value.fill;
+    rhwp_wrap::Presentation {
+        effect: value.effect.into(),
+        sound: value.sound,
+        invert_text: value.invert_text,
+        autoshow: value.autoshow,
+        show_time: value.show_time,
+        apply_to: value.apply_to,
+        fill: rhwp_wrap::PresentationFill {
+            color: fill.color.map(|color| rhwp_wrap::PresentationColor {
+                face: colour_ref(color.face), hatch: colour_ref(color.hatch), hatch_style: color.hatch_style, alpha: color.alpha,
+            }),
+            gradation: fill.gradation.map(|gradation| rhwp_wrap::PresentationGradation {
+                kind: gradation.kind, angle: gradation.angle, center_x: gradation.center_x, center_y: gradation.center_y,
+                step: gradation.step, step_center: gradation.step_center,
+                colors: gradation.colors.into_iter().map(colour_ref).collect(), alpha: gradation.alpha,
+            }),
+            image: fill.image.map(|image| rhwp_wrap::PresentationImage {
+                bin_data_id: image.asset, mode: image.mode, bright: image.bright, contrast: image.contrast,
+                effect: image.effect, alpha: image.alpha,
+            }),
+        },
+    }
+}
+
 fn engine_section_settings(settings: crate::SectionSettings) -> rhwp_wrap::SectionSettings {
     rhwp_wrap::SectionSettings {
         page_start: match settings.page_start {
@@ -1345,6 +1405,26 @@ impl DocumentEngine for RhwpWrap {
 
     fn paragraph_numbering_previews(&self, document: &Document) -> Vec<(u16, String)> {
         document.paragraph_numbering_previews()
+    }
+
+    fn presentation_sections(&self, document: &Document) -> Result<Vec<Option<crate::Presentation>>, DocumentError> {
+        let sections = document.presentation_sections().map_err(edit_error)?;
+        Ok(sections.into_iter().map(|section| section.map(app_presentation)).collect())
+    }
+
+    fn presentation_asset(&self, document: &Document, id: u16) -> Option<Vec<u8>> {
+        document.presentation_asset(id)
+    }
+
+    fn set_presentation_sections(
+        &self, document: &mut Document, sections: std::ops::Range<usize>, value: Option<crate::Presentation>,
+        assets: Vec<crate::PresentationAsset>,
+    ) -> Result<bool, DocumentError> {
+        let assets: Vec<_> = assets.iter().map(|asset| match asset {
+            crate::PresentationAsset::Picture { bytes, extension } => rhwp_wrap::PresentationAsset::Picture(bytes, extension),
+            crate::PresentationAsset::Sound(bytes) => rhwp_wrap::PresentationAsset::Sound(bytes),
+        }).collect();
+        document.set_presentation_sections(sections, value.map(engine_presentation), &assets).map_err(edit_error)
     }
 
     fn section_settings(&self, document: &Document, section: usize) -> Result<crate::SectionSettings, DocumentError> {

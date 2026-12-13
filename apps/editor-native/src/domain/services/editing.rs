@@ -615,6 +615,30 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_settings(&document.document, section)
     }
 
+    pub(crate) fn presentation_sections(
+        &self, document: &EngineDocument<E>,
+    ) -> Result<Vec<Option<crate::Presentation>>, DocumentError> {
+        self.engine.presentation_sections(&document.document)
+    }
+
+    pub(crate) fn presentation_asset(&self, document: &EngineDocument<E>, id: u16) -> Option<Vec<u8>> {
+        self.engine.presentation_asset(&document.document, id)
+    }
+
+    /// 프레젠테이션 설정을 한 번의 되돌리기 단계로 쓴다. 바뀐 것이 없으면 판을 그대로 둔다.
+    pub(crate) fn set_presentation_sections(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, sections: std::ops::Range<usize>,
+        value: Option<crate::Presentation>, assets: Vec<crate::PresentationAsset>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_presentation_sections(document, sections, value, assets)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     /// 구역 설정을 한 번의 되돌리기 단계로 쓴다. 바뀐 것이 없으면 판을 그대로 둔다.
     pub(crate) fn set_section_settings(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,

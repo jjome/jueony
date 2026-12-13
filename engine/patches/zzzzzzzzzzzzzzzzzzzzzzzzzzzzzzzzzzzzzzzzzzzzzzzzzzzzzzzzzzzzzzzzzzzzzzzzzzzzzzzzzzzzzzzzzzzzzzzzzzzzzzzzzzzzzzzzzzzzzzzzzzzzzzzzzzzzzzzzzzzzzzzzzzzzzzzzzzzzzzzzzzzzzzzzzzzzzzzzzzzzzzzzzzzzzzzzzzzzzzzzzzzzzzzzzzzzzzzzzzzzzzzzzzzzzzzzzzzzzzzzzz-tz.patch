@@ -1,0 +1,795 @@
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -3416,6 +3416,15 @@
+         Ok(serde_json::json!({"ok":true,"binDataId":id,"width":width,"height":height}).to_string())
+     }
+ 
++    /// [jueony -tz] 프레젠테이션 효과음(WAV)을 문서에 포함하고 1부터 매기는 BinData 번호를 돌려준다.
++    pub fn register_presentation_sound_native(&mut self,data:&[u8])->Result<u16,HwpError>{
++        let wave=data.len()>=12&&data.len()<=10*1024*1024&&&data[0..4]==b"RIFF"&&&data[8..12]==b"WAVE";
++        if !wave||self.document.bin_data_content.len()>=65534||self.document.doc_info.bin_data_list.len()>=65534{
++            return Err(HwpError::RenderError("효과음은 10MiB 이하 WAV 파일만 지원합니다.".into()));
++        }
++        Ok(self.register_embedded_bin_data(data,"wav"))
++    }
++
+     pub fn get_page_background_image_bytes_native(&self,section:usize,kind:&str)->Result<Vec<u8>,HwpError>{
+         let json=self.get_page_border_fill_entry_native(section,kind)?;
+         let value:serde_json::Value=serde_json::from_str(&json).map_err(|e|HwpError::RenderError(e.to_string()))?;
+diff --git a/src/model/mod.rs b/src/model/mod.rs
+--- a/src/model/mod.rs
++++ b/src/model/mod.rs
+@@ -17,6 +17,7 @@
+ pub mod page;
+ pub mod paragraph;
+ pub mod path;
++pub mod presentation;
+ pub mod provenance;
+ pub mod raw_provenance;
+ pub mod shape;
+diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -313,11 +313,16 @@
+     if canonical.is_empty() {
+         return xml.to_string();
+     }
+-    const KEY: &str = "binaryItemIDRef=\"";
++    // [jueony -tz] 프레젠테이션 효과음(`soundIDRef`)도 같은 위치 번호로 고친다.
++    let xml = canonicalize_ref_key(xml, &canonical, "binaryItemIDRef=\"");
++    canonicalize_ref_key(&xml, &canonical, "soundIDRef=\"")
++}
++
++fn canonicalize_ref_key(xml: &str, canonical: &HashMap<&str, String>, key: &str) -> String {
+     let mut out = String::with_capacity(xml.len());
+     let mut rest = xml;
+-    while let Some(pos) = rest.find(KEY) {
+-        let value_start = pos + KEY.len();
++    while let Some(pos) = rest.find(key) {
++        let value_start = pos + key.len();
+         out.push_str(&rest[..value_start]);
+         rest = &rest[value_start..];
+         let Some(end) = rest.find('"') else {
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -786,13 +786,20 @@
+                         // 문단 내 섹션 정의 파싱
+                         let mut sd = SectionDef::default();
+                         parse_section_def_start(ce, &mut sd);
+-                        let col_def_opt = parse_sec_pr_children(reader, &mut sd)?;
++                        let (col_def_opt, presentation) = parse_sec_pr_children(reader, &mut sd)?;
+                         sec_def = Some(sd.clone());
+                         // [Task #901] SectionDef 도 HWP 바이너리에서 8 utf16 inline marker —
+                         // line_seg.text_start (file 값) 가 HWP 인코딩 가정. HWPX parser
+                         // 가 utf16_pos 동기화하지 않으면 paragraph 0 의 compose_lines 가
+                         // 모든 chars 를 line 0 에 packing. \u{0002} 추가로 8 utf16 정합.
+                         para.controls.push(Control::SectionDef(Box::new(sd)));
++                        // [jueony -tz] 프레젠테이션 설정은 HWP와 같이 구역 정의의 CTRL_DATA로 둔다.
++                        if let Some(presentation) = presentation {
++                            para.align_ctrl_data_records();
++                            if let Some(slot) = para.ctrl_data_records.last_mut() {
++                                *slot = Some(presentation.to_ctrl_data());
++                            }
++                        }
+                         text_parts.push("\u{0002}".to_string());
+                         if !HWPX_PARAGRAPH_AXIS.with(|c| c.get()) {
+                             hwp5_only_leading_slots += 1;
+@@ -1199,13 +1206,14 @@
+ }
+ 
+ /// secPr의 자식 요소들 (pagePr, margin, colPr 등) 파싱
+-/// 반환: 파싱된 ColumnDef (없으면 None)
++/// 반환: 파싱된 ColumnDef (없으면 None)와 [jueony -tz] 프레젠테이션 설정
+ fn parse_sec_pr_children(
+     reader: &mut Reader<&[u8]>,
+     sec_def: &mut SectionDef,
+-) -> Result<Option<ColumnDef>, HwpxError> {
++) -> Result<(Option<ColumnDef>, Option<crate::model::presentation::Presentation>), HwpxError> {
+     let mut buf = Vec::new();
+     let mut col_def: Option<ColumnDef> = None;
++    let mut presentation = None;
+     let mut page_border_fill_count = 0usize;
+     loop {
+         match reader.read_event_into(&mut buf) {
+@@ -1213,6 +1221,9 @@
+                 let ename = e.name();
+                 let local = local_name(ename.as_ref());
+                 match local {
++                    b"presentation" => {
++                        presentation = Some(parse_presentation(e, reader, false)?);
++                    }
+                     b"pagePr" => parse_page_pr(e, &mut sec_def.page_def),
+                     b"margin" => parse_page_margin(e, &mut sec_def.page_def),
+                     b"grid" => parse_grid(e, sec_def),
+@@ -1264,6 +1275,9 @@
+                             &mut page_border_fill_count,
+                         );
+                     }
++                    b"presentation" => {
++                        presentation = Some(parse_presentation(e, reader, true)?);
++                    }
+                     _ => {}
+                 }
+             }
+@@ -1279,7 +1293,48 @@
+         }
+         buf.clear();
+     }
+-    Ok(col_def)
++    Ok((col_def, presentation))
++}
++
++/// [jueony -tz] `<hp:presentation>`의 속성과 자손 요소를 모아 프레젠테이션 설정으로 읽는다.
++fn parse_presentation(
++    start: &quick_xml::events::BytesStart,
++    reader: &mut Reader<&[u8]>,
++    empty: bool,
++) -> Result<crate::model::presentation::Presentation, HwpxError> {
++    fn attributes(element: &quick_xml::events::BytesStart) -> Vec<(String, String)> {
++        element.attributes().flatten()
++            .map(|attr| (String::from_utf8_lossy(local_name(attr.key.as_ref())).into_owned(), attr_str(&attr)))
++            .collect()
++    }
++    let own = attributes(start);
++    let mut children = Vec::new();
++    if !empty {
++        let mut buf = Vec::new();
++        let mut depth = 1u32;
++        loop {
++            match reader.read_event_into(&mut buf) {
++                Ok(Event::Start(ref e)) => {
++                    depth += 1;
++                    children.push((String::from_utf8_lossy(local_name(e.name().as_ref())).into_owned(), attributes(e)));
++                }
++                Ok(Event::Empty(ref e)) => {
++                    children.push((String::from_utf8_lossy(local_name(e.name().as_ref())).into_owned(), attributes(e)));
++                }
++                Ok(Event::End(_)) => {
++                    depth -= 1;
++                    if depth == 0 {
++                        break;
++                    }
++                }
++                Ok(Event::Eof) => break,
++                Err(e) => return Err(HwpxError::XmlError(format!("presentation: {}", e))),
++                _ => {}
++            }
++            buf.clear();
++        }
++    }
++    Ok(crate::model::presentation::Presentation::from_hwpx_parts(&own, &children))
+ }
+ 
+ /// [Task #1050] `<hp:footNotePr>` / `<hp:endNotePr>` 의 자식 요소 파싱:
+diff --git a/src/serializer/hwpx/context.rs b/src/serializer/hwpx/context.rs
+--- a/src/serializer/hwpx/context.rs
++++ b/src/serializer/hwpx/context.rs
+@@ -316,7 +316,12 @@
+             // 예전엔 `.bin` 기본값을 붙였으나(#1981), 원본이 확장자 없는 BinData
+             // (`BinData/image13.` 등, OLE·미상 임베드)를 담은 경우 라운드트립 확장자
+             // 멀티셋이 `bin` vs `""` 로 어긋나 PKG_FAIL 이 났다. 원본 형태를 보존한다.
+-            let manifest_id = format!("image{}", bd.id);
++            // [jueony -tz] 한글처럼 소리(프레젠테이션 효과음)는 `audio{id}`로 이름 짓는다.
++            let manifest_id = if bd.extension.eq_ignore_ascii_case("wav") {
++                format!("audio{}", bd.id)
++            } else {
++                format!("image{}", bd.id)
++            };
+             let ext = bd.extension.as_str();
+             let href = format!("BinData/{}.{}", manifest_id, ext);
+             let media_type = mime_from_ext(ext);
+@@ -681,6 +686,7 @@
+         "bmp" => "image/bmp",
+         "tif" | "tiff" => "image/tiff",
+         "svg" => "image/svg+xml",
++        "wav" => "audio/wav",
+         _ => "application/octet-stream",
+     }
+ }
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -597,6 +597,10 @@
+         let refs = super::master_page::render_master_page_refs(&ids);
+         out = out.replacen("</hp:secPr>", &format!("{refs}</hp:secPr>"), 1);
+     }
++    // [jueony -tz] 프레젠테이션 설정 — 바탕쪽 참조 뒤, secPr 끝.
++    if let Some(p) = first_para {
++        out = insert_presentation(out, p, ctx);
++    }
+ 
+     // [#1407] 본문 단 정의(colPr) — 첫 문단 IR 의 ColumnDef 를 템플릿 하드코딩
+     // colPr(colCount=1)에 치환한다. 본문(depth 0) ColumnDef 는 render_runs 인라인
+@@ -691,7 +695,7 @@
+                 .iter()
+                 .find(|c| matches!(c, Control::SectionDef(_)))
+             {
+-                extra.push_str(&build_secpr_run(sd, first_run_char_shape_id(p)));
++                extra.push_str(&insert_presentation(build_secpr_run(sd, first_run_char_shape_id(p)), p, ctx));
+             }
+             extra.push_str(&runs);
+             extra.push_str(&linesegs);
+@@ -757,6 +761,22 @@
+ ///
+ /// [#5873] 표 셀(subList) 안 문단도 같은 보완이 필요하다 —
+ /// `table.rs::write_sub_list_paragraphs` 가 이 함수를 재사용한다.
++/// [jueony -tz] 구역 정의 CTRL_DATA에 든 프레젠테이션 설정을 첫 `</hp:secPr>` 앞에 넣는다.
++fn insert_presentation(secpr: String, para: &Paragraph, ctx: &SerializeContext) -> String {
++    let Some(index) = para.controls.iter().position(|c| matches!(c, Control::SectionDef(_))) else {
++        return secpr;
++    };
++    let Some(Some(data)) = para.ctrl_data_records.get(index) else { return secpr };
++    let Some(presentation) = crate::model::presentation::Presentation::from_ctrl_data(data) else {
++        return secpr;
++    };
++    let name = |id: u16, sound: bool| match ctx.resolve_bin_id(id) {
++        Some(manifest) => manifest.to_string(),
++        None => format!("{}{id}", if sound { "audio" } else { "image" }),
++    };
++    secpr.replacen("</hp:secPr>", &format!("{}</hp:secPr>", presentation.to_hwpx_xml_with(&name)), 1)
++}
++
+ pub(super) fn build_secpr_run(sd: &SectionDef, first_cs: u32) -> String {
+     let start = EMPTY_SECTION_XML
+         .find("<hp:secPr ")
+diff --git a/src/model/presentation.rs b/src/model/presentation.rs
+new file mode 100644
+--- /dev/null
++++ b/src/model/presentation.rs
+@@ -0,0 +1,554 @@
++//! [jueony -tz] 프레젠테이션 설정 (한글 2024 '프레젠테이션 설정' 창).
++//!
++//! 한글은 구역 정의(secd)의 CTRL_DATA에 매개변수 집합(0x021B > 0x0219)으로, HWPX에서는
++//! `<hp:secPr>` 끝의 `<hp:presentation>`으로 저장한다. 이 모듈은 두 꼴 사이를 오간다.
++//! HWP 쪽 정본은 `Paragraph.ctrl_data_records[secd]`이고, HWPX 파서와 직렬화기는 이
++//! 바이트를 거쳐 읽고 쓴다. 바이트 배치는 한글 2024가 HWPX를 열어 HWP로 저장한 꼴을 따른다
++//! (2026-12-13 실측: 항목 순서, 형 코드, 10칸 그러데이션 배열까지).
++
++/// 화면 전환 효과의 HWPX 이름. 번호는 한글 매개변수 `Effect` 값(0..=19)이다.
++/// 커튼 넷의 철자 `cutton`은 한글이 쓰는 그대로다.
++pub const EFFECT_NAMES: [&str; 20] = [
++    "none", "overLeft", "overRight", "overUp", "overDown", "rectOut", "rectIn", "blindLeft", "blindRight",
++    "blindUp", "blindDown", "cuttonHorzOut", "cuttonHorzIn", "cuttonVertOut", "cuttonVertIn", "moveLeft",
++    "moveRight", "moveUp", "moveDown", "random",
++];
++
++/// 그림 채우기 방식의 HWPX 이름. 번호는 HWP 채우기 유형 값이다.
++pub const IMAGE_MODE_NAMES: [&str; 16] = [
++    "TILE", "TILE_HORZ_TOP", "TILE_HORZ_BOTTOM", "TILE_VERT_LEFT", "TILE_VERT_RIGHT", "TOTAL", "CENTER",
++    "CENTER_TOP", "CENTER_BOTTOM", "LEFT_CENTER", "LEFT_TOP", "LEFT_BOTTOM", "RIGHT_CENTER", "RIGHT_TOP",
++    "RIGHT_BOTTOM", "ZOOM",
++];
++
++const IMAGE_EFFECT_NAMES: [&str; 4] = ["REAL_PIC", "GRAY_SCALE", "BLACK_WHITE", "PATTERN8x8"];
++const GRADATION_NAMES: [&str; 4] = ["LINEAR", "RADIAL", "CONICAL", "SQUARE"];
++const ABSENT: u32 = u32::MAX;
++
++/// 단색 채우기. 색은 0x00BBGGRR.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct PresentationColor {
++    pub face: u32,
++    pub hatch: u32,
++    /// 무늬 종류. -1이면 무늬 없음.
++    pub hatch_style: i32,
++    pub alpha: u8,
++}
++
++/// 그러데이션 채우기.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct PresentationGradation {
++    /// 1 줄무늬형(LINEAR), 2 원형(RADIAL), 3 원뿔형(CONICAL), 4 사각형(SQUARE).
++    pub kind: u8,
++    pub angle: i32,
++    pub center_x: i32,
++    pub center_y: i32,
++    /// 번짐 정도(0..=255).
++    pub step: i32,
++    /// 번짐 중심(0..=100).
++    pub step_center: u8,
++    /// 색(0x00BBGGRR). 한글은 시작 색과 끝 색 둘을 쓴다.
++    pub colors: Vec<u32>,
++    pub alpha: u8,
++}
++
++/// 그림 채우기.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct PresentationImage {
++    /// 1부터 매기는 BinData 번호.
++    pub bin_data_id: u16,
++    /// `IMAGE_MODE_NAMES`의 번호.
++    pub mode: u8,
++    pub bright: i8,
++    pub contrast: i8,
++    /// 0 원래 그림, 1 회색조, 2 흑백, 3 무늬.
++    pub effect: u8,
++    pub alpha: u8,
++}
++
++/// 배경 화면. 한글은 그러데이션 위에 그림을 덮는다.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct PresentationFill {
++    pub color: Option<PresentationColor>,
++    pub gradation: Option<PresentationGradation>,
++    pub image: Option<PresentationImage>,
++}
++
++/// 한 구역의 프레젠테이션 설정.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Presentation {
++    /// `EFFECT_NAMES`의 번호.
++    pub effect: u32,
++    /// 효과음 BinData 번호. 0이면 없음.
++    pub sound: u16,
++    /// 검은색 글자를 흰색으로.
++    pub invert_text: bool,
++    /// 자동 시연.
++    pub autoshow: bool,
++    /// 전환 시간(초). 한글은 자동 시연을 끄면 `u32::MAX`를 둔다.
++    pub show_time: u32,
++    /// 적용 범위: `None`이면 기록 없음, 0 문서 전체, 1 새 구역으로.
++    pub apply_to: Option<u32>,
++    pub fill: PresentationFill,
++}
++
++impl Default for Presentation {
++    /// 한글이 처음 만드는 프레젠테이션 구역: 흰 바탕, 효과 없음.
++    fn default() -> Self {
++        Self {
++            effect: 0,
++            sound: 0,
++            invert_text: false,
++            autoshow: false,
++            show_time: ABSENT,
++            apply_to: Some(0),
++            fill: PresentationFill {
++                color: Some(PresentationColor { face: 0x00FF_FFFF, hatch: 0x00FF_FFFF, hatch_style: -1, alpha: 0 }),
++                gradation: None,
++                image: None,
++            },
++        }
++    }
++}
++
++// ----- HWP 매개변수 집합 -----
++
++const PIT_I1: u16 = 2;
++const PIT_I: u16 = 5;
++const PIT_UI1: u16 = 6;
++const PIT_UI: u16 = 9;
++const PIT_SET: u16 = 0x8000;
++const PIT_ARRAY: u16 = 0x8001;
++const PIT_BINDATA: u16 = 0x8002;
++
++#[derive(Clone, Debug, PartialEq)]
++enum Value {
++    Scalar(u32),
++    Text(String),
++    Set(u16, Vec<(u16, Value)>),
++    Array(Vec<Value>),
++    BinData(u16),
++}
++
++struct Writer(Vec<u8>);
++
++impl Writer {
++    fn u16(&mut self, value: u16) {
++        self.0.extend_from_slice(&value.to_le_bytes());
++    }
++    fn u32(&mut self, value: u32) {
++        self.0.extend_from_slice(&value.to_le_bytes());
++    }
++    fn scalar(&mut self, id: u16, kind: u16, value: u32) {
++        self.u16(id);
++        self.u16(kind);
++        self.u32(value);
++    }
++    fn set_header(&mut self, id: u16, count: usize) {
++        self.u16(id);
++        self.u16(count as u16);
++        self.u16(0);
++    }
++    fn array10(&mut self, id: u16, values: &[u32]) {
++        self.u16(id);
++        self.u16(PIT_ARRAY);
++        self.u32(10);
++        for slot in 0..10 {
++            self.u16(PIT_I);
++            self.u32(values.get(slot).copied().unwrap_or(0));
++        }
++    }
++}
++
++struct Reader<'a> {
++    data: &'a [u8],
++    at: usize,
++}
++
++impl<'a> Reader<'a> {
++    fn u16(&mut self) -> Option<u16> {
++        let bytes = self.data.get(self.at..self.at + 2)?;
++        self.at += 2;
++        Some(u16::from_le_bytes([bytes[0], bytes[1]]))
++    }
++    fn u32(&mut self) -> Option<u32> {
++        let bytes = self.data.get(self.at..self.at + 4)?;
++        self.at += 4;
++        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
++    }
++    fn value(&mut self, kind: u16, depth: u8) -> Option<Value> {
++        if depth > 8 {
++            return None;
++        }
++        Some(match kind {
++            0 => Value::Scalar(0),
++            1 => {
++                let length = usize::from(self.u16()?);
++                let mut units = Vec::with_capacity(length);
++                for _ in 0..length {
++                    units.push(self.u16()?);
++                }
++                Value::Text(String::from_utf16_lossy(&units))
++            }
++            2..=9 => Value::Scalar(self.u32()?),
++            PIT_SET => self.set(depth + 1)?,
++            PIT_ARRAY => {
++                let count = self.u32()? as usize;
++                if count > 4096 {
++                    return None;
++                }
++                let mut values = Vec::with_capacity(count);
++                for _ in 0..count {
++                    let element = self.u16()?;
++                    values.push(self.value(element, depth + 1)?);
++                }
++                Value::Array(values)
++            }
++            PIT_BINDATA => Value::BinData(self.u16()?),
++            _ => return None,
++        })
++    }
++    fn set(&mut self, depth: u8) -> Option<Value> {
++        let id = self.u16()?;
++        let count = self.u16()?;
++        let _dummy = self.u16()?;
++        let mut items = Vec::with_capacity(usize::from(count));
++        for _ in 0..count {
++            let item = self.u16()?;
++            let kind = self.u16()?;
++            items.push((item, self.value(kind, depth)?));
++        }
++        Some(Value::Set(id, items))
++    }
++}
++
++fn find(items: &[(u16, Value)], id: u16) -> Option<&Value> {
++    items.iter().find(|(item, _)| *item == id).map(|(_, value)| value)
++}
++
++fn scalar(items: &[(u16, Value)], id: u16) -> Option<u32> {
++    match find(items, id)? {
++        Value::Scalar(value) => Some(*value),
++        _ => None,
++    }
++}
++
++fn array(items: &[(u16, Value)], id: u16) -> Vec<u32> {
++    match find(items, id) {
++        Some(Value::Array(values)) => values.iter().map(|value| match value {
++            Value::Scalar(value) => *value,
++            _ => 0,
++        }).collect(),
++        _ => Vec::new(),
++    }
++}
++
++impl Presentation {
++    /// 구역 정의 CTRL_DATA를 읽는다. 프레젠테이션 집합이 아니면 `None`.
++    pub fn from_ctrl_data(data: &[u8]) -> Option<Self> {
++        let mut reader = Reader { data, at: 0 };
++        let Value::Set(0x021B, outer) = reader.set(0)? else { return None };
++        let Some(Value::Set(_, items)) = find(&outer, 0x0219) else { return None };
++        let effect = scalar(items, 0x4000).unwrap_or(0);
++        if effect as usize >= EFFECT_NAMES.len() {
++            return None;
++        }
++        let sound = match find(items, 0x4001) {
++            Some(Value::BinData(id)) => *id,
++            _ => 0,
++        };
++        let apply_to = scalar(items, 0x4004).filter(|value| *value != ABSENT);
++        let mut fill = PresentationFill::default();
++        if let Some(Value::Set(_, brush)) = find(items, 0x0266) {
++            let kind = scalar(brush, 0x4001).unwrap_or(0);
++            if kind & 1 != 0 {
++                fill.color = Some(PresentationColor {
++                    face: scalar(brush, 0x4014).unwrap_or(0x00FF_FFFF),
++                    hatch: scalar(brush, 0x4015).unwrap_or(0),
++                    hatch_style: scalar(brush, 0x4016).map_or(-1, |value| value as i32),
++                    alpha: scalar(brush, 0x4018).unwrap_or(0) as u8,
++                });
++            }
++            if kind & 4 != 0 {
++                let count = scalar(brush, 0x4007).unwrap_or(2).clamp(2, 10) as usize;
++                let mut colors = array(brush, 0x4008);
++                colors.resize(count, 0);
++                fill.gradation = Some(PresentationGradation {
++                    kind: scalar(brush, 0x4002).unwrap_or(1).clamp(1, 4) as u8,
++                    angle: scalar(brush, 0x4003).unwrap_or(0) as i32,
++                    center_x: scalar(brush, 0x4004).unwrap_or(0) as i32,
++                    center_y: scalar(brush, 0x4005).unwrap_or(0) as i32,
++                    step: scalar(brush, 0x4006).unwrap_or(255) as i32,
++                    step_center: scalar(brush, 0x400A).unwrap_or(50) as u8,
++                    colors,
++                    alpha: scalar(brush, 0x400B).unwrap_or(0) as u8,
++                });
++            }
++            if kind & 2 != 0 {
++                let bin_data_id = match find(brush, 0x401E) {
++                    Some(Value::BinData(id)) => *id,
++                    _ => 0,
++                };
++                if bin_data_id != 0 {
++                    fill.image = Some(PresentationImage {
++                        bin_data_id,
++                        mode: scalar(brush, 0x4024).unwrap_or(5).min(15) as u8,
++                        bright: scalar(brush, 0x4021).unwrap_or(0) as i32 as i8,
++                        contrast: scalar(brush, 0x4022).unwrap_or(0) as i32 as i8,
++                        effect: scalar(brush, 0x4020).unwrap_or(0).min(3) as u8,
++                        alpha: 0,
++                    });
++                }
++            }
++        }
++        Some(Self {
++            effect,
++            sound,
++            invert_text: scalar(items, 0x4002).unwrap_or(0) != 0,
++            autoshow: scalar(items, 0x4003).unwrap_or(0) != 0,
++            show_time: scalar(items, 0x4005).unwrap_or(ABSENT),
++            apply_to,
++            fill,
++        })
++    }
++
++    /// 한글 2024가 HWP로 저장하는 꼴의 구역 정의 CTRL_DATA.
++    pub fn to_ctrl_data(&self) -> Vec<u8> {
++        let fill = &self.fill;
++        let mut brush = Writer(Vec::new());
++        let mut count = 0usize;
++        if let Some(gradation) = &fill.gradation {
++            brush.scalar(0x400B, PIT_UI1, gradation.alpha.into());
++            brush.scalar(0x400A, PIT_UI1, gradation.step_center.into());
++            brush.array10(0x4009, &[]);
++            brush.array10(0x4008, &gradation.colors);
++            brush.scalar(0x4007, PIT_I, gradation.colors.len().clamp(2, 10) as u32);
++            brush.scalar(0x4006, PIT_I, gradation.step as u32);
++            brush.scalar(0x4005, PIT_I, gradation.center_y as u32);
++            brush.scalar(0x4004, PIT_I, gradation.center_x as u32);
++            brush.scalar(0x4003, PIT_I, gradation.angle as u32);
++            brush.scalar(0x4002, PIT_I, gradation.kind.into());
++            count += 10;
++        }
++        let kind = u32::from(fill.color.is_some()) | u32::from(fill.image.is_some()) << 1
++            | u32::from(fill.gradation.is_some()) << 2;
++        brush.scalar(0x4001, PIT_UI, kind);
++        count += 1;
++        if let Some(color) = &fill.color {
++            brush.scalar(0x4018, PIT_UI1, color.alpha.into());
++            brush.scalar(0x4016, PIT_I, color.hatch_style as u32);
++            brush.scalar(0x4015, PIT_UI, color.hatch);
++            brush.scalar(0x4014, PIT_UI, color.face);
++            count += 4;
++        }
++        if let Some(image) = &fill.image {
++            brush.scalar(0x401F, PIT_UI1, 1);
++            brush.u16(0x401E);
++            brush.u16(PIT_BINDATA);
++            brush.u16(image.bin_data_id);
++            brush.scalar(0x4024, PIT_I, image.mode.into());
++            brush.scalar(0x4022, PIT_I1, i32::from(image.contrast) as u32);
++            brush.scalar(0x4021, PIT_I1, i32::from(image.bright) as u32);
++            brush.scalar(0x4020, PIT_UI1, image.effect.into());
++            count += 6;
++        }
++        brush.scalar(0x402F, PIT_UI1, u32::from(fill.color.is_some()));
++        brush.scalar(0x4031, PIT_UI1, u32::from(fill.image.is_some()));
++        count += 2;
++        if fill.image.is_some() {
++            brush.scalar(0x4033, PIT_UI1, 0);
++            count += 1;
++        }
++        brush.scalar(0x4030, PIT_UI1, u32::from(fill.gradation.is_some()));
++        count += 1;
++
++        let mut out = Writer(Vec::new());
++        out.set_header(0x021B, 1);
++        out.u16(0x0219);
++        out.u16(PIT_SET);
++        out.set_header(0x0219, if self.sound != 0 { 7 } else { 6 });
++        out.scalar(0x4004, PIT_UI, self.apply_to.unwrap_or(ABSENT));
++        out.scalar(0x4005, PIT_UI, self.show_time);
++        out.scalar(0x4003, PIT_I, self.autoshow.into());
++        out.scalar(0x4002, PIT_I, self.invert_text.into());
++        if self.sound != 0 {
++            out.u16(0x4001);
++            out.u16(PIT_BINDATA);
++            out.u16(self.sound);
++        }
++        out.scalar(0x4000, PIT_UI, self.effect);
++        out.u16(0x0266);
++        out.u16(PIT_SET);
++        out.set_header(0x0266, count);
++        out.0.extend_from_slice(&brush.0);
++        out.0
++    }
++
++    /// HWPX `<hp:presentation>`의 속성과 자손 요소(이름, 속성)로 만든다.
++    pub fn from_hwpx_parts(attributes: &[(String, String)], children: &[(String, Vec<(String, String)>)]) -> Self {
++        fn get<'a>(list: &'a [(String, String)], key: &str) -> Option<&'a str> {
++            list.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str())
++        }
++        let number = |value: Option<&str>| value.and_then(|text| {
++            text.parse::<i64>().ok().map(|n| n as u32)
++        });
++        let flag = |value: Option<&str>| matches!(value, Some("1") | Some("true"));
++        let id = |value: Option<&str>| value.map_or(0, |text| {
++            text.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)
++        });
++        let effect = get(attributes, "effect")
++            .and_then(|name| EFFECT_NAMES.iter().position(|known| *known == name))
++            .unwrap_or(0) as u32;
++        let apply_to = match get(attributes, "applyto") {
++            Some("WholeDoc") => Some(0),
++            Some("NewSection") => Some(1),
++            Some(other) => other.parse().ok(),
++            None => None,
++        };
++        let mut fill = PresentationFill::default();
++        let mut gradation: Option<PresentationGradation> = None;
++        let mut image: Option<PresentationImage> = None;
++        for (name, list) in children {
++            match name.as_str() {
++                "winBrush" => {
++                    fill.color = Some(PresentationColor {
++                        face: get(list, "faceColor").map_or(0x00FF_FFFF, color),
++                        hatch: get(list, "hatchColor").map_or(0, color),
++                        hatch_style: get(list, "hatchStyle").map_or(-1, hatch_style),
++                        alpha: number(get(list, "alpha")).unwrap_or(0) as u8,
++                    });
++                }
++                "gradation" => {
++                    gradation = Some(PresentationGradation {
++                        kind: get(list, "type")
++                            .and_then(|kind| GRADATION_NAMES.iter().position(|known| *known == kind))
++                            .map_or(1, |index| index as u8 + 1),
++                        angle: number(get(list, "angle")).unwrap_or(0) as i32,
++                        center_x: number(get(list, "centerX")).unwrap_or(0) as i32,
++                        center_y: number(get(list, "centerY")).unwrap_or(0) as i32,
++                        step: number(get(list, "step")).unwrap_or(255) as i32,
++                        step_center: number(get(list, "stepCenter")).unwrap_or(50) as u8,
++                        colors: Vec::new(),
++                        alpha: number(get(list, "alpha")).unwrap_or(0) as u8,
++                    });
++                }
++                "color" => {
++                    if let Some(gradation) = gradation.as_mut() {
++                        gradation.colors.push(get(list, "value").map_or(0, color));
++                    }
++                }
++                "imgBrush" => {
++                    image = Some(PresentationImage {
++                        bin_data_id: 0,
++                        mode: get(list, "mode")
++                            .and_then(|mode| IMAGE_MODE_NAMES.iter().position(|known| *known == mode))
++                            .unwrap_or(5) as u8,
++                        bright: 0,
++                        contrast: 0,
++                        effect: 0,
++                        alpha: 0,
++                    });
++                }
++                "img" | "image" => {
++                    if let Some(image) = image.as_mut() {
++                        image.bin_data_id = id(get(list, "binaryItemIDRef"));
++                        image.bright = number(get(list, "bright")).unwrap_or(0) as i32 as i8;
++                        image.contrast = number(get(list, "contrast")).unwrap_or(0) as i32 as i8;
++                        image.effect = get(list, "effect")
++                            .and_then(|effect| IMAGE_EFFECT_NAMES.iter().position(|known| *known == effect))
++                            .unwrap_or(0) as u8;
++                        image.alpha = number(get(list, "alpha")).unwrap_or(0) as u8;
++                    }
++                }
++                _ => {}
++            }
++        }
++        if let Some(gradation) = gradation.as_mut() {
++            while gradation.colors.len() < 2 {
++                gradation.colors.push(0);
++            }
++        }
++        fill.gradation = gradation;
++        fill.image = image.filter(|image| image.bin_data_id != 0);
++        Self {
++            effect,
++            sound: id(get(attributes, "soundIDRef")),
++            invert_text: flag(get(attributes, "invertText")),
++            autoshow: flag(get(attributes, "autoshow")),
++            show_time: number(get(attributes, "showtime")).unwrap_or(ABSENT),
++            apply_to,
++            fill,
++        }
++    }
++
++    /// 한글 2024가 HWPX `<hp:secPr>` 끝에 쓰는 `<hp:presentation>` 요소.
++    /// BinData는 `image{N}`(효과음은 `audio{N}`) 이름으로 가리킨다.
++    pub fn to_hwpx_xml(&self) -> String {
++        self.to_hwpx_xml_with(&|id, sound| format!("{}{id}", if sound { "audio" } else { "image" }))
++    }
++
++    /// `to_hwpx_xml`과 같되 BinData 번호(그리고 효과음인지)를 매니페스트 이름으로 바꾸는 함수를 받는다.
++    pub fn to_hwpx_xml_with(&self, name: &dyn Fn(u16, bool) -> String) -> String {
++        let mut out = format!(
++            r#"<hp:presentation effect="{}" soundIDRef="{}" invertText="{}" autoshow="{}" showtime="{}""#,
++            EFFECT_NAMES.get(self.effect as usize).copied().unwrap_or("none"),
++            if self.sound != 0 { name(self.sound, true) } else { String::new() },
++            u8::from(self.invert_text),
++            u8::from(self.autoshow),
++            self.show_time,
++        );
++        match self.apply_to {
++            Some(0) => out.push_str(r#" applyto="WholeDoc""#),
++            Some(1) => out.push_str(r#" applyto="NewSection""#),
++            _ => {}
++        }
++        out.push_str("><hc:fillBrush>");
++        let fill = &self.fill;
++        if let Some(color) = fill.color.filter(|_| fill.gradation.is_none()) {
++            out.push_str(&format!(r#"<hc:winBrush faceColor="{}" hatchColor="{}""#, hex(color.face), hex(color.hatch)));
++            if color.hatch_style >= 0 {
++                out.push_str(&format!(r#" hatchStyle="{}""#, HATCH_NAMES.get(color.hatch_style as usize).copied().unwrap_or("HORIZONTAL")));
++            }
++            out.push_str(&format!(r#" alpha="{}"/>"#, color.alpha));
++        }
++        if let Some(gradation) = &fill.gradation {
++            out.push_str(&format!(
++                r#"<hc:gradation type="{}" angle="{}" centerX="{}" centerY="{}" step="{}" colorNum="{}" stepCenter="{}" alpha="{}">"#,
++                GRADATION_NAMES[usize::from(gradation.kind.clamp(1, 4)) - 1], gradation.angle, gradation.center_x,
++                gradation.center_y, gradation.step, gradation.colors.len(), gradation.step_center, gradation.alpha,
++            ));
++            for value in &gradation.colors {
++                out.push_str(&format!(r#"<hc:color value="{}"/>"#, hex(*value)));
++            }
++            out.push_str("</hc:gradation>");
++        }
++        if let Some(image) = &fill.image {
++            out.push_str(&format!(
++                r#"<hc:imgBrush mode="{}"><hc:img binaryItemIDRef="{}" bright="{}" contrast="{}" effect="{}" alpha="{}"/></hc:imgBrush>"#,
++                IMAGE_MODE_NAMES.get(usize::from(image.mode)).copied().unwrap_or("TOTAL"), name(image.bin_data_id, false),
++                image.bright, image.contrast,
++                IMAGE_EFFECT_NAMES.get(usize::from(image.effect)).copied().unwrap_or("REAL_PIC"), image.alpha,
++            ));
++        }
++        out.push_str("</hc:fillBrush></hp:presentation>");
++        out
++    }
++}
++
++const HATCH_NAMES: [&str; 6] = ["HORIZONTAL", "VERTICAL", "BACK_SLASH", "SLASH", "CROSS", "CROSS_DIAGONAL"];
++
++fn hatch_style(name: &str) -> i32 {
++    HATCH_NAMES.iter().position(|known| *known == name).map_or(-1, |index| index as i32)
++}
++
++fn color(text: &str) -> u32 {
++    let hex = text.trim_start_matches('#');
++    match u32::from_str_radix(hex, 16) {
++        Ok(value) if hex.len() == 6 => (value & 0xFF) << 16 | (value & 0xFF00) | (value >> 16 & 0xFF),
++        _ => 0,
++    }
++}
++
++fn hex(value: u32) -> String {
++    format!("#{:02X}{:02X}{:02X}", value & 0xFF, value >> 8 & 0xFF, value >> 16 & 0xFF)
++}

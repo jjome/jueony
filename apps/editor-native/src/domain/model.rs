@@ -1499,3 +1499,100 @@ impl PageNumberLocation {
         matches!(self, Self::TopLeft | Self::TopCenter | Self::TopRight | Self::OutsideTop | Self::InsideTop)
     }
 }
+
+/// 프레젠테이션 설정의 단색 배경(한글 프레젠테이션 설정 > 배경 화면 > 색).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentationColor {
+    pub face: [u8; 3],
+    pub hatch: [u8; 3],
+    /// 무늬 종류. -1이면 무늬 없음.
+    pub hatch_style: i32,
+    pub alpha: u8,
+}
+
+/// 프레젠테이션 배경 그러데이션.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresentationGradation {
+    /// 1 줄무늬형, 2 원형, 3 원뿔형, 4 사각형.
+    pub kind: u8,
+    pub angle: i32,
+    pub center_x: i32,
+    pub center_y: i32,
+    /// 번짐 정도(0–255).
+    pub step: i32,
+    /// 번짐 중심(0–100).
+    pub step_center: u8,
+    /// 시작 색과 끝 색(2–10개).
+    pub colors: Vec<[u8; 3]>,
+    pub alpha: u8,
+}
+
+/// 프레젠테이션 배경 그림.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentationImage {
+    /// 문서에 포함된 그림의 번호(1부터). 새 그림은 0으로 두고 자산과 함께 넘긴다.
+    pub asset: u16,
+    /// 채우기 유형: 0 바둑판식으로-모두 … 5 크기에 맞추어, 6 가운데로 … 14 오른쪽 아래로, 15 확대.
+    pub mode: u8,
+    pub bright: i8,
+    pub contrast: i8,
+    /// 그림 효과: 0 효과 없음, 1 회색조, 2 흑백, 3 무늬.
+    pub effect: u8,
+    pub alpha: u8,
+}
+
+/// 프레젠테이션 배경 화면: 색, 그러데이션, 그 위에 덮는 그림.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PresentationFill {
+    pub color: Option<PresentationColor>,
+    pub gradation: Option<PresentationGradation>,
+    pub image: Option<PresentationImage>,
+}
+
+/// 한 구역의 프레젠테이션 설정(한글 도구 > 프레젠테이션 설정).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Presentation {
+    /// 화면 전환 효과: [`PRESENTATION_EFFECTS`]의 번호.
+    pub effect: u8,
+    /// 효과음으로 포함된 소리의 번호. 0이면 없음.
+    pub sound: u16,
+    /// 검은색 글자를 흰색으로.
+    pub invert_text: bool,
+    /// 자동 시연.
+    pub autoshow: bool,
+    /// 전환 시간(초, 1–600). 자동 시연을 끄면 한글은 `u32::MAX`를 둔다.
+    pub show_time: u32,
+    /// 적용 범위 기록: `None` 없음, 0 문서 전체, 1 새 구역으로.
+    pub apply_to: Option<u32>,
+    pub fill: PresentationFill,
+}
+
+impl Default for Presentation {
+    /// 한글이 처음 만드는 프레젠테이션 구역: 흰 배경, 효과 없음, 문서 전체.
+    fn default() -> Self {
+        Self {
+            effect: 0, sound: 0, invert_text: false, autoshow: false, show_time: u32::MAX, apply_to: Some(0),
+            fill: PresentationFill {
+                color: Some(PresentationColor { face: [255, 255, 255], hatch: [255, 255, 255], hatch_style: -1, alpha: 0 }),
+                gradation: None, image: None,
+            },
+        }
+    }
+}
+
+/// 설정과 함께 문서에 포함할 새 배경 그림이나 효과음.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresentationAsset {
+    /// PNG 또는 JPEG 바이트와 확장자("png", "jpg").
+    Picture { bytes: Vec<u8>, extension: String },
+    /// WAV 바이트.
+    Sound(Vec<u8>),
+}
+
+/// 화면 전환 효과의 이름, 한글 2024 프레젠테이션 설정의 [효과] 목록 순서(저장 번호와 같다).
+pub const PRESENTATION_EFFECTS: [&str; 20] = [
+    "(없음)", "왼쪽으로 펼치기", "오른쪽으로 펼치기", "위로 펼치기", "아래로 펼치기", "상자형으로 펼치기",
+    "상자형으로 오므리기", "왼쪽 블라인드", "오른쪽 블라인드", "위쪽 블라인드", "아래쪽 블라인드", "수평 커튼 열기",
+    "수평 커튼 닫기", "수직 커튼 열기", "수직 커튼 닫기", "왼쪽으로 가리기", "오른쪽으로 가리기", "위로 가리기",
+    "아래로 가리기", "임의로 선택",
+];

@@ -1863,6 +1863,24 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
+    /// 모든 구역의 프레젠테이션 설정, 구역 순서대로(프레젠테이션 구역이 아니면 `None`).
+    fn presentation_sections(&self, _: &Self::Document) -> Result<Vec<Option<crate::Presentation>>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 프레젠테이션 배경 그림이나 효과음으로 문서에 포함된 바이트.
+    fn presentation_asset(&self, _: &Self::Document, _: u16) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// 구역 `sections`마다 같은 프레젠테이션 설정을 쓴다(`None`이면 지운다). 새 자산은 함께 포함한다.
+    fn set_presentation_sections(
+        &self, _: &mut Self::Document, _: std::ops::Range<usize>, _: Option<crate::Presentation>,
+        _: Vec<crate::PresentationAsset>,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 구역 설정 창의 값(시작 번호, 첫 쪽 감추기, 빈 줄 감추기, 단 사이 간격).
     fn section_settings(&self, _: &Self::Document, _: usize) -> Result<crate::SectionSettings, DocumentError> {
         Err(DocumentError::Unsupported)

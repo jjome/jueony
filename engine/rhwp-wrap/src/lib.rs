@@ -17,6 +17,10 @@ pub struct ParagraphTabs {
 pub use rhwp::line_numbers::{LineNumberRestart, SectionLineNumbers};
 pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 pub use rhwp::section_settings::{SectionPageStart, SectionSettings};
+pub use rhwp::presentation::{
+    Presentation, PresentationAsset, PresentationColor, PresentationFill, PresentationGradation, PresentationImage,
+    EFFECT_NAMES as PRESENTATION_EFFECT_NAMES, IMAGE_MODE_NAMES as PRESENTATION_IMAGE_MODES, PRESENTATION_SHOW_TIME,
+};
 
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
@@ -4916,6 +4920,30 @@ impl Document {
         &mut self, section: usize, spacing: PageLength,
     ) -> Result<bool, PageSetupError> {
         self.inner.set_section_default_tab_spacing(section, spacing)
+    }
+
+    /// 구역의 프레젠테이션 설정(한글 프레젠테이션 설정 창). 프레젠테이션 구역이 아니면 `None`.
+    pub fn section_presentation(&self, section: usize) -> Result<Option<Presentation>, EditDocumentError> {
+        self.inner.section_presentation(section)
+    }
+
+    /// 모든 구역의 프레젠테이션 설정, 구역 순서대로.
+    pub fn presentation_sections(&self) -> Result<Vec<Option<Presentation>>, EditDocumentError> {
+        self.inner.presentation_sections()
+    }
+
+    /// 프레젠테이션 배경 그림이나 효과음으로 포함된 BinData의 바이트.
+    pub fn presentation_asset(&self, id: u16) -> Option<Vec<u8>> {
+        self.inner.presentation_asset(id)
+    }
+
+    /// 구역 `sections`마다 같은 프레젠테이션 설정을 쓴다(`None`이면 프레젠테이션 구역을 없앤다).
+    /// 새 배경 그림이나 효과음은 함께 문서에 포함한다. HWP·HWPX로 저장해 다시 열어도 같은지
+    /// 확인하고, 아니면 되돌린다. 바뀐 것이 있으면 `Ok(true)`.
+    pub fn set_presentation_sections(
+        &mut self, sections: Range<usize>, value: Option<Presentation>, assets: &[PresentationAsset<'_>],
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_presentation_sections(sections, value, assets)
     }
 
     /// 구역 설정 창의 값: 시작 쪽·개체 번호, 첫 쪽 감추기, 빈 줄 감추기, 단 사이 간격.

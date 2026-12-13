@@ -301,7 +301,7 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+G,Z", "전체 화면", Some(M::FullScreen), Same, [R, R, R, R, X, R, X],
         "제목 줄·메뉴·도구 상자를 숨기고 화면을 채운다. 문서 탭 줄과 상황 선은 남는다. 같은 키나 전체 화면 닫기 단추로 돌아온다."),
     row("Ctrl+K,P", "프레젠테이션 실행", Some(M::RunPresentation), Same, [R, R, R, R, X, R, X],
-        "프레젠테이션 구역과 설정 창 없이 바로 쪽을 차례로 보인다. Esc로 끝낸다."),
+        "프레젠테이션 구역이 없으면 만들지 묻고 프레젠테이션 설정 창을 연 뒤, 구역별 배경·화면 전환·자동 시연과 펜으로 전체 화면에 보인다. Esc로 끝낸다."),
     row("Shift+F6 / F12", "한컴 사전", Some(M::HancomDictionary), Same, [R, R, R, R, X, R, X],
         "국어·영어 사전 자료가 없어 그렇다고 알리고 한자 사전과 인터넷 사전을 연다."),
     row("Shift+F9", "한자 사전", Some(M::HanjaDictionary), Same, [R, R, R, R, X, R, X],

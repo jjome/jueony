@@ -13,6 +13,11 @@ pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 mod search_list;
 #[path = "preview/go_to.rs"]
 mod go_to;
+#[path = "preview/presentation_settings.rs"]
+mod presentation_settings;
+#[cfg(test)]
+#[path = "preview/presentation_settings_test.rs"]
+mod presentation_settings_test;
 #[path = "preview/ole_objects.rs"]
 mod ole_objects;
 pub(crate) use go_to::CellAggregate;

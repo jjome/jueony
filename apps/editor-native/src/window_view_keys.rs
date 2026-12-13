@@ -158,31 +158,130 @@ impl WindowState {
         }
     }
 
-    /// 프레젠테이션 실행 (Ctrl+K,P): the pages, full screen, from the one shown. 현재 쪽 편집
-    /// (Ctrl+Enter) comes back to the page on screen.
+    /// 프레젠테이션 실행 (Ctrl+K,P): with no 프레젠테이션 구역 yet, Hangul asks to make one and opens
+    /// 프레젠테이션 설정 first; then the 프레젠테이션 구역 run full screen from the caret's section.
+    /// 현재 쪽 편집 (Ctrl+Enter) comes back to the page on screen.
     pub(super) fn run_presentation(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let (count, current) = {
+        let sections = self.preview.borrow().presentation_sections();
+        let Ok(sections) = sections else {
+            return self.set_notice(hwnd, "이 문서의 프레젠테이션 설정을 읽을 수 없습니다.");
+        };
+        if sections.iter().all(Option::is_none) {
+            self.file_prompt.set(true);
+            let create = crate::presentation_dialog::ask_create(hwnd);
+            self.end_file_prompt(hwnd);
+            if !create || self.edit_presentation_settings(hwnd, Some(jueony_editor_native::Presentation::default())) != Some(true) {
+                return;
+            }
+        }
+        self.start_presentation(hwnd);
+    }
+
+    /// 프레젠테이션 설정 (도구 > 프레젠테이션): the caret section's settings; 실행 starts the show.
+    pub(super) fn open_presentation_settings(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if self.edit_presentation_settings(hwnd, None) == Some(true) {
+            self.start_presentation(hwnd);
+        }
+    }
+
+    /// Opens 프레젠테이션 설정 over the caret section's settings (or `fresh` ones) and stores the
+    /// choice as one undo step; `Some(run)` once stored, where `run` is 실행.
+    fn edit_presentation_settings(&self, hwnd: HWND, fresh: Option<jueony_editor_native::Presentation>) -> Option<bool> {
+        use crate::presentation_dialog::{Scope, Start, offered_scopes};
+        let (target, sections, can_split) = {
             let preview = self.preview.borrow();
-            (preview.page_count().unwrap_or(0), preview.page().map_or(0, |page| page.index))
+            (preview.presentation_target(), preview.presentation_sections(), preview.section_scope_selection().is_none())
+        };
+        let Ok(sections) = sections else {
+            self.set_notice(hwnd, "이 문서의 프레젠테이션 설정을 읽을 수 없습니다.");
+            return None;
+        };
+        let value = fresh.or_else(|| sections.get(target.1).cloned().flatten()).unwrap_or_default();
+        let start = Start {
+            picture_name: value.fill.image.filter(|image| image.asset != 0).map(|_| "문서에 포함된 그림".to_owned()),
+            sound_name: (value.sound != 0).then(|| "문서에 포함된 소리".to_owned()),
+            offered: offered_scopes(sections.len(), can_split),
+            value,
+        };
+        self.cancel_text_drag(hwnd);
+        self.file_prompt.set(true);
+        let chosen = crate::presentation_dialog::show(hwnd, start);
+        self.end_file_prompt(hwnd);
+        let choice = chosen?;
+        if !self.active_document_allows_cell_edit() {
+            self.set_notice(hwnd, "보호된 문서에서는 프레젠테이션 설정을 바꿀 수 없습니다.");
+            return None;
+        }
+        let mut assets = Vec::new();
+        if let Some((bytes, extension)) = choice.picture.clone() {
+            assets.push(jueony_editor_native::PresentationAsset::Picture { bytes, extension });
+        }
+        if let Some(bytes) = choice.sound.clone() {
+            assets.push(jueony_editor_native::PresentationAsset::Sound(bytes));
+        }
+        let range = match choice.scope {
+            Scope::Document => 0..sections.len(),
+            Scope::Section | Scope::NewSection => target.1..target.1 + 1,
+        };
+        let stored = Cell::new(false);
+        self.run_edit_key(hwnd, |preview| {
+            match preview.apply_presentation(target, range, choice.scope == Scope::NewSection, Some(choice.value.clone()), assets) {
+                Ok(_) => stored.set(true),
+                Err(DocumentError::StaleVersion) => preview.show_notice("프레젠테이션 설정을 연 뒤 문서나 캐럿이 바뀌었습니다."),
+                Err(DocumentError::Unsupported) => preview.show_notice("이 구역에는 프레젠테이션 설정을 저장할 수 없습니다."),
+                Err(_) => preview.show_notice("프레젠테이션 설정을 저장하지 못했습니다."),
+            }
+        });
+        stored.get().then_some(choice.run)
+    }
+
+    /// Runs the 프레젠테이션 구역 full screen from the caret's section.
+    fn start_presentation(&self, hwnd: HWND) {
+        let (count, sections, section) = {
+            let preview = self.preview.borrow();
+            (preview.page_count().unwrap_or(0), preview.presentation_sections(), preview.presentation_target().1)
+        };
+        let Ok(sections) = sections else {
+            return self.set_notice(hwnd, "이 문서의 프레젠테이션 설정을 읽을 수 없습니다.");
         };
         if count == 0 {
             return self.set_notice(hwnd, "프레젠테이션으로 보일 쪽이 없습니다.");
         }
-        let pages: Vec<u32> = (0..count).collect();
+        let page_sections = self.preview.borrow().page_sections(count);
+        let is_presentation = |index: usize| sections.get(index).is_some_and(Option::is_some);
+        let Some((pages, first)) = crate::presentation::plan(&page_sections, is_presentation, section) else {
+            return self.set_notice(hwnd, "프레젠테이션 구역을 찾을 수 없습니다.");
+        };
+        let show_sections: Vec<Option<crate::presentation::ShowSection>> = sections.iter().map(|settings| {
+            let settings = settings.clone()?;
+            let preview = self.preview.borrow();
+            let picture = settings.fill.image.and_then(|image| {
+                let bytes = preview.presentation_asset(image.asset)?;
+                let mut picture = crate::custom_skin::decode_picture_bytes(&bytes)?;
+                crate::presentation::adjust_picture(&mut picture, &image);
+                Some(picture)
+            });
+            let sound = (settings.sound != 0).then(|| preview.presentation_asset(settings.sound)).flatten();
+            Some(crate::presentation::ShowSection { settings, picture, sound })
+        }).collect();
+        let all: Vec<u32> = (0..count).collect();
         let source = match self.preview.borrow().hold_pdf_output_source() {
             Ok(source) => source,
             Err(error) => return show_file_error(hwnd, file_error_message(error)),
         };
-        let pdf = self.preview.borrow().print_preview_pdf(&pages);
+        let pdf = self.preview.borrow().print_preview_pdf(&all);
         drop(source);
         let Ok(pdf) = pdf else {
             return self.set_notice(hwnd, "프레젠테이션으로 보일 쪽을 만들 수 없습니다.");
         };
         self.file_prompt.set(true);
-        let result = crate::presentation::run(hwnd, pdf, count, current.min(count - 1));
+        let result = crate::presentation::run(hwnd, pdf, pages, show_sections, first);
         self.end_file_prompt(hwnd);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         match result {

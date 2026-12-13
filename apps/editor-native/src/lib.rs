@@ -7,6 +7,10 @@ pub use model::{FieldInputSpec, PageNumberLocation, PageNumberPlacement};
 pub use model::{BodyOleObject, OleFrame, PageOleObject};
 pub use model::{DeepGroupTextHit, DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit, NestedGroupTextHit};
 pub use model::{DirectCellEndnoteAddress, DirectCellEndnoteText};
+pub use model::{
+    PRESENTATION_EFFECTS, Presentation, PresentationAsset, PresentationColor, PresentationFill, PresentationGradation,
+    PresentationImage,
+};
 #[path = "adapters/rhwp_wrap.rs"]
 mod adapters;
 mod metafile_png;

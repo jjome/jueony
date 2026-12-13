@@ -38,6 +38,7 @@ mod plain_character_shape;
 mod notes;
 mod cell_endnote_view;
 pub(super) mod line_numbers;
+pub(super) mod presentation;
 
 mod page_setup;
 mod section_tabs;

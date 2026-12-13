@@ -255,6 +255,15 @@ pub(crate) fn open_fill_picture(owner: HWND) -> Result<Option<PathBuf>, FileDial
     selected_filesystem_path(&dialog, owner)
 }
 
+/// 프레젠테이션 설정's 효과음 선택: a WAV sound played when a page comes on.
+pub(crate) fn open_presentation_sound(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("효과음 불러오기", &[
+        COMDLG_FILTERSPEC { pszName: w!("소리 파일 (*.wav)"), pszSpec: w!("*.wav") },
+    ])?;
+    selected_filesystem_path(&dialog, owner)
+}
+
 /// 스킨 그림's 찾아보기: a picture for the 도구 상자 background.
 pub(crate) fn open_skin_picture(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;

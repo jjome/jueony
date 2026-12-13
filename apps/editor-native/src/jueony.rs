@@ -699,6 +699,25 @@ impl Jueony {
         self.host.section_settings(version, section)
     }
 
+    /// 모든 구역의 프레젠테이션 설정, 구역 순서대로(프레젠테이션 구역이 아니면 `None`).
+    pub fn presentation_sections(&self, version: DocumentVersion) -> Result<Vec<Option<crate::Presentation>>, DocumentError> {
+        self.host.presentation_sections(version)
+    }
+
+    /// 프레젠테이션 배경 그림이나 효과음으로 문서에 포함된 바이트.
+    pub fn presentation_asset(&self, version: DocumentVersion, id: u16) -> Result<Option<Vec<u8>>, DocumentError> {
+        self.host.presentation_asset(version, id)
+    }
+
+    /// 구역 `sections`마다 같은 프레젠테이션 설정을 쓴다(`None`이면 프레젠테이션 구역을 없앤다). 새
+    /// 배경 그림이나 효과음은 함께 포함한다. 한 번의 되돌리기 단계이며, 바뀐 것이 없으면 같은 판이다.
+    pub fn set_presentation_sections(
+        &mut self, version: DocumentVersion, sections: std::ops::Range<usize>, value: Option<crate::Presentation>,
+        assets: Vec<crate::PresentationAsset>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_presentation_sections(version, sections, value, assets)
+    }
+
     /// 구역 설정을 쓴다. 바뀐 것이 없으면 같은 판을 돌려준다.
     pub fn set_section_settings(
         &mut self, version: DocumentVersion, section: usize, settings: crate::SectionSettings,

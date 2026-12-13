@@ -94,6 +94,8 @@ mod hanja_lookup_dialog;
 mod keyboard_layout;
 #[cfg(windows)]
 mod presentation;
+#[cfg(windows)]
+mod presentation_dialog;
 mod font_search_dialog;
 mod font_list_dialog;
 mod document_link_dialog;

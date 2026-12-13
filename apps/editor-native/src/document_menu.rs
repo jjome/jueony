@@ -664,6 +664,8 @@ pub(crate) enum MenuCommand {
     ShowKeyboardLayout = 2616,
     /// 글자판 바꾸기 (Alt+F2): choose among the input layouts Windows has, for Jueony only.
     ChangeKeyboardLayout = 2617,
+    /// 프레젠테이션 설정: the caret section's background, 화면 전환 and 자동 시연, kept in the document.
+    PresentationSettings = 2618,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -1005,6 +1007,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::HanjaDictionary, w!("한자 사전...\tShift+F9")),
         (MenuCommand::Thesaurus, w!("유의어/반의어 사전...\tCtrl+F12")),
         (MenuCommand::RunPresentation, w!("프레젠테이션 실행\tCtrl+K,P")),
+        (MenuCommand::PresentationSettings, w!("프레젠테이션 설정...")),
         (MenuCommand::ChangeKeyboardLayout, w!("글자판 바꾸기...\tAlt+F2")),
         (MenuCommand::ShowKeyboardLayout, w!("글자판 보기\tAlt+F1")),
         (MenuCommand::LabelDocument, w!("라벨 문서 만들기(&L)...")),

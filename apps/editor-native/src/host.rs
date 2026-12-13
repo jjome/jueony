@@ -611,6 +611,24 @@ impl Host {
         self.editing.section_settings(self.current_document(version)?, section)
     }
 
+    pub(crate) fn presentation_sections(
+        &self, version: DocumentVersion,
+    ) -> Result<Vec<Option<crate::Presentation>>, DocumentError> {
+        self.editing.presentation_sections(self.current_document(version)?)
+    }
+
+    pub(crate) fn presentation_asset(&self, version: DocumentVersion, id: u16) -> Result<Option<Vec<u8>>, DocumentError> {
+        Ok(self.editing.presentation_asset(self.current_document(version)?, id))
+    }
+
+    pub(crate) fn set_presentation_sections(
+        &mut self, version: DocumentVersion, sections: std::ops::Range<usize>, value: Option<crate::Presentation>,
+        assets: Vec<crate::PresentationAsset>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_presentation_sections(document, version, sections, value, assets)
+    }
+
     pub(crate) fn set_section_settings(
         &mut self, version: DocumentVersion, section: usize, settings: crate::SectionSettings,
     ) -> Result<DocumentVersion, DocumentError> {

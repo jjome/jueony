@@ -449,6 +449,36 @@ pub(crate) fn decode_picture(path: &std::path::Path) -> Option<Picture> {
     picture
 }
 
+/// Decodes picture bytes (a picture kept in the document) the same way.
+pub(crate) fn decode_picture_bytes(bytes: &[u8]) -> Option<Picture> {
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICConvertBitmapSource, WICDecodeMetadataCacheOnDemand,
+    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+    let entered = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    let decode = || -> Option<Picture> {
+        let factory: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.ok()?;
+        let stream = unsafe { factory.CreateStream() }.ok()?;
+        unsafe { stream.InitializeFromMemory(bytes) }.ok()?;
+        let decoder = unsafe { factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand) }.ok()?;
+        let frame = unsafe { decoder.GetFrame(0) }.ok()?;
+        let converted = unsafe { WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &frame) }.ok()?;
+        let (mut width, mut height) = (0_u32, 0_u32);
+        unsafe { converted.GetSize(&mut width, &mut height) }.ok()?;
+        if width == 0 || height == 0 || width > PICTURE_MAX.0 || height > PICTURE_MAX.1 {
+            return None;
+        }
+        let mut pixels = vec![0_u8; width as usize * height as usize * 4];
+        unsafe { converted.CopyPixels(std::ptr::null(), width * 4, &mut pixels) }.ok()?;
+        Some(Picture::new(width, height, pixels))
+    };
+    let picture = decode();
+    if entered {
+        unsafe { CoUninitialize() };
+    }
+    picture
+}
+
 fn decode_with_wic(path: &std::path::Path) -> Option<Picture> {
     use windows::Win32::Foundation::GENERIC_READ;
     use windows::Win32::Graphics::Imaging::{

@@ -1,0 +1,467 @@
+diff --git a/src/document_core/commands/agent_basic_bullet.rs b/src/document_core/commands/agent_basic_bullet.rs
+--- a/src/document_core/commands/agent_basic_bullet.rs
++++ b/src/document_core/commands/agent_basic_bullet.rs
+@@ -9,12 +9,12 @@
+         if !v.as_object().is_some_and(|o|o.len()==2&&o.keys().all(|k|["token","character"].contains(&k.as_str()))){return Err(fail("Invalid basic bullet fields"));}
+         let source:serde_json::Value=serde_json::from_str(&self.get_agent_paragraph_list_native(s,p)).map_err(|_|fail("Invalid paragraph list source"))?;
+         if source["editable"]!=true||v["token"].as_str()!=source["token"].as_str(){return Err(fail("본문 원문·서식·번호 정의가 바뀌었거나 읽기 전용입니다."));}
+-        let character=v["character"].as_str().filter(|c|["●","○","■","□","◆","◇","▶","▷"].contains(c)).ok_or_else(||fail("지원하는 기본 문자 글머리표를 선택하세요."))?.chars().next().unwrap();
++        let character=v["character"].as_str().filter(|c|["●","○","■","□","◆","◇","▶","▷","\u{f06c}"].contains(c)).ok_or_else(||fail("지원하는 기본 문자 글머리표를 선택하세요."))?.chars().next().unwrap();
+         let info=&self.document.doc_info;if info.bullets.len()>=200||info.char_shapes.is_empty(){return Err(fail("글머리표 정의 한도 또는 글자 모양 원본을 확인하세요."));}
+         let ps=&info.para_shapes[self.document.sections[s].paragraphs[p].para_shape_id as usize];
+         if ps.head_type==crate::model::style::HeadType::Bullet&&info.bullets.get(ps.numbering_id as usize-1).is_some_and(|b|b.bullet_char==character){return Err(fail("글머리표의 변경 내용이 없습니다."));}
+         let before=self.document.clone();let events=self.event_log.len();let id=before.doc_info.bullets.len()+1;
+-        let bullet=Bullet{bullet_char:character,attr:1<<3,text_distance:50,..Default::default()};
++        let bullet=Bullet::basic(character);
+         let result=(||{self.document.doc_info.bullets.push(bullet.clone());self.document.doc_info.raw_stream_dirty=true;
+             self.apply_para_format_native(s,p,&serde_json::json!({"headType":"Bullet","numberingId":id,"paraLevel":0}).to_string())?;
+             let mut expected=serde_json::to_value(&before.doc_info.bullets).map_err(|_|fail("Invalid source bullets"))?;expected.as_array_mut().unwrap().push(serde_json::to_value(&bullet).unwrap());
+diff --git a/src/document_core/commands/agent_paragraph_lists.rs b/src/document_core/commands/agent_paragraph_lists.rs
+--- a/src/document_core/commands/agent_paragraph_lists.rs
++++ b/src/document_core/commands/agent_paragraph_lists.rs
+@@ -11,11 +11,13 @@
+         v.to_string()
+     }
+     fn agent_basic_bullet(&self,id:u16)->bool{id>0&&self.document.doc_info.bullets.get(id as usize-1).is_some_and(|b|b.image_bullet==0&&b.image_data==[0;4]&&b.check_bullet_char==char::from(0))}
++    // 한글 2024: 8~10수준(level 7~9)은 그 수준을 저장한 번호 정의에서만 쓴다.
++    fn agent_numbering_level(&self,id:u16,level:u8)->bool{id>0&&self.document.doc_info.numberings.get(id as usize-1).is_some_and(|n|n.level(usize::from(level)).is_some())}
+     fn agent_list_token(&self,s:usize,p:usize)->Result<String,HwpError>{
+         let source:serde_json::Value=serde_json::from_str(&self.get_agent_paragraph_tabs_native(s,p)?).map_err(|_|fail("Invalid body source"))?;
+         if source["editable"]!=true{return Err(fail("문단 번호는 일반 본문과 기본 탭 원본만 지원합니다."));}
+         let body=&self.document.sections[s].paragraphs[p];let ps=&self.document.doc_info.para_shapes[body.para_shape_id as usize];
+-        if ps.head_type==HeadType::Outline||ps.para_level>6||body.numbering_restart.is_some(){return Err(fail("개요·확장 수준·명시적 번호 다시 시작은 읽기 전용입니다."));}
++        if ps.head_type==HeadType::Outline||ps.para_level>6&&!(ps.head_type==HeadType::Number&&self.agent_numbering_level(ps.numbering_id,ps.para_level))||body.numbering_restart.is_some(){return Err(fail("개요·확장 수준·명시적 번호 다시 시작은 읽기 전용입니다."));}
+         if ps.head_type==HeadType::Number&&(ps.numbering_id==0||ps.numbering_id as usize>self.document.doc_info.numberings.len())||ps.head_type==HeadType::Bullet&&(ps.numbering_id==0||ps.numbering_id as usize>self.document.doc_info.bullets.len()){return Err(fail("Invalid source list reference"));}
+         if ps.head_type==HeadType::Bullet&&(ps.para_level!=0||!self.agent_basic_bullet(ps.numbering_id)){return Err(fail("그림/체크 글머리표 원본은 읽기 전용입니다."));}
+         let value=serde_json::json!({"source":source,"numberings":self.document.doc_info.numberings,"bullets":self.document.doc_info.bullets});
+@@ -30,8 +32,8 @@
+         if v["token"].as_str()!=Some(self.agent_list_token(s,p)?.as_str()){return Err(fail("문단 원문·서식·번호 정의가 바뀌었습니다."));}
+         let head=v["headType"].as_str().ok_or_else(||fail("Invalid list kind"))?;
+         let id=v["numberingId"].as_u64().filter(|n|*n<=65535).ok_or_else(||fail("Invalid list definition"))?;
+-        let level=v["paraLevel"].as_u64().filter(|n|*n<=6).ok_or_else(||fail("Invalid list level"))?;
+-        match head{"None" if id==0&&level==0=>{},"Number" if id>0&&(id as usize)<=self.document.doc_info.numberings.len()=>{},"Bullet" if id>0&&(id as usize)<=self.document.doc_info.bullets.len()&&level==0&&self.agent_basic_bullet(id as u16)=>{},_=>return Err(fail("현재 저장된 번호/글머리표 정의와 지원 수준만 선택하세요."))}
++        let level=v["paraLevel"].as_u64().filter(|n|*n<=9).ok_or_else(||fail("Invalid list level"))?;
++        match head{"None" if id==0&&level==0=>{},"Number" if self.agent_numbering_level(id as u16,level as u8)=>{},"Bullet" if id>0&&(id as usize)<=self.document.doc_info.bullets.len()&&level==0&&self.agent_basic_bullet(id as u16)=>{},_=>return Err(fail("현재 저장된 번호/글머리표 정의와 지원 수준만 선택하세요."))}
+         let valid_char=|id:u32|id==u32::MAX||(id as usize)<self.document.doc_info.char_shapes.len();
+         if head=="Number"&&self.document.doc_info.numberings[id as usize-1].heads.iter().any(|h|!valid_char(h.char_shape_id))||head=="Bullet"&&!valid_char(self.document.doc_info.bullets[id as usize-1].char_shape_id){return Err(fail("번호 정의의 글자 모양 참조를 확인하지 못했습니다."));}
+         let before=self.document.clone();let events=self.event_log.len();let resources=serde_json::json!({"numberings":before.doc_info.numberings,"bullets":before.doc_info.bullets});
+diff --git a/src/document_core/queries/navigation.rs b/src/document_core/queries/navigation.rs
+--- a/src/document_core/queries/navigation.rs
++++ b/src/document_core/queries/navigation.rs
+@@ -118,8 +118,13 @@
+         para_shape.para_level,
+         paragraph.numbering_restart,
+     );
+-    let level_index = (para_shape.para_level as usize).min(6);
+-    let format = &numbering.level_formats[level_index];
++    // 렌더러와 같이 8~10수준은 그 수준을 저장한 정의에서 읽는다.
++    let level_index = (para_shape.para_level as usize).min(9);
++    let (level_index, stored) = match numbering.level(level_index) {
++        Some(stored) => (level_index, stored),
++        None => (6, numbering.level(6)?),
++    };
++    let format = &stored.format;
+     if format.is_empty() {
+         return None;
+     }
+diff --git a/src/model/style.rs b/src/model/style.rs
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -509,6 +509,45 @@
+     pub raw_para_heads_namespaces: Option<Vec<(String, String)>>,
+ }
+ 
++/// 문단 번호 한 수준의 문단 머리·번호 형식 문자열·시작 번호.
++#[derive(Debug, Clone, Default)]
++pub struct NumberingLevel {
++    pub head: NumberingHead,
++    pub format: String,
++    pub start: u32,
++}
++
++impl Numbering {
++    /// 한글 2024 의 문단 번호는 10수준이다. 1~7수준은 모델 필드에, 8~10수준은 HWPX
++    /// `paraHead` 8~10 또는 HWP 5.1 확장(둘 다 `raw_para_heads` 로 보존)에 있다.
++    /// 8~10수준이 없는 정의(5.1 이전 HWP)는 7수준뿐이다.
++    pub fn stores_extended_levels(&self) -> bool {
++        self.extension().is_some()
++    }
++
++    /// 0-based `level`(0~9)의 문단 머리·형식·시작 번호. 정의에 없는 수준이면 `None`.
++    pub fn level(&self, level: usize) -> Option<NumberingLevel> {
++        if level < 7 {
++            return Some(NumberingLevel {
++                head: self.heads[level],
++                format: self.level_formats[level].clone(),
++                start: self.level_start_numbers[level],
++            });
++        }
++        let index = level.checked_sub(7).filter(|index| *index < 3)?;
++        let extension = self.extension()?;
++        Some(NumberingLevel {
++            head: extension.heads[index],
++            format: extension.formats[index].clone(),
++            start: extension.starts[index],
++        })
++    }
++
++    fn extension(&self) -> Option<crate::parser::numbering_extension::Extension> {
++        crate::parser::numbering_extension::from_xml(self.raw_para_heads.as_deref()?).ok().flatten()
++    }
++}
++
+ /// 문단 머리 정보 (표 41)
+ #[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+ pub struct NumberingHead {
+@@ -553,6 +592,20 @@
+     pub raw_para_head_namespaces: Option<Vec<(String, String)>>,
+ }
+ 
++impl Bullet {
++    /// 한글 2024 의 기본 글머리표(글머리표가 없는 문서에서 글머리표 적용): Wingdings
++    /// `U+F06C`, 자동 내어 쓰기, 본문과의 거리 50%, 글자 모양 없음(`charPrIDRef`
++    /// 4294967295). 한글이 저장한 HWP·HWPX 에서 읽은 값이다.
++    pub const HANGUL_DEFAULT_CHAR: char = '\u{F06C}';
++
++    /// 문자 글머리표 `character` 의 새 정의. 한글 기본 글머리표는 한글이 저장하는 그대로,
++    /// 다른 기본 문자는 종전 정의(글자 모양 0)를 쓴다.
++    pub fn basic(character: char) -> Self {
++        let char_shape_id = if character == Self::HANGUL_DEFAULT_CHAR { u32::MAX } else { 0 };
++        Bullet { bullet_char: character, attr: 1 << 3, text_distance: 50, char_shape_id, ..Default::default() }
++    }
++}
++
+ /// 텍스트 정렬 방식
+ #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
+ pub enum Alignment {
+diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
+--- a/src/parser/doc_info.rs
++++ b/src/parser/doc_info.rs
+@@ -926,10 +926,22 @@
+     for byte in &mut image_data {
+         *byte = r.read_u8().unwrap_or(0);
+     }
++    // 한글 2024 는 이미지 글머리를 그림 정보(밝기·명암·효과 각 1바이트 + BinItem ID UINT16)
++    // 5바이트로 써서 레코드가 25바이트다. ID 의 윗바이트는 모델에 자리가 없어 건너뛴다
++    // (바뀌지 않은 레코드는 raw_data 로 그대로 저장된다).
++    let hangul_record = data.len() >= 25;
++    if hangul_record {
++        let _ = r.read_u8();
++    }
+ 
+-    // 체크 글머리표 문자 (WCHAR, 2바이트)
++    // 체크 글머리표 문자 (WCHAR, 2바이트). 25바이트 레코드에서 한글은 체크 글머리표가
++    // 아닐 때 빈칸(U+0020)을 쓰고 HWPX 에는 checkedChar 를 쓰지 않는다 → 없음('\0').
+     let check_char_u16 = r.read_u16().unwrap_or(0);
+-    let check_bullet_char = char::from_u32(check_char_u16 as u32).unwrap_or('\0');
++    let check_bullet_char = if hangul_record && check_char_u16 == 0x0020 {
++        '\0'
++    } else {
++        char::from_u32(check_char_u16 as u32).unwrap_or('\0')
++    };
+ 
+     Ok(Bullet {
+         raw_data: None,
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -3346,22 +3346,25 @@
+         && content_bottom <= col_bottom + log_tolerance_px
+ }
+ 
++/// 한글 2024 의 문단 번호·개요 수준 수 (1~10수준).
++pub(crate) const NUMBERING_LEVELS: usize = 10;
++
+ /// 문단 번호 상태 (수준별 카운터)
+ #[derive(Debug, Clone, Default)]
+ pub(crate) struct NumberingState {
+     /// 현재 활성 numbering_id
+     current_id: Option<u16>,
+-    /// 수준별 카운터 (0~6 → 1~7수준)
+-    counters: [u32; 7],
++    /// 수준별 카운터 (0~9 → 1~10수준)
++    counters: [u32; NUMBERING_LEVELS],
+     /// numbering_id별 카운터 히스토리 ("이전 번호 목록에 이어" 지원)
+-    history: std::collections::HashMap<u16, [u32; 7]>,
++    history: std::collections::HashMap<u16, [u32; NUMBERING_LEVELS]>,
+ }
+ 
+ impl NumberingState {
+     /// 카운터를 초기 상태로 리셋
+     fn reset(&mut self) {
+         self.current_id = None;
+-        self.counters = [0; 7];
++        self.counters = [0; NUMBERING_LEVELS];
+         self.history.clear();
+     }
+ 
+@@ -3371,9 +3374,9 @@
+         numbering_id: u16,
+         level: u8,
+         restart: Option<crate::model::paragraph::NumberingRestart>,
+-    ) -> [u32; 7] {
++    ) -> [u32; NUMBERING_LEVELS] {
+         use crate::model::paragraph::NumberingRestart;
+-        let level = (level as usize).min(6);
++        let level = (level as usize).min(NUMBERING_LEVELS - 1);
+ 
+         // numbering_id가 변경되면 현재 카운터를 히스토리에 저장하고
+         // 새 numbering_id의 히스토리에서 복원 (없으면 리셋)
+@@ -3391,7 +3394,7 @@
+             } else {
+                 // 처음 등장하는 id → 상위 레벨 카운터 상속, 현재 레벨 이하 리셋
+                 let prev = self.counters;
+-                self.counters = [0; 7];
++                self.counters = [0; NUMBERING_LEVELS];
+                 self.counters[..level].copy_from_slice(&prev[..level]);
+             }
+             self.current_id = Some(numbering_id);
+@@ -3406,7 +3409,7 @@
+                 // 해당 수준의 카운터를 지정 값 - 1로 설정 (advance에서 +1 하므로)
+                 self.counters[level] = start.saturating_sub(1);
+                 // 하위 수준 리셋
+-                for i in (level + 1)..7 {
++                for i in (level + 1)..NUMBERING_LEVELS {
+                     self.counters[i] = 0;
+                 }
+             }
+@@ -3419,7 +3422,7 @@
+         self.counters[level] += 1;
+ 
+         // 하위 수준 리셋
+-        for i in (level + 1)..7 {
++        for i in (level + 1)..NUMBERING_LEVELS {
+             self.counters[i] = 0;
+         }
+ 
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -651,8 +651,13 @@
+     let counters = state.advance(numbering_id, level, para.numbering_restart);
+     let start_numbers = numbering.level_start_numbers;
+ 
+-    let level_idx = (level as usize).min(6);
+-    let format_str = &numbering.level_formats[level_idx];
++    // 8~10수준(한글 2024)은 그 수준을 저장한 정의에서 읽고, 없으면 7수준을 쓴다.
++    let level_idx = (level as usize).min(super::NUMBERING_LEVELS - 1);
++    let (level_idx, stored) = match numbering.level(level_idx) {
++        Some(stored) => (level_idx, stored),
++        None => (6, numbering.level(6)?),
++    };
++    let format_str = &stored.format;
+     if format_str.is_empty() {
+         return None;
+     }
+@@ -661,7 +666,7 @@
+     if text.is_empty() {
+         return None;
+     }
+-    let head = numbering.heads.get(level_idx).copied().unwrap_or_default();
++    let head = stored.head;
+     Some((
+         text,
+         MarkerHead {
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -228,27 +228,36 @@
+ 
+ /// 번호 형식 문자열의 `^` 제어코드를 실제 번호로 치환.
+ ///
+-/// - `^1`~`^7`: 해당 수준의 번호
++/// - `^1`~`^7` (8~10수준을 저장한 정의는 `^8`, `^9`, `^:`까지): 해당 수준의 번호
+ /// - `^n`: 수준 1~현재 수준의 레벨 경로 (예: `1.1.1`)
+ /// - `^N`: 레벨 경로 + 후행 마침표 (예: `1.1.1.`)
+ ///
+ /// `current_level`은 0-based 수준 인덱스(`para_level`).
+ pub(crate) fn expand_numbering_format(
+     format_str: &str,
+-    counters: &[u32; 7],
++    counters: &[u32],
+     numbering: &Numbering,
+     start_numbers: &[u32; 7],
+     current_level: usize,
+ ) -> String {
++    // 8~10수준(한글 2024)은 정의가 그 수준을 저장할 때만 있다.
++    let extended = numbering.stores_extended_levels();
++    let levels = if extended { 10 } else { 7 };
+     let format_level = |idx: usize| -> String {
+-        let counter_val = counters[idx];
+-        let start = start_numbers[idx];
++        let counter_val = counters.get(idx).copied().unwrap_or(0);
++        let (start, fmt_code) = if idx < 7 {
++            (start_numbers[idx], numbering.heads[idx].number_format)
++        } else {
++            match numbering.level(idx) {
++                Some(level) => (level.start, level.head.number_format),
++                None => return String::new(),
++            }
++        };
+         let num = if counter_val > 0 {
+             start.saturating_sub(1) + counter_val
+         } else {
+             start
+         };
+-        let fmt_code = numbering.heads[idx].number_format;
+         let num_fmt = numbering_format_to_number_format(fmt_code);
+         format_number(num as u16, num_fmt)
+     };
+@@ -259,17 +268,19 @@
+     while let Some(ch) = chars.next() {
+         if ch == '^' {
+             match chars.peek() {
+-                Some(&digit) if digit.is_ascii_digit() => {
++                // 한글 2024 는 n수준을 `^` 뒤 '0'+n 글자로 쓴다: 10수준은 `^:`. `^10` 은
++                // 1수준 번호와 '0' 이다(한글 2024 로 연 HWPX 에서 확인).
++                Some(&digit) if digit.is_ascii_digit() || (digit == ':' && extended) => {
+                     chars.next();
+                     let level_ref = (digit as u8 - b'0') as usize;
+-                    if level_ref >= 1 && level_ref <= 7 {
++                    if level_ref >= 1 && level_ref <= levels {
+                         result.push_str(&format_level(level_ref - 1));
+                     }
+                     continue;
+                 }
+                 Some(&code @ ('n' | 'N')) => {
+                     chars.next();
+-                    for idx in 0..=current_level.min(6) {
++                    for idx in 0..=current_level.min(levels - 1) {
+                         if idx > 0 {
+                             result.push('.');
+                         }
+@@ -298,6 +309,7 @@
+         4 => NumFmt::LatinUpper,    // A, B, C
+         5 => NumFmt::LatinLower,    // a, b, c
+         8 => NumFmt::HangulGaNaDa,  // 가, 나, 다
++        9 => NumFmt::CircledHangulSyllable, // ㉮, ㉯, ㉰
+         10 => NumFmt::HangulJamo,   // ㄱ, ㄴ, ㄷ
+         12 => NumFmt::HangulNumber, // 일, 이, 삼
+         13 => NumFmt::HanjaNumber,  // 一, 二, 三
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -2877,6 +2877,8 @@
+     HangulNumber,
+     /// 한자 一二三: 一, 二, 三
+     HanjaNumber,
++    /// 원 가나다: ㉮, ㉯, ㉰ (한글 2024 새 문단 번호의 8수준)
++    CircledHangulSyllable,
+ }
+ 
+ impl NumberFormat {
+@@ -2919,6 +2921,15 @@
+         }
+         NumberFormat::HangulNumber => format_hangul_number(number),
+         NumberFormat::HanjaNumber => format_hanja_number(number),
++        NumberFormat::CircledHangulSyllable => {
++            // ㉮(U+326E) ~ ㉻(U+327B) 14자, 이후 숫자.
++            number
++                .checked_sub(1)
++                .filter(|index| *index < 14)
++                .and_then(|index| char::from_u32(0x326E + u32::from(index)))
++                .map(String::from)
++                .unwrap_or_else(|| number.to_string())
++        }
+     }
+ }
+ 
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -754,14 +754,16 @@
+     // 이미지 글머리표 여부 (INT32)
+     w.write_i32(bullet.image_bullet).unwrap();
+ 
+-    // 이미지 글머리 데이터 (4바이트)
++    // 이미지 글머리 데이터: 한글 2024 와 같이 그림 정보 5바이트(밝기·명암·효과 + BinItem
++    // ID UINT16)로 쓴다. 모델의 4바이트 뒤에 ID 윗바이트 0.
+     for &byte in &bullet.image_data {
+         w.write_u8(byte).unwrap();
+     }
++    w.write_u8(0).unwrap();
+ 
+-    // 체크 글머리표 문자 (WCHAR)
+-    w.write_u16(char_to_wchar(bullet.check_bullet_char))
+-        .unwrap();
++    // 체크 글머리표 문자 (WCHAR). 체크 글머리표가 아니면 한글처럼 빈칸(U+0020).
++    let check = if bullet.check_bullet_char == '\0' { ' ' } else { bullet.check_bullet_char };
++    w.write_u16(char_to_wchar(check)).unwrap();
+ 
+     w.into_bytes()
+ }
+diff --git a/src/serializer/doc_info/tests.rs b/src/serializer/doc_info/tests.rs
+--- a/src/serializer/doc_info/tests.rs
++++ b/src/serializer/doc_info/tests.rs
+@@ -812,7 +812,7 @@
+ 
+     // 레이아웃: 문단 머리 정보 12바이트 후 offset 12 에 bullet_char
+     let data = serialize_bullet(&bullet);
+-    assert_eq!(data.len(), 24);
++    assert_eq!(data.len(), 25); // 한글 2024 와 같은 25바이트
+     let mut r = crate::parser::byte_reader::ByteReader::new(&data);
+     assert_eq!(r.read_u32().unwrap(), 0); // attr
+     assert_eq!(r.read_i16().unwrap(), 0); // width_adjust
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -1072,15 +1072,7 @@
+             ("vertical", vertical),
+         ],
+     )?;
+-    empty_tag(
+-        w,
+-        "hh:heading",
+-        &[
+-            ("type", head_type_str(ps.head_type)),
+-            ("idRef", &ps.numbering_id.to_string()),
+-            ("level", &ps.para_level.to_string()),
+-        ],
+-    )?;
++    write_para_heading(w, ps)?;
+     empty_tag(
+         w,
+         "hh:breakSetting",
+@@ -1139,6 +1131,42 @@
+     Ok(())
+ }
+ 
++/// paraPr 의 `<hh:heading>`. 한글 2024 는 8~10수준(level 7~9)을 2016 paragraph 이름공간의
++/// `<hp:switch>` case 에 두고, 그 이름공간을 모르는 읽기 프로그램을 위한 default 에는
++/// 머리 없음(NONE/0/0)을 쓴다. 1~7수준은 종전처럼 평문 `<hh:heading>` 이다.
++fn write_para_heading<W: Write>(w: &mut Writer<W>, ps: &ParaShape) -> Result<(), SerializeError> {
++    let numbering_id = ps.numbering_id.to_string();
++    let level = ps.para_level.to_string();
++    let heading = [
++        ("type", head_type_str(ps.head_type)),
++        ("idRef", numbering_id.as_str()),
++        ("level", level.as_str()),
++    ];
++    if ps.para_level <= 6 {
++        return empty_tag(w, "hh:heading", &heading);
++    }
++    super::utils::start_tag(w, "hp:switch")?;
++    start_tag_attrs(
++        w,
++        "hp:case",
++        &[(
++            "hp:required-namespace",
++            "http://www.hancom.co.kr/hwpml/2016/paragraph",
++        )],
++    )?;
++    empty_tag(w, "hh:heading", &heading)?;
++    end_tag(w, "hp:case")?;
++    super::utils::start_tag(w, "hp:default")?;
++    empty_tag(
++        w,
++        "hh:heading",
++        &[("type", "NONE"), ("idRef", "0"), ("level", "0")],
++    )?;
++    end_tag(w, "hp:default")?;
++    end_tag(w, "hp:switch")?;
++    Ok(())
++}
++
+ /// paraPr 의 margin + lineSpacing 을 한컴 원본과 동일하게 `<hp:switch>` 구조로 쓴다.
+ ///
+ /// `parse_para_shape_switch` 의 정확한 역. 파서는 HwpUnitChar `case` 값을 ×2 하여

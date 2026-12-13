@@ -149,6 +149,12 @@ struct State {
 
 /// The 글머리표 grid for a paragraph: (없음), the document's bullets, then characters it can add;
 /// at most twelve.
+/// The character a bullet shows as in dialogs and menus: Hangul's default bullet is the Wingdings
+/// character U+F06C, a filled circle, which the dialog font does not have.
+pub(crate) fn bullet_glyph(mark: char) -> char {
+    if mark == '\u{F06C}' { '●' } else { mark }
+}
+
 pub(crate) fn cells(existing: &[(u16, char)], new: &[char]) -> Vec<Bullet> {
     let mut cells = vec![Bullet::None];
     cells.extend(existing.iter().map(|(id, mark)| Bullet::Existing(*id, *mark)));
@@ -256,7 +262,7 @@ fn draw_cell(state: &State, item: &DRAWITEMSTRUCT) -> bool {
         let index = usize::from(id - CELL);
         let lines = match state.cells.get(index) {
             Some(Bullet::None) => vec!["(없음)".to_owned()],
-            Some(Bullet::Existing(_, mark) | Bullet::New(mark)) => vec![mark.to_string()],
+            Some(Bullet::Existing(_, mark) | Bullet::New(mark)) => vec![bullet_glyph(*mark).to_string()],
             None => Vec::new(),
         };
         let big = !matches!(state.cells.get(index), Some(Bullet::None));

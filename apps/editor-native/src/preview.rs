@@ -5827,7 +5827,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub(crate) fn bullet_choices(&self, version: DocumentVersion) -> Result<Vec<(u16, String)>, DocumentError> {
         let mut choices = vec![(0, "글머리표 해제".to_owned())];
         choices.extend(self.editor.paragraph_bullet_declarations(version)?.into_iter()
-            .map(|(id, mark)| (id, format!("{mark} 글머리표"))));
+            .map(|(id, mark)| (id, format!("{} 글머리표", crate::bullet_dialog::bullet_glyph(mark)))));
         Ok(choices)
     }
 

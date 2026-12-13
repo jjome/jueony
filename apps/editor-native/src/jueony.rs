@@ -2608,6 +2608,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
             (Integer, false) => "%.0f", (Integer, true) => "%.0f,",
             (OneDecimal, false) => "%.1f", (OneDecimal, true) => "%.1f,",
             (TwoDecimals, false) => "%.2f", (TwoDecimals, true) => "%.2f,",
+            (General, false) => "%g", (General, true) => "%g,",
         };
         let plan = self.host.preview_stored_formula_edit(version, source, expression, format)?;
         self.bind_stored_formula_plan(version, source, plan)

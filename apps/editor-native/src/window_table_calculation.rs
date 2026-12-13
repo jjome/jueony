@@ -1328,6 +1328,7 @@ mod tests {
                     TablePrecision::Integer => click(dialog::INTEGER),
                     TablePrecision::OneDecimal => click(dialog::ONE_DECIMAL),
                     TablePrecision::TwoDecimals => true,
+                    TablePrecision::General => false,
                 };
                 if !selected || grouped && !click(dialog::GROUP_THOUSANDS) { return false; }
             }

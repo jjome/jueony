@@ -126,12 +126,19 @@ fn unsigned_zero(text: String) -> String {
 }
 
 fn format_table_number(value: f64, format: TableNumberFormat) -> String {
-    let digits = match format.precision {
-        TablePrecision::Integer => 0,
-        TablePrecision::OneDecimal => 1,
-        TablePrecision::TwoDecimals => 2,
+    let text = match format.precision {
+        TablePrecision::Integer => format!("{value:.0}"),
+        TablePrecision::OneDecimal => format!("{value:.1}"),
+        TablePrecision::TwoDecimals => format!("{value:.2}"),
+        // Hangul's `%g`: at most six decimals, without trailing zeros.
+        TablePrecision::General => {
+            let text = format!("{value:.6}");
+            let text = text.trim_end_matches('0');
+            text.strip_suffix('.').unwrap_or(text).to_owned()
+        }
     };
-    let text = unsigned_zero(format!("{value:.digits$}"));
+    let text = unsigned_zero(text);
+    let digits = text.split_once('.').map_or(0, |(_, fraction)| fraction.len());
     if !format.group_thousands {
         return text;
     }

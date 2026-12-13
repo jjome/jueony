@@ -920,6 +920,7 @@ fn engine_table_precision(precision: crate::model::TablePrecision) -> rhwp_wrap:
         TablePrecision::Integer => rhwp_wrap::TablePrecision::Integer,
         TablePrecision::OneDecimal => rhwp_wrap::TablePrecision::OneDecimal,
         TablePrecision::TwoDecimals => rhwp_wrap::TablePrecision::TwoDecimals,
+        TablePrecision::General => rhwp_wrap::TablePrecision::General,
     }
 }
 

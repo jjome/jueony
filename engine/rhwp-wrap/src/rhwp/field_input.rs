@@ -2,9 +2,14 @@
 //! 문서 요약, 작성한 날짜 or 파일 이름/경로 field, written with the type, command and parameters
 //! Hangul 2024 writes for each. The engine inserts only 누름틀, so the other fields start as an
 //! empty 누름틀 that takes the shown text and then becomes the field.
+use std::collections::HashMap;
+
 use ::rhwp::model::control::{Control, Field, FieldType, Parameter, ParameterList};
+use ::rhwp::model::paragraph::Paragraph;
+use ::rhwp::model::shape::ShapeObject;
 
 use super::EngineDocument;
+use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use crate::{BodyParagraph, DocumentFormat, EditDocumentError, TextPosition};
 
 /// What 필드 입력 puts in. `shown` is the text the field shows until Hangul refreshes it.
@@ -245,59 +250,169 @@ pub fn date_code_text(command: &str, now: LocalMoment) -> Option<String> {
 }
 
 impl EngineDocument {
-    /// What Hangul does to 날짜/시간 코드 when it opens a file: each body DATE field shows `now`
-    /// in its command's format (작성한 날짜 and the other fields keep their text). The field
-    /// keeps its properties. Returns how many fields changed; a field the core cannot rewrite
-    /// keeps its stored text.
+    /// What Hangul does to 날짜/시간 코드 when it opens a file: each DATE field shows `now` in its
+    /// command's format (작성한 날짜 and the other fields keep their text), wherever it stands:
+    /// body, table cells, text boxes, 머리말, 꼬리말, 각주, 미주 and 바탕쪽 (Hangul 2024 refreshed a
+    /// code in each of the first six when it opened a file). The field keeps its properties.
+    /// Returns how many fields changed; a field that cannot be rewritten keeps its stored text.
     pub(crate) fn refresh_date_codes(&mut self, now: LocalMoment) -> usize {
-        let targets: Vec<(u32, usize, usize, String)> = self.core.collect_all_fields().into_iter()
-            .filter(|info| info.field.field_type == FieldType::Date && info.location.nested_path.is_empty())
-            .filter_map(|info| {
-                let shown = date_code_text(&info.field.command, now)?;
-                (shown != info.value && plain(&shown, 256))
-                    .then_some((info.field.field_id, info.location.section_index, info.location.para_index, shown))
+        // The core rewrites and lays out the fields it finds itself: the body and its cells and
+        // text boxes. A field whose ID another field shares is left to the walk below.
+        let found = self.core.collect_all_fields();
+        let mut seen: HashMap<u32, usize> = HashMap::new();
+        for info in &found {
+            *seen.entry(info.field.field_id).or_default() += 1;
+        }
+        let reached: HashMap<u32, (u32, Option<String>)> = found.iter()
+            .filter(|info| info.field.field_type == FieldType::Date && info.field.ctrl_id != 0 && seen[&info.field.field_id] == 1)
+            .map(|info| {
+                let shown = date_code_text(&info.field.command, now).filter(|shown| *shown != info.value && plain(shown, 256));
+                (info.field.field_id, (info.field.properties, shown))
             })
             .collect();
-        let mut kept = Vec::new();
-        for (field_id, section, paragraph, shown) in targets {
-            let properties = self.date_field(section, paragraph, field_id).map(|field| field.properties);
-            if let Some(properties) = properties {
-                if self.core.set_field_value_by_id(field_id, &shown).is_ok() {
-                    kept.push((field_id, section, paragraph, properties));
+        let mut refreshed = HashMap::new();
+        for (&id, (properties, shown)) in &reached {
+            if let Some(shown) = shown {
+                if self.core.set_field_value_by_id(id, shown).is_ok() {
+                    refreshed.insert(id, *properties);
                 }
             }
         }
-        // Filling a field marks it filled (bit 15); Hangul's refresh changes only the text.
-        if kept.iter().any(|&(id, section, paragraph, properties)| {
-            self.date_field(section, paragraph, id).is_some_and(|field| field.properties != properties)
-        }) {
-            let mut staged = self.core.document().clone();
-            for &(id, section, paragraph, properties) in &kept {
-                let owner = staged.sections.get_mut(section).and_then(|body| body.paragraphs.get_mut(paragraph));
-                if let Some(owner) = owner {
-                    for control in &mut owner.controls {
-                        if let Control::Field(field) = control {
-                            if field.field_id == id {
-                                field.properties = properties;
-                            }
-                        }
-                    }
-                }
-                if let Some(body) = staged.sections.get_mut(section) {
-                    body.raw_stream = None;
-                }
+        // Everything else is rewritten in the model: 머리말, 꼬리말, notes and 바탕쪽 and what they
+        // hold. Filling a field also marks it filled (bit 15); Hangul's refresh changes only the
+        // text, so the core's fields get their properties back here.
+        let mut staged = self.core.document().clone();
+        let mut walk = DateWalk { now, reached: &reached, refreshed: &refreshed, changed: 0, touched: false };
+        let mut changed = refreshed.len();
+        let mut touched = false;
+        for (section, original) in staged.sections.iter_mut().zip(&self.core.document().sections) {
+            walk.changed = 0;
+            walk.touched = false;
+            for master in &mut section.section_def.master_pages {
+                walk.paragraphs(&mut master.paragraphs, false);
             }
+            walk.paragraphs(&mut section.paragraphs, true);
+            if !walk.touched {
+                continue;
+            }
+            if !raw_section_can_rebuild(original, &copy_section_model(original)) {
+                // The stored section cannot be written again from the model; it keeps its text.
+                *section = original.clone();
+                continue;
+            }
+            section.raw_stream = None;
+            touched = true;
+            changed += walk.changed;
+        }
+        if touched {
             self.core.set_document(staged);
         }
-        kept.len()
+        changed
+    }
+}
+
+/// The walk over every paragraph list for [`EngineDocument::refresh_date_codes`].
+struct DateWalk<'a> {
+    now: LocalMoment,
+    /// The DATE fields the core reached: their stored properties and the text due, if any.
+    reached: &'a HashMap<u32, (u32, Option<String>)>,
+    /// The fields the core rewrote, with the properties they had.
+    refreshed: &'a HashMap<u32, u32>,
+    changed: usize,
+    touched: bool,
+}
+
+impl DateWalk<'_> {
+    /// `core` is whether the core's own field search reaches these paragraphs.
+    fn paragraphs(&mut self, paragraphs: &mut [Paragraph], core: bool) {
+        for paragraph in paragraphs {
+            self.paragraph(paragraph, core);
+            for control in &mut paragraph.controls {
+                match control {
+                    Control::Table(table) => {
+                        for cell in &mut table.cells {
+                            self.paragraphs(&mut cell.paragraphs, core);
+                        }
+                        if let Some(caption) = table.caption.as_mut() {
+                            self.paragraphs(&mut caption.paragraphs, false);
+                        }
+                    }
+                    Control::Shape(shape) => self.shape(shape, core),
+                    Control::Picture(picture) => {
+                        if let Some(caption) = picture.caption.as_mut() {
+                            self.paragraphs(&mut caption.paragraphs, false);
+                        }
+                    }
+                    Control::Header(header) => self.paragraphs(&mut header.paragraphs, false),
+                    Control::Footer(footer) => self.paragraphs(&mut footer.paragraphs, false),
+                    Control::Footnote(note) => self.paragraphs(&mut note.paragraphs, false),
+                    Control::Endnote(note) => self.paragraphs(&mut note.paragraphs, false),
+                    _ => {}
+                }
+            }
+        }
     }
 
-    fn date_field(&self, section: usize, paragraph: usize, id: u32) -> Option<&Field> {
-        let owner = self.core.document().sections.get(section)?.paragraphs.get(paragraph)?;
-        owner.controls.iter().find_map(|control| match control {
-            Control::Field(field) if field.field_id == id && field.field_type == FieldType::Date => Some(field),
-            _ => None,
-        })
+    fn shape(&mut self, shape: &mut ShapeObject, core: bool) {
+        match shape {
+            ShapeObject::Group(group) => {
+                for child in &mut group.children {
+                    self.shape(child, core);
+                }
+                return;
+            }
+            ShapeObject::Picture(_) | ShapeObject::Chart(_) | ShapeObject::Ole(_) => return,
+            _ => {}
+        }
+        if let Some(drawing) = shape.drawing_mut() {
+            if let Some(text_box) = drawing.text_box.as_mut() {
+                self.paragraphs(&mut text_box.paragraphs, core);
+            }
+        }
+    }
+
+    fn paragraph(&mut self, paragraph: &mut Paragraph, core: bool) {
+        for index in 0..paragraph.field_ranges.len() {
+            let range = paragraph.field_ranges[index].clone();
+            let Some(Control::Field(field)) = paragraph.controls.get_mut(range.control_idx) else { continue };
+            if field.field_type != FieldType::Date {
+                continue;
+            }
+            if core && self.reached.contains_key(&field.field_id) {
+                if let Some(&properties) = self.refreshed.get(&field.field_id) {
+                    if field.properties != properties {
+                        field.properties = properties;
+                        self.touched = true;
+                    }
+                }
+                continue;
+            }
+            let Some(shown) = date_code_text(&field.command, self.now) else { continue };
+            let start = range.start_char_idx;
+            let count = range.end_char_idx.saturating_sub(start);
+            let stored: String = paragraph.text.chars().skip(start).take(count).collect();
+            if stored == shown || !plain(&shown, 256) || stored.chars().count() != count {
+                continue;
+            }
+            // The new text goes in after the old text's first character, between two characters
+            // of the field, and the old text is then taken out around it. Emptying the field first
+            // would leave its begin and end markers side by side, and the new text would land
+            // outside them.
+            if count == 0 {
+                continue;
+            }
+            let length = shown.chars().count();
+            paragraph.insert_text_at(start + 1, &shown);
+            paragraph.delete_text_at(start, 1);
+            if count > 1 {
+                paragraph.delete_text_at(start + length, count - 1);
+            }
+            let Some(range) = paragraph.field_ranges.get_mut(index) else { continue };
+            range.start_char_idx = start;
+            range.end_char_idx = start + length;
+            self.changed += 1;
+            self.touched = true;
+        }
     }
 }
 
@@ -485,6 +600,77 @@ mod tests {
             for &again in resaves {
                 let saved = crate::open_document(&opened.encode(again).unwrap()).unwrap();
                 assert_eq!(all(&saved), all(&opened), "{format:?} then {again:?}");
+            }
+        }
+    }
+
+    /// Every DATE field of the document in model order: where it stands, its paragraph's text,
+    /// its own text and its properties.
+    fn date_codes_everywhere(document: &crate::Document) -> Vec<(&'static str, String, String, u32)> {
+        fn paragraphs(list: &[Paragraph], place: &'static str, found: &mut Vec<(&'static str, String, String, u32)>) {
+            for paragraph in list {
+                for range in &paragraph.field_ranges {
+                    if let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) {
+                        if field.field_type == FieldType::Date {
+                            let shown = paragraph.text.chars().skip(range.start_char_idx)
+                                .take(range.end_char_idx - range.start_char_idx).collect();
+                            found.push((place, paragraph.text.clone(), shown, field.properties));
+                        }
+                    }
+                }
+                for control in &paragraph.controls {
+                    match control {
+                        Control::Table(table) => table.cells.iter().for_each(|cell| paragraphs(&cell.paragraphs, "cell", found)),
+                        Control::Shape(shape) => {
+                            if let Some(text_box) = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()) {
+                                paragraphs(&text_box.paragraphs, "text box", found);
+                            }
+                        }
+                        Control::Header(header) => paragraphs(&header.paragraphs, "header", found),
+                        Control::Footer(footer) => paragraphs(&footer.paragraphs, "footer", found),
+                        Control::Footnote(note) => paragraphs(&note.paragraphs, "footnote", found),
+                        Control::Endnote(note) => paragraphs(&note.paragraphs, "endnote", found),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for section in &document.inner.core.document().sections {
+            paragraphs(&section.paragraphs, "body", &mut found);
+        }
+        found
+    }
+
+    /// Hangul 2024 put a 날짜/시간 코드 in the body, 머리말, 꼬리말, 각주, 미주, a table cell and a
+    /// text box on 2026-12-13 and saved HWP and HWPX. Opened later with stale dates it showed the
+    /// day it was opened in every one of them, and closing asked nothing (no change).
+    #[test]
+    fn opening_refreshes_date_codes_wherever_hangul_does() {
+        let files: [(&str, &[u8]); 2] = [
+            ("hwp", include_bytes!("../../tests/fixtures/hangul-date-code-places.hwp")),
+            ("hwpx", include_bytes!("../../tests/fixtures/hangul-date-code-places.hwpx")),
+        ];
+        for (name, bytes) in files {
+            let mut opened = crate::open_document(bytes).unwrap();
+            let stored = date_codes_everywhere(&opened);
+            let places: Vec<&str> = stored.iter().map(|(place, ..)| *place).collect();
+            let mut sorted = places.clone();
+            sorted.sort_unstable();
+            assert_eq!(sorted, ["body", "cell", "endnote", "footer", "footnote", "header", "text box"], "{name}");
+            assert!(stored.iter().all(|(_, _, shown, _)| shown == "2026년 12월 13일"), "{name}: {stored:?}");
+            assert_eq!(opened.refresh_date_codes(SUNDAY_MORNING), 0, "{name}: the day it was saved");
+            assert_eq!(opened.refresh_date_codes(FRIDAY_EVENING), 7, "{name}");
+            let refreshed = date_codes_everywhere(&opened);
+            let expected: Vec<_> = stored.iter().map(|(place, text, _, properties)| {
+                (*place, text.replace("2026년 12월 13일", "2027년 3월 5일"), "2027년 3월 5일".to_owned(), *properties)
+            }).collect();
+            assert_eq!(refreshed, expected, "{name}: only the text changes");
+            assert_eq!(opened.refresh_date_codes(FRIDAY_EVENING), 0, "{name}: nothing left to change");
+            let formats: &[DocumentFormat] = if name == "hwp" { &[DocumentFormat::Hwp, DocumentFormat::Hwpx] } else { &[DocumentFormat::Hwpx] };
+            for &format in formats {
+                let saved = crate::open_document(&opened.encode(format).unwrap()).unwrap();
+                assert_eq!(date_codes_everywhere(&saved), refreshed, "{name} saved as {format:?}");
             }
         }
     }

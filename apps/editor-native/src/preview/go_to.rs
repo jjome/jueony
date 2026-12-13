@@ -16,25 +16,49 @@ fn cell_number(text: &str) -> Option<f64> {
     plain.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-/// The value Hangul types: an average to two places, a whole sum or product with separators.
+/// The value Hangul shows, with thousands separators: an average in its `%.2f,` (two places), a
+/// sum or product in its `%g,` (every whole digit and at most six decimals, without trailing
+/// zeros: 1,200,030, 3.375, 2.234568). Measured in Hangul 2024 on 2026-12-13.
 fn aggregate_text(aggregate: CellAggregate, values: &[f64]) -> String {
     let value = match aggregate {
         CellAggregate::Sum => values.iter().sum(),
         CellAggregate::Average => values.iter().sum::<f64>() / values.len() as f64,
         CellAggregate::Product => values.iter().product(),
     };
-    if aggregate == CellAggregate::Average || value.fract().abs() > 1e-9 {
-        return format!("{value:.2}");
-    }
-    let digits = format!("{}", value.abs().round() as u128);
-    let mut grouped = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+    let text = if aggregate == CellAggregate::Average {
+        format!("{value:.2}")
+    } else {
+        let text = format!("{value:.6}");
+        let text = text.trim_end_matches('0');
+        text.strip_suffix('.').unwrap_or(text).to_owned()
+    };
+    // A result that rounds to zero is shown without a minus sign.
+    let text = match text.strip_prefix('-') {
+        Some(digits) if digits.bytes().all(|byte| byte == b'0' || byte == b'.') => digits.to_owned(),
+        _ => text,
+    };
+    let (sign, unsigned) = text.strip_prefix('-').map_or(("", text.as_str()), |digits| ("-", digits));
+    let (whole, fraction) = unsigned.split_once('.').map_or((unsigned, None), |(whole, fraction)| (whole, Some(fraction)));
+    let mut grouped = sign.to_owned();
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index) % 3 == 0 {
             grouped.push(',');
         }
         grouped.push(digit);
     }
-    if value < 0.0 { format!("-{grouped}") } else { grouped }
+    if let Some(fraction) = fraction {
+        grouped.push('.');
+        grouped.push_str(fraction);
+    }
+    grouped
+}
+
+/// The number format Hangul stores with each aggregate's calculation field.
+fn aggregate_precision(aggregate: CellAggregate) -> jueony_editor_native::TablePrecision {
+    match aggregate {
+        CellAggregate::Average => jueony_editor_native::TablePrecision::TwoDecimals,
+        CellAggregate::Sum | CellAggregate::Product => jueony_editor_native::TablePrecision::General,
+    }
 }
 
 impl Preview {
@@ -480,8 +504,7 @@ impl Preview {
         let empty_cell = self.editor.cell_paragraph(self.version, here).is_ok_and(str::is_empty) && single;
         let function = match aggregate { CellAggregate::Sum => "SUM", CellAggregate::Average => "AVG", CellAggregate::Product => "PRODUCT" };
         let template = format!("={function}({side})");
-        let whole = values.iter().all(|value| value.fract().abs() < 1e-9) && aggregate != CellAggregate::Average;
-        let precision = if whole { jueony_editor_native::TablePrecision::Integer } else { jueony_editor_native::TablePrecision::TwoDecimals };
+        let precision = aggregate_precision(aggregate);
         let no_block = self.active_selection().is_ok_and(|range| range.is_none());
         if empty_cell && here.paragraph == 0 && no_block {
             let request = jueony_editor_native::TableFormulaFill {
@@ -800,6 +823,21 @@ mod tests {
         assert_eq!(aggregate_text(CellAggregate::Product, &[44.0, 77.0]), "3,388");
         assert_eq!(aggregate_text(CellAggregate::Sum, &[1_234_567.0]), "1,234,567");
         assert_eq!(aggregate_text(CellAggregate::Sum, &[1.5, 1.25]), "2.75");
+        // What Hangul 2024 showed for the two numbers before the caret (2026-12-13).
+        for (aggregate, values, hangul) in [
+            (CellAggregate::Sum, [1_200_000.0, 30.0], "1,200,030"), (CellAggregate::Sum, [1.2345678, 1.0], "2.234568"),
+            (CellAggregate::Sum, [0.00001, 0.00002], "0.00003"), (CellAggregate::Sum, [123_456.0, 0.5], "123,456.5"),
+            (CellAggregate::Sum, [-4.0, 2.5], "-1.5"), (CellAggregate::Sum, [0.1, 0.2], "0.3"),
+            (CellAggregate::Sum, [999_999.0, 1.0], "1,000,000"), (CellAggregate::Sum, [123_456_789.0, 1000.0], "123,457,789"),
+            (CellAggregate::Product, [1.5, 2.25], "3.375"), (CellAggregate::Product, [0.00001, 0.00002], "0"),
+            (CellAggregate::Product, [123_456_789.0, 1000.0], "123,456,789,000"), (CellAggregate::Product, [-4.0, 2.5], "-10"),
+            (CellAggregate::Product, [1.2345678, 1.0], "1.234568"), (CellAggregate::Product, [123_456.0, 0.5], "61,728"),
+            (CellAggregate::Average, [1_200_000.0, 30.0], "600,015.00"), (CellAggregate::Average, [-4.0, 2.5], "-0.75"),
+            (CellAggregate::Average, [0.00001, 0.00002], "0.00"), (CellAggregate::Average, [1.5, 2.25], "1.88"),
+            (CellAggregate::Average, [123_456_789.0, 1000.0], "61,728,894.50"), (CellAggregate::Average, [1.2345678, 1.0], "1.12"),
+        ] {
+            assert_eq!(aggregate_text(aggregate, &values), hangul, "{aggregate:?} {values:?}");
+        }
         assert_eq!(cell_number(" 1,000 "), Some(1000.0));
         assert_eq!(cell_number("가"), None);
 
@@ -819,7 +857,7 @@ mod tests {
         assert_eq!(preview.insert_cell_aggregate(CellAggregate::Sum, true), Ok("55".to_owned()));
         let first = preview.cell_focus.unwrap().caret.paragraph;
         let (expression, format, shown) = preview.editor.stored_formula_parts(preview.version, first).expect("a calculation field, as Hangul's");
-        assert_eq!((expression, format, shown), ("=SUM(RIGHT)", "%.0f,", "55"));
+        assert_eq!((expression, format, shown), ("=SUM(RIGHT)", "%g,", "55"));
         assert_eq!(preview.cell_focus.unwrap().caret.byte, 0, "the caret stays before the value");
         assert_eq!(preview.insert_cell_aggregate(CellAggregate::Sum, false), Err(DocumentError::InvalidRange), "no other row");
         // In a cell that already holds text a calculation field goes in before the text, as in Hangul.
@@ -834,12 +872,58 @@ mod tests {
 
     /// The saved HWPX section of the preview's document.
     fn saved_section(preview: &Preview) -> String {
+        section_xml(preview.editor.encode_document(preview.version, jueony_editor_native::DocumentFormat::Hwpx).unwrap())
+    }
+
+    fn section_xml(hwpx: Vec<u8>) -> String {
         use std::io::Read;
-        let bytes = preview.editor.encode_document(preview.version, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
-        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(hwpx)).unwrap();
         let mut xml = String::new();
         zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut xml).unwrap();
         xml
+    }
+
+    /// Ctrl+Shift+H·V·J·B·K·N after 1200 and 30, in an empty cell and among a cell's text: the
+    /// command Hangul 2024 stored for each, the same in its HWP and HWPX (measured 2026-12-13).
+    #[test]
+    fn each_aggregate_key_stores_hanguls_number_format() {
+        use jueony_editor_native::DocumentFormat;
+        for (aggregate, across, hangul) in [
+            (CellAggregate::Sum, true, "=SUM(LEFT)??%g,;;1,230"), (CellAggregate::Sum, false, "=SUM(ABOVE)??%g,;;1,230"),
+            (CellAggregate::Average, true, "=AVG(LEFT)??%.2f,;;615.00"), (CellAggregate::Average, false, "=AVG(ABOVE)??%.2f,;;615.00"),
+            (CellAggregate::Product, true, "=PRODUCT(LEFT)??%g,;;36,000"), (CellAggregate::Product, false, "=PRODUCT(ABOVE)??%g,;;36,000"),
+        ] {
+            for text in ["", "T: x"] {
+                let mut preview = Preview::new().unwrap();
+                let base = preview.body_insertion().unwrap();
+                let (rows, columns) = if across { (1, 3) } else { (3, 1) };
+                preview.insert_table(base, jueony_editor_native::TableDimensions { rows, columns }, None).unwrap();
+                for (index, value) in ["1200", "30", text].iter().enumerate() {
+                    if index > 0 {
+                        preview.move_table_cell(false);
+                    }
+                    for character in value.chars() {
+                        assert!(preview.insert_character(character));
+                    }
+                }
+                preview.cell_focus.as_mut().unwrap().caret.byte = if text.is_empty() { 0 } else { "T: ".len() };
+                let shown = hangul.rsplit(";;").next().unwrap();
+                assert_eq!(preview.insert_cell_aggregate(aggregate, across), Ok(shown.to_owned()), "{hangul} {text:?}");
+                let cell = preview.cell_focus.unwrap().caret.paragraph;
+                if text.is_empty() {
+                    let (_, format, value) = preview.editor.stored_formula_parts(preview.version, cell).expect("a whole-cell field");
+                    assert_eq!((format, value), (hangul.split("??").nth(1).unwrap().split(";;").next().unwrap(), shown), "{hangul}");
+                } else {
+                    let wanted = format!("T: {shown}x");
+                    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok(wanted.as_str()), "{hangul} {text:?}");
+                }
+                assert!(saved_section(&preview).contains(&format!(">{hangul}<")), "{hangul} {text:?}");
+                let hwp = preview.editor.encode_document(preview.version, DocumentFormat::Hwp).unwrap();
+                let reopened = preview.editor.open_document(&hwp).unwrap();
+                let again = section_xml(preview.editor.encode_document(reopened, DocumentFormat::Hwpx).unwrap());
+                assert!(again.contains(&format!(">{hangul}<")), "{hangul} {text:?} through HWP");
+            }
+        }
     }
 
     /// The paragraphs of the first table's first cell as the Hangul comparison reads them: runs

@@ -1,0 +1,27 @@
+diff --git a/src/document_core/queries/table_formula_field.rs b/src/document_core/queries/table_formula_field.rs
+--- a/src/document_core/queries/table_formula_field.rs
++++ b/src/document_core/queries/table_formula_field.rs
+@@ -165,17 +165,12 @@
+     }
+     let text = match format.trim_end_matches(',') {
+         "%g" => {
+-            // Full precision plain numbers only. C %g otherwise rounds to six
+-            // significant figures or uses exponential notation.
+-            let text = n.to_string();
+-            let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+-            let significant = digits.trim_start_matches('0').trim_end_matches('0').len();
+-            if significant > 6 || n.abs() >= 1e6 || (n != 0. && n.abs() < 0.0001) {
+-                return Err(err(
+-                    "이 값은 기본 형식의 유효 자릿수를 넘습니다. 고정 소수 자릿수를 선택하세요.",
+-                ));
+-            }
+-            text
++            // Hangul 2024's 블록 합계·곱 store `%g,` and show every whole digit and at most six
++            // decimals without trailing zeros, never C's exponent: 1,200,030, 2.234568 for
++            // 2.2345678, 0.00003, and 0 for 1e-10 (measured 2026-12-13).
++            let text = format!("{n:.6}");
++            let text = text.trim_end_matches('0');
++            text.strip_suffix('.').unwrap_or(text).to_owned()
+         }
+         "%.0f" => format!("{n:.0}"),
+         "%.1f" => format!("{n:.1}"),

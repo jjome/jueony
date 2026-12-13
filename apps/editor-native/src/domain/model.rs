@@ -594,6 +594,9 @@ pub enum TablePrecision {
     Integer,
     OneDecimal,
     TwoDecimals,
+    /// Hangul's `%g`, which its 블록 합계·곱 store: every whole digit and at most six decimals,
+    /// without trailing zeros.
+    General,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

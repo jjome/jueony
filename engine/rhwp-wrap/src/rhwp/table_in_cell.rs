@@ -5,6 +5,9 @@
 //! margins, in equal columns.
 use ::rhwp::document_core::{TableColumnWidths, TableCreationOptions};
 use ::rhwp::model::control::Control;
+use ::rhwp::model::paragraph::Paragraph;
+use ::rhwp::model::shape::{HorzRelTo, ObjectNumberingType};
+use ::rhwp::model::table::Table;
 
 use super::{body_table, unmerged_cell, EngineDocument};
 use crate::{CellParagraph, CellTextPosition, DocumentFormat, EditDocumentError, NestedTableAddress};
@@ -22,6 +25,66 @@ fn nested_shape(document: &EngineDocument, parent: CellParagraph) -> Option<(u16
     let texts = cell.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
     let widths = nested.cells.iter().filter(|cell| cell.row == 0).map(|cell| cell.width).collect();
     Some((nested.row_count, nested.col_count, texts, widths))
+}
+
+/// Places the new table at `paragraphs[host]` as Hangul 2024 places its own table in a cell: it
+/// moves with the text and is placed from the cell's column (a table placed from its paragraph,
+/// as the engine makes body tables, Hangul draws over the cell's other text), numbered as a
+/// table. The cell's line positions follow one another as Hangul stores them: the table's line
+/// takes its height and outer margins and no width, the next line starts below it.
+fn place_in_cell(paragraphs: &mut [Paragraph], host: usize) {
+    let mut extent = None;
+    if let Some(Control::Table(table)) = paragraphs.get_mut(host).and_then(|paragraph| paragraph.controls.first_mut()) {
+        table.common.flow_with_text = true;
+        table.common.horz_rel_to = HorzRelTo::Column;
+        table.common.numbering_type = ObjectNumberingType::Table;
+        // HWP keeps these in the control's attribute bits (the numbering category is bits
+        // 26-28, 2 for a table); the stored control record of the engine's body table would
+        // otherwise be written as it was.
+        table.common.attr = (table.common.attr & !(0x07 << 26)) | (2 << 26);
+        table.raw_ctrl_data.clear();
+        extent = Some(i32::from(table.outer_margin_top) + table.common.height as i32 + i32::from(table.outer_margin_bottom));
+    }
+    let Some(extent) = extent else { return };
+    let mut position = 0;
+    for (index, paragraph) in paragraphs.iter_mut().enumerate() {
+        let Some(first) = paragraph.line_segs.first().map(|line| line.vertical_pos) else { continue };
+        for line in &mut paragraph.line_segs {
+            line.vertical_pos = line.vertical_pos - first + position;
+        }
+        let Some(last) = paragraph.line_segs.last_mut() else { continue };
+        if index == host {
+            last.segment_width = 0;
+            position = last.vertical_pos + extent;
+        } else {
+            position = last.vertical_pos + last.line_height + last.line_spacing;
+        }
+    }
+}
+
+/// Hangul stores a table's height as its rows need it: each row as tall as its tallest cell's
+/// lines plus the cell's inner margins (at least the cell's own height). A cell holding a new
+/// table needs more, so the table grows to it. Tables with cells spanning rows keep their height.
+fn grow_to_content(table: &mut Table) {
+    if table.cells.iter().any(|cell| cell.row_span != 1) {
+        return;
+    }
+    let mut rows = vec![0i64; usize::from(table.row_count)];
+    for cell in &table.cells {
+        let Some(row) = rows.get_mut(usize::from(cell.row)) else { return };
+        let padding = if cell.apply_inner_margin { cell.padding } else { table.padding };
+        let lines = cell.paragraphs.last().and_then(|paragraph| paragraph.line_segs.last())
+            .map_or(0, |line| i64::from(line.vertical_pos) + i64::from(line.line_height));
+        let needed = (lines + i64::from(padding.top) + i64::from(padding.bottom)).max(i64::from(cell.height));
+        *row = (*row).max(needed);
+    }
+    let Ok(height) = u32::try_from(rows.iter().sum::<i64>()) else { return };
+    if height > table.common.height {
+        table.common.height = height;
+        if table.raw_ctrl_data.len() >= 20 {
+            table.raw_ctrl_data[16..20].copy_from_slice(&height.to_le_bytes());
+        }
+    }
 }
 
 impl EngineDocument {
@@ -106,6 +169,8 @@ impl EngineDocument {
             cell.paragraphs.splice(parent.paragraph + 1..parent.paragraph + 1, [host, rest]);
             parent.paragraph + 1
         };
+        place_in_cell(&mut cell.paragraphs, table_paragraph);
+        grow_to_content(outer);
         section.raw_stream = None;
 
         let address = NestedTableAddress { parent: CellParagraph { paragraph: table_paragraph, ..parent }, control: 0 };
@@ -180,5 +245,90 @@ mod tests {
         let widths = super::nested_shape(&doc.inner, nested.parent).unwrap().3;
         assert_eq!(widths, [6463; 3]);
         assert!(doc.insert_table_in_cell(CellTextPosition { paragraph: cell(1, 0), byte: 0 }, 0, 2).is_err());
+    }
+
+    /// The document `a_table_goes_into_a_cell_as_hanguls` makes, with text typed into every
+    /// nested cell (n1, n2, …): what Hangul 2024 was given to open and save again.
+    fn nested_document() -> crate::Document {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 1, 2, PageLength(41954)).unwrap().table;
+        let cell = |column, paragraph| CellParagraph { table, row: 0, column, paragraph };
+        doc.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..0 }, "12").unwrap();
+        doc.insert_table_in_cell(CellTextPosition { paragraph: cell(0, 0), byte: 0 }, 1, 3).unwrap();
+        doc.insert_table_in_cell(CellTextPosition { paragraph: cell(1, 0), byte: 1 }, 2, 2).unwrap();
+        let addresses: Vec<_> = doc.nested_cell_sources().map(|(address, _)| address).collect();
+        assert_eq!(addresses.len(), 7);
+        for (index, address) in addresses.iter().enumerate() {
+            doc.type_nested_cell_text(address, 0..0, &format!("n{}", index + 1)).unwrap();
+        }
+        doc
+    }
+
+    /// The outer table's cell paragraphs: their text, or the nested table they hold with what
+    /// Hangul keeps of it.
+    fn nested_summary(doc: &crate::Document) -> Vec<String> {
+        use ::rhwp::model::control::Control;
+        let mut found = Vec::new();
+        for paragraph in &doc.inner.core.document().sections[0].paragraphs {
+            for control in &paragraph.controls {
+                let Control::Table(outer) = control else { continue };
+                found.push(format!("outer {}x{}", outer.common.width, outer.common.height));
+                for cell in &outer.cells {
+                    for owner in &cell.paragraphs {
+                        let [Control::Table(table)] = owner.controls.as_slice() else {
+                            found.push(format!("({},{}) {:?}", cell.row, cell.col, owner.text));
+                            continue;
+                        };
+                        let cells: Vec<String> = table.cells.iter().map(|inner| {
+                            let texts: Vec<&str> = inner.paragraphs.iter().map(|p| p.text.as_str()).collect();
+                            format!("{},{} {}x{} {}", inner.row, inner.col, inner.width, inner.height, texts.join("/"))
+                        }).collect();
+                        found.push(format!(
+                            "({},{}) table {}x{} {:?} flow={} tac={} wrap={:?} size={}x{} margins={},{},{},{} cells={cells:?}",
+                            cell.row, cell.col, table.row_count, table.col_count, table.common.horz_rel_to,
+                            table.common.flow_with_text, table.common.treat_as_char, table.common.text_wrap,
+                            table.common.width, table.common.height, table.outer_margin_left, table.outer_margin_right,
+                            table.outer_margin_top, table.outer_margin_bottom,
+                        ));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Hangul 2024 opened Jueony's HWP and HWPX of [`nested_document`] (Hwp.exe on the command
+    /// line) and saved each again as HWP and HWPX. Every cell paragraph and nested table came
+    /// back as Jueony wrote it, now placed in its cell as Hangul places its own nested tables.
+    #[test]
+    fn hangul_saves_jueonys_nested_tables_back_unchanged() {
+        let doc = nested_document();
+        let ours = nested_summary(&doc);
+        assert_eq!(ours.iter().filter(|line| line.contains("Column flow=true")).count(), 2, "{ours:#?}");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            assert_eq!(nested_summary(&open_document(&doc.encode(format).unwrap()).unwrap()), ours, "{format:?}");
+        }
+        let resaved: [(&str, &[u8]); 4] = [
+            ("HWP as HWP", include_bytes!("../../tests/fixtures/hangul-resaved-nested-hwp.hwp")),
+            ("HWP as HWPX", include_bytes!("../../tests/fixtures/hangul-resaved-nested-hwp.hwpx")),
+            ("HWPX as HWP", include_bytes!("../../tests/fixtures/hangul-resaved-nested-hwpx.hwp")),
+            ("HWPX as HWPX", include_bytes!("../../tests/fixtures/hangul-resaved-nested-hwpx.hwpx")),
+        ];
+        for (name, bytes) in resaved {
+            assert_eq!(nested_summary(&open_document(bytes).unwrap()), ours, "{name}");
+        }
+    }
+
+    /// Writes [`nested_document`] as `jueony-nested.hwp` and `.hwpx` into the folder named by
+    /// JUEONY_NESTED_OUT, for Hangul to open and save again.
+    #[test]
+    #[ignore]
+    fn write_nested_tables_for_hangul() {
+        let Ok(folder) = std::env::var("JUEONY_NESTED_OUT") else { return };
+        let doc = nested_document();
+        for (format, name) in [(DocumentFormat::Hwp, "jueony-nested.hwp"), (DocumentFormat::Hwpx, "jueony-nested.hwpx")] {
+            std::fs::write(std::path::Path::new(&folder).join(name), doc.encode(format).unwrap()).unwrap();
+        }
     }
 }

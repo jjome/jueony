@@ -961,6 +961,8 @@ impl EngineDocument {
             (TablePrecision::OneDecimal, true) => "%.1f,",
             (TablePrecision::TwoDecimals, false) => "%.2f",
             (TablePrecision::TwoDecimals, true) => "%.2f,",
+            (TablePrecision::General, false) => "%g",
+            (TablePrecision::General, true) => "%g,",
         };
 
         self.atomic_edit(|core| {

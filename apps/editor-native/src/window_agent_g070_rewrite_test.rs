@@ -2,7 +2,7 @@
 //! the network review and a model answer over the OpenAI loopback, then the change review
 //! declined once and approved once. The result is looked up page by page, saved, reopened and
 //! undone once, in HWP and HWPX, while the hidden empty paragraph that ends the section stays on
-//! the page of the table's last fragment. The test runs in its own isolated desktop process under
+//! its own page after the whole table. The test runs in its own isolated desktop process under
 //! the shared modal watchdog.
 
 use super::*;
@@ -107,7 +107,10 @@ fn g070_agent_window_rewrite_before_a_long_table_keeps_the_end_paragraph_page_in
                 let tail = Paragraph { section, index: 2 };
                 let (opened, original) = shown(state);
                 assert_eq!(original.len(), pages);
-                assert_eq!(original.last().unwrap().1.len(), 1, "{name}.{ext}: the last page holds the table's end");
+                // The whole long table stands at its anchor on the page before the last (Hangul 2024 keeps a
+                // 나누지 않음 table taller than the body there when 쪽 영역 안으로 제한 is off, 12-14).
+                assert_eq!(original[pages - 2].1.len(), 1, "{name}.{ext}: the page before the last holds the whole table");
+                assert!(original.last().unwrap().1.is_empty(), "{name}.{ext}: the last page holds only the end paragraph");
                 assert_eq!(state.preview.borrow().reference_editor().paragraph(opened, tail), Ok(""));
 
                 // Declined once: nothing is queued or changed.

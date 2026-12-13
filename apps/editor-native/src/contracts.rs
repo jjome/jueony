@@ -38,6 +38,30 @@ pub enum TableDelimiter {
     Spaces,
     /// 기타 문자 or 문자열 for 문자열을 표로; 기타 문자열 for 표를 문자열로.
     Text(String),
+    /// 선 그리기 문자: a Hangul 97 box drawn with ─│┌┐└┘├┤┬┴┼ (문자열을 표로 only).
+    LineDrawing,
+}
+
+/// Hangul 2024's 글자 바꾸기 (편집 메뉴) choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharacterConversion {
+    /// 대문자/소문자 바꾸기 in the dialog's order: 0 모두 대문자로, 1 모두 소문자로, 2 대/소문자 서로 바꿈,
+    /// 3 단어 첫 글자만 대문자로, 4 문장 첫 글자를 대문자로, 5 문장 첫 글자만 대문자로.
+    Case(u8),
+    /// 전각/반각 바꾸기: `full` for 모두 전각으로; `targets` bits 숫자 1, 영문자 2, 기호 4, 가타카나 8,
+    /// 한글 자모 16.
+    Width { full: bool, targets: u8 },
+    /// 일어 바꾸기: `katakana` for 히라가나를 가타카나로, otherwise 가타카나를 히라가나로.
+    Kana { katakana: bool },
+}
+
+/// One change of 한글로 바꾸기: `range` (in a body paragraph's text before the edit) becomes
+/// `text`, which takes the shape of the first replaced character or, for an insertion, of the
+/// character before it. Fields, notes and other controls keep their places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterReplacement {
+    pub range: TextRange,
+    pub text: String,
 }
 
 /// Cell margins in HWP units, ordered left, right, top, bottom.
@@ -1077,6 +1101,19 @@ pub(crate) trait DocumentEngine {
 
     /// 조판 부호 지우기: removes the kinds whose bit is set (각주, 그림, 새 번호, 수식, 양식 개체, 하이퍼링크) in the range or the whole body; true when something went.
     fn remove_control_codes(&self, _document: &mut Self::Document, _range: Option<(TextPosition, TextPosition)>, _kinds: u8) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 글자 바꾸기 over a body selection: each character changes one for one and keeps its shape;
+    /// true when something changed.
+    fn convert_characters(
+        &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition, _conversion: CharacterConversion,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 한글로 바꾸기: every replacement as one edit; true when something changed.
+    fn replace_characters(&self, _document: &mut Self::Document, _replacements: &[CharacterReplacement]) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

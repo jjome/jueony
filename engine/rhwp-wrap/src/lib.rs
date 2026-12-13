@@ -1078,12 +1078,41 @@ pub enum DocumentEdit<'a> {
         kind: u8,
         start: u16,
     },
-    /// Convert complete body paragraphs into rows of a tab-separated table (문자열을 표로).
+    /// Convert a block of body text, one row per paragraph, into a tab-separated table (문자열을 표로).
     ConvertTabularText { start: TextPosition, end: TextPosition },
     ConvertTableToText { table: TableAddress },
     /// 문자열을 표로 with Hangul 2024's 분리 방법 and 구분자 유지 (`keep_delimiter`).
     ConvertDelimitedText { start: TextPosition, end: TextPosition, delimiter: TableDelimiter, keep_delimiter: bool },
     ConvertTableToDelimitedText { table: TableAddress, delimiter: TableDelimiter },
+    /// 글자 바꾸기 (대문자/소문자, 전각/반각, 일어) over a body selection in one section; each
+    /// character changes one for one and keeps its shape.
+    ConvertCharacters { start: TextPosition, end: TextPosition, conversion: CharacterConversion },
+    /// 한글로 바꾸기 and other edits that change characters in place: each replacement's text
+    /// takes the place of its range (an empty range inserts), all as one edit.
+    ReplaceCharacters { replacements: &'a [CharacterReplacement] },
+}
+
+/// One change of [`DocumentEdit::ReplaceCharacters`]. `range` is in a body paragraph's text
+/// before the edit, and replacements must not overlap. The new text takes the character shape of
+/// the first replaced character, or for an insertion that of the character before it (the one
+/// after it at a paragraph's start); fields, notes and other controls keep their places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterReplacement {
+    pub range: TextRange,
+    pub text: String,
+}
+
+/// Hangul 2024's 글자 바꾸기 choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharacterConversion {
+    /// 대문자/소문자 바꾸기 in the dialog's order: 0 모두 대문자로, 1 모두 소문자로, 2 대/소문자 서로 바꿈,
+    /// 3 단어 첫 글자만 대문자로, 4 문장 첫 글자를 대문자로, 5 문장 첫 글자만 대문자로.
+    Case(u8),
+    /// 전각/반각 바꾸기: `full` for 모두 전각으로; `targets` bits 숫자 1, 영문자 2, 기호 4, 가타카나 8,
+    /// 한글 자모 16.
+    Width { full: bool, targets: u8 },
+    /// 일어 바꾸기: `katakana` for 히라가나를 가타카나로, otherwise 가타카나를 히라가나로.
+    Kana { katakana: bool },
 }
 
 /// Hangul 2024's 분리 방법 for 문자열을 표로 and 표를 문자열로.
@@ -1097,13 +1126,15 @@ pub enum TableDelimiter {
     Spaces,
     /// 기타 문자 (one character) or 문자열 for 문자열을 표로; 기타 문자열 for 표를 문자열로.
     Text(String),
+    /// 선 그리기 문자: a Hangul 97 box drawn with ─│┌┐└┘├┤┬┴┼ (문자열을 표로 only).
+    LineDrawing,
 }
 
 impl TableDelimiter {
     /// What 표를 문자열로 puts between two cells.
     fn joiner(&self) -> Option<&str> {
         match self {
-            Self::Auto => None,
+            Self::Auto | Self::LineDrawing => None,
             Self::Tab => Some("\t"),
             Self::Comma => Some(","),
             Self::Spaces => Some(" "),
@@ -1123,6 +1154,7 @@ impl TableDelimiter {
             Self::Tab => rest.starts_with('\t').then_some(1),
             Self::Comma => rest.starts_with(',').then_some(1),
             Self::Text(text) => rest.starts_with(text.as_str()).then_some(text.len()),
+            Self::LineDrawing => None,
         }
     }
 

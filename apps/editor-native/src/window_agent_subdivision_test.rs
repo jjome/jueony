@@ -85,14 +85,18 @@ mod join_wire;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_cell_alignment_wire_test.rs"]
 mod cell_alignment_wire;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_cell_bold_wire_test.rs"]
 mod cell_bold_wire;
 #[path = "window_agent_cell_bold_test.rs"]
 mod cell_bold_test;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_cell_padding_wire_test.rs"]
 mod cell_padding_wire;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_row_height_wire_test.rs"]
 mod row_height_wire;
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_width_wire_test.rs"]
 mod width_wire;
 
@@ -156,6 +160,7 @@ mod rectangle_merge_wire;
 #[path = "window_agent_nr12_window_test.rs"]
 mod nr12_window;
 
+#[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_repeat_titles_wire_test.rs"]
 mod repeat_titles_wire;
 

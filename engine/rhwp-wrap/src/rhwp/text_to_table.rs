@@ -5,9 +5,17 @@
 //! paragraph's own style and shapes. The table is the one 표 만들기 makes (cells of 282, CENTER),
 //! saved with `numberingType="TABLE"`, `pageBreak="CELL"`, `repeatHeader="1"`,
 //! `flowWithText="1"` and `horzRelTo="COLUMN"`.
+//!
+//! A block may start or end inside a paragraph (12-14): the text before it stays in its
+//! paragraph, which keeps its own style and shapes and holds the table after that text, and the
+//! text after the block follows the table in the same paragraph with its own character shapes.
+//! A cell keeps every character shape run of its text. 선 그리기 문자 makes the table of a
+//! Hangul 97 box drawn with ─│┌┐└┘├┤┬┴┼, one cell paragraph per text line of a box row, and
+//! leaves the box's other lines as empty paragraphs.
+use ::rhwp::document_core::DocumentCore;
+use ::rhwp::model::paragraph::{CharShapeRef, Paragraph};
 use ::rhwp::model::shape::{HorzRelTo, ObjectNumberingType};
 use ::rhwp::model::table::Table;
-use ::rhwp::model::paragraph::CharShapeRef;
 
 use super::{
     body_paragraph, body_table, editable_paragraph, has_unmapped_annotations, preservation, replace_body_scalars,
@@ -15,157 +23,258 @@ use super::{
 };
 use crate::{AppliedEdit, BodyParagraph, CellParagraph, CellTextRange, EditDocumentError, TableAddress, TableDelimiter, TextPosition};
 
-/// The most rows and columns 문자열을 표로 makes in Jueony.
-const MAX_AXIS: usize = 32;
+/// The most columns a table has (the engine's 표 만들기 bound).
+const MAX_COLUMNS: usize = 256;
 
-/// One selected paragraph: its cells, each with the character shape of its text, and the
-/// paragraph's style and shape the cells take.
-struct Row {
-    scalars: usize,
-    cells: Vec<(String, u32)>,
+/// One cell paragraph's text with its character shape runs (character index in the text, shape).
+struct CellText {
+    text: String,
+    runs: Vec<(usize, u32)>,
     para_shape: u16,
     style: u8,
 }
 
+/// One selected paragraph: the characters of the block in it and its cells.
+struct Row {
+    from: usize,
+    scalars: usize,
+    cells: Vec<CellText>,
+}
+
 /// The character shape of a paragraph's character `index` (or of its end).
-fn shape_at(paragraph: &::rhwp::model::paragraph::Paragraph, index: usize) -> u32 {
+fn shape_at(paragraph: &Paragraph, index: usize) -> u32 {
     let position = paragraph.char_offsets.get(index).copied().unwrap_or(u32::MAX);
     paragraph.char_shapes.iter().take_while(|shape| shape.start_pos <= position).last()
         .or(paragraph.char_shapes.first()).map_or(0, |shape| shape.char_shape_id)
 }
 
+/// The text of `count` characters of `paragraph` from character `from`, with their shape runs.
+fn cell_text(paragraph: &Paragraph, from: usize, count: usize) -> CellText {
+    let text: String = paragraph.text.chars().skip(from).take(count).collect();
+    let mut runs = vec![(0, shape_at(paragraph, from))];
+    for index in from + 1..from + count {
+        let shape = shape_at(paragraph, index);
+        if runs.last().is_some_and(|run| run.1 != shape) {
+            runs.push((index - from, shape));
+        }
+    }
+    CellText { text, runs, para_shape: paragraph.para_shape_id, style: paragraph.style_id }
+}
+
+/// A paragraph 문자열을 표로 can take text from: plain text with tabs, no field or numbering
+/// restart, and (unless it is the first, which may hold the section's definitions) no objects
+/// or breaks.
+fn convertible(source: &Paragraph, first: bool) -> bool {
+    !has_unmapped_annotations(source) && source.text.len() <= 4096
+        && !source.text.chars().any(|ch| (ch.is_control() && ch != '\t') || ch == '\u{fffc}')
+        && source.char_offsets.len() == source.text.chars().count()
+        && source.numbering_restart.is_none()
+        && (first || source.controls.is_empty() && source.column_type == ColumnBreakType::None && source.raw_break_type == 0)
+}
+
+/// Whether a paragraph holds only the section's own definitions (or nothing) as objects.
+fn only_definitions(paragraph: &Paragraph) -> bool {
+    paragraph.controls.iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
+}
+
+/// The paragraph `index` of cell `cell` of the table at `table`.
+fn cell_paragraph_mut(core: &mut DocumentCore, table: TableAddress, cell: usize, index: usize) -> Option<&mut Paragraph> {
+    let host = core.document_mut().sections.get_mut(table.anchor.section)?.paragraphs.get_mut(table.anchor.paragraph)?;
+    let Some(Control::Table(made)) = host.controls.get_mut(table.control) else { return None };
+    made.cells.get_mut(cell)?.paragraphs.get_mut(index)
+}
+
+/// Gives a cell paragraph its source paragraph's style and shapes before its text is laid out.
+fn shape_cell_paragraph(paragraph: &mut Paragraph, text: &CellText) {
+    paragraph.para_shape_id = text.para_shape;
+    paragraph.style_id = text.style;
+    let first = text.runs.first().map_or(0, |run| run.1);
+    for shape in &mut paragraph.char_shapes {
+        shape.char_shape_id = first;
+    }
+    if paragraph.char_shapes.is_empty() {
+        paragraph.char_shapes.push(CharShapeRef { start_pos: 0, char_shape_id: first });
+    }
+}
+
 impl EngineDocument {
+    /// Writes `text` into the (shaped, empty) paragraph `index` of a new table's cell and gives
+    /// its characters their runs' shapes.
+    fn fill_cell_paragraph(
+        core: &mut DocumentCore, table: TableAddress, columns: u16, cell: usize, index: usize, text: &CellText,
+    ) -> Result<(), EditDocumentError> {
+        let columns = usize::from(columns);
+        let address = CellParagraph { table, row: (cell / columns) as u16, column: (cell % columns) as u16, paragraph: index };
+        if text.text.is_empty() {
+            // An empty cell is laid out again in its row's shapes, as typing would.
+            Self::replace_cell_text_in(core, CellTextRange { paragraph: address, bytes: 0..0 }, " ")?;
+            Self::replace_cell_text_in(core, CellTextRange { paragraph: address, bytes: 0..1 }, "")?;
+            return Ok(());
+        }
+        Self::replace_cell_text_in(core, CellTextRange { paragraph: address, bytes: 0..0 }, &text.text)?;
+        let count = text.text.chars().count();
+        for (position, &(from, shape)) in text.runs.iter().enumerate().skip(1) {
+            let to = text.runs.get(position + 1).map_or(count, |next| next.0);
+            core.set_char_shape_id_in_cell_native(
+                table.anchor.section, table.anchor.paragraph, table.control, cell, index, from, to, shape,
+            ).map_err(|_| EditDocumentError::EditFailed)?;
+        }
+        Ok(())
+    }
+
+    /// The checks every 문자열을 표로 makes of the document.
+    fn text_table_document_supported(&self, section: usize) -> bool {
+        let document = self.core.document();
+        let Some(body) = document.sections.get(section) else { return false };
+        self.core.page_count() == 1 && document.sections.len() == 1 && body.section_def.text_direction == 0
+            && preservation::raw_section_can_rebuild(body, &preservation::copy_section_model(body))
+            && preservation::doc_info_can_rebuild(document)
+            && !body.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
+                .any(|control| matches!(control, Control::ColumnDef(columns) if columns.column_count > 1))
+    }
+
+    /// Clears the whole paragraphs `rows` (holding `scalars` characters each) from `host` on,
+    /// makes a `row_count` × `column_count` table in `host` and gives it Hangul's 문자열을 표로
+    /// attributes and 바탕글 to its paragraph. With `join`, the rows are joined into the host
+    /// first; otherwise they stay as empty paragraphs. Returns the table's address.
+    fn make_text_table(
+        core: &mut DocumentCore, host: BodyParagraph, scalars: &[usize], join: bool, row_count: u16, column_count: u16,
+    ) -> Result<TableAddress, EditDocumentError> {
+        for (offset, count) in scalars.iter().enumerate() {
+            let target = BodyParagraph { paragraph: host.paragraph + offset, ..host };
+            replace_body_scalars(core, target, 0..*count, "")?;
+            require_body_text(core, target, "")?;
+        }
+        if join {
+            for _ in 1..scalars.len() {
+                core.merge_paragraph_native(host.section, host.paragraph + 1).map_err(|_| EditDocumentError::EditFailed)?;
+            }
+        }
+        let paragraph_count = core.document().sections[host.section].paragraphs.len();
+        core.create_table_native(host.section, host.paragraph, 0, row_count, column_count)
+            .map_err(|_| EditDocumentError::EditFailed)?;
+        let paragraph = body_paragraph(core, host).ok_or(EditDocumentError::EditFailed)?;
+        let control = paragraph.controls.iter().position(|control| matches!(control, Control::Table(_)))
+            .ok_or(EditDocumentError::EditFailed)?;
+        let table = TableAddress { anchor: host, control };
+        let created = body_table(core, table).ok_or(EditDocumentError::EditFailed)?;
+        // Native table insertion leaves a new empty paragraph below the table.
+        if (created.row_count, created.col_count) != (row_count, column_count)
+            || core.document().sections[host.section].paragraphs.len() != paragraph_count + 1
+        {
+            return Err(EditDocumentError::EditFailed);
+        }
+        let (normal_para, normal_char) = core.document().new_cell_shapes();
+        {
+            let paragraphs = &mut core.document_mut().sections[host.section].paragraphs;
+            // The table's paragraph and the empty one about to join it take 바탕글.
+            for paragraph in &mut paragraphs[host.paragraph..=host.paragraph + 1] {
+                paragraph.para_shape_id = normal_para;
+                paragraph.style_id = 0;
+                for shape in &mut paragraph.char_shapes {
+                    shape.char_shape_id = normal_char;
+                }
+            }
+            let Some(Control::Table(made)) = paragraphs[host.paragraph].controls.get_mut(control) else {
+                return Err(EditDocumentError::EditFailed);
+            };
+            like_hanguls_text_table(made);
+        }
+        // Hangul adds no paragraph after the table: the next paragraph follows it directly.
+        core.merge_paragraph_native(host.section, host.paragraph + 1).map_err(|_| EditDocumentError::EditFailed)?;
+        if let Some(paragraph) = core.document_mut().sections[host.section].paragraphs.get_mut(host.paragraph) {
+            paragraph.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: normal_char }];
+        }
+        Ok(table)
+    }
+
     pub(super) fn convert_tabular_text(
         &mut self, start: TextPosition, end: TextPosition, delimiter: &TableDelimiter, keep: bool,
     ) -> Result<AppliedEdit, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, InvalidTableSize, UnsupportedContent};
         let first = start.paragraph;
+        let mut end = end;
+        // A block ending at the start of a paragraph ends with the paragraph before it.
+        if end.byte == 0 && end.paragraph.section == first.section && end.paragraph.paragraph > first.paragraph {
+            let previous = BodyParagraph { paragraph: end.paragraph.paragraph - 1, ..end.paragraph };
+            end = TextPosition { paragraph: previous, byte: editable_paragraph(&self.core, previous)?.text.len() };
+        }
         let last = end.paragraph;
-        if start.byte != 0 || first.section != last.section || first.paragraph > last.paragraph
-            || end.byte == 0 && first == last
-            || last.paragraph - first.paragraph >= MAX_AXIS || self.core.page_count() != 1
+        if first.section != last.section || first.paragraph > last.paragraph || first == last && start.byte >= end.byte
             || matches!(delimiter, TableDelimiter::Text(text) if !crate::usable_delimiter_text(text))
         {
-            return Err(EditDocumentError::UnsupportedContent);
+            return Err(UnsupportedContent);
         }
-        if editable_paragraph(&self.core, last)?.text.len() != end.byte {
-            return Err(EditDocumentError::InvalidRange);
+        let first_source = editable_paragraph(&self.core, first)?;
+        let last_source = editable_paragraph(&self.core, last)?;
+        if !first_source.text.is_char_boundary(start.byte) || !last_source.text.is_char_boundary(end.byte) {
+            return Err(InvalidRange);
         }
-        let document = self.core.document();
-        let section = &document.sections[first.section];
-        if document.sections.len() != 1 || section.section_def.text_direction != 0
-            || !preservation::raw_section_can_rebuild(section, &preservation::copy_section_model(section))
-            || !preservation::doc_info_can_rebuild(document)
-            || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
-                .any(|control| matches!(control, Control::ColumnDef(columns) if columns.column_count > 1))
-        {
-            return Err(EditDocumentError::UnsupportedContent);
+        let prefix = start.byte > 0;
+        let suffix = end.byte < last_source.text.len();
+        if matches!(delimiter, TableDelimiter::LineDrawing) {
+            if prefix || suffix {
+                return Err(UnsupportedContent);
+            }
+            return self.convert_box_drawing(first, last);
         }
-        let (normal_para, normal_char) = document.new_cell_shapes();
+        // Text before the block keeps the paragraph's objects; they must lie before the block.
+        if !self.text_table_document_supported(first.section) || prefix && !only_definitions(first_source) {
+            return Err(UnsupportedContent);
+        }
         let mut rows = Vec::new();
         for paragraph in first.paragraph..=last.paragraph {
             let source = editable_paragraph(&self.core, BodyParagraph { paragraph, ..first })?;
-            let scalars = source.text.chars().count();
-            if has_unmapped_annotations(source) || source.text.len() > 4096
-                || source.text.chars().any(|ch| (ch.is_control() && ch != '\t') || ch == '\u{fffc}')
-                || source.char_offsets.len() != scalars
-                || source.numbering_restart.is_some()
-                || (paragraph != first.paragraph && (!source.controls.is_empty()
-                    || source.column_type != ColumnBreakType::None || source.raw_break_type != 0))
-            {
-                return Err(EditDocumentError::UnsupportedContent);
+            if !convertible(source, paragraph == first.paragraph) {
+                return Err(UnsupportedContent);
             }
-            let ranges = delimiter.split_cells(&source.text, keep);
-            if ranges.len() > MAX_AXIS {
-                return Err(EditDocumentError::InvalidTableSize);
-            }
-            let mut cells = Vec::new();
-            for range in ranges {
-                // Each cell takes the character shape of its text (Hangul: "가나" plain and "다라"
-                // bold became a plain and a bold cell). Jueony gives a cell one shape.
-                let from = source.text[..range.start].chars().count();
-                let count = source.text[range.clone()].chars().count();
-                let shape = shape_at(source, from);
-                if (from..from + count).any(|index| shape_at(source, index) != shape) {
-                    return Err(EditDocumentError::UnsupportedContent);
-                }
-                cells.push((source.text[range].to_owned(), shape));
-            }
-            rows.push(Row { scalars, cells, para_shape: source.para_shape_id, style: source.style_id });
+            let from = if paragraph == first.paragraph { start.byte } else { 0 };
+            let to = if paragraph == last.paragraph { end.byte } else { source.text.len() };
+            let block = &source.text[from..to];
+            let base = source.text[..from].chars().count();
+            // Each cell keeps the character shapes of its text (Hangul: "가나다" with a bold
+            // "나" became a cell of plain "가", bold "나" and plain "다").
+            let cells = delimiter.split_cells(block, keep).into_iter()
+                .map(|range| cell_text(source, base + block[..range.start].chars().count(), block[range].chars().count()))
+                .collect();
+            rows.push(Row { from: base, scalars: block.chars().count(), cells });
         }
-        let row_count = rows.len() as u16;
-        let column_count = rows.iter().map(|row| row.cells.len()).max().ok_or(EditDocumentError::InvalidTableSize)? as u16;
-        let paragraph_count = section.paragraphs.len();
+        let column_count = rows.iter().map(|row| row.cells.len()).max().ok_or(InvalidTableSize)?;
+        if column_count > MAX_COLUMNS || rows.len() > usize::from(u16::MAX) {
+            return Err(InvalidTableSize);
+        }
+        let (row_count, column_count) = (rows.len() as u16, column_count as u16);
+        let paragraph_count = self.core.document().sections[first.section].paragraphs.len();
         self.atomic_edit(|core| {
-            for (offset, row) in rows.iter().enumerate() {
-                let target = BodyParagraph { paragraph: first.paragraph + offset, ..first };
-                replace_body_scalars(core, target, 0..row.scalars, "")?;
-                require_body_text(core, target, "")?;
+            let section = first.section;
+            // Split off the text after and before the block so that the block is whole paragraphs.
+            if let (true, Some(row)) = (suffix, rows.last()) {
+                core.split_paragraph_native(section, last.paragraph, row.from + row.scalars, None).map_err(|_| EditFailed)?;
             }
-            for _ in 1..row_count {
-                core.merge_paragraph_native(first.section, first.paragraph + 1).map_err(|_| EditDocumentError::EditFailed)?;
+            let host = BodyParagraph { paragraph: first.paragraph + usize::from(prefix), ..first };
+            if prefix {
+                core.split_paragraph_native(section, first.paragraph, rows[0].from, None).map_err(|_| EditFailed)?;
             }
-            core.create_table_native(first.section, first.paragraph, 0, row_count, column_count)
-                .map_err(|_| EditDocumentError::EditFailed)?;
-            let paragraph = body_paragraph(core, first).ok_or(EditDocumentError::EditFailed)?;
-            let control = paragraph.controls.iter().position(|control| matches!(control, Control::Table(_)))
-                .ok_or(EditDocumentError::EditFailed)?;
-            let table = TableAddress { anchor: first, control };
-            let created = body_table(core, table).ok_or(EditDocumentError::EditFailed)?;
-            // Native table insertion leaves a new empty paragraph below the table.
-            if (created.row_count, created.col_count) != (row_count, column_count)
-                || core.document().sections[first.section].paragraphs.len() != paragraph_count + 2 - rows.len()
-            {
-                return Err(EditDocumentError::EditFailed);
-            }
-            {
-                let paragraphs = &mut core.document_mut().sections[first.section].paragraphs;
-                // The table's paragraph and the empty one about to join it take 바탕글.
-                for paragraph in &mut paragraphs[first.paragraph..=first.paragraph + 1] {
-                    paragraph.para_shape_id = normal_para;
-                    paragraph.style_id = 0;
-                    for shape in &mut paragraph.char_shapes {
-                        shape.char_shape_id = normal_char;
-                    }
-                }
-                let Some(Control::Table(made)) = paragraphs[first.paragraph].controls.get_mut(control) else {
-                    return Err(EditDocumentError::EditFailed);
-                };
-                like_hanguls_text_table(made);
-                // 표 만들기 gives new cells 바탕글's shapes; 문자열을 표로 keeps each paragraph's own.
-                for (index, cell) in made.cells.iter_mut().enumerate() {
-                    let row = &rows[index / usize::from(column_count)];
-                    let Some((_, char_shape)) = row.cells.get(index % usize::from(column_count)) else { continue };
-                    for paragraph in &mut cell.paragraphs {
-                        paragraph.para_shape_id = row.para_shape;
-                        paragraph.style_id = row.style;
-                        for shape in &mut paragraph.char_shapes {
-                            shape.char_shape_id = *char_shape;
-                        }
-                    }
-                }
-            }
-            // Hangul adds no paragraph after the table: the next paragraph follows it directly.
-            core.merge_paragraph_native(first.section, first.paragraph + 1).map_err(|_| EditDocumentError::EditFailed)?;
-            if let Some(host) = core.document_mut().sections[first.section].paragraphs.get_mut(first.paragraph) {
-                host.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: normal_char }];
-            }
+            let scalars: Vec<usize> = rows.iter().map(|row| row.scalars).collect();
+            let table = Self::make_text_table(core, host, &scalars, true, row_count, column_count)?;
+            // 표 만들기 gives new cells 바탕글's shapes; 문자열을 표로 keeps each paragraph's own.
             for (row_index, row) in rows.iter().enumerate() {
-                for (column, (value, _)) in row.cells.iter().enumerate() {
-                    let cell = CellParagraph { table, row: row_index as u16, column: column as u16, paragraph: 0 };
-                    let range = CellTextRange { paragraph: cell, bytes: 0..0 };
-                    if value.is_empty() {
-                        // An empty cell is laid out again in its row's shapes, as typing would.
-                        Self::replace_cell_text_in(core, range, " ")?;
-                        Self::replace_cell_text_in(core, CellTextRange { paragraph: cell, bytes: 0..1 }, "")?;
-                    } else {
-                        Self::replace_cell_text_in(core, range, value)?;
-                    }
+                for (column, cell) in row.cells.iter().enumerate() {
+                    let index = row_index * usize::from(column_count) + column;
+                    shape_cell_paragraph(cell_paragraph_mut(core, table, index, 0).ok_or(EditFailed)?, cell);
+                    Self::fill_cell_paragraph(core, table, column_count, index, 0, cell)?;
                 }
             }
-            if core.document().sections[first.section].paragraphs.len() != paragraph_count + 1 - rows.len()
-                || core.page_count() != 1
-            {
-                return Err(EditDocumentError::UnsupportedContent);
+            fit_table_height(core, table)?;
+            // The text after the block follows the table; the text before it holds the table.
+            if suffix {
+                core.merge_paragraph_native(section, host.paragraph + 1).map_err(|_| EditFailed)?;
+            }
+            if prefix {
+                core.merge_paragraph_native(section, host.paragraph).map_err(|_| EditFailed)?;
+            }
+            if core.document().sections[section].paragraphs.len() != paragraph_count + 1 - rows.len() || core.page_count() != 1 {
+                return Err(UnsupportedContent);
             }
             Ok(())
         })?;
@@ -173,7 +282,122 @@ impl EngineDocument {
     }
 }
 
-/// The object attributes Hangul 2024 saves on a table 문자열을 표로 made: numbered as a table,
+impl EngineDocument {
+    /// 선 그리기 문자: Hangul 2024 (12-14) turned a box of whole paragraphs, "┌─┬─┐", "│가│나│",
+    /// "├─┼─┤", "│다│라│", "└─┴─┘", into a 2 × 2 table in the first paragraph (바탕글) and left the
+    /// other four lines as empty paragraphs with their own shapes. The text lines of one box row
+    /// became the paragraphs of its cells, spaces kept, each with its line's style and shapes.
+    /// It refused a box with merged cells.
+    fn convert_box_drawing(&mut self, first: BodyParagraph, last: BodyParagraph) -> Result<AppliedEdit, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidTableSize, UnsupportedContent};
+        if !self.text_table_document_supported(first.section) {
+            return Err(UnsupportedContent);
+        }
+        let mut sources = Vec::new();
+        for paragraph in first.paragraph..=last.paragraph {
+            let source = editable_paragraph(&self.core, BodyParagraph { paragraph, ..first })?;
+            if !convertible(source, paragraph == first.paragraph) {
+                return Err(UnsupportedContent);
+            }
+            sources.push(source);
+        }
+        let (rows, columns) = box_rows(&sources).ok_or(UnsupportedContent)?;
+        if columns > MAX_COLUMNS || rows.len() > usize::from(u16::MAX) {
+            return Err(InvalidTableSize);
+        }
+        let scalars: Vec<usize> = sources.iter().map(|source| source.text.chars().count()).collect();
+        let paragraph_count = self.core.document().sections[first.section].paragraphs.len();
+        self.atomic_edit(|core| {
+            let table = Self::make_text_table(core, first, &scalars, false, rows.len() as u16, columns as u16)?;
+            for (row_index, row) in rows.iter().enumerate() {
+                for column in 0..columns {
+                    let index = row_index * columns + column;
+                    for (line, cells) in row.iter().enumerate() {
+                        if line > 0 {
+                            let previous = row[line - 1][column].text.chars().count();
+                            core.split_paragraph_in_cell_native(first.section, first.paragraph, table.control, index, line - 1, previous, None)
+                                .map_err(|_| EditFailed)?;
+                        }
+                        shape_cell_paragraph(cell_paragraph_mut(core, table, index, line).ok_or(EditFailed)?, &cells[column]);
+                        Self::fill_cell_paragraph(core, table, columns as u16, index, line, &cells[column])?;
+                    }
+                }
+            }
+            fit_table_height(core, table)?;
+            if core.document().sections[first.section].paragraphs.len() != paragraph_count || core.page_count() != 1 {
+                return Err(UnsupportedContent);
+            }
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: Some(TextPosition { paragraph: first, byte: 0 }) })
+    }
+}
+
+/// Whether `line` is a box rule: `left`, then only `─` and `junction`, then `right`.
+fn rule_junctions(line: &str, left: char, junction: char, right: char) -> Option<usize> {
+    let inner = line.strip_prefix(left)?.strip_suffix(right)?;
+    inner.chars().all(|ch| ch == '─' || ch == junction).then(|| inner.chars().filter(|ch| *ch == junction).count())
+}
+
+/// The rows of a Hangul 97 box (each row's text lines, each line's cells) and its column count,
+/// or `None` when the lines are not one box of unmerged cells.
+fn box_rows(lines: &[&Paragraph]) -> Option<(Vec<Vec<Vec<CellText>>>, usize)> {
+    let (top, rest) = lines.split_first()?;
+    let (bottom, middle) = rest.split_last()?;
+    let columns = rule_junctions(&top.text, '┌', '┬', '┐')? + 1;
+    if rule_junctions(&bottom.text, '└', '┴', '┘')? + 1 != columns {
+        return None;
+    }
+    let mut rows = Vec::new();
+    let mut row: Vec<Vec<CellText>> = Vec::new();
+    for line in middle {
+        if let Some(junctions) = rule_junctions(&line.text, '├', '┼', '┤') {
+            if junctions + 1 != columns || row.is_empty() {
+                return None;
+            }
+            rows.push(std::mem::take(&mut row));
+            continue;
+        }
+        let bars: Vec<usize> = line.text.chars().enumerate().filter(|(_, ch)| *ch == '│').map(|(index, _)| index).collect();
+        let length = line.text.chars().count();
+        if bars.len() != columns + 1 || bars.first() != Some(&0) || bars.last() != Some(&(length - 1)) {
+            return None;
+        }
+        row.push(bars.windows(2).map(|pair| cell_text(line, pair[0] + 1, pair[1] - pair[0] - 1)).collect());
+    }
+    if row.is_empty() {
+        return None;
+    }
+    rows.push(row);
+    Some((rows, columns))
+}
+
+/// Gives the new table at `table` the height its rows take, as Hangul saves it: each row is as
+/// tall as its tallest cell's padding and lines (a box row of two lines made Hangul's 2 × 2 table
+/// 2882 + 1282 tall, 12-14).
+fn fit_table_height(core: &mut DocumentCore, table: TableAddress) -> Result<(), EditDocumentError> {
+    let host = core.document_mut().sections.get_mut(table.anchor.section)
+        .and_then(|section| section.paragraphs.get_mut(table.anchor.paragraph)).ok_or(EditDocumentError::EditFailed)?;
+    let Some(Control::Table(made)) = host.controls.get_mut(table.control) else { return Err(EditDocumentError::EditFailed) };
+    let mut total = 0_u32;
+    for row in 0..made.row_count {
+        let tallest = made.cells.iter().filter(|cell| cell.row == row).map(|cell| {
+            let lines: Vec<_> = cell.paragraphs.iter().flat_map(|paragraph| &paragraph.line_segs).collect();
+            let content: i32 = lines.iter().map(|line| line.line_height).sum::<i32>()
+                + lines.iter().rev().skip(1).map(|line| line.line_spacing).sum::<i32>();
+            let height = i32::from(cell.padding.top) + content + i32::from(cell.padding.bottom);
+            u32::try_from(height).unwrap_or(0).max(cell.height)
+        }).max().unwrap_or(0);
+        total += tallest;
+    }
+    made.common.height = total;
+    if let Some(bytes) = made.raw_ctrl_data.get_mut(16..20) {
+        bytes.copy_from_slice(&total.to_le_bytes());
+    }
+    Ok(())
+}
+
+/// The table attributes Hangul 2024 saves on a table 문자열을 표로 made: numbered as a table,
 /// placed from the column, kept in the page, and split at the page edge repeating title rows.
 fn like_hanguls_text_table(table: &mut Table) {
     super::table_creation::split_at_page_edge_like_hangul(table);

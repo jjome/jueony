@@ -3829,7 +3829,7 @@ impl Preview {
                 self.apply_edit(Ok(receipt));
                 self.show_notice("선택한 문자열을 표로 바꿨습니다.");
             }
-            Err(_) => self.show_notice("한 쪽 본문에서 글자 모양이 하나인 완전한 문단을 32개까지 선택하세요."),
+            Err(_) => self.show_notice("한 쪽 본문에서 개체와 필드가 없는 문자열을 선택하세요."),
         }
     }
 

@@ -169,6 +169,8 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, false) if key == VK_F12.0 => HangulAlias::Menu(MenuCommand::Thesaurus),
         (false, true, false) if system && key == VK_F1.0 => HangulAlias::Menu(MenuCommand::ShowKeyboardLayout),
         (false, true, false) if system && key == VK_F2.0 => HangulAlias::Menu(MenuCommand::ChangeKeyboardLayout),
+        // 한글로 바꾸기 (Alt+F9), as in Hangul.
+        (false, true, false) if system && key == VK_F9.0 => HangulAlias::Menu(MenuCommand::ConvertToHangul),
         _ => return None,
     })
 }
@@ -187,18 +189,17 @@ pub(super) enum ChordAction {
     TableCaption,
     /// 표 안에 표 만들기 (셀 안의 Ctrl+N,T).
     TableInCell,
+    /// 쉬운 책갈피: 위치 기억(Ctrl+K,1~0, `go`가 거짓)과 기억된 위치로(Ctrl+Q,1~0). 0은 열째 칸이다.
+    QuickBookmark { slot: usize, go: bool },
 }
 
 /// 한글 도움말의 단축키 일람에 있는 연속키 가운데 Jueony에 없는 기능.
 fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_0, VK_9, VK_B, VK_C, VK_D, VK_K, VK_R};
-    let digit = (VK_0.0..=VK_9.0).contains(&key);
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_B, VK_C, VK_D, VK_K, VK_R};
     Some(match (lead, key) {
         (LEAD_N, key) if key == VK_K.0 => "고치기",
         (LEAD_N, key) if key == VK_D.0 => "호환 문서",
         (LEAD_N, key) if key == VK_C.0 => "캡션 넣기(개체를 고른 뒤 캡션 메뉴를 쓰세요)",
-        (LEAD_K, _) if digit => "책갈피 바로 넣기",
-        (LEAD_Q, _) if digit => "기억된 책갈피 위치로 이동",
         (LEAD_Q, key) if key == VK_B.0 => "하이퍼링크 뒤로",
         (LEAD_Q, key) if key == VK_R.0 => "하이퍼링크 앞으로",
         (LEAD_G, key) if key == VK_R.0 || key == VK_D.0 => "필드 그룹",
@@ -227,6 +228,10 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_K, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NumberBulletDialog),
         (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_M.0 => ChordAction::Menu(MenuCommand::InsertMailMergeField),
         (LEAD_K, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::AddBodyBookmark),
+        // 쉬운 책갈피: 위치 기억(Ctrl+K,1~0)과 기억된 위치로(Ctrl+Q,1~0)
+        (LEAD_K | LEAD_Q, key) if crate::quick_bookmarks::slot_for_key(key).is_some() => ChordAction::QuickBookmark {
+            slot: crate::quick_bookmarks::slot_for_key(key).unwrap_or_default(), go: lead == LEAD_Q,
+        },
         // 하이퍼링크, 상호 참조, 필드 입력(누름틀), 개요 번호 모양
         (LEAD_K, key) if key == H.0 => ChordAction::Menu(MenuCommand::InsertHyperlink),
         (LEAD_K, key) if key == VK_R.0 => ChordAction::Menu(MenuCommand::InsertCrossReference),
@@ -611,6 +616,8 @@ impl WindowState {
                             self.set_notice(hwnd, format!("‘{label}’ 기능은 아직 Jueony에 없습니다."));
                         }
                         Some(ChordAction::TableInCell) => self.insert_table_in_cell(hwnd),
+                        Some(ChordAction::QuickBookmark { slot, go: false }) => self.toggle_quick_bookmark(hwnd, slot),
+                        Some(ChordAction::QuickBookmark { slot, go: true }) => self.go_quick_bookmark(hwnd, slot),
                         Some(ChordAction::TableCaption) => self.run_edit_key(hwnd, |preview| {
                             if preview.insert_caption().is_err() {
                                 preview.show_notice("캡션을 넣을 개체가 없습니다. 개체를 고르지 않았거나, 이미 캡션이 있거나 보호된 개체입니다.");
@@ -1037,8 +1044,12 @@ mod key_tests {
         // Documented chords Jueony lacks are taken, so their second key is never typed as text.
         use windows::Win32::UI::Input::KeyboardAndMouse::{VK_1, VK_C, VK_K, VK_M, VK_Z};
         assert_eq!(chord_action(LEAD_K, VK_C.0), menu(MenuCommand::InsertCalendarCode));
-        assert_eq!(chord_action(LEAD_K, VK_1.0), Some(ChordAction::Missing("책갈피 바로 넣기")));
-        assert_eq!(chord_action(LEAD_Q, VK_1.0), Some(ChordAction::Missing("기억된 책갈피 위치로 이동")));
+        // 쉬운 책갈피: Ctrl+K,1~0 위치 기억, Ctrl+Q,1~0 기억된 위치로. 0은 열째 칸이다.
+        assert_eq!(chord_action(LEAD_K, VK_1.0), Some(ChordAction::QuickBookmark { slot: 0, go: false }));
+        assert_eq!(chord_action(LEAD_Q, VK_1.0), Some(ChordAction::QuickBookmark { slot: 0, go: true }));
+        assert_eq!(chord_action(LEAD_K, windows::Win32::UI::Input::KeyboardAndMouse::VK_0.0), Some(ChordAction::QuickBookmark { slot: 9, go: false }));
+        assert_eq!(chord_action(LEAD_Q, windows::Win32::UI::Input::KeyboardAndMouse::VK_9.0), Some(ChordAction::QuickBookmark { slot: 8, go: true }));
+        assert_eq!(chord_action(LEAD_N, VK_1.0), None, "Ctrl+N,1 is not a quick bookmark");
         assert_eq!(chord_action(LEAD_Q, VK_B.0), Some(ChordAction::Missing("하이퍼링크 뒤로")));
         assert_eq!(chord_action(LEAD_N, VK_K.0), Some(ChordAction::Missing("고치기")));
         assert_eq!(chord_action(LEAD_K, VK_M.0), menu(MenuCommand::InsertMailMergeField));
@@ -1095,6 +1106,7 @@ mod key_tests {
         assert_eq!(hangul_alias(down, VK_F12.0, true, false, false), alias(MenuCommand::Thesaurus));
         assert_eq!(hangul_alias(system, VK_F1.0, false, true, false), alias(MenuCommand::ShowKeyboardLayout));
         assert_eq!(hangul_alias(system, VK_F2.0, false, true, false), alias(MenuCommand::ChangeKeyboardLayout));
+        assert_eq!(hangul_alias(system, VK_F9.0, false, true, false), alias(MenuCommand::ConvertToHangul));
         // The neighbouring keys keep their meaning: F9 한자로 바꾸기, F6 스타일, Ctrl+Shift+F6 문서 집중 보기.
         assert_eq!(hangul_alias(down, VK_F9.0, false, false, false), None);
         assert_eq!(hangul_alias(down, VK_F6.0, false, false, false), None);
@@ -1103,6 +1115,7 @@ mod key_tests {
         for command in [
             MenuCommand::FullScreen, MenuCommand::MinimizeAllWindows, MenuCommand::RunPresentation, MenuCommand::HanjaDictionary,
             MenuCommand::HancomDictionary, MenuCommand::Thesaurus, MenuCommand::ShowKeyboardLayout, MenuCommand::ChangeKeyboardLayout,
+            MenuCommand::ConvertToHangul,
         ] {
             assert!((2610..=2629).contains(&(command as usize)), "{command:?} is outside its id range");
             assert_eq!(MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command));

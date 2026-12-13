@@ -778,6 +778,7 @@ fn engine_table_delimiter(delimiter: &crate::TableDelimiter) -> rhwp_wrap::Table
         crate::TableDelimiter::Comma => rhwp_wrap::TableDelimiter::Comma,
         crate::TableDelimiter::Spaces => rhwp_wrap::TableDelimiter::Spaces,
         crate::TableDelimiter::Text(text) => rhwp_wrap::TableDelimiter::Text(text.clone()),
+        crate::TableDelimiter::LineDrawing => rhwp_wrap::TableDelimiter::LineDrawing,
     }
 }
 
@@ -3310,6 +3311,29 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn convert_characters(
+        &self, document: &mut Document, start: TextPosition, end: TextPosition, conversion: crate::CharacterConversion,
+    ) -> Result<bool, DocumentError> {
+        let conversion = match conversion {
+            crate::CharacterConversion::Case(kind) => rhwp_wrap::CharacterConversion::Case(kind),
+            crate::CharacterConversion::Width { full, targets } => rhwp_wrap::CharacterConversion::Width { full, targets },
+            crate::CharacterConversion::Kana { katakana } => rhwp_wrap::CharacterConversion::Kana { katakana },
+        };
+        document.apply(DocumentEdit::ConvertCharacters { start: engine_position(start), end: engine_position(end), conversion })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
+    fn replace_characters(&self, document: &mut Document, replacements: &[crate::CharacterReplacement]) -> Result<bool, DocumentError> {
+        let replacements: Vec<rhwp_wrap::CharacterReplacement> = replacements.iter().map(|replacement| rhwp_wrap::CharacterReplacement {
+            range: rhwp_wrap::TextRange { paragraph: body_paragraph(replacement.range.paragraph), bytes: replacement.range.bytes.clone() },
+            text: replacement.text.clone(),
+        }).collect();
+        document.apply(DocumentEdit::ReplaceCharacters { replacements: &replacements })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
     fn control_code_counts(&self, document: &Document) -> [usize; 6] {
         document.control_code_counts()
     }
@@ -4661,6 +4685,80 @@ mod tests {
             &crate::TableDelimiter::Spaces, false).map(|_| ()), Ok(()), "one space is not 3칸 이상의 빈칸: a 1 × 1 table");
     }
 
+    /// A block inside a paragraph becomes a table between the text around it (Hangul 2024,
+    /// 12-14), and 선 그리기 문자 turns a Hangul 97 box into a table.
+    #[test]
+    fn a_block_inside_a_paragraph_and_a_line_drawing_box_convert() {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: "xy AB\tCD zw",
+        }).unwrap();
+        let start = TextPosition { paragraph: first, byte: 3 };
+        let converted = editor.convert_text_to_table(typed, start, TextPosition { paragraph: first, byte: 8 },
+            &crate::TableDelimiter::Tab, false).unwrap();
+        assert_eq!(converted.caret, start);
+        assert_eq!(editor.paragraph(converted.version, first).unwrap(), "xy  zw");
+        let table = editor.tables(converted.version, first).unwrap()[0];
+        let cell = |version, column| editor.cell_paragraph(version, crate::CellParagraph { table, row: 0, column, paragraph: 0 }).unwrap().to_owned();
+        assert_eq!([cell(converted.version, 0), cell(converted.version, 1)], ["AB", "CD"]);
+
+        let blank = editor.create_document().unwrap();
+        let mut version = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: "┌─┬─┐│가│나│└─┴─┘",
+        }).unwrap();
+        for byte in ["┌─┬─┐│가│나│".len(), "┌─┬─┐".len()] {
+            version = editor.split_paragraph(version, TextPosition { paragraph: first, byte }).unwrap().version;
+        }
+        let last = Paragraph { section: 0, index: 2 };
+        let converted = editor.convert_text_to_table(version, TextPosition { paragraph: first, byte: 0 },
+            TextPosition { paragraph: last, byte: "└─┴─┘".len() }, &crate::TableDelimiter::LineDrawing, false).unwrap();
+        let table = editor.tables(converted.version, first).unwrap()[0];
+        let cell = |column| editor.cell_paragraph(converted.version, crate::CellParagraph { table, row: 0, column, paragraph: 0 }).unwrap().to_owned();
+        assert_eq!([cell(0), cell(1)], ["가", "나"]);
+        assert_eq!(editor.paragraph(converted.version, last).unwrap(), "");
+    }
+
+    /// 글자 바꾸기 through the editor: the fixture's paragraphs 1..=6 hold the same line, which
+    /// Hangul 2024 converted with 대문자/소문자 바꾸기's six ways in order (12-14), paragraph 16
+    /// with 전각/반각 바꾸기's defaults and paragraph 24 with 히라가나를 가타카나로. Jueony gives the same
+    /// text, keeps the bold word bold, and one 되돌리기 brings a conversion back.
+    #[test]
+    fn character_conversion_matches_hangul_and_undoes() {
+        const SOURCE: &[u8] = include_bytes!("../../tests/fixtures/char-convert-source.hwpx");
+        const HANGUL: &[u8] = include_bytes!("../../tests/fixtures/char-convert-hangul.hwpx");
+        let mut editor = crate::open();
+        let source = editor.open_document(SOURCE).unwrap();
+        let hangul = editor.open_document(HANGUL).unwrap();
+        let mut version = source;
+        let conversions = (1..=6).map(|index| (index, crate::CharacterConversion::Case(index as u8 - 1)))
+            .chain([(16, crate::CharacterConversion::Width { full: false, targets: 0b111 }),
+                (24, crate::CharacterConversion::Kana { katakana: true })]);
+        for (index, conversion) in conversions {
+            let paragraph = Paragraph { section: 0, index };
+            let end = editor.paragraph(version, paragraph).unwrap().len();
+            let before = editor.paragraph(version, paragraph).unwrap().to_owned();
+            let converted = editor.convert_characters(version, TextPosition { paragraph, byte: 0 }, TextPosition { paragraph, byte: end }, conversion).unwrap();
+            assert_ne!(converted, version, "{conversion:?}");
+            assert_eq!(editor.paragraph(converted, paragraph).unwrap(), editor.paragraph(hangul, paragraph).unwrap(), "{conversion:?}");
+            // "hello " then the bold "wORLD": the bold stays on the same five letters.
+            if index <= 6 {
+                let bold = |version, byte| editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap().weight
+                    == crate::FontWeight::Bold;
+                assert!(!bold(converted, 2) && bold(converted, 8) && !bold(converted, 12), "{conversion:?}");
+            }
+            let undone = editor.undo(converted).unwrap();
+            assert_eq!(editor.paragraph(undone, paragraph).unwrap(), before);
+            version = editor.redo(undone).unwrap();
+            assert_eq!(editor.paragraph(version, paragraph).unwrap(), editor.paragraph(hangul, paragraph).unwrap());
+        }
+        let paragraph = Paragraph { section: 0, index: 24 };
+        let again = editor.convert_characters(version, TextPosition { paragraph, byte: 0 },
+            TextPosition { paragraph, byte: 3 }, crate::CharacterConversion::Kana { katakana: true }).unwrap();
+        assert_eq!(again, version, "nothing left to change keeps the version");
+    }
+
     /// 표 만들기 taller than a page: Hangul 2024 makes it at once over pages (a 90-row table filled
     /// two pages, 12-13), and so does Jueony, the saved files keeping both pages.
     #[test]
@@ -4678,6 +4776,33 @@ mod tests {
             let bytes = editor.encode_document(created.version, format).unwrap();
             let reopened = editor.open_document(&bytes).unwrap();
             assert_eq!(editor.page_layout(reopened, 0..2).unwrap().pages, layout.pages, "{format:?}");
+        }
+    }
+
+    /// 나누지 않음 table taller than the body with 쪽 영역 안으로 제한 off (Hangul 2024, 12-14): the
+    /// table stands whole at its anchor on page 1 below "before 30", running past the paper, and
+    /// "end" opens page 2; with only the empty end paragraph after the table, that paragraph opens
+    /// page 2 on its own. Hangul's saved files show so in Jueony, also after a save.
+    #[test]
+    fn unsplit_flow_off_table_taller_than_a_page_stays_at_its_anchor_like_hangul() {
+        for (bytes, tables, first_after) in [
+            (&include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-mid.hwpx")[..], &[1usize, 0, 0][..], Some("end")),
+            (&include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-empty-end.hwpx")[..], &[1usize, 0][..], None),
+        ] {
+            let mut editor = crate::open();
+            let opened = editor.open_document(bytes).unwrap();
+            let total = editor.page_layout(opened, 0..1).unwrap().total_pages;
+            let layout = editor.page_layout(opened, 0..total).unwrap();
+            let counts: Vec<usize> = layout.pages.iter().map(|page| page.tables.len()).collect();
+            assert_eq!(counts, tables);
+            let table = layout.pages[0].tables[0];
+            let last_before = layout.pages[0].text.iter().filter(|run| run.text.starts_with("before")).last().unwrap();
+            assert!(table.y > last_before.bounds.y && table.y + table.height > layout.pages[0].size.height, "{table:?}");
+            let first = layout.pages[1].text.iter().map(|run| run.text.trim()).find(|text| !text.is_empty());
+            assert_eq!(first, first_after);
+            let bytes = editor.encode_document(opened, crate::DocumentFormat::Hwpx).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.page_layout(reopened, 0..total).unwrap().pages, layout.pages);
         }
     }
 

@@ -764,6 +764,19 @@ mod tests {
         copy
     }
 
+    /// `unsplit` on paper three times as tall, so a long table fits on the first page and stands
+    /// where an unsplit table stands; on the real paper Hangul 2024 moves an unsplit table taller
+    /// than the body to the next page (12-14, `unsplit_table_taller_than_the_body_*`).
+    fn unsplit_on_tall_paper(document: &Document) -> Document {
+        let mut copy = unsplit(document);
+        let mut staged = copy.inner.core.document().clone();
+        let page = &mut staged.sections[0].section_def.page_def;
+        if page.landscape { page.width *= 3 } else { page.height *= 3 }
+        staged.sections[0].raw_stream = None;
+        copy.inner.core.set_document(staged);
+        copy
+    }
+
     /// Checks a long body table's pages against Hangul 2024 (12-13, `CreatePageImage` at 96 DPI):
     /// `pages` gives each page's first and last row label, `bottoms` the y of the table's last
     /// line on each page in Hangul's image. Nothing may be painted below the body, the table's
@@ -776,7 +789,7 @@ mod tests {
         let margin = 283.0 / 75.0;
         let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
         assert_eq!(layout.pages.len(), pages.len(), "{label}");
-        let unsplit_top = unsplit(document).layout(PageRange(0..1)).unwrap().pages[0].tables[0].y;
+        let unsplit_top = unsplit_on_tall_paper(document).layout(PageRange(0..1)).unwrap().pages[0].tables[0].y;
         for (index, page) in layout.pages.iter().enumerate() {
             let labels: Vec<&str> = page.text.iter().map(|run| run.text.trim())
                 .filter(|text| text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit())).collect();
@@ -1009,6 +1022,287 @@ mod tests {
             (Some("r38 line 5".to_owned()), Some("r38 line 6".to_owned())));
         let table = layout.pages[0].tables[0];
         assert!((table.y + table.height - 999.0).abs() < 1.0, "{table:?}");
+    }
+
+    /// `long_table` set to 나누지 않음 through 표 속성 (no title rows, no repeat) with `after`
+    /// more lines ("after 1", ...) after "end".
+    fn unsplit_long_table(rows: u16, after: usize) -> Document {
+        let mut document = long_table(rows, &[], 1);
+        let address = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 5 }).unwrap()[0];
+        let none = crate::TablePagination { page_break: crate::TablePageBreak::None, header_rows: 0, repeat_header: false };
+        document.set_table_pagination(address, none).unwrap();
+        let core = &mut document.inner.core;
+        for line in 1..=after {
+            let last = core.document().sections[0].paragraphs.len() - 1;
+            let at = if line == 1 { "end".len() } else { format!("after {}", line - 1).len() };
+            core.split_paragraph_native(0, last, at, None).unwrap();
+            core.insert_text_native(0, last + 1, 0, &format!("after {line}")).unwrap();
+        }
+        document
+    }
+
+    /// Checks an unsplit table taller than the body against Hangul 2024 (12-14, `GetPageText` and
+    /// `CreatePageImage` at 96 DPI): `pages` gives each page's first and last body line, `None`
+    /// for the page the table takes. Hangul does not split the table: it stands whole at the top
+    /// of the page after its anchor line, below its 283 HWPUNIT top outer margin, every one of its
+    /// `rows` rows 1282 HWPUNITs high, and runs past the body; that page holds nothing else. The
+    /// empty anchor line keeps its line on the page before, so "end" follows one empty line.
+    fn assert_hangul_unsplit_long_table(document: &Document, label: &str, rows: u16, pages: &[Option<(&str, &str)>]) {
+        let section = &document.inner.core.document().sections[0];
+        let body = ::rhwp::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+        let (body_top, body_bottom) = (f64::from(body.top) / 75.0, f64::from(body.bottom) / 75.0);
+        let line = 1600.0 / 75.0;
+        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+        let lines = |page: &crate::Page| -> Vec<(String, f64)> {
+            page.text.iter().filter(|run| ["before", "end", "after"].iter().any(|word| run.text.trim().starts_with(word)))
+                .map(|run| (run.text.trim().to_owned(), run.bounds.y)).collect()
+        };
+        let summary: Vec<String> = layout.pages.iter().map(|page| {
+            let lines = lines(page);
+            format!("tables {:?} cells {} lines {:?}..{:?}", page.tables, page.table_cells.len(), lines.first(), lines.last())
+        }).collect();
+        assert_eq!(layout.pages.len(), pages.len(), "{label}: {summary:#?}");
+        for (index, (page, expected)) in layout.pages.iter().zip(pages).enumerate() {
+            let lines = lines(page);
+            match expected {
+                Some((first, last)) => {
+                    assert!(page.tables.is_empty(), "{label} page {index}: {summary:#?}");
+                    assert_eq!((lines.first().map(|line| line.0.as_str()), lines.last().map(|line| line.0.as_str())),
+                        (Some(*first), Some(*last)), "{label} page {index}: {summary:#?}");
+                    for (text, y) in &lines {
+                        assert!(*y + line <= body_bottom + 0.5, "{label} page {index}: {text} at {y}");
+                    }
+                }
+                None => {
+                    assert!(lines.is_empty(), "{label} page {index}: {lines:?}");
+                    let [table] = page.tables.as_slice() else { panic!("{label} page {index}: {summary:#?}") };
+                    assert!((table.y - (body_top + 283.0 / 75.0)).abs() < 0.01, "{label} page {index}: {table:?}");
+                    assert!((table.height - f64::from(rows) * 1282.0 / 75.0).abs() < 0.5, "{label} page {index}: {table:?}");
+                    assert!(table.y + table.height > body_bottom, "{label} page {index}: {table:?}");
+                    let labels: Vec<&str> = page.text.iter().map(|run| run.text.trim()).filter(|text| text.starts_with('r')).collect();
+                    assert_eq!(labels.first().copied(), Some("r1"), "{label} page {index}");
+                }
+            }
+        }
+        // The empty anchor line stays before "end" on the page before the table.
+        let first = &layout.pages[0];
+        let lines0 = lines(first);
+        let end = lines0.iter().position(|(text, _)| text == "end").unwrap_or_else(|| panic!("{label}: {lines0:?}"));
+        let previous = if end == 0 { body_top } else { lines0[end - 1].1 + line };
+        assert!((lines0[end].1 - previous - line).abs() < 0.5, "{label}: {lines0:?}");
+    }
+
+    /// 나누지 않음 table taller than a page: Hangul 2024 (12-14, private COM instance) put a
+    /// 90-row table after five lines whole on page 2, overflowing the paper, and kept the empty
+    /// anchor line, "end" and "after 1".."after 34" on page 1; "after 35".."after 60" went to
+    /// page 3. At the top of the document the table moved to page 2 just the same. A 53-row table
+    /// (taller than the body, shorter than the paper) behaved the same. Jueony's own documents,
+    /// live and reopened, and Hangul's saved files lay out so.
+    #[test]
+    fn unsplit_table_taller_than_the_body_moves_whole_to_the_next_page_like_hangul() {
+        let pages = [Some(("before 1", "after 34")), None, Some(("after 35", "after 60"))];
+        let document = unsplit_long_table(90, 60);
+        assert_hangul_unsplit_long_table(&document, "own", 90, &pages);
+        for (format, document) in reopened(&document) {
+            assert_hangul_unsplit_long_table(&document, &format!("own {format:?}"), 90, &pages);
+        }
+        for (name, bytes) in [
+            ("Hangul HWPX", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows.hwpx").as_slice()),
+            ("Hangul HWP", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows.hwp").as_slice()),
+        ] {
+            assert_hangul_unsplit_long_table(&open_document(bytes).unwrap(), name, 90, &pages);
+        }
+        let short = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-53rows.hwpx")).unwrap();
+        assert_hangul_unsplit_long_table(&short, "Hangul 53 rows", 53, &[Some(("before 1", "after 34")), None, Some(("after 35", "after 40"))]);
+        let top = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-top.hwpx")).unwrap();
+        assert_hangul_unsplit_long_table(&top, "Hangul at top", 90, &[Some(("end", "after 5")), None]);
+        for (format, reopened) in reopened(&top) {
+            assert_hangul_unsplit_long_table(&reopened, &format!("Hangul at top {format:?}"), 90, &[Some(("end", "after 5")), None]);
+        }
+    }
+
+    /// An unsplit table that fits on a page stays where it was before (12-14): a 30-row table
+    /// after five lines stands on page 1 below them, "end" after it.
+    #[test]
+    fn unsplit_table_that_fits_stays_in_place() {
+        let document = unsplit_long_table(30, 0);
+        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+        assert_eq!(layout.pages.len(), 1);
+        let page = &layout.pages[0];
+        let [table] = page.tables.as_slice() else { panic!("{:?}", page.tables) };
+        let before = page.text.iter().find(|run| run.text == "before 5").unwrap();
+        let end = page.text.iter().find(|run| run.text == "end").unwrap();
+        assert!(before.bounds.y < table.y && table.y + table.height < end.bounds.y, "{table:?} {before:?} {end:?}");
+    }
+
+    /// Two unsplit tables taller than the body one after the other each take a page of their own
+    /// (Hangul 2024 not measured for this; the engine must not stack them at one page top).
+    #[test]
+    fn two_unsplit_tables_taller_than_the_body_do_not_share_a_page() {
+        let mut document = unsplit_long_table(60, 0);
+        let mut staged = document.inner.core.document().clone();
+        let host = staged.sections[0].paragraphs[5].clone();
+        staged.sections[0].paragraphs.insert(6, host);
+        staged.sections[0].raw_stream = None;
+        document.inner.core.set_document(staged);
+        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+        let tables: Vec<usize> = layout.pages.iter().map(|page| page.tables.len()).collect();
+        assert_eq!(tables.iter().filter(|count| **count == 1).count(), 2, "{tables:?}");
+        assert!(tables.iter().all(|count| *count <= 1), "{tables:?}");
+        assert!(layout.pages.iter().any(|page| page.text.iter().any(|run| run.text == "end")));
+    }
+
+    /// Text before the table in its anchor paragraph and a bottom caption (Hangul 2024, 12-14,
+    /// 90 rows after five lines, 60 lines after "end"): the table still moves whole to page 2
+    /// below its top outer margin. "lead" stands where the empty anchor line stood, one line
+    /// above "end"; the caption hangs below the table, past the paper.
+    #[test]
+    fn unsplit_table_taller_than_the_body_with_text_before_it_or_a_caption_moves_like_hangul() {
+        let pages = [Some(("before 1", "after 34")), None, Some(("after 35", "after 60"))];
+        let lead_at_anchor = |document: &Document, label: &str| {
+            let page = &document.layout(PageRange(0..1)).unwrap().pages[0];
+            let y = |text: &str| page.text.iter().find(|run| run.text.trim() == text)
+                .unwrap_or_else(|| panic!("{label}: no {text}")).bounds.y;
+            assert!((y("lead") - y("before 5") - 1600.0 / 75.0).abs() < 0.5, "{label}");
+            assert!((y("end") - y("lead") - 1600.0 / 75.0).abs() < 0.5, "{label}");
+        };
+        let hangul = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-lead.hwpx")).unwrap();
+        let mut own = unsplit_long_table(90, 60);
+        own.inner.core.insert_text_native(0, 5, 0, "lead").unwrap();
+        assert!(own.inner.core.document().sections[0].paragraphs[5].text.starts_with("lead"));
+        for (label, document) in [("Hangul lead", hangul), ("own lead", own)] {
+            assert_hangul_unsplit_long_table(&document, label, 90, &pages);
+            lead_at_anchor(&document, label);
+            for (format, reopened) in reopened(&document) {
+                assert_hangul_unsplit_long_table(&reopened, &format!("{label} {format:?}"), 90, &pages);
+                lead_at_anchor(&reopened, &format!("{label} {format:?}"));
+            }
+        }
+        let caption = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-caption.hwpx")).unwrap();
+        assert_hangul_unsplit_long_table(&caption, "Hangul caption", 90, &pages);
+        for (format, reopened) in reopened(&caption) {
+            assert_hangul_unsplit_long_table(&reopened, &format!("Hangul caption {format:?}"), 90, &pages);
+        }
+    }
+
+    /// `unsplit_long_table` with 쪽 영역 안으로 제한 off (표 속성's 위치, paragraph relative like
+    /// Hangul's COM run).
+    fn flow_off_long_table(rows: u16, after: usize) -> Document {
+        let mut document = unsplit_long_table(rows, after);
+        let address = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 5 }).unwrap()[0];
+        let mut position = document.table_position(address).unwrap();
+        position.restrict_in_page = false;
+        position.horz_relative = 3;
+        assert!(document.set_table_position(address, position).unwrap());
+        document
+    }
+
+    /// Checks an unsplit table taller than the body with 쪽 영역 안으로 제한 off against Hangul 2024
+    /// (12-14, `GetPageText` and `CreatePageImage` at 96 DPI). `pages` gives each page's first
+    /// and last body line (`None` for none) and whether it holds the table. Hangul does not split
+    /// or move the table: it stands whole at its anchor, below the line before it (or the body
+    /// top) and its 283 HWPUNIT top outer margin, every row 1282 HWPUNITs high, and runs past the
+    /// paper. Nothing else is on that page after it; the next page starts at the body top.
+    fn assert_hangul_flow_off_long_table(document: &Document, label: &str, rows: u16, pages: &[(Option<(&str, &str)>, bool)], exact: bool) {
+        let section = &document.inner.core.document().sections[0];
+        let body = ::rhwp::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+        let (body_top, body_bottom) = (f64::from(body.top) / 75.0, f64::from(body.bottom) / 75.0);
+        let line = 1600.0 / 75.0;
+        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+        let lines = |page: &crate::Page| -> Vec<(String, f64)> {
+            page.text.iter().filter(|run| ["before", "end", "after", "lead"].iter().any(|word| run.text.trim().starts_with(word)))
+                .map(|run| (run.text.trim().to_owned(), run.bounds.y)).collect()
+        };
+        let summary: Vec<String> = layout.pages.iter().map(|page| {
+            let lines = lines(page);
+            format!("tables {:?} lines {:?}..{:?}", page.tables, lines.first(), lines.last())
+        }).collect();
+        if exact {
+            assert_eq!(layout.pages.len(), pages.len(), "{label}: {summary:#?}");
+        } else {
+            assert!(layout.pages.len() >= pages.len(), "{label}: {summary:#?}");
+        }
+        let mut after_table = false;
+        for (index, (page, (expected, holds_table))) in layout.pages.iter().zip(pages).enumerate() {
+            let lines = lines(page);
+            assert_eq!((lines.first().map(|line| line.0.as_str()), lines.last().map(|line| line.0.as_str())),
+                (expected.map(|pair| pair.0), expected.map(|pair| pair.1)), "{label} page {index}: {summary:#?}");
+            for (text, y) in &lines {
+                assert!(*y + line <= body_bottom + 0.5, "{label} page {index}: {text} at {y}");
+            }
+            if let (true, Some(first)) = (after_table, lines.first()) {
+                assert!((first.1 - body_top).abs() < 0.5, "{label} page {index}: {summary:#?}");
+            }
+            after_table = *holds_table;
+            if *holds_table {
+                let [table] = page.tables.as_slice() else { panic!("{label} page {index}: {summary:#?}") };
+                let above = lines.last().map_or(body_top, |(_, y)| y + line);
+                assert!((table.y - (above + 283.0 / 75.0)).abs() < 0.5, "{label} page {index}: {table:?} {summary:#?}");
+                assert!((table.height - f64::from(rows) * 1282.0 / 75.0).abs() < 0.5, "{label} page {index}: {table:?}");
+                assert!(table.y + table.height > page.size.height, "{label} page {index}: {table:?}");
+                let labels: Vec<&str> = page.text.iter().map(|run| run.text.trim()).filter(|text| text.starts_with('r')).collect();
+                assert_eq!(labels.first().copied(), Some("r1"), "{label} page {index}");
+            } else {
+                assert!(page.tables.is_empty(), "{label} page {index}: {summary:#?}");
+            }
+        }
+    }
+
+    /// 나누지 않음 table taller than a page with 쪽 영역 안으로 제한 off: Hangul 2024 (12-14, private
+    /// COM instances) kept a 90-row table whole at its anchor after 30 lines, cut off by the paper,
+    /// and started "end" at the top of page 2 ("after 40" ends it, "after 41".."after 60" on page
+    /// 3). After 40 lines (the anchor on the page's last line), at the top of the document, and with
+    /// only the empty end paragraph after the table (it opens page 2 on its own) it did the same;
+    /// a 53-row table too. Hangul's saved files and Jueony's own documents, live and reopened, lay
+    /// out so. With "lead" before the table in its anchor paragraph, "lead" opened page 2 above
+    /// "end"; Hangul's saved file of that case keeps its line positions without the "lead" line on
+    /// page 2 (it saves "after 40" on page 2 and "after 41" at a page top), so the engine, which
+    /// follows saved page tops, ends page 3 after "after 40"; only its first two pages are checked.
+    #[test]
+    fn unsplit_flow_off_table_taller_than_the_body_stays_at_its_anchor_like_hangul() {
+        let fixture = |name: &str| -> &'static [u8] {
+            match name {
+                "mid" => include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-mid.hwpx"),
+                "mid hwp" => include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-mid.hwp"),
+                "bottom" => include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-bottom.hwpx"),
+                "top" => include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-top.hwpx"),
+                "empty end" => include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-empty-end.hwpx"),
+                _ => include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-lead.hwpx"),
+            }
+        };
+        let mid = [(Some(("before 1", "before 30")), true), (Some(("end", "after 40")), false), (Some(("after 41", "after 60")), false)];
+        let cases: [(&str, &[(Option<(&str, &str)>, bool)], bool); 6] = [
+            ("mid", &mid, true),
+            ("mid hwp", &mid, true),
+            ("bottom", &[(Some(("before 1", "before 40")), true), (Some(("end", "after 5")), false)], true),
+            ("top", &[(None, true), (Some(("end", "after 5")), false)], true),
+            ("empty end", &[(Some(("before 1", "before 1")), true), (None, false)], true),
+            ("lead", &[(Some(("before 1", "before 5")), true), (Some(("lead", "after 39")), false)], false),
+        ];
+        for (name, pages, exact) in cases {
+            let document = open_document(fixture(name)).unwrap();
+            assert_hangul_flow_off_long_table(&document, &format!("Hangul {name}"), 90, pages, exact);
+            for (format, reopened) in reopened(&document) {
+                assert_hangul_flow_off_long_table(&reopened, &format!("Hangul {name} {format:?}"), 90, pages, exact);
+            }
+        }
+        let own = flow_off_long_table(90, 60);
+        let pages = [(Some(("before 1", "before 5")), true), (Some(("end", "after 40")), false), (Some(("after 41", "after 60")), false)];
+        assert_hangul_flow_off_long_table(&own, "own", 90, &pages, true);
+        for (format, reopened) in reopened(&own) {
+            assert_hangul_flow_off_long_table(&reopened, &format!("own {format:?}"), 90, &pages, true);
+        }
+        let mut lead = flow_off_long_table(90, 60);
+        lead.inner.core.insert_text_native(0, 5, 0, "lead").unwrap();
+        assert!(lead.inner.core.document().sections[0].paragraphs[5].text.starts_with("lead"));
+        let pages = [(Some(("before 1", "before 5")), true), (Some(("lead", "after 39")), false), (Some(("after 40", "after 60")), false)];
+        assert_hangul_flow_off_long_table(&lead, "own lead", 90, &pages, true);
+        for (format, reopened) in reopened(&lead) {
+            assert_hangul_flow_off_long_table(&reopened, &format!("own lead {format:?}"), 90, &pages, true);
+        }
+        let short = flow_off_long_table(53, 60);
+        assert_hangul_flow_off_long_table(&short, "own 53 rows", 53,
+            &[(Some(("before 1", "before 5")), true), (Some(("end", "after 40")), false), (Some(("after 41", "after 60")), false)], true);
     }
 
     /// The body tables of `document`, in order.

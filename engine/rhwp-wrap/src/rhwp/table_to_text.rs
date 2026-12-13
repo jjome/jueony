@@ -2,7 +2,9 @@
 //! paragraph in the table's place, its cells joined by the chosen 분리 방법 (탭, 쉼표, one 빈칸
 //! or 기타 문자열, written as they are even when a cell holds the same character), and leaves the
 //! caret at the end of the last row. The rows take their cells' style and shapes, not the shapes
-//! of the paragraph that held the table.
+//! of the paragraph that held the table: a row paragraph takes its first cell's style and
+//! paragraph shape, every character keeps its shape and a delimiter takes the shape of the end of
+//! the cell before it; a cell's later paragraphs start paragraphs of their own (12-14).
 use ::rhwp::model::paragraph::CharShapeRef;
 
 use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild, resource_state};
@@ -11,12 +13,37 @@ use super::{body_paragraph, body_table, require_body_text, ColumnBreakType, Cont
 use crate::{AppliedEdit, EditDocumentError, TableAddress, TableDelimiter, TextPosition};
 use ::rhwp::model::raw_provenance::{record_digest, section_model_digest};
 
-/// One row's text and the shapes of its cells.
-struct Row {
+/// One paragraph 표를 문자열로 writes: its text, its style and paragraph shape, and its character
+/// shape runs (character index, shape).
+struct Line {
     text: String,
     para_shape: u16,
     style: u8,
-    char_shape: u32,
+    runs: Vec<(usize, u32)>,
+}
+
+impl Line {
+    fn new(paragraph: &::rhwp::model::paragraph::Paragraph) -> Self {
+        Line { text: String::new(), para_shape: paragraph.para_shape_id, style: paragraph.style_id, runs: Vec::new() }
+    }
+
+    /// Appends `text` in character shape `shape`.
+    fn push(&mut self, text: &str, shape: u32) {
+        if text.is_empty() {
+            return;
+        }
+        if self.runs.last().is_none_or(|run| run.1 != shape) {
+            self.runs.push((self.text.chars().count(), shape));
+        }
+        self.text.push_str(text);
+    }
+}
+
+/// The character shape of a paragraph's character `index` (or of its end).
+fn shape_at(paragraph: &::rhwp::model::paragraph::Paragraph, index: usize) -> u32 {
+    let position = paragraph.char_offsets.get(index).copied().unwrap_or(u32::MAX);
+    paragraph.char_shapes.iter().take_while(|shape| shape.start_pos <= position).last()
+        .or(paragraph.char_shapes.first()).map_or(0, |shape| shape.char_shape_id)
 }
 
 impl EngineDocument {
@@ -35,7 +62,7 @@ impl EngineDocument {
             || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
                 .any(|control| matches!(control, Control::ColumnDef(columns) if columns.column_count > 1))
             || !raw_section_can_rebuild(section, &copy_section_model(section))
-            || !(1..=32).contains(&table.row_count) || !(1..=32).contains(&table.col_count)
+            || table.row_count == 0 || table.col_count == 0
             || !supports_simple_table(table) || !table.common.description.is_empty() || !table.common.raw_extra.is_empty()
             || table.common.prevent_page_break != 0 || table.raw_table_record_extra.iter().any(|byte| *byte != 0)
         {
@@ -46,33 +73,46 @@ impl EngineDocument {
         if !complete_grid_on_one_page(&self.core, address, table.row_count, table.col_count, &coordinates)? {
             return Err(UnsupportedContent);
         }
-        let mut rows = Vec::new();
+        // Hangul (12-14) writes each row's cells one after another, a cell's later paragraphs as
+        // paragraphs of their own, with the delimiter in the shape of the end of the cell before
+        // it; a paragraph takes the style and shapes of the cell paragraph it starts with, and
+        // every character keeps its shape.
+        let mut rows: Vec<Line> = Vec::new();
         for cells in table.cells.chunks_exact(usize::from(table.col_count)) {
-            let mut values = Vec::new();
             let lead = cells.first().and_then(|cell| cell.paragraphs.first()).ok_or(UnsupportedContent)?;
-            let char_shape = lead.char_shapes.first().map_or(0, |shape| shape.char_shape_id);
-            for cell in cells {
-                let [paragraph] = cell.paragraphs.as_slice() else { return Err(UnsupportedContent) };
+            let mut line = Line::new(lead);
+            for (column, cell) in cells.iter().enumerate() {
                 // HWP's ordinary LIST_HEADER includes the cell width followed by nine zero bytes.
                 let ordinary_extension = cell.raw_list_extra.is_empty() ||
                     cell.raw_list_extra.len() == 13 && cell.raw_list_extra[..4] == cell.width.to_le_bytes()
                         && cell.raw_list_extra[4..].iter().all(|byte| *byte == 0);
-                // A row becomes one paragraph of one style and character shape in Jueony.
-                if !ordinary_extension
-                    || paragraph.column_type != ColumnBreakType::None || paragraph.numbering_restart.is_some()
-                    || paragraph.style_id != lead.style_id || paragraph.para_shape_id != lead.para_shape_id
-                    || paragraph.char_shapes.iter().any(|shape| shape.char_shape_id != char_shape)
-                    || paragraph.text.chars().any(|ch| (ch.is_control() && ch != '\t') || ch == '\u{fffc}')
-                {
+                if !ordinary_extension || cell.paragraphs.is_empty() {
                     return Err(UnsupportedContent);
                 }
-                values.push(paragraph.text.as_str());
+                for (index, paragraph) in cell.paragraphs.iter().enumerate() {
+                    if paragraph.column_type != ColumnBreakType::None || paragraph.numbering_restart.is_some()
+                        || !paragraph.controls.is_empty() || paragraph.char_offsets.len() != paragraph.text.chars().count()
+                        || paragraph.text.chars().any(|ch| (ch.is_control() && ch != '\t') || ch == '\u{fffc}')
+                    {
+                        return Err(UnsupportedContent);
+                    }
+                    if index > 0 {
+                        rows.push(std::mem::replace(&mut line, Line::new(paragraph)));
+                    }
+                    let mut buffer = [0; 4];
+                    for (offset, ch) in paragraph.text.chars().enumerate() {
+                        line.push(ch.encode_utf8(&mut buffer), shape_at(paragraph, offset));
+                    }
+                }
+                if column + 1 < cells.len() {
+                    let end = cell.paragraphs.last().and_then(|paragraph| paragraph.char_shapes.last());
+                    line.push(joiner, end.map_or(0, |shape| shape.char_shape_id));
+                }
             }
-            let text = values.join(joiner);
-            if text.len() > 4096 {
-                return Err(UnsupportedContent);
-            }
-            rows.push(Row { text, para_shape: lead.para_shape_id, style: lead.style_id, char_shape });
+            rows.push(line);
+        }
+        if rows.iter().any(|row| row.text.len() > 4096) {
+            return Err(UnsupportedContent);
         }
         let paragraph_count = section.paragraphs.len();
         let mut expected = copy_section_model(section);
@@ -96,9 +136,14 @@ impl EngineDocument {
                 let paragraph = &mut core.document_mut().sections[anchor.section].paragraphs[target.paragraph];
                 paragraph.para_shape_id = row.para_shape;
                 paragraph.style_id = row.style;
-                paragraph.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: row.char_shape }];
+                paragraph.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: row.runs[0].1 }];
                 core.insert_text_native(target.section, target.paragraph, 0, &row.text).map_err(|_| EditFailed)?;
                 require_body_text(core, target, &row.text)?;
+                let count = row.text.chars().count();
+                for (position, &(from, shape)) in row.runs.iter().enumerate().skip(1) {
+                    let to = row.runs.get(position + 1).map_or(count, |next| next.0);
+                    core.set_char_shape_id_native(target.section, target.paragraph, from, to, shape).map_err(|_| EditFailed)?;
+                }
             }
             let document = core.document();
             let mut properties = document.doc_properties.clone();

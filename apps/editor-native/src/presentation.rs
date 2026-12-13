@@ -9,7 +9,8 @@
 //! click for the next page; PageUp, ←, ↑ and Backspace for the previous one; Home and End; B hides
 //! the screen; Ctrl+Enter (현재 쪽 편집) returns to that page; Esc ends. A right click opens Hangul's
 //! quick menu with 펜, 지우개, 현재 쪽 펜 지우기 and 펜 색, and the 숨은 메뉴 at the bottom right offers
-//! the most used of them.
+//! the most used of them. The pointer at the screen's left edge opens the 슬라이드 미리 보기 strip,
+//! whose thumbnails go to their page.
 //!
 //! Pages come from the same PDF the print preview uses, drawn by a worker thread a few at a time.
 
@@ -60,17 +61,24 @@ const MENU_TIMER: usize = 4;
 const KEEP: usize = 2;
 /// A4's height in DIPs: the page size the raster resolution is chosen for.
 const A4_HEIGHT_DIPS: f64 = 1122.5;
-/// How long a 화면 전환 takes.
-const TRANSITION_MS: f64 = 600.0;
-/// Strips of a 블라인드.
-const BLINDS: i32 = 10;
-/// 펜 색's first colour, as Hangul's: red.
+/// How long a 화면 전환 takes: Hangul 2024's, timed 12-13 by sampling its show on screen every
+/// frame (each effect took about 0.52 s, moving at an even speed).
+const TRANSITION_MS: f64 = 520.0;
+/// Strips of a 블라인드: Hangul's shows six across the screen (12-13 capture half way through).
+const BLINDS: i32 = 6;
+/// 펜 색's first colour, as Hangul's: red (#FF0000, measured from a stroke in its show).
 const PEN_RED: [u8; 3] = [255, 0, 0];
-/// The 펜 색 submenu: Hangul's standard colours.
-const PEN_COLOURS: [(&str, [u8; 3]); 8] = [
-    ("빨강", [255, 0, 0]), ("주황", [255, 102, 0]), ("노랑", [255, 255, 0]), ("초록", [0, 128, 0]),
-    ("파랑", [0, 0, 255]), ("보라", [128, 0, 128]), ("검정", [0, 0, 0]), ("하양", [255, 255, 255]),
-];
+/// The 펜 line's width at 96 DPI: Hangul's strokes are one pixel with an anti-aliased pixel each side.
+const PEN_WIDTH: u32 = 2;
+/// The 슬라이드 미리 보기 strip Hangul 2024 opens at the screen's left edge, measured at 96 DPI from a
+/// 2560 x 1440 capture of its show (12-13): its width, the thumbnails' left edge and width, the
+/// first thumbnail's top, the gap between thumbnails and the scroll bar's width.
+const STRIP_WIDTH: i32 = 260;
+const THUMB_LEFT: i32 = 59;
+const THUMB_WIDTH: i32 = 159;
+const THUMB_TOP: i32 = 51;
+const THUMB_GAP: i32 = 36;
+const STRIP_SCROLL: i32 = 21;
 
 /// A step through the show.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -270,6 +278,42 @@ pub(crate) fn gradation_colour(gradation: &PresentationGradation, t: f64) -> [u8
     })
 }
 
+/// The thumbnail rectangles (with their one-pixel border) of the 슬라이드 미리 보기 strip at `dpi`,
+/// one per page of the show, for pages whose height is `aspects[i]` times their width, with the
+/// strip scrolled down by `scroll` pixels. Hangul's: 159 pixels wide from x 59, the first at y 51,
+/// 36 pixels apart.
+pub(crate) fn strip_layout(aspects: &[f64], dpi: u32, scroll: i32) -> Vec<RECT> {
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    let (left, width) = (s(THUMB_LEFT), s(THUMB_WIDTH));
+    let mut top = s(THUMB_TOP) - scroll;
+    aspects.iter().map(|aspect| {
+        let height = (f64::from(width - 2) * aspect.clamp(0.1, 10.0)).round() as i32 + 2;
+        let rect = RECT { left, top, right: left + width, bottom: top + height };
+        top = rect.bottom + s(THUMB_GAP);
+        rect
+    }).collect()
+}
+
+/// How far the strip can scroll: its thumbnails' height past a `height`-pixel screen.
+pub(crate) fn strip_scroll_limit(aspects: &[f64], dpi: u32, height: i32) -> i32 {
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    strip_layout(aspects, dpi, 0).last().map_or(0, |last| (last.bottom + s(THUMB_GAP) - height).max(0))
+}
+
+/// The scroll that brings thumbnail `index` fully on screen, changing `scroll` as little as possible.
+pub(crate) fn strip_scroll_to(aspects: &[f64], dpi: u32, height: i32, scroll: i32, index: usize) -> i32 {
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    let Some(rect) = strip_layout(aspects, dpi, 0).get(index).copied() else { return scroll };
+    let wanted = if rect.top - s(THUMB_TOP) < scroll {
+        rect.top - s(THUMB_TOP)
+    } else if rect.bottom + s(THUMB_GAP) > scroll + height {
+        rect.bottom + s(THUMB_GAP) - height
+    } else {
+        scroll
+    };
+    wanted.clamp(0, strip_scroll_limit(aspects, dpi, height))
+}
+
 /// A page of the show: its page in the PDF and its section.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ShowPage {
@@ -429,6 +473,17 @@ struct Show {
     seed: Cell<u64>,
     /// The sound playing, kept alive while Windows plays it from memory.
     playing: RefCell<Option<Vec<u8>>>,
+    /// 슬라이드 미리 보기: shown, kept open (its pin), closed with its × until the pointer leaves the
+    /// edge, and scrolled down by this many pixels.
+    strip: Cell<bool>,
+    strip_pinned: Cell<bool>,
+    strip_closed: Cell<bool>,
+    strip_scroll: Cell<i32>,
+    /// Thumbnails drawn so far, by PDF page, and those asked of the thumbnail worker.
+    thumbs: RefCell<HashMap<u32, PrintRasterPage>>,
+    thumbs_asked: RefCell<std::collections::HashSet<u32>>,
+    thumb_requests: Sender<Vec<u32>>,
+    thumb_drawn: Receiver<PrintRasterPage>,
 }
 
 #[link(name = "winmm")]
@@ -500,6 +555,10 @@ impl Show {
         self.transition.borrow_mut().take();
         self.position.set(position);
         self.drawing.borrow_mut().take();
+        if self.strip.get() {
+            let (area, dpi) = client_and_dpi(window);
+            self.strip_scroll.set(strip_scroll_to(&self.aspects(), dpi, area.bottom - area.top, self.strip_scroll.get(), position));
+        }
         self.prepare();
         self.compose(window);
         let page = self.page();
@@ -562,6 +621,57 @@ impl Show {
         *self.current.borrow_mut() = Some((frame, ready));
     }
 
+    /// Each show page's height over its width, from whatever raster of it has arrived, else the
+    /// shown page's, else A4's.
+    fn aspects(&self) -> Vec<f64> {
+        let rasters = self.rasters.borrow();
+        let thumbs = self.thumbs.borrow();
+        // The page size in DIPs, not the raster's rounded pixels (a small thumbnail rounds a lot).
+        let ratio = |raster: &PrintRasterPage| if raster.source_width_dips > 0.0 && raster.source_height_dips > 0.0 {
+            f64::from(raster.source_height_dips) / f64::from(raster.source_width_dips)
+        } else {
+            f64::from(raster.height) / f64::from(raster.width.max(1))
+        };
+        let fallback = match rasters.get(&self.page().pdf_index) {
+            Some(Some(raster)) => ratio(raster),
+            _ => A4_HEIGHT_DIPS / 793.7,
+        };
+        self.pages.iter().map(|page| {
+            thumbs.get(&page.pdf_index).map(ratio)
+                .or_else(|| rasters.get(&page.pdf_index).and_then(Option::as_ref).map(ratio))
+                .unwrap_or(fallback)
+        }).collect()
+    }
+
+    /// Opens or closes the 슬라이드 미리 보기; opening scrolls the shown page into view.
+    fn set_strip(&self, window: HWND, open: bool) {
+        if self.strip.get() == open {
+            return;
+        }
+        self.strip.set(open);
+        if open {
+            let (area, dpi) = client_and_dpi(window);
+            let scroll = strip_scroll_to(&self.aspects(), dpi, area.bottom - area.top, self.strip_scroll.get(), self.position.get());
+            self.strip_scroll.set(scroll);
+        } else {
+            self.strip_pinned.set(false);
+        }
+        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+    }
+
+    /// Asks the thumbnail worker for the visible thumbnails not drawn or asked yet.
+    fn ask_thumbs(&self, rects: &[RECT], height: i32) {
+        let wanted: Vec<u32> = rects.iter().zip(&self.pages)
+            .filter(|(rect, _)| rect.bottom >= 0 && rect.top <= height)
+            .map(|(_, page)| page.pdf_index)
+            .filter(|index| !self.thumbs.borrow().contains_key(index) && !self.thumbs_asked.borrow().contains(index))
+            .collect();
+        if !wanted.is_empty() {
+            self.thumbs_asked.borrow_mut().extend(wanted.iter().copied());
+            let _ = self.thumb_requests.send(wanted);
+        }
+    }
+
     fn hidden_menu_shown(&self) -> bool {
         match self.hidden_menu.get() {
             HiddenMenu::Always => true,
@@ -608,6 +718,19 @@ pub(crate) fn run(
     let (requests, wanted) = channel::<u32>();
     let (finished, drawn) = channel::<Drawn>();
     let pdf = Arc::new(pdf);
+    // A second worker draws the 슬라이드 미리 보기 thumbnails, a batch at a time, at about a quarter
+    // of the screen's DPI (an A4 thumbnail is 157 pixels wide at 96 DPI).
+    let (thumb_requests, thumb_wanted) = channel::<Vec<u32>>();
+    let (thumb_finished, thumb_drawn) = channel::<PrintRasterPage>();
+    let thumb_dpi = ((match unsafe { GetDpiForWindow(owner) } { 0 => 96, dpi => dpi }) / 4).clamp(18, 96);
+    let thumb_pdf = Arc::clone(&pdf);
+    let thumb_worker = thread::Builder::new().name("jueony-presentation-thumbnails".into()).spawn(move || {
+        while let Ok(batch) = thumb_wanted.recv() {
+            let _ = render_page_sequence(&thumb_pdf, batch.iter().copied(), thumb_dpi, |raster| {
+                if thumb_finished.send(raster).is_err() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+            });
+        }
+    }).map_err(|_| "프레젠테이션 쪽을 그릴 작업을 시작할 수 없습니다.".to_owned())?;
     // The worker owns the PDF and its channels; it ends when the show drops its sender.
     let worker = thread::Builder::new().name("jueony-presentation".into()).spawn(move || {
         while let Ok(index) = wanted.recv() {
@@ -628,6 +751,9 @@ pub(crate) fn run(
         pen: Cell::new(PenMode::Off), pen_colour: Cell::new(PEN_RED), strokes: RefCell::new(HashMap::new()),
         drawing: RefCell::new(None), hidden_menu: Cell::new(HiddenMenu::Auto), moved: Cell::new(None),
         seed: Cell::new(Instant::now().elapsed().as_nanos() as u64 ^ 0x5DEE_CE66), playing: RefCell::new(None),
+        strip: Cell::new(false), strip_pinned: Cell::new(false), strip_closed: Cell::new(false), strip_scroll: Cell::new(0),
+        thumbs: RefCell::new(HashMap::new()), thumbs_asked: RefCell::new(std::collections::HashSet::new()),
+        thumb_requests, thumb_drawn,
     };
     show.prepare();
     let instance = unsafe { GetModuleHandleW(None) }.ok().map(|module| windows::Win32::Foundation::HINSTANCE(module.0));
@@ -676,6 +802,7 @@ pub(crate) fn run(
     let result = show.done.get().flatten();
     drop(show);
     let _ = worker.join();
+    let _ = thumb_worker.join();
     if let Some(code) = quit {
         unsafe { PostQuitMessage(code) };
     }
@@ -943,6 +1070,181 @@ fn draw_hidden_menu(dc: HDC, area: RECT, dpi: u32, pen: PenMode) {
     }
 }
 
+fn client_and_dpi(window: HWND) -> (RECT, u32) {
+    let mut area = RECT::default();
+    let _ = unsafe { GetClientRect(window, &mut area) };
+    (area, match unsafe { GetDpiForWindow(window) } { 0 => 96, dpi => dpi })
+}
+
+/// What a point of the 슬라이드 미리 보기 strip is over.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StripHit {
+    Pin,
+    Close,
+    ScrollUp,
+    ScrollDown,
+    /// The thumbnail of show page `0`.
+    Page(usize),
+    /// Anywhere else in the strip.
+    Inside,
+}
+
+/// The strip's top-right buttons (pin, then ×) and scroll arrows at `dpi` over `area`.
+fn strip_buttons(area: RECT, dpi: u32) -> [(StripHit, RECT); 4] {
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    let bar = s(STRIP_WIDTH - 1 - STRIP_SCROLL);
+    [
+        (StripHit::Pin, RECT { left: s(216), top: s(2), right: s(232), bottom: s(18) }),
+        (StripHit::Close, RECT { left: s(240), top: s(2), right: s(256), bottom: s(18) }),
+        (StripHit::ScrollUp, RECT { left: bar, top: s(22), right: s(STRIP_WIDTH - 1), bottom: s(40) }),
+        (StripHit::ScrollDown, RECT { left: bar, top: area.bottom - s(40), right: s(STRIP_WIDTH - 1), bottom: area.bottom - s(22) }),
+    ]
+}
+
+fn strip_hit(show: &Show, area: RECT, dpi: u32, point: POINT) -> Option<StripHit> {
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    if !show.strip.get() || point.x >= s(STRIP_WIDTH) {
+        return None;
+    }
+    let inside = |rect: &RECT| (rect.left..rect.right).contains(&point.x) && (rect.top..rect.bottom).contains(&point.y);
+    if let Some((hit, _)) = strip_buttons(area, dpi).iter().find(|(_, rect)| inside(rect)) {
+        return Some(*hit);
+    }
+    let rects = strip_layout(&show.aspects(), dpi, show.strip_scroll.get());
+    Some(rects.iter().position(|rect| point.x < s(STRIP_WIDTH - 1 - STRIP_SCROLL) && inside(rect)).map_or(StripHit::Inside, StripHit::Page))
+}
+
+/// 슬라이드 미리 보기 (Hangul's help): the pointer at the screen's left edge opens the strip, and
+/// leaving it closes it unless pinned; × keeps it closed until the pointer leaves the edge.
+fn track_strip(window: HWND, show: &Show, point: POINT) {
+    let (area, dpi) = client_and_dpi(window);
+    let width = STRIP_WIDTH * dpi.max(96) as i32 / 96;
+    if point.x > area.left {
+        if show.strip_closed.get() && point.x >= width {
+            show.strip_closed.set(false);
+        }
+    } else if show.drawing.borrow().is_none() && !show.strip_closed.get() && !show.blank.get() {
+        show.set_strip(window, true);
+    }
+    if show.strip.get() && point.x >= width && !show.strip_pinned.get() {
+        show.set_strip(window, false);
+    }
+}
+
+/// Scrolls the strip by `delta` pixels within its limits.
+fn scroll_strip(window: HWND, show: &Show, delta: i32) {
+    let (area, dpi) = client_and_dpi(window);
+    let limit = strip_scroll_limit(&show.aspects(), dpi, area.bottom - area.top);
+    let scroll = (show.strip_scroll.get() + delta).clamp(0, limit);
+    if scroll != show.strip_scroll.get() {
+        show.strip_scroll.set(scroll);
+        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+    }
+}
+
+/// The 슬라이드 미리 보기 strip as Hangul 2024 draws it (12-13 capture): a light grey panel with a
+/// black edge at the left of the screen, the pages as white thumbnails with their page numbers at
+/// their left, the shown page on a pale blue band, a scroll bar at the right and the pin and ×
+/// buttons at the top right.
+fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
+    use windows::Win32::Graphics::Gdi::{DT_RIGHT, DT_TOP, LineTo, MoveToEx, NULL_BRUSH, Rectangle};
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    let panel = RECT { left: area.left, top: area.top, right: area.left + s(STRIP_WIDTH), bottom: area.bottom };
+    fill_rect(dc, panel, [0xF0, 0xF0, 0xF0]);
+    let height = area.bottom - area.top;
+    let rects = strip_layout(&show.aspects(), dpi, show.strip_scroll.get());
+    show.ask_thumbs(&rects, height);
+    let line = |dc: HDC, points: &[(i32, i32)], colour: [u8; 3]| unsafe {
+        let pen = CreatePen(PS_SOLID, 1, colour_ref(colour));
+        let old = SelectObject(dc, HGDIOBJ(pen.0));
+        if let Some(&(x, y)) = points.first() {
+            let _ = MoveToEx(dc, x, y, None);
+        }
+        for &(x, y) in &points[1..] {
+            let _ = LineTo(dc, x, y);
+        }
+        SelectObject(dc, old);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    };
+    let frame = |dc: HDC, rect: RECT, edge: [u8; 3], face: Option<[u8; 3]>| unsafe {
+        if let Some(face) = face {
+            fill_rect(dc, rect, face);
+        }
+        let pen = CreatePen(PS_SOLID, 1, colour_ref(edge));
+        let old_pen = SelectObject(dc, HGDIOBJ(pen.0));
+        let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        let _ = Rectangle(dc, rect.left, rect.top, rect.right, rect.bottom);
+        SelectObject(dc, old_brush);
+        SelectObject(dc, old_pen);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    };
+    let mut face = LOGFONTW { lfHeight: -s(25), lfWeight: 400, lfCharSet: DEFAULT_CHARSET, ..Default::default() };
+    for (out, unit) in face.lfFaceName.iter_mut().zip("맑은 고딕".encode_utf16()) {
+        *out = unit;
+    }
+    let font = unsafe { CreateFontIndirectW(&face) };
+    let bar = s(STRIP_WIDTH - 1 - STRIP_SCROLL);
+    let saved = unsafe { SaveDC(dc) };
+    let _ = unsafe { IntersectClipRect(dc, panel.left + 1, panel.top + 1, bar, panel.bottom - 1) };
+    let thumbs = show.thumbs.borrow();
+    for (index, (rect, page)) in rects.iter().zip(&show.pages).enumerate() {
+        if rect.bottom + s(8) < 0 || rect.top - s(8) > height {
+            continue;
+        }
+        let current = index == show.position.get();
+        if current {
+            let band = RECT { left: rect.left - s(28), top: rect.top - s(7), right: rect.right + s(7), bottom: rect.bottom + s(7) };
+            frame(dc, band, [0xB5, 0xC2, 0xE3], Some([0xD9, 0xE2, 0xF6]));
+        }
+        frame(dc, *rect, [0xAB, 0xAB, 0xAB], Some([0xFF, 0xFF, 0xFF]));
+        if let Some(raster) = thumbs.get(&page.pdf_index) {
+            let inner = RECT { left: rect.left + 1, top: rect.top + 1, right: rect.right - 1, bottom: rect.bottom - 1 };
+            draw_raster(dc, inner, raster, SRCCOPY);
+        }
+        // The document's page number, its digits 18 pixels tall from 13 below the thumbnail's top and
+        // ending 7 pixels before it (12-13 capture).
+        let mut text: Vec<u16> = (page.pdf_index + 1).to_string().encode_utf16().collect();
+        let mut place = RECT { left: panel.left, top: rect.top + s(3), right: rect.left - s(5), bottom: rect.top + s(40) };
+        unsafe {
+            let old = SelectObject(dc, HGDIOBJ(font.0));
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, colour_ref(if current { [0x57, 0x75, 0xC1] } else { [0x5A, 0x5A, 0x5A] }));
+            DrawTextW(dc, &mut text, &mut place, DT_RIGHT | DT_TOP | DT_SINGLELINE);
+            SelectObject(dc, old);
+        }
+    }
+    drop(thumbs);
+    let _ = unsafe { RestoreDC(dc, saved) };
+    let _ = unsafe { DeleteObject(HGDIOBJ(font.0)) };
+    // The scroll bar: a white rule, the up and down arrows, and a thumb when the pages overflow.
+    line(dc, &[(bar, panel.top + 1), (bar, panel.bottom - 1)], [0xFF, 0xFF, 0xFF]);
+    let limit = strip_scroll_limit(&show.aspects(), dpi, height);
+    let arrow = if limit > 0 { [0xA4, 0xA4, 0xA4] } else { [0xC8, 0xC8, 0xC8] };
+    let middle = (bar + s(STRIP_WIDTH - 1)) / 2;
+    for (y, up) in [(s(28), true), (area.bottom - s(34), false)] {
+        let (tip, base) = if up { (y, y + s(5)) } else { (y + s(5), y) };
+        let points = [POINT { x: middle, y: tip }, POINT { x: middle + s(4), y: base }, POINT { x: middle - s(4), y: base }];
+        fill_polygon(dc, &points, arrow);
+    }
+    if limit > 0 {
+        let track = (s(42), area.bottom - s(42));
+        let span = track.1 - track.0;
+        let length = (i64::from(span) * i64::from(height) / i64::from(height + limit)).max(i64::from(s(20))) as i32;
+        let top = track.0 + ((span - length) as i64 * i64::from(show.strip_scroll.get()) / i64::from(limit)) as i32;
+        fill_rect(dc, RECT { left: middle - s(3), top, right: middle + s(3), bottom: top + length }, [0xC2, 0xC2, 0xC2]);
+    }
+    // Pin and × at the top right, plain marks.
+    let [(_, pin), (_, close), _, _] = strip_buttons(area, dpi);
+    let ink = if show.strip_pinned.get() { [0x57, 0x75, 0xC1] } else { [0x9A, 0x9A, 0x9A] };
+    let (px, py) = ((pin.left + pin.right) / 2, (pin.top + pin.bottom) / 2);
+    line(dc, &[(px - s(5), py), (px + s(1), py)], ink);
+    frame(dc, RECT { left: px + s(1), top: py - s(3), right: px + s(6), bottom: py + s(4) }, ink, None);
+    let (cx, cy) = ((close.left + close.right) / 2, (close.top + close.bottom) / 2);
+    line(dc, &[(cx - s(3), cy - s(3)), (cx + s(4), cy + s(4))], [0x9A, 0x9A, 0x9A]);
+    line(dc, &[(cx + s(3), cy - s(3)), (cx - s(4), cy + s(4))], [0x9A, 0x9A, 0x9A]);
+    frame(dc, panel, [0, 0, 0], None);
+}
+
 fn paint(window: HWND, show: &Show) {
     let mut paint = PAINTSTRUCT::default();
     let dc = unsafe { BeginPaint(window, &mut paint) };
@@ -978,7 +1280,7 @@ fn paint(window: HWND, show: &Show) {
                 _ => fill_rect(back.dc, area, [0, 0, 0]),
             }
             if show.transition.borrow().is_none() {
-                let pen_width = (3 * dpi / 96) as i32;
+                let pen_width = (PEN_WIDTH * dpi / 96).max(1) as i32;
                 if let Some(strokes) = show.strokes.borrow().get(&show.position.get()) {
                     draw_strokes(back.dc, strokes, pen_width);
                 }
@@ -988,6 +1290,9 @@ fn paint(window: HWND, show: &Show) {
             }
             if show.hidden_menu_shown() {
                 draw_hidden_menu(back.dc, area, dpi, show.pen.get());
+            }
+            if show.strip.get() {
+                paint_strip(back.dc, area, dpi, show);
             }
         }
         let _ = unsafe { BitBlt(dc, 0, 0, width, height, Some(back.dc), 0, 0, SRCCOPY) };
@@ -1022,7 +1327,8 @@ enum MenuItem {
     Pen,
     Eraser,
     ClearPen,
-    PenColour([u8; 3]),
+    /// 펜 색: Hangul's colour palette (테마 색, 팔레트, 스펙트럼).
+    PenColour,
     HiddenMenu(HiddenMenu),
     Monitor,
 }
@@ -1051,38 +1357,35 @@ fn quick_menu(window: HWND, show: &Show) -> Option<MenuItem> {
         let wide: Vec<u16> = label.encode_utf16().chain([0]).collect();
         let _ = unsafe { AppendMenuW(menu, MF_POPUP, child.0 as usize, PCWSTR(wide.as_ptr())) };
     };
-    add(menu, &mut items, MenuItem::Step(Step::Previous), "이전 쪽\tPageUp", position > 0, false);
-    add(menu, &mut items, MenuItem::Step(Step::Next), "다음 쪽\tPageDown", position < last, false);
-    add(menu, &mut items, MenuItem::Step(Step::First), "처음 쪽\tHome", position > 0, false);
-    add(menu, &mut items, MenuItem::Step(Step::Last), "끝 쪽\tEnd", position < last, false);
+    // Hangul 2024's quick menu (12-13 UI Automation dump of its show): no key texts, an access key
+    // on every entry, 폭 맞춤 and 쪽 맞춤 as entries of their own, and 지우개 offered even with
+    // nothing drawn.
+    add(menu, &mut items, MenuItem::Step(Step::Previous), "이전 쪽(&P)", position > 0, false);
+    add(menu, &mut items, MenuItem::Step(Step::Next), "다음 쪽(&N)", position < last, false);
+    add(menu, &mut items, MenuItem::Step(Step::First), "처음 쪽(&B)", position > 0, false);
+    add(menu, &mut items, MenuItem::Step(Step::Last), "끝 쪽(&E)", position < last, false);
     separator(menu);
-    let fitting = unsafe { CreatePopupMenu() }.ok()?;
-    add(fitting, &mut items, MenuItem::Zoom(Zoom::Width), "폭 맞춤", true, show.zoom.get() == Zoom::Width);
-    add(fitting, &mut items, MenuItem::Zoom(Zoom::Page), "쪽 맞춤", true, show.zoom.get() == Zoom::Page);
-    submenu(menu, fitting, "쪽 맞춤/폭 맞춤");
+    add(menu, &mut items, MenuItem::Zoom(Zoom::Width), "폭 맞춤(&S)", true, show.zoom.get() == Zoom::Width);
+    add(menu, &mut items, MenuItem::Zoom(Zoom::Page), "쪽 맞춤(&O)", true, show.zoom.get() == Zoom::Page);
     let double = show.zoom.get() == Zoom::Double;
-    add(menu, &mut items, MenuItem::Zoom(if double { Zoom::Page } else { Zoom::Double }), "크게 보기", true, double);
+    add(menu, &mut items, MenuItem::Zoom(if double { Zoom::Page } else { Zoom::Double }), "크게 보기(&Z)", true, double);
     separator(menu);
     let has_strokes = show.strokes.borrow().get(&position).is_some_and(|strokes| !strokes.is_empty());
-    add(menu, &mut items, MenuItem::Pen, "펜", true, show.pen.get() == PenMode::Pen);
-    add(menu, &mut items, MenuItem::Eraser, "지우개", has_strokes, show.pen.get() == PenMode::Eraser);
-    add(menu, &mut items, MenuItem::ClearPen, "현재 쪽 펜 지우기", has_strokes, false);
-    let colours = unsafe { CreatePopupMenu() }.ok()?;
-    for (name, colour) in PEN_COLOURS {
-        add(colours, &mut items, MenuItem::PenColour(colour), name, true, show.pen_colour.get() == colour);
-    }
-    submenu(menu, colours, "펜 색");
+    add(menu, &mut items, MenuItem::Pen, "펜(&D)", true, show.pen.get() == PenMode::Pen);
+    add(menu, &mut items, MenuItem::Eraser, "지우개(&A)", true, show.pen.get() == PenMode::Eraser);
+    add(menu, &mut items, MenuItem::ClearPen, "현재 쪽 펜 지우기(&C)", has_strokes, false);
+    add(menu, &mut items, MenuItem::PenColour, "펜 색(&L)...", true, false);
     separator(menu);
     let hidden = unsafe { CreatePopupMenu() }.ok()?;
     for (mode, label) in [(HiddenMenu::Auto, "자동으로 표시/숨기기"), (HiddenMenu::Always, "항상 표시"), (HiddenMenu::Never, "항상 숨기기")] {
         add(hidden, &mut items, MenuItem::HiddenMenu(mode), label, true, show.hidden_menu.get() == mode);
     }
-    submenu(menu, hidden, "프레젠테이션 숨은 메뉴");
+    submenu(menu, hidden, "프레젠테이션 숨은 메뉴(&H)");
     let monitors = unsafe { GetSystemMetrics(SM_CMONITORS) };
-    add(menu, &mut items, MenuItem::Monitor, "표시 모니터 변경", monitors > 1, false);
+    add(menu, &mut items, MenuItem::Monitor, "표시 모니터 변경(&M)", monitors > 1, false);
     separator(menu);
-    add(menu, &mut items, MenuItem::Step(Step::EditPage), "현재 쪽 편집\tCtrl+Enter", true, false);
-    add(menu, &mut items, MenuItem::Step(Step::End), "끝내기\tEsc", true, false);
+    add(menu, &mut items, MenuItem::Step(Step::EditPage), "현재 쪽 편집(&T)", true, false);
+    add(menu, &mut items, MenuItem::Step(Step::End), "끝내기(&X)", true, false);
     let mut point = POINT::default();
     let _ = unsafe { GetCursorPos(&mut point) };
     let chosen = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, window, None) };
@@ -1126,9 +1429,13 @@ fn choose(window: HWND, show: &Show, item: MenuItem) {
                 show.pen.set(PenMode::Off);
             }
         }
-        MenuItem::PenColour(colour) => {
-            show.pen_colour.set(colour);
-            show.pen.set(PenMode::Pen);
+        MenuItem::PenColour => {
+            let mut point = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut point) };
+            if let Some(colour) = crate::color_palette::pick_colour(window, point) {
+                show.pen_colour.set(colour);
+                show.pen.set(PenMode::Pen);
+            }
         }
         MenuItem::HiddenMenu(mode) => show.hidden_menu.set(mode),
         MenuItem::Monitor => {
@@ -1168,6 +1475,14 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
         WM_ERASEBKGND => return LRESULT(1),
         WM_TIMER => match word.0 {
             POLL_TIMER => {
+                let mut thumbs = false;
+                while let Ok(raster) = show.thumb_drawn.try_recv() {
+                    show.thumbs.borrow_mut().insert(raster.index, raster);
+                    thumbs = true;
+                }
+                if thumbs && show.strip.get() {
+                    let _ = unsafe { InvalidateRect(Some(window), None, false) };
+                }
                 let ready = show.current.borrow().as_ref().is_some_and(|(_, ready)| *ready);
                 if show.receive() || !ready {
                     if show.rasters.borrow().contains_key(&show.page().pdf_index) && !ready {
@@ -1196,6 +1511,14 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
                 if show.hidden_menu.get() == HiddenMenu::Auto {
                     let _ = unsafe { InvalidateRect(Some(window), None, false) };
                 }
+                // The pointer resting at the edge sends no more moves; look where it is.
+                let mut point = POINT::default();
+                if unsafe { GetCursorPos(&mut point) }.is_ok() && unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(window, &mut point) }.as_bool() {
+                    let (area, _) = client_and_dpi(window);
+                    if (area.top..area.bottom).contains(&point.y) && point.x <= area.left {
+                        track_strip(window, show, point);
+                    }
+                }
             }
             _ => {}
         },
@@ -1219,7 +1542,8 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
         }
         WM_LBUTTONDOWN => {
             let point = point_of(parameter);
-            if hidden_button_at(window, show, point).is_some() {
+            let (area, dpi) = client_and_dpi(window);
+            if hidden_button_at(window, show, point).is_some() || strip_hit(show, area, dpi, point).is_some() {
                 return LRESULT(0);
             }
             match show.pen.get() {
@@ -1243,11 +1567,36 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
             if let Some(stroke) = show.drawing.borrow_mut().as_mut() {
                 stroke.points.push(point);
             }
+            track_strip(window, show, point);
             let _ = unsafe { InvalidateRect(Some(window), None, false) };
         }
         WM_LBUTTONUP => {
             let point = point_of(parameter);
-            if let Some(stroke) = show.drawing.borrow_mut().take() {
+            let (area, dpi) = client_and_dpi(window);
+            let strip = if show.drawing.borrow().is_none() { strip_hit(show, area, dpi, point) } else { None };
+            if let Some(hit) = strip {
+                let pitch = strip_layout(&show.aspects(), dpi, 0).first().map_or(260, |rect| rect.bottom - rect.top + THUMB_GAP * dpi.max(96) as i32 / 96);
+                match hit {
+                    StripHit::Pin => {
+                        show.strip_pinned.set(!show.strip_pinned.get());
+                        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+                    }
+                    StripHit::Close => {
+                        show.strip_closed.set(true);
+                        show.set_strip(window, false);
+                    }
+                    StripHit::ScrollUp => scroll_strip(window, show, -pitch),
+                    StripHit::ScrollDown => scroll_strip(window, show, pitch),
+                    StripHit::Page(position) => {
+                        if position != show.position.get() {
+                            show.blank.set(false);
+                            show.go_to(window, position);
+                            let _ = unsafe { InvalidateRect(Some(window), None, false) };
+                        }
+                    }
+                    StripHit::Inside => {}
+                }
+            } else if let Some(stroke) = show.drawing.borrow_mut().take() {
                 let _ = unsafe { ReleaseCapture() };
                 show.strokes.borrow_mut().entry(show.position.get()).or_default().push(stroke);
                 let _ = unsafe { InvalidateRect(Some(window), None, false) };
@@ -1270,7 +1619,16 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
         }
         WM_MOUSEWHEEL => {
             let delta = ((word.0 >> 16) & 0xffff) as u16 as i16;
-            show.take(window, if delta < 0 { Step::Next } else { Step::Previous });
+            // Over the 슬라이드 미리 보기 the wheel scrolls its thumbnails.
+            let mut point = point_of(parameter);
+            let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(window, &mut point) };
+            let (area, dpi) = client_and_dpi(window);
+            if strip_hit(show, area, dpi, point).is_some() {
+                let pitch = strip_layout(&show.aspects(), dpi, 0).first().map_or(260, |rect| rect.bottom - rect.top + THUMB_GAP * dpi.max(96) as i32 / 96);
+                scroll_strip(window, show, if delta < 0 { pitch } else { -pitch });
+            } else {
+                show.take(window, if delta < 0 { Step::Next } else { Step::Previous });
+            }
         }
         WM_RBUTTONUP => {
             if let Some(item) = quick_menu(window, show) {
@@ -1366,16 +1724,49 @@ mod tests {
         assert_eq!(transition_frame(2, 0.25, AREA).clips, vec![RECT { left: 0, top: 0, right: 250, bottom: 600 }]);
         // 상자형으로 펼치기 grows from the centre.
         assert_eq!(transition_frame(5, 0.5, AREA).clips, vec![RECT { left: 250, top: 150, right: 750, bottom: 450 }]);
-        // 왼쪽 블라인드: ten strips, each opening leftwards from its right edge.
+        // 왼쪽 블라인드: six strips (Hangul's, 12-13), each opening leftwards from its right edge.
         let blinds = transition_frame(7, 0.5, AREA);
-        assert_eq!(blinds.clips.len(), 10);
-        assert_eq!(blinds.clips[0], RECT { left: 50, top: 0, right: 100, bottom: 600 });
+        assert_eq!(blinds.clips.len(), 6);
+        assert_eq!(blinds.clips[0], RECT { left: 83, top: 0, right: 166, bottom: 600 });
         // 수평 커튼 열기 parts from the middle; 닫기 closes from both sides.
         assert_eq!(transition_frame(11, 0.5, AREA).clips, vec![RECT { left: 250, top: 0, right: 750, bottom: 600 }]);
         assert_eq!(transition_frame(12, 0.5, AREA).clips.len(), 2);
         // 왼쪽으로 가리기 slides the page in from the right.
         assert_eq!(transition_frame(15, 0.25, AREA).offset, (750, 0));
         assert_eq!(transition_frame(18, 0.25, AREA).offset, (0, -450));
+    }
+
+    #[test]
+    fn transitions_take_hangul_s_time() {
+        // 12-13: Hangul's show, sampled every frame, took about 0.52 s for each effect, and its
+        // 오른쪽으로 펼치기 had covered half the screen after half of that.
+        assert_eq!(TRANSITION_MS, 520.0);
+        let half = transition_frame(2, 260.0 / TRANSITION_MS, RECT { left: 0, top: 0, right: 2560, bottom: 1440 });
+        assert_eq!(half.clips, vec![RECT { left: 0, top: 0, right: 1280, bottom: 1440 }]);
+        assert_eq!(PEN_WIDTH, 2);
+    }
+
+    #[test]
+    fn the_preview_strip_is_laid_out_as_hangul_s() {
+        // 12-13 capture at 96 DPI: A4 thumbnails 159 x 224 from x 59 and y 51, 260 pixels apart.
+        let a4 = A4_HEIGHT_DIPS / 793.7;
+        let rects = strip_layout(&[a4, a4, a4], 96, 0);
+        assert_eq!(rects[0], RECT { left: 59, top: 51, right: 218, bottom: 275 });
+        assert_eq!(rects[1].top - rects[0].top, 260);
+        assert_eq!(rects[2].top, 571);
+        // At 144 DPI everything is half as large again.
+        assert_eq!(strip_layout(&[a4], 144, 0)[0].left, 88);
+        // Three pages fit a 1440-pixel screen; twenty do not, and the strip scrolls to the shown one.
+        assert_eq!(strip_scroll_limit(&[a4; 3], 96, 1440), 0);
+        let many = [a4; 20];
+        let limit = strip_scroll_limit(&many, 96, 1440);
+        assert!(limit > 0);
+        assert_eq!(strip_scroll_to(&many, 96, 1440, 0, 2), 0, "already on screen");
+        let last = strip_scroll_to(&many, 96, 1440, 0, 19);
+        assert_eq!(last, limit);
+        let rect = strip_layout(&many, 96, last)[19];
+        assert!(rect.bottom <= 1440 && rect.top >= 0);
+        assert_eq!(strip_scroll_to(&many, 96, 1440, last, 0), 0);
     }
 
     #[test]

@@ -346,6 +346,7 @@ impl WindowState {
             MenuCommand::MinimizeAllWindows => self.minimize_all_windows(hwnd),
             MenuCommand::RunPresentation => self.run_presentation(hwnd),
             MenuCommand::PresentationSettings => self.open_presentation_settings(hwnd),
+            MenuCommand::PresentationRange => self.open_presentation_range(hwnd),
             MenuCommand::HanjaDictionary => self.open_hanja_dictionary(hwnd),
             MenuCommand::HancomDictionary => self.open_hancom_dictionary(hwnd, false),
             MenuCommand::Thesaurus => self.open_hancom_dictionary(hwnd, true),

@@ -31,13 +31,14 @@ impl Preview {
         }).collect()
     }
 
-    /// 창을 연 뒤 판과 구역이 그대로일 때만 구역 `sections`에 프레젠테이션 설정을 쓴다. `new_section`이면
-    /// 먼저 캐럿에서 구역을 나누고 뒤 구역(새 구역)에만 쓴다. 바뀐 것이 있으면 `true`.
+    /// 창을 연 뒤 판이 그대로일 때만 구역 `sections`에 프레젠테이션 설정을 쓴다. `new_section`이면
+    /// 캐럿 구역도 그대로여야 하며, 먼저 캐럿에서 구역을 나누고 뒤 구역(새 구역)에만 쓴다. 프레젠테이션
+    /// 범위에서 연 설정은 캐럿이 아닌 구역(`captured.1`)을 쓴다. 바뀐 것이 있으면 `true`.
     pub(crate) fn apply_presentation(
         &mut self, captured: (DocumentVersion, usize), sections: std::ops::Range<usize>, new_section: bool,
         value: Option<Presentation>, assets: Vec<PresentationAsset>,
     ) -> Result<bool, DocumentError> {
-        if self.presentation_target() != captured {
+        if self.version != captured.0 || (new_section && self.presentation_target() != captured) {
             return Err(DocumentError::StaleVersion);
         }
         let sections = if new_section {
@@ -60,4 +61,25 @@ impl Preview {
         }
         Ok(updated != version)
     }
+
+    /// 프레젠테이션 범위의 설정: 창을 연 판(`captured`) 그대로일 때만 `chosen[i]`인 구역을 프레젠테이션
+    /// 구역으로 남긴다. 새로 고른 구역은 한글이 범위 창에서 주는 처음 설정([`range_added`])을 받는다.
+    pub(crate) fn apply_presentation_range(&mut self, captured: DocumentVersion, chosen: Vec<bool>) -> Result<bool, DocumentError> {
+        if self.version != captured {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.version;
+        let updated = self.editor.set_presentation_range(version, chosen, range_added())?;
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        Ok(updated != version)
+    }
+}
+
+/// 프레젠테이션 범위가 새로 고른 구역에 쓰는 설정. 12-13 한글 2024가 저장한 값: 흰 배경, 효과 없음,
+/// 문서 전체, 전환 시간 0.
+pub(crate) fn range_added() -> Presentation {
+    Presentation { show_time: 0, ..Presentation::default() }
 }

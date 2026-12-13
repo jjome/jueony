@@ -96,6 +96,7 @@ mod keyboard_layout;
 mod presentation;
 #[cfg(windows)]
 mod presentation_dialog;
+mod presentation_range_dialog;
 mod font_search_dialog;
 mod font_list_dialog;
 mod document_link_dialog;

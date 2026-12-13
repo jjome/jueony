@@ -75,11 +75,43 @@ const AUTOSHOW: u16 = 3412;
 const SHOW_TIME: u16 = 3414;
 const TRANSITION_SCOPE: u16 = 3417;
 
-/// 유형: plain directions as (형태, 기울임, 가로 중심, 세로 중심); the last entry keeps the fields.
-const GRAD_PRESETS: [(&str, Option<(u8, i32, i32, i32)>); 6] = [
-    ("세로", Some((1, 0, 50, 50))), ("가로", Some((1, 90, 50, 50))), ("오른쪽 대각선", Some((1, 45, 50, 50))),
-    ("왼쪽 대각선", Some((1, 135, 50, 50))), ("가운데에서", Some((2, 0, 50, 50))), ("사용자 정의", None),
+/// A 유형 preset: 형태 (1 줄무늬, 2 원형, 4 사각형), 기울임, 가로 중심, 세로 중심, 시작 색 and 끝 색.
+type Preset = (u8, i32, i32, i32, [u8; 3], [u8; 3]);
+
+/// 유형, as Hangul 2024's 프레젠테이션 설정 lists it, with the values it stores for each (12-13: a
+/// private Hangul applied every preset through the dialog and saved; all keep 번짐 정도 255 and
+/// 번짐 중심 50). The last entry, 사용자 정의, keeps the fields.
+const GRAD_PRESETS: [(&str, Option<Preset>); 18] = [
+    ("클래식", Some((1, 0, 50, 0, [0x00, 0x00, 0xE1], [0x00, 0x00, 0x00]))),
+    ("나르시스", Some((2, 0, 50, 0, [0xD7, 0xE6, 0x1A], [0x26, 0x26, 0x26]))),
+    ("열광", Some((1, 0, 80, 40, [0xFE, 0xD1, 0x01], [0xFF, 0x00, 0x00]))),
+    ("캐츠아이", Some((1, 325, 50, 50, [0xC0, 0xC0, 0xC0], [0x23, 0x23, 0x23]))),
+    ("하늬바람", Some((2, 0, 0, 0, [0x00, 0xFF, 0xE1], [0x00, 0x00, 0x6C]))),
+    ("노을 선", Some((1, 0, 0, 80, [0xE4, 0x85, 0x1B], [0x00, 0x00, 0x6C]))),
+    ("카오스", Some((2, 0, 0, 50, [0x98, 0x62, 0x07], [0xFF, 0xFF, 0xCA]))),
+    ("추락", Some((1, 125, 20, 50, [0x00, 0x00, 0xA0], [0xE1, 0xE1, 0xE1]))),
+    ("천국과 지옥", Some((1, 90, 0, 0, [0xFF, 0x00, 0x00], [0x00, 0x00, 0xFF]))),
+    ("물안개", Some((1, 0, 50, 50, [0x00, 0x7C, 0xF9], [0xFF, 0xFF, 0xFF]))),
+    ("그리움", Some((4, 20, 50, 20, [0xE1, 0xE1, 0x00], [0x7B, 0x00, 0x3E]))),
+    ("아마겟돈", Some((4, 30, 40, 20, [0x00, 0xFF, 0xE1], [0xC4, 0x00, 0x62]))),
+    ("일출", Some((2, 0, 50, 90, [0xFF, 0xFF, 0x00], [0xFF, 0x00, 0x00]))),
+    ("블랙홀", Some((2, 0, 50, 50, [0x00, 0x00, 0x00], [0xFF, 0xFF, 0xFF]))),
+    ("새봄", Some((1, 15, 50, 50, [0x00, 0xFF, 0x00], [0xFF, 0x00, 0x80]))),
+    ("가을 햇살", Some((2, 0, 85, 15, [0xFF, 0xFF, 0x00], [0x00, 0x00, 0xFF]))),
+    ("사막의 빛", Some((4, 35, 80, 20, [0xFF, 0xFF, 0xE1], [0x95, 0x5B, 0x15]))),
+    ("사용자 정의", None),
 ];
+/// 번짐 정도 and 번짐 중심 every preset stores.
+const PRESET_STEP: (i32, u8) = (255, 50);
+
+/// The gradation Hangul fills in when 그러데이션 is first chosen (12-13): 줄무늬, 기울임 0, 가로 중심 50,
+/// 세로 중심 0, from a pale blue to white, shown as 사용자 정의.
+pub(crate) fn first_gradation() -> PresentationGradation {
+    PresentationGradation {
+        kind: 1, angle: 0, center_x: 50, center_y: 0, step: PRESET_STEP.0, step_center: PRESET_STEP.1,
+        colors: vec![[0xD4, 0xE6, 0xF1], [0xFF, 0xFF, 0xFF]], alpha: 0,
+    }
+}
 /// 채우기 유형, in stored order (0 바둑판식으로-모두 … 14 오른쪽 아래로).
 const PICTURE_MODES: [&str; 15] = ["바둑판식으로-모두", "바둑판식으로-가로/위", "바둑판식으로-가로/아래", "바둑판식으로-세로/왼쪽",
     "바둑판식으로-세로/오른쪽", "크기에 맞추어", "가운데로", "가운데 위로", "가운데 아래로", "왼쪽 가운데로", "왼쪽 위로", "왼쪽 아래로",
@@ -258,13 +290,13 @@ struct State {
 /// Shows 프레젠테이션 설정 over `start`; returns the choice on 설정 or 실행.
 pub(crate) fn show(owner: HWND, start: Start) -> Option<Choice> {
     let fill = &start.value.fill;
-    let gradient = fill.gradation.clone();
+    let gradient = fill.gradation.clone().unwrap_or_else(first_gradation);
     let state = State {
         tab: Cell::new(0),
         colour: Cell::new(fill.color.map_or([255, 255, 255], |colour| colour.face)),
-        gradient_start: Cell::new(gradient.as_ref().and_then(|g| g.colors.first().copied()).unwrap_or([255, 255, 255])),
-        gradient_end: Cell::new(gradient.as_ref().and_then(|g| g.colors.last().copied()).unwrap_or([0, 0, 0])),
-        gradient_kind: Cell::new(gradient.as_ref().map_or(1, |g| g.kind)),
+        gradient_start: Cell::new(gradient.colors.first().copied().unwrap_or([255, 255, 255])),
+        gradient_end: Cell::new(gradient.colors.last().copied().unwrap_or([255, 255, 255])),
+        gradient_kind: Cell::new(gradient.kind),
         picture: RefCell::new(None),
         sound: RefCell::new(None),
         preview_step: Cell::new(0),
@@ -362,11 +394,23 @@ fn show_tab(window: HWND, tab: usize) {
     let _ = unsafe { InvalidateRect(Some(window), None, true) };
 }
 
-/// The 유형 entry matching a gradation, or 사용자 정의.
+/// The 유형 entry matching a gradation, or 사용자 정의 (Hangul shows the preset again when the stored
+/// values are its own).
 pub(crate) fn preset_of(gradation: &PresentationGradation) -> usize {
     GRAD_PRESETS.iter().position(|(_, values)| {
-        *values == Some((gradation.kind, gradation.angle, gradation.center_x, gradation.center_y))
+        values.is_some_and(|(kind, angle, center_x, center_y, start, end)| {
+            (kind, angle, center_x, center_y) == (gradation.kind, gradation.angle, gradation.center_x, gradation.center_y)
+                && gradation.colors == [start, end] && (gradation.step, gradation.step_center) == PRESET_STEP
+        })
     }).unwrap_or(GRAD_PRESETS.len() - 1)
+}
+
+/// The gradation a preset stores, keeping `alpha`; `None` for 사용자 정의.
+pub(crate) fn preset_gradation(index: usize, alpha: u8) -> Option<PresentationGradation> {
+    let (kind, angle, center_x, center_y, start, end) = GRAD_PRESETS.get(index)?.1?;
+    Some(PresentationGradation {
+        kind, angle, center_x, center_y, step: PRESET_STEP.0, step_center: PRESET_STEP.1, colors: vec![start, end], alpha,
+    })
 }
 
 /// A whole number in `range` from a typed field (a trailing % is allowed).
@@ -384,9 +428,7 @@ fn fill(window: HWND, state: &State) {
     let fill = &value.fill;
     let colour = if fill.gradation.is_some() { GRADIENT_ON } else { COLOUR_ON };
     let _ = unsafe { CheckRadioButton(window, i32::from(COLOUR_ON), i32::from(GRADIENT_ON), i32::from(colour)) };
-    let gradation = fill.gradation.clone().unwrap_or(PresentationGradation {
-        kind: 1, angle: 0, center_x: 50, center_y: 50, step: 255, step_center: 50, colors: vec![[255, 255, 255], [0, 0, 0]], alpha: 0,
-    });
+    let gradation = fill.gradation.clone().unwrap_or_else(first_gradation);
     fill_list(window, GRAD_PRESET, &GRAD_PRESETS.map(|(name, _)| name), preset_of(&gradation));
     for (id, number) in [
         (GRAD_CENTER_X, gradation.center_x), (GRAD_CENTER_Y, gradation.center_y), (GRAD_ANGLE, gradation.angle),
@@ -656,15 +698,20 @@ fn collect(window: HWND, state: &State, run: bool) -> Option<Choice> {
     })
 }
 
-/// Applies a 유형 preset to the 형태 and number fields.
+/// Applies a 유형 preset: its colours, 형태 and number fields, as Hangul fills them in.
 fn apply_preset(window: HWND, state: &State) {
     let Some(index) = list_selection(window, GRAD_PRESET) else { return };
-    let Some((_, Some((kind, angle, center_x, center_y)))) = GRAD_PRESETS.get(index).copied() else { return };
-    state.gradient_kind.set(kind);
-    for (id, number) in [(GRAD_ANGLE, angle), (GRAD_CENTER_X, center_x), (GRAD_CENTER_Y, center_y)] {
+    let Some(gradation) = preset_gradation(index, 0) else { return };
+    state.gradient_kind.set(gradation.kind);
+    state.gradient_start.set(gradation.colors[0]);
+    state.gradient_end.set(gradation.colors[1]);
+    for (id, number) in [
+        (GRAD_ANGLE, gradation.angle), (GRAD_CENTER_X, gradation.center_x), (GRAD_CENTER_Y, gradation.center_y),
+        (GRAD_STEP, gradation.step), (GRAD_STEP_CENTER, i32::from(gradation.step_center)),
+    ] {
         set_text(window, id, &number.to_string());
     }
-    repaint(window, &[3209, 3210, 3211, 3212]);
+    repaint(window, &[GRAD_START, GRAD_END, 3209, 3210, 3211, 3212]);
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -747,6 +794,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (GRAD_START | GRAD_END, CLICKED) => {
             if let Some(colour) = pick_under(window, id) {
                 if id == GRAD_START { state.gradient_start.set(colour) } else { state.gradient_end.set(colour) }
+                // Other colours are no preset's: 사용자 정의.
+                if let Some(list) = item(window, GRAD_PRESET) {
+                    unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(GRAD_PRESETS.len() - 1)), None) };
+                }
                 repaint(window, &[id]);
             }
         }
@@ -858,13 +909,29 @@ mod tests {
     }
 
     #[test]
-    fn presets_match_their_gradations() {
-        let gradation = |kind, angle, x, y| PresentationGradation {
-            kind, angle, center_x: x, center_y: y, step: 255, step_center: 50, colors: vec![[255, 0, 0], [0, 0, 255]], alpha: 0,
-        };
-        assert_eq!(GRAD_PRESETS[preset_of(&gradation(1, 90, 50, 50))].0, "가로");
-        assert_eq!(GRAD_PRESETS[preset_of(&gradation(2, 0, 50, 50))].0, "가운데에서");
-        assert_eq!(GRAD_PRESETS[preset_of(&gradation(1, 90, 0, 0))].0, "사용자 정의");
+    fn presets_are_hangul_s_names_and_stored_values() {
+        // 12-13: the list Hangul's dialog shows, in its order.
+        let names: Vec<&str> = GRAD_PRESETS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["클래식", "나르시스", "열광", "캐츠아이", "하늬바람", "노을 선", "카오스", "추락", "천국과 지옥",
+            "물안개", "그리움", "아마겟돈", "일출", "블랙홀", "새봄", "가을 햇살", "사막의 빛", "사용자 정의"]);
+        // What Hangul saved for 새봄: <hc:gradation type="LINEAR" angle="15" centerX="50" centerY="50"
+        // step="255" stepCenter="50"> from #00FF00 to #FF0080.
+        let spring = preset_gradation(14, 0).unwrap();
+        assert_eq!((spring.kind, spring.angle, spring.center_x, spring.center_y, spring.step, spring.step_center), (1, 15, 50, 50, 255, 50));
+        assert_eq!(spring.colors, vec![[0x00, 0xFF, 0x00], [0xFF, 0x00, 0x80]]);
+        // 나르시스 is RADIAL (원형), 사막의 빛 SQUARE (사각형).
+        assert_eq!(preset_gradation(1, 0).unwrap().kind, 2);
+        assert_eq!(preset_gradation(16, 0).unwrap().kind, 4);
+        assert!(preset_gradation(17, 0).is_none(), "사용자 정의 keeps the fields");
+        // Every preset is shown again for its own values; anything else is 사용자 정의.
+        for index in 0..17 {
+            assert_eq!(preset_of(&preset_gradation(index, 0).unwrap()), index);
+        }
+        let changed = PresentationGradation { colors: vec![[1, 2, 3], [0xFF, 0x00, 0x80]], ..spring };
+        assert_eq!(GRAD_PRESETS[preset_of(&changed)].0, "사용자 정의");
+        // Hangul's first gradation is no preset either.
+        assert_eq!(GRAD_PRESETS[preset_of(&first_gradation())].0, "사용자 정의");
+        assert_eq!(first_gradation().colors, vec![[0xD4, 0xE6, 0xF1], [0xFF, 0xFF, 0xFF]]);
     }
 
     #[test]

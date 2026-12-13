@@ -629,6 +629,13 @@ impl Host {
         self.editing.set_presentation_sections(document, version, sections, value, assets)
     }
 
+    pub(crate) fn set_presentation_range(
+        &mut self, version: DocumentVersion, chosen: Vec<bool>, added: crate::Presentation,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_presentation_range(document, version, chosen, added)
+    }
+
     pub(crate) fn set_section_settings(
         &mut self, version: DocumentVersion, section: usize, settings: crate::SectionSettings,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -84,6 +84,37 @@ fn a_new_sound_is_kept_in_the_document_with_the_settings() {
 }
 
 #[test]
+fn presentation_range_adds_and_removes_sections_in_one_undo_step() {
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let (_scratch, mut preview) = opened(format);
+        let target = preview.presentation_target();
+        preview.apply_presentation(target, 0..1, false, Some(chosen()), Vec::new()).unwrap();
+        // 12-13 Hangul: 일부분 with only the second section keeps nothing of the first and gives the
+        // second Hangul's first settings.
+        let version = preview.version;
+        assert_eq!(preview.apply_presentation_range(version, vec![false, true]), Ok(true), "{format:?}");
+        let added = super::presentation_settings::range_added();
+        assert_eq!(preview.presentation_sections(), Ok(vec![None, Some(added.clone())]), "{format:?}");
+        assert_eq!(added.show_time, 0);
+        assert_eq!(preview.version.revision, version.revision + 1, "{format:?}: one edit");
+        // 문서 전체 leaves the second section's settings as they are and adds the first.
+        let version = preview.version;
+        assert_eq!(preview.apply_presentation_range(version, vec![true, true]), Ok(true));
+        assert_eq!(preview.presentation_sections(), Ok(vec![Some(added.clone()), Some(added.clone())]));
+        assert_eq!(preview.apply_presentation_range(preview.version, vec![true, true]), Ok(false), "nothing to change");
+        assert_eq!(preview.apply_presentation_range(version, vec![true, false]), Err(DocumentError::StaleVersion));
+        // The saved file keeps the range.
+        let bytes = preview.editor.encode_document(preview.version, format).unwrap();
+        let mut reader = jueony_editor_native::open();
+        let saved = reader.open_document(&bytes).unwrap();
+        assert_eq!(reader.presentation_sections(saved), Ok(vec![Some(added.clone()), Some(added)]), "{format:?}");
+        // One Undo step brings back the 일부분 range.
+        let undone = preview.editor.undo(preview.version).unwrap();
+        assert_eq!(preview.editor.presentation_sections(undone).unwrap()[0], None, "{format:?}");
+    }
+}
+
+#[test]
 fn the_show_goes_through_the_pages_of_presentation_sections() {
     let (_scratch, mut preview) = opened(DocumentFormat::Hwpx);
     let count = preview.page_count().unwrap();

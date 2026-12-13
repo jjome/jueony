@@ -1532,14 +1532,26 @@ fn split_top_caption_run<'a>(
     Some((bounds, context))
 }
 
-fn full_flat_grid(table: &Table, owner: &ProjectedTableOwner, cells: &[ProjectedTableCell]) -> bool {
-    if table.repeat_header || table.page_break != ::rhwp::model::table::TablePageBreak::None {
+fn full_flat_grid(table: &Table, owner: &ProjectedTableOwner, cells: &[ProjectedTableCell], clip: crate::Rect) -> bool {
+    // Hangul 2024's Ctrl+N,T table (splits at a page edge, 제목 줄 자동 반복 with no title cell,
+    // 12-13) is read as one that does not split while it lies whole on this page.
+    if !super::table_rows::lays_out_unbroken_on_one_page(table) {
         return false;
     }
+    let splits = table.page_break != ::rhwp::model::table::TablePageBreak::None;
     let mut seen = std::collections::HashSet::new();
     for cell in cells.iter().filter(|cell| &cell.owner == owner) {
         if cell.page_fragment || cell.rows.len() != 1 || cell.columns.len() != 1
             || !seen.insert(cell.model_cell)
+        { return false; }
+        // A cell cut at the page edge is not always marked as a fragment: in a table that
+        // splits, every cell lies inside the visible body (or owner cell) and is drawn no
+        // lower than it is stored.
+        let bounds = cell.bounds;
+        if splits && (bounds.x < clip.x - 0.02 || bounds.y < clip.y - 0.02
+            || bounds.x + bounds.width > clip.x + clip.width + 0.02
+            || bounds.y + bounds.height > clip.y + clip.height + 0.02
+            || table.cells.get(cell.model_cell).is_none_or(|model| bounds.height + 0.02 < f64::from(model.height) / 75.0))
         { return false; }
     }
     seen.len() == table.cells.len() && !seen.is_empty()
@@ -1562,7 +1574,7 @@ fn collect_owner_cell_captions(
     paper: crate::Rect, clip: crate::Rect, cells: &[ProjectedTableCell], captions: &mut Vec<ProjectedRightCaption>,
     overflow_only: bool, end_edit: bool,
 ) {
-    if !full_flat_grid(table, owner, cells) { return; }
+    if !full_flat_grid(table, owner, cells, clip) { return; }
     for parent in &node.children {
         let Some(cell) = project_cell(parent, table, owner) else { continue; };
         let Some(viewport) = super::intersect_rects(paper, cell.bounds) else { continue; };
@@ -1611,7 +1623,7 @@ fn nested_caption(
         (owner == expected).then_some(model)
     });
     let table = tables.next()?;
-    if tables.next().is_some() || !full_flat_grid(table, &expected, cells)
+    if tables.next().is_some() || !full_flat_grid(table, &expected, cells, visible)
         || table.cells.iter().flat_map(|cell| &cell.paragraphs)
             .flat_map(|paragraph| &paragraph.controls).any(|control| matches!(control, Control::Table(_)))
     { return None; }
@@ -1711,7 +1723,7 @@ fn collect_captions_with_mode(
             if !paragraph.controls.is_empty() || paragraph.text.starts_with(char::is_whitespace) { return None; }
 
             let owner = ProjectedTableOwner { anchor, ancestors: Vec::new(), control: tag.control_idx };
-            if !full_flat_grid(table, &owner, cells) { return None; }
+            if !full_flat_grid(table, &owner, cells, clip) { return None; }
             let (child, context) = caption_run(node, &paragraph.text)?;
             let [step] = context.path.as_slice() else { return None; };
             if context.parent_para_index != anchor.paragraph
@@ -2495,6 +2507,109 @@ mod paper_boundary_tests {
                     println!("{format:?}: {:?}; header/footer, other parent and page fragments rejected", issue.bounds);
                 }
             }
+        }
+    }
+
+    /// Right captions in and of Hangul 2024's Ctrl+N,T table, which splits at a page edge with
+    /// 제목 줄 자동 반복 and no title cell (12-13), project as in the table set not to split: a
+    /// nested caption running past the paper, a readable nested caption and a body table's own
+    /// caption past the paper, in both formats.
+    #[test]
+    fn right_captions_project_in_tables_split_like_hanguls() {
+        let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/g132-nested-span.hwpx");
+        let stories = crate::open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx")).unwrap();
+        let mut caption = stories.inner.core.document().sections[0].paragraphs.iter()
+            .flat_map(|p| &p.controls).find_map(|c| match c {
+                Control::Table(t) => t.caption.clone(),
+                _ => None,
+            }).unwrap();
+        caption.direction = CaptionDirection::Right;
+        caption.paragraphs.remove(0);
+        let paragraph = &mut caption.paragraphs[0];
+        paragraph.delete_text_at(0, paragraph.text.chars().count());
+        paragraph.insert_text_at(0, "Nested proof");
+        paragraph.line_segs[0].vertical_pos = 0;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut own_found = Vec::new();
+            for (spacing, body_caption) in [(5300, false), (0, false), (2_000, true), (4_000, true), (6_000, true), (8_000, true), (12_000, true)] {
+                let run = |hangul: bool| {
+                    let mut seed = crate::open_document(source).unwrap();
+                    let section = &mut seed.inner.core.document_mut().sections[0];
+                    section.raw_stream = None;
+                    let mut tables = section.paragraphs.iter_mut().flat_map(|p| &mut p.controls).filter_map(|c| match c {
+                        Control::Table(t) => Some(t),
+                        _ => None,
+                    });
+                    let outer = tables.next().unwrap();
+                    let nested = outer.cells[0].paragraphs.iter_mut()
+                        .flat_map(|p| &mut p.controls).find_map(|c| match c {
+                            Control::Table(t) => Some(t),
+                            _ => None,
+                        }).unwrap();
+                    if !body_caption {
+                        let mut own = caption.clone();
+                        own.spacing = spacing;
+                        nested.caption = Some(own);
+                    }
+                    if hangul {
+                        super::super::table_creation::split_at_page_edge_like_hangul(outer);
+                    }
+                    let neighbor = tables.next().unwrap();
+                    if body_caption {
+                        let mut own = caption.clone();
+                        own.spacing = spacing;
+                        neighbor.caption = Some(own);
+                    }
+                    if hangul {
+                        super::super::table_creation::split_at_page_edge_like_hangul(neighbor);
+                    }
+                    let document = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+                    let page = document.project_table_cells(PageRange(0..1)).unwrap().remove(0);
+                    let inner = page.cells.iter().find(|cell| cell.owner.ancestors.len() == 1).unwrap();
+                    let parent = inner.owner.ancestors[0];
+                    let outer = page.cells.iter().find(|cell| cell.owner.anchor == inner.owner.anchor
+                        && cell.owner.ancestors.is_empty() && cell.owner.control == parent.control
+                        && cell.model_cell == parent.cell).unwrap();
+                    let address = crate::NestedCellAddress {
+                        anchor: inner.owner.anchor,
+                        path: vec![
+                            crate::CellPathStep { control: parent.control, row: outer.rows.start as u16,
+                                column: outer.columns.start as u16, paragraph: parent.paragraph },
+                            crate::CellPathStep { control: inner.owner.control, row: inner.rows.start as u16,
+                                column: inner.columns.start as u16, paragraph: 0 },
+                        ],
+                    };
+                    let read = document.read_nested_table_caption(0, &address).map(str::to_owned);
+                    let settings: Vec<_> = document.inner.core.document().sections[0].paragraphs.iter()
+                        .flat_map(|p| &p.controls).filter_map(|c| match c {
+                            Control::Table(t) => Some((t.page_break, t.repeat_header)),
+                            _ => None,
+                        }).collect();
+                    (page, read, settings)
+                };
+                let (page, read, settings) = run(true);
+                let (plain_page, plain_read, _) = run(false);
+                let label = format!("{format:?}/{spacing}/{body_caption}");
+                assert_eq!(page, plain_page, "{label}");
+                assert_eq!(read, plain_read, "{label}");
+                let split = (::rhwp::model::table::TablePageBreak::RowBreak, true);
+                assert_eq!(settings.first(), Some(&split), "{label}: {settings:?}");
+                assert_eq!(settings.last(), Some(&split), "{label}: {settings:?}");
+                let (nested, own): (Vec<_>, Vec<_>) = page.right_captions.iter().partition(|issue| !issue.ancestors.is_empty());
+                match (spacing, body_caption) {
+                    (5300, _) => assert_eq!((nested.len(), own.len()), (1, 0), "{label}: {:?}", page.right_captions),
+                    (_, false) => {
+                        assert!(page.right_captions.is_empty(), "{label}: {:?}", page.right_captions);
+                        assert_eq!(read.as_deref(), Ok("Nested proof"), "{label}");
+                    }
+                    _ => {
+                        assert!(nested.is_empty() && own.len() <= 1, "{label}: {:?}", page.right_captions);
+                        own_found.extend(own.first().map(|_| spacing));
+                    }
+                }
+            }
+            println!("{format:?}: body caption past the paper at spacings {own_found:?}");
+            assert!(!own_found.is_empty(), "{format:?}: no body caption ran past the paper");
         }
     }
 

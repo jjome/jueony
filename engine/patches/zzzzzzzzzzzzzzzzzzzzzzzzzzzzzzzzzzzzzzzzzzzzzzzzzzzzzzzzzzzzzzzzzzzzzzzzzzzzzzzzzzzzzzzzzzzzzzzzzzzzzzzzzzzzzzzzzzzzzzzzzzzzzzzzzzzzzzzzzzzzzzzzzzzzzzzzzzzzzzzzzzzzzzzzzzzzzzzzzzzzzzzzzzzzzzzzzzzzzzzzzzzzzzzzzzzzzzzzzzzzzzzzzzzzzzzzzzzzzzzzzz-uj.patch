@@ -1,0 +1,15 @@
+diff --git a/src/document_core/commands/table_ops/nested_caption_attach.rs b/src/document_core/commands/table_ops/nested_caption_attach.rs
+--- a/src/document_core/commands/table_ops/nested_caption_attach.rs
++++ b/src/document_core/commands/table_ops/nested_caption_attach.rs
+@@ -184,7 +184,10 @@ impl DocumentCore {
+         let Control::Table(outer) = host.controls.get(outer_control)? else { return None; };
+         let owner = outer.cells.get(owner_cell)?;
+         let container = owner.paragraphs.get(owner_para)?;
+-        if outer.repeat_header || !outer.zones.is_empty() || owner.row_span != 1 || owner.col_span != 1
++        // A repeated title row is refused. Hangul 2024's tables repeat title rows but have none
++        // (12-13), so nothing repeats; the placement below still proves one page.
++        if (outer.repeat_header && outer.cells.iter().any(|cell| cell.is_header))
++            || !outer.zones.is_empty() || owner.row_span != 1 || owner.col_span != 1
+             || owner.is_header || owner.text_direction != 0 || owner.field_name.is_some()
+             || !container.field_ranges.is_empty() || !container.orphan_field_ends.is_empty()
+             || !container.range_tags.is_empty() || !container.markpen_marks.is_empty()

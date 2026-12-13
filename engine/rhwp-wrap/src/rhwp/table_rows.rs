@@ -31,7 +31,7 @@ impl EngineDocument {
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
             || row != 1 || (table.row_count, table.col_count) != (3, 2)
             || table.row_sizes != [2, 1, 1] || !table.zones.is_empty() || table.caption.is_some()
-            || table.page_break != TablePageBreak::None || table.repeat_header || table.cell_spacing != 0
+            || !lays_out_unbroken_on_one_page(table) || table.cell_spacing != 0
             || table.common.locked || table.common.size_protect || table.common.treat_as_char
             || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
             || section.paragraphs.iter().enumerate().any(|(index, p)| index != address.anchor.paragraph
@@ -1248,6 +1248,17 @@ pub(super) fn supports_unbroken_simple_table(table: &Table) -> bool {
     matches!(table.page_break, TablePageBreak::None | TablePageBreak::RowBreak) && supports_simple_table(table)
 }
 
+/// Whether a table is laid out as one that does not split while it fits on a page: it does not
+/// split, or it is Hangul 2024's Ctrl+N,T table (splits at a page edge, 제목 줄 자동 반복 with no
+/// title cell, so nothing repeats; 12-13, patch `-ug`). Callers still prove the table on one page.
+pub(super) fn lays_out_unbroken_on_one_page(table: &Table) -> bool {
+    match table.page_break {
+        TablePageBreak::None => !table.repeat_header,
+        TablePageBreak::RowBreak => table.cells.iter().all(|cell| !cell.is_header),
+        _ => false,
+    }
+}
+
 pub(super) fn supports_simple_table_grid(table: &Table) -> bool {
     if table.row_count == 0 || !(1..=256).contains(&table.col_count)
         // 제목 줄 자동 반복 is on in Hangul's new tables; without a header row it repeats nothing.
@@ -1316,7 +1327,7 @@ fn split_coordinates(cells: &[Cell], skipped: u16) -> Vec<(u16, u16)> {
 fn supports_horizontal_split_grid(table: &Table) -> bool {
     if table.col_count != 2 || !(1..=2).contains(&table.row_count)
         || table.cells.len() != usize::from(table.row_count) * 2 - 1
-        || table.page_break != TablePageBreak::None || table.repeat_header
+        || !lays_out_unbroken_on_one_page(table)
         || table.caption.is_some() || !table.zones.is_empty() || table.cell_spacing != 0
         || table.common.treat_as_char || table.common.locked || table.common.size_protect
         || !can_preserve_table_header(table)
@@ -2915,6 +2926,121 @@ mod tests {
             assert_eq!(document.insert_simple_table_row(table, 1), Err(TableStructureError::UnsupportedContent));
             assert_eq!(document.insert_table_row(table, 1), Err(TableStructureError::UnsupportedContent));
             assert_eq!(formats.map(|format| document.encode(format).unwrap()), before);
+        }
+    }
+
+    fn split_like_hangul(document: &mut EngineDocument) {
+        let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+        let section = &mut document.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!("table") };
+        super::super::table_creation::split_at_page_edge_like_hangul(table);
+    }
+
+    /// Hangul 2024's Ctrl+N,T table splits at a page edge with 제목 줄 자동 반복 and no title cell
+    /// (12-13). A row put into its verified vertical merge and the reverse deletion give the same
+    /// table and page as the table set not to split, and keep both settings, in both formats.
+    #[test]
+    fn exact_vertical_row_edits_take_a_table_split_like_hanguls() {
+        let plain = vertical_fixture();
+        let mut hangul = vertical_fixture();
+        split_like_hangul(&mut hangul);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let run = |sample: &EngineDocument, label: &str| {
+                let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+                let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+                let inserted = document.insert_table_row(address, 1)
+                    .unwrap_or_else(|error| panic!("{label} {format:?} insert: {error:?}"));
+                let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+                let grown = body_table(&reopened.core, address).unwrap().clone();
+                let grown_page = reopened.layout(PageRange(0..1)).unwrap();
+                let mut reverse = reopened;
+                assert_eq!(reverse.delete_table_strip(address, 1, true), Ok((2, 2)), "{label} {format:?} delete");
+                let restored = EngineDocument::open(&reverse.encode(format).unwrap()).unwrap();
+                let shrunk = body_table(&restored.core, address).unwrap().clone();
+                (inserted, grown, grown_page, shrunk, restored.layout(PageRange(0..1)).unwrap())
+            };
+            let (inserted, grown, grown_page, shrunk, shrunk_page) = run(&hangul, "Hangul");
+            let (plain_inserted, plain_grown, plain_grown_page, plain_shrunk, plain_shrunk_page) = run(&plain, "unbroken");
+            assert_eq!(inserted, plain_inserted, "{format:?}");
+            assert_eq!(grown_page, plain_grown_page, "{format:?}");
+            assert_eq!(shrunk_page, plain_shrunk_page, "{format:?}");
+            for (table, plain_table) in [(&grown, &plain_grown), (&shrunk, &plain_shrunk)] {
+                assert_eq!(table.get_raw_row_heights(), plain_table.get_raw_row_heights(), "{format:?}");
+                assert_eq!(table.cells.iter().map(|cell| (cell.row, cell.col, cell.row_span, cell.height)).collect::<Vec<_>>(),
+                    plain_table.cells.iter().map(|cell| (cell.row, cell.col, cell.row_span, cell.height)).collect::<Vec<_>>(), "{format:?}");
+                assert_eq!((table.page_break, table.repeat_header), (TablePageBreak::RowBreak, true), "{format:?}");
+            }
+            assert_eq!(grown.get_raw_row_heights(), [2000, 2800, 2800], "{format:?}");
+        }
+    }
+
+    /// The page of a split result with everything from `from` down moved up by `shift`.
+    fn raised(page: &crate::Page, from: f64, shift: f64) -> crate::Page {
+        let mut page = page.clone();
+        let lift = |rect: &mut Rect| if rect.y >= from { rect.y -= shift };
+        page.tables.iter_mut().for_each(lift);
+        page.table_cells.iter_mut().chain(&mut page.merged_cells).for_each(|cell| lift(&mut cell.bounds));
+        for run in &mut page.text {
+            if run.bounds.y >= from {
+                run.bounds.y -= shift;
+                run.baseline_y -= shift;
+            }
+        }
+        page
+    }
+
+    /// 표 나누기 of a two-column table with a horizontally merged row, in Hangul 2024's Ctrl+N,T
+    /// table (splits at a page edge, 제목 줄 자동 반복, no title cell; 12-13), splits as the same
+    /// table set not to split and both halves keep both settings, in both formats. The engine
+    /// opens the rear half's top outer margin (283) for a table that splits at a page edge and
+    /// not for one that does not, as it already did for the plain split (row 9 here), so the
+    /// rear half stands 283 lower; everything else is the same. (Jueony's own new tables store
+    /// only cell padding as row heights, which 표 나누기 refuses either way.)
+    #[test]
+    fn horizontal_merge_split_takes_a_table_split_like_hanguls() {
+        let bytes = include_bytes!("../../../../apps/editor-native/tests/fixtures/a048-exact-split.hwpx");
+        let margin = 283.0 / 75.0;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for row in [0, 1, 9] {
+                let run = |hangul: bool| {
+                    let mut fixture = EngineDocument::open(bytes).unwrap();
+                    let address = fixture.tables_in_paragraph(FIRST).unwrap()[0];
+                    if row != 9 {
+                        fixture.core.merge_table_cells_native(0, 0, address.control, row, 0, row, 1).unwrap();
+                    }
+                    fixture.core.document_mut().sections[0].raw_stream = None;
+                    if hangul {
+                        split_like_hangul(&mut fixture);
+                    }
+                    let mut document = EngineDocument::open(&fixture.encode(format).unwrap()).unwrap();
+                    let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+                    let rear = document.split_table_at_row(address, 1)
+                        .unwrap_or_else(|error| panic!("{format:?} merged row {row} Hangul {hangul}: {error:?}"));
+                    let live = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+                    let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+                    let saved = reopened.layout(PageRange(0..1)).unwrap().pages.remove(0);
+                    assert_eq!(saved, live, "{format:?} merged row {row} Hangul {hangul}");
+                    let settings: Vec<_> = [address, rear].into_iter().map(|owner| {
+                        let table = body_table(&reopened.core, owner).unwrap();
+                        (table.page_break, table.repeat_header, table.cells.len())
+                    }).collect();
+                    (saved, settings)
+                };
+                let label = format!("{format:?} merged row {row}");
+                let (page, settings) = run(true);
+                let (plain_page, plain_settings) = run(false);
+                let [front, back] = page.tables.as_slice() else { panic!("{label}: {:?}", page.tables) };
+                assert_eq!(*front, plain_page.tables[0], "{label}");
+                assert!((back.y - plain_page.tables[1].y - margin).abs() < 0.01, "{label}: {back:?} {:?}", plain_page.tables[1]);
+                assert_eq!(raised(&page, back.y - 0.01, margin), plain_page, "{label}");
+                assert_eq!(settings.iter().map(|setting| (setting.0, setting.1)).collect::<Vec<_>>(),
+                    [(TablePageBreak::RowBreak, true); 2], "{label}");
+                assert_eq!(plain_settings.iter().map(|setting| (setting.0, setting.1)).collect::<Vec<_>>(),
+                    [(TablePageBreak::None, false); 2], "{label}");
+                assert_eq!(settings.iter().map(|setting| setting.2).collect::<Vec<_>>(),
+                    plain_settings.iter().map(|setting| setting.2).collect::<Vec<_>>(), "{label}");
+            }
         }
     }
 }

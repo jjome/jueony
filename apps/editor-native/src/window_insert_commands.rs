@@ -85,7 +85,7 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(DocumentError::InvalidTableWidth) => self.set_notice(hwnd, "너비가 현재 본문 폭이나 선택한 칸 수에 맞지 않습니다."),
-            Err(DocumentError::TableCreationWouldChangeLayout) => self.set_notice(hwnd, "이 크기의 표를 현재 본문 한 쪽에 놓을 수 없습니다."),
+            Err(DocumentError::TableCreationWouldChangeLayout) => self.set_notice(hwnd, "이 크기의 표를 현재 본문에 놓을 수 없습니다."),
             Err(_) => self.set_notice(hwnd, "현재 본문 위치에 표를 만들 수 없습니다."),
         }
     }

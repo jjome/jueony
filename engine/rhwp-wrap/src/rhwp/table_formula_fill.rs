@@ -292,7 +292,7 @@ mod stored_sum_probe {
         let target = CellParagraph { table: *table, row: 0, column: 1, paragraph: 0 };
         let model = body_table(&document.core, *table)?;
         if (model.row_count, model.col_count, model.cells.len()) != (2, 3, 6)
-            || model.caption.is_some() || model.repeat_header || model.common.size_protect
+            || model.caption.is_some() || model.common.size_protect
             || model.cells.iter().any(|cell| (cell.row_span, cell.col_span) != (1, 1)
                 || cell.cell_protect() || cell.is_header)
         {
@@ -452,6 +452,44 @@ mod stored_sum_probe {
         seed.fill_table_formulas(cell(0, 1), (0, 1), sum,
             TableNumberFormat { precision: TablePrecision::Integer, group_thousands: false }).unwrap();
         (seed, table)
+    }
+
+    /// The bound HWP sum copy (계산식 채우기's HWP proof) in Hangul 2024's Ctrl+N,T table, which
+    /// splits at a page edge with 제목 줄 자동 반복 and no title cell (12-13), proves the same
+    /// result, cells and page as in the table set not to split, and the copy keeps both settings.
+    #[test]
+    fn n009_bound_hwp_sum_copy_takes_a_table_split_like_hanguls() {
+        use ::rhwp::model::table::TablePageBreak;
+        let format = DocumentFormat::Hwp;
+        let results: Vec<_> = [true, false].into_iter().map(|hangul| {
+            let (mut seed, table) = seeded_sum("4", "5");
+            if hangul {
+                let section = &mut seed.core.document_mut().sections[0];
+                section.raw_stream = None;
+                let Control::Table(model) = &mut section.paragraphs[0].controls[table.control] else { panic!("table") };
+                super::super::table_creation::split_at_page_edge_like_hangul(model);
+            }
+            let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let mut scratch = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            scratch.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, "8").unwrap();
+            let bytes = scratch.encode(format).unwrap();
+            let source = EngineDocument::open(&bytes).unwrap();
+            let copy = source.prepare_bound_hwp_sum_copy(&bytes, cell(0, 1))
+                .unwrap_or_else(|| panic!("Hangul {hangul}: no verified copy"));
+            assert_eq!(source.encode(format).unwrap(), bytes);
+            let reopened = EngineDocument::open(&copy.bytes).unwrap();
+            let parts = reopened.stored_formula_parts(cell(0, 1)).map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned()));
+            let model = body_table(&reopened.core, table).unwrap();
+            let settings = (model.page_break, model.repeat_header);
+            let texts: Vec<_> = [(0, 0), (1, 0), (0, 2)].into_iter()
+                .map(|(row, column)| reopened.cell_paragraph_text(cell(row, column)).unwrap().to_owned()).collect();
+            ((copy.stored.clone(), copy.calculated.clone(), parts, texts, reopened.layout(PageRange(0..1)).unwrap()), settings)
+        }).collect();
+        let [(hangul, hangul_settings), (plain, plain_settings)] = results.as_slice() else { unreachable!() };
+        assert_eq!((hangul.0.as_str(), hangul.1.as_str()), ("9", "12"));
+        assert_eq!(hangul, plain);
+        assert_eq!(*hangul_settings, (TablePageBreak::RowBreak, true));
+        assert_eq!(*plain_settings, (TablePageBreak::None, false));
     }
 
     #[test]
@@ -855,7 +893,7 @@ impl EngineDocument {
         }
         let table = body_table(&staged.core, target.table)?;
         if (table.row_count, table.col_count, table.cells.len()) != (2, 3, 6)
-            || table.caption.is_some() || table.repeat_header || table.common.size_protect
+            || table.caption.is_some() || table.common.size_protect
             || table.cells.iter().any(|cell| (cell.row_span, cell.col_span) != (1, 1) || cell.cell_protect() || cell.is_header)
         {
             return None;

@@ -4775,6 +4775,33 @@ mod tests {
         }
     }
 
+    /// 나누지 않음 table taller than the body with 쪽 영역 안으로 제한 off (Hangul 2024, 12-14): the
+    /// table stands whole at its anchor on page 1 below "before 30", running past the paper, and
+    /// "end" opens page 2; with only the empty end paragraph after the table, that paragraph opens
+    /// page 2 on its own. Hangul's saved files show so in Jueony, also after a save.
+    #[test]
+    fn unsplit_flow_off_table_taller_than_a_page_stays_at_its_anchor_like_hangul() {
+        for (bytes, tables, first_after) in [
+            (&include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-mid.hwpx")[..], &[1usize, 0, 0][..], Some("end")),
+            (&include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-empty-end.hwpx")[..], &[1usize, 0][..], None),
+        ] {
+            let mut editor = crate::open();
+            let opened = editor.open_document(bytes).unwrap();
+            let total = editor.page_layout(opened, 0..1).unwrap().total_pages;
+            let layout = editor.page_layout(opened, 0..total).unwrap();
+            let counts: Vec<usize> = layout.pages.iter().map(|page| page.tables.len()).collect();
+            assert_eq!(counts, tables);
+            let table = layout.pages[0].tables[0];
+            let last_before = layout.pages[0].text.iter().filter(|run| run.text.starts_with("before")).last().unwrap();
+            assert!(table.y > last_before.bounds.y && table.y + table.height > layout.pages[0].size.height, "{table:?}");
+            let first = layout.pages[1].text.iter().map(|run| run.text.trim()).find(|text| !text.is_empty());
+            assert_eq!(first, first_after);
+            let bytes = editor.encode_document(opened, crate::DocumentFormat::Hwpx).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.page_layout(reopened, 0..total).unwrap().pages, layout.pages);
+        }
+    }
+
     /// 그림 글머리표: the page paints the bullet's stored picture as an owner-less picture (a
     /// paragraph head, never selected), in both of Hangul's files; check and plain bullets add none.
     #[test]

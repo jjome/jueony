@@ -31,18 +31,21 @@ fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
+fn holds_table(controls: &Value, section: usize) -> bool {
+    controls["controls"].as_array().unwrap().iter().any(|item| {
+        item["type"] == "table"
+            && item["secIdx"] == section
+            && item["paraIdx"] == 1
+            && item["controlIdx"] == 0
+    })
+}
+
 fn last_table_page(pages: &[(Value, Value)], section: usize) -> usize {
-    pages
-        .iter()
-        .rposition(|(controls, _)| {
-            controls["controls"].as_array().unwrap().iter().any(|item| {
-                item["type"] == "table"
-                    && item["secIdx"] == section
-                    && item["paraIdx"] == 1
-                    && item["controlIdx"] == 0
-            })
-        })
-        .unwrap()
+    pages.iter().rposition(|(controls, _)| holds_table(controls, section)).unwrap()
+}
+
+fn first_table_page(pages: &[(Value, Value)], section: usize) -> usize {
+    pages.iter().position(|(controls, _)| holds_table(controls, section)).unwrap()
 }
 
 fn tail_lines(pages: &[(Value, Value)], section: usize) -> Vec<(usize, &str)> {
@@ -79,9 +82,14 @@ fn g070_hidden_terminal_owner_roundtrip_and_checkpoint_undo() {
             assert_eq!(baseline.len(), page_count);
             assert_eq!(document.paragraph_text(tail).unwrap(), "");
             assert!(tail_lines(&baseline, section).is_empty());
-            let owner = last_table_page(&baseline, section);
-            assert_eq!(owner, page_count - 1);
-            assert!(page_of(core, section, 0) < owner);
+            // The 나누지 않음 table, taller than the body with 쪽 영역 안으로 제한 off, stands whole
+            // at its anchor below the prefix and runs past the paper, as Hangul 2024 keeps it
+            // (12-14); the empty end paragraph opens the next, last page on its own.
+            let table_page = last_table_page(&baseline, section);
+            assert_eq!(first_table_page(&baseline, section), table_page);
+            assert_eq!(table_page, page_count - 2);
+            assert_eq!(page_of(core, section, 0), table_page);
+            let owner = page_count - 1;
             assert_eq!(page_of(core, section, 2), owner);
             assert!(core.get_page_of_position_native(section, 999).is_err());
             assert!(core.get_page_of_position_native(999, 2).is_err());
@@ -96,7 +104,7 @@ fn g070_hidden_terminal_owner_roundtrip_and_checkpoint_undo() {
             let edited = paint(&document.inner.core);
             assert_ne!(edited, baseline);
             assert_eq!(edited.len(), page_count);
-            assert_eq!(last_table_page(&edited, section), owner);
+            assert_eq!(last_table_page(&edited, section), table_page);
             assert_eq!(page_of(&document.inner.core, section, 2), owner);
             let saved = document.encode(format).unwrap();
             let reopened = open_document(&saved).unwrap();

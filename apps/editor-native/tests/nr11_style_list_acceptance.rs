@@ -344,7 +344,7 @@ fn a015_stored_numbering_and_bullet_apply_and_clear_keep_shared_definitions_in_b
         // Unknown definitions and levels are refused unchanged.
         let unknown = Some(ParagraphNumbering { definition_id: u16::MAX, level: 0 });
         assert_eq!(editor.set_paragraph_numbering(stored, BODY, unknown), Err(DocumentError::InvalidRange), "{format:?}");
-        let too_deep = Some(ParagraphNumbering { definition_id: 1, level: 7 });
+        let too_deep = Some(ParagraphNumbering { definition_id: 1, level: 10 });
         assert_eq!(editor.set_paragraph_numbering(stored, BODY, too_deep), Err(DocumentError::InvalidRange), "{format:?}");
         assert_eq!(editor.set_paragraph_bullet(stored, BODY, Some(u16::MAX)), Err(DocumentError::InvalidRange), "{format:?}");
         assert_eq!(editor.encode_document(stored, format).unwrap(), before, "{format:?}");

@@ -46,7 +46,7 @@ fn a012_wrong_numbering_on_a_bulleted_paragraph_is_an_invalid_range() {
     let mut editor = open();
     unchanged(&mut editor, |editor, opened, _| {
         let unknown = ParagraphNumbering { definition_id: u16::MAX, level: 0 };
-        let too_deep = ParagraphNumbering { level: 7, ..NUMBERING };
+        let too_deep = ParagraphNumbering { level: 10, ..NUMBERING };
         let unset = ParagraphNumbering { definition_id: 0, level: 0 };
         for wrong in [unknown, too_deep, unset] {
             assert_eq!(editor.set_paragraph_numbering(opened, BULLETED, Some(wrong)), Err(DocumentError::InvalidRange));

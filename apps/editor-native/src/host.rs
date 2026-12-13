@@ -1220,6 +1220,13 @@ impl Host {
         self.editing.create_table_caption(doc, version, table, text)
     }
 
+    pub(crate) fn create_object_caption(
+        &mut self, version: DocumentVersion, object: crate::BodyObjectAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_object_caption(doc, version, object, text)
+    }
+
     pub(crate) fn join_paragraphs(
         &mut self,
         version: DocumentVersion,

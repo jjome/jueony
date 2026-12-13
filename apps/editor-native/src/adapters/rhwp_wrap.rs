@@ -3228,6 +3228,10 @@ impl DocumentEngine for RhwpWrap {
         doc.create_table_caption(engine_table(table), text).map_err(edit_error)
     }
 
+    fn create_object_caption(&self, doc: &mut Document, object: BodyObjectAddress, text: &str) -> Result<(), DocumentError> {
+        doc.create_object_caption(engine_body_object(object), text).map_err(edit_error)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Document,

@@ -630,6 +630,12 @@ impl EngineDocument {
             {
                 return Err(EditDocumentError::EditFailed);
             }
+            // Hangul 2024 numbers a new picture as a picture (12-14: numberingType="PICTURE",
+            // HWP attribute bits 26-28 = 1), so its 캡션 넣기 reads 그림 n.
+            if let Some(Control::Picture(picture)) = core.document_mut().sections[section].paragraphs[paragraph].controls.get_mut(control) {
+                picture.common.numbering_type = ::rhwp::model::shape::ObjectNumberingType::Picture;
+                picture.common.attr = (picture.common.attr & !(0x7 << 26)) | (1 << 26);
+            }
             address = Some(target);
             Ok(())
         }).map_err(|error| match error {

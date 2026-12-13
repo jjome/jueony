@@ -3016,6 +3016,13 @@ impl Document {
         self.inner.create_table_caption(table, text)
     }
 
+    /// 캡션 넣기 on a body table, picture, equation or drawn shape that has no caption: one
+    /// paragraph under it in the 캡션 style. An empty `text` reads as Hangul's default, 표, 그림
+    /// or 수식 by the object's 번호 종류 and its number among captions of that kind.
+    pub fn create_object_caption(&mut self, object: BodyObjectAddress, text: &str) -> Result<(), EditDocumentError> {
+        self.inner.create_object_caption(object, text)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
     }

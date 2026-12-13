@@ -550,9 +550,10 @@ impl WindowState {
     /// The chord's action here: in a table cell Ctrl+N,T (표 안에 표 만들기) is taken too, since no
     /// other handler waits for it there.
     fn chord_for(&self, lead: u16, key: u16) -> Option<ChordAction> {
-        // 캡션 넣기 on a chosen table or the one holding the caret.
+        // 캡션 넣기 on a chosen table, picture, equation, text box or rectangle, or on the table
+        // holding the caret.
         let table_here = self.preview.try_borrow().is_ok_and(|preview| {
-            preview.boxed_table().is_some() || (preview.cell_has_focus() && !preview.cell_view_active())
+            !preview.cell_view_active() && preview.caption_target().is_some()
         });
         if table_here && lead == LEAD_N && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_C.0 {
             return Some(ChordAction::TableCaption);
@@ -611,8 +612,8 @@ impl WindowState {
                         }
                         Some(ChordAction::TableInCell) => self.insert_table_in_cell(hwnd),
                         Some(ChordAction::TableCaption) => self.run_edit_key(hwnd, |preview| {
-                            if preview.insert_table_caption().is_err() {
-                                preview.show_notice("이 표에는 캡션을 넣을 수 없습니다. 이미 캡션이 있거나 보호된 표입니다.");
+                            if preview.insert_caption().is_err() {
+                                preview.show_notice("캡션을 넣을 개체가 없습니다. 개체를 고르지 않았거나, 이미 캡션이 있거나 보호된 개체입니다.");
                             }
                         }),
                         Some(ChordAction::List(id)) => {

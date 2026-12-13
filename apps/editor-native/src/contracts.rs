@@ -946,6 +946,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 캡션 넣기 on a body table, picture, equation or drawn shape that has none.
+    fn create_object_caption(&self, _: &mut Self::Document, _: BodyObjectAddress, _: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Self::Document,

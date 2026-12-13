@@ -4,7 +4,7 @@ use super::*;
 use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use ::rhwp::model::paragraph::CharShapeRef;
 use ::rhwp::model::raw_provenance::record_digest;
-use ::rhwp::model::shape::{Caption, CaptionDirection};
+use ::rhwp::model::shape::{Caption, CaptionDirection, ObjectNumberingType};
 use crate::TableAddress;
 
 /// The table header bit that says a caption follows.
@@ -13,21 +13,31 @@ const CAPTION_FLAG: u32 = 1 << 29;
 impl EngineDocument {
     pub(crate) fn create_table_caption(&mut self, owner: TableAddress, text: &str) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
-        // An empty text takes Hangul's default: 표 and the number of captioned tables up to this one.
+        // An empty text takes Hangul's default, which follows the table's 번호 종류 (measured
+        // 12-13): 표, 그림 or 수식 and the number of captioned tables of that kind up to this one
+        // (tables of other kinds do not count), or an empty caption for a table numbered as none.
         let numbered;
-        let text = if text.is_empty() {
+        let default = text.is_empty();
+        let text = if default {
             let place = (owner.anchor.section, owner.anchor.paragraph, owner.control);
+            let kind = body_table(&self.core, owner).ok_or(InvalidRange)?.common.numbering_type;
             let before = self.core.document().sections.iter().enumerate().flat_map(|(section, body)| {
                 body.paragraphs.iter().enumerate().flat_map(move |(paragraph, host)| {
                     host.controls.iter().enumerate().map(move |(control, item)| ((section, paragraph, control), item))
                 })
-            }).filter(|(at, item)| *at < place && matches!(item, Control::Table(table) if table.caption.is_some())).count();
-            numbered = format!("표 {}", before + 1);
+            }).filter(|(at, item)| *at < place && matches!(item, Control::Table(table)
+                if table.caption.is_some() && table.common.numbering_type == kind)).count();
+            numbered = match kind {
+                ObjectNumberingType::Table => format!("표 {}", before + 1),
+                ObjectNumberingType::Picture => format!("그림 {}", before + 1),
+                ObjectNumberingType::Equation => format!("수식 {}", before + 1),
+                ObjectNumberingType::None => String::new(),
+            };
             numbered.as_str()
         } else {
             text
         };
-        if text.is_empty() || text.trim() != text || text.chars().count() > 160
+        if (!default && text.is_empty()) || text.trim() != text || text.chars().count() > 160
             || text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{fffc}' | '\u{2028}' | '\u{2029}'))
         {
             return Err(InvalidRange);
@@ -134,6 +144,59 @@ mod tests {
             assert_eq!(caption.paragraphs.len(), 1, "{format:?}");
             assert_eq!(caption.paragraphs[0].text, "표 1", "{format:?}");
             assert_eq!(copy.create_table_caption(address, " "), Err(crate::EditDocumentError::InvalidRange));
+        }
+    }
+
+    /// Hangul 2024 (12-13, COM): seven 1×2 tables made by 표 만들기, the second, fourth and sixth
+    /// set to 번호 종류 없음, 그림 and 수식, each given 캡션 넣기 in order
+    /// (`hangul-caption-kinds.hwpx`). The captions read 표 1, (empty), 표 2, 그림 1, 표 3, 수식 1,
+    /// 표 4: a caption numbers the captioned objects of its table's kind only. Jueony's new
+    /// tables are numbered as tables like Hangul's (they were numbered as none), and its default
+    /// caption follows the kind the same way, also after HWP and HWPX saves.
+    #[test]
+    fn default_captions_number_by_the_tables_kind_like_hangul() {
+        use rhwp::model::shape::ObjectNumberingType;
+        let hangul = open_document(include_bytes!("../../tests/fixtures/hangul-caption-kinds.hwpx")).unwrap();
+        let caption_text = |document: &crate::Document| -> Vec<String> {
+            document.inner.core.document().sections[0].paragraphs.iter().flat_map(|host| &host.controls).filter_map(|control| match control {
+                Control::Table(table) => Some(table.caption.as_ref().map_or_else(|| "none".to_owned(), |caption| {
+                    let line = &caption.paragraphs[0];
+                    let number = line.controls.iter().find_map(|control| match control {
+                        Control::AutoNumber(number) => Some(number.number),
+                        _ => None,
+                    });
+                    number.map_or_else(|| line.text.trim().to_owned(), |number| format!("{} {number}", line.text.trim()))
+                })),
+                _ => None,
+            }).collect()
+        };
+        let expected = caption_text(&hangul);
+        assert_eq!(expected, ["표 1", "", "표 2", "그림 1", "표 3", "수식 1", "표 4"]);
+        let kinds: Vec<ObjectNumberingType> = hangul.inner.core.document().sections[0].paragraphs.iter().flat_map(|host| &host.controls)
+            .filter_map(|control| match control { Control::Table(table) => Some(table.common.numbering_type), _ => None }).collect();
+
+        let mut document = new_document(NewDocument::default()).unwrap();
+        for _ in 0..kinds.len() {
+            let last = document.inner.core.document().sections[0].paragraphs.len() - 1;
+            let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: last }, byte: 0 };
+            document.insert_table_with_width(at, 1, 2, crate::PageLength(41_954)).unwrap();
+        }
+        let tables: Vec<TableAddress> = document.inner.core.document().sections[0].paragraphs.iter().enumerate().flat_map(|(paragraph, host)| {
+            host.controls.iter().enumerate().filter(|(_, control)| matches!(control, Control::Table(_)))
+                .map(move |(control, _)| TableAddress { anchor: BodyParagraph { section: 0, paragraph }, control })
+        }).collect();
+        assert_eq!(tables.len(), kinds.len());
+        for (&table, kind) in tables.iter().zip(&kinds) {
+            assert_eq!(document.table_numbering(table), Ok(2), "a new table is numbered as a table");
+            let wanted = match kind { ObjectNumberingType::None => 0, ObjectNumberingType::Picture => 1, ObjectNumberingType::Table => 2, ObjectNumberingType::Equation => 3 };
+            document.set_table_numbering(table, wanted).unwrap();
+        }
+        for &table in &tables {
+            document.create_table_caption(table, "").unwrap();
+        }
+        assert_eq!(caption_text(&document), expected);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            assert_eq!(caption_text(&open_document(&document.encode(format).unwrap()).unwrap()), expected, "{format:?}");
         }
     }
 }

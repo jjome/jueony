@@ -81,7 +81,10 @@ impl EngineDocument {
                 .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
                 .and_then(|paragraph| paragraph.controls.get_mut(address.control))
             {
-                Some(Control::Table(made)) => split_at_page_edge_like_hangul(made),
+                Some(Control::Table(made)) => {
+                    split_at_page_edge_like_hangul(made);
+                    place_like_hangul(made);
+                }
                 _ => return Err(EditFailed),
             }
             let document = core.document();
@@ -332,6 +335,40 @@ pub(super) fn split_at_page_edge_like_hangul(table: &mut ::rhwp::model::table::T
     table.raw_table_record_attr = (table.raw_table_record_attr & !0x07) | 0x06;
 }
 
+/// Hangul 2024 places its Ctrl+N,T body table from the column (`horzRelTo="COLUMN"`, left, no
+/// offset), kept in the body (`flowWithText="1"`) and numbered as a table
+/// (`numberingType="TABLE"`): the table sits at the column's left edge whatever the caret
+/// paragraph's margins or indent are (measured 12-13: plain, left margin, indent, right margin
+/// and hanging paragraphs all give HWP object attributes 0x082A2210 and the same drawn place).
+/// The engine's creation primitive places it from the paragraph, shifted by its left margin.
+/// HWP keeps these in the object attribute bits (8-9 horizontal relation 2, 13 flow with text,
+/// 26-28 numbering kind 2), stored twice in the engine's control record; both copies change.
+pub(super) fn place_like_hangul(table: &mut ::rhwp::model::table::Table) {
+    use ::rhwp::model::shape::ObjectNumberingType;
+    table.common.flow_with_text = true;
+    table.common.horz_rel_to = HorzRelTo::Column;
+    table.common.horz_align = HorzAlign::Left;
+    table.common.horizontal_offset = 0;
+    table.common.numbering_type = ObjectNumberingType::Table;
+    table.common.hwp5_gen_shape_attr_bit26 = false;
+    table.common.hwp5_gen_shape_attr_bit28 = false;
+    let hangul = |flags: u32| {
+        (flags & !((0x03 << 8) | (0x07 << 10) | (1 << 13) | (0x07 << 26))) | (2 << 8) | (1 << 13) | (2 << 26)
+    };
+    table.common.attr = hangul(table.common.attr);
+    table.attr = hangul(table.attr);
+    if let Some(stored) = table.raw_ctrl_data.get_mut(0..4) {
+        let flags = u32::from_le_bytes([stored[0], stored[1], stored[2], stored[3]]);
+        stored.copy_from_slice(&hangul(flags).to_le_bytes());
+    }
+    if let Some(offset) = table.raw_ctrl_data.get_mut(8..12) {
+        offset.copy_from_slice(&0u32.to_le_bytes());
+    }
+    if table.raw_ctrl_seal.is_some() {
+        table.raw_ctrl_seal = Some(record_digest(&table.common));
+    }
+}
+
 fn new_table_matches(
     table: &::rhwp::model::table::Table, rows: u16, lengths: &[u32], width: PageLength, border_id: u16,
 ) -> bool {
@@ -574,6 +611,7 @@ mod tests {
         let mut staged = core.document().clone();
         let Control::Table(table) = &mut staged.sections[0].paragraphs[paragraph].controls[control] else { panic!("no table") };
         split_at_page_edge_like_hangul(table);
+        place_like_hangul(table);
         staged.sections[0].raw_stream = None;
         core.set_document(staged);
         for row in 1..=rows {
@@ -784,6 +822,92 @@ mod tests {
             (Some("r38 line 5".to_owned()), Some("r38 line 6".to_owned())));
         let table = layout.pages[0].tables[0];
         assert!((table.y + table.height - 999.0).abs() < 1.0, "{table:?}");
+    }
+
+    /// The body tables of `document`, in order.
+    fn body_tables(document: &Document) -> Vec<TableAddress> {
+        document.inner.core.document().sections[0].paragraphs.iter().enumerate().flat_map(|(paragraph, host)| {
+            host.controls.iter().enumerate().filter(|(_, control)| matches!(control, Control::Table(_)))
+                .map(move |(control, _)| TableAddress { anchor: BodyParagraph { section: 0, paragraph }, control })
+        }).collect()
+    }
+
+    /// A table's placement as Hangul stores it: flow with text, relations, alignments, offsets,
+    /// wrap, numbering kind and the HWP object attribute bits (without the caption bit).
+    fn placement(document: &Document, address: TableAddress) -> (bool, HorzRelTo, VertRelTo, HorzAlign, VertAlign, u32, u32, TextWrap, String, u32) {
+        let common = &body_table(&document.inner.core, address).unwrap().common;
+        (common.flow_with_text, common.horz_rel_to, common.vert_rel_to, common.horz_align, common.vert_align,
+            common.horizontal_offset, common.vertical_offset, common.text_wrap, format!("{:?}", common.numbering_type), common.attr & !(1 << 29))
+    }
+
+    /// The left edge of a table's first column as laid out on page 1.
+    fn drawn_left(document: &Document, address: TableAddress) -> f64 {
+        let layout = document.layout(PageRange(0..1)).unwrap();
+        layout.pages[0].table_cells.iter().find(|cell| cell.table == address && cell.column == 0)
+            .unwrap_or_else(|| panic!("{address:?} is not on page 1")).bounds.x
+    }
+
+    /// Hangul 2024 (표 만들기 through COM, 12-13) makes its body table from the column at the end
+    /// of a plain paragraph and of paragraphs with a left margin, an indent, a right margin, a
+    /// hanging indent and an empty paragraph with a left margin, and draws every one at the
+    /// column's left edge plus the table's 283 outer margin (`hangul-margin-tables.*`; all six
+    /// store `flowWithText="1" horzRelTo="COLUMN" numberingType="TABLE"`, HWP 0x082A2210).
+    /// Jueony's new table at the end of each of those paragraphs, in Hangul's own document, is
+    /// stored and drawn the same, live and after HWP and HWPX saves (it used to be placed from
+    /// the paragraph and moved right by the margin out of the body, so Ctrl+N,T refused it).
+    #[test]
+    fn new_body_table_is_placed_from_the_column_like_hangul() {
+        let fixtures: [(&str, &[u8]); 2] = [
+            ("Hangul HWP", include_bytes!("../../tests/fixtures/hangul-margin-tables.hwp")),
+            ("Hangul HWPX", include_bytes!("../../tests/fixtures/hangul-margin-tables.hwpx")),
+        ];
+        for (label, bytes) in fixtures {
+            let mut document = open_document(bytes).unwrap();
+            let hangul = body_tables(&document);
+            assert_eq!(hangul.len(), 6, "{label}");
+            let wanted = placement(&document, hangul[0]);
+            assert_eq!(wanted, (true, HorzRelTo::Column, VertRelTo::Para, HorzAlign::Left, VertAlign::Top, 0, 0,
+                TextWrap::TopAndBottom, "Table".to_owned(), 0x082A_2210), "{label}");
+            let left = drawn_left(&document, hangul[0]);
+            for &table in &hangul {
+                assert_eq!(placement(&document, table), wanted, "{label} {table:?}");
+                assert!((drawn_left(&document, table) - left).abs() < 0.02, "{label} {table:?}");
+            }
+            let body_left = f64::from(document.section_page_setup(0).unwrap().margins.left.0 + 283) / 75.0;
+            assert!((left - body_left).abs() < 0.02, "{label}: {left} vs {body_left}");
+            // From the last labelled paragraph back, so the earlier ones keep their places.
+            let labels = ["plain", "left2000", "indent1000", "right3000", "hang"];
+            let paragraphs: Vec<(usize, usize)> = document.inner.core.document().sections[0].paragraphs.iter().enumerate()
+                .filter(|(_, paragraph)| labels.contains(&paragraph.text.as_str()))
+                .map(|(index, paragraph)| (index, paragraph.text.len())).collect();
+            assert_eq!(paragraphs.len(), labels.len(), "{label}");
+            let margins: Vec<i32> = paragraphs.iter().map(|&(index, _)| {
+                let shape = document.inner.core.document().sections[0].paragraphs[index].para_shape_id;
+                document.inner.core.document().doc_info.para_shapes[usize::from(shape)].margin_left
+            }).collect();
+            assert!(margins.iter().any(|&margin| margin > 0), "{label}: {margins:?}");
+            for &(index, byte) in paragraphs.iter().rev() {
+                let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: index }, byte };
+                document.insert_table_with_width(at, 2, 2, PageLength(41_954))
+                    .unwrap_or_else(|error| panic!("{label} paragraph {index}: {error:?}"));
+            }
+            let all = body_tables(&document);
+            assert_eq!(all.len(), 11, "{label}");
+            let check = |document: &Document, context: &str| {
+                for table in body_tables(document) {
+                    assert_eq!(placement(document, table), wanted, "{context} {table:?}");
+                    assert!((drawn_left(document, table) - left).abs() < 0.02, "{context} {table:?}");
+                }
+            };
+            check(&document, label);
+            for (format, saved) in FORMATS.into_iter().zip(encodings(&document)) {
+                check(&open_document(&saved).unwrap(), &format!("{label} → {format:?}"));
+            }
+            let hwpx = document.encode(DocumentFormat::Hwpx).unwrap();
+            let section = ::rhwp::parser::hwpx::reader::HwpxReader::open(&hwpx).unwrap().read_file("Contents/section0.xml").unwrap();
+            assert_eq!(section.matches(r#"flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0""#).count(), 11, "{label}");
+            assert_eq!(section.matches(r#"numberingType="TABLE""#).count(), 11, "{label}");
+        }
     }
 
     #[test]

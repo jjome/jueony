@@ -985,8 +985,20 @@ impl EngineDocument {
             .chars()
             .count();
         self.atomic_edit(|core| {
-            core.create_table_native(target.section, target.paragraph, start, rows, columns)
+            let reply = core.create_table_native(target.section, target.paragraph, start, rows, columns)
                 .map_err(|_| EditDocumentError::EditFailed)?;
+            // Placed from the column and numbered as a table, as Hangul 2024 makes body tables.
+            let fields = reply.trim().strip_prefix("{\"ok\":true,").and_then(|reply| reply.strip_suffix('}'));
+            let mut fields = fields.into_iter().flat_map(|fields| fields.split(','));
+            let paragraph = fields.next().and_then(|field| scalar_json_field::<usize>(field, "\"paraIdx\""));
+            let control = fields.next().and_then(|field| scalar_json_field::<usize>(field, "\"controlIdx\""));
+            let made = paragraph.zip(control).and_then(|(paragraph, control)| {
+                core.document_mut().sections.get_mut(target.section)?.paragraphs.get_mut(paragraph)?.controls.get_mut(control)
+            });
+            match made {
+                Some(Control::Table(table)) => table_creation::place_like_hangul(table),
+                _ => return Err(EditDocumentError::EditFailed),
+            }
             Ok(())
         })?;
         Ok(AppliedEdit {

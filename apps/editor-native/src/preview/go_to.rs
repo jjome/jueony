@@ -1049,7 +1049,7 @@ mod tests {
         // empty paragraph after it, like the outer table's other new cell, is as wide as Hangul
         // stores it (20977 − 1020, rounded down to 4), and so are the 2×2 table's new cells
         // ((20977 − 1020 − 566) / 2 = 9695 − 1020, rounded down to 4).
-        assert_eq!(xml.matches(r#"pageBreak="CELL" repeatHeader="1""#).count(), 1, "the table in the cell only");
+        assert_eq!(xml.matches(r#"pageBreak="CELL" repeatHeader="1""#).count(), 2, "the table in the cell and the body table");
         assert_eq!(xml.matches(r#"horzsize="19956""#).count(), 2, "{xml}");
         assert_eq!(xml.matches(r#"horzsize="8672""#).count(), 4, "{xml}");
         preview.restore_history(false);
@@ -1065,6 +1065,41 @@ mod tests {
         preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 3 }, None).unwrap();
         let xml = saved_section(&preview);
         assert_eq!(xml.matches(r#"horzsize="12964""#).count(), 6, "{xml}");
+    }
+
+    /// Ctrl+N,T with 단에 맞춤 at the end of a paragraph with a left margin and an indent:
+    /// Hangul 2024 makes the table from the column (measured 12-13 with left margin 2000 and
+    /// indent 1000 among others: `flowWithText="1"`, `horzRelTo="COLUMN"`, `numberingType="TABLE"`,
+    /// 41954 wide at the column's left edge plus its 1 mm outer margin). Jueony used to refuse it
+    /// because the engine placed the table from the paragraph, moved right by the margin out of
+    /// the body; it now makes Hangul's table, which splits at a page edge, and undoes in one step.
+    #[test]
+    fn ctrl_n_t_in_a_margin_paragraph_places_the_table_from_the_column() {
+        use jueony_editor_native::ParagraphGeometry;
+        for (margin_left, indent) in [(0, 0), (2000, 0), (2000, 1000), (0, 1000), (4000, -2000)] {
+            let mut preview = Preview::new().unwrap();
+            for character in "AB".chars() {
+                assert!(preview.insert_character(character));
+            }
+            let paragraph = preview.caret.paragraph;
+            let geometry = preview.editor.paragraph_geometry(preview.version, paragraph).unwrap();
+            if (geometry.margin_left, geometry.indent) != (margin_left, indent) {
+                let version = preview.editor.set_paragraph_geometry(preview.version, paragraph, ParagraphGeometry { margin_left, indent, ..geometry }).unwrap();
+                preview.refresh_formatted_body(version);
+            }
+            let base = preview.body_insertion().unwrap();
+            assert_eq!(preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None), Ok(()),
+                "{margin_left} {indent}");
+            assert!(preview.cell_focus.is_some(), "{margin_left} {indent}: the caret goes into the first cell");
+            let xml = saved_section(&preview);
+            assert_eq!(xml.matches(r#"flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0""#).count(), 1,
+                "{margin_left} {indent}: {xml}");
+            assert_eq!(xml.matches(r#"numberingType="TABLE""#).count(), 1, "{margin_left} {indent}");
+            assert_eq!(xml.matches(r#"pageBreak="CELL" repeatHeader="1""#).count(), 1, "{margin_left} {indent}");
+            assert_eq!(xml.matches(r#"<hp:sz width="41954""#).count(), 1, "{margin_left} {indent}");
+            preview.restore_history(false);
+            assert!(!saved_section(&preview).contains("<hp:tbl"), "{margin_left} {indent}: one undo step");
+        }
     }
 
     #[test]

@@ -3772,11 +3772,13 @@ impl Preview {
         }
         let (version, at) = base;
         // Hangul's 단에 맞춤 draws a solid grid across the body width; the plain engine path
-        // reuses the blank document's borderless fill, so prefer the bordered creation path.
+        // reuses the blank document's borderless fill, so prefer the bordered creation path. 단에
+        // 맞춤 leaves the table's 1 mm outer margin on each side (Hangul's 41954 in a 42520 column);
+        // the whole body width never fitted, so 단에 맞춤 used to take the plain path.
         let fitted = match width {
             Some(_) => None,
-            None => self.body_width(version, at.paragraph.section).and_then(|width| {
-                self.editor.insert_table_with_width(version, at, dimensions.rows, dimensions.columns, width).ok()
+            None => self.body_width(version, at.paragraph.section).and_then(|body| body.0.checked_sub(566)).and_then(|width| {
+                self.editor.insert_table_with_width(version, at, dimensions.rows, dimensions.columns, PageLength(width)).ok()
             }),
         };
         let (version, table) = if let Some(receipt) = fitted {

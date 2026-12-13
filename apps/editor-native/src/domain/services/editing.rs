@@ -1305,6 +1305,18 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn create_object_caption(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, object: BodyObjectAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != doc.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(doc, |engine, doc| {
+            engine.create_object_caption(doc, object, text)?;
+            Ok(((), true))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn join_paragraphs(
         &self,
         document: &mut EngineDocument<E>,
@@ -1520,6 +1532,31 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.remove_control_codes(document, range, kinds)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn convert_characters(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, start: TextPosition, end: TextPosition,
+        conversion: crate::CharacterConversion,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.convert_characters(document, start, end, conversion)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn replace_characters(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, replacements: &[crate::CharacterReplacement],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.replace_characters(document, replacements)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }

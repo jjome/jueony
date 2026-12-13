@@ -22,6 +22,8 @@ pub(crate) enum ProfileArea {
     ViewPreferences,
     /// 상용구 (saved phrases).
     Phrases,
+    /// 쉬운 책갈피 (Ctrl+K,1~0 slots).
+    QuickBookmarks,
 }
 
 impl ProfileArea {
@@ -35,6 +37,7 @@ impl ProfileArea {
             Self::BusinessTemplates => "BusinessTemplates",
             Self::ViewPreferences => "ViewPreferences",
             Self::Phrases => "Phrases",
+            Self::QuickBookmarks => "QuickBookmarks",
         }
     }
 }

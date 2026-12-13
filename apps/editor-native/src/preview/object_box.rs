@@ -185,6 +185,51 @@ mod tests {
         assert_eq!(preview.delete_box_objects(), Ok(2));
         assert!(page_box_objects(preview.page().unwrap()).is_empty());
     }
+
+    /// Hangul 2024 (12-14, COM): 캡션 넣기 on a chosen picture or equation puts "그림 n" or
+    /// "수식 n" under it, each kind counting on its own (fixture `hangul-object-captions-before`
+    /// is Hangul's document before the captions). Ctrl+N,C does the same on a clicked picture and
+    /// equation here, as one edit each that one undo takes back.
+    #[test]
+    fn ctrl_n_c_captions_a_chosen_picture_and_equation_with_one_undo_each() {
+        let hwp: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/rhwp-wrap/tests/fixtures/hangul-object-captions-before.hwp"));
+        let hwpx: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/rhwp-wrap/tests/fixtures/hangul-object-captions-before.hwpx"));
+        for (format, extension, fixture) in [("Hwp", "hwp", hwp), ("Hwpx", "hwpx", hwpx)] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("captions.{extension}"));
+            std::fs::write(&source, fixture).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source).unwrap();
+            let texts = |preview: &Preview| -> Vec<String> {
+                preview.page().unwrap().text.iter().map(|run| run.text.trim().to_owned()).filter(|text| !text.is_empty()).collect()
+            };
+            let has = |preview: &Preview, word: &str| texts(preview).iter().any(|text| text.contains(word));
+            let center = |bounds: PageRect| (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+            assert!(!has(&preview, "그림") && !has(&preview, "수식"), "{format:?}: no captions yet");
+
+            let picture = center(preview.page().unwrap().pictures[0].bounds);
+            assert!(preview.begin_text_drag(picture.0, picture.1).is_some(), "{format:?}");
+            assert!(preview.caption_target().is_some(), "{format:?}: the clicked picture is the target");
+            let before = preview.document_version();
+            assert_eq!(preview.insert_caption(), Ok(()), "{format:?}");
+            assert!(!preview.is_current_version(before), "{format:?}: an edit");
+            assert!(texts(&preview).iter().any(|text| text == "그림 1" || text == "그림"), "{format:?}: {:?}", texts(&preview));
+            let picture = center(preview.page().unwrap().pictures[0].bounds);
+            assert!(preview.begin_text_drag(picture.0, picture.1).is_some(), "{format:?}");
+            assert!(preview.insert_caption().is_err(), "{format:?}: a picture takes one caption");
+
+            let after_picture = texts(&preview);
+            let equation = center(preview.page().unwrap().equations[0].bounds);
+            assert!(preview.begin_text_drag(equation.0, equation.1).is_some(), "{format:?}");
+            assert!(preview.selected_equation().is_some(), "{format:?}");
+            assert_eq!(preview.insert_caption(), Ok(()), "{format:?}");
+            assert!(has(&preview, "수식"), "{format:?}: {:?}", texts(&preview));
+            preview.restore_history(false);
+            assert_eq!(texts(&preview), after_picture, "{format:?}: one undo takes the equation's caption back");
+            preview.restore_history(false);
+            assert!(!has(&preview, "그림"), "{format:?}: and one more the picture's");
+        }
+    }
 }
 
 impl Preview {
@@ -200,17 +245,43 @@ impl Preview {
             .map(|cell| cell.table)
     }
 
-    /// 캡션 넣기 (Ctrl+N,C) on a chosen table or the table holding the caret: a caption under it
-    /// reading Hangul's default, 표 and its number.
-    pub(crate) fn insert_table_caption(&mut self) -> Result<(), DocumentError> {
-        let table = self.boxed_table()
-            .or_else(|| self.cell_focus.map(|cell| cell.caret.paragraph.table))
-            .ok_or(DocumentError::Unsupported)?;
-        let version = self.editor.create_table_caption(self.version, table, "")?;
+    /// The one object 캡션 넣기 works on, as Hangul's 개체를 선택한 상태: a chosen picture,
+    /// equation, text box or rectangle, the one object 개체 선택's box holds, or a chosen table
+    /// or the table holding the caret.
+    pub(crate) fn caption_target(&self) -> Option<BodyObjectAddress> {
+        let page = self.page()?;
+        let focus = |chosen: Option<(jueony_editor_native::DocumentVersion, u32, BodyObjectAddress)>| {
+            chosen.filter(|(version, index, _)| *version == self.version && *index == page.index).map(|(_, _, owner)| owner)
+        };
+        focus(self.picture_focus)
+            .or_else(|| self.selected_equation().map(|equation| equation.owner))
+            .or_else(|| focus(self.text_box_focus))
+            .or_else(|| self.selected_rectangle().map(|(rectangle, _)| rectangle.owner))
+            .or_else(|| {
+                if !self.has_box_selection() {
+                    return None;
+                }
+                match self.box_selection.as_ref()?.2.as_slice() {
+                    [(owner, _)] => Some(*owner),
+                    _ => None,
+                }
+            })
+            .or_else(|| self.cell_focus.map(|cell| {
+                let table = cell.caret.paragraph.table;
+                BodyObjectAddress { anchor: table.anchor, control: table.control }
+            }))
+    }
+
+    /// 캡션 넣기 (Ctrl+N,C) on the chosen object or the table holding the caret: a caption under
+    /// it reading Hangul's default, 표, 그림 or 수식 by the object's 번호 종류 and its number.
+    pub(crate) fn insert_caption(&mut self) -> Result<(), DocumentError> {
+        let object = self.caption_target().ok_or(DocumentError::Unsupported)?;
+        let version = self.editor.create_object_caption(self.version, object, "")?;
         self.cancel_pending_input();
         self.box_selection = None;
-        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
-        self.show_notice("표 아래에 캡션을 넣었습니다.");
+        self.clear_pointer_object_focus();
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: object.anchor, byte: 0 } }));
+        self.show_notice("개체 아래에 캡션을 넣었습니다.");
         Ok(())
     }
 

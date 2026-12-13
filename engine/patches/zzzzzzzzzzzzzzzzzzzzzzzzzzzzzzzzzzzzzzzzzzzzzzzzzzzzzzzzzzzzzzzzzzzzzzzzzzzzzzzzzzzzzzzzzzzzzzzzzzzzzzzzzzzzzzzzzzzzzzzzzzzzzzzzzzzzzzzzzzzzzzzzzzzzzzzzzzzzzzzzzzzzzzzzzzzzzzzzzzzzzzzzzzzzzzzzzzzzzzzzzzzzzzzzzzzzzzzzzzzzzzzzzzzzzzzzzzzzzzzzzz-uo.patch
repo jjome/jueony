@@ -1,0 +1,489 @@
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1852,6 +1852,113 @@
+         );
+     }
+ 
++    /// 개체에 캡션을 붙인 뒤: 캡션 문단의 줄을 캡션 폭(위·아래 캡션은 개체 폭)으로 다시
++    /// 나누고, 글자처럼 취급한 개체면 그 개체를 품은 본문 문단의 줄을 다시 계산해 뒤 문단의
++    /// 세로 위치를 잇는다. 한컴은 개체·간격·캡션을 한 상자로 줄에 세운다(12-14 실측: 그림
++    /// 3000 + 850 + 캡션 1000 = 줄 높이 4850, 폭 2080 수식의 "수식 1" 은 두 줄로 나뉨).
++    pub fn reflow_object_host_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        control_idx: usize,
++    ) -> Result<(), HwpError> {
++        use crate::model::shape::{Caption, CaptionDirection, CommonObjAttr};
++        fn slot(control: &mut Control) -> Option<(&CommonObjAttr, &mut Option<Caption>)> {
++            match control {
++                Control::Picture(p) => Some((&p.common, &mut p.caption)),
++                Control::Equation(e) => Some((&e.common, &mut e.caption)),
++                Control::Table(t) => Some((&t.common, &mut t.caption)),
++                Control::Shape(shape) => match shape.as_mut() {
++                    ShapeObject::Group(g) => Some((&g.common, &mut g.caption)),
++                    ShapeObject::Picture(p) => Some((&p.common, &mut p.caption)),
++                    ShapeObject::Line(s) => Some((&s.common, &mut s.drawing.caption)),
++                    ShapeObject::Rectangle(s) => Some((&s.common, &mut s.drawing.caption)),
++                    ShapeObject::Ellipse(s) => Some((&s.common, &mut s.drawing.caption)),
++                    ShapeObject::Arc(s) => Some((&s.common, &mut s.drawing.caption)),
++                    ShapeObject::Polygon(s) => Some((&s.common, &mut s.drawing.caption)),
++                    ShapeObject::Curve(s) => Some((&s.common, &mut s.drawing.caption)),
++                    ShapeObject::Chart(c) => Some((&c.common, &mut c.caption)),
++                    ShapeObject::Ole(o) => Some((&o.common, &mut o.caption)),
++                },
++                _ => None,
++            }
++        }
++        let styles = self.styles.for_section(section_idx);
++        let dpi = self.dpi;
++        let control = self
++            .document
++            .sections
++            .get_mut(section_idx)
++            .and_then(|section| section.paragraphs.get_mut(para_idx))
++            .and_then(|para| para.controls.get_mut(control_idx))
++            .ok_or_else(|| {
++                HwpError::RenderError(format!(
++                    "개체 {section_idx}/{para_idx}/{control_idx} 범위 초과"
++                ))
++            })?;
++        let is_table = matches!(control, Control::Table(_));
++        let (common, caption) = slot(control).ok_or_else(|| {
++            HwpError::RenderError("캡션을 둘 수 없는 개체".to_string())
++        })?;
++        // 표는 캡션을 따로 배치하므로 본문 줄은 그대로 둔다.
++        let inline = common.treat_as_char && !is_table;
++        let object_width = common.width;
++        if let Some(caption) = caption.as_mut() {
++            let width = match caption.direction {
++                CaptionDirection::Left | CaptionDirection::Right => caption.width,
++                // 한컴은 좁은 개체의 캡션도 1440(약 5 mm)보다 좁게 나누지 않는다
++                // (12-14 실측: 폭 975 수식의 "수식 2" 가 폭 1440 세 줄).
++                CaptionDirection::Top | CaptionDirection::Bottom => object_width.max(1440),
++            };
++            let width_px = crate::renderer::hwpunit_to_px(width as i32, dpi);
++            for para in &mut caption.paragraphs {
++                let para_style = styles.para_styles.get(para.para_shape_id as usize);
++                reflow_line_segs(
++                    para,
++                    ParagraphBox::body_for_style(width_px, para_style, dpi),
++                    &styles,
++                    dpi,
++                );
++            }
++        }
++        if inline {
++            let stored_end = crate::renderer::composer::paragraph_flow_end(
++                &self.document.sections[section_idx].paragraphs[para_idx],
++            );
++            self.reflow_paragraph(section_idx, para_idx);
++            // 캡션 달린 수식이 줄 높이를 정한 줄: 한컴은 기준선을 상자 높이에 수식의 기준선
++            // 비율을 곱한 자리에 둔다(12-14 실측: 4325 × 86% = 3720).
++            let para = &mut self.document.sections[section_idx].paragraphs[para_idx];
++            if let Some(Control::Equation(eq)) = para.controls.get(control_idx) {
++                let box_height = crate::renderer::composer::tac_object_line_height_hwp(
++                    &para.controls[control_idx],
++                );
++                let baseline = eq.baseline;
++                if let Some(box_height) = box_height.filter(|_| eq.caption.is_some() && baseline > 0) {
++                    for seg in para.line_segs.iter_mut().filter(|seg| seg.line_height == box_height) {
++                        seg.baseline_distance =
++                            (box_height.saturating_mul(i32::from(baseline)) + 50).saturating_div(100);
++                    }
++                }
++            }
++            let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
++            crate::renderer::composer::recalculate_section_vpos(
++                &mut self.document.sections[section_idx].paragraphs,
++                para_idx,
++                None,
++                stored_end,
++                &self.styles,
++                self.dpi,
++                doc_hwp3_layout,
++            );
++        }
++        self.document.sections[section_idx].raw_stream = None;
++        self.recompose_section(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(())
++    }
++
+     /// 표 셀 내부 문단에 텍스트 삽입 (네이티브)
+     pub fn insert_text_in_cell_native(
+         &mut self,
+diff --git a/src/model/control.rs b/src/model/control.rs
+--- a/src/model/control.rs
++++ b/src/model/control.rs
+@@ -162,6 +162,9 @@
+     /// 계약은 Table::raw_ctrl_seal 과 동일 (`model::raw_provenance` 참조).
+     #[serde(skip)]
+     pub raw_ctrl_seal: Option<[u8; 32]>,
++    /// 캡션 — 한컴 저장본은 HWP 에서 CTRL_HEADER 아래 EQEDIT 앞의 LIST_HEADER 묶음,
++    /// HWPX 에서 `hp:equation` 안의 `hp:caption` 으로 둔다.
++    pub caption: Option<super::shape::Caption>,
+ }
+ 
+ /// 자동 번호 ('atno' 컨트롤, HWP 스펙 표 144)
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -935,6 +935,19 @@
+         ..Default::default()
+     };
+ 
++    // 캡션: 한컴은 EQEDIT 앞에 표·그림과 같은 LIST_HEADER 와 캡션 문단을 둔다.
++    let direct_level = child_records.iter().map(|r| r.level).min();
++    let eqedit_idx = child_records
++        .iter()
++        .position(|r| r.tag_id == tags::HWPTAG_EQEDIT && Some(r.level) == direct_level)
++        .unwrap_or(child_records.len());
++    if let Some(start) = child_records[..eqedit_idx]
++        .iter()
++        .position(|r| r.tag_id == tags::HWPTAG_LIST_HEADER)
++    {
++        equation.caption = Some(parse_caption(&child_records[start..eqedit_idx]));
++    }
++
+     // HWPTAG_EQEDIT 자식 레코드 탐색
+     if let Some(eq_rec) = child_records
+         .iter()
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -6974,6 +6974,7 @@
+ 
+     let mut script = String::new();
+     let mut in_script = false;
++    let mut caption = None;
+ 
+     let mut buf = Vec::new();
+     loop {
+@@ -6994,6 +6995,9 @@
+                     b"script" => {
+                         in_script = true;
+                     }
++                    b"caption" => {
++                        caption = Some(parse_caption(ce, reader)?);
++                    }
+                     // 수식 설명 (#1392) — 미적재 시 roundtrip 에서 소실
+                     b"shapeComment" => {
+                         common.description = read_dutmal_text(reader, b"shapeComment")?;
+@@ -7064,6 +7068,7 @@
+         version_info,
+         raw_ctrl_data: Vec::new(),
+         raw_ctrl_seal: None,
++        caption,
+     };
+     Ok(Control::Equation(Box::new(equation)))
+ }
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -1385,6 +1385,10 @@
+                 // 그림 캡션 처리
+                 assign_caption_auto_numbers(&mut pic.caption, counters, counter_index);
+             }
++            Control::Equation(eq) => {
++                // 수식 캡션 처리
++                assign_caption_auto_numbers(&mut eq.caption, counters, counter_index);
++            }
+             Control::Shape(shape) => {
+                 use crate::model::shape::ShapeObject;
+ 
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -2808,15 +2808,53 @@
+         .fold(0.0, f64::max)
+ }
+ 
++/// 글자처럼 취급한 그림·수식의 위/아래 캡션이 줄에 더하는 높이(간격 + 캡션 문단).
++/// 한컴은 개체·간격·캡션을 한 상자로 줄에 세운다(12-14 캡션 넣기 실측).
++fn tac_caption_extra_hwp(caption: &Option<crate::model::shape::Caption>) -> i32 {
++    use crate::model::shape::CaptionDirection;
++    let Some(cap) = caption else {
++        return 0;
++    };
++    if !matches!(cap.direction, CaptionDirection::Top | CaptionDirection::Bottom)
++        || cap.paragraphs.is_empty()
++    {
++        return 0;
++    }
++    const DPI: f64 = 96.0;
++    let caption_h = crate::renderer::composer::caption_height_px(caption, DPI);
++    if caption_h <= 0.0 {
++        return 0;
++    }
++    i32::from(cap.spacing).max(0) + px_to_hwpunit(caption_h, DPI)
++}
++
++/// 글자처럼 취급한 수식이 줄에 주는 기준선 거리. 캡션이 있으면 한컴은 상자(수식 + 간격 +
++/// 캡션) 높이에 수식의 기준선 비율(`baseline`, %)을 곱한다(12-14 실측: 4325 × 86% = 3720).
++fn tac_equation_baseline_hwp(equation: &crate::model::control::Equation) -> i32 {
++    let extra = tac_caption_extra_hwp(&equation.caption);
++    if extra == 0 {
++        return crate::renderer::equation::flow_metrics_hwp(equation).2;
++    }
++    ((crate::renderer::equation::flow_height_hwp(equation) as i32 + extra)
++        .saturating_mul(i32::from(equation.baseline))
++        + 50)
++        .saturating_div(100)
++}
++
++/// 글자처럼 취급한 개체가 줄에 세우는 상자 높이(캡션 포함).
++pub(crate) fn tac_object_line_height_hwp(control: &Control) -> Option<i32> {
++    inline_control_size_hwp(control).map(|(_, height)| height)
++}
++
+ fn inline_control_line_height_hwp(para: &Paragraph) -> Option<i32> {
+     para.controls
+         .iter()
+         .filter_map(|ctrl| match ctrl {
+-            Control::Picture(pic) if pic.common.treat_as_char => Some(pic.common.height as i32),
++            Control::Picture(pic) if pic.common.treat_as_char => Some(pic.common.height as i32 + tac_caption_extra_hwp(&pic.caption)),
+             Control::Shape(shape) if shape.common().treat_as_char => Some(shape.flow_height_hu()),
+             Control::Table(table) if table.common.treat_as_char => Some(table.common.height as i32),
+             Control::Equation(eq) if eq.common.treat_as_char => {
+-                Some(crate::renderer::equation::flow_height_hwp(eq) as i32)
++                Some(crate::renderer::equation::flow_height_hwp(eq) as i32 + tac_caption_extra_hwp(&eq.caption))
+             }
+             Control::Form(form) if form.common.treat_as_char => Some(form.height as i32),
+             _ => None,
+@@ -2828,7 +2866,7 @@
+ fn inline_control_size_hwp(ctrl: &Control) -> Option<(i32, i32)> {
+     let (width, height) = match ctrl {
+         Control::Picture(pic) if pic.common.treat_as_char => {
+-            (pic.common.width as i32, pic.common.height as i32)
++            (pic.common.width as i32, pic.common.height as i32 + tac_caption_extra_hwp(&pic.caption))
+         }
+         Control::Shape(shape) if shape.common().treat_as_char => (
+             (shape.common().width as i32).max(shape.shape_attr().current_width as i32),
+@@ -2841,7 +2879,7 @@
+         }
+         Control::Equation(eq) if eq.common.treat_as_char => (
+             crate::renderer::equation::flow_width_hwp(eq) as i32,
+-            crate::renderer::equation::flow_height_hwp(eq) as i32,
++            crate::renderer::equation::flow_height_hwp(eq) as i32 + tac_caption_extra_hwp(&eq.caption),
+         ),
+         Control::Form(form) if form.common.treat_as_char => (form.width as i32, form.height as i32),
+         _ => return None,
+@@ -2928,7 +2966,7 @@
+             let (width_hwp, height_hwp) = inline_control_size_hwp(control)?;
+             let baseline_distance_hwp = match control {
+                 Control::Equation(equation) if equation.baseline > 0 => {
+-                    Some(crate::renderer::equation::flow_metrics_hwp(equation).2)
++                    Some(tac_equation_baseline_hwp(equation))
+                 }
+                 _ => None,
+             };
+@@ -3503,11 +3541,11 @@
+                 .filter_map(|control| match control {
+                     Control::Equation(equation)
+                         if equation.common.treat_as_char
+-                            && crate::renderer::equation::flow_height_hwp(equation) as i32
++                            && (crate::renderer::equation::flow_height_hwp(equation) as i32 + tac_caption_extra_hwp(&equation.caption))
+                                 == height_hwp
+                             && equation.baseline > 0 =>
+                     {
+-                        Some(crate::renderer::equation::flow_metrics_hwp(equation).2)
++                        Some(tac_equation_baseline_hwp(equation))
+                     }
+                     _ => None,
+                 })
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -4650,6 +4650,7 @@
+ pub use line_breaking::set_custom_line_break_forbidden;
+ pub(crate) use line_breaking::{
+     control_is_width_neutral_marker, frame_metrics_for_line, stored_lines_break_custom_rule, text_word_ranges,
++    tac_object_line_height_hwp,
+ };
+ pub mod lineseg_compare;
+ 
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -1814,6 +1814,79 @@
+ /// 이런 줄에서 개체를 줄 상단에 붙이는 동작과 같은 답이다.
+ ///
+ /// 좌/우 캡션은 폭을 늘릴 뿐 높이를 늘리지 않으므로 세로 방향(Top/Bottom)만 센다.
++impl LayoutEngine {
++    /// 글자처럼 취급한 수식의 위/아래 캡션을 그리고 수식을 놓을 y 를 돌려준다.
++    /// 그림과 같이 상자(수식 + 간격 + 캡션)의 바닥을 줄 기준선에 둔다(12-14 한글 2024
++    /// 캡션 넣기 실측: 수식 캡션도 그림 캡션처럼 개체 아래에 개체 폭으로 선다).
++    #[allow(clippy::too_many_arguments)]
++    fn place_tac_equation_caption(
++        &self,
++        tree: &mut PageLayoutContext,
++        node: &mut RenderNode,
++        eq: &crate::model::control::Equation,
++        styles: &ResolvedStyleSet,
++        x: f64,
++        width: f64,
++        line_y: f64,
++        baseline: f64,
++        eq_y: f64,
++        eq_h: f64,
++        cell_ctx: Option<&CellContext>,
++        owner: (usize, usize, usize),
++    ) -> f64 {
++        let Some(caption) = eq.caption.as_ref().filter(|caption| {
++            matches!(caption.direction, CaptionDirection::Top | CaptionDirection::Bottom)
++                && !caption.paragraphs.is_empty()
++        }) else {
++            return eq_y;
++        };
++        let caption_h = crate::renderer::composer::caption_height_px(&eq.caption, self.dpi);
++        if caption_h <= 0.0 {
++            return eq_y;
++        }
++        let spacing = hwpunit_to_px(i32::from(caption.spacing), self.dpi);
++        let box_top = (line_y + baseline - (eq_h + spacing + caption_h)).max(line_y);
++        let (eq_y, caption_y) = match caption.direction {
++            CaptionDirection::Top => (box_top + caption_h + spacing, box_top),
++            _ => (box_top, box_top + eq_h + spacing),
++        };
++        let Ok(mut counter) = self.auto_counter.try_borrow_mut() else {
++            return eq_y;
++        };
++        let area = LayoutRect {
++            x,
++            y: caption_y,
++            width,
++            height: 0.0,
++        };
++        let caption_owner = if cell_ctx.is_none() {
++            CaptionOwner::new(
++                Some(owner.0),
++                Some(owner.1),
++                Some(owner.2),
++                CaptionControlKind::Shape,
++            )
++        } else {
++            None
++        };
++        self.layout_caption(
++            tree,
++            node,
++            caption,
++            styles,
++            &area,
++            x,
++            width,
++            caption_y,
++            &mut counter,
++            &[],
++            cell_ctx.cloned(),
++            caption_owner,
++        );
++        eq_y
++    }
++}
++
+ fn tac_object_box_height_px(object_h: f64, caption: &Option<Caption>, dpi: f64) -> f64 {
+     let Some(cap) = caption else {
+         return object_h;
+@@ -4641,6 +4714,20 @@
+                     } else {
+                         row_y + baseline - eq_baseline
+                     };
++                    let eq_y = self.place_tac_equation_caption(
++                        tree,
++                        line_node,
++                        eq,
++                        styles,
++                        inline_x,
++                        tac_w,
++                        row_y,
++                        baseline,
++                        eq_y,
++                        eq_h,
++                        cell_ctx.as_ref(),
++                        (section_index, para_index, tac_ci),
++                    );
+                     let (eq_cell_idx, eq_cell_para_idx) = if let Some(ref ctx) = cell_ctx {
+                         (
+                             ctx.path.first().map(|e| e.cell_index),
+@@ -8749,6 +8836,20 @@
+                             } else {
+                                 (y + baseline - eq_baseline).max(y)
+                             };
++                            let eq_y = self.place_tac_equation_caption(
++                                tree,
++                                line_node,
++                                eq,
++                                styles,
++                                x,
++                                tac_w,
++                                y,
++                                baseline,
++                                eq_y,
++                                eq_h,
++                                cell_ctx.as_ref(),
++                                (section_index, para_index, tac_ci),
++                            );
+                             let (eq_cell_idx, eq_cell_para_idx) = if let Some(ref ctx) = cell_ctx {
+                                 (
+                                     ctx.path.first().map(|e| e.cell_index),
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -2961,8 +2961,15 @@
+     } else {
+         eq.raw_ctrl_data.clone()
+     };
++    // 캡션 존재는 표·그림과 같이 개체 공통 속성 bit 29 에 반영한다.
++    let ctrl_data = apply_caption_attr_bit(&ctrl_data, eq.caption.is_some());
+     records.push(make_ctrl_record(tags::CTRL_EQUATION, level, &ctrl_data));
+ 
++    // 캡션 (EQEDIT 앞, level+1) — 한컴 저장본과 같은 순서.
++    if let Some(ref caption) = eq.caption {
++        serialize_caption(caption, level + 1, records);
++    }
++
+     // HWPTAG_EQEDIT 자식 레코드
+     let mut w = ByteWriter::new();
+     // attr: u32
+diff --git a/src/serializer/hwpx/context.rs b/src/serializer/hwpx/context.rs
+--- a/src/serializer/hwpx/context.rs
++++ b/src/serializer/hwpx/context.rs
+@@ -595,6 +595,11 @@
+                 register_border_fills_in_paragraphs(ctx, &caption.paragraphs, depth + 1);
+             }
+         }
++        Control::Equation(eq) => {
++            if let Some(caption) = &eq.caption {
++                register_border_fills_in_paragraphs(ctx, &caption.paragraphs, depth + 1);
++            }
++        }
+         Control::Header(h) => {
+             register_border_fills_in_paragraphs(ctx, &h.paragraphs, depth + 1);
+         }
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -2516,7 +2516,18 @@
+             out.push_str("</hp:indexmark></hp:ctrl>");
+         }
+         Control::Equation(eq) => {
+-            out.push_str(&render_equation(eq));
++            let mut xml = render_equation(eq);
++            // 캡션은 표·그림과 같은 `hp:caption` 으로 수식 요소 안 끝에 둔다.
++            if let Some(caption) = &eq.caption {
++                match writer_to_string(|w| table::write_caption(w, caption, ctx)) {
++                    Ok(caption_xml) => {
++                        let end = xml.len() - "</hp:equation>".len();
++                        xml.insert_str(end, &caption_xml);
++                    }
++                    Err(e) => eprintln!("[hwpx] Equation 캡션 직렬화 실패: {e}"),
++                }
++            }
++            out.push_str(&xml);
+         }
+         Control::Table(tbl) => match writer_to_string(|w| table::write_table(w, tbl, ctx)) {
+             Ok(xml) => out.push_str(&xml),

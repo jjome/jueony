@@ -6,6 +6,8 @@ mod hyperlinks;
 mod document_link;
 mod new_number;
 pub(crate) mod control_codes;
+mod character_conversion;
+mod character_replacement;
 mod bookmarks;
 mod cell_geometry;
 mod cell_view;
@@ -356,6 +358,8 @@ impl EngineDocument {
             DocumentEdit::RemoveRuby { at } => self.remove_ruby(at),
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),
+            DocumentEdit::ConvertCharacters { start, end, conversion } => self.convert_characters(start, end, conversion),
+            DocumentEdit::ReplaceCharacters { replacements } => self.replace_characters(replacements),
             DocumentEdit::SetObjectLock { object, locked } => self.set_object_lock(object, locked),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, &crate::TableDelimiter::Tab, false),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, &crate::TableDelimiter::Tab),

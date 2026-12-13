@@ -725,6 +725,101 @@ impl Preview {
         Ok((before.saturating_sub(after), after))
     }
 
+    /// The body block 글자 바꾸기 works on (Hangul runs it only on a block).
+    pub(crate) fn character_conversion_span(&self) -> Option<(TextPosition, TextPosition)> {
+        self.text_table_selection()
+    }
+
+    /// 글자 바꾸기 over the body block. The block stays selected over the changed characters, whose
+    /// UTF-8 length may change. Ok(false) when nothing in it changes.
+    pub(crate) fn convert_selected_characters(&mut self, conversion: jueony_editor_native::CharacterConversion) -> Result<bool, DocumentError> {
+        let (start, end) = self.character_conversion_span().ok_or(DocumentError::InvalidRange)?;
+        let version = self.text_snapshot()?.version;
+        let scalars = |position: TextPosition| -> Result<usize, DocumentError> {
+            let text = self.editor.paragraph(version, position.paragraph)?;
+            text.get(..position.byte).map(|prefix| prefix.chars().count()).ok_or(DocumentError::InvalidRange)
+        };
+        let (start_chars, end_chars) = (scalars(start)?, scalars(end)?);
+        let backward = self.selection.anchor() == Some(end);
+        let updated = self.editor.convert_characters(version, start, end, conversion)?;
+        if updated == version {
+            return Ok(false);
+        }
+        let byte_at = |editor: &Jueony, position: TextPosition, chars: usize| -> Result<(TextPosition, String), DocumentError> {
+            let text = editor.paragraph(updated, position.paragraph)?.to_owned();
+            let byte = text.char_indices().nth(chars).map_or(text.len(), |(byte, _)| byte);
+            Ok((TextPosition { byte, ..position }, text))
+        };
+        let (start, start_text) = byte_at(&self.editor, start, start_chars)?;
+        let (end, end_text) = byte_at(&self.editor, end, end_chars)?;
+        self.cancel_pending_input();
+        let (caret, anchor) = if backward { ((start, start_text), (end, end_text)) } else { ((end, end_text), (start, start_text)) };
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: caret.0 }));
+        if let Ok(selection) = BodySelection::between_paragraphs(caret.0, &caret.1, anchor.0, &anchor.1) {
+            self.selection = selection;
+        }
+        Ok(true)
+    }
+
+    /// 한글로 바꾸기 over the body block: `choose` answers 한글 선택하여 바꾸기 for each Hanja with
+    /// several readings, in text order (None leaves it). The changes are one undo step and the
+    /// block stays over the converted text. Ok(false) when nothing in it changes.
+    pub(crate) fn convert_selected_to_hangul(
+        &mut self, options: crate::hangul_conversion::Options, choose: &mut dyn FnMut(char, &[char]) -> Option<char>,
+    ) -> Result<bool, DocumentError> {
+        let source = self.hangul_conversion_source()?;
+        let planned = source.plan(options, choose);
+        self.apply_hangul_conversion(&source, planned)
+    }
+
+    /// The body block 한글로 바꾸기 reads: each paragraph's text, the part in the block and where
+    /// controls sit. Taken before any dialog opens, so no borrow is held while one runs.
+    pub(crate) fn hangul_conversion_source(&self) -> Result<HangulConversionSource, DocumentError> {
+        let (start, end) = self.character_conversion_span().ok_or(DocumentError::InvalidRange)?;
+        if start.paragraph.section != end.paragraph.section {
+            return Err(DocumentError::InvalidRange);
+        }
+        let version = self.text_snapshot()?.version;
+        let marks = self.editor.control_marks(version)?;
+        let mut paragraphs = Vec::new();
+        for index in start.paragraph.index..=end.paragraph.index {
+            let paragraph = Paragraph { section: start.paragraph.section, index };
+            let text = self.editor.paragraph(version, paragraph)?.to_owned();
+            let from = if paragraph == start.paragraph { start.byte } else { 0 };
+            let to = if paragraph == end.paragraph { end.byte } else { text.len() };
+            // A control (각주, 누름틀 and the like) before a character ends a Hanja word there.
+            let breaks = marks.iter().filter(|(at, _)| at.paragraph == paragraph).map(|(at, _)| at.byte).collect();
+            paragraphs.push((paragraph, text, from..to, breaks));
+        }
+        Ok(HangulConversionSource { version, start, end, backward: self.selection.anchor() == Some(end), paragraphs })
+    }
+
+    /// Applies what [`HangulConversionSource::plan`] chose, when the document is still that version.
+    pub(crate) fn apply_hangul_conversion(
+        &mut self, source: &HangulConversionSource,
+        (replacements, end_byte): (Vec<jueony_editor_native::CharacterReplacement>, usize),
+    ) -> Result<bool, DocumentError> {
+        if replacements.is_empty() {
+            return Ok(false);
+        }
+        let version = source.version;
+        let updated = self.editor.replace_characters(version, &replacements)?;
+        if updated == version {
+            return Ok(false);
+        }
+        let start = source.start;
+        let end = TextPosition { byte: end_byte, ..source.end };
+        let start_text = self.editor.paragraph(updated, start.paragraph)?.to_owned();
+        let end_text = self.editor.paragraph(updated, end.paragraph)?.to_owned();
+        self.cancel_pending_input();
+        let (caret, anchor) = if source.backward { ((start, start_text), (end, end_text)) } else { ((end, end_text), (start, start_text)) };
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: caret.0 }));
+        if let Ok(selection) = BodySelection::between_paragraphs(caret.0, &caret.1, anchor.0, &anchor.1) {
+            self.selection = selection;
+        }
+        Ok(true)
+    }
+
     /// The selected body text within one paragraph, for 하이퍼링크's 표시할 문자열.
     pub(crate) fn selected_body_text(&self) -> Option<String> {
         if self.cell_focus.is_some() || self.active_cell_view().is_some() {
@@ -1333,6 +1428,84 @@ mod proof_mark_tests {
     }
 }
 
+/// The body block as 한글로 바꾸기 found it: each paragraph, its text, the part in the block and
+/// the byte offsets with a control just before them.
+pub(crate) struct HangulConversionSource {
+    version: DocumentVersion,
+    start: TextPosition,
+    end: TextPosition,
+    backward: bool,
+    paragraphs: Vec<(Paragraph, String, std::ops::Range<usize>, Vec<usize>)>,
+}
+
+impl HangulConversionSource {
+    /// The replacements and where the block's end moves, asking `choose` in text order.
+    pub(crate) fn plan(
+        &self, options: crate::hangul_conversion::Options, choose: &mut dyn FnMut(char, &[char]) -> Option<char>,
+    ) -> (Vec<jueony_editor_native::CharacterReplacement>, usize) {
+        let mut replacements = Vec::new();
+        let mut end_byte = self.end.byte;
+        for (paragraph, text, range, breaks) in &self.paragraphs {
+            for (bytes, new) in crate::hangul_conversion::plan(text, range.clone(), breaks, options, choose) {
+                if *paragraph == self.end.paragraph {
+                    end_byte = end_byte + new.len() - bytes.len();
+                }
+                replacements.push(jueony_editor_native::CharacterReplacement { range: TextRange { paragraph: *paragraph, bytes }, text: new });
+            }
+        }
+        (replacements, end_byte)
+    }
+}
+
+#[cfg(test)]
+mod hangul_conversion_tests {
+    use super::*;
+    use crate::hangul_conversion::Options;
+
+    /// 한글로 바꾸기 through the preview on the fixture Hangul 2024 converted on 12-14: paragraph n
+    /// with 표시 방식 한글 or 漢字(한글), 金 answered with its first reading (금) and 李 cancelled.
+    /// Jueony asks for the same Hanja, writes the same text, keeps the block over it, and one
+    /// 되돌리기 brings each paragraph back.
+    #[test]
+    fn the_block_converts_as_hangul_did_and_undoes_at_once() {
+        let scratch = tempfile::tempdir().unwrap();
+        let file = scratch.path().join("hanja.hwpx");
+        std::fs::write(&file, include_bytes!("../../tests/fixtures/hanja-hangul-source.hwpx")).unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(file).unwrap();
+        let mut hangul = jueony_editor_native::open();
+        let theirs = hangul.open_document(include_bytes!("../../tests/fixtures/hanja-hangul-hangul.hwpx")).unwrap();
+        let forms = [false, true, true, false, true, false, true, false, true];
+        for (index, &bracket) in forms.iter().enumerate() {
+            let paragraph = Paragraph { section: 0, index: index + 1 };
+            let before = preview.editor.paragraph(preview.version, paragraph).unwrap().to_owned();
+            preview.select_found_range(&TextRange { paragraph, bytes: 0..before.len() });
+            let mut asked = Vec::new();
+            let mut choose = |hanja: char, readings: &[char]| {
+                asked.push(hanja);
+                (hanja == '金').then(|| readings[0])
+            };
+            let converted = preview.convert_selected_to_hangul(Options { bracket, ..Options::DEFAULT }, &mut choose);
+            assert_eq!(converted, Ok(true), "paragraph {}", index + 1);
+            let want = hangul.paragraph(theirs, paragraph).unwrap();
+            assert_eq!(preview.editor.paragraph(preview.version, paragraph).unwrap(), want, "paragraph {}", index + 1);
+            if index + 1 >= 7 && index + 1 <= 8 {
+                assert_eq!(asked, ['金', '李', '金']);
+            } else {
+                assert!(asked.is_empty(), "paragraph {}: {asked:?}", index + 1);
+            }
+            assert_eq!(preview.character_conversion_span().map(|(start, end)| (start.byte, end.byte)), Some((0, want.len())));
+            preview.restore_history(false);
+            assert_eq!(preview.editor.paragraph(preview.version, paragraph).unwrap(), before, "paragraph {}", index + 1);
+            preview.restore_history(true);
+            assert_eq!(preview.editor.paragraph(preview.version, paragraph).unwrap(), want);
+        }
+        // Without a Hanja in the block nothing changes.
+        let paragraph = Paragraph { section: 0, index: 1 };
+        preview.select_found_range(&TextRange { paragraph, bytes: 0..6 });
+        assert_eq!(preview.convert_selected_to_hangul(Options::DEFAULT, &mut |_, _| None), Ok(false));
+    }
+}
 
 /// One line of a made 차례: the title indented by level, a tab, and the page.
 pub(crate) fn contents_line(level: u8, text: &str, page: u32) -> String {

@@ -43,6 +43,9 @@ mod new_number_dialog;
 mod table_conversion_dialog;
 mod section_settings_dialog;
 mod control_codes_dialog;
+mod character_conversion_dialog;
+mod hangul_conversion;
+mod hangul_conversion_dialog;
 mod hanja;
 mod hanja_dialog;
 mod equation_editor;
@@ -191,6 +194,8 @@ mod print_sink;
 mod print_workflow;
 #[cfg(windows)]
 mod profile_directory;
+#[cfg(windows)]
+mod quick_bookmarks;
 #[cfg(windows)]
 mod recent_documents;
 #[cfg(windows)]

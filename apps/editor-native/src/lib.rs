@@ -213,4 +213,4 @@ pub use model::{BulletChoice, NumberingChoice, ParagraphListChange, ParagraphLis
 pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use model::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
-pub use contracts::{CellPadding, TableDelimiter, TablePageBreak, TablePagination};
+pub use contracts::{CellPadding, CharacterConversion, CharacterReplacement, TableDelimiter, TablePageBreak, TablePagination};

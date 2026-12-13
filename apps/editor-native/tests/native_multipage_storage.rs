@@ -187,8 +187,10 @@ fn g070_terminal_paragraph_survives_native_save_reopen_and_undo() {
         let before = app.open_file(original.clone()).unwrap();
         let original_layout = document_structure(&app, before);
         assert_eq!(original_layout.len(), 2);
-        assert!(original_layout[0].tables.is_empty());
-        assert_eq!(original_layout[1].tables.len(), 1);
+        // The 나누지 않음 table, taller than the body with 쪽 영역 안으로 제한 off, stands whole at its
+        // anchor on page 1 as in Hangul 2024 (12-14); the empty end paragraph opens page 2.
+        assert_eq!(original_layout[0].tables.len(), 1);
+        assert!(original_layout[1].tables.is_empty());
         assert_eq!(app.paragraph(before, tail).unwrap(), "");
 
         let edited = app.replace_text(ReplaceText {

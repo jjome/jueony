@@ -199,6 +199,21 @@ impl Preview {
         Some(destination)
     }
 
+    /// 쉬운 책갈피 표시: 보이는 쪽에서 기억한 문단(본문·표 셀)이 시작하는 자리(x, y, 높이, 쪽 DIP)와
+    /// 그 칸의 숫자. 문서에 없는 문단은 뺀다.
+    pub(crate) fn quick_mark_rects(&self, places: &[(DocumentSourceLocation, char)]) -> Vec<([f32; 3], char)> {
+        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
+        places.iter().filter_map(|&(place, digit)| {
+            let rect = match place {
+                DocumentSourceLocation::Body(paragraph) => self.editor.caret_rect(self.version, TextPosition { paragraph, byte: 0 }).ok()?,
+                DocumentSourceLocation::Cell(paragraph) => {
+                    self.editor.cell_caret_rect(self.version, CellTextPosition { paragraph, byte: 0 }).ok()?
+                }
+            };
+            (rect.page_index == shown).then(|| ([rect.x as f32, rect.y as f32, rect.height as f32], digit))
+        }).collect()
+    }
+
     /// 판 `since` 뒤의 본문·셀 글자 변경(커서 위치 이력이 기록한 자리를 옮길 때 쓴다).
     pub(crate) fn text_changes_since(&self, since: DocumentVersion) -> Vec<jueony_editor_native::TextChange> {
         self.editor.text_changes_since(since)

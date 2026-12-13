@@ -1161,6 +1161,14 @@ impl Jueony {
         self.host.create_table_caption(version, table, text)
     }
 
+    /// 캡션 넣기 on a body table, picture, equation or drawn shape that has none; an empty
+    /// `text` takes Hangul's default by the object's 번호 종류.
+    pub fn create_object_caption(
+        &mut self, version: DocumentVersion, object: BodyObjectAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_object_caption(version, object, text)
+    }
+
     pub fn join_paragraphs(&mut self, version: DocumentVersion, first: Paragraph) -> Result<EditReceipt, DocumentError> {
         self.host.join_paragraphs(version, first)
     }
@@ -1567,6 +1575,21 @@ impl Jueony {
         &mut self, version: DocumentVersion, range: Option<(TextPosition, TextPosition)>, kinds: u8,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.remove_control_codes(version, range, kinds)
+    }
+
+    /// 글자 바꾸기 (대문자/소문자, 전각/반각, 일어) between two body positions of one section.
+    pub fn convert_characters(
+        &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition, conversion: crate::CharacterConversion,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.convert_characters(version, start, end, conversion)
+    }
+
+    /// 한글로 바꾸기: replaces body characters as one undo step, each new text taking the shape
+    /// of what it replaces (or of the character before an insertion).
+    pub fn replace_characters(
+        &mut self, version: DocumentVersion, replacements: &[crate::CharacterReplacement],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_characters(version, replacements)
     }
 
     /// 개체 선택's 지우기: removes the body objects at `objects` (pictures, drawings, text boxes,
@@ -4375,4 +4398,45 @@ pub struct HwpSumCopyApproval {
 impl HwpSumCopyApproval {
     pub fn stored(&self) -> &str { self.copy.stored() }
     pub fn calculated(&self) -> &str { self.copy.calculated() }
+}
+
+#[cfg(test)]
+mod object_caption_tests {
+    use crate::DocumentFormat;
+
+    /// Hangul 2024 (12-14, COM): 캡션 넣기 on a chosen picture or equation puts "그림 n" or
+    /// "수식 n" under it (fixture `hangul-object-captions-before` is Hangul's document before the
+    /// captions). Each caption is one edit that one undo takes back and one redo puts again, in
+    /// both formats, and an object takes one caption.
+    #[test]
+    fn a_picture_and_an_equation_take_a_caption_each_with_one_undo() {
+        let hwp: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/rhwp-wrap/tests/fixtures/hangul-object-captions-before.hwp"));
+        let hwpx: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/rhwp-wrap/tests/fixtures/hangul-object-captions-before.hwpx"));
+        for (format, fixture) in [(DocumentFormat::Hwp, hwp), (DocumentFormat::Hwpx, hwpx)] {
+            let mut editor = crate::open();
+            let version = editor.open_document(fixture).unwrap();
+            let words = |editor: &crate::Jueony, version| -> String {
+                editor.page_layout(version, 0..1).unwrap().pages[0].text.iter().map(|run| run.text.as_str()).collect::<Vec<_>>().join("|")
+            };
+            let page = editor.page_layout(version, 0..1).unwrap().pages.remove(0);
+            let picture = page.pictures[0].owner.expect("a body picture");
+            let equation = page.equations[0].owner;
+            let bare_words = words(&editor, version);
+            assert!(!bare_words.contains("그림"), "{format:?}");
+
+            let pictured = editor.create_object_caption(version, picture, "").unwrap();
+            let pictured_words = words(&editor, pictured);
+            assert!(pictured_words.contains("|그림 |1|"), "{format:?}: {pictured_words}");
+            assert!(editor.create_object_caption(pictured, picture, "").is_err(), "{format:?}: one caption");
+            let both = editor.create_object_caption(pictured, equation, "").unwrap();
+            assert!(words(&editor, both).contains("수식"), "{format:?}: {}", words(&editor, both));
+
+            let undone = editor.undo(both).unwrap();
+            assert_eq!(words(&editor, undone), pictured_words, "{format:?}: one undo takes the equation's caption");
+            let bare = editor.undo(undone).unwrap();
+            assert_eq!(words(&editor, bare), bare_words, "{format:?}: and one more the picture's");
+            let redone = editor.redo(bare).unwrap();
+            assert_eq!(words(&editor, redone), pictured_words, "{format:?}: one redo puts it again");
+        }
+    }
 }

@@ -4657,6 +4657,26 @@ mod tests {
             &crate::TableDelimiter::Spaces, false).map(|_| ()), Ok(()), "one space is not 3칸 이상의 빈칸: a 1 × 1 table");
     }
 
+    /// 표 만들기 taller than a page: Hangul 2024 makes it at once over pages (a 90-row table filled
+    /// two pages, 12-13), and so does Jueony, the saved files keeping both pages.
+    #[test]
+    fn new_body_table_taller_than_a_page_is_made_over_pages_like_hangul() {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let created = editor.insert_table_with_layout(
+            blank, at, 90, 3, PageLength(41_952), None, crate::TablePlacement::default(),
+        ).unwrap();
+        let layout = editor.page_layout(created.version, 0..2).unwrap();
+        assert_eq!(layout.total_pages, 2);
+        assert!(layout.pages.iter().all(|page| page.table_cells.iter().any(|cell| cell.table == created.table)));
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(created.version, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.page_layout(reopened, 0..2).unwrap().pages, layout.pages, "{format:?}");
+        }
+    }
+
     /// 그림 글머리표: the page paints the bullet's stored picture as an owner-less picture (a
     /// paragraph head, never selected), in both of Hangul's files; check and plain bullets add none.
     #[test]

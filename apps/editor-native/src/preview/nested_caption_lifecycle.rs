@@ -240,6 +240,64 @@ mod tests {
         assert!(!only_caption_differs(without, &missing_cell, "아래 설명"));
     }
 
+    /// The isolated fixture with its body (outer) table set as Hangul 2024 makes a Ctrl+N,T table
+    /// (12-13): split at a page edge (`CELL`) with 제목 줄 자동 반복 and no title cell.
+    fn outer_split_like_hangul(seed: &[u8]) -> Vec<u8> {
+        use std::io::{Read, Write};
+        let mut input = zip::ZipArchive::new(std::io::Cursor::new(seed)).unwrap();
+        let mut output = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for index in 0..input.len() {
+            let mut entry = input.by_index(index).unwrap();
+            output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
+                .compression_method(entry.compression())).unwrap();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            if entry.name() == "Contents/section0.xml" {
+                let xml = String::from_utf8(bytes).unwrap();
+                // The body table is the first table of the section.
+                let attributes = r#"pageBreak="NONE" repeatHeader="0""#;
+                assert!(xml.contains(attributes));
+                bytes = xml.replacen(attributes, r#"pageBreak="CELL" repeatHeader="1""#, 1).into_bytes();
+            }
+            output.write_all(&bytes).unwrap();
+        }
+        output.finish().unwrap().into_inner()
+    }
+
+    /// A caption made for a table in a cell of Hangul 2024's Ctrl+N,T table (splits at a page
+    /// edge, 제목 줄 자동 반복 with no title cell, 12-13) is made as in the same table set not to
+    /// split: the same page, read back from the saved file, and the outer table keeps both
+    /// settings, in both formats.
+    #[test]
+    fn nested_caption_is_made_in_a_table_split_like_hanguls_in_both_formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let plain = fixture::isolated_captionless_nested_table();
+        let split = outer_split_like_hangul(&plain);
+        let mut editor = jueony_editor_native::open();
+        for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+            let mut results = Vec::new();
+            for (name, seed) in [("split", &split), ("plain", &plain)] {
+                let seeded = editor.open_document(seed).unwrap();
+                let path = folder.path().join(format!("{name}.{ext}"));
+                std::fs::write(&path, editor.encode_document(seeded, format).unwrap()).unwrap();
+                let version = editor.open_file(path).unwrap();
+                let address = first_nested_cell(&editor, version);
+                let outer = jueony_editor_native::TableAddress { anchor: address.anchor, control: address.path[0].control };
+                let created = editor.create_nested_vertical_caption(version, 0, &address, NestedVerticalCaption::Bottom, "아래 설명")
+                    .unwrap_or_else(|error| panic!("{name} {format:?}: {error:?}"));
+                let reopened = editor.open_document(&editor.encode_document(created, format).unwrap()).unwrap();
+                assert_eq!(editor.inspect_nested_vertical_caption_removal(reopened, 0, &address, NestedVerticalCaption::Bottom).as_deref(),
+                    Ok("아래 설명"), "{name} {format:?}");
+                let pagination = editor.table_pagination(reopened, outer).unwrap();
+                results.push((pagination, editor.page_layout(reopened, 0..1).unwrap()));
+            }
+            let [(split_pagination, split_layout), (plain_pagination, plain_layout)] = results.as_slice() else { unreachable!() };
+            assert_eq!(split_layout, plain_layout, "{format:?}");
+            assert_eq!((split_pagination.page_break, split_pagination.repeat_header), (jueony_editor_native::TablePageBreak::Row, true), "{format:?}");
+            assert_eq!((plain_pagination.page_break, plain_pagination.repeat_header), (jueony_editor_native::TablePageBreak::None, false), "{format:?}");
+        }
+    }
+
     /// Selects the first nested cell through the painted word, as the window does.
     fn open_selected(path: std::path::PathBuf) -> Preview {
         let mut preview = Preview::new().unwrap();

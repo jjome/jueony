@@ -77,13 +77,29 @@ impl EngineDocument {
                 section_index, at.paragraph.paragraph, scalar, rows, columns, &options,
             ).map_err(|_| EditFailed)?;
             let address = placement.address;
+            // Hangul's placement first, then through the engine's table properties so the
+            // section is laid out again with the placement and the split setting: a table taller
+            // than a page is cut as it will be after any later edit or reopening (directly
+            // changed fields keep the layout made without them).
+            let attrs = match core.document_mut().sections.get_mut(section_index)
+                .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
+                .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+            {
+                Some(Control::Table(made)) => {
+                    place_like_hangul(made);
+                    (made.attr, made.common.attr)
+                }
+                _ => return Err(EditFailed),
+            };
+            core.set_table_properties_native(section_index, address.anchor.paragraph, address.control,
+                r#"{"pageBreak":2,"repeatHeader":true}"#).map_err(|_| EditFailed)?;
             match core.document_mut().sections.get_mut(section_index)
                 .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
                 .and_then(|paragraph| paragraph.controls.get_mut(address.control))
             {
                 Some(Control::Table(made)) => {
                     split_at_page_edge_like_hangul(made);
-                    place_like_hangul(made);
+                    (made.attr, made.common.attr) = attrs;
                 }
                 _ => return Err(EditFailed),
             }
@@ -97,7 +113,7 @@ impl EngineDocument {
             {
                 return Err(EditFailed);
             }
-            if !fits_body(core, address, rows, &lengths, width)? {
+            if !fits_body(core, address, rows, &lengths, width)? && !fits_body_over_pages(core, address, rows, &lengths, width)? {
                 would_change_layout = true;
                 return Err(EditFailed);
             }
@@ -122,6 +138,11 @@ impl EngineDocument {
         }
         let snapshot = self.core.save_snapshot_native();
         let result = self.insert_table_with_width(at, rows, columns, width).and_then(|created| {
+            // A table split over pages is made only as a body table that splits at the page
+            // edge; 글자처럼 취급 and 표 위치 are proven for a table on one page.
+            if (layout.treat_as_char || layout.position.is_some()) && table_pages(&self.core, created.table)? > 1 {
+                return Err(TableCreationError::WouldChangeLayout);
+            }
             self.apply_table_layout(created.table, rows, layout).map(|()| created).map_err(TableCreationError::from)
         });
         if result.is_err() && self.core.restore_snapshot_native(snapshot).is_err() {
@@ -439,6 +460,102 @@ fn fits_body(
     Ok(found)
 }
 
+/// The number of pages a body table is drawn on.
+fn table_pages(core: &DocumentCore, address: TableAddress) -> Result<u32, EditDocumentError> {
+    fn drawn(node: &::rhwp::renderer::render_tree::RenderNode, address: TableAddress) -> bool {
+        if let RenderNodeType::Table(table) = &node.node_type {
+            if table.section_index == Some(address.anchor.section) && table.para_index == Some(address.anchor.paragraph)
+                && table.control_index == Some(address.control) && table.cell_context.is_none()
+            {
+                return true;
+            }
+        }
+        node.children.iter().any(|child| drawn(child, address))
+    }
+    let mut pages = 0;
+    for page in 0..core.page_count() {
+        let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
+        pages += u32::from(drawn(&tree.root, address));
+    }
+    Ok(pages)
+}
+
+/// A new table taller than the body: Hangul 2024's 표 만들기 makes it and splits it over pages
+/// (12-13, a 90-row table after five lines filled two pages as soon as it was made). The new
+/// table splits at the page edge like Hangul's (patch `-ug`), so it is made when every page's
+/// part lies inside the body, with the table's and each cell's width as requested, and every
+/// cell is drawn on some page.
+fn fits_body_over_pages(
+    core: &DocumentCore, address: TableAddress, rows: u16, lengths: &[u32], width: PageLength,
+) -> Result<bool, EditDocumentError> {
+    use super::{intersect_rects, page_rect};
+    use ::rhwp::renderer::render_tree::RenderNode;
+    fn parts<'a>(node: &'a RenderNode, address: TableAddress, clip: crate::Rect, found: &mut Vec<(&'a RenderNode, crate::Rect)>) {
+        if !node.visible || node.editor_only {
+            return;
+        }
+        let mut clip = clip;
+        match &node.node_type {
+            RenderNodeType::Table(table) => {
+                if table.section_index == Some(address.anchor.section) && table.para_index == Some(address.anchor.paragraph)
+                    && table.control_index == Some(address.control) && table.cell_context.is_none()
+                {
+                    found.push((node, clip));
+                }
+                return;
+            }
+            RenderNodeType::Body { clip_rect } => {
+                let Some(bounds) = intersect_rects(clip, page_rect(node.bbox))
+                    .and_then(|body| clip_rect.map_or(Some(body), |inner| intersect_rects(body, page_rect(inner))))
+                else { return };
+                clip = bounds;
+            }
+            RenderNodeType::Header | RenderNodeType::Footer | RenderNodeType::MasterPage
+            | RenderNodeType::FootnoteArea | RenderNodeType::TextBox | RenderNodeType::Group(_) => return,
+            _ => {}
+        }
+        for child in &node.children {
+            parts(child, address, clip, found);
+        }
+    }
+    // One HWPUNIT at the native renderer's 96 DPI is 1/75 DIP.
+    let close = |rendered: f64, expected: u32| (rendered - f64::from(expected) / 75.0).abs() <= 0.02;
+    let inside = |inner: crate::Rect, bounds: crate::Rect| {
+        inner.width > 0.0 && inner.height > 0.0 && inner.x >= bounds.x - 0.02 && inner.y >= bounds.y - 0.02
+            && inner.x + inner.width <= bounds.x + bounds.width + 0.02
+            && inner.y + inner.height <= bounds.y + bounds.height + 0.02
+    };
+    let columns = lengths.len();
+    let mut drawn = vec![false; usize::from(rows) * columns];
+    let mut pages = 0;
+    for page in 0..core.page_count() {
+        let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
+        let mut found = Vec::new();
+        parts(&tree.root, address, page_rect(tree.root.bbox), &mut found);
+        let (node, clip) = match found.as_slice() {
+            [] => continue,
+            [part] => *part,
+            _ => return Ok(false),
+        };
+        pages += 1;
+        if !close(node.bbox.width, width.0) || !inside(page_rect(node.bbox), clip) {
+            return Ok(false);
+        }
+        for child in &node.children {
+            let RenderNodeType::TableCell(cell) = &child.node_type else { continue };
+            let slot = usize::from(cell.row) * columns + usize::from(cell.col);
+            if !child.visible || child.editor_only || (cell.row_span, cell.col_span) != (1, 1)
+                || usize::from(cell.col) >= columns || slot >= drawn.len()
+                || !close(child.bbox.width, lengths[usize::from(cell.col)]) || !inside(page_rect(child.bbox), clip)
+            {
+                return Ok(false);
+            }
+            drawn[slot] = true;
+        }
+    }
+    Ok(pages > 1 && drawn.iter().all(|&cell| cell))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,7 +709,7 @@ mod tests {
     /// Five lines, then a body table made by the engine primitive Ctrl+N,T uses, with Hangul
     /// 2024's widths (3 columns of 13984) and Ctrl+N,T's page split settings, each row labelled
     /// `rN` in its first cell; the rows in `tall` hold `lines` paragraphs (`rN`, `rN line 2`,
-    /// ...). "end" follows the table. (Ctrl+N,T itself refuses a table taller than a page.)
+    /// ...). "end" follows the table.
     /// Hangul 2024 made the same documents through COM for the 12-13 comparison (`long-table-*`
     /// fixtures).
     fn long_table(rows: u16, tall: &[u16], lines: usize) -> Document {
@@ -795,6 +912,76 @@ mod tests {
         ] {
             assert_hangul_long_table(&open_document(bytes).unwrap(), name, &pages, &bottoms);
         }
+    }
+
+    /// A tall table just made is cut as after any later edit or reopening: the split settings go
+    /// through the engine's table properties, so the section is laid out with them (an empty
+    /// 90-row table at the top of a page: rows 1-50, then 51-90, live and saved).
+    #[test]
+    fn a_new_tall_table_is_cut_live_as_saved() {
+        let rows_of = |document: &Document| -> Vec<(u16, u16)> {
+            let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+            layout.pages.iter().map(|page| {
+                let rows: Vec<u16> = page.table_cells.iter().filter(|cell| cell.column == 0).map(|cell| cell.row).collect();
+                (rows[0], *rows.last().unwrap())
+            }).collect()
+        };
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 90, 3, PageLength(41_952)).unwrap();
+        assert_eq!(rows_of(&document), [(0, 49), (50, 89)]);
+        let pages = document.layout(PageRange(0..2)).unwrap();
+        for (format, reopened) in reopened(&document) {
+            assert_eq!(reopened.layout(PageRange(0..2)).unwrap(), pages, "{format:?}");
+        }
+    }
+
+    /// 표 만들기 taller than a page: Hangul 2024 (COM, 12-13) made a 90×3 table after five lines
+    /// at once over two pages, rows 1-44 on page 1 and 45-90 on page 2, the table's last line at
+    /// y 995 and 922 in its 96 DPI page images. Jueony makes the same table, splits it the same
+    /// way and paints nothing below the body, live and saved. A table whose parts the engine
+    /// would paint outside the body (a body of one row, `rejects_invalid_width_and_rolls_back_a_too_tall_table`)
+    /// is still refused.
+    #[test]
+    fn a_new_table_taller_than_a_page_is_made_over_pages_like_hangul() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let core = &mut document.inner.core;
+        for line in 1..=5 {
+            core.insert_text_native(0, line - 1, 0, &format!("before {line}")).unwrap();
+            core.split_paragraph_native(0, line - 1, 8, None).unwrap();
+        }
+        let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 5 }, byte: 0 };
+        let created = document.insert_table_with_width(at, 90, 3, PageLength(41_952)).unwrap();
+        assert_eq!((created.rows, created.columns), (90, 3));
+        assert_eq!(document.inner.core.page_count(), 2);
+        let address = created.table;
+        for row in 0..90u16 {
+            let cell = CellParagraph { table: address, row, column: 0, paragraph: 0 };
+            document.replace_cell_text(crate::CellTextRange { paragraph: cell, bytes: 0..0 }, &format!("r{}", row + 1)).unwrap();
+        }
+        let last = document.inner.core.document().sections[0].paragraphs.len() - 1;
+        document.inner.core.insert_text_native(0, last, 0, "end").unwrap();
+        let pages = [("r1", "r44"), ("r45", "r90")];
+        let bottoms = [995.0, 922.0];
+        assert_hangul_long_table(&document, "new", &pages, &bottoms);
+        for (format, reopened) in reopened(&document) {
+            assert_hangul_long_table(&reopened, &format!("new {format:?}"), &pages, &bottoms);
+            let table = body_table(&reopened.inner.core, address).unwrap();
+            assert_eq!((table.row_count, table.col_count, table.page_break, table.repeat_header),
+                (90, 3, ::rhwp::model::table::TablePageBreak::RowBreak, true), "{format:?}");
+        }
+
+        // 글자처럼 취급 and 표 위치 are proven on one page only: such a tall table is refused.
+        let mut blank = new_document(NewDocument::default()).unwrap();
+        let before = encodings(&blank);
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        for layout in [
+            TableCreationLayout { treat_as_char: true, ..TableCreationLayout::default() },
+            TableCreationLayout { position: Some([1, 0, 0]), ..TableCreationLayout::default() },
+        ] {
+            assert_eq!(blank.insert_table_with_layout(at, 90, 3, PageLength(41_952), layout), Err(TableCreationError::WouldChangeLayout));
+            assert_eq!(encodings(&blank), before);
+        }
+        assert!(blank.insert_table_with_layout(at, 90, 3, PageLength(41_952), TableCreationLayout::default()).is_ok());
     }
 
     /// A ten-line row at the page edge: Hangul 2024 splits it by lines, keeping on page 1 as
@@ -1106,8 +1293,9 @@ mod tests {
     fn rejects_invalid_width_and_rolls_back_a_too_tall_table() {
         let mut source = new_document(NewDocument::default()).unwrap();
         let mut settings = source.section_page_setup(0).unwrap();
+        // A body lower than one row: a table taller than a page is otherwise split over pages.
         settings.margins.bottom = PageLength(settings.paper_height.0 - settings.margins.top.0
-            - settings.margins.header.0 - settings.margins.footer.0 - 3_400);
+            - settings.margins.header.0 - settings.margins.footer.0 - 1_000);
         source.set_section_page_setup(0, settings).unwrap();
         for input in encodings(&source) {
             let mut opened = open_document(&input).unwrap();

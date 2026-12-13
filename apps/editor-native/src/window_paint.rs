@@ -179,6 +179,7 @@ impl WindowState {
                 } else {
                     Vec::new()
                 });
+                renderer.set_quick_marks(self.quick_bookmark_marks(&preview));
                 renderer.set_field_guides(if self.chrome_attached() { preview.field_guide_marks() } else { Vec::new() });
                 renderer.set_form_marks(preview.form_marks());
                 renderer.set_paragraph_marks(if self.chrome_attached() && crate::hangul_chrome::view_flag("문단 부호") {

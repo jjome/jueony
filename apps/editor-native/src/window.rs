@@ -123,6 +123,8 @@ mod window_hangul_shortcuts;
 mod window_view_keys;
 #[path = "window_quick_menu.rs"]
 mod window_quick_menu;
+#[path = "window_quick_bookmarks.rs"]
+mod window_quick_bookmarks;
 #[path = "window_toolbar.rs"]
 mod window_toolbar;
 #[path = "window_shape_dialogs.rs"]

@@ -31,6 +31,24 @@ const DEFAULT_BULLET: char = '\u{F06C}';
 /// Hangul 2024's numbering has ten levels (0-based 9 is the tenth).
 const LAST_NUMBERING_LEVEL: u8 = 9;
 
+/// What 개요 적용/해제 (Ctrl+Insert, `step` 0) and 한 수준 증가·감소 (Ctrl+Num -, `step` -1, up a
+/// level; Ctrl+Num +, `step` 1, down) do to a paragraph whose 개요 is `outline`: `Ok(None)` takes 개요
+/// off, `Ok(Some(level))` gives that level, `Err` says why nothing changes. Hangul 2024 steps through
+/// every level the section's 개요 stores: ten with its own default 개요 (levels 9 and 10 draw no
+/// number, measured 12-13 with Ctrl+Num + nine times), seven with an older definition.
+pub(crate) fn stepped_outline_level(outline: jueony_editor_native::ParagraphOutline, step: i8) -> Result<Option<u8>, &'static str> {
+    match (step, outline.level) {
+        (0, Some(_)) => Ok(None),
+        (0, None) => (0..10).find(|&level| outline.supports_level(level)).map(Some)
+            .ok_or("이 구역의 개요 정의에는 쓸 수 있는 수준이 없습니다."),
+        (_, None) => Err("개요나 문단 번호가 있는 문단이 아닙니다. 개요 적용/해제를 먼저 고르세요."),
+        (step, Some(level)) => match u8::try_from(i16::from(level) + i16::from(step)) {
+            Ok(next) if outline.supports_level(next) => Ok(Some(next)),
+            _ => Err("더 바꿀 개요 수준이 없습니다."),
+        },
+    }
+}
+
 impl Preview {
     /// 한 줄 지우기 (Ctrl+Y): removes the caret's line. The caret goes to the start of the line that
     /// moves up into its place; on the last line, the line's text goes and the empty line stays, as
@@ -453,6 +471,33 @@ mod tests {
         assert_eq!(plain.editor.paragraph_style(plain.version, plain.caret.paragraph), Ok(0));
         assert_eq!(plain.editor.paragraph_outline(plain.version, plain.caret.paragraph).unwrap().level, Some(0));
         assert_eq!(text(&plain, 0).as_deref(), Ok("가나다"));
+    }
+
+    #[test]
+    fn ctrl_num_steps_an_outline_to_the_tenth_level_as_hangul_does() {
+        // Hangul 2024: 개요 적용 then Ctrl+Num + nine times reaches 개요 10 (style "개요 10") and
+        // stops there; levels 9 and 10 of its default 개요 draw no number.
+        let mut preview = paragraphs(&["가나다"]);
+        let paragraph = preview.caret.paragraph;
+        let styles = preview.editor.paragraph_style_declarations(preview.version).unwrap();
+        let style_of = |name: &str| styles.iter().find(|(_, style)| style == name).map(|(id, _)| *id).unwrap();
+        let outline = |preview: &Preview| preview.editor.paragraph_outline(preview.version, paragraph).unwrap();
+        assert_eq!(stepped_outline_level(outline(&preview), 1), Err("개요나 문단 번호가 있는 문단이 아닙니다. 개요 적용/해제를 먼저 고르세요."));
+        let first = stepped_outline_level(outline(&preview), 0).unwrap();
+        assert_eq!(first, Some(0));
+        assert_eq!(preview.set_body_outline(paragraph, first, true), Ok(()));
+        for expected in 1..=9 {
+            let level = stepped_outline_level(outline(&preview), 1).unwrap();
+            assert_eq!(level, Some(expected));
+            assert_eq!(preview.set_body_outline(paragraph, level, true), Ok(()));
+            assert_eq!(preview.editor.paragraph_style(preview.version, paragraph), Ok(style_of(&format!("개요 {}", expected + 1))));
+        }
+        assert_eq!(outline(&preview).level, Some(9));
+        assert_eq!(stepped_outline_level(outline(&preview), 1), Err("더 바꿀 개요 수준이 없습니다."), "the tenth level is the last");
+        assert_eq!(stepped_outline_level(outline(&preview), -1), Ok(Some(8)), "and back up from it");
+        assert_eq!(stepped_outline_level(outline(&preview), 0), Ok(None), "Ctrl+Insert takes it off");
+        // The 문단 개요 수준 prompt and 문단 모양 offer the ten levels too.
+        assert!((0..10).all(|level| outline(&preview).supports_level(level)) && !outline(&preview).supports_level(10));
     }
 
     #[test]

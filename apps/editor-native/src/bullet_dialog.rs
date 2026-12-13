@@ -147,14 +147,15 @@ struct State {
     result: std::cell::RefCell<Option<Choice>>,
 }
 
-/// The 글머리표 grid for a paragraph: (없음), the document's bullets, then characters it can add;
-/// at most twelve.
-/// The character a bullet shows as in dialogs and menus: Hangul's default bullet is the Wingdings
-/// character U+F06C, a filled circle, which the dialog font does not have.
+/// The character a bullet shows as in dialogs and menus: a bullet stored as a Wingdings or Symbol
+/// private-use character (Hangul's default bullet U+F06C) reads as its standard character (●),
+/// since the dialog font has no such glyph. The document draws it in its symbol font.
 pub(crate) fn bullet_glyph(mark: char) -> char {
-    if mark == '\u{F06C}' { '●' } else { mark }
+    jueony_editor_native::readable_bullet_char(mark)
 }
 
+/// The 글머리표 grid for a paragraph: (없음), the document's bullets, then characters it can add;
+/// at most twelve.
 pub(crate) fn cells(existing: &[(u16, char)], new: &[char]) -> Vec<Bullet> {
     let mut cells = vec![Bullet::None];
     cells.extend(existing.iter().map(|(id, mark)| Bullet::Existing(*id, *mark)));

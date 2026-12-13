@@ -1084,7 +1084,7 @@ impl WindowState {
         ];
         const INSERT: &[FileEntry] = &[
             Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve]), Sub("그림(&P)", &[M::InsertPng, M::ResizePicture, M::DeletePicture]),
-            Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::TableCellSize, M::TablePagination, M::CalculateTableCell]),
+            Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::CalculateTableCell]),
             Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
             Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject, M::EditOleObject, M::OleObjectProperties]),
             Sub("캡션 넣기(&M)", &[M::EditObjectCaption, M::EditFirstTableCaption]), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,

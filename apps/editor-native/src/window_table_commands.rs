@@ -150,6 +150,48 @@ impl WindowState {
         self.run_edit_key(hwnd, edit);
     }
 
+    /// 문자열을 표로: checks the body block, asks for Hangul's 분리 방법, then converts.
+    pub(super) fn run_text_to_table(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        if self.preview.borrow().text_table_selection().is_none() {
+            return self.set_notice(hwnd, crate::preview::TEXT_TABLE_SELECTION);
+        }
+        let tab = self.active_document_tab();
+        self.file_prompt.set(true);
+        let choice = crate::table_conversion_dialog::choose_text_to_table(hwnd);
+        self.file_prompt.set(false);
+        unsafe { let _ = SetFocus(Some(hwnd)); }
+        let Some((delimiter, keep)) = choice else { return };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서가 변경되었습니다.");
+        }
+        self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text(delimiter, keep));
+    }
+
+    /// 표를 문자열로: checks the body table, asks for Hangul's 분리 방법, then converts.
+    pub(super) fn run_table_to_text(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        if self.preview.borrow().table_to_text_target().is_none() {
+            return self.set_notice(hwnd, crate::preview::TABLE_TO_TEXT_TARGET);
+        }
+        let tab = self.active_document_tab();
+        self.file_prompt.set(true);
+        let choice = crate::table_conversion_dialog::choose_table_to_text(hwnd);
+        self.file_prompt.set(false);
+        unsafe { let _ = SetFocus(Some(hwnd)); }
+        let Some(delimiter) = choice else { return };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서가 변경되었습니다.");
+        }
+        self.run_table_span_command(hwnd, |preview| preview.convert_table_to_text(delimiter));
+    }
+
     pub(super) fn edit_table_row(&self, hwnd: HWND, below: bool) {
         if self.tsf_is_composing() {
             return self.set_notice(hwnd, "한글 조합을 마친 뒤 표에 행을 넣으세요.");

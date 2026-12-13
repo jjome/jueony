@@ -27,11 +27,17 @@ pub enum DocumentFormat {
     Hwpx,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Hangul 2024's 분리 방법 for 문자열을 표로 and 표를 문자열로.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableDelimiter {
+    /// 자동으로 넣기: a tab or three or more spaces (문자열을 표로 only).
+    Auto,
     Tab,
     Comma,
-    Semicolon,
+    /// 3칸 이상의 빈칸 for 문자열을 표로; one 빈칸 for 표를 문자열로.
+    Spaces,
+    /// 기타 문자 or 문자열 for 문자열을 표로; 기타 문자열 for 표를 문자열로.
+    Text(String),
 }
 
 /// Cell margins in HWP units, ordered left, right, top, bottom.
@@ -1089,13 +1095,16 @@ pub(crate) trait DocumentEngine {
         [0; 6]
     }
 
+    /// 문자열을 표로 over complete body paragraphs; `keep_delimiter` is 구분자 유지.
     fn convert_tabular_text(
-        &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition, _delimiter: crate::TableDelimiter,
+        &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition, _delimiter: &crate::TableDelimiter,
+        _keep_delimiter: bool,
     ) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
-    fn convert_table_to_text(&self, _document: &mut Self::Document, _table: TableAddress, _delimiter: crate::TableDelimiter) -> Result<(), DocumentError> {
+    /// 표를 문자열로; returns the caret, at the end of the last row as in Hangul.
+    fn convert_table_to_text(&self, _document: &mut Self::Document, _table: TableAddress, _delimiter: &crate::TableDelimiter) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

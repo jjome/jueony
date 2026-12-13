@@ -225,6 +225,9 @@ pub(crate) use bookmark_navigation::BookmarkNavigation;
 
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
+/// Notices for 문자열을 표로 without a body block and 표를 문자열로 outside a body table.
+pub(crate) const TEXT_TABLE_SELECTION: &str = "본문에서 표로 만들 문단을 블록으로 선택하세요.";
+pub(crate) const TABLE_TO_TEXT_TARGET: &str = "변환할 본문 표의 셀을 선택하세요.";
 
 pub(crate) struct BodyFormattingTarget {
     owner: Arc<()>,
@@ -3807,47 +3810,48 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn convert_tabular_text(&mut self, delimiter: jueony_editor_native::TableDelimiter) {
-        let tab = delimiter == jueony_editor_native::TableDelimiter::Tab;
-        let select = if tab { "본문에서 탭으로 구분된 문단 전체를 선택하세요." }
-            else { "본문에서 선택한 구분자로 나뉜 문단 전체를 선택하세요." };
+    /// The body selection 문자열을 표로 converts, checked before its dialog opens.
+    pub(crate) fn text_table_selection(&self) -> Option<(TextPosition, TextPosition)> {
         if self.cell_focus.is_some() || self.cell_view_active() {
-            self.show_notice(select);
-            return;
+            return None;
         }
-        let Ok(Some(span)) = self.selection.span(self.caret) else {
-            self.show_notice(select);
+        self.selection.span(self.caret).ok().flatten().map(|span| (span.start, span.end))
+    }
+
+    /// 문자열을 표로 with the 분리 방법 and 구분자 유지 chosen in its dialog.
+    pub(crate) fn convert_tabular_text(&mut self, delimiter: jueony_editor_native::TableDelimiter, keep_delimiter: bool) {
+        let Some((start, end)) = self.text_table_selection() else {
+            self.show_notice(TEXT_TABLE_SELECTION);
             return;
         };
-        match self.editor.convert_delimited_text(self.version, span.start, span.end, delimiter) {
+        match self.editor.convert_text_to_table(self.version, start, end, &delimiter, keep_delimiter) {
             Ok(receipt) => {
                 self.apply_edit(Ok(receipt));
                 self.show_notice("선택한 문자열을 표로 바꿨습니다.");
             }
-            Err(_) => self.show_notice(if tab { "한 쪽 본문의 완전한 문단에서 열 수가 같은 탭 구분 문자열을 선택하세요." }
-                else { "한 쪽 본문에서 큰따옴표 없이 열 수가 같은 구분 문자열을 선택하세요." }),
+            Err(_) => self.show_notice("한 쪽 본문에서 글자 모양이 하나인 완전한 문단을 32개까지 선택하세요."),
         }
     }
 
+    /// The body table 표를 문자열로 converts, checked before its dialog opens.
+    pub(crate) fn table_to_text_target(&self) -> Option<TableAddress> {
+        self.cell_focus.map(|cell| cell.caret.paragraph.table)
+            .or_else(|| self.active_cell_view().filter(|view| view.path.owners().is_empty()).map(|view| view.path.root()))
+    }
+
+    /// 표를 문자열로 with the 분리 방법 chosen in its dialog; the caret goes to the end of the last
+    /// row, as in Hangul.
     pub(crate) fn convert_table_to_text(&mut self, delimiter: jueony_editor_native::TableDelimiter) {
-        let target = self.cell_focus.map(|cell| cell.caret.paragraph.table)
-            .or_else(|| self.active_cell_view().filter(|view| view.path.owners().is_empty()).map(|view| view.path.root()));
-        let Some(table) = target else {
-            self.show_notice("변환할 본문 표의 셀을 선택하세요.");
+        let Some(table) = self.table_to_text_target() else {
+            self.show_notice(TABLE_TO_TEXT_TARGET);
             return;
         };
         match self.editor.convert_table_to_delimited_text(self.version, table, delimiter) {
             Ok(receipt) => {
                 self.apply_edit(Ok(receipt));
-                self.show_notice(match delimiter {
-                    jueony_editor_native::TableDelimiter::Tab => "선택한 표를 탭 구분 문자열로 바꿨습니다.",
-                    jueony_editor_native::TableDelimiter::Comma => "선택한 표를 쉼표 구분 문자열로 바꿨습니다.",
-                    jueony_editor_native::TableDelimiter::Semicolon => "선택한 표를 세미콜론 구분 문자열로 바꿨습니다.",
-                });
+                self.show_notice("선택한 표를 문자열로 바꿨습니다.");
             }
-            Err(_) => self.show_notice(if delimiter == jueony_editor_native::TableDelimiter::Tab {
-                "한 쪽에 있는 단순한 비병합 본문 표만 변환할 수 있습니다."
-            } else { "한 쪽의 단순한 비병합 본문 표에서 셀에 선택한 구분자나 큰따옴표가 없어야 합니다." }),
+            Err(_) => self.show_notice("한 쪽에 있는 단순한 비병합 본문 표만 변환할 수 있습니다."),
         }
     }
 

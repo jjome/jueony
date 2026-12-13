@@ -1078,32 +1078,76 @@ pub enum DocumentEdit<'a> {
         kind: u8,
         start: u16,
     },
-    /// Convert complete body paragraphs into rows of a rectangular tab-separated table.
+    /// Convert complete body paragraphs into rows of a tab-separated table (문자열을 표로).
     ConvertTabularText { start: TextPosition, end: TextPosition },
     ConvertTableToText { table: TableAddress },
-    ConvertDelimitedText { start: TextPosition, end: TextPosition, delimiter: TableDelimiter },
+    /// 문자열을 표로 with Hangul 2024's 분리 방법 and 구분자 유지 (`keep_delimiter`).
+    ConvertDelimitedText { start: TextPosition, end: TextPosition, delimiter: TableDelimiter, keep_delimiter: bool },
     ConvertTableToDelimitedText { table: TableAddress, delimiter: TableDelimiter },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Hangul 2024's 분리 방법 for 문자열을 표로 and 표를 문자열로.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableDelimiter {
+    /// 자동으로 넣기: a tab or three or more spaces end a cell (문자열을 표로 only).
+    Auto,
     Tab,
     Comma,
-    Semicolon,
+    /// 3칸 이상의 빈칸 for 문자열을 표로; one 빈칸 between cells for 표를 문자열로.
+    Spaces,
+    /// 기타 문자 (one character) or 문자열 for 문자열을 표로; 기타 문자열 for 표를 문자열로.
+    Text(String),
 }
 
 impl TableDelimiter {
-    fn as_str(self) -> &'static str {
+    /// What 표를 문자열로 puts between two cells.
+    fn joiner(&self) -> Option<&str> {
         match self {
-            Self::Tab => "\t",
-            Self::Comma => ",",
-            Self::Semicolon => ";",
+            Self::Auto => None,
+            Self::Tab => Some("\t"),
+            Self::Comma => Some(","),
+            Self::Spaces => Some(" "),
+            Self::Text(text) => usable_delimiter_text(text).then_some(text.as_str()),
         }
     }
 
-    fn rejects_quotes(self) -> bool {
-        self != Self::Tab
+    /// The byte length of the delimiter at the start of `rest`, for 문자열을 표로.
+    fn separator_at(&self, rest: &str) -> Option<usize> {
+        let spaces = || {
+            let run = rest.bytes().take_while(|byte| *byte == b' ').count();
+            (run >= 3).then_some(run)
+        };
+        match self {
+            Self::Auto if rest.starts_with('\t') => Some(1),
+            Self::Auto | Self::Spaces => spaces(),
+            Self::Tab => rest.starts_with('\t').then_some(1),
+            Self::Comma => rest.starts_with(',').then_some(1),
+            Self::Text(text) => rest.starts_with(text.as_str()).then_some(text.len()),
+        }
     }
+
+    /// Splits one paragraph's text into the byte ranges of its cells. With `keep`, each delimiter
+    /// stays at the end of the cell before it (구분자 유지).
+    fn split_cells(&self, text: &str, keep: bool) -> Vec<std::ops::Range<usize>> {
+        let mut cells = Vec::new();
+        let (mut cell_start, mut index) = (0, 0);
+        while index < text.len() {
+            match self.separator_at(&text[index..]) {
+                Some(length) => {
+                    cells.push(cell_start..if keep { index + length } else { index });
+                    index += length;
+                    cell_start = index;
+                }
+                None => index += text[index..].chars().next().map_or(1, char::len_utf8),
+            }
+        }
+        cells.push(cell_start..text.len());
+        cells
+    }
+}
+
+fn usable_delimiter_text(text: &str) -> bool {
+    !text.is_empty() && !text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

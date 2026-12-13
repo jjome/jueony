@@ -1656,13 +1656,13 @@ impl Host {
 
     pub(crate) fn convert_tabular_text(
         &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition,
-        delimiter: crate::TableDelimiter,
+        delimiter: &crate::TableDelimiter, keep_delimiter: bool,
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.convert_tabular_text(doc, version, start, end, delimiter)
+        self.editing.convert_tabular_text(doc, version, start, end, delimiter, keep_delimiter)
     }
 
-    pub(crate) fn convert_table_to_text(&mut self, version: DocumentVersion, table: TableAddress, delimiter: crate::TableDelimiter) -> Result<EditReceipt, DocumentError> {
+    pub(crate) fn convert_table_to_text(&mut self, version: DocumentVersion, table: TableAddress, delimiter: &crate::TableDelimiter) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.convert_table_to_text(doc, version, table, delimiter)
     }

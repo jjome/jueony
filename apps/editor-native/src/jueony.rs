@@ -1681,11 +1681,20 @@ impl Jueony {
     }
 
     pub fn convert_delimited_text(&mut self, version: DocumentVersion, start: TextPosition, end: TextPosition, delimiter: crate::TableDelimiter) -> Result<EditReceipt, DocumentError> {
-        self.host.convert_tabular_text(version, start, end, delimiter)
+        self.convert_text_to_table(version, start, end, &delimiter, false)
     }
 
+    /// 문자열을 표로 with Hangul 2024's 분리 방법 and 구분자 유지 (`keep_delimiter`).
+    pub fn convert_text_to_table(
+        &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition, delimiter: &crate::TableDelimiter,
+        keep_delimiter: bool,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.convert_tabular_text(version, start, end, delimiter, keep_delimiter)
+    }
+
+    /// 표를 문자열로; the receipt's caret is at the end of the last row, as in Hangul.
     pub fn convert_table_to_delimited_text(&mut self, version: DocumentVersion, table: TableAddress, delimiter: crate::TableDelimiter) -> Result<EditReceipt, DocumentError> {
-        self.host.convert_table_to_text(version, table, delimiter)
+        self.host.convert_table_to_text(version, table, &delimiter)
     }
 
     /// Creates one body table with the requested combined column width and records one edit.

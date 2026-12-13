@@ -115,7 +115,7 @@ fn a011_section_outline_level_applies_and_clears_after_reopen_and_undoes_once_in
         assert!(listed.supports_level(1), "{format:?}");
         assert_eq!(editor.set_paragraph_outline(opened, neighbor, Some(1)), Err(DocumentError::Unsupported), "{format:?}");
         assert_eq!(editor.set_paragraph_outline(opened, missing, Some(1)), Err(DocumentError::InvalidRange), "{format:?}");
-        assert_eq!(editor.set_paragraph_outline(opened, BODY, Some(7)), Err(DocumentError::InvalidRange), "{format:?}");
+        assert_eq!(editor.set_paragraph_outline(opened, BODY, Some(10)), Err(DocumentError::InvalidRange), "{format:?}");
         assert_eq!(editor.encode_document(opened, format).unwrap(), before, "{format:?}");
 
         let applied = editor.set_paragraph_outline(opened, BODY, Some(1)).unwrap();

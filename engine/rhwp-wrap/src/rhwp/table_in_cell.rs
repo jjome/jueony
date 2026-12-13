@@ -51,8 +51,9 @@ fn store_hangul_width(paragraph: &mut Paragraph, width: Option<i32>, shapes: &[P
 /// Places the new table at `paragraphs[host]` as Hangul 2024 places its own table in a cell: it
 /// moves with the text and is placed from the cell's column (a table placed from its paragraph,
 /// as the engine makes body tables, Hangul draws over the cell's other text), numbered as a
-/// table, split at a page edge cell by cell (`pageBreak="CELL"`) with 제목 줄 자동 반복 on, and its
-/// cells' lines as wide as Hangul stores them. The cell's line positions follow one another as
+/// table, split at a page edge cell by cell (`pageBreak="CELL"`) with 제목 줄 자동 반복 on (the
+/// engine's table creation already gives its cells' lines the width Hangul stores, patch `-ue`).
+/// The cell's line positions follow one another as
 /// Hangul stores them: the table's line takes its height and outer margins and no width, the
 /// next line starts below it. The other paragraphs `touched` get the width Hangul stores for a
 /// line `text_width` wide.
@@ -72,14 +73,6 @@ fn place_in_cell(paragraphs: &mut [Paragraph], host: usize, touched: &[usize], t
         table.page_break = TablePageBreak::RowBreak;
         table.repeat_header = true;
         table.raw_table_record_attr = (table.raw_table_record_attr & !0x07) | 0x06;
-        let padding = table.padding;
-        for cell in &mut table.cells {
-            let own = if cell.apply_inner_margin { cell.padding } else { padding };
-            let width = hangul_line_width(i64::from(cell.width), own.left, own.right);
-            for paragraph in &mut cell.paragraphs {
-                store_hangul_width(paragraph, width, shapes);
-            }
-        }
         extent = Some(i32::from(table.outer_margin_top) + table.common.height as i32 + i32::from(table.outer_margin_bottom));
     }
     let Some(extent) = extent else { return };

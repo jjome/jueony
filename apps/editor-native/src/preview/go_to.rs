@@ -1046,11 +1046,25 @@ mod tests {
         let xml = saved_section(&preview);
         assert_eq!(first_cell_paragraphs(&xml), ["[TBL 2x2:]", ""]);
         // Hangul's table in a cell splits cell by cell at a page edge and repeats title rows; the
-        // empty paragraph after it is as wide as Hangul stores it (20977 − 1020, rounded down to 4).
+        // empty paragraph after it, like the outer table's other new cell, is as wide as Hangul
+        // stores it (20977 − 1020, rounded down to 4), and so are the 2×2 table's new cells
+        // ((20977 − 1020 − 566) / 2 = 9695 − 1020, rounded down to 4).
         assert_eq!(xml.matches(r#"pageBreak="CELL" repeatHeader="1""#).count(), 1, "the table in the cell only");
-        assert_eq!(xml.matches(r#"horzsize="19956""#).count(), 1, "{xml}");
+        assert_eq!(xml.matches(r#"horzsize="19956""#).count(), 2, "{xml}");
+        assert_eq!(xml.matches(r#"horzsize="8672""#).count(), 4, "{xml}");
         preview.restore_history(false);
         assert_eq!(first_cell_paragraphs(&saved_section(&preview)), [""], "one undo step");
+    }
+
+    /// Ctrl+N,T in the body: Hangul 2024 stores each new cell's line as wide as the cell less its
+    /// inner margins, rounded down to 4 (13984 → 12964 in a 3-column table, measured 12-13).
+    #[test]
+    fn a_new_body_table_stores_hanguls_cell_line_width() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 3 }, None).unwrap();
+        let xml = saved_section(&preview);
+        assert_eq!(xml.matches(r#"horzsize="12964""#).count(), 6, "{xml}");
     }
 
     #[test]

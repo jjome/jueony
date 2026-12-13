@@ -5,6 +5,10 @@
 //! standard 두벌식 (KS X 5002) jamo over the English letters, colouring consonants and vowels as
 //! Hangul's 글쇠 속성 표시 does, and for any other layout the characters Windows reports for each
 //! key. The window floats above the document and never takes the focus, so typing goes on.
+//! As in Hangul's 화상 글자판, clicking a key types it: the view sends that key (with Shift when
+//! its Shift key is down) to the document as the keyboard would, so the Windows input method
+//! composes Hangul from the jamo through the same TSF composition typing uses. Shift stays down
+//! until it is clicked again, and the keys then show the Shift layer.
 //! 글자판 바꾸기 lists the layouts Windows already has and switches Jueony alone to one of them
 //! (`ActivateKeyboardLayout` for this process); no Windows setting or registry value changes.
 
@@ -28,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DLGTEMPLATE, DefWindowProcW, DestroyWindow, DialogBoxIndirectParamW,
     EndDialog, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HMENU, IDC_ARROW, IDCANCEL, IDOK, KillTimer, LoadCursorW,
     RegisterClassW, SW_SHOWNOACTIVATE, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow,
-    WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_INITDIALOG, WM_MOUSEACTIVATE,
+    WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_INITDIALOG, WM_LBUTTONDOWN, WM_MOUSEACTIVATE,
     WM_PAINT, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU,
     WS_VISIBLE,
 };
@@ -59,6 +63,110 @@ const ROWS: [&[(u16, char)]; 4] = [
 ];
 /// How far each row starts in, in keys, as on a keyboard.
 const ROW_INDENT: [f32; 4] = [0.0, 0.5, 0.75, 1.25];
+const VK_SHIFT: u16 = 0x10;
+const VK_SPACE: u16 = 0x20;
+/// The window's extra slot holding whether the view's Shift is down.
+const SHIFT_SLOT: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(0);
+
+/// A key of the view: one that types (its virtual-key code and the US letter on it), the space bar,
+/// or Shift, which the view keeps down until it is clicked again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewKey {
+    Type { vk: u16, letter: char },
+    Space,
+    Shift,
+}
+
+/// Every key's box in DIPs (left, top, right, bottom): the rows, then Shift left of Z and the space
+/// bar under them.
+fn key_boxes() -> Vec<(ViewKey, [f32; 4])> {
+    let mut boxes = Vec::new();
+    for (row_index, row) in ROWS.iter().enumerate() {
+        let top = MARGIN + row_index as f32 * (KEY + GAP);
+        for (index, &(vk, letter)) in row.iter().enumerate() {
+            let left = MARGIN + (ROW_INDENT[row_index] + index as f32) * (KEY + GAP);
+            boxes.push((ViewKey::Type { vk, letter }, [left, top, left + KEY, top + KEY]));
+        }
+    }
+    let shift_top = MARGIN + 3.0 * (KEY + GAP);
+    boxes.push((ViewKey::Shift, [MARGIN, shift_top, MARGIN + ROW_INDENT[3] * (KEY + GAP) - GAP, shift_top + KEY]));
+    let bar_top = MARGIN + 4.0 * (KEY + GAP);
+    boxes.push((ViewKey::Space, [MARGIN + 3.5 * (KEY + GAP), bar_top, MARGIN + 9.5 * (KEY + GAP), bar_top + KEY]));
+    boxes
+}
+
+/// The key under a client point given in pixels at `dpi`.
+fn key_at(x: i32, y: i32, dpi: u32) -> Option<ViewKey> {
+    key_boxes().into_iter().find(|(_, [left, top, right, bottom])| {
+        (scaled(*left, dpi)..scaled(*right, dpi)).contains(&x) && (scaled(*top, dpi)..scaled(*bottom, dpi)).contains(&y)
+    }).map(|(key, _)| key)
+}
+
+/// One key event: virtual-key code, scan code and whether it is the release.
+type KeyStroke = (u16, u16, bool);
+
+/// The key events a click on `key` sends: the key pressed and released, inside Shift when the
+/// view's Shift is down. The space bar goes without Shift (Shift+Space switches 한/영 in Jueony);
+/// Shift itself sends nothing.
+fn click_strokes(key: ViewKey, shift: bool, scan_of: impl Fn(u16) -> u16) -> Vec<KeyStroke> {
+    let (vk, shifted) = match key {
+        ViewKey::Type { vk, .. } => (vk, shift),
+        ViewKey::Space => (VK_SPACE, false),
+        ViewKey::Shift => return Vec::new(),
+    };
+    let mut strokes = Vec::with_capacity(4);
+    if shifted {
+        strokes.push((VK_SHIFT, scan_of(VK_SHIFT), false));
+    }
+    strokes.push((vk, scan_of(vk), false));
+    strokes.push((vk, scan_of(vk), true));
+    if shifted {
+        strokes.push((VK_SHIFT, scan_of(VK_SHIFT), true));
+    }
+    strokes
+}
+
+/// Types `key` into the document: its strokes go to `send`, which returns how many it delivered.
+fn press(key: ViewKey, shift: bool, scan_of: impl Fn(u16) -> u16, send: impl FnOnce(&[KeyStroke]) -> usize) -> bool {
+    let strokes = click_strokes(key, shift, scan_of);
+    !strokes.is_empty() && send(&strokes) == strokes.len()
+}
+
+/// Sends key strokes to the window in front, as the keyboard would.
+fn send_strokes(strokes: &[KeyStroke]) -> usize {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY};
+    let inputs: Vec<INPUT> = strokes.iter().map(|&(vk, scan, released)| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT {
+            wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: if released { KEYEVENTF_KEYUP } else { Default::default() }, time: 0, dwExtraInfo: 0,
+        } },
+    }).collect();
+    if inputs.is_empty() {
+        return 0;
+    }
+    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) as usize }
+}
+
+/// A click on the view: Shift toggles; any other key goes to the document, which is brought to the
+/// front first when another program is in front, so the key never reaches that program.
+fn click(view: HWND, x: i32, y: i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetForegroundWindow, GetWindow, SetForegroundWindow};
+    let dpi = match unsafe { GetDpiForWindow(view) } { 0 => 96, dpi => dpi };
+    let Some(key) = key_at(x, y, dpi) else { return };
+    let shift = unsafe { GetWindowLongPtrW(view, SHIFT_SLOT) } != 0;
+    if key == ViewKey::Shift {
+        unsafe { SetWindowLongPtrW(view, SHIFT_SLOT, isize::from(!shift)) };
+        let _ = unsafe { InvalidateRect(Some(view), None, true) };
+        return;
+    }
+    let Ok(owner) = (unsafe { GetWindow(view, GW_OWNER) }) else { return };
+    if unsafe { GetForegroundWindow() } != owner && !(unsafe { SetForegroundWindow(owner) }.as_bool() && unsafe { GetForegroundWindow() } == owner) {
+        return;
+    }
+    let hkl = HKL(unsafe { GetWindowLongPtrW(view, GWLP_USERDATA) } as *mut _);
+    let scan_of = |vk: u16| unsafe { MapVirtualKeyExW(u32::from(vk), MAPVK_VK_TO_VSC, Some(hkl)) } as u16;
+    press(key, shift, scan_of, send_strokes);
+}
 
 /// The 두벌식 (KS X 5002) jamo on a letter key, and the one Shift gives when it differs.
 pub(crate) fn dubeolsik(letter: char) -> Option<(char, Option<char>)> {
@@ -126,6 +234,28 @@ struct Cap {
     jamo: Option<(char, Option<char>)>,
 }
 
+impl Cap {
+    /// The character a click types with the view's Shift state, drawn large on the key: on a
+    /// Korean letter key the 두벌식 jamo (Shift gives ㅃ ㅉ ㄸ ㄲ ㅆ ㅒ ㅖ, and the plain jamo on the
+    /// other letters, as the Microsoft input method does), else the layout's own character.
+    fn face(&self, shift: bool) -> String {
+        match self.jamo {
+            Some((jamo, shifted)) => if shift { shifted.unwrap_or(jamo) } else { jamo }.to_string(),
+            None if shift && !self.shifted.is_empty() => self.shifted.clone(),
+            None => self.plain.clone(),
+        }
+    }
+
+    /// The other layer's character, drawn small in the corner, when it differs from the face.
+    fn other_layer(&self, shift: bool) -> Option<String> {
+        let other = match self.jamo {
+            Some((jamo, shifted)) => shifted.map(|shifted| if shift { jamo } else { shifted }.to_string()),
+            None => Some(if shift { self.plain.clone() } else { self.shifted.clone() }),
+        }?;
+        (!other.is_empty() && other != self.face(shift)).then_some(other)
+    }
+}
+
 fn key_text(vk: u16, shift: bool, hkl: HKL) -> String {
     let mut state = [0_u8; 256];
     if shift {
@@ -173,6 +303,7 @@ fn register() -> bool {
         let class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(view_proc),
+            cbWndExtra: size_of::<isize>() as i32,
             hInstance: HINSTANCE(module.0),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: VIEW_CLASS,
@@ -279,40 +410,50 @@ fn paint_view(view: HWND) {
     }
     let s = |dip: f32| scaled(dip, dpi);
     let korean = (hkl.0 as isize & 0xffff) as u16 == KOREAN;
-    for (row_index, row) in caps(hkl).iter().enumerate() {
-        let top = MARGIN + row_index as f32 * (KEY + GAP);
-        for (index, cap) in row.iter().enumerate() {
-            let left = MARGIN + (ROW_INDENT[row_index] + index as f32) * (KEY + GAP);
-            let rect = RECT { left: s(left), top: s(top), right: s(left + KEY), bottom: s(top + KEY) };
-            unsafe { let _ = RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, s(6.0), s(6.0)); }
-            let inner = RECT { left: rect.left + s(5.0), top: rect.top + s(3.0), right: rect.right - s(5.0), bottom: rect.bottom - s(3.0) };
-            let grey = rgb(110, 116, 126);
-            if let Some((jamo, shifted)) = cap.jamo {
-                // Consonants green, vowels blue, as 글쇠 속성 표시 colours them.
-                let colour = if is_vowel(jamo) { rgb(30, 90, 200) } else { rgb(20, 140, 70) };
-                draw_text(dc, inner, &cap.plain, DT_LEFT, small, grey);
-                if let Some(shifted) = shifted {
-                    draw_text(dc, inner, &shifted.to_string(), DT_RIGHT, small, colour);
-                }
-                let lower = RECT { top: inner.top + s(10.0), ..inner };
-                draw_text(dc, lower, &jamo.to_string(), DT_CENTER | DT_VCENTER, large, colour);
-            } else {
-                if cap.shifted != cap.plain && !cap.shifted.is_empty() {
-                    draw_text(dc, inner, &cap.shifted, DT_LEFT, small, grey);
-                }
-                let lower = RECT { top: inner.top + s(10.0), ..inner };
-                draw_text(dc, lower, &cap.plain, DT_CENTER | DT_VCENTER, large, rgb(40, 44, 52));
+    let shift = unsafe { GetWindowLongPtrW(view, SHIFT_SLOT) } != 0;
+    let down_brush = unsafe { CreateSolidBrush(rgb(204, 228, 247)) };
+    let caps = caps(hkl);
+    let mut caps_in_order = caps.iter().flatten();
+    let grey = rgb(110, 116, 126);
+    for (key, [left, top, right, bottom]) in key_boxes() {
+        let rect = RECT { left: s(left), top: s(top), right: s(right), bottom: s(bottom) };
+        // A Shift that is down is drawn pressed.
+        let brush = if key == ViewKey::Shift && shift { down_brush } else { key_brush };
+        unsafe {
+            SelectObject(dc, HGDIOBJ(brush.0));
+            let _ = RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, s(6.0), s(6.0));
+        }
+        let inner = RECT { left: rect.left + s(5.0), top: rect.top + s(3.0), right: rect.right - s(5.0), bottom: rect.bottom - s(3.0) };
+        let lower = RECT { top: inner.top + s(10.0), ..inner };
+        if key == ViewKey::Shift {
+            draw_text(dc, inner, "Shift", DT_CENTER | DT_VCENTER, label, rgb(40, 44, 52));
+            continue;
+        }
+        let ViewKey::Type { .. } = key else { continue };
+        let Some(cap) = caps_in_order.next() else { continue };
+        if let Some((jamo, _)) = cap.jamo {
+            // Consonants green, vowels blue, as 글쇠 속성 표시 colours them.
+            let colour = if is_vowel(jamo) { rgb(30, 90, 200) } else { rgb(20, 140, 70) };
+            draw_text(dc, inner, &cap.plain, DT_LEFT, small, grey);
+            if let Some(other) = cap.other_layer(shift) {
+                draw_text(dc, inner, &other, DT_RIGHT, small, colour);
             }
+            draw_text(dc, lower, &cap.face(shift), DT_CENTER | DT_VCENTER, large, colour);
+        } else {
+            if let Some(other) = cap.other_layer(shift) {
+                draw_text(dc, inner, &other, DT_LEFT, small, grey);
+            }
+            draw_text(dc, lower, &cap.face(shift), DT_CENTER | DT_VCENTER, large, rgb(40, 44, 52));
         }
     }
-    // The space bar and the layout's name under the keys.
+    unsafe { SelectObject(dc, HGDIOBJ(key_brush.0)) };
+    let _ = unsafe { DeleteObject(HGDIOBJ(down_brush.0)) };
+    // The layout's name under the keys.
     let bar_top = MARGIN + 4.0 * (KEY + GAP);
-    let bar = RECT { left: s(MARGIN + 3.5 * (KEY + GAP)), top: s(bar_top), right: s(MARGIN + 9.5 * (KEY + GAP)), bottom: s(bar_top + KEY) };
-    unsafe { let _ = RoundRect(dc, bar.left, bar.top, bar.right, bar.bottom, s(6.0), s(6.0)); }
     let note = if korean {
-        "한/영 키로 한글과 영문을 바꿉니다. 초록은 자음, 파랑은 모음입니다."
+        "글쇠를 누르면 입력합니다. 한/영 키로 한글과 영문을 바꿉니다. 초록은 자음, 파랑은 모음입니다."
     } else {
-        "Windows 입력기의 글쇠 배열입니다."
+        "Windows 입력기의 글쇠 배열입니다. 글쇠를 누르면 입력합니다."
     };
     let name_line = RECT { left: s(MARGIN), top: s(bar_top + KEY + 4.0), right: client.right - s(MARGIN), bottom: s(bar_top + KEY + 26.0) };
     draw_text(dc, name_line, &format!("{}  ·  {note}", layout_name(hkl.0 as isize)), DT_LEFT | DT_VCENTER, label, rgb(70, 76, 86));
@@ -332,6 +473,7 @@ unsafe extern "system" fn view_proc(view: HWND, message: u32, word: WPARAM, para
         WM_ERASEBKGND => return LRESULT(1),
         // MA_NOACTIVATE: clicks never take the focus from the document.
         WM_MOUSEACTIVATE => return LRESULT(3),
+        WM_LBUTTONDOWN => click(view, (parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32),
         WM_TIMER if word.0 == WATCH_TIMER => {
             let now = current_layout();
             if unsafe { GetWindowLongPtrW(view, GWLP_USERDATA) } != now.0 as isize {
@@ -451,7 +593,74 @@ unsafe extern "system" fn choose_proc(window: HWND, message: u32, word: WPARAM, 
 
 #[cfg(test)]
 mod tests {
-    use super::{dubeolsik, is_vowel, language_name, layout_name};
+    use super::{Cap, KEY, MARGIN, ViewKey, click_strokes, dubeolsik, is_vowel, key_at, key_boxes, language_name, layout_name, press};
+
+    fn korean_cap(letter: char) -> Cap {
+        Cap { plain: letter.to_string(), shifted: letter.to_string(), jamo: dubeolsik(letter) }
+    }
+
+    #[test]
+    fn a_key_types_the_character_its_shift_layer_shows() {
+        // Korean letter keys type the 두벌식 jamo; Shift gives the doubled consonants and ㅒ ㅖ, and
+        // the plain jamo where the key has no Shift jamo, as the Microsoft input method does.
+        assert_eq!(korean_cap('Q').face(false), "ㅂ");
+        assert_eq!(korean_cap('Q').face(true), "ㅃ");
+        assert_eq!(korean_cap('O').face(true), "ㅒ");
+        assert_eq!(korean_cap('K').face(false), "ㅏ");
+        assert_eq!(korean_cap('K').face(true), "ㅏ");
+        // The corner shows the other layer only where it differs.
+        assert_eq!(korean_cap('R').other_layer(false).as_deref(), Some("ㄲ"));
+        assert_eq!(korean_cap('R').other_layer(true).as_deref(), Some("ㄱ"));
+        assert_eq!(korean_cap('K').other_layer(true), None);
+        // Other keys type the layout's own characters.
+        let digit = Cap { plain: "1".into(), shifted: "!".into(), jamo: None };
+        assert_eq!((digit.face(false).as_str(), digit.face(true).as_str()), ("1", "!"));
+        assert_eq!(digit.other_layer(true).as_deref(), Some("1"));
+        let dead = Cap { plain: String::new(), shifted: String::new(), jamo: None };
+        assert_eq!((dead.face(true).as_str(), dead.other_layer(false)), ("", None));
+    }
+
+    #[test]
+    fn clicks_find_the_key_under_the_pointer() {
+        let boxes = key_boxes();
+        // 47 typing keys, Shift and the space bar, none overlapping.
+        assert_eq!(boxes.iter().filter(|(key, _)| matches!(key, ViewKey::Type { .. })).count(), 47);
+        for (index, (_, a)) in boxes.iter().enumerate() {
+            for (_, b) in &boxes[index + 1..] {
+                assert!(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], "{a:?} overlaps {b:?}");
+            }
+        }
+        let centre = |key: ViewKey, dpi: u32| {
+            let [left, top, right, bottom] = boxes.iter().find(|(found, _)| *found == key).unwrap().1;
+            (super::scaled((left + right) / 2.0, dpi), super::scaled((top + bottom) / 2.0, dpi))
+        };
+        for dpi in [96, 144] {
+            for key in [ViewKey::Type { vk: 0x51, letter: 'Q' }, ViewKey::Type { vk: 0x4D, letter: 'M' }, ViewKey::Shift, ViewKey::Space] {
+                let (x, y) = centre(key, dpi);
+                assert_eq!(key_at(x, y, dpi), Some(key));
+            }
+        }
+        // The gap between keys and the margin type nothing.
+        assert_eq!(key_at(super::scaled(MARGIN + KEY + 1.0, 96), super::scaled(MARGIN + 10.0, 96), 96), None);
+        assert_eq!(key_at(2, 2, 96), None);
+    }
+
+    #[test]
+    fn a_click_sends_the_key_inside_the_shown_shift() {
+        let scan = |vk: u16| vk + 0x100;
+        let q = ViewKey::Type { vk: 0x51, letter: 'Q' };
+        assert_eq!(click_strokes(q, false, scan), [(0x51, 0x151, false), (0x51, 0x151, true)]);
+        assert_eq!(click_strokes(q, true, scan), [(0x10, 0x110, false), (0x51, 0x151, false), (0x51, 0x151, true), (0x10, 0x110, true)]);
+        // The space bar never carries Shift (Shift+Space switches 한/영); Shift itself types nothing.
+        assert_eq!(click_strokes(ViewKey::Space, true, scan), [(0x20, 0x120, false), (0x20, 0x120, true)]);
+        assert!(click_strokes(ViewKey::Shift, true, scan).is_empty());
+        // press hands the strokes to the sender once and reports whether all of them went.
+        let mut sent = Vec::new();
+        assert!(press(q, true, scan, |strokes| { sent.extend_from_slice(strokes); strokes.len() }));
+        assert_eq!(sent, click_strokes(q, true, scan));
+        assert!(!press(q, false, scan, |_| 1));
+        assert!(!press(ViewKey::Shift, false, scan, |_| unreachable!("Shift sends nothing")));
+    }
 
     #[test]
     fn dubeolsik_follows_the_standard_layout() {

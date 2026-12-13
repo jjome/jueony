@@ -90,6 +90,7 @@ mod dictionary_dialog;
 mod hancom_dictionary_dialog;
 #[cfg(windows)]
 mod hanja_lookup_dialog;
+mod gradient_presets;
 #[cfg(windows)]
 mod keyboard_layout;
 #[cfg(windows)]

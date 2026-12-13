@@ -14,6 +14,8 @@ use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, Fr
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, CheckDlgButton, CheckRadioButton, DRAWITEMSTRUCT, IsDlgButtonChecked, ODS_DISABLED};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+
+use crate::gradient_presets::{CUSTOM, GradientPreset as Preset, NAMED, PRESET_STEP};
 use windows::Win32::UI::WindowsAndMessaging::{
     DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IDCANCEL,
     IDOK, KillTimer, LB_ADDSTRING, LB_GETCURSEL, LB_SETCURSEL, SW_HIDE, SW_SHOW, SendMessageW, SetTimer, SetWindowLongPtrW,
@@ -75,34 +77,17 @@ const AUTOSHOW: u16 = 3412;
 const SHOW_TIME: u16 = 3414;
 const TRANSITION_SCOPE: u16 = 3417;
 
-/// A 유형 preset: 형태 (1 줄무늬, 2 원형, 4 사각형), 기울임, 가로 중심, 세로 중심, 시작 색 and 끝 색.
-type Preset = (u8, i32, i32, i32, [u8; 3], [u8; 3]);
-
-/// 유형, as Hangul 2024's 프레젠테이션 설정 lists it, with the values it stores for each (12-13: a
-/// private Hangul applied every preset through the dialog and saved; all keep 번짐 정도 255 and
-/// 번짐 중심 50). The last entry, 사용자 정의, keeps the fields.
-const GRAD_PRESETS: [(&str, Option<Preset>); 18] = [
-    ("클래식", Some((1, 0, 50, 0, [0x00, 0x00, 0xE1], [0x00, 0x00, 0x00]))),
-    ("나르시스", Some((2, 0, 50, 0, [0xD7, 0xE6, 0x1A], [0x26, 0x26, 0x26]))),
-    ("열광", Some((1, 0, 80, 40, [0xFE, 0xD1, 0x01], [0xFF, 0x00, 0x00]))),
-    ("캐츠아이", Some((1, 325, 50, 50, [0xC0, 0xC0, 0xC0], [0x23, 0x23, 0x23]))),
-    ("하늬바람", Some((2, 0, 0, 0, [0x00, 0xFF, 0xE1], [0x00, 0x00, 0x6C]))),
-    ("노을 선", Some((1, 0, 0, 80, [0xE4, 0x85, 0x1B], [0x00, 0x00, 0x6C]))),
-    ("카오스", Some((2, 0, 0, 50, [0x98, 0x62, 0x07], [0xFF, 0xFF, 0xCA]))),
-    ("추락", Some((1, 125, 20, 50, [0x00, 0x00, 0xA0], [0xE1, 0xE1, 0xE1]))),
-    ("천국과 지옥", Some((1, 90, 0, 0, [0xFF, 0x00, 0x00], [0x00, 0x00, 0xFF]))),
-    ("물안개", Some((1, 0, 50, 50, [0x00, 0x7C, 0xF9], [0xFF, 0xFF, 0xFF]))),
-    ("그리움", Some((4, 20, 50, 20, [0xE1, 0xE1, 0x00], [0x7B, 0x00, 0x3E]))),
-    ("아마겟돈", Some((4, 30, 40, 20, [0x00, 0xFF, 0xE1], [0xC4, 0x00, 0x62]))),
-    ("일출", Some((2, 0, 50, 90, [0xFF, 0xFF, 0x00], [0xFF, 0x00, 0x00]))),
-    ("블랙홀", Some((2, 0, 50, 50, [0x00, 0x00, 0x00], [0xFF, 0xFF, 0xFF]))),
-    ("새봄", Some((1, 15, 50, 50, [0x00, 0xFF, 0x00], [0xFF, 0x00, 0x80]))),
-    ("가을 햇살", Some((2, 0, 85, 15, [0xFF, 0xFF, 0x00], [0x00, 0x00, 0xFF]))),
-    ("사막의 빛", Some((4, 35, 80, 20, [0xFF, 0xFF, 0xE1], [0x95, 0x5B, 0x15]))),
-    ("사용자 정의", None),
-];
-/// 번짐 정도 and 번짐 중심 every preset stores.
-const PRESET_STEP: (i32, u8) = (255, 50);
+/// 유형, as Hangul 2024's 프레젠테이션 설정 lists it (12-13): the named presets (no 세로 or 가로
+/// here, unlike 표/셀 속성), then 사용자 정의, which keeps the fields.
+const GRAD_PRESETS: [(&str, Option<Preset>); 18] = {
+    let mut list = [(CUSTOM, None); 18];
+    let mut index = 0;
+    while index < NAMED.len() {
+        list[index] = (NAMED[index].0, Some(NAMED[index].1));
+        index += 1;
+    }
+    list
+};
 
 /// The gradation Hangul fills in when 그러데이션 is first chosen (12-13): 줄무늬, 기울임 0, 가로 중심 50,
 /// 세로 중심 0, from a pale blue to white, shown as 사용자 정의.

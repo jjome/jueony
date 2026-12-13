@@ -21,6 +21,7 @@ use windows::core::PCWSTR;
 
 use jueony_editor_native::{TablePageBreak, TablePagination};
 
+use crate::gradient_presets::{CUSTOM, GradientPreset, NAMED, PRESET_STEP};
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 use crate::preview::TableProperties;
 
@@ -111,11 +112,73 @@ const GRAD_CENTER_Y: u16 = 4633;
 const GRAD_ANGLE: u16 = 4635;
 const GRAD_BLUR: u16 = 4637;
 const GRAD_BLUR_CENTER: u16 = 4639;
-/// 유형: the plain directions, each as (형태, 기울임, 가로 중심, 세로 중심); the last entry keeps the fields.
-const GRAD_PRESETS: [(&str, Option<(u8, i16, i16, i16)>); 6] = [
-    ("세로", Some((1, 0, 50, 50))), ("가로", Some((1, 90, 50, 50))), ("오른쪽 대각선", Some((1, 45, 50, 50))),
-    ("왼쪽 대각선", Some((1, 135, 50, 50))), ("가운데에서", Some((2, 0, 50, 50))), ("사용자 정의", None),
+/// One 유형 entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GradPreset {
+    /// A direction: 줄무늬 with this 기울임, 가로 중심 and 세로 중심.
+    Direction(i16, i16, i16),
+    /// A named preset, shared with 프레젠테이션 설정.
+    Named(GradientPreset),
+    /// 사용자 정의: the fields stay as they are.
+    Custom,
+}
+/// The directions at the top of 유형, as Hangul stores them (12-13).
+const DIRECTIONS: [(&str, (i16, i16, i16)); 5] = [
+    ("세로", (90, 0, 0)), ("가로", (0, 0, 0)), ("오른쪽 대각선", (135, 50, 50)), ("왼쪽 대각선", (45, 50, 50)), ("가운데에서", (0, 50, 50)),
 ];
+/// 유형, as Hangul 2024's 표/셀 속성 > 배경 lists it (12-13, read from a private Hangul's dialog and
+/// from what it saved for each entry): the five directions, the named presets 프레젠테이션 설정 also
+/// lists, then 사용자 정의.
+const GRAD_PRESETS: [(&str, GradPreset); 23] = {
+    let mut list = [(CUSTOM, GradPreset::Custom); 23];
+    let mut index = 0;
+    while index < DIRECTIONS.len() {
+        list[index] = (DIRECTIONS[index].0, GradPreset::Direction(DIRECTIONS[index].1.0, DIRECTIONS[index].1.1, DIRECTIONS[index].1.2));
+        index += 1;
+    }
+    let mut named = 0;
+    while named < NAMED.len() {
+        list[DIRECTIONS.len() + named] = (NAMED[named].0, GradPreset::Named(NAMED[named].1));
+        named += 1;
+    }
+    list
+};
+
+/// What Hangul's fields hold when 그러데이션 is first chosen for a table without one (12-13).
+const FIRST_GRADIENT: jueony_editor_native::TableGradient = jueony_editor_native::TableGradient {
+    start: [0xFF, 0xFF, 0xFF], end: [0x00, 0x00, 0x00], kind: 1, angle: 90, center_x: 0, center_y: 0, blur: 255, blur_center: 50,
+};
+
+/// The 유형 entry a gradient shows: a named preset when every value is its own, else a direction when
+/// its 줄무늬 geometry is, else 사용자 정의.
+fn preset_of(gradient: &jueony_editor_native::TableGradient) -> usize {
+    let named = GRAD_PRESETS.iter().position(|(_, preset)| match *preset {
+        GradPreset::Named((kind, angle, center_x, center_y, start, end)) => {
+            (kind, i32::from(gradient.angle), i32::from(gradient.center_x), i32::from(gradient.center_y)) == (gradient.kind, angle, center_x, center_y)
+                && (gradient.start, gradient.end) == (start, end)
+                && (i32::from(gradient.blur), gradient.blur_center) == PRESET_STEP
+        }
+        _ => false,
+    });
+    let direction = || GRAD_PRESETS.iter().position(|(_, preset)| {
+        *preset == GradPreset::Direction(gradient.angle, gradient.center_x, gradient.center_y) && gradient.kind == 1
+    });
+    named.or_else(direction).unwrap_or(GRAD_PRESETS.len() - 1)
+}
+
+/// What picking 유형 entry `index` makes of `gradient`: a direction sets 줄무늬, its 기울임 and centres
+/// and 번짐 255/50 and keeps the colours (Hangul kept #0000E1 from 클래식 and put a typed 번짐 정도 100
+/// back to 255), a named preset sets its colours too; `None` for 사용자 정의, which keeps the fields.
+fn apply_preset(index: usize, gradient: jueony_editor_native::TableGradient) -> Option<jueony_editor_native::TableGradient> {
+    match GRAD_PRESETS.get(index)?.1 {
+        GradPreset::Direction(angle, center_x, center_y) => Some(jueony_editor_native::TableGradient { kind: 1, angle, center_x, center_y, blur: PRESET_STEP.0 as i16, blur_center: PRESET_STEP.1, ..gradient }),
+        GradPreset::Named((kind, angle, center_x, center_y, start, end)) => Some(jueony_editor_native::TableGradient {
+            start, end, kind, angle: angle as i16, center_x: center_x as i16, center_y: center_y as i16,
+            blur: PRESET_STEP.0 as i16, blur_center: PRESET_STEP.1,
+        }),
+        GradPreset::Custom => None,
+    }
+}
 // 표
 const BREAK_ROW: u16 = 4810;
 const BREAK_CELL: u16 = 4811;
@@ -345,9 +408,9 @@ pub(crate) fn edit(
         page_break: Cell::new(current.pagination.map_or(TablePageBreak::None, |pagination| pagination.page_break)),
         fill: Cell::new(current.fill.unwrap_or([255, 255, 255])),
         pattern_colour: Cell::new(current.pattern.map_or([0, 0, 0], |(_, colour)| colour)),
-        gradient_start: Cell::new(current.gradient.map_or([255, 255, 255], |gradient| gradient.start)),
-        gradient_end: Cell::new(current.gradient.map_or([0, 0, 0], |gradient| gradient.end)),
-        gradient_kind: Cell::new(current.gradient.map_or(1, |gradient| gradient.kind)),
+        gradient_start: Cell::new(current.gradient.unwrap_or(FIRST_GRADIENT).start),
+        gradient_end: Cell::new(current.gradient.unwrap_or(FIRST_GRADIENT).end),
+        gradient_kind: Cell::new(current.gradient.unwrap_or(FIRST_GRADIENT).kind),
         wrap: Cell::new(current.placement.map_or(0, |(_, wrap)| wrap)),
         border_colour: Cell::new(current.border.map_or([0, 0, 0], |(_, _, colour)| colour)),
     };
@@ -780,16 +843,32 @@ fn fill_gradient(window: HWND, gradient: Option<jueony_editor_native::TableGradi
     if gradient.is_some() {
         let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_GRADIENT)) };
     }
-    let shown = gradient.unwrap_or(jueony_editor_native::TableGradient {
-        start: [255, 255, 255], end: [0, 0, 0], kind: 1, angle: 0, center_x: 50, center_y: 50, blur: 50, blur_center: 50,
-    });
-    let preset = GRAD_PRESETS.iter().position(|(_, values)| *values == Some((shown.kind, shown.angle, shown.center_x, shown.center_y)))
-        .unwrap_or(GRAD_PRESETS.len() - 1);
-    hd::fill_combo(window, GRAD_PRESET, &GRAD_PRESETS.map(|(name, _)| name), preset);
+    let shown = gradient.unwrap_or(FIRST_GRADIENT);
+    hd::fill_combo(window, GRAD_PRESET, &GRAD_PRESETS.map(|(name, _)| name), preset_of(&shown));
+    show_gradient_fields(window, &shown);
+}
+
+/// 기울임, the centres and 번짐 of a gradient in their fields.
+fn show_gradient_fields(window: HWND, shown: &jueony_editor_native::TableGradient) {
     for (id, value) in [(GRAD_CENTER_X, shown.center_x), (GRAD_CENTER_Y, shown.center_y), (GRAD_ANGLE, shown.angle), (GRAD_BLUR, shown.blur),
         (GRAD_BLUR_CENTER, i16::from(shown.blur_center))]
     {
         set_text(window, id, &value.to_string());
+    }
+}
+
+/// The gradient the 그러데이션 fields show now; a field that does not read keeps Hangul's first value.
+fn gradient_in_fields(window: HWND, choices: &Choices) -> jueony_editor_native::TableGradient {
+    let read = |id: u16, range: std::ops::RangeInclusive<i16>, or: i16| number(window, id, range).unwrap_or(or);
+    jueony_editor_native::TableGradient {
+        start: choices.gradient_start.get(),
+        end: choices.gradient_end.get(),
+        kind: choices.gradient_kind.get(),
+        center_x: read(GRAD_CENTER_X, 0..=100, FIRST_GRADIENT.center_x),
+        center_y: read(GRAD_CENTER_Y, 0..=100, FIRST_GRADIENT.center_y),
+        angle: read(GRAD_ANGLE, 0..=359, FIRST_GRADIENT.angle),
+        blur: read(GRAD_BLUR, 0..=255, FIRST_GRADIENT.blur),
+        blur_center: read(GRAD_BLUR_CENTER, 0..=100, i16::from(FIRST_GRADIENT.blur_center)) as u8,
     }
 }
 
@@ -881,20 +960,20 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             0
         }
-        // A 유형 sets the 형태, 기울임 and centres, and turns 그러데이션 on.
+        // A 유형 sets the 형태, 기울임 and centres (a named one its colours and 번짐 too), and turns
+        // 그러데이션 on.
         WM_COMMAND if (word.0 >> 16) as u16 == CBN_SELCHANGE as u16 && word.0 as u16 == GRAD_PRESET => {
-            let preset = hd::combo_selection(window, GRAD_PRESET).and_then(|index| GRAD_PRESETS.get(index)).and_then(|(_, values)| *values);
-            if let Some((kind, angle, center_x, center_y)) = preset {
-                CURRENT.with_borrow(|current| {
-                    if let Some((_, choices)) = current {
-                        choices.gradient_kind.set(kind);
-                    }
-                });
-                for (id, value) in [(GRAD_ANGLE, angle), (GRAD_CENTER_X, center_x), (GRAD_CENTER_Y, center_y)] {
-                    set_text(window, id, &value.to_string());
-                }
+            CURRENT.with_borrow(|current| {
+                let Some((_, choices)) = current else { return };
+                let Some(index) = hd::combo_selection(window, GRAD_PRESET) else { return };
+                let Some(chosen) = apply_preset(index, gradient_in_fields(window, choices)) else { return };
+                choices.gradient_kind.set(chosen.kind);
+                choices.gradient_start.set(chosen.start);
+                choices.gradient_end.set(chosen.end);
+                show_gradient_fields(window, &chosen);
                 repaint(window, &GRAD_SHAPES.map(|(shape, _)| shape));
-            }
+                repaint(window, &[GRAD_START, GRAD_END]);
+            });
             let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(FILL_GRADIENT)) };
             0
         }
@@ -989,6 +1068,48 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gradient_types_are_hanguls_list_and_stored_values() {
+        // 12-13: the list Hangul's 표/셀 속성 > 배경 shows, in its order.
+        let names: Vec<&str> = GRAD_PRESETS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["세로", "가로", "오른쪽 대각선", "왼쪽 대각선", "가운데에서", "클래식", "나르시스", "열광", "캐츠아이",
+            "하늬바람", "노을 선", "카오스", "추락", "천국과 지옥", "물안개", "그리움", "아마겟돈", "일출", "블랙홀", "새봄",
+            "가을 햇살", "사막의 빛", "사용자 정의"]);
+        let own = jueony_editor_native::TableGradient {
+            start: [1, 2, 3], end: [4, 5, 6], kind: 2, angle: 7, center_x: 8, center_y: 9, blur: 100, blur_center: 30,
+        };
+        // What Hangul saved for each direction: <hc:gradation type="LINEAR" angle=… centerX=… centerY=…>.
+        let geometry = |index: usize| {
+            let chosen = apply_preset(index, own).unwrap();
+            (chosen.kind, chosen.angle, chosen.center_x, chosen.center_y)
+        };
+        assert_eq!([geometry(0), geometry(1), geometry(2), geometry(3), geometry(4)],
+            [(1, 90, 0, 0), (1, 0, 0, 0), (1, 135, 50, 50), (1, 45, 50, 50), (1, 0, 50, 50)]);
+        // A direction keeps the colours and puts 번짐 back to 255/50.
+        let vertical = apply_preset(0, own).unwrap();
+        assert_eq!((vertical.start, vertical.end, vertical.blur, vertical.blur_center), (own.start, own.end, 255, 50));
+        // 클래식: <hc:gradation type="LINEAR" angle="0" centerX="50" centerY="0" step="255" stepCenter="50">
+        // from #0000E1 to #000000, as in 프레젠테이션 설정.
+        let classic = apply_preset(5, own).unwrap();
+        assert_eq!(classic, jueony_editor_native::TableGradient {
+            start: [0x00, 0x00, 0xE1], end: [0x00, 0x00, 0x00], kind: 1, angle: 0, center_x: 50, center_y: 0, blur: 255, blur_center: 50,
+        });
+        // 나르시스 is RADIAL (원형), 사막의 빛 SQUARE (사각형).
+        assert_eq!((apply_preset(6, own).unwrap().kind, apply_preset(21, own).unwrap().kind), (2, 4));
+        assert_eq!(apply_preset(22, own), None, "사용자 정의 keeps the fields");
+        // Every entry is shown again for its own values; anything else is 사용자 정의.
+        for index in 0..22 {
+            assert_eq!(preset_of(&apply_preset(index, own).unwrap()), index, "{}", GRAD_PRESETS[index].0);
+        }
+        assert_eq!(GRAD_PRESETS[preset_of(&own)].0, "사용자 정의");
+        assert_eq!(GRAD_PRESETS[preset_of(&jueony_editor_native::TableGradient { start: [1, 2, 3], ..classic })].0, "사용자 정의");
+        // A named preset with other colours keeps a direction's name when its geometry is one.
+        let tinted_mist = jueony_editor_native::TableGradient { start: [9, 9, 9], ..apply_preset(14, own).unwrap() };
+        assert_eq!(GRAD_PRESETS[preset_of(&tinted_mist)].0, "가운데에서");
+        // Hangul's first gradient.
+        assert_eq!(GRAD_PRESETS[preset_of(&FIRST_GRADIENT)].0, "세로");
+    }
 
     #[test]
     fn lengths_read_and_show_as_hanguls_millimetres() {

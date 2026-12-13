@@ -94,6 +94,8 @@ mod table_picture_fill;
 mod mail_merge;
 mod table_formula_at;
 mod table_in_cell;
+#[cfg(test)]
+mod new_table_cell_shapes_tests;
 mod ole_object;
 mod ole_edit;
 pub use ole_object::BodyOleObject;
@@ -1017,6 +1019,7 @@ impl EngineDocument {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let base = editable_paragraph(&self.core, first)?;
+        let (base_shape, base_style) = (base.para_shape_id, base.style_id);
         let mut rows = Vec::new();
         let mut columns = None;
         for paragraph in first.paragraph..=last.paragraph {
@@ -1063,6 +1066,19 @@ impl EngineDocument {
                 || core.document().sections[first.section].paragraphs.len() != paragraph_count + 2 - rows.len()
             {
                 return Err(EditDocumentError::EditFailed);
+            }
+            // 표 만들기 gives new cells 바탕글's shapes, but Hangul 2024's 문자열을 표로 keeps the
+            // text's own: its cells store the source paragraphs' paraPrIDRef and charPrIDRef.
+            if let Some(Control::Table(made)) = core.document_mut().sections[first.section].paragraphs
+                .get_mut(first.paragraph).and_then(|paragraph| paragraph.controls.get_mut(control))
+            {
+                for paragraph in made.cells.iter_mut().flat_map(|cell| cell.paragraphs.iter_mut()) {
+                    paragraph.para_shape_id = base_shape;
+                    paragraph.style_id = base_style;
+                    for shape in &mut paragraph.char_shapes {
+                        shape.char_shape_id = 0;
+                    }
+                }
             }
             for (row, (_, values)) in rows.iter().enumerate() {
                 for (column, value) in values.iter().enumerate() {

@@ -3306,6 +3306,19 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn convert_characters(
+        &self, document: &mut Document, start: TextPosition, end: TextPosition, conversion: crate::CharacterConversion,
+    ) -> Result<bool, DocumentError> {
+        let conversion = match conversion {
+            crate::CharacterConversion::Case(kind) => rhwp_wrap::CharacterConversion::Case(kind),
+            crate::CharacterConversion::Width { full, targets } => rhwp_wrap::CharacterConversion::Width { full, targets },
+            crate::CharacterConversion::Kana { katakana } => rhwp_wrap::CharacterConversion::Kana { katakana },
+        };
+        document.apply(DocumentEdit::ConvertCharacters { start: engine_position(start), end: engine_position(end), conversion })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
     fn control_code_counts(&self, document: &Document) -> [usize; 6] {
         document.control_code_counts()
     }
@@ -4655,6 +4668,45 @@ mod tests {
         assert_eq!(text.caret, TextPosition { paragraph: first, byte: "aXY bXY c".len() });
         assert_eq!(editor.convert_text_to_table(text.version, start, TextPosition { paragraph: first, byte: 9 },
             &crate::TableDelimiter::Spaces, false).map(|_| ()), Ok(()), "one space is not 3칸 이상의 빈칸: a 1 × 1 table");
+    }
+
+    /// 글자 바꾸기 through the editor: the fixture's paragraphs 1..=6 hold the same line, which
+    /// Hangul 2024 converted with 대문자/소문자 바꾸기's six ways in order (12-14), paragraph 16
+    /// with 전각/반각 바꾸기's defaults and paragraph 24 with 히라가나를 가타카나로. Jueony gives the same
+    /// text, keeps the bold word bold, and one 되돌리기 brings a conversion back.
+    #[test]
+    fn character_conversion_matches_hangul_and_undoes() {
+        const SOURCE: &[u8] = include_bytes!("../../tests/fixtures/char-convert-source.hwpx");
+        const HANGUL: &[u8] = include_bytes!("../../tests/fixtures/char-convert-hangul.hwpx");
+        let mut editor = crate::open();
+        let source = editor.open_document(SOURCE).unwrap();
+        let hangul = editor.open_document(HANGUL).unwrap();
+        let mut version = source;
+        let conversions = (1..=6).map(|index| (index, crate::CharacterConversion::Case(index as u8 - 1)))
+            .chain([(16, crate::CharacterConversion::Width { full: false, targets: 0b111 }),
+                (24, crate::CharacterConversion::Kana { katakana: true })]);
+        for (index, conversion) in conversions {
+            let paragraph = Paragraph { section: 0, index };
+            let end = editor.paragraph(version, paragraph).unwrap().len();
+            let before = editor.paragraph(version, paragraph).unwrap().to_owned();
+            let converted = editor.convert_characters(version, TextPosition { paragraph, byte: 0 }, TextPosition { paragraph, byte: end }, conversion).unwrap();
+            assert_ne!(converted, version, "{conversion:?}");
+            assert_eq!(editor.paragraph(converted, paragraph).unwrap(), editor.paragraph(hangul, paragraph).unwrap(), "{conversion:?}");
+            // "hello " then the bold "wORLD": the bold stays on the same five letters.
+            if index <= 6 {
+                let bold = |version, byte| editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap().weight
+                    == crate::FontWeight::Bold;
+                assert!(!bold(converted, 2) && bold(converted, 8) && !bold(converted, 12), "{conversion:?}");
+            }
+            let undone = editor.undo(converted).unwrap();
+            assert_eq!(editor.paragraph(undone, paragraph).unwrap(), before);
+            version = editor.redo(undone).unwrap();
+            assert_eq!(editor.paragraph(version, paragraph).unwrap(), editor.paragraph(hangul, paragraph).unwrap());
+        }
+        let paragraph = Paragraph { section: 0, index: 24 };
+        let again = editor.convert_characters(version, TextPosition { paragraph, byte: 0 },
+            TextPosition { paragraph, byte: 3 }, crate::CharacterConversion::Kana { katakana: true }).unwrap();
+        assert_eq!(again, version, "nothing left to change keeps the version");
     }
 
     /// 표 만들기 taller than a page: Hangul 2024 makes it at once over pages (a 90-row table filled

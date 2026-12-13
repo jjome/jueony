@@ -725,6 +725,42 @@ impl Preview {
         Ok((before.saturating_sub(after), after))
     }
 
+    /// The body block 글자 바꾸기 works on (Hangul runs it only on a block).
+    pub(crate) fn character_conversion_span(&self) -> Option<(TextPosition, TextPosition)> {
+        self.text_table_selection()
+    }
+
+    /// 글자 바꾸기 over the body block. The block stays selected over the changed characters, whose
+    /// UTF-8 length may change. Ok(false) when nothing in it changes.
+    pub(crate) fn convert_selected_characters(&mut self, conversion: jueony_editor_native::CharacterConversion) -> Result<bool, DocumentError> {
+        let (start, end) = self.character_conversion_span().ok_or(DocumentError::InvalidRange)?;
+        let version = self.text_snapshot()?.version;
+        let scalars = |position: TextPosition| -> Result<usize, DocumentError> {
+            let text = self.editor.paragraph(version, position.paragraph)?;
+            text.get(..position.byte).map(|prefix| prefix.chars().count()).ok_or(DocumentError::InvalidRange)
+        };
+        let (start_chars, end_chars) = (scalars(start)?, scalars(end)?);
+        let backward = self.selection.anchor() == Some(end);
+        let updated = self.editor.convert_characters(version, start, end, conversion)?;
+        if updated == version {
+            return Ok(false);
+        }
+        let byte_at = |editor: &Jueony, position: TextPosition, chars: usize| -> Result<(TextPosition, String), DocumentError> {
+            let text = editor.paragraph(updated, position.paragraph)?.to_owned();
+            let byte = text.char_indices().nth(chars).map_or(text.len(), |(byte, _)| byte);
+            Ok((TextPosition { byte, ..position }, text))
+        };
+        let (start, start_text) = byte_at(&self.editor, start, start_chars)?;
+        let (end, end_text) = byte_at(&self.editor, end, end_chars)?;
+        self.cancel_pending_input();
+        let (caret, anchor) = if backward { ((start, start_text), (end, end_text)) } else { ((end, end_text), (start, start_text)) };
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: caret.0 }));
+        if let Ok(selection) = BodySelection::between_paragraphs(caret.0, &caret.1, anchor.0, &anchor.1) {
+            self.selection = selection;
+        }
+        Ok(true)
+    }
+
     /// The selected body text within one paragraph, for 하이퍼링크's 표시할 문자열.
     pub(crate) fn selected_body_text(&self) -> Option<String> {
         if self.cell_focus.is_some() || self.active_cell_view().is_some() {

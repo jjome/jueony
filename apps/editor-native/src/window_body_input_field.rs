@@ -1296,6 +1296,31 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 글자 바꾸기 (대문자/소문자, 전각/반각, 일어): runs only on a block, as in Hangul.
+    pub(super) fn convert_body_characters(&self, hwnd: HWND, dialog: crate::character_conversion_dialog::Dialog) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if self.preview.borrow().character_conversion_span().is_none() {
+            return self.set_notice(hwnd, "바꿀 글자를 본문에서 블록으로 먼저 설정하세요.");
+        }
+        self.file_prompt.set(true);
+        let chosen = crate::character_conversion_dialog::choose(hwnd, dialog);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(conversion) = chosen else { return };
+        let result = self.preview.borrow_mut().convert_selected_characters(conversion);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, "블록의 글자를 바꿨습니다.");
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, "블록에 바꿀 글자가 없습니다."),
+            Err(_) => self.set_notice(hwnd, "이 블록의 글자는 바꿀 수 없습니다. 본문에서 다시 블록을 설정하세요."),
+        }
+    }
+
     /// Hangul's 새 번호로 시작: asks which numbering restarts and from which number.
     pub(super) fn insert_body_new_number(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

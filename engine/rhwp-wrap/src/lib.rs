@@ -1084,6 +1084,22 @@ pub enum DocumentEdit<'a> {
     /// 문자열을 표로 with Hangul 2024's 분리 방법 and 구분자 유지 (`keep_delimiter`).
     ConvertDelimitedText { start: TextPosition, end: TextPosition, delimiter: TableDelimiter, keep_delimiter: bool },
     ConvertTableToDelimitedText { table: TableAddress, delimiter: TableDelimiter },
+    /// 글자 바꾸기 (대문자/소문자, 전각/반각, 일어) over a body selection in one section; each
+    /// character changes one for one and keeps its shape.
+    ConvertCharacters { start: TextPosition, end: TextPosition, conversion: CharacterConversion },
+}
+
+/// Hangul 2024's 글자 바꾸기 choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharacterConversion {
+    /// 대문자/소문자 바꾸기 in the dialog's order: 0 모두 대문자로, 1 모두 소문자로, 2 대/소문자 서로 바꿈,
+    /// 3 단어 첫 글자만 대문자로, 4 문장 첫 글자를 대문자로, 5 문장 첫 글자만 대문자로.
+    Case(u8),
+    /// 전각/반각 바꾸기: `full` for 모두 전각으로; `targets` bits 숫자 1, 영문자 2, 기호 4, 가타카나 8,
+    /// 한글 자모 16.
+    Width { full: bool, targets: u8 },
+    /// 일어 바꾸기: `katakana` for 히라가나를 가타카나로, otherwise 가타카나를 히라가나로.
+    Kana { katakana: bool },
 }
 
 /// Hangul 2024's 분리 방법 for 문자열을 표로 and 표를 문자열로.

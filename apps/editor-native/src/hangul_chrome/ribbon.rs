@@ -153,8 +153,9 @@ const MARGIN: &[M] = &[M::PageSetup, M::AllSectionsPageSetup, M::SectionRangePag
 const COLUMNS: &[M] = &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionColumnsDialog];
 const PICTURE: &[M] = &[M::InsertPng, M::ResizePicture, M::DeletePicture];
 const TABLE: &[M] = &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::CalculateTableCell];
-const FIND: &[M] = &[M::Find, M::FindNext, M::Replace];
-const REPLACE: &[M] = &[M::Replace, M::MacroReplace];
+const FIND: &[M] = &[M::Find, M::Replace, M::FindNext, M::MacroReplace];
+/// Hangul's 글자 바꾸기 button: 한자로 바꾸기 first, then the block conversions.
+const CHANGE_TEXT: &[M] = &[M::ConvertHanja, M::ConvertCase, M::ConvertWidth, M::ConvertKana];
 const EQUATION: &[M] = &[M::InsertEquation, M::EditEquation, M::InspectEquation, M::DeleteEquation];
 const FOOTNOTE: &[M] = &[M::AddFootnote, M::EditFootnote, M::PreviousFootnote, M::NextFootnote];
 const ENDNOTE: &[M] = &[M::AddEndnote, M::EditEndnote, M::PreviousEndnote, M::NextEndnote];
@@ -204,7 +205,7 @@ const EDIT: &[Item] = &[
     la(Icon::ProtectObject, "개체\n보호", Menu(&[M::ProtectObject, M::ReleaseProtectedObjects])),
     Item::Sep,
     la(Icon::Find, "찾기", Split(M::Find, FIND)),
-    la(Icon::Replace, "글자\n바꾸기", Split(M::Replace, REPLACE)),
+    la(Icon::Replace, "글자\n바꾸기", Split(M::ConvertHanja, CHANGE_TEXT)),
     l(Icon::Sort, "정렬", Cmd(M::SortParagraphs)),
 ];
 
@@ -251,7 +252,7 @@ const INSERT: &[Item] = &[
     la(Icon::Chart, "차트", Split(M::InsertChart, &[M::InsertChart])),
     la(Icon::Glyph, "글맵시", Missing),
     la(Icon::Equation, "수식", Split(M::InsertEquation, EQUATION)),
-    l(Icon::Ole, "OLE\n개체", Missing),
+    l(Icon::Ole, "OLE\n개체", Cmd(M::InsertOleObject)),
     Item::Sep,
     la(Icon::FormObject, "양식\n개체", Menu(&[
         M::InsertFormPushButton, M::InsertFormCheckBox, M::InsertFormComboBox, M::InsertFormRadioButton, M::InsertFormEdit,
@@ -1353,4 +1354,28 @@ pub(crate) fn paint_bottom(canvas: &Canvas<'_>, state: &BottomState<'_>) -> Vec<
         canvas.round_outline(hot, 2.0, PRESSED_EDGE, 1.0);
     }
     hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn large(tab: usize, label: &str) -> Large {
+        tab_items(tab).iter().find_map(|item| match item {
+            Item::Large(large) if large.label == label => Some(*large),
+            _ => None,
+        }).unwrap()
+    }
+
+    /// 편집 탭's 글자 바꾸기 opens Hangul's list (한자로 바꾸기 first, then the block conversions),
+    /// and 입력 탭's OLE 개체 inserts an OLE object instead of saying it is missing (12-14).
+    #[test]
+    fn change_text_and_ole_buttons_run_their_commands() {
+        let edit = TABS.iter().position(|name| *name == "편집").unwrap();
+        let insert = TABS.iter().position(|name| *name == "입력").unwrap();
+        assert!(matches!(large(edit, "글자\n바꾸기").act, Act::Split(M::ConvertHanja, list)
+            if list == [M::ConvertHanja, M::ConvertCase, M::ConvertWidth, M::ConvertKana]));
+        assert!(matches!(large(edit, "찾기").act, Act::Split(M::Find, list) if list.contains(&M::Replace)));
+        assert!(matches!(large(insert, "OLE\n개체").act, Act::Cmd(M::InsertOleObject)));
+    }
 }

@@ -666,6 +666,10 @@ pub(crate) enum MenuCommand {
     PresentationSettings = 2618,
     /// 프레젠테이션 범위: which sections the show goes through (문서 전체 or 일부분).
     PresentationRange = 2619,
+    /// 글자 바꾸기 (편집 메뉴): 대문자/소문자, 전각/반각 and 일어 바꾸기 over the block.
+    ConvertCase = 2620,
+    ConvertWidth = 2621,
+    ConvertKana = 2622,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -961,6 +965,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertHyperlink, w!("하이퍼링크...")),
         (MenuCommand::InsertNewNumber, w!("새 번호로 시작...")),
         (MenuCommand::RemoveControlCodes, w!("조판 부호 지우기...")),
+        (MenuCommand::ConvertCase, w!("대문자/소문자 바꾸기(&L)...")),
+        (MenuCommand::ConvertWidth, w!("전각/반각 바꾸기(&M)...")),
+        (MenuCommand::ConvertKana, w!("일어 바꾸기(&J)...")),
         (MenuCommand::SelectObjectMode, w!("개체 선택(&C)")),
         (MenuCommand::ProtectObject, w!("개체 보호하기(&K)")),
         (MenuCommand::ReleaseProtectedObjects, w!("모든 보호 개체 해제하기(&C)")),

@@ -6,6 +6,7 @@ mod hyperlinks;
 mod document_link;
 mod new_number;
 pub(crate) mod control_codes;
+mod character_conversion;
 mod bookmarks;
 mod cell_geometry;
 mod cell_view;
@@ -352,6 +353,7 @@ impl EngineDocument {
                 .map(|_| AppliedEdit { changed: true, affected_from: BodyParagraph { section: 0, paragraph: 0 }, insertion_end: None }),
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),
+            DocumentEdit::ConvertCharacters { start, end, conversion } => self.convert_characters(start, end, conversion),
             DocumentEdit::SetObjectLock { object, locked } => self.set_object_lock(object, locked),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, &crate::TableDelimiter::Tab, false),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, &crate::TableDelimiter::Tab),

@@ -4477,7 +4477,10 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     control: picture.address.control,
                 }),
                 bounds: page_rect(picture.bounds), png: picture.png,
-            }).chain(page.ole_previews.into_iter().filter_map(|ole| {
+            }).chain(page.bullet_pictures.into_iter().map(|picture| {
+                // A 그림 글머리표 is a paragraph head, not an object: painted, never selected.
+                PagePicture { owner: None, inline: true, bounds: page_rect(picture.bounds), png: picture.png }
+            })).chain(page.ole_previews.into_iter().filter_map(|ole| {
                 // An OLE object is drawn by its own picture, twice as fine as the page so it stays sharp.
                 let (width, height) = ((ole.bounds.width * 2.0).round() as u32, (ole.bounds.height * 2.0).round() as u32);
                 crate::metafile_png::metafile_png(&ole.metafile, ole.wmf, width, height)
@@ -4594,6 +4597,24 @@ mod tests {
         assert_eq!(engine.rectangle_size(&document, u32::MAX, owner), Err(DocumentError::InvalidPageRange));
         assert_eq!(engine.rectangle_size(&document, 1, owner), Err(DocumentError::InvalidPageRange));
         assert_eq!(engine.rectangle_size(&document, 0, owner), Err(DocumentError::Unsupported));
+    }
+
+    /// 그림 글머리표: the page paints the bullet's stored picture as an owner-less picture (a
+    /// paragraph head, never selected), in both of Hangul's files; check and plain bullets add none.
+    #[test]
+    fn image_bullet_pictures_are_painted_without_an_owner() {
+        for bytes in [
+            &include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-image-check-bullets.hwp")[..],
+            &include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-image-check-bullets.hwpx")[..],
+        ] {
+            let mut editor = crate::open();
+            let document = editor.open_document(bytes).unwrap();
+            let layout = editor.page_layout(document, 0..1).unwrap();
+            let bullets: Vec<_> = layout.pages[0].pictures.iter().filter(|picture| picture.owner.is_none()).collect();
+            let [bullet] = bullets.as_slice() else { panic!("one bullet picture, got {}", bullets.len()) };
+            assert!(bullet.inline && bullet.png.starts_with(b"\x89PNG"));
+            assert!((bullet.bounds.width - bullet.bounds.height).abs() < 0.01, "a square of the font size: {:?}", bullet.bounds);
+        }
     }
 
     #[test]

@@ -1243,6 +1243,8 @@ pub struct Page {
     pub merged_cells: Vec<TableCellRegion>,
     /// Bounded embedded PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
+    /// 그림 글머리표 pictures: paragraph heads, not objects, so they have no owner.
+    pub bullet_pictures: Vec<PageBulletPicture>,
     /// OLE objects drawn by their stored preview (an EMF or WMF metafile).
     pub ole_previews: Vec<PageOlePreview>,
     /// Visible direct body equation regions from the engine render tree.
@@ -1400,6 +1402,14 @@ pub struct PageEquation {
 pub struct PagePicture {
     pub address: PictureAddress,
     pub inline: bool,
+    pub bounds: Rect,
+    pub png: Vec<u8>,
+}
+
+/// A 그림 글머리표 picture as drawn on a page, toned (brightness, contrast, effect) like the engine
+/// draws it. Hangul 2024 stretches it to a square of the bullet's font size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageBulletPicture {
     pub bounds: Rect,
     pub png: Vec<u8>,
 }

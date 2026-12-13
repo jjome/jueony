@@ -1,0 +1,413 @@
+diff --git a/src/model/style.rs b/src/model/style.rs
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -578,7 +578,7 @@
+     pub char_shape_id: u32,
+     /// 글머리표 문자 (●, ■, ▶ 등)
+     pub bullet_char: char,
+-    /// 이미지 글머리표 여부 (0=문자, ID=이미지)
++    /// 이미지 글머리표 여부 (0=문자, 그 밖=그림; 한글 2024 는 1 을 쓰고 그림 ID 는 그림 정보에 둔다)
+     pub image_bullet: i32,
+     /// 이미지 글머리 데이터 (대비, 밝기, 효과, ID)
+     pub image_data: [u8; 4],
+@@ -612,6 +612,32 @@
+         let char_shape_id = if character == Self::HANGUL_DEFAULT_CHAR { u32::MAX } else { 0 };
+         Bullet { bullet_char: character, attr: 1 << 3, text_distance: 50, char_shape_id, ..Default::default() }
+     }
++
++    /// [Jueony] 그림 글머리표가 가리키는 BinData 번호: HWP 는 BIN_DATA 레코드 순번(그림 개체의
++    /// `bin_data_id` 와 같은 축), HWPX 는 매니페스트 위치(`imageN` 정규화와 같은 축). 그림
++    /// 정보의 UINT16 ID 를 `image_data[3]`(아랫바이트)와 `image_id_high` 에 나눠 둔다.
++    pub fn image_bin_id(&self) -> u16 {
++        u16::from(self.image_data[3]) | u16::from(self.image_id_high) << 8
++    }
++
++    /// [Jueony] [`Self::image_bin_id`] 를 바꾼다.
++    pub fn set_image_bin_id(&mut self, id: u16) {
++        self.image_data[3] = id as u8;
++        self.image_id_high = (id >> 8) as u8;
++    }
++
++    /// [Jueony] 화면·HWPX 순서의 그림 `(bright, contrast)`. HWP 그림 정보는 [`ImageFill`] 처럼
++    /// 첫 바이트가 HWPX `contrast`, 둘째 바이트가 `bright` 다(한글 2024: bright 10·contrast 20
++    /// → `14 0a`).
++    pub fn image_bright_contrast(&self) -> (i8, i8) {
++        (self.image_data[1] as i8, self.image_data[0] as i8)
++    }
++
++    /// [Jueony] HWPX `bright`·`contrast` 를 HWP 그림 정보 순서로 둔다.
++    pub fn set_image_bright_contrast(&mut self, bright: i8, contrast: i8) {
++        self.image_data[0] = contrast as u8;
++        self.image_data[1] = bright as u8;
++    }
+ }
+ 
+ /// 텍스트 정렬 방식
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -2149,17 +2149,30 @@
+                 Ok(Event::Start(ref ce)) | Ok(Event::Empty(ref ce))
+                     if local_name(ce.name().as_ref()) == b"img" =>
+                 {
+-                    if let Some(attr) = ce
+-                        .attributes()
+-                        .flatten()
+-                        .find(|a| a.key.as_ref().as_bytes() == b"binaryItemIDRef")
+-                    {
+-                        let s = attr.value.as_ref().to_owned();
+-                        let num: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+-                        if let Ok(id) = num.parse::<i32>() {
+-                            bullet.image_bullet = id;
++                    // [Jueony] 한글 2024 처럼 그림 여부는 1 로, 그림 ID·대비·밝기·효과는 HWP
++                    // 그림 정보 자리(`image_data`·`image_id_high`)에 둬 HWP 로 저장할 때 옮긴다.
++                    // ID 는 숫자만 뽑고, 매니페스트 위치로의 정규화는 mod.rs 가 한다.
++                    bullet.image_bullet = 1;
++                    let (mut bright, mut contrast) = (0, 0);
++                    for attr in ce.attributes().flatten() {
++                        match attr.key.as_ref().as_bytes() {
++                            b"binaryItemIDRef" => {
++                                let num: String = attr_str(&attr).chars().filter(|c| c.is_ascii_digit()).collect();
++                                bullet.set_image_bin_id(num.parse::<u16>().unwrap_or(0));
++                            }
++                            b"bright" => bright = parse_i8(&attr),
++                            b"contrast" => contrast = parse_i8(&attr),
++                            b"effect" => {
++                                bullet.image_data[2] = match attr_str(&attr).as_str() {
++                                    "GRAY_SCALE" => 1,
++                                    "BLACK_WHITE" => 2,
++                                    _ => 0,
++                                };
++                            }
++                            _ => {}
+                         }
+                     }
++                    bullet.set_image_bright_contrast(bright, contrast);
+                 }
+                 Ok(Event::Empty(ref ce)) => {
+                     if local_name(ce.name().as_ref()) == b"paraHead" {
+@@ -2644,11 +2657,31 @@
+ 
+         let (doc_info, _) = parse_hwpx_header(xml).unwrap();
+         assert_eq!(
+-            doc_info.bullets[0].image_bullet, 3,
++            doc_info.bullets[0].image_bin_id(), 3,
+             "이미지 글머리표는 <hh:img binaryItemIDRef>의 실제 BinData ID(3)로 매핑되어야 함. \
+              useImage=\"1\" 만으로는 어떤 이미지인지 알 수 없어, 이대로 두면 이미지 글머리표가 \
+              항상 ID 1로 고정된다."
+         );
++        // [Jueony] 그림 여부는 한글 2024 의 HWP 레코드처럼 1.
++        assert_eq!(doc_info.bullets[0].image_bullet, 1);
++    }
++
++    /// [Jueony] 한글 2024 의 그림 글머리표 `hc:img`(BinData 257, bright 10, contrast 20)는 HWP 그림
++    /// 정보 `14 0a 00 01 01`(대비·밝기·효과·UINT16 ID) 자리로 읽힌다.
++    #[test]
++    fn hwpx_image_bullet_reads_into_hangul_picture_info() {
++        let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
++<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">
++  <hh:refList>
++    <hh:bullets itemCnt="1">
++      <hh:bullet id="1" char="&#xF06C;" useImage="1"><hc:img binaryItemIDRef="image257" bright="10" contrast="20" effect="GRAY_SCALE" alpha="0"/><hh:paraHead level="0" align="LEFT" useInstWidth="0" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0"/></hh:bullet>
++    </hh:bullets>
++  </hh:refList>
++</hh:head>"##;
++        let (doc_info, _) = parse_hwpx_header(xml).unwrap();
++        let bullet = &doc_info.bullets[0];
++        assert_eq!((bullet.image_bullet, bullet.image_data, bullet.image_id_high), (1, [20, 10, 1, 1], 1));
++        assert_eq!((bullet.image_bin_id(), bullet.image_bright_contrast()), (257, (10, 20)));
+     }
+ 
+     #[test]
+diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -339,6 +339,22 @@
+     out
+ }
+ 
++/// [Jueony] 그림 글머리표의 `binaryItemIDRef` 를 본문 그림([`canonicalize_bin_item_refs`])과 같은
++/// 매니페스트 위치 번호로 읽는다. header.xml 은 정규화하지 않으므로, 글머리표가 보존한 원본
++/// 구간의 참조 문자열을 매니페스트에서 찾는다(못 찾으면 숫자 그대로).
++fn canonicalize_bullet_image_refs(doc_info: &mut crate::model::document::DocInfo, bin_data_items: &[content::PackageItem]) {
++    const KEY: &str = "binaryItemIDRef=\"";
++    for bullet in doc_info.bullets.iter_mut().filter(|b| b.image_bullet != 0) {
++        let Some(raw) = bullet.raw_para_head.as_deref() else { continue };
++        let Some(start) = raw.find(KEY).map(|pos| pos + KEY.len()) else { continue };
++        let Some(len) = raw[start..].find('"') else { continue };
++        let value = &raw[start..start + len];
++        if let Some(position) = bin_data_items.iter().position(|item| item.id == value) {
++            bullet.set_image_bin_id((position + 1) as u16);
++        }
++    }
++}
++
+ fn attach_hwpx_master_page(
+     reader: &mut reader::HwpxReader,
+     section: &mut Section,
+@@ -478,6 +494,7 @@
+     let (mut doc_info, doc_properties) =
+         header::parse_hwpx_header_with_plain_margin_units(&header_xml, physical_plain_margin)?;
+     resolve_embedded_font_references(&mut doc_info, &package_info.bin_data_items);
++    canonicalize_bullet_image_refs(&mut doc_info, &package_info.bin_data_items);
+ 
+     // [Task #1608] head version("1.4")은 HWPML **스키마 버전**일 뿐 HWP3→HWPX 변환 지표가
+     // 아니다. 네이티브 한글2022 HWPX(version.xml: major=5 minor=1 "Hancom Office Hangul")도
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -83,7 +83,7 @@
+     write_char_properties(&mut w, &doc.doc_info, ctx)?;
+     write_tab_properties(&mut w, &doc.doc_info)?;
+     write_numberings(&mut w, &doc.doc_info)?;
+-    write_bullets(&mut w, &doc.doc_info)?;
++    write_bullets(&mut w, &doc.doc_info, ctx)?;
+     write_para_properties(
+         &mut w,
+         &doc.doc_info,
+@@ -891,7 +891,11 @@
+ // 소실되고, 글머리표 문단의 마커 글리프가 렌더에서 사라졌다. 파서(parse_bullet_hwpx)는
+ // `char`/`useImage` 만 읽으므로 그 둘 + paraHead 뼈대를 방출하면 round-trip 무손실이다.
+ // =====================================================================
+-fn write_bullets<W: Write>(w: &mut Writer<W>, doc_info: &DocInfo) -> Result<(), SerializeError> {
++fn write_bullets<W: Write>(
++    w: &mut Writer<W>,
++    doc_info: &DocInfo,
++    ctx: &SerializeContext,
++) -> Result<(), SerializeError> {
+     if doc_info.bullets.is_empty() {
+         return Ok(());
+     }
+@@ -901,7 +905,7 @@
+         &[("itemCnt", &doc_info.bullets.len().to_string())],
+     )?;
+     for (idx, b) in doc_info.bullets.iter().enumerate() {
+-        write_bullet(w, idx as u16, b)?;
++        write_bullet(w, idx as u16, b, ctx)?;
+     }
+     end_tag(w, "hh:bullets")?;
+     Ok(())
+@@ -911,6 +915,7 @@
+     w: &mut Writer<W>,
+     id: u16,
+     b: &crate::model::style::Bullet,
++    ctx: &SerializeContext,
+ ) -> Result<(), SerializeError> {
+     let id_s = (id + 1).to_string(); // 관찰: 1-based, ParaShape.numbering_id 참조와 정합
+     let char_s = b.bullet_char.to_string();
+@@ -933,11 +938,28 @@
+     // 못하는 속성까지 무손실 복원(numbering.raw_para_heads 와 동일 패턴, #2790).
+     // 없으면(HWP5 경로 등) widthAdjust/textOffset/charPrIDRef 만 필드값으로 채운
+     // 뼈대로 폴백 — checkable 은 checkedChar 유무를 따른다(#3028).
++    // [Jueony] 그림 글머리표의 `hc:img` 는 모형(그림 ID·대비·밝기·효과)으로 다시 쓴다. HWP 에서
++    // 읽은 글머리표도 한글처럼 `hc:img` 를 갖고, 원본 구간이 있으면 그 자리의 `img` 만 바꾼다.
+     if let Some(raw) = &b.raw_para_head {
++        let spliced = match (b.image_bullet != 0, raw_bullet_image(raw)) {
++            (false, _) => raw.clone(),
++            (true, Some(found)) => format!(
++                "{}{}{}",
++                &raw[..found.start],
++                bullet_image_xml(found.name, b, ctx, found.alpha),
++                &raw[found.end..]
++            ),
++            (true, None) => format!("{}{}", bullet_image_xml("hc:img", b, ctx, "0"), raw),
++        };
+         w.get_mut()
+-            .write_all(raw.as_bytes())
++            .write_all(spliced.as_bytes())
+             .map_err(|e| SerializeError::XmlError(format!("bullet paraHead splice: {e}")))?;
+     } else {
++        if b.image_bullet != 0 {
++            w.get_mut()
++                .write_all(bullet_image_xml("hc:img", b, ctx, "0").as_bytes())
++                .map_err(|e| SerializeError::XmlError(format!("bullet image: {e}")))?;
++        }
+         empty_tag(
+             w,
+             "hh:paraHead",
+@@ -965,6 +987,72 @@
+     Ok(())
+ }
+ 
++/// [Jueony] 글머리표 원본 구간에서 찾은 첫 `img` 요소.
++struct RawBulletImage<'a> {
++    start: usize,
++    end: usize,
++    name: &'a str,
++    alpha: &'a str,
++}
++
++/// [Jueony] 글머리표 원본 구간(`raw_para_head`)의 첫 `img`(접두어 무관) 요소 위치·이름·`alpha`.
++fn raw_bullet_image(raw: &str) -> Option<RawBulletImage<'_>> {
++    let mut from = 0;
++    while let Some(offset) = raw[from..].find('<') {
++        let start = from + offset;
++        from = start + 1;
++        let rest = &raw[start + 1..];
++        let name_len = rest.find(|c: char| c.is_whitespace() || c == '/' || c == '>')?;
++        let name = &rest[..name_len];
++        if name.rsplit(':').next() != Some("img") {
++            continue;
++        }
++        let tag_end = start + 1 + rest.find('>')? + 1;
++        let tag = &raw[start..tag_end];
++        let end = if tag.ends_with("/>") {
++            tag_end
++        } else {
++            let close = format!("</{name}>");
++            tag_end + raw[tag_end..].find(&close)? + close.len()
++        };
++        let alpha = tag
++            .find(" alpha=\"")
++            .map(|pos| &tag[pos + 8..])
++            .and_then(|value| value.find('"').map(|len| &value[..len]))
++            .unwrap_or("0");
++        return Some(RawBulletImage { start, end, name, alpha });
++    }
++    None
++}
++
++/// [Jueony] 그림 글머리표의 `hc:img`. 한글 2024 의 속성 순서(binaryItemIDRef·bright·contrast·
++/// effect·alpha)를 따른다. 그림 ID 는 본문 그림처럼 [`SerializeContext::resolve_bin_id`] 로
++/// 매니페스트 항목을 찾는다(HWP 의 BIN_DATA 순번 → `imageN`). 그림이 없으면 한글처럼 빈 참조.
++fn bullet_image_xml(
++    name: &str,
++    b: &crate::model::style::Bullet,
++    ctx: &SerializeContext,
++    alpha: &str,
++) -> String {
++    let id = b.image_bin_id();
++    let reference = match id {
++        0 => String::new(),
++        id => ctx
++            .resolve_bin_id(id)
++            .map(str::to_owned)
++            .unwrap_or_else(|| format!("image{id}")),
++    };
++    let (bright, contrast) = b.image_bright_contrast();
++    let effect = match b.image_data[2] {
++        1 => "GRAY_SCALE",
++        2 => "BLACK_WHITE",
++        _ => "REAL_PIC",
++    };
++    format!(
++        "<{name} binaryItemIDRef=\"{reference}\" bright=\"{bright}\" contrast=\"{contrast}\" effect=\"{effect}\" alpha=\"{alpha}\"/>"
++    )
++}
++
+ // =====================================================================
+ // <hh:paraProperties>
+ // =====================================================================
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -627,6 +627,32 @@
+     (0xF020..=0xF0FF).contains(&(bullet.bullet_char as u32)).then_some(bullet.bullet_char)
+ }
+ 
++/// [Jueony] 그림 글머리표 문단이면 그 글머리표와 그릴 그림 바이트. 그림 ID 는 본문 그림처럼
++/// BinData 순번으로 찾는다([`find_bin_data_bytes`]). 그림이 없으면 `None`(글머리표 문자를 그린다).
++fn image_bullet_picture<'a>(
++    styles: &'a ResolvedStyleSet,
++    para_style_id: u16,
++    bin_data_content: Option<&[BinDataContent]>,
++) -> Option<(&'a crate::model::style::Bullet, Vec<u8>)> {
++    let para_style = styles.para_styles.get(usize::from(para_style_id))?;
++    if para_style.head_type != HeadType::Bullet {
++        return None;
++    }
++    let bullet = styles.bullets.get(usize::from(para_style.numbering_id).checked_sub(1)?)?;
++    if bullet.image_bullet == 0 {
++        return None;
++    }
++    let data = find_bin_data_bytes(bin_data_content?, bullet.image_bin_id())?;
++    Some((bullet, data))
++}
++
++/// [Jueony] 그림 글머리표를 그릴 사각형. 한글 2024 는 그림 비율과 상관없이 글자 크기의 정사각형에
++/// 맞춰 그리고(40×20 그림이 10pt 에서 1em×1em, 20pt 에서 2em 칸), 위 끝은 기준선에서 0.85em
++/// 위, 아래 끝은 0.15em 아래다(288dpi 쪽 그림으로 잰 값). 가로는 글머리표 문자 자리에서 시작한다.
++fn image_bullet_bbox(x: f64, line_top: f64, baseline: f64, font_size: f64) -> BoundingBox {
++    BoundingBox::new(x, line_top + baseline - font_size * 0.85, font_size, font_size)
++}
++
+ /// [Jueony] 기호 글꼴 이름(Wingdings 1~3, Webdings, Symbol)인지.
+ pub fn is_symbol_font_family(family: &str) -> bool {
+     let name = family.trim().trim_matches(|c| c == '\'' || c == '"').to_ascii_lowercase();
+@@ -6681,6 +6707,32 @@
+                             numbering_marker_text_style(styles, para, comp_line.runs.first())
+                         });
+                     let num_width = estimate_text_width(num_text, &num_style);
++                    // [Jueony] 그림 글머리표는 한글 2024 처럼 저장된 그림을 그린다.
++                    let picture = image_bullet_picture(styles, composed.para_style_id, bin_data_content);
++                    let draws_picture = picture.is_some();
++                    if let Some((bullet, data)) = picture {
++                        let size = num_style.font_size;
++                        let (brightness, contrast) = bullet.image_bright_contrast();
++                        let img_id = tree.next_id();
++                        line_node.children.push(RenderNode::new(
++                            img_id,
++                            RenderNodeType::Image(ImageNode {
++                                section_index: Some(section_index),
++                                para_index: Some(para_index),
++                                bullet: true,
++                                cell_context: cell_ctx.clone(),
++                                brightness,
++                                contrast,
++                                effect: match bullet.image_data[2] {
++                                    1 => crate::model::image::ImageEffect::GrayScale,
++                                    2 => crate::model::image::ImageEffect::BlackWhite,
++                                    _ => crate::model::image::ImageEffect::RealPic,
++                                },
++                                ..ImageNode::new(bullet.image_bin_id(), Some(data))
++                            }),
++                            image_bullet_bbox(x + geometry.marker_dx_px, y, baseline, size),
++                        ));
++                    }
+                     // [Jueony] 기호 글꼴 PUA 글머리표는 한글처럼 그 글꼴의 글자로 그린다.
+                     let num_text = match symbol_bullet_char(styles, composed.para_style_id) {
+                         Some(symbol) => {
+@@ -6714,7 +6766,9 @@
+                         }),
+                         BoundingBox::new(x + geometry.marker_dx_px, y, num_width, line_height),
+                     );
+-                    line_node.children.push(num_node);
++                    if !draws_picture {
++                        line_node.children.push(num_node);
++                    }
+                 }
+             }
+ 
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -1542,6 +1542,10 @@
+     /// `None` 이면 틀 전체에 그린다.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub content_inset: Option<[f64; 4]>,
++    /// [Jueony] 그림 글머리표의 그림(개체가 아니라 문단 머리). `section_index`·`para_index` 는
++    /// 그 문단이고 `control_index` 는 없다.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub bullet: bool,
+ }
+ 
+ /// [Task #825] 머리말/꼬리말 안 그림의 outer 위치 + 종류.
+@@ -1599,6 +1603,7 @@
+             outer_table_control_index: None,
+             cell_context: None,
+             content_inset: None,
++            bullet: false,
+         }
+     }
+ 
+diff --git a/src/renderer/layout/table_cell_content.rs b/src/renderer/layout/table_cell_content.rs
+--- a/src/renderer/layout/table_cell_content.rs
++++ b/src/renderer/layout/table_cell_content.rs
+@@ -1263,6 +1263,7 @@
+                                     cell_context: cell_ctx.clone(),
+                                     content_inset:
+                                         crate::renderer::layout::utils::picture_content_inset(pic),
++                                    bullet: false,
+                                 }),
+                                 BoundingBox::new(pic_x, pic_y, fit_w, fit_h),
+                             );

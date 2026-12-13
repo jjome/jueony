@@ -4751,6 +4751,106 @@ mod tests {
         assert_eq!(saved_hwp_record(&converted, HWPTAG_BULLET, 2), HANGUL_PLAIN_BULLET_RECORD);
     }
 
+    const HANGUL_IMAGE_BULLETS_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-image-check-bullets.hwp");
+    const HANGUL_IMAGE_BULLETS_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-image-check-bullets.hwpx");
+
+    /// Bullet `index`'s picture: its BinData number, the stored bytes it names, and its
+    /// (bright, contrast).
+    fn bullet_picture(document: &EngineDocument, index: usize) -> (u16, Vec<u8>, (i8, i8)) {
+        let model = document.core.document();
+        let bullet = &model.doc_info.bullets[index];
+        assert_eq!((bullet.image_bullet, bullet.image_data[2]), (1, 0), "a real-picture image bullet");
+        let id = bullet.image_bin_id();
+        let asset = &model.bin_data_content[usize::from(id) - 1];
+        (id, asset.data.load_shared().as_ref().to_vec(), bullet.image_bright_contrast())
+    }
+
+    #[test]
+    fn image_bullets_keep_their_picture_when_saved_in_the_other_format() {
+        use ::rhwp::parser::tags::HWPTAG_BULLET;
+        let hangul_hwp = EngineDocument::open(HANGUL_IMAGE_BULLETS_HWP).unwrap();
+        let hangul_hwpx = EngineDocument::open(HANGUL_IMAGE_BULLETS_HWPX).unwrap();
+        // Hangul numbers the two formats' BinData differently (its HWP BinData 257 is its HWPX
+        // image1), but both name the same PNG, at contrast 20 and brightness 10.
+        let (hwp_id, picture, tone) = bullet_picture(&hangul_hwp, 0);
+        let (hwpx_id, hwpx_picture, hwpx_tone) = bullet_picture(&hangul_hwpx, 0);
+        assert_eq!((hwp_id, hwpx_id, tone, hwpx_tone), (257, 1, (10, 20), (10, 20)));
+        assert!(picture == hwpx_picture);
+        for (name, source) in [("HWP", &hangul_hwp), ("HWPX", &hangul_hwpx)] {
+            for (first, second) in [(DocumentFormat::Hwp, DocumentFormat::Hwpx), (DocumentFormat::Hwpx, DocumentFormat::Hwp)] {
+                let saved = EngineDocument::open(&source.encode(first).unwrap()).unwrap();
+                let again = EngineDocument::open(&saved.encode(second).unwrap()).unwrap();
+                for (document, format) in [(&saved, first), (&again, second)] {
+                    let (_, bytes, tone) = bullet_picture(document, 0);
+                    assert!(bytes == picture, "{name} saved as {format:?} names the same picture");
+                    assert_eq!(tone, (10, 20), "{name} saved as {format:?}");
+                }
+            }
+        }
+        // HWPX to HWP: Hangul's record, with the BinData number the engine gives every picture
+        // (the HWPX manifest position) and check character 0, as Hangul writes after HWPX.
+        let converted = EngineDocument::open(&hangul_hwpx.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let mut expected = HANGUL_IMAGE_BULLET_RECORD;
+        expected[21..23].copy_from_slice(&1u16.to_le_bytes());
+        assert_eq!(saved_hwp_record(&converted, HWPTAG_BULLET, 0), expected);
+        // HWP to HWPX: Hangul's `hc:img`, naming the manifest item of BinData 257. Check and plain
+        // bullets keep no picture.
+        let header = hwpx_header(&hangul_hwp.encode(DocumentFormat::Hwpx).unwrap());
+        assert!(header.contains("useImage=\"1\"><hc:img binaryItemIDRef=\"image257\" bright=\"10\" contrast=\"20\" effect=\"REAL_PIC\" alpha=\"0\"/><hh:paraHead "), "{header}");
+        assert_eq!(header.matches("<hc:img ").count(), 1, "{header}");
+        // HWPX to HWPX keeps Hangul's own element.
+        let header = hwpx_header(&hangul_hwpx.encode(DocumentFormat::Hwpx).unwrap());
+        assert!(header.contains("<hc:img binaryItemIDRef=\"image1\" bright=\"10\" contrast=\"20\" effect=\"REAL_PIC\" alpha=\"0\"/><hh:paraHead "), "{header}");
+    }
+
+    #[test]
+    fn image_bullets_draw_their_picture_as_hangul_does() {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        fn walk<'a>(node: &'a RenderNode, out: &mut Vec<&'a RenderNode>) {
+            out.push(node);
+            for child in &node.children {
+                walk(child, out);
+            }
+        }
+        for (name, bytes) in [("HWP", HANGUL_IMAGE_BULLETS_HWP), ("HWPX", HANGUL_IMAGE_BULLETS_HWPX)] {
+            let document = EngineDocument::open(bytes).unwrap();
+            let (id, picture, _) = bullet_picture(&document, 0);
+            let tree = document.core.build_page_render_tree(0).unwrap();
+            let mut nodes = Vec::new();
+            walk(&tree.root, &mut nodes);
+            let bullets: Vec<_> = nodes.iter().filter_map(|node| match &node.node_type {
+                RenderNodeType::Image(image) if image.bullet => Some((node.bbox, image)),
+                _ => None,
+            }).collect();
+            let [(bbox, image)] = bullets.as_slice() else { panic!("{name}: one bullet picture, got {}", bullets.len()) };
+            assert_eq!((image.para_index, image.control_index, image.bin_data_id), (Some(0), None, id), "{name}");
+            assert_eq!((image.brightness, image.contrast), (10, 20), "{name}");
+            assert!(image.data.as_deref() == Some(picture.as_slice()), "{name}: the stored picture");
+            // The character runs: the image paragraph draws no bullet character, the check and
+            // plain bullets keep theirs.
+            let runs: Vec<_> = nodes.iter().filter_map(|node| match &node.node_type {
+                RenderNodeType::TextRun(run) => Some((node.bbox, run)),
+                _ => None,
+            }).collect();
+            let markers: Vec<_> = runs.iter().filter(|(_, run)| run.char_start.is_none() && run.para_index.is_some())
+                .map(|(_, run)| (run.para_index.unwrap(), run.text.clone())).collect();
+            assert_eq!(markers, [(1, "\u{F06F}".to_owned()), (2, "\u{F06C}".to_owned())], "{name}");
+            // As Hangul draws it (measured at 288 dpi): a square of the font size, 0.85em above
+            // the baseline, the text starting 1.5em (the square and the 50% distance) after it.
+            let (text_box, text) = runs.iter().find(|(_, run)| run.para_index == Some(0) && run.char_start.is_some())
+                .unwrap_or_else(|| panic!("{name}: the image paragraph's text"));
+            let size = text.style.font_size;
+            assert!((bbox.width - size).abs() < 0.01 && (bbox.height - size).abs() < 0.01, "{name}: {bbox:?} for {size}px");
+            assert!((bbox.y + 0.85 * size - (text_box.y + text.baseline)).abs() < 0.01, "{name}: {bbox:?} {text_box:?}");
+            assert!((text_box.x - (bbox.x + 1.5 * size)).abs() < 0.5, "{name}: {bbox:?} {text_box:?}");
+            // The native preview paints it as a toned PNG in the same box.
+            let layout = document.layout(PageRange(0..1)).unwrap();
+            let [shown] = layout.pages[0].bullet_pictures.as_slice() else { panic!("{name}: the preview shows the bullet picture") };
+            assert_eq!(shown.bounds, super::super::page_rect(*bbox), "{name}");
+            assert!(shown.png.starts_with(b"\x89PNG") && shown.png != picture, "{name}: toned by contrast 20 and brightness 10");
+        }
+    }
+
     /// The `hh:heading` 한글 2024 wrote for a 개요 paragraph at level 9 (eight Ctrl+Num + after 개요
     /// 적용, saved as HWPX 12-13): a 2016 paragraph `hp:switch`, NONE as the fallback.
     const HANGUL_OUTLINE_LEVEL9_HEADING: &str = "<hp:switch><hp:case hp:required-namespace=\"http://www.hancom.co.kr/hwpml/2016/paragraph\">\

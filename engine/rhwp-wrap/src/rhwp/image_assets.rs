@@ -1,8 +1,9 @@
 //! N011: the image assets that a copied style's borders and bullets paint with.
 //!
 //! A border with an image fill names its picture by position in the
-//! document's binary asset list. An HWPX picture bullet names it by storage ID
-//! (`binaryItemIDRef="image{id}"`) inside its stored bullet XML. Before a
+//! document's binary asset list, and so does a picture bullet
+//! (`Bullet::image_bin_id`); an HWPX one also keeps the reference
+//! (`binaryItemIDRef="image{storage}"`) inside its stored bullet XML. Before a
 //! style's resources are copied, this module prepares a copy of the source
 //! resources: every picture the style reaches is planned in the target (an
 //! identical existing asset is reused) and its reference is rewritten to the
@@ -125,8 +126,9 @@ impl EngineDocument {
                 .transpose()?
                 .flatten();
             match rewritten {
-                Some((storage, heads)) => {
-                    bullet.image_bullet = i32::from(storage);
+                Some((position, heads)) => {
+                    bullet.image_bullet = 1;
+                    bullet.set_image_bin_id(position);
                     bullet.raw_para_head = Some(heads);
                     bullet.raw_data = None;
                 }
@@ -137,24 +139,27 @@ impl EngineDocument {
     }
 }
 
-/// Plans the asset of an HWPX picture bullet and returns its target storage
-/// ID with the stored bullet XML pointing at it, or `None` when the stored XML
-/// does not name exactly that one picture.
+/// Plans the asset of an HWPX picture bullet and returns its target asset
+/// position with the stored bullet XML pointing at it, or `None` when the
+/// stored XML does not name exactly one picture. The bullet names its picture
+/// by asset position (`Bullet::image_bin_id`, as the engine reads an HWPX
+/// manifest), and the saved HWPX names the target asset `image{storage}`.
 fn rewrite_bullet_image(
     bullet: &::rhwp::model::style::Bullet, planner: &mut AssetPlanner<'_>, planned: &mut DocInfo,
     original: &mut OriginalCounts,
 ) -> Result<Option<(u16, String)>, EditDocumentError> {
-    let Ok(source_storage) = u16::try_from(bullet.image_bullet) else { return Ok(None) };
     let Some(heads) = bullet.raw_para_head.as_deref() else { return Ok(None) };
-    let reference = format!("binaryItemIDRef=\"image{source_storage}\"");
-    if heads.matches("binaryItemIDRef=").count() != 1 || heads.matches(&reference).count() != 1 {
-        return Ok(None);
-    }
-    let Some(index) = planner.source.bin_data_content.iter().position(|asset| asset.id == source_storage) else {
+    const KEY: &str = "binaryItemIDRef=\"";
+    let (Some(start), 1) = (heads.find(KEY).map(|at| at + KEY.len()), heads.matches(KEY).count()) else {
         return Ok(None);
     };
-    let (_, storage) = planner.asset(index, planned, original)?;
-    Ok(Some((storage, heads.replace(&reference, &format!("binaryItemIDRef=\"image{storage}\"")))))
+    let Some(length) = heads[start..].find('"') else { return Ok(None) };
+    let Some(index) = usize::from(bullet.image_bin_id()).checked_sub(1)
+        .filter(|index| *index < planner.source.bin_data_content.len()) else {
+        return Ok(None);
+    };
+    let (position, storage) = planner.asset(index, planned, original)?;
+    Ok(Some((position, format!("{}image{storage}{}", &heads[..start], &heads[start + length..]))))
 }
 
 /// Border IDs (1-based) that a style's paragraph shape, character shape and
@@ -302,6 +307,7 @@ mod tests {
         let style = seed.create_paragraph_style(0, "합성 그림 글머리표").unwrap();
         let model = seed.inner.core.document_mut();
         let storage = model.bin_data_content.last().unwrap().id;
+        let position = u16::try_from(model.bin_data_content.len()).unwrap();
         // The stored bullet XML is the only place an HWPX picture bullet keeps its image.
         let namespaces = model.doc_info.numberings.iter().find_map(|numbering| numbering.raw_para_heads_namespaces.clone());
         let heads = format!(
@@ -310,10 +316,12 @@ mod tests {
              textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"DIGIT\" charPrIDRef=\"4294967295\" checkable=\"0\"/>"
         );
         let info = &mut model.doc_info;
-        info.bullets.push(Bullet {
-            bullet_char: '●', image_bullet: i32::from(storage), char_shape_id: u32::MAX, attr: 1 << 3,
+        let mut picture_bullet = Bullet {
+            bullet_char: '●', image_bullet: 1, char_shape_id: u32::MAX, attr: 1 << 3,
             text_distance: 50, raw_para_head: Some(heads), raw_para_head_namespaces: namespaces, ..Bullet::default()
-        });
+        };
+        picture_bullet.set_image_bin_id(position);
+        info.bullets.push(picture_bullet);
         info.bullet_count = info.bullets.len() as u32;
         let bullet = u16::try_from(info.bullets.len()).unwrap();
         let mut shape = info.para_shapes[usize::from(info.styles[usize::from(style)].para_shape_id)].clone();
@@ -327,7 +335,7 @@ mod tests {
         info.raw_stream_dirty = true;
         let source = crate::open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
         let reopened_bullet = &source.inner.core.document().doc_info.bullets[usize::from(bullet) - 1];
-        assert_eq!(reopened_bullet.image_bullet, i32::from(storage));
+        assert_eq!((reopened_bullet.image_bullet, reopened_bullet.image_bin_id()), (1, position));
 
         let mut target = crate::open_document(&blank.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
         let before = target.encode(DocumentFormat::Hwpx).unwrap();
@@ -343,7 +351,7 @@ mod tests {
         let shape = &model.doc_info.para_shapes[usize::from(style_shapes(&model.doc_info, copied).unwrap().0)];
         assert!(shape.head_type == HeadType::Bullet);
         let saved = &model.doc_info.bullets[usize::from(shape.numbering_id) - 1];
-        assert_eq!(saved.image_bullet, i32::from(added.id));
+        assert_eq!((saved.image_bullet, saved.image_bin_id()), (1, u16::try_from(model.bin_data_content.len()).unwrap()));
         assert!(saved.raw_para_head.as_deref().unwrap().contains(&format!("binaryItemIDRef=\"image{}\"", added.id)));
         target.restore_checkpoint(&checkpoint).unwrap();
         assert!(target.encode(DocumentFormat::Hwpx).unwrap() == before);

@@ -85,7 +85,7 @@ fn width_and_fit_failures_are_distinct_and_leave_a_preexisting_redo_intact() {
     let base = editor.create_document().unwrap();
     let mut compact = editor.section_page_setup(base, 0).unwrap();
     compact.margins.bottom = PageLength(compact.paper_height.0 - compact.margins.top.0
-        - compact.margins.header.0 - compact.margins.footer.0 - 3_400);
+        - compact.margins.header.0 - compact.margins.footer.0 - 400);
     let configured = editor.set_section_page_setup(base, 0, compact).unwrap();
     for bytes in encodings(&editor, configured) {
         let original = editor.open_document(&bytes).unwrap();

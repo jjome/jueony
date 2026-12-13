@@ -1,4 +1,4 @@
-use ::rhwp::{DocumentCore, model::{control::Control, table::TablePageBreak}};
+use ::rhwp::{DocumentCore, model::control::Control};
 
 use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument, ResolvedCellParagraph};
 use super::table_rows::span_grid::drawn_grid_tracks;
@@ -12,8 +12,11 @@ impl EngineDocument {
         use EditDocumentError::UnsupportedContent;
         let table = body_table(&self.core, address).ok_or(UnsupportedContent)?;
         let count = usize::from(table.row_count) * usize::from(table.col_count);
+        // Hangul's own tables split at a page edge and repeat title rows (표 만들기 and 표 안에 표
+        // both write `pageBreak="CELL"`, `repeatHeader="1"`). Neither matters here: the grid must
+        // lie on one page, and title cells are refused below.
         if !simple_table_anchor(&self.core, address) || count > 200 || table.cells.len() != count
-            || table.repeat_header || table.page_break != TablePageBreak::None || table.caption.is_some()
+            || table.caption.is_some()
             || !table.zones.is_empty() || table.common.locked || table.common.size_protect || table.common.treat_as_char
             || table.cells.iter().any(|cell| cell.row_span != 1 || cell.col_span != 1 || cell.is_header
                 || cell.paragraphs.iter().any(|p| p.controls.iter().any(|c| matches!(c, Control::Table(_)))))
@@ -346,5 +349,38 @@ fn straight_table_values_preserve_read_only_seeds_size_protection_and_protected_
             assert_eq!(saved.stored_formula_parts(cell(1, 0)), Some(("=A1", "%.0f", "10")));
             assert_eq!(saved.stored_formula_parts(cell(1, 1)), Some(("=B1", "%.0f", "12")));
         }
+    }
+}
+
+/// A table set as Hangul's own (`pageBreak="CELL"`, `repeatHeader="1"`, no title cell) takes a
+/// rectangle fill on its page of a longer document, and keeps both settings.
+#[cfg(test)]
+#[test]
+fn hanguls_table_settings_take_a_rectangle_fill_in_a_longer_document() {
+    use ::rhwp::model::table::TablePageBreak;
+    use crate::{BodyParagraph, CellTextRange, DocumentFormat, NewDocument, TextPosition};
+
+    let mut source = EngineDocument::create(NewDocument::default()).unwrap();
+    source.core.create_table_native(0, 0, 0, 2, 3).unwrap();
+    let table = source.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+    let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+    for (row, text) in [(0, "가"), (1, "나")] {
+        source.replace_cell_text(CellTextRange { paragraph: cell(row, 0), bytes: 0..0 }, text).unwrap();
+    }
+    source.insert_page_break(TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 1 }, byte: 0 }).unwrap();
+    let section = &mut source.core.document_mut().sections[0];
+    section.raw_stream = None;
+    let Control::Table(model) = &mut section.paragraphs[0].controls[table.control] else { unreachable!() };
+    model.page_break = TablePageBreak::RowBreak;
+    model.repeat_header = true;
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut document = EngineDocument::open(&source.encode(format).unwrap()).unwrap();
+        assert_eq!(document.core.page_count(), 2, "{format:?}");
+        assert_eq!(document.preview_table_copies(cell(0, 0), (1, 2)).unwrap(), ["가", "가", "나", "나"], "{format:?}");
+        assert_eq!(document.fill_table_copies(cell(0, 0), (1, 2)), Ok(4), "{format:?}");
+        let saved = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+        assert_eq!(saved.cell_paragraph_text(cell(1, 2)).unwrap(), "나", "{format:?}");
+        let model = body_table(&saved.core, table).unwrap();
+        assert_eq!((model.page_break, model.repeat_header), (TablePageBreak::RowBreak, true), "{format:?}");
     }
 }

@@ -7,7 +7,8 @@ use ::rhwp::document_core::{TableColumnWidths, TableCreationOptions};
 use ::rhwp::model::control::Control;
 use ::rhwp::model::paragraph::Paragraph;
 use ::rhwp::model::shape::{HorzRelTo, ObjectNumberingType};
-use ::rhwp::model::table::Table;
+use ::rhwp::model::style::ParaShape;
+use ::rhwp::model::table::{Table, TablePageBreak};
 
 use super::{body_table, unmerged_cell, EngineDocument};
 use crate::{CellParagraph, CellTextPosition, DocumentFormat, EditDocumentError, NestedTableAddress};
@@ -27,12 +28,35 @@ fn nested_shape(document: &EngineDocument, parent: CellParagraph) -> Option<(u16
     Some((nested.row_count, nested.col_count, texts, widths))
 }
 
+/// The line width Hangul 2024 stores for a cell paragraph without margins or indent: the cell's
+/// text width (cell width less its inner margins) rounded down to a multiple of 4 HWPUNIT
+/// (measured: 20977 → 19956, 6463 → 5440, 13984 → 12964, 4132 → 3112).
+fn hangul_line_width(cell_width: i64, left: i16, right: i16) -> Option<i32> {
+    let width = cell_width - i64::from(left) - i64::from(right);
+    i32::try_from(width - width.rem_euclid(4)).ok().filter(|width| *width > 0)
+}
+
+/// Gives every line of `paragraph` the width Hangul stores, when its paragraph shape has no
+/// margins or indent (the width then is the same for every line).
+fn store_hangul_width(paragraph: &mut Paragraph, width: Option<i32>, shapes: &[ParaShape]) {
+    let plain = shapes.get(usize::from(paragraph.para_shape_id))
+        .is_some_and(|shape| shape.margin_left == 0 && shape.margin_right == 0 && shape.indent == 0);
+    if let (true, Some(width)) = (plain, width) {
+        for line in &mut paragraph.line_segs {
+            line.segment_width = width;
+        }
+    }
+}
+
 /// Places the new table at `paragraphs[host]` as Hangul 2024 places its own table in a cell: it
 /// moves with the text and is placed from the cell's column (a table placed from its paragraph,
 /// as the engine makes body tables, Hangul draws over the cell's other text), numbered as a
-/// table. The cell's line positions follow one another as Hangul stores them: the table's line
-/// takes its height and outer margins and no width, the next line starts below it.
-fn place_in_cell(paragraphs: &mut [Paragraph], host: usize) {
+/// table, split at a page edge cell by cell (`pageBreak="CELL"`) with 제목 줄 자동 반복 on, and its
+/// cells' lines as wide as Hangul stores them. The cell's line positions follow one another as
+/// Hangul stores them: the table's line takes its height and outer margins and no width, the
+/// next line starts below it. The other paragraphs `touched` get the width Hangul stores for a
+/// line `text_width` wide.
+fn place_in_cell(paragraphs: &mut [Paragraph], host: usize, touched: &[usize], text_width: Option<i32>, shapes: &[ParaShape]) {
     let mut extent = None;
     if let Some(Control::Table(table)) = paragraphs.get_mut(host).and_then(|paragraph| paragraph.controls.first_mut()) {
         table.common.flow_with_text = true;
@@ -43,9 +67,27 @@ fn place_in_cell(paragraphs: &mut [Paragraph], host: usize) {
         // otherwise be written as it was.
         table.common.attr = (table.common.attr & !(0x07 << 26)) | (2 << 26);
         table.raw_ctrl_data.clear();
+        // HWPX "CELL" is the engine's row break (HWP table attribute bits 0-1 = 2, bit 2 the
+        // repeat); with no title cell the repeat repeats nothing.
+        table.page_break = TablePageBreak::RowBreak;
+        table.repeat_header = true;
+        table.raw_table_record_attr = (table.raw_table_record_attr & !0x07) | 0x06;
+        let padding = table.padding;
+        for cell in &mut table.cells {
+            let own = if cell.apply_inner_margin { cell.padding } else { padding };
+            let width = hangul_line_width(i64::from(cell.width), own.left, own.right);
+            for paragraph in &mut cell.paragraphs {
+                store_hangul_width(paragraph, width, shapes);
+            }
+        }
         extent = Some(i32::from(table.outer_margin_top) + table.common.height as i32 + i32::from(table.outer_margin_bottom));
     }
     let Some(extent) = extent else { return };
+    for &index in touched {
+        if let Some(paragraph) = paragraphs.get_mut(index) {
+            store_hangul_width(paragraph, text_width, shapes);
+        }
+    }
     let mut position = 0;
     for (index, paragraph) in paragraphs.iter_mut().enumerate() {
         let Some(first) = paragraph.line_segs.first().map(|line| line.vertical_pos) else { continue };
@@ -99,7 +141,7 @@ impl EngineDocument {
         }
         let parent = at.paragraph;
         let anchor = parent.table.anchor;
-        let (cell_index, offset, inner_width, before, after) = {
+        let (cell_index, offset, inner_width, text_width, before, after) = {
             let table = body_table(&self.core, parent.table).ok_or(ParagraphNotFound)?;
             if table.common.locked {
                 return Err(UnsupportedContent);
@@ -116,7 +158,8 @@ impl EngineDocument {
             let padding = if cell.apply_inner_margin { cell.padding } else { table.padding };
             // Hangul: the cell's text width less the new table's outer margins (283 each side).
             let inner = i64::from(cell.width) - i64::from(padding.left) - i64::from(padding.right) - 2 * 283;
-            (index, before.chars().count(), inner, before.to_owned(), paragraph.text[at.byte..].to_owned())
+            let text_width = hangul_line_width(i64::from(cell.width), padding.left, padding.right);
+            (index, before.chars().count(), inner, text_width, before.to_owned(), paragraph.text[at.byte..].to_owned())
         };
         let column = u32::try_from(inner_width).ok().filter(|width| *width >= u32::from(columns) * 600)
             .ok_or(UnsupportedContent)? / u32::from(columns);
@@ -160,16 +203,18 @@ impl EngineDocument {
         if let (Some(shape), Some(id)) = (host.char_shapes.first_mut(), source.char_shape_id_at(offset)) {
             shape.char_shape_id = id;
         }
-        let table_paragraph = if source.text.is_empty() {
+        // Hangul stores the cell's text width for the paragraphs around the table (the empty one
+        // after it, or the two halves), where the engine's new table cell had its own width.
+        let (table_paragraph, touched) = if source.text.is_empty() {
             let empty = source.clone();
             cell.paragraphs.splice(parent.paragraph..=parent.paragraph, [host, empty]);
-            parent.paragraph
+            (parent.paragraph, vec![parent.paragraph + 1])
         } else {
             let rest = source.split_at(offset);
             cell.paragraphs.splice(parent.paragraph + 1..parent.paragraph + 1, [host, rest]);
-            parent.paragraph + 1
+            (parent.paragraph + 1, vec![parent.paragraph, parent.paragraph + 2])
         };
-        place_in_cell(&mut cell.paragraphs, table_paragraph);
+        place_in_cell(&mut cell.paragraphs, table_paragraph, &touched, text_width, &staged.doc_info.para_shapes);
         grow_to_content(outer);
         section.raw_stream = None;
 
@@ -245,6 +290,112 @@ mod tests {
         let widths = super::nested_shape(&doc.inner, nested.parent).unwrap().3;
         assert_eq!(widths, [6463; 3]);
         assert!(doc.insert_table_in_cell(CellTextPosition { paragraph: cell(1, 0), byte: 0 }, 0, 2).is_err());
+    }
+
+    /// Each nested table's page split, title-row repeat, title cells and cell line widths, and
+    /// the line widths of every paragraph of the outer table's cells.
+    fn nested_settings(doc: &crate::Document) -> Vec<String> {
+        use ::rhwp::model::control::Control;
+        let mut found = Vec::new();
+        for paragraph in &doc.inner.core.document().sections[0].paragraphs {
+            for control in &paragraph.controls {
+                let Control::Table(outer) = control else { continue };
+                for cell in &outer.cells {
+                    let widths: Vec<Vec<i32>> = cell.paragraphs.iter()
+                        .map(|p| p.line_segs.iter().map(|line| line.segment_width).collect()).collect();
+                    found.push(format!("({},{}) lines {widths:?}", cell.row, cell.col));
+                    for owner in &cell.paragraphs {
+                        let [Control::Table(table)] = owner.controls.as_slice() else { continue };
+                        let inner: Vec<Vec<i32>> = table.cells.iter()
+                            .map(|c| c.paragraphs.iter().flat_map(|p| p.line_segs.iter().map(|line| line.segment_width)).collect()).collect();
+                        found.push(format!(
+                            "({},{}) table {:?} repeat={} headers={} lines {inner:?}", cell.row, cell.col,
+                            table.page_break, table.repeat_header, table.cells.iter().filter(|c| c.is_header).count(),
+                        ));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Hangul 2024 (measured through COM, 표 만들기 in a cell of a 1×2 table 41954 wide) makes its
+    /// table in a cell with `pageBreak="CELL"` and `repeatHeader="1"` and no title cell, and stores
+    /// the cell's text width rounded down to 4 for the lines around it: 19956 for the empty
+    /// paragraph after a 1×3 table and for "1" and "2" around a 2×2 table in 20977-wide cells,
+    /// 5440 in the 1×3 table's 6463-wide cells. Jueony stores the same in HWP and HWPX.
+    #[test]
+    fn a_table_in_a_cell_takes_hanguls_page_split_title_rows_and_line_widths() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 1, 2, PageLength(41954)).unwrap().table;
+        let cell = |column, paragraph| CellParagraph { table, row: 0, column, paragraph };
+        doc.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..0 }, "12").unwrap();
+        doc.insert_table_in_cell(CellTextPosition { paragraph: cell(0, 0), byte: 0 }, 1, 3).unwrap();
+        doc.insert_table_in_cell(CellTextPosition { paragraph: cell(1, 0), byte: 1 }, 2, 2).unwrap();
+        // The 2×2 table's columns are (20977 − 1020 − 566) / 2 = 9695 wide: lines of 8672.
+        let expected = [
+            "(0,0) lines [[0], [19956]]",
+            "(0,0) table RowBreak repeat=true headers=0 lines [[5440], [5440], [5440]]",
+            "(0,1) lines [[19956], [0], [19956]]",
+            "(0,1) table RowBreak repeat=true headers=0 lines [[8672], [8672], [8672], [8672]]",
+        ];
+        assert_eq!(nested_settings(&doc), expected);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = doc.encode(format).unwrap();
+            assert_eq!(nested_settings(&open_document(&bytes).unwrap()), expected, "{format:?}");
+        }
+        let hwpx = doc.encode(DocumentFormat::Hwpx).unwrap();
+        let section = ::rhwp::parser::hwpx::reader::HwpxReader::open(&hwpx).unwrap().read_file("Contents/section0.xml").unwrap();
+        assert_eq!(section.matches(r#"pageBreak="CELL" repeatHeader="1""#).count(), 2, "the two tables in cells");
+        assert_eq!(section.matches(r#"horzsize="19956""#).count(), 3);
+    }
+
+    /// Page split and title-row repeat do not change how a table in a cell is drawn on one page,
+    /// and the edits made inside such a table work on Hangul's settings: typing in every cell,
+    /// a copy fill along the 1×3 table, and merging and splitting the 2×2 table's first row.
+    #[test]
+    fn hanguls_settings_keep_tables_in_cells_drawn_and_editable() {
+        use ::rhwp::model::control::Control;
+        use ::rhwp::model::table::TablePageBreak;
+        let mut doc = nested_document();
+        let saved = doc.encode(DocumentFormat::Hwpx).unwrap();
+        let drawn = open_document(&saved).unwrap().layout(crate::PageRange(0..1)).unwrap();
+        let mut plain = open_document(&saved).unwrap();
+        let mut staged = plain.inner.core.document().clone();
+        let mut cleared = 0;
+        for paragraph in &mut staged.sections[0].paragraphs {
+            for control in &mut paragraph.controls {
+                let Control::Table(outer) = control else { continue };
+                for owner in outer.cells.iter_mut().flat_map(|cell| cell.paragraphs.iter_mut()) {
+                    if let [Control::Table(table)] = owner.controls.as_mut_slice() {
+                        table.page_break = TablePageBreak::None;
+                        table.repeat_header = false;
+                        cleared += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(cleared, 2);
+        staged.sections[0].raw_stream = None;
+        plain.inner.core.set_document(staged);
+        assert_eq!(plain.layout(crate::PageRange(0..1)).unwrap(), drawn, "the same page without Hangul's settings");
+
+        let addresses: Vec<_> = doc.nested_cell_sources().map(|(address, _)| address).collect();
+        let fill = crate::NestedTableFill::Copies;
+        assert_eq!(doc.preview_nested_table_fill(&addresses[0], (0, 2), fill).unwrap(), ["n1", "n1"]);
+        assert_eq!(doc.fill_nested_table(&addresses[0], (0, 2), fill), Ok(2));
+        let outer = doc.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+        let table = doc.nested_tables_in_cell(CellParagraph { table: outer, row: 0, column: 1, paragraph: 1 }).unwrap()[0];
+        doc.merge_nested_table_cells(table, 0, 0, 1).unwrap();
+        doc.split_nested_table_cell(table, 0, 0).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            let texts: Vec<String> = reopened.nested_cell_sources().map(|(_, text)| text.to_owned()).collect();
+            assert_eq!(texts[..3], ["n1", "n1", "n1"], "{format:?}");
+            let settings = nested_settings(&reopened);
+            assert_eq!(settings.iter().filter(|line| line.contains("table RowBreak repeat=true headers=0")).count(), 2, "{format:?}: {settings:#?}");
+        }
     }
 
     /// The document `a_table_goes_into_a_cell_as_hanguls` makes, with text typed into every

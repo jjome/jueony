@@ -31,6 +31,10 @@ mod floating;
 #[path = "picture_formats.rs"]
 mod formats;
 
+#[path = "picture_bullet.rs"]
+mod bullet;
+pub(super) use bullet::preview_bullet_picture;
+
 impl EngineDocument {
     pub(crate) fn inspect_single_png_body_page(
         &self, page: u32, owner: PictureAddress,

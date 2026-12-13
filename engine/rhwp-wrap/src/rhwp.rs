@@ -1223,6 +1223,7 @@ impl EngineDocument {
             paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             pictures: Vec::new(),
+            bullet_pictures: Vec::new(),
             ole_previews: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
@@ -2519,7 +2520,12 @@ fn collect_preview(
             }
         }
         RenderNodeType::Image(image) if include_content => {
-            if let Some(picture) = hit_clip.filter(|_| page.pictures.len() < 32).and_then(|clip| {
+            if image.bullet {
+                // A paragraph head, so it is painted wherever its line is, cells included.
+                if let Some(picture) = pictures::preview_bullet_picture(core, node, image, hit_clip.unwrap_or(page.size), picture_budget) {
+                    page.bullet_pictures.push(picture);
+                }
+            } else if let Some(picture) = hit_clip.filter(|_| page.pictures.len() < 32).and_then(|clip| {
                 pictures::preview_picture(core, node, image, clip, picture_budget)
             }) {
                 page.pictures.push(picture);

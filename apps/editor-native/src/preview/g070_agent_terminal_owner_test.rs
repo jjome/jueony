@@ -1,5 +1,5 @@
 //! G070 (NR-17): an approved agent edit of the body before a long table keeps the hidden empty
-//! paragraph that ends the section on the page of the table's last fragment. The proposal goes
+//! paragraph that ends the section on its own page after the whole table. The proposal goes
 //! through the body replacement contract over an injected wire, the local review, the approval
 //! with its rechecks and one undoable apply; the result is looked up page by page after the
 //! apply, Undo, Redo, a recovery draft and a save, and the edit meets the same protected
@@ -34,10 +34,13 @@ fn structure(editor: &Jueony, version: DocumentVersion) -> Structure {
     )).collect()
 }
 
-/// The long table ends on the last page, which owns the hidden empty paragraph after it.
+/// The long 나누지 않음 table, taller than the body with 쪽 영역 안으로 제한 off, stands whole on the
+/// page before the last at its anchor, as Hangul 2024 keeps it (12-14); the last page holds only
+/// the hidden empty paragraph after it.
 fn assert_owner(structure: &Structure, pages: usize) {
     assert_eq!(structure.len(), pages);
-    assert_eq!(structure.last().unwrap().1.len(), 1, "the last page holds the long table's last fragment");
+    assert_eq!(structure[pages - 2].1.len(), 1, "the page before the last holds the whole long table");
+    assert!(structure.last().unwrap().1.is_empty(), "the last page holds only the hidden end paragraph");
 }
 
 #[test]

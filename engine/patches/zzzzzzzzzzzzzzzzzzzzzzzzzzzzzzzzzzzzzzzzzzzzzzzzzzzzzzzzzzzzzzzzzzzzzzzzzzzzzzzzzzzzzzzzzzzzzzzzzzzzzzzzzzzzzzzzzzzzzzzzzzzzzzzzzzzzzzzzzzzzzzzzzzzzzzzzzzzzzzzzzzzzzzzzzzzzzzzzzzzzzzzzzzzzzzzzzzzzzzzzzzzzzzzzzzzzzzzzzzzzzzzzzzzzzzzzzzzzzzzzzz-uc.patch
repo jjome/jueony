@@ -1,0 +1,12 @@
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -2557,7 +2557,7 @@
+                 let cols = usize::from(table.col_count);
+                 if cell_index != 0 || para_index != 0 || rows == 0 || rows > 50 || cols == 0
+                     || cols > 20 || rows * cols > 200 || table.cells.len() > rows * cols
+-                    || !table.zones.is_empty() || table.repeat_header
++                    || !table.zones.is_empty() // 제목 줄 반복(한글 셀 안 표 기본값)은 제목 셀이 없으면 반복할 것이 없다 — 제목 셀은 아래에서 거절
+                     || table.caption.as_ref().is_some_and(|c| !Self::simple_nested_axis_caption(c)) {
+                     return None;
+                 }

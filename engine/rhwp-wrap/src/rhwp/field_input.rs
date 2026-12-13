@@ -397,15 +397,19 @@ impl DateWalk<'_> {
             // The new text goes in after the old text's first character, between two characters
             // of the field, and the old text is then taken out around it. Emptying the field first
             // would leave its begin and end markers side by side, and the new text would land
-            // outside them.
-            if count == 0 {
-                continue;
-            }
+            // outside them. An empty field (Hangul fills one when it opens the file) gets its
+            // text placed between its markers.
             let length = shown.chars().count();
-            paragraph.insert_text_at(start + 1, &shown);
-            paragraph.delete_text_at(start, 1);
-            if count > 1 {
-                paragraph.delete_text_at(start + length, count - 1);
+            if count == 0 {
+                if !fill_empty_field(paragraph, start, &shown) {
+                    continue;
+                }
+            } else {
+                paragraph.insert_text_at(start + 1, &shown);
+                paragraph.delete_text_at(start, 1);
+                if count > 1 {
+                    paragraph.delete_text_at(start + length, count - 1);
+                }
             }
             let Some(range) = paragraph.field_ranges.get_mut(index) else { continue };
             range.start_char_idx = start;
@@ -414,6 +418,47 @@ impl DateWalk<'_> {
             self.touched = true;
         }
     }
+}
+
+/// Puts `text` into the empty field whose begin and end markers stand side by side at character
+/// `start`, between the markers. Only that field may stand there: its begin (8 code units) and
+/// end (8) are then the whole gap before the character at `start`, or everything after the last
+/// character. The engine's insert puts text after both markers in the middle of a paragraph and
+/// before both at its end; the new characters are moved by one marker. Returns false, changing
+/// nothing, when the field does not stand alone.
+fn fill_empty_field(paragraph: &mut Paragraph, start: usize, text: &str) -> bool {
+    const MARKER: u32 = 8;
+    let chars: Vec<char> = paragraph.text.chars().collect();
+    let positions = paragraph.control_text_positions();
+    let alone = positions.iter().filter(|&&position| position == start).count() == 1
+        && paragraph.field_ranges.iter().filter(|range| range.start_char_idx == start || range.end_char_idx == start).count() == 1
+        && paragraph.orphan_field_ends.iter().all(|end| end.char_idx != start)
+        && paragraph.title_marks.iter().all(|mark| mark.char_idx != start)
+        && paragraph.char_offsets.len() == chars.len()
+        && start <= chars.len();
+    if !alone {
+        return false;
+    }
+    let units = |c: char| c.len_utf16() as u32;
+    let before = match start.checked_sub(1) {
+        None => 0,
+        Some(last) => paragraph.char_offsets[last] + units(chars[last]),
+    };
+    let after = match paragraph.char_offsets.get(start) {
+        Some(&next) => next,
+        None => paragraph.char_count.saturating_sub(1),
+    };
+    if after != before + 2 * MARKER {
+        return false;
+    }
+    let length = text.chars().count();
+    paragraph.insert_text_at(start, text);
+    let first = paragraph.char_offsets[start];
+    let wanted = before + MARKER;
+    for offset in &mut paragraph.char_offsets[start..start + length] {
+        *offset = *offset + wanted - first;
+    }
+    true
 }
 
 /// Turns the staged empty 누름틀 into the field Hangul writes.
@@ -671,6 +716,86 @@ mod tests {
             for &format in formats {
                 let saved = crate::open_document(&opened.encode(format).unwrap()).unwrap();
                 assert_eq!(date_codes_everywhere(&saved), refreshed, "{name} saved as {format:?}");
+            }
+        }
+    }
+
+    /// Hangul 2024 opened its own file of [`opening_refreshes_date_codes_wherever_hangul_does`]
+    /// with all seven 날짜/시간 코드 emptied (the field markers side by side, no text) from the
+    /// command line and showed the day it was opened in each, between the markers, and closing
+    /// asked nothing (no change). Jueony fills them the same way, and the text stays inside the
+    /// field markers when saved. The HWP is Hangul's HWP with its fields emptied here.
+    #[test]
+    fn opening_fills_empty_date_codes_as_hangul_does() {
+        let filled = crate::open_document(include_bytes!("../../tests/fixtures/hangul-date-code-places.hwpx")).unwrap();
+        let expected = date_codes_everywhere(&filled);
+        assert_eq!(expected.len(), 7);
+
+        let mut emptied = crate::open_document(include_bytes!("../../tests/fixtures/hangul-date-code-places.hwp")).unwrap();
+        fn empty(paragraphs: &mut [Paragraph]) {
+            for paragraph in paragraphs {
+                for index in 0..paragraph.field_ranges.len() {
+                    let range = paragraph.field_ranges[index].clone();
+                    if !matches!(paragraph.controls.get(range.control_idx), Some(Control::Field(field)) if field.field_type == FieldType::Date) {
+                        continue;
+                    }
+                    paragraph.delete_text_at(range.start_char_idx, range.end_char_idx - range.start_char_idx);
+                    paragraph.field_ranges[index].start_char_idx = range.start_char_idx;
+                    paragraph.field_ranges[index].end_char_idx = range.start_char_idx;
+                }
+                for control in &mut paragraph.controls {
+                    match control {
+                        Control::Table(table) => table.cells.iter_mut().for_each(|cell| empty(&mut cell.paragraphs)),
+                        Control::Shape(shape) => {
+                            if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
+                                empty(&mut text_box.paragraphs);
+                            }
+                        }
+                        Control::Header(header) => empty(&mut header.paragraphs),
+                        Control::Footer(footer) => empty(&mut footer.paragraphs),
+                        Control::Footnote(note) => empty(&mut note.paragraphs),
+                        Control::Endnote(note) => empty(&mut note.paragraphs),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let mut staged = emptied.inner.core.document().clone();
+        for section in &mut staged.sections {
+            empty(&mut section.paragraphs);
+            section.raw_stream = None;
+        }
+        emptied.inner.core.set_document(staged);
+        let hwp = emptied.encode(DocumentFormat::Hwp).unwrap();
+
+        let files: [(&str, &[u8]); 2] = [
+            ("hwpx", include_bytes!("../../tests/fixtures/hangul-date-code-empty.hwpx")),
+            ("hwp", &hwp),
+        ];
+        for (name, bytes) in files {
+            let mut opened = crate::open_document(bytes).unwrap();
+            let stored = date_codes_everywhere(&opened);
+            assert_eq!(stored.len(), 7, "{name}");
+            assert!(stored.iter().all(|(_, _, shown, _)| shown.is_empty()), "{name}: {stored:?}");
+            assert_eq!(opened.refresh_date_codes(SUNDAY_MORNING), 7, "{name}");
+            let refreshed = date_codes_everywhere(&opened);
+            // Each of the seven places holds one code: what Hangul's own file holds there.
+            let wanted: Vec<_> = stored.iter().map(|(place, _, _, properties)| {
+                let (_, text, shown, _) = expected.iter().find(|entry| entry.0 == *place).unwrap();
+                (*place, text.clone(), shown.clone(), *properties)
+            }).collect();
+            assert_eq!(refreshed, wanted, "{name}: the text goes between the markers, nothing else changes");
+            assert_eq!(opened.refresh_date_codes(SUNDAY_MORNING), 0, "{name}: nothing left to change");
+            let formats: &[DocumentFormat] = if name == "hwp" { &[DocumentFormat::Hwp, DocumentFormat::Hwpx] } else { &[DocumentFormat::Hwpx] };
+            for &format in formats {
+                let bytes = opened.encode(format).unwrap();
+                assert_eq!(date_codes_everywhere(&crate::open_document(&bytes).unwrap()), refreshed, "{name} saved as {format:?}");
+                if format == DocumentFormat::Hwpx {
+                    let section = ::rhwp::parser::hwpx::reader::HwpxReader::open(&bytes).unwrap().read_file("Contents/section0.xml").unwrap();
+                    let inside = section.matches("2026년 12월 13일</hp:t><hp:ctrl><hp:fieldEnd ").count();
+                    assert_eq!(inside, 7, "{name}: every date ends at its field's end marker");
+                    assert_eq!(section.matches("</hp:fieldBegin></hp:ctrl><hp:ctrl><hp:fieldEnd ").count(), 0, "{name}: no field left empty");
+                }
             }
         }
     }

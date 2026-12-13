@@ -1043,7 +1043,12 @@ mod tests {
         let base = preview.body_insertion().unwrap();
         preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
         assert_eq!(preview.insert_table_in_cell(2, 2), Ok(()));
-        assert_eq!(first_cell_paragraphs(&saved_section(&preview)), ["[TBL 2x2:]", ""]);
+        let xml = saved_section(&preview);
+        assert_eq!(first_cell_paragraphs(&xml), ["[TBL 2x2:]", ""]);
+        // Hangul's table in a cell splits cell by cell at a page edge and repeats title rows; the
+        // empty paragraph after it is as wide as Hangul stores it (20977 − 1020, rounded down to 4).
+        assert_eq!(xml.matches(r#"pageBreak="CELL" repeatHeader="1""#).count(), 1, "the table in the cell only");
+        assert_eq!(xml.matches(r#"horzsize="19956""#).count(), 1, "{xml}");
         preview.restore_history(false);
         assert_eq!(first_cell_paragraphs(&saved_section(&preview)), [""], "one undo step");
     }

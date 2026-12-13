@@ -45,6 +45,10 @@ fn repeated_headings(table: &Table) -> Option<u16> {
     if table.page_break != TablePageBreak::RowBreak {
         return None;
     }
+    // Hangul's Ctrl+N,T table repeats title rows but has none (12-13): nothing repeats.
+    if table.cells.iter().all(|cell| !cell.is_header) {
+        return Some(0);
+    }
     let headings = (0..table.row_count)
         .take_while(|&row| table.cells.iter().filter(|cell| cell.row == row).all(|cell| cell.is_header))
         .count() as u16;

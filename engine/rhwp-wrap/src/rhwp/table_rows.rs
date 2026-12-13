@@ -1240,9 +1240,12 @@ pub(super) fn supports_simple_table(table: &Table) -> bool {
 }
 
 /// [`supports_simple_table`] for a table that stays on one page: cell merges and splits and
-/// section merges are verified only for tables that do not split at a page edge.
+/// section merges are verified only on one page, which their callers check. The table either
+/// does not split at a page edge or is Hangul's Ctrl+N,T table (splits at the edge, 제목 줄 자동
+/// 반복 with no title cell, which the simple grid already refuses); the engine lays both out
+/// alike while they fit on a page (patch `-ug`).
 pub(super) fn supports_unbroken_simple_table(table: &Table) -> bool {
-    table.page_break == TablePageBreak::None && supports_simple_table(table)
+    matches!(table.page_break, TablePageBreak::None | TablePageBreak::RowBreak) && supports_simple_table(table)
 }
 
 pub(super) fn supports_simple_table_grid(table: &Table) -> bool {

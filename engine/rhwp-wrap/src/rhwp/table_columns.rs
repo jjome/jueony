@@ -489,8 +489,12 @@ impl EngineDocument {
 fn has_disjoint_column_grid(table: &Table, columns: u16) -> bool {
     if table.row_count != 2 || table.col_count != columns
         || table.cells.len() != usize::from(columns * 2 - 1)
-        || table.page_break != ::rhwp::model::table::TablePageBreak::None
-        || table.repeat_header || table.caption.is_some() || !table.zones.is_empty()
+        // A table that splits at a page edge with 제목 줄 자동 반복 and no title cell (Hangul
+        // 2024's Ctrl+N,T table, 12-13) is edited as one that does not split; the edit proves
+        // its layout on one page.
+        || !matches!(table.page_break, ::rhwp::model::table::TablePageBreak::None | ::rhwp::model::table::TablePageBreak::RowBreak)
+        || table.cells.iter().any(|cell| cell.is_header)
+        || table.caption.is_some() || !table.zones.is_empty()
         || table.cell_spacing != 0 || table.common.treat_as_char || table.common.locked || table.common.size_protect
         || table.row_sizes != [columns as i16, columns as i16 - 1]
     {

@@ -257,6 +257,26 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 하이퍼링크's 한글 문서 tree for the document a link goes in (`editable`) or one only read.
+    fn link_places(&self, _document: &Self::Document, _editable: bool) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The tree of another Hangul file, read without opening it as a document.
+    fn link_places_in_file(&self, _bytes: &[u8]) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Where a link of 대상 종류 `target_type` to `mark` (after the `?`) leads.
+    fn link_place_position(&self, _document: &Self::Document, _target_type: u32, _mark: &str) -> Result<Option<TextPosition>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The 대상 종류 of each link in a body paragraph, with its byte range.
+    fn body_hyperlink_target_types(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, u32)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn add_body_bookmark(
         &self, _document: &mut Self::Document, _position: TextPosition, _name: &str,
     ) -> Result<BodyBookmarkAddress, DocumentError> {

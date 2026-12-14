@@ -3,6 +3,7 @@ mod memos;
 mod fields;
 mod form_objects;
 mod hyperlinks;
+pub(crate) mod link_places;
 mod document_link;
 mod compatible_document;
 mod new_number;

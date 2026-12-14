@@ -1015,9 +1015,33 @@ impl Preview {
         Some((uri, start))
     }
 
-    /// The body bookmarks' names, for 하이퍼링크's 한글 문서 list.
-    pub(crate) fn body_bookmark_names(&self) -> Vec<String> {
-        self.editor.body_bookmarks(self.version).map(|marks| marks.into_iter().map(|mark| mark.name).collect()).unwrap_or_default()
+    /// 하이퍼링크's 한글 문서 tree for this document (책갈피, 개요, 표, 그림, 수식).
+    pub(crate) fn link_places(&self) -> jueony_editor_native::bookmark_editing::LinkPlaces {
+        self.editor.link_places(self.version).unwrap_or_default()
+    }
+
+    /// The 한글 문서 tree of another Hangul file, read without opening it.
+    pub(crate) fn link_places_in_file(&self, path: &Path) -> Result<jueony_editor_native::bookmark_editing::LinkPlaces, String> {
+        let bytes = std::fs::read(path).map_err(|_| format!("{}을(를) 읽을 수 없습니다.", path.display()))?;
+        self.editor.link_places_in_file(&bytes).map_err(|_| format!("{}은(는) Jueony가 읽을 수 있는 한글 문서가 아닙니다.", path.display()))
+    }
+
+    /// Where a link of 대상 종류 `target_type` to `mark` (after the `?`) leads in this document.
+    pub(crate) fn link_place_story_position(&self, target_type: u32, mark: &str) -> Option<jueony_editor_native::StoryPosition> {
+        let at = self.editor.link_place_position(self.version, target_type, mark).ok()??;
+        Some(jueony_editor_native::StoryPosition { paragraph: jueony_editor_native::DocumentSourceLocation::Body(at.paragraph), byte: at.byte })
+    }
+
+    /// The 대상 종류 of the link that starts at `start` in a body paragraph (0 when unknown).
+    pub(crate) fn link_target_type_at(&self, start: jueony_editor_native::StoryPosition) -> u32 {
+        let jueony_editor_native::DocumentSourceLocation::Body(paragraph) = start.paragraph else { return 0 };
+        self.editor.body_hyperlink_target_types(self.version, paragraph).unwrap_or_default().into_iter()
+            .find(|(bytes, _)| bytes.start == start.byte).map_or(0, |(_, target_type)| target_type)
+    }
+
+    /// This document saved in `format`, for 새 문서 만들기's new file.
+    pub(crate) fn document_bytes(&self, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
+        self.editor.encode_document(self.version, format)
     }
 
     /// Where the body bookmark `name` stands, for a link to it.

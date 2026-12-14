@@ -1813,6 +1813,27 @@ impl Jueony {
         self.host.body_hyperlinks(version, paragraph)
     }
 
+    /// The 대상 종류 (`bookmark_editing::LINK_TO_*`) of each link in a body paragraph.
+    pub fn body_hyperlink_target_types(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, u32)>, DocumentError> {
+        self.host.body_hyperlink_target_types(version, paragraph)
+    }
+
+    /// 하이퍼링크's 한글 문서 tree for this document; an outline paragraph without an ID is offered
+    /// with the one a link to it will give it.
+    pub fn link_places(&self, version: DocumentVersion) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
+        self.host.link_places(version)
+    }
+
+    /// The 한글 문서 tree of another Hangul file's bytes, read without opening it as a document.
+    pub fn link_places_in_file(&self, bytes: &[u8]) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
+        self.host.link_places_in_file(bytes)
+    }
+
+    /// Where a link of 대상 종류 `target_type` to `mark` (after the `?`) leads in this document.
+    pub fn link_place_position(&self, version: DocumentVersion, target_type: u32, mark: &str) -> Result<Option<TextPosition>, DocumentError> {
+        self.host.link_place_position(version, target_type, mark)
+    }
+
     /// As [`Self::insert_hyperlink`], with 환경 설정's 하이퍼링크 글자 모양, as one undo step.
     /// 하이퍼링크 글자 모양's 문서 전체 적용 and 열어 본 링크: linked text at `ranges` takes `look`
     /// in one undo step; every range must lie inside one link.

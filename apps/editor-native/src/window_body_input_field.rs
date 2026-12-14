@@ -985,19 +985,27 @@ impl WindowState {
         use crate::hyperlink_dialog::HyperlinkEdit;
         use jueony_editor_native::{FieldInputSpec, ModifyData as Data};
         let data = self.preview.try_borrow().ok().and_then(|preview| preview.modify_data(target));
-        let bookmarks = match &data {
-            Some(Data::Hyperlink { .. }) => self.preview.try_borrow().map(|preview| preview.body_bookmark_names()).unwrap_or_default(),
-            _ => Vec::new(),
+        let (places, folder) = match &data {
+            Some(Data::Hyperlink { .. }) => self.hyperlink_places(),
+            _ => Default::default(),
         };
+        // 새 문서 만들기 in 하이퍼링크 고치기: the file to make before the link changes.
+        let mut new_document = None;
         let Some(data) = data else {
             return self.set_notice(hwnd, format!("이 {}은(는) Jueony에서 고칠 수 없습니다.", target.kind.label()));
         };
         self.file_prompt.set(true);
         let changed = match &data {
-            Data::Hyperlink { text, uri } => crate::hyperlink_dialog::edit_hyperlink(hwnd, text, uri, &bookmarks).map(|edit| match edit {
-                HyperlinkEdit::Change(choice) => Data::Hyperlink { text: choice.display, uri: choice.address },
-                HyperlinkEdit::Remove => Data::Hyperlink { text: text.clone(), uri: String::new() },
-            }),
+            Data::Hyperlink { text, uri } => {
+                let read = |path: &std::path::Path| self.read_link_places(path);
+                crate::hyperlink_dialog::edit_hyperlink(hwnd, text, uri, &places, folder.as_deref(), &read).map(|edit| match edit {
+                    HyperlinkEdit::Change(choice) => {
+                        new_document = choice.new_document;
+                        Data::Hyperlink { text: choice.display, uri: choice.address }
+                    }
+                    HyperlinkEdit::Remove => Data::Hyperlink { text: text.clone(), uri: String::new() },
+                })
+            }
             Data::ClickHere { guide, memo, name, editable } => {
                 crate::field_input_dialog::edit_click_here(hwnd, guide, memo, name, *editable).and_then(|(spec, editable)| match spec {
                     FieldInputSpec::ClickHere { guide, memo, name } => Some(Data::ClickHere { guide, memo, name, editable }),
@@ -1053,11 +1061,19 @@ impl WindowState {
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(changed) = changed else { return };
+        if let Some((path, _)) = &new_document {
+            if let Err(message) = self.make_linked_document(path) {
+                return self.set_notice(hwnd, message);
+            }
+        }
         let result = self.preview.borrow_mut().set_modify_data(target, &changed);
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
+                if let Some((path, true)) = &new_document {
+                    self.edit_linked_document(hwnd, path);
+                }
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, format!("이 {}에는 그 내용을 적용할 수 없습니다.", target.kind.label())),
@@ -1669,18 +1685,28 @@ impl WindowState {
             return;
         }
         let selected = self.preview.borrow().selected_body_text().unwrap_or_default();
-        let bookmarks = self.preview.borrow().body_bookmark_names();
+        let (places, folder) = self.hyperlink_places();
         self.file_prompt.set(true);
-        let choice = crate::hyperlink_dialog::choose_hyperlink(hwnd, &selected, &bookmarks);
+        let read = |path: &std::path::Path| self.read_link_places(path);
+        let choice = crate::hyperlink_dialog::choose_hyperlink(hwnd, &selected, &places, folder.as_deref(), &read);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(choice) = choice else { return };
+        // 새 문서 만들기: Hangul 2024 makes the file before it links to it (12-15).
+        if let Some((path, _)) = &choice.new_document {
+            if let Err(message) = self.make_linked_document(path) {
+                return self.set_notice(hwnd, message);
+            }
+        }
         let result = self.preview.borrow_mut().insert_hyperlink(&choice.display, &choice.address);
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.set_notice(hwnd, &format!("{} 주소로 하이퍼링크를 넣었습니다.", choice.label));
                 self.refresh_file_view(hwnd);
+                if let Some((path, true)) = &choice.new_document {
+                    self.edit_linked_document(hwnd, path);
+                }
             }
             Err(_) => self.set_notice(hwnd, "이 위치에는 하이퍼링크를 넣을 수 없습니다. 본문 한 문단 안에서 누름틀이나 다른 링크와 떨어진 곳을 고르세요."),
         }

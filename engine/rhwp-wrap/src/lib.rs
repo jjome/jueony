@@ -26,6 +26,7 @@ mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::DocumentSummary;
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
@@ -2877,6 +2878,23 @@ impl Document {
     /// Web addresses linked in a body paragraph, with the byte range of their text.
     pub fn body_hyperlinks(&self, paragraph: BodyParagraph) -> Vec<(Range<usize>, String)> {
         self.inner.body_hyperlinks(paragraph)
+    }
+
+    /// The 대상 종류 (`LINK_TO_*`) of each link in a body paragraph, with its byte range.
+    pub fn body_hyperlink_target_types(&self, paragraph: BodyParagraph) -> Vec<(Range<usize>, u32)> {
+        self.inner.body_hyperlink_target_types(paragraph)
+    }
+
+    /// 하이퍼링크's 한글 문서 tree: bookmarks, outline paragraphs, tables, pictures and equations.
+    /// `editable` is for the document the link goes in: its outline paragraphs without an ID are
+    /// offered with the ID a link to them gives them. Another file is read with `false`.
+    pub fn link_places(&self, editable: bool) -> LinkPlaces {
+        self.inner.link_places(editable)
+    }
+
+    /// Where a link of 대상 종류 `target_type` to `mark` (after the `?`) leads in this document.
+    pub fn link_place_position(&self, target_type: u32, mark: &str) -> Option<TextPosition> {
+        self.inner.link_place_position(target_type, mark)
     }
 
     /// 교정 부호 marks in a body paragraph: byte range, kind and 고침표 text.

@@ -246,6 +246,34 @@ pub(crate) fn open_document_to_insert(owner: HWND) -> Result<Option<PathBuf>, Fi
     selected_path(&dialog, owner)
 }
 
+/// 하이퍼링크's 찾아보기 on the 한글 문서 tab. Hangul 2024 (12-15) titles it 연결할 한글 문서.
+pub(crate) fn open_linked_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 파일 (*.hwp;*.hwpx)"), pszSpec: w!("*.hwp;*.hwpx") }];
+    let dialog = configured_input_dialog("연결할 한글 문서", &filters)?;
+    selected_filesystem_path(&dialog, owner)
+}
+
+/// 하이퍼링크's 찾아보기 for 기존 파일: any file.
+pub(crate) fn open_linked_file(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("모든 파일 (*.*)"), pszSpec: w!("*.*") }];
+    let dialog = configured_input_dialog("연결할 파일", &filters)?;
+    selected_filesystem_path(&dialog, owner)
+}
+
+/// 하이퍼링크's 새 문서 만들기: where the new document goes. Hangul 2024 (12-15) titles it 새 문서
+/// 만들기 and gives a name without an extension .hwpx.
+pub(crate) fn save_linked_new_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [
+        COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") },
+        COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") },
+    ];
+    let dialog = configured_output_dialog(&filters, 1, w!("hwpx"), w!("새 문서 만들기"))?;
+    selected_filesystem_path(&dialog, owner)?.map(new_destination).transpose()
+}
+
 /// 배경 그림's 그림 선택: a PNG or JPEG picture for a table's cells.
 pub(crate) fn open_fill_picture(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;

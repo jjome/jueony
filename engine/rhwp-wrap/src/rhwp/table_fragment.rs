@@ -525,9 +525,11 @@ mod tests {
         check_hwpx_table_cut_reference("앞 문단🙂", true);
     }
 
+    /// HWPX saving keeps each body paragraph's stored `p@id` (engine patch `-vu`, as Hangul's
+    /// outline links need), so a paragraph after the removed table keeps its ID too.
     #[test]
-    fn g114_hwpx_table_cut_detects_shifted_explicit_paragraph_reference_in_scratch() {
-        check_hwpx_table_cut_reference("뒤 문단", false);
+    fn g114_hwpx_table_cut_keeps_later_explicit_paragraph_reference_in_scratch() {
+        check_hwpx_table_cut_reference("뒤 문단", true);
     }
 
     fn check_hwpx_table_cut_reference(text: &str, same_id: bool) {
@@ -670,14 +672,8 @@ mod tests {
             }
             let matches = section_model_digest(&actual.sections[0]) == section_model_digest(&expected);
             println!("{format:?}: section matches={matches}, changed fields={changed_fields:?}");
-            if format == DocumentFormat::Hwp {
-                assert!(matches);
-            } else {
-                assert!(!matches);
-                assert!(changed_fields.iter().any(|(index, field)| {
-                    *index != table.anchor.paragraph && field == "raw_header_extra"
-                }));
-            }
+            // HWPX keeps the stored paragraph IDs now (engine patch `-vu`), as HWP always did.
+            assert!(matches, "{format:?}: {changed_fields:?}");
         }
     }
 

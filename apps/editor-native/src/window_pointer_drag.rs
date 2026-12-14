@@ -257,6 +257,10 @@ impl WindowState {
         if self.double_click_ole_object(hwnd) {
             return;
         }
+        // 두 번 누르기 on a 덧말 opens 덧말 고치기, as in Hangul.
+        if self.double_click_ruby(hwnd, lparam) {
+            return;
+        }
         self.cancel_text_drag(hwnd);
         if crate::phrases::preference(crate::phrases::CLICK_TYPE)
             && self.with_pointer(hwnd, lparam, |preview, _, y| preview.add_lines_down_to(y).then_some(())).is_some()

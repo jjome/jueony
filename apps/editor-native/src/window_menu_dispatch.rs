@@ -310,6 +310,8 @@ impl WindowState {
             }
             MenuCommand::InsertNewNumber => self.insert_body_new_number(hwnd),
             MenuCommand::RemoveControlCodes => self.remove_body_control_codes(hwnd),
+            MenuCommand::EditRuby => self.change_ruby_beside_caret(hwnd, true),
+            MenuCommand::RemoveRuby => self.change_ruby_beside_caret(hwnd, false),
             MenuCommand::ConvertCase => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Case),
             MenuCommand::ConvertWidth => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Width),
             MenuCommand::ConvertKana => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Kana),

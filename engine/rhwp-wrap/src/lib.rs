@@ -1091,6 +1091,10 @@ pub enum DocumentEdit<'a> {
     RemoveRuby {
         at: TextPosition,
     },
+    /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` goes with its 본말.
+    DeleteRuby {
+        at: TextPosition,
+    },
     /// 새 번호로 시작 at a body caret. `kind`: 0 쪽, 1 각주, 2 미주, 3 그림, 4 표, 5 수식 번호.
     InsertNewNumber {
         at: TextPosition,
@@ -1211,6 +1215,44 @@ pub struct BodyRuby {
     /// 덧말, the small text over or under it.
     pub ruby: String,
     pub below: bool,
+}
+
+/// The kinds Hangul's 고치기 opens, as its help lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModifyKind {
+    Table,
+    Picture,
+    Equation,
+    /// 그리기 개체, 글상자, 글맵시.
+    Shape,
+    Header,
+    Footer,
+    Footnote,
+    Endnote,
+    CharOverlap,
+    Ruby,
+    PageNumberPosition,
+    PageHide,
+    HiddenComment,
+    IndexMark,
+    Bookmark,
+    Hyperlink,
+    /// 누름틀.
+    ClickHere,
+    /// 필드 입력's other fields: 날짜, 파일 이름, 문서 요약, 사용자 정보.
+    FieldInput,
+    CrossReference,
+    Formula,
+    MailMerge,
+}
+
+/// What 고치기 would edit: its kind, where it sits in the body (its caret position) and its
+/// control index in that paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModifyTarget {
+    pub kind: ModifyKind,
+    pub at: TextPosition,
+    pub control: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2595,6 +2637,29 @@ impl Document {
     /// Each 덧말 in a body paragraph, in text order.
     pub fn body_rubies(&self, paragraph: BodyParagraph) -> Vec<BodyRuby> {
         self.inner.body_rubies(paragraph)
+    }
+
+    /// The caret drawn before and after the 덧말 at `at` (both sides are the same text position).
+    pub fn ruby_caret_sides(&self, at: TextPosition) -> Option<(CaretRect, CaretRect)> {
+        self.inner.ruby_caret_sides(at)
+    }
+
+    /// 고치기 (Ctrl+N,K): what Hangul would edit from the body caret `at`, the control right after
+    /// the caret or else the nearest one before it, through earlier paragraphs and sections.
+    pub fn modify_target(&self, at: TextPosition) -> Option<ModifyTarget> {
+        self.inner.modify_target(at)
+    }
+
+    /// The 차례 표식 right after the caret `at` inside its paragraph (not at its start, where the
+    /// caret sits after the marks): `Some(true)` for 제목 차례 표시, `Some(false)` for 차례 숨기기.
+    pub fn contents_mark_at(&self, at: TextPosition) -> Option<bool> {
+        self.inner.contents_mark_at(at)
+    }
+
+    /// Delete right before a 차례 표식 inside a paragraph, once Hangul's question is answered:
+    /// the mark goes and the text stays. False when there is no such mark at `at`.
+    pub fn remove_contents_mark(&mut self, at: TextPosition) -> Result<bool, EditDocumentError> {
+        self.inner.remove_contents_mark(at)
     }
 
     /// Each 새 번호 in a body paragraph: kind (0 쪽 … 5 수식 번호) and starting number.

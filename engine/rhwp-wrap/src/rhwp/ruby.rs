@@ -127,6 +127,83 @@ impl EngineDocument {
             insertion_end: Some(TextPosition { paragraph: target, byte: at.byte + main.len() }),
         })
     }
+
+    /// Backspace right after or Delete right before a 덧말, once Hangul's question is answered
+    /// 지움 (12-14): the 덧말 goes together with its 본말, and the caret stays where it sat.
+    pub(super) fn delete_ruby(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        let (index, _) = self.ruby_at(at)?;
+        let target = at.paragraph;
+        let text = body_paragraph(&self.core, target).map(|paragraph| paragraph.text.clone()).ok_or(EditDocumentError::ParagraphNotFound)?;
+        let before = self.body_rubies(target).len();
+        let links = super::control_codes::field_ids(&self.core, target);
+        self.atomic_edit(|core| {
+            core.delete_control_native(target.section, target.paragraph, index).map_err(|_| EditDocumentError::EditFailed)?;
+            super::control_codes::repoint_field_ranges(core, target, &links)
+        })?;
+        let kept = body_paragraph(&self.core, target).is_some_and(|paragraph| paragraph.text == text);
+        if !kept || self.body_rubies(target).len() + 1 != before {
+            return Err(EditDocumentError::EditFailed);
+        }
+        Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: Some(at) })
+    }
+
+    /// Where the caret is drawn on each side of the 덧말 at `at` (its 본말 box's left and right
+    /// edges on the caret's line). Both sides share one text position, so the engine draws only
+    /// one of them for `at`.
+    pub(crate) fn ruby_caret_sides(&self, at: TextPosition) -> Option<(crate::CaretRect, crate::CaretRect)> {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+
+        fn collect(node: &RenderNode, owner: BodyParagraph, out: &mut Vec<(String, f64, f64, f64, f64)>) {
+            if let RenderNodeType::TextRun(run) = &node.node_type {
+                if run.char_start.is_none() && run.cell_context.is_none()
+                    && run.section_index == Some(owner.section) && run.para_index == Some(owner.paragraph)
+                {
+                    out.push((run.text.clone(), node.bbox.x, node.bbox.width, node.bbox.y, node.bbox.height));
+                }
+            }
+            for child in &node.children {
+                collect(child, owner, out);
+            }
+        }
+
+        let (index, _) = self.ruby_at(at).ok()?;
+        let main = match body_paragraph(&self.core, at.paragraph)?.controls.get(index)? {
+            Control::Ruby(ruby) => ruby.main_text.clone(),
+            _ => return None,
+        };
+        let caret = self.caret_rect(at).ok()?;
+        let tree = self.core.build_page_render_tree(caret.page_index).ok()?;
+        let mut runs = Vec::new();
+        collect(&tree.root, at.paragraph, &mut runs);
+        let line = (caret.y, caret.y + caret.height);
+        // Each 본말 is drawn as its pieces in order; find the box on the caret's line that touches
+        // the caret.
+        let mut best: Option<(f64, f64, f64)> = None;
+        for start in 0..runs.len() {
+            let mut joined = String::new();
+            for end in start..runs.len() {
+                joined.push_str(&runs[end].0);
+                if !main.starts_with(&joined) {
+                    break;
+                }
+                if joined != main {
+                    continue;
+                }
+                let (left, right) = (runs[start].1, runs[end].1 + runs[end].2);
+                let (top, bottom) = (runs[start].3, runs[start].3 + runs[start].4);
+                if bottom < line.0 || top > line.1 {
+                    break;
+                }
+                let distance = (left - caret.x).abs().min((right - caret.x).abs());
+                if best.is_none_or(|(_, _, nearest)| distance < nearest) {
+                    best = Some((left, right, distance));
+                }
+                break;
+            }
+        }
+        let (left, right, _) = best?;
+        Some((crate::CaretRect { x: left, ..caret }, crate::CaretRect { x: right, ..caret }))
+    }
 }
 
 #[cfg(test)]
@@ -343,5 +420,37 @@ mod tests {
         assert_eq!(text_after.body_rubies(paragraph)[0].at.byte, 3);
         let runs = page_runs(&text_after);
         assert!(find(&runs, "뒤", 0).1 > find(&runs, "본말", 0).1 + 20.0, "{runs:#?}");
+    }
+
+    #[test]
+    fn deleting_a_ruby_takes_its_main_text_too_and_saves_so() {
+        // Hangul 2024 (12-14): Backspace right after or Delete right before a 덧말 asks
+        // "[덧말] 을 지울까요?" (지움/취소); 지움 leaves "앞뒤" with no 본말.
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = body(0);
+        let at = |byte| TextPosition { paragraph, byte };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false }).unwrap();
+        // The caret on each side of it: its 본말 box's edges, the engine's own caret on one of them.
+        let caret = document.caret_rect(at(3)).unwrap();
+        let (before, after) = document.ruby_caret_sides(at(3)).expect("both sides");
+        let main = find(&page_runs(&document), "漢字", 0).1;
+        near(before.x, main, 0.01, "before");
+        assert!(after.x > before.x + 20.0, "{before:?} {after:?}");
+        // The engine draws the caret for the shared position before the 본말 (rounded to 0.1).
+        near(caret.x, before.x, 0.1, "engine caret");
+        assert_eq!(document.ruby_caret_sides(at(0)), None);
+        assert!(document.apply(DocumentEdit::DeleteRuby { at: at(0) }).is_err());
+        let applied = document.apply(DocumentEdit::DeleteRuby { at: at(3) }).unwrap();
+        assert_eq!(applied.insertion_end, Some(at(3)));
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "앞뒤");
+        assert!(document.body_rubies(paragraph).is_empty());
+        assert_eq!(segs(&document, 0), [(1000, 1000, 850, 600)]);
+        assert!(page_runs(&document).iter().all(|run| run.0 != "漢字" && run.0 != "한자"));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.body_rubies(paragraph).is_empty(), "{format:?}");
+            assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "앞뒤", "{format:?}");
+        }
     }
 }

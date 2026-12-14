@@ -869,7 +869,8 @@ impl WindowState {
                     let checked = *id == LIST_GRID && hangul_chrome::view_flag("격자");
                     let greyed = match *id {
                         LIST_SORT => self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span()),
-                        LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => self.object_properties_command(owner).is_none(),
+                        LIST_OBJECT_PROPERTIES => self.object_properties_command(owner).is_none(),
+                        LIST_EDIT_OBJECT => !self.can_modify_control(owner),
                         LIST_OUTLINE_TOGGLE | LIST_OUTLINE_DEEPER | LIST_OUTLINE_SHALLOWER =>
                             self.preview.try_borrow().is_ok_and(|preview| preview.current_paragraph_outline().is_err()),
                         _ => false,
@@ -1043,7 +1044,8 @@ impl WindowState {
             LIST_DISTRIBUTED => self.set_notice(owner, "지금 문서는 배포용 문서가 아닙니다. 배포용 문서로 저장한 뒤에 쓸 수 있습니다."),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
-            LIST_OBJECT_PROPERTIES | LIST_EDIT_OBJECT => {
+            LIST_EDIT_OBJECT => self.modify_control(owner),
+            LIST_OBJECT_PROPERTIES => {
                 if let Some(command) = self.object_properties_command(owner) {
                     self.run_file_command(owner, command);
                 }
@@ -1073,7 +1075,7 @@ impl WindowState {
             Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("모두 선택(&L)", M::SelectAllBody), Separator,
             Sub("찾기(&F)", &[M::Find, M::Replace, M::FindNext, M::GoTo, M::PreviousCaretPosition, M::NextCaretPosition, M::MacroReplace]),
             Sub("글자 바꾸기(&N)", &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana]), List("정렬(&B)...", LIST_SORT), Separator,
-            List("고치기(&M)...", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), Item("OLE 개체 속성(&E)...", M::OleObjectProperties), Separator,
+            List("고치기(&M)...\tCtrl+N,K", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), Item("OLE 개체 속성(&E)...", M::OleObjectProperties), Separator,
             Attach("기타 편집 명령", 1),
         ];
         const VIEW: &[FileEntry] = &[
@@ -1695,7 +1697,7 @@ const LIST_OUTLINE_TOGGLE: usize = 0xE107;
 const LIST_OUTLINE_DEEPER: usize = 0xE108;
 const LIST_OUTLINE_SHALLOWER: usize = 0xE109;
 const LIST_OBJECT_PROPERTIES: usize = 0xE10A;
-const LIST_EDIT_OBJECT: usize = 0xE10B;
+pub(super) const LIST_EDIT_OBJECT: usize = 0xE10B;
 const LIST_WINDOWS: usize = 0xE10C;
 const LIST_INSERT_DOCUMENT: usize = 0xE10D;
 pub(super) const LIST_PARAGRAPH_BAND: usize = 0xE10E;

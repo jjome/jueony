@@ -179,6 +179,10 @@ impl Preview {
                 return Ok(hint.rect);
             }
         }
+        // Beside a 덧말 the caret is drawn on the side ← or → put it.
+        if let Some(rect) = self.ruby_side_caret(byte) {
+            return Ok(rect);
+        }
         self.active_caret_at(byte)
     }
 

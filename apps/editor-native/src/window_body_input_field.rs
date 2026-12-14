@@ -864,6 +864,157 @@ impl WindowState {
         }
     }
 
+    /// 빠른 메뉴의 덧말 고치기 (`true`) and 덧말 지우기: the 덧말 beside the caret. 지우기 keeps the
+    /// 본말 as text, as Hangul's does.
+    pub(super) fn change_ruby_beside_caret(&self, hwnd: HWND, edit: bool) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if self.preview.borrow().ruby_at_caret().is_none() {
+            return self.set_notice(hwnd, "커서 바로 앞이나 뒤에 덧말이 없습니다.");
+        }
+        if edit {
+            return self.insert_body_ruby(hwnd);
+        }
+        let result = self.preview.borrow_mut().change_ruby(None);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 덧말은 지울 수 없습니다."),
+        }
+    }
+
+    /// 두 번 누르기 on a 덧말 opens 덧말 고치기 for it, as in Hangul; false when none is there.
+    pub(super) fn double_click_ruby(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        let placed = self.with_pointer(hwnd, lparam, |preview, x, y| {
+            let at = preview.ruby_at_point(x, y)?;
+            preview.place_caret_beside_ruby(at, false).then_some(())
+        });
+        if placed.is_none() {
+            return false;
+        }
+        self.cancel_text_drag(hwnd);
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        // After the click's own message, so the pointer is released before the dialog opens.
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(hwnd), windows::Win32::UI::WindowsAndMessaging::WM_COMMAND, WPARAM(MenuCommand::EditRuby as usize), LPARAM(0),
+            )
+        };
+        true
+    }
+
+    /// 고치기 (Ctrl+N,K, 편집 > 고치기), as Hangul 2024: the chosen object's properties, the
+    /// table holding the caret, or else the control right at the caret or the nearest one before
+    /// it. Nothing happens when there is none, as in Hangul (12-14, `ModifyCtrl` in a private
+    /// instance: no window, no message).
+    pub(super) fn modify_control(&self, hwnd: HWND) {
+        use jueony_editor_native::ModifyKind as Kind;
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if let Some(command) = self.object_properties_command(hwnd) {
+            return self.run_file_command(hwnd, command);
+        }
+        let in_table = self.preview.try_borrow().is_ok_and(|preview| {
+            preview.boxed_table().is_some() || preview.cell_has_focus() || preview.cell_view_active()
+        });
+        if in_table {
+            self.menu_command(hwnd, WPARAM(MenuCommand::TableProperties as usize), LPARAM(0));
+            return;
+        }
+        let target = self.preview.try_borrow().ok().and_then(|preview| preview.modify_target());
+        let Some(target) = target else { return };
+        let command = match target.kind {
+            Kind::Ruby => {
+                let placed = self.preview.borrow_mut().place_caret_beside_ruby(target.at, false);
+                if placed {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    invalidate(hwnd);
+                    self.insert_body_ruby(hwnd);
+                }
+                return;
+            }
+            Kind::Footnote | Kind::Endnote => {
+                let placed = self.preview.borrow_mut().place_body_caret(target.at);
+                if placed {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    invalidate(hwnd);
+                    let kind = if target.kind == Kind::Footnote { BodyNoteKind::Footnote } else { BodyNoteKind::Endnote };
+                    self.edit_body_note(hwnd, kind);
+                }
+                return;
+            }
+            Kind::Table | Kind::Picture | Kind::Equation | Kind::Shape => {
+                let chosen = self.preview.borrow_mut().choose_object_for_modify(target);
+                invalidate(hwnd);
+                if chosen && target.kind == Kind::Table {
+                    MenuCommand::TableProperties
+                } else if let Some(command) = chosen.then(|| self.object_properties_command(hwnd)).flatten() {
+                    return self.run_file_command(hwnd, command);
+                } else {
+                    return self.set_notice(hwnd, format!("{}의 속성 창을 열 수 없습니다. 개체를 눌러 고른 뒤 다시 하세요.", target.kind.label()));
+                }
+            }
+            Kind::Header | Kind::Footer => MenuCommand::HeaderFooterDialog,
+            Kind::Bookmark => MenuCommand::BodyBookmarks,
+            Kind::PageHide => MenuCommand::HideBodyPage,
+            Kind::PageNumberPosition => MenuCommand::PageNumberPlacement,
+            kind => return self.set_notice(hwnd, format!("{} 고치기 창은 아직 Jueony에 없습니다.", kind.label())),
+        };
+        self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
+    }
+
+    /// Whether 고치기 has something to open (편집 > 고치기 is greyed otherwise).
+    pub(super) fn can_modify_control(&self, hwnd: HWND) -> bool {
+        self.object_properties_command(hwnd).is_some() || self.preview.try_borrow().is_ok_and(|preview| {
+            preview.boxed_table().is_some() || preview.cell_has_focus() || preview.cell_view_active() || preview.modify_target().is_some()
+        })
+    }
+
+    /// Hangul asks before Backspace right after or Delete right before a 덧말, and before Delete
+    /// right before a 차례 표식 inside a paragraph (12-14: "[덧말] 을 지울까요?" and
+    /// "[제목 차례] 를 지울까요?", 지움/취소). True when the key was taken here.
+    pub(super) fn confirm_control_delete(&self, hwnd: HWND, back: bool) -> bool {
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return false;
+        }
+        let found = self.preview.try_borrow().ok().and_then(|preview| {
+            if let Some(at) = preview.ruby_to_delete(back) {
+                return Some((Some(at), None));
+            }
+            (!back).then(|| preview.contents_mark_to_delete()).flatten().map(|title| (None, Some(title)))
+        });
+        let Some((ruby, mark)) = found else { return false };
+        let question = match mark {
+            Some(true) => "제목 차례 표시를 지울까요?",
+            Some(false) => "차례 숨기기 표시를 지울까요?",
+            None => "덧말을 본말과 함께 지울까요?",
+        };
+        self.file_prompt.set(true);
+        let yes = ask_delete(hwnd, question);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if !yes {
+            return true;
+        }
+        let result = if ruby.is_some() {
+            self.preview.borrow_mut().delete_ruby_at_caret()
+        } else {
+            self.preview.borrow_mut().remove_contents_mark_at_caret()
+        };
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, if ruby.is_some() { "이 덧말은 지울 수 없습니다." } else { "이 차례 표시는 지울 수 없습니다." }),
+        }
+        true
+    }
+
     /// Hangul's 공공누리 넣기: the chosen type goes in at the caret as text.
     pub(super) fn insert_body_kogl(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
@@ -1504,4 +1655,18 @@ thread_local! {
 fn remember_contents(choice: crate::contents_dialog::Choice, entries: &[(u8, String, u32)]) {
     let lines = entries.iter().map(|(level, text, page)| crate::preview::contents_line(*level, text, *page)).collect();
     LAST_CONTENTS.with(|last| *last.borrow_mut() = Some((choice, lines)));
+}
+
+/// Jueony's question before Backspace or Delete takes a 덧말 or a 차례 표식: 예 removes it.
+#[cfg(not(test))]
+fn ask_delete(owner: HWND, question: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONQUESTION, MB_YESNO, MessageBoxW};
+    let text: Vec<u16> = question.encode_utf16().chain([0]).collect();
+    unsafe { MessageBoxW(Some(owner), windows::core::PCWSTR(text.as_ptr()), windows::core::w!("지우기"), MB_YESNO | MB_ICONQUESTION) == IDYES }
+}
+
+#[cfg(test)]
+fn ask_delete(_owner: HWND, _question: &str) -> bool {
+    // Tests never show a message box; the answer is 아니요.
+    false
 }

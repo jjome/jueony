@@ -9,7 +9,7 @@
 use ::rhwp::model::paragraph::TitleMark;
 
 use super::{EngineDocument, body_paragraph};
-use crate::{BodyParagraph, DocumentFormat, EditDocumentError};
+use crate::{BodyParagraph, DocumentFormat, EditDocumentError, TextPosition};
 
 /// The marks a body paragraph carries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -90,6 +90,70 @@ impl EngineDocument {
                 let marks = owner.title_marks.iter().map(|mark| (mark.char_idx, mark.ignore)).collect::<Vec<_>>();
                 (owner.text == text && marks == expected)
                     .then_some(()).ok_or(EditFailed)
+            };
+            check(self)?;
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        result.map(|()| true)
+    }
+
+    /// The mark right after the caret `at` inside its paragraph's text. At the paragraph start
+    /// the caret sits after the marks, as in Hangul, so none is found there.
+    pub(crate) fn contents_mark_at(&self, at: TextPosition) -> Option<bool> {
+        let owner = body_paragraph(&self.core, at.paragraph)?;
+        let scalar = owner.text.get(..at.byte)?.chars().count();
+        if scalar == 0 || scalar >= owner.char_offsets.len() {
+            return None;
+        }
+        owner.title_marks.iter().find(|mark| mark.char_idx == scalar).map(|mark| mark.ignore)
+    }
+
+    /// Hangul 2024 (12-14, a private COM instance): Delete right before a 제목 차례 표시 that a
+    /// join left inside a paragraph asks "[제목 차례] 를 지울까요?" (지움/취소); 지움 takes the mark
+    /// away and leaves the text. The mark must be gone after HWP and HWPX saves with the text
+    /// unchanged, or nothing changes. Returns false when no mark sits right after the caret.
+    pub(crate) fn remove_contents_mark(&mut self, at: TextPosition) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, ParagraphNotFound, RecoveryFailed, UnsupportedContent};
+        let target = at.paragraph;
+        let Some(title) = self.contents_mark_at(at) else { return Ok(false) };
+        let owner = body_paragraph(&self.core, target).ok_or(ParagraphNotFound)?;
+        if !super::title_marks_follow_text(owner) {
+            return Err(UnsupportedContent);
+        }
+        let scalar = owner.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        let index = owner.title_marks.iter().position(|mark| mark.char_idx == scalar && mark.ignore == title).ok_or(EditFailed)?;
+        let text = owner.text.clone();
+        let mut expected = owner.title_marks.iter().map(|mark| (mark.char_idx, mark.ignore)).collect::<Vec<_>>();
+        expected.remove(index);
+        // The mark's hidden slot is the eight units right before character `scalar`.
+        let slot = owner.char_offsets.get(scalar).copied().ok_or(EditFailed)?.checked_sub(MARK_UNITS).ok_or(UnsupportedContent)?;
+
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let result = (|| -> Result<(), EditDocumentError> {
+            let mut staged = self.core.document().clone();
+            let body = staged.sections.get_mut(target.section).ok_or(ParagraphNotFound)?;
+            let paragraph = body.paragraphs.get_mut(target.paragraph).ok_or(ParagraphNotFound)?;
+            paragraph.title_marks.remove(index);
+            for offset in paragraph.char_offsets.iter_mut().skip(scalar) {
+                *offset = offset.checked_sub(MARK_UNITS).ok_or(UnsupportedContent)?;
+            }
+            for line in paragraph.line_segs.iter_mut().filter(|line| line.text_start > slot) {
+                line.text_start = line.text_start.checked_sub(MARK_UNITS).ok_or(UnsupportedContent)?;
+            }
+            paragraph.char_count = paragraph.char_count.checked_sub(MARK_UNITS).ok_or(UnsupportedContent)?;
+            body.raw_stream = None;
+            self.core.set_document(staged);
+            let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+                let owner = body_paragraph(&candidate.core, target).ok_or(EditFailed)?;
+                let marks = owner.title_marks.iter().map(|mark| (mark.char_idx, mark.ignore)).collect::<Vec<_>>();
+                (owner.text == text && marks == expected).then_some(()).ok_or(EditFailed)
             };
             check(self)?;
             for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
@@ -283,6 +347,31 @@ mod tests {
         for reopened in reopened_in_both_formats(&document) {
             assert_eq!(placed(&reopened, 0), vec![(0, true)]);
             assert_eq!(reopened.paragraph_text(first(0)).unwrap(), "P0 text");
+        }
+    }
+
+    #[test]
+    fn delete_before_a_joined_mark_takes_only_the_mark_away() {
+        // Hangul 2024: Delete right before the mark a join left asks "[제목 차례] 를 지울까요?"
+        // and 지움 removes the mark while the text stays.
+        let mut document = document_with(&["Q1 left", "Q2 right"]);
+        assert_eq!(document.inner.mark_contents(first(1), false), Ok(true));
+        document.apply(crate::DocumentEdit::JoinParagraphs { first: first(0) }).unwrap();
+        let join = TextPosition { paragraph: first(0), byte: "Q1 left".len() };
+        assert_eq!(document.inner.contents_mark_at(join), Some(true));
+        assert_eq!(document.inner.contents_mark_at(TextPosition { byte: 0, ..join }), None);
+        assert_eq!(document.inner.contents_mark_at(TextPosition { byte: 2, ..join }), None);
+        assert_eq!(document.inner.remove_contents_mark(TextPosition { byte: 2, ..join }), Ok(false));
+        assert_eq!(document.inner.remove_contents_mark(join), Ok(true));
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "Q1 leftQ2 right");
+        assert!(document.inner.body_contents_marks().is_empty());
+        assert!(document.caret_rect(join).is_ok());
+        // The paragraph is still typable where the mark was.
+        replace(&mut document, 0, join.byte..join.byte, "X");
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "Q1 leftXQ2 right");
+        for reopened in reopened_in_both_formats(&document) {
+            assert!(reopened.inner.body_contents_marks().is_empty());
+            assert_eq!(reopened.paragraph_text(first(0)).unwrap(), "Q1 leftXQ2 right");
         }
     }
 

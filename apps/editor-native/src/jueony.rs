@@ -1675,6 +1675,34 @@ impl Jueony {
         self.host.body_rubies(version, paragraph)
     }
 
+    /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` and its 본말 go, as one
+    /// undo step.
+    pub fn delete_ruby(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_ruby(version, at)
+    }
+
+    /// The caret drawn before and after the 덧말 at `at` (one text position has both sides).
+    pub fn ruby_caret_sides(
+        &self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<Option<(crate::BodyCaretRect, crate::BodyCaretRect)>, DocumentError> {
+        self.host.ruby_caret_sides(version, at)
+    }
+
+    /// 고치기 (Ctrl+N,K): the control at the body caret `at`, or else the nearest one before it.
+    pub fn modify_target(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<crate::ModifyTarget>, DocumentError> {
+        self.host.modify_target(version, at)
+    }
+
+    /// The 차례 표식 right after the body caret inside its paragraph (`true`: 제목 차례 표시).
+    pub fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
+        self.host.contents_mark_at(version, at)
+    }
+
+    /// Removes the 차례 표식 right after the body caret, as one undo step.
+    pub fn remove_contents_mark(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
+        self.host.remove_contents_mark(version, at)
+    }
+
     pub fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
         self.host.body_hyperlinks(version, paragraph)
     }

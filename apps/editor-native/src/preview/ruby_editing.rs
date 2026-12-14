@@ -1,0 +1,222 @@
+//! Controls beside the body caret, as Hangul 2024 treats them (12-14, a private COM instance).
+//!
+//! A 덧말 has one text position for both of its sides, so the caret keeps which side it is on:
+//! → from before it goes to after it without moving, ← back again, and arriving with ← or →
+//! puts the caret on the side it came from. Backspace right after or Delete right before it asks
+//! "[덧말] 을 지울까요?" (지움/취소) in Hangul and 지움 removes the 덧말 with its 본말; Delete right
+//! before a 차례 표식 inside a paragraph asks "[제목 차례] 를 지울까요?" and removes the mark.
+//! 고치기 (Ctrl+N,K) edits the control at the caret or else the nearest one before it.
+
+use super::*;
+use crate::selection::Direction;
+
+/// Which side of the 덧말 at `caret` the caret is on, for the version it was set in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RubySide {
+    version: DocumentVersion,
+    caret: TextPosition,
+    after: bool,
+}
+
+impl Preview {
+    /// A body caret outside cells and objects, with no block running across paragraphs.
+    fn body_caret_beside_controls(&self) -> bool {
+        self.cell_focus.is_none() && self.active_cell_view().is_none() && self.merged_cell.is_none()
+            && !self.has_picture_focus() && self.equation_focus.is_none() && self.text_box_focus.is_none()
+            && !self.has_rectangle_focus() && !self.has_body_span() && !self.has_ordered_object_selection()
+    }
+
+    /// A plain body caret with nothing selected sitting where a 덧말 is.
+    fn ruby_beside_caret(&self) -> bool {
+        self.body_caret_beside_controls()
+            && self.selected_bytes().ok().flatten().is_none_or(|bytes| bytes.is_empty())
+            && self.editor.body_rubies(self.version, self.caret.paragraph).is_ok_and(|rubies| rubies.iter().any(|(at, _)| *at == self.caret))
+    }
+
+    fn current_ruby_side(&self) -> Option<bool> {
+        self.ruby_side.filter(|side| side.version == self.version && side.caret == self.caret).map(|side| side.after)
+    }
+
+    /// Whether the caret is right after (`true`) or right before (`false`) the 덧말 at its
+    /// position; `None` when no 덧말 is there.
+    pub(crate) fn caret_ruby_side(&self) -> Option<bool> {
+        if !self.ruby_beside_caret() {
+            return None;
+        }
+        if let Some(after) = self.current_ruby_side() {
+            return Some(after);
+        }
+        // Not chosen yet: the side the engine draws the caret on.
+        let (before, after) = self.editor.ruby_caret_sides(self.version, self.caret).ok().flatten()?;
+        let drawn = self.editor.caret_rect(self.version, self.caret).ok()?;
+        Some((drawn.x - after.x).abs() < (drawn.x - before.x).abs())
+    }
+
+    pub(super) fn set_ruby_side(&mut self, after: bool) {
+        self.ruby_side = Some(RubySide { version: self.version, caret: self.caret, after });
+    }
+
+    /// The caret drawn at `byte` when it was put on a side of a 덧말; `None` leaves the engine's.
+    pub(crate) fn ruby_side_caret(&self, byte: usize) -> Option<BodyCaretRect> {
+        let after = self.current_ruby_side().filter(|_| byte == self.caret.byte)?;
+        if !self.ruby_beside_caret() {
+            return None;
+        }
+        let (before, behind) = self.editor.ruby_caret_sides(self.version, self.caret).ok().flatten()?;
+        Some(if after { behind } else { before })
+    }
+
+    /// ← and → cross a 덧말 in two steps, as in Hangul: from before it to after it at the same
+    /// text position, then on. True when the key only changed sides.
+    pub(super) fn step_across_ruby(&mut self, direction: Direction) -> bool {
+        match (direction, self.caret_ruby_side()) {
+            (Direction::Right, Some(false)) => self.set_ruby_side(true),
+            (Direction::Left, Some(true)) => self.set_ruby_side(false),
+            _ => return false,
+        }
+        self.notice = None;
+        true
+    }
+
+    /// After BackSpace or Delete took text on the other side, the caret stays on its side of
+    /// the 덧말 it was beside.
+    pub(super) fn keep_ruby_side(&mut self, side: Option<bool>) {
+        if let Some(after) = side.filter(|_| self.ruby_beside_caret()) {
+            self.set_ruby_side(after);
+        }
+    }
+
+    /// After ← or → lands where a 덧말 is, the caret is on the side it came from.
+    pub(super) fn arrive_beside_ruby(&mut self, direction: Direction) {
+        if self.ruby_beside_caret() {
+            self.set_ruby_side(direction == Direction::Left);
+        }
+    }
+
+    /// Where Backspace (`back`) or Delete would remove a 덧말 (Hangul asks first): the caret is
+    /// right after it for Backspace, right before it for Delete.
+    pub(crate) fn ruby_to_delete(&self, back: bool) -> Option<TextPosition> {
+        (self.caret_ruby_side()? == back).then_some(self.caret)
+    }
+
+    /// 덧말을 지움: the 덧말 at the caret and its 본말 go as one undo step; the caret stays.
+    pub(crate) fn delete_ruby_at_caret(&mut self) -> Result<(), DocumentError> {
+        if !self.ruby_beside_caret() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let version = self.text_snapshot()?.version;
+        let caret = self.caret;
+        let updated = self.editor.delete_ruby(version, caret)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(())
+    }
+
+    /// The 차례 표식 Delete would meet right after the caret inside its paragraph (Hangul asks
+    /// first): `true` for 제목 차례 표시, `false` for 차례 숨기기.
+    pub(crate) fn contents_mark_to_delete(&self) -> Option<bool> {
+        if !self.body_caret_beside_controls() || self.selected_bytes().ok().flatten().is_some_and(|bytes| !bytes.is_empty()) {
+            return None;
+        }
+        self.editor.contents_mark_at(self.version, self.caret).ok().flatten()
+    }
+
+    /// Removes the 차례 표식 right after the caret as one undo step; the text and caret stay.
+    pub(crate) fn remove_contents_mark_at_caret(&mut self) -> Result<(), DocumentError> {
+        if self.contents_mark_to_delete().is_none() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let version = self.text_snapshot()?.version;
+        let caret = self.caret;
+        let updated = self.editor.remove_contents_mark(version, caret)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(())
+    }
+
+    /// 고치기's target from the body caret: the control right at it, or else the nearest one
+    /// before it through earlier paragraphs.
+    pub(crate) fn modify_target(&self) -> Option<jueony_editor_native::ModifyTarget> {
+        if !self.body_caret_beside_controls() {
+            return None;
+        }
+        self.editor.modify_target(self.version, self.caret).ok().flatten()
+    }
+
+    /// The 덧말 whose 본말 is drawn under the page point (x, y) of the shown page.
+    pub(crate) fn ruby_at_point(&self, x: f64, y: f64) -> Option<TextPosition> {
+        let page = self.page()?.index;
+        let hit = self.editor.hit_test_body(self.version, page, x, y).ok()??;
+        let rubies = self.editor.body_rubies(self.version, hit.paragraph).ok()?;
+        rubies.into_iter().map(|(at, _)| at).find(|at| {
+            self.editor.ruby_caret_sides(self.version, *at).ok().flatten().is_some_and(|(before, after)| {
+                // The 덧말 itself is drawn over (or under) the 본말, within about a line.
+                before.page_index == page && (before.x..=after.x).contains(&x)
+                    && y >= before.y - before.height && y <= before.y + before.height * 2.0
+            })
+        })
+    }
+
+    /// Puts the caret at `at` on the given side of the 덧말 there.
+    pub(crate) fn place_caret_beside_ruby(&mut self, at: TextPosition, after: bool) -> bool {
+        if !self.place_body_caret(at) {
+            return false;
+        }
+        self.set_ruby_side(after);
+        true
+    }
+
+    /// Puts the body caret at `at`, showing its page (for what 고치기 found).
+    pub(crate) fn place_body_caret(&mut self, at: TextPosition) -> bool {
+        self.set_body_selection(at, at, true).is_some()
+    }
+
+    /// Chooses the body object 고치기 found, as a click would, showing its page; true when its
+    /// properties can now open.
+    pub(crate) fn choose_object_for_modify(&mut self, target: jueony_editor_native::ModifyTarget) -> bool {
+        use jueony_editor_native::ModifyKind;
+        let owner = target.object;
+        let shows = |page: &DocumentPage| match target.kind {
+            ModifyKind::Picture => page.pictures.iter().any(|picture| picture.owner == Some(owner)),
+            ModifyKind::Equation => page.equations.iter().any(|equation| equation.owner == owner),
+            ModifyKind::Table => page.table_cells.iter().any(|cell| cell.table.anchor == owner.anchor && cell.table.control == owner.control),
+            _ => super::object_box::page_box_objects(page).iter().any(|(object, _)| *object == owner),
+        };
+        if !self.page().is_some_and(shows) {
+            let Ok(count) = self.page_count() else { return false };
+            let Some(page) = (0..count).find_map(|index| document_page(&self.editor, self.version, index).ok().filter(|page| shows(page))) else {
+                return false;
+            };
+            self.page = Some(page);
+        }
+        let Some(index) = self.page().map(|page| page.index) else { return false };
+        match target.kind {
+            ModifyKind::Picture => {
+                self.picture_focus = Some((self.version, index, owner));
+                true
+            }
+            ModifyKind::Equation => {
+                self.equation_focus = Some((self.version, index, owner));
+                true
+            }
+            _ => {
+                let Some(found) = self.page().and_then(|page| super::object_box::page_box_objects(page).into_iter().find(|(object, _)| *object == owner))
+                    .or_else(|| (target.kind == ModifyKind::Table).then(|| {
+                        let page = self.page()?;
+                        let bounds = page.table_cells.iter().filter(|cell| cell.table.anchor == owner.anchor && cell.table.control == owner.control)
+                            .map(|cell| cell.bounds).reduce(|a, b| {
+                                let (left, top) = (a.x.min(b.x), a.y.min(b.y));
+                                let (right, bottom) = ((a.x + a.width).max(b.x + b.width), (a.y + a.height).max(b.y + b.height));
+                                PageRect { x: left, y: top, width: right - left, height: bottom - top }
+                            })?;
+                        Some((owner, bounds))
+                    }).flatten())
+                else {
+                    return false;
+                };
+                self.box_selection = Some((self.version, index, vec![found]));
+                true
+            }
+        }
+    }
+}

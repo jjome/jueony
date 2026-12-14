@@ -1511,6 +1511,30 @@ impl Host {
         Ok(self.engine().body_rubies(self.current_document(version)?.engine_document(), paragraph))
     }
 
+    pub(crate) fn delete_ruby(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_ruby(doc, version, at)
+    }
+
+    pub(crate) fn ruby_caret_sides(
+        &self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<Option<(BodyCaretRect, BodyCaretRect)>, DocumentError> {
+        Ok(self.engine().ruby_caret_sides(self.current_document(version)?.engine_document(), at))
+    }
+
+    pub(crate) fn modify_target(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<crate::ModifyTarget>, DocumentError> {
+        Ok(self.engine().modify_target(self.current_document(version)?.engine_document(), at))
+    }
+
+    pub(crate) fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
+        Ok(self.engine().contents_mark_at(self.current_document(version)?.engine_document(), at))
+    }
+
+    pub(crate) fn remove_contents_mark(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.remove_contents_mark(doc, version, at)
+    }
+
     pub(crate) fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
         self.engine().body_hyperlinks(self.current_document(version)?.engine_document(), paragraph)
     }

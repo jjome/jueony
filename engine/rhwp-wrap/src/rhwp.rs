@@ -123,6 +123,7 @@ mod cell_subdivision;
 pub(crate) mod table_projection;
 mod body_line_range;
 mod ruby;
+mod modify_target;
 
 use ::rhwp::model::{
     control::Control,
@@ -356,6 +357,7 @@ impl EngineDocument {
             DocumentEdit::InsertRuby { range, main, ruby, below } => self.insert_ruby(range, main, ruby, below),
             DocumentEdit::EditRuby { at, main, ruby, below } => self.edit_ruby(at, main, ruby, below),
             DocumentEdit::RemoveRuby { at } => self.remove_ruby(at),
+            DocumentEdit::DeleteRuby { at } => self.delete_ruby(at),
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),
             DocumentEdit::ConvertCharacters { start, end, conversion } => self.convert_characters(start, end, conversion),

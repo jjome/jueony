@@ -521,6 +521,10 @@ pub(crate) enum MenuCommand {
     InputHelperRomanRegister = 2437,
     /// Alt+I: the 상용구 준말 before the caret becomes its 본말.
     ExpandPhrase = 2438,
+    /// Hangul's 덧말 고치기 and 덧말 지우기 (the 본말 stays) for the 덧말 beside the caret, from the
+    /// quick menu.
+    EditRuby = 2680,
+    RemoveRuby = 2681,
     /// Hangul's 개인 정보 바꾸기 menu.
     PrivacyReplaceNow = 2439,
     PrivacyFindReplace = 2440,
@@ -973,6 +977,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::HyperlinkForward, w!("하이퍼링크 다음\tCtrl+Q,R")),
         (MenuCommand::InsertNewNumber, w!("새 번호로 시작...")),
         (MenuCommand::RemoveControlCodes, w!("조판 부호 지우기...")),
+        (MenuCommand::EditRuby, w!("덧말 고치기(&E)...")),
+        (MenuCommand::RemoveRuby, w!("덧말 지우기(&J)")),
         (MenuCommand::ConvertCase, w!("대문자/소문자 바꾸기(&L)...")),
         (MenuCommand::ConvertWidth, w!("전각/반각 바꾸기(&M)...")),
         (MenuCommand::ConvertKana, w!("일어 바꾸기(&J)...")),

@@ -1025,6 +1025,8 @@ impl Preview {
         let updated = self.editor.insert_ruby(version, TextRange { paragraph, bytes: bytes.clone() }, ruby)?;
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: bytes.start } }));
+        // Hangul leaves the caret right after the 덧말 it puts in.
+        self.set_ruby_side(true);
         Ok(())
     }
 
@@ -1046,6 +1048,9 @@ impl Preview {
         let (updated, caret) = self.editor.change_ruby(version, self.caret, ruby)?;
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        if ruby.is_some() {
+            self.set_ruby_side(true);
+        }
         Ok(())
     }
 

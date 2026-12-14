@@ -11,6 +11,8 @@ mod character_shape;
 pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 #[path = "preview/search_list.rs"]
 mod search_list;
+#[path = "preview/ruby_editing.rs"]
+mod ruby_editing;
 #[path = "preview/go_to.rs"]
 mod go_to;
 #[path = "preview/presentation_settings.rs"]
@@ -306,6 +308,8 @@ pub struct Preview {
     /// 칸 단위 블록 (F4), while it is being set.
     column_block: Option<column_block::ColumnBlock>,
     wrapped_line_end: Option<WrappedLineEnd>,
+    /// Which side of a 덧말 at the caret the caret is on (a 덧말 has one text position for both).
+    ruby_side: Option<ruby_editing::RubySide>,
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     picture_pair_focus: Option<(DocumentVersion, u32, [BodyObjectAddress; 2])>,
@@ -580,6 +584,7 @@ impl Preview {
             block_selection: None,
             column_block: None,
             wrapped_line_end: None,
+            ruby_side: None,
             cell_focus: None,
             picture_focus: None,
             picture_pair_focus: None,
@@ -3955,6 +3960,9 @@ impl Preview {
             self.extend_body_horizontal(direction);
             return;
         }
+        if self.step_across_ruby(direction) {
+            return;
+        }
         let moved = self.editor.paragraph(self.version, self.caret.paragraph)
             .and_then(|text| self.selection.horizontal(self.caret, text, direction, extend)
                 .map_err(|_| DocumentError::InvalidRange));
@@ -3962,6 +3970,7 @@ impl Preview {
             Ok(position) => {
                 self.caret = position;
                 self.notice = None;
+                self.arrive_beside_ruby(direction);
             }
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
@@ -8273,7 +8282,16 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             if self.pending_high_surrogate.take().is_some() {
                 return false;
             }
-            return self.backspace();
+            // BackSpace before a 덧말 leaves the caret before it; one that lands on a 덧말 took
+            // what was after it.
+            let side = self.caret_ruby_side();
+            if side == Some(true) {
+                // Right after a 덧말 the window asks first (덧말을 지울까요?) and deletes it.
+                return true;
+            }
+            let done = self.backspace();
+            self.keep_ruby_side(side.or(Some(true)));
+            return done;
         }
         if self.has_body_span() {
             return self.type_over_body_span(unit);
@@ -8472,11 +8490,18 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             let tail = snapshot.text.get(at..).ok_or(DocumentError::InvalidRange)?;
             Ok(tail.chars().next().map(|next| at..at + next.len_utf8()))
         });
+        // Delete after a 덧말 leaves the caret after it. Right before a 덧말 or a 차례 표식 the
+        // window asks first and removes that instead.
+        let side = self.caret_ruby_side();
+        if side == Some(false) || self.contents_mark_to_delete().is_some() {
+            return;
+        }
         match range {
             Ok(Some(range)) => self.replace(range, ""),
             Ok(None) => {}
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
+        self.keep_ruby_side(side);
     }
 
     /// A character typed over a block that runs across paragraphs (Ctrl+A, Shift+↓) replaces the

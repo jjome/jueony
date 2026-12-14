@@ -1218,6 +1218,41 @@ fn usable_delimiter_text(text: &str) -> bool {
     !text.is_empty() && !text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
 }
 
+/// 주석 모양: a section's 각주 모양 or 미주 모양, as Hangul 2024's dialog shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteShape {
+    /// 번호 모양: table 134 codes 0 (1,2,3) … 16 (甲,乙,丙), 0x80 `*, †, ‡, §`, 0x81 user symbol.
+    pub number_format: u8,
+    /// 기호 모양 for 0x81 (`*`, `#`, `+` or any 기호).
+    pub user_char: Option<char>,
+    /// 앞 장식 문자.
+    pub prefix: Option<char>,
+    /// 뒤 장식 문자.
+    pub suffix: Option<char>,
+    /// 시작 번호 (with 현재 구역부터 새로 시작).
+    pub start_number: u16,
+    /// 번호 매기기: 0 앞 구역에 이어서, 1 현재 구역부터 새로 시작, 2 쪽마다 새로 시작 (각주).
+    pub numbering: u8,
+    /// 각주: 0 각 단 아래, 1 전단, 2 오른쪽 단 아래. 미주: 0 문서의 끝, 1 구역의 끝.
+    pub placement: u8,
+    /// 각주 세로 위치 본문 아래 (otherwise 꼬리말 바로 위).
+    pub beneath_text: bool,
+    /// 내용 번호 속성 작게.
+    pub small_number: bool,
+    /// 구분선 길이: 0 none, -1 5 cm, -2 2 cm, -3 단 너비의 1/3, -4 단 너비, else HWPUNIT.
+    pub separator_length: i32,
+    /// 구분선 종류: 0 none, 1 실선 … 11 얇고 굵고 얇은 삼중선 (Hangul's list order + 1).
+    pub separator_type: u8,
+    /// 구분선 굵기: 0 0.1 mm … 15 5 mm.
+    pub separator_width: u8,
+    /// 구분선 색 (0x00BBGGRR).
+    pub separator_color: u32,
+    /// 구분선 위, 구분선 아래 and 주석 사이, in HWPUNIT.
+    pub above: i16,
+    pub below: i16,
+    pub between: u16,
+}
+
 /// A 덧말 (Hangul's 덧말 넣기) in a body paragraph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyRuby {
@@ -2682,6 +2717,28 @@ impl Document {
     /// the mark goes and the text stays. False when there is no such mark at `at`.
     pub fn remove_contents_mark(&mut self, at: TextPosition) -> Result<bool, EditDocumentError> {
         self.inner.remove_contents_mark(at)
+    }
+
+    /// 주석 모양 of a section: its 각주 모양, or 미주 모양 when `endnote`.
+    pub fn note_shape(&self, section: usize, endnote: bool) -> Option<NoteShape> {
+        self.inner.note_shape(section, endnote)
+    }
+
+    /// 주석 모양 설정 for one section, or every section (`None`, 문서 전체), as one edit: every
+    /// note of the kind is renumbered and redrawn with the new number look and separator.
+    pub fn set_note_shape(&mut self, section: Option<usize>, endnote: bool, shape: &NoteShape) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_note_shape(section, endnote, shape)
+    }
+
+    /// Several 주석 모양 settings — each (section or `None` for all, `endnote`, shape) — as one
+    /// edit, as the dialog's 설정 applies both tabs.
+    pub fn set_note_shapes(&mut self, changes: &[(Option<usize>, bool, &NoteShape)]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_note_shapes(changes)
+    }
+
+    /// The number a body note at `control` of a body paragraph shows (`1)`, `(가]`, `**`).
+    pub fn note_marker_label(&self, paragraph: BodyParagraph, control: usize) -> Option<String> {
+        self.inner.note_marker_label(paragraph.section, paragraph.paragraph, control)
     }
 
     /// Each 새 번호 in a body paragraph: kind (0 쪽 … 5 수식 번호) and starting number.

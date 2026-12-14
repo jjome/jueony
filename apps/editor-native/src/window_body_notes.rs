@@ -17,6 +17,37 @@ impl WindowState {
         }
     }
 
+    /// 각주/미주 모양: Hangul 2024's 주석 모양 dialog on the caret section's shapes; 설정 applies
+    /// both tabs as one undo step.
+    pub(super) fn note_shape_dialog(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some((footnote, endnote, section, sections)) = self.preview.borrow().note_shapes() else {
+            self.set_notice(hwnd, "이 문서에서는 주석 모양을 읽을 수 없습니다.");
+            return;
+        };
+        self.file_prompt.set(true);
+        let choice = crate::note_shape_dialog::choose_note_shapes(hwnd, crate::note_shape_dialog::Start {
+            footnote: footnote.clone(), endnote: endnote.clone(), sections, endnote_tab: false,
+        });
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(choice) = choice else { return };
+        let changes = crate::note_shape_dialog::changes(&choice, &footnote, &endnote, section, sections);
+        if changes.is_empty() {
+            return;
+        }
+        let result = self.preview.borrow_mut().set_note_shapes(&changes);
+        match result {
+            Ok(true) => self.set_notice(hwnd, "주석 모양을 바꿨습니다."),
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "주석 모양을 바꿀 수 없습니다. 번호 모양과 구분선 값을 확인하세요."),
+        }
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.refresh_file_view(hwnd);
+    }
+
     pub(super) fn move_body_note(&self, hwnd: HWND, kind: BodyNoteKind, forward: bool) {
         let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
         let result = self.preview.borrow_mut().move_between_notes(kind, forward);

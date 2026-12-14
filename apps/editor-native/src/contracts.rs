@@ -1090,6 +1090,17 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 주석 모양 of a section: its 각주 모양, or 미주 모양 when `endnote`.
+    fn note_shape(&self, _document: &Self::Document, _section: usize, _endnote: bool) -> Option<crate::NoteShape> {
+        None
+    }
+
+    /// 주석 모양 설정, each change for one section or every section (`None`), as one edit; renumbers and restyles every
+    /// note of the kind. True when something changed.
+    fn set_note_shapes(&self, _document: &mut Self::Document, _changes: &[(Option<usize>, bool, crate::NoteShape)]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_hyperlinks(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

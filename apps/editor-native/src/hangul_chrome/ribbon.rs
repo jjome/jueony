@@ -158,8 +158,8 @@ const FIND: &[M] = &[M::Find, M::Replace, M::FindNext, M::MacroReplace];
 /// Hangul's 글자 바꾸기 button: 한자로 바꾸기 first, then 한글로 바꾸기 and the block conversions.
 const CHANGE_TEXT: &[M] = &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana];
 const EQUATION: &[M] = &[M::InsertEquation, M::EditEquation, M::InspectEquation, M::DeleteEquation];
-const FOOTNOTE: &[M] = &[M::AddFootnote, M::EditFootnote, M::PreviousFootnote, M::NextFootnote];
-const ENDNOTE: &[M] = &[M::AddEndnote, M::EditEndnote, M::PreviousEndnote, M::NextEndnote];
+const FOOTNOTE: &[M] = &[M::AddFootnote, M::EditFootnote, M::PreviousFootnote, M::NextFootnote, M::NoteShape];
+const ENDNOTE: &[M] = &[M::AddEndnote, M::EditEndnote, M::PreviousEndnote, M::NextEndnote, M::NoteShape];
 const MEMO: &[M] = &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo];
 const BOOKMARK: &[M] = &[M::BodyBookmarks, M::AddBodyBookmark, M::FindBodyBookmark, M::RenameBodyBookmark, M::DeleteBodyBookmark,
     M::PreviousBodyBookmark, M::NextBodyBookmark];

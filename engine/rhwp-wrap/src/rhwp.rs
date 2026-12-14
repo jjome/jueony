@@ -126,6 +126,7 @@ pub(crate) mod table_projection;
 mod body_line_range;
 mod ruby;
 mod modify_target;
+mod note_shape;
 
 use ::rhwp::model::{
     control::Control,

@@ -204,6 +204,7 @@ impl WindowState {
             MenuCommand::AddEndnote => self.run_file_command(hwnd, FileCommand::AddEndnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
+            MenuCommand::NoteShape => self.note_shape_dialog(hwnd),
             MenuCommand::ViewBodyEndnote => self.view_body_endnote(hwnd),
             MenuCommand::ViewDirectCellEndnote => self.arm_cell_endnote_read(hwnd),
             MenuCommand::ViewCellFootnote => self.view_cell_footnote(hwnd),

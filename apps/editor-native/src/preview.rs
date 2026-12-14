@@ -54,6 +54,9 @@ mod template_document_test;
 #[path = "preview/ruby_insert_test.rs"]
 mod ruby_insert_test;
 #[cfg(test)]
+#[path = "preview/note_shape_test.rs"]
+mod note_shape_test;
+#[cfg(test)]
 #[path = "preview/hyperlink_typing_test.rs"]
 mod hyperlink_typing_test;
 #[cfg(test)]

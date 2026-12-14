@@ -299,6 +299,14 @@ impl EngineDocument {
     fn replace_cell_text_in(
         core: &mut DocumentCore, range: CellTextRange, replacement: &str,
     ) -> Result<AppliedCellEdit, EditDocumentError> {
+        Self::replace_cell_text_beside(core, range, replacement, true)
+    }
+
+    /// Replaces cell text; with `after_rubies`, text typed where a 덧말 sits goes after it, as in
+    /// the body (Hangul leaves the caret after the 덧말 it puts in, 12-15), and otherwise before.
+    pub(super) fn replace_cell_text_beside(
+        core: &mut DocumentCore, range: CellTextRange, replacement: &str, after_rubies: bool,
+    ) -> Result<AppliedCellEdit, EditDocumentError> {
         let target = range.paragraph;
         let resolved = resolve_typing_cell_paragraph(core, target)?;
         if resolved.cell.cell_protect()
@@ -327,6 +335,27 @@ impl EngineDocument {
             let TableAddress { anchor, control } = target.table;
             let mut expected = original.to_owned();
             expected.replace_range(range.bytes, replacement);
+            // 덧말 at the edit's ends are put where the body puts them (12-14/15): those at its start
+            // before the typed text (after it with `after_rubies` off, typing on a 덧말's front
+            // side), those at its end after it.
+            let (leading, trailing) = if replacement.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                let at_end = if count != 0 { ruby::rubies_at(resolved.paragraph, start + count) } else { Vec::new() };
+                (ruby::rubies_at(resolved.paragraph, start), at_end)
+            };
+            let length = replacement.chars().count();
+            let mut moved: Vec<(usize, usize)> = leading.iter().map(|&index| (index, if after_rubies { start } else { start + length }))
+                .chain(trailing.iter().map(|&index| (index, start + length)))
+                .collect();
+            moved.sort_by_key(|(index, _)| *index);
+            let rubies: Vec<_> = moved.iter().filter_map(|&(index, to)| match resolved.paragraph.controls.get(index) {
+                Some(Control::Ruby(ruby)) => Some((ruby.clone(), to)),
+                _ => None,
+            }).collect();
+            if rubies.len() != moved.len() {
+                return Err(EditDocumentError::EditFailed);
+            }
 
             if count != 0 {
                 core.delete_text_in_cell_native(
@@ -339,6 +368,23 @@ impl EngineDocument {
                     anchor.section, anchor.paragraph, control, cell_index,
                     target.paragraph, start, replacement,
                 ).map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            for &(index, _) in moved.iter().rev() {
+                core.delete_ruby_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, target.paragraph, index)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            // Those going to the start first, so each group keeps its order.
+            for (ruby, to) in rubies.iter().filter(|(_, to)| *to == start).chain(rubies.iter().filter(|(_, to)| *to != start)) {
+                core.insert_ruby_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, target.paragraph, *to, ruby.clone())
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if !moved.is_empty() {
+                let paragraph = resolve_typing_cell_paragraph(core, target).map_err(|_| EditDocumentError::EditFailed)?.paragraph;
+                let placed = |to: usize| ruby::rubies_at(paragraph, to).len();
+                let wanted = |to: usize| rubies.iter().filter(|(_, at)| *at == to).count();
+                if placed(start) < wanted(start) || placed(start + length) < wanted(start + length) {
+                    return Err(EditDocumentError::EditFailed);
+                }
             }
             let after = resolve_typing_cell_paragraph(core, target)
                 .map_err(|_| EditDocumentError::EditFailed)?;
@@ -2483,6 +2529,7 @@ fn collect_preview(
                     // 형광펜: white or an unset shade is no highlight.
                     highlight: (run.style.shade_color >> 24 == 0 && run.style.shade_color & 0x00FF_FFFF != 0x00FF_FFFF).then(|| page_background::rgb(run.style.shade_color)),
                     letter_spacing: run.style.letter_spacing,
+                    width_ratio: if run.style.ratio > 0.0 { run.style.ratio } else { 1.0 },
                 };
                 page.text.extend(split_at_tabs(base, &run.style.tab_leaders));
             }

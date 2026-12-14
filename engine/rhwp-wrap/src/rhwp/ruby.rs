@@ -355,30 +355,57 @@ impl EngineDocument {
     /// edges on the caret's line). Both sides share one text position, so the engine draws only
     /// one of them for `at`.
     pub(crate) fn ruby_caret_sides(&self, at: TextPosition) -> Option<(crate::CaretRect, crate::CaretRect)> {
-        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
-
-        fn collect(node: &RenderNode, owner: BodyParagraph, out: &mut Vec<(String, f64, f64, f64, f64)>) {
-            if let RenderNodeType::TextRun(run) = &node.node_type {
-                if run.char_start.is_none() && run.cell_context.is_none()
-                    && run.section_index == Some(owner.section) && run.para_index == Some(owner.paragraph)
-                {
-                    out.push((run.text.clone(), node.bbox.x, node.bbox.width, node.bbox.y, node.bbox.height));
-                }
-            }
-            for child in &node.children {
-                collect(child, owner, out);
-            }
-        }
-
         let (index, _) = self.ruby_at(at).ok()?;
         let main = match body_paragraph(&self.core, at.paragraph)?.controls.get(index)? {
             Control::Ruby(ruby) => ruby.main_text.clone(),
             _ => return None,
         };
         let caret = self.caret_rect(at).ok()?;
+        let owner = at.paragraph;
+        self.ruby_sides_beside(&main, caret, f64::INFINITY, |run| {
+            run.cell_context.is_none() && run.section_index == Some(owner.section) && run.para_index == Some(owner.paragraph)
+        })
+    }
+
+    /// The cell caret's two sides of the 덧말 at `at`, as [`Self::ruby_caret_sides`] gives them in
+    /// the body (12-15: the cell caret keeps a side of a 덧말 like the body caret).
+    pub(crate) fn cell_ruby_caret_sides(&self, at: CellTextPosition) -> Option<(crate::CaretRect, crate::CaretRect)> {
+        let (cell, _, _, ruby) = self.cell_ruby_at(at).ok()?;
+        let caret = self.cell_caret_rect(at).ok()?;
+        let target = at.paragraph;
+        // The 본말 drawn in this very cell paragraph; the caret is drawn on one of its edges.
+        self.ruby_sides_beside(&ruby.main_text, caret, 2.0, |run| {
+            run.section_index == Some(target.table.anchor.section)
+                && run.cell_context.as_ref().is_some_and(|context| {
+                    context.parent_para_index == target.table.anchor.paragraph && !context.in_textbox
+                        && matches!(context.path.as_slice(), [entry] if entry.control_index == target.table.control
+                            && entry.cell_index == cell && entry.cell_para_index == target.paragraph)
+                })
+        })
+    }
+
+    /// The 본말 box drawn on `caret`'s line by the runs `owned` picks, nearest the caret (within
+    /// `reach` DIPs of one edge), as the caret on its left and right edges.
+    fn ruby_sides_beside(
+        &self, main: &str, caret: crate::CaretRect, reach: f64,
+        owned: impl Fn(&::rhwp::renderer::render_tree::TextRunNode) -> bool,
+    ) -> Option<(crate::CaretRect, crate::CaretRect)> {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType, TextRunNode};
+
+        fn collect(node: &RenderNode, owned: &dyn Fn(&TextRunNode) -> bool, out: &mut Vec<(String, f64, f64, f64, f64)>) {
+            if let RenderNodeType::TextRun(run) = &node.node_type {
+                if run.char_start.is_none() && owned(run) {
+                    out.push((run.text.clone(), node.bbox.x, node.bbox.width, node.bbox.y, node.bbox.height));
+                }
+            }
+            for child in &node.children {
+                collect(child, owned, out);
+            }
+        }
+
         let tree = self.core.build_page_render_tree(caret.page_index).ok()?;
         let mut runs = Vec::new();
-        collect(&tree.root, at.paragraph, &mut runs);
+        collect(&tree.root, &owned, &mut runs);
         let line = (caret.y, caret.y + caret.height);
         // Each 본말 is drawn as its pieces in order; find the box on the caret's line that touches
         // the caret.
@@ -405,8 +432,19 @@ impl EngineDocument {
                 break;
             }
         }
-        let (left, right, _) = best?;
+        let (left, right, _) = best.filter(|(_, _, nearest)| *nearest <= reach)?;
         Some((crate::CaretRect { x: left, ..caret }, crate::CaretRect { x: right, ..caret }))
+    }
+
+    /// Typing with the cell caret right before the 덧말 at `at` (as in the body, 12-14): `text`
+    /// goes in front of it and the caret stays before it, as one edit.
+    pub(crate) fn type_before_cell_ruby(&mut self, at: CellTextPosition, text: &str) -> Result<CellTextPosition, EditDocumentError> {
+        self.cell_ruby_at(at)?;
+        if text.is_empty() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let range = CellTextRange { paragraph: at.paragraph, bytes: at.byte..at.byte };
+        self.atomic_edit(|core| Self::replace_cell_text_beside(core, range, text, false)).map(|edit| edit.caret)
     }
 }
 
@@ -565,10 +603,10 @@ mod tests {
             assert_eq!(reopened.body_rubies(paragraph), document.body_rubies(paragraph), "{format:?}");
             assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "앞뒤다");
         }
-        // Under it: 10pt grows to Hangul's 1408~1410 below the baseline rule.
+        // Under it: 10pt grows to Hangul's 1408 (908 + 500, each a multiple of 4).
         document.apply(DocumentEdit::EditRuby { at: at(3), main: "漢字", ruby: "한자", below: true, style: 0 }).unwrap();
         assert!(document.body_rubies(paragraph)[0].below);
-        assert_eq!(segs(&document, 0), [(1410, 1410, 850, 846)]);
+        assert_eq!(segs(&document, 0), [(1408, 1408, 850, 844)]);
     }
 
     #[test]
@@ -836,10 +874,10 @@ mod tests {
             assert_eq!(reopened.cell_rubies(cell), document.cell_rubies(cell), "{format:?}");
             assert_eq!(reopened.cell_paragraph_text(cell).unwrap(), "앞뒤다", "{format:?}");
         }
-        // 고치기 under it: Hangul's 1408~1410 line.
+        // 고치기 under it: Hangul's 1408 line, spacing 844.
         document.change_cell_ruby(at(3), Some(("漢字", "한자", true, 0))).unwrap();
         assert_eq!((document.cell_rubies(cell)[0].below, document.cell_rubies(cell)[0].style), (true, 0));
-        assert_eq!(cell_segs(&document, cell), [(1410, 1410, 850, 846)]);
+        assert_eq!(cell_segs(&document, cell), [(1408, 1408, 850, 844)]);
         assert!(document.change_cell_ruby(at(0), Some(("漢字", "한자", true, 0))).is_err());
         // 덧말 지우기 keeps the 본말 as text, the caret after it.
         assert_eq!(document.change_cell_ruby(at(3), None).unwrap(), at(9));
@@ -876,6 +914,154 @@ mod tests {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.body_rubies(paragraph), document.body_rubies(paragraph), "{format:?}");
+        }
+    }
+
+    const SIZES_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-ruby-sizes.hwp");
+    const SIZES_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-ruby-sizes.hwpx");
+
+    /// A paragraph's first line as stored: (vertpos, vertsize, textheight, baseline, spacing).
+    fn raw_seg(document: &crate::Document, paragraph: usize) -> (i32, i32, i32, i32, i32) {
+        let seg = &document.inner.core.document().sections[0].paragraphs[paragraph].line_segs[0];
+        (seg.vertical_pos, seg.line_height, seg.text_height, seg.baseline_distance, seg.line_spacing)
+    }
+
+    /// Hangul 2024's own lines (12-15, a private COM instance, fixture `hangul-ruby-sizes.*`:
+    /// 漢字 with 한자 under it at 8, 9, 10, 11, 12, 13, 15, 20, 25 and 30pt (paragraphs 1–10) and at
+    /// 30, 60, 80, 100 and 120 % of 10pt (11–15), over it at 30, 80 and 100 % (16–18) and at 8 and
+    /// 12pt (19, 20)). The line keeps its `vertsize` at the 본말's height; only its text height,
+    /// baseline and spacing grow, in steps of 4, and the next line comes after the grown text
+    /// height. Laid out again, Jueony's lines are Hangul's.
+    #[test]
+    fn ruby_lines_keep_their_height_and_grow_their_text_height_as_hangul_does() {
+        let hangul = open_document(SIZES_HWPX).unwrap();
+        let stored: Vec<_> = (1..=20).map(|paragraph| raw_seg(&hangul, paragraph)).collect();
+        assert_eq!(stored[0], (1600, 800, 1128, 680, 676));
+        assert_eq!(stored[1], (3404, 900, 1264, 765, 760));
+        assert_eq!(stored[2], (5428, 1000, 1408, 850, 844));
+        assert_eq!(stored[18], (57736, 800, 1200, 1080, 720));
+        // The HWP that Hangul saved alongside holds the same lines.
+        let hwp = open_document(SIZES_HWP).unwrap();
+        assert_eq!((1..=20).map(|paragraph| raw_seg(&hwp, paragraph)).collect::<Vec<_>>(), stored);
+        let mut document = open_document(SIZES_HWPX).unwrap();
+        for paragraph in 1..=20 {
+            let range = |bytes| TextRange { paragraph: body(paragraph), bytes };
+            document.apply(DocumentEdit::ReplaceText { range: range(0..0), replacement: "x" }).unwrap();
+            document.apply(DocumentEdit::ReplaceText { range: range(0..1), replacement: "" }).unwrap();
+        }
+        for (index, expected) in stored.iter().enumerate() {
+            let paragraph = index + 1;
+            let actual = raw_seg(&document, paragraph);
+            if (16..=18).contains(&paragraph) {
+                // Over the 본말 at 30–100 %, Hangul's baseline is a few units off 0.85 × 본말 +
+                // 덧말 (1144, 1656, 1860 for 1150, 1650, 1850); heights and spacing are the same.
+                assert_eq!((actual.0, actual.1, actual.2, actual.4), (expected.0, expected.1, expected.2, expected.4), "paragraph {paragraph}");
+                assert!((actual.3 - expected.3).abs() <= 10, "paragraph {paragraph}: {actual:?} {expected:?}");
+            } else {
+                assert_eq!(actual, *expected, "paragraph {paragraph}");
+            }
+        }
+    }
+
+    /// Jueony's own 덧말 lines are saved as Hangul saves them: `vertsize` 1000 with text height
+    /// 1500 over the 본말, 1408 under it, and the line after starts 1500 + 900 further down.
+    #[test]
+    fn an_inserted_rubys_line_is_saved_with_hanguls_values() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = body(0);
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
+        document.apply(DocumentEdit::SplitParagraph { at: TextPosition { paragraph, byte: "앞뒤".len() } }).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(1), bytes: 0..0 }, replacement: "다음" }).unwrap();
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false, style: 0 }).unwrap();
+        assert_eq!(raw_seg(&document, 0), (0, 1000, 1500, 1350, 900));
+        assert_eq!(raw_seg(&document, 1).0, 1500 + 900);
+        let saved = document.encode(DocumentFormat::Hwpx).unwrap();
+        let section = ::rhwp::parser::hwpx::reader::HwpxReader::open(&saved).unwrap().read_file("Contents/section0.xml").unwrap();
+        assert!(section.contains(r#"vertpos="0" vertsize="1000" textheight="1500" baseline="1350" spacing="900""#), "{section}");
+        assert!(section.contains(r#"vertpos="2400" vertsize="1000" textheight="1000" baseline="850" spacing="600""#), "{section}");
+        let reopened = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        assert_eq!((raw_seg(&reopened, 0), raw_seg(&reopened, 1).0), ((0, 1000, 1500, 1350, 900), 2400));
+        // The 본말 is still drawn on the grown baseline and the next line under the grown line.
+        let runs = page_runs(&document);
+        let (main, next) = (find(&runs, "漢字", 0), find(&runs, "다음", 0));
+        near(next.2 - main.2, (2400.0 + 850.0 - 1350.0) / 75.0, 0.05, "다음 under the 덧말 line");
+        // Under it: 1408 and the next line 1408 + 844 down.
+        document.apply(DocumentEdit::EditRuby { at: TextPosition { paragraph, byte: 3 }, main: "漢字", ruby: "한자", below: true, style: 0 }).unwrap();
+        assert_eq!(raw_seg(&document, 0), (0, 1000, 1408, 850, 844));
+        assert_eq!(raw_seg(&document, 1).0, 1408 + 844);
+    }
+
+    /// Hangul 2024 narrows a 덧말 wider than its 본말 with 장평, not 자간 (12-14 page images,
+    /// fixture `hangul-ruby.*`): the glyphs are squeezed to the 본말's width.
+    #[test]
+    fn a_wide_ruby_is_squeezed_with_its_width_ratio() {
+        fn styled(node: &RenderNode, out: &mut Vec<(String, f64, f64, f64)>) {
+            if let RenderNodeType::TextRun(run) = &node.node_type {
+                out.push((run.text.clone(), run.style.ratio, run.style.letter_spacing, node.bbox.width));
+            }
+            for child in &node.children {
+                styled(child, out);
+            }
+        }
+        for bytes in [HWP, HWPX] {
+            let document = open_document(bytes).unwrap();
+            let tree = document.inner.core.build_page_render_tree(0).unwrap();
+            let mut runs = Vec::new();
+            styled(&tree.root, &mut runs);
+            let get = |text: &str| runs.iter().find(|run| run.0 == text).unwrap_or_else(|| panic!("{text} in {runs:#?}")).clone();
+            let size = 1000.0 / 75.0;
+            // 가나다 over 가: 장평 2/3, 자간 untouched, as wide as 가.
+            let squeezed = get("가나다");
+            near(squeezed.1, 2.0 / 3.0, 0.01, "가나다 장평");
+            near(squeezed.2, 0.0, 1e-9, "가나다 자간");
+            near(squeezed.3, size, 0.6, "가나다 width (the engine rounds small glyphs)");
+            // 가나다라마바사 over 가나: 2 / 3.5 of its width.
+            let long = get("가나다라마바사");
+            near(long.1, 2.0 / 3.5, 0.01, "가나다라마바사 장평");
+            near(long.3, 2.0 * size, 1.0, "가나다라마바사 width");
+            // A 덧말 that fits keeps 100 %.
+            near(get("가나").1, 1.0, 1e-9, "가나 장평");
+            // The page the window draws carries the 장평 with the run.
+            let page = document.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+            let run = page.text.iter().find(|run| run.text == "가나다").expect("가나다 run");
+            near(run.width_ratio, 2.0 / 3.0, 0.01, "page run 장평");
+            assert!(page.text.iter().filter(|run| run.text == "앞").all(|run| (run.width_ratio - 1.0).abs() < 1e-9));
+        }
+    }
+
+    /// 12-15: the cell caret keeps a side of a 덧말 like the body caret: both sides are drawn at
+    /// the 본말 box's edges, typing where the 덧말 sits goes after it (Hangul leaves the caret
+    /// after a 덧말 it puts in) and typing on its front side goes before it.
+    #[test]
+    fn the_cell_caret_has_both_sides_of_a_ruby() {
+        let mut document = open_document(STYLE_HWPX).unwrap();
+        let cell = fixture_cell(&document, 1, 0);
+        let at = |byte| crate::CellTextPosition { paragraph: cell, byte };
+        let range = |bytes| crate::CellTextRange { paragraph: cell, bytes };
+        let rubies = |document: &crate::Document| document.cell_rubies(cell).iter().map(|ruby| ruby.at.byte).collect::<Vec<_>>();
+        document.replace_cell_text(range(0..0), "앞뒤").unwrap();
+        document.insert_cell_ruby(range(3..3), "漢字", "한자", false, 0).unwrap();
+        let (before, after) = document.cell_ruby_caret_sides(at(3)).expect("both sides");
+        let caret = document.cell_caret_rect(at(3)).unwrap();
+        assert!(after.x > before.x + 20.0, "{before:?} {after:?}");
+        assert!((caret.x - before.x).abs() < 0.2 || (caret.x - after.x).abs() < 0.2, "{caret:?} {before:?} {after:?}");
+        assert_eq!((before.y, before.height), (caret.y, caret.height));
+        assert_eq!(document.cell_ruby_caret_sides(at(0)), None);
+        // After it: typing goes after the 덧말.
+        let typed = document.replace_cell_text(range(3..3), "X").unwrap();
+        assert_eq!((document.cell_paragraph_text(cell).unwrap(), rubies(&document), typed.caret), ("앞X뒤".into(), vec![3], at(4)));
+        // Before it: typing goes in front of it and the caret stays before it.
+        assert!(document.type_before_cell_ruby(at(0), "Y").is_err());
+        assert!(document.type_before_cell_ruby(at(3), "").is_err());
+        assert_eq!(document.type_before_cell_ruby(at(3), "Y").unwrap(), at(4));
+        assert_eq!((document.cell_paragraph_text(cell).unwrap(), rubies(&document)), ("앞YX뒤".into(), vec![4]));
+        // A block ending at it is typed over before it.
+        document.replace_cell_text(range(0..4), "Q").unwrap();
+        assert_eq!((document.cell_paragraph_text(cell).unwrap(), rubies(&document)), ("QX뒤".into(), vec![1]));
+        assert_eq!(document.cell_rubies(cell)[0].main, "漢字");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!((reopened.cell_paragraph_text(cell).unwrap(), rubies(&reopened)), ("QX뒤".into(), vec![1]), "{format:?}");
         }
     }
 }

@@ -1122,6 +1122,8 @@ impl Preview {
             let (version, at) = self.editor.insert_cell_ruby(self.version, range, ruby)?;
             self.cancel_pending_input();
             self.publish_cell_caret(version, at);
+            // As in the body, the caret is right after the 덧말 it put in.
+            self.set_ruby_side(true);
             return Ok(());
         }
         let version = self.text_snapshot()?.version;
@@ -1177,6 +1179,9 @@ impl Preview {
             self.cancel_pending_input();
             // 고치기 leaves the caret at the 덧말; 지우기 after its 본말.
             self.publish_cell_caret(version, if ruby.is_some() { cell.caret } else { at });
+            if ruby.is_some() {
+                self.set_ruby_side(true);
+            }
             return Ok(());
         }
         let version = self.text_snapshot()?.version;

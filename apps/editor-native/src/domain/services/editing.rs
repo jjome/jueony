@@ -1574,6 +1574,35 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    /// 덧말을 지움 at a cell caret (the 덧말 and its 본말) as one history entry.
+    pub(crate) fn delete_cell_ruby(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_cell_ruby(document, at))
+            .map(|(version, ())| version)
+    }
+
+    /// Typing with the cell caret right before the 덧말 at `at`, as one history entry.
+    pub(crate) fn type_before_cell_ruby(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if text.is_empty() || !self.cell_paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let before = document.version();
+        let (version, caret) = self.record_change(document, |engine, document| engine.type_before_cell_ruby(document, at, text))?;
+        document.describe_edit(before, vec![crate::TextChange::in_paragraph(
+            DocumentSourceLocation::Cell(at.paragraph), at.byte..at.byte, text.len(),
+        )]);
+        Ok((version, caret))
+    }
+
     /// Removes the 차례 표식 right after the caret as one history entry.
     pub(crate) fn remove_contents_mark(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,

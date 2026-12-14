@@ -1190,6 +1190,24 @@ pub(crate) trait DocumentEngine {
         None
     }
 
+    /// 덧말을 지움 at a cell caret: the 덧말 at `at` goes with its 본말.
+    fn delete_cell_ruby(&self, _document: &mut Self::Document, _at: crate::CellTextPosition) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Typing with the cell caret right before the 덧말 at `at`: `text` goes in front of it;
+    /// returns the caret, still before the 덧말.
+    fn type_before_cell_ruby(
+        &self, _document: &mut Self::Document, _at: crate::CellTextPosition, _text: &str,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The cell caret drawn before and after the 덧말 at `at`.
+    fn cell_ruby_caret_sides(&self, _document: &Self::Document, _at: crate::CellTextPosition) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        None
+    }
+
     /// 고치기 (Ctrl+N,K): the control Hangul would edit from the body caret `at`.
     fn modify_target(&self, _document: &Self::Document, _at: TextPosition) -> Option<crate::ModifyTarget> {
         None

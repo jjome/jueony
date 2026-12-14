@@ -30,29 +30,98 @@ fn a_ruby_goes_into_a_table_cell_with_its_style_in_one_undo_step() {
     assert_eq!(preview.editor.cell_rubies(preview.version, cell).unwrap(), [(at, styled.clone())]);
     assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞"));
     assert_eq!(preview.ruby_at_caret(), Some(styled.clone()));
-    // The cell caret has no side of its own: it is drawn before the 덧말, and typing there goes
-    // before it, the caret staying in front of it.
+    // As in the body, the caret is after the 덧말 it put in: typing goes after it.
+    assert_eq!(preview.caret_ruby_side(), Some(true));
     preview.committed_unit(u16::from(b'X'));
     assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞X"));
-    assert_eq!(preview.editor.cell_rubies(preview.version, cell).unwrap()[0].0.byte, "앞X".len());
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell).unwrap()[0].0.byte, "앞".len());
     assert_eq!(preview.cell_focus.unwrap().caret.byte, "앞X".len());
+    assert_eq!(preview.ruby_at_caret(), None);
+    // ← comes back after it, ← again goes before it, where typing goes in front of it.
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!((preview.cell_focus.unwrap().caret.byte, preview.caret_ruby_side()), ("앞".len(), Some(true)));
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!((preview.cell_focus.unwrap().caret.byte, preview.caret_ruby_side()), ("앞".len(), Some(false)));
+    preview.committed_unit(u16::from(b'Y'));
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞YX"));
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell).unwrap()[0].0.byte, "앞Y".len());
+    assert_eq!((preview.cell_focus.unwrap().caret.byte, preview.caret_ruby_side()), ("앞Y".len(), Some(false)));
     assert_eq!(preview.ruby_at_caret(), Some(styled.clone()));
     // 고치기 moves it under its 본말; 지우기 leaves the 본말 as text after the caret.
     preview.change_ruby(Some(&BodyRuby { below: true, ..styled.clone() })).unwrap();
     assert!(preview.ruby_at_caret().unwrap().below);
     preview.change_ruby(None).unwrap();
-    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞X漢字"));
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞Y漢字X"));
     assert!(preview.editor.cell_rubies(preview.version, cell).unwrap().is_empty());
     // Each was one undo step.
     preview.restore_history(false);
     assert!(preview.editor.cell_rubies(preview.version, cell).unwrap()[0].1.below);
     preview.restore_history(false);
     preview.restore_history(false);
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞X"));
+    preview.restore_history(false);
     preview.restore_history(false);
     assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞"));
     assert!(preview.editor.cell_rubies(preview.version, cell).unwrap().is_empty());
 }
 
+/// 12-15: the cell caret keeps its side of a 덧말 as the body caret does: ← and → cross it in two
+/// steps and the caret is drawn on its side; Backspace right after and Delete right before it
+/// are the window's question, whose 지움 takes it with its 본말 in one undo step.
+#[test]
+fn the_cell_caret_crosses_a_ruby_in_two_steps_as_in_the_body() {
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+    let cell = preview.cell_focus.expect("the caret is in the first cell").caret.paragraph;
+    for unit in "앞뒤".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    preview.move_horizontal(Direction::Left, false);
+    preview.insert_ruby(&ruby("漢字", "한자", false)).unwrap();
+    let at = "앞".len();
+    let state = |preview: &Preview| (preview.cell_focus.unwrap().caret.byte, preview.caret_ruby_side());
+    assert_eq!(state(&preview), (at, Some(true)));
+    let here = preview.cell_focus.unwrap().caret;
+    let (before, after) = preview.editor.cell_ruby_caret_sides(preview.version, here).unwrap().expect("both sides");
+    assert!(after.x > before.x + 20.0, "{before:?} {after:?}");
+    assert_eq!(preview.displayed_caret_at(at, false).unwrap().x, after.x);
+    assert_eq!((preview.cell_ruby_to_delete(true), preview.cell_ruby_to_delete(false)), (Some(here), None));
+    assert_eq!(preview.ruby_to_delete(true), None, "the body caret's question is not asked in a cell");
+    // BackSpace right after it is left to the window's question.
+    assert!(preview.committed_unit(8));
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞뒤"));
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell).unwrap().len(), 1);
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!(state(&preview), (at, Some(false)));
+    assert_eq!(preview.displayed_caret_at(at, false).unwrap().x, before.x);
+    assert_eq!((preview.cell_ruby_to_delete(true), preview.cell_ruby_to_delete(false)), (None, Some(here)));
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!(state(&preview), (0, None));
+    preview.move_horizontal(Direction::Right, false);
+    assert_eq!(state(&preview), (at, Some(false)));
+    preview.move_horizontal(Direction::Right, false);
+    assert_eq!(state(&preview), (at, Some(true)));
+    preview.move_horizontal(Direction::Right, false);
+    assert_eq!(state(&preview), (at + "뒤".len(), None));
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!(state(&preview), (at, Some(true)), "arriving from after it");
+    // Before it, X goes in front; BackSpace takes the X back and the caret stays before it.
+    preview.move_horizontal(Direction::Left, false);
+    preview.committed_unit(u16::from(b'X'));
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞X뒤"));
+    assert_eq!(state(&preview), ("앞X".len(), Some(false)));
+    preview.committed_unit(8);
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞뒤"));
+    assert_eq!(state(&preview), (at, Some(false)));
+    // 지움 takes the 덧말 and its 본말; one undo brings them back.
+    preview.delete_ruby_at_caret().unwrap();
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞뒤"));
+    assert!(preview.editor.cell_rubies(preview.version, cell).unwrap().is_empty());
+    assert_eq!(state(&preview), (at, None));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell).unwrap().len(), 1);
+}
 
 #[test]
 fn a_selection_becomes_a_ruby_and_one_undo_takes_it_back() {

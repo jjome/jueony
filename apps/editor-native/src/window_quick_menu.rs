@@ -66,12 +66,12 @@ const BODY_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::ModelRewrite, w!("선택 본문 수정 제안"))),
 ];
 
-/// Put before the body items when the caret is right before or after a 덧말 (Hangul's
-/// "덧말 고치기" and "덧말 지우기", which keeps the 본말).
+/// Put after the body (or cell) items when the caret is right before or after a 덧말: Hangul
+/// 2024's quick menu ends with "덧말 고치기" and "덧말 지우기" (which keeps the 본말) there, after
+/// 단어 뜻 알아보기 with no separator (12-15, a private COM instance's menu read by UI Automation).
 const RUBY_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::EditRuby, w!("덧말 고치기(&E)..."))),
     Some((MenuCommand::RemoveRuby, w!("덧말 지우기(&J)"))),
-    None,
 ];
 
 const CELL_ITEMS: &[QuickItem] = &[
@@ -158,6 +158,13 @@ pub(super) const fn quick_items(context: QuickContext) -> &'static [QuickItem] {
         QuickContext::ReadOnlyView => READ_ONLY_ITEMS,
         QuickContext::Objects => OBJECT_ITEMS,
     }
+}
+
+/// The quick menu for `context`; with the caret beside a 덧말 (body or cell), its 고치기 and 지우기
+/// come last, as in Hangul 2024.
+pub(super) fn quick_items_beside_ruby(context: QuickContext, ruby: bool) -> Vec<QuickItem> {
+    let ruby = ruby && matches!(context, QuickContext::Body | QuickContext::TableCell);
+    quick_items(context).iter().chain(if ruby { RUBY_ITEMS } else { &[] }).copied().collect()
 }
 
 struct QuickPopup(HMENU);
@@ -269,14 +276,9 @@ impl WindowState {
             Some((self.quick_context(&preview)?, preview.document_version()))
         };
         let Some((context, version)) = capture() else { return false };
-        // Beside a 덧말, Hangul's quick menu starts with its 고치기 and 지우기.
-        let ruby = context == QuickContext::Body
-            && self.preview.try_borrow().is_ok_and(|preview| preview.caret_ruby_side().is_some());
-        let items: Vec<QuickItem> = if ruby {
-            RUBY_ITEMS.iter().chain(quick_items(context)).copied().collect()
-        } else {
-            quick_items(context).to_vec()
-        };
+        // Beside a 덧말, in the body or a cell, Hangul's quick menu ends with its 고치기 and 지우기.
+        let ruby = self.preview.try_borrow().is_ok_and(|preview| preview.caret_ruby_side().is_some());
+        let items = quick_items_beside_ruby(context, ruby);
         let items = items.as_slice();
         let Ok(popup) = QuickPopup::build(items) else {
             self.set_notice(hwnd, "빠른 메뉴를 열 수 없습니다.");
@@ -663,6 +665,24 @@ mod item_tests {
             for (command, _) in items.iter().flatten() {
                 assert!(popup.enabled(*command), "{command:?} starts enabled before the state refresh");
             }
+        }
+    }
+
+    /// Hangul 2024 (12-15, its quick menu read by UI Automation in a private COM instance, the
+    /// caret right after and right before a 덧말): the menu ends with 덧말 고치기 and 덧말 지우기.
+    #[test]
+    fn a_rubys_items_end_the_quick_menu_beside_it() {
+        for context in [QuickContext::Body, QuickContext::TableCell] {
+            let items = quick_items_beside_ruby(context, true);
+            let commands: Vec<MenuCommand> = items.iter().flatten().map(|(command, _)| *command).collect();
+            assert_eq!(commands[commands.len() - 2..], [MenuCommand::EditRuby, MenuCommand::RemoveRuby], "{context:?}");
+            assert_eq!(items.len(), quick_items(context).len() + 2);
+            assert_eq!(items[..quick_items(context).len()], *quick_items(context));
+            assert!(QuickPopup::build(&items).is_ok());
+            assert_eq!(quick_items_beside_ruby(context, false), quick_items(context));
+        }
+        for context in [QuickContext::CellBlock, QuickContext::ReadOnlyView, QuickContext::Objects] {
+            assert_eq!(quick_items_beside_ruby(context, true), quick_items(context));
         }
     }
 

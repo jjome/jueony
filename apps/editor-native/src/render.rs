@@ -1182,7 +1182,7 @@ impl Surface {
                         self.paper.SetColor(&rgb(color[0], color[1], color[2]));
                         &self.paper
                     };
-                    self.target.DrawTextLayout(span.origin, &span.layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                    span.draw(&self.target, brush);
                 }
                 self.paper.SetColor(&rgb(255, 255, 255));
                 if crate::hangul_chrome::view_flag("한자 발음 표시") {
@@ -1602,6 +1602,8 @@ pub(crate) fn rectangle_story_caret_run(
 struct TextSpan {
     layout: IDWriteTextLayout,
     origin: Vector2,
+    /// 장평: the run is drawn narrowed (or widened) by this factor from its origin.
+    width_ratio: f32,
 }
 
 /// Isolated observation of the same TextSpan instances passed to DrawTextLayout.
@@ -1701,6 +1703,22 @@ pub(crate) mod rectangle_story_probe {
 }
 
 impl TextSpan {
+    /// Draws the run, narrowed about its origin by its 장평 (a 덧말 squeezed over a narrower
+    /// 본말, or text whose 글자 모양 has 장평 other than 100 %).
+    fn draw(&self, target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush) {
+        unsafe {
+            if (self.width_ratio - 1.0).abs() < 1e-4 {
+                target.DrawTextLayout(self.origin, &self.layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                return;
+            }
+            let mut base = Matrix3x2::identity();
+            target.GetTransform(&mut base);
+            target.SetTransform(&(Matrix3x2::scale_around(self.width_ratio, 1.0, self.origin) * base));
+            target.DrawTextLayout(self.origin, &self.layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            target.SetTransform(&base);
+        }
+    }
+
     fn highlight(&self, utf16: std::ops::Range<u32>) -> Vec<D2D_RECT_F> {
         let length = utf16.end - utf16.start;
         let mut metrics = vec![DWRITE_HIT_TEST_METRICS::default(); length as usize];
@@ -1714,8 +1732,10 @@ impl TextSpan {
             return Vec::new();
         }
         metrics.truncate(count as usize);
+        // The layout is drawn narrowed by its 장평 about its origin.
+        let x = |at: f32| self.origin.X + (at - self.origin.X) * self.width_ratio;
         metrics.into_iter().map(|hit| D2D_RECT_F {
-            left: hit.left, top: hit.top, right: hit.left + hit.width, bottom: hit.top + hit.height,
+            left: x(hit.left), top: hit.top, right: x(hit.left + hit.width), bottom: hit.top + hit.height,
         }).collect()
     }
 
@@ -1725,6 +1745,9 @@ impl TextSpan {
     }
 
     fn with_formats(formats: &mut TextFormats, run: &PageTextRun, page: &Page) -> Result<Self> {
+        // 장평 narrows the glyphs, not the 자간 after them: the layout is drawn scaled, so its
+        // spacing is given unscaled.
+        let width_ratio = if run.width_ratio.is_finite() && run.width_ratio > 0.0 { run.width_ratio as f32 } else { 1.0 };
         let family = if run.font_family.is_empty() { "Segoe UI" } else { &run.font_family };
         let size = (run.font_size as f32 * page.zoom).max(1.0);
         let weight = match run.font_weight {
@@ -1746,7 +1769,7 @@ impl TextSpan {
                     (page.bottom - page.top).max(1.0),
                     page.zoom,
                 ),
-                (run.underline == BodyUnderline::Single, (run.letter_spacing as f32 * page.zoom)),
+                (run.underline == BodyUnderline::Single, (run.letter_spacing as f32 * page.zoom / width_ratio)),
             )?;
             let mut line = [DWRITE_LINE_METRICS::default()];
             let mut line_count = 0;
@@ -1755,7 +1778,7 @@ impl TextSpan {
                 page.left + run.bounds.x as f32 * page.zoom,
                 page.top + run.baseline_y as f32 * page.zoom - line[0].baseline,
             );
-            Ok(Self { layout, origin })
+            Ok(Self { layout, origin, width_ratio })
         }
     }
 }
@@ -1816,7 +1839,7 @@ mod tests {
             font_weight: FontWeight::Regular,
             font_slant: FontSlant::Upright,
             underline: BodyUnderline::Off,
-            color: [0, 0, 0], highlight: None, letter_spacing: 0.0,
+            color: [0, 0, 0], highlight: None, letter_spacing: 0.0, width_ratio: 1.0,
         };
         for (font_weight, expected_weight) in [
             (FontWeight::Regular, DWRITE_FONT_WEIGHT_NORMAL),
@@ -1855,6 +1878,40 @@ mod tests {
             unsafe { span.layout.GetUnderline(0, &mut actual, None)? };
             assert_eq!(actual.as_bool(), expected);
         }
+        Ok(())
+    }
+
+    /// 장평 (a 덧말 Hangul squeezes over a narrower 본말, 12-15): the run is drawn narrowed about
+    /// its origin, its 자간 left as it is, and what is highlighted on it narrows with it.
+    #[test]
+    fn a_runs_width_ratio_narrows_what_is_drawn_and_highlighted() -> Result<()> {
+        let write: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        let page = View::fit().page(800.0, 600.0, Sheet::A4);
+        let run = PageTextRun {
+            text: "가나다".into(),
+            bounds: PageRect { x: 45.0, y: 60.0, width: 40.0, height: 16.0 },
+            baseline_y: 72.0,
+            font_family: "Segoe UI".into(),
+            font_size: 14.0,
+            font_weight: FontWeight::Regular,
+            font_slant: FontSlant::Upright,
+            underline: BodyUnderline::Off,
+            color: [0, 0, 0], highlight: None, letter_spacing: 1.0, width_ratio: 1.0,
+        };
+        let natural = TextSpan::new(&write, &run, &page)?;
+        let narrow = TextSpan::new(&write, &PageTextRun { width_ratio: 2.0 / 3.0, ..run.clone() }, &page)?;
+        assert_eq!((natural.width_ratio, narrow.origin), (1.0, natural.origin));
+        assert!((narrow.width_ratio - 2.0 / 3.0).abs() < 1e-6);
+        let (wide, thin) = (natural.highlight(0..3), narrow.highlight(0..3));
+        assert_eq!((wide.len(), thin.len()), (1, 1));
+        assert!((wide[0].left - natural.origin.X).abs() < 0.5 && (thin[0].left - narrow.origin.X).abs() < 0.5);
+        // The glyphs narrow to two thirds; the 자간 (scaled back up in the layout) stays.
+        let zoom = page.zoom;
+        let glyphs = wide[0].right - wide[0].left - 3.0 * zoom;
+        let expected = glyphs * 2.0 / 3.0 + 3.0 * zoom;
+        assert!((thin[0].right - thin[0].left - expected).abs() < 0.5, "{wide:?} {thin:?}");
+        // A ratio that is not a usable number draws at 100 %.
+        assert_eq!(TextSpan::new(&write, &PageTextRun { width_ratio: 0.0, ..run }, &page)?.width_ratio, 1.0);
         Ok(())
     }
 

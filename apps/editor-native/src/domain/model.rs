@@ -1291,6 +1291,8 @@ pub struct PageTextRun {
     pub highlight: Option<[u8; 3]>,
     /// 자간: extra advance after each character, in DIPs.
     pub letter_spacing: f64,
+    /// 장평: the glyphs' width as a share of their natural width (1.0 is 100 %).
+    pub width_ratio: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

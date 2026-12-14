@@ -1,7 +1,7 @@
 //! Hangul 2024's 덧말 넣기 and 덧말 편집 dialogs: the main text, the small text that goes with
 //! it, whether it sits over or under the main text, and its style. 덧말 편집 (덧말 고치기) has
-//! 고치기 and 덧말 지움 in place of 넣기. Only 바탕글 is offered as the style, which is what
-//! Hangul stores by default (style 0).
+//! 고치기 and 덧말 지움 in place of 넣기. 적용할 스타일 lists the document's styles; Hangul 2024
+//! stores the chosen one's ID with the 덧말 but draws the 덧말 with its 본말's shape (12-14).
 
 use std::cell::{Cell, RefCell};
 
@@ -44,8 +44,8 @@ const FIELDS: [Control; 12] = [
     c(BELOW, Kind::IconButton(Icon::RubyBelow), [160, 106, 44, 44], "아래"),
     c(0, Kind::Caption, [152, 152, 60, 18], "아래"),
     c(0, Kind::Section, [32, 179, 208, 16], "덧말 스타일"),
-    off(0, Kind::Label, [42, 203, 74, 20], "적용할 스타일"),
-    off(STYLE, Kind::Combo, [117, 201, 110, 23], ""),
+    c(0, Kind::Label, [42, 203, 74, 20], "적용할 스타일"),
+    c(STYLE, Kind::Combo, [117, 201, 110, 23], ""),
 ];
 
 static INSERT_CONTROLS: [Control; 14] = {
@@ -82,22 +82,39 @@ pub(crate) enum RubyChoice {
     Remove,
 }
 
-struct State {
+struct State<'a> {
     initial: BodyRuby,
+    styles: &'a [(u16, String)],
     below: Cell<bool>,
     result: RefCell<Option<RubyChoice>>,
 }
 
 /// The 덧말 the fields describe; None while either text is blank (넣기 stays greyed).
-pub(crate) fn ruby_from(main: &str, ruby: &str, below: bool) -> Option<BodyRuby> {
+pub(crate) fn ruby_from(main: &str, ruby: &str, below: bool, style: u16) -> Option<BodyRuby> {
     (!main.trim().is_empty() && !ruby.trim().is_empty())
-        .then(|| BodyRuby { main: main.trim().to_owned(), ruby: ruby.trim().to_owned(), below })
+        .then(|| BodyRuby { main: main.trim().to_owned(), ruby: ruby.trim().to_owned(), below, style })
 }
 
-/// Shows 덧말 넣기 (or 덧말 편집 when `editing`) filled from `initial`.
-pub(crate) fn choose(owner: HWND, initial: BodyRuby, editing: bool) -> Option<RubyChoice> {
+/// The 적용할 스타일 list: the style names in ID order (바탕글 alone when the document gives
+/// none) and the row of `style`, or of the first style when `style` is not listed.
+pub(crate) fn style_rows(styles: &[(u16, String)], style: u16) -> (Vec<(u16, String)>, usize) {
+    let rows = if styles.is_empty() { vec![(0, "바탕글".to_owned())] } else { styles.to_vec() };
+    let row = rows.iter().position(|(id, _)| *id == style).unwrap_or(0);
+    (rows, row)
+}
+
+/// The style ID the combo shows.
+fn chosen_style(window: HWND, state: &State) -> u16 {
+    let (rows, row) = style_rows(state.styles, state.initial.style);
+    let row = hd::combo_selection(window, STYLE).unwrap_or(row);
+    rows.get(row).map_or(0, |(id, _)| *id)
+}
+
+/// Shows 덧말 넣기 (or 덧말 편집 when `editing`) filled from `initial`, offering `styles` (ID, name)
+/// as 적용할 스타일.
+pub(crate) fn choose(owner: HWND, initial: BodyRuby, editing: bool, styles: &[(u16, String)]) -> Option<RubyChoice> {
     let below = initial.below;
-    let state = State { initial, below: Cell::new(below), result: RefCell::new(None) };
+    let state = State { initial, styles, below: Cell::new(below), result: RefCell::new(None) };
     let (title, layout) = if editing { ("덧말 편집", &EDIT_LAYOUT) } else { ("덧말 넣기", &INSERT_LAYOUT) };
     let template = hd::template(title, layout);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -126,7 +143,7 @@ fn set_text(window: HWND, id: u16, value: &str) {
 }
 
 fn enable(window: HWND, state: &State) {
-    let ready = ruby_from(&text(window, MAIN), &text(window, RUBY), state.below.get()).is_some();
+    let ready = ruby_from(&text(window, MAIN), &text(window, RUBY), state.below.get(), 0).is_some();
     if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(INSERT)) } {
         let _ = unsafe { EnableWindow(button, ready) };
     }
@@ -150,8 +167,10 @@ unsafe fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARA
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, layout);
-        hd::fill_combo(window, STYLE, &["바탕글"], 0);
         if let Some(state) = unsafe { (GetWindowLongPtrW(window, STATE) as *const State).as_ref() } {
+            let (rows, row) = style_rows(state.styles, state.initial.style);
+            let names: Vec<&str> = rows.iter().map(|(_, name)| name.as_str()).collect();
+            hd::fill_combo(window, STYLE, &names, row);
             set_text(window, MAIN, &state.initial.main);
             set_text(window, RUBY, &state.initial.ruby);
             show_position(window, state.below.get());
@@ -184,7 +203,7 @@ unsafe fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARA
             let _ = unsafe { EndDialog(window, REMOVE as isize) };
         }
         (INSERT, 0) => {
-            if let Some(ruby) = ruby_from(&text(window, MAIN), &text(window, RUBY), state.below.get()) {
+            if let Some(ruby) = ruby_from(&text(window, MAIN), &text(window, RUBY), state.below.get(), chosen_style(window, state)) {
                 *state.result.borrow_mut() = Some(RubyChoice::Put(ruby));
                 let _ = unsafe { EndDialog(window, INSERT as isize) };
             }
@@ -200,9 +219,19 @@ mod tests {
 
     #[test]
     fn both_texts_are_needed_and_the_placement_goes_with_them() {
-        assert_eq!(super::ruby_from(" 漢字 ", "한자", true), Some(BodyRuby { main: "漢字".into(), ruby: "한자".into(), below: true }));
-        assert_eq!(super::ruby_from("본말", " ", false), None);
-        assert_eq!(super::ruby_from("", "덧말", false), None);
+        assert_eq!(super::ruby_from(" 漢字 ", "한자", true, 18), Some(BodyRuby { main: "漢字".into(), ruby: "한자".into(), below: true, style: 18 }));
+        assert_eq!(super::ruby_from("본말", " ", false, 0), None);
+        assert_eq!(super::ruby_from("", "덧말", false, 0), None);
+    }
+
+    #[test]
+    fn the_style_list_is_the_documents_styles_with_the_rubys_own_chosen() {
+        let styles = vec![(0, "바탕글".to_owned()), (1, "본문".to_owned()), (12, "쪽 번호".to_owned()), (18, "차례 제목".to_owned())];
+        assert_eq!(super::style_rows(&styles, 18), (styles.clone(), 3));
+        assert_eq!(super::style_rows(&styles, 0).1, 0);
+        // A style the list lacks shows the first one.
+        assert_eq!(super::style_rows(&styles, 40).1, 0);
+        assert_eq!(super::style_rows(&[], 5), (vec![(0, "바탕글".to_owned())], 0));
     }
 
     #[test]

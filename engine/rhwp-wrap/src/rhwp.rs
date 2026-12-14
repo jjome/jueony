@@ -309,6 +309,11 @@ impl EngineDocument {
         }
         let original = resolved.paragraph.text.as_str();
         let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
+        // An edit over a 덧말 itself is refused, as in the body; next to it, it is not.
+        let (first, last) = (before.chars().count(), before.chars().count() + selected.chars().count());
+        if resolved.paragraph.control_text_positions().iter().any(|&slot| first < slot && slot < last) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
         let caret = CellTextPosition {
             paragraph: target,
             byte: range.bytes.start + replacement.len(),
@@ -359,8 +364,8 @@ impl EngineDocument {
             DocumentEdit::InsertProofMark { range, kind, text } => self.insert_proof_mark(range, kind, text),
             DocumentEdit::MakeManuscript { columns, rows, cell, color } => self.make_manuscript(columns, rows, cell.0, color)
                 .map(|_| AppliedEdit { changed: true, affected_from: BodyParagraph { section: 0, paragraph: 0 }, insertion_end: None }),
-            DocumentEdit::InsertRuby { range, main, ruby, below } => self.insert_ruby(range, main, ruby, below),
-            DocumentEdit::EditRuby { at, main, ruby, below } => self.edit_ruby(at, main, ruby, below),
+            DocumentEdit::InsertRuby { range, main, ruby, below, style } => self.insert_ruby(range, main, ruby, below, style),
+            DocumentEdit::EditRuby { at, main, ruby, below, style } => self.edit_ruby(at, main, ruby, below, style),
             DocumentEdit::RemoveRuby { at } => self.remove_ruby(at),
             DocumentEdit::DeleteRuby { at } => self.delete_ruby(at),
             DocumentEdit::TypeBeforeRuby { at, text } => self.type_before_ruby(at, text),
@@ -1978,10 +1983,16 @@ fn resolve_cell_paragraph(
     let table = body_table(core, target.table).ok_or(missing)?;
     let (index, cell) = unmerged_cell(table, target.row, target.column)?;
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
-    if !paragraph.controls.is_empty() {
+    if !paragraph.controls.is_empty() && !only_rubies(paragraph) {
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok(ResolvedCellParagraph { cell, paragraph, index })
+}
+
+/// A paragraph whose only controls are 덧말 (Hangul 2024 puts them in cells too, 12-14): its
+/// text edits as plain text around them, the core keeping each 덧말 at its place.
+fn only_rubies(paragraph: &Paragraph) -> bool {
+    !paragraph.controls.is_empty() && paragraph.controls.iter().all(|control| matches!(control, Control::Ruby(_)))
 }
 
 /// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell
@@ -2007,7 +2018,7 @@ fn resolve_typing_cell_paragraph(
     let table = body_table(core, target.table).ok_or(missing)?;
     let (index, cell) = unmerged_cell(table, target.row, target.column)?;
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
-    if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) {
+    if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) && !only_rubies(paragraph) {
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok(ResolvedCellParagraph { cell, paragraph, index })

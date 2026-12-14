@@ -110,7 +110,7 @@ mod tests {
     fn modify_finds_the_ruby_at_beside_or_before_the_caret_as_hangul_does() {
         let mut document = new_document(NewDocument::default()).unwrap();
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
-        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph: body(0), bytes: 3..3 }, main: "漢字", ruby: "한자", below: false }).unwrap();
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph: body(0), bytes: 3..3 }, main: "漢字", ruby: "한자", below: false, style: 0 }).unwrap();
         document.apply(DocumentEdit::SplitParagraph { at: at(0, 6) }).unwrap();
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(1), bytes: 0..0 }, replacement: "다음 문단" }).unwrap();
         // Hangul: nothing before the caret at the start of the paragraph.

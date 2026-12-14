@@ -1524,6 +1524,26 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.change_ruby(document, at, ruby))
     }
 
+    /// 덧말 넣기 in a table cell as one history entry; returns the cell caret.
+    pub(crate) fn insert_cell_ruby(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: crate::CellTextRange, ruby: &crate::BodyRuby,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_cell_ruby(document, range.clone(), ruby))
+    }
+
+    /// 덧말 고치기 (`Some`) or 지우기 (`None`) in a table cell as one history entry.
+    pub(crate) fn change_cell_ruby(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, ruby: Option<&crate::BodyRuby>,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.change_cell_ruby(document, at, ruby))
+    }
+
     /// 덧말을 지움 (the 덧말 and its 본말) as one history entry.
     pub(crate) fn delete_ruby(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,

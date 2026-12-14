@@ -178,6 +178,12 @@ pub(super) fn supports_cell_paragraph_source(paragraph: &Paragraph) -> bool {
     paragraph.controls.is_empty() && supports_plain_body_edit(paragraph)
 }
 
+/// A cell paragraph that is plain apart from 덧말: the caret and typing work around them.
+pub(super) fn supports_ruby_cell_paragraph(paragraph: &Paragraph) -> bool {
+    super::only_rubies(paragraph) && !has_unmapped_annotations(paragraph)
+        && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t' && ch != '\n')
+}
+
 fn table_cell_sources(node: &Control, address: TableAddress) -> impl Iterator<Item = DocumentSourceLocation> + '_ {
     let mut cells = Vec::new();
     if let Control::Table(table) = node {

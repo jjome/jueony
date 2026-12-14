@@ -3313,14 +3313,14 @@ impl DocumentEngine for RhwpWrap {
 
     fn insert_ruby(&self, document: &mut Document, range: TextRange, ruby: &crate::BodyRuby) -> Result<(), DocumentError> {
         let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
-        document.apply(DocumentEdit::InsertRuby { range, main: &ruby.main, ruby: &ruby.ruby, below: ruby.below })
+        document.apply(DocumentEdit::InsertRuby { range, main: &ruby.main, ruby: &ruby.ruby, below: ruby.below, style: ruby.style })
             .map(|_| ())
             .map_err(edit_error)
     }
 
     fn change_ruby(&self, document: &mut Document, at: TextPosition, ruby: Option<&crate::BodyRuby>) -> Result<TextPosition, DocumentError> {
         let edit = match ruby {
-            Some(ruby) => DocumentEdit::EditRuby { at: engine_position(at), main: &ruby.main, ruby: &ruby.ruby, below: ruby.below },
+            Some(ruby) => DocumentEdit::EditRuby { at: engine_position(at), main: &ruby.main, ruby: &ruby.ruby, below: ruby.below, style: ruby.style },
             None => DocumentEdit::RemoveRuby { at: engine_position(at) },
         };
         let applied = document.apply(edit).map_err(edit_error)?;
@@ -3329,7 +3329,33 @@ impl DocumentEngine for RhwpWrap {
 
     fn body_rubies(&self, document: &Document, paragraph: Paragraph) -> Vec<(TextPosition, crate::BodyRuby)> {
         document.body_rubies(body_paragraph(paragraph)).into_iter()
-            .map(|found| (app_position(found.at), crate::BodyRuby { main: found.main, ruby: found.ruby, below: found.below }))
+            .map(|found| (app_position(found.at), crate::BodyRuby { main: found.main, ruby: found.ruby, below: found.below, style: found.style }))
+            .collect()
+    }
+
+    fn insert_cell_ruby(&self, document: &mut Document, range: crate::CellTextRange, ruby: &crate::BodyRuby) -> Result<crate::CellTextPosition, DocumentError> {
+        let paragraph = range.paragraph;
+        let range = rhwp_wrap::CellTextRange { paragraph: engine_cell(paragraph), bytes: range.bytes };
+        document.insert_cell_ruby(range, &ruby.main, &ruby.ruby, ruby.below, ruby.style)
+            .map(|at| crate::CellTextPosition { paragraph, byte: at.byte })
+            .map_err(edit_error)
+    }
+
+    fn change_cell_ruby(
+        &self, document: &mut Document, at: crate::CellTextPosition, ruby: Option<&crate::BodyRuby>,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        let engine_at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.change_cell_ruby(engine_at, ruby.map(|ruby| (ruby.main.as_str(), ruby.ruby.as_str(), ruby.below, ruby.style)))
+            .map(|after| crate::CellTextPosition { paragraph: at.paragraph, byte: after.byte })
+            .map_err(edit_error)
+    }
+
+    fn cell_rubies(&self, document: &Document, paragraph: crate::CellParagraph) -> Vec<(crate::CellTextPosition, crate::BodyRuby)> {
+        document.cell_rubies(engine_cell(paragraph)).into_iter()
+            .map(|found| (
+                crate::CellTextPosition { paragraph, byte: found.at.byte },
+                crate::BodyRuby { main: found.main, ruby: found.ruby, below: found.below, style: found.style },
+            ))
             .collect()
     }
 

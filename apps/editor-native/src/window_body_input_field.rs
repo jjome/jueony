@@ -841,12 +841,14 @@ impl WindowState {
         }
         let existing = self.preview.borrow().ruby_at_caret();
         let initial = existing.clone().unwrap_or_else(|| jueony_editor_native::BodyRuby {
-            main: self.preview.borrow().selected_body_text().unwrap_or_default().trim().to_owned(),
+            main: self.preview.borrow().ruby_main_text().unwrap_or_default().trim().to_owned(),
             ruby: String::new(),
             below: false,
+            style: 0,
         });
+        let styles = self.preview.borrow().ruby_styles();
         self.file_prompt.set(true);
-        let chosen = crate::ruby_dialog::choose(hwnd, initial, existing.is_some());
+        let chosen = crate::ruby_dialog::choose(hwnd, initial, existing.is_some(), &styles);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(choice) = chosen else { return };
@@ -860,7 +862,7 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 덧말을 넣을 수 없습니다. 본문 문단 한 줄 안에서 선택하거나 커서를 놓으세요."),
+            Err(_) => self.set_notice(hwnd, "이 위치에는 덧말을 넣을 수 없습니다. 본문 문단이나 표 칸의 한 줄 안에서 선택하거나 커서를 놓으세요."),
         }
     }
 

@@ -1,0 +1,417 @@
+diff --git a/src/document_core/helpers.rs b/src/document_core/helpers.rs
+--- a/src/document_core/helpers.rs
++++ b/src/document_core/helpers.rs
+@@ -782,6 +782,10 @@
+ /// JSON에서 색상 값 파싱 (CSS hex → BGR)
+ pub(crate) fn json_color(json: &str, key: &str) -> Option<u32> {
+     let css = json_str(json, key)?;
++    // [Jueony] "none": 색 없음(음영 없음 등, HWPX "none" = 0xFFFFFFFF).
++    if css == "none" {
++        return Some(0xFFFF_FFFF);
++    }
+     css_color_to_bgr(&css)
+ }
+ 
+diff --git a/src/document_core/hyperlink.rs b/src/document_core/hyperlink.rs
+--- a/src/document_core/hyperlink.rs
++++ b/src/document_core/hyperlink.rs
+@@ -6,7 +6,7 @@
+ use crate::error::HwpError;
+ use crate::model::control::{Control, Field, FieldType, Parameter};
+ use crate::model::event::DocumentEvent;
+-use crate::model::hyperlink::{command_uri, web_command};
++use crate::model::hyperlink::{command_uri, web_command, LinkCommand};
+ use crate::model::paragraph::{FieldRange, Paragraph};
+ use crate::parser::tags;
+ 
+@@ -62,7 +62,10 @@
+                         .skip(range.start_char_idx)
+                         .take(range.end_char_idx.saturating_sub(range.start_char_idx))
+                         .collect(),
+-                    uri: command_uri(&field.command),
++                    // [Jueony] 설명할 문자열(`|` 뒤)은 주소가 아니다.
++                    uri: LinkCommand::parse(&field.command)
++                        .map(|link| link.target)
++                        .unwrap_or_else(|| command_uri(&field.command)),
+                 })
+             })
+             .collect())
+@@ -78,6 +81,19 @@
+         uri: &str,
+     ) -> Result<u32, HwpError> {
+         let command = web_command(uri)?;
++        self.insert_hyperlink_command_native(target, start, end, &command)
++    }
++
++    /// [Jueony] 한글 하이퍼링크 Command(웹·파일·한글 문서·전자 우편, `LinkCommand`)를 그대로
++    /// 붙인다. 한글 2024 처럼 필드 속성 0xA800(HWPX dirty="1")과 fieldid(%hlk)를 준다.
++    pub fn insert_hyperlink_command_native(
++        &mut self,
++        target: &HyperlinkTarget,
++        start: usize,
++        end: usize,
++        command: &str,
++    ) -> Result<u32, HwpError> {
++        let command = checked_command(command)?;
+         self.validate_hyperlink_paragraph(target)?;
+         let mut candidate = self.hyperlink_paragraph(target)?.clone();
+         let len = candidate.text.chars().count();
+@@ -140,6 +156,8 @@
+                 command,
+                 ctrl_id: tags::FIELD_HYPERLINK,
+                 field_id,
++                properties: HANGUL_LINK_PROPERTIES,
++                instance_id: Some(tags::FIELD_HYPERLINK),
+                 hyperlink_format: original_format.map(Box::new),
+                 ..Default::default()
+             }),
+@@ -216,6 +234,92 @@
+         Ok(true)
+     }
+ 
++    /// [Jueony] 하이퍼링크 고치기: 어떤 종류의 링크든 한글 Command 를 바꾼다. 매개변수는
++    /// 저장할 때 Command 에서 다시 만든다(한글도 HWP 에는 Command 만 둔다).
++    pub fn set_hyperlink_command_native(
++        &mut self,
++        target: &HyperlinkTarget,
++        field_id: u32,
++        command: &str,
++    ) -> Result<bool, HwpError> {
++        let command = checked_command(command)?;
++        self.validate_hyperlink_paragraph(target)?;
++        let p = self.hyperlink_paragraph(target)?;
++        let (_, idx) = find_link(p, field_id)?;
++        if matches!(&p.controls[idx], Control::Field(field) if field.command == command) {
++            return Ok(false);
++        }
++        let mut candidate = p.clone();
++        let Control::Field(field) = &mut candidate.controls[idx] else {
++            unreachable!()
++        };
++        field.command = command;
++        field.raw_parameters_xml = None;
++        field.parameters = Default::default();
++        self.commit_hyperlink_paragraph(target, candidate, field_id)?;
++        Ok(true)
++    }
++
++    /// [Jueony] 하이퍼링크 고치기의 링크 지우기: 링크를 빼고 그 글자를 문단 스타일의 글자
++    /// 모양으로 돌린다. 한글 2024 실측(12-14): 굵게·기울임·취소선·위 첨자·자간·장평·글자
++    /// 위치·글꼴·색·밑줄·음영이 모두 스타일 값으로 돌아가고 글자 크기만 링크의 것이 남는다.
++    pub fn remove_hyperlink_plain_native(
++        &mut self,
++        target: &HyperlinkTarget,
++        field_id: u32,
++    ) -> Result<(), HwpError> {
++        let (range_idx, _) = find_link(self.hyperlink_paragraph(target)?, field_id)?;
++        let range = self.hyperlink_paragraph(target)?.field_ranges[range_idx].clone();
++        self.remove_hyperlink_with_format_native(target, field_id, false)?;
++        if range.start_char_idx >= range.end_char_idx {
++            return Ok(());
++        }
++        let (start, end) = (range.start_char_idx, range.end_char_idx);
++        let mut candidate = self.hyperlink_paragraph(target)?.clone();
++        let style_shape = self
++            .document
++            .doc_info
++            .styles
++            .get(usize::from(candidate.style_id))
++            .and_then(|style| self.document.doc_info.char_shapes.get(usize::from(style.char_shape_id)))
++            .or_else(|| self.document.doc_info.char_shapes.first())
++            .cloned()
++            .ok_or_else(|| invalid("스타일 글자 모양이 없습니다"))?;
++        let mut ids = std::collections::HashMap::new();
++        for old in candidate.char_shape_ids_in_range(start, end) {
++            if ids.contains_key(&old) {
++                continue;
++            }
++            let mut shape = style_shape.clone();
++            shape.raw_data = None;
++            if let Some(base) = self.document.doc_info.char_shapes.get(old as usize) {
++                shape.base_size = base.base_size;
++            }
++            // 글자 스타일 정의의 모양은 직접 서식이 같이 쓰지 않는다(find_or_create_char_shape 와 같다).
++            let definitions: Vec<u32> = self.document.doc_info.styles.iter()
++                .filter(|style| style.style_type == 1)
++                .map(|style| u32::from(style.char_shape_id))
++                .collect();
++            let found = self.document.doc_info.char_shapes.iter().enumerate()
++                .position(|(id, existing)| *existing == shape && !definitions.contains(&(id as u32)));
++            let id = match found {
++                Some(id) => id as u32,
++                None => {
++                    self.document.doc_info.char_shapes.push(shape);
++                    self.document.doc_info.raw_stream_dirty = true;
++                    (self.document.doc_info.char_shapes.len() - 1) as u32
++                }
++            };
++            ids.insert(old, id);
++        }
++        candidate.try_map_char_shape_range(start, end, |id| {
++            ids.get(&id).copied().ok_or_else(|| invalid("링크 글자 모양을 되돌릴 수 없습니다"))
++        })?;
++        self.rebuild_resolved_styles();
++        self.commit_hyperlink_paragraph(target, candidate, field_id)?;
++        Ok(())
++    }
++
+     /// 표시 문자열만 교체한다. 필드 ID·주소·부가 정보와 인접 필드 범위를 보존한다.
+     pub fn replace_hyperlink_text_native(
+         &mut self,
+@@ -513,6 +617,23 @@
+     HwpError::InvalidField(message.into())
+ }
+ 
++/// [Jueony] 한글 2024 가 하이퍼링크 필드에 쓰는 속성(HWP CTRL_HEADER 0x0000A800, 실측 12-14).
++const HANGUL_LINK_PROPERTIES: u32 = 0xA800;
++
++/// [Jueony] 한글 하이퍼링크 Command 로 읽히고 HWP 에 담길 길이인지 본다.
++fn checked_command(command: &str) -> Result<String, HwpError> {
++    let parsed = LinkCommand::parse(command)
++        .ok_or_else(|| invalid("한글 하이퍼링크 명령 형식이 아닙니다"))?;
++    let control = |text: &str| text.chars().any(char::is_control);
++    if control(&parsed.target) || parsed.tooltip.as_deref().is_some_and(control) {
++        return Err(invalid("하이퍼링크 대상에 제어 문자를 쓸 수 없습니다"));
++    }
++    if command.encode_utf16().count() > u16::MAX as usize {
++        return Err(invalid("하이퍼링크 주소가 너무 깁니다"));
++    }
++    Ok(command.to_owned())
++}
++
+ fn find_link(p: &Paragraph, id: u32) -> Result<(usize, usize), HwpError> {
+     p.field_ranges
+         .iter()
+diff --git a/src/model/hyperlink.rs b/src/model/hyperlink.rs
+--- a/src/model/hyperlink.rs
++++ b/src/model/hyperlink.rs
+@@ -37,13 +37,8 @@
+     if authority.is_empty() || authority.starts_with(':') || authority.contains('@') {
+         return Err(invalid());
+     }
+-    let mut command = String::with_capacity(uri.len() + 16);
+-    for c in uri.chars() {
+-        if matches!(c, '\\' | ':' | ';' | '#') {
+-            command.push('\\');
+-        }
+-        command.push(c);
+-    }
++    // [Jueony] 한글 2024 하이퍼링크 창 실측(12-14): 웹 주소는 \ : ; ? # | 를 \ 로 가린다.
++    let mut command = escape_command(uri, WEB_ESCAPES);
+     command.push_str(";1;0;0;");
+     // HWP5 CTRL_HEADER의 command 길이는 u16 UTF-16 code unit 수다.
+     if command.encode_utf16().count() > u16::MAX as usize {
+@@ -53,3 +48,173 @@
+     }
+     Ok(command)
+ }
++
++/// [Jueony] 웹 주소·파일·한글 문서 대상에서 한글 2024 하이퍼링크 창이 가리는 글자.
++pub const WEB_ESCAPES: &[char] = &['\\', ':', ';', '?', '#', '|'];
++/// [Jueony] 전자 우편 주소에서 가리는 글자(한글 2024는 # 를 가리지 않는다).
++pub const MAIL_ESCAPES: &[char] = &['\\', ':', ';', '?', '|'];
++
++/// [Jueony] `text`의 `escapes` 글자 앞에 \ 를 붙인다.
++pub fn escape_command(text: &str, escapes: &[char]) -> String {
++    let mut out = String::with_capacity(text.len() + 8);
++    for c in text.chars() {
++        if escapes.contains(&c) {
++            out.push('\\');
++        }
++        out.push(c);
++    }
++    out
++}
++
++/// [Jueony] 한글 하이퍼링크 Command `대상[|설명];종류;대상 종류;여는 방법;` 을 나눈 것.
++/// 한글 2024 실측(12-14, 개인 자동화 인스턴스): 종류 0 한글 문서(HWPHYPERLINK_TYPE_HWP),
++/// 1 웹 주소(URL), 2 전자 우편(EMAIL), 3 기존 파일(EX), 4 CUSTOM; 대상 종류 0 책갈피,
++/// 1 개요, 2 표, 3 그림, 4 수식, 5 하이퍼링크; 여는 방법 0 현재 탭, 1 새 탭, 2 새 창.
++/// 한글 문서 대상은 `파일?책갈피`(현재 문서는 파일이 비고, 문서의 처음은 책갈피가 빈다).
++/// 설명할 문자열은 가리지 않은 `|` 뒤에 붙고 HWPX 에는 ToolTip 으로도 쓴다.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct LinkCommand {
++    /// 가림을 푼 대상(설명 제외).
++    pub target: String,
++    /// 설명할 문자열(가림을 푼 것).
++    pub tooltip: Option<String>,
++    pub category: u32,
++    pub target_type: u32,
++    pub open: u32,
++}
++
++impl LinkCommand {
++    /// 한글 Command 를 읽는다. 끝의 세 숫자 칸이 없으면 None.
++    pub fn parse(command: &str) -> Option<Self> {
++        // 가리지 않은 ; 와 | 로 나눈다.
++        let mut parts: Vec<String> = vec![String::new()];
++        let mut bar: Option<usize> = None;
++        let mut chars = command.chars();
++        while let Some(c) = chars.next() {
++            match c {
++                '\\' => {
++                    let next = chars.next()?;
++                    parts.last_mut()?.push(next);
++                }
++                ';' => parts.push(String::new()),
++                '|' if parts.len() == 1 && bar.is_none() => bar = Some(parts[0].len()),
++                _ => parts.last_mut()?.push(c),
++            }
++        }
++        // `대상;a;b;c;` 는 마지막 ; 뒤에 빈 칸이 하나 남는다.
++        if parts.len() != 5 || !parts[4].is_empty() {
++            return None;
++        }
++        let number = |text: &str| -> Option<u32> {
++            (!text.is_empty() && text.chars().all(|c| c.is_ascii_digit())).then(|| text.parse().ok())?
++        };
++        let (category, target_type, open) = (number(&parts[1])?, number(&parts[2])?, number(&parts[3])?);
++        let mut target = std::mem::take(&mut parts[0]);
++        let tooltip = bar.map(|at| target.split_off(at));
++        Some(Self { target, tooltip, category, target_type, open })
++    }
++
++    /// 한글 2024 하이퍼링크 창이 만드는 Command. 전자 우편은 설명까지 주소 뒤에 붙여 함께 가린다.
++    pub fn encode(&self) -> String {
++        let mut out = if self.category == 2 {
++            let mut whole = self.target.clone();
++            if let Some(tooltip) = self.tooltip.as_deref().filter(|t| !t.is_empty()) {
++                whole.push('|');
++                whole.push_str(tooltip);
++            }
++            escape_command(&whole, MAIL_ESCAPES)
++        } else if self.category == 0 {
++            // `파일?책갈피`: 사이의 ? 는 가리지 않는다.
++            match self.target.split_once('?') {
++                Some((file, mark)) => format!(
++                    "{}?{}",
++                    escape_command(file, WEB_ESCAPES),
++                    escape_command(mark, WEB_ESCAPES)
++                ),
++                None => escape_command(&self.target, WEB_ESCAPES),
++            }
++        } else {
++            escape_command(&self.target, WEB_ESCAPES)
++        };
++        if self.category != 2 {
++            if let Some(tooltip) = self.tooltip.as_deref().filter(|t| !t.is_empty()) {
++                out.push('|');
++                out.push_str(&escape_command(tooltip, WEB_ESCAPES));
++            }
++        }
++        out.push_str(&format!(";{};{};{};", self.category, self.target_type, self.open));
++        out
++    }
++
++    /// 한글이 HWPX `Path` 로 쓰는 값: 한글 문서는 파일 부분(현재 문서면 없음).
++    pub fn path(&self) -> Option<&str> {
++        if self.category == 0 {
++            let file = self.target.split_once('?').map_or(self.target.as_str(), |(file, _)| file);
++            return (!file.is_empty()).then_some(file);
++        }
++        Some(&self.target)
++    }
++}
++
++/// [Jueony] 한글이 HWPX 에 쓰는 하이퍼링크 매개변수 이름 값(실측 12-14). 범위 밖 숫자는 None.
++pub fn category_name(category: u32) -> Option<&'static str> {
++    ["HWPHYPERLINK_TYPE_HWP", "HWPHYPERLINK_TYPE_URL", "HWPHYPERLINK_TYPE_EMAIL", "HWPHYPERLINK_TYPE_EX", "HWPHYPERLINK_TYPE_CUSTOM"]
++        .get(category as usize)
++        .copied()
++}
++
++pub fn target_type_name(target_type: u32) -> Option<&'static str> {
++    [
++        "HWPHYPERLINK_TARGET_BOOKMARK",
++        "HWPHYPERLINK_TARGET_OUTLINE",
++        "HWPHYPERLINK_TARGET_TABLE",
++        "HWPHYPERLINK_TARGET_FIGURE",
++        "HWPHYPERLINK_TARGET_EQUATION",
++        "HWPHYPERLINK_TARGET_HYPERLINK",
++    ]
++    .get(target_type as usize)
++    .copied()
++}
++
++pub fn open_name(open: u32) -> Option<&'static str> {
++    ["HWPHYPERLINK_JUMP_CURRENTTAB", "HWPHYPERLINK_JUMP_NEWTAB", "HWPHYPERLINK_JUMP_NEWWINDOW"]
++        .get(open as usize)
++        .copied()
++}
++
++#[cfg(test)]
++mod jueony_tests {
++    use super::*;
++
++    /// 한글 2024 하이퍼링크 창이 만든 Command 들(12-14 실측)을 읽고 같게 다시 쓴다.
++    #[test]
++    fn hangul_commands_read_and_write_back_the_same() {
++        for (command, target, tooltip, numbers) in [
++            ("http\\://www.example.com|설명말;1;0;0;", "http://www.example.com", Some("설명말"), (1, 0, 0)),
++            ("https\\://example.com/a\\?b=1\\#c\\;d\\|e;1;0;0;", "https://example.com/a?b=1#c;d|e", None, (1, 0, 0)),
++            ("mailto\\:a@example.com\\?subject=제목 말\\;#\\:;2;0;0;", "mailto:a@example.com?subject=제목 말;#:", None, (2, 0, 0)),
++            ("mailto\\:b@example.com;2;0;0;", "mailto:b@example.com", None, (2, 0, 0)),
++            ("?책1;0;0;0;", "?책1", None, (0, 0, 0)),
++            (";0;0;0;", "", None, (0, 0, 0)),
++            ("C\\:\\\\a\\\\t.hwp?책1;0;0;2;", "C:\\a\\t.hwp?책1", None, (0, 0, 2)),
++            ("C\\:\\\\a\\\\t.txt;3;0;0;", "C:\\a\\t.txt", None, (3, 0, 0)),
++        ] {
++            let parsed = LinkCommand::parse(command).unwrap_or_else(|| panic!("{command}"));
++            assert_eq!(parsed.target, target, "{command}");
++            assert_eq!(parsed.tooltip.as_deref(), tooltip, "{command}");
++            assert_eq!((parsed.category, parsed.target_type, parsed.open), numbers, "{command}");
++            assert_eq!(parsed.encode(), command);
++        }
++        assert_eq!(web_command("https://example.com/a?b=1#c;d|e").unwrap(), "https\\://example.com/a\\?b=1\\#c\\;d\\|e;1;0;0;");
++        assert!(LinkCommand::parse("https://example.com").is_none());
++        assert!(LinkCommand::parse("x;1;0;").is_none());
++        assert!(LinkCommand::parse("x;a;0;0;").is_none());
++        // 설명이 붙은 전자 우편: 한글은 설명을 주소 뒤에 \| 로 붙여 가린다.
++        let mail = LinkCommand { target: "mailto:c@example.com?subject=s|".into(), tooltip: Some("설명;|:".into()), category: 2, target_type: 0, open: 0 };
++        assert_eq!(mail.encode(), "mailto\\:c@example.com\\?subject=s\\|\\|설명\\;\\|\\:;2;0;0;");
++        assert_eq!(LinkCommand::parse(";0;0;0;").unwrap().path(), None);
++        assert_eq!(LinkCommand::parse("C\\:\\\\a\\\\t.hwp?책1;0;0;2;").unwrap().path(), Some("C:\\a\\t.hwp"));
++        assert_eq!(category_name(3), Some("HWPHYPERLINK_TYPE_EX"));
++        assert_eq!(category_name(5), None);
++    }
++}
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -2752,6 +2752,36 @@
+     if field.command.is_empty() {
+         return None;
+     }
++    // [Jueony] 한글 2024 는 HWP 에 Command 만 두고 HWPX 로 저장할 때 Path·Category·TargetType·
++    // DocOpenType·ToolTip 을 Command 에서 만든다(12-14 실측). 범위 밖 숫자의 이름은 빠진다.
++    if field.field_type == crate::model::control::FieldType::Hyperlink {
++        if let Some(link) = crate::model::hyperlink::LinkCommand::parse(&field.command) {
++            use crate::model::hyperlink::{category_name, open_name, target_type_name};
++            let string = |name: &str, value: &str| {
++                format!(r#"<hp:stringParam name="{}">{}</hp:stringParam>"#, name, xml_escape(value))
++            };
++            let mut items = vec![
++                r#"<hp:integerParam name="Prop">0</hp:integerParam>"#.to_string(),
++                string("Command", &field.command),
++            ];
++            if let Some(path) = link.path() {
++                items.push(string("Path", path));
++            }
++            for (name, value) in [
++                ("Category", category_name(link.category)),
++                ("TargetType", target_type_name(link.target_type)),
++                ("DocOpenType", open_name(link.open)),
++            ] {
++                if let Some(value) = value {
++                    items.push(string(name, value));
++                }
++            }
++            if let Some(tooltip) = link.tooltip.as_deref().filter(|tooltip| !tooltip.is_empty() && link.category != 2) {
++                items.push(string("ToolTip", tooltip));
++            }
++            return Some(format!(r#"<hp:parameters cnt="{}" name="">{}</hp:parameters>"#, items.len(), items.concat()));
++        }
++    }
+     // HWP5 stores these three strings in a single command. HWPX exposes
+     // them separately in addition to the command (tac-img-02.hwp/.hwpx).
+     if field.field_type == crate::model::control::FieldType::Formula {

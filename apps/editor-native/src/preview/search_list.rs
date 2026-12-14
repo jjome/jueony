@@ -1015,6 +1015,11 @@ impl Preview {
         Some((uri, start))
     }
 
+    /// The body bookmarks' names, for 하이퍼링크's 한글 문서 list.
+    pub(crate) fn body_bookmark_names(&self) -> Vec<String> {
+        self.editor.body_bookmarks(self.version).map(|marks| marks.into_iter().map(|mark| mark.name).collect()).unwrap_or_default()
+    }
+
     /// Where the body bookmark `name` stands, for a link to it.
     pub(crate) fn body_bookmark_story_position(&self, name: &str) -> Option<jueony_editor_native::StoryPosition> {
         let bookmarks = self.editor.body_bookmarks(self.version).ok()?;

@@ -1,5 +1,5 @@
 //! Hangul 2024's 메일 머지 필드 넣기 (Ctrl+K,M) and 메일 머지 만들기 (Alt+M) dialogs, laid out
-//! from Hangul's own. Jueony makes a field by name (Hangul's 필드 만들기 tab) and merges from the
+//! from Hangul's own. Jueony puts in a field from the 주소록 list or by name (Hangul's two tabs) and merges from the
 //! Windows address book, a Hangul data file, a CSV file or a DBF table onto the printer, the
 //! screen, a file or mail. 인쇄 설정 opens Jueony's 인쇄 dialog and keeps its choice for 프린터.
 //! Outlook 주소록 reads classic Outlook's 연락처 where it is installed; 필드 위치에 반영 is
@@ -69,38 +69,97 @@ pub(crate) fn run<T>(owner: HWND, title: &str, layout: &'static Layout, state: &
 
 const NAME: u16 = 2301;
 const NAMES: u16 = 2302;
+const ADDRESS: u16 = 2303;
 
-static FIELD_LAYOUT: Layout = Layout { width: 447, height: 351, controls: &FIELD_CONTROLS, decor: &[] };
+/// Hangul 2024's two tabs (12-15): 주소록 필드 선택하기 lists the address book's fields, 필드 만들기
+/// takes a name or number. Controls by tab, as `show_tab` shows them (labels included).
+const TAB_LABELS: [&str; 2] = ["주소록 필드 선택하기", "필드 만들기"];
+const ADDRESS_HINT: u16 = 2304;
+const NAME_HINT: u16 = 2305;
+const TAB_CONTROLS: [&[u16]; 2] = [&[ADDRESS_HINT, ADDRESS], &[NAME_HINT, NAME, NAMES]];
 
-static FIELD_CONTROLS: [Control; 5] = [
+// Hangul's window is 449 x 382 with its title bar; these are client pixels.
+static FIELD_LAYOUT: Layout = Layout {
+    width: 447,
+    height: 351,
+    controls: &FIELD_CONTROLS,
+    decor: &[hd::Decor::Tabs { x: 25, y: 19, labels: &TAB_LABELS }, hd::Decor::Frame([15, 40, 328, 295])],
+};
+
+static FIELD_CONTROLS: [Control; 7] = [
     c(OK, Kind::DefaultButton, [355, 11, 80, 28], "넣기(&D)"),
     c(CANCEL, Kind::Button, [355, 45, 80, 28], "취소"),
-    c(0, Kind::Label, [32, 60, 200, 24], "필드 번호나 이름을 입력하세요."),
+    c(ADDRESS_HINT, Kind::Label, [32, 60, 200, 24], "필드 이름을 선택하세요."),
+    c(ADDRESS, Kind::List, [29, 87, 300, 228], ""),
+    c(NAME_HINT, Kind::Label, [32, 60, 200, 24], "필드 번호나 이름을 입력하세요."),
     field(NAME, [37, 93, 285, 18], ""),
     c(NAMES, Kind::List, [29, 117, 300, 198], ""),
 ];
 
+/// The tab Hangul last used; the window opens on it (주소록 필드 선택하기 at first).
+static LAST_TAB: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 struct FieldState {
     existing: Vec<String>,
-    /// 고치기: the field's own name, filled in at the start.
+    /// 주소록 필드 선택하기: each label and the command Hangul stores for it.
+    address: Vec<(&'static str, String)>,
+    tab: std::cell::Cell<usize>,
+    /// The 주소록 row first chosen.
+    row: usize,
+    /// 고치기 on a 필드 만들기 field: its name, filled in at the start.
     initial: String,
     chosen: RefCell<Option<String>>,
 }
 
-/// 메일 머지 필드 넣기: a field name, typed or picked from the fields the document already has.
-pub(crate) fn field_name(owner: HWND, existing: Vec<String>) -> Option<String> {
-    let state = FieldState { existing, initial: String::new(), chosen: RefCell::new(None) };
+/// Where 메일 머지 필드 넣기 opens: (tab, 주소록 row, name for 필드 만들기). Hangul 2024 opens on the tab
+/// last used, for 고치기 too (12-15); 고치기 fills 필드 만들기 with the field's name (an 주소록 field's
+/// label) and chooses an 주소록 field's own row (12-14).
+pub(crate) fn field_start(address: &[(&str, String)], command: Option<&str>, last_tab: usize) -> (usize, usize, String) {
+    let tab = last_tab.min(1);
+    match command {
+        None => (tab, 0, String::new()),
+        Some(command) => {
+            let row = address.iter().position(|(_, stored)| stored.lines().eq(command.lines())).unwrap_or(0);
+            (tab, row, command.lines().next().unwrap_or("").trim().to_owned())
+        }
+    }
+}
+
+/// Names made on 필드 만들기, the latest first. Hangul 2024 lists the names made before there
+/// (12-15: the last one chosen); Jueony keeps them while it runs, before the document's own.
+static MADE_NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The 필드 만들기 list: `made` (the latest first), then the document's field names, each once.
+pub(crate) fn made_list(made: &[String], existing: &[String]) -> Vec<String> {
+    let mut shown: Vec<String> = Vec::new();
+    for name in made.iter().chain(existing) {
+        if !shown.contains(name) {
+            shown.push(name.clone());
+        }
+    }
+    shown
+}
+
+fn open_field_dialog(owner: HWND, existing: Vec<String>, command: Option<&str>) -> Option<String> {
+    let made = MADE_NAMES.lock().map(|names| names.clone()).unwrap_or_default();
+    let existing = made_list(&made, &existing);
+    let address = jueony_editor_native::mail_merge_address_fields();
+    let (tab, row, initial) = field_start(&address, command, LAST_TAB.load(std::sync::atomic::Ordering::Relaxed));
+    let state = FieldState { existing, address, tab: std::cell::Cell::new(tab), row, initial, chosen: RefCell::new(None) };
     run(owner, "메일 머지 필드 넣기", &FIELD_LAYOUT, &state, field_proc);
     state.chosen.take()
 }
 
-/// 고치기 on a 메일 머지 표시: Hangul 2024 (12-14) opens the same 메일 머지 필드 넣기 window with 넣기;
-/// here it starts with the field's name (its first line, for an 주소록 field Hangul names by two).
+/// 메일 머지 필드 넣기: the command of the field to put in: an 주소록 field's (its label, a line
+/// break and its address book property) or a name typed or picked on 필드 만들기.
+pub(crate) fn field_name(owner: HWND, existing: Vec<String>) -> Option<String> {
+    open_field_dialog(owner, existing, None)
+}
+
+/// 고치기 on a 메일 머지 표시: Hangul 2024 (12-14) opens the same 메일 머지 필드 넣기 window with 넣기,
+/// on the field's own tab and entry.
 pub(crate) fn edit_field_name(owner: HWND, existing: Vec<String>, current: &str) -> Option<String> {
-    let initial = current.lines().next().unwrap_or("").trim().to_owned();
-    let state = FieldState { existing, initial, chosen: RefCell::new(None) };
-    run(owner, "메일 머지 필드 넣기", &FIELD_LAYOUT, &state, field_proc);
-    state.chosen.take()
+    open_field_dialog(owner, existing, Some(current))
 }
 
 fn list_text(window: HWND, index: usize) -> Option<String> {
@@ -111,24 +170,66 @@ fn list_text(window: HWND, index: usize) -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..length]))
 }
 
+fn list_selection(window: HWND, id: u16) -> Option<usize> {
+    let list = unsafe { GetDlgItem(Some(window), i32::from(id)) }.ok()?;
+    usize::try_from(unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0).ok()
+}
+
+fn add_rows(window: HWND, id: u16, rows: impl Iterator<Item = String>) {
+    let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { return };
+    for row in rows {
+        let wide: Vec<u16> = row.encode_utf16().chain([0]).collect();
+        unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) };
+    }
+}
+
+fn show_tab(window: HWND, tab: usize) {
+    for (index, ids) in TAB_CONTROLS.iter().enumerate() {
+        for id in *ids {
+            show(window, *id, index == tab);
+        }
+    }
+}
+
+/// 넣기 is on while the tab has something to put in.
+fn refresh_field(window: HWND, state: &FieldState) {
+    let ready = match state.tab.get() {
+        0 => list_selection(window, ADDRESS).is_some_and(|row| row < state.address.len()),
+        _ => crate::mail_merge_data::valid_field_name(&text(window, NAME)),
+    };
+    enable(window, OK, ready);
+}
+
+/// The command 넣기 puts in from the shown tab.
+fn field_choice(window: HWND, state: &FieldState) -> Option<String> {
+    match state.tab.get() {
+        0 => list_selection(window, ADDRESS).and_then(|row| state.address.get(row)).map(|(_, command)| command.clone()),
+        _ => Some(text(window, NAME)).filter(|name| crate::mail_merge_data::valid_field_name(name)),
+    }
+}
+
 unsafe extern "system" fn field_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
     if message == WM_INITDIALOG {
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &FIELD_LAYOUT);
-        if let (Some(state), Ok(list)) = (field_state(window), unsafe { GetDlgItem(Some(window), i32::from(NAMES)) }) {
+        if let Some(state) = field_state(window) {
             let mut shown: Vec<&String> = Vec::new();
             for name in &state.existing {
                 if !shown.contains(&name) {
                     shown.push(name);
-                    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-                    unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) };
                 }
             }
+            add_rows(window, NAMES, shown.into_iter().cloned());
+            add_rows(window, ADDRESS, state.address.iter().map(|(label, _)| (*label).to_owned()));
+            if let Ok(list) = unsafe { GetDlgItem(Some(window), i32::from(ADDRESS)) } {
+                unsafe { SendMessageW(list, windows::Win32::UI::WindowsAndMessaging::LB_SETCURSEL, Some(WPARAM(state.row)), None) };
+            }
+            set_text(window, NAME, &state.initial);
+            hd::set_active_tab(window, state.tab.get());
+            show_tab(window, state.tab.get());
+            refresh_field(window, state);
         }
-        let initial = field_state(window).map(|state| state.initial.clone()).unwrap_or_default();
-        set_text(window, NAME, &initial);
-        enable(window, OK, crate::mail_merge_data::valid_field_name(&initial));
         return 0;
     }
     let Some(state) = field_state(window) else { return 0 };
@@ -139,6 +240,16 @@ unsafe extern "system" fn field_proc(window: HWND, message: u32, word: WPARAM, p
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
+    if message == windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN {
+        let (x, y) = ((parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32);
+        if let Some(tab) = hd::tab_at(window, x, y).filter(|&tab| tab != state.tab.get()) {
+            state.tab.set(tab);
+            hd::set_active_tab(window, tab);
+            show_tab(window, tab);
+            refresh_field(window, state);
+        }
+        return 1;
+    }
     if message != WM_COMMAND {
         return 0;
     }
@@ -146,22 +257,25 @@ unsafe extern "system" fn field_proc(window: HWND, message: u32, word: WPARAM, p
         (CANCEL, 0) => {
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
         }
-        (OK, 0) | (NAMES, LIST_DOUBLE) => {
-            let name = text(window, NAME);
-            if crate::mail_merge_data::valid_field_name(&name) {
-                *state.chosen.borrow_mut() = Some(name);
+        (OK, 0) | (NAMES | ADDRESS, LIST_DOUBLE) => {
+            if let Some(command) = field_choice(window, state) {
+                LAST_TAB.store(state.tab.get(), std::sync::atomic::Ordering::Relaxed);
+                if state.tab.get() == 1 {
+                    if let Ok(mut names) = MADE_NAMES.lock() {
+                        names.retain(|name| *name != command);
+                        names.insert(0, command.clone());
+                    }
+                }
+                *state.chosen.borrow_mut() = Some(command);
                 let _ = unsafe { EndDialog(window, OK as isize) };
             }
         }
         (NAMES, LIST_CHANGED) => {
-            let list = unsafe { GetDlgItem(Some(window), i32::from(NAMES)) };
-            if let Some(index) = list.ok().and_then(|list| usize::try_from(unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0).ok()) {
-                if let Some(name) = list_text(window, index) {
-                    set_text(window, NAME, &name);
-                }
+            if let Some(name) = list_selection(window, NAMES).and_then(|index| list_text(window, index)) {
+                set_text(window, NAME, &name);
             }
         }
-        (NAME, EDIT_CHANGED) => enable(window, OK, crate::mail_merge_data::valid_field_name(&text(window, NAME))),
+        (ADDRESS, LIST_CHANGED) | (NAME, EDIT_CHANGED) => refresh_field(window, state),
         _ => return 0,
     }
     1
@@ -517,4 +631,45 @@ unsafe extern "system" fn make_proc(window: HWND, message: u32, word: WPARAM, pa
         _ => return 0,
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hangul 2024's 주소록 필드 선택하기 list with no data chosen (12-15): 25 address book fields.
+    #[test]
+    fn the_address_tab_lists_hanguls_fields() {
+        let address = jueony_editor_native::mail_merge_address_fields();
+        assert_eq!(address.len(), 25);
+        assert_eq!(address[0].0, "표시");
+        assert_eq!(address[2], ("이름", "이름\nGIVEN_NAME".to_owned()));
+        assert_eq!(address[24].0, "회사_우편 번호");
+        assert!(address.iter().all(|(label, command)| command.lines().next() == Some(*label)));
+    }
+
+    /// The window opens on the tab last used, 고치기 too (Hangul 2024, 12-15: an 주소록 field `이름`
+    /// opened on 필드 만들기 with 이름 typed after that tab was used); 고치기 chooses an 주소록 field's
+    /// row (Hangul's HWP may keep `\r\n`) and fills 필드 만들기 with the field's name.
+    #[test]
+    fn the_window_opens_on_the_last_tab_with_the_fields_name_and_row() {
+        let address = jueony_editor_native::mail_merge_address_fields();
+        assert_eq!(field_start(&address, Some("이름\nGIVEN_NAME"), 0), (0, 2, "이름".to_owned()));
+        assert_eq!(field_start(&address, Some("이름\r\nGIVEN_NAME"), 1), (1, 2, "이름".to_owned()));
+        assert_eq!(field_start(&address, Some("성명"), 1), (1, 0, "성명".to_owned()));
+        assert_eq!(field_start(&address, Some("이름\nNOT_A_FIELD"), 0), (0, 0, "이름".to_owned()));
+        assert_eq!(field_start(&address, None, 0), (0, 0, String::new()));
+        assert_eq!(field_start(&address, None, 1), (1, 0, String::new()));
+        assert_eq!(FIELD_LAYOUT.decor.len(), 2);
+        assert!(matches!(FIELD_LAYOUT.decor[0], hd::Decor::Tabs { labels: ["주소록 필드 선택하기", "필드 만들기"], .. }));
+    }
+
+    /// Hangul's 필드 만들기 list showed the names made before, the latest first (12-15).
+    #[test]
+    fn the_made_names_come_first_and_once() {
+        let made = vec!["abc".to_owned(), "city".to_owned()];
+        let existing = vec!["이름".to_owned(), "abc".to_owned(), "이름".to_owned()];
+        assert_eq!(made_list(&made, &existing), ["abc", "city", "이름"]);
+        assert!(made_list(&[], &[]).is_empty());
+    }
 }

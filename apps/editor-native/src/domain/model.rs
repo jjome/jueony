@@ -728,6 +728,16 @@ pub enum TableDateStep {
     Years(i32),
 }
 
+/// A cell's 계산식 as its calculation field stores it (Hangul 2024's 계산식 window): the formula
+/// (`=SUM(LEFT)`), the stored format (`%.2f,`, a trailing comma for 세 자리마다 쉼표) and the value
+/// it shows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CellFormula {
+    pub formula: String,
+    pub format: String,
+    pub value: String,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TablePrecision {
     Integer,

@@ -695,6 +695,9 @@ pub(crate) enum MenuCommand {
     /// 개체 묶기 (G) and 개체 풀기 (U) on 개체 선택's chosen objects.
     GroupObjects = 2662,
     UngroupObjects = 2663,
+    /// 계산식 (표 > 계산식, Ctrl+N,F): Hangul 2024's 계산식 window for the caret cell, which also
+    /// opens on 고치기 in a cell holding a 계산식.
+    TableFormula = 2820,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -915,6 +918,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TableCellPadding, w!("셀 안 여백…")),
         (MenuCommand::TableOuterMargin, w!("표 바깥 여백…")),
         (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
+        (MenuCommand::TableFormula, w!("계산식(&F)...\tCtrl+N,F")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
         (MenuCommand::EditStoredTableFormula, w!("저장 수식과 표시 형식 편집…")),
         (MenuCommand::InsertThousandsSeparators, w!("자릿점 넣기")),
@@ -1443,6 +1447,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::FillTableFormulaValues.set_available(menu, formula_fill_available);
     let calculation_available = has_calculation_target && allows_edit;
     MenuCommand::CalculateTableCell.set_available(menu, calculation_available);
+    MenuCommand::TableFormula.set_available(menu, allows_edit && preview.is_some_and(|preview| preview.caret_cell_formula().is_some()));
     MenuCommand::EditStoredTableFormula.set_available(menu, calculation_available);
     MenuCommand::SaveHwpSumCopy.set_available(menu, calculation_available && preview.is_some_and(|preview| {
         preview.preferred_format() == jueony_editor_native::DocumentFormat::Hwp

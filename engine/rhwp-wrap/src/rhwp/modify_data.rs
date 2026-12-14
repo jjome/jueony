@@ -24,7 +24,7 @@ use ::rhwp::model::paragraph::{LineSeg, Paragraph};
 use ::rhwp::DocumentCore;
 
 use super::field_input::{hangul_field, valid_field_input};
-use super::mail_merge::valid_field_name;
+use super::mail_merge::{merge_name, valid_merge_command};
 use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use super::{body_paragraph, EngineDocument};
 use crate::{BodyParagraph, EditDocumentError, FieldInput, ModifyData};
@@ -51,7 +51,7 @@ fn valid(data: &ModifyData) -> bool {
         ModifyData::IndexMark { first, second } => !first.trim().is_empty() && plain(first, 256) && plain(second, 256),
         ModifyData::HiddenComment { text } => text.split('\n').all(|line| plain(line, 4096)),
         ModifyData::Field { field, .. } => !matches!(field, FieldInput::ClickHere { .. }) && valid_field_input(field),
-        ModifyData::MailMerge { name } => valid_field_name(name) && name.trim() == name,
+        ModifyData::MailMerge { name } => valid_merge_command(name),
         ModifyData::DateText { text } => !text.is_empty() && plain(text, 256),
         ModifyData::CrossReference { kind, content, target, shown } => {
             *kind == BOOKMARK_REFERENCE && matches!(content, 0 | 1 | 3) && !target.trim().is_empty() && target.trim() == target
@@ -218,7 +218,8 @@ fn rewrite_field(field: &mut Field, data: &ModifyData) -> Result<(), EditDocumen
             field.properties = (field.properties & !1) | u32::from(*editable);
         }
         ModifyData::MailMerge { name } => {
-            // A name typed on 필드 만들기 is Hangul's USER_DEFINE field; the HWP keeps only the name.
+            // A name typed on 필드 만들기 is Hangul's USER_DEFINE field, a field from the 주소록 list its
+            // WAB field; the HWP keeps only the command.
             let mut parameters = super::mail_merge::hangul_parameters(name);
             if field.parameters.items.is_empty() {
                 parameters.items.clear();
@@ -423,7 +424,7 @@ impl EngineDocument {
         let shown_now = field_text(paragraph, control).ok_or(InvalidRange)?;
         let shown = match data {
             ModifyData::Field { field, .. } => shown_text(field).to_owned(),
-            ModifyData::MailMerge { name } => merge_text(name),
+            ModifyData::MailMerge { name } => merge_text(merge_name(name)),
             ModifyData::CrossReference { shown, .. } => shown.clone(),
             _ => return Err(InvalidRange),
         };
@@ -761,7 +762,8 @@ mod tests {
             let (kind, merge) = target(&document, 5, "머지 ".len());
             assert_eq!(kind, ModifyKind::MailMerge, "{label}");
             let Some(ModifyData::MailMerge { name }) = document.modify_data(body(5), merge) else { panic!("{label}") };
-            assert!(name.starts_with("이름"), "{label} {name:?}");
+            // Hangul's 주소록 field: its label, a line break and the address book property.
+            assert_eq!(name.lines().collect::<Vec<_>>(), ["이름", "GIVEN_NAME"], "{label} {name:?}");
             // From after a field Hangul opens nothing, and nothing from the next paragraph either.
             let end = |paragraph: usize| document.paragraph_text(body(paragraph)).unwrap().len();
             assert_eq!(document.modify_target(TextPosition { paragraph: body(0), byte: end(0) }), None, "{label}");
@@ -812,6 +814,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 메일 머지 필드 넣기 opened by 고치기 on Hangul's 주소록 field (12-15): another 주소록 field keeps
+    /// it a WAB field showing the new label; a typed name makes it a 필드 만들기 field.
+    #[test]
+    fn modify_changes_an_address_book_field_to_another_or_to_a_made_field() {
+        let mut document = open_document(FIELDS_HWPX).unwrap();
+        let (_, merge) = target(&document, 5, "머지 ".len());
+        for (data, text) in [
+            (ModifyData::MailMerge { name: "성\nSURNAME".into() }, "머지 {{성}} 끝"),
+            (ModifyData::MailMerge { name: "직접".into() }, "머지 {{직접}} 끝"),
+            (ModifyData::MailMerge { name: "회사_전화\nBUSINESS_TELEPHONE_NUMBER".into() }, "머지 {{회사_전화}} 끝"),
+        ] {
+            assert!(document.set_modify_data(body(5), merge, &data).unwrap(), "{data:?}");
+            assert_eq!(document.paragraph_text(body(5)).unwrap(), text);
+            for format in saved_formats("hwpx") {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.paragraph_text(body(5)).unwrap(), text, "{format:?}");
+                let Some(ModifyData::MailMerge { name }) = reopened.modify_data(body(5), merge) else { panic!("{format:?}") };
+                let ModifyData::MailMerge { name: wanted } = &data else { unreachable!() };
+                assert_eq!(name.lines().collect::<Vec<_>>(), wanted.lines().collect::<Vec<_>>(), "{format:?}");
+            }
+        }
+        // Not one of the list's own pairs.
+        assert!(document.set_modify_data(body(5), merge, &ModifyData::MailMerge { name: "성\nGIVEN_NAME".into() }).is_err());
     }
 
     /// The 날짜/시간 window's 문자열로 넣기 on a date code: the code goes and its date stays as text

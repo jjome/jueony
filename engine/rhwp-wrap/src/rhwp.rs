@@ -97,6 +97,7 @@ mod cell_fill;
 mod table_picture_fill;
 mod mail_merge;
 mod table_formula_at;
+pub(crate) mod cell_formula;
 mod table_in_cell;
 #[cfg(test)]
 mod new_table_cell_shapes_tests;
@@ -107,7 +108,7 @@ mod ole_edit;
 pub use ole_object::BodyOleObject;
 mod document_summary;
 pub use document_summary::DocumentSummary;
-pub use mail_merge::MailMergeField;
+pub use mail_merge::{MailMergeField, ADDRESS_BOOK_FIELDS as MAIL_MERGE_ADDRESS_FIELDS, address_book_command as mail_merge_address_command};
 mod field_input;
 pub use field_input::{FieldInput, LocalMoment, date_code_text};
 mod contents_marks;

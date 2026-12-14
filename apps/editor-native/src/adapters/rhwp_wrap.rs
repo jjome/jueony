@@ -1895,6 +1895,15 @@ impl DocumentEngine for RhwpWrap {
         document.insert_table_formula_at(at, formula, value, format).map_err(edit_error)
     }
 
+    fn cell_formula(&self, document: &Document, at: CellParagraph) -> Option<crate::model::CellFormula> {
+        document.cell_formula(engine_cell(at)).map(|found| crate::model::CellFormula { formula: found.formula, format: found.format, value: found.value })
+    }
+
+    fn set_cell_formula(&self, document: &mut Document, at: crate::CellTextPosition, formula: &str, format: &str) -> Result<(), DocumentError> {
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.set_cell_formula(at, formula, format).map(|_| ()).map_err(edit_error)
+    }
+
     fn insert_table_in_cell(
         &self, document: &mut Document, at: crate::CellTextPosition, rows: u16, columns: u16,
     ) -> Result<CellParagraph, DocumentError> {

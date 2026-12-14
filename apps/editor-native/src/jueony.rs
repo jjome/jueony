@@ -2774,6 +2774,21 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.insert_table_formula_at(version, at, formula, value, precision, group_thousands)
     }
 
+    /// 계산식 (표 > 계산식, 고치기): the one calculation field of a cell paragraph, filling the cell
+    /// or among its text.
+    pub fn cell_formula(&self, version: DocumentVersion, at: crate::CellParagraph) -> Result<Option<crate::model::CellFormula>, DocumentError> {
+        self.host.cell_formula(version, at)
+    }
+
+    /// 계산식's 설정, as one edit: the cell's own calculation field takes `formula` and the stored
+    /// `format` (one of [`crate::formula_formats`], `,` after it for 세 자리마다 쉼표), or a new field
+    /// goes in at `at` in a cell without one, keeping its text. The engine calculates the value.
+    pub fn set_cell_formula(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, formula: &str, format: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_cell_formula(version, at, formula, format)
+    }
+
     /// 표 안에 표 만들기 (Ctrl+N,T in a cell): a `rows` × `columns` table in the cell paragraph of
     /// `at`, split at the caret as Hangul does, as one edit. Returns the new version and the cell
     /// paragraph whose only control is the new table.

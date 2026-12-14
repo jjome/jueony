@@ -80,19 +80,70 @@ pub(crate) fn valid_field_name(name: &str) -> bool {
     !name.is_empty() && name.chars().count() <= 64 && !name.chars().any(|ch| ch.is_control() || ch == '{' || ch == '}')
 }
 
-/// The parameters Hangul writes in HWPX for a field from 필드 만들기; HWP keeps only the name.
-pub(super) fn hangul_parameters(name: &str) -> ParameterList {
+/// Hangul 2024's 주소록 필드 선택하기 list, in its order (12-15, its 메일 머지 필드 넣기 window with no
+/// data chosen): each field's label and the Windows address book property Hangul stores for it. Every
+/// property was read from a field Hangul 2024 put in, except 애칭's (`NICKNAME`, by its pattern).
+pub const ADDRESS_BOOK_FIELDS: [(&str, &str); 25] = [
+    ("표시", "DISPLAY_NAME"), ("성", "SURNAME"), ("이름", "GIVEN_NAME"), ("애칭", "NICKNAME"), ("직함", "TITLE"),
+    ("회사", "COMPANY_NAME"), ("부서", "DEPARTMENT_NAME"), ("배우자", "SPOUSE_NAME"), ("휴대폰", "MOBILE_TELEPHONE_NUMBER"),
+    ("호출기", "PAGER_TELEPHONE_NUMBER"), ("전자 우편", "EMAIL_ADDRESS"), ("집_국가/지역", "HOME_ADDRESS_COUNTRY"),
+    ("집_시/도", "HOME_ADDRESS_STATE_OR_PROVINCE"), ("집_구/군/시", "HOME_ADDRESS_CITY"), ("집_주소", "HOME_ADDRESS_STREET"),
+    ("집_전화", "HOME_TELEPHONE_NUMBER"), ("집_팩스", "HOME_FAX_NUMBER"), ("집_우편 번호", "HOME_ADDRESS_POSTAL_CODE"),
+    ("회사_국가/지역", "BUSINESS_ADDRESS_COUNTRY"), ("회사_시/도", "BUSINESS_ADDRESS_STATE_OR_PROVINCE"),
+    ("회사_구/군/시", "BUSINESS_ADDRESS_CITY"), ("회사_주소", "BUSINESS_ADDRESS_STREET"), ("회사_전화", "BUSINESS_TELEPHONE_NUMBER"),
+    ("회사_팩스", "BUSINESS_FAX_NUMBER"), ("회사_우편 번호", "BUSINESS_ADDRESS_POSTAL_CODE"),
+];
+
+/// The command Hangul stores for the 주소록 field labelled `label`: the label, a line break and
+/// its address book property.
+pub fn address_book_command(label: &str) -> Option<String> {
+    ADDRESS_BOOK_FIELDS.iter().find(|(shown, _)| !shown.is_empty() && *shown == label).map(|(shown, key)| format!("{shown}\n{key}"))
+}
+
+/// The 주소록 field a command names.
+fn address_book_field(command: &str) -> Option<(&'static str, &'static str)> {
+    let (label, key) = command.split_once('\n')?;
+    let (label, key) = (label.trim_end_matches('\r'), key.trim_end_matches('\r'));
+    ADDRESS_BOOK_FIELDS.iter().copied().find(|(shown, property)| !shown.is_empty() && *shown == label && *property == key)
+}
+
+/// A command 메일 머지 필드 넣기 writes: a name from 필드 만들기, or an 주소록 field's command.
+pub(crate) fn valid_merge_command(command: &str) -> bool {
+    address_book_field(command).is_some() || (valid_field_name(command) && command.trim() == command)
+}
+
+/// The name a mail merge field goes by and shows: its command's first line (an 주소록 field's label).
+pub(crate) fn merge_name(command: &str) -> &str {
+    command.split('\n').next().unwrap_or(command).trim_end_matches('\r')
+}
+
+/// The parameters Hangul writes in HWPX for a field from 필드 만들기 (USER_DEFINE) or from the
+/// 주소록 list (WAB); HWP keeps only the command.
+pub(super) fn hangul_parameters(command: &str) -> ParameterList {
     let text = |key: &str, value: &str| Parameter::String { name: Some(key.to_owned()), value: value.to_owned(), preserve_space: false };
-    ParameterList {
-        name: Some(String::new()),
-        items: vec![
-            Parameter::Boolean { name: Some("Fiexde".to_owned()), value: true, lexical: Some("1".to_owned()) },
-            Parameter::Integer { name: Some("Prop".to_owned()), value: 8 },
-            text("Command", name),
-            text("FieldType", "USER_DEFINE"),
-            text("FieldValue", name),
-        ],
+    let mut items = vec![
+        Parameter::Boolean { name: Some("Fiexde".to_owned()), value: true, lexical: Some("1".to_owned()) },
+        Parameter::Integer { name: Some("Prop".to_owned()), value: 8 },
+        text("Command", command),
+    ];
+    match address_book_field(command) {
+        Some((label, key)) => {
+            items.extend([text("FieldType", "WAB"), text("FieldValue", key)]);
+            let shorter = address_value_ex(label);
+            if !shorter.is_empty() {
+                items.push(text("FieldValueEx", &shorter));
+            }
+        }
+        None => items.extend([text("FieldType", "USER_DEFINE"), text("FieldValue", command)]),
     }
+    ParameterList { name: Some(String::new()), items }
+}
+
+/// Hangul's `FieldValueEx` for an 주소록 field: its label without the last character, as Hangul
+/// 2024 wrote it (12-15: 이름 → 이, 회사_우편 번호 → 회사_우편 번); 성 has none.
+fn address_value_ex(label: &str) -> String {
+    let count = label.chars().count();
+    label.chars().take(count.saturating_sub(1)).collect()
 }
 
 impl EngineDocument {
@@ -100,7 +151,7 @@ impl EngineDocument {
     /// field reports the body paragraph holding its table.
     pub(crate) fn mail_merge_fields(&self) -> Vec<MailMergeField> {
         self.found_mail_merge_fields().into_iter()
-            .map(|found| MailMergeField { paragraph: found.home.host(), name: found.name, shown: found.shown })
+            .map(|found| MailMergeField { paragraph: found.home.host(), name: merge_name(&found.name).to_owned(), shown: found.shown })
             .collect()
     }
 
@@ -127,11 +178,11 @@ impl EngineDocument {
     /// [`Self::insert_mail_merge_field`] does in the body; returns the caret after it.
     pub(crate) fn insert_mail_merge_field_in_cell(&mut self, at: CellTextPosition, name: &str) -> Result<CellTextPosition, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, ParagraphNotFound, RecoveryFailed, UnsupportedContent};
-        if !valid_field_name(name) {
+        let name = name.trim();
+        if !valid_merge_command(name) {
             return Err(InvalidRange);
         }
-        let name = name.trim();
-        let shown = format!("{{{{{name}}}}}");
+        let shown = format!("{{{{{}}}}}", merge_name(name));
         let TableAddress { anchor, control } = at.paragraph.table;
         let (cell, char_offset) = {
             let table = super::body_table(&self.core, at.paragraph.table).ok_or(ParagraphNotFound)?;
@@ -169,7 +220,7 @@ impl EngineDocument {
             self.core.set_document(staged);
             let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
                 let fields = candidate.found_mail_merge_fields();
-                (fields.len() == before + 1 && fields.iter().any(|field| field.name == name && field.shown == shown && field.home == home))
+                (fields.len() == before + 1 && fields.iter().any(|field| merge_name(&field.name) == merge_name(name) && field.shown == shown && field.home == home))
                     .then_some(()).ok_or(EditFailed)
             };
             check(self)?;
@@ -189,11 +240,11 @@ impl EngineDocument {
     /// it. It must survive HWP and HWPX saves, or nothing changes.
     pub(crate) fn insert_mail_merge_field(&mut self, at: TextPosition, name: &str) -> Result<TextPosition, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
-        if !valid_field_name(name) {
+        let name = name.trim();
+        if !valid_merge_command(name) {
             return Err(InvalidRange);
         }
-        let name = name.trim();
-        let shown = format!("{{{{{name}}}}}");
+        let shown = format!("{{{{{}}}}}", merge_name(name));
         let BodyParagraph { section, paragraph } = at.paragraph;
         let text = &self.core.document().sections.get(section).ok_or(InvalidRange)?.paragraphs.get(paragraph).ok_or(InvalidRange)?.text;
         let char_offset = text.get(..at.byte).ok_or(InvalidRange)?.chars().count();
@@ -226,7 +277,7 @@ impl EngineDocument {
             self.core.set_document(staged);
             let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
                 let fields = candidate.mail_merge_fields();
-                (fields.len() == before + 1 && fields.iter().any(|field| field.name == name && field.shown == shown && field.paragraph == at.paragraph))
+                (fields.len() == before + 1 && fields.iter().any(|field| field.name == merge_name(name) && field.shown == shown && field.paragraph == at.paragraph))
                     .then_some(()).ok_or(EditFailed)
             };
             check(self)?;
@@ -261,7 +312,7 @@ impl EngineDocument {
             staged.sections[found.home.section()].raw_stream = None;
             self.core.set_document(staged);
             let start = found.start;
-            let filled: String = value(&found.name).chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
+            let filled: String = value(merge_name(&found.name)).chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
             match found.home {
                 FieldHome::Body(at) => {
                     self.atomic_edit(|core| core.remove_field_at(at.section, at.paragraph, start).map(|_| ()).map_err(|_| UnsupportedContent))?;
@@ -395,6 +446,49 @@ mod tests {
             assert_eq!(fields.len(), 1, "{format:?}");
             assert_eq!((fields[0].name.as_str(), fields[0].shown.as_str()), ("이름", "{{이름}}"), "{format:?}");
             assert_eq!(reopened.paragraph_text(start.paragraph).unwrap(), "{{이름}}님께", "{format:?}");
+        }
+    }
+
+    /// A field from 주소록 필드 선택하기, as Hangul 2024 wrote one (12-15): the command is the label,
+    /// a line break and the address book property; HWPX names it a WAB field and it shows the label.
+    #[test]
+    fn an_address_book_field_is_written_as_hangul_writes_it() {
+        use super::{ADDRESS_BOOK_FIELDS, address_book_command, merge_name, valid_merge_command};
+        use ::rhwp::model::control::{Control, Parameter};
+        assert_eq!(ADDRESS_BOOK_FIELDS[0].0, "표시");
+        assert_eq!(ADDRESS_BOOK_FIELDS[24].0, "회사_우편 번호");
+        let command = address_book_command("이름").unwrap();
+        assert_eq!(command, "이름\nGIVEN_NAME");
+        assert!(valid_merge_command(&command) && valid_merge_command("성명"));
+        assert!(!valid_merge_command("이름\nSURNAME") && !valid_merge_command("가\n나") && !valid_merge_command(" 성명"));
+        assert_eq!(merge_name("이름\r\nGIVEN_NAME"), "이름");
+        assert_eq!(address_book_command("없는 필드"), None);
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let start = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 };
+        doc.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: start.paragraph, bytes: 0..0 }, replacement: "님께" }).unwrap();
+        let after = doc.insert_mail_merge_field(start, &command).unwrap();
+        assert_eq!(after.byte, "{{이름}}".len());
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            let fields = reopened.mail_merge_fields();
+            assert_eq!((fields[0].name.as_str(), fields[0].shown.as_str()), ("이름", "{{이름}}"), "{format:?}");
+            let paragraph = &reopened.inner.core.document().sections[0].paragraphs[0];
+            let Some(Control::Field(field)) = paragraph.controls.iter().find(|item| matches!(item, Control::Field(_))) else { panic!("{format:?}") };
+            assert_eq!(field.command.lines().collect::<Vec<_>>(), ["이름", "GIVEN_NAME"], "{format:?}");
+            if format == DocumentFormat::Hwpx {
+                let value = |key: &str| field.parameters.items.iter().find_map(|item| match item {
+                    Parameter::String { name: Some(name), value, .. } if name == key => Some(value.clone()),
+                    _ => None,
+                });
+                assert_eq!(value("FieldType").as_deref(), Some("WAB"));
+                assert_eq!(value("FieldValue").as_deref(), Some("GIVEN_NAME"));
+                assert_eq!(value("FieldValueEx").as_deref(), Some("이"));
+                assert_eq!(super::address_value_ex("회사_우편 번호"), "회사_우편 번");
+                assert_eq!(super::hangul_parameters("성\nSURNAME").items.len(), 5, "성 has no FieldValueEx");
+            }
+            // 메일 머지 만들기 fills it by its label.
+            let merged = reopened.mail_merge(&[vec![("이름".to_owned(), "김철수".to_owned())]]).unwrap();
+            assert_eq!(merged.paragraph_text(start.paragraph).unwrap(), "김철수님께", "{format:?}");
         }
     }
 }

@@ -27,6 +27,8 @@ pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::DocumentSummary;
+pub use rhwp::cell_formula::{FORMULA_FORMATS, valid_formula_format};
+pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -1857,6 +1859,15 @@ pub struct TableNumberFormat {
     pub group_thousands: bool,
 }
 
+/// A cell's 계산식 as its calculation field stores it: the formula (`=SUM(LEFT)`), the stored
+/// format (`%.2f,`) and the value it shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellFormula {
+    pub formula: String,
+    pub format: String,
+    pub value: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableCalculationError {
     InvalidTarget,
@@ -3676,6 +3687,20 @@ impl Document {
     /// `=SUM(LEFT)`) showing `value` at `at`, keeping the cell's text.
     pub fn insert_table_formula_at(&mut self, at: CellTextPosition, formula: &str, value: &str, format: TableNumberFormat) -> Result<(), EditDocumentError> {
         self.inner.insert_table_formula_at(at, formula, value, format)
+    }
+
+    /// The 계산식 of a cell paragraph: its one calculation field, filling the cell or among its
+    /// text, as Hangul's 계산식 window shows it for 고치기.
+    pub fn cell_formula(&self, at: CellParagraph) -> Option<CellFormula> {
+        self.inner.cell_formula(at)
+    }
+
+    /// 계산식's 설정 (Hangul 2024's 표 > 계산식 and 고치기): the cell's own calculation field takes
+    /// `formula` and the stored `format` (one of [`FORMULA_FORMATS`], `,` after it for 세 자리마다
+    /// 쉼표), or a new field goes in at the caret of a cell without one, keeping its text. The value
+    /// is calculated as one edit. Returns what the field stores.
+    pub fn set_cell_formula(&mut self, at: CellTextPosition, formula: &str, format: &str) -> Result<CellFormula, EditDocumentError> {
+        self.inner.set_cell_formula(at, formula, format)
     }
 
     /// After the text of `input` changed: every calculation field of its table that reads it,

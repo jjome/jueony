@@ -151,7 +151,7 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+N,O", "OLE 개체 삽입", Some(M::InsertOleObject), Same, [R, X, X, X, X, X, X],
         "한글처럼 Windows 개체 삽입 창을 띄우고, 만든 개체를 캐럿 자리에 글자처럼 넣는다."),
     row("Ctrl+K,M", "메일 머지 필드 넣기", Some(M::InsertMailMergeField), Same, [R, X, X, X, X, X, X],
-        "필드 만들기처럼 이름으로 필드를 만들고 {{이름}}을 보인다. 주소록 필드 탭은 없다."),
+        "한글처럼 주소록 필드 선택하기·필드 만들기 두 탭에서 주소록 필드나 이름으로 필드를 넣고 {{이름}}을 보인다."),
     row("Alt+M", "메일 머지 만들기", Some(M::MakeMailMerge), Same, [R, X, X, X, X, X, X],
         "한글 자료 파일이나 CSV 파일의 레코드마다 문서를 채워 화면(새 문서)이나 HWPX 파일로 낸다."),
     row("Ctrl+F9", "한자 부수/총획수로 입력", Some(M::InputHanjaByRadical), Same, [R, X, X, X, X, X, X],

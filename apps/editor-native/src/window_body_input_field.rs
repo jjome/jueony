@@ -924,9 +924,19 @@ impl WindowState {
             preview.boxed_table().is_some() || preview.cell_has_focus() || preview.cell_view_active()
         });
         if in_table {
-            // Hangul 2024 (12-14) opens 계산식 from a cell holding a 계산식, at its start or after it.
-            let formula = self.preview.try_borrow().is_ok_and(|preview| preview.caret_cell_holds_formula());
-            let command = if formula { MenuCommand::EditStoredTableFormula } else { MenuCommand::TableProperties };
+            // Hangul 2024 (12-14) opens 계산식 from a cell holding a 계산식, at its start or after it,
+            // with the field's formula, 형식 and 쉼표 (12-15). A stored formula cell chosen by a
+            // click, without a caret, keeps the stored formula editor.
+            let (formula, stored) = self.preview.try_borrow().map_or((false, false), |preview| {
+                (preview.caret_cell_formula().flatten().is_some(), preview.caret_cell_holds_formula())
+            });
+            let command = if formula {
+                MenuCommand::TableFormula
+            } else if stored {
+                MenuCommand::EditStoredTableFormula
+            } else {
+                MenuCommand::TableProperties
+            };
             self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
             return;
         }

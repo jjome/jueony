@@ -218,7 +218,7 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         // 표 나누기, 표 붙이기, 계산식
         (LEAD_N, key) if key == VK_A.0 => ChordAction::Menu(MenuCommand::SplitTableAtRow),
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Z.0 => ChordAction::Menu(MenuCommand::JoinTableWithNext),
-        (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::FillTableFormulas),
+        (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::TableFormula),
         // 고치기: 편집 > 고치기와 같은 목록 행
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_K.0 => ChordAction::List(super::window_chrome::LIST_EDIT_OBJECT),
         (LEAD_N, key) if key == VK_L.0 => ChordAction::List(super::window_chrome::LIST_PARAGRAPH_BAND),
@@ -1044,6 +1044,8 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_K, VK_S.0), menu(MenuCommand::HideContents));
         assert_eq!(chord_action(LEAD_K, VK_I.0), menu(MenuCommand::IndexMark));
         assert_eq!(chord_action(LEAD_K, VK_F.0), menu(MenuCommand::InsertCalendarStamp));
+        // 계산식 (Ctrl+N,F) opens Hangul 2024's 계산식 window.
+        assert_eq!(chord_action(LEAD_N, VK_F.0), menu(MenuCommand::TableFormula));
         assert_eq!(chord_action(LEAD_Q, VK_I.0), menu(MenuCommand::DocumentInfo));
         // Documented chords Jueony lacks are taken, so their second key is never typed as text.
         use windows::Win32::UI::Input::KeyboardAndMouse::{VK_1, VK_C, VK_K, VK_M, VK_Z};

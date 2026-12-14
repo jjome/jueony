@@ -2550,6 +2550,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.insert_table_formula_at(document, version, at, formula, value, precision, group_thousands)
     }
 
+    pub(crate) fn cell_formula(&self, version: DocumentVersion, at: crate::CellParagraph) -> Result<Option<crate::model::CellFormula>, DocumentError> {
+        Ok(self.editing.cell_formula(self.current_document(version)?, at))
+    }
+
+    pub(crate) fn set_cell_formula(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, formula: &str, format: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_cell_formula(document, version, at, formula, format)
+    }
+
     pub(crate) fn insert_table_in_cell(
         &mut self, version: DocumentVersion, at: crate::CellTextPosition, rows: u16, columns: u16,
     ) -> Result<(DocumentVersion, crate::CellParagraph), DocumentError> {

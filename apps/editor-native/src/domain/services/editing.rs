@@ -2771,6 +2771,21 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn cell_formula(&self, document: &EngineDocument<E>, at: crate::CellParagraph) -> Option<crate::model::CellFormula> {
+        self.engine.cell_formula(&document.document, at)
+    }
+
+    /// 계산식's 설정 as one edit.
+    pub(crate) fn set_cell_formula(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, formula: &str, format: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.set_cell_formula(document, at, formula, format))?;
+        Ok(version)
+    }
+
     pub(crate) fn insert_table_in_cell(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, rows: u16, columns: u16,
     ) -> Result<(DocumentVersion, CellParagraph), DocumentError> {

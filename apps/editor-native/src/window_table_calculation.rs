@@ -12,6 +12,35 @@ pub(super) enum FormulaFillOutput {
 }
 
 impl WindowState {
+    /// 계산식 (표 > 계산식, Ctrl+N,F, and 고치기 in a cell holding one): Hangul 2024's 계산식 window
+    /// for the caret cell. 설정 puts the calculation field in at the caret, keeping the cell's text,
+    /// or changes the cell's own field, as one edit.
+    pub(super) fn run_table_formula(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) { return; }
+        self.cancel_text_drag(hwnd);
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에는 계산식을 넣을 수 없습니다.");
+        }
+        let current = self.preview.try_borrow().ok().and_then(|preview| preview.caret_cell_formula());
+        let Some(current) = current else {
+            return self.set_notice(hwnd, "계산식은 표의 칸 안에서 넣습니다. 칸에 캐럿을 두세요.");
+        };
+        self.file_prompt.set(true);
+        let chosen = crate::formula_dialog::formula(hwnd, current.as_ref().map(|found| (found.formula.as_str(), found.format.as_str())));
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(choice) = chosen else { return };
+        let result = self.preview.borrow_mut().set_caret_cell_formula(&choice.formula, &choice.format);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(DocumentError::InvalidRange) => self.set_notice(hwnd, "계산식을 확인하세요. 이 계산식은 계산할 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, "이 칸에는 계산식을 넣거나 고칠 수 없습니다. 계산식을 확인하세요."),
+        }
+    }
+
     pub(super) fn run_hwp_sum_copy(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.active_document_allows_cell_edit() { return; }
         self.cancel_text_drag(hwnd);

@@ -178,6 +178,12 @@ pub fn readable_bullet_char(mark: char) -> char {
     adapters::readable_bullet_char(mark)
 }
 
+/// 글자 바꾸기 (대문자/소문자, 전각/반각, 일어) over selected characters: the same count back, one for
+/// one, as a block in the document converts. The 머리말/꼬리말 and 글상자 boxes use it on their text.
+pub fn convert_characters(chars: &[char], conversion: CharacterConversion) -> Vec<char> {
+    adapters::convert_characters(chars, conversion)
+}
+
 /// Whether the edit adds or removes one trailing ASCII letter.
 pub fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
     adapters::RhwpWrap::is_nested_caption_end_change(source, replacement)

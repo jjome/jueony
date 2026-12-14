@@ -2076,6 +2076,13 @@ impl Preview {
         if original == edited {
             return Ok(false);
         }
+        // 글자 바꾸기 in the box changes characters one for one; each keeps its own shape then.
+        if one_for_one(original, edited) {
+            if let Ok(updated) = self.editor.replace_header_footer_characters(version, address, edited) {
+                self.refresh_story_page(updated);
+                return Ok(updated != version);
+            }
+        }
         let (bytes, replacement) = story_difference(original, edited);
         let updated = self.editor.replace_header_footer_text(ReplaceHeaderFooterText {
             version, address, bytes, replacement,
@@ -8765,6 +8772,13 @@ fn text_box_caret_byte(text: &str, acp: u32) -> Option<usize> {
         if units > acp { return None; }
     }
     (units == acp).then_some(text.len())
+}
+
+/// Whether `edited` changes `old` only character for character, each into one of the same UTF-16
+/// length, as 글자 바꾸기 does.
+fn one_for_one(old: &str, edited: &str) -> bool {
+    old.chars().count() == edited.chars().count()
+        && old.chars().zip(edited.chars()).all(|(a, b)| a.len_utf16() == b.len_utf16())
 }
 
 fn story_difference<'a>(old: &str, edited: &'a str) -> (Range<usize>, &'a str) {

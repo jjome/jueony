@@ -27,6 +27,8 @@ pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::DocumentSummary;
+/// 글자 바꾸기 over selected characters: the same count back, one for one.
+pub use rhwp::convert_characters;
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -1144,6 +1146,11 @@ pub enum CellConversionSpan {
     /// An F5 cell block between two (row, column) corners: every paragraph of every cell the
     /// rectangle touches.
     Block { table: TableAddress, first: (u16, u16), last: (u16, u16) },
+    /// A block in one paragraph of a cell of a table nested in a cell.
+    NestedText(NestedCellRange),
+    /// An F5 cell block in a nested table, from the corner cell `cell` (any paragraph of it; its
+    /// last step names the nested table) to the (row, column) corner `last`.
+    NestedBlock { cell: NestedCellAddress, last: (u16, u16) },
 }
 
 /// Hangul 2024's 글자 바꾸기 choices.
@@ -2979,6 +2986,30 @@ impl Document {
         replacement: &str,
     ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
         self.inner.replace_header_footer_text(address, bytes, replacement, false)
+    }
+
+    /// 글자 바꾸기 while editing a 머리말/꼬리말: `text` replaces the plain story paragraph character
+    /// for character (the same count, each of the same UTF-16 length), each keeping its shape, as
+    /// one edit. False when nothing changes.
+    pub fn replace_header_footer_characters(
+        &mut self, address: HeaderFooterAddress, text: &str,
+    ) -> Result<bool, HeaderFooterError> {
+        self.inner.replace_header_footer_characters(address, text)
+    }
+
+    /// 글자 바꾸기 over `bytes` of a plain 머리말/꼬리말 paragraph; see
+    /// [`Document::replace_header_footer_characters`].
+    pub fn convert_header_footer_characters(
+        &mut self, address: HeaderFooterAddress, bytes: Range<usize>, conversion: CharacterConversion,
+    ) -> Result<bool, HeaderFooterError> {
+        let text = self.header_footer_text(address)?;
+        let (Some(before), Some(selected), Some(after)) = (text.get(..bytes.start), text.get(bytes.clone()), text.get(bytes.end..))
+        else {
+            return Err(HeaderFooterError::InvalidRange);
+        };
+        let old: Vec<char> = selected.chars().collect();
+        let converted: String = before.chars().chain(convert_characters(&old, conversion)).chain(after.chars()).collect();
+        self.replace_header_footer_characters(address, &converted)
     }
 
     /// Replaces text while retaining the exact stored character shape and one rendered line.

@@ -2359,6 +2359,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.replace_header_footer_text(doc, request)
     }
 
+    pub(crate) fn replace_header_footer_characters(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_header_footer_characters(doc, version, address, text)
+    }
+
     pub(crate) fn replace_single_line_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_single_line_header_footer_text(doc, request)

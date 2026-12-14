@@ -2517,6 +2517,19 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 글자 바꾸기 in a 머리말/꼬리말 box: `text` replaces the story paragraph character for character,
+    /// each keeping its shape, as one undo step.
+    pub(crate) fn replace_header_footer_characters(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: HeaderFooterAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_header_footer_characters(document, address, text).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn replace_single_line_header_footer_text(
         &self, document: &mut EngineDocument<E>, request: ReplaceHeaderFooterText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {

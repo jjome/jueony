@@ -66,12 +66,18 @@ pub enum CharacterConversion {
     Kana { katakana: bool },
 }
 
-/// Where 글자 바꾸기 runs in a body table: a block in one cell paragraph, or an F5 cell block
-/// between two (row, column) corners whose cells change in all their paragraphs.
+/// Where 글자 바꾸기 runs in a table: a block in one cell paragraph, or an F5 cell block between
+/// two (row, column) corners whose cells change in all their paragraphs, in a body table or in a
+/// table nested in a cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CellConversionSpan {
     Text(CellTextRange),
     Block { table: TableAddress, first: (u16, u16), last: (u16, u16) },
+    /// A block in one paragraph of a nested table's cell.
+    NestedText { address: crate::NestedCellAddress, bytes: Range<usize> },
+    /// An F5 cell block in a nested table from the corner cell `cell` (its last step names the
+    /// nested table) to the (row, column) corner `last`.
+    NestedBlock { cell: crate::NestedCellAddress, last: (u16, u16) },
 }
 
 /// One change of 한글로 바꾸기: `range` (in a body paragraph's text before the edit) becomes
@@ -1527,6 +1533,14 @@ pub(crate) trait DocumentEngine {
     fn replace_header_footer_text(
         &self, document: &mut Self::Document, address: HeaderFooterAddress, bytes: Range<usize>, replacement: &str,
     ) -> Result<bool, DocumentError>;
+
+    /// 글자 바꾸기 in a 머리말/꼬리말 box: `text` replaces the story paragraph character for
+    /// character, each keeping its shape; true when something changed.
+    fn replace_header_footer_characters(
+        &self, _document: &mut Self::Document, _address: HeaderFooterAddress, _text: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn replace_single_line_header_footer_text(
         &self, _document: &mut Self::Document, _address: HeaderFooterAddress, _bytes: Range<usize>, _replacement: &str,

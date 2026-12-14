@@ -1495,6 +1495,17 @@ impl Host {
         self.editing.set_document_summary(doc, version, values)
     }
 
+    pub(crate) fn note_shape(&self, version: DocumentVersion, section: usize, endnote: bool) -> Result<Option<crate::NoteShape>, DocumentError> {
+        Ok(self.engine().note_shape(self.current_document(version)?.engine_document(), section, endnote))
+    }
+
+    pub(crate) fn set_note_shapes(
+        &mut self, version: DocumentVersion, changes: &[(Option<usize>, bool, crate::NoteShape)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_note_shapes(doc, version, changes)
+    }
+
     pub(crate) fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_ruby(doc, version, range, ruby)

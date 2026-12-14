@@ -1657,6 +1657,19 @@ impl Jueony {
         self.host.set_document_summary(version, values)
     }
 
+    /// 주석 모양 of a section: its 각주 모양, or 미주 모양 when `endnote`.
+    pub fn note_shape(&self, version: DocumentVersion, section: usize, endnote: bool) -> Result<Option<crate::NoteShape>, DocumentError> {
+        self.host.note_shape(version, section, endnote)
+    }
+
+    /// 주석 모양 설정, each change for one section or the whole document (`None`), as one undo step: every note
+    /// of the kind is renumbered and redrawn. The version stays when nothing changed.
+    pub fn set_note_shapes(
+        &mut self, version: DocumentVersion, changes: &[(Option<usize>, bool, crate::NoteShape)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_note_shapes(version, changes)
+    }
+
     /// 덧말 넣기: `ruby` in place of `range` (an empty range puts it at the caret), as one undo step.
     pub fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_ruby(version, range, ruby)

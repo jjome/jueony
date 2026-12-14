@@ -50,6 +50,38 @@ pub struct ParagraphStyleOwners {
     pub next_style_sources: Vec<u8>,
 }
 
+/// 주석 모양 (Hangul's 각주 모양 / 미주 모양 tabs): a section's note numbering and separator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteShape {
+    /// 번호 모양: 0 (1,2,3) … 16 (甲,乙,丙), 0x80 `*, †, ‡, §`, 0x81 a repeated 기호.
+    pub number_format: u8,
+    pub user_char: Option<char>,
+    /// 앞 장식 문자 and 뒤 장식 문자.
+    pub prefix: Option<char>,
+    pub suffix: Option<char>,
+    pub start_number: u16,
+    /// 0 앞 구역에 이어서, 1 현재 구역부터 새로 시작, 2 쪽마다 새로 시작.
+    pub numbering: u8,
+    /// 각주: 0 각 단 아래, 1 전단, 2 오른쪽 단 아래. 미주: 0 문서의 끝, 1 구역의 끝.
+    pub placement: u8,
+    /// 각주 세로 위치 본문 아래.
+    pub beneath_text: bool,
+    /// 내용 번호 속성 작게.
+    pub small_number: bool,
+    /// 0 none, -1 5 cm, -2 2 cm, -3 단 너비의 1/3, -4 단 너비, else HWPUNIT.
+    pub separator_length: i32,
+    /// 0 none, 1 실선 … 11 (Hangul's 종류 list + 1).
+    pub separator_type: u8,
+    /// 0 (0.1 mm) … 15 (5 mm).
+    pub separator_width: u8,
+    /// 0x00BBGGRR.
+    pub separator_color: u32,
+    /// 구분선 위, 구분선 아래, 주석 사이 in HWPUNIT.
+    pub above: i16,
+    pub below: i16,
+    pub between: u16,
+}
+
 /// 덧말 (Hangul's 덧말 넣기): the 본말 drawn in the line and the small 덧말 over it, or under
 /// it when `below`.
 #[derive(Debug, Clone, PartialEq, Eq)]

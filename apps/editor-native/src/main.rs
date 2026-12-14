@@ -40,6 +40,7 @@ mod hyperlink_dialog;
 mod field_input_dialog;
 mod color_palette;
 mod new_number_dialog;
+mod note_shape_dialog;
 mod table_conversion_dialog;
 mod section_settings_dialog;
 mod control_codes_dialog;

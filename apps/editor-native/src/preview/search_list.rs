@@ -1049,6 +1049,30 @@ impl Preview {
         Ok(())
     }
 
+    /// 주석 모양: the caret section's 각주 모양 and 미주 모양, that section and the section count.
+    pub(crate) fn note_shapes(&self) -> Option<(jueony_editor_native::NoteShape, jueony_editor_native::NoteShape, usize, usize)> {
+        let section = self.caret.paragraph.section;
+        let footnote = self.editor.note_shape(self.version, section, false).ok().flatten()?;
+        let endnote = self.editor.note_shape(self.version, section, true).ok().flatten()?;
+        let count = (0..).take_while(|&index| self.editor.paragraph(self.version, Paragraph { section: index, index: 0 }).is_ok()).count();
+        Some((footnote, endnote, section, count.max(1)))
+    }
+
+    /// 주석 모양 설정 — each change for a section or the whole document (`None`), 각주 or 미주 —
+    /// as one undo step; true when something changed.
+    pub(crate) fn set_note_shapes(
+        &mut self, changes: &[(Option<usize>, bool, jueony_editor_native::NoteShape)],
+    ) -> Result<bool, DocumentError> {
+        let version = self.version;
+        let updated = self.editor.set_note_shapes(version, changes)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: self.caret }));
+        Ok(true)
+    }
+
     /// 새 번호로 시작: restarts `kind` numbering at `start` from the body caret.
     pub(crate) fn insert_new_number(&mut self, kind: u8, start: u16) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;

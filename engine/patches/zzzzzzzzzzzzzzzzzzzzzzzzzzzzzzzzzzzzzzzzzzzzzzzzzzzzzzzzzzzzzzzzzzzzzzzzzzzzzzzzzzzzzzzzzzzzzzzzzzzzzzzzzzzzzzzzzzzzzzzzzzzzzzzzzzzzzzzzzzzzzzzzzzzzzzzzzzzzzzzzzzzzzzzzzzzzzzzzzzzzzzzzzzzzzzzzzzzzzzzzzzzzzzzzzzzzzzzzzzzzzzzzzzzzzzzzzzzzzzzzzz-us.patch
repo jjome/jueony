@@ -1,0 +1,1017 @@
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -3005,6 +3005,157 @@
+     }
+ }
+ 
++/// 한 구역의 각주 또는 미주 모양으로 주석을 다시 매길 때 쓰는 값.
++struct NoteShapeSync {
++    endnote: bool,
++    number_shape: u32,
++    user_char: char,
++    prefix_char: char,
++    suffix_char: char,
++    superscript: bool,
++}
++
++impl NoteShapeSync {
++    fn of(shape: &crate::model::footnote::FootnoteShape, endnote: bool) -> Self {
++        Self {
++            endnote,
++            number_shape: shape.control_number_shape(),
++            user_char: shape.user_char,
++            prefix_char: shape.prefix_char,
++            suffix_char: shape.suffix_char,
++            superscript: shape.number_code_superscript,
++        }
++    }
++
++    fn wchar(ch: char) -> u16 {
++        u16::try_from(u32::from(ch)).unwrap_or(0)
++    }
++
++    /// 주석 하나(본문 표시 컨트롤과 내용 첫 번호)를 모양과 번호에 맞춘다. 한글 2024 도
++    /// 주석 모양을 바꾸면 각 주석의 flag·userChar·장식 문자와 내용의 autoNum 을 고쳐 쓴다.
++    fn note(&self, number: u16, fields: (&mut u16, &mut u32, &mut u16, &mut u16, &mut u16, &mut bool), paragraphs: &mut [Paragraph]) {
++        use crate::model::control::AutoNumberType;
++        let (note_number, number_shape, user_char, before, after, user_as_deco) = fields;
++        *note_number = number;
++        *number_shape = self.number_shape;
++        *user_char = Self::wchar(self.user_char);
++        *before = Self::wchar(self.prefix_char);
++        *after = Self::wchar(self.suffix_char);
++        *user_as_deco = false;
++        let kind = if self.endnote { AutoNumberType::Endnote } else { AutoNumberType::Footnote };
++        for paragraph in paragraphs {
++            for control in &mut paragraph.controls {
++                if let Control::AutoNumber(auto) = control {
++                    if auto.number_type == kind {
++                        auto.format = (self.number_shape & 0xff) as u8;
++                        auto.user_symbol = self.user_char;
++                        auto.prefix_char = self.prefix_char;
++                        auto.suffix_char = self.suffix_char;
++                        auto.superscript = self.superscript;
++                        auto.number = number;
++                        auto.assigned_number = number;
++                    }
++                }
++            }
++        }
++    }
++
++    fn paragraphs(&self, paragraphs: &mut [Paragraph], next: &mut u16) {
++        use crate::model::control::AutoNumberType;
++        let kind = if self.endnote { AutoNumberType::Endnote } else { AutoNumberType::Footnote };
++        for paragraph in paragraphs {
++            for control in &mut paragraph.controls {
++                match control {
++                    Control::NewNumber(new_number) if new_number.number_type == kind => {
++                        *next = new_number.number.max(1);
++                    }
++                    Control::Footnote(note) if !self.endnote => {
++                        let number = *next;
++                        self.note(
++                            number,
++                            (&mut note.number, &mut note.number_shape, &mut note.user_char, &mut note.before_decoration_letter, &mut note.after_decoration_letter, &mut note.decoration_is_user_char),
++                            &mut note.paragraphs,
++                        );
++                        *next = next.saturating_add(1);
++                    }
++                    Control::Endnote(note) if self.endnote => {
++                        let number = *next;
++                        self.note(
++                            number,
++                            (&mut note.number, &mut note.number_shape, &mut note.user_char, &mut note.before_decoration_letter, &mut note.after_decoration_letter, &mut note.decoration_is_user_char),
++                            &mut note.paragraphs,
++                        );
++                        *next = next.saturating_add(1);
++                    }
++                    Control::Table(table) => {
++                        for cell in &mut table.cells {
++                            self.paragraphs(&mut cell.paragraphs, next);
++                        }
++                    }
++                    Control::Shape(shape) => {
++                        if let Some(text_box) = shape.drawing_mut().and_then(|d| d.text_box.as_mut()) {
++                            self.paragraphs(&mut text_box.paragraphs, next);
++                        }
++                    }
++                    _ => {}
++                }
++            }
++        }
++    }
++}
++
++impl DocumentCore {
++    /// 주석 모양(각주 모양 / 미주 모양)을 구역에 적용한다 — 한글 2024 의 [주석 모양] 설정.
++    ///
++    /// 모양의 HWP `attr` 비트를 다시 만들고, 문서의 모든 각주(또는 미주)를 구역마다의
++    /// 번호 매기기(앞 구역에 이어서 / 현재 구역부터 새로 시작 + 시작 번호 / 쪽마다 새로)와
++    /// 새 번호로 시작 컨트롤에 따라 다시 매기며, 각 주석의 번호 모양·사용자 기호·장식 문자와
++    /// 내용 번호(작게 = 위첨자)를 모양에 맞춘다. 쪽마다 새로 시작은 쪽을 모르는 편집
++    /// 시점이라 구역 안에서 1부터 차례로 매긴다.
++    pub fn set_note_shape_native(
++        &mut self,
++        section_idx: usize,
++        endnote: bool,
++        shape: crate::model::footnote::FootnoteShape,
++    ) -> Result<(), HwpError> {
++        let section = self.document.sections.get_mut(section_idx).ok_or_else(|| {
++            HwpError::RenderError(format!("구역 인덱스 {} 범위 초과", section_idx))
++        })?;
++        let mut shape = shape;
++        shape.attr = shape.encode_attr();
++        if endnote {
++            section.section_def.endnote_shape = shape;
++        } else {
++            section.section_def.footnote_shape = shape;
++        }
++        self.renumber_notes_with_shapes(endnote);
++        for index in 0..self.document.sections.len() {
++            self.document.sections[index].raw_stream = None;
++            self.sync_section_def_controls_from_section(index);
++            self.recompose_section(index);
++        }
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(())
++    }
++
++    /// 문서의 각주(또는 미주)를 구역마다의 모양에 따라 다시 매긴다.
++    pub fn renumber_notes_with_shapes(&mut self, endnote: bool) {
++        use crate::model::footnote::FootnoteNumbering;
++        let mut next = 1u16;
++        for section in &mut self.document.sections {
++            let shape = if endnote { &section.section_def.endnote_shape } else { &section.section_def.footnote_shape };
++            match shape.numbering {
++                FootnoteNumbering::Continue => {}
++                FootnoteNumbering::RestartSection => next = shape.start_number.max(1),
++                FootnoteNumbering::RestartPage => next = 1,
++            }
++            let sync = NoteShapeSync::of(shape, endnote);
++            sync.paragraphs(&mut section.paragraphs, &mut next);
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod resize_clamp_tests {
+     use super::*;
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -208,46 +208,20 @@
+     }
+ }
+ 
+-fn note_number_format_from_hwp_code(code: u8) -> crate::renderer::NumberFormat {
+-    match code {
+-        0 => crate::renderer::NumberFormat::Digit,
+-        1 => crate::renderer::NumberFormat::CircledDigit,
+-        2 => crate::renderer::NumberFormat::RomanUpper,
+-        3 => crate::renderer::NumberFormat::RomanLower,
+-        4 => crate::renderer::NumberFormat::LatinUpper,
+-        5 => crate::renderer::NumberFormat::LatinLower,
+-        8 => crate::renderer::NumberFormat::HangulGaNaDa,
+-        12 => crate::renderer::NumberFormat::HangulNumber,
+-        13 => crate::renderer::NumberFormat::HanjaNumber,
+-        _ => crate::renderer::NumberFormat::Digit,
+-    }
+-}
+-
+-fn note_decoration_char(value: u16) -> Option<char> {
+-    if value == 0 {
+-        None
+-    } else {
+-        char::from_u32(value as u32).filter(|ch| *ch != '\0')
+-    }
+-}
+-
+ fn note_marker_text(
+     number: u16,
+     number_shape: u32,
++    user_char: u16,
+     before_decoration_letter: u16,
+     after_decoration_letter: u16,
+ ) -> String {
+-    let number = crate::renderer::format_number(
++    crate::model::footnote::note_marker_text(
+         number,
+-        note_number_format_from_hwp_code(number_shape as u8),
+-    );
+-    let prefix = note_decoration_char(before_decoration_letter)
+-        .map(|ch| ch.to_string())
+-        .unwrap_or_default();
+-    let suffix = note_decoration_char(after_decoration_letter)
+-        .unwrap_or(')')
+-        .to_string();
+-    format!("{}{}{}", prefix, number, suffix)
++        number_shape,
++        user_char,
++        before_decoration_letter,
++        after_decoration_letter,
++    )
+ }
+ 
+ /// 한 시각 줄(line)을 구성하는 한 run 의, 클릭 x → 문자 위치 해석에 필요한 최소 정보.
+@@ -339,7 +313,7 @@
+     }
+     let trim = source.text.chars().take_while(|ch| matches!(ch, ' ' | '\u{00A0}' | '\u{2007}')).count();
+     let prefix = note_marker_text(
+-        note.number, note.number_shape, note.before_decoration_letter, note.after_decoration_letter,
++        note.number, note.number_shape, note.user_char, note.before_decoration_letter, note.after_decoration_letter,
+     ).chars().count() + 1;
+     Some((source, trim, prefix))
+ }
+@@ -5957,6 +5931,7 @@
+                         + note_marker_text(
+                             endnote.number,
+                             endnote.number_shape,
++                            endnote.user_char,
+                             endnote.before_decoration_letter,
+                             endnote.after_decoration_letter,
+                         )
+diff --git a/src/model/footnote.rs b/src/model/footnote.rs
+--- a/src/model/footnote.rs
++++ b/src/model/footnote.rs
+@@ -18,6 +18,10 @@
+     pub number: u16,
+     /// 문단 리스트
+     pub paragraphs: Vec<Paragraph>,
++    /// 사용자 기호 (WChar, 0 = 없음). HWP5 CTRL_FOOTNOTE 에서 번호(UInt2) 바로 뒤 슬롯이고
++    /// HWPX 는 `userChar` 로 싣는다. 한글 2024 는 번호 모양이 사용자 기호일 때 각주마다
++    /// 이 값을 쓴다(12-14 실측: `05 00 25 00 28 00 5D 00 81 00 00 00` = 5번, '%', '(', ']').
++    pub user_char: u16,
+     /// 앞 장식 문자 (WChar, default 0 = 없음)
+     pub before_decoration_letter: u16,
+     /// 뒤 장식 문자 (WChar, default 0x0029 = ')')
+@@ -44,6 +48,8 @@
+     pub number: u16,
+     /// 문단 리스트
+     pub paragraphs: Vec<Paragraph>,
++    /// 사용자 기호 (WChar, 0 = 없음) — 각주와 같은 슬롯.
++    pub user_char: u16,
+     /// 앞 장식 문자 (WChar)
+     pub before_decoration_letter: u16,
+     /// 뒤 장식 문자 (WChar)
+@@ -257,6 +263,121 @@
+     pub fn between_notes_margin_hu(&self) -> u16 {
+         self.raw_unknown
+     }
++
++    /// 각주/미주 컨트롤의 `numberShape`(HWPX `flag`): 번호 모양 코드에 쪽마다 새로
++    /// 시작이면 0x100 을 더한다. 한글 2024 가 주석 모양을 바꿀 때 각 주석에 쓰는 값이다
++    /// (12-14 실측: 쪽마다 새로 `flag="256"`, 가나다+쪽마다 `flag="264"`, 기호 `flag="129"`).
++    pub fn control_number_shape(&self) -> u32 {
++        let restart_page = if self.numbering == FootnoteNumbering::RestartPage { 0x100 } else { 0 };
++        Self::number_format_attr_code(self.number_format) | restart_page
++    }
++
++    /// 주석 영역과 본문 표시에 쓰는 번호 글자(장식 문자 제외).
++    pub fn number_text(&self, number: u16) -> String {
++        format_note_number(number, Self::number_format_attr_code(self.number_format), self.user_char)
++    }
++}
++
++/// 각주/미주 컨트롤의 번호 표시: 앞 장식 문자 + 번호 글자 + 뒤 장식 문자.
++///
++/// 뒤 장식 문자 0 은 종전처럼 `)` 로 본다. 사용자 기호만 HWPX `userChar` 로 온 옛 문서는
++/// 그 기호가 장식 문자 자리에도 있으므로(`decoration_is_user_char`) 두 번 쓰지 않는다.
++pub fn note_marker_text(number: u16, number_shape: u32, user_char: u16, before: u16, after: u16) -> String {
++    let symbol = char::from_u32(u32::from(user_char)).unwrap_or('\0');
++    let text = format_note_number(number, number_shape, symbol);
++    let deco = |value: u16| char::from_u32(u32::from(value)).filter(|ch| *ch != '\0');
++    let user_format = matches!(number_shape & 0xff, 0x81 | 18) && user_char != 0;
++    let prefix = deco(before).map(String::from).unwrap_or_default();
++    let suffix = if user_format && after == user_char {
++        String::new()
++    } else {
++        deco(after).unwrap_or(')').to_string()
++    };
++    format!("{prefix}{text}{suffix}")
++}
++
++/// 표 134 번호 모양 코드(컨트롤 `numberShape` 의 아래 8비트)로 주석 번호 글자를 만든다.
++///
++/// 한글 2024 주석 모양의 번호 모양 목록과 같은 순서다. `*, †, ‡, §`(0x80) 는 네 기호를
++/// 돌려 쓰고 다섯 번째부터 두 번씩 겹치며, 사용자 기호(0x81)는 그 기호를 번호만큼 잇는다
++/// (`*`, `**`, `***`). 표에 없는 큰 번호는 숫자로 쓴다.
++pub fn format_note_number(number: u16, code: u32, user_char: char) -> String {
++    fn pick(list: &[char], number: u16) -> Option<String> {
++        number.checked_sub(1).and_then(|i| list.get(i as usize)).map(|c| c.to_string())
++    }
++    fn offset(base: u32, count: u16, number: u16) -> Option<String> {
++        (number >= 1 && number <= count).then(|| char::from_u32(base + u32::from(number - 1)).map(String::from)).flatten()
++    }
++    fn roman(mut n: u16, upper: bool) -> Option<String> {
++        if n == 0 || n > 3999 {
++            return None;
++        }
++        let table = [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")];
++        let mut out = String::new();
++        for (value, text) in table {
++            while n >= value {
++                out.push_str(text);
++                n -= value;
++            }
++        }
++        Some(if upper { out.to_uppercase() } else { out })
++    }
++    fn latin(number: u16, base: u8) -> Option<String> {
++        // 한글은 Z 다음을 AA, BB … 처럼 같은 글자를 겹쳐 쓴다.
++        let n = number.checked_sub(1)?;
++        let ch = (base + (n % 26) as u8) as char;
++        Some(std::iter::repeat(ch).take(usize::from(n / 26) + 1).collect())
++    }
++    fn sino(number: u16, digits: &[char; 9], ten: char, hundred: char) -> Option<String> {
++        if number == 0 || number > 999 {
++            return None;
++        }
++        let (h, t, o) = (number / 100, number / 10 % 10, number % 10);
++        let mut out = String::new();
++        for (count, unit) in [(h, Some(hundred)), (t, Some(ten)), (o, None)] {
++            if count == 0 {
++                continue;
++            }
++            if count > 1 || unit.is_none() {
++                out.push(digits[usize::from(count - 1)]);
++            }
++            if let Some(unit) = unit {
++                out.push(unit);
++            }
++        }
++        Some(out)
++    }
++    const GANADA: [char; 14] = ['가', '나', '다', '라', '마', '바', '사', '아', '자', '차', '카', '타', '파', '하'];
++    const JAMO: [char; 14] = ['ㄱ', 'ㄴ', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅅ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
++    const GAPEUL: [char; 10] = ['갑', '을', '병', '정', '무', '기', '경', '신', '임', '계'];
++    const GAPEUL_HANJA: [char; 10] = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸'];
++    const FOUR: [char; 4] = ['*', '\u{2020}', '\u{2021}', '\u{00A7}'];
++    let text = match code & 0xff {
++        1 => offset(0x2460, 20, number),
++        2 => roman(number, true),
++        3 => roman(number, false),
++        4 => latin(number, b'A'),
++        5 => latin(number, b'a'),
++        6 => offset(0x24B6, 26, number),
++        7 => offset(0x24D0, 26, number),
++        8 => pick(&GANADA, number),
++        9 => offset(0x326E, 14, number),
++        10 => pick(&JAMO, number),
++        11 => offset(0x3260, 14, number),
++        12 => sino(number, &['일', '이', '삼', '사', '오', '육', '칠', '팔', '구'], '십', '백'),
++        13 => sino(number, &['一', '二', '三', '四', '五', '六', '七', '八', '九'], '十', '百'),
++        14 => offset(0x3280, 10, number),
++        15 => pick(&GAPEUL, number),
++        16 => pick(&GAPEUL_HANJA, number),
++        0x80 | 17 => number.checked_sub(1).map(|n| {
++            std::iter::repeat(FOUR[usize::from(n % 4)]).take(usize::from(n / 4) + 1).collect()
++        }),
++        0x81 | 18 if user_char != '\0' && number >= 1 => {
++            Some(std::iter::repeat(user_char).take(usize::from(number.min(64))).collect())
++        }
++        _ => None,
++    };
++    text.unwrap_or_else(|| number.to_string())
+ }
+ 
+ /// 번호 형식
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -560,7 +560,9 @@
+     //   number(UInt4) + before(WChar) + after(WChar) + numberShape(UInt4) + instanceId(UInt4, optional)
+     if ctrl_data.len() >= 4 {
+         let mut r = ByteReader::new(ctrl_data);
+-        footnote.number = r.read_u32().unwrap_or(0) as u16;
++        // 한글 2024 는 번호를 UInt2 로 쓰고 그 뒤 UInt2 에 사용자 기호를 둔다(12-14 실측).
++        footnote.number = r.read_u16().unwrap_or(0);
++        footnote.user_char = r.read_u16().unwrap_or(0);
+         if ctrl_data.len() >= 8 {
+             footnote.before_decoration_letter = r.read_u16().unwrap_or(0);
+             footnote.after_decoration_letter = r.read_u16().unwrap_or(0);
+@@ -585,7 +587,8 @@
+     // [Task #1050] CTRL_FOOTNOTE 와 동일 구조
+     if ctrl_data.len() >= 4 {
+         let mut r = ByteReader::new(ctrl_data);
+-        endnote.number = r.read_u32().unwrap_or(0) as u16;
++        endnote.number = r.read_u16().unwrap_or(0);
++        endnote.user_char = r.read_u16().unwrap_or(0);
+         if ctrl_data.len() >= 8 {
+             endnote.before_decoration_letter = r.read_u16().unwrap_or(0);
+             endnote.after_decoration_letter = r.read_u16().unwrap_or(0);
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -1372,7 +1372,7 @@
+                                     }
+                                 }
+                                 b"suffixChar" => {
+-                                    if let Ok(s) =
++                                    if let Ok(_) =
+                                         std::str::from_utf8(attr.value.as_ref().as_bytes())
+                                     {
+                                         // [#6872] 빈 값은 "장식 문자 없음"이다. 종전에는
+@@ -1381,11 +1381,11 @@
+                                         // 바뀌었다(156513948 정답지 실측). `'\0'` 은 이
+                                         // 코드베이스에서 이미 "없음"이다(HWP3
+                                         // `footnote_bracket == 0`).
+-                                        shape.suffix_char = s.chars().next().unwrap_or('\0');
++                                        shape.suffix_char = attr_str(&attr).chars().next().unwrap_or('\0'); // `&lt;` 같은 엔터티는 풀어 읽는다
+                                     }
+                                 }
+                                 b"prefixChar" => {
+-                                    if let Ok(s) =
++                                    if let Ok(_) =
+                                         std::str::from_utf8(attr.value.as_ref().as_bytes())
+                                     {
+                                         // [#6872] 빈 값은 "장식 문자 없음"이다. 종전에는
+@@ -1394,11 +1394,11 @@
+                                         // 바뀌었다(156513948 정답지 실측). `'\0'` 은 이
+                                         // 코드베이스에서 이미 "없음"이다(HWP3
+                                         // `footnote_bracket == 0`).
+-                                        shape.prefix_char = s.chars().next().unwrap_or('\0');
++                                        shape.prefix_char = attr_str(&attr).chars().next().unwrap_or('\0'); // `&lt;` 같은 엔터티는 풀어 읽는다
+                                     }
+                                 }
+                                 b"userChar" => {
+-                                    if let Ok(s) =
++                                    if let Ok(_) =
+                                         std::str::from_utf8(attr.value.as_ref().as_bytes())
+                                     {
+                                         // [#6872] 빈 값은 "장식 문자 없음"이다. 종전에는
+@@ -1407,7 +1407,7 @@
+                                         // 바뀌었다(156513948 정답지 실측). `'\0'` 은 이
+                                         // 코드베이스에서 이미 "없음"이다(HWP3
+                                         // `footnote_bracket == 0`).
+-                                        shape.user_char = s.chars().next().unwrap_or('\0');
++                                        shape.user_char = attr_str(&attr).chars().next().unwrap_or('\0'); // `&lt;` 같은 엔터티는 풀어 읽는다
+                                     }
+                                 }
+                                 b"supscript" => {
+@@ -1441,8 +1441,8 @@
+                                     {
+                                         shape.separator_line_type = match s {
+                                             "SOLID" => 1,
+-                                            "DASH" => 2,
+-                                            "DOT" => 3,
++                                            "DOT" => 2, // 한글 2024: 코드 2(파선) = DOT, 3(점선) = DASH (12-14 실측)
++                                            "DASH" => 3,
+                                             "DASH_DOT" => 4,
+                                             "DASH_DOT_DOT" => 5,
+                                             "LONG_DASH" => 6,
+@@ -5732,6 +5732,7 @@
+     // suffixChar → after_decoration_letter (default 0x29 ')')
+     // instId → instance_id (UInt4)
+     note.after_decoration_letter = 0x0029; // default ')'
++    let mut suffix_seen = false;
+     for attr in e.attributes().flatten() {
+         match attr.key.as_ref().as_bytes() {
+             b"number" => note.number = parse_u16(&attr),
+@@ -5751,6 +5752,7 @@
+                     .parse::<u16>()
+                 {
+                     note.after_decoration_letter = v;
++                    suffix_seen = true;
+                 }
+             }
+             // [#6872] 번호 모양이 사용자 기호면 한컴은 `suffixChar` 대신 `userChar` 에
+@@ -5761,8 +5763,7 @@
+                     .unwrap_or("")
+                     .parse::<u16>()
+                 {
+-                    note.after_decoration_letter = v;
+-                    note.decoration_is_user_char = true;
++                    note.user_char = v;
+                 }
+             }
+             // [#2716] flag = HWP5 CTRL_FOOTNOTE numberShape(UInt4). 한컴 HWP5/HWPX 쌍
+@@ -5787,6 +5788,12 @@
+             _ => {}
+         }
+     }
++    // 한글 2024 는 사용자 기호와 뒤 장식 문자를 함께 쓴다(userChar 다음 suffixChar). 사용자
++    // 기호만 온 옛 문서는 종전처럼 그 기호를 장식 문자 자리에 두고 이름을 기억한다.
++    if note.user_char != 0 && !suffix_seen {
++        note.after_decoration_letter = note.user_char;
++        note.decoration_is_user_char = true;
++    }
+     note.paragraphs = parse_sublist_paragraphs(reader, b"footNote")?;
+     for paragraph in &mut note.paragraphs {
+         normalize_hwpx_note_line_vpos(paragraph, true);
+@@ -5802,6 +5809,7 @@
+     let mut note = Endnote::default();
+     // [Task #1050] Footnote 와 동일 매핑
+     note.after_decoration_letter = 0x0029;
++    let mut suffix_seen = false;
+     for attr in e.attributes().flatten() {
+         match attr.key.as_ref().as_bytes() {
+             b"number" => note.number = parse_u16(&attr),
+@@ -5821,6 +5829,7 @@
+                     .parse::<u16>()
+                 {
+                     note.after_decoration_letter = v;
++                    suffix_seen = true;
+                 }
+             }
+             // [#6872] footNote 와 동일 — 사용자 기호는 `userChar` 로 온다.
+@@ -5829,8 +5838,7 @@
+                     .unwrap_or("")
+                     .parse::<u16>()
+                 {
+-                    note.after_decoration_letter = v;
+-                    note.decoration_is_user_char = true;
++                    note.user_char = v;
+                 }
+             }
+             // [#2716] flag = HWP5 CTRL_ENDNOTE numberShape(UInt4). footNote 와 동일 계약.
+@@ -5853,6 +5861,12 @@
+             _ => {}
+         }
+     }
++    // 한글 2024 는 사용자 기호와 뒤 장식 문자를 함께 쓴다(userChar 다음 suffixChar). 사용자
++    // 기호만 온 옛 문서는 종전처럼 그 기호를 장식 문자 자리에 두고 이름을 기억한다.
++    if note.user_char != 0 && !suffix_seen {
++        note.after_decoration_letter = note.user_char;
++        note.decoration_is_user_char = true;
++    }
+     note.paragraphs = parse_sublist_paragraphs(reader, b"endNote")?;
+     for paragraph in &mut note.paragraphs {
+         normalize_hwpx_note_line_vpos(paragraph, false);
+@@ -6113,6 +6127,21 @@
+                             // autoNumFormat type 은 문자열 enum (DIGIT/CIRCLE_DIGIT/…).
+                             // 과거 parse_u8 은 문자열을 0으로만 떨궈 DIGIT 외 형식을 잃었다.
+                             // pageNum formatType 과 동일한 문자열→코드 매핑을 사용한다.
++                            // 각주·미주 번호는 HWP 처럼 표 134 코드로 읽는다(USER_CHAR 0x81,
++                            // HANGUL_SYLLABLE 8 …, 한글 2024 의 주석 모양 실측 12-14).
++                            b"type" if matches!(
++                                an.number_type,
++                                crate::model::control::AutoNumberType::Footnote
++                                    | crate::model::control::AutoNumberType::Endnote
++                            ) =>
++                            {
++                                use crate::model::footnote::FootnoteShape;
++                                let format = FootnoteShape::number_format_from_name(
++                                    attr_str(&attr).as_str(),
++                                    crate::model::footnote::NumberFormat::Digit,
++                                );
++                                an.format = FootnoteShape::number_format_attr_code(format) as u8;
++                            }
+                             b"type" => {
+                                 an.format = match attr_str(&attr).as_str() {
+                                     "DIGIT" => 0,
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -12158,6 +12158,7 @@
+             let line_width = border_width_to_px(line_width_raw).max(0.5);
+             let sep_length = note_separator_length_px(separator_length, col_area.width, self.dpi);
+             let line_id = tree.next_id();
++            let (dash, render_type) = crate::renderer::note_separator_stroke(line_type);
+             let sep_line = LineNode::new(
+                 col_area.x,
+                 y_offset,
+@@ -12166,7 +12167,8 @@
+                 LineStyle {
+                     color,
+                     width: line_width,
+-                    dash: StrokeDash::Solid,
++                    dash,
++                    line_type: render_type,
+                     ..Default::default()
+                 },
+             );
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -1613,56 +1613,19 @@
+     }
+ }
+ 
+-fn note_number_format_from_hwp_code(code: u8) -> NumFmt {
+-    match code {
+-        0 => NumFmt::Digit,
+-        1 => NumFmt::CircledDigit,
+-        2 => NumFmt::RomanUpper,
+-        3 => NumFmt::RomanLower,
+-        4 => NumFmt::LatinUpper,
+-        5 => NumFmt::LatinLower,
+-        8 => NumFmt::HangulGaNaDa,
+-        12 => NumFmt::HangulNumber,
+-        13 => NumFmt::HanjaNumber,
+-        _ => NumFmt::Digit,
+-    }
+-}
+-
+-fn note_decoration_char(value: u16) -> Option<char> {
+-    if value == 0 {
+-        None
+-    } else {
+-        char::from_u32(value as u32).filter(|ch| *ch != '\0')
+-    }
+-}
+-
+-fn format_note_marker_text(
+-    number: u16,
+-    number_shape: u32,
+-    before_decoration_letter: u16,
+-    after_decoration_letter: u16,
+-) -> String {
+-    let number = format_number(number, note_number_format_from_hwp_code(number_shape as u8));
+-    let prefix = note_decoration_char(before_decoration_letter)
+-        .map(|ch| ch.to_string())
+-        .unwrap_or_default();
+-    let suffix = note_decoration_char(after_decoration_letter)
+-        .unwrap_or(')')
+-        .to_string();
+-    format!("{}{}{}", prefix, number, suffix)
+-}
+-
+ fn note_marker_text_from_control(ctrl: Option<&Control>, fallback_number: u16) -> String {
+     match ctrl {
+-        Some(Control::Footnote(footnote)) => format_note_marker_text(
++        Some(Control::Footnote(footnote)) => crate::model::footnote::note_marker_text(
+             fallback_number,
+             footnote.number_shape,
++            footnote.user_char,
+             footnote.before_decoration_letter,
+             footnote.after_decoration_letter,
+         ),
+-        Some(Control::Endnote(endnote)) => format_note_marker_text(
++        Some(Control::Endnote(endnote)) => crate::model::footnote::note_marker_text(
+             fallback_number,
+             endnote.number_shape,
++            endnote.user_char,
+             endnote.before_decoration_letter,
+             endnote.after_decoration_letter,
+         ),
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -6,7 +6,7 @@
+ use super::super::render_tree::*;
+ use super::super::style_resolver::ResolvedStyleSet;
+ use super::super::{
+-    format_number, hwpunit_to_px, AutoNumberCounter, LineStyle, NumberFormat as NumFmt, StrokeDash,
++    hwpunit_to_px, AutoNumberCounter, LineStyle,
+     TextStyle,
+ };
+ use super::border_rendering::border_width_to_px;
+@@ -133,7 +133,6 @@
+         };
+         if auto.number_type != crate::model::control::AutoNumberType::Footnote
+             || auto.superscript
+-            || auto.format > 8
+             || positions.get(index) != Some(&index)
+             || para.text.chars().nth(index) != Some(' ')
+         {
+@@ -142,7 +141,7 @@
+         if auto.prefix_char != '\0' {
+             prefix.push(auto.prefix_char);
+         }
+-        prefix.push_str(&format_number(number, NumFmt::from_hwp_format(auto.format)));
++        prefix.push_str(&crate::model::footnote::format_note_number(number, u32::from(auto.format), auto.user_symbol));
+         if auto.suffix_char != '\0' {
+             prefix.push(auto.suffix_char);
+         }
+@@ -1380,6 +1379,8 @@
+             let line_width = border_width_to_px(shape.separator_line_width).max(0.5);
+ 
+             let sep_id = tree.next_id();
++            let (dash, render_type) =
++                crate::renderer::note_separator_stroke(shape.separator_line_type);
+             let sep_line = LineNode::new(
+                 fn_area.x,
+                 y,
+@@ -1388,7 +1389,8 @@
+                 LineStyle {
+                     color: shape.separator_color,
+                     width: line_width,
+-                    dash: StrokeDash::Solid,
++                    dash,
++                    line_type: render_type,
+                     ..Default::default()
+                 },
+             );
+@@ -1407,12 +1409,7 @@
+         // para_index = usize::MAX - 2000 - fn_para_idx (각주 내 문단 인덱스)
+         for (i, fn_ref) in footnotes.iter().enumerate() {
+             let fn_paras = get_footnote_paragraphs(fn_ref, paragraphs);
+-            let number_text = format_footnote_number(
+-                fn_ref.number,
+-                &shape.number_format,
+-                shape.prefix_char,
+-                shape.suffix_char,
+-            );
++            let number_text = format_footnote_number(fn_ref.number, shape);
+             let (fragment_start, fragment_end) = fragment_line_bounds(
+                 fn_ref.fragment,
+                 footnote_composed_line_count(fn_paras, fn_area.width, styles, self.dpi),
+@@ -1783,12 +1780,14 @@
+                 Control::Footnote(fn_ctrl) => Some(format_control_note_marker(
+                     fn_ctrl.number,
+                     fn_ctrl.number_shape,
++                    fn_ctrl.user_char,
+                     fn_ctrl.before_decoration_letter,
+                     fn_ctrl.after_decoration_letter,
+                 )),
+                 Control::Endnote(en_ctrl) => Some(format_control_note_marker(
+                     en_ctrl.number,
+                     en_ctrl.number_shape,
++                    en_ctrl.user_char,
+                     en_ctrl.before_decoration_letter,
+                     en_ctrl.after_decoration_letter,
+                 )),
+@@ -1990,92 +1989,34 @@
+     }
+ }
+ 
+-fn note_number_format_from_hwp_code(code: u8) -> NumFmt {
+-    match code {
+-        0 => NumFmt::Digit,
+-        1 => NumFmt::CircledDigit,
+-        2 => NumFmt::RomanUpper,
+-        3 => NumFmt::RomanLower,
+-        4 => NumFmt::LatinUpper,
+-        5 => NumFmt::LatinLower,
+-        8 => NumFmt::HangulGaNaDa,
+-        12 => NumFmt::HangulNumber,
+-        13 => NumFmt::HanjaNumber,
+-        _ => NumFmt::Digit,
+-    }
+-}
+-
+-fn note_decoration_char(value: u16) -> Option<char> {
+-    if value == 0 {
+-        None
+-    } else {
+-        char::from_u32(value as u32).filter(|ch| *ch != '\0')
+-    }
+-}
+-
+ fn format_control_note_marker(
+     number: u16,
+     number_shape: u32,
++    user_char: u16,
+     before_decoration_letter: u16,
+     after_decoration_letter: u16,
+ ) -> String {
+-    let number = format_number(number, note_number_format_from_hwp_code(number_shape as u8));
+-    let prefix = note_decoration_char(before_decoration_letter)
+-        .map(|ch| ch.to_string())
+-        .unwrap_or_default();
+-    let suffix = note_decoration_char(after_decoration_letter)
+-        .unwrap_or(')')
+-        .to_string();
+-    format!("{}{}{}", prefix, number, suffix)
++    crate::model::footnote::note_marker_text(
++        number,
++        number_shape,
++        user_char,
++        before_decoration_letter,
++        after_decoration_letter,
++    )
+ }
+ 
+-/// 각주 번호 포맷 (NumberFormat에 따른 변환)
+-fn format_footnote_number(
+-    number: u16,
+-    format: &NumberFormat,
+-    prefix: char,
+-    suffix: char,
+-) -> String {
+-    let num_str = match format {
+-        NumberFormat::Digit => number.to_string(),
+-        NumberFormat::CircledDigit => {
+-            // ① ~ ⑳
+-            if number >= 1 && number <= 20 {
+-                char::from_u32(0x2460 + (number - 1) as u32)
+-                    .map(|c| c.to_string())
+-                    .unwrap_or_else(|| number.to_string())
+-            } else {
+-                number.to_string()
+-            }
+-        }
+-        NumberFormat::LowerAlpha => {
+-            if number >= 1 && number <= 26 {
+-                char::from_u32(b'a' as u32 + (number - 1) as u32)
+-                    .map(|c| c.to_string())
+-                    .unwrap_or_else(|| number.to_string())
+-            } else {
+-                number.to_string()
+-            }
+-        }
+-        NumberFormat::UpperAlpha => {
+-            if number >= 1 && number <= 26 {
+-                char::from_u32(b'A' as u32 + (number - 1) as u32)
+-                    .map(|c| c.to_string())
+-                    .unwrap_or_else(|| number.to_string())
+-            } else {
+-                number.to_string()
+-            }
+-        }
+-        _ => number.to_string(), // 기타 형식은 숫자로 fallback
+-    };
+-
+-    let prefix_str = if prefix != '\0' {
+-        prefix.to_string()
++/// 각주 영역의 번호: 구역 각주 모양의 번호 모양·사용자 기호·앞/뒤 장식 문자를 따른다.
++fn format_footnote_number(number: u16, shape: &FootnoteShape) -> String {
++    let num_str = shape.number_text(number);
++    let prefix_str = if shape.prefix_char != '\0' {
++        shape.prefix_char.to_string()
+     } else {
+         String::new()
+     };
+-    let suffix_str = if suffix != '\0' {
+-        suffix.to_string()
++    let suffix_str = if shape.suffix_char != '\0' {
++        shape.suffix_char.to_string()
++    } else if shape.number_format == NumberFormat::UserChar || shape.deco_chars_from_source {
++        String::new()
+     } else {
+         ")".to_string()
+     };
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -885,6 +885,23 @@
+     ThinThickThinTriple,
+ }
+ 
++/// 각주/미주 구분선 종류 코드(FOOTNOTE_SHAPE)를 선 모양으로 바꾼다. 한글 2024 주석 모양의
++/// 종류 목록 순서: 1 실선, 2 파선, 3 점선, 4 일점쇄선, 5 이점쇄선, 6 긴 파선, 7 원형 점선,
++/// 8 이중 실선, 9 얇고 굵은 이중선, 10 굵고 얇은 이중선, 11 얇고 굵고 얇은 삼중선.
++pub(crate) fn note_separator_stroke(line_type: u8) -> (StrokeDash, LineRenderType) {
++    match line_type {
++        2 | 6 => (StrokeDash::Dash, LineRenderType::Single),
++        3 | 7 => (StrokeDash::Dot, LineRenderType::Single),
++        4 => (StrokeDash::DashDot, LineRenderType::Single),
++        5 => (StrokeDash::DashDotDot, LineRenderType::Single),
++        8 => (StrokeDash::Solid, LineRenderType::Double),
++        9 => (StrokeDash::Solid, LineRenderType::ThinThickDouble),
++        10 => (StrokeDash::Solid, LineRenderType::ThickThinDouble),
++        11 => (StrokeDash::Solid, LineRenderType::ThinThickThinTriple),
++        _ => (StrokeDash::Solid, LineRenderType::Single),
++    }
++}
++
+ /// 화살표 스타일
+ #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+ pub enum ArrowStyle {
+diff --git a/src/renderer/typeset/notes/endnotes/content.rs b/src/renderer/typeset/notes/endnotes/content.rs
+--- a/src/renderer/typeset/notes/endnotes/content.rs
++++ b/src/renderer/typeset/notes/endnotes/content.rs
+@@ -1,7 +1,7 @@
+ //! 미주 참조 해석과 번호 문자 준비. 원본 IR은 변경하지 않는다.
+ 
+ use crate::renderer::typeset::{
+-    format_number, EndnoteDeferral, EndnoteRef, Paragraph, RenderNumberFormat,
++    EndnoteDeferral, EndnoteRef, Paragraph,
+ };
+ 
+ /// [미주 배치] `en_ref` 의 미주 본문(en_ctrl)을 해석한다. 현재 구역 미주면 본문
+@@ -30,45 +30,16 @@
+     }
+ }
+ 
+-pub(in crate::renderer::typeset) fn note_number_format_from_hwp_code(
+-    code: u8,
+-) -> RenderNumberFormat {
+-    match code {
+-        0 => RenderNumberFormat::Digit,
+-        1 => RenderNumberFormat::CircledDigit,
+-        2 => RenderNumberFormat::RomanUpper,
+-        3 => RenderNumberFormat::RomanLower,
+-        4 => RenderNumberFormat::LatinUpper,
+-        5 => RenderNumberFormat::LatinLower,
+-        8 => RenderNumberFormat::HangulGaNaDa,
+-        12 => RenderNumberFormat::HangulNumber,
+-        13 => RenderNumberFormat::HanjaNumber,
+-        _ => RenderNumberFormat::Digit,
+-    }
+-}
+-
+-pub(in crate::renderer::typeset) fn note_decoration_char(value: u16) -> Option<char> {
+-    if value == 0 {
+-        None
+-    } else {
+-        char::from_u32(value as u32).filter(|ch| *ch != '\0')
+-    }
+-}
+-
+ pub(in crate::renderer::typeset) fn format_endnote_marker_text(
+     endnote: &crate::model::footnote::Endnote,
+ ) -> String {
+-    let number = format_number(
++    crate::model::footnote::note_marker_text(
+         endnote.number,
+-        note_number_format_from_hwp_code(endnote.number_shape as u8),
+-    );
+-    let prefix = note_decoration_char(endnote.before_decoration_letter)
+-        .map(|ch| ch.to_string())
+-        .unwrap_or_default();
+-    let suffix = note_decoration_char(endnote.after_decoration_letter)
+-        .unwrap_or(')')
+-        .to_string();
+-    format!("{}{}{}", prefix, number, suffix)
++        endnote.number_shape,
++        endnote.user_char,
++        endnote.before_decoration_letter,
++        endnote.after_decoration_letter,
++    )
+ }
+ 
+ pub(in crate::renderer::typeset) fn prepend_endnote_marker_text(
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -949,7 +949,9 @@
+     // [Task #1050] hwplib::ForControlFootnote::ctrlHeader 정합 — size=20 형식
+     //   number(UInt4) + before(WChar) + after(WChar) + numberShape(UInt4) + instanceId(UInt4)
+     let mut w = ByteWriter::new();
+-    w.write_u32(fn_.number as u32).unwrap();
++    // 번호(UInt2) 뒤 UInt2 는 사용자 기호다(한글 2024 실측). 0 이면 종전 UInt4 번호와 같다.
++    w.write_u16(fn_.number).unwrap();
++    w.write_u16(fn_.user_char).unwrap();
+     w.write_u16(fn_.before_decoration_letter).unwrap();
+     // after_decoration_letter 를 IR 값 그대로 방출한다. 종전엔 0 을 ')'(0x0029)로
+     // 치환해, 닫는 장식이 없는(0) HWP5 각주가 저장 시 ')' 로 오염됐다. 생성 경로
+@@ -971,7 +973,8 @@
+ fn serialize_endnote(en: &Endnote, level: u16, records: &mut Vec<Record>) {
+     // [Task #1050] Footnote 와 동일 구조
+     let mut w = ByteWriter::new();
+-    w.write_u32(en.number as u32).unwrap();
++    w.write_u16(en.number).unwrap();
++    w.write_u16(en.user_char).unwrap();
+     w.write_u16(en.before_decoration_letter).unwrap();
+     // after_decoration_letter 를 IR 값 그대로 방출(footnote 와 동일 근거).
+     w.write_u16(en.after_decoration_letter).unwrap();
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -214,8 +214,9 @@
+ fn note_line_type_str(t: u8) -> &'static str {
+     match t {
+         0 => "NONE",
+-        2 => "DASH",
+-        3 => "DOT",
++        // 한글 2024 의 noteLine 은 코드 2(파선)를 DOT, 3(점선)을 DASH 로 쓴다(12-14 실측).
++        2 => "DOT",
++        3 => "DASH",
+         4 => "DASH_DOT",
+         5 => "DASH_DOT_DOT",
+         6 => "LONG_DASH",
+@@ -2976,7 +2977,11 @@
+         nt = auto_number_type_to_str(an.number_type),
+         // [#2957] <hp:autoNumFormat type> 은 <hp:pageNum formatType> 과 달리 원 문자
+         // 형식을 "CIRCLED_DIGIT"로 표기한다(각주/미주 경로에서 실측 검증됨, #2742).
+-        ty = if an.format == 1 {
++        // 각주·미주 번호는 HWP 와 같은 표 134 코드를 쓴다(한글 2024 의 각주 autoNum 은
++        // 사용자 기호 0x81 이 `USER_CHAR`, 가나다 8 이 `HANGUL_SYLLABLE`, 12-14 실측).
++        ty = if matches!(an.number_type, AutoNumberType::Footnote | AutoNumberType::Endnote) {
++            note_number_format_str(crate::model::footnote::FootnoteShape::number_format_from_attr_code(u32::from(an.format)))
++        } else if an.format == 1 {
+             "CIRCLED_DIGIT"
+         } else if an.format == 18 {
+             // [#6872] 사용자 기호(`NumberFormat::UserChar` 서수). `page_num_format_to_str`
+@@ -3523,6 +3528,8 @@
+ /// `HeaderFooterFields` 와 동일한 묶음 전달 패턴이다.
+ struct NoteAttrs {
+     number: u16,
++    /// 사용자 기호 — 0 이면 속성 생략. 한글 2024 순서는 flag → number → userChar → prefixChar.
++    user_char: u16,
+     /// `before_decoration_letter` — 0 이면 속성 생략(한컴 계약).
+     prefix_char: u16,
+     /// `after_decoration_letter` — 항상 방출.
+@@ -3553,6 +3560,12 @@
+         out.push_str(&format!(r#" flag="{}""#, attrs.number_shape));
+     }
+     out.push_str(&format!(r#" number="{}""#, attrs.number));
++    // 한글 2024 는 사용자 기호를 뒤 장식 문자와 따로 싣는다(12-14 실측:
++    // `flag="129" number="5" userChar="37" prefixChar="40" suffixChar="93"`). 사용자
++    // 기호만 온 옛 문서(decoration_is_user_char)는 아래에서 그 이름으로 되돌린다.
++    if attrs.user_char != 0 && !attrs.decoration_is_user_char {
++        out.push_str(&format!(r#" userChar="{}""#, attrs.user_char));
++    }
+     if attrs.prefix_char != 0 {
+         out.push_str(&format!(r#" prefixChar="{}""#, attrs.prefix_char));
+     }
+@@ -3656,6 +3669,7 @@
+         "footNote",
+         NoteAttrs {
+             number: note.number,
++            user_char: note.user_char,
+             prefix_char: note.before_decoration_letter,
+             suffix_char: note.after_decoration_letter,
+             decoration_is_user_char: note.decoration_is_user_char,
+@@ -3673,6 +3687,7 @@
+         "endNote",
+         NoteAttrs {
+             number: note.number,
++            user_char: note.user_char,
+             prefix_char: note.before_decoration_letter,
+             suffix_char: note.after_decoration_letter,
+             decoration_is_user_char: note.decoration_is_user_char,

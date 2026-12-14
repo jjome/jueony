@@ -1629,6 +1629,19 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 주석 모양 설정 as one history entry; the version stays when nothing changed.
+    pub(crate) fn set_note_shapes(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, changes: &[(Option<usize>, bool, crate::NoteShape)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_note_shapes(document, changes)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
     pub(crate) fn restyle_hyperlinks(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook,

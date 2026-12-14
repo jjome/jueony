@@ -3412,6 +3412,29 @@ impl DocumentEngine for RhwpWrap {
         document.set_document_summary(values).map(|applied| applied.changed).map_err(edit_error)
     }
 
+    fn note_shape(&self, document: &Document, section: usize, endnote: bool) -> Option<crate::NoteShape> {
+        document.note_shape(section, endnote).map(|shape| crate::NoteShape {
+            number_format: shape.number_format, user_char: shape.user_char, prefix: shape.prefix, suffix: shape.suffix,
+            start_number: shape.start_number, numbering: shape.numbering, placement: shape.placement,
+            beneath_text: shape.beneath_text, small_number: shape.small_number, separator_length: shape.separator_length,
+            separator_type: shape.separator_type, separator_width: shape.separator_width, separator_color: shape.separator_color,
+            above: shape.above, below: shape.below, between: shape.between,
+        })
+    }
+
+    fn set_note_shapes(&self, document: &mut Document, changes: &[(Option<usize>, bool, crate::NoteShape)]) -> Result<bool, DocumentError> {
+        let shapes: Vec<rhwp_wrap::NoteShape> = changes.iter().map(|(_, _, shape)| rhwp_wrap::NoteShape {
+            number_format: shape.number_format, user_char: shape.user_char, prefix: shape.prefix, suffix: shape.suffix,
+            start_number: shape.start_number, numbering: shape.numbering, placement: shape.placement,
+            beneath_text: shape.beneath_text, small_number: shape.small_number, separator_length: shape.separator_length,
+            separator_type: shape.separator_type, separator_width: shape.separator_width, separator_color: shape.separator_color,
+            above: shape.above, below: shape.below, between: shape.between,
+        }).collect();
+        let changes: Vec<(Option<usize>, bool, &rhwp_wrap::NoteShape)> =
+            changes.iter().zip(&shapes).map(|((section, endnote, _), shape)| (*section, *endnote, shape)).collect();
+        document.set_note_shapes(&changes).map(|applied| applied.changed).map_err(edit_error)
+    }
+
     fn body_hyperlinks(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
         let paragraph = engine_position(TextPosition { paragraph, byte: 0 }).paragraph;
         Ok(document.body_hyperlinks(paragraph))

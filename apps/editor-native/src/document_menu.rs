@@ -676,6 +676,8 @@ pub(crate) enum MenuCommand {
     HyperlinkBack = 2660,
     /// 하이퍼링크 다음 (Ctrl+Q,R): on to where that link led.
     HyperlinkForward = 2661,
+    /// 각주/미주 모양 (입력 > 주석): Hangul 2024's 주석 모양 dialog for the caret section.
+    NoteShape = 2680,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -926,6 +928,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::AddEndnote, w!("새 미주 삽입\tCtrl+N,E")),
         (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
+        (MenuCommand::NoteShape, w!("각주/미주 모양...")),
         (MenuCommand::ViewBodyEndnote, w!("캐럿 위치의 미주 첫 문단 보기")),
         (MenuCommand::ViewDirectCellEndnote, w!("표 셀 미주 읽기")),
         (MenuCommand::ViewCellFootnote, w!("표 셀 각주 보기")),

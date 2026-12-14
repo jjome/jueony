@@ -1,0 +1,365 @@
+//! 주석 모양 (Hangul 2024's 각주 모양 / 미주 모양): a section's footnote or endnote shape.
+
+use ::rhwp::model::control::Control;
+use ::rhwp::model::footnote::{FootnoteNumbering, FootnotePlacement, FootnoteShape, NumberFormat};
+
+use super::EngineDocument;
+use crate::{AppliedEdit, BodyParagraph, EditDocumentError, NoteShape};
+
+/// The 번호 모양 codes in Hangul's list order: table 134 codes 0..=16, then `*, †, ‡, §`
+/// (0x80) and the user symbol (0x81) that `*, **, ***`, `#, ##, ###`, `+, ++, +++` and 기호 share.
+fn number_format(code: u8) -> Option<NumberFormat> {
+    match code {
+        0..=16 | 0x80 | 0x81 => Some(FootnoteShape::number_format_from_attr_code(u32::from(code))),
+        _ => None,
+    }
+}
+
+fn char_or_none(ch: char) -> Option<char> {
+    (ch != '\0').then_some(ch)
+}
+
+fn read(shape: &FootnoteShape) -> NoteShape {
+    NoteShape {
+        number_format: FootnoteShape::number_format_attr_code(shape.number_format) as u8,
+        user_char: char_or_none(shape.user_char),
+        prefix: char_or_none(shape.prefix_char),
+        suffix: char_or_none(shape.suffix_char),
+        start_number: shape.start_number.max(1),
+        numbering: match shape.numbering {
+            FootnoteNumbering::Continue => 0,
+            FootnoteNumbering::RestartSection => 1,
+            FootnoteNumbering::RestartPage => 2,
+        },
+        placement: match shape.placement {
+            FootnotePlacement::EachColumn => 0,
+            FootnotePlacement::BelowText => 1,
+            FootnotePlacement::RightColumn => 2,
+        },
+        beneath_text: shape.print_inline_after_text,
+        small_number: shape.number_code_superscript,
+        separator_length: shape.separator_length,
+        separator_type: shape.separator_line_type,
+        separator_width: shape.separator_line_width,
+        separator_color: shape.separator_color & 0x00ff_ffff,
+        above: shape.separator_above_margin_hu(),
+        below: shape.separator_below_margin_hu(),
+        between: shape.between_notes_margin_hu(),
+    }
+}
+
+/// `value` laid over `base`, or `None` when a choice is out of range.
+fn written(base: &FootnoteShape, value: &NoteShape, endnote: bool) -> Option<FootnoteShape> {
+    let mut shape = base.clone();
+    shape.number_format = number_format(value.number_format)?;
+    if endnote && matches!(shape.number_format, NumberFormat::FourSymbol | NumberFormat::UserChar) {
+        // Hangul's 미주 모양 offers no symbol shapes.
+        return None;
+    }
+    if shape.number_format == NumberFormat::UserChar && value.user_char.is_none() {
+        return None;
+    }
+    shape.user_char = value.user_char.unwrap_or('\0');
+    shape.prefix_char = value.prefix.unwrap_or('\0');
+    shape.suffix_char = value.suffix.unwrap_or('\0');
+    shape.deco_chars_from_source = true;
+    shape.start_number = value.start_number.max(1);
+    shape.numbering = match (value.numbering, endnote) {
+        (0, _) => FootnoteNumbering::Continue,
+        (1, _) => FootnoteNumbering::RestartSection,
+        (2, false) => FootnoteNumbering::RestartPage,
+        _ => return None,
+    };
+    shape.placement = match (value.placement, endnote) {
+        (0, _) => FootnotePlacement::EachColumn,
+        (1, _) => FootnotePlacement::BelowText,
+        (2, false) => FootnotePlacement::RightColumn,
+        _ => return None,
+    };
+    shape.print_inline_after_text = value.beneath_text && !endnote;
+    shape.number_code_superscript = value.small_number;
+    if value.separator_type > 11 || value.separator_width > 15 || value.separator_length < -4 {
+        return None;
+    }
+    shape.separator_length = value.separator_length;
+    shape.separator_line_type = value.separator_type;
+    shape.separator_line_width = value.separator_width;
+    shape.separator_color = value.separator_color & 0x00ff_ffff;
+    shape.separator_margin_top = value.above.max(0);
+    shape.separator_margin_bottom = 0;
+    shape.note_spacing = value.below.max(0);
+    shape.raw_unknown = value.between;
+    Some(shape)
+}
+
+impl EngineDocument {
+    /// The footnote (or endnote) shape of `section`.
+    pub(crate) fn note_shape(&self, section: usize, endnote: bool) -> Option<NoteShape> {
+        let def = &self.core.document().sections.get(section)?.section_def;
+        Some(read(if endnote { &def.endnote_shape } else { &def.footnote_shape }))
+    }
+
+    /// 주석 모양 설정: `shape` for every section (`None`, Hangul's 문서 전체) or one, as one
+    /// edit. Every note of the kind is renumbered and takes the new number look, like Hangul.
+    pub(crate) fn set_note_shape(&mut self, section: Option<usize>, endnote: bool, shape: &NoteShape) -> Result<AppliedEdit, EditDocumentError> {
+        self.set_note_shapes(&[(section, endnote, shape)])
+    }
+
+    /// Several 주석 모양 settings (각주 모양 and 미주 모양 tabs) as one edit.
+    pub(crate) fn set_note_shapes(&mut self, changes: &[(Option<usize>, bool, &NoteShape)]) -> Result<AppliedEdit, EditDocumentError> {
+        let count = self.core.document().sections.len();
+        let mut planned = Vec::new();
+        let mut changed = false;
+        let mut first = count;
+        for &(section, endnote, shape) in changes {
+            let sections: Vec<usize> = match section {
+                Some(index) if index < count => vec![index],
+                Some(_) => return Err(EditDocumentError::InvalidRange),
+                None => (0..count).collect(),
+            };
+            for index in sections {
+                let def = &self.core.document().sections[index].section_def;
+                let base = if endnote { &def.endnote_shape } else { &def.footnote_shape };
+                planned.push((index, endnote, written(base, shape, endnote).ok_or(EditDocumentError::InvalidRange)?));
+                if self.note_shape(index, endnote).as_ref() != Some(shape) {
+                    changed = true;
+                    first = first.min(index);
+                }
+            }
+        }
+        let first = BodyParagraph { section: if first == count { 0 } else { first }, paragraph: 0 };
+        if !changed {
+            return Ok(AppliedEdit { changed: false, affected_from: first, insertion_end: None });
+        }
+        self.atomic_edit(|core| {
+            for (index, endnote, shape) in planned {
+                core.set_note_shape_native(index, endnote, shape).map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: None })
+    }
+
+    /// The number a body note shows, as its section's shape writes it (`1)`, `(가]`, `**`).
+    pub(crate) fn note_marker_label(&self, section: usize, paragraph: usize, control: usize) -> Option<String> {
+        let host = self.core.document().sections.get(section)?.paragraphs.get(paragraph)?;
+        let (number, shape, user, before, after) = match host.controls.get(control)? {
+            Control::Footnote(note) => (note.number, note.number_shape, note.user_char, note.before_decoration_letter, note.after_decoration_letter),
+            Control::Endnote(note) => (note.number, note.number_shape, note.user_char, note.before_decoration_letter, note.after_decoration_letter),
+            _ => return None,
+        };
+        Some(::rhwp::model::footnote::note_marker_text(number, shape, user, before, after))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{new_document, open_document, BodyNoteKind, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, NoteShape, TextPosition, TextRange};
+    use ::rhwp::model::footnote::format_note_number;
+
+    fn section_xml(bytes: &[u8]) -> String {
+        ::rhwp::parser::hwpx::reader::HwpxReader::open(bytes).unwrap().read_file("Contents/section0.xml").unwrap()
+    }
+
+    /// The numbers the first paragraph's notes show, in order.
+    fn labels(document: &crate::Document) -> Vec<String> {
+        (0..32).filter_map(|control| document.note_marker_label(BodyParagraph { section: 0, paragraph: 0 }, control)).collect()
+    }
+
+    fn with_notes() -> crate::Document {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "one two three" }).unwrap();
+        document.add_body_note(TextPosition { paragraph, byte: "one".len() }, BodyNoteKind::Footnote).unwrap();
+        document.add_body_note(TextPosition { paragraph, byte: "one two".len() }, BodyNoteKind::Footnote).unwrap();
+        document.add_body_note(TextPosition { paragraph, byte: "one two three".len() }, BodyNoteKind::Endnote).unwrap();
+        document
+    }
+
+    /// The defaults Hangul 2024 reports through FootnoteOption (12-14): 1,2,3 with `)`, 5 cm
+    /// (-1) solid 0.12 mm black line, 3/2/1 mm spacing for 각주 and 0 mm between 미주.
+    #[test]
+    fn a_new_document_has_hangul_default_note_shapes() {
+        let document = new_document(NewDocument::default()).unwrap();
+        let footnote = document.note_shape(0, false).unwrap();
+        assert_eq!((footnote.number_format, footnote.suffix, footnote.prefix, footnote.start_number), (0, Some(')'), None, 1));
+        assert_eq!((footnote.separator_type, footnote.separator_width, footnote.separator_color), (1, 1, 0));
+        assert_eq!((footnote.above, footnote.below, footnote.between), (850, 567, 283));
+        let endnote = document.note_shape(0, true).unwrap();
+        assert_eq!((endnote.above, endnote.below, endnote.between), (850, 567, 0));
+    }
+
+    /// What Hangul 2024 wrote after its 주석 모양 dialog (12-14, private instance): user symbol
+    /// `%` with `(` `]`, 현재 구역부터 새로 시작 at 5, 작게, 30 mm-ish custom line, 4/2.5/1.5 mm.
+    fn hangul_like_footnote() -> NoteShape {
+        NoteShape {
+            number_format: 0x81, user_char: Some('%'), prefix: Some('('), suffix: Some(']'),
+            start_number: 5, numbering: 1, placement: 0, beneath_text: false, small_number: true,
+            separator_length: 14173, separator_type: 3, separator_width: 6, separator_color: 0x0000ff,
+            above: 1133, below: 708, between: 425,
+        }
+    }
+
+    #[test]
+    fn a_footnote_shape_renumbers_and_restyles_every_footnote_and_survives_saving() {
+        let mut document = with_notes();
+        let shape = hangul_like_footnote();
+        assert!(document.set_note_shape(None, false, &shape).unwrap().changed);
+        assert!(!document.set_note_shape(None, false, &shape).unwrap().changed, "the same shape changes nothing");
+        assert_eq!(document.note_shape(0, false), Some(shape.clone()));
+        // 미주 keep their own shape.
+        assert_eq!(labels(&document), ["(%%%%%]", "(%%%%%%]", "1)"]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.note_shape(0, false), Some(shape.clone()), "{format:?}");
+            assert_eq!(labels(&reopened), ["(%%%%%]", "(%%%%%%]", "1)"], "{format:?}");
+        }
+    }
+
+    /// Hangul's HWPX for the same settings: the shape's line type 3 is `DASH`, and each note
+    /// carries flag 129, its number, userChar 37, prefixChar 40 and suffixChar 93.
+    #[test]
+    fn the_hwpx_note_fields_match_what_hangul_writes() {
+        let mut document = with_notes();
+        document.set_note_shape(None, false, &hangul_like_footnote()).unwrap();
+        let bytes = document.encode(DocumentFormat::Hwpx).unwrap();
+        let section = section_xml(&bytes);
+        assert!(section.contains(r##"<hp:autoNumFormat type="USER_CHAR" userChar="%" prefixChar="(" suffixChar="]" supscript="1"/><hp:noteLine length="14173" type="DASH" width="0.4 mm" color="#FF0000"/><hp:noteSpacing betweenNotes="425" belowLine="708" aboveLine="1133"/><hp:numbering type="ON_SECTION" newNum="5"/>"##), "{section}");
+        assert!(section.contains(r#"flag="129" number="5" userChar="37" prefixChar="40" suffixChar="93""#), "{section}");
+        assert!(section.contains(r#"flag="129" number="6" userChar="37" prefixChar="40" suffixChar="93""#), "{section}");
+    }
+
+    #[test]
+    fn endnote_shapes_refuse_symbols_and_place_at_the_section_end() {
+        let mut document = with_notes();
+        let mut shape = document.note_shape(0, true).unwrap();
+        shape.number_format = 0x80;
+        assert!(document.set_note_shape(Some(0), true, &shape).is_err());
+        shape.number_format = 8;
+        shape.placement = 1;
+        shape.separator_length = -2;
+        document.set_note_shape(Some(0), true, &shape).unwrap();
+        assert_eq!(labels(&document)[2], "가)");
+        let section = section_xml(&document.encode(DocumentFormat::Hwpx).unwrap());
+        assert!(section.contains(r#"<hp:placement place="END_OF_SECTION""#), "{section}");
+        assert!(section.contains(r#"<hp:noteLine length="-2""#), "{section}");
+        assert!(document.set_note_shape(Some(3), true, &shape).is_err());
+        // Both tabs in one edit: a refused one leaves the other unapplied too.
+        let footnote = hangul_like_footnote();
+        let mut symbols = shape.clone();
+        symbols.number_format = 0x81;
+        assert!(document.set_note_shapes(&[(None, false, &footnote), (None, true, &symbols)]).is_err());
+        assert_ne!(document.note_shape(0, false), Some(footnote.clone()));
+        let applied = document.set_note_shapes(&[(None, false, &footnote), (Some(0), true, &shape)]).unwrap();
+        assert!(applied.changed);
+        assert_eq!(document.note_shape(0, false), Some(footnote));
+        assert_eq!(document.note_shape(0, true), Some(shape));
+    }
+
+    /// What a section XML says about notes, without instance ids: the shape element and each
+    /// note's attributes and first autoNum format.
+    fn note_fields(section: &str, endnote: bool) -> Vec<String> {
+        let (shape, note) = if endnote { ("endNotePr", "<hp:endNote ") } else { ("footNotePr", "<hp:footNote ") };
+        let mut fields = Vec::new();
+        let open = format!("<hp:{shape}>");
+        let close = format!("</hp:{shape}>");
+        let start = section.find(&open).unwrap();
+        fields.push(section[start..section[start..].find(&close).unwrap() + start].to_owned());
+        for (at, _) in section.match_indices(note) {
+            let head = &section[at..at + section[at..].find('>').unwrap()];
+            fields.push(head.split(" instId=").next().unwrap().to_owned());
+            let auto = &section[at..];
+            let format = auto.find("<hp:autoNumFormat ").unwrap();
+            fields.push(auto[format..format + auto[format..].find("/>").unwrap()].to_owned());
+        }
+        fields
+    }
+
+    /// Hangul 2024 (private COM instance, 주석 모양 dialog on 12-14) saved the same three-note
+    /// document before and after its 각주 모양 (기호 `%`, `(` `]`, 현재 구역부터 5, 작게, 5 cm
+    /// as 사용자 50 mm, 4/2.5/1.5 mm) and 미주 모양 (가,나,다, `<` `>`, 3부터, 구역의 끝, 2 cm, 이중
+    /// 실선 0.5 mm, 미주 사이 1 mm). Jueony applying the shape it reads from Hangul's result to
+    /// Hangul's "before" file writes the same shape, note flags, symbols, numbers and autoNum
+    /// formats, and draws the same numbers, in both formats.
+    #[test]
+    fn applying_hanguls_note_shapes_writes_what_hangul_writes() {
+        const CASES: [(&[u8], &[u8], &[u8], &[u8], bool); 2] = [
+            (
+                include_bytes!("../../tests/fixtures/hangul-note-shape-before.hwpx"),
+                include_bytes!("../../tests/fixtures/hangul-note-shape-before.hwp"),
+                include_bytes!("../../tests/fixtures/hangul-note-shape-footnote.hwpx"),
+                include_bytes!("../../tests/fixtures/hangul-note-shape-footnote.hwp"),
+                false,
+            ),
+            (
+                include_bytes!("../../tests/fixtures/hangul-note-shape-endnote-before.hwpx"),
+                include_bytes!("../../tests/fixtures/hangul-note-shape-endnote-before.hwp"),
+                include_bytes!("../../tests/fixtures/hangul-note-shape-endnote.hwpx"),
+                include_bytes!("../../tests/fixtures/hangul-note-shape-endnote.hwp"),
+                true,
+            ),
+        ];
+        for (before_hwpx, before_hwp, after_hwpx, after_hwp, endnote) in CASES {
+            let hangul = open_document(after_hwpx).unwrap();
+            let shape = hangul.note_shape(0, endnote).unwrap();
+            assert_eq!(open_document(after_hwp).unwrap().note_shape(0, endnote), Some(shape.clone()), "Hangul's HWP reads the same");
+            let expected_labels = labels(&hangul);
+            assert_eq!(expected_labels.len(), 3);
+            let expected = note_fields(&section_xml(after_hwpx), endnote);
+            for before in [before_hwpx, before_hwp] {
+                let mut document = open_document(before).unwrap();
+                assert!(document.set_note_shape(None, endnote, &shape).unwrap().changed);
+                assert_eq!(labels(&document), expected_labels);
+                assert_eq!(note_fields(&section_xml(&document.encode(DocumentFormat::Hwpx).unwrap()), endnote), expected, "endnote {endnote}");
+                let reopened = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+                assert_eq!(reopened.note_shape(0, endnote), Some(shape.clone()));
+                assert_eq!(labels(&reopened), expected_labels);
+            }
+        }
+    }
+
+    /// The page draws the new look: body markers in the shape's number and decorations, and
+    /// the footnote separator in its kind (점선 = dots, 이중 실선 = a double line).
+    #[test]
+    fn the_page_draws_note_numbers_and_separator_in_the_new_shape() {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        use ::rhwp::renderer::{LineRenderType, StrokeDash};
+        fn walk(node: &RenderNode, markers: &mut Vec<String>, lines: &mut Vec<(StrokeDash, LineRenderType)>, in_notes: bool) {
+            match &node.node_type {
+                RenderNodeType::FootnoteMarker(marker) => markers.push(marker.text.clone()),
+                RenderNodeType::Line(line) if in_notes => lines.push((line.style.dash, line.style.line_type)),
+                _ => {}
+            }
+            let in_notes = in_notes || matches!(node.node_type, RenderNodeType::FootnoteArea);
+            for child in &node.children {
+                walk(child, markers, lines, in_notes);
+            }
+        }
+        let mut document = with_notes();
+        let mut shape = hangul_like_footnote();
+        for (kind, drawn) in [(3, (StrokeDash::Dot, LineRenderType::Single)), (8, (StrokeDash::Solid, LineRenderType::Double))] {
+            shape.separator_type = kind;
+            document.set_note_shape(None, false, &shape).unwrap();
+            let tree = document.inner.core.build_page_render_tree(0).unwrap();
+            let (mut markers, mut lines) = (Vec::new(), Vec::new());
+            walk(&tree.root, &mut markers, &mut lines, false);
+            assert!(markers.contains(&"(%%%%%]".to_owned()) && markers.contains(&"(%%%%%%]".to_owned()), "{markers:?}");
+            assert_eq!(lines, [drawn], "separator kind {kind}");
+        }
+    }
+
+    #[test]
+    fn note_numbers_follow_hangul_number_shapes() {
+        let cases = [
+            (0, 12, "12"), (1, 3, "③"), (2, 4, "IV"), (3, 9, "ix"), (4, 27, "AA"), (5, 2, "b"),
+            (6, 1, "Ⓐ"), (7, 2, "ⓑ"), (8, 3, "다"), (9, 1, "㉮"), (10, 2, "ㄴ"), (11, 1, "㉠"),
+            (12, 21, "이십일"), (13, 11, "十一"), (14, 2, "㊁"), (15, 3, "병"), (16, 1, "甲"),
+            (0x80, 1, "*"), (0x80, 2, "\u{2020}"), (0x80, 5, "**"),
+        ];
+        for (code, number, text) in cases {
+            assert_eq!(format_note_number(number, code, '\0'), text, "code {code} number {number}");
+        }
+        assert_eq!(format_note_number(3, 0x81, '#'), "###");
+        assert_eq!(format_note_number(15, 8, '\0'), "15", "past the table it falls back to digits");
+    }
+}

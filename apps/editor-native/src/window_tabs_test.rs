@@ -6998,47 +6998,17 @@ fn native_protected_tabs_follow_path_owner_after_workspace_switch() {
     });
 }
 
+/// N023 at 96/144/192 DPI in a narrow window: 문단 스타일 적용 opened a style popup at a screen
+/// anchor until 12-06; it now opens the modal 스타일 dialog, which must stay inside the work area
+/// and leave the tab, the formatting target and the file alone when cancelled.
 #[test]
-fn n023_style_popup_uses_the_screen_anchor_in_a_narrow_hwnd() {
-    use crate::preview::body_font_menu::DECLARATION_POPUP_ANCHOR;
+fn n023_style_dialog_stays_in_the_work_area_in_a_narrow_hwnd() {
+    use super::window_body_font::tests::{StylePick, choose_in_style_dialog};
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        EndMenu, EnumThreadWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-        SendMessageW, WM_DPICHANGED,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SendMessageW, WM_DPICHANGED};
 
-    thread_local! {
-        static OBSERVED: Cell<Option<(RECT, bool)>> = const { Cell::new(None) };
-    }
-
-    unsafe extern "system" fn find_menu(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
-        let mut class = [0u16; 24];
-        let length = unsafe { GetClassNameW(hwnd, &mut class) };
-        if length > 0 && String::from_utf16_lossy(&class[..length as usize]) == "#32768"
-            && unsafe { IsWindowVisible(hwnd) }.as_bool()
-        {
-            let rect = unsafe { &mut *(data.0 as *mut RECT) };
-            if unsafe { GetWindowRect(hwnd, rect) }.is_ok() {
-                return false.into();
-            }
-        }
-        true.into()
-    }
-
-    unsafe extern "system" fn cancel_when_visible(hwnd: HWND, _: u32, timer: usize, _: u32) {
-        let mut rect = RECT::default();
-        unsafe {
-            let thread = GetWindowThreadProcessId(hwnd, None);
-            let _ = EnumThreadWindows(thread, Some(find_menu), LPARAM((&raw mut rect) as isize));
-            let _ = KillTimer(Some(hwnd), timer);
-            let state = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref().unwrap();
-            OBSERVED.set(Some((rect, state.file_prompt.get())));
-            let _ = EndMenu();
-        }
-    }
-
-    on_worker_desktop("n023_style_popup_uses_the_screen_anchor_in_a_narrow_hwnd", || {
+    on_worker_desktop("n023_style_dialog_stays_in_the_work_area_in_a_narrow_hwnd", || {
         let scratch = tempfile::tempdir().unwrap();
         let window = Window::create().unwrap();
         let (hwnd, state) = (window.hwnd, &window.state);
@@ -7087,21 +7057,14 @@ fn n023_style_popup_uses_the_screen_anchor_in_a_narrow_hwnd() {
             unsafe { GetWindowRect(hwnd, &mut measured).unwrap(); }
             assert_eq!(measured.right - measured.left, width);
             window.draw_initial_frame().unwrap();
-            let mut client = RECT::default();
-            unsafe { GetClientRect(hwnd, &mut client).unwrap(); }
-            let mut anchor = POINT { x: client.right - 2, y: client.bottom - 2 };
-            assert!(unsafe { ClientToScreen(hwnd, &mut anchor) }.as_bool());
-            window_body_style::set_test_style_menu_position(anchor);
 
             let target = state.preview.borrow().body_formatting_target();
             let before = state.preview.borrow().document_version();
             assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, *text);
-            assert_ne!(unsafe { SetTimer(Some(hwnd), 0x935, 100, Some(cancel_when_visible)) }, 0);
-            command(hwnd, MenuCommand::ParagraphStyle);
-            unsafe { let _ = KillTimer(Some(hwnd), 0x935); }
-            assert_eq!(DECLARATION_POPUP_ANCHOR.take(), Some((hwnd, anchor.x, anchor.y)));
-            let (rect, modal) = OBSERVED.take().expect("native popup was not observed");
-            assert!(modal);
+            let seen = choose_in_style_dialog(hwnd, StylePick::Cancel, None);
+            let rect = seen.rect;
+            assert!(seen.modal);
+            assert!(!seen.rows.is_empty());
             assert!(rect.left < rect.right && rect.top < rect.bottom);
             assert!(rect.left >= work.left && rect.right <= work.right
                 && rect.top >= work.top && rect.bottom <= work.bottom, "{rect:?}, work area {work:?}");
@@ -7109,7 +7072,7 @@ fn n023_style_popup_uses_the_screen_anchor_in_a_narrow_hwnd() {
             assert!(state.preview.borrow().matches_body_formatting_target(&target));
             assert_eq!(state.preview.borrow().document_version(), before);
             assert_eq!(std::fs::read(path).unwrap(), *bytes);
-            println!("DPI={dpi}, width={width}, tab={tab:?}, anchor={anchor:?}, menu={rect:?}");
+            println!("DPI={dpi}, width={width}, tab={tab:?}, dialog={rect:?}");
         }
         TEST_WINDOW_DPI.take();
     });

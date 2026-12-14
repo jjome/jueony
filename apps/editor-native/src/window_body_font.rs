@@ -225,7 +225,168 @@ pub(super) mod tests {
         static POPUP_ATTEMPTS: Cell<u8> = const { Cell::new(0) };
         /// Why a command item could not be chosen, reported once the menu has closed.
         static POPUP_FAILURE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+        /// Whether the menu a popup driver waits for has been seen open.
+        static MENU_SEEN: Cell<bool> = const { Cell::new(false) };
+        /// Ticks a dialog has stood where a popup driver expected its menu.
+        static DIALOG_TICKS: Cell<u8> = const { Cell::new(0) };
+        /// What [`choose_in_style_dialog`] does once 스타일 is open, and its callback before that.
+        static STYLE_PICK: Cell<Option<(StylePick, Option<fn(HWND)>)>> = const { Cell::new(None) };
+        static STYLE_SEEN: std::cell::RefCell<Option<StyleDialogSeen>> = const { std::cell::RefCell::new(None) };
+        static STYLE_TICKS: Cell<u8> = const { Cell::new(0) };
+        static STYLE_FAILURE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     }
+
+    /// Ticks (100 ms each) a driver waits for its menu or dialog before it fails the test.
+    const OPEN_TICKS: u8 = 30;
+
+    /// The visible top-level windows of `class` (`#32768` menus, `#32770` dialogs) on `owner`'s
+    /// thread, topmost first, with their titles.
+    fn thread_windows(owner: HWND, class: windows::core::PCWSTR) -> Vec<(HWND, String)> {
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible};
+        let thread = unsafe { GetWindowThreadProcessId(owner, None) };
+        let mut found = Vec::new();
+        let mut after = None;
+        while let Ok(window) = unsafe { FindWindowExW(None, after, class, windows::core::PCWSTR::null()) } {
+            after = Some(window);
+            if unsafe { GetWindowThreadProcessId(window, None) } != thread || !unsafe { IsWindowVisible(window) }.as_bool() {
+                continue;
+            }
+            let mut units = [0u16; 256];
+            let count = unsafe { GetWindowTextW(window, &mut units) }.max(0) as usize;
+            found.push((window, String::from_utf16_lossy(&units[..count])));
+        }
+        found
+    }
+
+    /// How [`choose_in_style_dialog`] answers 스타일.
+    #[derive(Clone, Copy, Debug)]
+    pub(in crate::window) enum StylePick {
+        /// 취소: nothing is applied.
+        Cancel,
+        /// Chooses this row of 스타일 목록 and presses 설정.
+        Row(usize),
+        /// Chooses the last row of 스타일 목록 and presses 설정.
+        Last,
+    }
+
+    /// What [`choose_in_style_dialog`] read from 스타일 before answering it.
+    #[derive(Clone, Debug, Default)]
+    pub(in crate::window) struct StyleDialogSeen {
+        /// 스타일 목록's rows: the style names, without the 단축키 column.
+        pub(in crate::window) rows: Vec<String>,
+        /// The row 스타일 opened on.
+        pub(in crate::window) selected: Option<usize>,
+        /// 현재 커서 위치 스타일, as the dialog shows it (": 이름").
+        pub(in crate::window) current: String,
+        /// The dialog's screen rectangle.
+        pub(in crate::window) rect: RECT,
+        /// Whether the window held its file prompt (modal) state while 스타일 was open.
+        pub(in crate::window) modal: bool,
+    }
+
+    unsafe extern "system" fn answer_style_list(owner: HWND, _: u32, timer: usize, _: u32) {
+        use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, GetWindowRect, IDCANCEL, IDOK};
+        const LB_GETTEXT: u32 = 0x0189;
+        const LB_GETTEXTLEN: u32 = 0x018A;
+        const LB_GETCOUNT: u32 = 0x018B;
+        const LB_GETCURSEL: u32 = 0x0188;
+        const LB_SETCURSEL: u32 = 0x0186;
+        const LBN_SELCHANGE: usize = 1;
+        const STYLES: i32 = 1500;
+        const CURRENT: i32 = 1509;
+        let dialog = thread_windows(owner, windows::core::w!("#32770")).into_iter()
+            .find(|(_, title)| title == "스타일").map(|(window, _)| window);
+        let Some(dialog) = dialog else {
+            let menus = thread_windows(owner, windows::core::w!("#32768"));
+            let ticks = STYLE_TICKS.replace(STYLE_TICKS.get() + 1);
+            if !menus.is_empty() || ticks >= OPEN_TICKS {
+                STYLE_FAILURE.set(Some(if menus.is_empty() {
+                    format!("스타일 did not open within {} ms", u32::from(OPEN_TICKS) * 100)
+                } else {
+                    "a context menu opened instead of 스타일".to_owned()
+                }));
+                unsafe {
+                    let _ = KillTimer(Some(owner), timer);
+                    let _ = EndMenu();
+                }
+            }
+            return;
+        };
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        let Some((pick, before)) = STYLE_PICK.take() else { return };
+        let mut seen = StyleDialogSeen::default();
+        let list = unsafe { GetDlgItem(Some(dialog), STYLES) }.ok();
+        if let Some(list) = list {
+            let count = unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0.max(0) as usize;
+            for row in 0..count {
+                let length = unsafe { SendMessageW(list, LB_GETTEXTLEN, Some(WPARAM(row)), None) }.0.max(0) as usize;
+                let mut units = vec![0u16; length + 1];
+                let copied = unsafe {
+                    SendMessageW(list, LB_GETTEXT, Some(WPARAM(row)), Some(LPARAM(units.as_mut_ptr() as isize)))
+                }.0.max(0) as usize;
+                let text = String::from_utf16_lossy(&units[..copied.min(length)]);
+                seen.rows.push(text.split('\t').next().unwrap_or_default().to_owned());
+            }
+            let selected = unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0;
+            seen.selected = usize::try_from(selected).ok();
+        }
+        let mut units = [0u16; 256];
+        let length = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW(dialog, CURRENT, &mut units) };
+        seen.current = String::from_utf16_lossy(&units[..length as usize]);
+        let _ = unsafe { GetWindowRect(dialog, &mut seen.rect) };
+        seen.modal = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }
+            .is_some_and(|state| state.file_prompt.get());
+        let rows = seen.rows.len();
+        STYLE_SEEN.set(Some(seen));
+        if let Some(before) = before {
+            before(owner);
+        }
+        let row = match pick {
+            StylePick::Cancel => None,
+            StylePick::Row(row) => Some(row),
+            StylePick::Last => rows.checked_sub(1),
+        };
+        unsafe {
+            match (row, list) {
+                (Some(row), Some(list)) if row < rows => {
+                    SendMessageW(list, LB_SETCURSEL, Some(WPARAM(row)), None);
+                    SendMessageW(dialog, WM_COMMAND, Some(WPARAM(STYLES as usize | LBN_SELCHANGE << 16)),
+                        Some(LPARAM(list.0 as isize)));
+                    SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+                }
+                (None, _) => {
+                    SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None);
+                }
+                _ => {
+                    STYLE_FAILURE.set(Some(format!("{pick:?} is not a row of 스타일's {rows} styles")));
+                    SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None);
+                }
+            }
+        }
+    }
+
+    /// Runs 문단 스타일 적용 (F6), which opens Hangul's 스타일 dialog, and answers it with `pick`
+    /// after calling `before`. Fails, instead of waiting, when 스타일 does not open.
+    pub(in crate::window) fn choose_in_style_dialog(
+        hwnd: HWND, pick: StylePick, before: Option<fn(HWND)>,
+    ) -> StyleDialogSeen {
+        STYLE_PICK.set(Some((pick, before)));
+        STYLE_SEEN.set(None);
+        STYLE_TICKS.set(0);
+        STYLE_FAILURE.set(None);
+        assert_ne!(unsafe { SetTimer(Some(hwnd), STYLE_TIMER, 100, Some(answer_style_list)) }, 0);
+        send_command(hwnd, MenuCommand::ParagraphStyle);
+        let _ = unsafe { KillTimer(Some(hwnd), STYLE_TIMER) };
+        STYLE_PICK.set(None);
+        if let Some(failure) = STYLE_FAILURE.take() {
+            panic!("스타일 not answered: {failure}");
+        }
+        STYLE_SEEN.take().unwrap_or_else(|| panic!("스타일 did not open: {:?}",
+            unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }
+                .and_then(|state| state.preview.borrow().notice().map(str::to_owned))))
+    }
+
+    const STYLE_TIMER: usize = 0x957;
 
     /// The Down presses that move the open context menu of `owner`'s thread to the item with
     /// command `id`, from the item it highlights now or from no highlight.
@@ -266,6 +427,30 @@ pub(super) mod tests {
     }
 
     unsafe extern "system" fn drive_popup(hwnd: HWND, _: u32, timer: usize, _: u32) {
+        // Until the menu shows, a dialog of this thread means the command opened a dialog instead
+        // (문단 스타일 적용 opens 스타일 since 12-06). Nothing here answers it, so close it and fail
+        // rather than wait in its modal loop forever.
+        if !MENU_SEEN.get() {
+            if !thread_windows(hwnd, windows::core::w!("#32768")).is_empty() {
+                MENU_SEEN.set(true);
+            } else {
+                let dialogs = thread_windows(hwnd, windows::core::w!("#32770"));
+                if !dialogs.is_empty() {
+                    if DIALOG_TICKS.replace(DIALOG_TICKS.get() + 1) < OPEN_TICKS {
+                        return;
+                    }
+                    let titles: Vec<_> = dialogs.iter().map(|(_, title)| title.as_str()).collect();
+                    POPUP_FAILURE.set(Some(format!("dialogs {titles:?} opened instead of a context menu; cancelled them")));
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), timer);
+                        for (dialog, _) in &dialogs {
+                            let _ = PostMessageW(Some(*dialog), WM_COMMAND, WPARAM(2), LPARAM(0));
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         match ACTION.with(|action| action.replace(action.get() + 1)) {
             1 => {
                 if let Some(callback) = BEFORE_KEY.with(Cell::take) {
@@ -354,6 +539,8 @@ pub(super) mod tests {
         ACTION.with(|action| action.set(start));
         POPUP_ATTEMPTS.set(0);
         POPUP_FAILURE.set(None);
+        MENU_SEEN.set(false);
+        DIALOG_TICKS.set(0);
         assert_ne!(unsafe { SetTimer(Some(hwnd), TIMER, 100, Some(drive_popup)) }, 0);
         trigger();
         let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
@@ -367,6 +554,7 @@ pub(super) mod tests {
     }
 
     fn assert_font_popup_blocked(hwnd: HWND, command: MenuCommand) {
+        MENU_SEEN.set(true);
         ACTION.set(3);
         assert_ne!(unsafe { SetTimer(Some(hwnd), TIMER, 100, Some(drive_popup)) }, 0);
         send_command(hwnd, command);

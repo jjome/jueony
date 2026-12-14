@@ -504,6 +504,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 // Start in the text field, as Hangul does, so typing goes straight into it.
                 const WM_NEXTDLGCTL: u32 = 0x0028;
                 unsafe { PostMessageW(Some(window), WM_NEXTDLGCTL, WPARAM(edit.0 as usize), LPARAM(1))? };
+                // WM_NEXTDLGCTL selects the whole text. A view that keeps its selection starts with
+                // the caret before the first unit instead, so one key cannot replace the whole story.
+                if state.capture != SelectionCapture::Off {
+                    unsafe { PostMessageW(Some(edit), EM_SETSEL, WPARAM(0), LPARAM(0))? };
+                }
             }
             Ok(())
         })();

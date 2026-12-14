@@ -744,7 +744,8 @@ fn exercise_deep_boundary(root: &std::path::Path, restarted: bool) {
         let view = state.view.get().page(width, height, state.preview.borrow().sheet());
         let scale = f64::from(dpi(hwnd)) / 96.0;
         let click = |x: f64, y: f64| {
-            let x = ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as u16;
+            let x = ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as u16
+                + state.document_client_left(hwnd) as u16;
             let y = ((f64::from(view.top) + y * f64::from(view.zoom)) * scale).round() as u16
                 + state.tab_height.get() as u16;
             let point = LPARAM(((y as isize) << 16) | x as isize);
@@ -1075,6 +1076,8 @@ fn click_cell_input_field(
         panic!("no selectable field in {cell:?} on {path:?}, page {page}; frame {bounds:?}; frame counts along the path {:?}",
             frame_counts());
     });
+    // The search above reads document-area points; the window counts from the left of the ruler.
+    let point = LPARAM(point.0 + state.document_client_left(hwnd) as isize);
     unsafe {
         SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
         SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));

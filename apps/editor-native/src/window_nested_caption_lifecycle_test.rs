@@ -131,7 +131,8 @@ fn exercise(direction: NestedVerticalCaption, deep: bool) {
             };
             let view = window.state.view.get().page(width, height, preview.sheet());
             let pixels = f64::from(dpi(window.hwnd)) / 96.0;
-            let x = (f64::from(view.left) + px * f64::from(view.zoom)) * pixels;
+            let x = (f64::from(view.left) + px * f64::from(view.zoom)) * pixels
+                + f64::from(window.state.document_client_left(window.hwnd));
             let y = (f64::from(view.top) + py * f64::from(view.zoom)) * pixels;
             LPARAM(((y.round() as isize + window.state.tab_height.get() as isize) << 16) | x.round() as isize)
         };
@@ -352,7 +353,8 @@ fn exercise_text(direction: NestedVerticalCaption) {
             let (px, py) = preview.deep_cell_start_point("왼쪽").expect("the copy two tables deep must be painted");
             let view = window.state.view.get().page(width, height, preview.sheet());
             let pixels = f64::from(dpi(window.hwnd)) / 96.0;
-            let x = (f64::from(view.left) + px * f64::from(view.zoom)) * pixels;
+            let x = (f64::from(view.left) + px * f64::from(view.zoom)) * pixels
+                + f64::from(window.state.document_client_left(window.hwnd));
             let y = (f64::from(view.top) + py * f64::from(view.zoom)) * pixels;
             LPARAM(((y.round() as isize + window.state.tab_height.get() as isize) << 16) | x.round() as isize)
         };

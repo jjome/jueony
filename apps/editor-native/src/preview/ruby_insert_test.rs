@@ -421,7 +421,8 @@ fn modify_renames_a_bookmark_as_one_undo_step() {
     assert!(!preview.set_modify_data(target, &named(" 새 갈피 ")).unwrap(), "the same name changes nothing");
     assert_eq!(preview.modify_data(target), Some(named(" 새 갈피 ")));
     assert_eq!(preview.editor.paragraph(preview.version, at.paragraph), Ok("앞뒤"));
-    assert_eq!(preview.body_bookmark_names(), [" 새 갈피 ".to_owned()]);
+    let names: Vec<String> = preview.editor.body_bookmarks(preview.version).unwrap().into_iter().map(|mark| mark.name).collect();
+    assert_eq!(names, [" 새 갈피 ".to_owned()]);
     preview.restore_history(false);
     assert_eq!(preview.modify_data(target), Some(named("갈피1")), "one undo step");
 }

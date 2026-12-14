@@ -181,12 +181,30 @@ pub enum ModifyData {
     MailMerge { name: String },
     /// 날짜/시간 window's 문자열로 넣기 on a 날짜/시간 코드: the code becomes this plain text.
     DateText { text: String },
-    /// 상호 참조 고치기: 참조 대상 종류 (6 책갈피), 참조 내용 (0 쪽 번호, 1 책갈피 이름, 3 위/아래),
-    /// the target's name and the text shown, in Hangul's codes.
+    /// 상호 참조 고치기: 참조 대상 종류 (0 표 … 5 개요, 6 책갈피), 참조 내용 (0 쪽 번호, 1 번호,
+    /// 2 내용 — a 각주's 위/아래 —, 3 위/아래), the target (a 책갈피's name or `#` and an ID, as
+    /// [`CrossReferenceTarget::target`]) and the text shown, in Hangul's codes.
     CrossReference { kind: u8, content: u8, target: String, shown: String },
     /// 책갈피 이름 바꾸기 (책갈피 or 블록 책갈피): the new name, and the document's other bookmark
     /// names, which it may not take (read only).
     Bookmark { name: String, others: Vec<String> },
+}
+
+/// One thing 상호 참조 can refer to, as Hangul 2024's 참조 대상 선택 lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossReferenceTarget {
+    /// 참조 대상 종류: 0 표, 1 그림, 2 수식, 3 각주, 4 미주, 5 개요, 6 책갈피.
+    pub kind: u8,
+    /// What the reference's command names.
+    pub target: String,
+    /// The list row, such as `표 1 표글`, `1) 각주글` or `1.첫 제목`.
+    pub label: String,
+    /// What 번호 shows.
+    pub number: String,
+    /// What 내용 shows.
+    pub text: String,
+    /// Where it sits in the body.
+    pub at: TextPosition,
 }
 
 /// 필드 입력 (Ctrl+K,E): the field one of its tabs puts in. `shown` is the text the field shows.

@@ -396,7 +396,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         "입력·편집 메뉴", C::BodyText, V::Partial,
         "새 메모는 한 줄 입력 창으로 본문 캐럿 자리에 넣고, 기존 메모를 편집·삭제·찾기·이동한다. 메모 내용을 문서 옆에서 바로 고치지는 않는다."),
     mapped(93, A::Insert, "상호 참조", "Ctrl+K,R", X::Document, &[M::InsertCrossReference], "Ctrl+K,R / 입력 > 상호 참조",
-        C::BodyText, V::Partial, "개요 제목과 책갈피를 가리키는 참조를 글자로 넣는다. 필드로 넣지 않아 대상이 바뀌어도 갱신되지 않는다."),
+        C::BodyText, V::Partial, "표·그림·수식·각주·미주·개요·책갈피를 가리키는 참조를 한글과 같은 필드로 넣고, 고치기로 종류·내용·대상을 바꾼다. 대상이 바뀌어도 보이는 글을 새로 고치지 않고, 표 칸 안의 대상과 하이퍼링크로 연결은 없다."),
     mapped(94, A::Insert, "책갈피", "Ctrl+K,B", X::Document,
         &[M::AddBodyBookmark, M::RenameBodyBookmark, M::DeleteBodyBookmark, M::FindBodyBookmark, M::PreviousBodyBookmark,
             M::NextBodyBookmark, M::BackBodyBookmark, M::ForwardBodyBookmark], "Ctrl+K,B", C::BodyText, V::Full,

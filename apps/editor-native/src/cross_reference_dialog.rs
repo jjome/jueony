@@ -1,16 +1,26 @@
 //! Hangul 2024's 상호 참조 dialog: what kind of thing to refer to, what to say about it, and
-//! which one. Jueony lists 개요 headings and 책갈피; the reference goes in as text.
+//! which one, picked from a tree of the document's 표, 그림, 수식, 각주, 미주, 개요 headings and
+//! 책갈피. 넣기 puts in a reference field; 상호 참조 고치기 changes one to any kind, content and
+//! target.
 
 use std::cell::{Cell, RefCell};
 
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::MapWindowPoints;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::WindowsAndMessaging::{
-    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, IDCANCEL, IDOK, LB_ADDSTRING,
-    LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetWindowLongPtrW, SetWindowTextW, WINDOW_LONG_PTR_INDEX,
-    WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
+use windows::Win32::UI::Controls::{
+    HTREEITEM, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, NM_DBLCLK, NMHDR, TVE_EXPAND,
+    TVGN_CARET, TVI_LAST, TVI_ROOT, TVIF_PARAM, TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVITEMW, TVM_DELETEITEM,
+    TVM_EXPAND, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_INSERTITEMW, TVM_SELECTITEM, TVS_HASBUTTONS, TVS_HASLINES,
+    TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_TREEVIEWW,
 };
-use windows::core::PCWSTR;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DLGTEMPLATE, DestroyWindow, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW,
+    GetWindowRect, HMENU, IDCANCEL, IDOK, SendMessageW, SetWindowLongPtrW, SetWindowTextW, WINDOW_EX_STYLE,
+    WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_GETFONT, WM_INITDIALOG, WM_NOTIFY, WM_SETFONT,
+    WS_CHILD, WS_TABSTOP, WS_VISIBLE,
+};
+use windows::core::{PCWSTR, PWSTR};
 
 use crate::hangul_dialog::{self as hd, Control, Kind, Layout, c, off};
 
@@ -23,7 +33,7 @@ const LIST: u16 = 2503;
 const STATUS: u16 = 2504;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
-/// Hangul's kinds in its order; Jueony fills 개요 and 책갈피.
+/// Hangul's kinds in its order.
 pub(crate) const KINDS: [&str; 7] = ["표", "그림", "수식", "각주", "미주", "개요", "책갈피"];
 
 // Positions follow Hangul 2024's 상호 참조 (543 x 545 with its title bar).
@@ -41,6 +51,7 @@ static CONTROLS: [Control; 18] = [
     c(0, Kind::Label, [30, 116, 78, 20], "참조 내용"),
     c(CONTENT, Kind::Combo, [108, 114, 316, 23], ""),
     c(0, Kind::Label, [30, 146, 120, 20], "참조 대상 선택"),
+    // A tree view takes this list's place when the dialog opens.
     c(LIST, Kind::List, [28, 172, 398, 248], ""),
     off(0, Kind::Check, [30, 423, 150, 20], "하이퍼링크로 연결(&H)"),
     c(0, Kind::Section, [32, 448, 393, 16], "연결 문서 열기"),
@@ -50,95 +61,111 @@ static CONTROLS: [Control; 18] = [
     c(STATUS, Kind::Status, [30, 492, 400, 18], ""),
 ];
 
-/// One thing that can be referred to: its list label and the texts a reference can show.
-#[derive(Clone, Debug)]
+/// One thing that can be referred to: its tree row, the command's target and what each
+/// 참조 내용 shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Target {
+    pub(crate) target: String,
     pub(crate) label: String,
     pub(crate) page: u32,
+    pub(crate) number: String,
     pub(crate) text: String,
     pub(crate) above: bool,
 }
 
-struct State {
-    targets: Vec<Vec<Target>>,
-    kind: Cell<usize>,
-    /// 고치기: the 참조 내용 and the target to choose at the start.
-    edit: Option<(usize, String)>,
-    /// The kind, 참조 내용 and target chosen.
-    result: RefCell<Option<(usize, usize, Target)>>,
+/// What a 참조 내용 shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shows {
+    Page,
+    Number,
+    Text,
+    UpDown,
 }
 
-/// The text a reference shows: the target's page, its own text, or 위/아래.
-fn reference_text(target: &Target, content: usize) -> String {
-    match content {
-        0 => target.page.to_string(),
-        1 => target.text.clone(),
-        _ => if target.above { "위".to_owned() } else { "아래".to_owned() },
+/// The 참조 내용 entries for a kind as Hangul 2024 lists them (12-15): the label, the code its
+/// command writes and what the reference shows. A 각주 writes 위/아래 as 2, a 책갈피 as 3; a 미주
+/// has no 위/아래.
+fn contents(kind: usize) -> Vec<(String, u8, Shows)> {
+    let name = KINDS[kind.min(6)];
+    // 이 after a final consonant (그림이), 가 otherwise (표가).
+    let has_final = name.chars().last().is_some_and(|ch| (u32::from(ch).wrapping_sub(0xAC00)) % 28 != 0);
+    let page = format!("{name}{} 있는 쪽 번호", if has_final { "이" } else { "가" });
+    let number = format!("{name} 번호");
+    let updown = "위/아래".to_owned();
+    match kind {
+        0..=2 => vec![(page, 0, Shows::Page), (number, 1, Shows::Number), ("캡션 내용".into(), 2, Shows::Text), (updown, 3, Shows::UpDown)],
+        3 => vec![(page, 0, Shows::Page), (number, 1, Shows::Number), (updown, 2, Shows::UpDown)],
+        4 => vec![(page, 0, Shows::Page), (number, 1, Shows::Number)],
+        5 => vec![(page, 0, Shows::Page), (number, 1, Shows::Number), ("개요 내용".into(), 2, Shows::Text), (updown, 3, Shows::UpDown)],
+        _ => vec![(page, 0, Shows::Page), ("책갈피 이름".into(), 1, Shows::Number), (updown, 3, Shows::UpDown)],
     }
 }
 
-/// Hangul's command codes for the 참조 내용 entries (쪽 번호, 책갈피 이름, 위/아래), read from
-/// references to a 책갈피 that Hangul 2024 saved (12-14).
-pub(crate) const BOOKMARK_CONTENTS: [u8; 3] = [0, 1, 3];
+/// The text a reference shows: the target's page, number, text, or 위/아래.
+fn reference_text(target: &Target, shows: Shows) -> String {
+    match shows {
+        Shows::Page => target.page.to_string(),
+        Shows::Number => target.number.clone(),
+        Shows::Text => target.text.clone(),
+        Shows::UpDown => if target.above { "위".to_owned() } else { "아래".to_owned() },
+    }
+}
 
-/// What 상호 참조 고치기 changes a reference to a 책갈피 to: (참조 내용 code, bookmark name, shown).
+/// What 넣기 (or 고치기's 넣기) puts in: 참조 대상 종류, 참조 내용 code, target and the text shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ReferenceEdit {
+pub(crate) struct Reference {
+    pub(crate) kind: u8,
     pub(crate) content: u8,
     pub(crate) target: String,
     pub(crate) shown: String,
 }
 
-fn reference_edit(kind: usize, content: usize, target: &Target) -> Option<ReferenceEdit> {
-    (kind == 6).then(|| ReferenceEdit {
-        content: BOOKMARK_CONTENTS.get(content).copied().unwrap_or(0),
-        target: target.text.clone(),
-        shown: reference_text(target, content),
-    })
+fn reference(kind: usize, content: usize, target: &Target) -> Option<Reference> {
+    let (_, code, shows) = contents(kind).into_iter().nth(content)?;
+    Some(Reference { kind: kind as u8, content: code, target: target.target.clone(), shown: reference_text(target, shows) })
 }
 
-/// 상호 참조 고치기 (Hangul 2024, 12-14: the same window, its target chosen, 넣기): a reference to
-/// the 책갈피 `target` showing `content` (Hangul's code). Jueony changes references to a 책갈피
-/// only; returns the new 참조 내용, bookmark and text.
-pub(crate) fn edit_reference(owner: HWND, targets: Vec<Vec<Target>>, content: u8, target: &str) -> Option<ReferenceEdit> {
-    let content = BOOKMARK_CONTENTS.iter().position(|&code| code == content).unwrap_or(0);
-    let state = State { targets, kind: Cell::new(6), edit: Some((content, target.to_owned())), result: RefCell::new(None) };
-    let template = hd::template("상호 참조 고치기", &LAYOUT);
-    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+struct State {
+    targets: Vec<Vec<Target>>,
+    kind: Cell<usize>,
+    /// 고치기: the 참조 내용 entry and the target to choose at the start.
+    edit: Option<(usize, String)>,
+    tree: Cell<HWND>,
+    result: RefCell<Option<Reference>>,
+}
+
+fn run(owner: HWND, title: &str, state: &State) {
+    let template = hd::template(title, &LAYOUT);
+    let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else { return };
     unsafe {
         DialogBoxIndirectParamW(
             Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
-            Some(dialog_proc), LPARAM((&state as *const State) as isize),
+            Some(dialog_proc), LPARAM((state as *const State) as isize),
         )
     };
-    let (kind, content, target) = state.result.into_inner()?;
-    reference_edit(kind, content, &target)
 }
 
-/// The 참조 내용 choices for a kind: the page it is on, its own text, or 위/아래.
-fn contents(kind: usize) -> [String; 3] {
-    let name = KINDS[kind];
-    let own = if kind == 6 { "책갈피 이름".to_owned() } else { format!("{name} 내용") };
-    // 이 after a final consonant (그림이), 가 otherwise (표가).
-    let has_final = name.chars().last().is_some_and(|ch| (u32::from(ch).wrapping_sub(0xAC00)) % 28 != 0);
-    let particle = if has_final { "이" } else { "가" };
-    [format!("{name}{particle} 있는 쪽 번호"), own, "위/아래".to_owned()]
-}
-
-/// Shows 상호 참조 with the targets of each kind (`targets[kind]`); returns the text to insert.
-pub(crate) fn choose_reference(owner: HWND, targets: Vec<Vec<Target>>) -> Option<String> {
-    // Start on 개요 when there are headings, else 책갈피.
-    let kind = if targets.get(5).is_some_and(|list| !list.is_empty()) { 5 } else { 6 };
-    let state = State { targets, kind: Cell::new(kind), edit: None, result: RefCell::new(None) };
-    let template = hd::template("상호 참조", &LAYOUT);
-    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
-    unsafe {
-        DialogBoxIndirectParamW(
-            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
-            Some(dialog_proc), LPARAM((&state as *const State) as isize),
-        )
+/// 상호 참조 고치기 (Hangul 2024: the same window, the reference's kind, content and target
+/// chosen, 넣기). `targets[kind]` lists what each kind can refer to; the reference has `kind`
+/// and `content` (Hangul's codes) and names `target`.
+pub(crate) fn edit_reference(owner: HWND, targets: Vec<Vec<Target>>, kind: u8, content: u8, target: &str) -> Option<Reference> {
+    let kind = usize::from(kind).min(KINDS.len() - 1);
+    let entry = contents(kind).iter().position(|(_, code, _)| *code == content).unwrap_or(0);
+    let state = State {
+        targets, kind: Cell::new(kind), edit: Some((entry, target.to_owned())), tree: Cell::new(HWND::default()), result: RefCell::new(None),
     };
-    state.result.into_inner().map(|(_, content, target)| reference_text(&target, content))
+    run(owner, "상호 참조 고치기", &state);
+    state.result.into_inner()
+}
+
+/// Shows 상호 참조 with the targets of each kind (`targets[kind]`); returns the reference to
+/// put in.
+pub(crate) fn choose_reference(owner: HWND, targets: Vec<Vec<Target>>) -> Option<Reference> {
+    // Hangul opens on the first kind the document has.
+    let kind = targets.iter().position(|list| !list.is_empty()).unwrap_or(0);
+    let state = State { targets, kind: Cell::new(kind), edit: None, tree: Cell::new(HWND::default()), result: RefCell::new(None) };
+    run(owner, "상호 참조", &state);
+    state.result.into_inner()
 }
 
 fn state(window: HWND) -> Option<&'static State> {
@@ -152,23 +179,106 @@ fn set_status(window: HWND, value: &str) {
     }
 }
 
-fn fill(window: HWND, state: &State) {
-    let kind = state.kind.get();
-    let names = contents(kind);
-    hd::fill_combo(window, CONTENT, &[names[0].as_str(), names[1].as_str(), names[2].as_str()], 0);
-    let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(LIST)) }) else { return };
-    unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
-    let targets = state.targets.get(kind).map_or(&[][..], Vec::as_slice);
-    for target in targets {
-        let wide: Vec<u16> = format!("{}\t{}쪽", target.label, target.page).encode_utf16().chain([0]).collect();
-        unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) };
+fn fill_contents(window: HWND, kind: usize, selected: usize) {
+    const CB_RESETCONTENT: u32 = 0x014B;
+    if let Ok(combo) = unsafe { GetDlgItem(Some(window), i32::from(CONTENT)) } {
+        unsafe { SendMessageW(combo, CB_RESETCONTENT, None, None) };
     }
+    let names: Vec<String> = contents(kind).into_iter().map(|(name, _, _)| name).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    hd::fill_combo(window, CONTENT, &names, selected.min(names.len() - 1));
+}
+
+fn send(tree: HWND, message: u32, word: usize, parameter: isize) -> isize {
+    unsafe { SendMessageW(tree, message, Some(WPARAM(word)), Some(LPARAM(parameter))) }.0
+}
+
+/// Adds a tree row; `token` is the target's index plus one, 0 for a heading row.
+fn insert_row(tree: HWND, parent: HTREEITEM, label: &str, token: isize) -> HTREEITEM {
+    let mut text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+    let item = TVITEMW { mask: TVIF_TEXT | TVIF_PARAM, pszText: PWSTR(text.as_mut_ptr()), lParam: LPARAM(token), ..Default::default() };
+    let insert = TVINSERTSTRUCTW { hParent: parent, hInsertAfter: TVI_LAST, Anonymous: TVINSERTSTRUCTW_0 { item } };
+    HTREEITEM(send(tree, TVM_INSERTITEMW, 0, (&insert as *const TVINSERTSTRUCTW) as isize))
+}
+
+/// The tree of the kind's targets under its name (책갈피 under 보통 책갈피), all open, as
+/// Hangul shows it; selects the row naming `chosen`.
+fn fill_tree(window: HWND, state: &State, chosen: Option<&str>) {
+    let tree = state.tree.get();
+    let kind = state.kind.get();
+    send(tree, TVM_DELETEITEM, 0, TVI_ROOT.0);
+    let targets = state.targets.get(kind).map_or(&[][..], Vec::as_slice);
     if targets.is_empty() {
         set_status(window, &format!("이 문서에는 참조할 {}이(가) 없습니다.", KINDS[kind]));
-    } else {
-        unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None) };
-        set_status(window, "");
+        return;
     }
+    set_status(window, "");
+    let root = insert_row(tree, TVI_ROOT, KINDS[kind], 0);
+    let parent = if kind == 6 { insert_row(tree, root, "보통 책갈피", 0) } else { root };
+    let mut select = None;
+    for (index, target) in targets.iter().enumerate() {
+        let row = insert_row(tree, parent, &target.label, index as isize + 1);
+        if chosen == Some(target.target.as_str()) {
+            select = Some(row);
+        }
+    }
+    send(tree, TVM_EXPAND, TVE_EXPAND.0 as usize, root.0);
+    send(tree, TVM_EXPAND, TVE_EXPAND.0 as usize, parent.0);
+    if kind == 6 {
+        insert_row(tree, root, "블록 책갈피", 0);
+    }
+    if let Some(row) = select {
+        send(tree, TVM_SELECTITEM, TVGN_CARET as usize, row.0);
+    }
+}
+
+/// The target of the selected tree row, if it is one (not a heading row).
+fn selected_target(state: &State) -> Option<Target> {
+    let tree = state.tree.get();
+    let row = send(tree, TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
+    if row == 0 {
+        return None;
+    }
+    let mut item = TVITEMW { mask: TVIF_PARAM, hItem: HTREEITEM(row), ..Default::default() };
+    if send(tree, TVM_GETITEMW, 0, (&mut item as *mut TVITEMW) as isize) == 0 {
+        return None;
+    }
+    let index = usize::try_from(item.lParam.0).ok()?.checked_sub(1)?;
+    state.targets.get(state.kind.get())?.get(index).cloned()
+}
+
+/// Puts a tree view where the list stands.
+fn make_tree(window: HWND) -> HWND {
+    let classes = INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_TREEVIEW_CLASSES };
+    let _ = unsafe { InitCommonControlsEx(&classes) };
+    let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(LIST)) }) else { return HWND::default() };
+    let mut rect = RECT::default();
+    let _ = unsafe { GetWindowRect(list, &mut rect) };
+    let mut corners = [POINT { x: rect.left, y: rect.top }, POINT { x: rect.right, y: rect.bottom }];
+    unsafe { MapWindowPoints(None, Some(window), &mut corners) };
+    let font = send(list, WM_GETFONT, 0, 0);
+    let _ = unsafe { DestroyWindow(list) };
+    let style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS);
+    let tree = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(), WC_TREEVIEWW, PCWSTR::null(), style,
+            corners[0].x, corners[0].y, corners[1].x - corners[0].x, corners[1].y - corners[0].y,
+            Some(window), Some(HMENU(usize::from(LIST) as *mut _)), None, None,
+        )
+    }.unwrap_or_default();
+    send(tree, WM_SETFONT, font as usize, 0);
+    tree
+}
+
+fn choose(window: HWND, state: &State) {
+    let Some(target) = selected_target(state) else {
+        set_status(window, "참조할 대상을 목록에서 고르세요.");
+        return;
+    };
+    let content = hd::combo_selection(window, CONTENT).unwrap_or(0);
+    let Some(chosen) = reference(state.kind.get(), content, &target) else { return };
+    *state.result.borrow_mut() = Some(chosen);
+    let _ = unsafe { EndDialog(window, INSERT as isize) };
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -178,15 +288,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         hd::place(window, owner, &LAYOUT);
         hd::fill_combo(window, FILE, &["[현재 문서]"], 0);
         if let Some(state) = state(window) {
+            state.tree.set(make_tree(window));
             hd::fill_combo(window, KIND, &KINDS, state.kind.get());
-            fill(window, state);
-            if let Some((content, target)) = &state.edit {
-                hd::fill_combo(window, CONTENT, &contents(state.kind.get()).each_ref().map(String::as_str), *content);
-                let found = state.targets.get(state.kind.get()).and_then(|list| list.iter().position(|item| item.text == *target));
-                if let (Some(index), Ok(list)) = (found, unsafe { GetDlgItem(Some(window), i32::from(LIST)) }) {
-                    unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(index)), None) };
-                }
-            }
+            let (entry, chosen) = match &state.edit {
+                Some((entry, target)) => (*entry, Some(target.as_str())),
+                None => (0, None),
+            };
+            fill_contents(window, state.kind.get(), entry);
+            fill_tree(window, state, chosen);
         }
         return 1;
     }
@@ -198,6 +307,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
+    if message == WM_NOTIFY {
+        let header = unsafe { (parameter.0 as *const NMHDR).as_ref() };
+        // A double click on a target puts it in, as 넣기 does.
+        if header.is_some_and(|header| header.idFrom == usize::from(LIST) && header.code == NM_DBLCLK) && selected_target(state).is_some() {
+            choose(window, state);
+            return 1;
+        }
+        return 0;
+    }
     if message != WM_COMMAND {
         return 0;
     }
@@ -205,27 +323,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (CANCEL, 0) => {
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
         }
-        // CBN_SELCHANGE on the kind list.
+        // CBN_SELCHANGE on the kind list: its contents and targets.
         (KIND, 1) => {
-            state.kind.set(hd::combo_selection(window, KIND).unwrap_or(5).min(KINDS.len() - 1));
-            fill(window, state);
+            state.kind.set(hd::combo_selection(window, KIND).unwrap_or(0).min(KINDS.len() - 1));
+            fill_contents(window, state.kind.get(), 0);
+            fill_tree(window, state, None);
         }
-        (INSERT, 0) | (LIST, 2) => {
-            let list = unsafe { GetDlgItem(Some(window), i32::from(LIST)) }.ok();
-            let index = list.and_then(|list| usize::try_from(unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0).ok());
-            let target = index.and_then(|index| state.targets.get(state.kind.get())?.get(index).cloned());
-            let Some(target) = target else {
-                set_status(window, "참조할 대상을 목록에서 고르세요.");
-                return 1;
-            };
-            let content = hd::combo_selection(window, CONTENT).unwrap_or(0);
-            if state.edit.is_some() && reference_edit(state.kind.get(), content, &target).is_none() {
-                set_status(window, "고치기에서는 책갈피를 참조하는 것으로만 바꿀 수 있습니다.");
-                return 1;
-            }
-            *state.result.borrow_mut() = Some((state.kind.get(), content, target));
-            let _ = unsafe { EndDialog(window, INSERT as isize) };
-        }
+        (INSERT, 0) => choose(window, state),
         _ => return 0,
     }
     1
@@ -235,16 +339,38 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 mod tests {
     use super::*;
 
-    /// 상호 참조 고치기 keeps Hangul's 참조 내용 codes for a 책갈피 (12-14: 0 shows its page, 1 its
-    /// name, 3 위 or 아래) and changes references to a 책갈피 only.
+    fn target(target: &str) -> Target {
+        Target { target: target.into(), label: "표 1 표글".into(), page: 3, number: "1".into(), text: "표 1 표글".into(), above: true }
+    }
+
+    /// 참조 내용 writes Hangul 2024's codes for each kind (12-15) and shows what the reference
+    /// shows there: a 표's page, number, caption and 위/아래; a 각주's 위/아래 as 2; a 책갈피's
+    /// 위/아래 as 3; a 미주's page and number alone.
     #[test]
-    fn modify_writes_hangul_s_codes_for_a_bookmark_reference() {
-        let target = Target { label: "갈피1".into(), page: 3, text: "갈피1".into(), above: true };
-        let edit = |content| reference_edit(6, content, &target);
-        assert_eq!(edit(0), Some(ReferenceEdit { content: 0, target: "갈피1".into(), shown: "3".into() }));
-        assert_eq!(edit(1), Some(ReferenceEdit { content: 1, target: "갈피1".into(), shown: "갈피1".into() }));
-        assert_eq!(edit(2), Some(ReferenceEdit { content: 3, target: "갈피1".into(), shown: "위".into() }));
-        assert_eq!(reference_edit(5, 0, &target), None, "a heading");
-        assert_eq!(contents(6), ["책갈피가 있는 쪽 번호".to_owned(), "책갈피 이름".to_owned(), "위/아래".to_owned()]);
+    fn each_kind_writes_hangul_s_codes_and_shows_its_text() {
+        let table = target("#1273530408");
+        let made = |kind: usize, content: usize| reference(kind, content, &table);
+        assert_eq!(made(0, 0), Some(Reference { kind: 0, content: 0, target: "#1273530408".into(), shown: "3".into() }));
+        assert_eq!(made(0, 1).map(|made| made.shown), Some("1".into()));
+        assert_eq!(made(0, 2).map(|made| (made.content, made.shown)), Some((2, "표 1 표글".into())));
+        assert_eq!(made(0, 3).map(|made| (made.content, made.shown)), Some((3, "위".into())));
+        assert_eq!(made(3, 2).map(|made| (made.content, made.shown)), Some((2, "위".into())), "a 각주's 위/아래");
+        assert_eq!(made(4, 2), None, "a 미주 has no third entry");
+        let bookmark = Target { target: "갈피1".into(), label: "갈피1".into(), page: 2, number: "갈피1".into(), text: "갈피1".into(), above: false };
+        let marks: Vec<_> = (0..3).filter_map(|content| reference(6, content, &bookmark)).map(|made| (made.content, made.shown)).collect();
+        assert_eq!(marks, [(0, "2".to_owned()), (1, "갈피1".to_owned()), (3, "아래".to_owned())]);
+    }
+
+    /// The 참조 내용 names Hangul 2024 lists for each kind (12-15).
+    #[test]
+    fn each_kind_lists_hangul_s_contents() {
+        let names = |kind: usize| contents(kind).into_iter().map(|(name, _, _)| name).collect::<Vec<_>>().join(" / ");
+        assert_eq!(names(0), "표가 있는 쪽 번호 / 표 번호 / 캡션 내용 / 위/아래");
+        assert_eq!(names(1), "그림이 있는 쪽 번호 / 그림 번호 / 캡션 내용 / 위/아래");
+        assert_eq!(names(2), "수식이 있는 쪽 번호 / 수식 번호 / 캡션 내용 / 위/아래");
+        assert_eq!(names(3), "각주가 있는 쪽 번호 / 각주 번호 / 위/아래");
+        assert_eq!(names(4), "미주가 있는 쪽 번호 / 미주 번호");
+        assert_eq!(names(5), "개요가 있는 쪽 번호 / 개요 번호 / 개요 내용 / 위/아래");
+        assert_eq!(names(6), "책갈피가 있는 쪽 번호 / 책갈피 이름 / 위/아래");
     }
 }

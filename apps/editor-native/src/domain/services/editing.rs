@@ -1172,6 +1172,17 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_cross_reference(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_cross_reference(document, at, kind, content, target, shown))?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn mark_contents(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, hide: bool,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -81,6 +81,27 @@ diff --git a/src/model/hyperlink.rs b/src/model/hyperlink.rs
          assert!(LinkCommand::parse("https://example.com").is_none());
          assert!(LinkCommand::parse("x;1;0;").is_none());
          assert!(LinkCommand::parse("x;a;0;0;").is_none());
+diff --git a/src/serializer/hwpx/context.rs b/src/serializer/hwpx/context.rs
+--- a/src/serializer/hwpx/context.rs
++++ b/src/serializer/hwpx/context.rs
+@@ -132,6 +132,9 @@
+     para_id_counter: u32,
+     pub(crate) checked_body_para_ids: Option<Vec<u32>>,
+     pub(crate) checked_cell_para_ids: Option<std::collections::HashMap<usize, u32>>,
++    /// [Jueony] 본문 문단에 이미 낸 저장 instanceId. 나눈 문단이 같은 ID 를 물려받았으면 처음
++    /// 문단만 그 ID 를 쓰고 나머지는 순번을 받는다.
++    pub(crate) stored_body_para_ids: std::collections::HashSet<u32>,
+     /// HWP3 전용 Hyperlink control을 HWPX `fieldBegin`으로 승격할 때 쓰는 ID.
+     /// HWP3 원본에는 HWPX field ID가 없으므로, 기존 Field ID와 충돌 가능성이 낮은
+     /// 상위 범위를 문서 내에서 단조 감소시켜 링크마다 다른 값을 발급한다.
+@@ -202,6 +205,7 @@
+             para_id_counter: 0,
+             checked_body_para_ids: None,
+             checked_cell_para_ids: None,
++            stored_body_para_ids: std::collections::HashSet::new(),
+             generated_hyperlink_id: u32::MAX,
+             sub_list_depth: 0,
+             body_coldef_template_pending: false,
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
@@ -118,7 +139,7 @@ diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
 +        .map(u32::from_le_bytes)
 +        .filter(|id| *id != 0);
 +    match stored {
-+        Some(id) if !checked => id,
++        Some(id) if !checked && ctx.stored_body_para_ids.insert(id) => id,
 +        _ => counted,
 +    }
 +}

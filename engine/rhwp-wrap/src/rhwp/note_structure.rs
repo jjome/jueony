@@ -1,6 +1,6 @@
 use super::{
     body, character_shapes, copy_section_model, document_resource_state, has_unmapped_annotations,
-    note_paragraph, other_section_state, raw_section_can_rebuild, section_model_digest,
+    note_paragraph, raw_section_can_rebuild, section_model_digest,
     BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, Control, EditDocumentError,
     EngineDocument, Paragraph, TextPosition,
 };
@@ -57,7 +57,7 @@ impl EngineDocument {
         }
         let address = BodyNoteAddress { anchor: at.paragraph, control, paragraph: 0, kind };
         let resources = document_resource_state(document);
-        let neighbors = other_section_state(document, section);
+        let neighbors = numbered_neighbors(document, section);
         self.atomic_edit(|core| {
             match kind {
                 BodyNoteKind::Footnote => core.insert_footnote_native(section, paragraph, scalar),
@@ -76,8 +76,10 @@ impl EngineDocument {
             after.controls.remove(control);
             after.ctrl_data_records.remove(control);
             copy_layout(&mut expected.paragraphs[paragraph], after);
-            if section_model_digest(&actual) != section_model_digest(&expected)
-                || other_section_state(document, section) != neighbors
+            // The engine renumbers the notes after the new one, here and in sections numbered
+            // on from this one (Hangul 2024's 앞 구역에 이어서); only their numbers may change.
+            if digest_without_note_numbers(&actual) != digest_without_note_numbers(&expected)
+                || !neighbors_kept(&numbered_neighbors(document, section), &neighbors)
                 || document_resource_state(document) != resources
             {
                 return Err(EditDocumentError::EditFailed);
@@ -108,4 +110,68 @@ fn edit_error(error: EditDocumentError) -> BodyNoteError {
         EditDocumentError::RecoveryFailed => BodyNoteError::RecoveryFailed,
         _ => BodyNoteError::UpdateFailed,
     }
+}
+
+/// `section`'s model digest with every footnote and endnote number left out.
+fn digest_without_note_numbers(section: &::rhwp::model::document::Section) -> [u8; 32] {
+    fn clear(paragraphs: &mut [Paragraph]) {
+        use ::rhwp::model::control::AutoNumberType;
+        let clear_auto = |paragraphs: &mut [Paragraph], kind: AutoNumberType| {
+            for item in paragraphs.iter_mut().flat_map(|paragraph| paragraph.controls.iter_mut()) {
+                if let Control::AutoNumber(auto) = item {
+                    if auto.number_type == kind {
+                        auto.number = 0;
+                        auto.assigned_number = 0;
+                    }
+                }
+            }
+        };
+        for control in paragraphs.iter_mut().flat_map(|paragraph| paragraph.controls.iter_mut()) {
+            match control {
+                Control::Footnote(note) => {
+                    note.number = 0;
+                    clear_auto(&mut note.paragraphs, AutoNumberType::Footnote);
+                }
+                Control::Endnote(note) => {
+                    note.number = 0;
+                    clear_auto(&mut note.paragraphs, AutoNumberType::Endnote);
+                }
+                Control::Table(table) => {
+                    for cell in &mut table.cells {
+                        clear(&mut cell.paragraphs);
+                    }
+                }
+                Control::Shape(shape) => {
+                    if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
+                        clear(&mut text_box.paragraphs);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut copy = copy_section_model(section);
+    clear(&mut copy.paragraphs);
+    section_model_digest(&copy)
+}
+
+type NeighborState = ([u8; 32], Option<[u8; 32]>, Option<::rhwp::model::raw_provenance::SectionSeal>);
+
+/// Every other section's model without note numbers, raw stream digest and seal.
+fn numbered_neighbors(document: &::rhwp::model::document::Document, target: usize) -> Vec<NeighborState> {
+    document.sections.iter().enumerate().filter(|(index, _)| *index != target).map(|(_, section)| {
+        (
+            digest_without_note_numbers(section),
+            section.raw_stream.as_deref().map(::rhwp::model::raw_provenance::bytes_digest),
+            section.raw_provenance.clone(),
+        )
+    }).collect()
+}
+
+/// The other sections are unchanged but for note numbers, and a renumbered one may drop its
+/// original stream (it is written again from the model).
+fn neighbors_kept(after: &[NeighborState], before: &[NeighborState]) -> bool {
+    after.len() == before.len() && after.iter().zip(before).all(|(now, was)| {
+        now.0 == was.0 && now.2 == was.2 && (now.1 == was.1 || now.1.is_none())
+    })
 }

@@ -578,6 +578,11 @@ fn exercise_four_paragraph_note(format: DocumentFormat, extension: &str) {
             _ => unreachable!(),
         }
         assert_eq!(direct_footnote_on_page(&malformed.inner.core, 0), Ok(*first));
+        if case == 3 {
+            // A number in another look (`1.`) is read as drawn: any 주석 모양 label is accepted.
+            assert_eq!(malformed.four_paragraph_footnote_view(0, *first), Ok([NOTE_FIRST, SECOND, THIRD, FOURTH].join("\r\n")));
+            continue;
+        }
         assert_eq!(malformed.four_paragraph_footnote_view(0, *first), unsupported, "model refusal {case}");
     }
 

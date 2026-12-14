@@ -348,6 +348,194 @@ mod tests {
         }
     }
 
+    /// Each page's footnote numbers: the body markers and the footnote area labels, in order.
+    fn page_numbers(document: &crate::Document) -> Vec<(Vec<String>, Vec<String>)> {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        fn walk(node: &RenderNode, markers: &mut Vec<String>, area: &mut Vec<String>, in_notes: bool) {
+            match &node.node_type {
+                RenderNodeType::FootnoteMarker(marker) if !in_notes => markers.push(marker.text.clone()),
+                RenderNodeType::TextRun(run) if in_notes && run.text == " " && run.char_start == Some(0) => {
+                    if let Some(label) = run.display_text.as_ref() {
+                        area.push(label.clone());
+                    }
+                }
+                _ => {}
+            }
+            let in_notes = in_notes || matches!(node.node_type, RenderNodeType::FootnoteArea);
+            for child in &node.children {
+                walk(child, markers, area, in_notes);
+            }
+        }
+        (0..document.inner.core.page_count()).map(|page| {
+            let tree = document.inner.core.build_page_render_tree(page).unwrap();
+            let (mut markers, mut area) = (Vec::new(), Vec::new());
+            walk(&tree.root, &mut markers, &mut area, false);
+            (markers, area)
+        }).collect()
+    }
+
+    fn pages(labels: &[&[&str]]) -> Vec<(Vec<String>, Vec<String>)> {
+        labels.iter().map(|page| {
+            let page: Vec<String> = page.iter().map(|label| (*label).to_owned()).collect();
+            (page.clone(), page)
+        }).collect()
+    }
+
+    /// Hangul 2024 (private COM instance, 12-14): two footnotes on page 1 and two on page 2
+    /// (쪽 나누기), then 주석 모양 쪽마다 새로 시작. Hangul draws 1) 2) on each page and saves
+    /// those page numbers in each note and its autoNum; a footnote added at the start of page 2
+    /// makes that page 1) 2) 3) and is saved with the same flag (256). Jueony applying Hangul's
+    /// shape to Hangul's "before" file draws and saves the same, and so does adding the note.
+    #[test]
+    fn footnotes_restart_on_each_page_like_hangul() {
+        const BEFORE_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-page-restart-before.hwpx");
+        const BEFORE_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-page-restart-before.hwp");
+        const AFTER_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-page-restart.hwpx");
+        const AFTER_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-page-restart.hwp");
+        const INSERTED_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-page-restart-inserted.hwpx");
+        const INSERTED_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-page-restart-inserted.hwp");
+        let two_pages = pages(&[&["1)", "2)"], &["1)", "2)"]]);
+        let inserted = pages(&[&["1)", "2)"], &["1)", "2)", "3)"]]);
+        let hangul = open_document(AFTER_HWPX).unwrap();
+        let shape = hangul.note_shape(0, false).unwrap();
+        assert_eq!(shape.numbering, 2);
+        for (file, expected) in [(AFTER_HWPX, &two_pages), (AFTER_HWP, &two_pages), (INSERTED_HWPX, &inserted), (INSERTED_HWP, &inserted)] {
+            assert_eq!(&page_numbers(&open_document(file).unwrap()), expected, "Hangul's own file");
+        }
+        let after_fields = note_fields(&section_xml(AFTER_HWPX), false);
+        let inserted_fields = note_fields(&section_xml(INSERTED_HWPX), false);
+        for before in [BEFORE_HWPX, BEFORE_HWP] {
+            let mut document = open_document(before).unwrap();
+            assert_eq!(page_numbers(&document), pages(&[&["1)", "2)"], &["3)", "4)"]]));
+            assert!(document.set_note_shape(None, false, &shape).unwrap().changed);
+            assert_eq!(page_numbers(&document), two_pages);
+            assert_eq!(note_fields(&section_xml(&document.encode(DocumentFormat::Hwpx).unwrap()), false), after_fields);
+            let page_two = BodyParagraph { section: 0, paragraph: 1 };
+            document.add_body_note(TextPosition { paragraph: page_two, byte: 0 }, BodyNoteKind::Footnote).unwrap();
+            assert_eq!(page_numbers(&document), inserted);
+            assert_eq!(note_fields(&section_xml(&document.encode(DocumentFormat::Hwpx).unwrap()), false), inserted_fields);
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(page_numbers(&reopened), inserted, "{format:?}");
+            }
+        }
+    }
+
+    /// The footnote separator's y and whether each area number is drawn raised, per page.
+    fn footnote_area_look(document: &crate::Document) -> Vec<(f64, Vec<bool>)> {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        fn walk(node: &RenderNode, line: &mut Option<f64>, raised: &mut Vec<bool>) {
+            match &node.node_type {
+                RenderNodeType::Line(_) if line.is_none() => *line = Some(node.bbox.y + node.bbox.height / 2.0),
+                RenderNodeType::TextRun(run) if run.text == " " && run.char_start == Some(0) && run.display_text.is_some() => {
+                    raised.push(run.style.superscript);
+                }
+                _ => {}
+            }
+            for child in &node.children {
+                walk(child, line, raised);
+            }
+        }
+        (0..document.inner.core.page_count()).map(|page| {
+            let tree = document.inner.core.build_page_render_tree(page).unwrap();
+            let area = tree.root.children.iter().find(|node| matches!(node.node_type, RenderNodeType::FootnoteArea)).unwrap();
+            let (mut line, mut raised) = (None, Vec::new());
+            walk(area, &mut line, &mut raised);
+            (line.unwrap(), raised)
+        }).collect()
+    }
+
+    /// Hangul 2024 with 각주 세로 위치 본문 아래 and 내용 번호 작게 (12-14, the page-restart
+    /// document above): page 1 has one body line from 133 to 145.7 px (96 dpi) and Hangul draws
+    /// the separator at 157 px, right under the text instead of above the footer (974 px), and
+    /// the footnote area numbers small and raised. Jueony draws the same, also after setting
+    /// those choices itself.
+    #[test]
+    fn footnotes_beneath_text_with_small_numbers_like_hangul() {
+        const HANGUL_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-beneath-small.hwpx");
+        const HANGUL_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-beneath-small.hwp");
+        const BEFORE: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-page-restart-before.hwpx");
+        let check = |document: &crate::Document, what: &str| {
+            let look = footnote_area_look(document);
+            assert_eq!(look.len(), 2, "{what}");
+            for (line, raised) in &look {
+                assert!((line - 157.0).abs() < 1.5, "{what}: separator at {line}");
+                assert!(!raised.is_empty() && raised.iter().all(|&small| small), "{what}: {raised:?}");
+            }
+        };
+        let hangul = open_document(HANGUL_HWPX).unwrap();
+        let shape = hangul.note_shape(0, false).unwrap();
+        assert!(shape.beneath_text && shape.small_number);
+        check(&hangul, "Hangul's HWPX");
+        check(&open_document(HANGUL_HWP).unwrap(), "Hangul's HWP");
+        let mut document = open_document(BEFORE).unwrap();
+        let plain = footnote_area_look(&document);
+        assert!(plain.iter().all(|(line, raised)| *line > 900.0 && raised.iter().all(|&small| !small)), "{plain:?}");
+        document.set_note_shape(None, false, &shape).unwrap();
+        check(&document, "set by Jueony");
+    }
+
+    /// A note added after a 주석 모양 change takes the section's shape and the next number
+    /// in its numbering (it used to get `1)` and a number counted from 1 in its section).
+    #[test]
+    fn a_note_added_after_a_shape_change_takes_the_shape_and_number() {
+        let mut document = with_notes();
+        document.set_note_shape(None, false, &hangul_like_footnote()).unwrap();
+        let mut endnote = document.note_shape(0, true).unwrap();
+        (endnote.number_format, endnote.prefix, endnote.suffix, endnote.numbering, endnote.start_number) = (8, Some('<'), Some('>'), 1, 3);
+        document.set_note_shape(None, true, &endnote).unwrap();
+        assert_eq!(labels(&document), ["(%%%%%]", "(%%%%%%]", "<다>"]);
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.add_body_note(TextPosition { paragraph, byte: 0 }, BodyNoteKind::Footnote).unwrap();
+        document.add_body_note(TextPosition { paragraph, byte: 1 }, BodyNoteKind::Endnote).unwrap();
+        // The new 미주 comes first: it is <다> and the one after it becomes <라>.
+        let expected = ["(%%%%%]", "<다>", "(%%%%%%]", "(%%%%%%%]", "<라>"];
+        assert_eq!(labels(&document), expected);
+        let section = section_xml(&document.encode(DocumentFormat::Hwpx).unwrap());
+        assert!(section.contains(r#"flag="129" number="5" userChar="37" prefixChar="40" suffixChar="93""#), "{section}");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            assert_eq!(labels(&open_document(&document.encode(format).unwrap()).unwrap()), expected, "{format:?}");
+        }
+    }
+
+    /// Root footnotes drawn in a shape whose number is not `N)` (가,나,다 with `(` `]`) are
+    /// read on the page like any other: alone, and sharing the page with another note.
+    #[test]
+    fn notes_in_any_shape_are_read_on_the_page() {
+        fn add_note(document: &mut crate::Document, marker: usize, paragraphs: &[&str]) -> crate::BodyNoteAddress {
+            let core = &mut document.inner.core;
+            let made: serde_json::Value = serde_json::from_str(&core.insert_footnote_native(0, 0, marker).unwrap()).unwrap();
+            let control = usize::try_from(made["controlIdx"].as_u64().unwrap()).unwrap();
+            core.insert_text_in_footnote_native(0, 0, control, 0, 2, paragraphs[0]).unwrap();
+            let mut end = paragraphs[0].chars().count() + 3;
+            for (index, text) in paragraphs.iter().enumerate().skip(1) {
+                core.split_paragraph_in_footnote_native(0, 0, control, index - 1, end, None).unwrap();
+                core.insert_text_in_footnote_native(0, 0, control, index, 0, text).unwrap();
+                end = text.chars().count();
+            }
+            crate::BodyNoteAddress { anchor: BodyParagraph { section: 0, paragraph: 0 }, control, paragraph: 0, kind: BodyNoteKind::Footnote }
+        }
+        let mut shape = new_document(NewDocument::default()).unwrap().note_shape(0, false).unwrap();
+        (shape.number_format, shape.prefix, shape.suffix) = (8, Some('('), Some(']'));
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "본문 표시 위치").unwrap();
+        let three = ["첫째", "둘째", "셋째"];
+        add_note(&mut seed, 2, &three);
+        seed.set_note_shape(None, false, &shape).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            let [owner] = document.body_notes(BodyParagraph { section: 0, paragraph: 0 }).unwrap()
+                .into_iter().filter(|note| note.paragraph == 0).collect::<Vec<_>>().try_into().unwrap();
+            assert_eq!(page_numbers(&document)[0], (vec!["(가]".to_owned()], vec!["(가]".to_owned()]), "{format:?}");
+            let text = format!("  {}\r\n{}\r\n{}", three[0], three[1], three[2]);
+            assert_eq!(document.three_paragraph_footnote_view(0, owner), Ok(text.clone()), "{format:?} alone");
+            let other = add_note(&mut document, 5, &["다른 각주", "끝"]);
+            assert_eq!(page_numbers(&document)[0].0, ["(가]", "(나]"], "{format:?}");
+            assert_eq!(document.three_paragraph_footnote_view(0, owner), Ok(text), "{format:?} with another note");
+            assert_eq!(document.two_paragraph_footnote_view(0, other), Ok(Some("  다른 각주\r\n끝".to_owned())), "{format:?}");
+        }
+    }
+
     #[test]
     fn note_numbers_follow_hangul_number_shapes() {
         let cases = [

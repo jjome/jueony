@@ -4789,6 +4789,34 @@ mod tests {
         }
     }
 
+    /// 주석 모양 then a new 각주: the new note takes the section's 번호 모양 and decorations and
+    /// the next number from the shape's 시작 번호, drawn in the footnote area (`(다]`, `(라]`)
+    /// and kept in both formats, as Hangul 2024 does (12-14).
+    #[test]
+    fn a_footnote_added_after_a_note_shape_takes_its_look_and_number() {
+        use crate::note_editing::BodyNoteKind;
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: "one two",
+        }).unwrap();
+        let noted = editor.add_body_note(typed, TextPosition { paragraph: first, byte: 3 }, BodyNoteKind::Footnote).unwrap().version;
+        let mut shape = editor.note_shape(noted, 0, false).unwrap().unwrap();
+        (shape.number_format, shape.prefix, shape.suffix, shape.numbering, shape.start_number) = (8, Some('('), Some(']'), 1, 3);
+        let shaped = editor.set_note_shapes(noted, &[(None, false, shape)]).unwrap();
+        let added = editor.add_body_note(shaped, TextPosition { paragraph: first, byte: "one two".len() }, BodyNoteKind::Footnote).unwrap().version;
+        let labels = |editor: &crate::Jueony, version| -> Vec<String> {
+            editor.page_layout(version, 0..1).unwrap().pages[0].text.iter()
+                .map(|run| run.text.clone()).filter(|text| text.starts_with('(')).collect()
+        };
+        assert_eq!(labels(&editor, added), ["(다]", "(라]"]);
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let reopened = editor.open_document(&editor.encode_document(added, format).unwrap()).unwrap();
+            assert_eq!(labels(&editor, reopened), ["(다]", "(라]"], "{format:?}");
+        }
+    }
+
     /// 문자열을 표로 and 표를 문자열로 with Hangul 2024's 분리 방법: 문자열 "XY" with 구분자 유지
     /// keeps the delimiter in the cells (Hangul: "aXYbXYc" → "aXY", "bXY", "c"), the table takes
     /// the paragraph with none after it, and 표를 문자열로 by one 빈칸 leaves the caret at the end.

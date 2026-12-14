@@ -832,20 +832,35 @@ impl WindowState {
         }
     }
 
-    /// Hangul's 덧말 넣기: the selected text (or what is typed as 본말) with its 덧말. The
-    /// engine cannot set small text over a line yet, so it goes in as 본말(덧말).
+    /// Hangul's 덧말 넣기: the selected text (or what is typed as 본말) with its 덧말 over or
+    /// under it, in place of the selection as one undo step. With the caret right before a
+    /// 덧말 and nothing selected it opens 덧말 편집 (Hangul's 덧말 고치기) for it instead.
     pub(super) fn insert_body_ruby(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let selection = self.preview.borrow().selected_body_text().unwrap_or_default();
+        let existing = self.preview.borrow().ruby_at_caret();
+        let initial = existing.clone().unwrap_or_else(|| jueony_editor_native::BodyRuby {
+            main: self.preview.borrow().selected_body_text().unwrap_or_default().trim().to_owned(),
+            ruby: String::new(),
+            below: false,
+        });
         self.file_prompt.set(true);
-        let chosen = crate::ruby_dialog::choose(hwnd, selection.trim());
+        let chosen = crate::ruby_dialog::choose(hwnd, initial, existing.is_some());
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        if let Some(text) = chosen {
-            self.put_body_text(hwnd, &text);
-            self.set_notice(hwnd, "덧말을 괄호로 넣었습니다. 글자 위·아래에 얹는 배치는 아직 지원하지 않습니다.");
+        let Some(choice) = chosen else { return };
+        let result = match (&choice, existing.is_some()) {
+            (crate::ruby_dialog::RubyChoice::Put(ruby), false) => self.preview.borrow_mut().insert_ruby(ruby),
+            (crate::ruby_dialog::RubyChoice::Put(ruby), true) => self.preview.borrow_mut().change_ruby(Some(ruby)),
+            (crate::ruby_dialog::RubyChoice::Remove, _) => self.preview.borrow_mut().change_ruby(None),
+        };
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 덧말을 넣을 수 없습니다. 본문 문단 한 줄 안에서 선택하거나 커서를 놓으세요."),
         }
     }
 

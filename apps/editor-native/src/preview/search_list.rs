@@ -1014,6 +1014,41 @@ impl Preview {
         Ok(())
     }
 
+    /// 덧말 넣기: `ruby` in place of the selection, or at the caret; the caret goes after it.
+    pub(crate) fn insert_ruby(&mut self, ruby: &jueony_editor_native::BodyRuby) -> Result<(), DocumentError> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let version = self.text_snapshot()?.version;
+        let paragraph = self.caret.paragraph;
+        let bytes = self.selected_bytes()?.unwrap_or(self.caret.byte..self.caret.byte);
+        let updated = self.editor.insert_ruby(version, TextRange { paragraph, bytes: bytes.clone() }, ruby)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: bytes.start } }));
+        Ok(())
+    }
+
+    /// The 덧말 at the body caret (Hangul's 덧말 고치기 takes the one right after the caret).
+    pub(crate) fn ruby_at_caret(&self) -> Option<jueony_editor_native::BodyRuby> {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() || self.selected_bytes().ok().flatten().is_some_and(|bytes| !bytes.is_empty()) {
+            return None;
+        }
+        let rubies = self.editor.body_rubies(self.version, self.caret.paragraph).ok()?;
+        rubies.into_iter().find(|(at, _)| *at == self.caret).map(|(_, ruby)| ruby)
+    }
+
+    /// 덧말 고치기 (`Some`) or 덧말 지우기 (`None`) for the 덧말 at the caret.
+    pub(crate) fn change_ruby(&mut self, ruby: Option<&jueony_editor_native::BodyRuby>) -> Result<(), DocumentError> {
+        if self.ruby_at_caret().is_none() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let version = self.text_snapshot()?.version;
+        let (updated, caret) = self.editor.change_ruby(version, self.caret, ruby)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(())
+    }
+
     /// 새 번호로 시작: restarts `kind` numbering at `start` from the body caret.
     pub(crate) fn insert_new_number(&mut self, kind: u8, start: u16) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;

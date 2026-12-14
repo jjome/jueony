@@ -39,6 +39,7 @@ pub(crate) enum Icon {
     PdfDocument, PictureDocument, SaveAs, Info, Braille, StatusFit,
     // Dialogs.
     BindOne, BindTwo, BindTop, OutlineGlyph, ShadowGlyph, EmbossGlyph, EngraveGlyph, PlainGlyph, SuperBox, SubBox,
+    RubyAbove, RubyBelow,
 }
 
 /// Pen draws in a 24-unit grid placed at (x, y) and scaled to `size` pixels.
@@ -858,6 +859,19 @@ pub(crate) fn draw_inked(canvas: &Canvas<'_>, icon: Icon, x: f32, y: f32, size: 
         SubBox => {
             p.frame(3.0, 4.0, 15.0, 16.0, INK);
             p.label("가", 11.0, 12.0, 23.0, 23.0, INK, Font::Ruler);
+        }
+        // 덧말 위치: a 본말 box with the small 덧말 strokes over or under it.
+        RubyAbove => {
+            p.line(7.0, 4.0, 17.0, 4.0, BLUE);
+            p.line(7.0, 6.0, 17.0, 6.0, BLUE);
+            p.frame(4.0, 9.0, 20.0, 21.0, INK);
+            p.label("가", 4.0, 9.0, 20.0, 21.0, INK, Font::Ruler);
+        }
+        RubyBelow => {
+            p.frame(4.0, 3.0, 20.0, 15.0, INK);
+            p.label("가", 4.0, 3.0, 20.0, 15.0, INK, Font::Ruler);
+            p.line(7.0, 18.0, 17.0, 18.0, BLUE);
+            p.line(7.0, 20.0, 17.0, 20.0, BLUE);
         }
         StatusFit => {
             p.boxed(3.0, 3.0, 21.0, 21.0, rgb(190, 190, 190), INK);

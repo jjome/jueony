@@ -122,6 +122,7 @@ mod text_to_table;
 mod cell_subdivision;
 pub(crate) mod table_projection;
 mod body_line_range;
+mod ruby;
 
 use ::rhwp::model::{
     control::Control,
@@ -352,6 +353,9 @@ impl EngineDocument {
             DocumentEdit::InsertProofMark { range, kind, text } => self.insert_proof_mark(range, kind, text),
             DocumentEdit::MakeManuscript { columns, rows, cell, color } => self.make_manuscript(columns, rows, cell.0, color)
                 .map(|_| AppliedEdit { changed: true, affected_from: BodyParagraph { section: 0, paragraph: 0 }, insertion_end: None }),
+            DocumentEdit::InsertRuby { range, main, ruby, below } => self.insert_ruby(range, main, ruby, below),
+            DocumentEdit::EditRuby { at, main, ruby, below } => self.edit_ruby(at, main, ruby, below),
+            DocumentEdit::RemoveRuby { at } => self.remove_ruby(at),
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),
             DocumentEdit::ConvertCharacters { start, end, conversion } => self.convert_characters(start, end, conversion),
@@ -704,7 +708,7 @@ impl EngineDocument {
         let target = range.paragraph;
         let Some(paragraph) = body_paragraph(&self.core, target) else { return Ok(None) };
         let only_fields = paragraph.controls.iter().all(|control| {
-            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_))
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))
         });
         let Some(at) = paragraph.text.get(..range.bytes.start).map(|prefix| prefix.chars().count()) else { return Ok(None) };
         let fields: Vec<(usize, usize)> = paragraph.field_ranges.iter().map(|field| (field.start_char_idx, field.end_char_idx)).collect();
@@ -826,7 +830,7 @@ impl EngineDocument {
             other => other?,
         };
         let inline_marks = |paragraph: &Paragraph| {
-            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_))).count()
+            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))).count()
         };
         let original_marks = (inline_marks(original), original.field_ranges.len());
         let (prefix, suffix) = original
@@ -895,7 +899,7 @@ impl EngineDocument {
             ..first
         };
         let following = marked_paragraph(&self.core, next)?;
-        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_)))
+        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_)))
             || following.column_type != ColumnBreakType::None
             || following.raw_break_type != 0
             || following.numbering_restart.is_some()
@@ -2028,7 +2032,13 @@ fn replace_body_scalars(
             .map_err(|_| EditDocumentError::EditFailed)?;
     }
     if !replacement.is_empty() {
-        core.insert_text_native(target.section, target.paragraph, scalars.start, replacement)
+        // Text typed where a 덧말 sits goes after it: Hangul leaves the caret after the 덧말 it
+        // puts in, and the paragraph text has one position for both sides of it.
+        let after_ruby = body_paragraph(core, target).is_some_and(|paragraph| {
+            paragraph.controls.iter().zip(paragraph.control_text_positions())
+                .any(|(control, position)| matches!(control, Control::Ruby(_)) && position == scalars.start)
+        });
+        core.insert_text_at_caret_native(target.section, target.paragraph, scalars.start, after_ruby, replacement)
             .map_err(|_| EditDocumentError::EditFailed)?;
     }
     Ok(())
@@ -2119,7 +2129,7 @@ fn typable_paragraph<'a>(
         return Ok(paragraph);
     }
     let only_fields = paragraph.controls.iter().all(|control| {
-        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_))
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))
     });
     let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
     let (Some(start), Some(end)) = (scalar(bytes.start), scalar(bytes.end)) else {
@@ -2147,7 +2157,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
         Err(EditDocumentError::UnsupportedContent) => {
             let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
             let marked = paragraph.controls.iter().all(|control| {
-                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_))
+                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))
             }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t');
             marked.then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
         }
@@ -2156,7 +2166,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
 }
 
 fn inline_mark_count(paragraph: &Paragraph) -> (usize, usize) {
-    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_))).count(), paragraph.field_ranges.len())
+    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))).count(), paragraph.field_ranges.len())
 }
 
 /// The paragraph a table sits in: one table before all of its text and no other content

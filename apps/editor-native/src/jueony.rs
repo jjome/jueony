@@ -1657,6 +1657,24 @@ impl Jueony {
         self.host.set_document_summary(version, values)
     }
 
+    /// 덧말 넣기: `ruby` in place of `range` (an empty range puts it at the caret), as one undo step.
+    pub fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_ruby(version, range, ruby)
+    }
+
+    /// 덧말 고치기 (`Some`) or 덧말 지우기 (`None`, its 본말 stays as text) for the 덧말 at `at`,
+    /// as one undo step; returns the new version and the caret after it.
+    pub fn change_ruby(
+        &mut self, version: DocumentVersion, at: TextPosition, ruby: Option<&crate::BodyRuby>,
+    ) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        self.host.change_ruby(version, at, ruby)
+    }
+
+    /// Each 덧말 in a body paragraph: its caret position and texts.
+    pub fn body_rubies(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(TextPosition, crate::BodyRuby)>, DocumentError> {
+        self.host.body_rubies(version, paragraph)
+    }
+
     pub fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
         self.host.body_hyperlinks(version, paragraph)
     }

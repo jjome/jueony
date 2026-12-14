@@ -3305,6 +3305,28 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn insert_ruby(&self, document: &mut Document, range: TextRange, ruby: &crate::BodyRuby) -> Result<(), DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.apply(DocumentEdit::InsertRuby { range, main: &ruby.main, ruby: &ruby.ruby, below: ruby.below })
+            .map(|_| ())
+            .map_err(edit_error)
+    }
+
+    fn change_ruby(&self, document: &mut Document, at: TextPosition, ruby: Option<&crate::BodyRuby>) -> Result<TextPosition, DocumentError> {
+        let edit = match ruby {
+            Some(ruby) => DocumentEdit::EditRuby { at: engine_position(at), main: &ruby.main, ruby: &ruby.ruby, below: ruby.below },
+            None => DocumentEdit::RemoveRuby { at: engine_position(at) },
+        };
+        let applied = document.apply(edit).map_err(edit_error)?;
+        Ok(applied.insertion_end.map_or(at, app_position))
+    }
+
+    fn body_rubies(&self, document: &Document, paragraph: Paragraph) -> Vec<(TextPosition, crate::BodyRuby)> {
+        document.body_rubies(body_paragraph(paragraph)).into_iter()
+            .map(|found| (app_position(found.at), crate::BodyRuby { main: found.main, ruby: found.ruby, below: found.below }))
+            .collect()
+    }
+
     fn remove_control_codes(&self, document: &mut Document, range: Option<(TextPosition, TextPosition)>, kinds: u8) -> Result<bool, DocumentError> {
         document.apply(DocumentEdit::RemoveControlCodes { range: range.map(|(start, end)| (engine_position(start), engine_position(end))), kinds })
             .map(|applied| applied.changed)

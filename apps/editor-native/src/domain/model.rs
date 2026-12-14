@@ -50,6 +50,15 @@ pub struct ParagraphStyleOwners {
     pub next_style_sources: Vec<u8>,
 }
 
+/// 덧말 (Hangul's 덧말 넣기): the 본말 drawn in the line and the small 덧말 over it, or under
+/// it when `below`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyRuby {
+    pub main: String,
+    pub ruby: String,
+    pub below: bool,
+}
+
 /// 필드 입력 (Ctrl+K,E): the field one of its tabs puts in. `shown` is the text the field shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldInputSpec {

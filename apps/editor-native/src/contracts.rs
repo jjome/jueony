@@ -1099,6 +1099,22 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 덧말 넣기: `ruby.main` with `ruby.ruby` over (or under) it in place of `range`.
+    fn insert_ruby(&self, _document: &mut Self::Document, _range: TextRange, _ruby: &crate::BodyRuby) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 덧말 고치기 (`Some`) or 덧말 지우기 (`None`, the 본말 stays as text) for the 덧말 at `at`;
+    /// returns the caret after it.
+    fn change_ruby(&self, _document: &mut Self::Document, _at: TextPosition, _ruby: Option<&crate::BodyRuby>) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Each 덧말 in a body paragraph: where it sits and its texts.
+    fn body_rubies(&self, _document: &Self::Document, _paragraph: Paragraph) -> Vec<(TextPosition, crate::BodyRuby)> {
+        Vec::new()
+    }
+
     /// 조판 부호 지우기: removes the kinds whose bit is set (각주, 그림, 새 번호, 수식, 양식 개체, 하이퍼링크) in the range or the whole body; true when something went.
     fn remove_control_codes(&self, _document: &mut Self::Document, _range: Option<(TextPosition, TextPosition)>, _kinds: u8) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)

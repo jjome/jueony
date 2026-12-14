@@ -1072,6 +1072,25 @@ pub enum DocumentEdit<'a> {
         object: Option<(BodyParagraph, usize)>,
         locked: bool,
     },
+    /// 덧말 넣기: `main` (본말) with `ruby` (덧말) over it, or under it when `below`, replacing
+    /// the text in `range` as one edit. The caret goes after it.
+    InsertRuby {
+        range: TextRange,
+        main: &'a str,
+        ruby: &'a str,
+        below: bool,
+    },
+    /// 덧말 고치기: the 덧말 at `at` (its caret position) takes new text and placement.
+    EditRuby {
+        at: TextPosition,
+        main: &'a str,
+        ruby: &'a str,
+        below: bool,
+    },
+    /// 덧말 지우기: the 덧말 at `at` goes, and its 본말 stays as plain text.
+    RemoveRuby {
+        at: TextPosition,
+    },
     /// 새 번호로 시작 at a body caret. `kind`: 0 쪽, 1 각주, 2 미주, 3 그림, 4 표, 5 수식 번호.
     InsertNewNumber {
         at: TextPosition,
@@ -1180,6 +1199,18 @@ impl TableDelimiter {
 
 fn usable_delimiter_text(text: &str) -> bool {
     !text.is_empty() && !text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
+}
+
+/// A 덧말 (Hangul's 덧말 넣기) in a body paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyRuby {
+    /// Its caret position: the byte offset in the paragraph text where it sits.
+    pub at: TextPosition,
+    /// 본말, drawn in the line.
+    pub main: String,
+    /// 덧말, the small text over or under it.
+    pub ruby: String,
+    pub below: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2559,6 +2590,11 @@ impl Document {
     /// How many controls of each `CONTROL_CODE_KINDS` kind the body holds.
     pub fn control_code_counts(&self) -> [usize; 6] {
         self.inner.control_code_counts()
+    }
+
+    /// Each 덧말 in a body paragraph, in text order.
+    pub fn body_rubies(&self, paragraph: BodyParagraph) -> Vec<BodyRuby> {
+        self.inner.body_rubies(paragraph)
     }
 
     /// Each 새 번호 in a body paragraph: kind (0 쪽 … 5 수식 번호) and starting number.

@@ -1495,6 +1495,22 @@ impl Host {
         self.editing.set_document_summary(doc, version, values)
     }
 
+    pub(crate) fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_ruby(doc, version, range, ruby)
+    }
+
+    pub(crate) fn change_ruby(
+        &mut self, version: DocumentVersion, at: TextPosition, ruby: Option<&crate::BodyRuby>,
+    ) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.change_ruby(doc, version, at, ruby)
+    }
+
+    pub(crate) fn body_rubies(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(TextPosition, crate::BodyRuby)>, DocumentError> {
+        Ok(self.engine().body_rubies(self.current_document(version)?.engine_document(), paragraph))
+    }
+
     pub(crate) fn body_hyperlinks(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
         self.engine().body_hyperlinks(self.current_document(version)?.engine_document(), paragraph)
     }

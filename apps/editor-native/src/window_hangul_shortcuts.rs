@@ -195,9 +195,8 @@ pub(super) enum ChordAction {
 
 /// 한글 도움말의 단축키 일람에 있는 연속키 가운데 Jueony에 없는 기능.
 fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_K, VK_R};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_R};
     Some(match (lead, key) {
-        (LEAD_N, key) if key == VK_K.0 => "고치기",
         (LEAD_N, key) if key == VK_D.0 => "호환 문서",
         // 필드 반복 생성 구간 반복(R)·삭제(D): XML 서식 문서의 부분 편집 모드에만 있다.
         (LEAD_G, key) if key == VK_R.0 || key == VK_D.0 => "필드 그룹",
@@ -220,6 +219,8 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_N, key) if key == VK_A.0 => ChordAction::Menu(MenuCommand::SplitTableAtRow),
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Z.0 => ChordAction::Menu(MenuCommand::JoinTableWithNext),
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F.0 => ChordAction::Menu(MenuCommand::FillTableFormulas),
+        // 고치기: 편집 > 고치기와 같은 목록 행
+        (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_K.0 => ChordAction::List(super::window_chrome::LIST_EDIT_OBJECT),
         (LEAD_N, key) if key == VK_L.0 => ChordAction::List(super::window_chrome::LIST_PARAGRAPH_BAND),
         (LEAD_N, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::ShapeTextBox),
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_O.0 => ChordAction::Menu(MenuCommand::InsertOleObject),
@@ -1052,7 +1053,6 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_N, VK_1.0), None, "Ctrl+N,1 is not a quick bookmark");
         assert_eq!(chord_action(LEAD_Q, VK_B.0), menu(MenuCommand::HyperlinkBack));
         assert_eq!(chord_action(LEAD_Q, VK_R.0), menu(MenuCommand::HyperlinkForward));
-        assert_eq!(chord_action(LEAD_N, VK_K.0), Some(ChordAction::Missing("고치기")));
         // 캡션 넣기 is a feature now, with or without a target (no target gives a notice, not "missing").
         assert_eq!(chord_action(LEAD_N, VK_C.0), Some(ChordAction::TableCaption));
         // Features Jueony has since gained are never reported as missing.
@@ -1060,6 +1060,7 @@ mod key_tests {
             assert_eq!(missing_chord(lead, key), None, "{lead:#x},{key:#x} is a Jueony feature now");
             assert!(!matches!(chord_action(lead, key), Some(ChordAction::Missing(_)) | None), "{lead:#x},{key:#x}");
         }
+        assert_eq!(chord_action(LEAD_N, VK_K.0), Some(ChordAction::List(super::super::window_chrome::LIST_EDIT_OBJECT)));
         assert_eq!(chord_action(LEAD_K, VK_M.0), menu(MenuCommand::InsertMailMergeField));
         assert_eq!(chord_action(LEAD_G, VK_Z.0), menu(MenuCommand::FullScreen));
         assert_eq!(chord_action(LEAD_G, windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0), menu(MenuCommand::ActualSize));

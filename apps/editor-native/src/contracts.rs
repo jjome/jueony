@@ -1115,6 +1115,31 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` goes with its 본말.
+    fn delete_ruby(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The caret drawn before and after the 덧말 at `at`, which share one text position.
+    fn ruby_caret_sides(&self, _document: &Self::Document, _at: TextPosition) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        None
+    }
+
+    /// 고치기 (Ctrl+N,K): the control Hangul would edit from the body caret `at`.
+    fn modify_target(&self, _document: &Self::Document, _at: TextPosition) -> Option<crate::ModifyTarget> {
+        None
+    }
+
+    /// The 차례 표식 right after the body caret `at` inside its paragraph (`true` for 제목 차례 표시).
+    fn contents_mark_at(&self, _document: &Self::Document, _at: TextPosition) -> Option<bool> {
+        None
+    }
+
+    /// Removes the 차례 표식 right after the body caret `at`; false when there is none.
+    fn remove_contents_mark(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 조판 부호 지우기: removes the kinds whose bit is set (각주, 그림, 새 번호, 수식, 양식 개체, 하이퍼링크) in the range or the whole body; true when something went.
     fn remove_control_codes(&self, _document: &mut Self::Document, _range: Option<(TextPosition, TextPosition)>, _kinds: u8) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)

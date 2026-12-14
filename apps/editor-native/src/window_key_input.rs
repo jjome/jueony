@@ -97,6 +97,11 @@ impl WindowState {
         if input.0 == 0x09 && self.cell_has_focus() && crate::phrases::preference(crate::phrases::TABLE_TAB) {
             return;
         }
+        // Backspace right after a 덧말 asks first, as in Hangul.
+        if input.0 == 0x08 && self.confirm_control_delete(hwnd, true) {
+            invalidate(hwnd);
+            return;
+        }
         let mut typed = false;
         // Shift+Enter is 강제 줄 나누기: a new line inside the same paragraph.
         let line_break = input.0 == 0x0D && pressed(VK_SHIFT.0) && !pressed(VK_CONTROL.0)
@@ -522,6 +527,11 @@ impl WindowState {
             }
             return true;
         } else if key == VK_DELETE.0 {
+            // Delete right before a 덧말 or a 차례 표식 inside a paragraph asks first, as in Hangul.
+            if self.confirm_control_delete(hwnd, false) {
+                invalidate(hwnd);
+                return true;
+            }
             // Delete on a cell block empties its cells, as Hangul's 셀 내용 지우기 does.
             self.run_edit_key(hwnd, |preview| {
                 if !(preview.cell_view_active() && preview.clear_cell_block().is_ok()) {

@@ -59,6 +59,73 @@ pub struct BodyRuby {
     pub below: bool,
 }
 
+/// The kinds Hangul's 고치기 (Ctrl+N,K) opens, as its help lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModifyKind {
+    Table,
+    Picture,
+    Equation,
+    /// 그리기 개체, 글상자, 글맵시.
+    Shape,
+    Header,
+    Footer,
+    Footnote,
+    Endnote,
+    CharOverlap,
+    Ruby,
+    PageNumberPosition,
+    PageHide,
+    HiddenComment,
+    IndexMark,
+    Bookmark,
+    Hyperlink,
+    /// 누름틀.
+    ClickHere,
+    /// 필드 입력's 날짜, 파일 이름, 문서 요약 and 사용자 정보 fields.
+    FieldInput,
+    CrossReference,
+    Formula,
+    MailMerge,
+}
+
+impl ModifyKind {
+    /// The name Hangul's help gives the kind.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Table => "표",
+            Self::Picture => "그림",
+            Self::Equation => "수식",
+            Self::Shape => "그리기 개체",
+            Self::Header => "머리말",
+            Self::Footer => "꼬리말",
+            Self::Footnote => "각주",
+            Self::Endnote => "미주",
+            Self::CharOverlap => "글자 겹치기",
+            Self::Ruby => "덧말",
+            Self::PageNumberPosition => "쪽 번호 위치",
+            Self::PageHide => "감추기",
+            Self::HiddenComment => "숨은 설명",
+            Self::IndexMark => "색인 표시",
+            Self::Bookmark => "책갈피",
+            Self::Hyperlink => "하이퍼링크",
+            Self::ClickHere => "누름틀",
+            Self::FieldInput => "필드",
+            Self::CrossReference => "상호 참조",
+            Self::Formula => "계산식",
+            Self::MailMerge => "메일 머지 표시",
+        }
+    }
+}
+
+/// What 고치기 edits from the body caret: its kind, where it sits (its caret position) and the
+/// control it is in that paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModifyTarget {
+    pub kind: ModifyKind,
+    pub at: TextPosition,
+    pub object: BodyObjectAddress,
+}
+
 /// 필드 입력 (Ctrl+K,E): the field one of its tabs puts in. `shown` is the text the field shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldInputSpec {

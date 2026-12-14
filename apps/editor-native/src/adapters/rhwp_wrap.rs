@@ -3333,6 +3333,53 @@ impl DocumentEngine for RhwpWrap {
             .collect()
     }
 
+    fn delete_ruby(&self, document: &mut Document, at: TextPosition) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::DeleteRuby { at: engine_position(at) }).map(|_| ()).map_err(edit_error)
+    }
+
+    fn ruby_caret_sides(&self, document: &Document, at: TextPosition) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        document.ruby_caret_sides(engine_position(at)).map(|(before, after)| (app_caret(before), app_caret(after)))
+    }
+
+    fn modify_target(&self, document: &Document, at: TextPosition) -> Option<crate::ModifyTarget> {
+        use crate::ModifyKind as App;
+        use rhwp_wrap::ModifyKind as Engine;
+        let found = document.modify_target(engine_position(at))?;
+        let kind = match found.kind {
+            Engine::Table => App::Table,
+            Engine::Picture => App::Picture,
+            Engine::Equation => App::Equation,
+            Engine::Shape => App::Shape,
+            Engine::Header => App::Header,
+            Engine::Footer => App::Footer,
+            Engine::Footnote => App::Footnote,
+            Engine::Endnote => App::Endnote,
+            Engine::CharOverlap => App::CharOverlap,
+            Engine::Ruby => App::Ruby,
+            Engine::PageNumberPosition => App::PageNumberPosition,
+            Engine::PageHide => App::PageHide,
+            Engine::HiddenComment => App::HiddenComment,
+            Engine::IndexMark => App::IndexMark,
+            Engine::Bookmark => App::Bookmark,
+            Engine::Hyperlink => App::Hyperlink,
+            Engine::ClickHere => App::ClickHere,
+            Engine::FieldInput => App::FieldInput,
+            Engine::CrossReference => App::CrossReference,
+            Engine::Formula => App::Formula,
+            Engine::MailMerge => App::MailMerge,
+        };
+        let at = app_position(found.at);
+        Some(crate::ModifyTarget { kind, at, object: crate::BodyObjectAddress { anchor: at.paragraph, control: found.control } })
+    }
+
+    fn contents_mark_at(&self, document: &Document, at: TextPosition) -> Option<bool> {
+        document.contents_mark_at(engine_position(at))
+    }
+
+    fn remove_contents_mark(&self, document: &mut Document, at: TextPosition) -> Result<bool, DocumentError> {
+        document.remove_contents_mark(engine_position(at)).map_err(edit_error)
+    }
+
     fn remove_control_codes(&self, document: &mut Document, range: Option<(TextPosition, TextPosition)>, kinds: u8) -> Result<bool, DocumentError> {
         document.apply(DocumentEdit::RemoveControlCodes { range: range.map(|(start, end)| (engine_position(start), engine_position(end))), kinds })
             .map(|applied| applied.changed)

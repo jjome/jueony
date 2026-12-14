@@ -64,6 +64,14 @@ const BODY_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::ModelRewrite, w!("선택 본문 수정 제안"))),
 ];
 
+/// Put before the body items when the caret is right before or after a 덧말 (Hangul's
+/// "덧말 고치기" and "덧말 지우기", which keeps the 본말).
+const RUBY_ITEMS: &[QuickItem] = &[
+    Some((MenuCommand::EditRuby, w!("덧말 고치기(&E)..."))),
+    Some((MenuCommand::RemoveRuby, w!("덧말 지우기(&J)"))),
+    None,
+];
+
 const CELL_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::Cut, w!("잘라내기\tCtrl+X"))),
     Some((MenuCommand::Copy, w!("복사\tCtrl+C"))),
@@ -253,7 +261,15 @@ impl WindowState {
             Some((self.quick_context(&preview)?, preview.document_version()))
         };
         let Some((context, version)) = capture() else { return false };
-        let items = quick_items(context);
+        // Beside a 덧말, Hangul's quick menu starts with its 고치기 and 지우기.
+        let ruby = context == QuickContext::Body
+            && self.preview.try_borrow().is_ok_and(|preview| preview.caret_ruby_side().is_some());
+        let items: Vec<QuickItem> = if ruby {
+            RUBY_ITEMS.iter().chain(quick_items(context)).copied().collect()
+        } else {
+            quick_items(context).to_vec()
+        };
+        let items = items.as_slice();
         let Ok(popup) = QuickPopup::build(items) else {
             self.set_notice(hwnd, "빠른 메뉴를 열 수 없습니다.");
             return true;

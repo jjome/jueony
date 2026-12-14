@@ -159,6 +159,8 @@ impl WindowState {
             }
             MenuCommand::EqualTableColumns => self.run_equal_table_sizes(hwnd, false),
             MenuCommand::EqualTableRows => self.run_equal_table_sizes(hwnd, true),
+            MenuCommand::InsertThousandsSeparators => self.run_thousands_separators(hwnd, true),
+            MenuCommand::RemoveThousandsSeparators => self.run_thousands_separators(hwnd, false),
             MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
             MenuCommand::TableOuterMargin => self.run_table_outer_margin(hwnd),
             MenuCommand::TableGallery => self.run_table_gallery(hwnd),

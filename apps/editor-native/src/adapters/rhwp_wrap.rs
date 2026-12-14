@@ -1977,6 +1977,12 @@ impl DocumentEngine for RhwpWrap {
                     .map_err(table_date_error)?;
                 Ok((TableValueOutcome::NestedFilled(changed), changed != 0))
             }
+            TableValueEdit::ThousandsSeparators { table, rows, columns, insert } => {
+                let change = if insert { rhwp_wrap::ThousandsSeparators::Insert } else { rhwp_wrap::ThousandsSeparators::Remove };
+                let changed = document.change_table_thousands_separators(engine_table(table), rows, columns, change)
+                    .map_err(edit_error)?;
+                Ok((TableValueOutcome::SeparatorsChanged(changed), changed != 0))
+            }
         }
     }
 

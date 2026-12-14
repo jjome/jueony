@@ -152,7 +152,8 @@ const STYLE: &[M] = &[M::ParagraphStyle, M::CharacterStyle, M::ParagraphStyleCre
 const MARGIN: &[M] = &[M::PageSetup, M::AllSectionsPageSetup, M::SectionRangePageSetup];
 const COLUMNS: &[M] = &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionColumnsDialog];
 const PICTURE: &[M] = &[M::InsertPng, M::ResizePicture, M::DeletePicture];
-const TABLE: &[M] = &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::CalculateTableCell];
+const TABLE: &[M] = &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::CalculateTableCell,
+    M::InsertThousandsSeparators, M::RemoveThousandsSeparators];
 const FIND: &[M] = &[M::Find, M::Replace, M::FindNext, M::MacroReplace];
 /// Hangul's 글자 바꾸기 button: 한자로 바꾸기 first, then 한글로 바꾸기 and the block conversions.
 const CHANGE_TEXT: &[M] = &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana];

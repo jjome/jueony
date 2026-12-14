@@ -341,6 +341,23 @@ impl WindowState {
         });
     }
 
+    /// 자릿점 넣기·빼기 on the F5 block, as one undo step.
+    pub(super) fn run_thousands_separators(&self, hwnd: HWND, insert: bool) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let target = self.preview.borrow().thousands_separator_target();
+        let Some(target) = target else {
+            return self.set_notice(hwnd, "표에서 F5로 셀 블록을 잡은 뒤 실행하세요.");
+        };
+        self.run_edit_key(hwnd, |preview| match preview.apply_thousands_separators(target, insert) {
+            Ok(_) => {}
+            Err(DocumentError::StaleVersion) => preview.show_notice("선택한 표의 대상이 변경되었습니다."),
+            Err(_) => preview.show_notice(if insert { "자릿점을 넣을 수 없습니다." } else { "자릿점을 뺄 수 없습니다." }),
+        });
+    }
+
     pub(super) fn run_table_cell_size(&self, hwnd: HWND) {
         self.run_table_cell_size_for(hwnd, None);
     }

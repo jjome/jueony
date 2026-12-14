@@ -1116,6 +1116,8 @@ pub enum DocumentEdit<'a> {
     /// 글자 바꾸기 (대문자/소문자, 전각/반각, 일어) over a body selection in one section; each
     /// character changes one for one and keeps its shape.
     ConvertCharacters { start: TextPosition, end: TextPosition, conversion: CharacterConversion },
+    /// 글자 바꾸기 in a body table's cells, as one edit.
+    ConvertCellCharacters { span: CellConversionSpan, conversion: CharacterConversion },
     /// 한글로 바꾸기 and other edits that change characters in place: each replacement's text
     /// takes the place of its range (an empty range inserts), all as one edit.
     ReplaceCharacters { replacements: &'a [CharacterReplacement] },
@@ -1129,6 +1131,16 @@ pub enum DocumentEdit<'a> {
 pub struct CharacterReplacement {
     pub range: TextRange,
     pub text: String,
+}
+
+/// Where [`DocumentEdit::ConvertCellCharacters`] works in a body table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CellConversionSpan {
+    /// A block in one cell paragraph.
+    Text(CellTextRange),
+    /// An F5 cell block between two (row, column) corners: every paragraph of every cell the
+    /// rectangle touches.
+    Block { table: TableAddress, first: (u16, u16), last: (u16, u16) },
 }
 
 /// Hangul 2024's 글자 바꾸기 choices.

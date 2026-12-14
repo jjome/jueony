@@ -746,9 +746,74 @@ impl Preview {
         self.text_table_selection()
     }
 
-    /// 글자 바꾸기 over the body block. The block stays selected over the changed characters, whose
-    /// UTF-8 length may change. Ok(false) when nothing in it changes.
+    /// The block 글자 바꾸기 works on in a top-level table: a block in one cell paragraph, or an
+    /// F5 cell block (Hangul converts every paragraph of its cells; measured 12-14).
+    pub(crate) fn cell_conversion_span(&self) -> Option<jueony_editor_native::CellConversionSpan> {
+        use jueony_editor_native::CellConversionSpan;
+        if let Some(view) = self.active_cell_view() {
+            let CellViewLocation::Block { anchor, focus } = view.location else { return None };
+            return view.path.owners().is_empty().then(|| CellConversionSpan::Block {
+                table: view.path.root(), first: (anchor.row, anchor.column), last: (focus.row, focus.column),
+            });
+        }
+        let CellFocus { caret, anchor: Some(anchor) } = self.cell_focus? else { return None };
+        let bytes = caret.byte.min(anchor)..caret.byte.max(anchor);
+        (!bytes.is_empty()).then(|| CellConversionSpan::Text(CellTextRange { paragraph: caret.paragraph, bytes }))
+    }
+
+    /// Whether 대문자/소문자, 전각/반각 and 일어 바꾸기 have a block to work on: in the body or in
+    /// a top-level table.
+    pub(crate) fn has_character_conversion_block(&self) -> bool {
+        self.character_conversion_span().is_some() || self.cell_conversion_span().is_some()
+    }
+
+    /// 글자 바꾸기 in a table: the text block stays selected over the changed characters, and an
+    /// F5 block stays as it was. One undo step; Ok(false) when nothing in it changes.
+    fn convert_cell_characters(
+        &mut self, span: jueony_editor_native::CellConversionSpan, conversion: jueony_editor_native::CharacterConversion,
+    ) -> Result<bool, DocumentError> {
+        let version = self.version;
+        let location = self.cell_view_location();
+        let focus = self.cell_focus;
+        // The text block's ends as character counts, since UTF-8 lengths may change.
+        let ends = match (&span, focus) {
+            (jueony_editor_native::CellConversionSpan::Text(range), Some(CellFocus { caret, anchor: Some(anchor) })) => {
+                let text = self.editor.cell_paragraph(version, range.paragraph)?;
+                let count = |byte: usize| text.get(..byte).map(|prefix| prefix.chars().count()).ok_or(DocumentError::InvalidRange);
+                Some((caret, count(caret.byte)?, count(anchor)?))
+            }
+            _ => None,
+        };
+        let updated = self.editor.convert_cell_characters(version, &span, conversion)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.cancel_pending_input();
+        if let Some((caret, caret_chars, anchor_chars)) = ends {
+            let text = self.editor.cell_paragraph(updated, caret.paragraph)?.to_owned();
+            let byte = |chars: usize| text.char_indices().nth(chars).map_or(text.len(), |(byte, _)| byte);
+            let caret = CellTextPosition { byte: byte(caret_chars), ..caret };
+            self.publish_cell_caret(updated, caret);
+            self.set_cell_selection(caret, byte(anchor_chars));
+        } else {
+            let table = match &span {
+                jueony_editor_native::CellConversionSpan::Text(range) => range.paragraph.table,
+                jueony_editor_native::CellConversionSpan::Block { table, .. } => *table,
+            };
+            self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+            if let Some((path, location)) = location {
+                self.set_cell_view(path, location);
+            }
+        }
+        Ok(true)
+    }
+
+    /// 글자 바꾸기 over the block, in the body or in a table. The block stays selected over the
+    /// changed characters, whose UTF-8 length may change. Ok(false) when nothing in it changes.
     pub(crate) fn convert_selected_characters(&mut self, conversion: jueony_editor_native::CharacterConversion) -> Result<bool, DocumentError> {
+        if let Some(span) = self.cell_conversion_span() {
+            return self.convert_cell_characters(span, conversion);
+        }
         let (start, end) = self.character_conversion_span().ok_or(DocumentError::InvalidRange)?;
         let version = self.text_snapshot()?.version;
         let scalars = |position: TextPosition| -> Result<usize, DocumentError> {
@@ -1677,5 +1742,66 @@ mod contents_mark_tests {
         preview.caret = TextPosition { paragraph: Paragraph { section: 0, index: 3 }, byte: 0 };
         assert_eq!(preview.mark_contents(true), Ok(()));
         assert_eq!(preview.contents_entries(None, true).len(), 1, "a hidden line is left out");
+    }
+}
+
+#[cfg(test)]
+mod cell_conversion_tests {
+    use super::*;
+    use jueony_editor_native::{CellConversionSpan, CharacterConversion};
+
+    /// Hangul 2024 (measured 12-14) converts a block in a cell, and every paragraph of the cells
+    /// of an F5 block, each as one undo step; the block stays.
+    #[test]
+    fn a_cell_text_block_and_an_f5_block_convert_with_one_undo_each() {
+        let mut preview = Preview::new().unwrap();
+        let insertion = preview.body_insertion().unwrap();
+        preview.insert_table(insertion, TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let table = preview.cell_focus.unwrap().caret.paragraph.table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        for ((row, column), replacement) in [((0, 0), "abc one"), ((0, 1), "ghi"), ((1, 0), "jkl"), ((1, 1), "mno")] {
+            let range = CellTextRange { paragraph: cell(row, column), bytes: 0..0 };
+            preview.version = preview.editor.replace_cell_text(ReplaceCellText {
+                version: preview.version, range, replacement,
+            }).unwrap().version;
+        }
+        preview.apply_edit(Ok(EditReceipt { version: preview.version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        let read = |preview: &Preview| [(0, 0), (0, 1), (1, 0), (1, 1)]
+            .map(|(row, column)| preview.editor.cell_paragraph(preview.version, cell(row, column)).unwrap().to_owned());
+        let original = read(&preview);
+
+        // A block of "abc" in A1, made backwards.
+        let caret = CellTextPosition { paragraph: cell(0, 0), byte: 0 };
+        preview.publish_cell_caret(preview.version, caret);
+        preview.set_cell_selection(caret, 3).unwrap();
+        let block = |bytes| Some(CellConversionSpan::Text(CellTextRange { paragraph: cell(0, 0), bytes }));
+        assert_eq!(preview.cell_conversion_span(), block(0..3));
+        assert!(preview.has_character_conversion_block());
+        let version = preview.version;
+        assert_eq!(preview.convert_selected_characters(CharacterConversion::Width { full: true, targets: 0b10 }), Ok(true));
+        assert_eq!(read(&preview), ["ａｂｃ one", "ghi", "jkl", "mno"]);
+        assert_eq!(preview.version.revision, version.revision + 1);
+        // The block stays over the wider characters, with the caret where it was.
+        assert_eq!(preview.cell_conversion_span(), block(0..9));
+        assert_eq!(preview.cell_focus.unwrap().caret.byte, 0);
+        assert_eq!(preview.convert_selected_characters(CharacterConversion::Width { full: true, targets: 0b10 }), Ok(false));
+        preview.restore_history(false);
+        assert_eq!(read(&preview), original);
+
+        // An F5 block over A1 and B1.
+        preview.apply_edit(Ok(EditReceipt { version: preview.version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        let bounds = preview.page().unwrap().table_cells.iter().find(|cell| cell.row == 0 && cell.column == 0).unwrap().bounds;
+        preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
+        assert!(preview.cell_conversion_span().is_none(), "a caret in a cell is not a block");
+        assert!(preview.toggle_cell_block());
+        preview.move_cell_view(1, 0);
+        assert_eq!(preview.cell_conversion_span(), Some(CellConversionSpan::Block { table, first: (0, 0), last: (0, 1) }));
+        let version = preview.version;
+        assert_eq!(preview.convert_selected_characters(CharacterConversion::Case(0)), Ok(true));
+        assert_eq!(read(&preview), ["ABC ONE", "GHI", "jkl", "mno"]);
+        assert_eq!(preview.version.revision, version.revision + 1);
+        assert_eq!(preview.cell_conversion_span(), Some(CellConversionSpan::Block { table, first: (0, 0), last: (0, 1) }), "the block stays");
+        preview.restore_history(false);
+        assert_eq!(read(&preview), original);
     }
 }

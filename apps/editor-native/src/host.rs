@@ -1431,6 +1431,13 @@ impl Host {
         self.editing.convert_characters(doc, version, start, end, conversion)
     }
 
+    pub(crate) fn convert_cell_characters(
+        &mut self, version: DocumentVersion, span: &crate::CellConversionSpan, conversion: crate::CharacterConversion,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.convert_cell_characters(doc, version, span, conversion)
+    }
+
     pub(crate) fn replace_characters(
         &mut self, version: DocumentVersion, replacements: &[crate::CharacterReplacement],
     ) -> Result<DocumentVersion, DocumentError> {

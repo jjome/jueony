@@ -1520,8 +1520,8 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if self.preview.borrow().character_conversion_span().is_none() {
-            return self.set_notice(hwnd, "바꿀 글자를 본문에서 블록으로 먼저 설정하세요.");
+        if !self.preview.borrow().has_character_conversion_block() {
+            return self.set_notice(hwnd, "바꿀 글자를 블록으로 먼저 설정하세요.");
         }
         self.file_prompt.set(true);
         let chosen = crate::character_conversion_dialog::choose(hwnd, dialog);
@@ -1536,7 +1536,7 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Ok(false) => self.set_notice(hwnd, "블록에 바꿀 글자가 없습니다."),
-            Err(_) => self.set_notice(hwnd, "이 블록의 글자는 바꿀 수 없습니다. 본문에서 다시 블록을 설정하세요."),
+            Err(_) => self.set_notice(hwnd, "이 블록의 글자는 바꿀 수 없습니다. 다시 블록을 설정하세요."),
         }
     }
 

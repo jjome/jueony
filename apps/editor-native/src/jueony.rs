@@ -1584,6 +1584,14 @@ impl Jueony {
         self.host.convert_characters(version, start, end, conversion)
     }
 
+    /// 글자 바꾸기 in a body table: a block in one cell paragraph or an F5 cell block, as one
+    /// undo step.
+    pub fn convert_cell_characters(
+        &mut self, version: DocumentVersion, span: &crate::CellConversionSpan, conversion: crate::CharacterConversion,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.convert_cell_characters(version, span, conversion)
+    }
+
     /// 한글로 바꾸기: replaces body characters as one undo step, each new text taking the shape
     /// of what it replaces (or of the character before an insertion).
     pub fn replace_characters(

@@ -798,6 +798,14 @@ fn app_table_page_break(mode: rhwp_wrap::TablePageBreak) -> crate::TablePageBrea
     }
 }
 
+fn engine_character_conversion(conversion: crate::CharacterConversion) -> rhwp_wrap::CharacterConversion {
+    match conversion {
+        crate::CharacterConversion::Case(kind) => rhwp_wrap::CharacterConversion::Case(kind),
+        crate::CharacterConversion::Width { full, targets } => rhwp_wrap::CharacterConversion::Width { full, targets },
+        crate::CharacterConversion::Kana { katakana } => rhwp_wrap::CharacterConversion::Kana { katakana },
+    }
+}
+
 pub(crate) fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
     rhwp_wrap::TableAddress { anchor: body_paragraph(table.anchor), control: table.control }
 }
@@ -3418,12 +3426,24 @@ impl DocumentEngine for RhwpWrap {
     fn convert_characters(
         &self, document: &mut Document, start: TextPosition, end: TextPosition, conversion: crate::CharacterConversion,
     ) -> Result<bool, DocumentError> {
-        let conversion = match conversion {
-            crate::CharacterConversion::Case(kind) => rhwp_wrap::CharacterConversion::Case(kind),
-            crate::CharacterConversion::Width { full, targets } => rhwp_wrap::CharacterConversion::Width { full, targets },
-            crate::CharacterConversion::Kana { katakana } => rhwp_wrap::CharacterConversion::Kana { katakana },
-        };
+        let conversion = engine_character_conversion(conversion);
         document.apply(DocumentEdit::ConvertCharacters { start: engine_position(start), end: engine_position(end), conversion })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
+    fn convert_cell_characters(
+        &self, document: &mut Document, span: &crate::CellConversionSpan, conversion: crate::CharacterConversion,
+    ) -> Result<bool, DocumentError> {
+        let span = match span {
+            crate::CellConversionSpan::Text(range) => rhwp_wrap::CellConversionSpan::Text(rhwp_wrap::CellTextRange {
+                paragraph: engine_cell(range.paragraph), bytes: range.bytes.clone(),
+            }),
+            crate::CellConversionSpan::Block { table, first, last } => rhwp_wrap::CellConversionSpan::Block {
+                table: engine_table(*table), first: *first, last: *last,
+            },
+        };
+        document.apply(DocumentEdit::ConvertCellCharacters { span, conversion: engine_character_conversion(conversion) })
             .map(|applied| applied.changed)
             .map_err(edit_error)
     }
@@ -4950,6 +4970,36 @@ mod tests {
         let again = editor.convert_characters(version, TextPosition { paragraph, byte: 0 },
             TextPosition { paragraph, byte: 3 }, crate::CharacterConversion::Kana { katakana: true }).unwrap();
         assert_eq!(again, version, "nothing left to change keeps the version");
+    }
+
+    /// 글자 바꾸기 in a table (Hangul 2024, 12-14): a block in one cell paragraph, and every cell
+    /// of an F5 block, each change as one edit that one 되돌리기 brings back.
+    #[test]
+    fn cell_character_conversion_is_one_undo_step() {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let mut version = editor.insert_table(blank, TextPosition { paragraph: first, byte: 0 }, 2, 2).unwrap();
+        let table = (0..3).find_map(|index| editor.tables(version, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
+        let cell = |row, column| crate::CellParagraph { table, row, column, paragraph: 0 };
+        for (row, column, replacement) in [(0, 0, "abc one"), (0, 1, "ghi"), (1, 0, "jkl"), (1, 1, "mno")] {
+            let range = crate::CellTextRange { paragraph: cell(row, column), bytes: 0..0 };
+            version = editor.replace_cell_text(crate::ReplaceCellText { version, range, replacement }).unwrap().version;
+        }
+        let read = |editor: &crate::Jueony, version| [(0, 0), (0, 1), (1, 0), (1, 1)]
+            .map(|(row, column)| editor.cell_paragraph(version, cell(row, column)).unwrap().to_owned());
+        let text = crate::CellConversionSpan::Text(crate::CellTextRange { paragraph: cell(0, 0), bytes: 4..7 });
+        let converted = editor.convert_cell_characters(version, &text, crate::CharacterConversion::Case(0)).unwrap();
+        assert_eq!(read(&editor, converted), ["abc ONE", "ghi", "jkl", "mno"]);
+        let version = editor.undo(converted).unwrap();
+        assert_eq!(read(&editor, version), ["abc one", "ghi", "jkl", "mno"]);
+        let block = crate::CellConversionSpan::Block { table, first: (1, 1), last: (0, 1) };
+        let converted = editor.convert_cell_characters(version, &block, crate::CharacterConversion::Width { full: true, targets: 0b10 }).unwrap();
+        assert_eq!(read(&editor, converted), ["abc one", "ｇｈｉ", "jkl", "ｍｎｏ"]);
+        let version = editor.undo(converted).unwrap();
+        assert_eq!(read(&editor, version), ["abc one", "ghi", "jkl", "mno"]);
+        let unchanged = editor.convert_cell_characters(version, &block, crate::CharacterConversion::Kana { katakana: true }).unwrap();
+        assert_eq!(unchanged, version, "nothing to change keeps the version");
     }
 
     /// 표 만들기 taller than a page: Hangul 2024 makes it at once over pages (a 90-row table filled

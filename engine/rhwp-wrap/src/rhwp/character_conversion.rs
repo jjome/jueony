@@ -188,9 +188,92 @@ pub fn convert_characters(chars: &[char], conversion: CharacterConversion) -> Ve
     }
 }
 
+/// One paragraph 글자 바꾸기 changes: a body paragraph or a paragraph of a body table's cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Body(BodyParagraph),
+    Cell { table: TableAddress, cell: usize, paragraph: usize },
+}
+
+fn place_paragraph(core: &DocumentCore, place: Place) -> Option<&Paragraph> {
+    match place {
+        Place::Body(target) => body_paragraph(core, target),
+        Place::Cell { table, cell, paragraph } => body_table(core, table)?.cells.get(cell)?.paragraphs.get(paragraph),
+    }
+}
+
+fn place_paragraph_mut(core: &mut DocumentCore, place: Place) -> Option<&mut Paragraph> {
+    let (section, index) = match place {
+        Place::Body(target) => (target.section, target.paragraph),
+        Place::Cell { table, .. } => (table.anchor.section, table.anchor.paragraph),
+    };
+    let paragraph = core.document_mut().sections.get_mut(section)?.paragraphs.get_mut(index)?;
+    match place {
+        Place::Body(_) => Some(paragraph),
+        Place::Cell { table, cell, paragraph: inner } => match paragraph.controls.get_mut(table.control)? {
+            Control::Table(owner) => owner.cells.get_mut(cell)?.paragraphs.get_mut(inner),
+            _ => None,
+        },
+    }
+}
+
+/// A paragraph's new text, the first changed character and every character's shape.
+struct Planned {
+    place: Place,
+    text: String,
+    first: usize,
+    shapes: Vec<u32>,
+}
+
+/// Plans `bytes` of the paragraph at `place`; nothing when no character in it changes.
+fn plan_paragraph(
+    core: &DocumentCore, place: Place, bytes: Option<Range<usize>>, conversion: CharacterConversion,
+    planned: &mut Vec<Planned>,
+) -> Result<(), EditDocumentError> {
+    let paragraph = place_paragraph(core, place).ok_or(EditDocumentError::ParagraphNotFound)?;
+    let bytes = bytes.unwrap_or(0..paragraph.text.len());
+    let (Some(before), Some(selected)) = (paragraph.text.get(..bytes.start), paragraph.text.get(bytes.clone())) else {
+        return Err(EditDocumentError::InvalidRange);
+    };
+    let old: Vec<char> = selected.chars().collect();
+    let new = convert_characters(&old, conversion);
+    if new == old {
+        return Ok(());
+    }
+    let shapes = preservation::character_shapes(paragraph).ok_or(EditDocumentError::UnsupportedContent)?;
+    if new.iter().zip(&old).any(|(a, b)| a.len_utf16() != b.len_utf16()) {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let offset = before.chars().count();
+    let mut text = before.to_owned();
+    text.extend(new.iter());
+    text.push_str(&paragraph.text[bytes.end..]);
+    // The text keeps its UTF-16 length, so every shape run keeps its start. Setting the first
+    // changed character's own shape again lays the paragraph out with the new text.
+    let first = offset + new.iter().zip(&old).position(|(a, b)| a != b).unwrap_or(0);
+    planned.push(Planned { place, text, first, shapes });
+    Ok(())
+}
+
+/// Every paragraph of the cells of `table` (indices into its cells) as whole paragraphs.
+fn plan_cells(
+    core: &DocumentCore, table: TableAddress, cells: impl Iterator<Item = usize>, conversion: CharacterConversion,
+    planned: &mut Vec<Planned>,
+) -> Result<(), EditDocumentError> {
+    let source = body_table(core, table).ok_or(EditDocumentError::ParagraphNotFound)?;
+    for cell in cells {
+        let count = source.cells.get(cell).ok_or(EditDocumentError::ParagraphNotFound)?.paragraphs.len();
+        for paragraph in 0..count {
+            plan_paragraph(core, Place::Cell { table, cell, paragraph }, None, conversion, planned)?;
+        }
+    }
+    Ok(())
+}
+
 impl EngineDocument {
     /// 글자 바꾸기 between `start` and `end` in one section's body. Each character keeps its
-    /// shape; controls and fields stay where they are since the text keeps its length.
+    /// shape; controls and fields stay where they are since the text keeps its length. As in
+    /// Hangul, a table inside the block has the text of all its cells converted too.
     pub(super) fn convert_characters(
         &mut self, start: TextPosition, end: TextPosition, conversion: CharacterConversion,
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -200,7 +283,7 @@ impl EngineDocument {
         {
             return Err(EditDocumentError::InvalidRange);
         }
-        let mut targets = Vec::new();
+        let mut planned = Vec::new();
         for index in start.paragraph.paragraph..=end.paragraph.paragraph {
             let target = BodyParagraph { section, paragraph: index };
             let paragraph = body_paragraph(&self.core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
@@ -209,45 +292,92 @@ impl EngineDocument {
             let (Some(before), Some(selected)) = (paragraph.text.get(..from), paragraph.text.get(from..to)) else {
                 return Err(EditDocumentError::InvalidRange);
             };
-            let old: Vec<char> = selected.chars().collect();
-            let new = convert_characters(&old, conversion);
-            if new == old {
-                continue;
+            // A control sits before the character at its position; one at the end of a
+            // paragraph the block goes on past is inside the block as well.
+            let (first, last) = (before.chars().count(), before.chars().count() + selected.chars().count());
+            let tables: Vec<(usize, usize)> = paragraph.controls.iter().zip(paragraph.control_text_positions()).enumerate()
+                .filter_map(|(control, (owner, at))| match owner {
+                    Control::Table(table) if at >= first && (at < last || target != end.paragraph) => Some((control, table.cells.len())),
+                    _ => None,
+                })
+                .collect();
+            plan_paragraph(&self.core, Place::Body(target), Some(from..to), conversion, &mut planned)?;
+            for (control, cells) in tables {
+                plan_cells(&self.core, TableAddress { anchor: target, control }, 0..cells, conversion, &mut planned)?;
             }
-            let shapes = preservation::character_shapes(paragraph).ok_or(EditDocumentError::UnsupportedContent)?;
-            if new.iter().zip(&old).any(|(a, b)| a.len_utf16() != b.len_utf16()) {
-                return Err(EditDocumentError::UnsupportedContent);
-            }
-            let offset = before.chars().count();
-            let mut text = before.to_owned();
-            text.extend(new.iter());
-            text.push_str(&paragraph.text[to..]);
-            // The text keeps its UTF-16 length, so every shape run keeps its start. Setting the
-            // first changed character's own shape again lays the paragraph out with the new text.
-            let first = offset + new.iter().zip(&old).position(|(a, b)| a != b).unwrap_or(0);
-            targets.push((target, text, first, shapes));
         }
-        let Some(first) = targets.first().map(|(target, ..)| *target) else {
-            return Ok(AppliedEdit { changed: false, affected_from: start.paragraph, insertion_end: None });
+        self.apply_conversion(start.paragraph, planned)
+    }
+
+    /// 글자 바꾸기 in a body table: a block in one cell paragraph, or an F5 cell block, whose
+    /// cells change in all their paragraphs, as Hangul does.
+    pub(super) fn convert_cell_characters(
+        &mut self, span: crate::CellConversionSpan, conversion: CharacterConversion,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let mut planned = Vec::new();
+        let table = match span {
+            crate::CellConversionSpan::Text(range) => {
+                if range.bytes.is_empty() {
+                    return Err(EditDocumentError::InvalidRange);
+                }
+                let target = range.paragraph;
+                let source = body_table(&self.core, target.table).ok_or(EditDocumentError::ParagraphNotFound)?;
+                cell_origin(source, target.row, target.column).ok_or(EditDocumentError::ParagraphNotFound)?;
+                let cell = source.cell_index_at(target.row, target.column).ok_or(EditDocumentError::ParagraphNotFound)?;
+                let place = Place::Cell { table: target.table, cell, paragraph: target.paragraph };
+                plan_paragraph(&self.core, place, Some(range.bytes), conversion, &mut planned)?;
+                target.table
+            }
+            crate::CellConversionSpan::Block { table, first, last } => {
+                let source = body_table(&self.core, table).ok_or(EditDocumentError::ParagraphNotFound)?;
+                let rows = first.0.min(last.0)..=first.0.max(last.0);
+                let columns = first.1.min(last.1)..=first.1.max(last.1);
+                if *rows.end() >= source.row_count || *columns.end() >= source.col_count {
+                    return Err(EditDocumentError::InvalidRange);
+                }
+                // Every cell the block's rectangle touches, merged ones included.
+                let overlaps = |start: u16, span: u16, range: &std::ops::RangeInclusive<u16>| {
+                    start <= *range.end() && start + span.max(1) > *range.start()
+                };
+                let cells: Vec<usize> = source.cells.iter().enumerate()
+                    .filter(|(_, cell)| overlaps(cell.row, cell.row_span, &rows) && overlaps(cell.col, cell.col_span, &columns))
+                    .map(|(index, _)| index).collect();
+                plan_cells(&self.core, table, cells.into_iter(), conversion, &mut planned)?;
+                table
+            }
+        };
+        self.apply_conversion(table.anchor, planned)
+    }
+
+    /// Writes every planned paragraph (in document order) as one edit and checks the texts and
+    /// shapes; `unchanged` is the paragraph reported when nothing changes.
+    fn apply_conversion(&mut self, unchanged: BodyParagraph, planned: Vec<Planned>) -> Result<AppliedEdit, EditDocumentError> {
+        let Some(first) = planned.first().map(|plan| match plan.place {
+            Place::Body(target) => target,
+            Place::Cell { table, .. } => table.anchor,
+        }) else {
+            return Ok(AppliedEdit { changed: false, affected_from: unchanged, insertion_end: None });
         };
         self.atomic_edit(|core| {
             core.begin_batch_native().map_err(|_| EditDocumentError::EditFailed)?;
             let update = (|| {
-                for (target, text, first, shapes) in &targets {
-                    let paragraph = core.document_mut().sections.get_mut(target.section)
-                        .and_then(|section| section.paragraphs.get_mut(target.paragraph))
-                        .ok_or(EditDocumentError::EditFailed)?;
-                    paragraph.text.clone_from(text);
-                    core.set_char_shape_id_native(target.section, target.paragraph, *first, *first + 1, shapes[*first])
-                        .map_err(|_| EditDocumentError::EditFailed)?;
+                for plan in &planned {
+                    let paragraph = place_paragraph_mut(core, plan.place).ok_or(EditDocumentError::EditFailed)?;
+                    paragraph.text.clone_from(&plan.text);
+                    let (at, shape) = (plan.first, plan.shapes[plan.first]);
+                    match plan.place {
+                        Place::Body(target) => core.set_char_shape_id_native(target.section, target.paragraph, at, at + 1, shape),
+                        Place::Cell { table, cell, paragraph } => core.set_char_shape_id_in_cell_native(
+                            table.anchor.section, table.anchor.paragraph, table.control, cell, paragraph, at, at + 1, shape),
+                    }.map_err(|_| EditDocumentError::EditFailed)?;
                 }
                 Ok(())
             })();
             let end = core.end_batch_native().map_err(|_| EditDocumentError::EditFailed);
             update.and(end.map(|_| ()))?;
-            for (target, text, _, shapes) in &targets {
-                let actual = body_paragraph(core, *target).ok_or(EditDocumentError::EditFailed)?;
-                if actual.text != *text || preservation::character_shapes(actual).as_ref() != Some(shapes) {
+            for plan in &planned {
+                let actual = place_paragraph(core, plan.place).ok_or(EditDocumentError::EditFailed)?;
+                if actual.text != plan.text || preservation::character_shapes(actual).as_ref() != Some(&plan.shapes) {
                     return Err(EditDocumentError::EditFailed);
                 }
             }
@@ -363,6 +493,89 @@ mod tests {
         assert!(document.apply(DocumentEdit::ConvertCharacters {
             start: TextPosition { paragraph: second, byte: 3 }, end: TextPosition { paragraph: first, byte: 0 },
             conversion: CharacterConversion::Case(0),
+        }).is_err());
+    }
+
+    /// "front abc", a 2×2 table (A1 "abc one" | "def two", B1 "ghi", A2 "jkl", B2 "mno") and
+    /// "back abc", as the document Hangul was measured on (12-14).
+    fn table_document() -> (crate::Document, crate::TableAddress, usize) {
+        let at = |paragraph, byte| TextPosition { paragraph: BodyParagraph { section: 0, paragraph }, byte };
+        let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: at(0, 0).paragraph, bytes: 0..0 }, replacement: "front abc" }).unwrap();
+        document.apply(DocumentEdit::SplitParagraph { at: at(0, 9) }).unwrap();
+        document.apply(DocumentEdit::SplitParagraph { at: at(1, 0) }).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: at(2, 0).paragraph, bytes: 0..0 }, replacement: "back abc" }).unwrap();
+        document.apply(DocumentEdit::InsertTable { at: at(1, 0), rows: 2, columns: 2 }).unwrap();
+        let count = (0..).take_while(|&index| document.paragraph_text(at(index, 0).paragraph).is_ok()).count();
+        let table = (0..count).flat_map(|index| document.tables_in_paragraph(at(index, 0).paragraph).unwrap()).next().unwrap();
+        let cell = |row, column| crate::CellParagraph { table, row, column, paragraph: 0 };
+        for (row, column, text) in [(0, 0, "abc onedef two"), (0, 1, "ghi"), (1, 0, "jkl"), (1, 1, "mno")] {
+            document.replace_cell_text(crate::CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, text).unwrap();
+        }
+        let anchor = table.anchor;
+        document.inner.core.split_paragraph_in_cell_native(anchor.section, anchor.paragraph, table.control, 0, 0, 7, None).unwrap();
+        (document, table, count - 1)
+    }
+
+    fn table_texts(document: &crate::Document, table: crate::TableAddress) -> Vec<String> {
+        let cell = |row, column, paragraph| crate::CellParagraph { table, row, column, paragraph };
+        [cell(0, 0, 0), cell(0, 0, 1), cell(0, 1, 0), cell(1, 0, 0), cell(1, 1, 0)].into_iter()
+            .map(|target| document.cell_paragraph_text(target).unwrap().to_owned()).collect()
+    }
+
+    #[test]
+    fn hangul_converts_cell_blocks_and_tables_inside_a_body_block() {
+        let upper = CharacterConversion::Case(0);
+        let (source, table, last) = table_document();
+        let body = |document: &crate::Document, index| document.paragraph_text(BodyParagraph { section: 0, paragraph: index }).unwrap().to_owned();
+        assert_eq!(table_texts(&source, table), ["abc one", "def two", "ghi", "jkl", "mno"]);
+        // Measured in Hangul 2024 (12-14): a block of "abc" in A1 changes only that.
+        let mut document = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let a1 = crate::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let applied = document.apply(DocumentEdit::ConvertCellCharacters {
+            span: crate::CellConversionSpan::Text(crate::CellTextRange { paragraph: a1, bytes: 0..3 }), conversion: upper,
+        }).unwrap();
+        assert!(applied.changed);
+        assert_eq!(table_texts(&document, table), ["ABC one", "def two", "ghi", "jkl", "mno"]);
+        // An F5 block over A1 and B1 changes every paragraph of both cells.
+        let mut document = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        document.apply(DocumentEdit::ConvertCellCharacters {
+            span: crate::CellConversionSpan::Block { table, first: (0, 1), last: (0, 0) }, conversion: upper,
+        }).unwrap();
+        assert_eq!(table_texts(&document, table), ["ABC ONE", "DEF TWO", "GHI", "jkl", "mno"]);
+        // A body block over the table changes the text of all its cells.
+        let mut document = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let end = body(&document, last).len();
+        document.apply(DocumentEdit::ConvertCharacters {
+            start: TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 },
+            end: TextPosition { paragraph: BodyParagraph { section: 0, paragraph: last }, byte: end }, conversion: upper,
+        }).unwrap();
+        assert_eq!(body(&document, 0), "FRONT ABC");
+        assert_eq!(body(&document, last), "BACK ABC");
+        assert_eq!(table_texts(&document, table), ["ABC ONE", "DEF TWO", "GHI", "JKL", "MNO"]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(table_texts(&reopened, table), table_texts(&document, table), "{format:?}");
+        }
+        // A block that ends before the table leaves it.
+        let mut document = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        document.apply(DocumentEdit::ConvertCharacters {
+            start: TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 },
+            end: TextPosition { paragraph: table.anchor, byte: 0 }, conversion: upper,
+        }).unwrap();
+        assert_eq!(body(&document, 0), "FRONT ABC");
+        assert_eq!(table_texts(&document, table), ["abc one", "def two", "ghi", "jkl", "mno"]);
+        // Nothing to change, an empty range and a block outside the table.
+        let unchanged = document.apply(DocumentEdit::ConvertCellCharacters {
+            span: crate::CellConversionSpan::Text(crate::CellTextRange { paragraph: a1, bytes: 0..3 }),
+            conversion: CharacterConversion::Kana { katakana: true },
+        }).unwrap();
+        assert!(!unchanged.changed);
+        assert!(document.apply(DocumentEdit::ConvertCellCharacters {
+            span: crate::CellConversionSpan::Text(crate::CellTextRange { paragraph: a1, bytes: 2..2 }), conversion: upper,
+        }).is_err());
+        assert!(document.apply(DocumentEdit::ConvertCellCharacters {
+            span: crate::CellConversionSpan::Block { table, first: (0, 0), last: (2, 0) }, conversion: upper,
         }).is_err());
     }
 

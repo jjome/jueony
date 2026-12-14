@@ -1590,6 +1590,19 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn convert_cell_characters(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, span: &crate::CellConversionSpan,
+        conversion: crate::CharacterConversion,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.convert_cell_characters(document, span, conversion)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn replace_characters(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, replacements: &[crate::CharacterReplacement],
     ) -> Result<DocumentVersion, DocumentError> {

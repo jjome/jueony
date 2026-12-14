@@ -66,6 +66,14 @@ pub enum CharacterConversion {
     Kana { katakana: bool },
 }
 
+/// Where 글자 바꾸기 runs in a body table: a block in one cell paragraph, or an F5 cell block
+/// between two (row, column) corners whose cells change in all their paragraphs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CellConversionSpan {
+    Text(CellTextRange),
+    Block { table: TableAddress, first: (u16, u16), last: (u16, u16) },
+}
+
 /// One change of 한글로 바꾸기: `range` (in a body paragraph's text before the edit) becomes
 /// `text`, which takes the shape of the first replaced character or, for an insertion, of the
 /// character before it. Fields, notes and other controls keep their places.
@@ -1197,6 +1205,13 @@ pub(crate) trait DocumentEngine {
     /// true when something changed.
     fn convert_characters(
         &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition, _conversion: CharacterConversion,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 글자 바꾸기 in a body table's cells; true when something changed.
+    fn convert_cell_characters(
+        &self, _document: &mut Self::Document, _span: &CellConversionSpan, _conversion: CharacterConversion,
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

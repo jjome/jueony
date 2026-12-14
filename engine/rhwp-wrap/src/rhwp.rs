@@ -367,6 +367,7 @@ impl EngineDocument {
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),
             DocumentEdit::ConvertCharacters { start, end, conversion } => self.convert_characters(start, end, conversion),
+            DocumentEdit::ConvertCellCharacters { span, conversion } => self.convert_cell_characters(span, conversion),
             DocumentEdit::ReplaceCharacters { replacements } => self.replace_characters(replacements),
             DocumentEdit::SetObjectLock { object, locked } => self.set_object_lock(object, locked),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, &crate::TableDelimiter::Tab, false),

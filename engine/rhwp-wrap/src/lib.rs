@@ -1095,6 +1095,12 @@ pub enum DocumentEdit<'a> {
     DeleteRuby {
         at: TextPosition,
     },
+    /// Typing with the caret right before the 덧말 at `at` (its caret position): `text` goes in
+    /// front of the 덧말, where [`DocumentEdit::ReplaceText`] at `at` would put it after it.
+    TypeBeforeRuby {
+        at: TextPosition,
+        text: &'a str,
+    },
     /// 새 번호로 시작 at a body caret. `kind`: 0 쪽, 1 각주, 2 미주, 3 그림, 4 표, 5 수식 번호.
     InsertNewNumber {
         at: TextPosition,

@@ -86,6 +86,38 @@ impl Preview {
         }
     }
 
+    /// A click that put the caret where a 덧말 is leaves it on the side clicked: left of the
+    /// middle of the 본말 box before it, right of it (or on the text after) after it.
+    pub(super) fn click_beside_ruby(&mut self, x: f64) {
+        if !self.ruby_beside_caret() {
+            return;
+        }
+        if let Ok(Some((before, after))) = self.editor.ruby_caret_sides(self.version, self.caret) {
+            self.set_ruby_side(x >= (before.x + after.x) / 2.0);
+        }
+    }
+
+    /// Text typed at the body caret right before a 덧말 goes in front of it, as in Hangul (12-14,
+    /// a private COM instance: X typed there in 앞漢字뒤 gives 앞X漢字뒤 and the caret stays
+    /// before the 덧말). False when the caret is not there or the edit cannot be made, so the
+    /// caller types as usual.
+    pub(super) fn type_before_ruby(&mut self, bytes: &std::ops::Range<usize>, text: &str) -> bool {
+        if !bytes.is_empty() || bytes.start != self.caret.byte || text.is_empty() || self.caret_ruby_side() != Some(false) {
+            return false;
+        }
+        let caret = self.caret;
+        let Ok(version) = self.editor.type_before_ruby(self.version, caret, text) else { return false };
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: caret.paragraph, byte: caret.byte + text.len() } }));
+        self.set_ruby_side(false);
+        true
+    }
+
+    /// Whether the body caret sits right before a 덧말, where 수정 types in front of it instead
+    /// of over the text after it.
+    pub(super) fn caret_before_ruby(&self) -> bool {
+        self.caret_ruby_side() == Some(false)
+    }
+
     /// After ← or → lands where a 덧말 is, the caret is on the side it came from.
     pub(super) fn arrive_beside_ruby(&mut self, direction: Direction) {
         if self.ruby_beside_caret() {

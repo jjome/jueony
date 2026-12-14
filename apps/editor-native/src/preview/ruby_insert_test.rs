@@ -103,6 +103,62 @@ fn arrows_cross_a_ruby_in_two_steps_and_the_caret_is_drawn_on_its_side() {
 }
 
 #[test]
+fn typing_right_before_a_ruby_goes_before_it_in_one_undo_step() {
+    // Hangul 2024 (12-14): X typed right before the 덧말 in 앞漢字뒤 gives 앞X漢字뒤 with the
+    // caret still before it; Y typed right after it gives 앞X漢字Y뒤.
+    let (mut preview, paragraph) = ruby_between_words();
+    let rubies = |preview: &Preview| preview.editor.body_rubies(preview.version, paragraph).unwrap().into_iter().map(|(at, _)| at.byte).collect::<Vec<_>>();
+    preview.move_horizontal(Direction::Left, false);
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!(preview.caret_ruby_side(), Some(false));
+    preview.committed_unit(u16::from(b'X'));
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞X뒤"));
+    assert_eq!(rubies(&preview), ["앞X".len()]);
+    assert_eq!((preview.caret.byte, preview.caret_ruby_side()), ("앞X".len(), Some(false)));
+    let before = preview.displayed_caret_at(preview.caret.byte, true).unwrap();
+    let (left, _) = preview.editor.ruby_caret_sides(preview.version, preview.caret).unwrap().unwrap();
+    assert!((before.x - left.x).abs() < 0.5, "drawn before the 본말: {before:?} {left:?}");
+    // One undo takes the character back and leaves the 덧말 where it was.
+    preview.restore_history(false);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞뒤"));
+    assert_eq!(rubies(&preview), ["앞".len()]);
+    preview.restore_history(true);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞X뒤"));
+    assert_eq!(rubies(&preview), ["앞X".len()]);
+    // Right after it, typing goes after it.
+    assert!(preview.place_caret_beside_ruby(jueony_editor_native::TextPosition { paragraph, byte: "앞X".len() }, true));
+    preview.committed_unit(u16::from(b'Y'));
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞XY뒤"));
+    assert_eq!(rubies(&preview), ["앞X".len()]);
+    assert_eq!(preview.caret.byte, "앞XY".len());
+}
+
+#[test]
+fn clicking_on_a_ruby_puts_the_caret_on_the_clicked_side() {
+    let (mut preview, paragraph) = ruby_between_words();
+    let at = jueony_editor_native::TextPosition { paragraph, byte: "앞".len() };
+    let (before, after) = preview.editor.ruby_caret_sides(preview.version, at).unwrap().unwrap();
+    let y = before.y + before.height / 2.0;
+    let click = |preview: &mut Preview, x: f64| {
+        preview.begin_text_drag(x, y).expect("a body click");
+        (preview.caret.byte, preview.caret_ruby_side())
+    };
+    let width = after.x - before.x;
+    assert_eq!(click(&mut preview, before.x + width * 0.25), (at.byte, Some(false)), "left half of the 본말");
+    assert_eq!(click(&mut preview, before.x + width * 0.75), (at.byte, Some(true)), "right half of the 본말");
+    assert_eq!(click(&mut preview, before.x - 2.0), (at.byte, Some(false)), "right half of 앞");
+    assert_eq!(click(&mut preview, after.x + 2.0), (at.byte, Some(true)), "left half of 뒤");
+    // Typing after the click goes on that side.
+    preview.committed_unit(u16::from(b'Y'));
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞Y뒤"));
+    assert_eq!(preview.editor.body_rubies(preview.version, paragraph).unwrap()[0].0.byte, "앞".len());
+    click(&mut preview, before.x + width * 0.25);
+    preview.committed_unit(u16::from(b'X'));
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞XY뒤"));
+    assert_eq!(preview.editor.body_rubies(preview.version, paragraph).unwrap()[0].0.byte, "앞X".len());
+}
+
+#[test]
 fn deleting_beside_a_ruby_takes_its_main_text_too_in_one_undo_step() {
     let (mut preview, paragraph) = ruby_between_words();
     preview.move_horizontal(Direction::Left, false);

@@ -4372,6 +4372,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         } else {
             let caret = self.body_hit(x, y)?;
             self.set_pointer_selection(caret, caret)?;
+            self.click_beside_ruby(x);
             PointerPosition::Body { anchor: caret, page: self.page()?.index }
         };
         Some(TextDrag { version, anchor })
@@ -7330,6 +7331,11 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return;
         }
         let DocumentSourceLocation::Body(paragraph) = edit.paragraph else { return };
+        if paragraph == self.caret.paragraph && self.type_before_ruby(&edit.bytes, &edit.replacement) {
+            self.give_pending_shape(edit.bytes.start);
+            self.restore_tsf_anchor(&edit);
+            return;
+        }
         let request = ReplaceText {
             version: edit.expected,
             range: TextRange { paragraph, bytes: edit.bytes.clone() },
@@ -8377,7 +8383,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     /// In 수정, the character after the caret that a typed one replaces; none at a paragraph
     /// end, before an object or control, or in 삽입.
     fn overwritten_range(&self, at: usize) -> Option<std::ops::Range<usize>> {
-        if !crate::phrases::overwrite() {
+        if !crate::phrases::overwrite() || self.caret_before_ruby() {
             return None;
         }
         let snapshot = self.text_snapshot().ok().filter(|snapshot| snapshot.caret == at)?;
@@ -8567,6 +8573,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 replacement,
             });
             self.apply_cell_edit(result, None);
+            return;
+        }
+        if self.type_before_ruby(&bytes, replacement) {
             return;
         }
         let paragraph = self.caret.paragraph;

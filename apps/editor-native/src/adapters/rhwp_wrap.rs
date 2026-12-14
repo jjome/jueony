@@ -3337,6 +3337,10 @@ impl DocumentEngine for RhwpWrap {
         document.apply(DocumentEdit::DeleteRuby { at: engine_position(at) }).map(|_| ()).map_err(edit_error)
     }
 
+    fn type_before_ruby(&self, document: &mut Document, at: TextPosition, text: &str) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::TypeBeforeRuby { at: engine_position(at), text }).map(|_| ()).map_err(edit_error)
+    }
+
     fn ruby_caret_sides(&self, document: &Document, at: TextPosition) -> Option<(BodyCaretRect, BodyCaretRect)> {
         document.ruby_caret_sides(engine_position(at)).map(|(before, after)| (app_caret(before), app_caret(after)))
     }

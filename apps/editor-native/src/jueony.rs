@@ -1727,6 +1727,12 @@ impl Jueony {
         self.host.delete_ruby(version, at)
     }
 
+    /// Typing with the caret right before the 덧말 at `at`: `text` goes in front of it, as one
+    /// undo step (typing right after it is a plain [`Self::replace_text`] at `at`).
+    pub fn type_before_ruby(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {
+        self.host.type_before_ruby(version, at, text)
+    }
+
     /// The caret drawn before and after the 덧말 at `at` (one text position has both sides).
     pub fn ruby_caret_sides(
         &self, version: DocumentVersion, at: TextPosition,

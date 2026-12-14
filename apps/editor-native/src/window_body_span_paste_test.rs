@@ -658,7 +658,8 @@ fn native_shift_selection_across_a_paginated_body_and_undo() {
             let (width, height) = state.document_viewport(hwnd).unwrap();
             let page = state.view.get().page(width, height, state.preview.borrow().sheet());
             let scale = f64::from(dpi(hwnd)) / 96.0;
-            let x = ((f64::from(page.left) + hit.x * f64::from(page.zoom)) * scale).round() as u16;
+            let x = ((f64::from(page.left) + hit.x * f64::from(page.zoom)) * scale).round() as u16
+                + state.document_client_left(hwnd) as u16;
             let y = ((f64::from(page.top) + (hit.y + hit.height / 2.0) * f64::from(page.zoom)) * scale)
                 .round() as u16 + state.tab_height.get() as u16;
             let point = LPARAM(((y as isize) << 16) | x as isize);
@@ -868,7 +869,8 @@ fn native_reverse_body_span_paste_and_focus_loss_roundtrip_both_formats() {
                 let (width, height) = state.document_viewport(hwnd).unwrap();
                 let page = state.view.get().page(width, height, state.preview.borrow().sheet());
                 let scale = f64::from(dpi(hwnd)) / 96.0;
-                let x = ((f64::from(page.left) + rect.x * f64::from(page.zoom)) * scale).round() as u16;
+                let x = ((f64::from(page.left) + rect.x * f64::from(page.zoom)) * scale).round() as u16
+                    + state.document_client_left(hwnd) as u16;
                 let y = ((f64::from(page.top) + (rect.y + rect.height / 2.0) * f64::from(page.zoom)) * scale)
                     .round() as u16 + state.tab_height.get() as u16;
                 LPARAM(((y as isize) << 16) | x as isize)

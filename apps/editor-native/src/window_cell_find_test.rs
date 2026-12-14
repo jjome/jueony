@@ -173,6 +173,8 @@ fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
             SetKeyboardState(&saved).unwrap();
         }
     };
+    // Ctrl+F opens the 탐색 pane as in Hangul 2024 (12-06); 찾기 is the Ctrl+Q,F dialog.
+    let find = || window.state.open_find_dialog(window.hwnd, FindDialogMode::Find);
     let dialog = || window.state.find_dialog.borrow().as_ref().unwrap().window().unwrap();
     let scope = |scope| {
         let slot = window.state.find_dialog.borrow();
@@ -200,7 +202,7 @@ fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
     for unit in "본문한📝".encode_utf16() {
         unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1))) };
     }
-    key(VK_F.0);
+    find();
     scope(FindScope::Body);
     unsafe { SetDlgItemTextW(dialog(), edt1 as i32, w!("본문한📝")).unwrap() };
     command(IDOK.0 as u32);
@@ -210,7 +212,8 @@ fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
     let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
     let page = window.state.view.get().page(width, height, window.state.preview.borrow().sheet());
     let scale = f64::from(dpi(window.hwnd)) / 96.0;
-    let x = ((f64::from(page.left) + (direct_caret.x + 1.0) * f64::from(page.zoom)) * scale).round() as u16;
+    let x = ((f64::from(page.left) + (direct_caret.x + 1.0) * f64::from(page.zoom)) * scale).round() as u16
+        + window.state.document_client_left(window.hwnd) as u16;
     let y = ((f64::from(page.top) + (direct_caret.y + direct_caret.height / 2.0) * f64::from(page.zoom)) * scale)
         .round() as u16 + window.state.tab_height.get() as u16;
     let point = LPARAM(((y as isize) << 16) | x as isize);
@@ -222,7 +225,7 @@ fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
     let block = window.state.preview.borrow().cell_view_overlay().1.to_vec();
     assert_eq!(block.len(), 1);
 
-    key(VK_F.0);
+    find();
     scope(FindScope::DirectCells);
     unsafe { SetDlgItemTextW(dialog(), edt1 as i32, w!("직접한📝")).unwrap() };
     command(IDOK.0 as u32);

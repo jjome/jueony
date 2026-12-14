@@ -76,7 +76,8 @@ fn run_nested_span() {
             let rect = preview.page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
             let view = state.view.get().page(width, height, preview.sheet());
             let pixels = f64::from(dpi(owner)) / 96.0;
-            let x = (f64::from(view.left) + (rect.x + rect.width / 2.0) * f64::from(view.zoom)) * pixels;
+            let x = (f64::from(view.left) + (rect.x + rect.width / 2.0) * f64::from(view.zoom)) * pixels
+                + f64::from(state.document_client_left(owner));
             let y = (f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * pixels;
             LPARAM(((y.round() as isize + state.tab_height.get() as isize) << 16) | x.round() as isize)
         };

@@ -108,7 +108,8 @@ fn click_caret(window: &Window, rect: BodyCaretRect) {
     let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
     let view = window.state.view.get().page(width, height, window.state.preview.borrow().sheet());
     let scale = f64::from(dpi(window.hwnd)) / 96.0;
-    let x = ((f64::from(view.left) + (rect.x + 1.0) * f64::from(view.zoom)) * scale).round() as u16;
+    let x = ((f64::from(view.left) + (rect.x + 1.0) * f64::from(view.zoom)) * scale).round() as u16
+        + window.state.document_client_left(window.hwnd) as u16;
     let y = ((f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * scale)
         .round() as u16 + window.state.tab_height.get() as u16;
     let point = LPARAM(((y as isize) << 16) | x as isize);

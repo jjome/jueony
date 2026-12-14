@@ -375,7 +375,8 @@ impl OwnedIme<'_> {
         let (width, height) = state.document_viewport(hwnd).unwrap();
         let view = state.view.get().page(width, height, state.preview.borrow().sheet());
         let scale = f64::from(dpi(hwnd)) / 96.0;
-        let x = (f64::from(view.left) + caret.x * f64::from(view.zoom)) * scale;
+        let x = (f64::from(view.left) + caret.x * f64::from(view.zoom)) * scale
+            + f64::from(state.document_client_left(hwnd));
         let y = (f64::from(view.top) + (caret.y + caret.height / 2.0) * f64::from(view.zoom)) * scale;
         let point = LPARAM(((y.round() as isize + state.tab_height.get() as isize) << 16) | (x.round() as isize & 0xffff));
         unsafe {

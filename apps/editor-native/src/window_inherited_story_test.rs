@@ -133,7 +133,8 @@ fn story_glyph_points(window: &Window, prefix: &str) -> Vec<(i32, i32)> {
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let view = state.view.get().page(width, height, preview.sheet());
     let scale = f64::from(dpi(window.hwnd)) / 96.0;
-    let px = |x: f64| ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as i32;
+    let px = |x: f64| ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as i32
+        + state.document_client_left(window.hwnd);
     let py = |y: f64| ((f64::from(view.top) + y * f64::from(view.zoom)) * scale).round() as i32
         + state.tab_height.get() as i32;
     let rect = run.bounds;
@@ -257,7 +258,8 @@ pub(super) fn click_story_body(window: &Window, editor: &jueony_editor_native::J
     let (width, height) = state.document_viewport(hwnd).unwrap();
     let view = state.view.get().page(width, height, state.preview.borrow().sheet());
     let scale = f64::from(dpi(hwnd)) / 96.0;
-    let x = ((f64::from(view.left) + (target.x + 1.0) * f64::from(view.zoom)) * scale).round() as u16;
+    let x = ((f64::from(view.left) + (target.x + 1.0) * f64::from(view.zoom)) * scale).round() as u16
+        + state.document_client_left(hwnd) as u16;
     let y = ((f64::from(view.top) + (target.y + target.height / 2.0) * f64::from(view.zoom)) * scale).round() as u16
         + state.tab_height.get() as u16;
     let point = LPARAM(((y as isize) << 16) | x as isize);

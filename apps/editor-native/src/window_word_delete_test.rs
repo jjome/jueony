@@ -265,7 +265,8 @@ fn click(window: &Window, rect: BodyCaretRect) {
     let (width, height) = state.document_viewport(hwnd).unwrap();
     let page = state.view.get().page(width, height, state.preview.borrow().sheet());
     let scale = f64::from(dpi(hwnd)) / 96.0;
-    let x = ((f64::from(page.left) + rect.x * f64::from(page.zoom)) * scale).round() as u16;
+    let x = ((f64::from(page.left) + rect.x * f64::from(page.zoom)) * scale).round() as u16
+        + state.document_client_left(hwnd) as u16;
     let y = ((f64::from(page.top) + (rect.y + rect.height / 2.0) * f64::from(page.zoom)) * scale)
         .round() as u16 + state.tab_height.get() as u16;
     let point = LPARAM(((y as isize) << 16) | x as isize);

@@ -160,7 +160,8 @@ pub(in crate::window) mod tests {
         let (width, height) = window.state.document_viewport(hwnd).unwrap();
         let page = window.state.view.get().page(width, height, window.state.preview.borrow().sheet());
         let scale = dpi(hwnd) as f32 / 96.0;
-        let x = ((page.left + (rect.x + 0.5) as f32 * page.zoom) * scale).ceil() as u16;
+        let x = ((page.left + (rect.x + 0.5) as f32 * page.zoom) * scale).ceil() as u16
+            + window.state.document_client_left(hwnd) as u16;
         let y = ((page.top + (rect.y + rect.height / 2.0) as f32 * page.zoom) * scale).round() as u16
             + window.state.tab_height.get() as u16;
         let point = LPARAM((u32::from(x) | (u32::from(y) << 16)) as isize);

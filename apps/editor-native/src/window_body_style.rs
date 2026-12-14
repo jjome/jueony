@@ -3121,7 +3121,8 @@ mod tests {
                 let view = state.view.get().page(width, height, state.preview.borrow().sheet());
                 let scale = f64::from(dpi(hwnd)) / 96.0;
                 let caret = resolver.caret(&table, CellViewLocation::Caret { cell, paragraph: 0, byte: 0 }).unwrap();
-                let x = ((f64::from(view.left) + (caret.x + 1.0) * f64::from(view.zoom)) * scale).round() as u16;
+                let x = ((f64::from(view.left) + (caret.x + 1.0) * f64::from(view.zoom)) * scale).round() as u16
+                    + state.document_client_left(hwnd) as u16;
                 let y = ((f64::from(view.top) + (caret.y + caret.height / 2.0) * f64::from(view.zoom)) * scale).round() as u16
                     + state.tab_height.get() as u16;
                 let first = LPARAM(((y as isize) << 16) | x as isize);
@@ -6597,7 +6598,8 @@ mod tests {
                 let (width, height) = state.document_viewport(hwnd).unwrap();
                 let view = state.view.get().page(width, height, state.preview.borrow().sheet());
                 let scale = f64::from(dpi(hwnd)) / 96.0;
-                let x = ((f64::from(view.left) + rect.x * f64::from(view.zoom)) * scale).round() as u16;
+                let x = ((f64::from(view.left) + rect.x * f64::from(view.zoom)) * scale).round() as u16
+                    + state.document_client_left(hwnd) as u16;
                 let y = ((f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * scale)
                     .round() as u16 + state.tab_height.get() as u16;
                 let point = LPARAM(((y as isize) << 16) | x as isize);

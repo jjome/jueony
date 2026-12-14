@@ -1474,7 +1474,8 @@ fn native_paragraph_solid_border_preserves_fill_and_direct2d_pixels() {
             let (width, height) = state.document_viewport(hwnd).unwrap();
             let view = state.view.get().page(width, height, state.preview.borrow().sheet());
             let scale = f64::from(dpi(hwnd)) / 96.0;
-            let px = |x: f64| ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as i32;
+            let px = |x: f64| ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as i32
+                + state.document_client_left(hwnd);
             let py = |y: f64| ((f64::from(view.top) + y * f64::from(view.zoom)) * scale).round() as i32
                 + state.tab_height.get() as i32;
             let y = py(bounds.y + bounds.height * 0.5);
@@ -3105,7 +3106,8 @@ fn native_directed_body_drag_delete_roundtrips_both_formats() {
                 let (width, height) = state.document_viewport(hwnd).unwrap();
                 let view = state.view.get().page(width, height, state.preview.borrow().sheet());
                 let scale = f64::from(dpi(hwnd)) / 96.0;
-                let x = ((f64::from(view.left) + rect.x * f64::from(view.zoom)) * scale).round() as u16;
+                let x = ((f64::from(view.left) + rect.x * f64::from(view.zoom)) * scale).round() as u16
+                    + state.document_client_left(hwnd) as u16;
                 let y = ((f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * scale)
                     .round() as u16 + state.tab_height.get() as u16;
                 LPARAM(((y as isize) << 16) | x as isize)
@@ -3561,7 +3563,8 @@ fn native_nested_caret_and_f5_block_restore_in_both_formats() {
             let view = state.view.get().page(width, height, state.preview.borrow().sheet());
             let scale = f64::from(dpi(hwnd)) / 96.0;
             let click_x = (caret.x - 2.0).min(bounds[0].x + bounds[0].width - 2.0);
-            let x = ((f64::from(view.left) + click_x * f64::from(view.zoom)) * scale).round() as u16;
+            let x = ((f64::from(view.left) + click_x * f64::from(view.zoom)) * scale).round() as u16
+                + state.document_client_left(hwnd) as u16;
             let y = ((f64::from(view.top) + (caret.y + caret.height / 2.0) * f64::from(view.zoom)) * scale).round() as u16
                 + state.tab_height.get() as u16;
             let point = LPARAM(((y as isize) << 16) | x as isize);
@@ -4496,7 +4499,8 @@ fn table_cell_pointer_for(
             && (cell.row, cell.column) == (row, column)).unwrap().bounds;
         let view = state.view.get().page(width, height, preview.sheet());
         let pixels = f64::from(dpi(window.hwnd)) / 96.0;
-        let x = (f64::from(view.left) + (bounds.x + bounds.width / 2.0) * f64::from(view.zoom)) * pixels;
+        let x = (f64::from(view.left) + (bounds.x + bounds.width / 2.0) * f64::from(view.zoom)) * pixels
+            + f64::from(state.document_client_left(window.hwnd));
         let y = (f64::from(view.top) + (bounds.y + bounds.height / 2.0) * f64::from(view.zoom)) * pixels;
         (x.round() as u16, y.round() as u16 + state.tab_height.get() as u16)
     };
@@ -5507,7 +5511,8 @@ fn native_administrative_merged_and_single_cell_selection_is_read_only() {
             let (width, height) = state.document_viewport(hwnd).unwrap();
             let view = state.view.get().page(width, height, state.preview.borrow().sheet());
             let scale = f64::from(dpi(hwnd)) / 96.0;
-            let x = ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as u16;
+            let x = ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as u16
+                + state.document_client_left(hwnd) as u16;
             let y = ((f64::from(view.top) + y * f64::from(view.zoom)) * scale).round() as u16
                 + state.tab_height.get() as u16;
             LPARAM(((y as isize) << 16) | x as isize)

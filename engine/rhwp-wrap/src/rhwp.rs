@@ -8,6 +8,7 @@ mod compatible_document;
 mod new_number;
 pub(crate) mod control_codes;
 mod character_conversion;
+pub use character_conversion::convert_characters;
 mod character_replacement;
 mod bookmarks;
 mod cell_geometry;

@@ -828,7 +828,7 @@ fn supported_story_shape(
     Ok(shape)
 }
 
-fn plain_paragraph(core: &DocumentCore, target: HeaderFooterAddress) -> Result<&Paragraph, HeaderFooterError> {
+pub(super) fn plain_paragraph(core: &DocumentCore, target: HeaderFooterAddress) -> Result<&Paragraph, HeaderFooterError> {
     let section = core.document().sections.get(target.anchor.section).ok_or(HeaderFooterError::SectionNotFound)?;
     let mut candidates = direct_stories(section, target.anchor.section)
         .filter(|(address, _)| address.kind == target.kind && address.pages == target.pages);

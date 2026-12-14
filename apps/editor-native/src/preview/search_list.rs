@@ -746,13 +746,29 @@ impl Preview {
         self.text_table_selection()
     }
 
-    /// The block 글자 바꾸기 works on in a top-level table: a block in one cell paragraph, or an
-    /// F5 cell block (Hangul converts every paragraph of its cells; measured 12-14).
+    /// The block 글자 바꾸기 works on in a table: a block in one cell paragraph, or an F5 cell
+    /// block (Hangul converts every paragraph of its cells; measured 12-14), in a top-level table
+    /// or in one nested in a cell (measured 12-15).
     pub(crate) fn cell_conversion_span(&self) -> Option<jueony_editor_native::CellConversionSpan> {
         use jueony_editor_native::CellConversionSpan;
         if let Some(view) = self.active_cell_view() {
+            if !view.path.owners().is_empty() {
+                return match view.location {
+                    CellViewLocation::Block { anchor, focus } => {
+                        let corner = CellViewLocation::Caret { cell: anchor, paragraph: 0, byte: 0 };
+                        let (cell, _) = super::body_style_selection::nested_text_position(&view.path, corner)?;
+                        Some(CellConversionSpan::NestedBlock { cell, last: (focus.row, focus.column) })
+                    }
+                    CellViewLocation::Caret { .. } => {
+                        let anchor = view.text_anchor? as usize;
+                        let (address, caret) = super::body_style_selection::nested_text_position(&view.path, view.location)?;
+                        let bytes = anchor.min(caret)..anchor.max(caret);
+                        (!bytes.is_empty()).then_some(CellConversionSpan::NestedText { address, bytes })
+                    }
+                };
+            }
             let CellViewLocation::Block { anchor, focus } = view.location else { return None };
-            return view.path.owners().is_empty().then(|| CellConversionSpan::Block {
+            return Some(CellConversionSpan::Block {
                 table: view.path.root(), first: (anchor.row, anchor.column), last: (focus.row, focus.column),
             });
         }
@@ -762,7 +778,7 @@ impl Preview {
     }
 
     /// Whether 대문자/소문자, 전각/반각 and 일어 바꾸기 have a block to work on: in the body or in
-    /// a top-level table.
+    /// a table, nested ones included.
     pub(crate) fn has_character_conversion_block(&self) -> bool {
         self.character_conversion_span().is_some() || self.cell_conversion_span().is_some()
     }
@@ -784,11 +800,36 @@ impl Preview {
             }
             _ => None,
         };
+        // A block in a nested cell: its caret and anchor as character counts too.
+        let nested_ends = match (&span, location.as_ref(), self.active_cell_view().and_then(|view| view.text_anchor)) {
+            (jueony_editor_native::CellConversionSpan::NestedText { address, .. },
+                Some((_, CellViewLocation::Caret { byte, .. })), Some(anchor)) => {
+                let text = self.editor.nested_cell_text(version, address)?;
+                let count = |byte: usize| text.get(..byte).map(|prefix| prefix.chars().count()).ok_or(DocumentError::InvalidRange);
+                Some((address.clone(), count(*byte as usize)?, count(anchor as usize)?))
+            }
+            _ => None,
+        };
         let updated = self.editor.convert_cell_characters(version, &span, conversion)?;
         if updated == version {
             return Ok(false);
         }
         self.cancel_pending_input();
+        if let (Some((address, caret_chars, anchor_chars)), Some((path, CellViewLocation::Caret { cell, paragraph, .. }))) =
+            (nested_ends, location.clone())
+        {
+            self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph: address.anchor, byte: 0 } }));
+            let text = self.editor.nested_cell_text(updated, &address)?.to_owned();
+            let byte = |chars: usize| text.char_indices().nth(chars).map_or(text.len(), |(byte, _)| byte);
+            let (Ok(caret), Ok(anchor)) = (u32::try_from(byte(caret_chars)), u32::try_from(byte(anchor_chars))) else {
+                return Ok(true);
+            };
+            let at = CellViewLocation::Caret { cell, paragraph, byte: caret };
+            if self.set_nested_text_selection(path.clone(), at, anchor).is_none() {
+                self.set_cell_view(path, at);
+            }
+            return Ok(true);
+        }
         if let Some((caret, caret_chars, anchor_chars)) = ends {
             let text = self.editor.cell_paragraph(updated, caret.paragraph)?.to_owned();
             let byte = |chars: usize| text.char_indices().nth(chars).map_or(text.len(), |(byte, _)| byte);
@@ -796,11 +837,13 @@ impl Preview {
             self.publish_cell_caret(updated, caret);
             self.set_cell_selection(caret, byte(anchor_chars));
         } else {
-            let table = match &span {
-                jueony_editor_native::CellConversionSpan::Text(range) => range.paragraph.table,
-                jueony_editor_native::CellConversionSpan::Block { table, .. } => *table,
+            let anchor = match &span {
+                jueony_editor_native::CellConversionSpan::Text(range) => range.paragraph.table.anchor,
+                jueony_editor_native::CellConversionSpan::Block { table, .. } => table.anchor,
+                jueony_editor_native::CellConversionSpan::NestedText { address, .. } => address.anchor,
+                jueony_editor_native::CellConversionSpan::NestedBlock { cell, .. } => cell.anchor,
             };
-            self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+            self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph: anchor, byte: 0 } }));
             if let Some((path, location)) = location {
                 self.set_cell_view(path, location);
             }
@@ -1865,5 +1908,59 @@ mod cell_conversion_tests {
         assert_eq!(preview.cell_conversion_span(), Some(CellConversionSpan::Block { table, first: (0, 0), last: (0, 1) }), "the block stays");
         preview.restore_history(false);
         assert_eq!(read(&preview), original);
+    }
+
+    /// Hangul 2024 (measured 12-15) converts a block in a cell of a table nested in a cell, and
+    /// every paragraph of the cells of an F5 block there, each as one undo step.
+    #[test]
+    fn blocks_in_a_nested_table_convert_with_one_undo_each() {
+        let mut preview = Preview::new().unwrap();
+        let insertion = preview.body_insertion().unwrap();
+        preview.insert_table(insertion, TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        preview.insert_table_in_cell(2, 2).unwrap();
+        assert_eq!(preview.type_in_nested_cell("nest one"), Some(true));
+        let address = |preview: &Preview| {
+            let view = preview.active_cell_view().unwrap();
+            super::super::body_style_selection::nested_text_position(&view.path, view.location).unwrap().0
+        };
+        let a1 = address(&preview);
+        let (path, _) = preview.cell_view_location().unwrap();
+        let read = |preview: &Preview| preview.editor.nested_cell_text(preview.version, &a1).unwrap().to_owned();
+        assert_eq!(read(&preview), "nest one");
+
+        // A block of "one", made backwards from the end.
+        assert!(preview.cell_conversion_span().is_none(), "a caret is not a block");
+        for _ in 0..3 {
+            preview.extend_cell_view(-1, 0);
+        }
+        let block = Some(CellConversionSpan::NestedText { address: a1.clone(), bytes: 5..8 });
+        assert_eq!(preview.cell_conversion_span(), block);
+        assert!(preview.has_character_conversion_block());
+        let version = preview.version;
+        assert_eq!(preview.convert_selected_characters(CharacterConversion::Case(0)), Ok(true));
+        assert_eq!(read(&preview), "nest ONE");
+        assert_eq!(preview.version.revision, version.revision + 1);
+        assert_eq!(preview.cell_conversion_span(), block, "the block stays");
+        // Wider characters: the block grows with them.
+        assert_eq!(preview.convert_selected_characters(CharacterConversion::Width { full: true, targets: 0b10 }), Ok(true));
+        assert_eq!(read(&preview), "nest ＯＮＥ");
+        assert_eq!(preview.cell_conversion_span(), Some(CellConversionSpan::NestedText { address: a1.clone(), bytes: 5..14 }));
+        preview.restore_history(false);
+        preview.restore_history(false);
+        assert_eq!(read(&preview), "nest one");
+
+        // An F5 block on the nested A1 and B1.
+        preview.set_cell_view(path, CellViewLocation::Caret { cell: CellCoordinate { row: 0, column: 0 }, paragraph: 0, byte: 0 }).unwrap();
+        assert!(preview.toggle_cell_block());
+        preview.move_cell_view(1, 0);
+        assert_eq!(preview.cell_conversion_span(), Some(CellConversionSpan::NestedBlock { cell: a1.clone(), last: (0, 1) }));
+        let version = preview.version;
+        assert_eq!(preview.convert_selected_characters(CharacterConversion::Case(0)), Ok(true));
+        assert_eq!(read(&preview), "NEST ONE");
+        assert_eq!(preview.version.revision, version.revision + 1);
+        assert_eq!(preview.cell_conversion_span(), Some(CellConversionSpan::NestedBlock { cell: a1.clone(), last: (0, 1) }), "the block stays");
+        assert_eq!(preview.convert_selected_characters(CharacterConversion::Case(0)), Ok(false));
+        preview.restore_history(false);
+        assert_eq!(read(&preview), "nest one");
     }
 }

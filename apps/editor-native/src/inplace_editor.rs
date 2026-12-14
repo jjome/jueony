@@ -24,6 +24,9 @@ struct State {
     result: RefCell<Option<String>>,
     font: RefCell<Option<HFONT>>,
     done: std::cell::Cell<bool>,
+    /// The context menu or a 글자 바꾸기 dialog is open: losing the mouse or the activation to it
+    /// does not close the box.
+    busy: std::cell::Cell<bool>,
 }
 
 /// Edits `initial` in a borderless box over `rect` (screen pixels). Returns the new text, or
@@ -31,7 +34,7 @@ struct State {
 pub(crate) fn edit_in_place(owner: HWND, rect: RECT, initial: &str, font_pixels: i32) -> Option<String> {
     let state = State {
         rect, initial: initial.to_owned(), font_pixels, result: RefCell::new(None), font: RefCell::new(None),
-        done: std::cell::Cell::new(false),
+        done: std::cell::Cell::new(false), busy: std::cell::Cell::new(false),
     };
     let template = template();
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -84,6 +87,23 @@ fn finish(window: HWND, apply: bool) {
     let _ = unsafe { EndDialog(window, if apply { IDOK.0 as isize } else { IDCANCEL.0 as isize }) };
 }
 
+/// The box's context menu with 글자 바꾸기 (see [`crate::edit_box_conversion`]); `box_window` is the
+/// box, whose state keeps it open meanwhile.
+unsafe extern "system" fn conversion_edit_proc(
+    edit: HWND, message: u32, word: WPARAM, data: LPARAM, _: usize, box_window: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    if message == windows::Win32::UI::WindowsAndMessaging::WM_CONTEXTMENU {
+        let window = HWND(box_window as *mut core::ffi::c_void);
+        if let Some(state) = state(window) {
+            crate::edit_box_conversion::context_menu(edit, window, data, &state.busy);
+            // Clicks on the menu or the dialog are not clicks outside the box.
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON.0)) };
+            return windows::Win32::Foundation::LRESULT(0);
+        }
+    }
+    unsafe { windows::Win32::UI::Shell::DefSubclassProc(edit, message, word, data) }
+}
+
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
     match message {
         WM_INITDIALOG => {
@@ -105,6 +125,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 let _ = unsafe { SetWindowTextW(edit, PCWSTR(wide.as_ptr())) };
                 let _ = unsafe { SetFocus(Some(edit)) };
                 unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) };
+                // Its context menu offers 글자 바꾸기 on the block, as Hangul converts in a header.
+                let _ = unsafe { windows::Win32::UI::Shell::SetWindowSubclass(edit, Some(conversion_edit_proc), 1, window.0 as usize) };
             }
             // The page behind a modal box takes no clicks, so watch for a press outside it. The
             // first read clears the "pressed since" bit left by the click that opened the box.
@@ -113,6 +135,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             0
         }
         WM_TIMER => {
+            if state(window).is_some_and(|state| state.busy.get()) {
+                return 1;
+            }
             use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
             // Held now, or pressed since the last check (a quick click between two ticks).
             let pressed = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } as u16 & 0x8001 != 0;
@@ -143,6 +168,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         // Clicking elsewhere leaves the header with what was typed, as in Hangul.
         WM_ACTIVATE if word.0 & 0xFFFF == 0 => {
+            if state(window).is_some_and(|state| state.busy.get()) {
+                return 0;
+            }
             finish(window, true);
             0
         }

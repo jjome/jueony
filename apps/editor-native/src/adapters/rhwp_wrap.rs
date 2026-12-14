@@ -798,6 +798,11 @@ fn app_table_page_break(mode: rhwp_wrap::TablePageBreak) -> crate::TablePageBrea
     }
 }
 
+/// 글자 바꾸기 over selected characters, as the wrapper converts them: the same count back.
+pub(crate) fn convert_characters(chars: &[char], conversion: crate::CharacterConversion) -> Vec<char> {
+    rhwp_wrap::convert_characters(chars, engine_character_conversion(conversion))
+}
+
 fn engine_character_conversion(conversion: crate::CharacterConversion) -> rhwp_wrap::CharacterConversion {
     match conversion {
         crate::CharacterConversion::Case(kind) => rhwp_wrap::CharacterConversion::Case(kind),
@@ -3521,6 +3526,12 @@ impl DocumentEngine for RhwpWrap {
             crate::CellConversionSpan::Block { table, first, last } => rhwp_wrap::CellConversionSpan::Block {
                 table: engine_table(*table), first: *first, last: *last,
             },
+            crate::CellConversionSpan::NestedText { address, bytes } => rhwp_wrap::CellConversionSpan::NestedText(
+                rhwp_wrap::NestedCellRange { address: engine_nested_cell(address), bytes: bytes.clone() },
+            ),
+            crate::CellConversionSpan::NestedBlock { cell, last } => rhwp_wrap::CellConversionSpan::NestedBlock {
+                cell: engine_nested_cell(cell), last: *last,
+            },
         };
         document.apply(DocumentEdit::ConvertCellCharacters { span, conversion: engine_character_conversion(conversion) })
             .map(|applied| applied.changed)
@@ -4258,6 +4269,12 @@ impl DocumentEngine for RhwpWrap {
     ) -> Result<bool, DocumentError> {
         document.replace_header_footer_text(engine_footer(address), bytes, replacement)
             .map_err(footer_error).map(|edit| edit.changed)
+    }
+
+    fn replace_header_footer_characters(
+        &self, document: &mut Document, address: HeaderFooterAddress, text: &str,
+    ) -> Result<bool, DocumentError> {
+        document.replace_header_footer_characters(engine_footer(address), text).map_err(footer_error)
     }
 
     fn replace_single_line_header_footer_text(

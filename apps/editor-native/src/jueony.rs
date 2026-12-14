@@ -2581,6 +2581,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.replace_header_footer_text(request)
     }
 
+    /// 글자 바꾸기 in a 머리말/꼬리말 box: `text` replaces the story paragraph character for character
+    /// (the same count, each of the same UTF-16 length), each keeping its shape, as one undo step.
+    pub fn replace_header_footer_characters(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_header_footer_characters(version, address, text)
+    }
+
     /// Changes text in a supported single-line story without altering its stored character shape.
     pub fn replace_single_line_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.replace_single_line_header_footer_text(request)

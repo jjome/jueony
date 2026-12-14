@@ -64,7 +64,7 @@ pub(crate) fn edit_story_text(
         HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
         HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
-    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, SelectionCapture::Original, None, false)?;
+    let (text, units) = show_native_text(owner, title, label, original, false, initial_selection, SelectionCapture::Original, Some(TextDialogAction::Convertible), false)?;
     let selection = units.and_then(|(start, end)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -196,7 +196,7 @@ pub(crate) fn edit_text_box(
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     let capture = if tracked { SelectionCapture::Edited } else { SelectionCapture::Off };
     let (edited, units) = show_native_text(owner, "글상자 마지막 문단 편집", "선택한 본문 글상자에 적용",
-        original, false, initial, capture, None, false)?;
+        original, false, initial, capture, Some(TextDialogAction::Convertible), false)?;
     let range = edited.as_deref().zip(units).and_then(|(text, (anchor, focus))| {
         let byte = |offset| text.char_indices().map(|(index, _)| index).chain([text.len()])
             .find(|&index| text[..index].encode_utf16().count() == offset);
@@ -389,6 +389,8 @@ enum TextDialogAction<'a> {
     Child(&'a str, &'a dyn Fn(HWND) -> Result<String, String>),
     EditName(&'a str),
     CellEndnoteSaveAs(&'a dyn Fn(HWND, (usize, usize)) -> String),
+    /// 글자 바꾸기 on the box's block from its context menu (머리말/꼬리말 and 글상자 boxes).
+    Convertible,
 }
 
 pub(crate) fn edit_single_line_with_child(
@@ -503,6 +505,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 annotate_edit_name(edit, Some(name));
             }
             if state.capture != SelectionCapture::Off && !unsafe { SetWindowSubclass(edit, Some(selection_edit_proc), 1, state as *const DialogState as usize) }.as_bool() {
+                return Err(Error::from_thread());
+            }
+            if matches!(state.action, Some(TextDialogAction::Convertible))
+                && !unsafe { SetWindowSubclass(edit, Some(conversion_edit_proc), 2, 0) }.as_bool()
+            {
                 return Err(Error::from_thread());
             }
             if state.initial_selection.is_some() {
@@ -664,6 +671,19 @@ pub(super) fn restore_reverse_directed_selection(edit: HWND, anchor: usize, focu
         }
     }
     set_edit_selection(edit, focus, focus);
+}
+
+/// The box's context menu with 글자 바꾸기 (see [`crate::edit_box_conversion`]).
+unsafe extern "system" fn conversion_edit_proc(
+    edit: HWND, message: u32, word: WPARAM, data: LPARAM, _: usize, _: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    if message == windows::Win32::UI::WindowsAndMessaging::WM_CONTEXTMENU
+        && let Ok(dialog) = unsafe { GetParent(edit) }
+    {
+        crate::edit_box_conversion::context_menu(edit, dialog, data, &Cell::new(false));
+        return windows::Win32::Foundation::LRESULT(0);
+    }
+    unsafe { DefSubclassProc(edit, message, word, data) }
 }
 
 unsafe extern "system" fn selection_edit_proc(

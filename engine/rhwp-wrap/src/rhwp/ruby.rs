@@ -7,9 +7,42 @@
 //! draws it and gives its line the height Hangul gives (`renderer::ruby_layout`).
 
 use ::rhwp::model::control::{Control, Ruby};
+use ::rhwp::model::paragraph::Paragraph;
+use ::rhwp::DocumentCore;
 
 use super::{body_paragraph, typable_paragraph, EngineDocument};
 use crate::{AppliedEdit, BodyParagraph, BodyRuby, EditDocumentError, TextPosition, TextRange};
+
+/// The 덧말 controls at text scalar `scalar` of `paragraph`, in control order. Their slots come
+/// before the character at `scalar`, so the core puts text typed at `scalar` after them.
+pub(super) fn rubies_at(paragraph: &Paragraph, scalar: usize) -> Vec<usize> {
+    paragraph.controls.iter().zip(paragraph.control_text_positions()).enumerate()
+        .filter(|(_, (control, position))| matches!(control, Control::Ruby(_)) && *position == scalar)
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Moves the 덧말 controls `indices` (in control order) of `target` to text scalar `scalar`,
+/// after whatever already sits there, keeping their order.
+pub(super) fn move_rubies(core: &mut DocumentCore, target: BodyParagraph, indices: &[usize], scalar: usize) -> Result<(), EditDocumentError> {
+    if indices.is_empty() {
+        return Ok(());
+    }
+    let failed = |_| EditDocumentError::EditFailed;
+    let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::EditFailed)?;
+    let rubies = indices.iter().map(|&index| match paragraph.controls.get(index) {
+        Some(Control::Ruby(ruby)) => Ok(ruby.clone()),
+        _ => Err(EditDocumentError::EditFailed),
+    }).collect::<Result<Vec<_>, _>>()?;
+    let links = super::control_codes::field_ids(core, target);
+    for &index in indices.iter().rev() {
+        core.delete_control_native(target.section, target.paragraph, index).map_err(failed)?;
+    }
+    for ruby in rubies {
+        core.insert_ruby_native(target.section, target.paragraph, scalar, ruby).map_err(failed)?;
+    }
+    super::control_codes::repoint_field_ranges(core, target, &links)
+}
 
 /// HWP5 표 151's 가운데, which Hangul's 덧말 넣기 always stores.
 const CENTER: u8 = 3;
@@ -145,6 +178,36 @@ impl EngineDocument {
             return Err(EditDocumentError::EditFailed);
         }
         Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: Some(at) })
+    }
+
+    /// Typing with the caret right before the 덧말 at `at` (12-14, a private Hangul COM instance:
+    /// X typed before 漢字 in 앞漢字뒤 gives 앞X漢字뒤, the caret stays before the 덧말, and one
+    /// 되돌리기 takes it back). The text is typed as at any caret, which puts it after the 덧말,
+    /// and the 덧말 then moves after it, as one edit.
+    pub(super) fn type_before_ruby(&mut self, at: TextPosition, text: &str) -> Result<AppliedEdit, EditDocumentError> {
+        let (index, scalar) = self.ruby_at(at)?;
+        if text.is_empty() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let target = at.paragraph;
+        let following: Vec<usize> = body_paragraph(&self.core, target).map(|paragraph| rubies_at(paragraph, scalar))
+            .unwrap_or_default().into_iter().filter(|&control| control >= index).collect();
+        let end = scalar + text.chars().count();
+        self.prune_checkpoints();
+        let snapshot = self.core.save_snapshot_native();
+        let range = TextRange { paragraph: target, bytes: at.byte..at.byte };
+        let result = self.replace_text_with_rollback(range, text, Some(snapshot)).and_then(|edit| {
+            Self::apply_with_rollback(&mut self.core, snapshot, |core| {
+                move_rubies(core, target, &following, end)?;
+                let moved = body_paragraph(core, target).map_or(0, |paragraph| rubies_at(paragraph, end).len());
+                if moved < following.len() {
+                    return Err(EditDocumentError::EditFailed);
+                }
+                Ok(edit)
+            })
+        });
+        self.core.discard_snapshot_native(snapshot);
+        result
     }
 
     /// Where the caret is drawn on each side of the 덧말 at `at` (its 본말 box's left and right
@@ -420,6 +483,61 @@ mod tests {
         assert_eq!(text_after.body_rubies(paragraph)[0].at.byte, 3);
         let runs = page_runs(&text_after);
         assert!(find(&runs, "뒤", 0).1 > find(&runs, "본말", 0).1 + 20.0, "{runs:#?}");
+    }
+
+    #[test]
+    fn typing_before_a_ruby_goes_before_it_as_in_hangul() {
+        // Hangul 2024 (12-14, a private COM instance): in 앞漢字뒤 X typed right before the 덧말
+        // gives 앞X漢字뒤 with the caret still before it, Y typed right after it gives 앞X漢字Y뒤,
+        // and 앞 chosen and typed over with Q gives Q漢字뒤.
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = body(0);
+        let at = |byte| TextPosition { paragraph, byte };
+        let rubies = |document: &crate::Document| document.body_rubies(paragraph).iter().map(|ruby| ruby.at.byte).collect::<Vec<_>>();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false }).unwrap();
+        let main_before = find(&page_runs(&document), "漢字", 0).1;
+        assert!(document.apply(DocumentEdit::TypeBeforeRuby { at: at(0), text: "X" }).is_err());
+        assert!(document.apply(DocumentEdit::TypeBeforeRuby { at: at(3), text: "" }).is_err());
+        let applied = document.apply(DocumentEdit::TypeBeforeRuby { at: at(3), text: "X" }).unwrap();
+        assert_eq!(applied.insertion_end, Some(at(4)));
+        assert_eq!(document.paragraph_text(paragraph).unwrap(), "앞X뒤");
+        assert_eq!(rubies(&document), [4]);
+        let main = find(&page_runs(&document), "漢字", 0).1;
+        assert!(main > main_before + 3.0, "X is drawn before the 본말: {main_before} -> {main}");
+        // The caret is still before it, so more typing goes there too.
+        document.apply(DocumentEdit::TypeBeforeRuby { at: at(4), text: "가" }).unwrap();
+        assert_eq!((document.paragraph_text(paragraph).unwrap(), rubies(&document)), ("앞X가뒤", vec![7]));
+        // After it, plain typing goes after it.
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 7..7 }, replacement: "Y" }).unwrap();
+        assert_eq!((document.paragraph_text(paragraph).unwrap(), rubies(&document)), ("앞X가Y뒤", vec![7]));
+        // A block ending at it is typed over before it, one starting at it after it.
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..7 }, replacement: "Q" }).unwrap();
+        assert_eq!((document.paragraph_text(paragraph).unwrap(), rubies(&document)), ("QY뒤", vec![1]));
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 1..2 }, replacement: "R" }).unwrap();
+        assert_eq!((document.paragraph_text(paragraph).unwrap(), rubies(&document)), ("QR뒤", vec![1]));
+        assert_eq!(document.body_rubies(paragraph)[0].main, "漢字");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "QR뒤", "{format:?}");
+            assert_eq!(reopened.body_rubies(paragraph), document.body_rubies(paragraph), "{format:?}");
+        }
+        // A 덧말 opening or ending its paragraph.
+        let mut alone = new_document(NewDocument::default()).unwrap();
+        alone.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 0..0 }, main: "字", ruby: "자", below: false }).unwrap();
+        alone.apply(DocumentEdit::TypeBeforeRuby { at: at(0), text: "Z" }).unwrap();
+        assert_eq!((alone.paragraph_text(paragraph).unwrap(), rubies(&alone)), ("Z", vec![1]));
+        alone.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 1..1 }, replacement: "끝" }).unwrap();
+        assert_eq!((alone.paragraph_text(paragraph).unwrap(), rubies(&alone)), ("Z끝", vec![1]));
+        let mut last = new_document(NewDocument::default()).unwrap();
+        last.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞" }).unwrap();
+        last.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "甲", ruby: "갑", below: false }).unwrap();
+        last.apply(DocumentEdit::TypeBeforeRuby { at: at(3), text: "W" }).unwrap();
+        assert_eq!((last.paragraph_text(paragraph).unwrap(), rubies(&last)), ("앞W", vec![4]));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&last.encode(format).unwrap()).unwrap();
+            assert_eq!((reopened.paragraph_text(paragraph).unwrap(), rubies(&reopened)), ("앞W", vec![4]), "{format:?}");
+        }
     }
 
     #[test]

@@ -1556,6 +1556,11 @@ impl Host {
         self.editing.delete_ruby(doc, version, at)
     }
 
+    pub(crate) fn type_before_ruby(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_before_ruby(doc, version, at, text)
+    }
+
     pub(crate) fn ruby_caret_sides(
         &self, version: DocumentVersion, at: TextPosition,
     ) -> Result<Option<(BodyCaretRect, BodyCaretRect)>, DocumentError> {

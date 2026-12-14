@@ -1535,6 +1535,25 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// Typing with the caret right before the 덧말 at `at`, as one history entry: `text` goes in
+    /// front of the 덧말, as in Hangul.
+    pub(crate) fn type_before_ruby(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if text.is_empty() || !self.paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let before = document.version();
+        let (version, ()) = self.record_change(document, |engine, document| engine.type_before_ruby(document, at, text))?;
+        document.describe_edit(before, vec![crate::TextChange::in_paragraph(
+            DocumentSourceLocation::Body(at.paragraph), at.byte..at.byte, text.len(),
+        )]);
+        Ok(version)
+    }
+
     /// Removes the 차례 표식 right after the caret as one history entry.
     pub(crate) fn remove_contents_mark(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,

@@ -1152,6 +1152,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Typing with the caret right before the 덧말 at `at`: `text` goes in front of it (typing
+    /// right after it is a plain text replacement at `at`).
+    fn type_before_ruby(&self, _document: &mut Self::Document, _at: TextPosition, _text: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The caret drawn before and after the 덧말 at `at`, which share one text position.
     fn ruby_caret_sides(&self, _document: &Self::Document, _at: TextPosition) -> Option<(BodyCaretRect, BodyCaretRect)> {
         None

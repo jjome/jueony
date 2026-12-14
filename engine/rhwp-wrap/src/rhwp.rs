@@ -362,6 +362,7 @@ impl EngineDocument {
             DocumentEdit::EditRuby { at, main, ruby, below } => self.edit_ruby(at, main, ruby, below),
             DocumentEdit::RemoveRuby { at } => self.remove_ruby(at),
             DocumentEdit::DeleteRuby { at } => self.delete_ruby(at),
+            DocumentEdit::TypeBeforeRuby { at, text } => self.type_before_ruby(at, text),
             DocumentEdit::InsertNewNumber { at, kind, start } => self.insert_new_number(at, kind, start),
             DocumentEdit::RemoveControlCodes { range, kinds } => self.remove_control_codes(range, kinds),
             DocumentEdit::ConvertCharacters { start, end, conversion } => self.convert_characters(start, end, conversion),
@@ -2033,9 +2034,21 @@ fn replace_body_scalars(
     scalars: Range<usize>,
     replacement: &str,
 ) -> Result<(), EditDocumentError> {
+    // Text typed over a run that ends where a 덧말 sits stays before it, as in Hangul (12-14:
+    // 앞 chosen in 앞漢字뒤 and typed over with Q gives Q漢字뒤).
+    let following = if scalars.is_empty() || replacement.is_empty() {
+        Vec::new()
+    } else {
+        body_paragraph(core, target).map(|paragraph| ruby::rubies_at(paragraph, scalars.end)).unwrap_or_default()
+    };
     if !scalars.is_empty() {
         core.delete_text_native(target.section, target.paragraph, scalars.start, scalars.len())
             .map_err(|_| EditDocumentError::EditFailed)?;
+    }
+    if !following.is_empty() {
+        core.insert_text_at_caret_native(target.section, target.paragraph, scalars.start, true, replacement)
+            .map_err(|_| EditDocumentError::EditFailed)?;
+        return ruby::move_rubies(core, target, &following, scalars.start + replacement.chars().count());
     }
     if !replacement.is_empty() {
         // Text typed where a 덧말 sits goes after it: Hangul leaves the caret after the 덧말 it

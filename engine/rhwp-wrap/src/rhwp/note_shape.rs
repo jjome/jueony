@@ -550,4 +550,245 @@ mod tests {
         assert_eq!(format_note_number(3, 0x81, '#'), "###");
         assert_eq!(format_note_number(15, 8, '\0'), "15", "past the table it falls back to digits");
     }
+
+    /// One page of a `Line N` document: per column (left to right) the first and last body
+    /// line number, and per footnote area its separator (x, y, length) and note texts.
+    #[derive(Debug)]
+    struct ColumnPage {
+        columns: Vec<(u32, u32)>,
+        areas: Vec<(f64, f64, f64, Vec<String>)>,
+    }
+
+    fn column_pages(document: &crate::Document) -> Vec<ColumnPage> {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        fn text(node: &RenderNode, out: &mut String) {
+            if let RenderNodeType::TextRun(run) = &node.node_type {
+                if !run.style.superscript {
+                    out.push_str(run.display_or_text());
+                }
+            }
+            for child in &node.children {
+                text(child, out);
+            }
+        }
+        fn lines(node: &RenderNode, out: &mut Vec<String>) {
+            if let RenderNodeType::TextLine(_) = &node.node_type {
+                let mut line = String::new();
+                text(node, &mut line);
+                out.push(line);
+                return;
+            }
+            for child in &node.children {
+                lines(child, out);
+            }
+        }
+        fn columns(node: &RenderNode, out: &mut Vec<(f64, (u32, u32))>) {
+            if let RenderNodeType::Column(_) = &node.node_type {
+                let mut found = Vec::new();
+                lines(node, &mut found);
+                let numbers: Vec<u32> = found.iter().filter_map(|line| line.trim().strip_prefix("Line")).filter_map(|rest| rest.trim().parse().ok()).collect();
+                if let (Some(first), Some(last)) = (numbers.first(), numbers.last()) {
+                    out.push((node.bbox.x, (*first, *last)));
+                }
+                return;
+            }
+            for child in &node.children {
+                columns(child, out);
+            }
+        }
+        (0..document.inner.core.page_count()).map(|page| {
+            let tree = document.inner.core.build_page_render_tree(page).unwrap();
+            let mut found = Vec::new();
+            columns(&tree.root, &mut found);
+            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let areas = tree.root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::FootnoteArea)).map(|area| {
+                let line = area.children.iter().find_map(|node| match &node.node_type {
+                    RenderNodeType::Line(line) => Some((line.x1, line.y1, line.x2 - line.x1)),
+                    _ => None,
+                }).unwrap_or((f64::NAN, f64::NAN, f64::NAN));
+                let mut notes = Vec::new();
+                lines(area, &mut notes);
+                (line.0, line.1, line.2, notes)
+            }).collect();
+            ColumnPage { columns: found.into_iter().map(|(_, range)| range).collect(), areas }
+        }).collect()
+    }
+
+    /// Checks `document` against Hangul 2024's pages: per page the body line numbers each
+    /// column starts and ends with, and per footnote area its separator (x, y, length) and how
+    /// many notes it holds, all at 96 dpi within 2 px.
+    fn assert_column_pages(document: &crate::Document, expected: &[(&[(u32, u32)], &[(f64, f64, f64, usize)])], what: &str, y_tolerance: f64) {
+        let pages = column_pages(document);
+        assert_eq!(pages.len(), expected.len(), "{what}: {pages:?}");
+        for (index, (page, (columns, areas))) in pages.iter().zip(expected).enumerate() {
+            assert_eq!(page.columns, *columns, "{what} page {index}: {page:?}");
+            let mut found: Vec<_> = page.areas.iter().map(|(x, y, length, notes)| (*x, *y, *length, notes.len())).collect();
+            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(found.len(), areas.len(), "{what} page {index}: {page:?}");
+            for (got, want) in found.iter().zip(areas.iter()) {
+                let close = (got.0 - want.0).abs() < 2.0 && (got.1 - want.1).abs() < y_tolerance && (got.2 - want.2).abs() < 2.0;
+                assert!(close && got.3 == want.3, "{what} page {index}: separator {got:?}, Hangul {want:?}");
+            }
+        }
+    }
+
+    // Hangul 2024 (12-14, private COM instance): an A4 section in three columns (8 mm apart) of
+    // one-line paragraphs `Line 1` .. `Line 141` with footnotes on lines 3 and 6 (column 1), 100
+    // (column 3), 130, 137 and 140 (one per column on page 2), saved after 주석 모양 > 단 각주
+    // 위치 and 본문 아래. Its page images (CreatePageImage, 96 dpi) and stored line positions.
+    const EACH: &[(&[(u32, u32)], &[(f64, f64, f64, usize)])] = &[
+        (&[(1, 39), (40, 80), (81, 120)], &[(113.4, 974.0, 168.8, 2), (510.6, 990.0, 168.8, 1)]),
+        (&[(121, 135), (136, 138), (139, 141)], &[(113.4, 990.0, 168.8, 1), (312.0, 990.0, 168.8, 1), (510.6, 990.0, 168.8, 1)]),
+    ];
+    const MERGED: &[(&[(u32, u32)], &[(f64, f64, f64, usize)])] = &[
+        (&[(1, 38), (39, 76), (77, 114)], &[(113.4, 958.0, 189.0, 3)]),
+        (&[(115, 135), (136, 138), (139, 141)], &[(113.4, 958.0, 189.0, 3)]),
+    ];
+    const RIGHT: &[(&[(u32, u32)], &[(f64, f64, f64, usize)])] = &[
+        (&[(1, 41), (42, 82), (83, 120)], &[(510.6, 958.0, 168.8, 3)]),
+        (&[(121, 135), (136, 138), (139, 141)], &[(510.6, 958.0, 168.8, 3)]),
+    ];
+    const EACH_BENEATH: &[(&[(u32, u32)], &[(f64, f64, f64, usize)])] = &[
+        (&[(1, 39), (40, 80), (81, 120)], &[(113.4, 968.0, 168.8, 2), (510.6, 989.0, 168.8, 1)]),
+        (&[(121, 135), (136, 138), (139, 141)], &[(113.4, 456.0, 168.8, 1), (312.0, 200.0, 168.8, 1), (510.6, 200.0, 168.8, 1)]),
+    ];
+    const MERGED_BENEATH: &[(&[(u32, u32)], &[(f64, f64, f64, usize)])] = &[
+        (&[(1, 38), (39, 76), (77, 114)], &[(113.4, 946.0, 189.0, 3)]),
+        (&[(115, 135), (136, 138), (139, 141)], &[(113.4, 584.0, 189.0, 3)]),
+    ];
+    const RIGHT_BENEATH: &[(&[(u32, u32)], &[(f64, f64, f64, usize)])] = &[
+        (&[(1, 41), (42, 82), (83, 120)], &[(510.6, 946.0, 168.8, 3)]),
+        (&[(121, 135), (136, 138), (139, 141)], &[(510.6, 200.0, 168.8, 3)]),
+    ];
+
+    /// 주석 모양의 단 각주 위치 in several columns like Hangul 2024: 각 단 아래 gives each
+    /// column its own footnote area (its separator from the column's left edge, at most the
+    /// column wide) and shortens only that column; 전단 puts one area across the page and
+    /// shortens every column by all the page's notes; 오른쪽 단 아래 puts all the page's notes
+    /// under the right column and shortens only it. With 본문 아래 an area rises to just under
+    /// its column's text (전단: the longest column's). Hangul's own files draw the same.
+    #[test]
+    fn footnotes_in_columns_like_hangul() {
+        const FILES: [(&[u8], &str); 7] = [
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-each.hwpx"), "each"),
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-each.hwp"), "each (HWP)"),
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-merged.hwpx"), "merged"),
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-right.hwpx"), "right"),
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-each-beneath.hwpx"), "each, beneath"),
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-merged-beneath.hwpx"), "merged, beneath"),
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-right-beneath.hwpx"), "right, beneath"),
+        ];
+        let expected = [EACH, EACH, MERGED, RIGHT, EACH_BENEATH, MERGED_BENEATH, RIGHT_BENEATH];
+        let choices = [(0, false), (0, false), (1, false), (2, false), (0, true), (1, true), (2, true)];
+        for (((bytes, what), pages), (placement, beneath)) in FILES.iter().zip(expected).zip(choices) {
+            let hangul = open_document(bytes).unwrap();
+            let shape = hangul.note_shape(0, false).unwrap();
+            assert_eq!((shape.placement, shape.beneath_text), (placement, beneath), "{what}");
+            assert_column_pages(&hangul, pages, &format!("Hangul's {what}"), 2.0);
+        }
+    }
+
+    /// The same choices set by Jueony on a three-column section it made itself (no stored line
+    /// positions, so the engine breaks every column): page 1 holds the lines Hangul puts there
+    /// and the areas sit where Hangul draws them (within 6 px). Jueony's new note paragraph is
+    /// about 1.3 px taller than Hangul's, so under 각 단 아래 the third column (one note, Hangul
+    /// fills it to its last line) gives up line 120 to page 2.
+    #[test]
+    fn footnote_column_placement_set_in_jueony_lays_out_like_hangul() {
+        let page_one = |pages: &[(&'static [(u32, u32)], &'static [(f64, f64, f64, usize)])]| pages[0];
+        let rest_merged: (&[(u32, u32)], &[(f64, f64, f64, usize)]) = (&[(115, 120)], &[]);
+        let rest_each: (&[(u32, u32)], &[(f64, f64, f64, usize)]) = (&[(120, 120)], &[]);
+        let each: (&[(u32, u32)], &[(f64, f64, f64, usize)]) =
+            (&[(1, 39), (40, 80), (81, 119)], &[(113.4, 974.0, 168.8, 2), (510.6, 990.0, 168.8, 1)]);
+        let each_beneath: (&[(u32, u32)], &[(f64, f64, f64, usize)]) =
+            (&[(1, 39), (40, 80), (81, 119)], &[(113.4, 968.0, 168.8, 2), (510.6, 968.0, 168.8, 1)]);
+        let cases = [
+            ((0, false), vec![each, rest_each]),
+            ((1, false), vec![page_one(MERGED), rest_merged]),
+            ((2, false), vec![page_one(RIGHT)]),
+            ((0, true), vec![each_beneath, rest_each]),
+            ((1, true), vec![page_one(MERGED_BENEATH), rest_merged]),
+            ((2, true), vec![page_one(RIGHT_BENEATH)]),
+        ];
+        for ((placement, beneath), pages) in cases {
+            let mut document = columns_with_notes(3);
+            let mut shape = document.note_shape(0, false).unwrap();
+            (shape.placement, shape.beneath_text) = (placement, beneath);
+            document.set_note_shape(None, false, &shape).unwrap();
+            assert_column_pages(&document, &pages, &format!("Jueony's ({placement}, {beneath})"), 6.0);
+        }
+    }
+
+    /// Two columns (Hangul 2024, 각 단 아래): each column's notes sit under it with a 5 cm
+    /// separator from its left edge, and only that column is shortened.
+    #[test]
+    fn footnotes_under_each_of_two_columns_like_hangul() {
+        let document = open_document(include_bytes!("../../tests/fixtures/hangul-note-columns-two.hwpx")).unwrap();
+        assert_column_pages(&document, &[
+            (&[(1, 39), (40, 79)], &[(113.4, 974.0, 189.0, 2), (411.6, 990.0, 189.0, 1)]),
+            (&[(80, 95), (96, 98)], &[(113.4, 990.0, 189.0, 1), (411.6, 990.0, 189.0, 1)]),
+        ], "two columns", 2.0);
+    }
+
+    /// A Jueony-made section of `columns` columns 8 mm apart holding one-line paragraphs
+    /// `Line 1` .. `Line 120` with footnotes on lines 3 and 6 and 100, as in Hangul's files but
+    /// with no stored line positions, so the engine lays every line out itself.
+    fn columns_with_notes(columns: u8) -> crate::Document {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        assert_eq!(document.set_section_columns(0, columns, crate::PageLength(2268)), Ok(true));
+        let core = &mut document.inner.core;
+        for _ in 1..120 {
+            core.split_paragraph_native(0, 0, 0, None).unwrap();
+        }
+        for line in 1..=120usize {
+            let text = format!("Line {line}");
+            core.insert_text_native(0, line - 1, 0, &text).unwrap();
+            if let Some(note) = [(3, "note a"), (6, "note b"), (100, "note c")].iter().find(|(at, _)| *at == line).map(|(_, note)| note) {
+                let made: serde_json::Value = serde_json::from_str(&core.insert_footnote_native(0, line - 1, text.chars().count()).unwrap()).unwrap();
+                let control = usize::try_from(made["controlIdx"].as_u64().unwrap()).unwrap();
+                core.insert_text_in_footnote_native(0, line - 1, control, 0, 2, note).unwrap();
+            }
+        }
+        document
+    }
+
+    #[test]
+    #[ignore]
+    fn probe_fresh_column_notes() {
+        for (placement, beneath) in [(0, false), (1, false), (2, false), (0, true), (1, true), (2, true)] {
+            let mut document = columns_with_notes(3);
+            let mut shape = document.note_shape(0, false).unwrap();
+            (shape.placement, shape.beneath_text) = (placement, beneath);
+            document.set_note_shape(None, false, &shape).unwrap();
+            eprintln!("== fresh {placement} {beneath}");
+            for (index, page) in column_pages(&document).iter().enumerate() {
+                eprintln!("  page {index}: {:?}", page.columns);
+                for area in &page.areas {
+                    eprintln!("    area sep x={:.1} y={:.1} len={:.1} {:?}", area.0, area.1, area.2, area.3);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn probe_column_notes() {
+        let list = std::env::var("JUEONY_VO_PROBE").unwrap();
+        let base = list.split(';').next().unwrap().to_owned();
+        for path in list.split(';') {
+            let mut document = open_document(&std::fs::read(path).unwrap()).unwrap();
+            if std::env::var("JUEONY_VO_SET").is_ok() {
+                let shape = document.note_shape(0, false).unwrap();
+                document = open_document(&std::fs::read(&base).unwrap()).unwrap();
+                document.set_note_shape(None, false, &shape).unwrap();
+            }
+            eprintln!("== {path} {:?}", document.note_shape(0, false).map(|shape| (shape.placement, shape.beneath_text)));
+            for (index, page) in column_pages(&document).iter().enumerate() {
+                eprintln!("  page {index}: {:?}", page.columns);
+                for area in &page.areas {
+                    eprintln!("    area sep x={:.1} y={:.1} len={:.1} {:?}", area.0, area.1, area.2, area.3);
+                }
+            }
+        }
+    }
 }

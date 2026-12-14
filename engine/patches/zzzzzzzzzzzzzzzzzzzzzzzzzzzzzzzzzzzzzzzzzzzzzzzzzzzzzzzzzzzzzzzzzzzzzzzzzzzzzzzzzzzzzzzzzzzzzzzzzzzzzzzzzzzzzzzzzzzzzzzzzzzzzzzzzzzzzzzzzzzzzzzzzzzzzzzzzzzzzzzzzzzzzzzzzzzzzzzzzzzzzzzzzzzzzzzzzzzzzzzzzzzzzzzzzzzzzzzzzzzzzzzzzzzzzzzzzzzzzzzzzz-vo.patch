@@ -1,0 +1,845 @@
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -22,6 +22,55 @@
+     )
+ }
+ 
++/// 쪽의 각주 영역들. 여러 단에서 단 각주 위치가 각 단 아래·오른쪽 단 아래면 단마다 하나다.
++fn footnote_areas(
++    root: &crate::renderer::render_tree::RenderNode,
++) -> impl Iterator<Item = &crate::renderer::render_tree::RenderNode> {
++    root.children.iter().filter(|child| {
++        matches!(
++            child.node_type,
++            crate::renderer::render_tree::RenderNodeType::FootnoteArea
++        )
++    })
++}
++
++/// 쪽 각주 중 `footnote_index` 번째를 그린 각주 영역. 없으면 첫 영역.
++fn footnote_area_for_index(
++    root: &crate::renderer::render_tree::RenderNode,
++    footnote_index: usize,
++) -> Option<&crate::renderer::render_tree::RenderNode> {
++    use crate::renderer::render_tree::{RenderNode, RenderNodeType};
++    fn draws(node: &RenderNode, footnote_index: usize) -> bool {
++        matches!(&node.node_type, RenderNodeType::TextRun(run)
++            if run.section_index == Some(footnote_index)
++                && run.para_index.is_some_and(|para| para >= usize::MAX - 3000))
++            || node.children.iter().any(|child| draws(child, footnote_index))
++    }
++    footnote_areas(root)
++        .find(|area| draws(area, footnote_index))
++        .or_else(|| footnote_areas(root).next())
++}
++
++/// 점 `(x, y)` 를 품은 각주 영역(단마다 영역이 있으면 그 단의 것). 없으면 첫 영역.
++fn footnote_area_at(
++    root: &crate::renderer::render_tree::RenderNode,
++    x: f64,
++    y: f64,
++) -> Option<&crate::renderer::render_tree::RenderNode> {
++    footnote_areas(root)
++        .find(|area| {
++            x >= area.bbox.x
++                && x <= area.bbox.x + area.bbox.width
++                && y >= area.bbox.y
++                && y <= area.bbox.y + area.bbox.height
++        })
++        .or_else(|| {
++            footnote_areas(root)
++                .find(|area| x >= area.bbox.x && x <= area.bbox.x + area.bbox.width)
++        })
++        .or_else(|| footnote_areas(root).next())
++}
++
+ /// 글자겹침 TextRun의 논리적 char_count (1) 반환, 아니면 실제 글자 수 반환.
+ ///
+ /// `table-vpos-01.hwp`의 boxed 10/11/12처럼 CharOverlap payload가 여러
+@@ -5316,11 +5365,7 @@
+ 
+         let tree = self.build_page_tree(page_num)?;
+ 
+-        let fn_node = tree
+-            .root
+-            .children
+-            .iter()
+-            .find(|child| matches!(child.node_type, RenderNodeType::FootnoteArea));
++        let fn_node = footnote_area_at(&tree.root, x, y);
+         let fn_node = match fn_node {
+             Some(n) => n,
+             None => return Ok("{\"hit\":false}".to_string()),
+@@ -5538,12 +5583,7 @@
+         use crate::renderer::render_tree::{RenderNode, RenderNodeType};
+ 
+         let tree = self.build_page_tree(page_num)?;
+-        let Some(fn_node) = tree
+-            .root
+-            .children
+-            .iter()
+-            .find(|child| matches!(child.node_type, RenderNodeType::FootnoteArea))
+-        else {
++        let Some(fn_node) = footnote_area_for_index(&tree.root, footnote_index) else {
+             return Ok("[]".to_string());
+         };
+ 
+@@ -6106,11 +6146,7 @@
+ 
+         let tree = self.build_page_tree(page_num)?;
+ 
+-        let fn_node = tree
+-            .root
+-            .children
+-            .iter()
+-            .find(|child| matches!(child.node_type, RenderNodeType::FootnoteArea));
++        let fn_node = footnote_area_for_index(&tree.root, footnote_index);
+         let fn_node = match fn_node {
+             Some(n) => n,
+             None => {
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -600,7 +600,8 @@
+     resolved.clamp(0.0, available_width)
+ }
+ 
+-/// 현재 FootnoteArea는 다단 각주도 body 전체 폭으로 합쳐 그린다.
++/// 쪽 전체 FootnoteArea(한 단, 다단의 전단)의 구분선 길이. 다단의 각 단 아래·오른쪽 단
++/// 아래는 `build_column_footnote_areas` 가 단 폭으로 `note_separator_length_px` 를 쓴다.
+ ///
+ /// 고정 길이(-1/-2)와 양수 HWPUNIT은 그 구조와 무관하게 해석할 수 있지만,
+ /// 상대 길이(-3/-4)는 실제 소유 단의 폭/시작점을 알아야 한다. 다단 placement를
+@@ -7281,6 +7282,18 @@
+         styles: &ResolvedStyleSet,
+         layout: &PageLayoutInfo,
+     ) {
++        if let Some(groups) = Self::footnote_column_groups(page_content, footnote_shape, layout) {
++            self.build_column_footnote_areas(
++                tree,
++                page_content,
++                paragraphs,
++                footnote_shape,
++                styles,
++                layout,
++                &groups,
++            );
++            return;
++        }
+         let mut footnote_layout = layout.clone();
+         if !page_content.footnotes.is_empty() {
+             let fn_height = self.estimate_footnote_area_height(
+@@ -7294,8 +7307,9 @@
+             // 주석 모양의 각주 세로 위치 "본문 아래"(beneathText): 한글 2024 는 각주 영역을 쪽
+             // 아래가 아니라 그 쪽 본문의 마지막 줄 바로 아래(줄 높이 끝, 줄 간격 제외)에서
+             // 구분선 위 여백부터 그린다(12-14 실측: 한 줄 본문 아래 133→145.7px, 구분선 157px).
+-            // 단이 여럿이면 단마다의 끝이 달라 종전처럼 쪽 아래에 둔다.
+-            if footnote_shape.print_inline_after_text && layout.column_areas.len() <= 1 {
++            // 단이 여럿인 전단(쪽 전체 영역)이면 가장 긴 단 내용의 끝 아래에 둔다(12-14 실측).
++            // 각 단 아래·오른쪽 단 아래는 `build_column_footnote_areas` 가 단마다 정한다.
++            if footnote_shape.print_inline_after_text {
+                 if let Some(bottom) = tree
+                     .root
+                     .children
+@@ -7338,6 +7352,181 @@
+         }
+     }
+ 
++    /// 여러 단 쪽에서 주석 모양의 단 각주 위치가 각 단 아래(EACH_COLUMN)나 오른쪽 단
++    /// 아래(RIGHT_MOST_COLUMN)면 각주를 놓을 단별로 묶는다: (단 번호, 쪽 각주 차례들).
++    /// 한 단·전단(MERGED_COLUMN)·다단 나누기로 단 모양이 둘 이상인 쪽은 `None`(종전 쪽
++    /// 전체 영역).
++    fn footnote_column_groups(
++        page_content: &PageContent,
++        footnote_shape: &FootnoteShape,
++        layout: &PageLayoutInfo,
++    ) -> Option<Vec<(usize, Vec<usize>)>> {
++        use crate::model::footnote::FootnotePlacement;
++        let columns = Self::single_zone_column_layout(page_content, layout)?
++            .column_areas
++            .len();
++        if page_content.footnotes.is_empty()
++            || columns < 2
++            || footnote_shape.placement == FootnotePlacement::BelowText
++        {
++            return None;
++        }
++        let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
++        for (index, note) in page_content.footnotes.iter().enumerate() {
++            // 오른쪽 단 아래는 typeset 이 마지막(흐름 순서) 단을 줄인 것과 같은 단에 둔다.
++            let column = if footnote_shape.placement == FootnotePlacement::RightColumn {
++                columns - 1
++            } else {
++                Self::footnote_column(page_content, layout, index, note).min(columns - 1)
++            };
++            match groups.iter_mut().find(|(owner, _)| *owner == column) {
++                Some((_, notes)) => notes.push(index),
++                None => groups.push((column, vec![index])),
++            }
++        }
++        Some(groups)
++    }
++
++    /// 쪽의 단들이 한 단 모양(존)에 속하면 그 단 영역을 가진 레이아웃. 편집한 문서는 첫
++    /// 단 정의도 존으로 들어오므로 존이 하나뿐이면 받는다. 존이 둘 이상이면 `None`.
++    fn single_zone_column_layout<'a>(
++        page_content: &'a PageContent,
++        layout: &'a PageLayoutInfo,
++    ) -> Option<&'a PageLayoutInfo> {
++        let first = page_content.column_contents.first()?;
++        let single = page_content.column_contents.iter().all(|column| {
++            (column.zone_y_offset - first.zone_y_offset).abs() < 0.1
++                && column.zone_layout.is_some() == first.zone_layout.is_some()
++        });
++        single.then(|| first.zone_layout.as_ref().unwrap_or(layout))
++    }
++
++    /// 쪽의 `index` 번째 각주를 typeset 이 만난 단. 적힌 것이 없으면 앵커 문단이 처음
++    /// 나오는 단이다.
++    fn footnote_column(
++        page_content: &PageContent,
++        layout: &PageLayoutInfo,
++        index: usize,
++        note: &FootnoteRef,
++    ) -> usize {
++        if let Some(&column) = layout.footnote_columns.get(index) {
++            if column != u16::MAX {
++                return usize::from(column);
++            }
++        }
++        let para = match note.source {
++            FootnoteSource::Body { para_index, .. }
++            | FootnoteSource::TableCell { para_index, .. }
++            | FootnoteSource::ShapeTextBox { para_index, .. } => para_index,
++        };
++        page_content
++            .column_contents
++            .iter()
++            .find(|column| column.items.iter().any(|item| item.para_index() == para))
++            .map_or(0, |column| usize::from(column.column_index))
++    }
++
++    /// 단마다 각주 영역을 그린다(한글 2024 실측, 12-14): 각 단 아래면 단마다 그 단의
++    /// 각주만, 오른쪽 단 아래면 쪽의 모든 각주를 그 단 폭으로 단 아래에 두고, 구분선은 단
++    /// 왼쪽에서 시작해 길이(단 너비·단 너비의 1/3 포함)를 단 폭으로 잰다. 본문 아래면
++    /// 그 단 내용의 끝 바로 아래로 올린다.
++    #[allow(clippy::too_many_arguments)]
++    fn build_column_footnote_areas(
++        &self,
++        tree: &mut PageRenderTree,
++        page_content: &PageContent,
++        paragraphs: &[Paragraph],
++        footnote_shape: &FootnoteShape,
++        styles: &ResolvedStyleSet,
++        layout: &PageLayoutInfo,
++        groups: &[(usize, Vec<usize>)],
++    ) {
++        let body_bottom = layout.body_area.y + layout.body_area.height;
++        let Some(column_layout) = Self::single_zone_column_layout(page_content, layout) else {
++            return;
++        };
++        for (column, indices) in groups {
++            let Some(column_area) = column_layout.column_areas.get(*column).copied() else {
++                continue;
++            };
++            let notes: Vec<FootnoteRef> = indices
++                .iter()
++                .map(|&index| page_content.footnotes[index].clone())
++                .collect();
++            let height = self
++                .estimate_footnote_area_height(
++                    &notes,
++                    paragraphs,
++                    footnote_shape,
++                    styles,
++                    column_area.width,
++                )
++                .min(layout.body_area.height);
++            if height <= 0.0 {
++                continue;
++            }
++            let mut area = LayoutRect {
++                x: column_area.x,
++                y: body_bottom - height,
++                width: column_area.width,
++                height,
++            };
++            if footnote_shape.print_inline_after_text {
++                let column_index = u16::try_from(*column).unwrap_or(u16::MAX);
++                if let Some(bottom) = tree
++                    .root
++                    .children
++                    .iter()
++                    .rev()
++                    .find(|node| matches!(node.node_type, RenderNodeType::Body { .. }))
++                    .and_then(|body| Self::column_content_bottom(body, column_index))
++                {
++                    if bottom.is_finite() && bottom >= layout.body_area.y && bottom < area.y {
++                        area.y = bottom;
++                    }
++                }
++            }
++            let fn_id = tree.next_id();
++            let mut fn_node = RenderNode::new(
++                fn_id,
++                RenderNodeType::FootnoteArea,
++                layout_rect_to_bbox(&area),
++            );
++            let separator =
++                note_separator_length_px(footnote_shape.separator_length, area.width, self.dpi);
++            self.layout_footnote_area_indexed(
++                tree.frame_mut(),
++                &mut fn_node,
++                &notes,
++                Some(indices.as_slice()),
++                paragraphs,
++                styles,
++                &area,
++                footnote_shape,
++                Some(separator),
++            );
++            if footnote_shape.number_code_superscript {
++                Self::raise_footnote_area_numbers(&mut fn_node);
++            }
++            tree.root.children.push(fn_node);
++        }
++    }
++
++    /// 본문 노드 안 한 단(`Column(column)`) 내용의 가장 아래 끝.
++    fn column_content_bottom(node: &RenderNode, column: u16) -> Option<f64> {
++        node.children
++            .iter()
++            .filter(|child| child.visible)
++            .filter_map(|child| match child.node_type {
++                RenderNodeType::Column(index) if index == column => {
++                    Self::body_content_bottom(child)
++                }
++                RenderNodeType::Body { .. } => Self::column_content_bottom(child, column),
++                _ => None,
++            })
++            .reduce(f64::max)
++    }
++
+     /// 본문 노드 안 내용(줄·표·그림)의 가장 아래 끝. 단·본문 상자 자체는 세지 않는다.
+     fn body_content_bottom(node: &RenderNode) -> Option<f64> {
+         node.children
+@@ -8008,6 +8197,7 @@
+             separator_width: 0,
+             separator_color: 0,
+             pagination_tolerance_px: 0.0,
++            footnote_columns: Vec::new(),
+         };
+         let col_content = ColumnContent {
+             column_index: 0,
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -1364,6 +1364,26 @@
+         fn_area: &LayoutRect,
+         shape: &FootnoteShape,
+     ) {
++        self.layout_footnote_area_indexed(
++            tree, fn_node, footnotes, None, paragraphs, styles, fn_area, shape, None,
++        );
++    }
++
++    /// `layout_footnote_area` 와 같되, 단마다 나눈 각주 묶음을 그릴 때 각 각주의 쪽 안
++    /// 차례(`marker_indices`, 히트테스트 표식)와 구분선 길이를 따로 받는다.
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn layout_footnote_area_indexed(
++        &self,
++        tree: &mut PageLayoutContext,
++        fn_node: &mut RenderNode,
++        footnotes: &[FootnoteRef],
++        marker_indices: Option<&[usize]>,
++        paragraphs: &[Paragraph],
++        styles: &ResolvedStyleSet,
++        fn_area: &LayoutRect,
++        shape: &FootnoteShape,
++        separator_length: Option<f64>,
++    ) {
+         let mut y = fn_area.y;
+ 
+         if footnotes
+@@ -1374,8 +1394,9 @@
+             y += hwpunit_to_px(shape.separator_above_margin_hu() as i32, self.dpi);
+ 
+             // (2) 구분선
+-            let sep_length =
+-                footnote_separator_length_px(shape.separator_length, fn_area.width, self.dpi);
++            let sep_length = separator_length.unwrap_or_else(|| {
++                footnote_separator_length_px(shape.separator_length, fn_area.width, self.dpi)
++            });
+             let line_width = border_width_to_px(shape.separator_line_width).max(0.5);
+ 
+             let sep_id = tree.next_id();
+@@ -1419,7 +1440,9 @@
+ 
+             for (p_idx, para) in fn_paras.iter().enumerate() {
+                 let composed = compose_footnote_paragraph(para, fn_area.width, styles, self.dpi);
+-                let marker_section = i; // footnote_index
++                let marker_section = marker_indices
++                    .and_then(|indices| indices.get(i).copied())
++                    .unwrap_or(i); // footnote_index
+                 let marker_para = usize::MAX - 2000 - p_idx; // 각주 내 문단 인덱스
+                                                              // 각주 번호 스타일용 기본 char_shape_id (빈/비빈 문단 모두 동일)
+                 let base_cs_id = para
+diff --git a/src/renderer/page_layout.rs b/src/renderer/page_layout.rs
+--- a/src/renderer/page_layout.rs
++++ b/src/renderer/page_layout.rs
+@@ -32,6 +32,10 @@
+     pub separator_color: u32,
+     /// 페이지네이션 하단 허용치 (px). body_area 를 변경하지 않고 paginator 에게만 추가 공간 제공.
+     pub pagination_tolerance_px: f64,
++    /// 이 쪽 각주(`PageContent::footnotes` 순서)마다 typeset 이 그 각주를 만난 단 번호.
++    /// 여러 단에서 주석 모양의 단 각주 위치(각 단 아래·오른쪽 단 아래)대로 각주 영역을
++    /// 단마다 놓을 때 쓴다. 비었거나 짧으면 본문 항목에서 앵커 문단의 단을 찾는다.
++    pub footnote_columns: Vec<u16>,
+ }
+ 
+ /// 레이아웃 영역 (픽셀 단위)
+@@ -118,6 +122,7 @@
+             separator_width: column_def.separator_width,
+             separator_color: column_def.separator_color,
+             pagination_tolerance_px,
++            footnote_columns: Vec::new(),
+         }
+     }
+ 
+diff --git a/src/renderer/page_number.rs b/src/renderer/page_number.rs
+--- a/src/renderer/page_number.rs
++++ b/src/renderer/page_number.rs
+@@ -284,6 +284,7 @@
+             separator_width: 0,
+             separator_color: 0,
+             pagination_tolerance_px: 0.0,
++            footnote_columns: Vec::new(),
+         }
+     }
+ 
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -324,6 +324,8 @@
+         std::cell::RefCell<Vec<crate::renderer::float_placement::FloatCarveEvidence>>,
+     render_normalization:
+         std::sync::Arc<crate::renderer::render_normalization::RenderNormalizationOverlay>,
++    /// 다단 전단(MERGED_COLUMN) 두 번째 조판에 쓸 쪽마다의 각주 높이. 평소엔 비어 있다.
++    merged_footnote_floors: std::cell::RefCell<Vec<f64>>,
+ }
+ 
+ /// 조판 중 현재 페이지/단 상태
+@@ -3476,6 +3478,7 @@
+             render_normalization: std::sync::Arc::new(
+                 crate::renderer::render_normalization::RenderNormalizationOverlay::default(),
+             ),
++            merged_footnote_floors: std::cell::RefCell::new(Vec::new()),
+         }
+     }
+ 
+@@ -3803,7 +3806,12 @@
+         force_break_before: &std::collections::HashSet<usize>,
+         endnote_deferral: EndnoteDeferral<'_>,
+     ) -> PaginationResult {
+-        self.run_section(
++        let again = match &endnote_deferral {
++            EndnoteDeferral::None => EndnoteDeferral::None,
++            EndnoteDeferral::Suppress => EndnoteDeferral::Suppress,
++            EndnoteDeferral::RenderAll(notes) => EndnoteDeferral::RenderAll(*notes),
++        };
++        let result = self.run_section(
+             paragraphs,
+             composed,
+             styles,
+@@ -3819,7 +3827,75 @@
+             endnote_shape,
+             force_break_before,
+             endnote_deferral,
+-        )
++        );
++        // 다단의 전단(MERGED_COLUMN): 한글 2024 는 쪽의 모든 단을 그 쪽 모든 각주만큼 줄인다
++        // (12-14 실측: 3단에 각주가 1·1·3단에 있으면 세 단 모두 38줄). 한 번에 흐르는 조판은
++        // 앞 단을 그때까지 만난 각주로만 줄이므로, 뒤 단에서 각주를 만난 쪽이 있으면 쪽마다
++        // 모인 각주 높이를 쪽 첫 단부터 바닥으로 예약해 한 번 더 조판한다.
++        let floors = Self::merged_footnote_floors_of(&result, column_def, footnote_shape);
++        if floors.is_empty() {
++            return result;
++        }
++        *self.merged_footnote_floors.borrow_mut() = floors;
++        let second = self.run_section(
++            paragraphs,
++            composed,
++            styles,
++            page_def,
++            column_def,
++            section_index,
++            measured_tables,
++            hide_empty_line,
++            profile,
++            skip_spacing_before_prededuct,
++            hwp3_origin_page_tolerance,
++            footnote_shape,
++            endnote_shape,
++            force_break_before,
++            again,
++        );
++        self.merged_footnote_floors.borrow_mut().clear();
++        second
++    }
++
++    /// 전단 다단 구역에서 쪽의 둘째 단 이후에 각주가 있으면 쪽마다의 각주 영역 높이.
++    /// 다시 조판할 필요가 없으면 비어 있다.
++    fn merged_footnote_floors_of(
++        result: &PaginationResult,
++        column_def: &ColumnDef,
++        footnote_shape: Option<&FootnoteShape>,
++    ) -> Vec<f64> {
++        let merged = footnote_shape.is_some_and(|shape| {
++            shape.placement == crate::model::footnote::FootnotePlacement::BelowText
++        });
++        if !merged || column_def.column_count < 2 {
++            return Vec::new();
++        }
++        let later_column_notes = result.pages.iter().any(|page| {
++            page.column_contents.iter().all(|column| {
++                page.column_contents.first().is_some_and(|first| {
++                    (column.zone_y_offset - first.zone_y_offset).abs() < 0.1
++                })
++            }) && page
++                    .layout
++                    .footnote_columns
++                    .iter()
++                    .any(|&column| column != 0 && column != u16::MAX)
++        });
++        if !later_column_notes {
++            return Vec::new();
++        }
++        result
++            .pages
++            .iter()
++            .map(|page| {
++                if page.footnotes.is_empty() {
++                    0.0
++                } else {
++                    page.layout.footnote_area.height.max(0.0)
++                }
++            })
++            .collect()
+     }
+ 
+     // ========================================================
+diff --git a/src/renderer/typeset/section.rs b/src/renderer/typeset/section.rs
+--- a/src/renderer/typeset/section.rs
++++ b/src/renderer/typeset/section.rs
+@@ -99,6 +99,10 @@
+             footnote_safety_margin,
+             column_def.column_type,
+         );
++        st.set_footnote_placement(footnote_shape.placement);
++        if !self.merged_footnote_floors.borrow().is_empty() {
++            st.set_merged_footnote_floors(self.merged_footnote_floors.borrow().clone());
++        }
+         st.initialize_source(
+             hide_empty_line,
+             profile,
+diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
+--- a/src/renderer/typeset/state.rs
++++ b/src/renderer/typeset/state.rs
+@@ -775,6 +775,7 @@
+         if self.data.current_column + 1 < self.data.col_count {
+             self.flush_column();
+             self.data.current_column += 1;
++            self.enter_next_column_footnotes();
+             self.data.current_height = 0.0;
+         } else {
+             self.advance_column_or_new_page();
+diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
+--- a/src/renderer/typeset/state/commands.rs
++++ b/src/renderer/typeset/state/commands.rs
+@@ -382,8 +382,18 @@
+     ) {
+         if let Some(page) = self.data.pages.last_mut() {
+             page.footnotes.push(note);
++            // 각주를 만난 단을 같은 차례로 적는다(다른 경로로 들어온 각주 자리는 모름).
++            let index = page.footnotes.len() - 1;
++            page.layout.footnote_columns.resize(index, u16::MAX);
++            page.layout.footnote_columns.push(self.data.current_column);
+         }
+     }
++    pub(in crate::renderer::typeset) fn set_footnote_placement(
++        &mut self,
++        placement: crate::model::footnote::FootnotePlacement,
++    ) {
++        self.data.footnote_placement = placement;
++    }
+     pub(in crate::renderer::typeset) fn mark_deferred_hwpx_note_body(&mut self) {
+         self.data.deferred_hwpx_note_body = true;
+     }
+diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/data.rs
+--- a/src/renderer/typeset/state/data.rs
++++ b/src/renderer/typeset/state/data.rs
+@@ -98,6 +98,18 @@
+     /// `is_first_footnote_on_page`만으로는 뒤에 오는 일반 note의 separator 비용을
+     /// 판정할 수 없다.
+     pub(in crate::renderer::typeset) current_page_has_footnote_separator: bool,
++    /// 구역 주석 모양의 단 각주 위치(여러 단일 때만 쓴다).
++    pub(in crate::renderer::typeset) footnote_placement: crate::model::footnote::FootnotePlacement,
++    /// 오른쪽 단 아래: 앞 단들의 각주 예약(높이, 첫 각주 여부, 구분선 예약 여부).
++    /// 그 단의 본문을 줄이지 않고 가장 오른쪽 단에 들어갈 때 현재 예약으로 옮긴다.
++    pub(in crate::renderer::typeset) right_column_footnote_carry: (f64, bool, bool),
++    /// 전단(여러 단): 앞 조판에서 쪽마다 모인 각주 영역 높이. 두 번째 조판은 쪽의 첫 단부터
++    /// 이만큼을 바닥으로 예약한다(한글은 쪽의 모든 단을 모든 각주만큼 줄인다).
++    pub(in crate::renderer::typeset) merged_footnote_floors: Vec<f64>,
++    /// 현재 쪽의 전단 각주 바닥 높이(0 이면 없음).
++    pub(in crate::renderer::typeset) merged_footnote_floor: f64,
++    /// 바닥이 있을 때 실제로 만난 각주만의 누적 높이.
++    pub(in crate::renderer::typeset) merged_true_footnote_height: f64,
+     /// 각주 구분선 오버헤드
+     pub(in crate::renderer::typeset) footnote_separator_overhead: f64,
+     /// 각주 사이 간격
+diff --git a/src/renderer/typeset/state/notes.rs b/src/renderer/typeset/state/notes.rs
+--- a/src/renderer/typeset/state/notes.rs
++++ b/src/renderer/typeset/state/notes.rs
+@@ -33,12 +33,90 @@
+         self.add_footnote_fragment_height(height, true);
+     }
+ 
++    /// 지금 쪽의 단이 모두 한 단 모양(존)에 있는가. 다단 나누기로 한 쪽에 존이 둘 이상이면
++    /// 그리기가 쪽 전체 각주 영역을 쓰므로 예약도 종전대로 쪽 단위로 한다.
++    fn page_has_single_column_zone(&self) -> bool {
++        let zoned = self.data.current_zone_layout.is_some();
++        self.data.pages.last().is_none_or(|page| {
++            page.column_contents.iter().all(|column| {
++                (column.zone_y_offset - self.data.current_zone_y_offset).abs() < 0.1
++                    && column.zone_layout.is_some() == zoned
++            })
++        })
++    }
++
++    /// 여러 단에서 단 각주 위치가 각 단 아래면 각주 영역을 단마다 따로 예약한다.
++    pub(in crate::renderer::typeset) fn footnotes_per_column(&self) -> bool {
++        self.data.col_count > 1
++            && self.page_has_single_column_zone()
++            && self.data.footnote_placement
++                == crate::model::footnote::FootnotePlacement::EachColumn
++    }
++
++    /// 여러 단에서 단 각주 위치가 오른쪽 단 아래면 앞 단의 각주는 그 단을 줄이지 않고
++    /// 가장 오른쪽(마지막) 단에 예약한다.
++    fn footnotes_deferred_to_right_column(&self) -> bool {
++        self.data.col_count > 1
++            && self.page_has_single_column_zone()
++            && self.data.footnote_placement
++                == crate::model::footnote::FootnotePlacement::RightColumn
++            && self.data.current_column + 1 < self.data.col_count
++    }
++
++    /// 다음 단으로 넘어갈 때 단마다의 각주 예약을 새 단의 것으로 바꾼다(한글 2024 실측:
++    /// 각 단 아래면 단마다 자기 각주만큼 본문이 줄고, 오른쪽 단 아래면 앞 단들의 각주가
++    /// 가장 오른쪽 단만 줄인다). 그 밖의 배치(쪽 전체·한 단)는 종전대로 쪽 단위다.
++    pub(in crate::renderer::typeset) fn enter_next_column_footnotes(&mut self) {
++        let right_column = self.data.col_count > 1
++            && self.page_has_single_column_zone()
++            && self.data.footnote_placement
++                == crate::model::footnote::FootnotePlacement::RightColumn;
++        if !self.footnotes_per_column() && !right_column {
++            return;
++        }
++        self.data.current_footnote_height = 0.0;
++        self.data.current_footnote_body_bottom_reserved = false;
++        self.data.is_first_footnote_on_page = true;
++        self.data.current_page_has_footnote_separator = false;
++        if right_column && self.data.current_column + 1 == self.data.col_count {
++            let (height, first, separator) =
++                std::mem::replace(&mut self.data.right_column_footnote_carry, (0.0, true, false));
++            self.data.current_footnote_height = height;
++            self.data.is_first_footnote_on_page = first;
++            self.data.current_page_has_footnote_separator = separator;
++        }
++    }
++
+     /// 각주 조각 높이 추가. 물리 쪽의 구분선은 표시 플래그에 따라 한 번만 예약한다.
+     pub(in crate::renderer::typeset) fn add_footnote_fragment_height(
+         &mut self,
+         height: f64,
+         draw_separator: bool,
+     ) {
++        if self.footnotes_deferred_to_right_column() {
++            // 앞 단의 각주는 오른쪽 단 예약에 쌓는다(이 단의 본문은 줄이지 않는다).
++            let (carry_height, carry_first, carry_separator) =
++                self.data.right_column_footnote_carry;
++            let saved = (
++                std::mem::replace(&mut self.data.current_footnote_height, carry_height),
++                std::mem::replace(&mut self.data.is_first_footnote_on_page, carry_first),
++                std::mem::replace(
++                    &mut self.data.current_page_has_footnote_separator,
++                    carry_separator,
++                ),
++            );
++            self.add_footnote_fragment_height_now(height, draw_separator);
++            self.data.right_column_footnote_carry = (
++                std::mem::replace(&mut self.data.current_footnote_height, saved.0),
++                std::mem::replace(&mut self.data.is_first_footnote_on_page, saved.1),
++                std::mem::replace(&mut self.data.current_page_has_footnote_separator, saved.2),
++            );
++            return;
++        }
++        self.add_footnote_fragment_height_now(height, draw_separator);
++    }
++
++    fn add_footnote_fragment_height_now(&mut self, height: f64, draw_separator: bool) {
+         // [#2097 진단] 각주 예약 시점 — 동작 불변.
+         if std::env::var("RHWP_DIAG_FN").is_ok() {
+             eprintln!(
+@@ -50,6 +128,10 @@
+                 self.data.is_first_footnote_on_page
+             );
+         }
++        let floor = self.data.merged_footnote_floor;
++        if floor > 0.0 {
++            self.data.current_footnote_height = self.data.merged_true_footnote_height;
++        }
+         if self.data.is_first_footnote_on_page {
+             if draw_separator {
+                 self.data.current_footnote_height += self.data.footnote_separator_overhead;
+@@ -68,9 +150,53 @@
+             self.data.current_footnote_height += self.data.footnote_between_notes_margin;
+         }
+         self.data.current_footnote_height += height;
++        if floor > 0.0 {
++            self.data.merged_true_footnote_height = self.data.current_footnote_height;
++            self.data.current_footnote_height = self.data.current_footnote_height.max(floor);
++        }
+         self.sync_current_page_footnote_area();
+     }
+ 
++    /// 두 번째 조판(전단)에 앞 조판의 쪽마다 각주 높이를 준다. 지금 쪽부터 쓴다.
++    pub(in crate::renderer::typeset) fn set_merged_footnote_floors(&mut self, floors: Vec<f64>) {
++        self.data.merged_footnote_floors = floors;
++        self.apply_merged_footnote_floor();
++    }
++
++    /// 새 쪽(또는 처음 쪽)의 전단 각주 바닥을 예약한다.
++    pub(in crate::renderer::typeset) fn apply_merged_footnote_floor(&mut self) {
++        let page = self.data.pages.len().saturating_sub(1);
++        let floor = self
++            .data
++            .merged_footnote_floors
++            .get(page)
++            .copied()
++            .filter(|floor| floor.is_finite() && *floor > 0.0)
++            .unwrap_or(0.0);
++        self.data.merged_footnote_floor = floor;
++        self.data.merged_true_footnote_height = 0.0;
++        if floor > 0.0 {
++            self.data.current_footnote_height = self.data.current_footnote_height.max(floor);
++        }
++    }
++
++    /// 전단 바닥이 있으면 예약 높이 계산의 출발점은 실제로 만난 각주만의 높이다.
++    fn footnote_reservation_base(&self) -> f64 {
++        if self.data.merged_footnote_floor > 0.0 {
++            self.data.merged_true_footnote_height
++        } else {
++            self.data.current_footnote_height
++        }
++    }
++
++    fn floored_footnote_height(&self, height: f64) -> f64 {
++        if self.data.merged_footnote_floor > 0.0 {
++            height.max(self.data.merged_footnote_floor)
++        } else {
++            height
++        }
++    }
++
+     /// 하나의 각주 fragment를 현재 page에 더했을 때의 높이.
+     ///
+     /// 일반 note와 달리 continuation tail은 separator 없이 시작할 수 있으므로,
+@@ -81,18 +207,20 @@
+         content_height: f64,
+         draw_separator: bool,
+     ) -> f64 {
+-        self.data.current_footnote_height
+-            + if self.data.is_first_footnote_on_page {
+-                0.0
+-            } else {
+-                self.data.footnote_between_notes_margin
+-            }
+-            + if draw_separator && !self.data.current_page_has_footnote_separator {
+-                self.data.footnote_separator_overhead
+-            } else {
+-                0.0
+-            }
+-            + content_height
++        self.floored_footnote_height(
++            self.footnote_reservation_base()
++                + if self.data.is_first_footnote_on_page {
++                    0.0
++                } else {
++                    self.data.footnote_between_notes_margin
++                }
++                + if draw_separator && !self.data.current_page_has_footnote_separator {
++                    self.data.footnote_separator_overhead
++                } else {
++                    0.0
++                }
++                + content_height,
++        )
+     }
+ 
+     /// 현재 page의 body/각주 lane에 새 각주 fragment가 들어가는지 판정한다.
+@@ -288,10 +416,12 @@
+         } else {
+             note_count
+         };
+-        self.data.current_footnote_height
+-            + separator
+-            + self.data.footnote_between_notes_margin * between_count as f64
+-            + note_content_height
++        self.floored_footnote_height(
++            self.footnote_reservation_base()
++                + separator
++                + self.data.footnote_between_notes_margin * between_count as f64
++                + note_content_height,
++        )
+     }
+ 
+     pub(in crate::renderer::typeset) fn sync_current_page_footnote_area(&mut self) {
+diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
+--- a/src/renderer/typeset/state/transition.rs
++++ b/src/renderer/typeset/state/transition.rs
+@@ -46,6 +46,11 @@
+                 defer_host_line_item_para: None,
+                 is_first_footnote_on_page: true,
+                 current_page_has_footnote_separator: false,
++                footnote_placement: Default::default(),
++                right_column_footnote_carry: (0.0, true, false),
++                merged_footnote_floors: Vec::new(),
++                merged_footnote_floor: 0.0,
++                merged_true_footnote_height: 0.0,
+                 footnote_separator_overhead,
+                 footnote_between_notes_margin,
+                 footnote_safety_margin,
+@@ -511,6 +516,7 @@
+         self.data.visible_float_exclusions.clear();
+         if self.data.current_column + 1 < self.data.col_count {
+             self.data.current_column += 1;
++            self.enter_next_column_footnotes();
+             // Task #321: col 0 상단의 body-wide TopAndBottom 표/도형이 차지한 높이를
+             // current_height의 시작값으로 사용 (가용 공간만 줄임, zone_y_offset은 건드리지 않음).
+             // layout은 body_wide_reserved로 별도 처리하므로 여기서 zone_y_offset에
+@@ -655,11 +661,13 @@
+         self.data.page_has_page_abs_top_table = false;
+         self.data.is_first_footnote_on_page = true;
+         self.data.current_page_has_footnote_separator = false;
++        self.data.right_column_footnote_carry = (0.0, true, false);
+         self.data.current_zone_y_offset = 0.0;
+         self.data.current_zone_layout = None;
+         self.data.on_first_multicolumn_page = false;
+         self.data.visible_float_exclusions.clear();
+         self.reset_vpos_cursor();
++        self.apply_merged_footnote_floor();
+     }
+ 
+     pub(in crate::renderer::typeset) fn apply_visible_float_exclusions(

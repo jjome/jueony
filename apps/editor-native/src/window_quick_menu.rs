@@ -20,6 +20,8 @@ pub(super) enum QuickContext {
     TableCell,
     CellBlock,
     ReadOnlyView,
+    /// 개체 선택's box holds drawing objects or pictures.
+    Objects,
 }
 
 /// `None`은 구분선이다.
@@ -143,12 +145,18 @@ const READ_ONLY_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::Find, w!("찾기…\tCtrl+Q,F"))),
 ];
 
+const OBJECT_ITEMS: &[QuickItem] = &[
+    Some((MenuCommand::GroupObjects, w!("개체 묶기\tG"))),
+    Some((MenuCommand::UngroupObjects, w!("개체 풀기\tU"))),
+];
+
 pub(super) const fn quick_items(context: QuickContext) -> &'static [QuickItem] {
     match context {
         QuickContext::Body => BODY_ITEMS,
         QuickContext::TableCell => CELL_ITEMS,
         QuickContext::CellBlock => BLOCK_ITEMS,
         QuickContext::ReadOnlyView => READ_ONLY_ITEMS,
+        QuickContext::Objects => OBJECT_ITEMS,
     }
 }
 
@@ -229,8 +237,8 @@ impl WindowState {
         if facts.read_only_view {
             Some(QuickContext::ReadOnlyView)
         } else if facts.object_selected {
-            // 개체는 수식·그림·글상자 메뉴가 맡는다.
-            None
+            // 개체 선택으로 고른 개체는 묶기·풀기 메뉴, 하나만 누른 개체는 수식·그림·글상자 메뉴가 맡는다.
+            (preview.has_box_selection() && preview.boxed_table().is_none()).then_some(QuickContext::Objects)
         } else if facts.cell_block {
             Some(QuickContext::CellBlock)
         } else if facts.table_cell {
@@ -576,6 +584,8 @@ impl WindowState {
         MenuCommand::AddFootnote.set_available(popup.0, insertion);
         MenuCommand::AddEndnote.set_available(popup.0, insertion);
         MenuCommand::ApplyBodyFormat.set_available(popup.0, facts.editable && preview.review_format_copy().is_ok());
+        MenuCommand::GroupObjects.set_available(popup.0, facts.editable && preview.boxed_object_count() >= 2);
+        MenuCommand::UngroupObjects.set_available(popup.0, facts.editable && preview.boxed_group().is_some());
         if context == QuickContext::CellBlock {
             // 셀 블록의 복사는 표 전체 선택에서만 클립보드에 쓴다.
             MenuCommand::Copy.set_available(popup.0, preview.selected_whole_table_for_copy().is_some());
@@ -638,7 +648,7 @@ mod item_tests {
 
     #[test]
     fn n019_quick_menus_list_installed_commands_once_per_context() {
-        for context in [QuickContext::Body, QuickContext::TableCell, QuickContext::CellBlock, QuickContext::ReadOnlyView] {
+        for context in [QuickContext::Body, QuickContext::TableCell, QuickContext::CellBlock, QuickContext::ReadOnlyView, QuickContext::Objects] {
             let items = quick_items(context);
             let mut seen = HashSet::new();
             assert!(items.first().is_some_and(Option::is_some) && items.last().is_some_and(Option::is_some));

@@ -1,0 +1,308 @@
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -2192,6 +2192,20 @@
+         section_idx: usize,
+         targets: &[(usize, usize)],
+     ) -> Result<String, HwpError> {
++        self.group_shapes_placed_native(section_idx, targets, None)
++    }
++
++    /// [Jueony] `group_shapes_native` with the places worked out by the caller from the laid-out
++    /// page: `placement` is the group's (horizontal, vertical) offset in the first target's
++    /// references and alignment, and each target's left top inside the group, in target order.
++    /// Without it the stored offsets are compared, which holds only for objects sharing their
++    /// references and anchor.
++    pub fn group_shapes_placed_native(
++        &mut self,
++        section_idx: usize,
++        targets: &[(usize, usize)],
++        placement: Option<(i32, i32, &[(i32, i32)])>,
++    ) -> Result<String, HwpError> {
+         use crate::model::control::Control;
+         use crate::model::shape::*;
+ 
+@@ -2263,15 +2277,80 @@
+             children.push(shape_obj);
+         }
+ 
+-        let group_w = (group_max_x - group_min_x).max(1) as u32;
+-        let group_h = (group_max_y - group_min_y).max(1) as u32;
++        // [Jueony] 자식의 그룹 안 자리: 호출자가 쪽에서 잰 자리, 없으면 저장된 오프셋의 차이.
++        let local: Vec<(i32, i32)> = match placement {
++            Some((_, _, places)) => {
++                if places.len() != children.len() {
++                    return Err(HwpError::RenderError("묶을 개체와 자리 수가 다릅니다".to_string()));
++                }
++                places.iter().map(|&(x, y)| (x.max(0), y.max(0))).collect()
++            }
++            None => children
++                .iter()
++                .map(|child| {
++                    (
++                        (child.common().horizontal_offset as i32 - group_min_x).max(0),
++                        (child.common().vertical_offset as i32 - group_min_y).max(0),
++                    )
++                })
++                .collect(),
++        };
++        let group_w = children
++            .iter()
++            .zip(&local)
++            .map(|(child, at)| at.0 + child.common().width as i32)
++            .max()
++            .unwrap_or(1)
++            .max(1) as u32;
++        let group_h = children
++            .iter()
++            .zip(&local)
++            .map(|(child, at)| at.1 + child.common().height as i32)
++            .max()
++            .unwrap_or(1)
++            .max(1) as u32;
++        let (group_min_x, group_min_y) = match placement {
++            Some((x, y, _)) => (x, y),
++            None => (group_min_x, group_min_y),
++        };
++        let _ = (group_max_x, group_max_y);
+         let fc = first_common.unwrap();
++        // [Jueony] 한글 2024 실측(12-14): 묶음은 고른 개체 가운데 가장 위의 z 순서를 이어받고,
++        // 자식은 그려지던 순서(z 순서, 같으면 문서 순서)대로 담긴다. 본문과의 배치가 모두
++        // 같으면 그대로, 다르면 새 그리기 개체의 기본값(글 앞으로)이 된다. 바깥 여백은 0이고,
++        // 자식의 캡션은 없어진다(도움말 "캡션과 묶기").
++        let top_z_order = children.iter().map(|child| child.common().z_order).max().unwrap_or(0);
++        let same_wrap = children.iter().all(|child| child.common().text_wrap == fc.text_wrap);
++        let group_wrap = if same_wrap { fc.text_wrap } else { TextWrap::InFrontOfText };
++        let mut paint: Vec<usize> = (0..children.len()).collect();
++        paint.sort_by_key(|&index| (children[index].common().z_order, index));
++        let mut slots: Vec<Option<ShapeObject>> = children.into_iter().map(Some).collect();
++        let mut children: Vec<ShapeObject> = paint.iter().filter_map(|&index| slots[index].take()).collect();
++        let local: Vec<(i32, i32)> = paint.iter().map(|&index| local[index]).collect();
++        for child in &mut children {
++            match child {
++                ShapeObject::Line(s) => s.drawing.caption = None,
++                ShapeObject::Rectangle(s) => s.drawing.caption = None,
++                ShapeObject::Ellipse(s) => s.drawing.caption = None,
++                ShapeObject::Arc(s) => s.drawing.caption = None,
++                ShapeObject::Polygon(s) => s.drawing.caption = None,
++                ShapeObject::Curve(s) => s.drawing.caption = None,
++                ShapeObject::Group(g) => g.caption = None,
++                ShapeObject::Picture(p) => p.caption = None,
++                ShapeObject::Chart(c) => c.caption = None,
++                ShapeObject::Ole(o) => o.caption = None,
++            }
++            // 묶음을 다시 묶으면 그 안의 개체는 한 단계 깊어진다(행렬 쌍도 하나 늘어난다).
++            if let ShapeObject::Group(g) = child {
++                Self::deepen_group_children(&mut g.children);
++            }
++        }
+ 
+         // 2) 자식 개체의 offset/render 좌표를 그룹 로컬 좌표로 변환
+-        for child in &mut children {
++        for (child, &(at_x, at_y)) in children.iter_mut().zip(&local) {
+             // 그룹 내 로컬 좌표 계산
+-            let new_horz = ((child.common().horizontal_offset as i32 - group_min_x).max(0)) as u32;
+-            let new_vert = ((child.common().vertical_offset as i32 - group_min_y).max(0)) as u32;
++            let new_horz = at_x as u32;
++            let new_vert = at_y as u32;
+             child.common_mut().horizontal_offset = new_horz;
+             child.common_mut().vertical_offset = new_vert;
+ 
+@@ -2300,10 +2379,15 @@
+             sa.render_sy = 1.0;
+             sa.render_b = 0.0;
+             sa.render_c = 0.0;
++            // [Jueony] 한글처럼 이동 행렬에 그룹 안 자리를 담고(크기·회전 쌍은 묶음 깊이 + 1개),
++            // HWP 와 HWPX 가 같은 행렬을 쓰게 바이트로 세워 둔다.
++            sa.raw_rendering = crate::serializer::control::generated_rendering_bytes(sa);
+         }
+ 
+         // 3) GroupShape 조립
+-        let new_z_order = self.max_shape_z_order_in_section(section_idx) + 1;
++        let new_z_order = top_z_order;
++        // [Jueony] 한글처럼 새 묶음에도 문서 안에서 겹치지 않는 인스턴스 ID 를 준다.
++        let group_instance_id = crate::model::identity::next_instance_id(&self.document).unwrap_or(0);
+         let group = GroupShape {
+             common: CommonObjAttr {
+                 ctrl_id: 0x24636f6e, // '$con' — 그룹 컨테이너
+@@ -2313,13 +2397,14 @@
+                 width: group_w,
+                 height: group_h,
+                 z_order: new_z_order,
+-                margin: fc.margin.clone(),
++                margin: Default::default(),
+                 treat_as_char: fc.treat_as_char,
+                 vert_rel_to: fc.vert_rel_to,
+                 vert_align: fc.vert_align,
+                 horz_rel_to: fc.horz_rel_to,
+                 horz_align: fc.horz_align,
+-                text_wrap: fc.text_wrap,
++                text_wrap: group_wrap,
++                instance_id: group_instance_id,
+                 description: "묶음 개체입니다.".to_string(),
+                 ..Default::default()
+             },
+@@ -2332,6 +2417,8 @@
+                 current_height: group_h,
+                 local_file_version: 1,
+                 flip: 0x00080000,
++                // [Jueony] 한글이 HWPX 에 rotateimage="1" 로 쓰는 묶음 회전 성질(HWP flip 19번 비트).
++                rotate_image: true,
+                 rotation_center: crate::model::Point {
+                     x: (group_w / 2) as i32,
+                     y: (group_h / 2) as i32,
+@@ -2469,6 +2556,52 @@
+             insert_pi, insert_ci
+         )))
+     }
++    /// [Jueony] 묶음 안의 개체를 한 단계 깊게(풀 때는 얕게) 한다: 묶음 깊이와, 저장된
++    /// 렌더링 행렬의 크기·회전 쌍 개수(깊이 + 1)를 함께 맞춘다.
++    fn adjust_group_depth(children: &mut [crate::model::shape::ShapeObject], deeper: bool) {
++        use crate::model::shape::ShapeObject;
++        for child in children.iter_mut() {
++            let sa = match child {
++                ShapeObject::Line(s) => &mut s.drawing.shape_attr,
++                ShapeObject::Rectangle(s) => &mut s.drawing.shape_attr,
++                ShapeObject::Ellipse(s) => &mut s.drawing.shape_attr,
++                ShapeObject::Arc(s) => &mut s.drawing.shape_attr,
++                ShapeObject::Polygon(s) => &mut s.drawing.shape_attr,
++                ShapeObject::Curve(s) => &mut s.drawing.shape_attr,
++                ShapeObject::Group(g) => &mut g.shape_attr,
++                ShapeObject::Picture(p) => &mut p.shape_attr,
++                ShapeObject::Chart(c) => &mut c.drawing.shape_attr,
++                ShapeObject::Ole(o) => &mut o.drawing.shape_attr,
++            };
++            if !deeper && sa.group_level <= 1 {
++                continue;
++            }
++            sa.group_level = if deeper { sa.group_level + 1 } else { sa.group_level - 1 };
++            let raw = &mut sa.raw_rendering;
++            if raw.len() >= 2 + 48 + 96 {
++                let count = u16::from_le_bytes([raw[0], raw[1]]);
++                if deeper {
++                    raw[..2].copy_from_slice(&(count + 1).to_le_bytes());
++                    for _ in 0..2 {
++                        for value in [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
++                            raw.extend_from_slice(&value.to_le_bytes());
++                        }
++                    }
++                } else if count > 1 && raw.len() >= 2 + 48 + 96 * count as usize {
++                    raw[..2].copy_from_slice(&(count - 1).to_le_bytes());
++                    raw.truncate(2 + 48 + 96 * (count as usize - 1));
++                }
++            }
++            if let ShapeObject::Group(g) = child {
++                Self::adjust_group_depth(&mut g.children, deeper);
++            }
++        }
++    }
++
++    fn deepen_group_children(children: &mut [crate::model::shape::ShapeObject]) {
++        Self::adjust_group_depth(children, true);
++    }
++
+     /// GroupShape를 풀어 자식 개체들을 개별 Shape/Picture로 복원한다.
+     /// 스펙: 한 단계만 풀기 (중첩 그룹은 유지), 자식 cnt 1 감소
+     pub fn ungroup_shape_native(
+@@ -2550,9 +2683,17 @@
+             1.0
+         };
+ 
++        // [Jueony] 한글 2024 실측(12-14): 풀린 자식은 묶음의 z 순서 자리에서 담긴 순서대로
++        // 쌓인다(첫 자식이 맨 아래). 묶음보다 위에 있던 개체는 그만큼 위로 밀린다.
++        let group_z = group_shape.common.z_order;
++        let child_count = group_shape.children.len() as i32;
+         // 자식들을 개별 컨트롤로 복원
+         let mut insert_idx = control_idx;
+         for mut child in group_shape.children {
++            child.common_mut().z_order = group_z + (insert_idx - control_idx) as i32;
++            if let ShapeObject::Group(g) = &mut child {
++                Self::adjust_group_depth(&mut g.children, false);
++            }
+             // 파일에서 로드한 그룹 자식은 common이 기본값(0) → shape_attr에서 복원
+             {
+                 let sa = child.shape_attr();
+@@ -2577,11 +2718,27 @@
+             // 자식의 로컬 좌표를 글로벌 좌표로 변환 (그룹 스케일 적용)
+             {
+                 let c = child.common_mut();
+-                c.horizontal_offset =
+-                    (group_x + (c.horizontal_offset as f64 * group_sx) as i32) as u32;
+-                c.vertical_offset = (group_y + (c.vertical_offset as f64 * group_sy) as i32) as u32;
++                // [Jueony] 묶음의 정렬이 오른쪽·가운데(아래·가운데)이면 오프셋은 그 가장자리
++                // (가운데)에서 잰 것이므로, 자식도 같은 정렬에서 같은 자리가 되게 옮긴다.
++                let local_x = (c.horizontal_offset as f64 * group_sx) as i32;
++                let local_y = (c.vertical_offset as f64 * group_sy) as i32;
+                 c.width = ((c.width as f64 * group_sx).round().max(1.0)) as u32;
+                 c.height = ((c.height as f64 * group_sy).round().max(1.0)) as u32;
++                let (group_w, group_h) = (
++                    group_shape.common.width as i32,
++                    group_shape.common.height as i32,
++                );
++                let (child_w, child_h) = (c.width as i32, c.height as i32);
++                c.horizontal_offset = match group_shape.common.horz_align {
++                    HorzAlign::Right | HorzAlign::Outside => group_x + (group_w - local_x - child_w),
++                    HorzAlign::Center => group_x + (local_x + child_w / 2 - group_w / 2),
++                    _ => group_x + local_x,
++                } as u32;
++                c.vertical_offset = match group_shape.common.vert_align {
++                    VertAlign::Bottom | VertAlign::Outside => group_y + (group_h - local_y - child_h),
++                    VertAlign::Center => group_y + (local_y + child_h / 2 - group_h / 2),
++                    _ => group_y + local_y,
++                } as u32;
+                 c.vert_rel_to = group_shape.common.vert_rel_to;
+                 c.vert_align = group_shape.common.vert_align;
+                 c.horz_rel_to = group_shape.common.horz_rel_to;
+@@ -2658,6 +2815,26 @@
+             }
+         }
+ 
++        // [Jueony] 묶음 위에 있던 개체를 풀린 자식 수만큼 위로 민다.
++        if child_count > 1 {
++            for (pi, para) in self.document.sections[section_idx].paragraphs.iter_mut().enumerate() {
++                for (ci, ctrl) in para.controls.iter_mut().enumerate() {
++                    if pi == para_idx && ci >= control_idx && ci < control_idx + child_count as usize {
++                        continue;
++                    }
++                    let common = match ctrl {
++                        Control::Shape(s) => s.common_mut(),
++                        Control::Picture(p) => &mut p.common,
++                        Control::Table(t) => &mut t.common,
++                        _ => continue,
++                    };
++                    if common.z_order > group_z {
++                        common.z_order += child_count - 1;
++                    }
++                }
++            }
++        }
++
+         // 리플로우 + 페이지네이션
+         self.document.sections[section_idx].raw_stream = None;
+         self.recompose_section(section_idx);
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -2598,7 +2598,21 @@
+     // Rendering 정보 (원본이 있으면 복원, 없으면 적절한 행렬 생성)
+     if !attr.raw_rendering.is_empty() {
+         w.write_bytes(&attr.raw_rendering).unwrap();
+-    } else if attr.rotation_angle.rem_euclid(360) != 0 {
++    } else {
++        write_rendering_without_raw(w, attr);
++    }
++}
++
++/// [Jueony] 저장된 렌더링 정보가 없는 개체의 렌더링 행렬 바이트(개수 + 이동 + 크기·회전 쌍).
++/// HWP 직렬화와 같은 규칙이라, 묶기처럼 엔진이 새로 세운 행렬을 HWPX 에도 같게 쓸 수 있다.
++pub(crate) fn generated_rendering_bytes(attr: &ShapeComponentAttr) -> Vec<u8> {
++    let mut w = ByteWriter::new();
++    write_rendering_without_raw(&mut w, attr);
++    w.into_bytes()
++}
++
++fn write_rendering_without_raw(w: &mut ByteWriter, attr: &ShapeComponentAttr) {
++    if attr.rotation_angle.rem_euclid(360) != 0 {
+         write_generated_rendering_matrix(w, attr);
+     } else if has_explicit_rendering_matrix(attr) {
+         write_parsed_rendering_matrix(w, attr);

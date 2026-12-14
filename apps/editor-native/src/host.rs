@@ -1443,6 +1443,26 @@ impl Host {
         self.editing.delete_body_objects(doc, version, objects)
     }
 
+    pub(crate) fn group_body_objects(
+        &mut self, version: DocumentVersion, objects: &[BodyObjectAddress],
+    ) -> Result<(DocumentVersion, BodyObjectAddress), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.group_body_objects(doc, version, objects)
+    }
+
+    pub(crate) fn ungroup_body_object(
+        &mut self, version: DocumentVersion, object: BodyObjectAddress,
+    ) -> Result<(DocumentVersion, Vec<BodyObjectAddress>), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.ungroup_body_object(doc, version, object)
+    }
+
+    pub(crate) fn page_drawing_objects(&self, version: DocumentVersion, page: u32) -> Vec<(BodyObjectAddress, crate::PageRect, bool)> {
+        self.current_document(version).ok()
+            .map(|document| self.engine().page_drawing_objects(document.document(), page))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn set_object_lock(
         &mut self, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,
     ) -> Result<DocumentVersion, DocumentError> {

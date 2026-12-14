@@ -127,6 +127,7 @@ mod body_line_range;
 mod ruby;
 mod modify_target;
 mod note_shape;
+mod object_group;
 
 use ::rhwp::model::{
     control::Control,

@@ -321,6 +321,16 @@ impl WindowState {
             MenuCommand::ConvertKana => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Kana),
             MenuCommand::ConvertToHangul => self.convert_body_to_hangul(hwnd),
             MenuCommand::SelectObjectMode => self.toggle_object_box_mode(hwnd),
+            MenuCommand::GroupObjects | MenuCommand::UngroupObjects => {
+                let group = command == MenuCommand::GroupObjects;
+                if !self.group_boxed_objects(hwnd, group) {
+                    self.set_notice(hwnd, if group {
+                        "묶을 개체를 개체 선택이나 Shift+클릭으로 둘 이상 고르세요."
+                    } else {
+                        "풀 묶음 개체를 개체 선택으로 고르세요."
+                    });
+                }
+            }
             MenuCommand::ProtectObject => self.protect_body_object(hwnd),
             MenuCommand::ReleaseProtectedObjects => self.release_body_objects(hwnd),
             MenuCommand::ConvertHanja => self.convert_body_hanja(hwnd),

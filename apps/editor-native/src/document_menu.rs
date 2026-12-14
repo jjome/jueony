@@ -689,6 +689,9 @@ pub(crate) enum MenuCommand {
     CompatibleDocument = 2733,
     /// 각주/미주 모양 (입력 > 주석): Hangul 2024's 주석 모양 dialog for the caret section.
     NoteShape = 2734,
+    /// 개체 묶기 (G) and 개체 풀기 (U) on 개체 선택's chosen objects.
+    GroupObjects = 2662,
+    UngroupObjects = 2663,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -999,6 +1002,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SelectObjectMode, w!("개체 선택(&C)")),
         (MenuCommand::ProtectObject, w!("개체 보호하기(&K)")),
         (MenuCommand::ReleaseProtectedObjects, w!("모든 보호 개체 해제하기(&C)")),
+        (MenuCommand::GroupObjects, w!("개체 묶기(&G)\tG")),
+        (MenuCommand::UngroupObjects, w!("개체 풀기(&U)\tU")),
         (MenuCommand::ConvertHanja, w!("한자로 바꾸기...	F9")),
         (MenuCommand::RegisterHanjaWord, w!("한자 단어 등록...\tCtrl+Alt+F9")),
         (MenuCommand::InputHanjaByRadical, w!("한자 부수/총획수로 입력...\tCtrl+F9")),

@@ -2681,6 +2681,25 @@ impl Document {
         self.inner.delete_body_objects(objects)
     }
 
+    /// 개체 묶기 (G): the floating drawing objects and pictures at `objects`, all on one page,
+    /// become one group at the first one's anchor, keeping their places and look, as one edit.
+    /// Returns the group's address.
+    pub fn group_body_objects(&mut self, objects: &[BodyObjectAddress]) -> Result<(AppliedEdit, BodyObjectAddress), EditDocumentError> {
+        self.inner.group_body_objects(objects)
+    }
+
+    /// 개체 풀기 (U): the group at `object` becomes its children again, one level, at the same
+    /// places, as one edit. Returns the children's addresses.
+    pub fn ungroup_body_object(&mut self, object: BodyObjectAddress) -> Result<(AppliedEdit, Vec<BodyObjectAddress>), EditDocumentError> {
+        self.inner.ungroup_body_object(object)
+    }
+
+    /// 개체 선택's drawing objects on `page`: body drawing objects, pictures and groups, with
+    /// their page bounds and whether each is a group.
+    pub fn page_drawing_objects(&self, page: u32) -> Vec<(BodyObjectAddress, Rect, bool)> {
+        self.inner.page_drawing_objects(page)
+    }
+
     /// How many body objects are 보호 (locked).
     pub fn locked_object_count(&self) -> usize {
         self.inner.locked_object_count()

@@ -58,7 +58,7 @@ pub(crate) fn page_box_objects(page: &DocumentPage) -> Vec<(BodyObjectAddress, P
     objects
 }
 
-fn union(a: PageRect, b: PageRect) -> PageRect {
+pub(crate) fn union(a: PageRect, b: PageRect) -> PageRect {
     let (left, top) = (a.x.min(b.x), a.y.min(b.y));
     let (right, bottom) = ((a.x + a.width).max(b.x + b.width), (a.y + a.height).max(b.y + b.height));
     PageRect { x: left, y: top, width: right - left, height: bottom - top }
@@ -81,7 +81,7 @@ impl Preview {
         let Some(page) = self.page() else { return 0 };
         let index = page.index;
         let area = (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1));
-        let chosen: Vec<(BodyObjectAddress, PageRect)> = page_box_objects(page).into_iter()
+        let chosen: Vec<(BodyObjectAddress, PageRect)> = self.box_page_objects().into_iter()
             .filter(|(_, bounds)| chosen_by_box(*bounds, area, partial)).collect();
         let Some(&(last, _)) = chosen.last() else { return 0 };
         let caret = TextPosition { paragraph: last.anchor, byte: 0 };

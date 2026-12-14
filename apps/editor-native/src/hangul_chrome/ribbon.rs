@@ -202,7 +202,7 @@ const EDIT: &[Item] = &[
     la(Icon::Table, "표", Split(M::InsertTable, TABLE)),
     la(Icon::Chart, "차트", Split(M::InsertChart, &[M::InsertChart])),
     Item::Sep,
-    la(Icon::SelectObject, "개체\n선택", Menu(&[M::SelectObjectMode, M::SelectAllBody])),
+    la(Icon::SelectObject, "개체\n선택", Menu(&[M::SelectObjectMode, M::SelectAllBody, M::GroupObjects, M::UngroupObjects])),
     la(Icon::ProtectObject, "개체\n보호", Menu(&[M::ProtectObject, M::ReleaseProtectedObjects])),
     Item::Sep,
     la(Icon::Find, "찾기", Split(M::Find, FIND)),

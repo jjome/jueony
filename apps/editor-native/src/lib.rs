@@ -3,7 +3,7 @@ pub mod mutation_lock_store;
 pub mod mutation_policy;
 pub mod memo_editing;
 pub use model::{ParagraphStyleBasics, ParagraphStyleDetails, ParagraphStyleOwners, ParagraphTabStop, ParagraphTabs};
-pub use model::{BodyRuby, FieldInputSpec, ModifyData, ModifyKind, ModifyTarget, NoteShape, PageNumberLocation, PageNumberPlacement};
+pub use model::{BodyRuby, CellFormula, FieldInputSpec, ModifyData, ModifyKind, ModifyTarget, NoteShape, PageNumberLocation, PageNumberPlacement};
 pub use model::{BodyOleObject, OleFrame, PageOleObject};
 pub use model::{DeepGroupTextHit, DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit, NestedGroupTextHit};
 pub use model::{DirectCellEndnoteAddress, DirectCellEndnoteText};
@@ -200,6 +200,18 @@ pub(crate) fn supports_nested_hangul_caption_text(text: &str) -> bool {
 /// Whether one body cell can be split into this many rows and columns.
 pub fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
     adapters::RhwpWrap::supports_body_cell_subdivision_dimensions(rows, columns)
+}
+
+/// Hangul 2024's 계산식 형식 list in its order (기본 형식, 정수형, 소수점 이하 한~네 자리), as each
+/// is stored without its thousands comma.
+pub fn formula_formats() -> &'static [&'static str] {
+    adapters::RhwpWrap::formula_formats()
+}
+
+/// Hangul 2024's 주소록 필드 선택하기 list (메일 머지 필드 넣기): each label and the field command
+/// Hangul stores for it.
+pub fn mail_merge_address_fields() -> Vec<(&'static str, String)> {
+    adapters::RhwpWrap::mail_merge_address_fields()
 }
 
 pub use model::{

@@ -591,9 +591,9 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         "편집 메뉴 / 셀 빠른 메뉴", C::TableCell, V::Partial, "계산 창에서 합계·평균·곱을 고른다. Ctrl+Shift+S는 새 이름 저장에 쓴다."),
     mapped(166, A::Table, "쉬운 계산식", "", X::Table, &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues],
         "편집 메뉴 / 셀 빠른 메뉴", C::TableCell, V::Partial, "계산 창과 수식 채우기로 실행한다."),
-    mapped(167, A::Table, "계산식", "Ctrl+N,F", X::Table, &[M::CalculateTableCell, M::EditStoredTableFormula, M::FillTableFormulas],
+    mapped(167, A::Table, "계산식", "Ctrl+N,F", X::Table, &[M::TableFormula, M::CalculateTableCell, M::EditStoredTableFormula, M::FillTableFormulas],
         "Ctrl+N,F / 편집 메뉴 / 셀 빠른 메뉴", C::TableCell, V::Partial,
-        "Ctrl+N,F는 수식 채우기 창을 연다. 한 셀의 계산식은 계산 창과 저장 수식 편집으로 넣고 고친다."),
+        "Ctrl+N,F와 표 > 계산식은 한글과 같은 계산식 창(계산식·함수·쉬운 범위·형식·세 자리마다 쉼표, 설정)을 열어 캐럿 자리에 넣고, 고치기도 그 창으로 고친다. 잘못된 계산식은 넣지 않는다."),
     mapped(168, A::Table, "자릿점", "", X::Cells, &[M::InsertThousandsSeparators, M::RemoveThousandsSeparators],
         "표 단추 / 입력 > 표 / 편집 메뉴", C::CellBlock, V::Full, ""),
     // 단축키

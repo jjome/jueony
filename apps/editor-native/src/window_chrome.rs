@@ -295,6 +295,7 @@ impl WindowState {
             MenuCommand::Undo => preview.history_menu_availability().0,
             MenuCommand::Redo => preview.history_menu_availability().1,
             MenuCommand::CalculateTableCell => preview.calculation_target().is_some(),
+            MenuCommand::TableFormula => preview.caret_cell_formula().is_some(),
             // Hangul's 자릿점 넣기·빼기 do nothing without an F5 cell block.
             MenuCommand::InsertThousandsSeparators | MenuCommand::RemoveThousandsSeparators => preview.thousands_separator_target().is_some(),
             // Hangul runs 글자 바꾸기 only on a block (한자로 바꾸기 works at the caret too).
@@ -1098,7 +1099,7 @@ impl WindowState {
         ];
         const INSERT: &[FileEntry] = &[
             Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve]), Sub("그림(&P)", &[M::InsertPng, M::ResizePicture, M::DeletePicture]),
-            Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::CalculateTableCell,
+            Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
                 M::InsertThousandsSeparators, M::RemoveThousandsSeparators]),
             Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
             Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject, M::EditOleObject, M::OleObjectProperties]),

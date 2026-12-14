@@ -144,6 +144,7 @@ impl WindowState {
             MenuCommand::FillTableFormulaValues => self.run_table_formula_fill(hwnd, window_table_calculation::FormulaFillOutput::PlainValue),
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::EditStoredTableFormula => self.run_stored_table_formula_edit(hwnd),
+            MenuCommand::TableFormula => self.run_table_formula(hwnd),
             MenuCommand::SaveHwpSumCopy => self.run_hwp_sum_copy(hwnd),
             MenuCommand::TableProperties => self.open_table_properties(hwnd, 0),
             MenuCommand::TableFlip => self.open_table_flip(hwnd),

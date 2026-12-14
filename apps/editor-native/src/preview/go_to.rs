@@ -537,6 +537,30 @@ impl Preview {
         Ok(text)
     }
 
+    /// Where 계산식 (표 > 계산식, Ctrl+N,F) works: the caret in a plain cell of a body table, not in
+    /// a cell view or a merged cell. Gives the cell's own 계산식, if it has one, which 고치기 opens.
+    pub(crate) fn caret_cell_formula(&self) -> Option<Option<jueony_editor_native::CellFormula>> {
+        let cell = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none())?;
+        self.editor.cell_formula(self.version, cell.caret.paragraph).ok()
+    }
+
+    /// 계산식's 설정: the caret cell's own 계산식 takes `formula` and the stored `format`, or a new one
+    /// goes in at the caret, keeping the cell's text, as one edit. The caret stays where it was.
+    pub(crate) fn set_caret_cell_formula(&mut self, formula: &str, format: &str) -> Result<(), DocumentError> {
+        let cell = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none()).ok_or(DocumentError::Unsupported)?;
+        let at = CellTextPosition { byte: self.active_byte(), ..cell.caret };
+        let version = self.editor.set_cell_formula(self.version, at, formula, format)?;
+        self.cancel_pending_input();
+        // A changed value may be shorter than before: the caret stays inside the cell's text.
+        let text = self.editor.cell_paragraph(version, at.paragraph).map(str::to_owned).unwrap_or_default();
+        let mut byte = at.byte.min(text.len());
+        while !text.is_char_boundary(byte) {
+            byte -= 1;
+        }
+        self.publish_cell_caret(version, CellTextPosition { byte, ..at });
+        Ok(())
+    }
+
     /// 문서 끼워 넣기 (Ctrl+O): the file's body, tables and pictures go in at the caret, which then
     /// follows them. The engine refuses what it cannot carry and the document stays as it was.
     pub(crate) fn can_insert_document(&self) -> bool {
@@ -714,6 +738,25 @@ mod mail_merge_tests {
         let shown = Preview::new_reviewed_document_copy(&merged, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
         let lines: Vec<String> = (0..8).filter_map(|index| shown.editor.paragraph(shown.version, Paragraph { section: 0, index }).ok().map(str::to_owned)).collect();
         assert!(lines.contains(&"김철수님께".to_owned()) && lines.contains(&"이영희님께".to_owned()), "{lines:?}");
+    }
+
+    /// A field from 주소록 필드 선택하기 shows its label and is filled by it, as Hangul's WAB field.
+    #[test]
+    fn an_address_book_field_goes_in_and_is_filled_by_its_label() {
+        let mut preview = Preview::new().unwrap();
+        for ch in "님께".chars() {
+            assert!(preview.insert_character(ch));
+        }
+        preview.caret.byte = 0;
+        let (label, command) = jueony_editor_native::mail_merge_address_fields()[1].clone();
+        assert_eq!((label, command.as_str()), ("성", "성\nSURNAME"));
+        assert_eq!(preview.insert_mail_merge_field(&command), Ok(()));
+        assert_eq!(preview.mail_merge_fields(), vec!["성".to_owned()]);
+        let text = preview.editor.paragraph(preview.version, Paragraph { section: 0, index: 0 }).unwrap().to_owned();
+        assert_eq!(text, "{{성}}님께");
+        let merged = preview.mail_merge(&[vec![("성".to_owned(), "김".to_owned())]], true).unwrap();
+        let shown = Preview::new_reviewed_document_copy(&merged, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
+        assert_eq!(shown.editor.paragraph(shown.version, Paragraph { section: 0, index: 0 }), Ok("김님께"));
     }
 
     #[test]
@@ -924,6 +967,42 @@ mod tests {
                 assert!(again.contains(&format!(">{hangul}<")), "{hangul} {text:?} through HWP");
             }
         }
+    }
+
+    /// 계산식's 설정 (Hangul 2024, 12-15): in a cell with text the field goes in at the caret
+    /// (`합계: 1,236.50원`), 고치기 then changes it in place, and each is one undo step.
+    #[test]
+    fn the_formula_window_puts_in_and_changes_a_cells_formula() {
+        use jueony_editor_native::DocumentFormat;
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 3 }, None).unwrap();
+        for (index, value) in ["1234.5", "2", "합계: 원"].iter().enumerate() {
+            if index > 0 {
+                preview.move_table_cell(false);
+            }
+            for character in value.chars() {
+                assert!(preview.insert_character(character));
+            }
+        }
+        preview.cell_focus.as_mut().unwrap().caret.byte = "합계: ".len();
+        assert_eq!(preview.caret_cell_formula(), Some(None), "a plain cell takes a new 계산식");
+        assert_eq!(preview.set_caret_cell_formula("=SUM(LEFT)", "%.2f,"), Ok(()));
+        let cell = preview.cell_focus.unwrap().caret.paragraph;
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("합계: 1,236.50원"));
+        let found = preview.caret_cell_formula().flatten().expect("the cell's 계산식");
+        assert_eq!((found.formula.as_str(), found.format.as_str(), found.value.as_str()), ("=SUM(LEFT)", "%.2f,", "1,236.50"));
+        assert!(saved_section(&preview).contains(">=SUM(LEFT)??%.2f,;;1,236.50<"));
+        // 고치기 from the cell's start.
+        preview.cell_focus.as_mut().unwrap().caret.byte = 0;
+        assert_eq!(preview.set_caret_cell_formula("=PRODUCT(LEFT)", "%g"), Ok(()));
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("합계: 2469원"));
+        let hwp = preview.editor.encode_document(preview.version, DocumentFormat::Hwp).unwrap();
+        let reopened = preview.editor.open_document(&hwp).unwrap();
+        assert!(section_xml(preview.editor.encode_document(reopened, DocumentFormat::Hwpx).unwrap()).contains(">=PRODUCT(LEFT)??%g;;2469<"));
+        assert!(preview.set_caret_cell_formula("=", "%g").is_err(), "nothing to calculate");
+        let undone = preview.editor.undo(preview.version).unwrap();
+        assert_eq!(preview.editor.cell_paragraph(undone, cell), Ok("합계: 1,236.50원"), "고치기 is one step");
     }
 
     /// The paragraphs of the first table's first cell as the Hangul comparison reads them: runs

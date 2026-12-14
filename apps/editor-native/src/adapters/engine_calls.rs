@@ -457,6 +457,18 @@ impl RhwpWrap {
     pub(crate) fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
         rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns)
     }
+
+    /// 계산식's 형식 list in Hangul's order, as each is stored without its thousands comma.
+    pub(crate) fn formula_formats() -> &'static [&'static str] {
+        &rhwp_wrap::FORMULA_FORMATS
+    }
+
+    /// 메일 머지 필드 넣기's 주소록 필드 선택하기 list: each label and the command Hangul stores for it.
+    pub(crate) fn mail_merge_address_fields() -> Vec<(&'static str, String)> {
+        rhwp_wrap::MAIL_MERGE_ADDRESS_FIELDS.iter()
+            .filter_map(|(label, _)| rhwp_wrap::mail_merge_address_command(label).map(|command| (*label, command)))
+            .collect()
+    }
 }
 
 #[cfg(windows)]

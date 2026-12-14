@@ -1,0 +1,111 @@
+diff --git a/src/document_core/queries/table_formula_field.rs b/src/document_core/queries/table_formula_field.rs
+--- a/src/document_core/queries/table_formula_field.rs
++++ b/src/document_core/queries/table_formula_field.rs
+@@ -154,10 +154,21 @@
+ fn valid_format(format: &str) -> bool {
+     matches!(
+         format.strip_suffix(',').unwrap_or(format),
+-        "%g" | "%.0f" | "%.1f" | "%.2f"
++        "%g" | "%.0f" | "%.1f" | "%.2f" | "%.3f" | "%.4f"
+     )
+ }
+ 
++/// `%.Nf` as Hangul 2024 shows it: a value exactly halfway rounds away from zero (정수형 1236.5 →
++/// 1237, measured 2026-12-15), where Rust's formatting would round it to even.
++fn fixed(n: f64, places: usize) -> String {
++    let scale = 10f64.powi(places as i32);
++    let scaled = n * scale;
++    if scaled.fract().abs() == 0.5 && scaled / scale == n {
++        return format!("{:.*}", places, (scaled.trunc() + scaled.signum()) / scale);
++    }
++    format!("{:.*}", places, n)
++}
++
+ fn display(n: f64, format: &str) -> Result<String, HwpError> {
+     let grouped = format.ends_with(',');
+     if !valid_format(format) || !n.is_finite() || n.abs() >= 1e15 {
+@@ -172,9 +183,12 @@
+             let text = text.trim_end_matches('0');
+             text.strip_suffix('.').unwrap_or(text).to_owned()
+         }
+-        "%.0f" => format!("{n:.0}"),
+-        "%.1f" => format!("{n:.1}"),
+-        "%.2f" => format!("{n:.2}"),
++        "%.0f" => fixed(n, 0),
++        "%.1f" => fixed(n, 1),
++        "%.2f" => fixed(n, 2),
++        // 계산식 창의 형식 "소수점 이하 세 자리"·"네 자리" (Hangul 2024, measured 2026-12-15).
++        "%.3f" => fixed(n, 3),
++        "%.4f" => fixed(n, 4),
+         _ => unreachable!(),
+     };
+     // A SUM of no values is -0.0 (Iterator::sum starts at -0.0 since Rust 1.83) and a small
+@@ -438,7 +452,8 @@
+         if cell.cell_protect() || cell.paragraphs.len() != 1 {
+             return Err(err("보호·복합 셀에 계산식을 쓸 수 없습니다."));
+         }
+-        let f = plain_field(&cell.paragraphs[0])?;
++        // 계산식 고치기 also changes a field among the cell's text (Hangul 2024, 2026-12-15).
++        let (f, _) = cell_formula(&cell.paragraphs[0])?;
+         if f.field_id != field_id || f.command != expected {
+             return Err(err("계산식 원문 또는 필드 ID가 변경되었습니다."));
+         }
+diff --git a/src/document_core/table_calc/evaluator.rs b/src/document_core/table_calc/evaluator.rs
+--- a/src/document_core/table_calc/evaluator.rs
++++ b/src/document_core/table_calc/evaluator.rs
+@@ -61,9 +61,11 @@
+             FormulaNode::FuncCall { name, args } => {
+                 let arity_ok = match name.as_str() {
+                     "SUM" | "AVG" | "AVERAGE" | "PRODUCT" | "COUNT" | "MIN" | "MAX" => !args.is_empty(),
+-                    "ABS" | "SQRT" | "EXP" | "LOG" | "LOG10" | "SIN" | "COS" | "TAN" |
+-                    "ASIN" | "ACOS" | "ATAN" | "RADIAN" | "SIGN" | "INT" | "CEILING" |
+-                    "FLOOR" | "ROUND" | "TRUNC" => args.len() == 1,
++                    "ABS" | "SQRT" | "EXP" | "LOG" | "LOG10" | "LN" | "SIN" | "COS" | "TAN" |
++                    "ASIN" | "ACOS" | "ATAN" | "RADIAN" | "DEGTORAD" | "RADTODEG" | "SIGN" | "INT" | "CEILING" |
++                    "FLOOR" | "TRUNC" => args.len() == 1,
++                    // 계산식 창의 ROUND(x,y): 자릿수를 주거나 주지 않는다.
++                    "ROUND" => matches!(args.len(), 1 | 2),
+                     "MOD" => args.len() == 2,
+                     "IF" => args.len() == 3,
+                     _ => false,
+@@ -308,7 +310,9 @@
+         "ABS" => unary_fn(args, ctx, get_cell, f64::abs),
+         "SQRT" => unary_fn(args, ctx, get_cell, f64::sqrt),
+         "EXP" => unary_fn(args, ctx, get_cell, f64::exp),
+-        "LOG" => unary_fn(args, ctx, get_cell, f64::ln),
++        // 한글 2024의 LOG는 상용로그(=LOG(100)이 2.0, 2026-12-15 측정), LN이 자연로그다.
++        "LOG" => unary_fn(args, ctx, get_cell, f64::log10),
++        "LN" => unary_fn(args, ctx, get_cell, f64::ln),
+         "LOG10" => unary_fn(args, ctx, get_cell, f64::log10),
+         "SIN" => unary_fn(args, ctx, get_cell, f64::sin),
+         "COS" => unary_fn(args, ctx, get_cell, f64::cos),
+@@ -316,7 +320,9 @@
+         "ASIN" => unary_fn(args, ctx, get_cell, f64::asin),
+         "ACOS" => unary_fn(args, ctx, get_cell, f64::acos),
+         "ATAN" => unary_fn(args, ctx, get_cell, f64::atan),
+-        "RADIAN" => unary_fn(args, ctx, get_cell, |d| d * std::f64::consts::PI / 180.0),
++        "RADIAN" | "DEGTORAD" => unary_fn(args, ctx, get_cell, |d| d * std::f64::consts::PI / 180.0),
++        // =RADTODEG(1)이 57.2958 (%.4f, 2026-12-15 측정).
++        "RADTODEG" => unary_fn(args, ctx, get_cell, |r| r * 180.0 / std::f64::consts::PI),
+         "SIGN" => unary_fn(args, ctx, get_cell, |v| {
+             if v > 0.0 {
+                 1.0
+@@ -329,6 +335,18 @@
+         "INT" => unary_fn(args, ctx, get_cell, |v| v.trunc()),
+         "CEILING" => unary_fn(args, ctx, get_cell, f64::ceil),
+         "FLOOR" => unary_fn(args, ctx, get_cell, f64::floor),
++        "ROUND" if args.len() == 2 => {
++            let value = eval_node(&args[0], ctx, get_cell)?;
++            let places = eval_node(&args[1], ctx, get_cell)?.trunc();
++            if !(-15.0..=15.0).contains(&places) {
++                return Err("ROUND 자릿수 범위를 확인하세요.".into());
++            }
++            // 한글 2024: ROUND(2.345,2)=2.35, ROUND(2.345,1)=2.3, ROUND(1234.5,-2)=1200 (2026-12-15).
++            // 2.345 * 100 is 234.49999999999997 in binary, so the half is nudged before rounding.
++            let scale = 10f64.powi(places as i32);
++            let scaled = value * scale;
++            Ok((scaled + scaled * 1e-12).round() / scale)
++        }
+         "ROUND" => unary_fn(args, ctx, get_cell, f64::round),
+         "TRUNC" => unary_fn(args, ctx, get_cell, f64::trunc),
+         "MOD" => {

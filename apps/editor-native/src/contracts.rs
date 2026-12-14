@@ -1657,6 +1657,20 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 계산식 (표 > 계산식, 고치기): the one calculation field of a cell paragraph, filling the cell
+    /// or among its text.
+    fn cell_formula(&self, _document: &Self::Document, _at: crate::CellParagraph) -> Option<crate::model::CellFormula> {
+        None
+    }
+
+    /// 계산식's 설정: the cell's own calculation field takes `formula` and the stored `format`, or a
+    /// new one goes in at `at` in a cell without one, keeping its text; the value is calculated.
+    fn set_cell_formula(
+        &self, _document: &mut Self::Document, _at: crate::CellTextPosition, _formula: &str, _format: &str,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 표 안에 표 만들기: a `rows` × `columns` table in the cell paragraph of `at`, split at the
     /// caret as Hangul does. Returns the cell paragraph whose only control is the new table.
     fn insert_table_in_cell(

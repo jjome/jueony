@@ -3365,6 +3365,25 @@ impl DocumentEngine for RhwpWrap {
         document.delete_body_objects(&objects).map(|applied| applied.changed).map_err(edit_error)
     }
 
+    fn group_body_objects(&self, document: &mut Document, objects: &[BodyObjectAddress]) -> Result<BodyObjectAddress, DocumentError> {
+        let objects: Vec<rhwp_wrap::BodyObjectAddress> = objects.iter().map(|owner| engine_body_object(*owner)).collect();
+        let (_, group) = document.group_body_objects(&objects).map_err(edit_error)?;
+        Ok(BodyObjectAddress { anchor: app_paragraph(group.anchor), control: group.control })
+    }
+
+    fn ungroup_body_object(&self, document: &mut Document, object: BodyObjectAddress) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        let (_, children) = document.ungroup_body_object(engine_body_object(object)).map_err(edit_error)?;
+        Ok(children.into_iter().map(|child| BodyObjectAddress { anchor: app_paragraph(child.anchor), control: child.control }).collect())
+    }
+
+    fn page_drawing_objects(&self, document: &Document, page: u32) -> Vec<(BodyObjectAddress, crate::PageRect, bool)> {
+        document.page_drawing_objects(page).into_iter()
+            .map(|(owner, bounds, group)| {
+                (BodyObjectAddress { anchor: app_paragraph(owner.anchor), control: owner.control }, page_rect(bounds), group)
+            })
+            .collect()
+    }
+
     fn set_object_lock(&self, document: &mut Document, object: Option<BodyObjectAddress>, locked: bool) -> Result<bool, DocumentError> {
         let object = object.map(|owner| (body_paragraph(owner.anchor), owner.control));
         document.apply(DocumentEdit::SetObjectLock { object, locked })

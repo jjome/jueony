@@ -123,6 +123,7 @@ mod cell_subdivision;
 pub(crate) mod table_projection;
 mod body_line_range;
 mod ruby;
+mod object_group;
 
 use ::rhwp::model::{
     control::Control,

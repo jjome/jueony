@@ -86,8 +86,8 @@ impl WindowState {
         if self.cell_view_active() {
             return;
         }
-        // A chosen table takes letters as its own keys, not as text.
-        if self.preview.try_borrow().is_ok_and(|preview| preview.boxed_table().is_some()) {
+        // A chosen table, or objects chosen by 개체 선택, take letters as their own keys, not as text.
+        if self.preview.try_borrow().is_ok_and(|preview| preview.boxed_table().is_some() || preview.has_box_selection()) {
             return;
         }
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
@@ -350,6 +350,19 @@ impl WindowState {
         // Delete on 개체 선택's box takes every chosen object.
         if key == VK_DELETE.0 && !control && !shift && self.delete_boxed_objects(hwnd) {
             return true;
+        }
+        // 개체 묶기 (G) and 개체 풀기 (U) on the chosen objects.
+        {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{VK_G, VK_U};
+            if (key == VK_G.0 || key == VK_U.0) && !control && !shift
+                && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
+                && self.preview.try_borrow().is_ok_and(|preview| preview.has_box_selection() && preview.boxed_table().is_none())
+            {
+                if state.0 & PREVIOUS_KEY_STATE == 0 {
+                    self.group_boxed_objects(hwnd, key == VK_G.0);
+                }
+                return true;
+            }
         }
         if key == VK_ESCAPE.0 && !control && !shift && !self.tsf_is_composing()
             && self.preview.try_borrow().is_ok_and(|preview| preview.has_ordered_object_selection())

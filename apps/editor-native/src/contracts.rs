@@ -1138,6 +1138,22 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 개체 묶기: the floating objects at `objects` become one group, as one edit; its address.
+    fn group_body_objects(&self, _document: &mut Self::Document, _objects: &[BodyObjectAddress]) -> Result<BodyObjectAddress, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 개체 풀기: the group at `object` becomes its children again, as one edit; their addresses.
+    fn ungroup_body_object(&self, _document: &mut Self::Document, _object: BodyObjectAddress) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 개체 선택's drawing objects on `page` (drawing objects, pictures and groups), with their
+    /// bounds and whether each is a group.
+    fn page_drawing_objects(&self, _document: &Self::Document, _page: u32) -> Vec<(BodyObjectAddress, crate::PageRect, bool)> {
+        Vec::new()
+    }
+
     /// 개체 보호하기 on one object, or with None (and `locked` false) every protected object.
     fn set_object_lock(&self, _document: &mut Self::Document, _object: Option<BodyObjectAddress>, _locked: bool) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)

@@ -1573,6 +1573,32 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 개체 묶기 as one undo step; the new version and the group's address.
+    pub(crate) fn group_body_objects(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, objects: &[BodyObjectAddress],
+    ) -> Result<(DocumentVersion, BodyObjectAddress), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let group = engine.group_body_objects(document, objects)?;
+            Ok((group, true))
+        })
+    }
+
+    /// 개체 풀기 as one undo step; the new version and the children's addresses.
+    pub(crate) fn ungroup_body_object(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: BodyObjectAddress,
+    ) -> Result<(DocumentVersion, Vec<BodyObjectAddress>), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let children = engine.ungroup_body_object(document, object)?;
+            Ok((children, true))
+        })
+    }
+
     pub(crate) fn set_object_lock(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,
     ) -> Result<DocumentVersion, DocumentError> {

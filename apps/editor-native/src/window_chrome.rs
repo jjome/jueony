@@ -299,6 +299,8 @@ impl WindowState {
             MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana | MenuCommand::ConvertToHangul => preview.character_conversion_span().is_some(),
             MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
+            MenuCommand::GroupObjects => preview.boxed_object_count() >= 2,
+            MenuCommand::UngroupObjects => preview.boxed_group().is_some(),
             MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
                 .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
             _ => true,

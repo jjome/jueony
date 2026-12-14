@@ -11,6 +11,10 @@ impl WindowState {
             return true;
         }
         self.cancel_text_drag(hwnd);
+        // Shift+클릭 adds a drawing object or picture to the chosen ones (Hangul's 개체 선택).
+        if input.0 & (MK_CONTROL | MK_SHIFT) == MK_SHIFT && self.toggle_boxed_object(hwnd, lparam) {
+            return true;
+        }
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
             preview.clear_wrapped_line_end();
             // A click on the page lets 개체 선택's box go.
@@ -422,6 +426,45 @@ impl WindowState {
     pub(super) fn follow_link(&self, hwnd: HWND, lparam: LPARAM) -> bool {
         let Some((x, y)) = self.page_point(hwnd, lparam) else { return false };
         self.follow_hyperlink(hwnd, x, y)
+    }
+
+    /// 개체 묶기 (G, `group`) or 개체 풀기 (U) on 개체 선택's box; false when nothing is boxed.
+    pub(super) fn group_boxed_objects(&self, hwnd: HWND, group: bool) -> bool {
+        if !self.preview.try_borrow().is_ok_and(|preview| preview.has_box_selection()) {
+            return false;
+        }
+        if !self.active_document_allows_cell_edit() || self.tsf_is_composing() {
+            self.set_notice(hwnd, "현재 문서의 개체를 묶거나 풀 수 없습니다.");
+            return true;
+        }
+        let result = {
+            let mut preview = self.preview.borrow_mut();
+            if group { preview.group_boxed_objects().map(|_| ()) } else { preview.ungroup_boxed_object().map(|_| ()) }
+        };
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) if group => self.set_notice(hwnd, "고른 개체를 묶을 수 없습니다. 같은 쪽에 떠 있는 그리기 개체·그림을 둘 이상 고르세요(표·수식·글자처럼 취급한 개체는 묶지 않습니다)."),
+            Err(_) => self.set_notice(hwnd, "풀 수 있는 묶음 개체를 하나만 고르세요."),
+        }
+        invalidate(hwnd);
+        true
+    }
+
+    /// Shift+클릭 on a drawing object or picture while objects are chosen: it joins them (or
+    /// leaves them); false when the click is not that.
+    pub(super) fn toggle_boxed_object(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return false;
+        }
+        let Some((x, y)) = self.page_point(hwnd, lparam) else { return false };
+        let toggled = self.preview.try_borrow_mut().is_ok_and(|mut preview| preview.toggle_boxed_object_at(x, y));
+        if toggled {
+            invalidate(hwnd);
+        }
+        toggled
     }
 
     /// Delete on 개체 선택's box: the chosen objects go together; false when nothing is boxed.

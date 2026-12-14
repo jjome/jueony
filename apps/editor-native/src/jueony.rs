@@ -1598,6 +1598,28 @@ impl Jueony {
         self.host.delete_body_objects(version, objects)
     }
 
+    /// 개체 묶기 (G): the floating drawing objects and pictures at `objects`, on one page, become
+    /// one group as one undo step; the new version and the group's address.
+    pub fn group_body_objects(
+        &mut self, version: DocumentVersion, objects: &[BodyObjectAddress],
+    ) -> Result<(DocumentVersion, BodyObjectAddress), DocumentError> {
+        self.host.group_body_objects(version, objects)
+    }
+
+    /// 개체 풀기 (U): the group at `object` becomes its children again as one undo step; the
+    /// new version and the children's addresses.
+    pub fn ungroup_body_object(
+        &mut self, version: DocumentVersion, object: BodyObjectAddress,
+    ) -> Result<(DocumentVersion, Vec<BodyObjectAddress>), DocumentError> {
+        self.host.ungroup_body_object(version, object)
+    }
+
+    /// 개체 선택's drawing objects on `page` (drawing objects, pictures and groups) with their
+    /// bounds and whether each is a group.
+    pub fn page_drawing_objects(&self, version: DocumentVersion, page: u32) -> Vec<(BodyObjectAddress, crate::PageRect, bool)> {
+        self.host.page_drawing_objects(version, page)
+    }
+
     /// 개체 보호하기 on one object, or with None (and `locked` false) 모든 보호 개체 해제하기.
     pub fn set_object_lock(
         &mut self, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,

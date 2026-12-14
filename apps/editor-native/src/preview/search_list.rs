@@ -208,38 +208,35 @@ impl Preview {
         (!word.is_empty()).then_some(word)
     }
 
-    /// 상호 참조 targets by kind (Hangul's order): 개요 headings at 5, 책갈피 at 6, the rest empty.
+    /// 상호 참조 targets by kind (Hangul's order: 표, 그림, 수식, 각주, 미주, 개요, 책갈피), each
+    /// with the page it is on and whether it stands above the caret.
     pub(crate) fn reference_targets(&self) -> Vec<Vec<crate::cross_reference_dialog::Target>> {
         use crate::cross_reference_dialog::Target;
         let caret = (self.caret.paragraph.section, self.caret.paragraph.index, self.caret.byte);
-        let target = |label: String, text: String, at: TextPosition| Target {
-            page: self.editor.caret_rect(self.version, at).map_or(1, |rect| rect.page_index + 1),
-            above: (at.paragraph.section, at.paragraph.index, at.byte) < caret,
-            label, text,
-        };
-        let mut headings = Vec::new();
-        for section in 0.. {
-            if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
-                break;
-            }
-            for index in 0.. {
-                let paragraph = Paragraph { section, index };
-                let Ok(text) = self.editor.paragraph(self.version, paragraph) else { break };
-                let Some(level) = self.editor.paragraph_outline(self.version, paragraph).ok().and_then(|outline| outline.level) else { continue };
-                if text.trim().is_empty() {
-                    continue;
-                }
-                let label = format!("{}{}", "  ".repeat(usize::from(level)), text.trim());
-                headings.push(target(label, text.trim().to_owned(), TextPosition { paragraph, byte: 0 }));
-            }
+        let mut all = vec![Vec::new(); crate::cross_reference_dialog::KINDS.len()];
+        for item in self.editor.cross_reference_targets(self.version).unwrap_or_default() {
+            let at = item.at;
+            let Some(list) = all.get_mut(usize::from(item.kind)) else { continue };
+            list.push(Target {
+                page: self.editor.caret_rect(self.version, at).map_or(1, |rect| rect.page_index + 1),
+                above: (at.paragraph.section, at.paragraph.index, at.byte) < caret,
+                target: item.target, label: item.label, number: item.number, text: item.text,
+            });
         }
-        let bookmarks = self.editor.body_bookmarks(self.version).unwrap_or_default().into_iter()
-            .map(|bookmark| target(bookmark.name.clone(), bookmark.name, bookmark.position))
-            .collect();
-        let mut all = vec![Vec::new(); 5];
-        all.push(headings);
-        all.push(bookmarks);
         all
+    }
+
+    /// 상호 참조's 넣기 at the caret, which then follows the reference's text.
+    pub(crate) fn insert_cross_reference(&mut self, reference: &crate::cross_reference_dialog::Reference) -> Result<(), DocumentError> {
+        if !self.can_insert_document() {
+            return Err(DocumentError::Unsupported);
+        }
+        let receipt = self.editor.insert_cross_reference(
+            self.version, self.caret, reference.kind, reference.content, &reference.target, &reference.shown,
+        )?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(())
     }
 
     /// 제목 차례 entries: each outline paragraph above `levels` (level, text, one-based page).
@@ -1860,5 +1857,55 @@ mod cell_conversion_tests {
         assert_eq!(preview.cell_conversion_span(), Some(CellConversionSpan::Block { table, first: (0, 0), last: (0, 1) }), "the block stays");
         preview.restore_history(false);
         assert_eq!(read(&preview), original);
+    }
+}
+
+#[cfg(test)]
+mod cross_reference_tests {
+    use super::*;
+
+    /// 상호 참조 in Hangul 2024's own file (12-15): the dialog's lists hold every kind with the
+    /// page and 위/아래 from the caret; 넣기 puts in a field showing the chosen content and 고치기
+    /// changes its kind, content and target, each as one undo step.
+    #[test]
+    fn cross_reference_goes_in_and_changes_kind_as_one_undo_each() {
+        use jueony_editor_native::{ModifyData, ModifyKind};
+        let mut preview = Preview::new().unwrap();
+        preview.version = preview.editor.open_document(
+            include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-cross-reference.hwpx"),
+        ).unwrap();
+        let last = (0..).map(|index| Paragraph { section: 0, index })
+            .take_while(|paragraph| preview.editor.paragraph(preview.version, *paragraph).is_ok()).last().unwrap();
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단"));
+        let end = TextPosition { paragraph: last, byte: "끝 문단".len() };
+        assert!(preview.place_body_caret(end));
+        let targets = preview.reference_targets();
+        let labels: Vec<Vec<&str>> = targets.iter().map(|list| list.iter().map(|item| item.label.as_str()).collect()).collect();
+        assert_eq!(labels, [
+            vec!["표 1 표글", "표 2"], vec!["그림 1 그림글"], vec!["수식 1 수식글"], vec!["1) 각주글"], vec!["1) 미주글"],
+            vec!["1.첫 제목"], vec!["갈피1"],
+        ]);
+        assert!(targets.iter().flatten().all(|item| item.above && item.page == 1), "all on page 1, above the caret");
+        // 넣기: the heading's 개요 번호.
+        let heading = &targets[5][0];
+        let reference = crate::cross_reference_dialog::Reference { kind: 5, content: 1, target: heading.target.clone(), shown: heading.number.clone() };
+        preview.insert_cross_reference(&reference).unwrap();
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단1."));
+        assert_eq!(preview.caret, TextPosition { paragraph: last, byte: "끝 문단1.".len() });
+        assert!(preview.place_body_caret(end));
+        let found = preview.modify_target().unwrap();
+        assert_eq!(found.kind, ModifyKind::CrossReference);
+        assert_eq!(preview.modify_data(found),
+            Some(ModifyData::CrossReference { kind: 5, content: 1, target: heading.target.clone(), shown: "1.".into() }));
+        // 고치기: to the table's caption.
+        let table = &targets[0][0];
+        let changed = ModifyData::CrossReference { kind: 0, content: 2, target: table.target.clone(), shown: table.text.clone() };
+        assert!(preview.set_modify_data(found, &changed).unwrap());
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단표 1 표글"));
+        assert_eq!(preview.modify_data(found), Some(changed));
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단1."));
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단"));
     }
 }

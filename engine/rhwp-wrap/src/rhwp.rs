@@ -127,6 +127,7 @@ mod body_line_range;
 mod ruby;
 mod modify_target;
 mod modify_data;
+pub(crate) mod cross_reference;
 mod note_shape;
 mod object_group;
 

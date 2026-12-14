@@ -1362,12 +1362,40 @@ pub enum ModifyData {
     MailMerge { name: String },
     /// 상호 참조 고치기 for a reference into this document, as Hangul 2024 writes its command
     /// `?대상;종류;내용;…`: the 참조 대상 종류 (0 표, 1 그림, 2 수식, 3 각주, 4 미주, 5 개요,
-    /// 6 책갈피), the 참조 내용 (0 쪽 번호, 1 번호 — a 책갈피's name, 2 내용, 3 위/아래), the target's
-    /// name and the text the reference shows. Only references to a 책갈피 can be changed.
+    /// 6 책갈피), the 참조 내용 (0 쪽 번호, 1 번호 — a 책갈피's name, 2 내용, 3 위/아래; a 각주
+    /// writes its 위/아래 as 2), the target (a 책갈피's name, or `#` and the instance ID of the
+    /// 표, 그림, 수식, 각주, 미주 or 개요 문단, as [`CrossReferenceTarget::target`] names it) and the
+    /// text the reference shows. 고치기 can change it to any kind, content and target.
     CrossReference { kind: u8, content: u8, target: String, shown: String },
     /// The 날짜/시간 window's 문자열로 넣기 on a 날짜/시간 코드: the code goes and `text` stays in its
     /// place as plain text (Hangul 2024, 12-14). Only [`Document::set_modify_data`] takes it.
     DateText { text: String },
+}
+
+/// One thing 상호 참조 can refer to, as Hangul 2024's 참조 대상 선택 lists it (12-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossReferenceTarget {
+    /// 참조 대상 종류: 0 표, 1 그림, 2 수식, 3 각주, 4 미주, 5 개요, 6 책갈피.
+    pub kind: u8,
+    /// What the command names: `#` and the instance ID, or a 책갈피's name. A target with no
+    /// ID yet is named by the one Jueony gives it when a reference to it goes in.
+    pub target: String,
+    /// The list row: the caption (`표 1 표글`, `표 2` without one), `1) 각주글`, `1.첫 제목` or
+    /// the 책갈피 name.
+    pub label: String,
+    /// What 번호 shows: `1`, a heading's `1.`, or a 책갈피's name.
+    pub number: String,
+    /// What 내용 shows: the caption, the heading's text, or a 책갈피's name.
+    pub text: String,
+    /// Where it sits in the body, for its page and 위/아래.
+    pub at: TextPosition,
+}
+
+/// 상호 참조's 참조 내용 codes for a 참조 대상 종류, in the order its dialog lists them (Hangul
+/// 2024, 12-15): 표·그림·수식·개요 쪽 번호, 번호, 내용, 위/아래; 각주 쪽 번호, 번호, 위/아래 (written
+/// as 2); 미주 쪽 번호, 번호; 책갈피 쪽 번호, 이름, 위/아래.
+pub fn cross_reference_contents(kind: u8) -> &'static [u8] {
+    rhwp::cross_reference::contents(kind)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2833,6 +2861,21 @@ impl Document {
     /// changed; an error leaves the document as it was.
     pub fn set_modify_data(&mut self, paragraph: BodyParagraph, control: usize, data: &ModifyData) -> Result<bool, EditDocumentError> {
         self.inner.set_modify_data(paragraph, control, data)
+    }
+
+    /// What 상호 참조 can refer to in the body, in Hangul's order of kinds and then document
+    /// order: captioned or not 표, 그림 and 수식, 각주, 미주, 개요 headings and 책갈피.
+    pub fn cross_reference_targets(&self) -> Vec<CrossReferenceTarget> {
+        self.inner.cross_reference_targets()
+    }
+
+    /// 상호 참조's 넣기: a reference to `target` (one of [`Document::cross_reference_targets`])
+    /// showing `content` as `shown`, written as Hangul 2024 writes it, at `at`. A target with
+    /// no ID yet gets the one it was listed with in the same edit. Returns the caret after it.
+    pub fn insert_cross_reference(
+        &mut self, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_cross_reference(at, kind, content, target, shown)
     }
 
     /// The 차례 표식 right after the caret `at` inside its paragraph (not at its start, where the

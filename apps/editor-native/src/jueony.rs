@@ -1799,6 +1799,20 @@ impl Jueony {
         self.host.set_modify_data(version, object, data)
     }
 
+    /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피, by kind
+    /// and then in document order.
+    pub fn cross_reference_targets(&self, version: DocumentVersion) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {
+        self.host.cross_reference_targets(version)
+    }
+
+    /// 상호 참조's 넣기: a reference to `target` of `kind` showing `content` (Hangul's codes) as
+    /// `shown`, at `at`, as one undo step; the caret follows it.
+    pub fn insert_cross_reference(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_cross_reference(version, at, kind, content, target, shown)
+    }
+
     /// The 차례 표식 right after the body caret inside its paragraph (`true`: 제목 차례 표시).
     pub fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
         self.host.contents_mark_at(version, at)

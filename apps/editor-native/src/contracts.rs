@@ -1205,6 +1205,19 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피.
+    fn cross_reference_targets(&self, _document: &Self::Document) -> Vec<crate::CrossReferenceTarget> {
+        Vec::new()
+    }
+
+    /// 상호 참조's 넣기: a reference to `target` of `kind` showing `content` as `shown` at `at`;
+    /// returns the caret after it.
+    fn insert_cross_reference(
+        &self, _document: &mut Self::Document, _at: TextPosition, _kind: u8, _content: u8, _target: &str, _shown: &str,
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The 차례 표식 right after the body caret `at` inside its paragraph (`true` for 제목 차례 표시).
     fn contents_mark_at(&self, _document: &Self::Document, _at: TextPosition) -> Option<bool> {
         None

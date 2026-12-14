@@ -18,6 +18,7 @@ use ::rhwp::model::control::{Control, Field, FieldType, Parameter};
 use ::rhwp::model::paragraph::{LineSeg, Paragraph};
 use ::rhwp::DocumentCore;
 
+use super::cross_reference::{give_id, Place};
 use super::field_input::{hangul_field, valid_field_input};
 use super::mail_merge::valid_field_name;
 use super::preservation::{copy_section_model, raw_section_can_rebuild};
@@ -48,18 +49,9 @@ fn valid(data: &ModifyData) -> bool {
         ModifyData::Field { field, .. } => !matches!(field, FieldInput::ClickHere { .. }) && valid_field_input(field),
         ModifyData::MailMerge { name } => valid_field_name(name) && name.trim() == name,
         ModifyData::DateText { text } => !text.is_empty() && plain(text, 256),
-        ModifyData::CrossReference { kind, content, target, shown } => {
-            *kind == BOOKMARK_REFERENCE && matches!(content, 0 | 1 | 3) && !target.trim().is_empty() && target.trim() == target
-                && plain(target, 100) && !target.contains([';', '?', '#']) && plain(shown, 256)
-        }
+        ModifyData::CrossReference { kind, content, target, shown } => super::cross_reference::valid(*kind, *content, target, shown),
     }
 }
-
-/// 상호 참조's 참조 대상 종류 for a 책갈피, in Hangul's command.
-const BOOKMARK_REFERENCE: u8 = 6;
-
-/// The 참조 내용 names Hangul 2024 writes in HWPX for each code of its command (12-14).
-const REFERENCE_CONTENTS: [&str; 4] = ["OBJECT_TYPE_PAGE", "OBJECT_TYPE_NUMBER", "OBJECT_TYPE_CONTENTS", "OBJECT_TYPE_UPDOWNPOS"];
 
 /// A reference's target, kind and content from its command `?대상;종류;내용;…`, for a target
 /// in this document.
@@ -140,12 +132,8 @@ fn rewrite_field(field: &mut Field, data: &ModifyData) -> Result<(), EditDocumen
             // What follows the content in Hangul's command stays.
             let tail: Vec<&str> = field.command.split(';').skip(3).collect();
             let tail = if tail.len() >= 2 { tail.join(";") } else { "0;0;".to_owned() };
-            field.command = format!("?{target};{kind};{content};{tail}");
-            let content_name = REFERENCE_CONTENTS[usize::from(*content)];
-            let values = [
-                ("Command", field.command.clone()), ("RefPath", format!("?{target};")),
-                ("RefType", "TARGET_BOOKMARK".to_owned()), ("RefContentType", content_name.to_owned()),
-            ];
+            field.command = super::cross_reference::command(*kind, *content, target, &tail);
+            let values = super::cross_reference::named_values(*kind, *content, target, &field.command);
             // HWP keeps the command alone; HWPX's parameters name the same.
             if !field.parameters.items.is_empty() {
                 for (key, wanted) in values {
@@ -303,7 +291,8 @@ fn shown_text(input: &FieldInput) -> &str {
 
 impl EngineDocument {
     /// A field's new command and the text it shows, as one edit.
-    fn set_field(&mut self, target: BodyParagraph, control: usize, data: &ModifyData) -> Result<bool, EditDocumentError> {
+    /// `give` names a 상호 참조 target without an ID yet and the ID it gets in the same edit.
+    fn set_field(&mut self, target: BodyParagraph, control: usize, data: &ModifyData, give: Option<(Place, u32)>) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let paragraph = body_paragraph(&self.core, target).ok_or(InvalidRange)?;
         let Some(Control::Field(field)) = paragraph.controls.get(control) else { return Err(InvalidRange) };
@@ -315,9 +304,11 @@ impl EngineDocument {
             ModifyData::CrossReference { shown, .. } => shown.clone(),
             _ => return Err(InvalidRange),
         };
-        let original = self.core.document().sections.get(target.section).ok_or(InvalidRange)?;
-        if !raw_section_can_rebuild(original, &copy_section_model(original)) {
-            return Err(UnsupportedContent);
+        for section in [Some(target.section), give.map(|(place, _)| place.section())].into_iter().flatten() {
+            let original = self.core.document().sections.get(section).ok_or(InvalidRange)?;
+            if !raw_section_can_rebuild(original, &copy_section_model(original)) {
+                return Err(UnsupportedContent);
+            }
         }
         // The engine finds a field by its ID; it must name this field alone.
         let found = self.core.collect_all_fields();
@@ -342,6 +333,10 @@ impl EngineDocument {
             field.properties = properties;
             rewrite_field(field, data)?;
             section.raw_stream = None;
+            if let Some((place, id)) = give {
+                give_id(&mut staged, place, id)?;
+                staged.sections.get_mut(place.section()).ok_or(EditFailed)?.raw_stream = None;
+            }
             core.set_document(staged);
             (read(core, target, control).as_ref() == Some(data)).then_some(()).ok_or(EditFailed)
         })?;
@@ -403,8 +398,13 @@ impl EngineDocument {
                 return Err(InvalidRange);
             }
         }
-        if matches!(data, ModifyData::Field { .. } | ModifyData::MailMerge { .. } | ModifyData::CrossReference { .. }) {
-            return self.set_field(target, control, data);
+        if let (ModifyData::CrossReference { kind: was, target: old, .. }, ModifyData::CrossReference { kind, target: new, .. }) = (&current, data) {
+            // A target that is not listed (a table in a cell, say) can keep its reference.
+            let give = self.reference_target_id(*kind, new, was == kind && old == new)?;
+            return self.set_field(target, control, data, give);
+        }
+        if matches!(data, ModifyData::Field { .. } | ModifyData::MailMerge { .. }) {
+            return self.set_field(target, control, data, None);
         }
         if let (ModifyData::Hyperlink { text: old_text, uri: old_uri }, ModifyData::Hyperlink { text, uri }) = (&current, data) {
             let Some(Control::Field(field)) = body_paragraph(&self.core, target).and_then(|paragraph| paragraph.controls.get(control)) else {

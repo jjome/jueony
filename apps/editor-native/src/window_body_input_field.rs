@@ -273,7 +273,8 @@ impl WindowState {
         }
     }
 
-    /// Hangul's 상호 참조: puts a reference to a heading or bookmark at the caret as text.
+    /// Hangul's 상호 참조: puts a reference field to a 표, 그림, 수식, 각주, 미주, 개요 heading or
+    /// 책갈피 at the caret, as one undo step.
     pub(super) fn insert_cross_reference(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -283,8 +284,15 @@ impl WindowState {
         let chosen = crate::cross_reference_dialog::choose_reference(hwnd, targets);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(text) = chosen else { return };
-        self.put_body_text(hwnd, &text);
+        let Some(reference) = chosen else { return };
+        let result = self.preview.borrow_mut().insert_cross_reference(&reference);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 상호 참조를 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),
+        }
     }
 
     /// Hangul's 제목 차례 > 차례 만들기: lists the outline paragraphs with their pages at the caret.
@@ -1039,14 +1047,10 @@ impl WindowState {
                 let existing = self.preview.borrow().mail_merge_fields();
                 crate::mail_merge_dialog::edit_field_name(hwnd, existing, name).map(|name| Data::MailMerge { name: name.trim().to_owned() })
             }
-            Data::CrossReference { kind: 6, content, target, .. } => {
+            Data::CrossReference { kind, content, target, .. } => {
                 let targets = self.preview.borrow().reference_targets();
-                crate::cross_reference_dialog::edit_reference(hwnd, targets, *content, target)
-                    .map(|edit| Data::CrossReference { kind: 6, content: edit.content, target: edit.target, shown: edit.shown })
-            }
-            Data::CrossReference { .. } => {
-                self.file_prompt.set(false);
-                return self.set_notice(hwnd, "Jueony는 책갈피를 참조하는 상호 참조만 고칠 수 있습니다.");
+                crate::cross_reference_dialog::edit_reference(hwnd, targets, *kind, *content, target)
+                    .map(|edit| Data::CrossReference { kind: edit.kind, content: edit.content, target: edit.target, shown: edit.shown })
             }
             Data::DateText { .. } => None,
         };

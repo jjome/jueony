@@ -150,6 +150,32 @@ impl WindowState {
         invalidate(hwnd);
     }
 
+    /// 파일 › 호환 문서 (Ctrl+N,D): the program the document keeps compatible with.
+    pub(super) fn open_compatible_document(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() { return; }
+        if self.preview.borrow().content_read_only() {
+            return self.set_notice(hwnd, "읽기 전용 문서는 호환 문서를 바꿀 수 없습니다.");
+        }
+        let Ok(current) = self.preview.borrow().compatible_program() else {
+            return self.set_notice(hwnd, "이 문서의 호환 문서 설정을 읽을 수 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let chosen = crate::compatible_document_dialog::show(hwnd, current);
+        self.file_prompt.set(false);
+        let Some(chosen) = chosen else { return };
+        match self.preview.borrow_mut().set_compatible_program(chosen) {
+            Ok(true) => {
+                self.refresh_file_view(hwnd);
+                self.set_notice(hwnd, format!(
+                    "호환 문서를 {}로 바꿨습니다. 저장하면 함께 저장됩니다.", crate::compatible_document_dialog::label(chosen),
+                ));
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "호환 문서를 바꿀 수 없습니다."),
+        }
+        invalidate(hwnd);
+    }
+
     /// 불러오기 of a text file: its lines as a new, unsaved document in a tab of its own.
     pub(super) fn open_text_document(&self, hwnd: HWND, path: &std::path::Path) {
         let bytes = match std::fs::read(path) {

@@ -58,6 +58,22 @@ impl Preview {
         Ok(())
     }
 
+    /// 호환 문서: the program the document keeps compatible with.
+    pub(crate) fn compatible_program(&self) -> Result<jueony_editor_native::CompatibleProgram, DocumentError> {
+        self.editor.compatible_program(self.version)
+    }
+
+    /// 호환 문서: chooses `program` as one undo step; true when it changed.
+    pub(crate) fn set_compatible_program(&mut self, program: jueony_editor_native::CompatibleProgram) -> Result<bool, DocumentError> {
+        let version = self.editor.set_compatible_program(self.version, program)?;
+        if version == self.version {
+            return Ok(false);
+        }
+        let caret = self.caret;
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(true)
+    }
+
     /// 인쇄's 연결된 문서 포함: the documents after this one, following each one's 문서 연결, as
     /// existing files (a relative link is read beside the document that names it). Stops at a
     /// missing or unreadable file, a repeat, or 32 documents.

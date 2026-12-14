@@ -1,0 +1,347 @@
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+new file mode 100644
+--- /dev/null
++++ b/src/model/compatible_document.rs
+@@ -0,0 +1,282 @@
++//! 호환 문서: the program a document keeps compatible with and its layout compatibility switches.
++//!
++//! HWP keeps them in DocInfo `HWPTAG_COMPATIBLE_DOCUMENT` (a u32 target) and
++//! `HWPTAG_LAYOUT_COMPATIBILITY` (five u32 bit words: 글자, 문단, 구역, 개체, 필드), which stay in
++//! `DocInfo::extra_records`. HWPX keeps them in `<hh:compatibleDocument targetProgram>` with one
++//! empty child of `<hh:layoutCompatibility>` per switch. The records are the model: the HWPX
++//! element is read into them and written from them.
++//!
++//! Measured in Hangul 2024 (13.0.0.711) by saving one document with each target of
++//! `HCompatibleDocument.TargetProgram` (0..=3) as HWP and HWPX: the targets and the switches it
++//! writes for each are `TARGET_NAMES` and `HANGUL_LAYOUT`; the bit of every switch name follows
++//! from those files. Word 0's bit 7 (set for MS Word) has no name in Hangul's HWPX.
++
++use crate::model::document::RawRecord;
++use crate::parser::tags;
++
++/// `targetProgram` of each HWP target code.
++pub const TARGET_NAMES: [&str; 4] = ["HWP201X", "HWP200X", "MS_WORD", "Hunmin"];
++
++/// The layout switches Hangul 2024 writes for each target code.
++pub const HANGUL_LAYOUT: [[u32; 5]; 4] = [
++    [0; 5],
++    [0x0000_020c, 0x0000_0700, 0x0000_0030, 0x0000_0013, 0x0000_0001],
++    [0x0000_01e3, 0x00cf_f8ff, 0x0000_004f, 0x0000_01ec, 0],
++    [0, 0x0031_0001, 0, 0x0000_0024, 0],
++];
++
++/// Layout switches by HWPX name: (name, word, bit), in the order Hangul writes them.
++pub const LAYOUT_ITEMS: &[(&str, usize, u32)] = &[
++    ("applyFontWeightToBold", 0, 0),
++    ("useInnerUnderline", 0, 1),
++    ("fixedUnderlineWidth", 0, 2),
++    ("doNotApplyStrikeoutWithUnderline", 0, 3),
++    ("useLowercaseStrikeout", 0, 5),
++    ("extendLineheightToOffset", 0, 6),
++    ("treatQuotationAsLatin", 0, 8),
++    ("doNotApplyDiacSymMarkOfNoneAndSix", 0, 9),
++    ("doNotAlignWhitespaceOnRight", 1, 0),
++    ("doNotAdjustWordInJustify", 1, 1),
++    ("baseCharUnitOnEAsian", 1, 2),
++    ("baseCharUnitOfIndentOnFirstChar", 1, 3),
++    ("adjustLineheightToFont", 1, 4),
++    ("adjustBaselineInFixedLinespacing", 1, 5),
++    ("applyPrevspacingBeneathObject", 1, 6),
++    ("applyNextspacingOfLastPara", 1, 7),
++    ("applyAtLeastToPercent100Pct", 1, 8),
++    ("doNotApplyAutoSpaceEAsianEng", 1, 9),
++    ("doNotApplyAutoSpaceEAsianNum", 1, 10),
++    ("adjustParaBorderfillToSpacing", 1, 11),
++    ("connectParaBorderfillOfEqualBorder", 1, 12),
++    ("adjustParaBorderOffsetWithBorder", 1, 13),
++    ("extendLineheightToParaBorderOffset", 1, 14),
++    ("applyParaBorderToOutside", 1, 15),
++    ("applyMinColumnWidthTo1mm", 1, 16),
++    ("applyTabPosBasedOnSegment", 1, 17),
++    ("breakTabOverLine", 1, 18),
++    ("adjustVertPosOfLine", 1, 19),
++    ("doNotApplyWhiteSpaceHeight", 1, 20),
++    ("doNotAlignLastPeriod", 1, 21),
++    ("doNotAlignLastForbidden", 1, 22),
++    ("adjustMarginFromAdjustLineheight", 1, 23),
++    ("baseLineSpacingOnLineGrid", 2, 0),
++    ("applyCharSpacingToCharGrid", 2, 1),
++    ("doNotApplyGridInHeaderFooter", 2, 2),
++    ("applyExtendHeaderFooterEachSection", 2, 3),
++    ("doNotApplyHeaderFooterAtNoSpace", 2, 4),
++    ("doNotApplyColSeparatorAtNoGap", 2, 5),
++    ("doNotApplyLinegridAtNoLinespacing", 2, 6),
++    ("doNotApplyImageEffect", 3, 0),
++    ("doNotApplyShapeComment", 3, 1),
++    ("doNotAdjustEmptyAnchorLine", 3, 2),
++    ("overlapBothAllowOverlap", 3, 3),
++    ("doNotApplyVertOffsetOfForward", 3, 4),
++    ("extendVertLimitToPageMargins", 3, 5),
++    ("doNotHoldAnchorOfTable", 3, 6),
++    ("doNotFormattingAtBeneathAnchor", 3, 7),
++    ("adjustBaselineOfObjectToBottom", 3, 8),
++    ("doNotApplyExtensionCharCompose", 4, 0),
++];
++
++const ELEMENT: &str = "<hh:compatibleDocument";
++const ELEMENT_END: &str = "</hh:compatibleDocument>";
++
++/// A document's 호환 문서 setting: the HWP target code and its five layout words.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct CompatibleDocument {
++    pub target: u32,
++    pub layout: [u32; 5],
++}
++
++/// The bits of each word that have an HWPX name.
++fn named_bits() -> [u32; 5] {
++    let mut mask = [0; 5];
++    for (_, word, bit) in LAYOUT_ITEMS {
++        mask[*word] |= 1 << bit;
++    }
++    mask
++}
++
++impl CompatibleDocument {
++    /// `target` with the switches Hangul 2024 gives it (none for an unknown target).
++    pub fn of_target(target: u32) -> Self {
++        let layout = HANGUL_LAYOUT.get(target as usize).copied().unwrap_or_default();
++        Self { target, layout }
++    }
++
++    /// The setting in HWP DocInfo records; `None` without a target record.
++    pub fn from_records(records: &[RawRecord]) -> Option<Self> {
++        let target = records.iter().find(|record| record.tag_id == tags::HWPTAG_COMPATIBLE_DOCUMENT)?;
++        let target = u32::from_le_bytes(target.data.get(..4)?.try_into().ok()?);
++        let mut layout = [0; 5];
++        if let Some(record) = records.iter().find(|record| record.tag_id == tags::HWPTAG_LAYOUT_COMPATIBILITY) {
++            for (word, bytes) in layout.iter_mut().zip(record.data.chunks_exact(4)) {
++                *word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
++            }
++        }
++        Some(Self { target, layout })
++    }
++
++    /// Writes the setting into `records`, replacing the two records or, without them, adding
++    /// them where Hangul puts them (before the track change record, else at the end).
++    pub fn write_records(&self, records: &mut Vec<RawRecord>) {
++        let target = self.target.to_le_bytes().to_vec();
++        let layout: Vec<u8> = self.layout.iter().flat_map(|word| word.to_le_bytes()).collect();
++        let target_at = records.iter().position(|record| record.tag_id == tags::HWPTAG_COMPATIBLE_DOCUMENT);
++        let at = match target_at {
++            Some(at) => {
++                records[at].data = target;
++                at
++            }
++            None => {
++                let at = records.iter().position(|record| record.tag_id == tags::HWPTAG_TRACKCHANGE).unwrap_or(records.len());
++                records.insert(at, RawRecord { tag_id: tags::HWPTAG_COMPATIBLE_DOCUMENT, level: 0, data: target });
++                at
++            }
++        };
++        match records.iter().position(|record| record.tag_id == tags::HWPTAG_LAYOUT_COMPATIBILITY) {
++            Some(index) => {
++                let mut data = layout;
++                // Keep any bytes after the five words as they were.
++                data.extend(records[index].data.iter().skip(20));
++                records[index].data = data;
++            }
++            None => records.insert(at + 1, RawRecord { tag_id: tags::HWPTAG_LAYOUT_COMPATIBILITY, level: 1, data: layout }),
++        }
++    }
++
++    /// The setting of the first `<hh:compatibleDocument>` in `xml`; `None` without one.
++    pub fn from_hwpx(xml: &str) -> Option<Self> {
++        let span = hwpx_span(xml)?;
++        let element = &xml[span];
++        let open_end = element.find('>')?;
++        let open = &element[..open_end];
++        let target = open.find("targetProgram=\"").and_then(|at| {
++            let value = &open[at + "targetProgram=\"".len()..];
++            let value = &value[..value.find('"')?];
++            TARGET_NAMES.iter().position(|name| *name == value)
++        }).unwrap_or(0) as u32;
++        let mut layout = [0; 5];
++        let mut rest = &element[open_end..];
++        while let Some(at) = rest.find("<hh:") {
++            rest = &rest[at + 4..];
++            let name_end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
++            if let Some((_, word, bit)) = LAYOUT_ITEMS.iter().find(|(item, _, _)| *item == &rest[..name_end]) {
++                layout[*word] |= 1 << bit;
++            }
++        }
++        let mut setting = Self { target, layout };
++        // Hangul's own switches for a target come back with the bits its HWPX leaves unnamed.
++        let hangul = Self::of_target(target);
++        let mask = named_bits();
++        if (0..5).all(|word| hangul.layout[word] & mask[word] == layout[word]) {
++            setting.layout = hangul.layout;
++        }
++        Some(setting)
++    }
++
++    /// The `<hh:compatibleDocument>` element as Hangul 2024 writes it.
++    pub fn to_hwpx(&self) -> String {
++        let target = TARGET_NAMES.get(self.target as usize).copied().unwrap_or(TARGET_NAMES[0]);
++        let mut xml = format!("<hh:compatibleDocument targetProgram=\"{target}\">");
++        let items: Vec<&str> = LAYOUT_ITEMS.iter()
++            .filter(|(_, word, bit)| self.layout[*word] & (1 << bit) != 0)
++            .map(|(name, _, _)| *name)
++            .collect();
++        if items.is_empty() {
++            xml.push_str("<hh:layoutCompatibility/>");
++        } else {
++            xml.push_str("<hh:layoutCompatibility>");
++            for name in items {
++                xml.push_str("<hh:");
++                xml.push_str(name);
++                xml.push_str("/>");
++            }
++            xml.push_str("</hh:layoutCompatibility>");
++        }
++        xml.push_str(ELEMENT_END);
++        xml
++    }
++}
++
++/// The byte range of the first `<hh:compatibleDocument>` element in `xml`.
++pub fn hwpx_span(xml: &str) -> Option<std::ops::Range<usize>> {
++    let start = xml.find(ELEMENT)?;
++    let after = &xml[start..];
++    let open_end = after.find('>')?;
++    if after.as_bytes()[open_end - 1] == b'/' {
++        return Some(start..start + open_end + 1);
++    }
++    let end = after.find(ELEMENT_END)? + ELEMENT_END.len();
++    Some(start..start + end)
++}
++
++/// `tail` (a HWPX head's settings) naming `setting`; borrowed when it already does.
++pub fn tail_with_setting<'a>(tail: &'a str, setting: Option<CompatibleDocument>) -> std::borrow::Cow<'a, str> {
++    use std::borrow::Cow;
++    let Some(setting) = setting else { return Cow::Borrowed(tail) };
++    let Some(span) = hwpx_span(tail) else { return Cow::Borrowed(tail) };
++    if CompatibleDocument::from_hwpx(tail) == Some(setting) {
++        return Cow::Borrowed(tail);
++    }
++    let mut changed = String::with_capacity(tail.len() + 64);
++    changed.push_str(&tail[..span.start]);
++    changed.push_str(&setting.to_hwpx());
++    changed.push_str(&tail[span.end..]);
++    Cow::Owned(changed)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// The elements Hangul 2024 wrote for each target (12-14).
++    const HANGUL_HWPX: [&str; 4] = [
++        r#"<hh:compatibleDocument targetProgram="HWP201X"><hh:layoutCompatibility/></hh:compatibleDocument>"#,
++        r#"<hh:compatibleDocument targetProgram="HWP200X"><hh:layoutCompatibility><hh:fixedUnderlineWidth/><hh:doNotApplyStrikeoutWithUnderline/><hh:doNotApplyDiacSymMarkOfNoneAndSix/><hh:applyAtLeastToPercent100Pct/><hh:doNotApplyAutoSpaceEAsianEng/><hh:doNotApplyAutoSpaceEAsianNum/><hh:doNotApplyHeaderFooterAtNoSpace/><hh:doNotApplyColSeparatorAtNoGap/><hh:doNotApplyImageEffect/><hh:doNotApplyShapeComment/><hh:doNotApplyVertOffsetOfForward/><hh:doNotApplyExtensionCharCompose/></hh:layoutCompatibility></hh:compatibleDocument>"#,
++        r#"<hh:compatibleDocument targetProgram="MS_WORD"><hh:layoutCompatibility><hh:applyFontWeightToBold/><hh:useInnerUnderline/><hh:useLowercaseStrikeout/><hh:extendLineheightToOffset/><hh:treatQuotationAsLatin/><hh:doNotAlignWhitespaceOnRight/><hh:doNotAdjustWordInJustify/><hh:baseCharUnitOnEAsian/><hh:baseCharUnitOfIndentOnFirstChar/><hh:adjustLineheightToFont/><hh:adjustBaselineInFixedLinespacing/><hh:applyPrevspacingBeneathObject/><hh:applyNextspacingOfLastPara/><hh:adjustParaBorderfillToSpacing/><hh:connectParaBorderfillOfEqualBorder/><hh:adjustParaBorderOffsetWithBorder/><hh:extendLineheightToParaBorderOffset/><hh:applyParaBorderToOutside/><hh:applyMinColumnWidthTo1mm/><hh:applyTabPosBasedOnSegment/><hh:breakTabOverLine/><hh:adjustVertPosOfLine/><hh:doNotAlignLastForbidden/><hh:adjustMarginFromAdjustLineheight/><hh:baseLineSpacingOnLineGrid/><hh:applyCharSpacingToCharGrid/><hh:doNotApplyGridInHeaderFooter/><hh:applyExtendHeaderFooterEachSection/><hh:doNotApplyLinegridAtNoLinespacing/><hh:doNotAdjustEmptyAnchorLine/><hh:overlapBothAllowOverlap/><hh:extendVertLimitToPageMargins/><hh:doNotHoldAnchorOfTable/><hh:doNotFormattingAtBeneathAnchor/><hh:adjustBaselineOfObjectToBottom/></hh:layoutCompatibility></hh:compatibleDocument>"#,
++        r#"<hh:compatibleDocument targetProgram="Hunmin"><hh:layoutCompatibility><hh:doNotAlignWhitespaceOnRight/><hh:applyMinColumnWidthTo1mm/><hh:doNotApplyWhiteSpaceHeight/><hh:doNotAlignLastPeriod/><hh:doNotAdjustEmptyAnchorLine/><hh:extendVertLimitToPageMargins/></hh:layoutCompatibility></hh:compatibleDocument>"#,
++    ];
++
++    #[test]
++    fn each_target_reads_and_writes_as_hangul_saves_it() {
++        for (target, xml) in HANGUL_HWPX.iter().enumerate() {
++            let setting = CompatibleDocument::from_hwpx(xml).unwrap();
++            assert_eq!(setting, CompatibleDocument::of_target(target as u32), "{xml}");
++            assert_eq!(setting.to_hwpx(), *xml);
++            let mut records = Vec::new();
++            setting.write_records(&mut records);
++            assert_eq!(records[0].tag_id, tags::HWPTAG_COMPATIBLE_DOCUMENT);
++            assert_eq!(records[1].data.len(), 20);
++            assert_eq!(CompatibleDocument::from_records(&records), Some(setting));
++        }
++    }
++
++    #[test]
++    fn the_records_are_replaced_in_place_or_added_before_track_changes() {
++        let mut records = vec![
++            RawRecord { tag_id: tags::HWPTAG_FORBIDDEN_CHAR, level: 1, data: vec![0; 16] },
++            RawRecord { tag_id: tags::HWPTAG_TRACKCHANGE, level: 1, data: vec![0; 8] },
++        ];
++        CompatibleDocument::of_target(2).write_records(&mut records);
++        let tags: Vec<u16> = records.iter().map(|record| record.tag_id).collect();
++        assert_eq!(tags, [tags::HWPTAG_FORBIDDEN_CHAR, tags::HWPTAG_COMPATIBLE_DOCUMENT, tags::HWPTAG_LAYOUT_COMPATIBILITY, tags::HWPTAG_TRACKCHANGE]);
++        // Hangul's HWP bytes for MS Word.
++        assert_eq!(records[2].data, [0xe3, 1, 0, 0, 0xff, 0xf8, 0xcf, 0, 0x4f, 0, 0, 0, 0xec, 1, 0, 0, 0, 0, 0, 0]);
++        CompatibleDocument::of_target(0).write_records(&mut records);
++        assert_eq!(records.len(), 4);
++        assert_eq!(records[1].data, [0; 4]);
++        assert_eq!(records[2].data, [0; 20]);
++    }
++
++    #[test]
++    fn a_tail_is_rewritten_only_when_the_setting_differs() {
++        let tail = format!("{}<hh:docOption/>", HANGUL_HWPX[0]);
++        assert!(matches!(tail_with_setting(&tail, Some(CompatibleDocument::default())), std::borrow::Cow::Borrowed(_)));
++        assert!(matches!(tail_with_setting(&tail, None), std::borrow::Cow::Borrowed(_)));
++        let word = tail_with_setting(&tail, Some(CompatibleDocument::of_target(2)));
++        assert_eq!(word, format!("{}<hh:docOption/>", HANGUL_HWPX[2]));
++        assert_eq!(CompatibleDocument::from_hwpx("<hh:docOption/>"), None);
++        assert_eq!(hwpx_span(r#"a<hh:compatibleDocument targetProgram="MS_WORD"/>b"#), Some(1..49));
++    }
++}
+diff --git a/src/model/mod.rs b/src/model/mod.rs
+--- a/src/model/mod.rs
++++ b/src/model/mod.rs
+@@ -5,6 +5,7 @@
+ 
+ pub mod bin_data;
+ pub mod color;
++pub mod compatible_document;
+ pub mod control;
+ pub mod document;
+ pub mod event;
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -240,6 +240,15 @@ pub(super) fn parse_hwpx_header_with_plain_margin_units(
+     // compatibleDocument/docOption/trackchageConfig 등은 본문과 무관한 전역
+     // 설정이라 헤더 재생성 시 splice 로 무손실 복원한다.
+     doc_info.hwpx_head_tail = extract_head_tail(xml);
++    // 호환 문서: the target and layout switches go into the HWP records the model keeps.
++    if let Some(compatible) = doc_info.hwpx_head_tail.as_deref()
++        .and_then(crate::model::compatible_document::CompatibleDocument::from_hwpx)
++    {
++        let recorded = doc_info.extra_records.iter().any(|record| record.tag_id == tags::HWPTAG_COMPATIBLE_DOCUMENT);
++        if recorded || compatible != Default::default() {
++            compatible.write_records(&mut doc_info.extra_records);
++        }
++    }
+     doc_info.memo_properties_xml = extract_memo_properties(xml);
+ 
+     Ok((doc_info, doc_props))
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -106,16 +106,24 @@ pub fn write_header(doc: &Document, ctx: &SerializeContext) -> Result<Vec<u8>, S
+ 
+     // 문서 설정 tail: 원본 HWPX 가 있으면 그대로 splice(compatibleDocument/
+     // docOption/trackchageConfig 무손실 보존), 없으면 하드코딩 폴백.
++    // 호환 문서 lives in the HWP records; the tail is rewritten only when they name another setting.
++    let compatible = crate::model::compatible_document::CompatibleDocument::from_records(&doc.doc_info.extra_records);
+     match &doc.doc_info.hwpx_head_tail {
+         Some(tail) => {
+-            // 문서 연결 is the one part of the tail an edit may change.
++            // 문서 연결 and 호환 문서 are the parts of the tail an edit may change.
+             let tail = tail_with_link_path(tail, doc.doc_info.link_path.as_deref().unwrap_or(""));
++            let tail = crate::model::compatible_document::tail_with_setting(&tail, compatible);
+             w.get_mut()
+                 .write_all(tail.as_bytes())
+                 .map_err(|e| SerializeError::XmlError(format!("head tail splice: {e}")))?;
+         }
+         None => {
+-            write_compatible_document(&mut w)?;
++            match compatible.filter(|compatible| *compatible != Default::default()) {
++                Some(compatible) => w.get_mut()
++                    .write_all(compatible.to_hwpx().as_bytes())
++                    .map_err(|e| SerializeError::XmlError(format!("compatibleDocument: {e}")))?,
++                None => write_compatible_document(&mut w)?,
++            }
+             write_doc_option(&mut w, doc.doc_info.link_path.as_deref().unwrap_or(""))?;
+             write_track_change_config(&mut w, track_change_flags(&doc.doc_info))?;
+         }

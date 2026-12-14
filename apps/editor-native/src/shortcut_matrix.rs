@@ -251,6 +251,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "고른 그림·수식·글상자·사각형이나 캐럿이 있는 표 아래에 한글의 기본 캡션을 넣는다. 대상이 없으면 알린다."),
     row("Ctrl+Q,I / Ctrl+Q,D", "문서 정보", Some(M::DocumentInfo), Same, [R, X, X, X, X, X, X],
         "일반·문서 요약·문서 통계 탭을 연다. 글꼴 정보·그림 정보·사용자 지정 탭은 없다. 업무의 버전 이력은 메뉴로 연다."),
+    row("Ctrl+N,D", "호환 문서", Some(M::CompatibleDocument), JueonyOnly, [R, X, X, X, X, X, X],
+        "한글 2024 도움말의 단축키 일람에는 주석으로만 남아 있고, 12-11 키 대조에서 한글 2024는 이 키로 창을 열지 않았으며 호환 문서 창은 기본 메뉴에 없다(사용자 지정 명령 목록의 파일 묶음에만 있음). Jueony는 이 키와 파일 메뉴로 한글과 같은 호환 문서 창을 연다."),
     row("Ctrl+Alt+N", "문서마당", Some(M::DocumentMadang), Same, [R, X, X, X, X, X, X],
         "Jueony의 서식(빈 문서, 공문 연습 양식)과 고른 업무의 기관 양식을 새 문서로 연다. 한컴 서식 파일은 없다."),
     row("Ctrl+F3", "상용구 내용", Some(M::InputHelperPhrases), Same, [R, X, X, X, X, X, X], ""),

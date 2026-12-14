@@ -197,7 +197,6 @@ pub(super) enum ChordAction {
 fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_R};
     Some(match (lead, key) {
-        (LEAD_N, key) if key == VK_D.0 => "호환 문서",
         // 필드 반복 생성 구간 반복(R)·삭제(D): XML 서식 문서의 부분 편집 모드에만 있다.
         (LEAD_G, key) if key == VK_R.0 || key == VK_D.0 => "필드 그룹",
         // 화면 이동 between 편집 화면 나누기 panes: Jueony's extra panes only scroll.
@@ -223,6 +222,8 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_K.0 => ChordAction::List(super::window_chrome::LIST_EDIT_OBJECT),
         (LEAD_N, key) if key == VK_L.0 => ChordAction::List(super::window_chrome::LIST_PARAGRAPH_BAND),
         (LEAD_N, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::ShapeTextBox),
+        // 호환 문서 (도움말 단축키 일람의 파일 행)
+        (LEAD_N, key) if key == VK_D.0 => ChordAction::Menu(MenuCommand::CompatibleDocument),
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_O.0 => ChordAction::Menu(MenuCommand::InsertOleObject),
         // 캡션 넣기: the chosen object or the table holding the caret; without one it says so.
         (LEAD_N, key) if key == VK_C.0 => ChordAction::TableCaption,
@@ -1030,6 +1031,7 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_N, VK_G.0), menu(MenuCommand::SectionSettings));
         assert_eq!(chord_action(LEAD_N, VK_L.0), Some(ChordAction::List(super::super::window_chrome::LIST_PARAGRAPH_BAND)));
         assert_eq!(chord_action(LEAD_N, VK_B.0), menu(MenuCommand::ShapeTextBox));
+        assert_eq!(chord_action(LEAD_N, VK_D.0), menu(MenuCommand::CompatibleDocument));
         assert_eq!(chord_action(LEAD_K, VK_H.0), menu(MenuCommand::InsertHyperlink));
         assert_eq!(chord_action(LEAD_K, VK_R.0), menu(MenuCommand::InsertCrossReference));
         assert_eq!(chord_action(LEAD_K, VK_E.0), menu(MenuCommand::FieldInput));

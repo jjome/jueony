@@ -3457,6 +3457,25 @@ impl DocumentEngine for RhwpWrap {
         document.set_linked_document(path).map(|applied| applied.changed).map_err(edit_error)
     }
 
+    fn compatible_program(&self, document: &Document) -> Result<crate::CompatibleProgram, DocumentError> {
+        Ok(match document.compatible_program() {
+            rhwp_wrap::CompatibleProgram::Hangul => crate::CompatibleProgram::Hangul,
+            rhwp_wrap::CompatibleProgram::Hangul2007 => crate::CompatibleProgram::Hangul2007,
+            rhwp_wrap::CompatibleProgram::MsWord => crate::CompatibleProgram::MsWord,
+            rhwp_wrap::CompatibleProgram::Hunmin => crate::CompatibleProgram::Hunmin,
+        })
+    }
+
+    fn set_compatible_program(&self, document: &mut Document, program: crate::CompatibleProgram) -> Result<bool, DocumentError> {
+        let program = match program {
+            crate::CompatibleProgram::Hangul => rhwp_wrap::CompatibleProgram::Hangul,
+            crate::CompatibleProgram::Hangul2007 => rhwp_wrap::CompatibleProgram::Hangul2007,
+            crate::CompatibleProgram::MsWord => rhwp_wrap::CompatibleProgram::MsWord,
+            crate::CompatibleProgram::Hunmin => rhwp_wrap::CompatibleProgram::Hunmin,
+        };
+        document.set_compatible_program(program).map(|applied| applied.changed).map_err(edit_error)
+    }
+
     fn document_summary(&self, document: &Document) -> Result<([String; 5], bool), DocumentError> {
         document.document_summary().map(|summary| (summary.values, summary.editable)).ok_or(DocumentError::Unsupported)
     }

@@ -1638,6 +1638,19 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 호환 문서 as one history entry; the version stays when the program is already `program`.
+    pub(crate) fn set_compatible_program(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, program: crate::CompatibleProgram,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_compatible_program(document, program)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     /// 문서 요약 as one history entry; the version stays when nothing changed.
     pub(crate) fn set_document_summary(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, values: &[String; 5],

@@ -1138,6 +1138,19 @@ pub enum CharacterConversion {
     Kana { katakana: bool },
 }
 
+/// Hangul 2024's 호환 문서 programs (`HCompatibleDocument.TargetProgram` 0..=3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompatibleProgram {
+    /// 한글 문서 (`HWP201X`).
+    Hangul,
+    /// 한글 2007 호환 문서 (`HWP200X`); Hangul 2024 lists it only for a document that has it.
+    Hangul2007,
+    /// MS 워드 호환 문서 (`MS_WORD`).
+    MsWord,
+    /// 훈민정음 호환 문서 (`Hunmin`); listed only for a document that has it.
+    Hunmin,
+}
+
 /// Hangul 2024's 분리 방법 for 문자열을 표로 and 표를 문자열로.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableDelimiter {
@@ -4959,6 +4972,18 @@ impl Document {
     /// link in `linkinfo`, HWP in its `_LinkDoc` stream, as Hangul 2024 reads them.
     pub fn set_linked_document(&mut self, path: Option<&str>) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_linked_document(path)
+    }
+
+    /// 호환 문서: the program the document keeps compatible with (한글 문서 when the file names none).
+    pub fn compatible_program(&self) -> CompatibleProgram {
+        self.inner.compatible_program()
+    }
+
+    /// 호환 문서: chooses `program`, with the layout switches Hangul 2024 saves for it, as one
+    /// undo step. HWP keeps it in DocInfo `COMPATIBLE_DOCUMENT`/`LAYOUT_COMPATIBILITY`, HWPX in
+    /// `hh:compatibleDocument`.
+    pub fn set_compatible_program(&mut self, program: CompatibleProgram) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_compatible_program(program)
     }
 
     /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드 and 설명, and whether they can change;

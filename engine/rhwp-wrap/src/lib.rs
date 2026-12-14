@@ -1324,6 +1324,21 @@ pub enum ModifyData {
     IndexMark { first: String, second: String },
     /// 숨은 설명: its text, a line for each paragraph.
     HiddenComment { text: String },
+    /// 필드 입력 고치기 for a 사용자 정보, 문서 요약 or 작성한 날짜 field, 파일 이름 넣기 for a 파일
+    /// 이름/경로 field and the 날짜/시간 window for a 날짜/시간 코드: the field as 필드 입력 puts it in
+    /// (its command, 날짜 형식 and the text it shows) and 양식 모드에서 편집 가능. 고치기 keeps the
+    /// field's kind.
+    Field { field: FieldInput, editable: bool },
+    /// 메일 머지 표시: the field's name; it shows `{{name}}`.
+    MailMerge { name: String },
+    /// 상호 참조 고치기 for a reference into this document, as Hangul 2024 writes its command
+    /// `?대상;종류;내용;…`: the 참조 대상 종류 (0 표, 1 그림, 2 수식, 3 각주, 4 미주, 5 개요,
+    /// 6 책갈피), the 참조 내용 (0 쪽 번호, 1 번호 — a 책갈피's name, 2 내용, 3 위/아래), the target's
+    /// name and the text the reference shows. Only references to a 책갈피 can be changed.
+    CrossReference { kind: u8, content: u8, target: String, shown: String },
+    /// The 날짜/시간 window's 문자열로 넣기 on a 날짜/시간 코드: the code goes and `text` stays in its
+    /// place as plain text (Hangul 2024, 12-14). Only [`Document::set_modify_data`] takes it.
+    DateText { text: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2750,7 +2765,8 @@ impl Document {
     }
 
     /// What 고치기's dialog shows for body control `control` of `paragraph`: a 하이퍼링크, 누름틀,
-    /// 글자 겹치기, 색인 표시 or 숨은 설명. None for other controls and for ones it cannot edit.
+    /// 글자 겹치기, 색인 표시, 숨은 설명, 날짜/시간 코드 or other 필드 입력 field, 메일 머지 표시 or
+    /// 상호 참조. None for other controls and for ones it cannot edit.
     pub fn modify_data(&self, paragraph: BodyParagraph, control: usize) -> Option<ModifyData> {
         self.inner.modify_data(paragraph, control)
     }

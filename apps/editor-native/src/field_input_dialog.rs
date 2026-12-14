@@ -46,18 +46,26 @@ static LAYOUT: Layout = Layout {
     decor: &[Decor::Tabs { x: 26, y: 50, labels: &TAB_LABELS }, Decor::Frame([16, 71, 429, 488])],
 };
 
-/// 필드 입력 고치기 (12-14, Hangul 2024's 고치기 on a 누름틀): the same window with the 누름틀 tab
-/// alone and 고치기 for 넣기.
-static EDIT_LAYOUT: Layout = Layout {
-    width: 550,
-    height: 600,
-    controls: &EDIT_CONTROLS,
-    decor: &[Decor::Tabs { x: 26, y: 50, labels: &[TAB_LABELS[0]] }, Decor::Frame([16, 71, 429, 488])],
-};
+/// 필드 입력 고치기 (12-14, Hangul 2024's 고치기 on a 누름틀, 사용자 정보, 문서 요약 or 작성한 날짜
+/// field): the same window with the field's tab alone and 고치기 for 넣기. A 파일 이름/경로 field
+/// opens it as "파일 이름 넣기", its 양식 모드에서 편집 가능 under the 형식 radios.
+static EDIT_LAYOUTS: [Layout; 5] = [
+    Layout { width: 550, height: 600, controls: &EDIT_CONTROLS, decor: &[Decor::Tabs { x: 26, y: 50, labels: &[TAB_LABELS[0]] }, Decor::Frame([16, 71, 429, 488])] },
+    Layout { width: 550, height: 600, controls: &EDIT_CONTROLS, decor: &[Decor::Tabs { x: 26, y: 50, labels: &[TAB_LABELS[1]] }, Decor::Frame([16, 71, 429, 488])] },
+    Layout { width: 550, height: 600, controls: &EDIT_CONTROLS, decor: &[Decor::Tabs { x: 26, y: 50, labels: &[TAB_LABELS[2]] }, Decor::Frame([16, 71, 429, 488])] },
+    Layout { width: 550, height: 600, controls: &EDIT_CONTROLS, decor: &[Decor::Tabs { x: 26, y: 50, labels: &[TAB_LABELS[3]] }, Decor::Frame([16, 71, 429, 488])] },
+    Layout { width: 550, height: 600, controls: &PATH_EDIT_CONTROLS, decor: &[Decor::Tabs { x: 26, y: 50, labels: &[TAB_LABELS[4]] }, Decor::Frame([16, 71, 429, 488])] },
+];
 
 static EDIT_CONTROLS: [Control; 21] = {
     let mut controls = CONTROLS_BASE;
     controls[1] = c(INSERT, Kind::DefaultButton, [457, 42, 80, 28], "고치기(&D)");
+    controls
+};
+
+static PATH_EDIT_CONTROLS: [Control; 21] = {
+    let mut controls = EDIT_CONTROLS;
+    controls[0] = c(EDITABLE, Kind::Check, [33, 221, 200, 18], "양식 모드에서 편집 가능");
     controls
 };
 
@@ -214,12 +222,56 @@ pub(crate) fn chosen_field(entries: &Entries, moment: Moment, files: &FileNames)
 /// The guide a new 누름틀 shows, as in Hangul 2024.
 pub(crate) const DEFAULT_GUIDE: &str = "이곳을 마우스로 누르고 내용을 입력하세요.";
 
+/// What 고치기 opens 필드 입력 with: the field's tab alone, holding its values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Edit {
+    pub(crate) tab: usize,
+    pub(crate) guide: String,
+    pub(crate) memo: String,
+    pub(crate) name: String,
+    /// The chosen entry of the tab's list.
+    pub(crate) row: Option<usize>,
+    pub(crate) with_path: bool,
+    pub(crate) editable: bool,
+}
+
+impl Edit {
+    /// The tab and entry Hangul 2024 shows for `field` (12-14: the entry its command names, or the
+    /// first when none does). None for a 날짜/시간 코드, which opens the 날짜/시간 window.
+    pub(crate) fn for_field(field: &FieldInputSpec, editable: bool) -> Option<Self> {
+        fn row<'a>(mut commands: impl Iterator<Item = &'a str>, command: &str) -> Option<usize> {
+            Some(commands.position(|known| known == command).unwrap_or(0))
+        }
+        Some(match field {
+            FieldInputSpec::ClickHere { guide, memo, name } => {
+                Self { tab: 0, guide: guide.clone(), memo: memo.clone(), name: name.clone(), editable, ..Self::default() }
+            }
+            FieldInputSpec::UserInfo { command, .. } => {
+                Self { tab: 1, row: row(USER_INFO.iter().map(|entry| entry.1), command.as_str()), editable, ..Self::default() }
+            }
+            FieldInputSpec::Summary { command, .. } => {
+                Self { tab: 2, row: row(SUMMARY.iter().map(|entry| entry.1), command.as_str()), editable, ..Self::default() }
+            }
+            FieldInputSpec::DocDate { command, .. } => {
+                Self { tab: 3, row: row(DATE_FORMATS.iter().map(|entry| entry.0), command.as_str()), editable, ..Self::default() }
+            }
+            FieldInputSpec::Path { command, .. } => Self { tab: 4, with_path: command == FILE_WITH_PATH, editable, ..Self::default() },
+            FieldInputSpec::Date { .. } => return None,
+        })
+    }
+
+    /// Hangul 2024's title: 파일 이름/경로 opens as 파일 이름 넣기.
+    fn title(&self) -> &'static str {
+        if self.tab == 4 { "파일 이름 넣기" } else { "필드 입력 고치기" }
+    }
+}
+
 struct State {
     moment: Moment,
     files: FileNames,
     tab: Cell<usize>,
-    /// 필드 입력 고치기: the 누름틀's 안내문, 메모 내용, 필드 이름 and 양식 모드에서 편집 가능.
-    edit: Option<(String, String, String, bool)>,
+    /// 고치기: the field's tab and values.
+    edit: Option<Edit>,
     result: RefCell<Option<(FieldInputSpec, bool)>>,
 }
 
@@ -232,12 +284,40 @@ pub(crate) fn choose_field(owner: HWND, now: SYSTEMTIME, files: FileNames) -> Op
 /// returns the 누름틀 as changed and whether it is editable in 양식 모드.
 pub(crate) fn edit_click_here(owner: HWND, guide: &str, memo: &str, name: &str, editable: bool) -> Option<(FieldInputSpec, bool)> {
     let moment = Moment { year: 2000, month: 1, day: 1, weekday: 6, hour: 0, minute: 0 };
-    let edit = Some((guide.to_owned(), memo.to_owned(), name.to_owned(), editable));
-    show_for(owner, State { moment, files: FileNames::default(), tab: Cell::new(0), edit, result: RefCell::new(None) })
+    let field = FieldInputSpec::ClickHere { guide: guide.to_owned(), memo: memo.to_owned(), name: name.to_owned() };
+    show_for(owner, State { moment, files: FileNames::default(), tab: Cell::new(0), edit: Edit::for_field(&field, editable), result: RefCell::new(None) })
+}
+
+/// 고치기 on a 사용자 정보, 문서 요약, 작성한 날짜 or 파일 이름/경로 field: 필드 입력 고치기 (파일 이름
+/// 넣기 for a file name) with that tab alone and its entry chosen. Returns the field as changed,
+/// its text shown for `now` and `files` as 넣기 would, and 양식 모드에서 편집 가능.
+pub(crate) fn edit_field(owner: HWND, field: &FieldInputSpec, editable: bool, now: SYSTEMTIME, files: FileNames) -> Option<(FieldInputSpec, bool)> {
+    let edit = Edit::for_field(field, editable)?;
+    let tab = edit.tab;
+    show_for(owner, State { moment: now.into(), files, tab: Cell::new(tab), edit: Some(edit), result: RefCell::new(None) })
+}
+
+/// The field 고치기 writes: `chosen`, but with `old`'s text when the command stayed (Jueony has
+/// no 사용자 정보 or the file's 작성한 날짜 to show anew; a changed 사용자 정보 or 문서 요약 shows
+/// nothing until Hangul fills it, as after 넣기).
+pub(crate) fn keep_shown(old: &FieldInputSpec, chosen: FieldInputSpec) -> FieldInputSpec {
+    use FieldInputSpec as F;
+    match (old, chosen) {
+        (F::UserInfo { command: was, shown }, F::UserInfo { command, .. }) if *was == command => F::UserInfo { command, shown: shown.clone() },
+        (F::Summary { command: was, shown }, F::Summary { command, .. }) if *was == command => F::Summary { command, shown: shown.clone() },
+        (F::DocDate { command: was, format: old_format, shown }, F::DocDate { command, .. }) if *was == command => {
+            F::DocDate { command, format: old_format.clone(), shown: shown.clone() }
+        }
+        (F::Path { command: was, shown }, F::Path { command, .. }) if *was == command => F::Path { command, shown: shown.clone() },
+        (_, chosen) => chosen,
+    }
 }
 
 fn show_for(owner: HWND, state: State) -> Option<(FieldInputSpec, bool)> {
-    let template = if state.edit.is_some() { hd::template("필드 입력 고치기", &EDIT_LAYOUT) } else { hd::template("필드 입력", &LAYOUT) };
+    let template = match &state.edit {
+        Some(edit) => hd::template(edit.title(), &EDIT_LAYOUTS[edit.tab]),
+        None => hd::template("필드 입력", &LAYOUT),
+    };
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
         DialogBoxIndirectParamW(
@@ -309,13 +389,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         let editing = state(window).and_then(|state| state.edit.as_ref());
-        hd::place(window, owner, if editing.is_some() { &EDIT_LAYOUT } else { &LAYOUT });
+        hd::place(window, owner, editing.map_or(&LAYOUT, |edit| &EDIT_LAYOUTS[edit.tab]));
         match editing {
-            Some((guide, memo, name, editable)) => {
-                set_text(window, GUIDE, guide);
-                set_text(window, MEMO, memo);
-                set_text(window, NAME, name);
-                let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(EDITABLE), windows::Win32::UI::Controls::DLG_BUTTON_CHECK_STATE(u32::from(*editable))) };
+            Some(edit) => {
+                set_text(window, GUIDE, &edit.guide);
+                set_text(window, MEMO, &edit.memo);
+                set_text(window, NAME, &edit.name);
+                let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(EDITABLE), windows::Win32::UI::Controls::DLG_BUTTON_CHECK_STATE(u32::from(edit.editable))) };
             }
             None => set_text(window, GUIDE, DEFAULT_GUIDE),
         }
@@ -327,9 +407,18 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             set_text(window, FILE_NAME, &state.files.name);
             set_text(window, FULL_PATH, &state.files.path);
         }
-        let _ = unsafe { CheckRadioButton(window, i32::from(FILE_ONLY), i32::from(WITH_PATH), i32::from(FILE_ONLY)) };
-        show_tab(window, 0);
-        if let Ok(field) = unsafe { GetDlgItem(Some(window), i32::from(GUIDE)) } {
+        let with_path = editing.is_some_and(|edit| edit.with_path);
+        let _ = unsafe { CheckRadioButton(window, i32::from(FILE_ONLY), i32::from(WITH_PATH), i32::from(if with_path { WITH_PATH } else { FILE_ONLY })) };
+        let tab = editing.map_or(0, |edit| edit.tab);
+        let list = [None, Some(USER_LIST), Some(SUMMARY_LIST), Some(DATE_LIST), None][tab];
+        if let (Some(list), Some(row)) = (list, editing.and_then(|edit| edit.row)) {
+            if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(list)) } {
+                unsafe { SendMessageW(control, LB_SETCURSEL, Some(WPARAM(row)), None) };
+            }
+        }
+        show_tab(window, tab);
+        let first = list.unwrap_or(if tab == 4 { if with_path { WITH_PATH } else { FILE_ONLY } } else { GUIDE });
+        if let Ok(field) = unsafe { GetDlgItem(Some(window), i32::from(first)) } {
             let _ = unsafe { SetFocus(Some(field)) };
         }
         return 0;
@@ -345,7 +434,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         WM_LBUTTONDOWN => {
             let (x, y) = ((parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32);
-            if let Some(tab) = hd::tab_at(window, x, y).filter(|&tab| tab != state.tab.get()) {
+            // 고치기 shows one tab: the field keeps its kind.
+            if let Some(tab) = hd::tab_at(window, x, y).filter(|&tab| tab != state.tab.get() && state.edit.is_none()) {
                 state.tab.set(tab);
                 hd::set_active_tab(window, tab);
                 show_tab(window, tab);
@@ -424,10 +514,48 @@ mod tests {
         assert_eq!(ids(&EDIT_CONTROLS), ids(&CONTROLS));
         let button = EDIT_CONTROLS.iter().find(|control| control.id == INSERT).unwrap();
         assert_eq!((button.text, button.rect), ("고치기(&D)", [457, 42, 80, 28]));
-        assert!(matches!(EDIT_LAYOUT.decor[0], Decor::Tabs { labels: ["누름틀"], .. }));
+        assert!(matches!(EDIT_LAYOUTS[0].decor[0], Decor::Tabs { labels: ["누름틀"], .. }));
         let entries = Entries { tab: 0, guide: "새 안내 ".into(), memo: "메모".into(), name: "이름2".into(), ..Entries::default() };
         assert_eq!(chosen_field(&entries, SATURDAY, &FileNames::default()),
             Some(FieldInputSpec::ClickHere { guide: "새 안내".into(), memo: "메모".into(), name: "이름2".into() }));
+    }
+
+    /// Hangul 2024 (12-14): 고치기 on each field opens its tab alone with the entry its command
+    /// names; 파일 이름/경로 opens as 파일 이름 넣기 with 양식 모드 under the 형식 radios.
+    #[test]
+    fn modify_opens_the_field_s_own_tab_with_its_entry() {
+        let user = FieldInputSpec::UserInfo { command: "$Company".into(), shown: String::new() };
+        let edit = Edit::for_field(&user, true).unwrap();
+        assert_eq!((edit.tab, edit.row, edit.editable, edit.title()), (1, Some(1), true, "필드 입력 고치기"));
+        let summary = FieldInputSpec::Summary { command: "$author".into(), shown: "jjome".into() };
+        assert_eq!(Edit::for_field(&summary, false).map(|edit| (edit.tab, edit.row)), Some((2, Some(2))));
+        // Hangul's own field from 필드 입력 with no command chose the first entry.
+        let empty = FieldInputSpec::Summary { command: String::new(), shown: String::new() };
+        assert_eq!(Edit::for_field(&empty, false).and_then(|edit| edit.row), Some(0));
+        let made = FieldInputSpec::DocDate { command: DATE_FORMATS[3].0.into(), format: DATE_FORMATS[3].1.into(), shown: String::new() };
+        assert_eq!(Edit::for_field(&made, true).map(|edit| (edit.tab, edit.row)), Some((3, Some(3))));
+        let path = FieldInputSpec::Path { command: "$P$F".into(), shown: String::new() };
+        let edit = Edit::for_field(&path, true).unwrap();
+        assert_eq!((edit.tab, edit.with_path, edit.title()), (4, true, "파일 이름 넣기"));
+        let code = FieldInputSpec::Date { command: ":1년 2월 3일".into(), format: String::new(), shown: String::new() };
+        assert_eq!(Edit::for_field(&code, false), None, "a date code opens the 날짜/시간 window");
+        for (tab, layout) in EDIT_LAYOUTS.iter().enumerate() {
+            assert!(matches!(layout.decor[0], Decor::Tabs { labels: [label], .. } if *label == TAB_LABELS[tab]));
+            let button = layout.controls.iter().find(|control| control.id == INSERT).unwrap();
+            assert_eq!(button.text, "고치기(&D)");
+            let editable = layout.controls.iter().find(|control| control.id == EDITABLE).unwrap();
+            assert_eq!(editable.rect[1], if tab == 4 { 221 } else { 524 });
+        }
+        // 고치기 gives the field back as 넣기 would put it in, keeping the shown text when the
+        // command stays.
+        let entries = Entries { tab: 2, summary: Some(1), ..Entries::default() };
+        let changed = chosen_field(&entries, SATURDAY, &FileNames::default()).unwrap();
+        assert_eq!(keep_shown(&summary, changed), FieldInputSpec::Summary { command: "$subject".into(), shown: String::new() });
+        let same = chosen_field(&Entries { tab: 2, summary: Some(2), ..Entries::default() }, SATURDAY, &FileNames::default()).unwrap();
+        assert_eq!(keep_shown(&summary, same), summary);
+        let dated = FieldInputSpec::DocDate { command: DATE_FORMATS[0].0.into(), format: DATE_FORMATS[0].1.into(), shown: "2020년 1월 2일".into() };
+        let today = chosen_field(&Entries { tab: 3, date: Some(0), ..Entries::default() }, SATURDAY, &FileNames::default()).unwrap();
+        assert_eq!(keep_shown(&dated, today), dated);
     }
 
     #[test]

@@ -7,7 +7,10 @@
 //! and right after a 덧말, from later in its paragraph and from the next paragraph, and did
 //! nothing, without a message, in a paragraph with no such control before the caret. Fields are
 //! different: 하이퍼링크 고치기 and 필드 입력 고치기 opened with the caret right before the field or
-//! inside it, and nothing opened from right after it or later in the paragraph.
+//! inside it, and nothing opened from right after it or later in the paragraph. Going back, the
+//! first control met decides: with a field met from after it (12-14: a 날짜/시간 코드 or an empty
+//! 사용자 정보 field in the paragraph before, or a 책갈피 before the field in the caret's own
+//! paragraph) Hangul opened nothing rather than look further back.
 
 use ::rhwp::model::control::{Control, FieldType};
 
@@ -59,7 +62,7 @@ impl EngineDocument {
         loop {
             let paragraph = body_paragraph(&self.core, owner)?;
             // A field (하이퍼링크, 누름틀 and the others) counts only from right before it or inside
-            // it; from after it Hangul does not find it.
+            // it. Met from after it, Hangul stops there and opens nothing.
             let reachable = |index: usize| match paragraph.field_ranges.iter().find(|range| range.control_idx == index) {
                 Some(range) if matches!(paragraph.controls.get(index), Some(Control::Field(_))) => {
                     let (start, end) = (range.start_char_idx, range.end_char_idx);
@@ -69,7 +72,6 @@ impl EngineDocument {
             };
             let found: Vec<(usize, usize, ModifyKind)> = paragraph.controls.iter().zip(paragraph.control_text_positions())
                 .enumerate()
-                .filter(|(index, _)| reachable(*index))
                 .filter_map(|(index, (control, position))| kind_of(control).map(|kind| (index, position, kind)))
                 .collect();
             let chosen = if owner == at.paragraph {
@@ -80,6 +82,9 @@ impl EngineDocument {
                 found.last()
             };
             if let Some(&(control, position, kind)) = chosen {
+                if !reachable(control) {
+                    return None;
+                }
                 let at = TextPosition { paragraph: owner, byte: byte_at(&paragraph.text, position) };
                 return Some(ModifyTarget { kind, at, control });
             }
@@ -143,5 +148,27 @@ mod tests {
         tabled.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(last), bytes: 0..0 }, replacement: "뒤" }).unwrap();
         let found = tabled.modify_target(at(last, "뒤".len())).unwrap();
         assert_eq!(found.kind, ModifyKind::Table, "{found:?}");
+    }
+
+    /// Hangul 2024 (12-14): going back from after a field, the field is the first control met and
+    /// nothing opens, even with a 책갈피 before it or from the next paragraph.
+    #[test]
+    fn modify_stops_at_a_field_met_from_after_it() {
+        // Hangul's own file: 책갈피[갈피1] | 참조 [상호 참조] 끝 | 머지 [메일 머지 표시] 끝.
+        let hangul = crate::open_document(include_bytes!("../../tests/fixtures/hangul-modify-fields.hwpx")).unwrap();
+        let end = |paragraph: usize| hangul.paragraph_text(body(paragraph)).unwrap().len();
+        assert_eq!(hangul.modify_target(at(4, 0)).map(|found| found.kind), Some(ModifyKind::Bookmark), "before the reference");
+        assert_eq!(hangul.modify_target(at(4, "참조 ".len())).map(|found| found.kind), Some(ModifyKind::CrossReference));
+        assert_eq!(hangul.modify_target(at(4, end(4))), None, "after the reference, with the 책갈피 before it");
+        assert_eq!(hangul.modify_target(at(5, 0)), None, "the next paragraph");
+        // A date code Jueony put in.
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "x " }).unwrap();
+        let date = crate::FieldInput::Date { command: r"\:1년 2월 3일;0;".into(), format: "YYYY년 M월 D일".into(), shown: "2026년 12월 14일".into() };
+        let end = document.insert_field_input(at(0, "x ".len()), &date, false).unwrap();
+        let field = document.modify_target(at(0, "x ".len())).unwrap();
+        assert_eq!((field.kind, field.at), (ModifyKind::FieldInput, at(0, "x ".len())));
+        assert_eq!(document.modify_target(at(0, "x 2026".len())).map(|found| found.kind), Some(ModifyKind::FieldInput), "inside");
+        assert_eq!(document.modify_target(end), None, "right after the field");
     }
 }

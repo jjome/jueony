@@ -922,7 +922,10 @@ impl WindowState {
             preview.boxed_table().is_some() || preview.cell_has_focus() || preview.cell_view_active()
         });
         if in_table {
-            self.menu_command(hwnd, WPARAM(MenuCommand::TableProperties as usize), LPARAM(0));
+            // Hangul 2024 (12-14) opens 계산식 from a cell holding a 계산식, at its start or after it.
+            let formula = self.preview.try_borrow().is_ok_and(|preview| preview.caret_cell_holds_formula());
+            let command = if formula { MenuCommand::EditStoredTableFormula } else { MenuCommand::TableProperties };
+            self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
             return;
         }
         let target = self.preview.try_borrow().ok().and_then(|preview| preview.modify_target());
@@ -962,7 +965,8 @@ impl WindowState {
             Kind::Bookmark => MenuCommand::BodyBookmarks,
             Kind::PageHide => MenuCommand::HideBodyPage,
             Kind::PageNumberPosition => MenuCommand::PageNumberPlacement,
-            Kind::Hyperlink | Kind::ClickHere | Kind::CharOverlap | Kind::IndexMark | Kind::HiddenComment => {
+            Kind::Hyperlink | Kind::ClickHere | Kind::CharOverlap | Kind::IndexMark | Kind::HiddenComment | Kind::FieldInput
+            | Kind::MailMerge | Kind::CrossReference => {
                 return self.modify_control_data(hwnd, target);
             }
             kind => return self.set_notice(hwnd, format!("{} 고치기 창은 아직 Jueony에 없습니다.", kind.label())),
@@ -971,8 +975,10 @@ impl WindowState {
     }
 
     /// 고치기's own dialog for a 하이퍼링크 (하이퍼링크 고치기), 누름틀 (필드 입력 고치기), 글자 겹치기,
-    /// 색인 표시 or 숨은 설명, holding the control's values, as Hangul 2024 opens them (12-14). Its
-    /// 고치기 (넣기) changes that control as one undo step; 링크 지우기 takes the link away.
+    /// 색인 표시, 숨은 설명, 날짜/시간 코드 (날짜/시간), other 필드 입력 field (필드 입력 고치기, 파일
+    /// 이름 넣기), 상호 참조 (상호 참조 고치기) or 메일 머지 표시 (메일 머지 필드 넣기), holding the
+    /// control's values, as Hangul 2024 opens them (12-14). Its 고치기 (넣기, 설정) changes that
+    /// control as one undo step; 링크 지우기 takes the link away.
     fn modify_control_data(&self, hwnd: HWND, target: jueony_editor_native::ModifyTarget) {
         use crate::hyperlink_dialog::HyperlinkEdit;
         use jueony_editor_native::{FieldInputSpec, ModifyData as Data};
@@ -1005,6 +1011,38 @@ impl WindowState {
                     return self.set_notice(hwnd, "숨은 설명 고치기 창을 열 수 없습니다.");
                 }
             },
+            // A 날짜/시간 코드 opens the 날짜/시간 window, as Hangul 2024 does.
+            Data::Field { field: field @ FieldInputSpec::Date { .. }, editable } => {
+                match super::window_calendar_stamp::modify_date_code(hwnd, field, *editable) {
+                    Ok(changed) => changed,
+                    Err(_) => {
+                        self.file_prompt.set(false);
+                        return self.set_notice(hwnd, "날짜/시간 창을 열 수 없습니다.");
+                    }
+                }
+            }
+            Data::Field { field, editable } => {
+                let files = self.preview.borrow().file_path().map(|path| crate::field_input_dialog::FileNames {
+                    name: path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
+                    path: path.to_string_lossy().into_owned(),
+                }).unwrap_or_default();
+                crate::field_input_dialog::edit_field(hwnd, field, *editable, super::window_calendar_stamp::local_time(), files)
+                    .map(|(chosen, editable)| Data::Field { field: crate::field_input_dialog::keep_shown(field, chosen), editable })
+            }
+            Data::MailMerge { name } => {
+                let existing = self.preview.borrow().mail_merge_fields();
+                crate::mail_merge_dialog::edit_field_name(hwnd, existing, name).map(|name| Data::MailMerge { name: name.trim().to_owned() })
+            }
+            Data::CrossReference { kind: 6, content, target, .. } => {
+                let targets = self.preview.borrow().reference_targets();
+                crate::cross_reference_dialog::edit_reference(hwnd, targets, *content, target)
+                    .map(|edit| Data::CrossReference { kind: 6, content: edit.content, target: edit.target, shown: edit.shown })
+            }
+            Data::CrossReference { .. } => {
+                self.file_prompt.set(false);
+                return self.set_notice(hwnd, "Jueony는 책갈피를 참조하는 상호 참조만 고칠 수 있습니다.");
+            }
+            Data::DateText { .. } => None,
         };
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };

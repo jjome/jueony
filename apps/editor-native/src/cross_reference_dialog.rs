@@ -62,7 +62,57 @@ pub(crate) struct Target {
 struct State {
     targets: Vec<Vec<Target>>,
     kind: Cell<usize>,
-    result: RefCell<Option<String>>,
+    /// 고치기: the 참조 내용 and the target to choose at the start.
+    edit: Option<(usize, String)>,
+    /// The kind, 참조 내용 and target chosen.
+    result: RefCell<Option<(usize, usize, Target)>>,
+}
+
+/// The text a reference shows: the target's page, its own text, or 위/아래.
+fn reference_text(target: &Target, content: usize) -> String {
+    match content {
+        0 => target.page.to_string(),
+        1 => target.text.clone(),
+        _ => if target.above { "위".to_owned() } else { "아래".to_owned() },
+    }
+}
+
+/// Hangul's command codes for the 참조 내용 entries (쪽 번호, 책갈피 이름, 위/아래), read from
+/// references to a 책갈피 that Hangul 2024 saved (12-14).
+pub(crate) const BOOKMARK_CONTENTS: [u8; 3] = [0, 1, 3];
+
+/// What 상호 참조 고치기 changes a reference to a 책갈피 to: (참조 내용 code, bookmark name, shown).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReferenceEdit {
+    pub(crate) content: u8,
+    pub(crate) target: String,
+    pub(crate) shown: String,
+}
+
+fn reference_edit(kind: usize, content: usize, target: &Target) -> Option<ReferenceEdit> {
+    (kind == 6).then(|| ReferenceEdit {
+        content: BOOKMARK_CONTENTS.get(content).copied().unwrap_or(0),
+        target: target.text.clone(),
+        shown: reference_text(target, content),
+    })
+}
+
+/// 상호 참조 고치기 (Hangul 2024, 12-14: the same window, its target chosen, 넣기): a reference to
+/// the 책갈피 `target` showing `content` (Hangul's code). Jueony changes references to a 책갈피
+/// only; returns the new 참조 내용, bookmark and text.
+pub(crate) fn edit_reference(owner: HWND, targets: Vec<Vec<Target>>, content: u8, target: &str) -> Option<ReferenceEdit> {
+    let content = BOOKMARK_CONTENTS.iter().position(|&code| code == content).unwrap_or(0);
+    let state = State { targets, kind: Cell::new(6), edit: Some((content, target.to_owned())), result: RefCell::new(None) };
+    let template = hd::template("상호 참조 고치기", &LAYOUT);
+    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(dialog_proc), LPARAM((&state as *const State) as isize),
+        )
+    };
+    let (kind, content, target) = state.result.into_inner()?;
+    reference_edit(kind, content, &target)
 }
 
 /// The 참조 내용 choices for a kind: the page it is on, its own text, or 위/아래.
@@ -79,7 +129,7 @@ fn contents(kind: usize) -> [String; 3] {
 pub(crate) fn choose_reference(owner: HWND, targets: Vec<Vec<Target>>) -> Option<String> {
     // Start on 개요 when there are headings, else 책갈피.
     let kind = if targets.get(5).is_some_and(|list| !list.is_empty()) { 5 } else { 6 };
-    let state = State { targets, kind: Cell::new(kind), result: RefCell::new(None) };
+    let state = State { targets, kind: Cell::new(kind), edit: None, result: RefCell::new(None) };
     let template = hd::template("상호 참조", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -88,7 +138,7 @@ pub(crate) fn choose_reference(owner: HWND, targets: Vec<Vec<Target>>) -> Option
             Some(dialog_proc), LPARAM((&state as *const State) as isize),
         )
     };
-    state.result.into_inner()
+    state.result.into_inner().map(|(_, content, target)| reference_text(&target, content))
 }
 
 fn state(window: HWND) -> Option<&'static State> {
@@ -130,6 +180,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         if let Some(state) = state(window) {
             hd::fill_combo(window, KIND, &KINDS, state.kind.get());
             fill(window, state);
+            if let Some((content, target)) = &state.edit {
+                hd::fill_combo(window, CONTENT, &contents(state.kind.get()).each_ref().map(String::as_str), *content);
+                let found = state.targets.get(state.kind.get()).and_then(|list| list.iter().position(|item| item.text == *target));
+                if let (Some(index), Ok(list)) = (found, unsafe { GetDlgItem(Some(window), i32::from(LIST)) }) {
+                    unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(index)), None) };
+                }
+            }
         }
         return 1;
     }
@@ -161,15 +218,33 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 set_status(window, "참조할 대상을 목록에서 고르세요.");
                 return 1;
             };
-            let text = match hd::combo_selection(window, CONTENT).unwrap_or(0) {
-                0 => target.page.to_string(),
-                1 => target.text.clone(),
-                _ => if target.above { "위".to_owned() } else { "아래".to_owned() },
-            };
-            *state.result.borrow_mut() = Some(text);
+            let content = hd::combo_selection(window, CONTENT).unwrap_or(0);
+            if state.edit.is_some() && reference_edit(state.kind.get(), content, &target).is_none() {
+                set_status(window, "고치기에서는 책갈피를 참조하는 것으로만 바꿀 수 있습니다.");
+                return 1;
+            }
+            *state.result.borrow_mut() = Some((state.kind.get(), content, target));
             let _ = unsafe { EndDialog(window, INSERT as isize) };
         }
         _ => return 0,
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 상호 참조 고치기 keeps Hangul's 참조 내용 codes for a 책갈피 (12-14: 0 shows its page, 1 its
+    /// name, 3 위 or 아래) and changes references to a 책갈피 only.
+    #[test]
+    fn modify_writes_hangul_s_codes_for_a_bookmark_reference() {
+        let target = Target { label: "갈피1".into(), page: 3, text: "갈피1".into(), above: true };
+        let edit = |content| reference_edit(6, content, &target);
+        assert_eq!(edit(0), Some(ReferenceEdit { content: 0, target: "갈피1".into(), shown: "3".into() }));
+        assert_eq!(edit(1), Some(ReferenceEdit { content: 1, target: "갈피1".into(), shown: "갈피1".into() }));
+        assert_eq!(edit(2), Some(ReferenceEdit { content: 3, target: "갈피1".into(), shown: "위".into() }));
+        assert_eq!(reference_edit(5, 0, &target), None, "a heading");
+        assert_eq!(contents(6), ["책갈피가 있는 쪽 번호".to_owned(), "책갈피 이름".to_owned(), "위/아래".to_owned()]);
+    }
 }

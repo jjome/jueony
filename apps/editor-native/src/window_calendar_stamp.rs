@@ -221,6 +221,39 @@ fn date_code(style: Option<CalendarDateStyle>, moment: Moment) -> FieldInputSpec
 /// Hangul's date code command before a 날짜/시간 형식 is chosen.
 const FIRST_DATE_CODE: &str = ":1년 2월 3일";
 
+/// The 날짜/시간 row a date code's command names: the first for Hangul's command before a format
+/// was chosen and for a command of no row.
+fn date_code_row(command: &str) -> usize {
+    DATE_FORMATS.iter().position(|(known, _)| *known == command).unwrap_or(0)
+}
+
+/// 고치기 on a 날짜/시간 코드, as Hangul 2024 (12-14): the 날짜/시간 window with the code's row
+/// chosen and 코드로 넣기 on. Returns what 설정 changes, or None when nothing does.
+pub(super) fn modify_date_code(owner: HWND, code: &FieldInputSpec, editable: bool) -> Result<Option<jueony_editor_native::ModifyData>> {
+    let FieldInputSpec::Date { command, .. } = code else { return Ok(None) };
+    let row = u8::try_from(date_code_row(command)).unwrap_or(0);
+    let chosen = choose(owner, CalendarDateStyle { row, code: true })?;
+    Ok(chosen.and_then(|style| date_code_change(code, editable, style, Moment::from(local_time()))))
+}
+
+/// What 설정 does to the date code `code`: 코드로 넣기 on another row writes that row's command
+/// and today's date in it; 문자열로 넣기 leaves the date as plain text in place of the code
+/// (measured in Hangul 2024 on 12-14). The same row as code changes nothing.
+fn date_code_change(code: &FieldInputSpec, editable: bool, style: CalendarDateStyle, moment: Moment) -> Option<jueony_editor_native::ModifyData> {
+    use jueony_editor_native::ModifyData;
+    let FieldInputSpec::Date { command, .. } = code else { return None };
+    let row = usize::from(style.row).min(DATE_FORMATS.len() - 1);
+    if !style.code {
+        return Some(ModifyData::DateText { text: format_date(row, moment) });
+    }
+    if row == date_code_row(command) {
+        return None;
+    }
+    let (command, format) = DATE_FORMATS[row];
+    let field = FieldInputSpec::Date { command: command.to_owned(), format: format.to_owned(), shown: format_date(row, moment) };
+    Some(ModifyData::Field { field, editable })
+}
+
 /// Today as 2026-12-09, for 인쇄용 머리말/꼬리말.
 pub(crate) fn today_iso() -> String {
     let time = local_time();
@@ -446,6 +479,26 @@ mod date_code_tests {
             }
             assert_eq!(rhwp_wrap::date_code_text(FIRST_DATE_CODE, local), Some(format_date(0, moment)));
         }
+    }
+
+    /// 고치기 on a date code (Hangul 2024, 12-14): its row is chosen, 설정 with 코드로 넣기 on
+    /// another row writes that row's command, and 문자열로 넣기 leaves the date as text.
+    #[test]
+    fn modify_changes_a_date_code_s_row_or_leaves_its_date_as_text() {
+        use jueony_editor_native::ModifyData;
+        let first = date_code(None, SUNDAY);
+        let FieldInputSpec::Date { command, .. } = &first else { unreachable!() };
+        assert_eq!(date_code_row(command), 0);
+        assert_eq!(date_code_row(DATE_FORMATS[12].0), 12);
+        assert_eq!(date_code_change(&first, false, CalendarDateStyle { row: 0, code: true }, SUNDAY), None, "the same row");
+        assert_eq!(date_code_change(&first, false, CalendarDateStyle { row: 3, code: true }, SUNDAY), Some(ModifyData::Field {
+            field: FieldInputSpec::Date { command: r"\:1. 2. 3.;0;".into(), format: "YYYY. M. D.".into(), shown: "2026. 12. 13.".into() },
+            editable: false,
+        }));
+        assert_eq!(date_code_change(&first, false, CalendarDateStyle { row: 3, code: false }, SUNDAY),
+            Some(ModifyData::DateText { text: "2026. 12. 13.".into() }));
+        let other = FieldInputSpec::Path { command: "$F".into(), shown: String::new() };
+        assert_eq!(date_code_change(&other, false, CalendarDateStyle { row: 3, code: true }, SUNDAY), None);
     }
 
     #[test]

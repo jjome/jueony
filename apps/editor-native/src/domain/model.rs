@@ -171,6 +171,17 @@ pub enum ModifyData {
     IndexMark { first: String, second: String },
     /// 숨은 설명: its text, a line for each paragraph.
     HiddenComment { text: String },
+    /// 필드 입력 고치기 (사용자 정보, 문서 요약, 작성한 날짜), 파일 이름 넣기 (파일 이름/경로) or the
+    /// 날짜/시간 window (날짜/시간 코드): the field as 필드 입력 puts it in and 양식 모드에서 편집
+    /// 가능. 고치기 keeps the field's kind.
+    Field { field: FieldInputSpec, editable: bool },
+    /// 메일 머지 표시: the field's name.
+    MailMerge { name: String },
+    /// 날짜/시간 window's 문자열로 넣기 on a 날짜/시간 코드: the code becomes this plain text.
+    DateText { text: String },
+    /// 상호 참조 고치기: 참조 대상 종류 (6 책갈피), 참조 내용 (0 쪽 번호, 1 책갈피 이름, 3 위/아래),
+    /// the target's name and the text shown, in Hangul's codes.
+    CrossReference { kind: u8, content: u8, target: String, shown: String },
 }
 
 /// 필드 입력 (Ctrl+K,E): the field one of its tabs puts in. `shown` is the text the field shows.

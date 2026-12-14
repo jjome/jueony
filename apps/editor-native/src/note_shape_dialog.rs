@@ -205,13 +205,40 @@ pub(crate) struct Start {
     pub(crate) endnote_tab: bool,
 }
 
-/// What 설정 returns: both tabs and, for each, whether it applies to the whole document.
+/// 적용 범위. Hangul 2024 keeps one for both tabs: choosing it on one tab shows it on the other
+/// (12-14 measurement).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// 현재 구역.
+    Section,
+    /// 문서 전체.
+    Document,
+    /// 새 구역으로: split the section at the caret and give the new section both tabs.
+    NewSection,
+}
+
+impl Scope {
+    fn name(self) -> &'static str {
+        match self {
+            Scope::Section => "현재 구역",
+            Scope::Document => "문서 전체",
+            Scope::NewSection => "새 구역으로",
+        }
+    }
+}
+
+/// The 적용 범위 list: 문서 전체 and 새 구역으로 for one section (Hangul 2024, 12-14), with 현재
+/// 구역 first once there are more. The first is the one shown.
+pub(crate) fn offered_scopes(sections: usize) -> Vec<Scope> {
+    if sections > 1 { vec![Scope::Section, Scope::Document, Scope::NewSection] } else { vec![Scope::Document, Scope::NewSection] }
+}
+
+/// What 설정 returns: both tabs and the 적용 범위.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Choice {
     pub(crate) footnote: NoteShape,
     pub(crate) endnote: NoteShape,
-    pub(crate) footnote_whole: bool,
-    pub(crate) endnote_whole: bool,
+    pub(crate) scope: Scope,
 }
 
 struct State {
@@ -241,15 +268,20 @@ pub(crate) fn choose_note_shapes(owner: HWND, start: Start) -> Option<Choice> {
     state.choice.take()
 }
 
-/// The shape settings 설정 makes: each tab that changed, for the caret `section` or the whole
-/// document (`None`). 문서 전체 also reaches the other sections of a many-section document.
+/// The shape settings 설정 makes for 현재 구역 or 문서 전체: each tab that changed, for the caret
+/// `section` or the whole document (`None`). 문서 전체 also reaches the other sections of a
+/// many-section document. 새 구역으로 is a section break instead and makes none here.
 pub(crate) fn changes(
     choice: &Choice, footnote: &NoteShape, endnote: &NoteShape, section: usize, sections: usize,
 ) -> Vec<(Option<usize>, bool, NoteShape)> {
-    let tabs = [(false, footnote, &choice.footnote, choice.footnote_whole), (true, endnote, &choice.endnote, choice.endnote_whole)];
+    if choice.scope == Scope::NewSection {
+        return Vec::new();
+    }
+    let whole = choice.scope == Scope::Document || sections <= 1;
+    let tabs = [(false, footnote, &choice.footnote), (true, endnote, &choice.endnote)];
     tabs.into_iter()
-        .filter(|(_, before, after, whole)| before != after || (*whole && sections > 1))
-        .map(|(endnote, _, after, whole)| (if whole { None } else { Some(section) }, endnote, after.clone()))
+        .filter(|(_, before, after)| before != after || (whole && sections > 1))
+        .map(|(endnote, _, after)| (if whole { None } else { Some(section) }, endnote, after.clone()))
         .collect()
 }
 
@@ -390,8 +422,8 @@ fn fill(window: HWND, state: &State, tab: usize) {
     choose_radio(window, base + SIZE, 2, u16::from(shape.small_number));
     choose_radio(window, base + VERTICAL, 2, u16::from(shape.beneath_text));
     choose_radio(window, base + PLACE, if tab == 0 { 3 } else { 2 }, u16::from(shape.placement.min(if tab == 0 { 2 } else { 1 })));
-    let scopes: &[&str] = if state.start.sections > 1 { &["현재 구역", "문서 전체"] } else { &["문서 전체"] };
-    hd::fill_combo(window, base + SCOPE, scopes, 0);
+    let scopes: Vec<&str> = offered_scopes(state.start.sections).into_iter().map(Scope::name).collect();
+    hd::fill_combo(window, base + SCOPE, &scopes, 0);
     refresh(window, tab);
 }
 
@@ -430,7 +462,7 @@ fn show_tab(window: HWND, state: &State, tab: usize) {
 }
 
 /// One tab read into a shape; on a bad field, its id.
-fn read(window: HWND, state: &State, tab: usize) -> Result<(NoteShape, bool), u16> {
+fn read(window: HWND, state: &State, tab: usize) -> Result<NoteShape, u16> {
     let base = if tab == 0 { FOOT } else { END };
     let initial = shape_of_tab(state, tab);
     let index = hd::combo_selection(window, base + NUMBER).unwrap_or(0);
@@ -486,15 +518,14 @@ fn read(window: HWND, state: &State, tab: usize) -> Result<(NoteShape, bool), u1
         below: spacing(BELOW, i32::from(initial.below))? as i16,
         between: spacing(BETWEEN, i32::from(initial.between))? as u16,
     };
-    let whole = state.start.sections <= 1 || hd::combo_selection(window, base + SCOPE) == Some(1);
-    Ok((shape, whole))
+    Ok(shape)
 }
 
 fn accept(window: HWND, state: &State) {
     let mut read_tabs = Vec::new();
     for tab in 0..2 {
         match read(window, state, tab) {
-            Ok(pair) => read_tabs.push(pair),
+            Ok(shape) => read_tabs.push(shape),
             Err(id) => {
                 show_tab(window, state, tab);
                 if let Some(control) = item(window, id) {
@@ -504,9 +535,11 @@ fn accept(window: HWND, state: &State) {
             }
         }
     }
-    let (endnote, endnote_whole) = read_tabs.pop().unwrap_or((state.start.endnote.clone(), false));
-    let (footnote, footnote_whole) = read_tabs.pop().unwrap_or((state.start.footnote.clone(), false));
-    *state.choice.borrow_mut() = Some(Choice { footnote, endnote, footnote_whole, endnote_whole });
+    let endnote = read_tabs.pop().unwrap_or_else(|| state.start.endnote.clone());
+    let footnote = read_tabs.pop().unwrap_or_else(|| state.start.footnote.clone());
+    let offered = offered_scopes(state.start.sections);
+    let scope = hd::combo_selection(window, FOOT + SCOPE).and_then(|index| offered.get(index).copied()).unwrap_or(offered[0]);
+    *state.choice.borrow_mut() = Some(Choice { footnote, endnote, scope });
     let _ = unsafe { EndDialog(window, SET as isize) };
 }
 
@@ -608,6 +641,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             refresh(window, 0);
         }
+        _ if tab.is_some() && id == base + SCOPE && code == SELECTED => {
+            // Hangul keeps one 적용 범위: the other tab shows the same choice.
+            const CB_SETCURSEL: u32 = 0x014E;
+            let other = if base == END { FOOT } else { END };
+            if let (Some(index), Some(combo)) = (hd::combo_selection(window, id), item(window, other + SCOPE)) {
+                unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(index)), None) };
+            }
+        }
         _ if tab.is_some() && (code == SELECTED || code == CLICKED) => refresh(window, usize::from(base == END)),
         _ => return 0,
     }
@@ -650,11 +691,22 @@ mod tests {
         };
         let mut changed = shape.clone();
         changed.number_format = 8;
-        let choice = Choice { footnote: changed.clone(), endnote: shape.clone(), footnote_whole: true, endnote_whole: true };
+        let choice = Choice { footnote: changed.clone(), endnote: shape.clone(), scope: Scope::Document };
         assert_eq!(changes(&choice, &shape, &shape, 0, 1), vec![(None, false, changed.clone())]);
         assert_eq!(changes(&choice, &shape, &shape, 1, 3).len(), 2, "문서 전체 copies the 미주 tab to the other sections");
-        let current = Choice { footnote_whole: false, endnote_whole: false, ..choice };
+        let current = Choice { scope: Scope::Section, ..choice.clone() };
         assert_eq!(changes(&current, &shape, &shape, 1, 3), vec![(Some(1), false, changed)]);
+        let new_section = Choice { scope: Scope::NewSection, ..choice };
+        assert!(changes(&new_section, &shape, &shape, 0, 1).is_empty(), "새 구역으로 splits the section instead");
+    }
+
+    /// Hangul 2024's 적용 범위 list (12-14, one section: 문서 전체, 새 구역으로) with 현재 구역 first
+    /// once the document has more sections.
+    #[test]
+    fn scopes_offer_new_section_like_hangul() {
+        let names = |scopes: Vec<Scope>| scopes.into_iter().map(Scope::name).collect::<Vec<_>>();
+        assert_eq!(names(offered_scopes(1)), ["문서 전체", "새 구역으로"]);
+        assert_eq!(names(offered_scopes(3)), ["현재 구역", "문서 전체", "새 구역으로"]);
     }
 
     #[test]

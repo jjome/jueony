@@ -1755,6 +1755,28 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 주석 모양의 적용 범위 새 구역으로, as one history entry like Hangul 2024 (12-14): splits the
+    /// section at `at` and gives the new section both tabs' shapes (`footnote`, `endnote`). The
+    /// receipt's caret is at the start of the new section.
+    pub(crate) fn insert_section_break_with_note_shapes(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+        footnote: &crate::NoteShape, endnote: &crate::NoteShape,
+    ) -> Result<EditReceipt, DocumentError> {
+        let new_section = at.paragraph.section.checked_add(1).ok_or(DocumentError::InvalidRange)?;
+        let shapes = [(Some(new_section), false, footnote.clone()), (Some(new_section), true, endnote.clone())];
+        let mut caret = None;
+        let version = self.publish_recorded_edit(document, version, |engine, document| {
+            let moved = engine.insert_section_break(document, at)?;
+            if moved.paragraph.section != new_section || moved.paragraph.index != 0 || moved.byte != 0 {
+                return Err(DocumentError::EngineFailure);
+            }
+            engine.set_note_shapes(document, &shapes)?;
+            caret = Some(moved);
+            Ok(true)
+        }, || Ok::<(), std::convert::Infallible>(()))?.unwrap_or_else(|never| match never {});
+        Ok(EditReceipt { version, caret: caret.expect("successful split records a caret") })
+    }
+
     /// 고치기 for a 하이퍼링크, 누름틀, 글자 겹치기, 색인 표시 or 숨은 설명 as one history entry; the
     /// version stays when nothing changed.
     pub(crate) fn set_modify_data(

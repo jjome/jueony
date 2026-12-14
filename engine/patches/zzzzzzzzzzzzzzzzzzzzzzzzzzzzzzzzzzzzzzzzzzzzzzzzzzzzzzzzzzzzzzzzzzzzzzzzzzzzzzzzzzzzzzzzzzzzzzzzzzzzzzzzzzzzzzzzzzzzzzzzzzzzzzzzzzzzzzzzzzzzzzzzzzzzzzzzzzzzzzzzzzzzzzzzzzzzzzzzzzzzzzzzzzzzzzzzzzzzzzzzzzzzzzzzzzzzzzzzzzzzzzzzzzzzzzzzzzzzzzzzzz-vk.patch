@@ -1,0 +1,53 @@
+diff --git a/src/document_core/commands/section_ops.rs b/src/document_core/commands/section_ops.rs
+--- a/src/document_core/commands/section_ops.rs
++++ b/src/document_core/commands/section_ops.rs
+@@ -298,7 +298,14 @@ impl DocumentCore {
+             return Err(invalid("구역 개수 제한을 초과합니다"));
+         }
+         let length = paragraph.text.chars().count();
+-        if char_offset > length {
++        // [Jueony] 논리 위치에서 각주·미주는 한 글자씩 차지한다.
++        let logical_length = length
++            + paragraph
++                .controls
++                .iter()
++                .filter(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_)))
++                .count();
++        if char_offset > logical_length {
+             return Err(invalid("본문 글자 위치가 범위를 벗어났습니다"));
+         }
+         if paragraph.char_offsets.len() != length {
+@@ -313,6 +320,10 @@ impl DocumentCore {
+                         | Control::ColumnDef(_)
+                         | Control::Header(_)
+                         | Control::Footer(_)
++                        // [Jueony] 한글 2024 실측(12-14): 각주·미주가 있는 문단도 캐럿에서 나누고
++                        // 주석은 글자와 함께 앞·뒤 구역으로 간다(주석 모양의 새 구역으로).
++                        | Control::Footnote(_)
++                        | Control::Endnote(_)
+                 )
+             })
+         {
+@@ -347,7 +358,7 @@ impl DocumentCore {
+         // rendered caches, or the snapshot journal.
+         let mut left = original.clone();
+         let boundary;
+-        let at_end = char_offset == length && length > 0;
++        let at_end = char_offset == logical_length && length > 0;
+         if at_end {
+             boundary = para_idx + 1;
+             if boundary == left.paragraphs.len() {
+@@ -448,6 +459,13 @@ impl DocumentCore {
+             );
+         }
+         self.rebuild_derived_state();
++        // [Jueony] 새 구역은 앞 구역의 주석 번호 매기기를 이어받는다. 현재 구역부터 새로
++        // 시작이면 새 구역의 주석이 시작 번호부터 다시 매겨지므로 문서의 번호를 다시 매긴다
++        // (구역 조판이 새 구역 수에 맞춰진 뒤, 번호가 바뀐 구역만 다시 조판한다).
++        self.renumber_note_numbers(false);
++        self.renumber_note_numbers(true);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
+         Ok(serde_json::json!({"ok":true,"sectionIdx":section_idx + 1,
+             "paraIdx":caret_para,"charOffset":0,"pageCount":self.page_count()})
+         .to_string())

@@ -6,7 +6,10 @@ use ::rhwp::model::{
 
 use super::preservation::{
     character_shapes, copy_section_model, doc_info_can_rebuild, document_resource_state,
-    other_section_state, raw_section_can_rebuild, resource_state,
+    raw_section_can_rebuild, resource_state,
+};
+use super::notes::structure::{
+    neighbors_kept, numbered_neighbors, paragraphs_digest_without_note_numbers, supports_structure_edit,
 };
 use super::{EngineDocument, parse_body_caret_rect, structurally_editable_paragraph};
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
@@ -19,20 +22,29 @@ impl EngineDocument {
         Ok(::rhwp::model::raw_provenance::section_model_digest(&copy_section_model(section)))
     }
 
+    /// The paragraph a section break at `at` splits. Like Hangul 2024 (12-14), the caret may sit
+    /// among footnotes and endnotes, which go with their text, and at the start of any paragraph
+    /// but the first, where the section ends before that paragraph.
     fn section_break_source(&self, at: TextPosition) -> Result<&Paragraph, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let paragraph = structurally_editable_paragraph(&self.core, at.paragraph)?;
+        let paragraph = match structurally_editable_paragraph(&self.core, at.paragraph) {
+            Err(EditDocumentError::UnsupportedContent) => {
+                let paragraph = super::body_paragraph(&self.core, at.paragraph).ok_or(EditDocumentError::ParagraphNotFound)?;
+                supports_structure_edit(paragraph).then_some(paragraph).ok_or(unsupported)?
+            }
+            other => other?,
+        };
         let prefix = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?;
         let suffix = &paragraph.text[at.byte..];
         let section = at.paragraph.section;
         let document = self.core.document();
         let original = &document.sections[section];
         let setup = self.section_page_setup(section).map_err(|_| unsupported)?;
-        if prefix.is_empty() || suffix.is_empty()
+        if (prefix.is_empty() && at.paragraph.paragraph == 0) || suffix.is_empty()
             || !super::page_setup::valid_geometry(setup)
             || original.section_def.text_direction != 0
             || original.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
-                !matches!(control, Control::SectionDef(_))
+                !matches!(control, Control::SectionDef(_) | Control::Footnote(_) | Control::Endnote(_))
                     && !matches!(control, Control::ColumnDef(columns) if columns.column_count == 1)
             })
             || !raw_section_can_rebuild(original, &copy_section_model(original))
@@ -48,18 +60,30 @@ impl EngineDocument {
         let failed = EditDocumentError::EditFailed;
         let paragraph = self.section_break_source(at)?;
         let (prefix, suffix) = paragraph.text.split_at(at.byte);
-        let offset = prefix.chars().count();
+        let scalar = prefix.chars().count();
+        // The core splits at a logical offset, where each note counts as one character.
+        let offset = super::notes::body_caret_offset(paragraph, scalar);
+        // At the start of a paragraph the section ends before it and nothing is split.
+        let whole = scalar == 0;
         let BodyParagraph { section, paragraph: index } = at.paragraph;
         let document = self.core.document();
         let original = &document.sections[section];
         let prefix = prefix.to_owned();
         let suffix = suffix.to_owned();
         let shapes = character_shapes(paragraph).ok_or(unsupported)?;
-        let (left_shapes, right_shapes) = shapes.split_at(offset);
+        let (left_shapes, right_shapes) = shapes.split_at(scalar);
+        let (left_shapes, right_shapes) = (left_shapes.to_vec(), right_shapes.to_vec());
+        let positions = paragraph.control_text_positions();
+        let notes = |after: bool| notes_digest(paragraph.controls.iter().zip(&positions)
+            .filter(|(_, position)| (**position >= scalar) == after).map(|(control, _)| control));
+        let (left_notes, right_notes) = (notes(false), notes(true));
         let paragraph_shape = paragraph.para_shape_id;
         let style = paragraph.style_id;
-        let earlier = original.paragraphs[..index].iter().map(model_digest).collect::<Vec<_>>();
-        let later = original.paragraphs[index + 1..].iter().map(model_digest).collect::<Vec<_>>();
+        // Note numbers may change: the new section takes its numbering from the old one.
+        let earlier = paragraphs_digest_without_note_numbers(&original.paragraphs[..index]);
+        let later = paragraphs_digest_without_note_numbers(&original.paragraphs[index + 1..]);
+        let left_count = if whole { index } else { index + 1 };
+        let later_count = original.paragraphs.len() - index - 1;
         let old_definition = record_digest(&original.section_def);
         let mut new_definition = original.section_def.clone();
         new_definition.page_num = 0;
@@ -72,7 +96,7 @@ impl EngineDocument {
         let mut properties = document.doc_properties.clone();
         properties.section_count = u16::try_from(document.sections.len() + 1).map_err(|_| unsupported)?;
         properties.raw_data = None;
-        let neighbors = other_section_state(document, section);
+        let neighbors = numbered_neighbors(document, section);
         let resources = resource_state(document, &document.doc_info, &properties);
 
         self.atomic_edit(|core| {
@@ -80,35 +104,48 @@ impl EngineDocument {
             let document = core.document();
             let left = document.sections.get(section).ok_or(failed)?;
             let right = document.sections.get(next_section).ok_or(failed)?;
+            let mut others = numbered_neighbors(document, section);
+            if others.len() > section {
+                others.remove(section);
+            }
             if record_digest(&left.section_def) != old_definition
                 || record_digest(&right.section_def) != record_digest(&new_definition)
-                || left.paragraphs.len() != earlier.len() + 1
-                || right.paragraphs.len() != later.len() + 1
-                || !left.paragraphs[..index].iter().map(model_digest).eq(earlier)
-                || !right.paragraphs[1..].iter().map(model_digest).eq(later)
-                || other_section_state(document, section).into_iter().enumerate()
-                    .filter(|(index, _)| *index != section).map(|(_, state)| state).ne(neighbors)
+                || left.paragraphs.len() != left_count
+                || right.paragraphs.len() != later_count + 1
+                || paragraphs_digest_without_note_numbers(&left.paragraphs[..index]) != earlier
+                || paragraphs_digest_without_note_numbers(&right.paragraphs[1..]) != later
+                || !neighbors_kept(&others, &neighbors)
                 || document_resource_state(document) != resources
             {
                 return Err(failed);
             }
-            let left = &left.paragraphs[index];
-            let right = &right.paragraphs[0];
+            let first = &right.paragraphs[0];
             let same_style = |paragraph: &Paragraph| paragraph.para_shape_id == paragraph_shape && paragraph.style_id == style;
-            if left.text != prefix || right.text != suffix || !same_style(left) || !same_style(right)
-                || character_shapes(left).as_deref() != Some(left_shapes)
-                || character_shapes(right).as_deref() != Some(right_shapes)
-                || right.column_type != ColumnBreakType::Section
-                || !matches!(right.controls.as_slice(), [Control::SectionDef(section), Control::ColumnDef(columns)]
+            if first.text != suffix || !same_style(first)
+                || character_shapes(first).as_deref() != Some(right_shapes.as_slice())
+                || first.column_type != ColumnBreakType::Section
+                || !matches!(first.controls.as_slice(), [Control::SectionDef(section), Control::ColumnDef(columns), ..]
                     if record_digest(section.as_ref()) == record_digest(&new_definition) && columns.column_count == 1)
+                || notes_digest(first.controls[2..].iter()) != right_notes
             {
                 return Err(failed);
+            }
+            if !whole {
+                let last = &left.paragraphs[index];
+                if last.text != prefix || !same_style(last)
+                    || character_shapes(last).as_deref() != Some(left_shapes.as_slice())
+                    || notes_digest(last.controls.iter()) != left_notes
+                {
+                    return Err(failed);
+                }
             }
             let page = |section, index, offset| {
                 core.get_cursor_rect_native(section, index, offset).ok()
                     .and_then(|rect| parse_body_caret_rect(&rect)).map(|rect| rect.page_index)
             };
-            let before = page(section, index, offset).ok_or(failed)?;
+            let last = left.paragraphs.last().ok_or(failed)?;
+            let end = super::notes::body_caret_offset(last, last.text.chars().count());
+            let before = page(section, left.paragraphs.len() - 1, end).ok_or(failed)?;
             if before.checked_add(1) != page(next_section, 0, 0) {
                 return Err(failed);
             }
@@ -122,12 +159,11 @@ impl EngineDocument {
     }
 }
 
-fn model_digest(paragraph: &Paragraph) -> [u8; 32] {
-    let mut paragraph = paragraph.clone();
-    paragraph.line_segs.clear();
-    paragraph.layout_only_fill_lines = 0;
-    paragraph.hwpx_axis_shift = Default::default();
-    record_digest(&paragraph)
+/// The footnotes and endnotes among `controls`, numbers left out.
+fn notes_digest<'a>(controls: impl Iterator<Item = &'a Control>) -> [u8; 32] {
+    let mut holder = Paragraph::default();
+    holder.controls = controls.filter(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_))).cloned().collect();
+    paragraphs_digest_without_note_numbers(std::slice::from_ref(&holder))
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 #[path = "note_structure.rs"]
-mod structure;
+pub(super) mod structure;
 
 use ::rhwp::{
     model::{control::{AutoNumberType, Control}, document::Section, paragraph::Paragraph, raw_provenance::section_model_digest},

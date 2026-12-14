@@ -1542,6 +1542,13 @@ impl Host {
         self.editing.set_note_shapes(doc, version, changes)
     }
 
+    pub(crate) fn insert_section_break_with_note_shapes(
+        &mut self, version: DocumentVersion, at: TextPosition, footnote: &crate::NoteShape, endnote: &crate::NoteShape,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_section_break_with_note_shapes(doc, version, at, footnote, endnote)
+    }
+
     pub(crate) fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_ruby(doc, version, range, ruby)

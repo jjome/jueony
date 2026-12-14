@@ -1213,6 +1213,18 @@ impl Preview {
         Ok(true)
     }
 
+    /// 주석 모양의 적용 범위 새 구역으로: splits the section at the body caret and gives the new
+    /// section both tabs' shapes, as one undo step; the caret goes to the new section's start.
+    pub(crate) fn set_note_shapes_in_new_section(
+        &mut self, footnote: &jueony_editor_native::NoteShape, endnote: &jueony_editor_native::NoteShape,
+    ) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let receipt = self.editor.insert_section_break_with_note_shapes(version, at, footnote, endnote)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     /// 새 번호로 시작: restarts `kind` numbering at `start` from the body caret.
     pub(crate) fn insert_new_number(&mut self, kind: u8, start: u16) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;

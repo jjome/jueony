@@ -1601,6 +1601,24 @@ impl Host {
         Ok(self.engine().ruby_caret_sides(self.current_document(version)?.engine_document(), at))
     }
 
+    pub(crate) fn delete_cell_ruby(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_cell_ruby(doc, version, at)
+    }
+
+    pub(crate) fn type_before_cell_ruby(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_before_cell_ruby(doc, version, at, text)
+    }
+
+    pub(crate) fn cell_ruby_caret_sides(
+        &self, version: DocumentVersion, at: crate::CellTextPosition,
+    ) -> Result<Option<(BodyCaretRect, BodyCaretRect)>, DocumentError> {
+        Ok(self.engine().cell_ruby_caret_sides(self.current_document(version)?.engine_document(), at))
+    }
+
     pub(crate) fn modify_target(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<crate::ModifyTarget>, DocumentError> {
         Ok(self.engine().modify_target(self.current_document(version)?.engine_document(), at))
     }

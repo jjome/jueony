@@ -3,18 +3,27 @@
 //! A 덧말 has one text position for both of its sides, so the caret keeps which side it is on:
 //! → from before it goes to after it without moving, ← back again, and arriving with ← or →
 //! puts the caret on the side it came from. Backspace right after or Delete right before it asks
-//! "[덧말] 을 지울까요?" (지움/취소) in Hangul and 지움 removes the 덧말 with its 본말; Delete right
+//! "[덧말] 을 지울까요?" (지움/취소) in Hangul and 지움 removes the 덧말 with its 본말. A table
+//! cell's caret keeps its side the same way (12-15). Delete right
 //! before a 차례 표식 inside a paragraph asks "[제목 차례] 를 지울까요?" and removes the mark.
 //! 고치기 (Ctrl+N,K) edits the control at the caret or else the nearest one before it.
 
 use super::*;
 use crate::selection::Direction;
 
+/// The caret a 덧말 side was chosen for: the body caret or a table cell's caret (12-15: the
+/// cell caret keeps its side of a 덧말 as the body caret does).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RubyCaret {
+    Body(TextPosition),
+    Cell(CellTextPosition),
+}
+
 /// Which side of the 덧말 at `caret` the caret is on, for the version it was set in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RubySide {
     version: DocumentVersion,
-    caret: TextPosition,
+    caret: RubyCaret,
     after: bool,
 }
 
@@ -26,15 +35,36 @@ impl Preview {
             && !self.has_rectangle_focus() && !self.has_body_span() && !self.has_ordered_object_selection()
     }
 
-    /// A plain body caret with nothing selected sitting where a 덧말 is.
+    fn ruby_caret(&self) -> RubyCaret {
+        match self.cell_focus {
+            Some(cell) => RubyCaret::Cell(cell.caret),
+            None => RubyCaret::Body(self.caret),
+        }
+    }
+
+    /// A plain body or cell caret with nothing selected sitting where a 덧말 is.
     fn ruby_beside_caret(&self) -> bool {
+        if let Some(cell) = self.cell_focus {
+            return cell.anchor.is_none_or(|anchor| anchor == cell.caret.byte)
+                && self.active_cell_view().is_none() && self.merged_cell.is_none() && !self.has_ordered_object_selection()
+                && self.editor.cell_rubies(self.version, cell.caret.paragraph).is_ok_and(|rubies| rubies.iter().any(|(at, _)| *at == cell.caret));
+        }
         self.body_caret_beside_controls()
             && self.selected_bytes().ok().flatten().is_none_or(|bytes| bytes.is_empty())
             && self.editor.body_rubies(self.version, self.caret.paragraph).is_ok_and(|rubies| rubies.iter().any(|(at, _)| *at == self.caret))
     }
 
     fn current_ruby_side(&self) -> Option<bool> {
-        self.ruby_side.filter(|side| side.version == self.version && side.caret == self.caret).map(|side| side.after)
+        let caret = self.ruby_caret();
+        self.ruby_side.filter(|side| side.version == self.version && side.caret == caret).map(|side| side.after)
+    }
+
+    /// The caret drawn on each side of the 덧말 at the caret.
+    fn ruby_sides(&self) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        match self.cell_focus {
+            Some(cell) => self.editor.cell_ruby_caret_sides(self.version, cell.caret).ok().flatten(),
+            None => self.editor.ruby_caret_sides(self.version, self.caret).ok().flatten(),
+        }
     }
 
     /// Whether the caret is right after (`true`) or right before (`false`) the 덧말 at its
@@ -47,22 +77,26 @@ impl Preview {
             return Some(after);
         }
         // Not chosen yet: the side the engine draws the caret on.
-        let (before, after) = self.editor.ruby_caret_sides(self.version, self.caret).ok().flatten()?;
-        let drawn = self.editor.caret_rect(self.version, self.caret).ok()?;
+        let (before, after) = self.ruby_sides()?;
+        let drawn = match self.cell_focus {
+            Some(cell) => self.editor.cell_caret_rect(self.version, cell.caret).ok()?,
+            None => self.editor.caret_rect(self.version, self.caret).ok()?,
+        };
         Some((drawn.x - after.x).abs() < (drawn.x - before.x).abs())
     }
 
     pub(super) fn set_ruby_side(&mut self, after: bool) {
-        self.ruby_side = Some(RubySide { version: self.version, caret: self.caret, after });
+        self.ruby_side = Some(RubySide { version: self.version, caret: self.ruby_caret(), after });
     }
 
     /// The caret drawn at `byte` when it was put on a side of a 덧말; `None` leaves the engine's.
     pub(crate) fn ruby_side_caret(&self, byte: usize) -> Option<BodyCaretRect> {
-        let after = self.current_ruby_side().filter(|_| byte == self.caret.byte)?;
+        let at = self.cell_focus.map_or(self.caret.byte, |cell| cell.caret.byte);
+        let after = self.current_ruby_side().filter(|_| byte == at)?;
         if !self.ruby_beside_caret() {
             return None;
         }
-        let (before, behind) = self.editor.ruby_caret_sides(self.version, self.caret).ok().flatten()?;
+        let (before, behind) = self.ruby_sides()?;
         Some(if after { behind } else { before })
     }
 
@@ -92,9 +126,22 @@ impl Preview {
         if !self.ruby_beside_caret() {
             return;
         }
-        if let Ok(Some((before, after))) = self.editor.ruby_caret_sides(self.version, self.caret) {
+        if let Some((before, after)) = self.ruby_sides() {
             self.set_ruby_side(x >= (before.x + after.x) / 2.0);
         }
+    }
+
+    /// Text typed at the cell caret right before a 덧말 goes in front of it, as in the body;
+    /// false when the caret is not there or the edit cannot be made.
+    pub(super) fn type_before_cell_ruby(&mut self, bytes: &std::ops::Range<usize>, text: &str) -> bool {
+        let Some(cell) = self.cell_focus else { return false };
+        if !bytes.is_empty() || bytes.start != cell.caret.byte || text.is_empty() || self.caret_ruby_side() != Some(false) {
+            return false;
+        }
+        let Ok((version, caret)) = self.editor.type_before_cell_ruby(self.version, cell.caret, text) else { return false };
+        self.publish_cell_caret(version, caret);
+        self.set_ruby_side(false);
+        true
     }
 
     /// Text typed at the body caret right before a 덧말 goes in front of it, as in Hangul (12-14,
@@ -128,13 +175,28 @@ impl Preview {
     /// Where Backspace (`back`) or Delete would remove a 덧말 (Hangul asks first): the caret is
     /// right after it for Backspace, right before it for Delete.
     pub(crate) fn ruby_to_delete(&self, back: bool) -> Option<TextPosition> {
+        if self.cell_focus.is_some() {
+            return None;
+        }
         (self.caret_ruby_side()? == back).then_some(self.caret)
+    }
+
+    /// [`Self::ruby_to_delete`] for the cell caret, which asks the same question (12-15).
+    pub(crate) fn cell_ruby_to_delete(&self, back: bool) -> Option<CellTextPosition> {
+        let cell = self.cell_focus?;
+        (self.caret_ruby_side()? == back).then_some(cell.caret)
     }
 
     /// 덧말을 지움: the 덧말 at the caret and its 본말 go as one undo step; the caret stays.
     pub(crate) fn delete_ruby_at_caret(&mut self) -> Result<(), DocumentError> {
         if !self.ruby_beside_caret() {
             return Err(DocumentError::InvalidRange);
+        }
+        if let Some(cell) = self.cell_focus {
+            let version = self.editor.delete_cell_ruby(self.version, cell.caret)?;
+            self.cancel_pending_input();
+            self.publish_cell_caret(version, cell.caret);
+            return Ok(());
         }
         let version = self.text_snapshot()?.version;
         let caret = self.caret;

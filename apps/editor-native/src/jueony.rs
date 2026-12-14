@@ -1780,6 +1780,26 @@ impl Jueony {
         self.host.ruby_caret_sides(version, at)
     }
 
+    /// 덧말을 지움 at a cell caret: the 덧말 at `at` and its 본말 go, as one undo step.
+    pub fn delete_cell_ruby(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_cell_ruby(version, at)
+    }
+
+    /// Typing with the cell caret right before the 덧말 at `at`: `text` goes in front of it, as
+    /// one undo step; returns the caret, still before the 덧말.
+    pub fn type_before_cell_ruby(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        self.host.type_before_cell_ruby(version, at, text)
+    }
+
+    /// The cell caret drawn before and after the 덧말 at `at`.
+    pub fn cell_ruby_caret_sides(
+        &self, version: DocumentVersion, at: crate::CellTextPosition,
+    ) -> Result<Option<(crate::BodyCaretRect, crate::BodyCaretRect)>, DocumentError> {
+        self.host.cell_ruby_caret_sides(version, at)
+    }
+
     /// 고치기 (Ctrl+N,K): the control at the body caret `at`, or else the nearest one before it.
     pub fn modify_target(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<crate::ModifyTarget>, DocumentError> {
         self.host.modify_target(version, at)

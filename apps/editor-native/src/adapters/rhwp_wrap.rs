@@ -3395,6 +3395,24 @@ impl DocumentEngine for RhwpWrap {
         document.ruby_caret_sides(engine_position(at)).map(|(before, after)| (app_caret(before), app_caret(after)))
     }
 
+    fn delete_cell_ruby(&self, document: &mut Document, at: crate::CellTextPosition) -> Result<(), DocumentError> {
+        document.delete_cell_ruby(rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte }).map_err(edit_error)
+    }
+
+    fn type_before_cell_ruby(
+        &self, document: &mut Document, at: crate::CellTextPosition, text: &str,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        let engine_at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.type_before_cell_ruby(engine_at, text)
+            .map(|caret| crate::CellTextPosition { paragraph: at.paragraph, byte: caret.byte })
+            .map_err(edit_error)
+    }
+
+    fn cell_ruby_caret_sides(&self, document: &Document, at: crate::CellTextPosition) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        let engine_at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.cell_ruby_caret_sides(engine_at).map(|(before, after)| (app_caret(before), app_caret(after)))
+    }
+
     fn modify_target(&self, document: &Document, at: TextPosition) -> Option<crate::ModifyTarget> {
         use crate::ModifyKind as App;
         use rhwp_wrap::ModifyKind as Engine;
@@ -4628,7 +4646,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 font_weight: app_weight(run.font_weight),
                 font_slant: app_slant(run.font_slant),
                 underline: app_underline(run.underline),
-                color: run.color, highlight: run.highlight, letter_spacing: run.letter_spacing,
+                color: run.color, highlight: run.highlight, letter_spacing: run.letter_spacing, width_ratio: run.width_ratio,
             }).collect(),
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),

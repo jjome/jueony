@@ -1079,8 +1079,8 @@ impl WindowState {
             return false;
         }
         let found = self.preview.try_borrow().ok().and_then(|preview| {
-            if let Some(at) = preview.ruby_to_delete(back) {
-                return Some((Some(at), None));
+            if preview.ruby_to_delete(back).is_some() || preview.cell_ruby_to_delete(back).is_some() {
+                return Some((Some(()), None));
             }
             (!back).then(|| preview.contents_mark_to_delete()).flatten().map(|title| (None, Some(title)))
         });

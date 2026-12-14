@@ -1,0 +1,213 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -1134,7 +1134,8 @@ impl DocumentCore {
+                             // lh가 th보다 큼 = TAC 컨트롤 높이 포함 → th 기준 누적
+                             seg.text_height + seg.line_spacing
+                         } else {
+-                            seg.line_height + seg.line_spacing
++                            // [Jueony] 덧말 줄(한/글 2024: 1000/1500)은 늘어난 글자 높이로 내려간다.
++                            seg.line_height.max(seg.text_height) + seg.line_spacing
+                         };
+                         inner_vpos = inner_vpos + advance;
+                     }
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -508,7 +508,21 @@ impl crate::document_core::DocumentCore {
+         paragraph.has_para_text = true;
+         self.shift_active_field_for_control_insert(section_idx, para_idx, insert_idx);
+ 
++        // 덧말 줄은 글자 높이가 늘므로(한/글 2024, 12-15) 뒤 문단의 줄 위치도 다시 쌓는다.
++        let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
++            &self.document.sections[section_idx].paragraphs[para_idx],
++        );
+         self.reflow_paragraph(section_idx, para_idx);
++        let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
++        crate::renderer::composer::recalculate_section_vpos(
++            &mut self.document.sections[section_idx].paragraphs,
++            para_idx,
++            None,
++            stored_end_for_reset,
++            &self.styles,
++            self.dpi,
++            doc_hwp3_layout,
++        );
+         self.recompose_section(section_idx);
+         self.paginate_if_needed();
+         self.invalidate_page_tree_cache();
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -123,7 +123,7 @@ fn apply_cell_vpos_ladder(
+             .last()
+             .map(|seg| {
+                 seg.vertical_pos
+-                    + seg.line_height
++                    + seg.line_height.max(seg.text_height)
+                     + seg.line_spacing
+                     + boundary_gaps[start_para - 1]
+             })
+@@ -144,7 +144,8 @@ fn apply_cell_vpos_ladder(
+                 seg.vertical_pos += delta;
+             }
+             if let Some(last) = para.line_segs.last() {
+-                next_vpos = last.vertical_pos + last.line_height + last.line_spacing;
++                // [Jueony] 덧말 줄(1000/1500)은 늘어난 글자 높이로 내려간다 (한/글 2024, 12-15).
++                next_vpos = last.vertical_pos + last.line_height.max(last.text_height) + last.line_spacing;
+             }
+         }
+         if let Some(gap) = boundary_gaps.get(para_idx) {
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3023,7 +3023,7 @@ fn apply_ruby_line_metrics(
+         below = below.max(down);
+     }
+     let baseline = seg.baseline_distance;
+-    let descent = seg.line_height - baseline;
++    let descent = seg.line_height.max(seg.text_height) - baseline;
+     let (new_baseline, new_descent) = if above > 0 {
+         (baseline.max(above), descent)
+     } else {
+@@ -3032,13 +3032,16 @@ fn apply_ruby_line_metrics(
+     if (new_baseline, new_descent) == (baseline, descent) {
+         return;
+     }
+-    let height = new_baseline + new_descent;
+-    seg.line_height = height;
++    // 한/글 2024 (12-15): 늘어난 글자 높이는 4 단위로 버리고(15pt 위 덧말 2250 → 2248, 기준선
++    // 2023), 줄 높이(`vertsize`)는 본말 높이 그대로 둔다. 다음 줄은 글자 높이로 내려간다.
++    let height = crate::renderer::ruby_layout::floor4(i64::from(new_baseline + new_descent));
+     seg.text_height = height;
+-    seg.baseline_distance = new_baseline;
+-    // 한/글은 퍼센트 간격을 늘어난 높이에서 버림으로 낸다 (1408 → 844, 1708 → 1024).
++    seg.baseline_distance = height - new_descent;
++    // 퍼센트 간격은 늘어난 글자 높이에서 가장 가까운 4 의 배수다 (1408 → 844, 1264 → 760).
+     seg.line_spacing = match spacing.0 {
+-        LineSpacingType::Percent => (f64::from(height) * (spacing.1 - 100.0) / 100.0) as i32,
++        LineSpacingType::Percent => {
++            crate::renderer::ruby_layout::round4(f64::from(height) * (spacing.1 - 100.0) / 100.0)
++        }
+         other => compute_line_spacing_hwp(other, spacing.1, height, dpi),
+     };
+ }
+@@ -5105,14 +5108,17 @@ fn reflow_line_segs_impl(
+     let mut vpos = if preserved_prefix_len > 0 {
+         let last = &new_line_segs[preserved_prefix_len - 1];
+         last.vertical_pos
+-            .saturating_add(last.line_height)
++            .saturating_add(last.line_height.max(last.text_height))
+             .saturating_add(last.line_spacing)
+     } else {
+         orig.as_ref().map(|ls| ls.vertical_pos).unwrap_or(0)
+     };
+     for i in preserved_prefix_len..new_line_segs.len() {
+         new_line_segs[i].vertical_pos = vpos;
+-        vpos += new_line_segs[i].line_height + new_line_segs[i].line_spacing;
++        // [Jueony] 덧말 줄은 줄 높이를 본말 높이로 두고 글자 높이만 늘리므로(한/글 2024,
++        // 12-15) 더 큰 쪽으로 내려간다 (1000/1500/900 → 2400).
++        let seg = &new_line_segs[i];
++        vpos += seg.line_height.max(seg.text_height) + seg.line_spacing;
+     }
+     mark_indented_lines(
+         &mut new_line_segs[preserved_prefix_len..],
+@@ -5231,7 +5237,8 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+         let height = if ls.line_height > ls.text_height && ls.text_height > 0 {
+             ls.text_height
+         } else {
+-            ls.line_height
++            // [Jueony] 덧말 줄(한/글 2024: 1000/1500)은 늘어난 글자 높이로 내려간다.
++            ls.line_height.max(ls.text_height)
+         };
+         height.saturating_add(ls.line_spacing)
+     };
+@@ -5349,7 +5356,8 @@ pub(crate) fn paragraph_flow_end(para: &Paragraph) -> Option<i32> {
+         let height = if ls.line_height > ls.text_height && ls.text_height > 0 {
+             ls.text_height
+         } else {
+-            ls.line_height
++            // [Jueony] 덧말 줄(한/글 2024: 1000/1500)은 늘어난 글자 높이로 내려간다.
++            ls.line_height.max(ls.text_height)
+         };
+         ls.vertical_pos
+             .saturating_add(height.saturating_add(ls.line_spacing))
+diff --git a/src/renderer/ruby_layout.rs b/src/renderer/ruby_layout.rs
+--- a/src/renderer/ruby_layout.rs
++++ b/src/renderer/ruby_layout.rs
+@@ -5,8 +5,12 @@
+ //! - 덧말 크기는 본말 크기 × `szRatio`% 이며 0 은 50% 다.
+ //! - 위 덧말은 본말 상자 바로 위에 붙는다. 줄의 글자 높이와 기준선이 덧말 크기만큼 늘고
+ //!   퍼센트 줄 간격도 늘어난 높이로 다시 잰다(10pt 160%: 1500/1350/900).
+-//! - 아래 덧말은 본말 상자 바로 아래에 붙고, 줄 높이는 기준선 아래로 0.06 × 본말 + 덧말
+-//!   (10pt: 1408~1410, 20pt: 2820)이 된다.
++//! - 아래 덧말은 본말 상자 바로 아래에 붙고, 줄 높이는 기준선 아래로 약 0.06 × 본말 + 덧말
++//!   (10pt: 1408, 20pt: 2820)이 된다.
++//! - 줄의 `vertsize`(줄 높이)는 본말 높이 그대로 두고 `textheight`·기준선·간격만 는다
++//!   (12-15: 10pt 위 덧말 1000/1500/1350/900). 다음 줄은 늘어난 글자 높이만큼 내려간다.
++//!   늘어난 글자 높이와 퍼센트 간격은 4 HWPUNIT 단위로 떨어진다(15pt 위 덧말 2248/1348).
++//! - 넓은 덧말은 자간이 아니라 장평으로 좁힌다.
+ //! - 덧말이 본말보다 넓으면 본말 폭에 맞춰 좁힌다. 절반보다 더 좁혀야 하면 크기를
+ //!   75% 로 줄이고 장평은 2/3 까지만 좁혀, 그래도 넘치면 본말 시작에서 오른쪽으로 넘친다.
+ //! - 덧말이 좁으면 정렬(가운데·왼쪽·오른쪽)을 따른다.
+@@ -20,8 +24,9 @@ use crate::renderer::TextStyle;
+ 
+ /// 기준선이 글자 상자 위에서 떨어진 비율 (조판의 `baseline_distance_hwp` 와 같다).
+ const ASCENT: f64 = 0.85;
+-/// 아래 덧말 줄에서 본말 기준선과 덧말 상자 사이로 잡히는 높이 (본말 크기 비율).
+-const BOTTOM_GAP: f64 = 0.06;
++/// 아래 덧말 줄의 높이에서 덧말 상자가 본말 상자 아래쪽과 겹치는 몫(본말 크기의 %):
++/// 덧말은 본말 위에서 0.91 × 본말 자리부터 잡힌다(기준선 아래 0.06 × 본말).
++const BOTTOM_OVERLAP_PERCENT: i64 = 9;
+ 
+ /// 덧말 글자 크기 비율(%). 0 은 한/글 기본값 50% 다.
+ pub(crate) fn size_percent(ruby: &Ruby) -> f64 {
+@@ -137,7 +142,13 @@ pub(crate) fn layout(styles: &ResolvedStyleSet, char_style_id: u32, ruby: &Ruby)
+         let mut style = scaled(factor);
+         let drawn = estimate_text_width_exact(sub_text, &style);
+         if squeeze < 1.0 {
+-            style.letter_spacing -= drawn * (1.0 - squeeze) / count as f64;
++            // 한/글은 넓은 덧말을 장평으로 좁힌다(글자 모양이 좁아지고 자간은 그대로다).
++            let spacing = style.letter_spacing * count as f64;
++            let glyphs = drawn - spacing;
++            if glyphs > 0.0 {
++                let ratio = if style.ratio > 0.0 { style.ratio } else { 1.0 };
++                style.ratio = ratio * ((drawn * squeeze - spacing) / glyphs).max(0.05);
++            }
+         }
+         let width = estimate_text_width_exact(sub_text, &style);
+         let x = if squeeze < 1.0 || width >= main_width {
+@@ -161,13 +172,32 @@ pub(crate) fn layout(styles: &ResolvedStyleSet, char_style_id: u32, ruby: &Ruby)
+     RubyLayout { main, main_width, sub, sub_baseline }
+ }
+ 
++/// 4 HWPUNIT 아래로 버림. 한/글 2024 의 덧말 줄 값(글자 높이·간격)은 4 의 배수로 떨어진다
++/// (12-15 실측: 8~30pt 아래 덧말 1128·1264·1408·1548·1692·1828·2112·2820·3520·4228).
++pub(crate) fn floor4(value: i64) -> i32 {
++    (value.div_euclid(4) * 4) as i32
++}
++
++/// `value` 에 가장 가까운 4 의 배수 (퍼센트 줄 간격: 1264 × 0.6 = 758.4 → 760, 1128 → 676).
++pub(crate) fn round4(value: f64) -> i32 {
++    ((value / 4.0).round() * 4.0) as i32
++}
++
+ /// 덧말이 줄에 더하는 높이 (HWPUNIT): `(위, 아래)` — 위는 기준선 위 높이, 아래는 기준선
+ /// 아래 높이다. 같은 줄의 가장 큰 값을 줄 높이에 반영한다.
++///
++/// 한/글 2024 (12-15, 8~30pt·크기 비율 30~120%): 아래 덧말 줄의 글자 높이는 본말 위에서
++/// 4 단위로 버린 0.91 × 본말과 4 단위로 버린 덧말 크기의 합이다(10pt 908 + 500 = 1408,
++/// 9pt 816 + 448 = 1264). 위 덧말은 기준선 위가 0.85 × 본말 + 덧말이다.
+ pub(crate) fn line_reach_hwp(declared_hwp: i32, ruby: &Ruby) -> (i32, i32) {
+     let size = f64::from(declared_hwp);
+     let ruby_size = size * size_percent(ruby) / 100.0;
++    let baseline = (ASCENT * size).round() as i32;
+     if is_below(ruby) {
+-        (0, (BOTTOM_GAP * size + ruby_size).round() as i32)
++        let scaled = |percent: i64| i64::from(declared_hwp) * percent / 100;
++        let ratio = i64::from(if ruby.sz_ratio == 0 { 50 } else { ruby.sz_ratio });
++        let bottom = floor4(scaled(100 - BOTTOM_OVERLAP_PERCENT)) + floor4(scaled(ratio));
++        (0, bottom - baseline)
+     } else {
+         ((ASCENT * size + ruby_size).round() as i32, 0)
+     }

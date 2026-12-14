@@ -387,7 +387,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     mapped(88, A::Insert, "날짜·시간·파일명", "", X::Document, &[M::InsertCalendarStampNow, M::InsertCalendarCode, M::InsertCalendarStamp], "Ctrl+K,D / Ctrl+K,C / Ctrl+K,F", C::BodyText, V::Partial,
         "날짜·시간 문자열만 넣는다."),
     mapped(89, A::Insert, "덧말", "", X::Document, &[M::EditRuby, M::RemoveRuby], "입력 > 덧말 넣기 / 빠른 메뉴 / 편집 > 고치기 / 두 번 누르기", C::BodyText, V::Partial,
-        "본문 문단에 덧말을 넣고, 빠른 메뉴·고치기(Ctrl+N,K)·두 번 누르기로 고치거나 지운다. 덧말 바로 뒤 Backspace·바로 앞 Delete는 물은 뒤 본말과 함께 지운다. 덧말 스타일은 바탕글만 고른다."),
+        "본문 문단과 표 칸에 덧말을 넣고, 빠른 메뉴·고치기(Ctrl+N,K)로 고치거나 지운다(두 번 누르기는 본문만). 덧말 바로 뒤 Backspace·바로 앞 Delete는 물은 뒤 본말과 함께 지운다. 넓은 덧말은 장평으로 좁힌다."),
     mapped(90, A::Insert, "문자표", "Ctrl+F10", X::Document, &[M::InsertSymbol], "Ctrl+F10", C::BodyText, V::Full, ""),
     mapped(91, A::Insert, "한자 입력", "F9", X::Document, &[M::ConvertHanja, M::RegisterHanjaWord, M::InputHanjaByRadical, M::InputHanjaByMeaning], "F9 / Ctrl+Alt+F9 / Ctrl+F9 / Ctrl+Shift+F9", C::BodyText, V::Partial,
         "Unihan 읽기로 한 글자씩 바꾸고, 등록한 낱말과 libhangul 사전 낱말도 바꾼다. 부수·총획수 입력과 새김 입력이 있다."),

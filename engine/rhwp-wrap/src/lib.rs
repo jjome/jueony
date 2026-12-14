@@ -1768,6 +1768,8 @@ pub struct PageTextRun {
     pub highlight: Option<[u8; 3]>,
     /// 자간: extra advance after each character, in DIPs.
     pub letter_spacing: f64,
+    /// 장평: the glyphs' width as a share of their natural width (1.0 is 100 %).
+    pub width_ratio: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2814,6 +2816,17 @@ impl Document {
     /// The caret drawn before and after the 덧말 at `at` (both sides are the same text position).
     pub fn ruby_caret_sides(&self, at: TextPosition) -> Option<(CaretRect, CaretRect)> {
         self.inner.ruby_caret_sides(at)
+    }
+
+    /// The cell caret drawn before and after the 덧말 at `at`, as in the body.
+    pub fn cell_ruby_caret_sides(&self, at: CellTextPosition) -> Option<(CaretRect, CaretRect)> {
+        self.inner.cell_ruby_caret_sides(at)
+    }
+
+    /// Typing with the cell caret right before the 덧말 at `at`: `text` goes in front of it, as
+    /// in the body (typing right after it is a plain [`Self::replace_cell_text`] at `at`).
+    pub fn type_before_cell_ruby(&mut self, at: CellTextPosition, text: &str) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.type_before_cell_ruby(at, text)
     }
 
     /// 고치기 (Ctrl+N,K): what Hangul would edit from the body caret `at`, the control right after

@@ -3950,6 +3950,10 @@ impl Preview {
             return;
         }
         if let Some(cell) = self.cell_focus {
+            // The cell caret crosses a 덧말 in two steps too, as in the body (12-15).
+            if !extend && self.step_across_ruby(direction) {
+                return;
+            }
             let moved = self.editor.cell_paragraph(self.version, cell.caret.paragraph).and_then(|text| {
                 horizontal_span(cell.caret.byte, cell.anchor, text, direction, extend)
                     .map_err(|_| DocumentError::InvalidRange)
@@ -3958,6 +3962,9 @@ impl Preview {
                 Ok((byte, anchor)) => {
                     self.cell_focus = Some(CellFocus { caret: CellTextPosition { byte, ..cell.caret }, anchor });
                     self.notice = None;
+                    if !extend {
+                        self.arrive_beside_ruby(direction);
+                    }
                 }
                 Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
             }
@@ -4327,6 +4334,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             PointerPosition::Picture
         } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
+            self.click_beside_ruby(x);
             PointerPosition::Cell(caret)
         } else if let Some((page, cell)) = self.stored_formula_cell_at(x, y) {
             // N009: a stored formula's field takes no caret, so the cell itself is selected for the
@@ -7329,6 +7337,12 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return;
         }
         if let DocumentSourceLocation::Cell(paragraph) = edit.paragraph {
+            if self.cell_focus.is_some_and(|cell| cell.caret.paragraph == paragraph)
+                && self.type_before_cell_ruby(&edit.bytes, &edit.replacement)
+            {
+                self.restore_tsf_anchor(&edit);
+                return;
+            }
             let result = self.editor.type_cell_text(ReplaceCellText {
                 version: edit.expected,
                 range: CellTextRange { paragraph, bytes: edit.bytes.clone() },
@@ -8575,6 +8589,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     fn replace(&mut self, bytes: Range<usize>, replacement: &str) {
         if let Some(cell) = self.cell_focus {
+            if self.type_before_cell_ruby(&bytes, replacement) {
+                return;
+            }
             let result = self.editor.type_cell_text(ReplaceCellText {
                 version: self.version,
                 range: CellTextRange { paragraph: cell.caret.paragraph, bytes },

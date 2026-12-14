@@ -318,6 +318,85 @@ mod tests {
         }
     }
 
+    /// Hangul 2024 (private COM instance, 12-14): `alpha`[각주][미주]` be|ta`[각주] / `gamma`[각주]
+    /// [미주]` delta`[각주] with the caret at the bar, then 주석 모양 각주 가,나,다 and 적용 범위
+    /// 새 구역으로 (one choice for both tabs). Hangul splits the paragraph at the caret (the new
+    /// section starts with `ta`), gives only the new section the shapes, numbers on (2, 3, 4 with
+    /// flag 8) and undoes it all in one step. Jueony splitting Hangul's "before" file there and
+    /// giving the new section Hangul's shapes writes the same shapes, notes and autoNum formats.
+    #[test]
+    fn note_shapes_in_a_new_section_split_where_hangul_splits() {
+        const BEFORE_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-new-section-before.hwpx");
+        const BEFORE_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-new-section-before.hwp");
+        const AFTER_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-new-section.hwpx");
+        const AFTER_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-new-section.hwp");
+        let xml = |bytes: &[u8], section: usize| {
+            ::rhwp::parser::hwpx::reader::HwpxReader::open(bytes).unwrap().read_file(&format!("Contents/section{section}.xml")).unwrap()
+        };
+        let hangul = open_document(AFTER_HWPX).unwrap();
+        let (footnote, endnote) = (hangul.note_shape(1, false).unwrap(), hangul.note_shape(1, true).unwrap());
+        assert_eq!((hangul.note_shape(0, false).unwrap().number_format, footnote.number_format), (0, 8));
+        assert_eq!(open_document(AFTER_HWP).unwrap().note_shape(1, false), Some(footnote.clone()), "Hangul's HWP reads the same");
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        let new = BodyParagraph { section: 1, paragraph: 0 };
+        for before in [BEFORE_HWPX, BEFORE_HWP] {
+            let mut document = open_document(before).unwrap();
+            assert_eq!(document.paragraph_text(first).unwrap(), "alpha beta");
+            let split = document.insert_section_break(TextPosition { paragraph: first, byte: "alpha be".len() }).unwrap();
+            assert_eq!(split.insertion_end, Some(TextPosition { paragraph: new, byte: 0 }));
+            document.set_note_shapes(&[(Some(1), false, &footnote), (Some(1), true, &endnote)]).unwrap();
+            assert_eq!(document.paragraph_text(first).unwrap(), "alpha be");
+            assert_eq!(document.paragraph_text(new).unwrap(), "ta");
+            assert_eq!(document.paragraph_text(BodyParagraph { section: 1, paragraph: 1 }).unwrap(), "gamma delta");
+            let bytes = document.encode(DocumentFormat::Hwpx).unwrap();
+            for section in 0..2 {
+                for endnote in [false, true] {
+                    assert_eq!(note_fields(&xml(&bytes, section), endnote), note_fields(&xml(AFTER_HWPX, section), endnote), "section {section} endnote {endnote}");
+                }
+            }
+            let reopened = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+            assert_eq!(reopened.note_shape(1, false), Some(footnote.clone()));
+            assert_eq!(reopened.note_shape(0, false), hangul.note_shape(0, false));
+            assert_eq!(reopened.paragraph_text(new).unwrap(), "ta");
+        }
+    }
+
+    /// Hangul 2024 (12-14) puts a break at a paragraph start before that paragraph, without an
+    /// empty one. The new section keeps the old one's numbering, so with 현재 구역부터 새로
+    /// 시작 the footnotes that move into it restart at the start number; the 미주 count on.
+    #[test]
+    fn a_break_at_a_paragraph_start_moves_the_paragraph_and_renumbers_restarting_notes() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        let second = BodyParagraph { section: 0, paragraph: 1 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "one two" }).unwrap();
+        document.apply(DocumentEdit::SplitParagraph { at: TextPosition { paragraph: first, byte: "one two".len() } }).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: second, bytes: 0..0 }, replacement: " three" }).unwrap();
+        document.add_body_note(TextPosition { paragraph: first, byte: "one".len() }, BodyNoteKind::Footnote).unwrap();
+        document.add_body_note(TextPosition { paragraph: first, byte: "one two".len() }, BodyNoteKind::Footnote).unwrap();
+        document.add_body_note(TextPosition { paragraph: second, byte: " t".len() }, BodyNoteKind::Endnote).unwrap();
+        document.add_body_note(TextPosition { paragraph: second, byte: " three".len() }, BodyNoteKind::Footnote).unwrap();
+        let mut shape = document.note_shape(0, false).unwrap();
+        (shape.numbering, shape.start_number) = (1, 7);
+        document.set_note_shape(Some(0), false, &shape).unwrap();
+        let split = document.insert_section_break(TextPosition { paragraph: second, byte: 0 }).unwrap();
+        let new = BodyParagraph { section: 1, paragraph: 0 };
+        assert_eq!(split.insertion_end, Some(TextPosition { paragraph: new, byte: 0 }));
+        assert_eq!(document.paragraph_text(first).unwrap(), "one two");
+        assert_eq!(document.paragraph_text(new).unwrap(), " three");
+        assert!(document.paragraph_text(BodyParagraph { section: 0, paragraph: 1 }).is_err());
+        assert_eq!(document.note_shape(1, false), Some(shape));
+        // 7), 8) stay in the first section; the moved footnote restarts at 7) in the new one.
+        assert_eq!(labels(&document), ["7)", "8)"]);
+        let moved: Vec<String> = (0..8).filter_map(|control| document.note_marker_label(new, control)).collect();
+        assert_eq!(moved, ["1)", "7)"], "the 미주 counts on, the 각주 restarts");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(new).unwrap(), " three", "{format:?}");
+            assert_eq!((0..8).filter_map(|control| reopened.note_marker_label(new, control)).collect::<Vec<_>>(), moved, "{format:?}");
+        }
+    }
+
     /// The page draws the new look: body markers in the shape's number and decorations, and
     /// the footnote separator in its kind (점선 = dots, 이중 실선 = a double line).
     #[test]

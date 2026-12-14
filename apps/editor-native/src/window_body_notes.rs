@@ -34,6 +34,22 @@ impl WindowState {
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(choice) = choice else { return };
+        if choice.scope == crate::note_shape_dialog::Scope::NewSection {
+            // 새 구역으로: 한글처럼 캐럿에서 구역을 나누고 새 구역에 두 탭의 모양을 준다(되돌리기 한 번).
+            let result = self.preview.borrow_mut().set_note_shapes_in_new_section(&choice.footnote, &choice.endnote);
+            match result {
+                Ok(()) => {
+                    let mut view = self.view.get();
+                    view.reset_scroll();
+                    self.view.set(view);
+                    self.set_notice(hwnd, "새 구역에 주석 모양을 적용했습니다.");
+                }
+                Err(_) => self.set_notice(hwnd, "현재 위치에서 구역을 나눌 수 없어 주석 모양을 적용하지 않았습니다."),
+            }
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
+            return;
+        }
         let changes = crate::note_shape_dialog::changes(&choice, &footnote, &endnote, section, sections);
         if changes.is_empty() {
             return;

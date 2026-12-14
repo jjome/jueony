@@ -90,7 +90,7 @@ impl EngineDocument {
     }
 }
 
-fn supports_structure_edit(owner: &Paragraph) -> bool {
+pub(in crate::rhwp) fn supports_structure_edit(owner: &Paragraph) -> bool {
     !has_unmapped_annotations(owner)
         && !owner.text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
         && owner.ctrl_data_records.len() <= owner.controls.len()
@@ -113,52 +113,65 @@ fn edit_error(error: EditDocumentError) -> BodyNoteError {
 }
 
 /// `section`'s model digest with every footnote and endnote number left out.
-fn digest_without_note_numbers(section: &::rhwp::model::document::Section) -> [u8; 32] {
-    fn clear(paragraphs: &mut [Paragraph]) {
-        use ::rhwp::model::control::AutoNumberType;
-        let clear_auto = |paragraphs: &mut [Paragraph], kind: AutoNumberType| {
-            for item in paragraphs.iter_mut().flat_map(|paragraph| paragraph.controls.iter_mut()) {
-                if let Control::AutoNumber(auto) = item {
-                    if auto.number_type == kind {
-                        auto.number = 0;
-                        auto.assigned_number = 0;
-                    }
-                }
-            }
-        };
-        for control in paragraphs.iter_mut().flat_map(|paragraph| paragraph.controls.iter_mut()) {
-            match control {
-                Control::Footnote(note) => {
-                    note.number = 0;
-                    clear_auto(&mut note.paragraphs, AutoNumberType::Footnote);
-                }
-                Control::Endnote(note) => {
-                    note.number = 0;
-                    clear_auto(&mut note.paragraphs, AutoNumberType::Endnote);
-                }
-                Control::Table(table) => {
-                    for cell in &mut table.cells {
-                        clear(&mut cell.paragraphs);
-                    }
-                }
-                Control::Shape(shape) => {
-                    if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
-                        clear(&mut text_box.paragraphs);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
+pub(in crate::rhwp) fn digest_without_note_numbers(section: &::rhwp::model::document::Section) -> [u8; 32] {
     let mut copy = copy_section_model(section);
-    clear(&mut copy.paragraphs);
+    clear_note_numbers(&mut copy.paragraphs);
     section_model_digest(&copy)
 }
 
-type NeighborState = ([u8; 32], Option<[u8; 32]>, Option<::rhwp::model::raw_provenance::SectionSeal>);
+/// The digest of `paragraphs` (layout left out) with every footnote and endnote number left out.
+pub(in crate::rhwp) fn paragraphs_digest_without_note_numbers(paragraphs: &[Paragraph]) -> [u8; 32] {
+    let mut copy = paragraphs.to_vec();
+    for paragraph in &mut copy {
+        paragraph.line_segs.clear();
+        paragraph.layout_only_fill_lines = 0;
+        paragraph.hwpx_axis_shift = Default::default();
+    }
+    clear_note_numbers(&mut copy);
+    ::rhwp::model::raw_provenance::record_digest(&copy)
+}
+
+fn clear_note_numbers(paragraphs: &mut [Paragraph]) {
+    use ::rhwp::model::control::AutoNumberType;
+    let clear_auto = |paragraphs: &mut [Paragraph], kind: AutoNumberType| {
+        for item in paragraphs.iter_mut().flat_map(|paragraph| paragraph.controls.iter_mut()) {
+            if let Control::AutoNumber(auto) = item {
+                if auto.number_type == kind {
+                    auto.number = 0;
+                    auto.assigned_number = 0;
+                }
+            }
+        }
+    };
+    for control in paragraphs.iter_mut().flat_map(|paragraph| paragraph.controls.iter_mut()) {
+        match control {
+            Control::Footnote(note) => {
+                note.number = 0;
+                clear_auto(&mut note.paragraphs, AutoNumberType::Footnote);
+            }
+            Control::Endnote(note) => {
+                note.number = 0;
+                clear_auto(&mut note.paragraphs, AutoNumberType::Endnote);
+            }
+            Control::Table(table) => {
+                for cell in &mut table.cells {
+                    clear_note_numbers(&mut cell.paragraphs);
+                }
+            }
+            Control::Shape(shape) => {
+                if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
+                    clear_note_numbers(&mut text_box.paragraphs);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(in crate::rhwp) type NeighborState = ([u8; 32], Option<[u8; 32]>, Option<::rhwp::model::raw_provenance::SectionSeal>);
 
 /// Every other section's model without note numbers, raw stream digest and seal.
-fn numbered_neighbors(document: &::rhwp::model::document::Document, target: usize) -> Vec<NeighborState> {
+pub(in crate::rhwp) fn numbered_neighbors(document: &::rhwp::model::document::Document, target: usize) -> Vec<NeighborState> {
     document.sections.iter().enumerate().filter(|(index, _)| *index != target).map(|(_, section)| {
         (
             digest_without_note_numbers(section),
@@ -170,7 +183,7 @@ fn numbered_neighbors(document: &::rhwp::model::document::Document, target: usiz
 
 /// The other sections are unchanged but for note numbers, and a renumbered one may drop its
 /// original stream (it is written again from the model).
-fn neighbors_kept(after: &[NeighborState], before: &[NeighborState]) -> bool {
+pub(in crate::rhwp) fn neighbors_kept(after: &[NeighborState], before: &[NeighborState]) -> bool {
     after.len() == before.len() && after.iter().zip(before).all(|(now, was)| {
         now.0 == was.0 && now.2 == was.2 && (now.1 == was.1 || now.1.is_none())
     })

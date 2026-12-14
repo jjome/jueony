@@ -4846,6 +4846,45 @@ mod tests {
         }
     }
 
+    /// 주석 모양의 적용 범위 새 구역으로 (Hangul 2024, 12-14): the section splits at the caret
+    /// among footnotes, only the new section takes the shapes, the numbers count on, and one undo
+    /// takes back the split and the shapes together, as in Hangul.
+    #[test]
+    fn note_shapes_into_a_new_section_split_at_the_caret_as_one_undo() {
+        use crate::note_editing::BodyNoteKind;
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let new = Paragraph { section: 1, index: 0 };
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: "alpha beta",
+        }).unwrap();
+        let one = editor.add_body_note(typed, TextPosition { paragraph: first, byte: "alpha".len() }, BodyNoteKind::Footnote).unwrap().version;
+        let two = editor.add_body_note(one, TextPosition { paragraph: first, byte: "alpha beta".len() }, BodyNoteKind::Footnote).unwrap().version;
+        let footnote = editor.note_shape(two, 0, false).unwrap().unwrap();
+        let endnote = editor.note_shape(two, 0, true).unwrap().unwrap();
+        let mut hangul = footnote.clone();
+        hangul.number_format = 8;
+        let at = TextPosition { paragraph: first, byte: "alpha be".len() };
+        let split = editor.insert_section_break_with_note_shapes(two, at, &hangul, &endnote).unwrap();
+        assert_eq!(split.caret, TextPosition { paragraph: new, byte: 0 });
+        assert_eq!(editor.paragraph(split.version, first).unwrap(), "alpha be");
+        assert_eq!(editor.paragraph(split.version, new).unwrap(), "ta");
+        assert_eq!(editor.note_shape(split.version, 0, false).unwrap(), Some(footnote.clone()));
+        assert_eq!(editor.note_shape(split.version, 1, false).unwrap(), Some(hangul.clone()));
+        let markers = |editor: &crate::Jueony, version| -> Vec<Vec<String>> {
+            editor.page_layout(version, 0..2).unwrap().pages.iter().map(|page| {
+                page.text.iter().map(|run| run.text.clone()).filter(|text| text == "1)" || text == "나)").collect()
+            }).collect()
+        };
+        let drawn = markers(&editor, split.version);
+        assert!(drawn[0].contains(&"1)".to_owned()) && drawn[1].contains(&"나)".to_owned()), "{drawn:?}");
+        let undone = editor.undo(split.version).unwrap();
+        assert!(editor.paragraph(undone, new).is_err(), "one undo takes back the split");
+        assert_eq!(editor.paragraph(undone, first).unwrap(), "alpha beta");
+        assert_eq!(editor.note_shape(undone, 0, false).unwrap(), Some(footnote));
+    }
+
     /// 문자열을 표로 and 표를 문자열로 with Hangul 2024's 분리 방법: 문자열 "XY" with 구분자 유지
     /// keeps the delimiter in the cells (Hangul: "aXYbXYc" → "aXY", "bXY", "c"), the table takes
     /// the paragraph with none after it, and 표를 문자열로 by one 빈칸 leaves the caret at the end.

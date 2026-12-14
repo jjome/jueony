@@ -1703,6 +1703,15 @@ impl Jueony {
         self.host.set_note_shapes(version, changes)
     }
 
+    /// 주석 모양의 적용 범위 새 구역으로: splits the section at `at` and gives the new section
+    /// `footnote` and `endnote` as its shapes, as one undo step (Hangul 2024 does both at once).
+    /// The receipt's caret is at the start of the new section.
+    pub fn insert_section_break_with_note_shapes(
+        &mut self, version: DocumentVersion, at: TextPosition, footnote: &crate::NoteShape, endnote: &crate::NoteShape,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_section_break_with_note_shapes(version, at, footnote, endnote)
+    }
+
     /// 덧말 넣기: `ruby` in place of `range` (an empty range puts it at the caret), as one undo step.
     pub fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_ruby(version, range, ruby)

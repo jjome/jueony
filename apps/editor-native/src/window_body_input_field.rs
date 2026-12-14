@@ -977,12 +977,16 @@ impl WindowState {
         use crate::hyperlink_dialog::HyperlinkEdit;
         use jueony_editor_native::{FieldInputSpec, ModifyData as Data};
         let data = self.preview.try_borrow().ok().and_then(|preview| preview.modify_data(target));
+        let bookmarks = match &data {
+            Some(Data::Hyperlink { .. }) => self.preview.try_borrow().map(|preview| preview.body_bookmark_names()).unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let Some(data) = data else {
             return self.set_notice(hwnd, format!("이 {}은(는) Jueony에서 고칠 수 없습니다.", target.kind.label()));
         };
         self.file_prompt.set(true);
         let changed = match &data {
-            Data::Hyperlink { text, uri } => crate::hyperlink_dialog::edit_hyperlink(hwnd, text, uri).map(|edit| match edit {
+            Data::Hyperlink { text, uri } => crate::hyperlink_dialog::edit_hyperlink(hwnd, text, uri, &bookmarks).map(|edit| match edit {
                 HyperlinkEdit::Change(choice) => Data::Hyperlink { text: choice.display, uri: choice.address },
                 HyperlinkEdit::Remove => Data::Hyperlink { text: text.clone(), uri: String::new() },
             }),
@@ -1625,8 +1629,9 @@ impl WindowState {
             return;
         }
         let selected = self.preview.borrow().selected_body_text().unwrap_or_default();
+        let bookmarks = self.preview.borrow().body_bookmark_names();
         self.file_prompt.set(true);
-        let choice = crate::hyperlink_dialog::choose_hyperlink(hwnd, &selected);
+        let choice = crate::hyperlink_dialog::choose_hyperlink(hwnd, &selected, &bookmarks);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(choice) = choice else { return };
@@ -1634,7 +1639,7 @@ impl WindowState {
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("{} 주소로 하이퍼링크를 넣었습니다.", choice.address));
+                self.set_notice(hwnd, &format!("{} 주소로 하이퍼링크를 넣었습니다.", choice.label));
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "이 위치에는 하이퍼링크를 넣을 수 없습니다. 본문 한 문단 안에서 누름틀이나 다른 링크와 떨어진 곳을 고르세요."),

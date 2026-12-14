@@ -54,7 +54,10 @@ fn read(core: &DocumentCore, target: BodyParagraph, control: usize) -> Option<Mo
         Control::Field(field) if field.field_type == FieldType::Hyperlink => {
             let links = core.hyperlinks_native(&HyperlinkTarget::body(target.section, target.paragraph)).ok()?;
             let link = links.into_iter().find(|link| link.field_id == field.field_id)?;
-            ModifyData::Hyperlink { text: link.text, uri: link.uri }
+            // A plain web link shows its address; a file, Hangul document or e-mail link, or one
+            // with 설명할 문자열, its whole command so the dialog can show every part.
+            let uri = super::hyperlinks::link_address(&field.command).unwrap_or(link.uri);
+            ModifyData::Hyperlink { text: link.text, uri }
         }
         Control::Field(field) if field.field_type == FieldType::ClickHere => ModifyData::ClickHere {
             guide: field.guide_text().unwrap_or("").to_owned(),
@@ -177,15 +180,17 @@ impl EngineDocument {
             let field_id = field.field_id;
             let link = HyperlinkTarget::body(target.section, target.paragraph);
             if uri.is_empty() {
-                // 링크 지우기: the link goes; its text and look stay.
+                // 링크 지우기: the link goes and its text takes the paragraph style's look back,
+                // keeping the link's size, as Hangul 2024 does (12-14).
                 let before = self.body_hyperlinks(target).len();
-                self.atomic_edit(|core| core.remove_hyperlink_native(&link, field_id).map_err(|_| UnsupportedContent))?;
+                self.atomic_edit(|core| core.remove_hyperlink_plain_native(&link, field_id).map_err(|_| UnsupportedContent))?;
                 return (self.body_hyperlinks(target).len() + 1 == before).then_some(true).ok_or(EditFailed);
             }
+            let command = super::hyperlinks::link_command(uri)?;
             // The address and the shown text change in one step, as Hangul's 고치기 does.
             self.atomic_edit(|core| {
                 if uri != old_uri {
-                    core.update_hyperlink_native(&link, field_id, uri).map_err(|_| UnsupportedContent)?;
+                    core.set_hyperlink_command_native(&link, field_id, &command).map_err(|_| UnsupportedContent)?;
                 }
                 if text != old_text {
                     core.replace_hyperlink_text_native(&link, field_id, text).map_err(|_| UnsupportedContent)?;
@@ -330,6 +335,10 @@ mod tests {
             assert!(document.set_modify_data(body(0), link, &remove).unwrap(), "{label}");
             assert!(document.body_hyperlinks(body(0)).is_empty(), "{label}");
             assert_eq!(document.paragraph_text(body(0)).unwrap(), "앞 링크글", "{label}");
+            // Hangul 2024 gives the text its style's look back (12-14): no blue, no underline.
+            let at = TextPosition { paragraph: body(0), byte: "앞 ".len() };
+            assert_eq!(document.body_text_color_at(at).unwrap()[..3], [0, 0, 0], "{label}");
+            assert_eq!(document.body_underline_at(at).unwrap(), crate::BodyUnderline::Off, "{label}");
             for format in saved_formats(label) {
                 let encoded = document.encode(format).unwrap_or_else(|error| panic!("{label} → {format:?}: {error:?}"));
                 let reopened = open_document(&encoded).unwrap();

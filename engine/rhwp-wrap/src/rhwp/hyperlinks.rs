@@ -1,11 +1,34 @@
-//! 하이퍼링크: links a run of body text to a web address, as Hangul's 하이퍼링크 dialog does.
+//! 하이퍼링크: links a run of body text to a web address, a file, a place in a Hangul document
+//! or an e-mail address, as Hangul's 하이퍼링크 dialog does.
+//!
+//! An address is either a web address (`https://…`, stored as Hangul's web link) or a whole
+//! Hangul link command `대상[|설명];종류;대상 종류;여는 방법;`, which the 하이퍼링크 dialog
+//! builds for the other kinds (see `::rhwp::model::hyperlink::LinkCommand`, measured in Hangul
+//! 2024 on 12-14).
 
 use ::rhwp::document_core::hyperlink::HyperlinkTarget;
+use ::rhwp::model::hyperlink::{web_command, LinkCommand};
 
 use ::rhwp::model::control::{Control, FieldType};
 
 use super::{typable_paragraph, EngineDocument};
 use crate::{AppliedEdit, EditDocumentError, TextRange};
+
+/// The link command for `uri`: a Hangul link command as it is, or a web address made into one.
+pub(super) fn link_command(uri: &str) -> Result<String, EditDocumentError> {
+    if LinkCommand::parse(uri).is_some() {
+        return Ok(uri.to_owned());
+    }
+    web_command(uri).map_err(|_| EditDocumentError::InvalidRange)
+}
+
+/// What 고치기 shows for a link's command: a plain web link (no 설명, Hangul's defaults) as its
+/// address, any other link as its whole command.
+pub(super) fn link_address(command: &str) -> Option<String> {
+    let link = LinkCommand::parse(command)?;
+    let plain = link.category == 1 && link.target_type == 0 && link.open == 0 && link.tooltip.is_none();
+    Some(if plain { link.target } else { command.to_owned() })
+}
 
 impl EngineDocument {
     pub(super) fn insert_hyperlink(&mut self, range: TextRange, uri: &str) -> Result<AppliedEdit, EditDocumentError> {
@@ -26,8 +49,9 @@ impl EngineDocument {
         if start >= end {
             return Err(EditDocumentError::InvalidRange);
         }
+        let command = link_command(uri)?;
         self.atomic_edit(|core| {
-            core.insert_hyperlink_native(&HyperlinkTarget::body(target.section, target.paragraph), start, end, uri)
+            core.insert_hyperlink_command_native(&HyperlinkTarget::body(target.section, target.paragraph), start, end, &command)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             // Hangul shows a new link in blue with a blue underline unless 환경 설정 says otherwise.
             let hex = |[red, green, blue]: [u8; 3]| format!("#{red:02X}{green:02X}{blue:02X}");
@@ -37,9 +61,8 @@ impl EngineDocument {
                 look["underlineType"] = "Bottom".into();
                 look["underlineColor"] = hex(colour).into();
             }
-            if let Some(shade) = shade {
-                look["shadeColor"] = hex(shade).into();
-            }
+            // Hangul 2024 (12-14) takes a shade off linked text unless 환경 설정 gives the link one.
+            look["shadeColor"] = shade.map_or_else(|| "none".to_owned(), hex).into();
             core.apply_char_format_native(target.section, target.paragraph, start, end, &look.to_string())
                 .map(|_| ())
                 .map_err(|_| EditDocumentError::EditFailed)
@@ -288,6 +311,134 @@ mod tests {
 }
 
 #[cfg(test)]
+mod link_kind_tests {
+    use crate::{
+        new_document, open_document, BodyParagraph, CharacterFormat, DocumentEdit, DocumentFormat, FontWeight, ModifyData,
+        NewDocument, TextPosition, TextRange,
+    };
+
+    fn section_xml(bytes: &[u8]) -> String {
+        ::rhwp::parser::hwpx::reader::HwpxReader::open(bytes).unwrap().read_file("Contents/section0.xml").unwrap()
+    }
+
+    fn xml(text: &str) -> String {
+        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+
+    /// "앞 링크 뒤" with 링크 linked by `uri`.
+    fn linked(uri: &str) -> crate::Document {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞 링크 뒤" }).unwrap();
+        document.apply(DocumentEdit::InsertHyperlink { range: TextRange { paragraph, bytes: "앞 ".len().."앞 링크".len() }, uri }).unwrap();
+        document
+    }
+
+    /// The commands Hangul 2024's 하이퍼링크 dialog made (12-14, a private automation instance),
+    /// with the address Jueony follows and the HWPX parameters Hangul saved for each.
+    #[test]
+    fn every_kind_of_link_is_stored_as_hangul_stores_it() {
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let link = "앞 ".len().."앞 링크".len();
+        for (uri, command, address, params) in [
+            ("https://example.com/a?b=1#c;d|e", "https\\://example.com/a\\?b=1\\#c\\;d\\|e;1;0;0;", "https://example.com/a?b=1#c;d|e",
+                &["Path\">https://example.com/a?b=1#c;d|e<", "HWPHYPERLINK_TYPE_URL"][..]),
+            ("http\\://www.example.com|설명말;1;0;0;", "http\\://www.example.com|설명말;1;0;0;", "http://www.example.com",
+                &["Path\">http://www.example.com<", "ToolTip\">설명말<", "HWPHYPERLINK_TARGET_BOOKMARK", "HWPHYPERLINK_JUMP_CURRENTTAB"][..]),
+            ("mailto\\:a@example.com\\?subject=제목 말\\;#\\:;2;0;0;", "mailto\\:a@example.com\\?subject=제목 말\\;#\\:;2;0;0;",
+                "mailto:a@example.com?subject=제목 말;#:", &["Path\">mailto:a@example.com?subject=제목 말;#:<", "HWPHYPERLINK_TYPE_EMAIL"][..]),
+            ("?책1;0;0;0;", "?책1;0;0;0;", "?책1", &["HWPHYPERLINK_TYPE_HWP", "cnt=\"5\""][..]),
+            (";0;0;0;", ";0;0;0;", "", &["HWPHYPERLINK_TYPE_HWP", "cnt=\"5\""][..]),
+            ("C\\:\\\\a\\\\t.hwp?책1;0;0;2;", "C\\:\\\\a\\\\t.hwp?책1;0;0;2;", "C:\\a\\t.hwp?책1",
+                &["Path\">C:\\a\\t.hwp<", "HWPHYPERLINK_JUMP_NEWWINDOW"][..]),
+            ("C\\:\\\\a\\\\t.txt;3;0;0;", "C\\:\\\\a\\\\t.txt;3;0;0;", "C:\\a\\t.txt", &["Path\">C:\\a\\t.txt<", "HWPHYPERLINK_TYPE_EX"][..]),
+        ] {
+            let document = linked(uri);
+            let expected = vec![(link.clone(), address.to_owned())];
+            assert_eq!(document.body_hyperlinks(paragraph), expected, "{uri}");
+            let hwpx = document.encode(DocumentFormat::Hwpx).unwrap();
+            let section = section_xml(&hwpx);
+            assert!(section.contains(&format!("<hp:stringParam name=\"Command\">{}</hp:stringParam>", xml(command))), "{uri}: {section}");
+            assert!(section.contains("<hp:integerParam name=\"Prop\">0</hp:integerParam>"), "{uri}");
+            assert!(section.contains("dirty=\"1\"") && section.contains("fieldid=\"627600491\""), "{uri}");
+            for param in params {
+                assert!(section.contains(param), "{uri}: {param} in {section}");
+            }
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.body_hyperlinks(paragraph), expected, "{uri} {format:?}");
+                let target = reopened.modify_target(TextPosition { paragraph, byte: link.start }).unwrap();
+                let shown = if address.starts_with("https://") { address } else { command };
+                assert_eq!(reopened.modify_data(paragraph, target.control),
+                    Some(ModifyData::Hyperlink { text: "링크".into(), uri: shown.into() }), "{uri} {format:?}");
+            }
+        }
+        // Not a Hangul command and not a web address.
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "가나" }).unwrap();
+        for uri in ["mailto:a@b.c", "C:\\a.txt", "x;a;0;0;", "?책\u{1}1;0;0;0;"] {
+            assert!(document.apply(DocumentEdit::InsertHyperlink { range: TextRange { paragraph, bytes: 0..3 }, uri }).is_err(), "{uri}");
+        }
+    }
+
+    /// 하이퍼링크 고치기 turns a web link into an e-mail link and a bookmark link and back.
+    #[test]
+    fn modify_changes_a_link_into_another_kind() {
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let mut document = linked("https://example.com/");
+        let control = document.modify_target(TextPosition { paragraph, byte: "앞 ".len() }).unwrap().control;
+        for uri in ["mailto\\:a@example.com;2;0;0;", "?책1;0;0;0;", "https://example.org/x", "C\\:\\\\a\\\\t.txt;3;0;0;"] {
+            let data = ModifyData::Hyperlink { text: "링크".into(), uri: uri.into() };
+            assert!(document.set_modify_data(paragraph, control, &data).unwrap(), "{uri}");
+            assert_eq!(document.modify_data(paragraph, control), Some(data.clone()), "{uri}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.modify_data(paragraph, control), Some(data.clone()), "{uri} {format:?}");
+            }
+        }
+        let bad = ModifyData::Hyperlink { text: "링크".into(), uri: "ftp://x".into() };
+        assert!(document.set_modify_data(paragraph, control, &bad).is_err());
+    }
+
+    /// Hangul 2024 (12-14): a new link takes blue, a blue underline and no shade over the text's
+    /// own look; 링크 지우기 gives the text the paragraph style's look back but keeps its size.
+    #[test]
+    fn removing_a_link_gives_the_style_look_back_and_keeps_the_size() {
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞 굵빨 뒤" }).unwrap();
+        let word = TextRange { paragraph, bytes: "앞 ".len().."앞 굵빨".len() };
+        let at = TextPosition { paragraph, byte: "앞 ".len() };
+        let plain = TextPosition { paragraph, byte: 0 };
+        document.set_body_character_format(word.clone(), CharacterFormat { weight: Some(FontWeight::Bold), slant: None }).unwrap();
+        document.set_body_font_size(word.clone(), 1400).unwrap();
+        document.set_body_text_color(word.clone(), [255, 0, 0]).unwrap();
+        document.set_body_shade_color(word.clone(), [255, 255, 0]).unwrap();
+        let size = document.body_font_size_at(at).unwrap();
+        assert_ne!(size, document.body_font_size_at(plain).unwrap());
+        document.apply(DocumentEdit::InsertHyperlink { range: word.clone(), uri: "http://r.example" }).unwrap();
+        assert_eq!(document.body_text_color_at(at).unwrap()[..3], [0, 0, 255]);
+        assert_eq!(document.body_character_format_at(at).unwrap().weight, FontWeight::Bold);
+        assert_eq!(document.body_shade_color_at(at).unwrap()[..3], [255, 255, 255], "Hangul takes the shade off");
+        let control = document.modify_target(at).unwrap().control;
+        let remove = ModifyData::Hyperlink { text: "굵빨".into(), uri: String::new() };
+        assert!(document.set_modify_data(paragraph, control, &remove).unwrap());
+        let check = |document: &crate::Document, label: &str| {
+            assert!(document.body_hyperlinks(paragraph).is_empty(), "{label}");
+            assert_eq!(document.body_text_color_at(at).unwrap(), document.body_text_color_at(plain).unwrap(), "{label}");
+            assert_eq!(document.body_underline_at(at).unwrap(), crate::BodyUnderline::Off, "{label}");
+            assert_eq!(document.body_character_format_at(at).unwrap().weight, FontWeight::Regular, "{label}");
+            assert_eq!(document.body_shade_color_at(at).unwrap()[..3], [255, 255, 255], "{label}");
+            assert_eq!(document.body_font_size_at(at).unwrap(), size, "{label}: the link's size stays");
+        };
+        check(&document, "removed");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            check(&open_document(&document.encode(format).unwrap()).unwrap(), &format!("{format:?}"));
+        }
+    }
+}
+
+#[cfg(test)]
 mod tab_tests {
     use crate::{new_document, open_document, BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextPosition, TextRange};
 
@@ -434,6 +585,7 @@ impl EngineDocument {
             field.command = command;
             field.raw_type = Some(raw_type.to_owned());
             field.ctrl_data_name = None;
+            field.instance_id = None;
             // Hangul sets the dirty bit (0x8000) on marks over text and nothing on caret marks.
             field.properties = if sign.is_some() { 0 } else { 0x8000 };
             field.memo_index = number.try_into().map_err(|_| EditDocumentError::EditFailed)?;

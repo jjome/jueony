@@ -151,6 +151,8 @@ pub(super) enum LinkTarget {
     /// A web or mail address, opened by the browser or mail program.
     Web,
     Bookmark(String),
+    /// The start of the same document.
+    Start,
     Document { path: PathBuf, bookmark: Option<String> },
     /// Anything else (another kind of file, an outline target): not followed.
     Other,
@@ -161,6 +163,10 @@ pub(super) fn link_target(uri: &str, folder: Option<&Path>) -> LinkTarget {
     let lower = uri.to_ascii_lowercase();
     if ["http://", "https://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme)) {
         return LinkTarget::Web;
+    }
+    // 하이퍼링크's 문서의 처음 in the same document stores an empty target (Hangul 2024, 12-14).
+    if uri.trim().is_empty() {
+        return LinkTarget::Start;
     }
     let (file, name) = uri.split_once('?').unwrap_or((uri, ""));
     let name = name.trim();
@@ -234,6 +240,7 @@ impl WindowState {
                 self.set_notice(hwnd, if opened { format!("{uri} 링크를 열었습니다.") } else { format!("{uri} 링크를 열 수 없습니다.") });
             }
             LinkTarget::Bookmark(name) => self.follow_into(hwnd, from, None, Some(name)),
+            LinkTarget::Start => self.follow_into(hwnd, from, None, None),
             LinkTarget::Document { path, bookmark } => self.follow_into(hwnd, from, Some(path), bookmark),
             LinkTarget::Other => self.set_notice(hwnd, format!("{uri} 링크를 열 수 없습니다.")),
         }
@@ -477,6 +484,7 @@ mod tests {
         assert_eq!(link_target("MAILTO:a@b.c", None), LinkTarget::Web);
         assert_eq!(link_target("?책갈피", None), LinkTarget::Bookmark("책갈피".to_owned()));
         assert_eq!(link_target("?", None), LinkTarget::Other);
+        assert_eq!(link_target("", None), LinkTarget::Start);
         let absolute = format!("{}?bmX", other.display());
         assert_eq!(link_target(&absolute, None), LinkTarget::Document { path: other.clone(), bookmark: Some("bmX".to_owned()) });
         assert_eq!(link_target("other.hwp", Some(folder.path())), LinkTarget::Document { path: other.clone(), bookmark: None });

@@ -962,9 +962,62 @@ impl WindowState {
             Kind::Bookmark => MenuCommand::BodyBookmarks,
             Kind::PageHide => MenuCommand::HideBodyPage,
             Kind::PageNumberPosition => MenuCommand::PageNumberPlacement,
+            Kind::Hyperlink | Kind::ClickHere | Kind::CharOverlap | Kind::IndexMark | Kind::HiddenComment => {
+                return self.modify_control_data(hwnd, target);
+            }
             kind => return self.set_notice(hwnd, format!("{} 고치기 창은 아직 Jueony에 없습니다.", kind.label())),
         };
         self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
+    }
+
+    /// 고치기's own dialog for a 하이퍼링크 (하이퍼링크 고치기), 누름틀 (필드 입력 고치기), 글자 겹치기,
+    /// 색인 표시 or 숨은 설명, holding the control's values, as Hangul 2024 opens them (12-14). Its
+    /// 고치기 (넣기) changes that control as one undo step; 링크 지우기 takes the link away.
+    fn modify_control_data(&self, hwnd: HWND, target: jueony_editor_native::ModifyTarget) {
+        use crate::hyperlink_dialog::HyperlinkEdit;
+        use jueony_editor_native::{FieldInputSpec, ModifyData as Data};
+        let data = self.preview.try_borrow().ok().and_then(|preview| preview.modify_data(target));
+        let Some(data) = data else {
+            return self.set_notice(hwnd, format!("이 {}은(는) Jueony에서 고칠 수 없습니다.", target.kind.label()));
+        };
+        self.file_prompt.set(true);
+        let changed = match &data {
+            Data::Hyperlink { text, uri } => crate::hyperlink_dialog::edit_hyperlink(hwnd, text, uri).map(|edit| match edit {
+                HyperlinkEdit::Change(choice) => Data::Hyperlink { text: choice.display, uri: choice.address },
+                HyperlinkEdit::Remove => Data::Hyperlink { text: text.clone(), uri: String::new() },
+            }),
+            Data::ClickHere { guide, memo, name, editable } => {
+                crate::field_input_dialog::edit_click_here(hwnd, guide, memo, name, *editable).and_then(|(spec, editable)| match spec {
+                    FieldInputSpec::ClickHere { guide, memo, name } => Some(Data::ClickHere { guide, memo, name, editable }),
+                    _ => None,
+                })
+            }
+            Data::CharOverlap { chars, shape } => {
+                crate::overlap_dialog::edit_overlap(hwnd, chars, *shape).map(|(chars, shape)| Data::CharOverlap { chars, shape })
+            }
+            Data::IndexMark { first, second } => {
+                crate::index_dialog::edit_mark(hwnd, first, second).map(|(first, second)| Data::IndexMark { first, second })
+            }
+            Data::HiddenComment { text } => match crate::story_dialog::edit_hidden_comment(hwnd, text) {
+                Ok(text) => text.map(|text| Data::HiddenComment { text }),
+                Err(_) => {
+                    self.file_prompt.set(false);
+                    return self.set_notice(hwnd, "숨은 설명 고치기 창을 열 수 없습니다.");
+                }
+            },
+        };
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(changed) = changed else { return };
+        let result = self.preview.borrow_mut().set_modify_data(target, &changed);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, format!("이 {}에는 그 내용을 적용할 수 없습니다.", target.kind.label())),
+        }
     }
 
     /// Whether 고치기 has something to open (편집 > 고치기 is greyed otherwise).

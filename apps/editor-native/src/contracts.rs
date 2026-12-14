@@ -1168,6 +1168,16 @@ pub(crate) trait DocumentEngine {
         None
     }
 
+    /// What 고치기's dialog shows for a 하이퍼링크, 누름틀, 글자 겹치기, 색인 표시 or 숨은 설명.
+    fn modify_data(&self, _document: &Self::Document, _object: crate::BodyObjectAddress) -> Option<crate::ModifyData> {
+        None
+    }
+
+    /// 고치기 for that control: it takes `data`; false when nothing changed.
+    fn set_modify_data(&self, _document: &mut Self::Document, _object: crate::BodyObjectAddress, _data: &crate::ModifyData) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The 차례 표식 right after the body caret `at` inside its paragraph (`true` for 제목 차례 표시).
     fn contents_mark_at(&self, _document: &Self::Document, _at: TextPosition) -> Option<bool> {
         None

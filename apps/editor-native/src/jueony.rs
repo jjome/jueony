@@ -1745,6 +1745,20 @@ impl Jueony {
         self.host.modify_target(version, at)
     }
 
+    /// What 고치기's dialog shows for the 하이퍼링크, 누름틀, 글자 겹치기, 색인 표시 or 숨은 설명 at
+    /// `object`; none for other controls.
+    pub fn modify_data(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Result<Option<crate::ModifyData>, DocumentError> {
+        self.host.modify_data(version, object)
+    }
+
+    /// 고치기 for that control: it takes `data`, as one undo step. The version stays when nothing
+    /// changed.
+    pub fn set_modify_data(
+        &mut self, version: DocumentVersion, object: crate::BodyObjectAddress, data: &crate::ModifyData,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_modify_data(version, object, data)
+    }
+
     /// The 차례 표식 right after the body caret inside its paragraph (`true`: 제목 차례 표시).
     pub fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
         self.host.contents_mark_at(version, at)

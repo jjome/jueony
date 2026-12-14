@@ -1571,6 +1571,17 @@ impl Host {
         Ok(self.engine().modify_target(self.current_document(version)?.engine_document(), at))
     }
 
+    pub(crate) fn modify_data(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Result<Option<crate::ModifyData>, DocumentError> {
+        Ok(self.engine().modify_data(self.current_document(version)?.engine_document(), object))
+    }
+
+    pub(crate) fn set_modify_data(
+        &mut self, version: DocumentVersion, object: crate::BodyObjectAddress, data: &crate::ModifyData,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_modify_data(doc, version, object, data)
+    }
+
     pub(crate) fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
         Ok(self.engine().contents_mark_at(self.current_document(version)?.engine_document(), at))
     }

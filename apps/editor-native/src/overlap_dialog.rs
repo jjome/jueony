@@ -57,20 +57,50 @@ struct State {
     chosen: Cell<u16>,
     start: String,
     result: RefCell<Option<String>>,
+    /// 고치기 on a 글자 겹치기 in the document: the letters and shape come back as chosen.
+    edit: bool,
+    edited: RefCell<Option<(String, u16)>>,
+}
+
+/// The shapes a document's 글자 겹치기 can store: 테두리 없음 to 반전된 삼각형 문자.
+const STORED: u16 = 7;
+
+/// Up to nine letters, as 글자 겹치기 takes.
+pub(crate) fn overlap_letters(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty() && text.chars().count() <= 9 && !text.chars().any(char::is_control)).then(|| text.to_owned())
+}
+
+fn usable(state: &State) -> u16 {
+    if state.edit { STORED } else { USABLE }
 }
 
 /// Shows 글자 겹치기 starting from `start`; returns the text to put in.
 pub(crate) fn choose_overlap(owner: HWND, start: &str) -> Option<String> {
-    let state = State { chosen: Cell::new(1), start: start.to_owned(), result: RefCell::new(None) };
+    let state = State { chosen: Cell::new(1), start: start.to_owned(), result: RefCell::new(None), edit: false, edited: RefCell::new(None) };
+    show(owner, &state);
+    state.result.into_inner()
+}
+
+/// 고치기 on a 글자 겹치기 (12-14, Hangul 2024 reopens 글자 겹치기 with its letters and shape and
+/// 넣기, which changes it in place): returns the letters and the shape (0 … 6).
+pub(crate) fn edit_overlap(owner: HWND, letters: &str, shape: u8) -> Option<(String, u8)> {
+    let state = State {
+        chosen: Cell::new(u16::from(shape).min(STORED - 1)), start: letters.to_owned(), result: RefCell::new(None), edit: true, edited: RefCell::new(None),
+    };
+    show(owner, &state);
+    state.edited.into_inner().map(|(letters, shape)| (letters, shape as u8))
+}
+
+fn show(owner: HWND, state: &State) {
     let template = hd::template("글자 겹치기", &LAYOUT);
-    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else { return };
     unsafe {
         DialogBoxIndirectParamW(
             Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
-            Some(dialog_proc), LPARAM((&state as *const State) as isize),
+            Some(dialog_proc), LPARAM((state as *const State) as isize),
         )
     };
-    state.result.into_inner()
 }
 
 /// What `text` becomes inside shape `kind`; `None` when Unicode has no such character.
@@ -114,7 +144,7 @@ fn refresh(window: HWND, state: &State) {
             let _ = unsafe { InvalidateRect(Some(control), None, true) };
         }
     }
-    let ready = overlapped(&typed(window), state.chosen.get()).is_some();
+    let ready = if state.edit { overlap_letters(&typed(window)).is_some() } else { overlapped(&typed(window), state.chosen.get()).is_some() };
     if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(INSERT)) } {
         let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, ready) };
     }
@@ -166,11 +196,13 @@ fn draw_item(window: HWND, state: &State, item: &DRAWITEMSTRUCT) -> bool {
             let _ = DeleteObject(HGDIOBJ(edge.0));
         }
         let inner = RECT { left: area.left + 9, top: area.top + 9, right: area.right - 9, bottom: area.bottom - 9 };
-        draw_shape(hdc, inner, index, index < USABLE);
+        draw_shape(hdc, inner, index, index < usable(state));
         return true;
     }
     if id == PREVIEW {
-        let shown = overlapped(&typed(window), state.chosen.get()).unwrap_or_default();
+        let shown = overlapped(&typed(window), state.chosen.get())
+            .or_else(|| state.edit.then(|| overlap_letters(&typed(window))).flatten())
+            .unwrap_or_default();
         unsafe {
             FillRect(hdc, &area, HBRUSH(GetStockObject(WHITE_BRUSH).0));
             let edge = CreateSolidBrush(COLORREF(0x00D0_D0D0));
@@ -208,6 +240,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 let wide: Vec<u16> = state.start.encode_utf16().chain([0]).collect();
                 let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(control, windows::core::PCWSTR(wide.as_ptr())) };
             }
+            if state.edit {
+                for id in SHAPE + USABLE..SHAPE + STORED {
+                    if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(button, true) };
+                    }
+                }
+            }
             refresh(window, state);
         }
         return 1;
@@ -233,11 +272,17 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (CANCEL, 0) => {
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
         }
-        (id, 0) if (SHAPE..SHAPE + USABLE).contains(&id) => {
+        (id, 0) if (SHAPE..SHAPE + usable(state)).contains(&id) => {
             state.chosen.set(id - SHAPE);
             refresh(window, state);
         }
         (TEXT, EN_CHANGE) => refresh(window, state),
+        (INSERT, 0) if state.edit => {
+            if let Some(letters) = overlap_letters(&typed(window)) {
+                *state.edited.borrow_mut() = Some((letters, state.chosen.get()));
+                let _ = unsafe { EndDialog(window, INSERT as isize) };
+            }
+        }
         (INSERT, 0) => {
             if let Some(text) = overlapped(&typed(window), state.chosen.get()) {
                 *state.result.borrow_mut() = Some(text);
@@ -251,7 +296,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 
 #[cfg(test)]
 mod tests {
-    use super::overlapped;
+    use super::{overlap_letters, overlapped};
+
+    /// 고치기 keeps the letters as typed, up to nine, as Hangul's 겹쳐 쓸 글자 takes.
+    #[test]
+    fn editing_takes_up_to_nine_letters() {
+        assert_eq!(overlap_letters(" 12 ").as_deref(), Some("12"));
+        assert_eq!(overlap_letters("가나다라마바사아자").as_deref(), Some("가나다라마바사아자"));
+        assert_eq!(overlap_letters("1234567890"), None);
+        assert_eq!(overlap_letters("  "), None);
+    }
 
     #[test]
     fn each_usable_shape_gives_its_enclosed_character() {

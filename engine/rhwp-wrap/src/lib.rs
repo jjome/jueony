@@ -1309,6 +1309,23 @@ pub struct ModifyTarget {
     pub control: usize,
 }
 
+/// What 고치기's dialog shows and changes for a body control whose own data it edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModifyData {
+    /// 하이퍼링크 고치기: 표시할 문자열 and the web address. An empty address is 링크 지우기: the
+    /// link goes and its text stays.
+    Hyperlink { text: String, uri: String },
+    /// 필드 입력 고치기's 누름틀 tab: 안내문, 메모 내용, 필드 이름 and 양식 모드에서 편집 가능.
+    ClickHere { guide: String, memo: String, name: String, editable: bool },
+    /// 글자 겹치기: the letters (up to nine) and the shape around them, 0 테두리 없음 to
+    /// 6 반전된 삼각형 문자 in the dialog's order.
+    CharOverlap { chars: String, shape: u8 },
+    /// 색인 표시: 첫 번째 낱말 and 두 번째 낱말 (empty when there is none).
+    IndexMark { first: String, second: String },
+    /// 숨은 설명: its text, a line for each paragraph.
+    HiddenComment { text: String },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppliedEdit {
     pub changed: bool,
@@ -2730,6 +2747,18 @@ impl Document {
     /// the caret or else the nearest one before it, through earlier paragraphs and sections.
     pub fn modify_target(&self, at: TextPosition) -> Option<ModifyTarget> {
         self.inner.modify_target(at)
+    }
+
+    /// What 고치기's dialog shows for body control `control` of `paragraph`: a 하이퍼링크, 누름틀,
+    /// 글자 겹치기, 색인 표시 or 숨은 설명. None for other controls and for ones it cannot edit.
+    pub fn modify_data(&self, paragraph: BodyParagraph, control: usize) -> Option<ModifyData> {
+        self.inner.modify_data(paragraph, control)
+    }
+
+    /// 고치기's 고치기 (or 넣기) for that control: it takes `data`, as one edit. False when nothing
+    /// changed; an error leaves the document as it was.
+    pub fn set_modify_data(&mut self, paragraph: BodyParagraph, control: usize, data: &ModifyData) -> Result<bool, EditDocumentError> {
+        self.inner.set_modify_data(paragraph, control, data)
     }
 
     /// The 차례 표식 right after the caret `at` inside its paragraph (not at its start, where the

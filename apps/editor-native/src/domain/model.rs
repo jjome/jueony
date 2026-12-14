@@ -158,6 +158,21 @@ pub struct ModifyTarget {
     pub object: BodyObjectAddress,
 }
 
+/// What 고치기's dialog shows and changes for a control whose own data it edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModifyData {
+    /// 하이퍼링크 고치기: 표시할 문자열 and the web address; an empty address is 링크 지우기.
+    Hyperlink { text: String, uri: String },
+    /// 필드 입력 고치기's 누름틀 tab: 안내문, 메모 내용, 필드 이름 and 양식 모드에서 편집 가능.
+    ClickHere { guide: String, memo: String, name: String, editable: bool },
+    /// 글자 겹치기: the letters and the shape around them (0 테두리 없음 … 6 반전된 삼각형 문자).
+    CharOverlap { chars: String, shape: u8 },
+    /// 색인 표시: 첫 번째 낱말 and 두 번째 낱말.
+    IndexMark { first: String, second: String },
+    /// 숨은 설명: its text, a line for each paragraph.
+    HiddenComment { text: String },
+}
+
 /// 필드 입력 (Ctrl+K,E): the field one of its tabs puts in. `shown` is the text the field shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldInputSpec {

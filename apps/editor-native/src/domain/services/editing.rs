@@ -1722,6 +1722,20 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 고치기 for a 하이퍼링크, 누름틀, 글자 겹치기, 색인 표시 or 숨은 설명 as one history entry; the
+    /// version stays when nothing changed.
+    pub(crate) fn set_modify_data(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: crate::BodyObjectAddress, data: &crate::ModifyData,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_modify_data(document, object, data)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
     pub(crate) fn restyle_hyperlinks(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook,

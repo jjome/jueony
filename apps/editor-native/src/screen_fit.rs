@@ -129,7 +129,8 @@ fn window_dpi(window: HWND) -> u32 {
     if dpi == 0 { 96 } else { dpi }
 }
 
-fn work_area(window: HWND) -> Option<RECT> {
+/// The work area of the monitor nearest `window`.
+pub(crate) fn work_area(window: HWND) -> Option<RECT> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(area) = TEST_WORK_AREA.get() {
         return Some(area);

@@ -169,8 +169,9 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, false) if key == VK_F12.0 => HangulAlias::Menu(MenuCommand::Thesaurus),
         (false, true, false) if system && key == VK_F1.0 => HangulAlias::Menu(MenuCommand::ShowKeyboardLayout),
         (false, true, false) if system && key == VK_F2.0 => HangulAlias::Menu(MenuCommand::ChangeKeyboardLayout),
-        // 한글로 바꾸기 (Alt+F9), as in Hangul.
+        // 한글로 바꾸기 (Alt+F9) and 간체/번체 바꾸기 (Alt+Shift+F9), as in Hangul.
         (false, true, false) if system && key == VK_F9.0 => HangulAlias::Menu(MenuCommand::ConvertToHangul),
+        (false, true, true) if system && key == VK_F9.0 => HangulAlias::Menu(MenuCommand::ConvertChinese),
         _ => return None,
     })
 }
@@ -1124,6 +1125,10 @@ mod key_tests {
         assert_eq!(hangul_alias(system, VK_F1.0, false, true, false), alias(MenuCommand::ShowKeyboardLayout));
         assert_eq!(hangul_alias(system, VK_F2.0, false, true, false), alias(MenuCommand::ChangeKeyboardLayout));
         assert_eq!(hangul_alias(system, VK_F9.0, false, true, false), alias(MenuCommand::ConvertToHangul));
+        assert_eq!(hangul_alias(system, VK_F9.0, false, true, true), alias(MenuCommand::ConvertChinese));
+        assert_eq!(MenuCommand::from_window_message(WPARAM(MenuCommand::ConvertChinese as usize), LPARAM(0)), Some(MenuCommand::ConvertChinese));
+        assert!((2760..=2764).contains(&(MenuCommand::ConvertChinese as usize)));
+        assert!(crate::hangul_command_map::activation_for(MenuCommand::ConvertChinese).is_some());
         // The neighbouring keys keep their meaning: F9 한자로 바꾸기, F6 스타일, Ctrl+Shift+F6 문서 집중 보기.
         assert_eq!(hangul_alias(down, VK_F9.0, false, false, false), None);
         assert_eq!(hangul_alias(down, VK_F6.0, false, false, false), None);

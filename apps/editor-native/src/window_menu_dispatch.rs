@@ -320,6 +320,7 @@ impl WindowState {
             MenuCommand::ConvertWidth => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Width),
             MenuCommand::ConvertKana => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Kana),
             MenuCommand::ConvertToHangul => self.convert_body_to_hangul(hwnd),
+            MenuCommand::ConvertChinese => self.convert_body_chinese(hwnd),
             MenuCommand::SelectObjectMode => self.toggle_object_box_mode(hwnd),
             MenuCommand::GroupObjects | MenuCommand::UngroupObjects => {
                 let group = command == MenuCommand::GroupObjects;

@@ -1487,6 +1487,32 @@ impl WindowState {
         }
     }
 
+    /// Hangul's 간체/번체 바꾸기 (Alt+Shift+F9): the block's Chinese ideographs as traditional or
+    /// simplified. Runs only on a block, as in Hangul.
+    pub(super) fn convert_body_chinese(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if self.preview.borrow().character_conversion_span().is_none() {
+            return self.set_notice(hwnd, "바꿀 한자를 본문에서 블록으로 먼저 설정하세요.");
+        }
+        self.file_prompt.set(true);
+        let chosen = crate::character_conversion_dialog::choose_chinese(hwnd);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(traditional) = chosen else { return };
+        let result = self.preview.borrow_mut().convert_selected_chinese(traditional);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, if traditional { "블록의 간체를 번체로 바꿨습니다." } else { "블록의 번체를 간체로 바꿨습니다." });
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, "블록에 바꿀 한자가 없습니다."),
+            Err(_) => self.set_notice(hwnd, "이 블록의 한자는 바꿀 수 없습니다. 본문에서 다시 블록을 설정하세요."),
+        }
+    }
+
     /// Hangul's 한글로 바꾸기 (Alt+F9): the block's Hanja (and 구결) as Hangul, asking for each
     /// Hanja with several readings as Hangul does. Runs only on a block, as in Hangul.
     pub(super) fn convert_body_to_hangul(&self, hwnd: HWND) {

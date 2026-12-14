@@ -298,7 +298,8 @@ impl WindowState {
             // Hangul's 자릿점 넣기·빼기 do nothing without an F5 cell block.
             MenuCommand::InsertThousandsSeparators | MenuCommand::RemoveThousandsSeparators => preview.thousands_separator_target().is_some(),
             // Hangul runs 글자 바꾸기 only on a block (한자로 바꾸기 works at the caret too).
-            MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana | MenuCommand::ConvertToHangul => preview.character_conversion_span().is_some(),
+            MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana | MenuCommand::ConvertToHangul
+            | MenuCommand::ConvertChinese => preview.character_conversion_span().is_some(),
             MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
             MenuCommand::GroupObjects => preview.boxed_object_count() >= 2,
@@ -1080,7 +1081,7 @@ impl WindowState {
             Item("골라 붙이기(&S)...", M::PasteChoice), Item("모양 복사(&Q)...", M::CaptureBodyFormat), Separator,
             Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("모두 선택(&L)", M::SelectAllBody), Separator,
             Sub("찾기(&F)", &[M::Find, M::Replace, M::FindNext, M::GoTo, M::PreviousCaretPosition, M::NextCaretPosition, M::MacroReplace]),
-            Sub("글자 바꾸기(&N)", &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana]), List("정렬(&B)...", LIST_SORT), Separator,
+            Sub("글자 바꾸기(&N)", &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana, M::ConvertChinese]), List("정렬(&B)...", LIST_SORT), Separator,
             List("고치기(&M)...\tCtrl+N,K", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), Item("OLE 개체 속성(&E)...", M::OleObjectProperties), Separator,
             Attach("기타 편집 명령", 1),
         ];

@@ -45,6 +45,7 @@ mod table_conversion_dialog;
 mod section_settings_dialog;
 mod control_codes_dialog;
 mod character_conversion_dialog;
+mod chinese_conversion;
 mod hangul_conversion;
 mod hangul_conversion_dialog;
 mod hanja;

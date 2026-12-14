@@ -788,8 +788,17 @@ impl Preview {
         self.apply_hangul_conversion(&source, planned)
     }
 
-    /// The body block 한글로 바꾸기 reads: each paragraph's text, the part in the block and where
-    /// controls sit. Taken before any dialog opens, so no borrow is held while one runs.
+    /// 간체/번체 바꾸기 over the body block: 간체를 번체로 (`traditional`) or 번체를 간체로, one undo
+    /// step, with the block kept over the converted text. Ok(false) when nothing in it changes.
+    pub(crate) fn convert_selected_chinese(&mut self, traditional: bool) -> Result<bool, DocumentError> {
+        let source = self.hangul_conversion_source()?;
+        let planned = source.plan_chinese(traditional);
+        self.apply_hangul_conversion(&source, planned)
+    }
+
+    /// The body block 한글로 바꾸기 (and 간체/번체 바꾸기) reads: each paragraph's text, the part
+    /// in the block and where controls sit. Taken before any dialog opens, so no borrow is held
+    /// while one runs.
     pub(crate) fn hangul_conversion_source(&self) -> Result<HangulConversionSource, DocumentError> {
         let (start, end) = self.character_conversion_span().ok_or(DocumentError::InvalidRange)?;
         if start.paragraph.section != end.paragraph.section {
@@ -1506,10 +1515,23 @@ impl HangulConversionSource {
     pub(crate) fn plan(
         &self, options: crate::hangul_conversion::Options, choose: &mut dyn FnMut(char, &[char]) -> Option<char>,
     ) -> (Vec<jueony_editor_native::CharacterReplacement>, usize) {
+        self.plan_with(&mut |text, range, breaks| crate::hangul_conversion::plan(text, range, breaks, options, choose))
+    }
+
+    /// 간체/번체 바꾸기's replacements and where the block's end moves.
+    pub(crate) fn plan_chinese(&self, traditional: bool) -> (Vec<jueony_editor_native::CharacterReplacement>, usize) {
+        self.plan_with(&mut |text, range, _| crate::chinese_conversion::plan(text, range, traditional))
+    }
+
+    /// Each paragraph's part of the block through `plan` (text, the block's bytes, the control
+    /// offsets), as replacements in text order.
+    fn plan_with(
+        &self, plan: &mut dyn FnMut(&str, std::ops::Range<usize>, &[usize]) -> Vec<(std::ops::Range<usize>, String)>,
+    ) -> (Vec<jueony_editor_native::CharacterReplacement>, usize) {
         let mut replacements = Vec::new();
         let mut end_byte = self.end.byte;
         for (paragraph, text, range, breaks) in &self.paragraphs {
-            for (bytes, new) in crate::hangul_conversion::plan(text, range.clone(), breaks, options, choose) {
+            for (bytes, new) in plan(text, range.clone(), breaks) {
                 if *paragraph == self.end.paragraph {
                     end_byte = end_byte + new.len() - bytes.len();
                 }
@@ -1567,6 +1589,45 @@ mod hangul_conversion_tests {
         let paragraph = Paragraph { section: 0, index: 1 };
         preview.select_found_range(&TextRange { paragraph, bytes: 0..6 });
         assert_eq!(preview.convert_selected_to_hangul(Options::DEFAULT, &mut |_, _| None), Ok(false));
+    }
+
+    /// 간체/번체 바꾸기 through the preview, as Hangul 2024 did on 12-14: two paragraphs in one
+    /// block change at once (汉语 | 发后 → 漢語 | 發後) and one 되돌리기 brings both back; only the
+    /// block's part changes (汉[语汉]语 → 汉語漢语), and a block with no ideograph to change is left.
+    #[test]
+    fn chinese_conversion_changes_the_block_in_one_undo() {
+        let mut preview = Preview::new().unwrap();
+        for ch in "汉语".chars() {
+            preview.insert_character(ch);
+        }
+        let (version, at) = preview.body_insertion().unwrap();
+        let receipt = preview.editor.split_paragraph(version, at);
+        preview.apply_edit(receipt);
+        for ch in "发后".chars() {
+            preview.insert_character(ch);
+        }
+        let first = Paragraph { section: 0, index: 0 };
+        let second = Paragraph { section: 0, index: 1 };
+        let line = |preview: &Preview, paragraph| preview.editor.paragraph(preview.version, paragraph).unwrap().to_owned();
+        preview.selection = BodySelection::between_paragraphs(
+            TextPosition { paragraph: second, byte: 6 }, "发后", TextPosition { paragraph: first, byte: 0 }, "汉语",
+        ).unwrap();
+        assert!(preview.character_conversion_span().is_some());
+        assert_eq!(preview.convert_selected_chinese(true), Ok(true));
+        assert_eq!((line(&preview, first), line(&preview, second)), ("漢語".to_owned(), "發後".to_owned()));
+        assert!(preview.character_conversion_span().is_some(), "the block stays");
+        assert_eq!(preview.convert_selected_chinese(true), Ok(false), "nothing left to change");
+        assert_eq!(preview.convert_selected_chinese(false), Ok(true));
+        assert_eq!((line(&preview, first), line(&preview, second)), ("汉语".to_owned(), "发后".to_owned()));
+        preview.restore_history(false);
+        assert_eq!((line(&preview, first), line(&preview, second)), ("漢語".to_owned(), "發後".to_owned()), "one undo per conversion");
+        preview.restore_history(false);
+        assert_eq!((line(&preview, first), line(&preview, second)), ("汉语".to_owned(), "发后".to_owned()));
+        // Only the block's part of the paragraph.
+        preview.select_found_range(&TextRange { paragraph: first, bytes: 3..6 });
+        assert_eq!(preview.convert_selected_chinese(true), Ok(true));
+        assert_eq!(line(&preview, first), "汉語");
+        assert_eq!(preview.selected_body_text().as_deref(), Some("語"));
     }
 }
 

@@ -676,6 +676,9 @@ pub(crate) enum MenuCommand {
     ConvertKana = 2622,
     /// 한글로 바꾸기 (Alt+F9, 편집 > 글자 바꾸기): the Hanja (and 구결) of the block as Hangul.
     ConvertToHangul = 2623,
+    /// 간체/번체 바꾸기 (Alt+Shift+F9, 편집 > 글자 바꾸기): the Chinese ideographs of the block as
+    /// traditional or simplified.
+    ConvertChinese = 2760,
     /// 하이퍼링크 이전 (Ctrl+Q,B): back to the start of the last followed link.
     HyperlinkBack = 2660,
     /// 하이퍼링크 다음 (Ctrl+Q,R): on to where that link led.
@@ -999,6 +1002,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ConvertWidth, w!("전각/반각 바꾸기(&M)...")),
         (MenuCommand::ConvertKana, w!("일어 바꾸기(&J)...")),
         (MenuCommand::ConvertToHangul, w!("한글로 바꾸기(&K)...\tAlt+F9")),
+        (MenuCommand::ConvertChinese, w!("간체/번체 바꾸기(&C)...\tAlt+Shift+F9")),
         (MenuCommand::SelectObjectMode, w!("개체 선택(&C)")),
         (MenuCommand::ProtectObject, w!("개체 보호하기(&K)")),
         (MenuCommand::ReleaseProtectedObjects, w!("모든 보호 개체 해제하기(&C)")),

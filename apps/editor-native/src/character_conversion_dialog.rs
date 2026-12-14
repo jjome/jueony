@@ -1,9 +1,10 @@
-//! Hangul 2024's 글자 바꾸기 dialogs (편집 메뉴): 대문자/소문자 바꾸기, 전각/반각 바꾸기 and 일어
-//! 바꾸기. Positions follow Hangul's own (314 x 336, 379 x 264 and 429 x 169 with their title
-//! bars), read through UI Automation on 12-14. Hangul draws its choices as picture buttons; Jueony
-//! uses radio buttons with the same words in the same places. Each dialog starts with the last
-//! choice while Jueony runs; the first time it starts with Hangul's defaults (모두 대문자로;
-//! 모두 반각으로 with 숫자, 영문자 and 기호; 히라가나를 가타카나로).
+//! Hangul 2024's 글자 바꾸기 dialogs (편집 메뉴): 대문자/소문자 바꾸기, 전각/반각 바꾸기, 일어
+//! 바꾸기 and 간체/번체 바꾸기. Positions follow Hangul's own (314 x 336, 379 x 264, 429 x 169 and
+//! 350 x 120 with their title bars), read through UI Automation on 12-14. Hangul draws its choices
+//! as picture buttons; Jueony uses radio buttons with the same words in the same places. Each
+//! dialog starts with the last choice while Jueony runs; the first time it starts with Hangul's
+//! defaults (모두 대문자로; 모두 반각으로 with 숫자, 영문자 and 기호; 히라가나를 가타카나로;
+//! 간체를 번체로).
 
 use std::cell::Cell;
 
@@ -29,6 +30,8 @@ const FULL: u16 = 2811;
 const TARGET_FIRST: u16 = 2820;
 const HIRAGANA_TO_KATAKANA: u16 = 2830;
 const KATAKANA_TO_HIRAGANA: u16 = 2831;
+const SIMPLIFIED_TO_TRADITIONAL: u16 = 2840;
+const TRADITIONAL_TO_SIMPLIFIED: u16 = 2841;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
 static CASE: Layout = Layout { width: 312, height: 305, controls: &CASE_CONTROLS, decor: &[] };
@@ -70,47 +73,90 @@ static KANA_CONTROLS: [Control; 5] = [
     c(0, Kind::Label, [29, 79, 280, 36], "블록 안의 히라가나와 가타카나를 서로 바꿉니다. 반각 가타카나는 바꾸지 않습니다."),
 ];
 
-/// Which of the three dialogs.
+static CHINESE: Layout = Layout { width: 348, height: 89, controls: &CHINESE_CONTROLS, decor: &[] };
+
+static CHINESE_CONTROLS: [Control; 4] = [
+    c(CONVERT, Kind::DefaultButton, [256, 11, 80, 28], "바꾸기(&D)"),
+    c(CANCEL, Kind::Button, [256, 45, 80, 28], "취소"),
+    c(SIMPLIFIED_TO_TRADITIONAL, Kind::Radio, [29, 24, 126, 18], "간체를 번체로(&T)"),
+    c(TRADITIONAL_TO_SIMPLIFIED, Kind::Radio, [29, 48, 126, 18], "번체를 간체로(&S)"),
+];
+
+/// Which of the four dialogs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Dialog {
     Case,
     Width,
     Kana,
+    Chinese,
+}
+
+/// What a dialog chose: one of the wrapper's conversions, or 간체/번체 바꾸기 (`traditional` for
+/// 간체를 번체로), which Jueony plans itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    Characters(CharacterConversion),
+    Chinese { traditional: bool },
 }
 
 thread_local! {
-    static LAST_CASE: Cell<CharacterConversion> = const { Cell::new(CharacterConversion::Case(0)) };
-    static LAST_WIDTH: Cell<CharacterConversion> = const { Cell::new(CharacterConversion::Width { full: false, targets: 0b111 }) };
-    static LAST_KANA: Cell<CharacterConversion> = const { Cell::new(CharacterConversion::Kana { katakana: true }) };
+    static LAST_CASE: Cell<Choice> = const { Cell::new(Choice::Characters(CharacterConversion::Case(0))) };
+    static LAST_WIDTH: Cell<Choice> = const { Cell::new(Choice::Characters(CharacterConversion::Width { full: false, targets: 0b111 })) };
+    static LAST_KANA: Cell<Choice> = const { Cell::new(Choice::Characters(CharacterConversion::Kana { katakana: true })) };
+    static LAST_CHINESE: Cell<Choice> = const { Cell::new(Choice::Chinese { traditional: true }) };
     /// Answers the next dialog instead of showing it, for window tests.
     #[cfg(test)]
     pub(crate) static SCRIPTED: std::cell::RefCell<Option<Option<CharacterConversion>>> = const { std::cell::RefCell::new(None) };
+    /// Answers the next 간체/번체 바꾸기 instead of showing it, for window tests.
+    #[cfg(test)]
+    pub(crate) static SCRIPTED_CHINESE: std::cell::RefCell<Option<Option<bool>>> = const { std::cell::RefCell::new(None) };
 }
 
-fn last(dialog: Dialog) -> &'static std::thread::LocalKey<Cell<CharacterConversion>> {
+fn last(dialog: Dialog) -> &'static std::thread::LocalKey<Cell<Choice>> {
     match dialog {
         Dialog::Case => &LAST_CASE,
         Dialog::Width => &LAST_WIDTH,
         Dialog::Kana => &LAST_KANA,
+        Dialog::Chinese => &LAST_CHINESE,
     }
 }
 
 struct State {
-    choice: Cell<CharacterConversion>,
+    choice: Cell<Choice>,
     chosen: Cell<bool>,
 }
 
-/// Shows one of the 글자 바꾸기 dialogs; returns the conversion for 바꾸기.
+/// Shows one of the 글자 바꾸기 dialogs (not 간체/번체 바꾸기); returns the conversion for 바꾸기.
 pub(crate) fn choose(owner: HWND, dialog: Dialog) -> Option<CharacterConversion> {
     #[cfg(test)]
     if let Some(scripted) = SCRIPTED.take() {
         return scripted;
     }
+    match show(owner, dialog)? {
+        Choice::Characters(conversion) => Some(conversion),
+        Choice::Chinese { .. } => None,
+    }
+}
+
+/// Shows 간체/번체 바꾸기; returns true for 간체를 번체로 and false for 번체를 간체로.
+pub(crate) fn choose_chinese(owner: HWND) -> Option<bool> {
+    #[cfg(test)]
+    if let Some(scripted) = SCRIPTED_CHINESE.take() {
+        return scripted;
+    }
+    match show(owner, Dialog::Chinese)? {
+        Choice::Chinese { traditional } => Some(traditional),
+        Choice::Characters(_) => None,
+    }
+}
+
+fn show(owner: HWND, dialog: Dialog) -> Option<Choice> {
     let state = State { choice: Cell::new(last(dialog).get()), chosen: Cell::new(false) };
     let (title, layout) = match dialog {
         Dialog::Case => ("대문자/소문자 바꾸기", &CASE),
         Dialog::Width => ("전각/반각 바꾸기", &WIDTH),
         Dialog::Kana => ("일어 바꾸기", &KANA),
+        Dialog::Chinese => ("간체/번체 바꾸기", &CHINESE),
     };
     let template = hd::template(title, layout);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -136,7 +182,15 @@ fn checked(window: HWND, id: u16) -> bool {
     (unsafe { IsDlgButtonChecked(window, i32::from(id)) }) == BST_CHECKED.0
 }
 
-fn show_choice(window: HWND, choice: CharacterConversion) {
+fn show_choice(window: HWND, choice: Choice) {
+    let choice = match choice {
+        Choice::Characters(conversion) => conversion,
+        Choice::Chinese { traditional } => {
+            let id = if traditional { SIMPLIFIED_TO_TRADITIONAL } else { TRADITIONAL_TO_SIMPLIFIED };
+            let _ = unsafe { CheckRadioButton(window, i32::from(SIMPLIFIED_TO_TRADITIONAL), i32::from(TRADITIONAL_TO_SIMPLIFIED), i32::from(id)) };
+            return;
+        }
+    };
     match choice {
         CharacterConversion::Case(kind) => {
             let _ = unsafe { CheckRadioButton(window, i32::from(CASE_FIRST), i32::from(CASE_FIRST + 5), i32::from(CASE_FIRST + u16::from(kind.min(5)))) };
@@ -155,8 +209,12 @@ fn show_choice(window: HWND, choice: CharacterConversion) {
     }
 }
 
-fn read_choice(window: HWND, previous: CharacterConversion) -> CharacterConversion {
-    match previous {
+fn read_choice(window: HWND, previous: Choice) -> Choice {
+    let previous = match previous {
+        Choice::Characters(conversion) => conversion,
+        Choice::Chinese { .. } => return Choice::Chinese { traditional: !checked(window, TRADITIONAL_TO_SIMPLIFIED) },
+    };
+    Choice::Characters(match previous {
         CharacterConversion::Case(kind) => CharacterConversion::Case(
             (0..6).find(|&at| checked(window, CASE_FIRST + at)).map_or(kind, |at| at as u8),
         ),
@@ -165,12 +223,12 @@ fn read_choice(window: HWND, previous: CharacterConversion) -> CharacterConversi
             targets: (0..5).filter(|&bit| checked(window, TARGET_FIRST + bit)).fold(0, |targets, bit| targets | (1 << bit)),
         },
         CharacterConversion::Kana { .. } => CharacterConversion::Kana { katakana: !checked(window, KATAKANA_TO_HIRAGANA) },
-    }
+    })
 }
 
 /// 바꾸기 needs something to change: in 전각/반각 바꾸기 at least one 바꿀 대상.
-fn refresh(window: HWND, choice: CharacterConversion) {
-    let ready = !matches!(choice, CharacterConversion::Width { targets: 0, .. });
+fn refresh(window: HWND, choice: Choice) {
+    let ready = !matches!(choice, Choice::Characters(CharacterConversion::Width { targets: 0, .. }));
     if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(CONVERT)) } {
         let _ = unsafe { EnableWindow(button, ready) };
     }
@@ -181,9 +239,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let Some(state) = state(window) else { return 1 };
         let layout = match state.choice.get() {
-            CharacterConversion::Case(_) => &CASE,
-            CharacterConversion::Width { .. } => &WIDTH,
-            CharacterConversion::Kana { .. } => &KANA,
+            Choice::Characters(CharacterConversion::Case(_)) => &CASE,
+            Choice::Characters(CharacterConversion::Width { .. }) => &WIDTH,
+            Choice::Characters(CharacterConversion::Kana { .. }) => &KANA,
+            Choice::Chinese { .. } => &CHINESE,
         };
         hd::place(window, unsafe { GetParent(window) }.ok(), layout);
         show_choice(window, state.choice.get());
@@ -226,13 +285,18 @@ mod tests {
     #[test]
     fn the_dialogs_keep_hangul_positions_and_defaults() {
         // Hangul's 바꾸기 and 취소 sit 12 DIPs from the right edge of each dialog.
-        for layout in [&CASE, &WIDTH, &KANA] {
+        for layout in [&CASE, &WIDTH, &KANA, &CHINESE] {
             let convert = layout.controls[0];
             assert_eq!(layout.width - (convert.rect[0] + convert.rect[2]), 12);
         }
-        assert_eq!(LAST_CASE.get(), CharacterConversion::Case(0));
-        assert_eq!(LAST_WIDTH.get(), CharacterConversion::Width { full: false, targets: 0b111 });
-        assert_eq!(LAST_KANA.get(), CharacterConversion::Kana { katakana: true });
+        assert_eq!(LAST_CASE.get(), Choice::Characters(CharacterConversion::Case(0)));
+        assert_eq!(LAST_WIDTH.get(), Choice::Characters(CharacterConversion::Width { full: false, targets: 0b111 }));
+        assert_eq!(LAST_KANA.get(), Choice::Characters(CharacterConversion::Kana { katakana: true }));
+        // 간체/번체 바꾸기 (350 x 120 in Hangul) starts with 간체를 번체로.
+        assert_eq!(LAST_CHINESE.get(), Choice::Chinese { traditional: true });
+        assert_eq!((CHINESE.width, CHINESE.height), (348, 89));
+        assert_eq!(CHINESE_CONTROLS[2].text, "간체를 번체로(&T)");
+        assert_eq!(CHINESE_CONTROLS[3].text, "번체를 간체로(&S)");
         // The six ways in the order of the engine's numbers.
         let labels: Vec<_> = CASE_CONTROLS[2..].iter().map(|control| control.text).collect();
         assert_eq!(labels[3], "단어 첫 글자만 대문자로(&W)");

@@ -4866,6 +4866,27 @@ mod tests {
         }
     }
 
+    /// 주석 모양의 단 각주 위치 in three columns (Hangul 2024's file, 각 단 아래): the third
+    /// column's note is drawn under the third column; set to 전단 it joins the others across the
+    /// page from its left edge, and 오른쪽 단 아래 takes the first column's notes to the right.
+    #[test]
+    fn footnotes_follow_the_column_placement() {
+        let mut editor = crate::open();
+        let each = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-note-columns-each.hwpx")).unwrap();
+        let note_x = |editor: &crate::Jueony, version, label: &str| -> f64 {
+            editor.page_layout(version, 0..1).unwrap().pages[0].text.iter()
+                .find(|run| run.text.contains(label)).map(|run| run.bounds.x).unwrap()
+        };
+        assert!(note_x(&editor, each, "note a") < 150.0 && note_x(&editor, each, "note c") > 500.0);
+        let mut shape = editor.note_shape(each, 0, false).unwrap().unwrap();
+        shape.placement = 1;
+        let merged = editor.set_note_shapes(each, &[(None, false, shape.clone())]).unwrap();
+        assert!(note_x(&editor, merged, "note c") < 150.0);
+        shape.placement = 2;
+        let right = editor.set_note_shapes(merged, &[(None, false, shape)]).unwrap();
+        assert!(note_x(&editor, right, "note a") > 500.0);
+    }
+
     /// 문자열을 표로 and 표를 문자열로 with Hangul 2024's 분리 방법: 문자열 "XY" with 구분자 유지
     /// keeps the delimiter in the cells (Hangul: "aXYbXYc" → "aXY", "bXY", "c"), the table takes
     /// the paragraph with none after it, and 표를 문자열로 by one 빈칸 leaves the caret at the end.

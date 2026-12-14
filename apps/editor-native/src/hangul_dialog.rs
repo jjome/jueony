@@ -285,6 +285,35 @@ fn scale(value: i32, dpi: u32) -> i32 {
     (i64::from(value) * i64::from(dpi.max(96)) / 96) as i32
 }
 
+/// The top-left corner that keeps `frame` inside `area`, moving it as little as possible. A frame
+/// larger than the area starts at the area's top-left corner.
+fn place_in_area(frame: RECT, area: RECT) -> (i32, i32) {
+    let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let x = frame.left.min(area.right - width).max(area.left);
+    let y = frame.top.min(area.bottom - height).max(area.top);
+    (x, y)
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn dialogs_centred_near_an_edge_stay_in_the_work_area() {
+        let area = RECT { left: 0, top: 0, right: 2560, bottom: 1392 };
+        let frame = |left, top| RECT { left, top, right: left + 801, bottom: top + 606 };
+        // The N023 case: centred over a narrow window docked at the right edge.
+        assert_eq!(place_in_area(frame(1835, 775), area), (1759, 775));
+        assert_eq!(place_in_area(frame(-40, 900), area), (0, 786));
+        assert_eq!(place_in_area(frame(300, 200), area), (300, 200));
+        // Larger than the area: the top-left corner, where screen_fit's scrolling takes over.
+        let big = RECT { left: 500, top: 500, right: 3500, bottom: 2500 };
+        assert_eq!(place_in_area(big, area), (0, 0));
+        let offset = RECT { left: -1920, top: 0, right: 0, bottom: 1040 };
+        assert_eq!(place_in_area(frame(-500, 600), offset), (-801, 434));
+    }
+}
+
 fn make_font(dpi: u32, bold: bool) -> HFONT {
     let mut font = LOGFONTW {
         lfHeight: -scale(12, dpi),
@@ -358,7 +387,12 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
     let mut anchor = RECT::default();
     let center = owner.and_then(|owner| unsafe { GetWindowRect(owner, &mut anchor) }.ok().map(|_| anchor));
     let (x, y) = center.map_or((100, 100), |r| ((r.left + r.right - width) / 2, (r.top + r.bottom - height) / 2));
-    let _ = unsafe { SetWindowPos(dialog, None, x.max(0), y.max(0), width, height, SWP_NOZORDER) };
+    // Centred over an owner near a screen edge, the dialog would hang off the monitor (N023);
+    // keep it inside the owner's work area. A dialog larger than the area scrolls (screen_fit).
+    let (x, y) = crate::screen_fit::work_area(owner.unwrap_or(dialog))
+        .map(|area| place_in_area(RECT { left: x, top: y, right: x + width, bottom: y + height }, area))
+        .unwrap_or((x.max(0), y.max(0)));
+    let _ = unsafe { SetWindowPos(dialog, None, x, y, width, height, SWP_NOZORDER) };
     let _ = SWP_NOSIZE;
     OPEN.with_borrow_mut(|open| {
         open.retain(|resources| resources.dialog != dialog);

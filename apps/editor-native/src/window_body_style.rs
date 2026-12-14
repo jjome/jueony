@@ -1612,7 +1612,9 @@ mod tests {
 
     use crate::window::{
         HWND, MenuCommand, Window, WindowState, dpi, on_test_desktop,
-        window_body_font::tests::{choose_last_popup_entry, operate_popup, operate_popup_with, send_command},
+        window_body_font::tests::{
+            StylePick, choose_in_style_dialog, choose_last_popup_entry, operate_popup, operate_popup_with, send_command,
+        },
         window_tabs_test::{answer_single_line_dialog, shortcut},
     };
     use crate::selection::Direction;
@@ -4984,7 +4986,8 @@ mod tests {
             assert_eq!(STYLE_DIALOG_INITIAL.take(), NAME, "import popup chose a different source declaration");
             assert_eq!(revision().revision, target.revision + 1, "{:?}", state.preview.borrow().notice());
             shortcut(state, hwnd, VK_RIGHT.0, false, true);
-            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
+            let seen = choose_in_style_dialog(hwnd, StylePick::Last, None);
+            assert_eq!(seen.rows.last().map(String::as_str), Some(IMPORTED));
             assert_eq!(revision().revision, target.revision + 2);
             let verify = |editor: &mut jueony_editor_native::Jueony, filename: &str, geometry, declared, linked| {
                 let path = scratch.path().join(filename);
@@ -6031,7 +6034,8 @@ mod tests {
         assert_eq!(STYLE_DIALOG_INITIAL.take(), EXPORTED);
         assert_eq!(revision().revision, before.revision + 1, "custom import: {:?}", state.preview.borrow().notice());
         shortcut(state, hwnd, VK_RIGHT.0, false, true);
-        choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
+        let seen = choose_in_style_dialog(hwnd, StylePick::Last, None);
+        assert_eq!(seen.rows.last().map(String::as_str), Some(IMPORTED));
         assert_eq!(revision().revision, before.revision + 2);
         let saved = scratch.join("custom-shape-applied.hwpx");
         state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
@@ -6505,7 +6509,7 @@ mod tests {
     }
 
     #[test]
-    fn body_style_creation_and_popup_application_have_separate_history() {
+    fn body_style_creation_and_dialog_application_have_separate_history() {
         on_test_desktop("BodyStyleCreate", |_| {
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -6615,19 +6619,27 @@ mod tests {
             select_second();
             let target_selection = selection();
             assert_eq!(state.preview.borrow().capture_body_style_selection().unwrap().current, neighbor);
-            operate_popup(hwnd, MenuCommand::ParagraphStyle, None);
+            // 문단 스타일 적용 opens 스타일 (since 12-06): its list holds the document's styles,
+            // the new one last, and opens on the caret paragraph's style.
+            let names: Vec<_> = expected.iter().map(|(_, name)| name.clone()).collect();
+            let seen = choose_in_style_dialog(hwnd, StylePick::Cancel, None);
+            assert_eq!(seen.rows, names);
+            assert_eq!(seen.selected, expected.iter().position(|(id, _)| *id == neighbor));
+            assert_eq!(seen.current, ": 본문");
             assert_eq!(selection(), target_selection);
             assert_eq!(revision(), after);
-            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, Some(move_selection));
+            choose_in_style_dialog(hwnd, StylePick::Last, Some(move_selection));
             assert_eq!(revision(), after);
             assert_ne!(selection(), target_selection);
             assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
             select_second();
-            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
+            choose_in_style_dialog(hwnd, StylePick::Last, None);
             assert_eq!(revision().revision, after.revision + 1);
             assert_eq!(selection(), target_selection);
             verify_files(&mut editor, "applied", &expected, created);
-            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
+            // Choosing the style the paragraph already has adds no history.
+            let seen = choose_in_style_dialog(hwnd, StylePick::Last, None);
+            assert_eq!(seen.current, format!(": {NAME}"));
             assert_eq!(revision().revision, after.revision + 1);
 
             send_command(hwnd, MenuCommand::Undo);
@@ -6649,18 +6661,17 @@ mod tests {
     }
 
     #[test]
-    fn body_style_menu_applies_and_cancels_through_win32() {
-        on_test_desktop("BodyStyleMenu", |_| {
-            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
-            exercise_style_menu(DocumentFormat::Hwp, "hwp");
-            exercise_style_menu(DocumentFormat::Hwpx, "hwpx");
+    fn body_style_dialog_applies_and_cancels_through_win32() {
+        on_test_desktop("BodyStyleDialog", |_| {
+            exercise_style_dialog(DocumentFormat::Hwp, "hwp");
+            exercise_style_dialog(DocumentFormat::Hwpx, "hwpx");
         });
     }
 
-    fn exercise_style_menu(format: DocumentFormat, source_extension: &str) {
+    fn exercise_style_dialog(format: DocumentFormat, source_extension: &str) {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
-        // A popup or message box nothing answers fails this test instead of hanging the binary.
+        // A dialog or message box nothing answers fails this test instead of hanging the binary.
         let _watchdog = crate::file_dialog::modal_test::ModalWatchdog::start(hwnd, String::new);
         let state = &window.state;
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
@@ -6686,10 +6697,14 @@ mod tests {
         state.open_document_path(hwnd, input.clone());
         let revision = || state.preview.borrow().page_with_version().unwrap().0;
         let before = revision();
-        // Since 1d1ce4ad0 a plain body caret is a paragraph style target, so the command opens the
-        // style menu here instead of asking for a range. The old undriven command waited in that
-        // menu forever; cancelling it changes nothing.
-        operate_popup(hwnd, MenuCommand::ParagraphStyle, None);
+        // Since 1d1ce4ad0 a plain body caret is a paragraph style target, so the command opens
+        // 스타일 (a modal dialog since 12-06) here instead of asking for a range; cancelling it
+        // changes nothing.
+        let names: Vec<_> = catalog.iter().map(|(_, name)| name.clone()).collect();
+        let seen = choose_in_style_dialog(hwnd, StylePick::Cancel, None);
+        assert_eq!(seen.rows, names);
+        assert_eq!(seen.selected, catalog.iter().position(|(id, _)| *id == original_id));
+        assert!(seen.modal, "the window must hold its modal state while 스타일 is open");
         assert_eq!(revision(), before);
         crate::window::window_tabs_test::fail_on_modal_hook_failure();
 
@@ -6706,7 +6721,6 @@ mod tests {
         assert_eq!(capture.current, original_id);
         let (index, (chosen, _)) = capture.declarations.iter().enumerate()
             .find(|(_, (id, name))| *id != original_id && name == "본문").unwrap();
-        assert!(index < 9);
         let chosen = *chosen;
 
         let verify_files = |editor: &mut jueony_editor_native::Jueony, label: &str, expected| {
@@ -6729,18 +6743,17 @@ mod tests {
             }
             glyph_widths
         };
-        operate_popup(hwnd, MenuCommand::ParagraphStyle, None);
+        choose_in_style_dialog(hwnd, StylePick::Cancel, None);
         assert_eq!(revision(), before);
         assert_eq!(selection(), selected);
         let original_widths = verify_files(&mut editor, "before", original_id);
-        let key = Some(b'1' + index as u8);
-        operate_popup_with(hwnd, MenuCommand::ParagraphStyle, key, Some(move_selection));
+        choose_in_style_dialog(hwnd, StylePick::Row(index), Some(move_selection));
         assert_eq!(revision(), before);
         assert_ne!(selection(), selected);
         assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
         shortcut(state, hwnd, VK_LEFT.0, false, true);
         assert_eq!(selection(), selected);
-        operate_popup(hwnd, MenuCommand::ParagraphStyle, key);
+        choose_in_style_dialog(hwnd, StylePick::Row(index), None);
         assert_eq!(revision().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
         assert_eq!(selection(), selected);
         assert_eq!(state.preview.borrow().capture_body_style_selection().unwrap().current, chosen);

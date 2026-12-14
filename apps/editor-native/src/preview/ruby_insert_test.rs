@@ -329,3 +329,30 @@ fn modify_changes_a_date_code_in_place_or_leaves_its_date_as_text() {
     assert!(preview.place_body_caret(start));
     assert_eq!(preview.modify_target().map(|found| found.kind), Some(ModifyKind::FieldInput));
 }
+
+/// 책갈피 이름 바꾸기 (Hangul 2024, 12-15): 고치기 on a 책갈피 renames it in place as one undo
+/// step, keeping the spaces typed; an empty name changes nothing.
+#[test]
+fn modify_renames_a_bookmark_as_one_undo_step() {
+    use jueony_editor_native::{ModifyData, ModifyKind};
+    let mut preview = Preview::new().unwrap();
+    for unit in "앞뒤".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    preview.move_horizontal(Direction::Left, false);
+    let (_, at) = preview.body_insertion().unwrap();
+    let owner = preview.bookmark_navigation_owner();
+    preview.add_body_bookmark(owner, at, "갈피1").unwrap();
+    let target = preview.modify_target().expect("the 책갈피 right at the caret");
+    assert_eq!((target.kind, target.at), (ModifyKind::Bookmark, at));
+    let named = |name: &str| ModifyData::Bookmark { name: name.into(), others: Vec::new() };
+    assert_eq!(preview.modify_data(target), Some(named("갈피1")));
+    assert!(preview.set_modify_data(target, &named("")).is_err(), "확인 is off for an empty name");
+    assert!(preview.set_modify_data(target, &named(" 새 갈피 ")).unwrap());
+    assert!(!preview.set_modify_data(target, &named(" 새 갈피 ")).unwrap(), "the same name changes nothing");
+    assert_eq!(preview.modify_data(target), Some(named(" 새 갈피 ")));
+    assert_eq!(preview.editor.paragraph(preview.version, at.paragraph), Ok("앞뒤"));
+    assert_eq!(preview.body_bookmark_names(), [" 새 갈피 ".to_owned()]);
+    preview.restore_history(false);
+    assert_eq!(preview.modify_data(target), Some(named("갈피1")), "one undo step");
+}

@@ -12,6 +12,11 @@
 //! format's row chosen and 코드로 넣기 on (설정); 사용자 정보, 문서 요약 and 작성한 날짜 open
 //! 필드 입력 고치기 with that one tab and its entry chosen (고치기); 파일 이름/경로 opens "파일 이름
 //! 넣기" with its tab alone (고치기). Each changes the field's command, keeping its kind.
+//!
+//! 책갈피 (12-15, same way): a 책갈피 and a 블록 책갈피 both open "책갈피 이름 바꾸기" (새 책갈피
+//! 이름, 확인, 취소). The name is kept as typed, spaces included; another bookmark's name is
+//! refused; the rename is one undo step. HWPX keeps it in `hp:bookmark` or the 블록 책갈피's
+//! `fieldBegin name`, HWP in the control's CTRL_DATA.
 
 use ::rhwp::document_core::hyperlink::HyperlinkTarget;
 use ::rhwp::model::control::{Control, Field, FieldType, Parameter};
@@ -52,7 +57,92 @@ fn valid(data: &ModifyData) -> bool {
             *kind == BOOKMARK_REFERENCE && matches!(content, 0 | 1 | 3) && !target.trim().is_empty() && target.trim() == target
                 && plain(target, 100) && !target.contains([';', '?', '#']) && plain(shown, 256)
         }
+        // Hangul keeps the name as typed, spaces included; 확인 is off while it is empty (12-15).
+        ModifyData::Bookmark { name, others } => !name.trim().is_empty() && plain(name, MAX_BOOKMARK_NAME) && !others.contains(name),
     }
+}
+
+/// The longest 책갈피 이름 Jueony stores, as its 책갈피 dialog takes.
+const MAX_BOOKMARK_NAME: usize = 100;
+
+/// A block bookmark (블록 책갈피) is a field; a bookmark at a point is its own control.
+fn bookmark_name(control: &Control) -> Option<String> {
+    match control {
+        Control::Bookmark(bookmark) => Some(bookmark.name.clone()),
+        Control::Field(field) if field.field_type == FieldType::Bookmark => {
+            Some(field.ctrl_data_name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| field.command.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// Every bookmark name in the document, 책갈피 and 블록 책갈피 alike, in tables and other
+/// stories too: Hangul checks a new name against them all.
+fn bookmark_names(core: &DocumentCore) -> Vec<String> {
+    let mut names: Vec<String> = core.get_bookmarks_native().ok()
+        .and_then(|json| serde_json::from_str::<Vec<serde_json::Value>>(&json).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| item.get("name")?.as_str().map(str::to_owned))
+        .collect();
+    names.extend(core.collect_all_fields().iter().filter_map(|info| bookmark_name(&Control::Field(info.field.clone()))));
+    names
+}
+
+/// The name a bookmark's HWP CTRL_DATA holds when it holds the name alone (Hangul writes the
+/// parameter set's 10-byte head, the length and the name).
+fn record_name(data: &[u8]) -> Option<String> {
+    let length = usize::from(u16::from_le_bytes([*data.get(10)?, *data.get(11)?]));
+    if data.len() != 12 + length * 2 {
+        return None;
+    }
+    let units: Vec<u16> = data[12..].chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+    String::from_utf16(&units).ok()
+}
+
+/// A section's stored HWP records with the bookmark at body paragraph `paragraph`, control
+/// `control`, named `old`, renamed `name`: only its CTRL_DATA record changes.
+fn rename_in_records(raw: &[u8], paragraph: usize, control: usize, old: &str, name: &str) -> Option<Vec<u8>> {
+    use ::rhwp::parser::{record::Record, tags};
+    use ::rhwp::serializer::record_writer::write_records;
+    let mut records = Record::read_all(raw).ok()?;
+    if write_records(&records) != raw {
+        return None;
+    }
+    let start = records.iter().enumerate()
+        .filter(|(_, record)| record.level == 0 && record.tag_id == tags::HWPTAG_PARA_HEADER)
+        .nth(paragraph)?.0;
+    let end = records[start + 1..].iter().position(|record| record.level == 0).map_or(records.len(), |offset| start + 1 + offset);
+    let header = (start + 1..end)
+        .filter(|&index| records[index].level == 1 && records[index].tag_id == tags::HWPTAG_CTRL_HEADER)
+        .nth(control)?;
+    let id = u32::from_le_bytes(records[header].data.get(..4)?.try_into().ok()?);
+    if id != tags::CTRL_BOOKMARK && id != tags::FIELD_BOOKMARK {
+        return None;
+    }
+    let data = (header + 1..end).take_while(|&index| records[index].level > 1)
+        .find(|&index| records[index].level == 2 && records[index].tag_id == tags::HWPTAG_CTRL_DATA)?;
+    if record_name(&records[data].data).as_deref() != Some(old) {
+        return None;
+    }
+    let mut renamed = Some(records[data].data.clone());
+    rename_record(&mut renamed, name);
+    let renamed = renamed?;
+    if record_name(&renamed).as_deref() != Some(name) {
+        return None;
+    }
+    records[data].size = renamed.len() as u32;
+    records[data].data = renamed;
+    Some(write_records(&records))
+}
+
+/// The other bookmarks' names, leaving out the one named `own` once.
+fn other_bookmark_names(core: &DocumentCore, own: &str) -> Vec<String> {
+    let mut names = bookmark_names(core);
+    if let Some(index) = names.iter().position(|name| name == own) {
+        names.remove(index);
+    }
+    names
 }
 
 /// 상호 참조's 참조 대상 종류 for a 책갈피, in Hangul's command.
@@ -199,6 +289,10 @@ fn read(core: &DocumentCore, target: BodyParagraph, control: usize) -> Option<Mo
             ModifyData::HiddenComment { text: comment.paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect::<Vec<_>>().join("\n") }
         }
         Control::Field(field) if field.field_type == FieldType::MailMerge => ModifyData::MailMerge { name: field.command.clone() },
+        control @ (Control::Bookmark(_) | Control::Field(Field { field_type: FieldType::Bookmark, .. })) => {
+            let name = bookmark_name(control)?;
+            ModifyData::Bookmark { others: other_bookmark_names(core, &name), name }
+        }
         Control::Field(field) if field.field_type == FieldType::CrossRef => {
             let (target, kind, content) = parse_reference(&field.command)?;
             ModifyData::CrossReference { kind, content, target, shown: field_text(paragraph, control)? }
@@ -287,6 +381,24 @@ fn write(paragraph: &mut Paragraph, control: usize, data: &ModifyData) -> Result
         }
         (Some(Control::HiddenComment(comment)), ModifyData::HiddenComment { text }) => {
             comment.paragraphs = comment_paragraphs(&comment.paragraphs, text);
+        }
+        // Both formats keep the name alone: HWP in the control's CTRL_DATA (the header Hangul
+        // wrote stays), HWPX in `hp:bookmark` or the field's `name`.
+        (Some(Control::Bookmark(bookmark)), ModifyData::Bookmark { name, .. }) => {
+            bookmark.name = name.clone();
+            if let Some(record) = record {
+                rename_record(record, name);
+            }
+        }
+        (Some(Control::Field(field)), ModifyData::Bookmark { name, .. }) if field.field_type == FieldType::Bookmark => {
+            // Hangul writes no command for it; one that held the old name follows it.
+            if field.ctrl_data_name.as_deref().is_none_or(|old| old == field.command) && !field.command.is_empty() {
+                field.command = name.clone();
+            }
+            field.ctrl_data_name = Some(name.clone());
+            if let Some(record) = record {
+                rename_record(record, name);
+            }
         }
         _ => return Err(EditDocumentError::InvalidRange),
     }
@@ -385,6 +497,15 @@ impl EngineDocument {
     pub(crate) fn set_modify_data(&mut self, target: BodyParagraph, control: usize, data: &ModifyData) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let current = self.modify_data(target, control).ok_or(InvalidRange)?;
+        // The other names are the document's own, whatever the caller held.
+        let checked;
+        let data = match (&current, data) {
+            (ModifyData::Bookmark { others, .. }, ModifyData::Bookmark { name, .. }) => {
+                checked = ModifyData::Bookmark { name: name.clone(), others: others.clone() };
+                &checked
+            }
+            _ => data,
+        };
         if let (ModifyData::Field { field: FieldInput::Date { .. }, .. }, ModifyData::DateText { text }) = (&current, data) {
             if !valid(data) {
                 return Err(InvalidRange);
@@ -433,13 +554,21 @@ impl EngineDocument {
             return Ok(true);
         }
         let original = self.core.document().sections.get(target.section).ok_or(InvalidRange)?;
-        if !raw_section_can_rebuild(original, &copy_section_model(original)) {
-            return Err(UnsupportedContent);
-        }
+        // A bookmark in a section the engine cannot write again byte for byte (Hangul's own
+        // HWP) is renamed in the stored records; everything else stays as Hangul wrote it.
+        let raw = if raw_section_can_rebuild(original, &copy_section_model(original)) {
+            None
+        } else {
+            let (ModifyData::Bookmark { name: old, .. }, ModifyData::Bookmark { name, .. }) = (&current, data) else {
+                return Err(UnsupportedContent);
+            };
+            let stored = original.raw_stream.as_deref().ok_or(UnsupportedContent)?;
+            Some(rename_in_records(stored, target.paragraph, control, old, name).ok_or(UnsupportedContent)?)
+        };
         let mut staged = self.core.document().clone();
         let section = staged.sections.get_mut(target.section).ok_or(InvalidRange)?;
         write(section.paragraphs.get_mut(target.paragraph).ok_or(InvalidRange)?, control, data)?;
-        section.raw_stream = None;
+        section.raw_stream = raw;
         self.atomic_edit(|core| {
             core.set_document(staged);
             (read(core, target, control).as_ref() == Some(data)).then_some(()).ok_or(EditFailed)
@@ -771,5 +900,58 @@ mod tests {
             assert!(document.set_modify_data(body(paragraph), control, &data).is_err(), "{data:?}");
         }
         assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), before);
+    }
+
+    /// Hangul 2024 (12-15, a private COM instance): 고치기 on a 책갈피 or a 블록 책갈피 opens 책갈피
+    /// 이름 바꾸기. The name is kept as typed, spaces too; an empty one or another bookmark's is
+    /// refused; Hangul saved ` 새 갈피 ` in `hp:bookmark` and the block's in `fieldBegin name`.
+    #[test]
+    fn modify_renames_a_bookmark_or_a_block_bookmark_in_both_formats() {
+        const RENAME_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-bookmark-rename.hwp");
+        const RENAME_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-bookmark-rename.hwpx");
+        let section_xml = |bytes: &[u8]| ::rhwp::parser::hwpx::reader::HwpxReader::open(bytes).unwrap().read_file("Contents/section0.xml").unwrap();
+        let named = |name: &str, others: &[&str]| ModifyData::Bookmark { name: name.into(), others: others.iter().map(|other| (*other).to_owned()).collect() };
+        // Hangul's HWP after its own rename of the 책갈피: the name alone in the CTRL_DATA.
+        let hangul = open_document(include_bytes!("../../tests/fixtures/hangul-bookmark-renamed.hwp")).unwrap();
+        let (_, point) = target(&hangul, 0, "앞 ".len());
+        assert_eq!(hangul.modify_data(body(0), point), Some(named(" 새 갈피 ", &["블록갈피"])));
+        // Hangul's file: 앞 [책갈피 갈피1]블[블록 책갈피 블록갈피: 록글 ]뒤 | 둘째 줄.
+        for (label, bytes) in [("hwp", RENAME_HWP), ("hwpx", RENAME_HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            let (kind, point) = target(&document, 0, "앞 ".len());
+            assert_eq!(kind, ModifyKind::Bookmark, "{label}");
+            let (kind, block) = target(&document, 0, "앞 블록".len());
+            assert_eq!(kind, ModifyKind::Bookmark, "{label}: inside the block");
+            assert_ne!(point, block, "{label}");
+            assert_eq!(document.modify_data(body(0), point), Some(named("갈피1", &["블록갈피"])), "{label}");
+            assert_eq!(document.modify_data(body(0), block), Some(named("블록갈피", &["갈피1"])), "{label}");
+            let before = document.encode(DocumentFormat::Hwpx).unwrap();
+            for refused in ["", "  ", "블록갈피", "줄\n바꿈"] {
+                assert!(document.set_modify_data(body(0), point, &named(refused, &[])).is_err(), "{label} {refused:?}");
+            }
+            assert!(!document.set_modify_data(body(0), point, &named("갈피1", &[])).unwrap(), "{label}: its own name");
+            assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), before, "{label}: nothing changed");
+            // One edit each; the caller's list of other names does not count.
+            let checkpoint = document.checkpoint().unwrap();
+            assert!(document.set_modify_data(body(0), point, &named(" 새 갈피 ", &[])).unwrap(), "{label}");
+            assert!(document.set_modify_data(body(0), block, &named("새블록", &["아무"])).unwrap(), "{label}");
+            assert!(document.set_modify_data(body(0), block, &named(" 새 갈피 ", &[])).is_err(), "{label}: taken now");
+            assert_eq!(document.paragraph_text(body(0)).unwrap(), "앞 블록글 뒤", "{label}");
+            for format in saved_formats(label) {
+                let saved = document.encode(format).unwrap();
+                let reopened = open_document(&saved).unwrap();
+                assert_eq!(reopened.modify_data(body(0), point), Some(named(" 새 갈피 ", &["새블록"])), "{label} → {format:?}");
+                assert_eq!(reopened.modify_data(body(0), block), Some(named("새블록", &[" 새 갈피 "])), "{label} → {format:?}");
+                assert_eq!(reopened.paragraph_text(body(0)).unwrap(), "앞 블록글 뒤", "{label} → {format:?}");
+                if format == DocumentFormat::Hwpx {
+                    let xml = section_xml(&saved);
+                    assert!(xml.contains(r#"<hp:bookmark name=" 새 갈피 "/>"#), "{label}: as Hangul saved it");
+                    assert!(xml.contains(r#"type="BOOKMARK" name="새블록""#), "{label}: the block's name");
+                    assert!(!xml.contains("블록갈피") && !xml.contains("갈피1"), "{label}: the old names are gone");
+                }
+            }
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.modify_data(body(0), point), Some(named("갈피1", &["블록갈피"])), "{label}: undone");
+        }
     }
 }

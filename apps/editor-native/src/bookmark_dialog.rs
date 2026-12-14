@@ -1,5 +1,6 @@
 //! Hangul 2024's 책갈피 dialog: a name for a new bookmark at the caret, the document's
-//! bookmarks by name or by position, and 이동 to the chosen one.
+//! bookmarks by name or by position, and 이동 to the chosen one. Also 책갈피 이름 바꾸기, which
+//! 고치기 opens on a 책갈피.
 
 use std::cell::{Cell, RefCell};
 
@@ -189,8 +190,149 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     1
 }
 
+const NEW_NAME: u16 = 2795;
+
+// 책갈피 이름 바꾸기 as Hangul 2024 opens it from 고치기 on a 책갈피 (350 x 132 with its title
+// bar, 12-15): 새 책갈피 이름 in a frame, 확인 and 취소 beside it.
+static RENAME_LAYOUT: Layout = Layout { width: 348, height: 101, controls: &RENAME_CONTROLS, decor: &[Decor::Frame([15, 12, 232, 79])] };
+
+static RENAME_CONTROLS: [Control; 4] = [
+    c(INSERT, Kind::DefaultButton, [256, 12, 80, 28], "확인(&D)"),
+    c(CANCEL, Kind::Button, [256, 46, 80, 28], "취소"),
+    c(0, Kind::Label, [29, 25, 200, 24], "새 책갈피 이름"),
+    field(NEW_NAME, [33, 58, 193, 18], ""),
+];
+
+/// What 확인 does with the typed name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Rename {
+    /// The name to give the bookmark; the dialog closes.
+    Take(String),
+    /// Another bookmark has it: Hangul says so and the dialog stays.
+    Taken,
+    /// Nothing typed: 확인 is off.
+    Empty,
+}
+
+/// Hangul 2024 (12-15) keeps the name as typed, spaces too, and turns 확인 off while it is
+/// empty. Another bookmark's name is refused with a message; the bookmark's own name closes
+/// the dialog without a change.
+pub(crate) fn rename_check(typed: &str, others: &[String]) -> Rename {
+    if typed.trim().is_empty() {
+        Rename::Empty
+    } else if others.iter().any(|other| other == typed) {
+        Rename::Taken
+    } else {
+        Rename::Take(typed.to_owned())
+    }
+}
+
+struct RenameState {
+    current: String,
+    others: Vec<String>,
+    result: RefCell<Option<String>>,
+}
+
+/// 책갈피 이름 바꾸기 for the bookmark named `current`; `others` are the document's other
+/// bookmark names. The new name, or None for 취소.
+pub(crate) fn rename(owner: HWND, current: &str, others: Vec<String>) -> Option<String> {
+    let state = RenameState { current: current.to_owned(), others, result: RefCell::new(None) };
+    let template = hd::template("책갈피 이름 바꾸기", &RENAME_LAYOUT);
+    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(rename_proc), LPARAM((&state as *const RenameState) as isize),
+        )
+    };
+    state.result.into_inner()
+}
+
+fn typed_name(window: HWND) -> String {
+    let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(NEW_NAME)) }) else { return String::new() };
+    let mut buffer = [0_u16; 256];
+    let read = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
+    String::from_utf16_lossy(&buffer[..read])
+}
+
+fn enable_ok(window: HWND) {
+    let on = rename_check(&typed_name(window), &[]) != Rename::Empty;
+    if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(INSERT)) } {
+        let _ = unsafe { EnableWindow(button, on) };
+    }
+}
+
+unsafe extern "system" fn rename_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETSEL};
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    if message == WM_INITDIALOG {
+        unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
+        let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
+        hd::place(window, owner, &RENAME_LAYOUT);
+        let state = unsafe { (parameter.0 as *const RenameState).as_ref() };
+        if let (Some(state), Ok(edit)) = (state, unsafe { GetDlgItem(Some(window), i32::from(NEW_NAME)) }) {
+            unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(100)), None) };
+            let wide: Vec<u16> = state.current.encode_utf16().chain([0]).collect();
+            let _ = unsafe { SetWindowTextW(edit, PCWSTR(wide.as_ptr())) };
+            // Hangul opens with the name chosen in the field.
+            unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) };
+            let _ = unsafe { SetFocus(Some(edit)) };
+        }
+        enable_ok(window);
+        return 0;
+    }
+    let Some(state) = (unsafe { (GetWindowLongPtrW(window, STATE) as *const RenameState).as_ref() }) else { return 0 };
+    if let Some(result) = hd::handle(window, message, word, parameter) {
+        return result;
+    }
+    if message == WM_CLOSE {
+        let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        return 1;
+    }
+    if message != WM_COMMAND {
+        return 0;
+    }
+    match (word.0 as u16, (word.0 >> 16) as u16) {
+        (CANCEL, 0) => {
+            let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        }
+        (NEW_NAME, EN_CHANGE) => enable_ok(window),
+        (INSERT, 0) => match rename_check(&typed_name(window), &state.others) {
+            Rename::Take(name) => {
+                *state.result.borrow_mut() = Some(name);
+                let _ = unsafe { EndDialog(window, INSERT as isize) };
+            }
+            Rename::Taken => {
+                unsafe {
+                    MessageBoxW(Some(window), windows::core::w!("같은 이름의 책갈피가 이미 등록되어 있습니다.\n다른 이름으로 지정하세요."),
+                        windows::core::w!("Jueony"), MB_OK | MB_ICONERROR)
+                };
+                if let Ok(edit) = unsafe { GetDlgItem(Some(window), i32::from(NEW_NAME)) } {
+                    let _ = unsafe { SetFocus(Some(edit)) };
+                }
+            }
+            Rename::Empty => {}
+        },
+        _ => return 0,
+    }
+    1
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rename_keeps_spaces_and_refuses_another_bookmarks_name() {
+        use super::{Rename, rename_check};
+        let others = vec!["블록갈피".to_owned()];
+        assert_eq!(rename_check(" 새 갈피 ", &others), Rename::Take(" 새 갈피 ".into()), "Hangul keeps the spaces");
+        assert_eq!(rename_check("블록갈피", &others), Rename::Taken);
+        assert_eq!(rename_check("", &others), Rename::Empty);
+        assert_eq!(rename_check("갈피1", &others), Rename::Take("갈피1".into()), "its own name changes nothing later");
+        assert_eq!(super::RENAME_LAYOUT.width + 2, 350, "Hangul's window is 350 wide with its border");
+        assert_eq!(super::RENAME_LAYOUT.height + 31, 132, "and 132 high with its title bar");
+    }
+
     #[test]
     fn the_list_is_by_name_or_as_in_the_document() {
         let marks = [("나", "1"), ("가", "2"), ("다", "3")].map(|(name, place)| (name.to_owned(), place.to_owned()));

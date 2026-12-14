@@ -184,6 +184,9 @@ pub enum ModifyData {
     /// 상호 참조 고치기: 참조 대상 종류 (6 책갈피), 참조 내용 (0 쪽 번호, 1 책갈피 이름, 3 위/아래),
     /// the target's name and the text shown, in Hangul's codes.
     CrossReference { kind: u8, content: u8, target: String, shown: String },
+    /// 책갈피 이름 바꾸기 (책갈피 or 블록 책갈피): the new name, and the document's other bookmark
+    /// names, which it may not take (read only).
+    Bookmark { name: String, others: Vec<String> },
 }
 
 /// 필드 입력 (Ctrl+K,E): the field one of its tabs puts in. `shown` is the text the field shows.

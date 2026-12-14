@@ -3439,6 +3439,7 @@ impl DocumentEngine for RhwpWrap {
             Engine::MailMerge { name } => App::MailMerge { name },
             Engine::DateText { text } => App::DateText { text },
             Engine::CrossReference { kind, content, target, shown } => App::CrossReference { kind, content, target, shown },
+            Engine::Bookmark { name, others } => App::Bookmark { name, others },
         })
     }
 
@@ -3455,6 +3456,7 @@ impl DocumentEngine for RhwpWrap {
             App::MailMerge { name } => Engine::MailMerge { name },
             App::DateText { text } => Engine::DateText { text },
             App::CrossReference { kind, content, target, shown } => Engine::CrossReference { kind, content, target, shown },
+            App::Bookmark { name, others } => Engine::Bookmark { name, others },
         };
         document.set_modify_data(body_paragraph(object.anchor), object.control, &data).map_err(edit_error)
     }

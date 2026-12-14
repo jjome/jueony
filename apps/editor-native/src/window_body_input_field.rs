@@ -964,11 +964,10 @@ impl WindowState {
                 }
             }
             Kind::Header | Kind::Footer => MenuCommand::HeaderFooterDialog,
-            Kind::Bookmark => MenuCommand::BodyBookmarks,
             Kind::PageHide => MenuCommand::HideBodyPage,
             Kind::PageNumberPosition => MenuCommand::PageNumberPlacement,
             Kind::Hyperlink | Kind::ClickHere | Kind::CharOverlap | Kind::IndexMark | Kind::HiddenComment | Kind::FieldInput
-            | Kind::MailMerge | Kind::CrossReference => {
+            | Kind::MailMerge | Kind::CrossReference | Kind::Bookmark => {
                 return self.modify_control_data(hwnd, target);
             }
             kind => return self.set_notice(hwnd, format!("{} 고치기 창은 아직 Jueony에 없습니다.", kind.label())),
@@ -978,7 +977,8 @@ impl WindowState {
 
     /// 고치기's own dialog for a 하이퍼링크 (하이퍼링크 고치기), 누름틀 (필드 입력 고치기), 글자 겹치기,
     /// 색인 표시, 숨은 설명, 날짜/시간 코드 (날짜/시간), other 필드 입력 field (필드 입력 고치기, 파일
-    /// 이름 넣기), 상호 참조 (상호 참조 고치기) or 메일 머지 표시 (메일 머지 필드 넣기), holding the
+    /// 이름 넣기), 상호 참조 (상호 참조 고치기), 메일 머지 표시 (메일 머지 필드 넣기) or 책갈피 (책갈피
+    /// 이름 바꾸기, 12-15), holding the
     /// control's values, as Hangul 2024 opens them (12-14). Its 고치기 (넣기, 설정) changes that
     /// control as one undo step; 링크 지우기 takes the link away.
     fn modify_control_data(&self, hwnd: HWND, target: jueony_editor_native::ModifyTarget) {
@@ -1048,6 +1048,9 @@ impl WindowState {
                 self.file_prompt.set(false);
                 return self.set_notice(hwnd, "Jueony는 책갈피를 참조하는 상호 참조만 고칠 수 있습니다.");
             }
+            // 책갈피 이름 바꾸기 (Hangul 2024, 12-15), for a 책갈피 and a 블록 책갈피 alike.
+            Data::Bookmark { name, others } => crate::bookmark_dialog::rename(hwnd, name, others.clone())
+                .map(|name| Data::Bookmark { name, others: others.clone() }),
             Data::DateText { .. } => None,
         };
         self.file_prompt.set(false);

@@ -1365,6 +1365,10 @@ pub enum ModifyData {
     /// 6 책갈피), the 참조 내용 (0 쪽 번호, 1 번호 — a 책갈피's name, 2 내용, 3 위/아래), the target's
     /// name and the text the reference shows. Only references to a 책갈피 can be changed.
     CrossReference { kind: u8, content: u8, target: String, shown: String },
+    /// 책갈피 이름 바꾸기 for a 책갈피 or a 블록 책갈피: its name, and the names of the document's
+    /// other bookmarks, which the new name may not take (Hangul 2024, 12-15: "같은 이름의 책갈피가
+    /// 이미 등록되어 있습니다."). `others` is read only.
+    Bookmark { name: String, others: Vec<String> },
     /// The 날짜/시간 window's 문자열로 넣기 on a 날짜/시간 코드: the code goes and `text` stays in its
     /// place as plain text (Hangul 2024, 12-14). Only [`Document::set_modify_data`] takes it.
     DateText { text: String },

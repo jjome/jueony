@@ -1,0 +1,108 @@
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -2691,6 +2691,22 @@
+         let mut insert_idx = control_idx;
+         for mut child in group_shape.children {
+             child.common_mut().z_order = group_z + (insert_idx - control_idx) as i32;
++            // [Jueony] 한글 2024 실측(12-14): 묶음 자식은 설명을 담지 않으므로(HWP 자식에는 자리가
++            // 없고 HWPX 자식에는 hp:shapeComment 를 쓰지 않는다) 풀린 개체는 새 개체의 설명을 받는다.
++            if child.common().description.is_empty() {
++                let description = match &child {
++                    ShapeObject::Rectangle(r) if r.drawing.text_box.is_some() => "글상자입니다.",
++                    ShapeObject::Rectangle(_) => "사각형입니다.",
++                    ShapeObject::Line(_) => "선입니다.",
++                    ShapeObject::Ellipse(_) => "타원입니다.",
++                    ShapeObject::Arc(_) => "호입니다.",
++                    ShapeObject::Polygon(_) => "다각형입니다.",
++                    ShapeObject::Picture(_) => "그림입니다.",
++                    ShapeObject::Group(_) => "묶음 개체입니다.",
++                    _ => "",
++                };
++                child.common_mut().description = description.to_string();
++            }
+             if let ShapeObject::Group(g) = &mut child {
+                 Self::adjust_group_depth(&mut g.children, false);
+             }
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -3241,7 +3241,7 @@
+             }
+         };
+         for child in &g.children {
+-            xml.push_str(&render_shape(child, ctx));
++            xml.push_str(&strip_group_child_layout(&render_shape(child, ctx)));
+         }
+         // 캡션 (#1403) 은 자식 도형 뒤에 방출 — 한컴 실물(aift.hwpx) 순서
+         // 설명(#1392)은 캡션 직후 (write_container_close 내부)
+@@ -3359,6 +3359,69 @@
+     )
+ }
+ 
++/// 묶음 개체의 자식 도형에서 개체 자리 요소를 뺀다.
++///
++/// 한글 2024(12-14 실측, `hangul-group-rrp.hwpx`)는 `hp:container` 안 자식의 자리를
++/// offset·renderingInfo 로만 나타내고, 자식 바로 아래에 `hp:sz`·`hp:pos`·`hp:outMargin`·
++/// `hp:caption`·`hp:shapeComment` 를 쓰지 않는다(묶음 자신만 쓴다). 자식 안쪽 깊이의
++/// 요소(글상자 문단 속 표·그림 등)는 그대로 둔다. 읽기는 이 요소가 있어도 없어도 받는다.
++fn strip_group_child_layout(xml: &str) -> String {
++    const DROPPED: [&str; 5] = ["hp:sz", "hp:pos", "hp:outMargin", "hp:caption", "hp:shapeComment"];
++    let bytes = xml.as_bytes();
++    let mut spans: Vec<(usize, usize)> = Vec::new();
++    let mut depth = 0usize;
++    let mut open: Option<(usize, bool)> = None;
++    let mut at = 0usize;
++    while let Some(found) = xml[at..].find('<') {
++        let start = at + found;
++        let Some(length) = xml[start..].find('>') else { break };
++        let end = start + length + 1;
++        let tag = &xml[start + 1..end - 1];
++        if tag.starts_with('?') || tag.starts_with('!') {
++            at = end;
++            continue;
++        }
++        if let Some(name) = tag.strip_prefix('/') {
++            depth = depth.saturating_sub(1);
++            if depth == 1 {
++                if let Some((from, dropped)) = open.take() {
++                    if dropped && DROPPED.contains(&name.trim()) {
++                        spans.push((from, end));
++                    }
++                }
++            }
++        } else {
++            let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
++            let empty = bytes[end - 2] == b'/';
++            if depth == 1 {
++                let dropped = DROPPED.contains(&name);
++                if empty {
++                    if dropped {
++                        spans.push((start, end));
++                    }
++                } else {
++                    open = Some((start, dropped));
++                }
++            }
++            if !empty {
++                depth += 1;
++            }
++        }
++        at = end;
++    }
++    if spans.is_empty() {
++        return xml.to_owned();
++    }
++    let mut out = String::with_capacity(xml.len());
++    let mut kept = 0;
++    for (from, to) in spans {
++        out.push_str(&xml[kept..from]);
++        kept = to;
++    }
++    out.push_str(&xml[kept..]);
++    out
++}
++
+ /// [#4676] `CurveShape` 의 점 목록을 OWPML `<hp:seg>` 체인으로 방출한다.
+ ///
+ /// 한글은 `<hp:curve>` 안의 `<hc:pt>` 나열을 만나면 여는 도중 죽는다(COM RPC 0x800706BE,

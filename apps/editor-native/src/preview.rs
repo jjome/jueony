@@ -4240,6 +4240,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
         self.clear_pointer_object_focus();
         let version = self.version;
+        // A click on a group chooses the whole group, as Hangul does (개체 풀기 then applies).
+        if self.choose_group_at(x, y) {
+            return Some(TextDrag { version, anchor: PointerPosition::Picture });
+        }
         let picture = self.page().and_then(|page| {
             let contains = |bounds: jueony_editor_native::PageRect| {
                 x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
@@ -4369,6 +4373,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 });
             self.cell_view.as_mut()?.input_field = focus;
             PointerPosition::CellView
+        } else if self.choose_drawing_object_at(x, y) {
+            // A drawing object no other choice took (a drawn rectangle, ellipse, line) off the
+            // text is chosen as Hangul does, for Shift+클릭, G and Delete.
+            PointerPosition::Picture
         } else {
             let caret = self.body_hit(x, y)?;
             self.set_pointer_selection(caret, caret)?;

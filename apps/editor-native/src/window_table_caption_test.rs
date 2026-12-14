@@ -535,9 +535,13 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
                 state.view.set(view);
                 let bounds = rectangle.bounds;
                 let y = bounds.y + bounds.height / 2.0;
-                let points = [bounds.x - 7.0, bounds.x - 1.0, bounds.x + 8.0]
-                    .map(|x| point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0);
-                state.renderer.borrow_mut().sample_window_pixels(points.iter().map(|point| {
+                let point = |x| point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0;
+                let points = [bounds.x - 7.0, bounds.x - 1.0, bounds.x + 8.0].map(point);
+                // Clicks probe the stroke's hit pad 7 DIPs outside the edge. The blank paper is read
+                // 12 DIPs out, as `sample` does: at the reduced zoom (about 40% in the Hangul-style
+                // chrome) 7 DIPs are under three pixels, inside the stroke's anti-aliased fringe.
+                let inks = [bounds.x - 12.0, bounds.x - 1.0, bounds.x + 8.0].map(point);
+                state.renderer.borrow_mut().sample_window_pixels(inks.iter().map(|point| {
                     (i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16))
                 }).collect());
                 window.draw_initial_frame().unwrap();
@@ -2868,6 +2872,15 @@ fn radical_pixels(format: DocumentFormat, ext: &str) -> (jueony_editor_native::P
         let (version, page) = preview.page_with_version().unwrap();
         (version, page.equations.iter().find(|equation| equation.script == "sqrt {3}").unwrap().clone())
     };
+    // Read the ink at 100%: the fitted zoom of the Hangul-style chrome (under 50% on the test
+    // desktop) leaves the 14pt radicand about four pixels wide, too few to tell it from the sign.
+    {
+        let (width, height) = state.document_viewport(hwnd).unwrap();
+        let mut view = state.view.get();
+        let percent = jueony_editor_native::view_preferences::ZoomPercent::new(100).unwrap();
+        view.set_zoom_percent(percent, width, height, state.preview.borrow().sheet());
+        state.view.set(view);
+    }
     let bounds = radical.bounds;
     let svg = format!("<equation>{}</equation>", radical.svg_content.as_deref().unwrap());
     let document = roxmltree::Document::parse(&svg).unwrap();
@@ -3170,7 +3183,7 @@ fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
         let mut editor = jueony_editor_native::open();
         let hwp = include_bytes!("../tests/fixtures/g114-plain-rectangle.hwp").as_slice();
         let hwpx = include_bytes!("../tests/fixtures/g114-plain-rectangle-cut.hwpx").as_slice();
-        assert_eq!(format!("{:x}", Sha256::digest(hwpx)), "b9b33b55c718df92a7b02747758396aa82598a34a75791edbfd64dfb7cb35d2a");
+        assert_eq!(format!("{:x}", Sha256::digest(hwpx)), "9a24587c639b33b1c951b5cd41cdfa4de95f2a7fe3c55c7591fb7b4caf29831e");
         let mut hwp_destination = None;
         for (extension, bytes, menu) in [("hwp", hwp, false), ("hwp", hwp, true), ("hwpx", hwpx, false), ("hwpx", hwpx, true)] {
             let scratch = tempfile::tempdir().unwrap();
@@ -4243,7 +4256,9 @@ pub(super) fn point_for_bounds(window: &Window, bounds: jueony_editor_native::Pa
     let page_y = bounds.y + bounds.height / 2.0;
     let view = state.view.get().page(width, height, preview.sheet());
     let pixels = f64::from(dpi(window.hwnd)) / 96.0;
-    let x = ((f64::from(view.left) + page_x * f64::from(view.zoom)) * pixels).round() as u16;
+    // The document area starts right of the vertical ruler (and any left pane), as page_point reads it.
+    let x = ((f64::from(view.left) + page_x * f64::from(view.zoom)) * pixels).round() as u16
+        + state.document_client_left(window.hwnd) as u16;
     let y = ((f64::from(view.top) + page_y * f64::from(view.zoom)) * pixels).round() as u16
         + state.tab_height.get() as u16;
     (LPARAM(((y as isize) << 16) | x as isize), page_x, page_y)

@@ -1486,6 +1486,15 @@ impl Host {
         self.editing.set_linked_document(doc, version, path)
     }
 
+    pub(crate) fn compatible_program(&self, version: DocumentVersion) -> Result<crate::CompatibleProgram, DocumentError> {
+        self.engine().compatible_program(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn set_compatible_program(&mut self, version: DocumentVersion, program: crate::CompatibleProgram) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_compatible_program(doc, version, program)
+    }
+
     pub(crate) fn document_summary(&self, version: DocumentVersion) -> Result<([String; 5], bool), DocumentError> {
         self.engine().document_summary(self.current_document(version)?.engine_document())
     }

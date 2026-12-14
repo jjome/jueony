@@ -4,6 +4,7 @@ mod fields;
 mod form_objects;
 mod hyperlinks;
 mod document_link;
+mod compatible_document;
 mod new_number;
 pub(crate) mod control_codes;
 mod character_conversion;

@@ -676,6 +676,8 @@ pub(crate) enum MenuCommand {
     HyperlinkBack = 2660,
     /// 하이퍼링크 다음 (Ctrl+Q,R): on to where that link led.
     HyperlinkForward = 2661,
+    /// 호환 문서 (Ctrl+N,D): the program the document keeps compatible with (한글 문서 or MS 워드).
+    CompatibleDocument = 2680,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -713,6 +715,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::CurrentDocumentHistory, w!("현재 문서의 버전 이력…")),
         (MenuCommand::DocumentInfo, w!("문서 정보…\tCtrl+Q,I")),
+        (MenuCommand::CompatibleDocument, w!("호환 문서…\tCtrl+N,D")),
         (MenuCommand::SavePasswordCopy, w!("암호 사본 저장…")),
         (MenuCommand::ProtectOriginal, w!("원본에 암호 걸기…")),
         (MenuCommand::ImportDocxCopy, w!("Word 문서를 HWPX 텍스트 사본으로 가져오기…")),

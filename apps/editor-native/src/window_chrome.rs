@@ -773,7 +773,9 @@ impl WindowState {
         const ENTRIES: &[FileEntry] = &[
             Item("새 문서(&N)", M::NewWindow), Item("문서마당(&T)...", M::DocumentMadang), Item("문서 시작 도우미(&G)", M::BusinessTemplates),
             Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ImportPdfCopy),
-            Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), GreySub("XML 문서(&M)"), Separator,
+            // 호환 문서 sits where Hangul's 파일 command list has it, before XML 문서.
+            Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), Item("호환 문서(&U)...", M::CompatibleDocument),
+            GreySub("XML 문서(&M)"), Separator,
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
             Item("PDF로 저장하기(&F)...", M::ExportPdf), List("모바일 최적화 문서로 저장하기(&B)...", LIST_MOBILE_SAVE), Separator,
             Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&N)...", M::DocumentLink), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),

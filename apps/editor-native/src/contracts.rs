@@ -42,6 +42,17 @@ pub enum TableDelimiter {
     LineDrawing,
 }
 
+/// Hangul 2024's 호환 문서 programs, in its target code order (0 한글 문서 … 3 훈민정음).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompatibleProgram {
+    Hangul,
+    /// 한글 2007 호환 문서: Hangul lists it only for a document that already has it.
+    Hangul2007,
+    MsWord,
+    /// 훈민정음 호환 문서: listed only for a document that already has it.
+    Hunmin,
+}
+
 /// Hangul 2024's 글자 바꾸기 (편집 메뉴) choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharacterConversion {
@@ -1056,6 +1067,16 @@ pub(crate) trait DocumentEngine {
 
     /// 문서 연결: links to `path` (`None` removes the link); true when it changed.
     fn set_linked_document(&self, _document: &mut Self::Document, _path: Option<&str>) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 호환 문서: the program the document keeps compatible with.
+    fn compatible_program(&self, _document: &Self::Document) -> Result<CompatibleProgram, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 호환 문서: chooses `program`; true when it changed.
+    fn set_compatible_program(&self, _document: &mut Self::Document, _program: CompatibleProgram) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

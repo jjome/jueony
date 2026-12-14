@@ -105,6 +105,7 @@ mod presentation_range_dialog;
 mod font_search_dialog;
 mod font_list_dialog;
 mod document_link_dialog;
+mod compatible_document_dialog;
 mod bookmark_dialog;
 mod bullet_dialog;
 mod ccl_dialog;

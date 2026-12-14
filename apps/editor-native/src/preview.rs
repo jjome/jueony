@@ -57,6 +57,9 @@ mod hyperlink_typing_test;
 #[cfg(test)]
 #[path = "preview/document_link_test.rs"]
 mod document_link_test;
+#[cfg(test)]
+#[path = "preview/compatible_document_test.rs"]
+mod compatible_document_test;
 #[path = "preview/group_child_order.rs"]
 mod group_child_order;
 #[path = "preview/group_draft.rs"]

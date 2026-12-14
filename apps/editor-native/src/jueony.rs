@@ -1647,6 +1647,17 @@ impl Jueony {
         self.host.set_linked_document(version, path)
     }
 
+    /// 호환 문서: the program the document keeps compatible with (한글 문서 when it names none).
+    pub fn compatible_program(&self, version: DocumentVersion) -> Result<crate::CompatibleProgram, DocumentError> {
+        self.host.compatible_program(version)
+    }
+
+    /// 호환 문서: chooses `program` with Hangul 2024's layout switches for it, as one undo step;
+    /// the version stays when it is already `program`. Saved in HWP and HWPX.
+    pub fn set_compatible_program(&mut self, version: DocumentVersion, program: crate::CompatibleProgram) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_compatible_program(version, program)
+    }
+
     /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드 and 설명, and whether they can change.
     pub fn document_summary(&self, version: DocumentVersion) -> Result<([String; 5], bool), DocumentError> {
         self.host.document_summary(version)

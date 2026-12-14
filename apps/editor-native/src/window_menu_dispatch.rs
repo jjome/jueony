@@ -166,6 +166,7 @@ impl WindowState {
             MenuCommand::BodyBookmarks => self.open_body_bookmarks(hwnd),
             MenuCommand::Preferences => self.open_preferences(hwnd),
             MenuCommand::DocumentLink => self.open_document_link(hwnd),
+            MenuCommand::CompatibleDocument => self.open_compatible_document(hwnd),
             MenuCommand::GoTo => self.go_to_place(hwnd),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),

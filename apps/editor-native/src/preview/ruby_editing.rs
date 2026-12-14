@@ -190,7 +190,14 @@ impl Preview {
         if updated == version {
             return Ok(false);
         }
-        let caret = if matches!(data, jueony_editor_native::ModifyData::Hyperlink { .. }) { target.at } else { self.caret };
+        use jueony_editor_native::ModifyData as Data;
+        // A field whose text changed may now end before the caret: it goes to the field's start.
+        let caret = match data {
+            Data::Hyperlink { .. } | Data::Field { .. } | Data::MailMerge { .. } | Data::CrossReference { .. } => target.at,
+            // The date stays as text; the caret goes after it, as after typing it.
+            Data::DateText { text } => TextPosition { byte: target.at.byte + text.len(), ..target.at },
+            _ => self.caret,
+        };
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret }));
         Ok(true)

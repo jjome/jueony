@@ -996,6 +996,32 @@ fn app_position(position: rhwp_wrap::TextPosition) -> TextPosition {
     TextPosition { paragraph: app_paragraph(position.paragraph), byte: position.byte }
 }
 
+fn engine_field_input(spec: crate::FieldInputSpec) -> rhwp_wrap::FieldInput {
+    use crate::FieldInputSpec as S;
+    use rhwp_wrap::FieldInput as F;
+    match spec {
+        S::ClickHere { guide, memo, name } => F::ClickHere { guide, memo, name },
+        S::UserInfo { command, shown } => F::UserInfo { command, shown },
+        S::Summary { command, shown } => F::Summary { command, shown },
+        S::DocDate { command, format, shown } => F::DocDate { command, format, shown },
+        S::Date { command, format, shown } => F::Date { command, format, shown },
+        S::Path { command, shown } => F::Path { command, shown },
+    }
+}
+
+fn app_field_input(input: rhwp_wrap::FieldInput) -> crate::FieldInputSpec {
+    use crate::FieldInputSpec as S;
+    use rhwp_wrap::FieldInput as F;
+    match input {
+        F::ClickHere { guide, memo, name } => S::ClickHere { guide, memo, name },
+        F::UserInfo { command, shown } => S::UserInfo { command, shown },
+        F::Summary { command, shown } => S::Summary { command, shown },
+        F::DocDate { command, format, shown } => S::DocDate { command, format, shown },
+        F::Date { command, format, shown } => S::Date { command, format, shown },
+        F::Path { command, shown } => S::Path { command, shown },
+    }
+}
+
 fn engine_position(position: TextPosition) -> rhwp_wrap::TextPosition {
     rhwp_wrap::TextPosition { paragraph: body_paragraph(position.paragraph), byte: position.byte }
 }
@@ -3151,17 +3177,7 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn insert_field_input(&self, document: &mut Document, at: TextPosition, spec: &crate::FieldInputSpec, editable: bool) -> Result<TextPosition, DocumentError> {
-        use crate::FieldInputSpec as S;
-        use rhwp_wrap::FieldInput as F;
-        let input = match spec.clone() {
-            S::ClickHere { guide, memo, name } => F::ClickHere { guide, memo, name },
-            S::UserInfo { command, shown } => F::UserInfo { command, shown },
-            S::Summary { command, shown } => F::Summary { command, shown },
-            S::DocDate { command, format, shown } => F::DocDate { command, format, shown },
-            S::Date { command, format, shown } => F::Date { command, format, shown },
-            S::Path { command, shown } => F::Path { command, shown },
-        };
-        document.insert_field_input(engine_position(at), &input, editable).map(app_position).map_err(edit_error)
+        document.insert_field_input(engine_position(at), &engine_field_input(spec.clone()), editable).map(app_position).map_err(edit_error)
     }
 
     fn mark_contents(&self, document: &mut Document, paragraph: Paragraph, hide: bool) -> Result<bool, DocumentError> {
@@ -3419,6 +3435,10 @@ impl DocumentEngine for RhwpWrap {
             Engine::CharOverlap { chars, shape } => App::CharOverlap { chars, shape },
             Engine::IndexMark { first, second } => App::IndexMark { first, second },
             Engine::HiddenComment { text } => App::HiddenComment { text },
+            Engine::Field { field, editable } => App::Field { field: app_field_input(field), editable },
+            Engine::MailMerge { name } => App::MailMerge { name },
+            Engine::DateText { text } => App::DateText { text },
+            Engine::CrossReference { kind, content, target, shown } => App::CrossReference { kind, content, target, shown },
         })
     }
 
@@ -3431,6 +3451,10 @@ impl DocumentEngine for RhwpWrap {
             App::CharOverlap { chars, shape } => Engine::CharOverlap { chars, shape },
             App::IndexMark { first, second } => Engine::IndexMark { first, second },
             App::HiddenComment { text } => Engine::HiddenComment { text },
+            App::Field { field, editable } => Engine::Field { field: engine_field_input(field), editable },
+            App::MailMerge { name } => Engine::MailMerge { name },
+            App::DateText { text } => Engine::DateText { text },
+            App::CrossReference { kind, content, target, shown } => Engine::CrossReference { kind, content, target, shown },
         };
         document.set_modify_data(body_paragraph(object.anchor), object.control, &data).map_err(edit_error)
     }

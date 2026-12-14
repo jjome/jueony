@@ -352,6 +352,14 @@ impl Preview {
         }
     }
 
+    /// Whether the cell holding the caret (or the chosen stored formula cell) has a stored 계산식
+    /// of its own, which 고치기 opens as Hangul does.
+    pub(crate) fn caret_cell_holds_formula(&self) -> bool {
+        self.calculation_target().is_some_and(|target| {
+            self.editor.stored_formula_parts(target.version, target.focus.caret.paragraph).is_some()
+        })
+    }
+
     pub(crate) fn preview_selected_formula_edit(
         &self, target: &CalculationTarget, source: CellParagraph, expression: &str, format: CalculationFormat,
     ) -> Result<StoredSumApproval, DocumentError> {

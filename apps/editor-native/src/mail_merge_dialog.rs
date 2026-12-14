@@ -82,12 +82,23 @@ static FIELD_CONTROLS: [Control; 5] = [
 
 struct FieldState {
     existing: Vec<String>,
+    /// 고치기: the field's own name, filled in at the start.
+    initial: String,
     chosen: RefCell<Option<String>>,
 }
 
 /// 메일 머지 필드 넣기: a field name, typed or picked from the fields the document already has.
 pub(crate) fn field_name(owner: HWND, existing: Vec<String>) -> Option<String> {
-    let state = FieldState { existing, chosen: RefCell::new(None) };
+    let state = FieldState { existing, initial: String::new(), chosen: RefCell::new(None) };
+    run(owner, "메일 머지 필드 넣기", &FIELD_LAYOUT, &state, field_proc);
+    state.chosen.take()
+}
+
+/// 고치기 on a 메일 머지 표시: Hangul 2024 (12-14) opens the same 메일 머지 필드 넣기 window with 넣기;
+/// here it starts with the field's name (its first line, for an 주소록 field Hangul names by two).
+pub(crate) fn edit_field_name(owner: HWND, existing: Vec<String>, current: &str) -> Option<String> {
+    let initial = current.lines().next().unwrap_or("").trim().to_owned();
+    let state = FieldState { existing, initial, chosen: RefCell::new(None) };
     run(owner, "메일 머지 필드 넣기", &FIELD_LAYOUT, &state, field_proc);
     state.chosen.take()
 }
@@ -115,7 +126,9 @@ unsafe extern "system" fn field_proc(window: HWND, message: u32, word: WPARAM, p
                 }
             }
         }
-        enable(window, OK, false);
+        let initial = field_state(window).map(|state| state.initial.clone()).unwrap_or_default();
+        set_text(window, NAME, &initial);
+        enable(window, OK, crate::mail_merge_data::valid_field_name(&initial));
         return 0;
     }
     let Some(state) = field_state(window) else { return 0 };

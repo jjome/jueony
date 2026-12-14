@@ -7,15 +7,22 @@
 //! control in place. 숨은 설명 opens its own text for editing. After `ModifyHyperlink` with a new
 //! text and address the link kept its field ID and the first character's 글자 모양, and both
 //! `Command` and `Path` named the new address.
+//!
+//! The other fields (12-14, same instance): a 날짜/시간 코드 opens the 날짜/시간 window with its
+//! format's row chosen and 코드로 넣기 on (설정); 사용자 정보, 문서 요약 and 작성한 날짜 open
+//! 필드 입력 고치기 with that one tab and its entry chosen (고치기); 파일 이름/경로 opens "파일 이름
+//! 넣기" with its tab alone (고치기). Each changes the field's command, keeping its kind.
 
 use ::rhwp::document_core::hyperlink::HyperlinkTarget;
 use ::rhwp::model::control::{Control, Field, FieldType, Parameter};
 use ::rhwp::model::paragraph::{LineSeg, Paragraph};
 use ::rhwp::DocumentCore;
 
+use super::field_input::{hangul_field, valid_field_input};
+use super::mail_merge::valid_field_name;
 use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use super::{body_paragraph, EngineDocument};
-use crate::{BodyParagraph, EditDocumentError, ModifyData};
+use crate::{BodyParagraph, EditDocumentError, FieldInput, ModifyData};
 
 /// 글자 겹치기 takes up to nine letters.
 const MAX_OVERLAP: usize = 9;
@@ -38,7 +45,125 @@ fn valid(data: &ModifyData) -> bool {
         }
         ModifyData::IndexMark { first, second } => !first.trim().is_empty() && plain(first, 256) && plain(second, 256),
         ModifyData::HiddenComment { text } => text.split('\n').all(|line| plain(line, 4096)),
+        ModifyData::Field { field, .. } => !matches!(field, FieldInput::ClickHere { .. }) && valid_field_input(field),
+        ModifyData::MailMerge { name } => valid_field_name(name) && name.trim() == name,
+        ModifyData::DateText { text } => !text.is_empty() && plain(text, 256),
+        ModifyData::CrossReference { kind, content, target, shown } => {
+            *kind == BOOKMARK_REFERENCE && matches!(content, 0 | 1 | 3) && !target.trim().is_empty() && target.trim() == target
+                && plain(target, 100) && !target.contains([';', '?', '#']) && plain(shown, 256)
+        }
     }
+}
+
+/// 상호 참조's 참조 대상 종류 for a 책갈피, in Hangul's command.
+const BOOKMARK_REFERENCE: u8 = 6;
+
+/// The 참조 내용 names Hangul 2024 writes in HWPX for each code of its command (12-14).
+const REFERENCE_CONTENTS: [&str; 4] = ["OBJECT_TYPE_PAGE", "OBJECT_TYPE_NUMBER", "OBJECT_TYPE_CONTENTS", "OBJECT_TYPE_UPDOWNPOS"];
+
+/// A reference's target, kind and content from its command `?대상;종류;내용;…`, for a target
+/// in this document.
+fn parse_reference(command: &str) -> Option<(String, u8, u8)> {
+    let mut parts = command.strip_prefix('?')?.split(';');
+    let target = parts.next()?.to_owned();
+    let kind = parts.next()?.parse().ok()?;
+    let content = parts.next()?.parse().ok()?;
+    Some((target, kind, content))
+}
+
+/// The text a field shows: what lies between its two marks.
+fn field_text(paragraph: &Paragraph, control: usize) -> Option<String> {
+    let range = paragraph.field_ranges.iter().find(|range| range.control_idx == control)?;
+    Some(paragraph.text.chars().skip(range.start_char_idx).take(range.end_char_idx.checked_sub(range.start_char_idx)?).collect())
+}
+
+fn string_parameter<'a>(field: &'a Field, key: &str) -> Option<&'a str> {
+    field.parameters.items.iter().find_map(|item| match item {
+        Parameter::String { name: Some(name), value, .. } if name == key => Some(value.as_str()),
+        _ => None,
+    })
+}
+
+/// A 날짜/시간 코드, 사용자 정보, 문서 요약, 작성한 날짜 or 파일 이름/경로 field as 필드 입력 would
+/// put it in, showing `shown`.
+fn field_input(field: &Field, shown: String) -> Option<FieldInput> {
+    let command = field.command.clone();
+    let format = || string_parameter(field, "DateFormat").unwrap_or("").to_owned();
+    Some(match field.field_type {
+        FieldType::Date => FieldInput::Date { command, format: format(), shown },
+        FieldType::DocDate => FieldInput::DocDate { command, format: format(), shown },
+        FieldType::UserInfo => FieldInput::UserInfo { command, shown },
+        FieldType::Summary => FieldInput::Summary { command, shown },
+        FieldType::Path => FieldInput::Path { command, shown },
+        _ => return None,
+    })
+}
+
+/// The text a 메일 머지 표시 named `name` shows, as Hangul shows it.
+fn merge_text(name: &str) -> String {
+    format!("{{{{{name}}}}}")
+}
+
+/// The field's command and parameters for `data`, as Hangul writes them; its kind, ID, the
+/// stored `Prop` and the other properties stay. `editable` is 양식 모드에서 편집 가능.
+fn rewrite_field(field: &mut Field, data: &ModifyData) -> Result<(), EditDocumentError> {
+    let prop = field.parameters.items.iter().find_map(|item| match item {
+        Parameter::Integer { name: Some(name), value } if name == "Prop" => Some(*value),
+        _ => None,
+    });
+    match data {
+        ModifyData::Field { field: input, editable } => {
+            let (_, _, command, mut parameters) = hangul_field(input).ok_or(EditDocumentError::InvalidRange)?;
+            if let Some(prop) = prop {
+                for item in &mut parameters.items {
+                    if let Parameter::Integer { name: Some(name), value } = item {
+                        if name == "Prop" {
+                            *value = prop;
+                        }
+                    }
+                }
+            }
+            field.command = command;
+            field.parameters = parameters;
+            field.properties = (field.properties & !1) | u32::from(*editable);
+        }
+        ModifyData::MailMerge { name } => {
+            // A name typed on 필드 만들기 is Hangul's USER_DEFINE field; the HWP keeps only the name.
+            let mut parameters = super::mail_merge::hangul_parameters(name);
+            if field.parameters.items.is_empty() {
+                parameters.items.clear();
+            }
+            field.command = name.clone();
+            field.parameters = parameters;
+        }
+        ModifyData::CrossReference { kind, content, target, .. } => {
+            // What follows the content in Hangul's command stays.
+            let tail: Vec<&str> = field.command.split(';').skip(3).collect();
+            let tail = if tail.len() >= 2 { tail.join(";") } else { "0;0;".to_owned() };
+            field.command = format!("?{target};{kind};{content};{tail}");
+            let content_name = REFERENCE_CONTENTS[usize::from(*content)];
+            let values = [
+                ("Command", field.command.clone()), ("RefPath", format!("?{target};")),
+                ("RefType", "TARGET_BOOKMARK".to_owned()), ("RefContentType", content_name.to_owned()),
+            ];
+            // HWP keeps the command alone; HWPX's parameters name the same.
+            if !field.parameters.items.is_empty() {
+                for (key, wanted) in values {
+                    let found = field.parameters.items.iter_mut().find_map(|item| match item {
+                        Parameter::String { name: Some(name), value, .. } if name == key => Some(value),
+                        _ => None,
+                    });
+                    match found {
+                        Some(value) => *value = wanted,
+                        None => field.parameters.items.push(Parameter::String { name: Some(key.to_owned()), value: wanted, preserve_space: false }),
+                    }
+                }
+            }
+        }
+        _ => return Err(EditDocumentError::InvalidRange),
+    }
+    field.raw_parameters_xml = None;
+    Ok(())
 }
 
 /// The letters of a 글자 겹치기 as the dialog shows them. Hangul's HWP keeps them as its own
@@ -73,6 +198,15 @@ fn read(core: &DocumentCore, target: BodyParagraph, control: usize) -> Option<Mo
         Control::HiddenComment(comment) if comment.paragraphs.iter().all(|paragraph| paragraph.controls.is_empty()) => {
             ModifyData::HiddenComment { text: comment.paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect::<Vec<_>>().join("\n") }
         }
+        Control::Field(field) if field.field_type == FieldType::MailMerge => ModifyData::MailMerge { name: field.command.clone() },
+        Control::Field(field) if field.field_type == FieldType::CrossRef => {
+            let (target, kind, content) = parse_reference(&field.command)?;
+            ModifyData::CrossReference { kind, content, target, shown: field_text(paragraph, control)? }
+        }
+        Control::Field(field) => ModifyData::Field {
+            field: field_input(field, field_text(paragraph, control)?)?,
+            editable: field.is_editable_in_form(),
+        },
         _ => return None,
     })
 }
@@ -159,7 +293,91 @@ fn write(paragraph: &mut Paragraph, control: usize, data: &ModifyData) -> Result
     Ok(())
 }
 
+fn shown_text(input: &FieldInput) -> &str {
+    match input {
+        FieldInput::UserInfo { shown, .. } | FieldInput::Summary { shown, .. } | FieldInput::DocDate { shown, .. }
+        | FieldInput::Date { shown, .. } | FieldInput::Path { shown, .. } => shown,
+        FieldInput::ClickHere { .. } => "",
+    }
+}
+
 impl EngineDocument {
+    /// A field's new command and the text it shows, as one edit.
+    fn set_field(&mut self, target: BodyParagraph, control: usize, data: &ModifyData) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let paragraph = body_paragraph(&self.core, target).ok_or(InvalidRange)?;
+        let Some(Control::Field(field)) = paragraph.controls.get(control) else { return Err(InvalidRange) };
+        let (field_id, properties) = (field.field_id, field.properties);
+        let shown_now = field_text(paragraph, control).ok_or(InvalidRange)?;
+        let shown = match data {
+            ModifyData::Field { field, .. } => shown_text(field).to_owned(),
+            ModifyData::MailMerge { name } => merge_text(name),
+            ModifyData::CrossReference { shown, .. } => shown.clone(),
+            _ => return Err(InvalidRange),
+        };
+        let original = self.core.document().sections.get(target.section).ok_or(InvalidRange)?;
+        if !raw_section_can_rebuild(original, &copy_section_model(original)) {
+            return Err(UnsupportedContent);
+        }
+        // The engine finds a field by its ID; it must name this field alone.
+        let found = self.core.collect_all_fields();
+        let mut same = found.iter().filter(|info| info.field.field_id == field_id);
+        let alone = same.next().is_some_and(|info| {
+            info.location.section_index == target.section && info.location.para_index == target.paragraph
+                && info.location.nested_path.is_empty()
+        }) && same.next().is_none();
+        self.atomic_edit(|core| {
+            if shown != shown_now {
+                if !alone {
+                    return Err(UnsupportedContent);
+                }
+                core.set_field_value_by_id(field_id, &shown).map_err(|_| UnsupportedContent)?;
+            }
+            let mut staged = core.document().clone();
+            let section = staged.sections.get_mut(target.section).ok_or(EditFailed)?;
+            let Some(Control::Field(field)) = section.paragraphs.get_mut(target.paragraph).and_then(|paragraph| paragraph.controls.get_mut(control)) else {
+                return Err(EditFailed);
+            };
+            // Writing the text marks the field filled; 고치기 changes only what the dialog shows.
+            field.properties = properties;
+            rewrite_field(field, data)?;
+            section.raw_stream = None;
+            core.set_document(staged);
+            (read(core, target, control).as_ref() == Some(data)).then_some(()).ok_or(EditFailed)
+        })?;
+        Ok(true)
+    }
+
+    /// 문자열로 넣기 on a 날짜/시간 코드: the field and its text go, and `text` goes in where it
+    /// was, as one edit.
+    fn date_code_to_text(&mut self, target: BodyParagraph, control: usize, text: &str) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let paragraph = body_paragraph(&self.core, target).ok_or(InvalidRange)?;
+        let start = paragraph.field_ranges.iter().find(|range| range.control_idx == control).ok_or(InvalidRange)?.start_char_idx;
+        let fields = paragraph.field_ranges.len();
+        let original = self.core.document().sections.get(target.section).ok_or(InvalidRange)?;
+        if !raw_section_can_rebuild(original, &copy_section_model(original)) {
+            return Err(UnsupportedContent);
+        }
+        self.atomic_edit(|core| {
+            // The engine takes away 누름틀 only; the code becomes one for that step.
+            let mut staged = core.document().clone();
+            let section = staged.sections.get_mut(target.section).ok_or(EditFailed)?;
+            let Some(Control::Field(field)) = section.paragraphs.get_mut(target.paragraph).and_then(|paragraph| paragraph.controls.get_mut(control)) else {
+                return Err(EditFailed);
+            };
+            field.field_type = FieldType::ClickHere;
+            section.raw_stream = None;
+            core.set_document(staged);
+            core.remove_field_at(target.section, target.paragraph, start).map_err(|_| UnsupportedContent)?;
+            core.insert_text_native(target.section, target.paragraph, start, text).map_err(|_| UnsupportedContent)?;
+            let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;
+            let placed: String = paragraph.text.chars().skip(start).take(text.chars().count()).collect();
+            (placed == text && paragraph.field_ranges.len() + 1 == fields).then_some(()).ok_or(EditFailed)
+        })?;
+        Ok(true)
+    }
+
     pub(crate) fn modify_data(&self, target: BodyParagraph, control: usize) -> Option<ModifyData> {
         read(&self.core, target, control)
     }
@@ -167,11 +385,26 @@ impl EngineDocument {
     pub(crate) fn set_modify_data(&mut self, target: BodyParagraph, control: usize, data: &ModifyData) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let current = self.modify_data(target, control).ok_or(InvalidRange)?;
+        if let (ModifyData::Field { field: FieldInput::Date { .. }, .. }, ModifyData::DateText { text }) = (&current, data) {
+            if !valid(data) {
+                return Err(InvalidRange);
+            }
+            return self.date_code_to_text(target, control, text);
+        }
         if std::mem::discriminant(&current) != std::mem::discriminant(data) || !valid(data) {
             return Err(InvalidRange);
         }
         if current == *data {
             return Ok(false);
+        }
+        if let (ModifyData::Field { field: old, .. }, ModifyData::Field { field: new, .. }) = (&current, data) {
+            // 고치기 shows the field's own tab alone: its kind stays.
+            if std::mem::discriminant(old) != std::mem::discriminant(new) {
+                return Err(InvalidRange);
+            }
+        }
+        if matches!(data, ModifyData::Field { .. } | ModifyData::MailMerge { .. } | ModifyData::CrossReference { .. }) {
+            return self.set_field(target, control, data);
         }
         if let (ModifyData::Hyperlink { text: old_text, uri: old_uri }, ModifyData::Hyperlink { text, uri }) = (&current, data) {
             let Some(Control::Field(field)) = body_paragraph(&self.core, target).and_then(|paragraph| paragraph.controls.get(control)) else {
@@ -217,7 +450,7 @@ impl EngineDocument {
 
 #[cfg(test)]
 mod tests {
-    use crate::{open_document, BodyParagraph, DocumentFormat, ModifyData, ModifyKind, TextPosition};
+    use crate::{open_document, BodyParagraph, DocumentFormat, FieldInput, ModifyData, ModifyKind, TextPosition};
 
     const HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-modify.hwp");
     const HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-modify.hwpx");
@@ -369,5 +602,174 @@ mod tests {
         assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), before);
         assert_eq!(document.modify_data(body(0), link),
             Some(ModifyData::Hyperlink { text: "링크글".into(), uri: "https://example.com/a".into() }));
+    }
+
+    const FIELDS_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-modify-fields.hwp");
+    const FIELDS_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-modify-fields.hwpx");
+
+    /// The fixture Hangul 2024 saved (12-14): 날짜 [날짜/시간 코드], 요약 [문서 요약 `$title`],
+    /// 경로 [파일 이름 `$F`], 책갈피[갈피1], 참조 [상호 참조: 갈피1's page], 머지 [메일 머지 표시
+    /// 이름, from the 주소록 list].
+    #[test]
+    fn modify_reads_hangul_s_other_fields_in_both_formats() {
+        for (label, bytes) in [("hwp", FIELDS_HWP), ("hwpx", FIELDS_HWPX)] {
+            let document = open_document(bytes).unwrap();
+            let (kind, date) = target(&document, 0, "날짜 ".len());
+            assert_eq!(kind, ModifyKind::FieldInput, "{label}");
+            let Some(ModifyData::Field { field: FieldInput::Date { command, .. }, .. }) = document.modify_data(body(0), date) else { panic!("{label}") };
+            assert_eq!(command, r"\:1년 2월 3일;0;", "{label}");
+            let (kind, summary) = target(&document, 1, "요약 ".len());
+            assert_eq!(kind, ModifyKind::FieldInput, "{label}");
+            assert!(matches!(document.modify_data(body(1), summary),
+                Some(ModifyData::Field { field: FieldInput::Summary { command, .. }, editable: true }) if command == "$title"), "{label}");
+            let (_, path) = target(&document, 2, "경로 ".len());
+            assert!(matches!(document.modify_data(body(2), path),
+                Some(ModifyData::Field { field: FieldInput::Path { command, .. }, editable: true }) if command == "$F"), "{label}");
+            let (kind, reference) = target(&document, 4, "참조 ".len());
+            assert_eq!(kind, ModifyKind::CrossReference, "{label}");
+            assert_eq!(document.modify_data(body(4), reference),
+                Some(ModifyData::CrossReference { kind: 6, content: 0, target: "갈피1".into(), shown: "1".into() }), "{label}");
+            let (kind, merge) = target(&document, 5, "머지 ".len());
+            assert_eq!(kind, ModifyKind::MailMerge, "{label}");
+            let Some(ModifyData::MailMerge { name }) = document.modify_data(body(5), merge) else { panic!("{label}") };
+            assert!(name.starts_with("이름"), "{label} {name:?}");
+            // From after a field Hangul opens nothing, and nothing from the next paragraph either.
+            let end = |paragraph: usize| document.paragraph_text(body(paragraph)).unwrap().len();
+            assert_eq!(document.modify_target(TextPosition { paragraph: body(0), byte: end(0) }), None, "{label}");
+            assert_eq!(document.modify_target(TextPosition { paragraph: body(1), byte: 0 }), None, "{label}");
+        }
+    }
+
+    #[test]
+    fn modify_changes_hangul_s_other_fields_in_place_and_keeps_them_through_saving() {
+        for (label, bytes) in [("hwpx", FIELDS_HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            let control = |document: &crate::Document, paragraph: usize, caret: usize| target(document, paragraph, caret).1;
+            let date = control(&document, 0, "날짜 ".len());
+            let summary = control(&document, 1, "요약 ".len());
+            let path = control(&document, 2, "경로 ".len());
+            let reference = control(&document, 4, "참조 ".len());
+            let merge = control(&document, 5, "머지 ".len());
+            let wanted = [
+                (0, date, ModifyData::Field {
+                    field: FieldInput::Date { command: r"\:1. 2. 3.;0;".into(), format: "YYYY. M. D.".into(), shown: "2026. 12. 14.".into() },
+                    editable: false,
+                }, "날짜 2026. 12. 14. 끝"),
+                (1, summary, ModifyData::Field { field: FieldInput::Summary { command: "$author".into(), shown: String::new() }, editable: true }, "요약  끝"),
+                (2, path, ModifyData::Field { field: FieldInput::Path { command: "$P$F".into(), shown: r"C:\문서\가.hwpx".into() }, editable: false }, r"경로 C:\문서\가.hwpx 끝"),
+                (4, reference, ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into() }, "참조 갈피1 끝"),
+                (5, merge, ModifyData::MailMerge { name: "성명".into() }, "머지 {{성명}} 끝"),
+            ];
+            for (paragraph, control, data, text) in &wanted {
+                assert!(document.set_modify_data(body(*paragraph), *control, data).unwrap(), "{label} {data:?}");
+                assert!(!document.set_modify_data(body(*paragraph), *control, data).unwrap(), "{label} {data:?}");
+                assert_eq!(document.paragraph_text(body(*paragraph)).unwrap(), *text, "{label}");
+                assert_eq!(document.modify_data(body(*paragraph), *control).as_ref(), Some(data), "{label}");
+            }
+            for format in saved_formats(label) {
+                let encoded = document.encode(format).unwrap_or_else(|error| panic!("{label} → {format:?}: {error:?}"));
+                let reopened = open_document(&encoded).unwrap();
+                for (paragraph, control, data, text) in &wanted {
+                    assert_eq!(reopened.paragraph_text(body(*paragraph)).unwrap(), *text, "{label} → {format:?}");
+                    let read = reopened.modify_data(body(*paragraph), *control);
+                    match (data, &read) {
+                        // HWP keeps a field's command alone, not the 날짜 형식 named beside it.
+                        (ModifyData::Field { field: FieldInput::Date { command, shown, .. }, .. },
+                            Some(ModifyData::Field { field: FieldInput::Date { command: got, shown: seen, .. }, .. })) => {
+                            assert_eq!((got, seen), (command, shown), "{label} → {format:?}");
+                        }
+                        _ => assert_eq!(read.as_ref(), Some(data), "{label} → {format:?}"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// The 날짜/시간 window's 문자열로 넣기 on a date code: the code goes and its date stays as text
+    /// (Hangul 2024, 12-14).
+    #[test]
+    fn modify_leaves_a_date_code_s_date_as_plain_text() {
+        for (label, bytes) in [("hwpx", FIELDS_HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            let (_, date) = target(&document, 0, "날짜 ".len());
+            let text = ModifyData::DateText { text: "2026. 12. 14.".into() };
+            assert!(document.set_modify_data(body(0), date, &text).unwrap(), "{label}");
+            assert_eq!(document.paragraph_text(body(0)).unwrap(), "날짜 2026. 12. 14. 끝", "{label}");
+            assert_eq!(document.modify_target(TextPosition { paragraph: body(0), byte: "날짜 ".len() }), None, "{label}: no code left");
+            for format in saved_formats(label) {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.paragraph_text(body(0)).unwrap(), "날짜 2026. 12. 14. 끝", "{label} → {format:?}");
+                assert_eq!(reopened.modify_target(TextPosition { paragraph: body(0), byte: 0 }), None, "{label} → {format:?}");
+            }
+        }
+    }
+
+    /// Hangul's HWP section here does not come back byte for byte from the engine's model, so
+    /// writing it again could lose what the engine does not hold: 고치기 refuses and leaves it.
+    #[test]
+    fn modify_refuses_a_hangul_hwp_section_it_cannot_write_again() {
+        let mut document = open_document(FIELDS_HWP).unwrap();
+        let (_, date) = target(&document, 0, "날짜 ".len());
+        let before = document.encode(DocumentFormat::Hwp).unwrap();
+        let text = ModifyData::DateText { text: "2026. 12. 14.".into() };
+        assert_eq!(document.set_modify_data(body(0), date, &text), Err(crate::EditDocumentError::UnsupportedContent));
+        assert_eq!(document.encode(DocumentFormat::Hwp).unwrap(), before);
+    }
+
+    /// The same changes in an HWP Jueony wrote: a 문서 요약 field and a 날짜/시간 코드 (each its
+    /// own document; the engine puts one field in a paragraph).
+    #[test]
+    fn modify_changes_fields_of_an_hwp_jueony_saved() {
+        let saved = |field: &FieldInput, editable: bool| {
+            let mut made = crate::new_document(crate::NewDocument::default()).unwrap();
+            made.apply(crate::DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "가 " }).unwrap();
+            made.insert_field_input(TextPosition { paragraph: body(0), byte: "가 ".len() }, field, editable).unwrap();
+            open_document(&made.encode(DocumentFormat::Hwp).unwrap()).unwrap()
+        };
+        let summary = FieldInput::Summary { command: "$title".into(), shown: "제목".into() };
+        let mut document = saved(&summary, true);
+        let (kind, control) = target(&document, 0, "가 ".len());
+        assert_eq!(kind, ModifyKind::FieldInput);
+        assert_eq!(document.modify_data(body(0), control), Some(ModifyData::Field { field: summary, editable: true }));
+        let changed = ModifyData::Field { field: FieldInput::Summary { command: "$author".into(), shown: String::new() }, editable: true };
+        assert!(document.set_modify_data(body(0), control, &changed).unwrap());
+        assert_eq!(document.paragraph_text(body(0)).unwrap(), "가 ");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(matches!(reopened.modify_data(body(0), control),
+                Some(ModifyData::Field { field: FieldInput::Summary { command, .. }, .. }) if command == "$author"), "{format:?}");
+        }
+        let date = FieldInput::Date { command: r"\:1년 2월 3일;0;".into(), format: "YYYY년 M월 D일".into(), shown: "2026년 12월 14일".into() };
+        let mut document = saved(&date, false);
+        let (_, control) = target(&document, 0, "가 ".len());
+        assert!(document.set_modify_data(body(0), control, &ModifyData::DateText { text: "2026. 12. 14.".into() }).unwrap());
+        assert_eq!(document.paragraph_text(body(0)).unwrap(), "가 2026. 12. 14.");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(body(0)).unwrap(), "가 2026. 12. 14.", "{format:?}");
+            assert_eq!(reopened.modify_target(TextPosition { paragraph: body(0), byte: "가 ".len() }), None, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn modify_keeps_each_field_s_kind_and_refuses_what_hangul_cannot_store() {
+        let mut document = open_document(FIELDS_HWPX).unwrap();
+        let (_, summary) = target(&document, 1, "요약 ".len());
+        let (_, reference) = target(&document, 4, "참조 ".len());
+        let (_, merge) = target(&document, 5, "머지 ".len());
+        let before = document.encode(DocumentFormat::Hwpx).unwrap();
+        for (paragraph, control, data) in [
+            // 고치기 shows the field's own tab alone.
+            (1, summary, ModifyData::Field { field: FieldInput::UserInfo { command: "$UserName".into(), shown: String::new() }, editable: true }),
+            (1, summary, ModifyData::Field { field: FieldInput::Summary { command: "title".into(), shown: String::new() }, editable: true }),
+            (1, summary, ModifyData::DateText { text: "글".into() }),
+            (4, reference, ModifyData::CrossReference { kind: 5, content: 0, target: "갈피1".into(), shown: "1".into() }),
+            (4, reference, ModifyData::CrossReference { kind: 6, content: 2, target: "갈피1".into(), shown: "1".into() }),
+            (4, reference, ModifyData::CrossReference { kind: 6, content: 0, target: "갈;피".into(), shown: "1".into() }),
+            (5, merge, ModifyData::MailMerge { name: "{이름}".into() }),
+        ] {
+            assert!(document.set_modify_data(body(paragraph), control, &data).is_err(), "{data:?}");
+        }
+        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), before);
     }
 }

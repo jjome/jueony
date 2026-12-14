@@ -291,3 +291,41 @@ fn modify_changes_a_click_here_field_in_place() {
     preview.restore_history(false);
     assert!(matches!(preview.modify_data(target), Some(ModifyData::ClickHere { guide, .. }) if guide == "안내"));
 }
+/// 고치기 on a 날짜/시간 코드 (Hangul 2024, 12-14): from right before it, not right after it; 설정
+/// with another row changes its format in place and 문자열로 넣기 leaves its date as text, each
+/// as one undo step.
+#[test]
+fn modify_changes_a_date_code_in_place_or_leaves_its_date_as_text() {
+    use jueony_editor_native::{FieldInputSpec, ModifyData, ModifyKind, TextPosition};
+    let mut preview = Preview::new().unwrap();
+    for unit in "앞 ".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let code = FieldInputSpec::Date { command: r"\:1년 2월 3일;0;".into(), format: "YYYY년 M월 D일".into(), shown: "2026년 12월 14일".into() };
+    preview.insert_field_input(&code, false).unwrap();
+    let paragraph = preview.caret.paragraph;
+    assert!(preview.modify_target().is_none(), "Hangul finds nothing right after a field");
+    let start = TextPosition { paragraph, byte: "앞 ".len() };
+    assert!(preview.place_body_caret(start));
+    let target = preview.modify_target().unwrap();
+    assert_eq!((target.kind, target.at), (ModifyKind::FieldInput, start));
+    assert_eq!(preview.modify_data(target), Some(ModifyData::Field { field: code.clone(), editable: false }));
+    let changed = ModifyData::Field {
+        field: FieldInputSpec::Date { command: r"\:1. 2. 3.;0;".into(), format: "YYYY. M. D.".into(), shown: "2026. 12. 14.".into() },
+        editable: false,
+    };
+    assert!(preview.set_modify_data(target, &changed).unwrap());
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞 2026. 12. 14."));
+    assert_eq!(preview.modify_data(target), Some(changed));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞 2026년 12월 14일"));
+    assert!(preview.place_body_caret(start));
+    let target = preview.modify_target().unwrap();
+    assert!(preview.set_modify_data(target, &ModifyData::DateText { text: "2026. 12. 14.".into() }).unwrap());
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞 2026. 12. 14."));
+    assert_eq!(preview.caret.byte, "앞 2026. 12. 14.".len());
+    assert!(preview.modify_target().is_none(), "no code is left");
+    preview.restore_history(false);
+    assert!(preview.place_body_caret(start));
+    assert_eq!(preview.modify_target().map(|found| found.kind), Some(ModifyKind::FieldInput));
+}

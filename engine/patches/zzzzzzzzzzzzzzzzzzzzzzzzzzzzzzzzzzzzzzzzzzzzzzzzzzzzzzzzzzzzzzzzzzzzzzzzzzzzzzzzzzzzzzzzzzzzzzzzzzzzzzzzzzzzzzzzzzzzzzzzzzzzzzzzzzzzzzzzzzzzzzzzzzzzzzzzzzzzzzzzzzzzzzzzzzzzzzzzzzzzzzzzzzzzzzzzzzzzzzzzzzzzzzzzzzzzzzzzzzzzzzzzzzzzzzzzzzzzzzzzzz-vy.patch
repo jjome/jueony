@@ -1,0 +1,211 @@
+diff --git a/src/document_core/commands/object_ops/note.rs b/src/document_core/commands/object_ops/note.rs
+--- a/src/document_core/commands/object_ops/note.rs
++++ b/src/document_core/commands/object_ops/note.rs
+@@ -380,8 +380,8 @@
+         };
+ 
+         // 각주 내부 문단 생성: 기존 각주의 스타일을 참조하여 동일한 스타일 적용
+-        // 기존 각주가 없으면 본문 문단 스타일 사용
+-        let (default_char_shape_id, default_para_shape_id) = {
++        // 기존 각주가 없으면 아래에서 각주 스타일의 모양을 쓴다
++        let existing_note_shapes = {
+             let section = &self.document.sections[section_idx];
+             let mut found = None;
+             // 본문 문단의 각주에서 스타일 참조
+@@ -422,14 +422,7 @@
+                     }
+                 }
+             }
+-            found.unwrap_or_else(|| {
+-                // 폴백 — 커서 offset 의 글자모양 기준 (첫 엔트리 아님).
+-                let current_para = &section.paragraphs[para_idx];
+-                (
+-                    current_para.char_shape_id_at(char_offset).unwrap_or(0),
+-                    current_para.para_shape_id,
+-                )
+-            })
++            found
+         };
+ 
+         // Style indices vary with imported/custom DocInfo; never assume index 11.
+@@ -447,10 +440,15 @@
+             self.document.doc_info.char_shapes.get(named_style.char_shape_id as usize).is_none() {
+             return Err(HwpError::RenderError("새 각주 스타일의 서식 참조가 올바르지 않습니다".into()));
+         }
++        // 한글 2024 는 새 각주 내용을 각주 스타일의 문단·글자 모양으로 쓴다(12-15 실측: 새 문서의
++        // 첫 각주가 9pt·줄 간격 130% — 본문 10pt·160% 가 아니다). 이미 각주가 있으면 그 각주의
++        // 문단·글자 모양을 따른다.
++        let (default_char_shape_id, note_para_shape_id) = existing_note_shapes
++            .unwrap_or((named_style.char_shape_id as u32, named_style.para_shape_id));
+ 
+         // [Task #1058 reopen Round 5] 신규 각주 inner paragraph 한컴 contract 정합:
+         //   - style_id is the verified named Footnote paragraph style in this document
+-        //   - para_shape_id = 0 (각주 default ParaShape)
++        //   - para_shape_id = 기존 각주의 것, 없으면 각주 스타일의 것
+         //   - controls = [AutoNumber] (각주 번호 inline 컨트롤, char index 0 위치)
+         //   - text = "  " (placeholder space ×2, AutoNumber 가 두 space 사이 8 cu 차지)
+         //   - char_offsets = [0, 8] (첫 space pos 0, AutoNumber anchor 점유 pos 0~7, 두 번째 space pos 8)
+@@ -475,7 +473,7 @@
+             char_count_msb: true,
+             control_mask: 1u32 << 0x12, // bit 18 (AutoNumber)
+             char_offsets: vec![0, 8],   // AutoNumber 가 두 space 사이 8 cu 차지
+-            para_shape_id: 0,
++            para_shape_id: note_para_shape_id,
+             style_id: footnote_style_id as u8,
+             char_shapes: vec![CharShapeRef {
+                 start_pos: 0,
+@@ -495,10 +493,6 @@
+             has_para_text: true,
+             ..Default::default()
+         };
+-        // default_para_shape_id 변수가 위에서 unused 가 되지 않도록 (caller paragraph 의 ps 정보는
+-        // 본 본문 paragraph 의 contract 보존 — 각주 본문은 ps_id=0 사용)
+-        let _ = default_para_shape_id;
+-
+         let footnote = Footnote {
+             number: footnote_number,
+             paragraphs: vec![inner_para],
+@@ -859,9 +853,10 @@
+         );
+     }
+ 
+-    /// 기존 각주가 없는 문서의 폴백 — 커서 offset 글자모양(37) 상속.
++    /// 기존 각주가 없는 문서의 새 각주는 커서 글자모양(37)이 아니라 각주 스타일의 문단·글자
++    /// 모양을 쓴다(한글 2024, 12-15 실측: 15pt 진하게 뒤에 넣은 각주도 9pt·130%).
+     #[test]
+-    fn insert_footnote_fallback_inherits_char_shape_at_cursor_offset() {
++    fn insert_footnote_without_notes_takes_the_footnote_style_shapes() {
+         a_footnote_host_paragraph_is_reflowed_on_its_column_not_the_page();
+         let mut core = core_with_mixed_shape_paragraph();
+         core.insert_footnote_native(0, 0, 10).unwrap();
+@@ -876,11 +871,14 @@
+                 })
+             })
+             .expect("각주 내부 문단");
++        let style = &core.document.doc_info.styles[usize::from(inner.style_id)];
++        assert_eq!(style.local_name, "각주");
+         assert_eq!(
+-            inner.char_shapes.first().map(|cs| cs.char_shape_id),
+-            Some(37),
+-            "각주 내부 문단이 커서 offset 글자모양(37)이 아닌 값을 상속"
++            (inner.para_shape_id, inner.char_shapes.first().map(|cs| cs.char_shape_id)),
++            (style.para_shape_id, Some(u32::from(style.char_shape_id))),
++            "각주 내부 문단이 각주 스타일의 모양이 아닌 값을 썼다"
+         );
++        assert_ne!(inner.char_shapes[0].char_shape_id, 37);
+     }
+ 
+     /// [Task #825 후속] 같은 문단 안, 커서보다 "뒤"(char_offset 이후)에 있는 표
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -3323,6 +3323,20 @@
+     }
+ }
+ 
++/// 구역 본문(표 칸 포함)에 각주가 하나라도 있는가.
++fn section_has_footnotes(paragraphs: &[crate::model::paragraph::Paragraph]) -> bool {
++    paragraphs.iter().any(|paragraph| {
++        paragraph.controls.iter().any(|control| match control {
++            Control::Footnote(_) => true,
++            Control::Table(table) => table
++                .cells
++                .iter()
++                .any(|cell| section_has_footnotes(&cell.paragraphs)),
++            _ => false,
++        })
++    })
++}
++
+ impl DocumentCore {
+     /// 주석 모양(각주 모양 / 미주 모양)을 구역에 적용한다 — 한글 2024 의 [주석 모양] 설정.
+     ///
+@@ -3342,11 +3356,22 @@
+         })?;
+         let mut shape = shape;
+         shape.attr = shape.encode_attr();
++        let placement_changed =
++            !endnote && section.section_def.footnote_shape.placement != shape.placement;
+         if endnote {
+             section.section_def.endnote_shape = shape;
+         } else {
+             section.section_def.footnote_shape = shape;
+         }
++        // 한글 2024 는 여러 단 구역의 단 각주 위치를 바꾸면 바뀐 각주 예약으로 단을 다시
++        // 나눈다(12-14 실측: 같은 3단 문서를 전단으로 바꾸어 저장하면 세 단 모두 38줄).
++        // 저장 줄의 단 첫 줄(vpos 0)이 옛 단 나눔을 지키지 않도록 그 구역 본문을 다시 접는다.
++        if placement_changed
++            && DocumentCore::find_initial_column_def(&section.paragraphs).column_count > 1
++            && section_has_footnotes(&section.paragraphs)
++        {
++            self.reflow_body_paragraphs_in_section(section_idx);
++        }
+         self.renumber_notes_with_shapes(endnote);
+         for index in 0..self.document.sections.len() {
+             self.document.sections[index].raw_stream = None;
+diff --git a/src/renderer/typeset/paragraph.rs b/src/renderer/typeset/paragraph.rs
+--- a/src/renderer/typeset/paragraph.rs
++++ b/src/renderer/typeset/paragraph.rs
+@@ -655,7 +655,14 @@
+     }
+ 
+     let strict_after_empty_host_float = st.take_strict_paragraph_fit(para);
+-    let layout_drift_safety_px = fit::layout_drift_safety_px(paragraphs);
++    // 각주를 예약한 여러 단의 단은 한글처럼 바닥까지 채운다(각주 하나인 단의 마지막 줄은
++    // 0.6px 틈으로 들어간다 — 4px 어긋남 여유를 두면 그 줄이 다음 쪽으로 밀린다).
++    let layout_drift_safety_px =
++        if st.column_footnotes_reserved_exactly() && st.current_footnote_height > 0.0 {
++            0.0
++        } else {
++            fit::layout_drift_safety_px(paragraphs)
++        };
+     let prev_is_partial_table =
+         matches!(st.current_items.last(), Some(PageItem::PartialTable { .. }));
+     let safety = st.take_paragraph_safety_margin(
+diff --git a/src/renderer/typeset/section.rs b/src/renderer/typeset/section.rs
+--- a/src/renderer/typeset/section.rs
++++ b/src/renderer/typeset/section.rs
+@@ -74,7 +74,14 @@
+         let footnote_separator_overhead = footnote_separator_overhead_px(footnote_shape, self.dpi);
+         let footnote_between_notes_margin =
+             footnote_between_notes_margin_px(footnote_shape, self.dpi);
+-        let footnote_safety_margin = hwpunit_to_px(3000, self.dpi);
++        // 여러 단의 각주는 한글 2024 처럼 정확히 예약한다(12-15 실측: 3단 A4 에서 각주 하나인
++        // 단은 본문 바닥 − (구분선 위 + 아래 + 각주 줄) 까지 40줄을 채운다 — 남는 틈 0.6px).
++        // 쪽 단위 각주의 보수 여백(40px)은 한 단 구역에만 둔다.
++        let footnote_safety_margin = if col_count > 1 {
++            0.0
++        } else {
++            hwpunit_to_px(3000, self.dpi)
++        };
+         // [Task #1007] variant cross-paragraph vpos reset THRESHOLD 계산용 body height (HU)
+         let body_height_hu_for_variant: i32 = if profile.hwp3_layout() {
+             page_def.height.saturating_sub(
+diff --git a/src/renderer/typeset/state/notes.rs b/src/renderer/typeset/state/notes.rs
+--- a/src/renderer/typeset/state/notes.rs
++++ b/src/renderer/typeset/state/notes.rs
+@@ -18,6 +18,11 @@
+         if std::env::var("RHWP_FB_OFF").is_ok() {
+             return 0.0;
+         }
++        // 여러 단의 각주 영역은 꼬리말 띠를 쓰지 않고 본문 바닥에서 위로 자리를 차지한다
++        // (한글 2024, 12-14·12-15 실측: 꼬리말 없는 3단 A4 의 구분선이 본문 안).
++        if self.column_footnotes_reserved_exactly() {
++            return 0.0;
++        }
+         if self.data.section_has_no_footer
+             && footnote_height > 0.0
+             && !self.data.current_footnote_body_bottom_reserved
+@@ -28,6 +33,12 @@
+         }
+     }
+ 
++    /// 여러 단 구역의 각주 예약은 한글 2024 처럼 정확하다 — 보수 여백·꼬리말 띠 회수·흐름
++    /// 어긋남 여유 없이 본문 바닥에서 각주 영역만큼 뺀다.
++    pub(in crate::renderer::typeset) fn column_footnotes_reserved_exactly(&self) -> bool {
++        self.data.col_count > 1
++    }
++
+     /// 각주 높이 추가
+     pub(in crate::renderer::typeset) fn add_footnote_height(&mut self, height: f64) {
+         self.add_footnote_fragment_height(height, true);

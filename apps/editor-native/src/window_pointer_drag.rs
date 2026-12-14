@@ -416,18 +416,12 @@ impl WindowState {
         true
     }
 
-    /// Ctrl+클릭 on a link: the link takes 열어 본 링크's look and its web or mail address opens;
-    /// false when no link is under the pointer.
+    /// Ctrl+클릭 on a link: the link takes 열어 본 링크's look; its web or mail address opens, and
+    /// a bookmark here or in another HWP document is gone to (`follow_hyperlink`); false when no
+    /// link is under the pointer.
     pub(super) fn follow_link(&self, hwnd: HWND, lparam: LPARAM) -> bool {
         let Some((x, y)) = self.page_point(hwnd, lparam) else { return false };
-        let uri = self.preview.try_borrow_mut().ok().and_then(|mut preview| preview.visit_hyperlink_at(x, y));
-        let Some(uri) = uri else { return false };
-        let lower = uri.to_ascii_lowercase();
-        let opened = ["http://", "https://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme))
-            && super::window_google_account::launch_default_browser(hwnd, &uri);
-        self.set_notice(hwnd, if opened { format!("{uri} 링크를 열었습니다.") } else { format!("{uri} 링크를 열 수 없습니다.") });
-        invalidate(hwnd);
-        true
+        self.follow_hyperlink(hwnd, x, y)
     }
 
     /// Delete on 개체 선택's box: the chosen objects go together; false when nothing is boxed.

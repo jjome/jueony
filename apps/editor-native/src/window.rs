@@ -1626,6 +1626,8 @@ fn invalidate(hwnd: HWND) {
 
 #[path = "window_pointer_drag.rs"]
 mod window_pointer_drag;
+#[path = "window_hyperlink_history.rs"]
+mod window_hyperlink_history;
 
 #[path = "window_draw_text_box.rs"]
 mod window_draw_text_box;

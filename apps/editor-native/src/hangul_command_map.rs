@@ -374,7 +374,9 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         &[M::AddBodyBookmark, M::RenameBodyBookmark, M::DeleteBodyBookmark, M::FindBodyBookmark, M::PreviousBodyBookmark,
             M::NextBodyBookmark, M::BackBodyBookmark, M::ForwardBodyBookmark], "Ctrl+K,B", C::BodyText, V::Full,
         "Ctrl+K,B는 캐럿 위치에 책갈피를 추가한다."),
-    missing(95, A::Insert, "하이퍼링크", "Ctrl+K,H", X::Document, "하이퍼링크를 넣지 않는다."),
+    mapped(95, A::Insert, "하이퍼링크", "Ctrl+K,H", X::Document, &[M::InsertHyperlink, M::HyperlinkBack, M::HyperlinkForward],
+        "Ctrl+K,H / Ctrl+Q,B / Ctrl+Q,R", C::Always, V::Partial,
+        "웹 주소 링크만 넣는다. Ctrl+클릭은 웹·전자 우편 주소를 열고 같은 문서나 HWP 문서의 책갈피로 가며, 하이퍼링크 이전·다음으로 되짚는다."),
     // 서식
     mapped(96, A::Format, "글자 모양", "Alt+L", X::Document,
         &[M::FontHangul, M::FontLatin, M::FontHanja, M::FontJapanese, M::FontOther, M::FontSymbol, M::FontUser,

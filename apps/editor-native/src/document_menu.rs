@@ -672,6 +672,10 @@ pub(crate) enum MenuCommand {
     ConvertKana = 2622,
     /// 한글로 바꾸기 (Alt+F9, 편집 > 글자 바꾸기): the Hanja (and 구결) of the block as Hangul.
     ConvertToHangul = 2623,
+    /// 하이퍼링크 이전 (Ctrl+Q,B): back to the start of the last followed link.
+    HyperlinkBack = 2660,
+    /// 하이퍼링크 다음 (Ctrl+Q,R): on to where that link led.
+    HyperlinkForward = 2661,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -965,6 +969,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertFormRadioButton, w!("라디오 단추")),
         (MenuCommand::InsertFormEdit, w!("입력 상자")),
         (MenuCommand::InsertHyperlink, w!("하이퍼링크...")),
+        (MenuCommand::HyperlinkBack, w!("하이퍼링크 이전\tCtrl+Q,B")),
+        (MenuCommand::HyperlinkForward, w!("하이퍼링크 다음\tCtrl+Q,R")),
         (MenuCommand::InsertNewNumber, w!("새 번호로 시작...")),
         (MenuCommand::RemoveControlCodes, w!("조판 부호 지우기...")),
         (MenuCommand::ConvertCase, w!("대문자/소문자 바꾸기(&L)...")),

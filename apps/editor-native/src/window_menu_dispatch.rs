@@ -305,6 +305,9 @@ impl WindowState {
             MenuCommand::InsertFormRadioButton => self.insert_body_form_object(hwnd, 3),
             MenuCommand::InsertFormEdit => self.insert_body_form_object(hwnd, 4),
             MenuCommand::InsertHyperlink => self.insert_body_hyperlink(hwnd),
+            MenuCommand::HyperlinkBack | MenuCommand::HyperlinkForward => {
+                self.jump_hyperlink_history(hwnd, command == MenuCommand::HyperlinkBack);
+            }
             MenuCommand::InsertNewNumber => self.insert_body_new_number(hwnd),
             MenuCommand::RemoveControlCodes => self.remove_body_control_codes(hwnd),
             MenuCommand::ConvertCase => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Case),
@@ -728,6 +731,9 @@ impl WindowState {
                 || self.active_document_allows_cell_edit()
         }));
         self.refresh_hangul_edit_items(menu, preview.as_deref());
+        for (command, back) in [(MenuCommand::HyperlinkBack, true), (MenuCommand::HyperlinkForward, false)] {
+            command.set_available(menu, preview.is_some() && super::window_hyperlink_history::hyperlink_history_has(back));
+        }
         true
     }
 }

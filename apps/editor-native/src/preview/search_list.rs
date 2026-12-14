@@ -905,15 +905,33 @@ impl Preview {
 
     /// Ctrl+클릭 on a link: its address, after the link takes 열어 본 링크's look.
     pub(crate) fn visit_hyperlink_at(&mut self, x: f64, y: f64) -> Option<String> {
+        self.visit_hyperlink_from_at(x, y).map(|(uri, _)| uri)
+    }
+
+    /// As [`Self::visit_hyperlink_at`], with where the link starts: 하이퍼링크 이전 comes back there,
+    /// as Hangul 2024 does, wherever in the link the click was.
+    pub(crate) fn visit_hyperlink_from_at(&mut self, x: f64, y: f64) -> Option<(String, jueony_editor_native::StoryPosition)> {
         let page = self.page()?.index;
         let at = self.editor.hit_test_body(self.version, page, x, y).ok()??;
         let (bytes, uri) = self.editor.body_hyperlinks(self.version, at.paragraph).ok()?
             .into_iter().find(|(bytes, _)| bytes.contains(&at.byte))?;
+        let start = jueony_editor_native::StoryPosition {
+            paragraph: jueony_editor_native::DocumentSourceLocation::Body(at.paragraph), byte: bytes.start,
+        };
         let range = TextRange { paragraph: at.paragraph, bytes };
         if let Ok(version) = self.editor.restyle_hyperlinks(self.version, &[range], crate::phrases::visited_hyperlink_look()) {
             self.refresh_formatted_body(version);
         }
-        Some(uri)
+        Some((uri, start))
+    }
+
+    /// Where the body bookmark `name` stands, for a link to it.
+    pub(crate) fn body_bookmark_story_position(&self, name: &str) -> Option<jueony_editor_native::StoryPosition> {
+        let bookmarks = self.editor.body_bookmarks(self.version).ok()?;
+        let mark = bookmarks.into_iter().find(|mark| mark.name == name)?;
+        Some(jueony_editor_native::StoryPosition {
+            paragraph: jueony_editor_native::DocumentSourceLocation::Body(mark.position.paragraph), byte: mark.position.byte,
+        })
     }
 
     /// 도형: a 가로 글상자 (kind 0) or 직사각형 (kind 1) in front of the text, its corner at the

@@ -297,6 +297,8 @@ impl WindowState {
             MenuCommand::CalculateTableCell => preview.calculation_target().is_some(),
             // Hangul runs 글자 바꾸기 only on a block (한자로 바꾸기 works at the caret too).
             MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana | MenuCommand::ConvertToHangul => preview.character_conversion_span().is_some(),
+            MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
+            MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
             MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
                 .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
             _ => true,

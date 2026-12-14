@@ -1,0 +1,488 @@
+//! 하이퍼링크 이전·다음 (Ctrl+Q,B / Ctrl+Q,R): going back to where a followed link was, and on
+//! to where it led.
+//!
+//! Hangul 2024, measured 12-14 through a private automation instance (HyperlinkJump,
+//! HyperlinkBackward and HyperlinkForward):
+//! - every followed link to a bookmark, in the same document or another one, adds a visit;
+//!   이전 comes back to the start of the link (not to where in the link the click was) and
+//!   다음 goes again to where the link led;
+//! - there is no limit in sight: 40,000 visits were all walked back;
+//! - a link followed after going back takes the place of the next visit and leaves the ones
+//!   after it, so 다음 still reaches them;
+//! - the places move with the text as it is edited;
+//! - the history belongs to the program, not to one document: 이전 brings the visit's document
+//!   to the front and opens its file again when it was closed; a closed document without a
+//!   file sends the caret to the start of the front document with a notice;
+//! - a web link Hangul did not open added nothing.
+//!
+//! Jueony keeps one history per window and leaves web and mail links out, since the caret
+//! stays where it is when the browser opens them.
+
+use super::*;
+use std::path::{Path, PathBuf};
+
+use jueony_editor_native::{DocumentId, DocumentSourceLocation, DocumentVersion, Paragraph, StoryPosition, TextChange};
+
+use crate::document_tabs::DocumentTabId;
+
+/// What Hangul says when a visit's place is gone.
+const PLACE_GONE: &str = "연결된 책갈피나 개체를 찾을 수 없습니다. 문서의 처음으로 이동합니다.";
+
+const DOCUMENT_START: StoryPosition = StoryPosition {
+    paragraph: DocumentSourceLocation::Body(Paragraph { section: 0, index: 0 }),
+    byte: 0,
+};
+
+/// One end of a followed link: its document (and that document's file, once it has one) and
+/// the place in it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct LinkPlace {
+    pub(super) document: DocumentId,
+    pub(super) path: Option<PathBuf>,
+    pub(super) position: StoryPosition,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LinkVisit {
+    from: LinkPlace,
+    to: LinkPlace,
+}
+
+/// The visits in the order they were made, and how many of them lie behind the caret.
+#[derive(Default)]
+pub(super) struct HyperlinkHistory {
+    visits: Vec<LinkVisit>,
+    index: usize,
+    /// For each document: the revision and file the places were last brought up to.
+    seen: Vec<(DocumentVersion, Option<PathBuf>)>,
+}
+
+impl HyperlinkHistory {
+    /// A followed link. After going back it takes the place of the next visit, as in Hangul.
+    pub(super) fn record(&mut self, from: LinkPlace, to: LinkPlace) {
+        let visit = LinkVisit { from, to };
+        match self.visits.get_mut(self.index) {
+            Some(slot) => *slot = visit,
+            None => self.visits.push(visit),
+        }
+        self.index += 1;
+    }
+
+    /// Whether 이전 (`back`) or 다음 has somewhere to go.
+    pub(super) fn has(&self, back: bool) -> bool {
+        if back { self.index > 0 } else { self.index < self.visits.len() }
+    }
+
+    /// Moves one visit back or on; returns that visit's number and the index to restore when
+    /// the move cannot be made after all.
+    pub(super) fn step(&mut self, back: bool) -> Option<(usize, usize)> {
+        let before = self.index;
+        let visit = if back { self.index.checked_sub(1)? } else { (self.index < self.visits.len()).then_some(self.index)? };
+        self.index = if back { visit } else { visit + 1 };
+        Some((visit, before))
+    }
+
+    pub(super) fn restore_index(&mut self, index: usize) {
+        self.index = index.min(self.visits.len());
+    }
+
+    /// Where 이전 (`back`, the link's start) or 다음 (where it led) goes for visit `visit`.
+    pub(super) fn place(&self, visit: usize, back: bool) -> Option<&LinkPlace> {
+        self.visits.get(visit).map(|visit| if back { &visit.from } else { &visit.to })
+    }
+
+    /// Brings the places in `version.document` up to its current text and file. `changes_since`
+    /// gives the text changes the document had after a revision.
+    pub(super) fn observe(
+        &mut self, version: DocumentVersion, path: Option<&Path>, changes_since: impl FnOnce(DocumentVersion) -> Vec<TextChange>,
+    ) {
+        let index = match self.seen.iter().position(|(seen, _)| seen.document == version.document) {
+            Some(index) => index,
+            None => {
+                self.seen.push((version, path.map(Path::to_path_buf)));
+                return;
+            }
+        };
+        let (seen, known) = &mut self.seen[index];
+        let moved = *seen != version;
+        let renamed = known.as_deref() != path;
+        if !moved && !renamed {
+            return;
+        }
+        let changes = if moved { changes_since(std::mem::replace(seen, version)) } else { Vec::new() };
+        if renamed {
+            *known = path.map(Path::to_path_buf);
+        }
+        for place in self.visits.iter_mut().flat_map(|visit| [&mut visit.from, &mut visit.to]) {
+            if place.document == version.document {
+                place.position = changes.iter().fold(place.position, |position, change| change.map(position));
+                if let Some(path) = path {
+                    place.path = Some(path.to_path_buf());
+                }
+            }
+        }
+    }
+
+    /// The document `old` (or whatever held `path`) is open again as `version`: its places go
+    /// there.
+    pub(super) fn reopened(&mut self, old: Option<DocumentId>, path: Option<&Path>, version: DocumentVersion) {
+        for place in self.visits.iter_mut().flat_map(|visit| [&mut visit.from, &mut visit.to]) {
+            let same_file = path.zip(place.path.as_deref()).is_some_and(|(path, held)| same_file(path, held));
+            if Some(place.document) == old || same_file {
+                place.document = version.document;
+            }
+        }
+        if !self.seen.iter().any(|(seen, _)| seen.document == version.document) {
+            self.seen.push((version, path.map(Path::to_path_buf)));
+        }
+    }
+}
+
+/// Whether two paths name the same file, as Windows compares them.
+fn same_file(left: &Path, right: &Path) -> bool {
+    let key = |path: &Path| path.to_string_lossy().replace('/', "\\").to_lowercase();
+    left == right || key(left) == key(right)
+}
+
+/// Where a link's address leads, as Hangul stores it: `?name` is a bookmark in the same
+/// document, `file.hwp?name` a bookmark in another document (the file alone: its start).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum LinkTarget {
+    /// A web or mail address, opened by the browser or mail program.
+    Web,
+    Bookmark(String),
+    Document { path: PathBuf, bookmark: Option<String> },
+    /// Anything else (another kind of file, an outline target): not followed.
+    Other,
+}
+
+/// What `uri` points at. A relative file is taken from `folder`, the linking document's.
+pub(super) fn link_target(uri: &str, folder: Option<&Path>) -> LinkTarget {
+    let lower = uri.to_ascii_lowercase();
+    if ["http://", "https://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme)) {
+        return LinkTarget::Web;
+    }
+    let (file, name) = uri.split_once('?').unwrap_or((uri, ""));
+    let name = name.trim();
+    let bookmark = (!name.is_empty()).then(|| name.to_owned());
+    let file = file.trim();
+    if file.is_empty() {
+        return bookmark.map_or(LinkTarget::Other, LinkTarget::Bookmark);
+    }
+    let path = Path::new(file);
+    let hangul = path.extension().and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("hwp") || extension.eq_ignore_ascii_case("hwpx"));
+    if !hangul {
+        return LinkTarget::Other;
+    }
+    let path = match folder {
+        Some(folder) if path.is_relative() => folder.join(path),
+        _ => path.to_path_buf(),
+    };
+    LinkTarget::Document { path, bookmark }
+}
+
+thread_local! {
+    static LINK_HISTORY: std::cell::RefCell<HyperlinkHistory> = std::cell::RefCell::new(HyperlinkHistory::default());
+}
+
+/// Whether 하이퍼링크 이전 (`back`) or 다음 has a visit to go to, for greying the menu and buttons.
+pub(super) fn hyperlink_history_has(back: bool) -> bool {
+    LINK_HISTORY.with_borrow(|history| history.has(back))
+}
+
+/// Keeps the visits in the front document up to date; the message loop calls it with the
+/// caret history.
+pub(super) fn note_link_document(preview: &Preview) {
+    LINK_HISTORY.with_borrow_mut(|history| {
+        history.observe(preview.document_version(), preview.file_path(), |since| preview.text_changes_since(since));
+    });
+}
+
+/// How bringing a visit's document to the front went.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Front {
+    Ready,
+    /// The document was closed and has no file to open again.
+    Closed,
+    /// Tabs cannot change now (a dialog, an AI request) or the file did not open.
+    Blocked,
+}
+
+impl WindowState {
+    fn note_front_link_document(&self) {
+        if let Ok(preview) = self.preview.try_borrow() {
+            note_link_document(&preview);
+        }
+    }
+
+    /// Ctrl+클릭 on a link at page point (`x`, `y`): web and mail addresses open outside; a
+    /// bookmark here or in another HWP document is gone to and the visit kept for 하이퍼링크
+    /// 이전·다음. False when no link is there.
+    pub(super) fn follow_hyperlink(&self, hwnd: HWND, x: f64, y: f64) -> bool {
+        self.note_front_link_document();
+        let visited = self.preview.try_borrow_mut().ok().and_then(|mut preview| {
+            let document = preview.document_version().document;
+            let path = preview.file_path().map(Path::to_path_buf);
+            preview.visit_hyperlink_from_at(x, y).map(|(uri, position)| (uri, LinkPlace { document, path, position }))
+        });
+        let Some((uri, from)) = visited else { return false };
+        let folder = from.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        match link_target(&uri, folder.as_deref()) {
+            LinkTarget::Web => {
+                let opened = super::window_google_account::launch_default_browser(hwnd, &uri);
+                self.set_notice(hwnd, if opened { format!("{uri} 링크를 열었습니다.") } else { format!("{uri} 링크를 열 수 없습니다.") });
+            }
+            LinkTarget::Bookmark(name) => self.follow_into(hwnd, from, None, Some(name)),
+            LinkTarget::Document { path, bookmark } => self.follow_into(hwnd, from, Some(path), bookmark),
+            LinkTarget::Other => self.set_notice(hwnd, format!("{uri} 링크를 열 수 없습니다.")),
+        }
+        invalidate(hwnd);
+        true
+    }
+
+    /// Goes to `bookmark` (or the start) in the document at `path`, or in this one, and keeps the
+    /// visit from `from`.
+    fn follow_into(&self, hwnd: HWND, from: LinkPlace, path: Option<PathBuf>, bookmark: Option<String>) {
+        if let Some(path) = path.as_deref() {
+            let here = self.preview.borrow().file_path().is_some_and(|held| same_file(held, path));
+            if !here {
+                if !path.is_file() {
+                    return self.set_notice(hwnd, format!("연결된 문서 {}을(를) 찾을 수 없습니다.", path.display()));
+                }
+                // Only its file is known: a tab holding it, or the file opened in a new tab.
+                if self.front_link_document(hwnd, None, Some(path)) != Front::Ready {
+                    return;
+                }
+            }
+        }
+        let target = bookmark.as_deref().and_then(|name| self.preview.borrow().body_bookmark_story_position(name));
+        let position = target.unwrap_or(DOCUMENT_START);
+        if !self.move_to_link_place(hwnd, position) {
+            return self.set_notice(hwnd, "연결된 위치로 캐럿을 옮길 수 없습니다.");
+        }
+        if bookmark.is_some() && target.is_none() {
+            self.set_notice(hwnd, PLACE_GONE);
+        }
+        self.note_front_link_document();
+        let to = {
+            let preview = self.preview.borrow();
+            LinkPlace { document: preview.document_version().document, path: preview.file_path().map(Path::to_path_buf), position }
+        };
+        LINK_HISTORY.with_borrow_mut(|history| history.record(from, to));
+        self.refresh_chrome();
+    }
+
+    /// 하이퍼링크 이전 (`back`, Ctrl+Q,B) and 다음 (Ctrl+Q,R).
+    pub(super) fn jump_hyperlink_history(&self, hwnd: HWND, back: bool) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.note_front_link_document();
+        let Some((visit, before)) = LINK_HISTORY.with_borrow_mut(|history| history.step(back)) else {
+            return self.set_notice(hwnd, if back { "되돌아갈 하이퍼링크 위치가 없습니다." } else { "다음 하이퍼링크 위치가 없습니다." });
+        };
+        let Some(place) = LINK_HISTORY.with_borrow(|history| history.place(visit, back).cloned()) else { return };
+        match self.front_link_document(hwnd, Some(place.document), place.path.as_deref()) {
+            Front::Blocked => return LINK_HISTORY.with_borrow_mut(|history| history.restore_index(before)),
+            Front::Closed => {
+                self.move_to_link_place(hwnd, DOCUMENT_START);
+                self.set_notice(hwnd, PLACE_GONE);
+            }
+            Front::Ready => {
+                // The front document's edits move the place first.
+                self.note_front_link_document();
+                let position = LINK_HISTORY.with_borrow(|history| history.place(visit, back).map(|place| place.position));
+                if !position.is_some_and(|position| self.move_to_link_place(hwnd, position)) {
+                    self.move_to_link_place(hwnd, DOCUMENT_START);
+                    self.set_notice(hwnd, PLACE_GONE);
+                }
+            }
+        }
+        self.refresh_chrome();
+        invalidate(hwnd);
+    }
+
+    /// Puts the caret on `position` in the front document and shows it; false when that place
+    /// is no longer there.
+    fn move_to_link_place(&self, hwnd: HWND, position: StoryPosition) -> bool {
+        let destination = {
+            let Ok(mut preview) = self.preview.try_borrow_mut() else { return false };
+            let destination = preview.move_caret_to_story(position);
+            if destination.is_some() {
+                self.sync_active_tsf(&mut preview);
+            }
+            destination
+        };
+        let Some(destination) = destination else { return false };
+        self.cancel_text_drag(hwnd);
+        self.reveal_search_match(hwnd, destination.page_index, [destination; 2]);
+        true
+    }
+
+    /// Brings `document` to the front: its own tab, a tab holding its file, or its file opened
+    /// in a new tab.
+    fn front_link_document(&self, hwnd: HWND, document: Option<DocumentId>, path: Option<&Path>) -> Front {
+        if Some(self.preview.borrow().document_version().document) == document {
+            return Front::Ready;
+        }
+        if let Some((tab, own)) = self.link_tab(document, path) {
+            self.request_tab(hwnd, tab);
+            if self.active_document_tab() != Some(tab) {
+                return Front::Blocked;
+            }
+            if !own {
+                let version = self.preview.borrow().document_version();
+                LINK_HISTORY.with_borrow_mut(|history| history.reopened(document, path, version));
+            }
+            return Front::Ready;
+        }
+        let Some(path) = path.filter(|path| path.is_file()) else { return Front::Closed };
+        if self.tabs.borrow().is_none() {
+            self.set_notice(hwnd, "문서 탭을 쓸 수 없어 연결된 문서를 열 수 없습니다.");
+            return Front::Blocked;
+        }
+        if self.file_prompt.get() || self.tab_change_blocked(hwnd) || !self.create_document_tab(hwnd, Some(path.to_path_buf())) {
+            return Front::Blocked;
+        }
+        self.record_recent_document(hwnd);
+        let version = self.preview.borrow().document_version();
+        LINK_HISTORY.with_borrow_mut(|history| history.reopened(document, Some(path), version));
+        Front::Ready
+    }
+
+    /// The tab whose document is `document`, or else one holding the file `path` (`false`).
+    fn link_tab(&self, document: Option<DocumentId>, path: Option<&Path>) -> Option<(DocumentTabId, bool)> {
+        let tabs = self.tabs.try_borrow().ok()?;
+        let tabs = tabs.as_ref()?;
+        let preview = self.preview.try_borrow().ok()?;
+        let active = tabs.session.active();
+        let mut by_file = None;
+        for entry in tabs.session.entries() {
+            let held = if entry.id == active { &*preview } else {
+                let Some(parked) = tabs.session.parked_preview(entry.id) else { continue };
+                parked
+            };
+            if Some(held.document_version().document) == document {
+                return Some((entry.id, true));
+            }
+            if by_file.is_none() && path.zip(held.file_path()).is_some_and(|(path, held)| same_file(path, held)) {
+                by_file = Some((entry.id, false));
+            }
+        }
+        by_file
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document() -> DocumentId {
+        jueony_editor_native::open().create_document().unwrap().document
+    }
+
+    fn at(document: DocumentId, index: usize, byte: usize) -> LinkPlace {
+        LinkPlace {
+            document, path: None,
+            position: StoryPosition { paragraph: DocumentSourceLocation::Body(Paragraph { section: 0, index }), byte },
+        }
+    }
+
+    #[test]
+    fn back_returns_to_each_link_start_and_forward_to_where_it_led() {
+        let doc = document();
+        let mut history = HyperlinkHistory::default();
+        assert!(!history.has(true) && !history.has(false));
+        // Hangul 12-14: links at paragraphs 2, 21 and 26 to bookmarks at 20, 25 and 28.
+        for (from, to) in [(2, 20), (21, 25), (26, 28)] {
+            history.record(at(doc, from, 0), at(doc, to, 2));
+        }
+        let mut walk = |back| history.step(back).map(|(visit, _)| history.place(visit, back).unwrap().position.paragraph);
+        let paragraph = |index| Some(DocumentSourceLocation::Body(Paragraph { section: 0, index }));
+        assert_eq!([walk(true), walk(true), walk(true), walk(true)], [paragraph(26), paragraph(21), paragraph(2), None]);
+        assert_eq!([walk(false), walk(false), walk(false), walk(false)], [paragraph(20), paragraph(25), paragraph(28), None]);
+    }
+
+    #[test]
+    fn a_link_followed_after_going_back_replaces_the_next_visit_and_keeps_the_rest() {
+        let doc = document();
+        let mut history = HyperlinkHistory::default();
+        for (from, to) in [(2, 20), (21, 25), (26, 28)] {
+            history.record(at(doc, from, 0), at(doc, to, 2));
+        }
+        history.step(true);
+        history.step(true);
+        // From paragraph 29 to the bookmark at 20, as measured: 다음 still reaches 28, and 이전
+        // then walks 26, 29 and 2.
+        history.record(at(doc, 29, 0), at(doc, 20, 2));
+        assert!(history.has(false));
+        let (visit, _) = history.step(false).unwrap();
+        assert_eq!(history.place(visit, false), Some(&at(doc, 28, 2)));
+        let mut backs = Vec::new();
+        while let Some((visit, _)) = history.step(true) {
+            backs.push(history.place(visit, true).unwrap().position.paragraph);
+        }
+        let paragraph = |index| DocumentSourceLocation::Body(Paragraph { section: 0, index });
+        assert_eq!(backs, [paragraph(26), paragraph(29), paragraph(2)]);
+    }
+
+    #[test]
+    fn the_history_has_no_limit_and_a_refused_step_is_undone() {
+        let doc = document();
+        let mut history = HyperlinkHistory::default();
+        for _ in 0..40_000 {
+            history.record(at(doc, 1, 0), at(doc, 2, 0));
+        }
+        let (_, before) = history.step(true).unwrap();
+        history.restore_index(before);
+        let mut count = 0;
+        while history.step(true).is_some() {
+            count += 1;
+        }
+        assert_eq!(count, 40_000);
+    }
+
+    #[test]
+    fn places_move_with_edits_and_learn_the_file_once_saved() {
+        use jueony_editor_native::{ReplaceText, TextPosition, TextRange};
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let text = editor.replace_text(ReplaceText { version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "가나다" }).unwrap();
+        let document = text.document;
+        let mut history = HyperlinkHistory::default();
+        history.observe(text, None, |_| unreachable!("a first look has nothing to catch up"));
+        history.record(at(document, 0, "가".len()), at(document, 0, "가나".len()));
+        // A paragraph break before the link carries both places to the next paragraph.
+        let split = editor.split_paragraph(text, TextPosition { paragraph: first, byte: 0 }).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("links.hwp");
+        history.observe(split.version, Some(file.as_path()), |since| editor.text_changes_since(since));
+        let (visit, _) = history.step(true).unwrap();
+        assert_eq!(history.place(visit, true), Some(&LinkPlace { path: Some(file.clone()), ..at(document, 1, "가".len()) }));
+        assert_eq!(history.place(visit, false).unwrap().position, at(document, 1, "가나".len()).position);
+        // Opened again in another tab, the places follow the file to the new document.
+        let reopened = editor.create_document().unwrap();
+        history.reopened(None, Some(file.with_file_name("LINKS.HWP").as_path()), reopened);
+        assert_eq!(history.place(visit, true).unwrap().document, reopened.document);
+    }
+
+    #[test]
+    fn link_addresses_name_web_pages_bookmarks_and_hangul_documents() {
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().join("other.hwp");
+        std::fs::write(&other, b"").unwrap();
+        assert_eq!(link_target("https://example.com/a?b", None), LinkTarget::Web);
+        assert_eq!(link_target("MAILTO:a@b.c", None), LinkTarget::Web);
+        assert_eq!(link_target("?책갈피", None), LinkTarget::Bookmark("책갈피".to_owned()));
+        assert_eq!(link_target("?", None), LinkTarget::Other);
+        let absolute = format!("{}?bmX", other.display());
+        assert_eq!(link_target(&absolute, None), LinkTarget::Document { path: other.clone(), bookmark: Some("bmX".to_owned()) });
+        assert_eq!(link_target("other.hwp", Some(folder.path())), LinkTarget::Document { path: other.clone(), bookmark: None });
+        assert_eq!(link_target("sub\\b.HWPX?x", Some(folder.path())),
+            LinkTarget::Document { path: folder.path().join("sub\\b.HWPX"), bookmark: Some("x".to_owned()) });
+        assert_eq!(link_target("notes.txt", Some(folder.path())), LinkTarget::Other);
+        assert!(same_file(&other, &PathBuf::from(other.to_string_lossy().to_uppercase())));
+    }
+}

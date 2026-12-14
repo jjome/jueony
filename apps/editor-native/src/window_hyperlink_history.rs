@@ -154,7 +154,7 @@ pub(super) enum LinkTarget {
     /// The start of the same document.
     Start,
     Document { path: PathBuf, bookmark: Option<String> },
-    /// Anything else (another kind of file, an outline target): not followed.
+    /// Anything else (another kind of file): not followed.
     Other,
 }
 
@@ -181,8 +181,9 @@ pub(super) fn link_target(uri: &str, folder: Option<&Path>) -> LinkTarget {
     if !hangul {
         return LinkTarget::Other;
     }
+    // Hangul 2024 writes a relative path as `.\sub\a.hwp` (12-15).
     let path = match folder {
-        Some(folder) if path.is_relative() => folder.join(path),
+        Some(folder) if path.is_relative() => crate::hyperlink_dialog::resolved_path(file, Some(folder)).unwrap_or_else(|| folder.join(path)),
         _ => path.to_path_buf(),
     };
     LinkTarget::Document { path, bookmark }
@@ -233,15 +234,16 @@ impl WindowState {
             preview.visit_hyperlink_from_at(x, y).map(|(uri, position)| (uri, LinkPlace { document, path, position }))
         });
         let Some((uri, from)) = visited else { return false };
+        let target_type = self.preview.borrow().link_target_type_at(from.position);
         let folder = from.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
         match link_target(&uri, folder.as_deref()) {
             LinkTarget::Web => {
                 let opened = super::window_google_account::launch_default_browser(hwnd, &uri);
                 self.set_notice(hwnd, if opened { format!("{uri} 링크를 열었습니다.") } else { format!("{uri} 링크를 열 수 없습니다.") });
             }
-            LinkTarget::Bookmark(name) => self.follow_into(hwnd, from, None, Some(name)),
-            LinkTarget::Start => self.follow_into(hwnd, from, None, None),
-            LinkTarget::Document { path, bookmark } => self.follow_into(hwnd, from, Some(path), bookmark),
+            LinkTarget::Bookmark(name) => self.follow_into(hwnd, from, None, Some(name), target_type),
+            LinkTarget::Start => self.follow_into(hwnd, from, None, None, target_type),
+            LinkTarget::Document { path, bookmark } => self.follow_into(hwnd, from, Some(path), bookmark, target_type),
             LinkTarget::Other => self.set_notice(hwnd, format!("{uri} 링크를 열 수 없습니다.")),
         }
         invalidate(hwnd);
@@ -249,8 +251,10 @@ impl WindowState {
     }
 
     /// Goes to `bookmark` (or the start) in the document at `path`, or in this one, and keeps the
-    /// visit from `from`.
-    fn follow_into(&self, hwnd: HWND, from: LinkPlace, path: Option<PathBuf>, bookmark: Option<String>) {
+    /// visit from `from`. With 대상 종류 1 to 4 (`target_type`) the bookmark is `#` and the ID of an
+    /// outline paragraph, table, picture or equation; Hangul 2024 (12-15) went to the start of the
+    /// paragraph, or just before the object.
+    fn follow_into(&self, hwnd: HWND, from: LinkPlace, path: Option<PathBuf>, bookmark: Option<String>, target_type: u32) {
         if let Some(path) = path.as_deref() {
             let here = self.preview.borrow().file_path().is_some_and(|held| same_file(held, path));
             if !here {
@@ -263,7 +267,10 @@ impl WindowState {
                 }
             }
         }
-        let target = bookmark.as_deref().and_then(|name| self.preview.borrow().body_bookmark_story_position(name));
+        let target = bookmark.as_deref().and_then(|name| {
+            let preview = self.preview.borrow();
+            if target_type == 0 { preview.body_bookmark_story_position(name) } else { preview.link_place_story_position(target_type, name) }
+        });
         let position = target.unwrap_or(DOCUMENT_START);
         if !self.move_to_link_place(hwnd, position) {
             return self.set_notice(hwnd, "연결된 위치로 캐럿을 옮길 수 없습니다.");
@@ -278,6 +285,44 @@ impl WindowState {
         };
         LINK_HISTORY.with_borrow_mut(|history| history.record(from, to));
         self.refresh_chrome();
+    }
+
+    /// What 하이퍼링크 shows on its 한글 문서 tab: the front document's places and its folder (for
+    /// relative paths).
+    pub(super) fn hyperlink_places(&self) -> (jueony_editor_native::bookmark_editing::LinkPlaces, Option<PathBuf>) {
+        let preview = self.preview.borrow();
+        (preview.link_places(), preview.file_path().and_then(Path::parent).map(Path::to_path_buf))
+    }
+
+    /// Another Hangul file's places for 하이퍼링크's tree, read without opening the file.
+    pub(super) fn read_link_places(&self, path: &Path) -> std::result::Result<jueony_editor_native::bookmark_editing::LinkPlaces, String> {
+        self.preview.try_borrow().map_err(|_| "지금은 다른 문서를 읽을 수 없습니다.".to_owned())?.link_places_in_file(path)
+    }
+
+    /// 하이퍼링크's 새 문서 만들기: an empty document with 새 문서 기본값 at `path` (HWP for .hwp,
+    /// otherwise HWPX), never over an existing file.
+    pub(super) fn make_linked_document(&self, path: &Path) -> std::result::Result<(), String> {
+        use std::io::Write;
+        let format = if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("hwp")) {
+            jueony_editor_native::DocumentFormat::Hwp
+        } else {
+            jueony_editor_native::DocumentFormat::Hwpx
+        };
+        let failed = || format!("새 문서 {}을(를) 만들 수 없습니다.", path.display());
+        let defaults = self.new_document_defaults().map_err(|_| "새 문서 기본값을 읽을 수 없습니다.".to_owned())?;
+        let bytes = Preview::new_with_defaults(defaults).and_then(|blank| blank.document_bytes(format)).map_err(|_| failed())?;
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|_| failed())?;
+        file.write_all(&bytes).map_err(|_| failed())
+    }
+
+    /// 문서를 지금 편집: the new document opens in a tab of its own, as Hangul 2024 opened it (12-15).
+    pub(super) fn edit_linked_document(&self, hwnd: HWND, path: &Path) {
+        if self.tabs.borrow().is_none() || self.tab_change_blocked(hwnd) {
+            return self.set_notice(hwnd, format!("새 문서 {}을(를) 만들었습니다. 문서 탭을 쓸 수 없어 열지 못했습니다.", path.display()));
+        }
+        if self.create_document_tab(hwnd, Some(path.to_path_buf())) {
+            self.record_recent_document(hwnd);
+        }
     }
 
     /// 하이퍼링크 이전 (`back`, Ctrl+Q,B) and 다음 (Ctrl+Q,R).
@@ -491,6 +536,10 @@ mod tests {
         assert_eq!(link_target("sub\\b.HWPX?x", Some(folder.path())),
             LinkTarget::Document { path: folder.path().join("sub\\b.HWPX"), bookmark: Some("x".to_owned()) });
         assert_eq!(link_target("notes.txt", Some(folder.path())), LinkTarget::Other);
+        // 12-15: Hangul's relative path, and an outline paragraph's or table's ID after the `?`.
+        assert_eq!(link_target(".\\sub\\b.hwp?#199782630", Some(folder.path())),
+            LinkTarget::Document { path: folder.path().join("sub").join("b.hwp"), bookmark: Some("#199782630".to_owned()) });
+        assert_eq!(link_target("?#1273521928", None), LinkTarget::Bookmark("#1273521928".to_owned()));
         assert!(same_file(&other, &PathBuf::from(other.to_string_lossy().to_uppercase())));
     }
 }

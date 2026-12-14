@@ -545,6 +545,7 @@ impl EngineDocument {
             // The address and the shown text change in one step, as Hangul's 고치기 does.
             self.atomic_edit(|core| {
                 if uri != old_uri {
+                    super::link_places::claim_link_target(core, &command)?;
                     core.set_hyperlink_command_native(&link, field_id, &command).map_err(|_| UnsupportedContent)?;
                 }
                 if text != old_text {

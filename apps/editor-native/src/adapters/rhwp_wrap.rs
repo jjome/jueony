@@ -1001,6 +1001,16 @@ fn app_position(position: rhwp_wrap::TextPosition) -> TextPosition {
     TextPosition { paragraph: app_paragraph(position.paragraph), byte: position.byte }
 }
 
+fn app_link_places(places: rhwp_wrap::LinkPlaces) -> crate::bookmark_editing::LinkPlaces {
+    let branch = |places: Vec<rhwp_wrap::LinkPlace>| places.into_iter().map(|place| crate::bookmark_editing::LinkPlace {
+        label: place.label, level: place.level, target: place.target, position: app_position(place.position),
+    }).collect();
+    crate::bookmark_editing::LinkPlaces {
+        bookmarks: branch(places.bookmarks), outlines: branch(places.outlines), tables: branch(places.tables),
+        pictures: branch(places.pictures), equations: branch(places.equations),
+    }
+}
+
 fn engine_field_input(spec: crate::FieldInputSpec) -> rhwp_wrap::FieldInput {
     use crate::FieldInputSpec as S;
     use rhwp_wrap::FieldInput as F;
@@ -4097,6 +4107,24 @@ impl DocumentEngine for RhwpWrap {
                 name: bookmark.name,
             }
         }).collect())
+    }
+
+    fn link_places(&self, document: &Document, editable: bool) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
+        Ok(app_link_places(document.link_places(editable)))
+    }
+
+    fn link_places_in_file(&self, bytes: &[u8]) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
+        // Only read: the file is not registered as a document and nothing is refreshed.
+        let document = rhwp_wrap::open_document(bytes).map_err(open_error)?;
+        Ok(app_link_places(document.link_places(false)))
+    }
+
+    fn link_place_position(&self, document: &Document, target_type: u32, mark: &str) -> Result<Option<TextPosition>, DocumentError> {
+        Ok(document.link_place_position(target_type, mark).map(app_position))
+    }
+
+    fn body_hyperlink_target_types(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, u32)>, DocumentError> {
+        Ok(document.body_hyperlink_target_types(body_paragraph(paragraph)))
     }
 
     fn add_body_bookmark(&self, document: &mut Document, at: TextPosition, name: &str) -> Result<BodyBookmarkAddress, DocumentError> {

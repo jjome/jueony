@@ -51,6 +51,8 @@ impl EngineDocument {
         }
         let command = link_command(uri)?;
         self.atomic_edit(|core| {
+            // A link to an outline paragraph without an ID gives it the one the tree offered.
+            super::link_places::claim_link_target(core, &command)?;
             core.insert_hyperlink_command_native(&HyperlinkTarget::body(target.section, target.paragraph), start, end, &command)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             // Hangul shows a new link in blue with a blue underline unless 환경 설정 says otherwise.

@@ -1647,6 +1647,22 @@ impl Host {
         self.engine().body_hyperlinks(self.current_document(version)?.engine_document(), paragraph)
     }
 
+    pub(crate) fn body_hyperlink_target_types(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(Range<usize>, u32)>, DocumentError> {
+        self.engine().body_hyperlink_target_types(self.current_document(version)?.engine_document(), paragraph)
+    }
+
+    pub(crate) fn link_places(&self, version: DocumentVersion) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
+        self.engine().link_places(self.current_document(version)?.engine_document(), true)
+    }
+
+    pub(crate) fn link_places_in_file(&self, bytes: &[u8]) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
+        self.engine().link_places_in_file(bytes)
+    }
+
+    pub(crate) fn link_place_position(&self, version: DocumentVersion, target_type: u32, mark: &str) -> Result<Option<TextPosition>, DocumentError> {
+        self.engine().link_place_position(self.current_document(version)?.engine_document(), target_type, mark)
+    }
+
     pub(crate) fn restyle_hyperlinks(&mut self, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.restyle_hyperlinks(doc, version, ranges, look)

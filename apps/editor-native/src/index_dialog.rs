@@ -62,6 +62,8 @@ static CONTROLS: [Control; 7] = [
 
 struct State {
     word: String,
+    /// 고치기 on a 색인 표시 in the document: its second word; the words come back as typed.
+    edit: Option<String>,
     result: RefCell<Option<(String, String)>>,
 }
 
@@ -76,7 +78,16 @@ fn text(window: HWND, id: u16) -> String {
 /// Shows 색인 표시 with `word` prefilled; returns (word, group) for 넣기. As Hangul explains, with
 /// two words the first is the group.
 pub(crate) fn choose_mark(owner: HWND, word: &str) -> Option<(String, String)> {
-    let state = State { word: word.to_owned(), result: RefCell::new(None) };
+    show(owner, State { word: word.to_owned(), edit: None, result: RefCell::new(None) })
+}
+
+/// 고치기 on a 색인 표시 (12-14, Hangul 2024 reopens 색인 표시 with both words and 넣기): returns
+/// (첫 번째 낱말, 두 번째 낱말) as typed.
+pub(crate) fn edit_mark(owner: HWND, first: &str, second: &str) -> Option<(String, String)> {
+    show(owner, State { word: first.to_owned(), edit: Some(second.to_owned()), result: RefCell::new(None) })
+}
+
+fn show(owner: HWND, state: State) -> Option<(String, String)> {
     let template = hd::template("색인 표시", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -97,6 +108,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             if let Ok(first) = unsafe { GetDlgItem(Some(window), i32::from(FIRST)) } {
                 let wide: Vec<u16> = state.word.encode_utf16().chain([0]).collect();
                 let _ = unsafe { SetWindowTextW(first, PCWSTR(wide.as_ptr())) };
+            }
+            if let (Some(second), Ok(field)) = (&state.edit, unsafe { GetDlgItem(Some(window), i32::from(SECOND)) }) {
+                let wide: Vec<u16> = second.encode_utf16().chain([0]).collect();
+                let _ = unsafe { SetWindowTextW(field, PCWSTR(wide.as_ptr())) };
             }
         }
         return 1;
@@ -120,7 +135,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let (first, second) = (text(window, FIRST).trim().to_owned(), text(window, SECOND).trim().to_owned());
             if !first.is_empty() {
                 // With a second word, the first one names the group.
-                let mark = if second.is_empty() { (first, String::new()) } else { (second, first) };
+                let mark = if state.edit.is_some() || second.is_empty() { (first, second) } else { (second, first) };
                 *state.result.borrow_mut() = Some(mark);
                 let _ = unsafe { EndDialog(window, INSERT as isize) };
             }

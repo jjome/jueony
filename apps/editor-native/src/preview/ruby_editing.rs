@@ -143,6 +143,27 @@ impl Preview {
         self.editor.modify_target(self.version, self.caret).ok().flatten()
     }
 
+    /// What 고치기's dialog shows for `target` (하이퍼링크, 누름틀, 글자 겹치기, 색인 표시, 숨은 설명).
+    pub(crate) fn modify_data(&self, target: jueony_editor_native::ModifyTarget) -> Option<jueony_editor_native::ModifyData> {
+        self.editor.modify_data(self.version, target.object).ok().flatten()
+    }
+
+    /// 고치기's 고치기 for `target`, as one undo step; false when nothing changed. A link whose
+    /// text changed leaves the caret at its start.
+    pub(crate) fn set_modify_data(
+        &mut self, target: jueony_editor_native::ModifyTarget, data: &jueony_editor_native::ModifyData,
+    ) -> Result<bool, DocumentError> {
+        let version = self.version;
+        let updated = self.editor.set_modify_data(version, target.object, data)?;
+        if updated == version {
+            return Ok(false);
+        }
+        let caret = if matches!(data, jueony_editor_native::ModifyData::Hyperlink { .. }) { target.at } else { self.caret };
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(true)
+    }
+
     /// The 덧말 whose 본말 is drawn under the page point (x, y) of the shown page.
     pub(crate) fn ruby_at_point(&self, x: f64, y: f64) -> Option<TextPosition> {
         let page = self.page()?.index;

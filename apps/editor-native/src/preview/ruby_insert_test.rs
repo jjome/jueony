@@ -145,3 +145,48 @@ fn delete_before_a_joined_contents_mark_removes_only_the_mark() {
     preview.restore_history(false);
     assert_eq!(preview.editor.contents_marks(preview.version).unwrap().len(), 1);
 }
+
+/// 하이퍼링크 고치기 (12-14, Hangul 2024): from inside the link, not after it; the text and the
+/// address change in place as one undo step.
+#[test]
+fn modify_changes_a_link_in_place_as_one_undo_step() {
+    use jueony_editor_native::{ModifyData, ModifyKind};
+    let mut preview = Preview::new().unwrap();
+    for unit in "앞 ".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    preview.insert_hyperlink("링크글", "https://example.com/a").unwrap();
+    let paragraph = preview.caret.paragraph;
+    assert!(preview.modify_target().is_none(), "Hangul finds nothing right after a link");
+    preview.move_horizontal(Direction::Left, false);
+    let target = preview.modify_target().unwrap();
+    assert_eq!((target.kind, target.at.byte), (ModifyKind::Hyperlink, "앞 ".len()));
+    assert_eq!(preview.modify_data(target), Some(ModifyData::Hyperlink { text: "링크글".into(), uri: "https://example.com/a".into() }));
+    let changed = ModifyData::Hyperlink { text: "새 링크".into(), uri: "https://example.org/b".into() };
+    assert!(preview.set_modify_data(target, &changed).unwrap());
+    assert!(!preview.set_modify_data(target, &changed).unwrap(), "the same values change nothing");
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞 새 링크"));
+    assert_eq!(preview.caret.byte, "앞 ".len());
+    assert_eq!(preview.modify_data(target), Some(changed));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞 링크글"));
+    assert_eq!(preview.editor.body_hyperlinks(preview.version, paragraph).unwrap(),
+        vec![("앞 ".len().."앞 링크글".len(), "https://example.com/a".to_owned())]);
+}
+
+/// 필드 입력 고치기 on a 누름틀: its guide, memo and name change in place as one undo step.
+#[test]
+fn modify_changes_a_click_here_field_in_place() {
+    use jueony_editor_native::{ModifyData, ModifyKind};
+    let mut preview = Preview::new().unwrap();
+    preview.insert_input_field("안내").unwrap();
+    let target = preview.modify_target().unwrap();
+    assert_eq!(target.kind, ModifyKind::ClickHere);
+    let Some(ModifyData::ClickHere { guide, editable, .. }) = preview.modify_data(target) else { panic!("not a 누름틀") };
+    assert_eq!(guide, "안내");
+    let changed = ModifyData::ClickHere { guide: "새 안내".into(), memo: "메모".into(), name: "이름".into(), editable: !editable };
+    assert!(preview.set_modify_data(target, &changed).unwrap());
+    assert_eq!(preview.modify_data(target), Some(changed));
+    preview.restore_history(false);
+    assert!(matches!(preview.modify_data(target), Some(ModifyData::ClickHere { guide, .. }) if guide == "안내"));
+}

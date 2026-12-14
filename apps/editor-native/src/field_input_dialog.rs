@@ -46,7 +46,24 @@ static LAYOUT: Layout = Layout {
     decor: &[Decor::Tabs { x: 26, y: 50, labels: &TAB_LABELS }, Decor::Frame([16, 71, 429, 488])],
 };
 
-static CONTROLS: [Control; 21] = [
+/// 필드 입력 고치기 (12-14, Hangul 2024's 고치기 on a 누름틀): the same window with the 누름틀 tab
+/// alone and 고치기 for 넣기.
+static EDIT_LAYOUT: Layout = Layout {
+    width: 550,
+    height: 600,
+    controls: &EDIT_CONTROLS,
+    decor: &[Decor::Tabs { x: 26, y: 50, labels: &[TAB_LABELS[0]] }, Decor::Frame([16, 71, 429, 488])],
+};
+
+static EDIT_CONTROLS: [Control; 21] = {
+    let mut controls = CONTROLS_BASE;
+    controls[1] = c(INSERT, Kind::DefaultButton, [457, 42, 80, 28], "고치기(&D)");
+    controls
+};
+
+static CONTROLS: [Control; 21] = CONTROLS_BASE;
+
+const CONTROLS_BASE: [Control; 21] = [
     c(EDITABLE, Kind::Check, [33, 524, 200, 18], "양식 모드에서 편집 가능"),
     c(INSERT, Kind::DefaultButton, [457, 42, 80, 28], "넣기(&D)"),
     c(CANCEL, Kind::Button, [457, 76, 80, 28], "취소"),
@@ -201,13 +218,26 @@ struct State {
     moment: Moment,
     files: FileNames,
     tab: Cell<usize>,
+    /// 필드 입력 고치기: the 누름틀's 안내문, 메모 내용, 필드 이름 and 양식 모드에서 편집 가능.
+    edit: Option<(String, String, String, bool)>,
     result: RefCell<Option<(FieldInputSpec, bool)>>,
 }
 
 /// Shows 필드 입력; returns the field to put in and whether it is 양식 모드에서 편집 가능.
 pub(crate) fn choose_field(owner: HWND, now: SYSTEMTIME, files: FileNames) -> Option<(FieldInputSpec, bool)> {
-    let state = State { moment: now.into(), files, tab: Cell::new(0), result: RefCell::new(None) };
-    let template = hd::template("필드 입력", &LAYOUT);
+    show_for(owner, State { moment: now.into(), files, tab: Cell::new(0), edit: None, result: RefCell::new(None) })
+}
+
+/// Shows 필드 입력 고치기 for a 누름틀 with its 안내문, 메모 내용, 필드 이름 and 양식 모드에서 편집 가능;
+/// returns the 누름틀 as changed and whether it is editable in 양식 모드.
+pub(crate) fn edit_click_here(owner: HWND, guide: &str, memo: &str, name: &str, editable: bool) -> Option<(FieldInputSpec, bool)> {
+    let moment = Moment { year: 2000, month: 1, day: 1, weekday: 6, hour: 0, minute: 0 };
+    let edit = Some((guide.to_owned(), memo.to_owned(), name.to_owned(), editable));
+    show_for(owner, State { moment, files: FileNames::default(), tab: Cell::new(0), edit, result: RefCell::new(None) })
+}
+
+fn show_for(owner: HWND, state: State) -> Option<(FieldInputSpec, bool)> {
+    let template = if state.edit.is_some() { hd::template("필드 입력 고치기", &EDIT_LAYOUT) } else { hd::template("필드 입력", &LAYOUT) };
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
         DialogBoxIndirectParamW(
@@ -278,8 +308,17 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_INITDIALOG {
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
-        hd::place(window, owner, &LAYOUT);
-        set_text(window, GUIDE, DEFAULT_GUIDE);
+        let editing = state(window).and_then(|state| state.edit.as_ref());
+        hd::place(window, owner, if editing.is_some() { &EDIT_LAYOUT } else { &LAYOUT });
+        match editing {
+            Some((guide, memo, name, editable)) => {
+                set_text(window, GUIDE, guide);
+                set_text(window, MEMO, memo);
+                set_text(window, NAME, name);
+                let _ = unsafe { windows::Win32::UI::Controls::CheckDlgButton(window, i32::from(EDITABLE), windows::Win32::UI::Controls::DLG_BUTTON_CHECK_STATE(u32::from(*editable))) };
+            }
+            None => set_text(window, GUIDE, DEFAULT_GUIDE),
+        }
         fill_list(window, USER_LIST, USER_INFO.iter().map(|(label, _)| (*label).to_owned()));
         fill_list(window, SUMMARY_LIST, SUMMARY.iter().map(|(label, _)| (*label).to_owned()));
         hd::fill_combo(window, NATION, &["대한민국"], 0);
@@ -376,6 +415,19 @@ mod tests {
             command: "$P$F".into(), shown: r"C:\문서\보고서.hwpx".into(),
         }));
         assert_eq!(chosen_field(&Entries { tab: 3, date: None, ..base.clone() }, SATURDAY, &files), None);
+    }
+
+    /// 필드 입력 고치기: the same controls, 고치기 for 넣기, and the 누름틀 tab alone.
+    #[test]
+    fn the_edit_layout_is_the_click_here_tab_with_a_modify_button() {
+        let ids = |controls: &[Control]| controls.iter().map(|control| control.id).collect::<Vec<u16>>();
+        assert_eq!(ids(&EDIT_CONTROLS), ids(&CONTROLS));
+        let button = EDIT_CONTROLS.iter().find(|control| control.id == INSERT).unwrap();
+        assert_eq!((button.text, button.rect), ("고치기(&D)", [457, 42, 80, 28]));
+        assert!(matches!(EDIT_LAYOUT.decor[0], Decor::Tabs { labels: ["누름틀"], .. }));
+        let entries = Entries { tab: 0, guide: "새 안내 ".into(), memo: "메모".into(), name: "이름2".into(), ..Entries::default() };
+        assert_eq!(chosen_field(&entries, SATURDAY, &FileNames::default()),
+            Some(FieldInputSpec::ClickHere { guide: "새 안내".into(), memo: "메모".into(), name: "이름2".into() }));
     }
 
     #[test]

@@ -278,7 +278,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         "본문 블록의 한글로 바꾸기(Alt+F9)·대문자/소문자·전각/반각·일어 바꾸기가 있다. 간체/번체 바꾸기는 없고, 정렬은 따로 있다."),
     mapped(38, A::Edit, "선택 개체 고치기", "Ctrl+N,K", X::Object,
         &[M::ResizePicture, M::InspectEquation, M::EditEquation, M::EditTextBox], "편집 > 고치기 / Ctrl+N,K / P / Shift+F10", C::ObjectSelected, V::Partial,
-        "고른 개체·캐럿이 있는 표의 속성, 아니면 캐럿 자리나 그 앞의 덧말·각주·미주·머리말·꼬리말·책갈피·감추기·쪽 번호 위치·개체를 연다. 하이퍼링크·누름틀·글자 겹치기 등은 고치기 창이 없다. 개체 선택 중의 Ctrl+N은 새 문서를 바로 열어 Ctrl+N,K 연속키가 없다."),
+        "고른 개체·캐럿이 있는 표의 속성, 아니면 캐럿 자리나 그 앞의 덧말·각주·미주·머리말·꼬리말·책갈피·감추기·쪽 번호 위치·개체를 연다. 하이퍼링크·누름틀은 그 앞이나 안의 캐럿에서 하이퍼링크 고치기·필드 입력 고치기를, 글자 겹치기·색인 표시·숨은 설명은 그 값을 담은 창을 연다. 날짜 같은 다른 필드·상호 참조·계산식·메일 머지 표시는 고치기 창이 없다. 개체 선택 중의 Ctrl+N은 새 문서를 바로 열어 Ctrl+N,K 연속키가 없다."),
     mapped(39, A::Edit, "이전·다음 커서 위치", "Ctrl+= / Ctrl+Shift+=", X::Document,
         &[M::PreviousCaretPosition, M::NextCaretPosition], "Ctrl+= / Ctrl+Shift+=", C::BodyRead, V::Partial,
         "한글처럼 본문 캐럿이 바뀔 때마다(한 글자 이동·입력 포함) 앞 자리를 기록한다. 본문의 Ctrl+=는 화면 확대 대신 이 명령이다."),

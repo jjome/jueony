@@ -3372,6 +3372,31 @@ impl DocumentEngine for RhwpWrap {
         Some(crate::ModifyTarget { kind, at, object: crate::BodyObjectAddress { anchor: at.paragraph, control: found.control } })
     }
 
+    fn modify_data(&self, document: &Document, object: crate::BodyObjectAddress) -> Option<crate::ModifyData> {
+        use crate::ModifyData as App;
+        use rhwp_wrap::ModifyData as Engine;
+        Some(match document.modify_data(body_paragraph(object.anchor), object.control)? {
+            Engine::Hyperlink { text, uri } => App::Hyperlink { text, uri },
+            Engine::ClickHere { guide, memo, name, editable } => App::ClickHere { guide, memo, name, editable },
+            Engine::CharOverlap { chars, shape } => App::CharOverlap { chars, shape },
+            Engine::IndexMark { first, second } => App::IndexMark { first, second },
+            Engine::HiddenComment { text } => App::HiddenComment { text },
+        })
+    }
+
+    fn set_modify_data(&self, document: &mut Document, object: crate::BodyObjectAddress, data: &crate::ModifyData) -> Result<bool, DocumentError> {
+        use crate::ModifyData as App;
+        use rhwp_wrap::ModifyData as Engine;
+        let data = match data.clone() {
+            App::Hyperlink { text, uri } => Engine::Hyperlink { text, uri },
+            App::ClickHere { guide, memo, name, editable } => Engine::ClickHere { guide, memo, name, editable },
+            App::CharOverlap { chars, shape } => Engine::CharOverlap { chars, shape },
+            App::IndexMark { first, second } => Engine::IndexMark { first, second },
+            App::HiddenComment { text } => Engine::HiddenComment { text },
+        };
+        document.set_modify_data(body_paragraph(object.anchor), object.control, &data).map_err(edit_error)
+    }
+
     fn contents_mark_at(&self, document: &Document, at: TextPosition) -> Option<bool> {
         document.contents_mark_at(engine_position(at))
     }

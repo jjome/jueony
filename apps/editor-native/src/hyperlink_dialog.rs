@@ -1,6 +1,8 @@
 //! Hangul 2024's 하이퍼링크 dialog: the text to show, a description, and what it links to on
 //! three tabs. Web addresses are stored; the file, document and e-mail targets are shown as in
 //! Hangul but cannot be saved by the engine yet, so they say so instead of failing silently.
+//! 하이퍼링크 고치기 (고치기 on a link) is the same dialog with the link's text and address and
+//! 고치기, 취소 and 링크 지우기 buttons.
 
 use std::cell::{Cell, RefCell};
 
@@ -45,7 +47,44 @@ static LAYOUT: Layout = Layout {
     ],
 };
 
-static CONTROLS: [Control; 33] = [
+/// 하이퍼링크 고치기 (12-14, read from Hangul 2024's accessibility tree): the same window with
+/// 고치기, 취소 and 링크 지우기 in a wider column, and the fields to their left 13 pixels narrower.
+static EDIT_LAYOUT: Layout = Layout {
+    width: 444,
+    height: 542,
+    controls: &EDIT_CONTROLS,
+    decor: &[
+        Decor::Tabs { x: 26, y: 113, labels: &["웹 주소/파일", "HWP 문서", "전자 우편"] },
+        Decor::Frame([16, 129, 312, 387]),
+    ],
+};
+
+const REMOVE: u16 = 1812;
+
+static EDIT_CONTROLS: [Control; 34] = edit_controls();
+
+const fn edit_controls() -> [Control; 34] {
+    let mut out = [CONTROLS_BASE[0]; 34];
+    let mut index = 0;
+    while index < CONTROLS_BASE.len() {
+        out[index] = CONTROLS_BASE[index];
+        index += 1;
+    }
+    out[0] = c(INSERT, Kind::DefaultButton, [340, 11, 93, 28], "고치기(&D)");
+    out[1] = c(CANCEL, Kind::Button, [340, 45, 93, 28], "취소");
+    // 표시할 문자열, 설명할 문자열, 연결 대상 and the address.
+    out[3].rect[2] = 230;
+    out[5].rect[2] = 230;
+    out[6].rect[2] = 312;
+    out[8].rect[2] = 247;
+    out[32].rect[2] = 407;
+    out[33] = c(REMOVE, Kind::Button, [340, 93, 93, 28], "링크 지우기(&X)");
+    out
+}
+
+static CONTROLS: [Control; 33] = CONTROLS_BASE;
+
+const CONTROLS_BASE: [Control; 33] = [
     c(INSERT, Kind::DefaultButton, [353, 11, 80, 28], "넣기(&D)"),
     c(CANCEL, Kind::Button, [353, 45, 80, 28], "취소"),
     c(0, Kind::Label, [16, 19, 74, 21], "표시할 문자열"),
@@ -87,16 +126,26 @@ pub(crate) struct HyperlinkChoice {
     pub(crate) address: String,
 }
 
-struct State {
-    display: String,
-    tab: Cell<usize>,
-    result: RefCell<Option<HyperlinkChoice>>,
+/// What 하이퍼링크 고치기 returns: the link's new text and address, or 링크 지우기.
+pub(crate) enum HyperlinkEdit {
+    Change(HyperlinkChoice),
+    Remove,
 }
 
-/// Shows 하이퍼링크 with `display` prefilled (the selected text); returns what to link.
-pub(crate) fn choose_hyperlink(owner: HWND, display: &str) -> Option<HyperlinkChoice> {
-    let state = State { display: display.to_owned(), tab: Cell::new(0), result: RefCell::new(None) };
-    let template = hd::template("하이퍼링크", &LAYOUT);
+struct State {
+    display: String,
+    /// The address of the link being edited (하이퍼링크 고치기); None for 넣기.
+    address: Option<String>,
+    tab: Cell<usize>,
+    result: RefCell<Option<HyperlinkChoice>>,
+    removed: Cell<bool>,
+}
+
+fn show(owner: HWND, display: &str, address: Option<&str>) -> Option<State> {
+    let state = State {
+        display: display.to_owned(), address: address.map(str::to_owned), tab: Cell::new(0), result: RefCell::new(None), removed: Cell::new(false),
+    };
+    let template = if address.is_some() { hd::template("하이퍼링크 고치기", &EDIT_LAYOUT) } else { hd::template("하이퍼링크", &LAYOUT) };
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
         DialogBoxIndirectParamW(
@@ -104,7 +153,25 @@ pub(crate) fn choose_hyperlink(owner: HWND, display: &str) -> Option<HyperlinkCh
             Some(dialog_proc), LPARAM((&state as *const State) as isize),
         )
     };
-    state.result.into_inner()
+    Some(state)
+}
+
+/// Shows 하이퍼링크 with `display` prefilled (the selected text); returns what to link.
+pub(crate) fn choose_hyperlink(owner: HWND, display: &str) -> Option<HyperlinkChoice> {
+    show(owner, display, None)?.result.into_inner()
+}
+
+/// Shows 하이퍼링크 고치기 for a link showing `display` and leading to `address`.
+pub(crate) fn edit_hyperlink(owner: HWND, display: &str, address: &str) -> Option<HyperlinkEdit> {
+    let state = show(owner, display, Some(address))?;
+    if state.removed.get() {
+        return Some(HyperlinkEdit::Remove);
+    }
+    state.result.into_inner().map(HyperlinkEdit::Change)
+}
+
+fn layout(state: &State) -> &'static Layout {
+    if state.address.is_some() { &EDIT_LAYOUT } else { &LAYOUT }
 }
 
 /// A web address as Hangul accepts it: a bare host gets http:// in front.
@@ -188,10 +255,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_INITDIALOG {
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
-        hd::place(window, owner, &LAYOUT);
+        hd::place(window, owner, state(window).map_or(&LAYOUT, layout));
         let _ = unsafe { CheckRadioButton(window, i32::from(WEB), i32::from(NEW_DOCUMENT), i32::from(WEB)) };
         if let Some(state) = state(window) {
             set_text(window, DISPLAY, &state.display);
+            if let Some(address) = &state.address {
+                set_text(window, ADDRESS, address);
+            }
         }
         hd::fill_combo(window, 1823, &["[현재 문서]"], 0);
         show_tab(window, 0);
@@ -240,6 +310,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 accept(window, state);
                 1
             }
+            (REMOVE, 0) if state.address.is_some() => {
+                state.removed.set(true);
+                let _ = unsafe { EndDialog(window, REMOVE as isize) };
+                1
+            }
             _ => 0,
         },
         _ => 0,
@@ -248,7 +323,24 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 
 #[cfg(test)]
 mod tests {
-    use super::normalized_address;
+    use super::*;
+
+    #[test]
+    fn the_edit_layout_has_hangul_s_buttons_and_every_control_once() {
+        let mut ids: Vec<u16> = EDIT_CONTROLS.iter().map(|control| control.id).filter(|id| *id != 0).collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count);
+        assert_eq!(CONTROLS.len() + 1, EDIT_CONTROLS.len());
+        let find = |id: u16| EDIT_CONTROLS.iter().find(|control| control.id == id).unwrap();
+        assert_eq!((find(INSERT).text, find(INSERT).rect), ("고치기(&D)", [340, 11, 93, 28]));
+        assert_eq!((find(CANCEL).text, find(CANCEL).rect), ("취소", [340, 45, 93, 28]));
+        assert_eq!((find(REMOVE).text, find(REMOVE).rect), ("링크 지우기(&X)", [340, 93, 93, 28]));
+        assert_eq!([find(DISPLAY).rect[2], find(DESCRIPTION).rect[2], find(ADDRESS).rect[2]], [230, 230, 247]);
+        // 넣기 keeps its own layout.
+        assert_eq!(CONTROLS[0].text, "넣기(&D)");
+    }
 
     #[test]
     fn bare_hosts_get_http_and_other_schemes_are_refused() {

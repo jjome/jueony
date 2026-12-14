@@ -5,7 +5,9 @@
 //! 책갈피, 상호 참조, 메일 머지 표시, 계산식): the one right at the caret, or else the first met going
 //! back from the caret. A private Hangul (12-14, `ModifyCtrl`) opened 덧말 편집 from right before
 //! and right after a 덧말, from later in its paragraph and from the next paragraph, and did
-//! nothing, without a message, in a paragraph with no such control before the caret.
+//! nothing, without a message, in a paragraph with no such control before the caret. Fields are
+//! different: 하이퍼링크 고치기 and 필드 입력 고치기 opened with the caret right before the field or
+//! inside it, and nothing opened from right after it or later in the paragraph.
 
 use ::rhwp::model::control::{Control, FieldType};
 
@@ -56,8 +58,18 @@ impl EngineDocument {
         let mut owner = at.paragraph;
         loop {
             let paragraph = body_paragraph(&self.core, owner)?;
+            // A field (하이퍼링크, 누름틀 and the others) counts only from right before it or inside
+            // it; from after it Hangul does not find it.
+            let reachable = |index: usize| match paragraph.field_ranges.iter().find(|range| range.control_idx == index) {
+                Some(range) if matches!(paragraph.controls.get(index), Some(Control::Field(_))) => {
+                    let (start, end) = (range.start_char_idx, range.end_char_idx);
+                    owner == at.paragraph && start <= scalar && (scalar < end || start == end)
+                }
+                _ => true,
+            };
             let found: Vec<(usize, usize, ModifyKind)> = paragraph.controls.iter().zip(paragraph.control_text_positions())
                 .enumerate()
+                .filter(|(index, _)| reachable(*index))
                 .filter_map(|(index, (control, position))| kind_of(control).map(|kind| (index, position, kind)))
                 .collect();
             let chosen = if owner == at.paragraph {
@@ -113,10 +125,15 @@ mod tests {
     fn modify_takes_the_nearest_control_before_the_caret() {
         let mut document = new_document(NewDocument::default()).unwrap();
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "가나다라" }).unwrap();
-        document.apply(DocumentEdit::InsertHyperlink { range: TextRange { paragraph: body(0), bytes: 6..9 }, uri: "https://example.com/" }).unwrap();
+        document.apply(DocumentEdit::InsertHyperlink { range: TextRange { paragraph: body(0), bytes: 6..12 }, uri: "https://example.com/" }).unwrap();
         let text = document.paragraph_text(body(0)).unwrap();
-        let link = document.modify_target(at(0, text.len())).unwrap();
-        assert_eq!(link.kind, ModifyKind::Hyperlink, "{link:?}");
+        // Hangul 2024 (12-14): 하이퍼링크 고치기 opens from right before the link and from inside
+        // it, not from after it.
+        for caret in [6, 9] {
+            let link = document.modify_target(at(0, caret)).unwrap_or_else(|| panic!("{caret}"));
+            assert_eq!((link.kind, link.at), (ModifyKind::Hyperlink, at(0, 6)), "{caret}");
+        }
+        assert_eq!(document.modify_target(at(0, text.len())), None, "after the link");
         assert_eq!(document.modify_target(at(0, 3)), None, "the link starts after the caret");
         assert_eq!(document.modify_target(at(0, 0)), None);
         // A table goes before its paragraph's text; a caret later in the document finds it.

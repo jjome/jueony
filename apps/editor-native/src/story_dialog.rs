@@ -413,6 +413,13 @@ pub(crate) fn edit_paste_choice_text(owner: HWND, initial: &str) -> Result<Optio
         &text, false, None, SelectionCapture::Off, None, true).map(|(text, _)| text)
 }
 
+/// 고치기 on a 숨은 설명: its text, a line for each of its paragraphs. Hangul 2024 opens the 숨은
+/// 설명 itself for editing (12-14); Jueony shows its text here.
+pub(crate) fn edit_hidden_comment(owner: HWND, text: &str) -> Result<Option<String>, StoryDialogError> {
+    show_native_text(owner, "숨은 설명 고치기", "숨은 설명 내용 (줄마다 한 문단)", &text.replace('\n', "\r\n"), false, None,
+        SelectionCapture::Off, None, true).map(|(text, _)| text.map(|text| text.replace("\r\n", "\n").replace('\r', "\n")))
+}
+
 pub(crate) fn edit_body_insert_paragraphs(owner: HWND) -> Result<Option<String>, StoryDialogError> {
     show_native_text(owner, "본문 여러 문단 삽입 제안", "2~3문단을 줄마다 하나씩 입력하세요. 문구는 이 문서에만 사용됩니다.",
         "", false, None, SelectionCapture::Off, None, true).map(|(text, _)| text)

@@ -185,7 +185,7 @@ pub(super) enum ChordAction {
     List(usize),
     /// 한글 단축키 일람에 있지만 Jueony에 아직 없는 기능. 둘째 키를 글자로 넘기지 않고 알린다.
     Missing(&'static str),
-    /// 표 캡션 넣기 (고른 표나 캐럿이 있는 표).
+    /// 캡션 넣기 (고른 개체나 캐럿이 있는 표). 대상이 없으면 알린다.
     TableCaption,
     /// 표 안에 표 만들기 (셀 안의 Ctrl+N,T).
     TableInCell,
@@ -195,15 +195,13 @@ pub(super) enum ChordAction {
 
 /// 한글 도움말의 단축키 일람에 있는 연속키 가운데 Jueony에 없는 기능.
 fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_B, VK_C, VK_D, VK_K, VK_R};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_K, VK_R};
     Some(match (lead, key) {
         (LEAD_N, key) if key == VK_K.0 => "고치기",
         (LEAD_N, key) if key == VK_D.0 => "호환 문서",
-        (LEAD_N, key) if key == VK_C.0 => "캡션 넣기(개체를 고른 뒤 캡션 메뉴를 쓰세요)",
-        (LEAD_Q, key) if key == VK_B.0 => "하이퍼링크 뒤로",
-        (LEAD_Q, key) if key == VK_R.0 => "하이퍼링크 앞으로",
+        // 필드 반복 생성 구간 반복(R)·삭제(D): XML 서식 문서의 부분 편집 모드에만 있다.
         (LEAD_G, key) if key == VK_R.0 || key == VK_D.0 => "필드 그룹",
-        // 화면 이동 between 편집 화면 나누기 panes.
+        // 화면 이동 between 편집 화면 나누기 panes: Jueony's extra panes only scroll.
         (LEAD_W, key) if key == VK_N.0 => "나눈 화면 이동",
         _ => return None,
     })
@@ -225,6 +223,8 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_N, key) if key == VK_L.0 => ChordAction::List(super::window_chrome::LIST_PARAGRAPH_BAND),
         (LEAD_N, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::ShapeTextBox),
         (LEAD_N, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_O.0 => ChordAction::Menu(MenuCommand::InsertOleObject),
+        // 캡션 넣기: the chosen object or the table holding the caret; without one it says so.
+        (LEAD_N, key) if key == VK_C.0 => ChordAction::TableCaption,
         (LEAD_K, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NumberBulletDialog),
         (LEAD_K, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_M.0 => ChordAction::Menu(MenuCommand::InsertMailMergeField),
         (LEAD_K, key) if key == VK_B.0 => ChordAction::Menu(MenuCommand::AddBodyBookmark),
@@ -257,6 +257,9 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_G, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Z.0 => ChordAction::Menu(MenuCommand::FullScreen),
         (LEAD_K, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::RunPresentation),
         (LEAD_W, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_M.0 => ChordAction::Menu(MenuCommand::MinimizeAllWindows),
+        // 편집 화면 나누기: 가로로 나누기(Ctrl+W,H)·세로로 나누기(Ctrl+W,V).
+        (LEAD_W, key) if key == H.0 => ChordAction::Menu(MenuCommand::SplitHorizontal),
+        (LEAD_W, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_V.0 => ChordAction::Menu(MenuCommand::SplitVertical),
         (lead, key) if missing_chord(lead, key).is_some() => ChordAction::Missing(missing_chord(lead, key).unwrap_or_default()),
         (LEAD_G, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::FitPage),
         (LEAD_G, key) if key == VK_W.0 => ChordAction::Menu(MenuCommand::FitWidth),
@@ -559,14 +562,6 @@ impl WindowState {
     /// The chord's action here: in a table cell Ctrl+N,T (표 안에 표 만들기) is taken too, since no
     /// other handler waits for it there.
     fn chord_for(&self, lead: u16, key: u16) -> Option<ChordAction> {
-        // 캡션 넣기 on a chosen table, picture, equation, text box or rectangle, or on the table
-        // holding the caret.
-        let table_here = self.preview.try_borrow().is_ok_and(|preview| {
-            !preview.cell_view_active() && preview.caption_target().is_some()
-        });
-        if table_here && lead == LEAD_N && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_C.0 {
-            return Some(ChordAction::TableCaption);
-        }
         chord_action(lead, key).or_else(|| {
             let in_cell = self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus() || preview.cell_view_active());
             (in_cell && lead == LEAD_N && key == VK_T.0).then_some(ChordAction::TableInCell)
@@ -623,7 +618,8 @@ impl WindowState {
                         Some(ChordAction::QuickBookmark { slot, go: false }) => self.toggle_quick_bookmark(hwnd, slot),
                         Some(ChordAction::QuickBookmark { slot, go: true }) => self.go_quick_bookmark(hwnd, slot),
                         Some(ChordAction::TableCaption) => self.run_edit_key(hwnd, |preview| {
-                            if preview.insert_caption().is_err() {
+                            // A cell view edits the cell, not its table: no caption from there.
+                            if preview.cell_view_active() || preview.insert_caption().is_err() {
                                 preview.show_notice("캡션을 넣을 개체가 없습니다. 개체를 고르지 않았거나, 이미 캡션이 있거나 보호된 개체입니다.");
                             }
                         }),
@@ -1057,6 +1053,13 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_Q, VK_B.0), menu(MenuCommand::HyperlinkBack));
         assert_eq!(chord_action(LEAD_Q, VK_R.0), menu(MenuCommand::HyperlinkForward));
         assert_eq!(chord_action(LEAD_N, VK_K.0), Some(ChordAction::Missing("고치기")));
+        // 캡션 넣기 is a feature now, with or without a target (no target gives a notice, not "missing").
+        assert_eq!(chord_action(LEAD_N, VK_C.0), Some(ChordAction::TableCaption));
+        // Features Jueony has since gained are never reported as missing.
+        for (lead, key) in [(LEAD_N, VK_C.0), (LEAD_Q, VK_B.0), (LEAD_Q, VK_R.0), (LEAD_N, VK_L.0), (LEAD_K, VK_R.0)] {
+            assert_eq!(missing_chord(lead, key), None, "{lead:#x},{key:#x} is a Jueony feature now");
+            assert!(!matches!(chord_action(lead, key), Some(ChordAction::Missing(_)) | None), "{lead:#x},{key:#x}");
+        }
         assert_eq!(chord_action(LEAD_K, VK_M.0), menu(MenuCommand::InsertMailMergeField));
         assert_eq!(chord_action(LEAD_G, VK_Z.0), menu(MenuCommand::FullScreen));
         assert_eq!(chord_action(LEAD_G, windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0), menu(MenuCommand::ActualSize));
@@ -1102,6 +1105,12 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_K, VK_P.0), menu(MenuCommand::RunPresentation));
         assert_eq!(chord_action(LEAD_W, VK_M.0), menu(MenuCommand::MinimizeAllWindows));
         assert_eq!(chord_action(LEAD_W, VK_N.0), Some(ChordAction::Missing("나눈 화면 이동")));
+        // 편집 화면 나누기: 가로로 나누기 (Ctrl+W,H) and 세로로 나누기 (Ctrl+W,V), as Hangul's help lists them.
+        assert_eq!(chord_action(LEAD_W, windows::Win32::UI::Input::KeyboardAndMouse::VK_H.0), menu(MenuCommand::SplitHorizontal));
+        assert_eq!(chord_action(LEAD_W, windows::Win32::UI::Input::KeyboardAndMouse::VK_V.0), menu(MenuCommand::SplitVertical));
+        // 필드 그룹 (Ctrl+G,R / Ctrl+G,D) belongs to XML 서식 documents, which Jueony does not have.
+        assert_eq!(chord_action(LEAD_G, windows::Win32::UI::Input::KeyboardAndMouse::VK_R.0), Some(ChordAction::Missing("필드 그룹")));
+        assert_eq!(chord_action(LEAD_G, windows::Win32::UI::Input::KeyboardAndMouse::VK_D.0), Some(ChordAction::Missing("필드 그룹")));
         assert_eq!(chord_action(LEAD_W, VK_S.0), None, "Ctrl+W then another key closes the tab and types the key");
         let alias = |command| Some(HangulAlias::Menu(command));
         let (down, system) = (WM_KEYDOWN, WM_SYSKEYDOWN);

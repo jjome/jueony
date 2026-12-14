@@ -63,16 +63,54 @@ impl Preview {
         count
     }
 
+    /// The object a click at the point lands on: the smallest one that holds it.
+    fn object_at(&self, x: f64, y: f64) -> Option<BodyObjectAddress> {
+        self.box_page_objects().into_iter().rev().filter(|(_, bounds)| contains(*bounds, x, y))
+            .min_by(|a, b| (a.1.width * a.1.height).total_cmp(&(b.1.width * b.1.height)))
+            .map(|(owner, _)| owner)
+    }
+
+    /// A click on a group chooses the whole group, as Hangul does, so U (개체 풀기) splits it,
+    /// Shift+클릭 adds more objects and the quick menu offers 개체 풀기. A click on the text of a
+    /// text box inside a group still goes to that text. False when no group is under the point.
+    pub(crate) fn choose_group_at(&mut self, x: f64, y: f64) -> bool {
+        let Some(index) = self.page().map(|page| page.index) else { return false };
+        let Some(hit) = self.object_at(x, y) else { return false };
+        let group = self.editor.page_drawing_objects(self.version, index).iter()
+            .any(|(object, _, group)| *group && *object == hit);
+        if !group || self.group_text_hit(x, y).is_some() || self.deep_group_hit_at(x, y).is_some() {
+            return false;
+        }
+        if self.choose_objects(&[hit]) == 0 {
+            return false;
+        }
+        self.show_notice("묶음 개체를 선택했습니다. U로 풀고 Shift+클릭으로 개체를 더합니다.");
+        true
+    }
+
+    /// A click on a drawing object that is no group, off the page's text: it is chosen as
+    /// 개체 선택's box of one. False when no such object is under the point.
+    pub(crate) fn choose_drawing_object_at(&mut self, x: f64, y: f64) -> bool {
+        let Some(page) = self.page() else { return false };
+        if page.text.iter().any(|run| contains(run.bounds, x, y)) {
+            return false;
+        }
+        let index = page.index;
+        let Some(hit) = self.object_at(x, y) else { return false };
+        let drawn = self.editor.page_drawing_objects(self.version, index).iter()
+            .any(|(object, _, group)| !*group && *object == hit);
+        if !drawn || self.choose_objects(&[hit]) == 0 {
+            return false;
+        }
+        self.show_notice("개체를 선택했습니다. Shift+클릭으로 개체를 더하고 G로 묶습니다.");
+        true
+    }
+
     /// Shift+클릭: the object under the point joins 개체 선택's box, or leaves it when it is
     /// already there. Starts from the object a click chose. False when the point is on no
     /// object or nothing is chosen yet, so the click does what it did.
     pub(crate) fn toggle_boxed_object_at(&mut self, x: f64, y: f64) -> bool {
-        let objects = self.box_page_objects();
-        let Some(&(hit, _)) = objects.iter().rev().filter(|(_, bounds)| contains(*bounds, x, y))
-            .min_by(|a, b| (a.1.width * a.1.height).total_cmp(&(b.1.width * b.1.height)))
-        else {
-            return false;
-        };
+        let Some(hit) = self.object_at(x, y) else { return false };
         let mut owners = self.boxed_owners();
         if owners.is_empty() {
             match self.clicked_object() {
@@ -185,6 +223,27 @@ mod tests {
         assert_eq!(preview.box_page_objects().len(), 1, "one undo brings the group back");
         preview.restore_history(false);
         assert_eq!(preview.box_page_objects().len(), 2, "one more undo the two rectangles");
+    }
+
+    /// Hangul 2024 (12-14): a click on a group chooses the whole group, so U splits it; a click
+    /// on one object and Shift+클릭 on another still chooses both for G.
+    #[test]
+    fn a_click_chooses_a_group_for_u_and_shift_click_adds_to_a_clicked_object() {
+        let (mut preview, objects) = two_rectangles();
+        let (x, y) = center(objects[0].1);
+        preview.begin_text_drag(x, y).expect("the click lands on the first rectangle");
+        assert!(preview.boxed_group().is_none(), "a rectangle is no group");
+        let (x2, y2) = center(objects[1].1);
+        assert!(preview.toggle_boxed_object_at(x2, y2), "Shift+click adds the second rectangle");
+        assert_eq!(preview.boxed_object_count(), 2);
+        let group = preview.group_boxed_objects().unwrap();
+        // A click on the page lets 개체 선택's box go first, as the window does.
+        preview.clear_box_selection();
+        preview.begin_text_drag(x, y).expect("the click lands on the group");
+        assert_eq!(preview.boxed_group(), Some(group), "the click chose the whole group");
+        assert_eq!(preview.boxed_object_count(), 1);
+        assert_eq!(preview.ungroup_boxed_object(), Ok(2));
+        assert_eq!(preview.box_page_objects().len(), 2);
     }
 
     /// Shift+클릭 adds an object to the chosen ones and takes it out again.

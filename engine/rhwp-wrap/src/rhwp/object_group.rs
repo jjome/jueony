@@ -7,7 +7,7 @@
 
 use ::rhwp::model::{
     control::Control,
-    shape::{CommonObjAttr, HorzAlign, ShapeObject, VertAlign},
+    shape::{CommonObjAttr, HorzAlign, HorzRelTo, ShapeObject, VertAlign, VertRelTo},
 };
 use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
@@ -65,6 +65,76 @@ fn groupable(control: &Control) -> Option<&CommonObjAttr> {
         _ => return None,
     };
     (!common.treat_as_char).then_some(common)
+}
+
+/// Which edge (or the middle) of its reference an object's offset is measured from, on one axis.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    Start,
+    End,
+    Middle,
+}
+
+/// One chosen object on one axis: where it is laid out on the page (HWPUNIT from the paper's
+/// edge), its extent, its stored offset, reference (기준 위치 code) and alignment.
+struct AxisItem {
+    corner: i32,
+    extent: i32,
+    offset: i32,
+    reference: u8,
+    edge: Edge,
+}
+
+impl AxisItem {
+    /// Where its reference's measured edge (or middle) lies on the page.
+    fn frame_edge(&self) -> i32 {
+        match self.edge {
+            Edge::Start => self.corner - self.offset,
+            Edge::End => self.corner + self.extent + self.offset,
+            Edge::Middle => self.corner + self.extent / 2 - self.offset,
+        }
+    }
+}
+
+/// A group's place on one axis: its offset, and whether it is placed from the paper or from
+/// the start edge instead of the first object's reference or alignment.
+struct GroupAxis {
+    offset: i32,
+    paper: bool,
+    start: bool,
+}
+
+/// The offset of the group spanning `lo..hi` on one axis, as Hangul 2024 places it (12-14): the
+/// objects' common reference, or the paper (`paper_extent` long) when they differ; their common
+/// alignment, or the start edge when they differ.
+fn group_axis(items: &[AxisItem], (lo, hi): (i32, i32), paper_extent: i32, paper_code: u8) -> Result<GroupAxis, EditDocumentError> {
+    let base = items.first().ok_or(EditDocumentError::InvalidRange)?;
+    let same_reference = items.iter().all(|item| item.reference == base.reference);
+    let same_edge = items.iter().all(|item| item.edge == base.edge);
+    let edge = if same_edge { base.edge } else { Edge::Start };
+    let place = |frame: i32| match edge {
+        Edge::Start => lo - frame,
+        Edge::End => frame - hi,
+        Edge::Middle => (lo + hi) / 2 - frame,
+    };
+    let offset = if !same_reference || base.reference == paper_code {
+        // The paper: its edges are the page's.
+        place(match edge { Edge::Start => 0, Edge::End => paper_extent, Edge::Middle => paper_extent / 2 })
+    } else if same_edge {
+        place(base.frame_edge())
+    } else {
+        // The shared reference's start edge: from an object placed from it, or from the end
+        // and middle of objects placed from those.
+        let start = items.iter().find(|item| item.edge == Edge::Start).map(AxisItem::frame_edge);
+        let end = items.iter().find(|item| item.edge == Edge::End).map(AxisItem::frame_edge);
+        let middle = items.iter().find(|item| item.edge == Edge::Middle).map(AxisItem::frame_edge);
+        match (start, end, middle) {
+            (Some(start), _, _) => place(start),
+            (None, Some(end), Some(middle)) => place(2 * middle - end),
+            _ => return Err(EditDocumentError::InvalidRange),
+        }
+    };
+    Ok(GroupAxis { offset, paper: !same_reference && base.reference != paper_code, start: !same_edge && base.edge != Edge::Start })
 }
 
 /// The outermost laid-out boxes of the drawn body objects on a page, one union per control.
@@ -139,6 +209,7 @@ impl EngineDocument {
         let wanted: Vec<(usize, usize, usize)> = targets.iter()
             .map(|object| (object.anchor.section, object.anchor.paragraph, object.control)).collect();
         let mut placed = None;
+        let mut paper = (0, 0);
         for page in 0..self.core.page_count() {
             let Ok(tree) = self.core.build_page_render_tree(page) else { continue };
             let mut found = vec![None; wanted.len()];
@@ -146,6 +217,7 @@ impl EngineDocument {
             match found.iter().filter(|item| item.is_some()).count() {
                 0 => continue,
                 count if count == wanted.len() => {
+                    paper = (units(tree.root.bbox.width), units(tree.root.bbox.height));
                     placed = Some(found.into_iter().map(|item| item.unwrap_or_default()).collect::<Vec<_>>());
                     break;
                 }
@@ -159,27 +231,55 @@ impl EngineDocument {
         let top = corners.iter().map(|corner| corner.1).min().ok_or(EditDocumentError::InvalidRange)?;
         let right = corners.iter().zip(&commons).map(|(corner, common)| corner.0 + common.width as i32).max().unwrap_or(left);
         let bottom = corners.iter().zip(&commons).map(|(corner, common)| corner.1 + common.height as i32).max().unwrap_or(top);
-        // The group keeps the first object's references and alignment, so its offset is the
-        // first object's moved by how far the union's edge (or centre) lies from the object's.
-        let base = &commons[0];
-        let (base_x, base_y) = corners[0];
-        let (base_w, base_h) = (base.width as i32, base.height as i32);
-        let horizontal = base.horizontal_offset as i32 + match base.horz_align {
-            HorzAlign::Left | HorzAlign::Inside => left - base_x,
-            HorzAlign::Right | HorzAlign::Outside => (base_x + base_w) - right,
-            HorzAlign::Center => (left + right) / 2 - (base_x + base_w / 2),
-        };
-        let vertical = base.vertical_offset as i32 + match base.vert_align {
-            VertAlign::Top | VertAlign::Inside => top - base_y,
-            VertAlign::Bottom | VertAlign::Outside => (base_y + base_h) - bottom,
-            VertAlign::Center => (top + bottom) / 2 - (base_y + base_h / 2),
-        };
+        // Hangul 2024 (12-14), on each axis by itself: the group keeps the objects' reference
+        // (기준 위치) when they all share it and is placed from the paper otherwise, and keeps
+        // their alignment when they all share it and is placed from the left (top) otherwise.
+        let horizontal_items: Vec<AxisItem> = corners.iter().zip(&commons).map(|(corner, common)| AxisItem {
+            corner: corner.0, extent: common.width as i32, offset: common.horizontal_offset as i32,
+            reference: common.horz_rel_to as u8, edge: match common.horz_align {
+                HorzAlign::Left | HorzAlign::Inside => Edge::Start,
+                HorzAlign::Right | HorzAlign::Outside => Edge::End,
+                HorzAlign::Center => Edge::Middle,
+            },
+        }).collect();
+        let vertical_items: Vec<AxisItem> = corners.iter().zip(&commons).map(|(corner, common)| AxisItem {
+            corner: corner.1, extent: common.height as i32, offset: common.vertical_offset as i32,
+            reference: common.vert_rel_to as u8, edge: match common.vert_align {
+                VertAlign::Top | VertAlign::Inside => Edge::Start,
+                VertAlign::Bottom | VertAlign::Outside => Edge::End,
+                VertAlign::Center => Edge::Middle,
+            },
+        }).collect();
+        let horizontal = group_axis(&horizontal_items, (left, right), paper.0, HorzRelTo::Paper as u8)?;
+        let vertical = group_axis(&vertical_items, (top, bottom), paper.1, VertRelTo::Paper as u8)?;
         let children: Vec<(i32, i32)> = corners.iter().map(|(x, y)| (x - left, y - top)).collect();
         let engine_targets: Vec<(usize, usize)> = targets.iter().map(|object| (object.anchor.paragraph, object.control)).collect();
         let first = targets[0];
+        let mut changed = Vec::new();
+        if horizontal.paper {
+            changed.push(r#""horzRelTo":"Paper""#.to_string());
+        }
+        if horizontal.start {
+            changed.push(r#""horzAlign":"Left""#.to_string());
+        }
+        if vertical.paper {
+            changed.push(r#""vertRelTo":"Paper""#.to_string());
+        }
+        if vertical.start {
+            changed.push(r#""vertAlign":"Top""#.to_string());
+        }
         let group = self.atomic_edit(|core| {
-            core.group_shapes_placed_native(section, &engine_targets, Some((horizontal, vertical, &children)))
+            core.group_shapes_placed_native(section, &engine_targets, Some((horizontal.offset, vertical.offset, &children)))
                 .map_err(|_| EditDocumentError::EditFailed)?;
+            if !changed.is_empty() {
+                // The engine gave the group the first object's reference and alignment.
+                let json = format!(
+                    r#"{{{},"horzOffset":{},"vertOffset":{}}}"#,
+                    changed.join(","), horizontal.offset as u32, vertical.offset as u32,
+                );
+                core.set_shape_properties_native(section, first.anchor.paragraph, first.control, &json)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
             Ok(())
         });
         group?;
@@ -217,7 +317,7 @@ impl EngineDocument {
 mod tests {
     use super::*;
     use crate::{new_document, open_document, DocumentEdit, DocumentFormat, NewDocument, PageLength, TextPosition};
-    use ::rhwp::model::shape::TextWrap;
+    use ::rhwp::model::shape::{HorzRelTo, TextWrap, VertRelTo};
 
     const BODY: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
@@ -376,6 +476,16 @@ mod tests {
                 found
             };
             assert_eq!(commons(&document), commons(&hangul), "{label}: places, sizes and 본문과의 배치");
+            let descriptions = |document: &crate::Document| {
+                let mut found: Vec<String> = objects(document).iter().map(|at| match control(document, *at) {
+                    Control::Shape(shape) => shape.common().description.clone(),
+                    Control::Picture(picture) => picture.common.description.clone(),
+                    other => panic!("{other:?}"),
+                }).collect();
+                found.sort();
+                found
+            };
+            assert_eq!(descriptions(&document), descriptions(&hangul), "{label}: new objects' descriptions");
             let z: Vec<i32> = children.iter().map(|at| match control(&document, *at) {
                 Control::Shape(shape) => shape.common().z_order,
                 Control::Picture(picture) => picture.common.z_order,
@@ -390,8 +500,140 @@ mod tests {
         }
     }
 
-    /// The group keeps the first object's references and alignment: a right-aligned rectangle
-    /// and a picture placed from the paragraph group and ungroup without moving.
+    /// The first `hp:container`'s children in an HWPX, each with the names of its own child
+    /// elements, in order.
+    fn container_children(bytes: &[u8]) -> Vec<(String, Vec<String>)> {
+        let xml = ::rhwp::parser::hwpx::reader::HwpxReader::open(bytes).unwrap().read_file("Contents/section0.xml").unwrap();
+        let start = xml.find("<hp:container ").expect("a group");
+        let mut found: Vec<(String, Vec<String>)> = Vec::new();
+        let mut depth = 0usize;
+        let mut rest = &xml[start..];
+        while let Some(open) = rest.find('<') {
+            let close = rest[open..].find('>').unwrap() + open;
+            let tag = &rest[open + 1..close];
+            rest = &rest[close + 1..];
+            if tag.starts_with('/') {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+                continue;
+            }
+            let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap().to_string();
+            match depth {
+                1 => found.push((name, Vec::new())),
+                2 => found.last_mut().unwrap().1.push(name),
+                _ => {}
+            }
+            if !tag.ends_with('/') {
+                depth += 1;
+            }
+        }
+        found.retain(|(name, _)| matches!(name.as_str(), "hp:rect" | "hp:pic" | "hp:container" | "hp:line" | "hp:ellipse"));
+        found
+    }
+
+    /// Hangul 2024 (12-14) writes a group's children in HWPX without `hp:sz`, `hp:pos`,
+    /// `hp:outMargin` and `hp:shapeComment` (only the group has them); Jueony now writes the
+    /// children the same way, and reads both.
+    #[test]
+    fn hwpx_group_children_are_written_as_hangul_writes_them() {
+        let mut document = open_document(SOURCE).unwrap();
+        let before = drawn(&document);
+        let chosen = objects(&document);
+        document.group_body_objects(&chosen).unwrap();
+        let ours = document.encode(DocumentFormat::Hwpx).unwrap();
+        let mine = container_children(&ours);
+        let theirs = container_children(HANGUL_GROUPED_HWPX);
+        assert_eq!(mine.len(), 3, "{mine:?}");
+        for ((name, tags), (hangul_name, hangul_tags)) in mine.iter().zip(&theirs) {
+            assert_eq!(name, hangul_name);
+            for dropped in ["hp:sz", "hp:pos", "hp:outMargin", "hp:shapeComment", "hp:caption"] {
+                assert!(!tags.iter().any(|tag| tag == dropped), "{name} keeps {dropped}: {tags:?}");
+            }
+            // Hangul writes a picture's `hc:img` before `hp:imgRect` in and out of groups alike;
+            // the engine after `hp:imgDim`, which Hangul reads the same.
+            let without_img = |tags: &[String]| tags.iter().filter(|tag| *tag != "hc:img").cloned().collect::<Vec<_>>();
+            assert_eq!(without_img(tags), without_img(hangul_tags), "{name}");
+        }
+        let reopened = open_document(&ours).unwrap();
+        assert_same_places(&drawn(&reopened), &before, "reopened");
+        // Ungrouped again, the objects take new objects' descriptions, as in Hangul.
+        let mut reopened = reopened;
+        let (_, children) = reopened.ungroup_body_object(objects(&reopened)[0]).unwrap();
+        assert_same_places(&drawn(&reopened), &before, "ungrouped");
+        let hangul = open_document(HANGUL_UNGROUPED_HWPX).unwrap();
+        let descriptions = |document: &crate::Document, at: &[BodyObjectAddress]| {
+            let mut found: Vec<String> = at.iter().map(|at| match control(document, *at) {
+                Control::Shape(shape) => shape.common().description.clone(),
+                Control::Picture(picture) => picture.common.description.clone(),
+                other => panic!("{other:?}"),
+            }).collect();
+            found.sort();
+            found
+        };
+        assert_eq!(descriptions(&reopened, &children), descriptions(&hangul, &objects(&hangul)));
+    }
+
+    /// Two 8504 x 5669 rectangles, each placed by its JSON properties.
+    fn two_rectangles(places: [&str; 2]) -> crate::Document {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: BODY, bytes: 0..0 }, replacement: "본문" }).unwrap();
+        let end = TextPosition { paragraph: BODY, byte: "본문".len() };
+        for _ in 0..2 {
+            document.apply(DocumentEdit::InsertShape { at: end, kind: 1, size: (PageLength(8504), PageLength(5669)), offset: (PageLength(5669), PageLength(8504)), text: "" }).unwrap();
+        }
+        for (at, place) in objects(&document).iter().zip(places) {
+            document.inner.core.set_shape_properties_native(0, 0, at.control, &format!("{{{place}}}")).unwrap();
+        }
+        document
+    }
+
+    /// Hangul 2024 (12-14), grouping two rectangles in a private instance with 개체 선택: on each
+    /// axis the group keeps the objects' reference (기준 위치) when they share it and is placed
+    /// from the paper otherwise, and keeps their alignment when they share it and is placed from
+    /// the left otherwise; the offset is the union's edge in that frame.
+    #[test]
+    fn the_group_takes_the_paper_and_left_where_the_objects_differ() {
+        const PAGE: &str = r#""horzRelTo":"Page","vertRelTo":"Page""#;
+        const PAPER: &str = r#""horzRelTo":"Paper","vertRelTo":"Paper""#;
+        let place = |offsets: (u32, u32), extra: &str, base: &str| format!(r#"{base},"horzOffset":{},"vertOffset":{}{extra}"#, offsets.0, offsets.1);
+        // (case, two rectangles, the group Hangul made: references, alignments, offsets, size)
+        let cases: [(&str, [String; 2], (HorzRelTo, VertRelTo, HorzAlign, i32, i32, u32, u32)); 5] = [
+            ("pages", [place((5669, 8504), "", PAGE), place((20000, 14000), "", PAGE)],
+                (HorzRelTo::Page, VertRelTo::Page, HorzAlign::Left, 5669, 8504, 22835, 11165)),
+            ("page and paper", [place((5669, 8504), "", PAGE), place((25000, 30000), "", PAPER)],
+                (HorzRelTo::Paper, VertRelTo::Paper, HorzAlign::Left, 14173, 18424, 19331, 17245)),
+            ("page and paper, right", [place((5669, 8504), r#","horzAlign":"Right""#, PAGE), place((25000, 30000), r#","horzAlign":"Right""#, PAPER)],
+                (HorzRelTo::Paper, VertRelTo::Paper, HorzAlign::Right, 14173, 18424, 19331, 17245)),
+            ("right and left", [place((5669, 8504), r#","horzAlign":"Right""#, PAPER), place((20000, 14000), "", PAPER)],
+                (HorzRelTo::Paper, VertRelTo::Paper, HorzAlign::Left, 20000, 8504, 33859, 11165)),
+            ("same across, other down", [
+                    r#""horzRelTo":"Page","vertRelTo":"Paper","horzOffset":5669,"vertOffset":8504"#.to_string(),
+                    r#""horzRelTo":"Page","vertRelTo":"Para","horzOffset":20000,"vertOffset":14000"#.to_string()],
+                (HorzRelTo::Page, VertRelTo::Paper, HorzAlign::Left, 5669, 8504, 22835, 21085)),
+        ];
+        for (label, places, want) in cases {
+            let mut document = two_rectangles([places[0].as_str(), places[1].as_str()]);
+            let before = drawn(&document);
+            let (_, at) = document.group_body_objects(&objects(&document)).unwrap();
+            let c = &group(&document, at).common;
+            assert_eq!((c.horz_rel_to, c.vert_rel_to, c.horz_align, c.vert_align), (want.0, want.1, want.2, VertAlign::Top), "{label}");
+            for (got, hangul) in [(c.horizontal_offset as i32, want.3), (c.vertical_offset as i32, want.4), (c.width as i32, want.5 as i32), (c.height as i32, want.6 as i32)] {
+                assert!((got - hangul).abs() <= 2, "{label}: {got} against Hangul's {hangul}");
+            }
+            assert_same_places(&drawn(&document), &before, label);
+            for format in FORMATS {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_same_places(&drawn(&reopened), &before, &format!("{label} {format:?}"));
+            }
+            document.ungroup_body_object(at).unwrap();
+            assert_same_places(&drawn(&document), &before, &format!("{label} ungrouped"));
+        }
+    }
+
+    /// Objects with other references (a right-aligned rectangle from the paper and a picture
+    /// from the paragraph) group and ungroup without moving.
     #[test]
     fn objects_with_other_references_and_alignment_keep_their_places() {
         let mut document = source(r#"{"treatAsChar":false,"horzRelTo":"Para","vertRelTo":"Para","horzOffset":3000,"vertOffset":12000,"textWrap":"InFrontOfText"}"#);
@@ -402,7 +644,11 @@ mod tests {
         let picture = all[2];
         let (_, at) = document.group_body_objects(&[first, picture]).unwrap();
         assert_same_places(&drawn(&document), &before, "grouped");
-        assert_eq!(group(&document, at).common.horz_align, HorzAlign::Right);
+        // The rectangle is placed from the paper and the picture from the paragraph, so the
+        // group is placed from the paper's left top, as Hangul does.
+        let common = &group(&document, at).common;
+        assert_eq!((common.horz_rel_to, common.vert_rel_to), (HorzRelTo::Paper, VertRelTo::Paper));
+        assert_eq!((common.horz_align, common.vert_align), (HorzAlign::Left, VertAlign::Top));
         for format in FORMATS {
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
             assert_same_places(&drawn(&reopened), &before, &format!("{format:?}"));

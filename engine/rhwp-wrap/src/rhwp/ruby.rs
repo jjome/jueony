@@ -11,7 +11,7 @@ use ::rhwp::model::paragraph::Paragraph;
 use ::rhwp::DocumentCore;
 
 use super::{body_paragraph, typable_paragraph, EngineDocument};
-use crate::{AppliedEdit, BodyParagraph, BodyRuby, EditDocumentError, TextPosition, TextRange};
+use crate::{AppliedEdit, BodyParagraph, BodyRuby, CellParagraph, CellRuby, CellTextPosition, CellTextRange, EditDocumentError, TableAddress, TextPosition, TextRange};
 
 /// The 덧말 controls at text scalar `scalar` of `paragraph`, in control order. Their slots come
 /// before the character at `scalar`, so the core puts text typed at `scalar` after them.
@@ -49,7 +49,7 @@ const CENTER: u8 = 3;
 
 /// The 덧말 Hangul's dialog makes for `main` and `ruby`; None when either is blank or holds a
 /// control character.
-fn new_ruby(main: &str, ruby: &str, below: bool) -> Option<Ruby> {
+fn new_ruby(main: &str, ruby: &str, below: bool, style: u16) -> Option<Ruby> {
     let usable = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
     (usable(main) && usable(ruby)).then(|| Ruby {
         main_text: main.to_owned(),
@@ -58,12 +58,40 @@ fn new_ruby(main: &str, ruby: &str, below: bool) -> Option<Ruby> {
         align: CENTER,
         sz_ratio: 0,
         option: 0,
-        style_id_ref: 0,
+        style_id_ref: style,
     })
+}
+
+/// 고치기 keeps what the dialog does not show (정렬, 크기 비율, 옵션); true when nothing the
+/// dialog shows changed either.
+fn keep_hidden_settings(old: &Ruby, control: &mut Ruby) -> bool {
+    control.align = old.align;
+    control.sz_ratio = old.sz_ratio;
+    control.option = old.option;
+    old.main_text == control.main_text && old.ruby_text == control.ruby_text && old.pos_type == control.pos_type
+        && old.style_id_ref == control.style_id_ref
 }
 
 fn byte_at(text: &str, scalar: usize) -> usize {
     text.char_indices().nth(scalar).map_or(text.len(), |(byte, _)| byte)
+}
+
+/// A paragraph of a body table's cell where 덧말 넣기 works: an unmerged, unprotected,
+/// horizontal cell whose paragraph holds only text and 덧말. Gives the cell's index.
+fn ruby_cell_paragraph(core: &DocumentCore, target: CellParagraph) -> Result<(usize, &Paragraph), EditDocumentError> {
+    let table = super::body_table(core, target.table).ok_or(EditDocumentError::ParagraphNotFound)?;
+    if table.common.locked {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let (index, cell) = super::unmerged_cell(table, target.row, target.column)?;
+    let paragraph = cell.paragraphs.get(target.paragraph).ok_or(EditDocumentError::ParagraphNotFound)?;
+    let plain = paragraph.controls.is_empty() || super::sources::supports_ruby_cell_paragraph(paragraph);
+    if !super::sources::supports_cell_source(cell) || !plain || !paragraph.field_ranges.is_empty()
+        || super::has_unmapped_annotations(paragraph)
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok((index, paragraph))
 }
 
 impl EngineDocument {
@@ -75,6 +103,7 @@ impl EngineDocument {
                 main: ruby.main_text.clone(),
                 ruby: ruby.ruby_text.clone(),
                 below: ruby.pos_type == 1,
+                style: ruby.style_id_ref,
             }),
             _ => None,
         }).collect()
@@ -90,8 +119,16 @@ impl EngineDocument {
             .ok_or(EditDocumentError::InvalidRange)
     }
 
-    pub(super) fn insert_ruby(&mut self, range: TextRange, main: &str, ruby: &str, below: bool) -> Result<AppliedEdit, EditDocumentError> {
-        let control = new_ruby(main, ruby, below).ok_or(EditDocumentError::InvalidRange)?;
+    /// The 덧말 the dialog describes, refused when `style` names no style of the document.
+    fn dialog_ruby(&self, main: &str, ruby: &str, below: bool, style: u16) -> Result<Ruby, EditDocumentError> {
+        if usize::from(style) >= self.core.document().doc_info.styles.len().max(1) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        new_ruby(main, ruby, below, style).ok_or(EditDocumentError::InvalidRange)
+    }
+
+    pub(super) fn insert_ruby(&mut self, range: TextRange, main: &str, ruby: &str, below: bool, style: u16) -> Result<AppliedEdit, EditDocumentError> {
+        let control = self.dialog_ruby(main, ruby, below, style)?;
         let target = range.paragraph;
         let paragraph = typable_paragraph(&self.core, target, &range.bytes)?;
         if range.bytes.start > range.bytes.end {
@@ -118,17 +155,12 @@ impl EngineDocument {
         })
     }
 
-    pub(super) fn edit_ruby(&mut self, at: TextPosition, main: &str, ruby: &str, below: bool) -> Result<AppliedEdit, EditDocumentError> {
-        let mut control = new_ruby(main, ruby, below).ok_or(EditDocumentError::InvalidRange)?;
+    pub(super) fn edit_ruby(&mut self, at: TextPosition, main: &str, ruby: &str, below: bool, style: u16) -> Result<AppliedEdit, EditDocumentError> {
+        let mut control = self.dialog_ruby(main, ruby, below, style)?;
         let (index, scalar) = self.ruby_at(at)?;
         let target = at.paragraph;
         if let Some(Control::Ruby(old)) = body_paragraph(&self.core, target).and_then(|paragraph| paragraph.controls.get(index)) {
-            // 고치기 keeps what the dialog does not show.
-            control.align = old.align;
-            control.sz_ratio = old.sz_ratio;
-            control.option = old.option;
-            control.style_id_ref = old.style_id_ref;
-            if old.main_text == control.main_text && old.ruby_text == control.ruby_text && old.pos_type == control.pos_type {
+            if keep_hidden_settings(old, &mut control) {
                 return Ok(AppliedEdit { changed: false, affected_from: target, insertion_end: Some(at) });
             }
         }
@@ -208,6 +240,115 @@ impl EngineDocument {
         });
         self.core.discard_snapshot_native(snapshot);
         result
+    }
+
+    pub(crate) fn cell_rubies(&self, target: CellParagraph) -> Vec<CellRuby> {
+        let Some(table) = super::body_table(&self.core, target.table) else { return Vec::new() };
+        let Ok((_, cell)) = super::unmerged_cell(table, target.row, target.column) else { return Vec::new() };
+        let Some(paragraph) = cell.paragraphs.get(target.paragraph) else { return Vec::new() };
+        paragraph.controls.iter().zip(paragraph.control_text_positions()).filter_map(|(control, position)| match control {
+            Control::Ruby(ruby) => Some(CellRuby {
+                at: CellTextPosition { paragraph: target, byte: byte_at(&paragraph.text, position) },
+                main: ruby.main_text.clone(),
+                ruby: ruby.ruby_text.clone(),
+                below: ruby.pos_type == 1,
+                style: ruby.style_id_ref,
+            }),
+            _ => None,
+        }).collect()
+    }
+
+    /// The cell index, control index and text scalar of the first 덧말 at the cell caret `at`.
+    fn cell_ruby_at(&self, at: CellTextPosition) -> Result<(usize, usize, usize, Ruby), EditDocumentError> {
+        let (cell, paragraph) = ruby_cell_paragraph(&self.core, at.paragraph)?;
+        let scalar = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        paragraph.controls.iter().zip(paragraph.control_text_positions()).enumerate()
+            .find_map(|(index, (control, position))| match control {
+                Control::Ruby(ruby) if position == scalar => Some((cell, index, scalar, ruby.clone())),
+                _ => None,
+            })
+            .ok_or(EditDocumentError::InvalidRange)
+    }
+
+    /// 덧말 넣기 in a cell (Hangul 2024, 12-14: a 덧말 put in a cell is stored and drawn as in the
+    /// body, and its line grows the same way). The selection in `range` becomes the 덧말.
+    pub(crate) fn insert_cell_ruby(
+        &mut self, range: CellTextRange, main: &str, ruby: &str, below: bool, style: u16,
+    ) -> Result<CellTextPosition, EditDocumentError> {
+        let control = self.dialog_ruby(main, ruby, below, style)?;
+        let target = range.paragraph;
+        let (cell, paragraph) = ruby_cell_paragraph(&self.core, target)?;
+        if range.bytes.start > range.bytes.end {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let start = paragraph.text.get(..range.bytes.start).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        let count = paragraph.text.get(range.bytes.clone()).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        if paragraph.control_text_positions().iter().any(|&slot| start < slot && slot < start + count) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let expected = {
+            let mut text = paragraph.text.clone();
+            text.replace_range(range.bytes.clone(), "");
+            text
+        };
+        let before = self.cell_rubies(target).len();
+        let TableAddress { anchor, control: table } = target.table;
+        self.atomic_edit(|core| {
+            let failed = |_| EditDocumentError::EditFailed;
+            if count > 0 {
+                core.delete_text_in_cell_native(anchor.section, anchor.paragraph, table, cell, target.paragraph, start, count).map_err(failed)?;
+            }
+            core.insert_ruby_in_cell_native(anchor.section, anchor.paragraph, table, cell, target.paragraph, start, control).map_err(failed)?;
+            Ok(())
+        })?;
+        let text = ruby_cell_paragraph(&self.core, target).map(|(_, paragraph)| paragraph.text.clone());
+        if self.cell_rubies(target).len() != before + 1 || text.ok() != Some(expected) {
+            return Err(EditDocumentError::EditFailed);
+        }
+        Ok(CellTextPosition { paragraph: target, byte: range.bytes.start })
+    }
+
+    pub(crate) fn edit_cell_ruby(
+        &mut self, at: CellTextPosition, main: &str, ruby: &str, below: bool, style: u16,
+    ) -> Result<CellTextPosition, EditDocumentError> {
+        let mut control = self.dialog_ruby(main, ruby, below, style)?;
+        let (cell, index, _, old) = self.cell_ruby_at(at)?;
+        if keep_hidden_settings(&old, &mut control) {
+            return Ok(at);
+        }
+        let TableAddress { anchor, control: table } = at.paragraph.table;
+        self.atomic_edit(|core| {
+            core.set_ruby_in_cell_native(anchor.section, anchor.paragraph, table, cell, at.paragraph.paragraph, index, control)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })?;
+        Ok(at)
+    }
+
+    /// 덧말 지우기 in a cell: the 덧말 goes and its 본말 stays as text, the caret after it.
+    pub(crate) fn remove_cell_ruby(&mut self, at: CellTextPosition) -> Result<CellTextPosition, EditDocumentError> {
+        let (cell, index, scalar, old) = self.cell_ruby_at(at)?;
+        let TableAddress { anchor, control: table } = at.paragraph.table;
+        let row = at.paragraph.paragraph;
+        self.atomic_edit(|core| {
+            let failed = |_| EditDocumentError::EditFailed;
+            core.delete_ruby_in_cell_native(anchor.section, anchor.paragraph, table, cell, row, index).map_err(failed)?;
+            core.insert_text_in_cell_native(anchor.section, anchor.paragraph, table, cell, row, scalar, &old.main_text).map_err(failed)?;
+            Ok(())
+        })?;
+        Ok(CellTextPosition { paragraph: at.paragraph, byte: at.byte + old.main_text.len() })
+    }
+
+    /// 덧말을 지움 in a cell: the 덧말 goes with its 본말, the text stays as it was.
+    pub(crate) fn delete_cell_ruby(&mut self, at: CellTextPosition) -> Result<(), EditDocumentError> {
+        let (cell, index, _, _) = self.cell_ruby_at(at)?;
+        let text = ruby_cell_paragraph(&self.core, at.paragraph)?.1.text.clone();
+        let TableAddress { anchor, control: table } = at.paragraph.table;
+        self.atomic_edit(|core| {
+            core.delete_ruby_in_cell_native(anchor.section, anchor.paragraph, table, cell, at.paragraph.paragraph, index)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })?;
+        let kept = ruby_cell_paragraph(&self.core, at.paragraph).is_ok_and(|(_, paragraph)| paragraph.text == text);
+        kept.then_some(()).ok_or(EditDocumentError::EditFailed)
     }
 
     /// Where the caret is drawn on each side of the 덧말 at `at` (its 본말 box's left and right
@@ -318,7 +459,7 @@ mod tests {
         for bytes in [HWP, HWPX] {
             let document = open_document(bytes).unwrap();
             let rubies = |paragraph| document.body_rubies(body(paragraph));
-            assert_eq!(rubies(1), [BodyRuby { at: TextPosition { paragraph: body(1), byte: "앞".len() }, main: "가".into(), ruby: "가나".into(), below: false }]);
+            assert_eq!(rubies(1), [BodyRuby { at: TextPosition { paragraph: body(1), byte: "앞".len() }, main: "가".into(), ruby: "가나".into(), below: false, style: 0 }]);
             assert_eq!(rubies(7)[0].main, "漢字");
             assert!(rubies(7)[0].below);
             let paragraphs = &document.inner.core.document().sections[0].paragraphs;
@@ -401,11 +542,11 @@ mod tests {
         let at = |byte| TextPosition { paragraph, byte };
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
         let before = segs(&document, 0);
-        assert!(document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: " ", ruby: "한자", below: false }).is_err());
-        let applied = document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false }).unwrap();
+        assert!(document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: " ", ruby: "한자", below: false, style: 0 }).is_err());
+        let applied = document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false, style: 0 }).unwrap();
         assert_eq!(applied.insertion_end, Some(at(3)));
         assert_eq!(document.paragraph_text(paragraph).unwrap(), "앞뒤");
-        assert_eq!(document.body_rubies(paragraph), [BodyRuby { at: at(3), main: "漢字".into(), ruby: "한자".into(), below: false }]);
+        assert_eq!(document.body_rubies(paragraph), [BodyRuby { at: at(3), main: "漢字".into(), ruby: "한자".into(), below: false, style: 0 }]);
         // Hangul's line for 10pt 160%: 1000 high becomes 1500 with the baseline at 1350, spacing 900.
         assert_eq!(before, [(1000, 1000, 850, 600)]);
         assert_eq!(segs(&document, 0), [(1500, 1500, 1350, 900)]);
@@ -425,7 +566,7 @@ mod tests {
             assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "앞뒤다");
         }
         // Under it: 10pt grows to Hangul's 1408~1410 below the baseline rule.
-        document.apply(DocumentEdit::EditRuby { at: at(3), main: "漢字", ruby: "한자", below: true }).unwrap();
+        document.apply(DocumentEdit::EditRuby { at: at(3), main: "漢字", ruby: "한자", below: true, style: 0 }).unwrap();
         assert!(document.body_rubies(paragraph)[0].below);
         assert_eq!(segs(&document, 0), [(1410, 1410, 850, 846)]);
     }
@@ -436,12 +577,12 @@ mod tests {
         let paragraph = body(0);
         let at = |byte| TextPosition { paragraph, byte };
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "가漢字나" }).unwrap();
-        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..9 }, main: "漢字", ruby: "한자", below: false }).unwrap();
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..9 }, main: "漢字", ruby: "한자", below: false, style: 0 }).unwrap();
         assert_eq!(document.paragraph_text(paragraph).unwrap(), "가나");
         assert_eq!(document.body_rubies(paragraph)[0].at, at(3));
         // An edit over the 덧말 itself is refused; next to it, it is not.
         assert!(document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..6 }, replacement: "" }).is_err());
-        document.apply(DocumentEdit::EditRuby { at: at(3), main: "漢子", ruby: "한자", below: false }).unwrap();
+        document.apply(DocumentEdit::EditRuby { at: at(3), main: "漢子", ruby: "한자", below: false, style: 0 }).unwrap();
         assert_eq!(document.body_rubies(paragraph)[0].main, "漢子");
         // Enter after 가 takes the 덧말 to the new line with 나; joining brings it back.
         document.apply(DocumentEdit::SplitParagraph { at: at(3) }).unwrap();
@@ -462,7 +603,7 @@ mod tests {
     fn a_ruby_alone_in_its_paragraph_is_drawn() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let paragraph = body(0);
-        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 0..0 }, main: "본말", ruby: "덧말", below: false }).unwrap();
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 0..0 }, main: "본말", ruby: "덧말", below: false, style: 0 }).unwrap();
         assert_eq!(segs(&document, 0), [(1500, 1500, 1350, 900)]);
         let runs = page_runs(&document);
         let main = find(&runs, "본말", 0);
@@ -478,7 +619,7 @@ mod tests {
         assert!(find(&runs, "다", 0).1 > find(&runs, "본말", 0).1 + 20.0, "{runs:#?}");
         let mut text_after = new_document(NewDocument::default()).unwrap();
         text_after.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞" }).unwrap();
-        text_after.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "본말", ruby: "덧말", below: false }).unwrap();
+        text_after.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "본말", ruby: "덧말", below: false, style: 0 }).unwrap();
         text_after.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 3..3 }, replacement: "뒤" }).unwrap();
         assert_eq!(text_after.body_rubies(paragraph)[0].at.byte, 3);
         let runs = page_runs(&text_after);
@@ -495,7 +636,7 @@ mod tests {
         let at = |byte| TextPosition { paragraph, byte };
         let rubies = |document: &crate::Document| document.body_rubies(paragraph).iter().map(|ruby| ruby.at.byte).collect::<Vec<_>>();
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
-        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false }).unwrap();
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false, style: 0 }).unwrap();
         let main_before = find(&page_runs(&document), "漢字", 0).1;
         assert!(document.apply(DocumentEdit::TypeBeforeRuby { at: at(0), text: "X" }).is_err());
         assert!(document.apply(DocumentEdit::TypeBeforeRuby { at: at(3), text: "" }).is_err());
@@ -524,14 +665,14 @@ mod tests {
         }
         // A 덧말 opening or ending its paragraph.
         let mut alone = new_document(NewDocument::default()).unwrap();
-        alone.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 0..0 }, main: "字", ruby: "자", below: false }).unwrap();
+        alone.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 0..0 }, main: "字", ruby: "자", below: false, style: 0 }).unwrap();
         alone.apply(DocumentEdit::TypeBeforeRuby { at: at(0), text: "Z" }).unwrap();
         assert_eq!((alone.paragraph_text(paragraph).unwrap(), rubies(&alone)), ("Z", vec![1]));
         alone.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 1..1 }, replacement: "끝" }).unwrap();
         assert_eq!((alone.paragraph_text(paragraph).unwrap(), rubies(&alone)), ("Z끝", vec![1]));
         let mut last = new_document(NewDocument::default()).unwrap();
         last.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞" }).unwrap();
-        last.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "甲", ruby: "갑", below: false }).unwrap();
+        last.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "甲", ruby: "갑", below: false, style: 0 }).unwrap();
         last.apply(DocumentEdit::TypeBeforeRuby { at: at(3), text: "W" }).unwrap();
         assert_eq!((last.paragraph_text(paragraph).unwrap(), rubies(&last)), ("앞W", vec![4]));
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
@@ -548,7 +689,7 @@ mod tests {
         let paragraph = body(0);
         let at = |byte| TextPosition { paragraph, byte };
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
-        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false }).unwrap();
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false, style: 0 }).unwrap();
         // The caret on each side of it: its 본말 box's edges, the engine's own caret on one of them.
         let caret = document.caret_rect(at(3)).unwrap();
         let (before, after) = document.ruby_caret_sides(at(3)).expect("both sides");
@@ -569,6 +710,172 @@ mod tests {
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
             assert!(reopened.body_rubies(paragraph).is_empty(), "{format:?}");
             assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "앞뒤", "{format:?}");
+        }
+    }
+
+    const STYLE_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-ruby-style-cell.hwp");
+    const STYLE_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-ruby-style-cell.hwpx");
+
+    /// The fixture's 2×2 table (body paragraph 12) and one of its cells' first paragraph.
+    fn fixture_cell(document: &crate::Document, row: u16, column: u16) -> crate::CellParagraph {
+        let anchor = body(12);
+        let control = document.inner.core.document().sections[0].paragraphs[12].controls.iter()
+            .position(|control| matches!(control, Control::Table(_))).expect("the fixture's table");
+        crate::CellParagraph { table: crate::TableAddress { anchor, control }, row, column, paragraph: 0 }
+    }
+
+    fn cell_segs(document: &crate::Document, cell: crate::CellParagraph) -> Vec<(i32, i32, i32, i32)> {
+        let paragraph = &document.inner.core.document().sections[0].paragraphs[cell.table.anchor.paragraph];
+        let Control::Table(table) = &paragraph.controls[cell.table.control] else { panic!("no table") };
+        let index = table.cell_index_at(cell.row, cell.column).unwrap();
+        table.cells[index].paragraphs[cell.paragraph].line_segs.iter()
+            .map(|seg| (seg.line_height.max(seg.text_height), seg.text_height, seg.baseline_distance, seg.line_spacing)).collect()
+    }
+
+    /// Hangul 2024 (12-14, a private COM instance, `DutmalChars` with `StyleNo` and in a table
+    /// made by `TableCreate`): the chosen style is stored as `styleIDRef` (its index in the style
+    /// list), and 덧말 go into cells as into the body.
+    #[test]
+    fn hanguls_ruby_styles_and_cell_rubies_read_and_save_in_both_formats() {
+        for bytes in [STYLE_HWP, STYLE_HWPX] {
+            let document = open_document(bytes).unwrap();
+            let styles: Vec<u16> = (1..=9).map(|paragraph| document.body_rubies(body(paragraph))[0].style).collect();
+            assert_eq!(styles, [0, 1, 2, 12, 13, 14, 16, 17, 21]);
+            assert_eq!(document.body_rubies(body(10)).iter().map(|ruby| ruby.style).collect::<Vec<_>>(), [0, 17]);
+            let first = fixture_cell(&document, 0, 0);
+            assert_eq!(document.cell_rubies(first), [crate::CellRuby {
+                at: crate::CellTextPosition { paragraph: first, byte: "칸앞".len() },
+                main: "漢字".into(), ruby: "한자".into(), below: false, style: 0,
+            }]);
+            let second = document.cell_rubies(fixture_cell(&document, 0, 1));
+            assert_eq!((second[0].below, second[0].style, second[0].at.byte), (true, 17, "칸".len()));
+            assert_eq!(document.cell_rubies(fixture_cell(&document, 1, 1))[0].main, "本");
+            assert!(document.cell_rubies(fixture_cell(&document, 1, 0)).is_empty());
+            // Typing goes on around a 덧말 in a cell, as in the body.
+            assert_eq!(document.cell_paragraph_text(first).unwrap(), "칸앞칸뒤");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let saved = document.encode(format).unwrap();
+                let reopened = open_document(&saved).unwrap();
+                for paragraph in 1..=11 {
+                    assert_eq!(reopened.body_rubies(body(paragraph)), document.body_rubies(body(paragraph)), "{format:?} {paragraph}");
+                }
+                for (row, column) in [(0, 0), (0, 1), (1, 1)] {
+                    let cell = fixture_cell(&document, row, column);
+                    assert_eq!(reopened.cell_rubies(cell), document.cell_rubies(cell), "{format:?} {row},{column}");
+                }
+                if format == DocumentFormat::Hwpx {
+                    let section = ::rhwp::parser::hwpx::reader::HwpxReader::open(&saved).unwrap().read_file("Contents/section0.xml").unwrap();
+                    assert!(section.contains(r#"<hp:dutmal posType="BOTTOM" szRatio="0" option="0" styleIDRef="17" align="CENTER"><hp:mainText>漢字</hp:mainText>"#), "{section}");
+                }
+            }
+        }
+    }
+
+    /// Hangul draws every 덧말 of the fixture with its 본말's character shape whatever style it
+    /// names (300 dpi page image: the 덧말 over 앞가나뒤 with style 0, 1, 2, 12, 13, 14, 16, 17
+    /// and 21 are the same pixels; 18 차례 제목, blue 16pt 돋움, still draws black). The 덧말 in the
+    /// red 15pt bold line is red and bold. In a cell the line grows as in the body.
+    #[test]
+    fn a_rubys_style_does_not_change_how_it_is_drawn_and_cells_draw_it() {
+        let document = open_document(STYLE_HWPX).unwrap();
+        let runs = page_runs(&document);
+        let tree = document.inner.core.build_page_render_tree(0).unwrap();
+        let mut styled = Vec::new();
+        fn collect(node: &RenderNode, out: &mut Vec<(String, String, f64, u32, bool)>) {
+            if let RenderNodeType::TextRun(run) = &node.node_type {
+                if run.text == "덧말글" {
+                    out.push((run.text.clone(), run.style.font_family.clone(), run.style.font_size, run.style.color, run.style.bold));
+                }
+            }
+            for child in &node.children {
+                collect(child, out);
+            }
+        }
+        collect(&tree.root, &mut styled);
+        assert_eq!(styled.len(), 12, "{styled:#?}");
+        for run in &styled[1..9] {
+            assert_eq!((&run.1, run.2, run.3, run.4), (&styled[0].1, styled[0].2, styled[0].3, styled[0].4), "{styled:#?}");
+        }
+        // 빨가나강가나끝: both 덧말 (style 0 and 17) are red, bold and half of 15pt.
+        for run in &styled[9..11] {
+            assert!(run.4 && run.3 != styled[0].3, "{run:?}");
+            near(run.2, 1500.0 / 75.0 / 2.0, 0.01, "덧말 of 15pt");
+        }
+        // The cell 덧말 sits over its 본말 at half size.
+        let main = find(&runs, "漢字", 0);
+        let ruby = find(&runs, "한자", 0);
+        near(ruby.3, main.3 / 2.0, 0.01, "cell 덧말 size");
+        assert!(ruby.2 < main.2 - 5.0, "{ruby:?} {main:?}");
+    }
+
+    #[test]
+    fn a_ruby_goes_into_a_cell_with_its_style_and_comes_out_again() {
+        let mut document = open_document(STYLE_HWPX).unwrap();
+        let cell = fixture_cell(&document, 1, 0);
+        let at = |byte| crate::CellTextPosition { paragraph: cell, byte };
+        let range = |bytes| crate::CellTextRange { paragraph: cell, bytes };
+        assert_eq!(cell_segs(&document, cell), [(1000, 1000, 850, 600)]);
+        document.replace_cell_text(range(0..0), "앞뒤").unwrap();
+        // A style the document lacks is refused; 18 is 차례 제목.
+        assert!(document.insert_cell_ruby(range(3..3), "漢字", "한자", false, 99).is_err());
+        assert_eq!(document.insert_cell_ruby(range(3..3), "漢字", "한자", false, 18).unwrap(), at(3));
+        assert_eq!(document.cell_paragraph_text(cell).unwrap(), "앞뒤");
+        assert_eq!(document.cell_rubies(cell), [crate::CellRuby { at: at(3), main: "漢字".into(), ruby: "한자".into(), below: false, style: 18 }]);
+        // Hangul's cell line with a 덧말 over it: 1500 high, baseline 1350, spacing 900.
+        assert_eq!(cell_segs(&document, cell), [(1500, 1500, 1350, 900)]);
+        // The caret still works in the cell, and typing goes on after the 덧말.
+        let before = document.cell_caret_rect(at(3)).unwrap();
+        document.replace_cell_text(range(6..6), "다").unwrap();
+        assert_eq!(document.cell_paragraph_text(cell).unwrap(), "앞뒤다");
+        let end = document.cell_caret_rect(at("앞뒤다".len())).unwrap();
+        assert!(end.x > before.x + 20.0, "{before:?} {end:?}");
+        // An edit over the 덧말 itself is refused.
+        assert!(document.replace_cell_text(range(0..6), "").is_err());
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.cell_rubies(cell), document.cell_rubies(cell), "{format:?}");
+            assert_eq!(reopened.cell_paragraph_text(cell).unwrap(), "앞뒤다", "{format:?}");
+        }
+        // 고치기 under it: Hangul's 1408~1410 line.
+        document.change_cell_ruby(at(3), Some(("漢字", "한자", true, 0))).unwrap();
+        assert_eq!((document.cell_rubies(cell)[0].below, document.cell_rubies(cell)[0].style), (true, 0));
+        assert_eq!(cell_segs(&document, cell), [(1410, 1410, 850, 846)]);
+        assert!(document.change_cell_ruby(at(0), Some(("漢字", "한자", true, 0))).is_err());
+        // 덧말 지우기 keeps the 본말 as text, the caret after it.
+        assert_eq!(document.change_cell_ruby(at(3), None).unwrap(), at(9));
+        assert_eq!(document.cell_paragraph_text(cell).unwrap(), "앞漢字뒤다");
+        assert!(document.cell_rubies(cell).is_empty());
+        assert_eq!(cell_segs(&document, cell), [(1000, 1000, 850, 600)]);
+        // A selection becomes the 덧말; 덧말을 지움 takes the 본말 with it.
+        document.insert_cell_ruby(range(3..9), "漢字", "한자", false, 0).unwrap();
+        assert_eq!(document.cell_paragraph_text(cell).unwrap(), "앞뒤다");
+        assert!(document.delete_cell_ruby(at(0)).is_err());
+        document.delete_cell_ruby(at(3)).unwrap();
+        assert_eq!(document.cell_paragraph_text(cell).unwrap(), "앞뒤다");
+        assert!(document.cell_rubies(cell).is_empty());
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.cell_rubies(cell).is_empty(), "{format:?}");
+            assert_eq!(reopened.cell_paragraph_text(cell).unwrap(), "앞뒤다", "{format:?}");
+        }
+    }
+
+    #[test]
+    fn the_dialogs_style_is_stored_and_kept_by_edits() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = body(0);
+        let at = |byte| TextPosition { paragraph, byte };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
+        assert!(document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false, style: 999 }).is_err());
+        document.apply(DocumentEdit::InsertRuby { range: TextRange { paragraph, bytes: 3..3 }, main: "漢字", ruby: "한자", below: false, style: 2 }).unwrap();
+        assert_eq!(document.body_rubies(paragraph)[0].style, 2);
+        // Only the style changing is still a change.
+        let applied = document.apply(DocumentEdit::EditRuby { at: at(3), main: "漢字", ruby: "한자", below: false, style: 1 }).unwrap();
+        assert!(applied.changed);
+        assert_eq!(document.body_rubies(paragraph)[0].style, 1);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_rubies(paragraph), document.body_rubies(paragraph), "{format:?}");
         }
     }
 }

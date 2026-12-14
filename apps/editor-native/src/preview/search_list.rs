@@ -1106,8 +1106,18 @@ impl Preview {
 
     /// 덧말 넣기: `ruby` in place of the selection, or at the caret; the caret goes after it.
     pub(crate) fn insert_ruby(&mut self, ruby: &jueony_editor_native::BodyRuby) -> Result<(), DocumentError> {
-        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
+        if self.active_cell_view().is_some() {
             return Err(DocumentError::InvalidRange);
+        }
+        // Hangul 2024 puts 덧말 in table cells too (12-14): in place of the cell's block, or at
+        // its caret, which stays at the 덧말.
+        if let Some(cell) = self.cell_focus {
+            let bytes = self.active_selection()?.unwrap_or(cell.caret.byte..cell.caret.byte);
+            let range = jueony_editor_native::CellTextRange { paragraph: cell.caret.paragraph, bytes };
+            let (version, at) = self.editor.insert_cell_ruby(self.version, range, ruby)?;
+            self.cancel_pending_input();
+            self.publish_cell_caret(version, at);
+            return Ok(());
         }
         let version = self.text_snapshot()?.version;
         let paragraph = self.caret.paragraph;
@@ -1122,17 +1132,47 @@ impl Preview {
 
     /// The 덧말 at the body caret (Hangul's 덧말 고치기 takes the one right after the caret).
     pub(crate) fn ruby_at_caret(&self) -> Option<jueony_editor_native::BodyRuby> {
-        if self.cell_focus.is_some() || self.active_cell_view().is_some() || self.selected_bytes().ok().flatten().is_some_and(|bytes| !bytes.is_empty()) {
+        if self.active_cell_view().is_some() || self.active_selection().ok().flatten().is_some_and(|bytes| !bytes.is_empty()) {
             return None;
+        }
+        if let Some(cell) = self.cell_focus {
+            let rubies = self.editor.cell_rubies(self.version, cell.caret.paragraph).ok()?;
+            return rubies.into_iter().find(|(at, _)| at.byte == cell.caret.byte).map(|(_, ruby)| ruby);
         }
         let rubies = self.editor.body_rubies(self.version, self.caret.paragraph).ok()?;
         rubies.into_iter().find(|(at, _)| *at == self.caret).map(|(_, ruby)| ruby)
+    }
+
+    /// The block 덧말 넣기 offers as its 본말: the body selection, or the block in a cell.
+    pub(crate) fn ruby_main_text(&self) -> Option<String> {
+        let Some(cell) = self.cell_focus else { return self.selected_body_text() };
+        let bytes = self.active_selection().ok()??;
+        self.editor.cell_paragraph(self.version, cell.caret.paragraph).ok()?.get(bytes).map(str::to_owned)
+    }
+
+    /// 적용할 스타일 for 덧말 넣기: every style of the document, paragraph and character alike,
+    /// in ID order (Hangul stores the chosen one's ID).
+    pub(crate) fn ruby_styles(&self) -> Vec<(u16, String)> {
+        let mut styles: Vec<(u16, String)> = self.editor.paragraph_style_declarations(self.version).unwrap_or_default().into_iter()
+            .chain(self.editor.character_style_declarations(self.version).unwrap_or_default())
+            .map(|(id, name)| (u16::from(id), name))
+            .collect();
+        styles.sort_by_key(|(id, _)| *id);
+        styles.dedup_by_key(|(id, _)| *id);
+        styles
     }
 
     /// 덧말 고치기 (`Some`) or 덧말 지우기 (`None`) for the 덧말 at the caret.
     pub(crate) fn change_ruby(&mut self, ruby: Option<&jueony_editor_native::BodyRuby>) -> Result<(), DocumentError> {
         if self.ruby_at_caret().is_none() {
             return Err(DocumentError::InvalidRange);
+        }
+        if let Some(cell) = self.cell_focus {
+            let (version, at) = self.editor.change_cell_ruby(self.version, cell.caret, ruby)?;
+            self.cancel_pending_input();
+            // 고치기 leaves the caret at the 덧말; 지우기 after its 본말.
+            self.publish_cell_caret(version, if ruby.is_some() { cell.caret } else { at });
+            return Ok(());
         }
         let version = self.text_snapshot()?.version;
         let (updated, caret) = self.editor.change_ruby(version, self.caret, ruby)?;

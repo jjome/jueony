@@ -6,8 +6,53 @@ use super::Preview;
 use crate::selection::Direction;
 
 fn ruby(main: &str, text: &str, below: bool) -> BodyRuby {
-    BodyRuby { main: main.into(), ruby: text.into(), below }
+    BodyRuby { main: main.into(), ruby: text.into(), below, style: 0 }
 }
+
+/// Hangul 2024 (12-14, a private COM instance): 덧말 넣기 works in a table cell, and the dialog's
+/// 적용할 스타일 is stored with the 덧말 as its style ID.
+#[test]
+fn a_ruby_goes_into_a_table_cell_with_its_style_in_one_undo_step() {
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+    let cell = preview.cell_focus.expect("the caret is in the first cell").caret.paragraph;
+    for unit in "앞".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let styles = preview.ruby_styles();
+    assert_eq!(styles.first(), Some(&(0, "바탕글".to_owned())), "{styles:?}");
+    assert!(styles.windows(2).all(|pair| pair[0].0 < pair[1].0), "{styles:?}");
+    let styled = BodyRuby { style: 1, ..ruby("漢字", "한자", false) };
+    preview.insert_ruby(&styled).unwrap();
+    let at = preview.cell_focus.expect("the caret stays in the cell").caret;
+    assert_eq!(at, jueony_editor_native::CellTextPosition { paragraph: cell, byte: "앞".len() });
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell).unwrap(), [(at, styled.clone())]);
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞"));
+    assert_eq!(preview.ruby_at_caret(), Some(styled.clone()));
+    // The cell caret has no side of its own: it is drawn before the 덧말, and typing there goes
+    // before it, the caret staying in front of it.
+    preview.committed_unit(u16::from(b'X'));
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞X"));
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell).unwrap()[0].0.byte, "앞X".len());
+    assert_eq!(preview.cell_focus.unwrap().caret.byte, "앞X".len());
+    assert_eq!(preview.ruby_at_caret(), Some(styled.clone()));
+    // 고치기 moves it under its 본말; 지우기 leaves the 본말 as text after the caret.
+    preview.change_ruby(Some(&BodyRuby { below: true, ..styled.clone() })).unwrap();
+    assert!(preview.ruby_at_caret().unwrap().below);
+    preview.change_ruby(None).unwrap();
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞X漢字"));
+    assert!(preview.editor.cell_rubies(preview.version, cell).unwrap().is_empty());
+    // Each was one undo step.
+    preview.restore_history(false);
+    assert!(preview.editor.cell_rubies(preview.version, cell).unwrap()[0].1.below);
+    preview.restore_history(false);
+    preview.restore_history(false);
+    preview.restore_history(false);
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞"));
+    assert!(preview.editor.cell_rubies(preview.version, cell).unwrap().is_empty());
+}
+
 
 #[test]
 fn a_selection_becomes_a_ruby_and_one_undo_takes_it_back() {

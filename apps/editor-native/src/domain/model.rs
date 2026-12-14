@@ -83,12 +83,14 @@ pub struct NoteShape {
 }
 
 /// 덧말 (Hangul's 덧말 넣기): the 본말 drawn in the line and the small 덧말 over it, or under
-/// it when `below`.
+/// it when `below`. `style` is the dialog's 적용할 스타일 (a style ID, 0 바탕글); Hangul 2024
+/// stores it but draws the 덧말 with its 본말's character shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyRuby {
     pub main: String,
     pub ruby: String,
     pub below: bool,
+    pub style: u16,
 }
 
 /// The kinds Hangul's 고치기 (Ctrl+N,K) opens, as its help lists them.

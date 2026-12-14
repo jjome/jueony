@@ -1729,6 +1729,29 @@ impl Jueony {
         self.host.body_rubies(version, paragraph)
     }
 
+    /// 덧말 넣기 in a body table's cell (Hangul 2024 puts 덧말 in cells too), as one undo step;
+    /// returns the new version and the cell caret, at the 덧말.
+    pub fn insert_cell_ruby(
+        &mut self, version: DocumentVersion, range: crate::CellTextRange, ruby: &crate::BodyRuby,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        self.host.insert_cell_ruby(version, range, ruby)
+    }
+
+    /// 덧말 고치기 (`Some`) or 덧말 지우기 (`None`) for the 덧말 at a cell caret, as one undo step;
+    /// returns the new version and the caret after it.
+    pub fn change_cell_ruby(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, ruby: Option<&crate::BodyRuby>,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        self.host.change_cell_ruby(version, at, ruby)
+    }
+
+    /// Each 덧말 in a cell paragraph: its caret position and texts.
+    pub fn cell_rubies(
+        &self, version: DocumentVersion, paragraph: crate::CellParagraph,
+    ) -> Result<Vec<(crate::CellTextPosition, crate::BodyRuby)>, DocumentError> {
+        self.host.cell_rubies(version, paragraph)
+    }
+
     /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` and its 본말 go, as one
     /// undo step.
     pub fn delete_ruby(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {

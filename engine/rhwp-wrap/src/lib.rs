@@ -1073,19 +1073,22 @@ pub enum DocumentEdit<'a> {
         locked: bool,
     },
     /// 덧말 넣기: `main` (본말) with `ruby` (덧말) over it, or under it when `below`, replacing
-    /// the text in `range` as one edit. The caret goes after it.
+    /// the text in `range` as one edit. The caret goes after it. `style` is the dialog's 적용할
+    /// 스타일 (a style ID, 0 바탕글), which Hangul stores with it.
     InsertRuby {
         range: TextRange,
         main: &'a str,
         ruby: &'a str,
         below: bool,
+        style: u16,
     },
-    /// 덧말 고치기: the 덧말 at `at` (its caret position) takes new text and placement.
+    /// 덧말 고치기: the 덧말 at `at` (its caret position) takes new text, placement and style.
     EditRuby {
         at: TextPosition,
         main: &'a str,
         ruby: &'a str,
         below: bool,
+        style: u16,
     },
     /// 덧말 지우기: the 덧말 at `at` goes, and its 본말 stays as plain text.
     RemoveRuby {
@@ -1281,6 +1284,20 @@ pub struct BodyRuby {
     /// 덧말, the small text over or under it.
     pub ruby: String,
     pub below: bool,
+    /// 적용할 스타일: the style ID it stores (0 바탕글). Hangul 2024 keeps it but draws the
+    /// 덧말 with its 본말's character shape whatever it names (12-14).
+    pub style: u16,
+}
+
+/// A 덧말 in a paragraph of a body table's cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellRuby {
+    /// Its caret position: the byte offset in the cell paragraph's text where it sits.
+    pub at: CellTextPosition,
+    pub main: String,
+    pub ruby: String,
+    pub below: bool,
+    pub style: u16,
 }
 
 /// The kinds Hangul's 고치기 opens, as its help lists them.
@@ -2748,6 +2765,35 @@ impl Document {
     /// Each 덧말 in a body paragraph, in text order.
     pub fn body_rubies(&self, paragraph: BodyParagraph) -> Vec<BodyRuby> {
         self.inner.body_rubies(paragraph)
+    }
+
+    /// Each 덧말 in a paragraph of a body table's cell, in text order.
+    pub fn cell_rubies(&self, paragraph: CellParagraph) -> Vec<CellRuby> {
+        self.inner.cell_rubies(paragraph)
+    }
+
+    /// 덧말 넣기 in a body table's cell, as [`DocumentEdit::InsertRuby`] in the body (Hangul 2024
+    /// puts 덧말 in cells too); returns the caret, at the 덧말.
+    pub fn insert_cell_ruby(
+        &mut self, range: CellTextRange, main: &str, ruby: &str, below: bool, style: u16,
+    ) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.insert_cell_ruby(range, main, ruby, below, style)
+    }
+
+    /// 덧말 고치기 (`Some((main, ruby, below, style))`) or 덧말 지우기 (`None`, its 본말 stays as
+    /// text) for the 덧말 at `at` in a cell; returns the caret after it.
+    pub fn change_cell_ruby(
+        &mut self, at: CellTextPosition, ruby: Option<(&str, &str, bool, u16)>,
+    ) -> Result<CellTextPosition, EditDocumentError> {
+        match ruby {
+            Some((main, text, below, style)) => self.inner.edit_cell_ruby(at, main, text, below, style),
+            None => self.inner.remove_cell_ruby(at),
+        }
+    }
+
+    /// 덧말을 지움 in a cell: the 덧말 at `at` goes with its 본말.
+    pub fn delete_cell_ruby(&mut self, at: CellTextPosition) -> Result<(), EditDocumentError> {
+        self.inner.delete_cell_ruby(at)
     }
 
     /// The caret drawn before and after the 덧말 at `at` (both sides are the same text position).

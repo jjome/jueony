@@ -1,0 +1,180 @@
+diff --git a/src/document_core/commands/object_ops/mod.rs b/src/document_core/commands/object_ops/mod.rs
+--- a/src/document_core/commands/object_ops/mod.rs
++++ b/src/document_core/commands/object_ops/mod.rs
+@@ -6,6 +6,8 @@
+ /// [#4100] 차트 숫자 데이터 읽기·쓰기.
+ mod chart;
+ mod common;
++/// [Jueony] 표 셀 문단의 덧말 넣기·고치기·지우기.
++mod ruby_cell;
+ mod connector;
+ mod equation;
+ mod note;
+diff --git a/src/document_core/commands/object_ops/ruby_cell.rs b/src/document_core/commands/object_ops/ruby_cell.rs
+new file mode 100644
+--- /dev/null
++++ b/src/document_core/commands/object_ops/ruby_cell.rs
+@@ -0,0 +1,163 @@
++//! [Jueony] 표 셀 문단의 덧말(`tdut` / `hp:dutmal`).
++//!
++//! 한/글 2024 실측(12-14, 개인 COM 인스턴스에서 표를 만들고 칸 안에서 `DutmalChars`): 덧말은
++//! 본문 문단처럼 칸 문단에도 들어가고, 칸 줄도 본문 줄과 같은 높이를 얻는다(위 덧말
++//! textheight 1500·기준선 1350·간격 900, 아래 덧말 1408). 본문 경로 `insert_ruby_native` 와
++//! 같은 일을 칸 문단에 하고 그 문단을 다시 짠다.
++
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++use crate::model::control::{Control, Ruby};
++use crate::model::event::DocumentEvent;
++use crate::model::paragraph::Paragraph;
++
++/// 확장 컨트롤 하나가 문단 글 흐름에서 차지하는 UTF-16 칸.
++const SLOT: u32 = 8;
++
++/// 문단의 컨트롤 `index` 를 빼고 그 여덟 칸을 닫는다 (`delete_control_native` 와 같은 규칙에
++/// 글자 모양·줄 시작·영역 태그·형광펜 자리와 필드 범위의 컨트롤 번호까지 함께 당긴다).
++fn remove_control_slot(para: &mut Paragraph, index: usize) -> Option<Control> {
++    if index >= para.controls.len() {
++        return None;
++    }
++    let gap = para.control_utf16_positions().get(index).copied()?;
++    let after = gap + SLOT;
++    for offset in &mut para.char_offsets {
++        if *offset >= after {
++            *offset -= SLOT;
++        }
++    }
++    for shape in &mut para.char_shapes {
++        if shape.start_pos >= after {
++            shape.start_pos -= SLOT;
++        }
++    }
++    for seg in &mut para.line_segs {
++        if seg.text_start >= after {
++            seg.text_start -= SLOT;
++        }
++    }
++    for tag in &mut para.range_tags {
++        if tag.start >= after {
++            tag.start -= SLOT;
++        }
++        if tag.end >= after {
++            tag.end -= SLOT;
++        }
++    }
++    for mark in &mut para.markpen_marks {
++        if let Some(position) = &mut mark.utf16_pos {
++            if *position >= after {
++                *position -= SLOT;
++            }
++        }
++    }
++    for range in &mut para.field_ranges {
++        if range.control_idx > index {
++            range.control_idx -= 1;
++        }
++    }
++    para.align_ctrl_data_records();
++    let removed = para.controls.remove(index);
++    if index < para.ctrl_data_records.len() {
++        para.ctrl_data_records.remove(index);
++    }
++    para.char_count = para.char_count.saturating_sub(SLOT);
++    Some(removed)
++}
++
++impl DocumentCore {
++    /// 칸 문단을 고친 뒤: 그 문단을 다시 짜고 칸 안 줄 위치를 다시 셈하며 쪽을 다시 나눈다.
++    fn finish_cell_ruby_edit(&mut self, section: usize, parent: usize, control: usize, cell: usize, cell_para: usize) {
++        self.mark_cell_control_dirty(section, parent, control);
++        self.reflow_cell_paragraph(section, parent, control, cell, cell_para);
++        self.recalculate_cell_paragraph_vpos_native(section, parent, control, cell, cell_para, None);
++        if let Some(section_ref) = self.document.sections.get_mut(section) {
++            section_ref.raw_stream = None;
++        }
++        self.mark_section_dirty(section);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        self.event_log.push(DocumentEvent::CellTextChanged { section, para: parent, ctrl: control, cell });
++    }
++
++    /// [Jueony] 덧말을 표 셀 문단의 `char_offset` 자리에 넣는다 (`insert_ruby_native` 의 칸 판).
++    #[allow(clippy::too_many_arguments)]
++    pub fn insert_ruby_in_cell_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        cell_para: usize,
++        char_offset: usize,
++        ruby: Ruby,
++    ) -> Result<String, HwpError> {
++        let insert_idx = {
++            let para = self.get_cell_paragraph_mut(section, parent, control, cell, cell_para)?;
++            if char_offset > para.text.chars().count() {
++                return Err(HwpError::RenderError(format!("글자 위치 {} 범위 초과", char_offset)));
++            }
++            let insert_idx = crate::document_core::helpers::find_control_text_positions(para)
++                .iter()
++                .position(|&position| position > char_offset)
++                .unwrap_or(para.controls.len());
++            para.align_ctrl_data_records();
++            para.controls.insert(insert_idx, Control::Ruby(ruby));
++            para.ctrl_data_records.insert(insert_idx, None);
++            para.shift_for_inline_control_insert(insert_idx, char_offset);
++            para.char_count += SLOT;
++            para.control_mask |= 1u32 << 0x0017;
++            para.has_para_text = true;
++            insert_idx
++        };
++        self.finish_cell_ruby_edit(section, parent, control, cell, cell_para);
++        Ok(crate::document_core::helpers::json_ok_with(&format!("\"controlIdx\":{}", insert_idx)))
++    }
++
++    /// [Jueony] 표 셀 문단의 덧말 컨트롤 `control_idx` 를 `ruby` 로 바꾼다 (덧말 고치기).
++    #[allow(clippy::too_many_arguments)]
++    pub fn set_ruby_in_cell_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        cell_para: usize,
++        control_idx: usize,
++        ruby: Ruby,
++    ) -> Result<String, HwpError> {
++        {
++            let para = self.get_cell_paragraph_mut(section, parent, control, cell, cell_para)?;
++            match para.controls.get_mut(control_idx) {
++                Some(Control::Ruby(old)) => *old = ruby,
++                _ => return Err(HwpError::RenderError("덧말 컨트롤이 아님".to_string())),
++            }
++        }
++        self.finish_cell_ruby_edit(section, parent, control, cell, cell_para);
++        Ok("{\"ok\":true}".to_string())
++    }
++
++    /// [Jueony] 표 셀 문단의 덧말 컨트롤 `control_idx` 를 지운다. 본말은 컨트롤 안에만 있으므로
++    /// 함께 사라진다 (덧말을 지움; 덧말 지우기는 호출자가 본말을 글로 다시 넣는다).
++    #[allow(clippy::too_many_arguments)]
++    pub fn delete_ruby_in_cell_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        cell_para: usize,
++        control_idx: usize,
++    ) -> Result<String, HwpError> {
++        {
++            let para = self.get_cell_paragraph_mut(section, parent, control, cell, cell_para)?;
++            if !matches!(para.controls.get(control_idx), Some(Control::Ruby(_))) {
++                return Err(HwpError::RenderError("덧말 컨트롤이 아님".to_string()));
++            }
++            remove_control_slot(para, control_idx);
++        }
++        self.finish_cell_ruby_edit(section, parent, control, cell, cell_para);
++        Ok("{\"ok\":true}".to_string())
++    }
++}

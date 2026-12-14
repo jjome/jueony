@@ -1558,6 +1558,26 @@ impl Host {
         Ok(self.engine().body_rubies(self.current_document(version)?.engine_document(), paragraph))
     }
 
+    pub(crate) fn insert_cell_ruby(
+        &mut self, version: DocumentVersion, range: crate::CellTextRange, ruby: &crate::BodyRuby,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_cell_ruby(doc, version, range, ruby)
+    }
+
+    pub(crate) fn change_cell_ruby(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, ruby: Option<&crate::BodyRuby>,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.change_cell_ruby(doc, version, at, ruby)
+    }
+
+    pub(crate) fn cell_rubies(
+        &self, version: DocumentVersion, paragraph: crate::CellParagraph,
+    ) -> Result<Vec<(crate::CellTextPosition, crate::BodyRuby)>, DocumentError> {
+        Ok(self.engine().cell_rubies(self.current_document(version)?.engine_document(), paragraph))
+    }
+
     pub(crate) fn delete_ruby(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_ruby(doc, version, at)

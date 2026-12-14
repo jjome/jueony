@@ -1,6 +1,6 @@
 use ::rhwp::DocumentCore;
 
-use super::sources::{supports_cell_paragraph_source, supports_cell_source, supports_table_sources};
+use super::sources::{supports_cell_paragraph_source, supports_cell_source, supports_ruby_cell_paragraph, supports_table_sources};
 use super::{body_paragraph, body_table, parse_body_caret_rect, resolve_cell_paragraph,
     scalar_json_field, EngineDocument, ResolvedCellParagraph};
 use crate::{BodyParagraph, CaretRect, CellGeometryError, CellParagraph, CellTextPosition,
@@ -103,7 +103,7 @@ fn ordinary_cell_paragraph(core: &DocumentCore, target: CellParagraph) -> Result
         _ => unsupported,
     })?;
     if resolved.cell.paragraphs.len() != 1 || !supports_cell_source(resolved.cell)
-        || !supports_cell_paragraph_source(resolved.paragraph)
+        || !(supports_cell_paragraph_source(resolved.paragraph) || supports_ruby_cell_paragraph(resolved.paragraph))
     {
         return Err(unsupported);
     }

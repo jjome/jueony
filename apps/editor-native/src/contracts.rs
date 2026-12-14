@@ -1155,6 +1155,25 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// 덧말 넣기 in a body table's cell, in place of `range`; returns the caret, at the 덧말.
+    fn insert_cell_ruby(
+        &self, _document: &mut Self::Document, _range: crate::CellTextRange, _ruby: &crate::BodyRuby,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 덧말 고치기 (`Some`) or 지우기 (`None`) for the 덧말 at a cell caret; returns the caret after it.
+    fn change_cell_ruby(
+        &self, _document: &mut Self::Document, _at: crate::CellTextPosition, _ruby: Option<&crate::BodyRuby>,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Each 덧말 in a cell paragraph: where it sits and its texts.
+    fn cell_rubies(&self, _document: &Self::Document, _paragraph: crate::CellParagraph) -> Vec<(crate::CellTextPosition, crate::BodyRuby)> {
+        Vec::new()
+    }
+
     /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` goes with its 본말.
     fn delete_ruby(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

@@ -77,13 +77,15 @@ fn section_break_has_one_history_entry_and_preserves_an_existing_page_break_in_b
         assert!(matches!(editor.preview_section_break(table, at), Err(DocumentError::Unsupported)));
         let note = editor.open_document(&before).unwrap();
         let note = editor.add_body_note(note, start, jueony_editor_native::note_editing::BodyNoteKind::Footnote).unwrap().version;
-        assert!(matches!(editor.preview_section_break(note, at), Err(DocumentError::Unsupported)));
+        // Like Hangul 2024, a section break may split a paragraph that holds a note.
+        let note_review = editor.preview_section_break(note, at).unwrap();
+        assert_eq!(editor.apply_section_break(note_review, note, at).unwrap().caret, next);
         let columns = editor.open_document(&before).unwrap();
         let columns = editor.set_section_columns(columns, 0, 2, jueony_editor_native::PageLength(1200)).unwrap();
         assert!(matches!(editor.preview_section_break(columns, at), Err(DocumentError::Unsupported)));
 
 
-        for protected in [bookmarked, table, note, columns] {
+        for protected in [bookmarked, table, columns] {
             let bytes = editor.encode_document(protected, format).unwrap();
             assert_eq!(editor.insert_section_break(protected, at), Err(DocumentError::Unsupported));
             assert_eq!(editor.encode_document(protected, format).unwrap(), bytes);

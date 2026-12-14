@@ -619,6 +619,9 @@ pub enum TableValueEdit<'a> {
     FillCopies { first: CellParagraph, through: (u16, u16) },
     /// Fill one line or rectangle of a nested table. `first` is the selection's first cell by its full path.
     FillNested { first: &'a crate::NestedCellAddress, through: (u16, u16), fill: NestedTableFill },
+    /// Hangul's 자릿점 넣기 (`insert`) or 자릿점 빼기 on every cell that meets rows `rows` and
+    /// columns `columns` (inclusive) of a top-level table.
+    ThousandsSeparators { table: TableAddress, rows: (u16, u16), columns: (u16, u16), insert: bool },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -628,6 +631,8 @@ pub enum TableValueOutcome {
     DatesFilled(usize),
     CopiesFilled(usize),
     NestedFilled(usize),
+    /// The cells whose text 자릿점 넣기·빼기 changed.
+    SeparatorsChanged(usize),
 }
 
 /// What a nested-table fill writes. Rows, columns and rectangles follow the top-level table fills.

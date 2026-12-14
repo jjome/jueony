@@ -1030,6 +1030,31 @@ impl Preview {
         Some((self.capture_table_cell_target(self.page()?.index, cell, location), count, band))
     }
 
+    /// 자릿점 넣기·빼기 (Hangul's 1,000 단위 구분 쉼표) work on an F5 block of a top-level table:
+    /// the block's rows and columns. Hangul does nothing with only a caret or a text selection.
+    pub(crate) fn thousands_separator_target(&self) -> Option<(TableCellTarget, (u16, u16), (u16, u16))> {
+        let (path, location) = self.cell_view_location()?;
+        let CellViewLocation::Block { anchor, focus } = location else { return None; };
+        if !path.owners().is_empty() {
+            return None;
+        }
+        let rows = (anchor.row.min(focus.row), anchor.row.max(focus.row));
+        let columns = (anchor.column.min(focus.column), anchor.column.max(focus.column));
+        let cell = CellParagraph { table: path.root(), row: rows.0, column: columns.0, paragraph: 0 };
+        Some((self.capture_table_cell_target(self.page()?.index, cell, location), rows, columns))
+    }
+
+    /// Inserts (`insert`) or removes thousands separators in the block's cells as one edit, and
+    /// keeps the block. Ok(false) when no number changed.
+    pub(crate) fn apply_thousands_separators(
+        &mut self, (target, rows, columns): (TableCellTarget, (u16, u16), (u16, u16)), insert: bool,
+    ) -> Result<bool, DocumentError> {
+        self.apply_to_table_cell(target, |editor, version, cell| {
+            let edit = TableValueEdit::ThousandsSeparators { table: cell.table, rows, columns, insert };
+            Ok(editor.edit_table_values(version, edit)?.version)
+        })
+    }
+
     pub(crate) fn apply_equal_columns(
         &mut self, (target, rows, columns): (TableCellTarget, u16, (u16, u16)),
     ) -> Result<bool, DocumentError> {
@@ -1176,5 +1201,61 @@ impl Preview {
             self.set_cell_selection(caret, anchor);
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod thousands_separator_tests {
+    use super::*;
+
+    /// Hangul 2024 (measured 12-14): 자릿점 넣기·빼기 do nothing with only a caret, change the
+    /// cells of an F5 block and nothing else, and each is one undo step.
+    #[test]
+    fn thousands_separators_change_a_cell_block_with_one_undo_each() {
+        let mut preview = Preview::new().unwrap();
+        let insertion = preview.body_insertion().unwrap();
+        preview.insert_table(insertion, TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let table = preview.cell_focus.unwrap().caret.paragraph.table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        for ((row, column), replacement) in [((0, 0), "1234567"), ((0, 1), "1,2345"), ((1, 0), "-1,2,34.56,78"), ((1, 1), "9999")] {
+            let range = CellTextRange { paragraph: cell(row, column), bytes: 0..0 };
+            preview.version = preview.editor.replace_cell_text(ReplaceCellText {
+                version: preview.version, range, replacement,
+            }).unwrap().version;
+        }
+        let caret = TextPosition { paragraph: table.anchor, byte: 0 };
+        preview.apply_edit(Ok(EditReceipt { version: preview.version, caret }));
+        let read = |preview: &Preview| [(0, 0), (0, 1), (1, 0), (1, 1)]
+            .map(|(row, column)| preview.editor.cell_paragraph(preview.version, cell(row, column)).unwrap().to_owned());
+        let original = read(&preview);
+
+        let bounds = preview.page().unwrap().table_cells.iter().find(|cell| cell.row == 0 && cell.column == 0).unwrap().bounds;
+        preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
+        assert!(preview.thousands_separator_target().is_none(), "a caret in a cell is not a block");
+        assert!(preview.toggle_cell_block());
+        preview.move_cell_view(0, 1);
+        let target = preview.thousands_separator_target().unwrap();
+        assert_eq!((target.1, target.2), ((0, 1), (0, 0)));
+
+        let version = preview.version;
+        assert_eq!(preview.apply_thousands_separators(target, true), Ok(true));
+        assert_eq!(preview.version.revision, version.revision + 1);
+        let inserted = read(&preview);
+        assert_eq!(inserted, ["1,234,567", "1,2345", "-1,234.5678", "9999"]);
+        // The block stays, and a second 자릿점 넣기 changes nothing.
+        let again = preview.thousands_separator_target().unwrap();
+        assert_eq!(preview.apply_thousands_separators(again, true), Ok(false));
+        assert_eq!(preview.version.revision, version.revision + 1);
+
+        let target = preview.thousands_separator_target().unwrap();
+        assert_eq!(preview.apply_thousands_separators(target, false), Ok(true));
+        assert_eq!(read(&preview), ["1234567", "1,2345", "-1234.5678", "9999"]);
+
+        preview.restore_history(false);
+        assert_eq!(read(&preview), inserted);
+        preview.restore_history(false);
+        assert_eq!(read(&preview), original);
+        preview.restore_history(true);
+        assert_eq!(read(&preview), inserted);
     }
 }

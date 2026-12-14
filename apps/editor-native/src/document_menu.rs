@@ -676,6 +676,11 @@ pub(crate) enum MenuCommand {
     HyperlinkBack = 2660,
     /// 하이퍼링크 다음 (Ctrl+Q,R): on to where that link led.
     HyperlinkForward = 2661,
+    /// 자릿점 넣기 (표 > 1,000단위 구분 쉼표): a comma after every three digits of the numbers in
+    /// a cell block.
+    InsertThousandsSeparators = 2731,
+    /// 자릿점 빼기: the commas inside the numbers of a cell block go.
+    RemoveThousandsSeparators = 2732,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -897,6 +902,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
         (MenuCommand::EditStoredTableFormula, w!("저장 수식과 표시 형식 편집…")),
+        (MenuCommand::InsertThousandsSeparators, w!("자릿점 넣기")),
+        (MenuCommand::RemoveThousandsSeparators, w!("자릿점 빼기")),
         (MenuCommand::SaveHwpSumCopy, w!("HWP 수식 갱신 사본 저장...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableFormulaValues, w!("계산값 채우기...")),
@@ -1432,6 +1439,9 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
     MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
     MenuCommand::EqualTableRows.set_available(menu, preview.is_some_and(|preview| preview.equal_rows_target().is_some()));
+    let separators_available = allows_edit && preview.is_some_and(|preview| preview.thousands_separator_target().is_some());
+    MenuCommand::InsertThousandsSeparators.set_available(menu, separators_available);
+    MenuCommand::RemoveThousandsSeparators.set_available(menu, separators_available);
     MenuCommand::JoinTableWithNext.set_available(menu, preview.is_some_and(|preview| preview.next_table_join_target().is_some()));
     MenuCommand::SplitTableAtRow.set_available(menu, preview.is_some_and(|preview| preview.manual_table_row_split_target().is_some()));
     MenuCommand::DeleteTableRow.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(true)));

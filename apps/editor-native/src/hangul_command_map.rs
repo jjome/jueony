@@ -593,7 +593,8 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     mapped(167, A::Table, "계산식", "Ctrl+N,F", X::Table, &[M::CalculateTableCell, M::EditStoredTableFormula, M::FillTableFormulas],
         "Ctrl+N,F / 편집 메뉴 / 셀 빠른 메뉴", C::TableCell, V::Partial,
         "Ctrl+N,F는 수식 채우기 창을 연다. 한 셀의 계산식은 계산 창과 저장 수식 편집으로 넣고 고친다."),
-    missing(168, A::Table, "자릿점", "", X::Table, "자릿점 넣기·빼기 명령이 없다."),
+    mapped(168, A::Table, "자릿점", "", X::Cells, &[M::InsertThousandsSeparators, M::RemoveThousandsSeparators],
+        "표 단추 / 입력 > 표 / 편집 메뉴", C::CellBlock, V::Full, ""),
     // 단축키
     mapped(169, A::Shortcut, "첫 셀·셀 블록", "F5", X::Table, &[M::ToggleCellBlock, M::EditCellBlockFocus], "F5 / Enter",
         C::TableCell, V::Full, ""),
@@ -836,6 +837,8 @@ mod tests {
     fn n019_command_lookup_and_text_cover_every_row() {
         assert_eq!(activation_for(MenuCommand::InsertTable), Some(Activation::BodyText));
         assert_eq!(activation_for(MenuCommand::EqualTableRows), Some(Activation::CellBlock));
+        assert_eq!(activation_for(MenuCommand::InsertThousandsSeparators), Some(Activation::CellBlock));
+        assert_eq!(activation_for(MenuCommand::RemoveThousandsSeparators), Some(Activation::CellBlock));
         assert_eq!(activation_for(MenuCommand::ModelPrompt), None);
         assert_eq!(coverage_counts().iter().sum::<usize>(), HANGUL_COMMANDS.len());
         let text = command_map_text();

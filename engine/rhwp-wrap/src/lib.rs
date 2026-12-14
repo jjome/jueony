@@ -1681,6 +1681,15 @@ pub enum TablePrecision {
     General,
 }
 
+/// Hangul 2024's 1,000 단위 구분 쉼표 commands on a cell block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThousandsSeparators {
+    /// 자릿점 넣기: a comma after every three digits of a number's whole part.
+    Insert,
+    /// 자릿점 빼기: the commas inside numbers go.
+    Remove,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableNumberFormat {
     pub precision: TablePrecision,
@@ -3476,6 +3485,15 @@ impl Document {
         &mut self, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, EditDocumentError> {
         self.inner.fill_table_copies(first, through)
+    }
+
+    /// Hangul 2024's 자릿점 넣기 or 자릿점 빼기 on the cells that meet rows `rows` and columns
+    /// `columns` (inclusive) of a top-level table, in one transaction. Returns the number of cells
+    /// whose text changed.
+    pub fn change_table_thousands_separators(
+        &mut self, table: TableAddress, rows: (u16, u16), columns: (u16, u16), change: ThousandsSeparators,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.change_table_thousands_separators(table, rows, columns, change)
     }
 
     /// Read the proposed dates without changing the document.

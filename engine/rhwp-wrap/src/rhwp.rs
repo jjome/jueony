@@ -85,6 +85,7 @@ mod table_calculation;
 mod table_dates;
 mod table_fill;
 mod table_formula_fill;
+mod table_thousands;
 mod table_integers;
 mod table_nested;
 mod table_cell_size;

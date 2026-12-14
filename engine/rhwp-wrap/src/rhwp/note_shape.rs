@@ -769,23 +769,19 @@ mod tests {
 
     /// The same choices set by Jueony on a three-column section it made itself (no stored line
     /// positions, so the engine breaks every column): page 1 holds the lines Hangul puts there
-    /// and the areas sit where Hangul draws them (within 6 px). Jueony's new note paragraph is
-    /// about 1.3 px taller than Hangul's, so under 각 단 아래 the third column (one note, Hangul
-    /// fills it to its last line) gives up line 120 to page 2.
+    /// and the areas sit where Hangul draws them. The new notes take the 각주 style (9 pt, 130 %)
+    /// as in Hangul, and a column's notes are reserved exactly (no page-level safety margin), so
+    /// under 각 단 아래 the third column (one note) holds line 120 as in Hangul: its last line
+    /// ends 0.6 px above the note area.
     #[test]
     fn footnote_column_placement_set_in_jueony_lays_out_like_hangul() {
         let page_one = |pages: &[(&'static [(u32, u32)], &'static [(f64, f64, f64, usize)])]| pages[0];
         let rest_merged: (&[(u32, u32)], &[(f64, f64, f64, usize)]) = (&[(115, 120)], &[]);
-        let rest_each: (&[(u32, u32)], &[(f64, f64, f64, usize)]) = (&[(120, 120)], &[]);
-        let each: (&[(u32, u32)], &[(f64, f64, f64, usize)]) =
-            (&[(1, 39), (40, 80), (81, 119)], &[(113.4, 974.0, 168.8, 2), (510.6, 990.0, 168.8, 1)]);
-        let each_beneath: (&[(u32, u32)], &[(f64, f64, f64, usize)]) =
-            (&[(1, 39), (40, 80), (81, 119)], &[(113.4, 968.0, 168.8, 2), (510.6, 968.0, 168.8, 1)]);
         let cases = [
-            ((0, false), vec![each, rest_each]),
+            ((0, false), vec![page_one(EACH)]),
             ((1, false), vec![page_one(MERGED), rest_merged]),
             ((2, false), vec![page_one(RIGHT)]),
-            ((0, true), vec![each_beneath, rest_each]),
+            ((0, true), vec![page_one(EACH_BENEATH)]),
             ((1, true), vec![page_one(MERGED_BENEATH), rest_merged]),
             ((2, true), vec![page_one(RIGHT_BENEATH)]),
         ];
@@ -794,7 +790,62 @@ mod tests {
             let mut shape = document.note_shape(0, false).unwrap();
             (shape.placement, shape.beneath_text) = (placement, beneath);
             document.set_note_shape(None, false, &shape).unwrap();
-            assert_column_pages(&document, &pages, &format!("Jueony's ({placement}, {beneath})"), 6.0);
+            assert_column_pages(&document, &pages, &format!("Jueony's ({placement}, {beneath})"), 2.0);
+        }
+    }
+
+    /// 단 각주 위치 changed on Hangul's own file (stored line positions start every column at
+    /// `vertpos` 0): Hangul re-breaks the columns with the new reservation (12-14: the same
+    /// document saved under 전단 holds 38 lines in every column), and so does Jueony, the same
+    /// as the file Hangul saved under the new placement. One undo brings back the old breaks.
+    #[test]
+    fn changing_the_column_placement_of_hanguls_file_rebreaks_the_columns() {
+        let files: [(&[u8], &[(&[(u32, u32)], &[(f64, f64, f64, usize)])]); 3] = [
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-each.hwpx"), EACH),
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-merged.hwpx"), MERGED),
+            (include_bytes!("../../tests/fixtures/hangul-note-columns-right.hwpx"), RIGHT),
+        ];
+        for (from, before) in files {
+            for (placement, after) in [(0u8, EACH), (1, MERGED), (2, RIGHT)] {
+                let mut document = open_document(from).unwrap();
+                let mut shape = document.note_shape(0, false).unwrap();
+                if shape.placement == placement {
+                    continue;
+                }
+                let what = format!("{} → {placement}", shape.placement);
+                let undo = document.checkpoint().unwrap();
+                shape.placement = placement;
+                assert!(document.set_note_shape(None, false, &shape).unwrap().changed);
+                assert_column_pages(&document, after, &what, 2.0);
+                document.restore_checkpoint(&undo).unwrap();
+                assert_column_pages(&document, before, &format!("{what}, undone"), 2.0);
+            }
+        }
+    }
+
+    /// A new footnote is written in the 각주 style's paragraph and character shapes, not the
+    /// body text's (Hangul 2024, 12-15: even after 15 pt bold text the note is 9 pt, not bold,
+    /// 130 %, its line 900 high with 272 spacing, `paraPrIDRef`/`charPrIDRef` of 각주), and a
+    /// later note follows the first one.
+    #[test]
+    fn a_new_footnote_takes_the_footnote_style_like_hangul() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "Alpha Beta" }).unwrap();
+        document.add_body_note(TextPosition { paragraph, byte: "Alpha".len() }, BodyNoteKind::Footnote).unwrap();
+        document.add_body_note(TextPosition { paragraph, byte: "Alpha Beta".len() }, BodyNoteKind::Footnote).unwrap();
+        let model = document.inner.core.document();
+        let style = model.doc_info.styles.iter().find(|style| style.local_name == "각주").unwrap();
+        let notes: Vec<_> = model.sections[0].paragraphs[0].controls.iter().filter_map(|control| match control {
+            ::rhwp::model::control::Control::Footnote(note) => note.paragraphs.first(),
+            _ => None,
+        }).collect();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(model.doc_info.char_shapes[usize::from(style.char_shape_id)].base_size, 900);
+        for note in notes {
+            assert_eq!((note.para_shape_id, note.char_shapes[0].char_shape_id), (style.para_shape_id, u32::from(style.char_shape_id)));
+            let line = &note.line_segs[0];
+            assert_eq!((line.line_height, line.line_spacing), (900, 272), "Hangul's note line");
         }
     }
 

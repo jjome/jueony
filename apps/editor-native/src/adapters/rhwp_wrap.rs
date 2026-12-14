@@ -4957,10 +4957,18 @@ mod tests {
                 .find(|run| run.text.contains(label)).map(|run| run.bounds.x).unwrap()
         };
         assert!(note_x(&editor, each, "note a") < 150.0 && note_x(&editor, each, "note c") > 500.0);
+        // Hangul re-breaks the columns with the new reservation: under 전단 every column holds
+        // 38 lines, so line 39 (stored at the foot of column 1) starts column 2.
+        let first_column_lines = |editor: &crate::Jueony, version| -> usize {
+            editor.page_layout(version, 0..1).unwrap().pages[0].text.iter()
+                .filter(|run| run.text.trim_start().starts_with("Line") && run.bounds.x < 250.0).count()
+        };
+        let before = first_column_lines(&editor, each);
         let mut shape = editor.note_shape(each, 0, false).unwrap().unwrap();
         shape.placement = 1;
         let merged = editor.set_note_shapes(each, &[(None, false, shape.clone())]).unwrap();
         assert!(note_x(&editor, merged, "note c") < 150.0);
+        assert_eq!((before, first_column_lines(&editor, merged)), (39, 38), "lines in column 1 before and after 전단");
         shape.placement = 2;
         let right = editor.set_note_shapes(merged, &[(None, false, shape)]).unwrap();
         assert!(note_x(&editor, right, "note a") > 500.0);

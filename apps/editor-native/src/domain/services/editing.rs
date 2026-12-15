@@ -1523,6 +1523,28 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// 글자 겹치기's 넣기 as one history entry: the selection (if any) becomes the control.
+    pub(crate) fn insert_char_overlap(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_char_overlap(document, range.clone(), chars, shape, size, inside))
+            .map(|(version, ())| version)
+    }
+
+    /// Backspace right after a 글자 겹치기 as one history entry: the control goes, the text stays.
+    pub(crate) fn delete_char_overlap(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_char_overlap(document, at))
+            .map(|(version, ())| version)
+    }
+
     /// 덧말 넣기 as one history entry: the selection (if any) becomes the 덧말.
     pub(crate) fn insert_ruby(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby,

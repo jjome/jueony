@@ -1356,9 +1356,11 @@ pub enum ModifyData {
     Hyperlink { text: String, uri: String },
     /// 필드 입력 고치기's 누름틀 tab: 안내문, 메모 내용, 필드 이름 and 양식 모드에서 편집 가능.
     ClickHere { guide: String, memo: String, name: String, editable: bool },
-    /// 글자 겹치기: the letters (up to nine) and the shape around them, 0 테두리 없음 to
-    /// 6 반전된 삼각형 문자 in the dialog's order.
-    CharOverlap { chars: String, shape: u8 },
+    /// 글자 겹치기: the letters (up to nine), the shape around them (0 테두리 없음 to 13 반전된
+    /// 재활용 글자 in the dialog's order), 글자 크기 조절 as it is stored (each step is 10 %: −3 is
+    /// the dialog's 100 %, −8 its 50 % and 2 its 150 %) and 모양 안에 글자 겹치기 (the letters lie
+    /// on one another instead of side by side).
+    CharOverlap { chars: String, shape: u8, size: i8, inside: bool },
     /// 색인 표시: 첫 번째 낱말 and 두 번째 낱말 (empty when there is none).
     IndexMark { first: String, second: String },
     /// 숨은 설명: its text, a line for each paragraph (↵ for a 강제 줄 나눔 inside one), and how
@@ -1605,6 +1607,9 @@ pub enum PageSimpleShape {
     Line { from: (f64, f64), to: (f64, f64), color: [u8; 3], width: f64 },
     /// A 호, 다각형 or other path, flattened to points; `fill` only when closed.
     Path { points: Vec<(f64, f64)>, closed: bool, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
+    /// A closed outline that belongs to the text (a 글자 겹치기 shape): painted under the text,
+    /// filled or stroked, and never an object of its own.
+    Mark { points: Vec<(f64, f64)>, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
 }
 
 /// A direct text box anchored in a paragraph of one cell of a direct body table.
@@ -2910,6 +2915,26 @@ impl Document {
             }
         }
         self.inner.set_modify_data(paragraph, control, data)
+    }
+
+    /// 글자 겹치기's 넣기 (Hangul 2024's `ComposeChars`): a 글자 겹치기 control takes the place of
+    /// `range` (the caret or the selected text), holding `chars` (one to nine letters, no blanks),
+    /// `shape` (0 … 13), `size` and `inside` as [`ModifyData::CharOverlap`] has them. One edit;
+    /// the caret ends after the control.
+    pub fn insert_char_overlap(&mut self, range: TextRange, chars: &str, shape: u8, size: i8, inside: bool) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_char_overlap(range, chars, shape, size, inside)
+    }
+
+    /// Where each 글자 겹치기 of a body paragraph sits, in control order. The caret at such a
+    /// position is right after the control.
+    pub fn body_char_overlaps(&self, paragraph: BodyParagraph) -> Vec<TextPosition> {
+        self.inner.body_char_overlaps(paragraph)
+    }
+
+    /// Removes the 글자 겹치기 right before the caret `at` (Backspace there), as one edit; the
+    /// text and the caret stay.
+    pub fn delete_char_overlap(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.delete_char_overlap(at)
     }
 
     /// What 상호 참조 can refer to, in Hangul's order of kinds and then document order: captioned

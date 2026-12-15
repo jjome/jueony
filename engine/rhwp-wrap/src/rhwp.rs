@@ -131,6 +131,7 @@ mod ruby;
 mod modify_target;
 mod modify_data;
 mod hidden_comment;
+mod char_overlap;
 pub(crate) mod cross_reference;
 mod note_shape;
 mod object_group;
@@ -699,6 +700,16 @@ impl EngineDocument {
     fn replace_text_with_rollback(
         &mut self, range: TextRange, replacement: &str, snapshot: Option<u32>,
     ) -> Result<AppliedEdit, EditDocumentError> {
+        // Text typed where a 글자 겹치기 sits goes after it, also at a paragraph's end.
+        if !replacement.is_empty() && self.char_overlaps_before(&range) > 0 {
+            return self.replace_text_after_overlaps(range, replacement, snapshot);
+        }
+        self.replace_plain_text_with_rollback(range, replacement, snapshot)
+    }
+
+    fn replace_plain_text_with_rollback(
+        &mut self, range: TextRange, replacement: &str, snapshot: Option<u32>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
         // A caret right on a field's edge (just after a new link) types plain text beside it.
         if range.bytes.is_empty() && !replacement.is_empty()
@@ -773,7 +784,7 @@ impl EngineDocument {
         let target = range.paragraph;
         let Some(paragraph) = body_paragraph(&self.core, target) else { return Ok(None) };
         let only_fields = paragraph.controls.iter().all(|control| {
-            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
         });
         let Some(at) = paragraph.text.get(..range.bytes.start).map(|prefix| prefix.chars().count()) else { return Ok(None) };
         let fields: Vec<(usize, usize)> = paragraph.field_ranges.iter().map(|field| (field.start_char_idx, field.end_char_idx)).collect();
@@ -895,7 +906,7 @@ impl EngineDocument {
             other => other?,
         };
         let inline_marks = |paragraph: &Paragraph| {
-            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))).count()
+            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))).count()
         };
         let original_marks = (inline_marks(original), original.field_ranges.len());
         let (prefix, suffix) = original
@@ -964,7 +975,7 @@ impl EngineDocument {
             ..first
         };
         let following = marked_paragraph(&self.core, next)?;
-        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_)))
+        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)))
             || following.column_type != ColumnBreakType::None
             || following.raw_break_type != 0
             || following.numbering_restart.is_some()
@@ -1334,7 +1345,7 @@ impl EngineDocument {
             .char_indices()
             .map(|(byte, _)| byte)
             .chain(std::iter::once(paragraph.text.len()))
-            .nth(hit.scalar.min(paragraph.text.chars().count()))
+            .nth(char_overlap::text_scalar(paragraph, hit.scalar).min(paragraph.text.chars().count()))
             .ok_or(BodyHitTestError::GeometryUnavailable)?;
         let position = TextPosition { paragraph: hit.paragraph, byte };
         if !hit.has_page_geometry
@@ -2212,7 +2223,7 @@ fn typable_paragraph<'a>(
         return Ok(paragraph);
     }
     let only_fields = paragraph.controls.iter().all(|control| {
-        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
     });
     let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
     let (Some(start), Some(end)) = (scalar(bytes.start), scalar(bytes.end)) else {
@@ -2240,7 +2251,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
         Err(EditDocumentError::UnsupportedContent) => {
             let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
             let marked = paragraph.controls.iter().all(|control| {
-                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))
+                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
             }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t');
             marked.then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
         }
@@ -2249,7 +2260,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
 }
 
 fn inline_mark_count(paragraph: &Paragraph) -> (usize, usize) {
-    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_))).count(), paragraph.field_ranges.len())
+    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))).count(), paragraph.field_ranges.len())
 }
 
 /// The paragraph a table sits in: one table before all of its text and no other content
@@ -2513,7 +2524,10 @@ fn collect_preview(
         // drawn like any other run; rotated characters are left out.
         RenderNodeType::TextRun(run) if include_content && run.rotation == 0.0 => {
             let text = run.display_or_text();
-            if !text.is_empty() {
+            if let Some(overlap) = run.char_overlap.as_ref().filter(|_| !run.text.is_empty() && page.simple_shapes.len() < 4096) {
+                // 글자 겹치기: its shape under the letters, each letter where Hangul draws it.
+                char_overlap::collect_page_items(node, run, overlap, page);
+            } else if !text.is_empty() {
                 let format = character_format_from_flags(run.style.bold, run.style.italic);
                 let base = PageTextRun {
                     text: text.to_owned(),
@@ -2581,7 +2595,7 @@ fn collect_preview(
         RenderNodeType::Ellipse(ellipse) if include_content => {
             let plain = ellipse.section_index.is_some() && !ellipse.transform.has_transform() && ellipse.cell_index.is_none()
                 && ellipse.gradient.is_none() && ellipse.style.pattern.is_none() && ellipse.style.opacity == 1.0;
-            if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shapes.len() < 64) {
+            if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shape_owners.iter().flatten().count() < 64) {
                 let bounds = page_rect(node.bbox);
                 let inside = bounds.x >= clip.x && bounds.y >= clip.y
                     && bounds.x + bounds.width <= clip.x + clip.width && bounds.y + bounds.height <= clip.y + clip.height;
@@ -2600,7 +2614,7 @@ fn collect_preview(
         RenderNodeType::Line(line) if include_content => {
             let plain = line.section_index.is_some() && !line.transform.has_transform() && line.cell_index.is_none()
                 && line.style.color >> 24 == 0 && line.style.width > 0.0;
-            if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shapes.len() < 64) {
+            if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shape_owners.iter().flatten().count() < 64) {
                 let inside = |x: f64, y: f64| x >= clip.x && y >= clip.y && x <= clip.x + clip.width && y <= clip.y + clip.height;
                 if inside(line.x1, line.y1) && inside(line.x2, line.y2) {
                     page.simple_shape_owners.push(shape_owner(line.section_index, line.para_index, line.control_index));
@@ -2615,7 +2629,7 @@ fn collect_preview(
             let plain = path.section_index.is_some() && !path.transform.has_transform() && path.cell_index.is_none()
                 && path.gradient.is_none() && path.style.pattern.is_none() && path.style.opacity == 1.0
                 && path.connector_endpoints.is_none();
-            if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shapes.len() < 64) {
+            if let Some(clip) = hit_clip.filter(|_| plain && page.simple_shape_owners.iter().flatten().count() < 64) {
                 let (points, closed) = flatten_path(&path.commands);
                 let inside = points.iter().all(|&(x, y)| {
                     x >= clip.x && y >= clip.y && x <= clip.x + clip.width && y <= clip.y + clip.height

@@ -1165,6 +1165,22 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 글자 겹치기's 넣기: a 글자 겹치기 control in place of `range`, holding the letters, shape
+    /// (0 … 13), stored size step and 모양 안에 글자 겹치기 of `ModifyData::CharOverlap`.
+    fn insert_char_overlap(&self, _document: &mut Self::Document, _range: TextRange, _chars: &str, _shape: u8, _size: i8, _inside: bool) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Where each 글자 겹치기 of a body paragraph sits; the caret there is right after it.
+    fn body_char_overlaps(&self, _document: &Self::Document, _paragraph: Paragraph) -> Vec<TextPosition> {
+        Vec::new()
+    }
+
+    /// Removes the 글자 겹치기 right before the caret `at`; the text stays.
+    fn delete_char_overlap(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 덧말 넣기: `ruby.main` with `ruby.ruby` over (or under) it in place of `range`.
     fn insert_ruby(&self, _document: &mut Self::Document, _range: TextRange, _ruby: &crate::BodyRuby) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

@@ -368,7 +368,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     mapped(81, A::Insert, "상용구", "", X::Document, &[M::RegisterCommonSnippet, M::InsertCommonSnippet, M::ManageCommonSnippets],
         "편집 메뉴", C::BodyText, V::Full, ""),
     mapped(82, A::Insert, "글자 겹치기", "", X::Document, &[M::InputHelperOverlap], "입력 > 입력 도우미 > 글자 겹치기",
-        C::BodyText, V::Partial, "겹친 모양을 유니코드의 둘러싼 글자로 넣는다. 그런 글자가 없는 모양은 흐리게 둔다."),
+        C::BodyText, V::Partial, "본문에는 한글처럼 글자 겹치기 조판 부호로 넣는다(겹치기 종류 14가지, 글자 크기 조절, 모양 안에 글자 겹치기). 표 칸·글상자에서는 원·사각형의 둘러싼 글자로만 넣는다."),
     mapped(83, A::Insert, "로마자·외래어 표기", "", X::Document,
         &[M::RomanizeSelection, M::InputHelperLoanword, M::InputHelperRomanRegister], "입력 > 입력 도우미", C::BodyText, V::Partial,
         "로마자로 바꾸기는 등록한 표기를 먼저 쓰고 국어의 로마자 표기법으로 바꾼다. 외래어 표기는 사전 없이 사용자가 적은 한글 표기로 바꾸고 기억한다."),

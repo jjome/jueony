@@ -597,3 +597,43 @@ fn modify_changes_a_hidden_comment_in_its_own_paragraphs_as_one_undo_step() {
     assert!(crate::story_dialog::hidden_comment_label(1).contains("표·개체 1개"));
     assert!(!crate::story_dialog::hidden_comment_label(0).contains("개체"));
 }
+
+/// 글자 겹치기's 넣기 (Hangul 2024, 12-15): a real control goes in at the body caret as one undo
+/// step, typing goes on after it, 고치기 finds it with its values, and Backspace right after it
+/// takes it away.
+#[test]
+fn a_char_overlap_goes_in_as_a_control_and_is_modified_and_removed() {
+    use jueony_editor_native::{ModifyData, ModifyKind};
+    let mut preview = Preview::new().unwrap();
+    for unit in "앞".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let paragraph = preview.caret.paragraph;
+    let at = preview.caret;
+    preview.insert_char_overlap("가나", 7, 2, true).unwrap();
+    assert_eq!(preview.caret, at);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞"));
+    assert_eq!(preview.editor.body_char_overlaps(preview.version, paragraph).unwrap(), [at]);
+    assert_eq!(preview.char_overlap_to_delete(), Some(at));
+    let target = preview.modify_target().expect("고치기 finds the 글자 겹치기");
+    assert_eq!(target.kind, ModifyKind::CharOverlap);
+    assert_eq!(preview.modify_data(target), Some(ModifyData::CharOverlap { chars: "가나".into(), shape: 7, size: 2, inside: true }));
+    // Typing goes on after it; the caret is no longer right after it.
+    preview.committed_unit(u16::from(b'X'));
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞X"));
+    assert_eq!(preview.char_overlap_to_delete(), None);
+    preview.restore_history(false);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞"));
+    // Backspace right after it removes it; one undo brings it back, another takes the insert back.
+    preview.delete_char_overlap_at_caret().unwrap();
+    assert!(preview.editor.body_char_overlaps(preview.version, paragraph).unwrap().is_empty());
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞"));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.body_char_overlaps(preview.version, paragraph).unwrap(), [at]);
+    preview.restore_history(false);
+    assert!(preview.editor.body_char_overlaps(preview.version, paragraph).unwrap().is_empty());
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞"));
+    // What cannot be stored is refused.
+    assert!(preview.insert_char_overlap("가 나", 1, -3, false).is_err());
+    assert!(preview.insert_char_overlap("가", 14, -3, false).is_err());
+}

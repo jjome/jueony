@@ -1,7 +1,9 @@
 use jueony_editor_native::{BodyCaretRect, BodyUnderline, DocumentPage, FontSlant, FontWeight, PageRect, PageTextRun};
 
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
+};
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
@@ -370,6 +372,8 @@ struct Surface {
     control_marks: Vec<([f32; 3], String)>,
     change_marks: crate::preview::ChangeMarks,
     cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
+    /// Makes the path geometries of 글자 겹치기 shapes.
+    factory: ID2D1Factory,
     paper: ID2D1SolidColorBrush,
     outline: ID2D1SolidColorBrush,
     selection: ID2D1SolidColorBrush,
@@ -419,6 +423,7 @@ impl Surface {
                 control_marks: Vec::new(),
                 change_marks: crate::preview::ChangeMarks::default(),
                 cell_edges: Vec::new(),
+                factory: factory.clone(),
                 paper: target.CreateSolidColorBrush(&rgb(255, 255, 255), None)?,
                 outline: target.CreateSolidColorBrush(&rgb(171, 171, 171), None)?,
                 selection: target.CreateSolidColorBrush(&rgb(201, 222, 248), None)?,
@@ -1146,6 +1151,37 @@ impl Surface {
                         }
                     }
                 }
+                // 글자 겹치기 shapes go under their letters: outlines in the text's colour, and
+                // the reversed ones filled so the white letters show on them.
+                for shape in document_page.into_iter().flat_map(|document| &document.simple_shapes) {
+                    let jueony_editor_native::PageSimpleShape::Mark { points, fill, stroke } = shape else { continue };
+                    let at = |&(x, y): &(f64, f64)| {
+                        let corner = document_rect(jueony_editor_native::PageRect { x, y, width: 0.0, height: 0.0 }, &page);
+                        Vector2 { X: corner.left, Y: corner.top }
+                    };
+                    let Some((first, rest)) = points.split_first() else { continue };
+                    let Ok(geometry) = self.factory.CreatePathGeometry() else { continue };
+                    let Ok(sink) = geometry.Open() else { continue };
+                    sink.BeginFigure(at(first), if fill.is_some() { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+                    for point in rest {
+                        sink.AddLine(at(point));
+                    }
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    if sink.Close().is_err() {
+                        continue;
+                    }
+                    if let Some(ink) = *fill {
+                        let [r, g, b] = crate::hangul_chrome::view_ink(ink);
+                        self.paper.SetColor(&rgb(r, g, b));
+                        self.target.FillGeometry(&geometry, &self.paper, None);
+                    }
+                    if let Some((ink, width)) = *stroke {
+                        let [r, g, b] = crate::hangul_chrome::view_ink(ink);
+                        self.paper.SetColor(&rgb(r, g, b));
+                        self.target.DrawGeometry(&geometry, &self.paper, (width as f32 * page.zoom).max(1.0), None::<&ID2D1StrokeStyle>);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
                 // 형광펜 shades go under the selection and the text.
                 for run in document_page.into_iter().flat_map(|document| &document.text) {
                     if let Some([red, green, blue]) = run.highlight.filter(|_| !matches!(crate::hangul_chrome::view_colour(), 2 | 3)).map(|shade| if crate::hangul_chrome::view_colour() == 1 { crate::hangul_chrome::view_ink(shade) } else { shade }) {
@@ -1293,6 +1329,8 @@ impl Surface {
                                 }
                             }
                         }
+                        // Drawn under the text, above.
+                        jueony_editor_native::PageSimpleShape::Mark { .. } => {}
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }

@@ -1303,7 +1303,9 @@ pub(super) fn body_caret_offset(paragraph: &Paragraph, scalar: usize) -> usize {
             logical += 1;
         }
     }
-    logical
+    // A 글자 겹치기 takes one caret position of the core's; the caret at its text position is
+    // drawn after it, where typed text goes.
+    logical + super::char_overlap::overlaps_through(paragraph, scalar)
 }
 
 fn note_paragraph(core: &DocumentCore, address: BodyNoteAddress) -> Result<&Paragraph, BodyNoteError> {

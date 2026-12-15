@@ -1852,6 +1852,32 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// 하이퍼링크 넣기 with typed text: `display` takes the place of `at` and becomes the link, as
+    /// one edit (Hangul 2024 undoes both in one step).
+    pub(crate) fn insert_typed_hyperlink_with_look(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextRange, display: &str, uri: &str, look: crate::HyperlinkLook,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !at.is_valid_in(self.paragraph(document, at.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let change = crate::TextChange::in_paragraph(DocumentSourceLocation::Body(at.paragraph), at.bytes.clone(), display.len());
+        let made = self.record_change(document, |engine, document| {
+            let start = engine.checkpoint(document)?;
+            let linked = TextRange { paragraph: at.paragraph, bytes: at.bytes.start..at.bytes.start + display.len() };
+            let made = engine.replace(document, at.clone(), display)
+                .and_then(|_| engine.insert_hyperlink_with_look(document, linked, uri, look));
+            if made.is_err() {
+                let _ = engine.restore(document, &start);
+            }
+            made
+        }).map(|(version, ())| version)?;
+        document.describe_edit(version, vec![change]);
+        Ok(made)
+    }
+
     pub(crate) fn make_manuscript(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, columns: u16, rows: u16, cell: crate::PageLength, color: [u8; 3],
     ) -> Result<DocumentVersion, DocumentError> {

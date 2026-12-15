@@ -316,6 +316,32 @@ fn delete_before_a_joined_contents_mark_removes_only_the_mark() {
     assert_eq!(preview.editor.contents_marks(preview.version).unwrap().len(), 1);
 }
 
+/// Hangul 2024 (12-15): Delete right before a 차례 숨기기 mark a join left inside a paragraph asks
+/// "[차례 숨김] 을 지울까요?"; 지움 takes the mark and leaves the text, and one undo brings it back.
+#[test]
+fn delete_before_a_joined_hide_mark_removes_only_the_mark() {
+    let mut preview = Preview::new().unwrap();
+    for unit in "가나다".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    preview.committed_unit(13);
+    for unit in "라마바".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    preview.mark_contents(true).unwrap();
+    preview.committed_unit(8);
+    let paragraph = preview.caret.paragraph;
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("가나다라마바"));
+    assert_eq!(preview.caret.byte, "가나다".len());
+    assert_eq!(preview.contents_mark_to_delete(), Some(false));
+    preview.remove_contents_mark_at_caret().unwrap();
+    assert_eq!(preview.contents_mark_to_delete(), None);
+    assert!(preview.editor.contents_marks(preview.version).unwrap().is_empty());
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("가나다라마바"));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.contents_marks(preview.version).unwrap().len(), 1);
+}
+
 /// 하이퍼링크 고치기 (12-14, Hangul 2024): from inside the link, not after it; the text and the
 /// address change in place as one undo step.
 #[test]

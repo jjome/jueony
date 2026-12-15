@@ -215,8 +215,8 @@ pub(crate) enum Rename {
 }
 
 /// Hangul 2024 (12-15) keeps the name as typed, spaces too, and turns 확인 off while it is
-/// empty. Another bookmark's name is refused with a message; the bookmark's own name closes
-/// the dialog without a change.
+/// empty or spaces alone (two typed spaces left 확인 off). Another bookmark's name is refused
+/// with a message; the bookmark's own name closes the dialog without a change.
 pub(crate) fn rename_check(typed: &str, others: &[String]) -> Rename {
     if typed.trim().is_empty() {
         Rename::Empty
@@ -328,6 +328,7 @@ mod tests {
         assert_eq!(rename_check(" 새 갈피 ", &others), Rename::Take(" 새 갈피 ".into()), "Hangul keeps the spaces");
         assert_eq!(rename_check("블록갈피", &others), Rename::Taken);
         assert_eq!(rename_check("", &others), Rename::Empty);
+        assert_eq!(rename_check("  ", &others), Rename::Empty, "Hangul 2024 (12-15): 확인 is off for spaces alone too");
         assert_eq!(rename_check("갈피1", &others), Rename::Take("갈피1".into()), "its own name changes nothing later");
         assert_eq!(super::RENAME_LAYOUT.width + 2, 350, "Hangul's window is 350 wide with its border");
         assert_eq!(super::RENAME_LAYOUT.height + 31, 132, "and 132 high with its title bar");

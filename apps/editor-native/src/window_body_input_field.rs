@@ -19,6 +19,8 @@ impl WindowState {
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some((field, editable)) = chosen else { return };
+        // Hangul 2024 (12-15): a 사용자 정보 or 문서 요약 field shows its item's value at once.
+        let field = self.field_with_item_value(field);
         let click_here = matches!(field, jueony_editor_native::FieldInputSpec::ClickHere { .. });
         let result = self.preview.borrow_mut().insert_field_input(&field, editable);
         match result {
@@ -359,6 +361,12 @@ impl WindowState {
             Ok(None) => self.set_notice(hwnd, "만든 차례를 고친 뒤에는 새로 고칠 수 없습니다. 차례 만들기를 다시 실행하세요."),
             Err(_) => self.set_notice(hwnd, "차례를 새로 고치지 못했습니다."),
         }
+    }
+
+    /// `field` showing what Hangul 2024 shows in it: 환경 설정's 사용자 정보 or the document's 문서 요약.
+    fn field_with_item_value(&self, field: jueony_editor_native::FieldInputSpec) -> jueony_editor_native::FieldInputSpec {
+        let summary = self.preview.borrow().document_summary().map(|(values, _)| values);
+        crate::field_input_dialog::with_item_value(field, crate::phrases::preference_text, summary.as_ref())
     }
 
     /// 제목 차례 표시 (`hide` false) or 차례 숨기기 (true) at the caret.
@@ -1059,7 +1067,7 @@ impl WindowState {
                     path: path.to_string_lossy().into_owned(),
                 }).unwrap_or_default();
                 crate::field_input_dialog::edit_field(hwnd, field, *editable, super::window_calendar_stamp::local_time(), files)
-                    .map(|(chosen, editable)| Data::Field { field: crate::field_input_dialog::keep_shown(field, chosen), editable })
+                    .map(|(chosen, editable)| Data::Field { field: crate::field_input_dialog::keep_shown(field, self.field_with_item_value(chosen)), editable })
             }
             Data::MailMerge { name } => {
                 let existing = self.preview.borrow().mail_merge_fields();

@@ -189,6 +189,19 @@ pub(super) fn link_target(uri: &str, folder: Option<&Path>) -> LinkTarget {
     LinkTarget::Document { path, bookmark }
 }
 
+/// What Jueony says for a link it does not follow. Hangul 2024 (12-15) does not open a link to
+/// another kind of file (기존 파일) by itself either: 하이퍼링크 이동 (`HyperlinkJump`) says running
+/// an unchecked outside object or link is blocked for security, with 한 번 허용, 설정 변경 and
+/// 취소. Jueony has no 문서 보안 수준 and never runs the file.
+pub(super) fn unfollowed_link_notice(uri: &str) -> String {
+    let file = uri.split_once('?').map_or(uri, |(file, _)| file).trim();
+    if file.is_empty() {
+        format!("{uri} 링크를 열 수 없습니다.")
+    } else {
+        format!("보안을 위해 다른 종류의 파일 링크는 실행하지 않습니다: {file}")
+    }
+}
+
 thread_local! {
     static LINK_HISTORY: std::cell::RefCell<HyperlinkHistory> = std::cell::RefCell::new(HyperlinkHistory::default());
 }
@@ -244,7 +257,7 @@ impl WindowState {
             LinkTarget::Bookmark(name) => self.follow_into(hwnd, from, None, Some(name), target_type),
             LinkTarget::Start => self.follow_into(hwnd, from, None, None, target_type),
             LinkTarget::Document { path, bookmark } => self.follow_into(hwnd, from, Some(path), bookmark, target_type),
-            LinkTarget::Other => self.set_notice(hwnd, format!("{uri} 링크를 열 수 없습니다.")),
+            LinkTarget::Other => self.set_notice(hwnd, unfollowed_link_notice(&uri)),
         }
         invalidate(hwnd);
         true
@@ -536,6 +549,10 @@ mod tests {
         assert_eq!(link_target("sub\\b.HWPX?x", Some(folder.path())),
             LinkTarget::Document { path: folder.path().join("sub\\b.HWPX"), bookmark: Some("x".to_owned()) });
         assert_eq!(link_target("notes.txt", Some(folder.path())), LinkTarget::Other);
+        // 12-15: Hangul blocks a link to another kind of file for security until it is allowed;
+        // Jueony does not run it and says so.
+        assert_eq!(unfollowed_link_notice(r"C:\자료\notes.txt"), r"보안을 위해 다른 종류의 파일 링크는 실행하지 않습니다: C:\자료\notes.txt");
+        assert_eq!(unfollowed_link_notice("?"), "? 링크를 열 수 없습니다.");
         // 12-15: Hangul's relative path, and an outline paragraph's or table's ID after the `?`.
         assert_eq!(link_target(".\\sub\\b.hwp?#199782630", Some(folder.path())),
             LinkTarget::Document { path: folder.path().join("sub").join("b.hwp"), bookmark: Some("#199782630".to_owned()) });

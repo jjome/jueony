@@ -79,6 +79,14 @@ const THUMB_WIDTH: i32 = 159;
 const THUMB_TOP: i32 = 51;
 const THUMB_GAP: i32 = 36;
 const STRIP_SCROLL: i32 = 21;
+/// 축소판 배치, the strip's first button (12-15 capture of Hangul's show on a 2560-pixel screen): the
+/// 슬라이드 미리 보기 spreads over the whole screen with its thumbnails in rows. Eleven columns of the
+/// same thumbnails stood with their left edges at 57 + round(k x 2547 / 11) and the rows 260 apart
+/// from y 51. The columns share the screen's width less `GRID_MARGIN`; a column is taken to need a
+/// thumbnail and the strip's margin before it (eleven fit 2560 pixels, twelve do not).
+const GRID_LEFT: i32 = 57;
+const GRID_MARGIN: i32 = 13;
+const GRID_MIN_PITCH: i32 = THUMB_LEFT + THUMB_WIDTH;
 
 /// A step through the show.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -281,29 +289,53 @@ pub(crate) fn gradation_colour(gradation: &PresentationGradation, t: f64) -> [u8
 /// The thumbnail rectangles (with their one-pixel border) of the 슬라이드 미리 보기 strip at `dpi`,
 /// one per page of the show, for pages whose height is `aspects[i]` times their width, with the
 /// strip scrolled down by `scroll` pixels. Hangul's: 159 pixels wide from x 59, the first at y 51,
-/// 36 pixels apart.
-pub(crate) fn strip_layout(aspects: &[f64], dpi: u32, scroll: i32) -> Vec<RECT> {
+/// 36 pixels apart. `wide` is the screen's width in pixels while 축소판 배치 spreads the thumbnails
+/// over it in rows, and 0 for the strip.
+pub(crate) fn strip_layout(aspects: &[f64], dpi: u32, scroll: i32, wide: i32) -> Vec<RECT> {
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    let (left, width) = (s(THUMB_LEFT), s(THUMB_WIDTH));
+    let width = s(THUMB_WIDTH);
+    let heights: Vec<i32> = aspects.iter().map(|aspect| (f64::from(width - 2) * aspect.clamp(0.1, 10.0)).round() as i32 + 2).collect();
+    let columns = grid_columns(dpi, wide);
+    let share = i64::from(wide - s(GRID_MARGIN));
+    let left = |column: usize| if wide > 0 {
+        // Each column's share of the width, rounded to a pixel.
+        s(GRID_LEFT) + ((share * column as i64 * 2 + columns as i64) / (columns as i64 * 2)) as i32
+    } else {
+        s(THUMB_LEFT)
+    };
     let mut top = s(THUMB_TOP) - scroll;
-    aspects.iter().map(|aspect| {
-        let height = (f64::from(width - 2) * aspect.clamp(0.1, 10.0)).round() as i32 + 2;
-        let rect = RECT { left, top, right: left + width, bottom: top + height };
-        top = rect.bottom + s(THUMB_GAP);
-        rect
-    }).collect()
+    let mut rects = Vec::with_capacity(heights.len());
+    for row in heights.chunks(columns) {
+        for (column, height) in row.iter().enumerate() {
+            let left = left(column);
+            rects.push(RECT { left, top, right: left + width, bottom: top + height });
+        }
+        top += row.iter().copied().max().unwrap_or(0) + s(THUMB_GAP);
+    }
+    rects
+}
+
+/// Thumbnails across the 축소판 배치 of a `wide`-pixel screen; one in the strip (`wide` 0).
+pub(crate) fn grid_columns(dpi: u32, wide: i32) -> usize {
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    if wide <= 0 { 1 } else { ((wide - s(GRID_MARGIN)) / s(GRID_MIN_PITCH)).max(1) as usize }
+}
+
+/// The 슬라이드 미리 보기's width in pixels: the strip's, or the whole screen (`wide`) in 축소판 배치.
+fn strip_width(dpi: u32, wide: i32) -> i32 {
+    if wide > 0 { wide } else { STRIP_WIDTH * dpi.max(96) as i32 / 96 }
 }
 
 /// How far the strip can scroll: its thumbnails' height past a `height`-pixel screen.
-pub(crate) fn strip_scroll_limit(aspects: &[f64], dpi: u32, height: i32) -> i32 {
+pub(crate) fn strip_scroll_limit(aspects: &[f64], dpi: u32, height: i32, wide: i32) -> i32 {
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    strip_layout(aspects, dpi, 0).last().map_or(0, |last| (last.bottom + s(THUMB_GAP) - height).max(0))
+    strip_layout(aspects, dpi, 0, wide).iter().map(|rect| rect.bottom).max().map_or(0, |bottom| (bottom + s(THUMB_GAP) - height).max(0))
 }
 
 /// The scroll that brings thumbnail `index` fully on screen, changing `scroll` as little as possible.
-pub(crate) fn strip_scroll_to(aspects: &[f64], dpi: u32, height: i32, scroll: i32, index: usize) -> i32 {
+pub(crate) fn strip_scroll_to(aspects: &[f64], dpi: u32, height: i32, scroll: i32, index: usize, wide: i32) -> i32 {
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    let Some(rect) = strip_layout(aspects, dpi, 0).get(index).copied() else { return scroll };
+    let Some(rect) = strip_layout(aspects, dpi, 0, wide).get(index).copied() else { return scroll };
     let wanted = if rect.top - s(THUMB_TOP) < scroll {
         rect.top - s(THUMB_TOP)
     } else if rect.bottom + s(THUMB_GAP) > scroll + height {
@@ -311,7 +343,7 @@ pub(crate) fn strip_scroll_to(aspects: &[f64], dpi: u32, height: i32, scroll: i3
     } else {
         scroll
     };
-    wanted.clamp(0, strip_scroll_limit(aspects, dpi, height))
+    wanted.clamp(0, strip_scroll_limit(aspects, dpi, height, wide))
 }
 
 /// A page of the show: its page in the PDF and its section.
@@ -474,10 +506,12 @@ struct Show {
     /// The sound playing, kept alive while Windows plays it from memory.
     playing: RefCell<Option<Vec<u8>>>,
     /// 슬라이드 미리 보기: shown, kept open (its pin), closed with its × until the pointer leaves the
-    /// edge, and scrolled down by this many pixels.
+    /// edge, and scrolled down by this many pixels. `strip_wide` is 축소판 배치: the thumbnails in
+    /// rows over the whole screen.
     strip: Cell<bool>,
     strip_pinned: Cell<bool>,
     strip_closed: Cell<bool>,
+    strip_wide: Cell<bool>,
     strip_scroll: Cell<i32>,
     /// Thumbnails drawn so far, by PDF page, and those asked of the thumbnail worker.
     thumbs: RefCell<HashMap<u32, PrintRasterPage>>,
@@ -556,8 +590,7 @@ impl Show {
         self.position.set(position);
         self.drawing.borrow_mut().take();
         if self.strip.get() {
-            let (area, dpi) = client_and_dpi(window);
-            self.strip_scroll.set(strip_scroll_to(&self.aspects(), dpi, area.bottom - area.top, self.strip_scroll.get(), position));
+            self.show_thumbnail(window);
         }
         self.prepare();
         self.compose(window);
@@ -650,13 +683,25 @@ impl Show {
         }
         self.strip.set(open);
         if open {
-            let (area, dpi) = client_and_dpi(window);
-            let scroll = strip_scroll_to(&self.aspects(), dpi, area.bottom - area.top, self.strip_scroll.get(), self.position.get());
-            self.strip_scroll.set(scroll);
+            self.show_thumbnail(window);
         } else {
             self.strip_pinned.set(false);
+            // Hangul's opened as the strip again after its 축소판 배치 was left (12-15).
+            self.strip_wide.set(false);
         }
         let _ = unsafe { InvalidateRect(Some(window), None, false) };
+    }
+
+    /// The screen's width while 축소판 배치 spreads the thumbnails over it, else 0.
+    fn wide(&self, area: RECT) -> i32 {
+        if self.strip_wide.get() { area.right - area.left } else { 0 }
+    }
+
+    /// Scrolls the thumbnails so the shown page's is on screen.
+    fn show_thumbnail(&self, window: HWND) {
+        let (area, dpi) = client_and_dpi(window);
+        let scroll = strip_scroll_to(&self.aspects(), dpi, area.bottom - area.top, self.strip_scroll.get(), self.position.get(), self.wide(area));
+        self.strip_scroll.set(scroll);
     }
 
     /// Asks the thumbnail worker for the visible thumbnails not drawn or asked yet.
@@ -751,7 +796,8 @@ pub(crate) fn run(
         pen: Cell::new(PenMode::Off), pen_colour: Cell::new(PEN_RED), strokes: RefCell::new(HashMap::new()),
         drawing: RefCell::new(None), hidden_menu: Cell::new(HiddenMenu::Auto), moved: Cell::new(None),
         seed: Cell::new(Instant::now().elapsed().as_nanos() as u64 ^ 0x5DEE_CE66), playing: RefCell::new(None),
-        strip: Cell::new(false), strip_pinned: Cell::new(false), strip_closed: Cell::new(false), strip_scroll: Cell::new(0),
+        strip: Cell::new(false), strip_pinned: Cell::new(false), strip_closed: Cell::new(false), strip_wide: Cell::new(false),
+        strip_scroll: Cell::new(0),
         thumbs: RefCell::new(HashMap::new()), thumbs_asked: RefCell::new(std::collections::HashSet::new()),
         thumb_requests, thumb_drawn,
     };
@@ -1079,6 +1125,8 @@ fn client_and_dpi(window: HWND) -> (RECT, u32) {
 /// What a point of the 슬라이드 미리 보기 strip is over.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StripHit {
+    /// 축소판 배치: the thumbnails over the whole screen, or back in the strip.
+    Layout,
     Pin,
     Close,
     ScrollUp,
@@ -1089,36 +1137,42 @@ enum StripHit {
     Inside,
 }
 
-/// The strip's top-right buttons (pin, then ×) and scroll arrows at `dpi` over `area`.
-fn strip_buttons(area: RECT, dpi: u32) -> [(StripHit, RECT); 4] {
+/// The strip's top-right buttons (축소판 배치, pin, then ×) and scroll arrows at `dpi` over `area`.
+/// They keep their distance from the strip's right edge: Hangul's stood 57, 36 and 13 pixels
+/// before it in the strip (260 wide) and in 축소판 배치 (`wide`, the whole screen) alike (12-15).
+fn strip_buttons(area: RECT, dpi: u32, wide: i32) -> [(StripHit, RECT); 5] {
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    let bar = s(STRIP_WIDTH - 1 - STRIP_SCROLL);
+    let right = strip_width(dpi, wide);
+    let bar = right - s(1 + STRIP_SCROLL);
     [
-        (StripHit::Pin, RECT { left: s(216), top: s(2), right: s(232), bottom: s(18) }),
-        (StripHit::Close, RECT { left: s(240), top: s(2), right: s(256), bottom: s(18) }),
-        (StripHit::ScrollUp, RECT { left: bar, top: s(22), right: s(STRIP_WIDTH - 1), bottom: s(40) }),
-        (StripHit::ScrollDown, RECT { left: bar, top: area.bottom - s(40), right: s(STRIP_WIDTH - 1), bottom: area.bottom - s(22) }),
+        (StripHit::Layout, RECT { left: right - s(65), top: s(2), right: right - s(49), bottom: s(18) }),
+        (StripHit::Pin, RECT { left: right - s(44), top: s(2), right: right - s(28), bottom: s(18) }),
+        (StripHit::Close, RECT { left: right - s(20), top: s(2), right: right - s(4), bottom: s(18) }),
+        (StripHit::ScrollUp, RECT { left: bar, top: s(22), right: right - s(1), bottom: s(40) }),
+        (StripHit::ScrollDown, RECT { left: bar, top: area.bottom - s(40), right: right - s(1), bottom: area.bottom - s(22) }),
     ]
 }
 
 fn strip_hit(show: &Show, area: RECT, dpi: u32, point: POINT) -> Option<StripHit> {
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    if !show.strip.get() || point.x >= s(STRIP_WIDTH) {
+    let wide = show.wide(area);
+    let width = strip_width(dpi, wide);
+    if !show.strip.get() || point.x >= width {
         return None;
     }
     let inside = |rect: &RECT| (rect.left..rect.right).contains(&point.x) && (rect.top..rect.bottom).contains(&point.y);
-    if let Some((hit, _)) = strip_buttons(area, dpi).iter().find(|(_, rect)| inside(rect)) {
+    if let Some((hit, _)) = strip_buttons(area, dpi, wide).iter().find(|(_, rect)| inside(rect)) {
         return Some(*hit);
     }
-    let rects = strip_layout(&show.aspects(), dpi, show.strip_scroll.get());
-    Some(rects.iter().position(|rect| point.x < s(STRIP_WIDTH - 1 - STRIP_SCROLL) && inside(rect)).map_or(StripHit::Inside, StripHit::Page))
+    let rects = strip_layout(&show.aspects(), dpi, show.strip_scroll.get(), wide);
+    Some(rects.iter().position(|rect| point.x < width - s(1 + STRIP_SCROLL) && inside(rect)).map_or(StripHit::Inside, StripHit::Page))
 }
 
 /// 슬라이드 미리 보기 (Hangul's help): the pointer at the screen's left edge opens the strip, and
 /// leaving it closes it unless pinned; × keeps it closed until the pointer leaves the edge.
 fn track_strip(window: HWND, show: &Show, point: POINT) {
     let (area, dpi) = client_and_dpi(window);
-    let width = STRIP_WIDTH * dpi.max(96) as i32 / 96;
+    let width = strip_width(dpi, show.wide(area));
     if point.x > area.left {
         if show.strip_closed.get() && point.x >= width {
             show.strip_closed.set(false);
@@ -1134,7 +1188,7 @@ fn track_strip(window: HWND, show: &Show, point: POINT) {
 /// Scrolls the strip by `delta` pixels within its limits.
 fn scroll_strip(window: HWND, show: &Show, delta: i32) {
     let (area, dpi) = client_and_dpi(window);
-    let limit = strip_scroll_limit(&show.aspects(), dpi, area.bottom - area.top);
+    let limit = strip_scroll_limit(&show.aspects(), dpi, area.bottom - area.top, show.wide(area));
     let scroll = (show.strip_scroll.get() + delta).clamp(0, limit);
     if scroll != show.strip_scroll.get() {
         show.strip_scroll.set(scroll);
@@ -1144,15 +1198,18 @@ fn scroll_strip(window: HWND, show: &Show, delta: i32) {
 
 /// The 슬라이드 미리 보기 strip as Hangul 2024 draws it (12-13 capture): a light grey panel with a
 /// black edge at the left of the screen, the pages as white thumbnails with their page numbers at
-/// their left, the shown page on a pale blue band, a scroll bar at the right and the pin and ×
-/// buttons at the top right.
+/// their left, the shown page on a pale blue band, a scroll bar at the right and the 축소판 배치,
+/// pin and × buttons at the top right. In 축소판 배치 the same panel covers the screen and the
+/// thumbnails stand in rows (12-15 capture).
 fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
     use windows::Win32::Graphics::Gdi::{DT_RIGHT, DT_TOP, LineTo, MoveToEx, NULL_BRUSH, Rectangle};
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    let panel = RECT { left: area.left, top: area.top, right: area.left + s(STRIP_WIDTH), bottom: area.bottom };
+    let wide = show.wide(area);
+    let width = strip_width(dpi, wide);
+    let panel = RECT { left: area.left, top: area.top, right: area.left + width, bottom: area.bottom };
     fill_rect(dc, panel, [0xF0, 0xF0, 0xF0]);
     let height = area.bottom - area.top;
-    let rects = strip_layout(&show.aspects(), dpi, show.strip_scroll.get());
+    let rects = strip_layout(&show.aspects(), dpi, show.strip_scroll.get(), wide);
     show.ask_thumbs(&rects, height);
     let line = |dc: HDC, points: &[(i32, i32)], colour: [u8; 3]| unsafe {
         let pen = CreatePen(PS_SOLID, 1, colour_ref(colour));
@@ -1183,7 +1240,7 @@ fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
         *out = unit;
     }
     let font = unsafe { CreateFontIndirectW(&face) };
-    let bar = s(STRIP_WIDTH - 1 - STRIP_SCROLL);
+    let bar = width - s(1 + STRIP_SCROLL);
     let saved = unsafe { SaveDC(dc) };
     let _ = unsafe { IntersectClipRect(dc, panel.left + 1, panel.top + 1, bar, panel.bottom - 1) };
     let thumbs = show.thumbs.borrow();
@@ -1204,7 +1261,7 @@ fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
         // The document's page number, its digits 18 pixels tall from 13 below the thumbnail's top and
         // ending 7 pixels before it (12-13 capture).
         let mut text: Vec<u16> = (page.pdf_index + 1).to_string().encode_utf16().collect();
-        let mut place = RECT { left: panel.left, top: rect.top + s(3), right: rect.left - s(5), bottom: rect.top + s(40) };
+        let mut place = RECT { left: rect.left - s(THUMB_LEFT), top: rect.top + s(3), right: rect.left - s(5), bottom: rect.top + s(40) };
         unsafe {
             let old = SelectObject(dc, HGDIOBJ(font.0));
             SetBkMode(dc, TRANSPARENT);
@@ -1218,9 +1275,9 @@ fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
     let _ = unsafe { DeleteObject(HGDIOBJ(font.0)) };
     // The scroll bar: a white rule, the up and down arrows, and a thumb when the pages overflow.
     line(dc, &[(bar, panel.top + 1), (bar, panel.bottom - 1)], [0xFF, 0xFF, 0xFF]);
-    let limit = strip_scroll_limit(&show.aspects(), dpi, height);
+    let limit = strip_scroll_limit(&show.aspects(), dpi, height, wide);
     let arrow = if limit > 0 { [0xA4, 0xA4, 0xA4] } else { [0xC8, 0xC8, 0xC8] };
-    let middle = (bar + s(STRIP_WIDTH - 1)) / 2;
+    let middle = (bar + width - s(1)) / 2;
     for (y, up) in [(s(28), true), (area.bottom - s(34), false)] {
         let (tip, base) = if up { (y, y + s(5)) } else { (y + s(5), y) };
         let points = [POINT { x: middle, y: tip }, POINT { x: middle + s(4), y: base }, POINT { x: middle - s(4), y: base }];
@@ -1233,9 +1290,23 @@ fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
         let top = track.0 + ((span - length) as i64 * i64::from(show.strip_scroll.get()) / i64::from(limit)) as i32;
         fill_rect(dc, RECT { left: middle - s(3), top, right: middle + s(3), bottom: top + length }, [0xC2, 0xC2, 0xC2]);
     }
-    // Pin and × at the top right, plain marks.
-    let [(_, pin), (_, close), _, _] = strip_buttons(area, dpi);
-    let ink = if show.strip_pinned.get() { [0x57, 0x75, 0xC1] } else { [0x9A, 0x9A, 0x9A] };
+    // 축소판 배치, pin and × at the top right, plain marks: four squares for the rows of
+    // thumbnails, and two, one above the other, for the way back to the strip.
+    let [(_, layout), (_, pin), (_, close), _, _] = strip_buttons(area, dpi, wide);
+    let (lx, ly) = ((layout.left + layout.right) / 2, (layout.top + layout.bottom) / 2);
+    let columns: &[i32] = if wide > 0 { &[-3] } else { &[-6, 1] };
+    for &dx in columns {
+        for dy in [-6, 1] {
+            frame(dc, RECT { left: lx + s(dx), top: ly + s(dy), right: lx + s(dx + 5), bottom: ly + s(dy + 5) }, [0x9A, 0x9A, 0x9A], None);
+        }
+    }
+    let ink = if wide > 0 {
+        [0xC8, 0xC8, 0xC8]
+    } else if show.strip_pinned.get() {
+        [0x57, 0x75, 0xC1]
+    } else {
+        [0x9A, 0x9A, 0x9A]
+    };
     let (px, py) = ((pin.left + pin.right) / 2, (pin.top + pin.bottom) / 2);
     line(dc, &[(px - s(5), py), (px + s(1), py)], ink);
     frame(dc, RECT { left: px + s(1), top: py - s(3), right: px + s(6), bottom: py + s(4) }, ink, None);
@@ -1575,8 +1646,19 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
             let (area, dpi) = client_and_dpi(window);
             let strip = if show.drawing.borrow().is_none() { strip_hit(show, area, dpi, point) } else { None };
             if let Some(hit) = strip {
-                let pitch = strip_layout(&show.aspects(), dpi, 0).first().map_or(260, |rect| rect.bottom - rect.top + THUMB_GAP * dpi.max(96) as i32 / 96);
+                let pitch = strip_layout(&show.aspects(), dpi, 0, 0).first().map_or(260, |rect| rect.bottom - rect.top + THUMB_GAP * dpi.max(96) as i32 / 96);
                 match hit {
+                    // Hangul 2024 (12-15): the button spreads the thumbnails over the screen, and
+                    // pressed again brings the strip back, which then closes under a pointer
+                    // that is outside it.
+                    StripHit::Layout => {
+                        show.strip_wide.set(!show.strip_wide.get());
+                        show.show_thumbnail(window);
+                        track_strip(window, show, point);
+                        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+                    }
+                    // Hangul's pin is dim in 축소판 배치 and pressing it changes nothing (12-15).
+                    StripHit::Pin if show.strip_wide.get() => {}
                     StripHit::Pin => {
                         show.strip_pinned.set(!show.strip_pinned.get());
                         let _ = unsafe { InvalidateRect(Some(window), None, false) };
@@ -1592,6 +1674,11 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
                             show.blank.set(false);
                             show.go_to(window, position);
                             let _ = unsafe { InvalidateRect(Some(window), None, false) };
+                        }
+                        // Hangul 2024 (12-15): a thumbnail of 축소판 배치 goes to its page and the
+                        // thumbnails close; the next time they open as the strip.
+                        if show.strip_wide.get() {
+                            show.set_strip(window, false);
                         }
                     }
                     StripHit::Inside => {}
@@ -1624,7 +1711,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
             let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(window, &mut point) };
             let (area, dpi) = client_and_dpi(window);
             if strip_hit(show, area, dpi, point).is_some() {
-                let pitch = strip_layout(&show.aspects(), dpi, 0).first().map_or(260, |rect| rect.bottom - rect.top + THUMB_GAP * dpi.max(96) as i32 / 96);
+                let pitch = strip_layout(&show.aspects(), dpi, 0, 0).first().map_or(260, |rect| rect.bottom - rect.top + THUMB_GAP * dpi.max(96) as i32 / 96);
                 scroll_strip(window, show, if delta < 0 { pitch } else { -pitch });
             } else {
                 show.take(window, if delta < 0 { Step::Next } else { Step::Previous });
@@ -1750,23 +1837,54 @@ mod tests {
     fn the_preview_strip_is_laid_out_as_hangul_s() {
         // 12-13 capture at 96 DPI: A4 thumbnails 159 x 224 from x 59 and y 51, 260 pixels apart.
         let a4 = A4_HEIGHT_DIPS / 793.7;
-        let rects = strip_layout(&[a4, a4, a4], 96, 0);
+        let rects = strip_layout(&[a4, a4, a4], 96, 0, 0);
         assert_eq!(rects[0], RECT { left: 59, top: 51, right: 218, bottom: 275 });
         assert_eq!(rects[1].top - rects[0].top, 260);
         assert_eq!(rects[2].top, 571);
         // At 144 DPI everything is half as large again.
-        assert_eq!(strip_layout(&[a4], 144, 0)[0].left, 88);
+        assert_eq!(strip_layout(&[a4], 144, 0, 0)[0].left, 88);
         // Three pages fit a 1440-pixel screen; twenty do not, and the strip scrolls to the shown one.
-        assert_eq!(strip_scroll_limit(&[a4; 3], 96, 1440), 0);
+        assert_eq!(strip_scroll_limit(&[a4; 3], 96, 1440, 0), 0);
         let many = [a4; 20];
-        let limit = strip_scroll_limit(&many, 96, 1440);
+        let limit = strip_scroll_limit(&many, 96, 1440, 0);
         assert!(limit > 0);
-        assert_eq!(strip_scroll_to(&many, 96, 1440, 0, 2), 0, "already on screen");
-        let last = strip_scroll_to(&many, 96, 1440, 0, 19);
+        assert_eq!(strip_scroll_to(&many, 96, 1440, 0, 2, 0), 0, "already on screen");
+        let last = strip_scroll_to(&many, 96, 1440, 0, 19, 0);
         assert_eq!(last, limit);
-        let rect = strip_layout(&many, 96, last)[19];
+        let rect = strip_layout(&many, 96, last, 0)[19];
         assert!(rect.bottom <= 1440 && rect.top >= 0);
-        assert_eq!(strip_scroll_to(&many, 96, 1440, last, 0), 0);
+        assert_eq!(strip_scroll_to(&many, 96, 1440, last, 0, 0), 0);
+    }
+
+    /// 축소판 배치 (12-15 capture of Hangul's show of a forty-page 구역 on a 2560 x 1440 screen): the
+    /// thumbnails in eleven columns over the whole screen, the buttons at its right edge.
+    #[test]
+    fn the_thumbnail_rows_are_laid_out_as_hangul_s() {
+        let a4 = A4_HEIGHT_DIPS / 793.7;
+        let pages = [a4; 40];
+        assert_eq!((grid_columns(96, 0), grid_columns(96, 2560), grid_columns(96, 300)), (1, 11, 1));
+        let rects = strip_layout(&pages, 96, 0, 2560);
+        // Hangul's thumbnails began at these pixels (their white insides one pixel further in).
+        let lefts: Vec<i32> = rects[..11].iter().map(|rect| rect.left).collect();
+        assert_eq!(lefts, [57, 289, 520, 752, 983, 1215, 1446, 1678, 1909, 2141, 2372]);
+        assert_eq!(rects[0], RECT { left: 57, top: 51, right: 216, bottom: 275 });
+        // The twelfth page starts the second row; Hangul's rows began at 51, 311, 571 and 832.
+        assert_eq!((rects[11].left, rects[11].top, rects[22].top, rects[33].top), (57, 311, 571, 831));
+        assert_eq!(rects[39].left, lefts[6], "forty pages end in the seventh column of the fourth row");
+        // Four rows fit the screen; on a short one the rows scroll and the shown page comes into view.
+        assert_eq!(strip_scroll_limit(&pages, 96, 1440, 2560), 0);
+        let limit = strip_scroll_limit(&pages, 96, 600, 2560);
+        assert_eq!(limit, rects[39].bottom + 36 - 600);
+        assert_eq!(strip_scroll_to(&pages, 96, 600, 0, 39, 2560), limit);
+        assert_eq!(strip_scroll_to(&pages, 96, 600, limit, 0, 2560), 0);
+        // The buttons keep their place before the right edge: Hangul's at 203, 224 and 247 in the
+        // strip and at 2503, 2524 and 2547 over the screen.
+        let area = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
+        let centres = |wide: i32| strip_buttons(area, 96, wide).map(|(_, rect)| (rect.left + rect.right) / 2);
+        assert_eq!(centres(0)[..3], [203, 224, 248]);
+        assert_eq!(centres(2560)[..3], [2503, 2524, 2548]);
+        assert_eq!(strip_buttons(area, 96, 0)[0].0, StripHit::Layout);
+        assert_eq!((strip_width(96, 0), strip_width(144, 0), strip_width(96, 2560)), (260, 390, 2560));
     }
 
     #[test]

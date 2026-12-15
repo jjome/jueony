@@ -254,11 +254,14 @@ pub(crate) fn open_linked_document(owner: HWND) -> Result<Option<PathBuf>, FileD
     selected_filesystem_path(&dialog, owner)
 }
 
+/// 하이퍼링크's 찾아보기 for 기존 파일. Hangul 2024 (12-15) titles it 찾아보기 and gives it no
+/// 파일 형식 list: every file shows.
+pub(crate) const LINKED_FILE_TITLE: &str = "찾아보기";
+
 /// 하이퍼링크's 찾아보기 for 기존 파일: any file.
 pub(crate) fn open_linked_file(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
-    let filters = [COMDLG_FILTERSPEC { pszName: w!("모든 파일 (*.*)"), pszSpec: w!("*.*") }];
-    let dialog = configured_input_dialog("연결할 파일", &filters)?;
+    let dialog = configured_input_dialog(LINKED_FILE_TITLE, &[])?;
     selected_filesystem_path(&dialog, owner)
 }
 
@@ -411,7 +414,10 @@ fn configured_input_dialog(title: &str, filters: &[COMDLG_FILTERSPEC]) -> Result
     unsafe {
         let options = dialog.GetOptions()? & !FOS_ALLNONSTORAGEITEMS;
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_FILEMUSTEXIST)?;
-        dialog.SetFileTypes(filters)?;
+        // Without file types the dialog has no 파일 형식 list and shows every file.
+        if !filters.is_empty() {
+            dialog.SetFileTypes(filters)?;
+        }
         dialog.SetTitle(PCWSTR(title.as_ptr()))?;
     }
     Ok(dialog)
@@ -766,6 +772,16 @@ mod tests {
         fs::write(&path, b"prior content").unwrap();
         assert!(matches!(new_destination(path.clone()), Err(FileDialogError::AlreadyExists)));
         assert_eq!(fs::read(&path).unwrap(), b"prior content");
+    }
+
+    /// Hangul 2024 (12-15): 하이퍼링크's 기존 파일 찾아보기 is a 찾아보기 window without a 파일 형식
+    /// list. A dialog made without file types must still be made.
+    #[test]
+    fn the_linked_file_dialog_is_hangul_s_browse_window_without_file_types() {
+        assert_eq!(LINKED_FILE_TITLE, "찾아보기");
+        let _apartment = DialogApartment::enter().unwrap();
+        assert!(configured_input_dialog(LINKED_FILE_TITLE, &[]).is_ok());
+        assert!(configured_input_dialog("연결할 한글 문서", &[COMDLG_FILTERSPEC { pszName: w!("한글 파일 (*.hwp;*.hwpx)"), pszSpec: w!("*.hwp;*.hwpx") }]).is_ok());
     }
 
     #[test]

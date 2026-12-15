@@ -297,9 +297,44 @@ pub(crate) fn edit_field(owner: HWND, field: &FieldInputSpec, editable: bool, no
     show_for(owner, State { moment: now.into(), files, tab: Cell::new(tab), edit: Some(edit), result: RefCell::new(None) })
 }
 
+/// 환경 설정's 사용자 정보 field (`phrases::USER_INFO`) each 사용자 정보 entry shows, in `USER_INFO`'s
+/// order: the list has 부서 이름 before 직책 이름, 환경 설정 the other way round.
+const USER_INFO_FIELDS: [u16; 12] = [3202, 3204, 3208, 3206, 3210, 3212, 3214, 3216, 3218, 3220, 3222, 3224];
+
+/// 문서 정보 › 문서 요약's value (제목, 주제, 지은이, 키워드, 설명) each 문서 요약 command shows.
+/// Hangul's 날짜 (`$date`) is a summary string Jueony does not keep.
+const SUMMARY_VALUES: [(&str, usize); 5] = [("$title", 0), ("$subject", 1), ("$author", 2), ("$keyword", 3), ("$etc", 4)];
+
+/// One line of at most 1024 characters, as a field's text must be: a line break or tab becomes
+/// a space.
+fn one_line(value: &str) -> String {
+    value.trim().chars().map(|unit| if unit.is_control() { ' ' } else { unit }).take(1024).collect()
+}
+
+/// `field` showing its item's value, as Hangul 2024 puts it in (12-15): a new 문서 요약 field
+/// showed the document's 제목, 주제, 지은이, 날짜, 키워드 or 기타 at once, and a 사용자 정보 field
+/// 환경 설정's 사용자 정보 (nothing while that is empty). `user` reads a typed 사용자 정보 value by
+/// its 환경 설정 id; `summary` is the document's 문서 요약.
+pub(crate) fn with_item_value(field: FieldInputSpec, user: impl Fn(u16) -> String, summary: Option<&[String; 5]>) -> FieldInputSpec {
+    match field {
+        FieldInputSpec::UserInfo { command, .. } => {
+            let id = USER_INFO.iter().position(|entry| entry.1 == command).map(|row| USER_INFO_FIELDS[row]);
+            let shown = id.map(|id| one_line(&user(id))).unwrap_or_default();
+            FieldInputSpec::UserInfo { command, shown }
+        }
+        FieldInputSpec::Summary { command, .. } => {
+            let value = SUMMARY_VALUES.iter().find(|entry| entry.0 == command).and_then(|entry| summary.map(|values| &values[entry.1]));
+            let shown = value.map(|value| one_line(value)).unwrap_or_default();
+            FieldInputSpec::Summary { command, shown }
+        }
+        other => other,
+    }
+}
+
 /// The field 고치기 writes: `chosen`, but with `old`'s text when the command stayed (Jueony has
-/// no 사용자 정보 or the file's 작성한 날짜 to show anew; a changed 사용자 정보 or 문서 요약 shows
-/// nothing until Hangul fills it, as after 넣기).
+/// no file's 작성한 날짜 to show anew). A 사용자 정보 or 문서 요약 field changed to another item
+/// comes here already showing that item's value (`with_item_value`), as in Hangul 2024 (12-15:
+/// 지은이 changed to 주제 showed the document's 주제).
 pub(crate) fn keep_shown(old: &FieldInputSpec, chosen: FieldInputSpec) -> FieldInputSpec {
     use FieldInputSpec as F;
     match (old, chosen) {
@@ -550,12 +585,43 @@ mod tests {
         // command stays.
         let entries = Entries { tab: 2, summary: Some(1), ..Entries::default() };
         let changed = chosen_field(&entries, SATURDAY, &FileNames::default()).unwrap();
-        assert_eq!(keep_shown(&summary, changed), FieldInputSpec::Summary { command: "$subject".into(), shown: String::new() });
+        assert_eq!(keep_shown(&summary, changed.clone()), FieldInputSpec::Summary { command: "$subject".into(), shown: String::new() });
+        // Hangul 2024 (12-15): the changed field shows the new item's value.
+        let values = ["제목값".to_owned(), "주제값".to_owned(), "지은이값".to_owned(), "키워드값".to_owned(), "기타값".to_owned()];
+        let filled = with_item_value(changed, |_| String::new(), Some(&values));
+        assert_eq!(keep_shown(&summary, filled), FieldInputSpec::Summary { command: "$subject".into(), shown: "주제값".into() });
         let same = chosen_field(&Entries { tab: 2, summary: Some(2), ..Entries::default() }, SATURDAY, &FileNames::default()).unwrap();
         assert_eq!(keep_shown(&summary, same), summary);
         let dated = FieldInputSpec::DocDate { command: DATE_FORMATS[0].0.into(), format: DATE_FORMATS[0].1.into(), shown: "2020년 1월 2일".into() };
         let today = chosen_field(&Entries { tab: 3, date: Some(0), ..Entries::default() }, SATURDAY, &FileNames::default()).unwrap();
         assert_eq!(keep_shown(&dated, today), dated);
+    }
+
+    /// Hangul 2024 (12-15): a new 문서 요약 field shows the document's value for its item and a
+    /// 사용자 정보 field 환경 설정's value.
+    #[test]
+    fn a_new_field_shows_its_item_s_value() {
+        let values = ["제목값".to_owned(), "주제값".to_owned(), "지은이값".to_owned(), "키워드값".to_owned(), "첫 줄\n둘째\t줄".to_owned()];
+        let summary = |command: &str| match with_item_value(FieldInputSpec::Summary { command: command.into(), shown: String::new() }, |_| String::new(), Some(&values)) {
+            FieldInputSpec::Summary { shown, .. } => shown,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(SUMMARY.map(|entry| summary(entry.1)), ["제목값", "주제값", "지은이값", "", "키워드값", "첫 줄 둘째 줄"].map(str::to_owned));
+        assert_eq!(with_item_value(FieldInputSpec::Summary { command: "$title".into(), shown: "옛".into() }, |_| String::new(), None),
+            FieldInputSpec::Summary { command: "$title".into(), shown: String::new() });
+        // 환경 설정 keeps 직책 이름 (3206) before 부서 이름 (3208); the list has them the other way.
+        let user = |command: &str| match with_item_value(FieldInputSpec::UserInfo { command: command.into(), shown: String::new() }, |id| format!(" 값{id} "), None) {
+            FieldInputSpec::UserInfo { shown, .. } => shown,
+            other => panic!("{other:?}"),
+        };
+        let mut ids = USER_INFO_FIELDS;
+        ids.sort_unstable();
+        assert_eq!(ids, crate::phrases::USER_INFO, "every 환경 설정 field once");
+        assert_eq!((user("$UserName"), user("$Department"), user("$Position"), user("$Etc"), user("$Unknown")),
+            ("값3202".to_owned(), "값3208".to_owned(), "값3206".to_owned(), "값3224".to_owned(), String::new()));
+        // The other kinds stay as they are.
+        let path = FieldInputSpec::Path { command: "$F".into(), shown: "a.hwp".into() };
+        assert_eq!(with_item_value(path.clone(), |_| "x".into(), Some(&values)), path);
     }
 
     #[test]

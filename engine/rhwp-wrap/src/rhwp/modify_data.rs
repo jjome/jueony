@@ -896,7 +896,17 @@ mod tests {
             assert!(matches!(reopened.modify_data(body(0), control),
                 Some(ModifyData::Field { field: FieldInput::Summary { command, .. }, .. }) if command == "$author"), "{format:?}");
         }
-        let date = FieldInput::Date { command: r"\:1년 2월 3일;0;".into(), format: "YYYY년 M월 D일".into(), shown: "2026년 12월 14일".into() };
+        // Hangul 2024 (12-15): the changed field shows the new item's value (지은이 to 주제 showed
+        // the document's 주제), in place of the old text.
+        let subject = ModifyData::Field { field: FieldInput::Summary { command: "$subject".into(), shown: "주제값".into() }, editable: true };
+        assert!(document.set_modify_data(body(0), control, &subject).unwrap());
+        assert_eq!(document.paragraph_text(body(0)).unwrap(), "가 주제값");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(body(0)).unwrap(), "가 주제값", "{format:?}");
+            assert_eq!(reopened.modify_data(body(0), control), Some(subject.clone()), "{format:?}");
+        }
+        let date =FieldInput::Date { command: r"\:1년 2월 3일;0;".into(), format: "YYYY년 M월 D일".into(), shown: "2026년 12월 14일".into() };
         let mut document = saved(&date, false);
         let (_, control) = target(&document, 0, "가 ".len());
         assert!(document.set_modify_data(body(0), control, &ModifyData::DateText { text: "2026. 12. 14.".into() }).unwrap());

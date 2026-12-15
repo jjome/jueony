@@ -376,6 +376,25 @@ mod tests {
     }
 
     #[test]
+    fn delete_before_a_joined_hide_mark_takes_only_the_mark_away() {
+        // Hangul 2024 (12-15): the same for 차례 숨기기. Delete right before the mark a join left
+        // asks "[차례 숨김] 을 지울까요?"; 취소 keeps it (`titleMark ignore="0"` still saved) and
+        // 지움 removes the mark while the text stays.
+        let mut document = document_with(&["Q1 left", "Q2 right"]);
+        assert_eq!(document.inner.mark_contents(first(1), true), Ok(true));
+        document.apply(crate::DocumentEdit::JoinParagraphs { first: first(0) }).unwrap();
+        let join = TextPosition { paragraph: first(0), byte: "Q1 left".len() };
+        assert_eq!(document.inner.contents_mark_at(join), Some(false));
+        assert_eq!(document.inner.remove_contents_mark(join), Ok(true));
+        assert_eq!(document.paragraph_text(first(0)).unwrap(), "Q1 leftQ2 right");
+        assert!(document.inner.body_contents_marks().is_empty());
+        for reopened in reopened_in_both_formats(&document) {
+            assert!(reopened.inner.body_contents_marks().is_empty());
+            assert_eq!(reopened.paragraph_text(first(0)).unwrap(), "Q1 leftQ2 right");
+        }
+    }
+
+    #[test]
     fn a_missing_paragraph_is_refused() {
         let mut document = document_with(&["하나"]);
         assert_eq!(document.inner.mark_contents(first(5), false), Err(EditDocumentError::ParagraphNotFound));

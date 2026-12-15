@@ -496,3 +496,45 @@ fn modify_renames_a_bookmark_as_one_undo_step() {
     preview.restore_history(false);
     assert_eq!(preview.modify_data(target), Some(named("갈피1")), "one undo step");
 }
+
+/// 숨은 설명 고치기 (Hangul 2024, 12-15): Hangul opens the comment's own editing screen with the
+/// caret at its start and keeps what is not retyped. Jueony's text window changes the comment's
+/// paragraphs the same way: the text that stays keeps its 글자 모양 and 문단 모양, a comment
+/// holding a table opens too and keeps the table, and each 고치기 is one undo step.
+#[test]
+fn modify_changes_a_hidden_comment_in_its_own_paragraphs_as_one_undo_step() {
+    use jueony_editor_native::{ModifyData, ModifyKind, Paragraph, TextPosition};
+    let mut preview = Preview::new().unwrap();
+    preview.version = preview.editor.open_document(
+        include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-hidden-comment.hwpx"),
+    ).unwrap();
+    let comment = |text: &str, objects: usize| ModifyData::HiddenComment { text: text.into(), objects };
+    let first = Paragraph { section: 0, index: 0 };
+    assert_eq!(preview.editor.paragraph(preview.version, first), Ok("설명  뒤끝"));
+    assert!(preview.place_body_caret(TextPosition { paragraph: first, byte: "설명  뒤끝".len() }));
+    let target = preview.modify_target().unwrap();
+    assert_eq!(target.kind, ModifyKind::HiddenComment);
+    assert_eq!(preview.modify_data(target), Some(comment("더첫줄굵게\n둘째줄", 0)));
+    let changed = comment("고친 더첫줄굵게\n둘째줄\n셋째 줄", 0);
+    assert!(preview.set_modify_data(target, &changed).unwrap());
+    assert!(!preview.set_modify_data(target, &changed).unwrap(), "the same text changes nothing");
+    assert_eq!(preview.modify_data(target), Some(changed));
+    assert_eq!(preview.editor.paragraph(preview.version, first), Ok("설명  뒤끝"));
+    preview.restore_history(false);
+    assert_eq!(preview.modify_data(target), Some(comment("더첫줄굵게\n둘째줄", 0)), "one undo step");
+    // The comment that holds a table: its text changes and the table is still counted.
+    let third = Paragraph { section: 0, index: 2 };
+    assert!(preview.place_body_caret(TextPosition { paragraph: third, byte: "표설명 ".len() }));
+    let target = preview.modify_target().unwrap();
+    assert_eq!(target.kind, ModifyKind::HiddenComment);
+    assert_eq!(preview.modify_data(target), Some(comment("표 앞글\n\n", 1)));
+    let changed = comment("표 앞 글\n\n아래 줄", 1);
+    assert!(preview.set_modify_data(target, &changed).unwrap());
+    assert_eq!(preview.modify_data(target), Some(changed));
+    assert!(preview.set_modify_data(target, &comment("표 앞글\u{1}", 1)).is_err(), "a control code is refused");
+    preview.restore_history(false);
+    assert_eq!(preview.modify_data(target), Some(comment("표 앞글\n\n", 1)), "one undo step");
+    // The window says the table stays.
+    assert!(crate::story_dialog::hidden_comment_label(1).contains("표·개체 1개"));
+    assert!(!crate::story_dialog::hidden_comment_label(0).contains("개체"));
+}

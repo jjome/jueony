@@ -20,11 +20,12 @@
 
 use ::rhwp::document_core::hyperlink::HyperlinkTarget;
 use ::rhwp::model::control::{Control, Field, FieldType, Parameter};
-use ::rhwp::model::paragraph::{LineSeg, Paragraph};
+use ::rhwp::model::paragraph::Paragraph;
 use ::rhwp::DocumentCore;
 
 use super::cross_reference::{give_id, Place};
 use super::field_input::{hangul_field, valid_field_input};
+use super::hidden_comment::{comment_objects, comment_text, set_comment_text};
 use super::mail_merge::{merge_name, valid_merge_command};
 use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use super::{body_paragraph, EngineDocument};
@@ -50,7 +51,8 @@ fn valid(data: &ModifyData) -> bool {
             (1..=MAX_OVERLAP).contains(&count) && !chars.trim().is_empty() && plain(chars, MAX_OVERLAP) && *shape <= MAX_SHAPE
         }
         ModifyData::IndexMark { first, second } => !first.trim().is_empty() && plain(first, 256) && plain(second, 256),
-        ModifyData::HiddenComment { text } => text.split('\n').all(|line| plain(line, 4096)),
+        // What is typed is checked as it goes in; the lines already there stay as they are.
+        ModifyData::HiddenComment { text, .. } => text.split('\n').all(|line| line.chars().count() <= 4096),
         ModifyData::Field { field, .. } => !matches!(field, FieldInput::ClickHere { .. }) && valid_field_input(field),
         ModifyData::MailMerge { name } => valid_merge_command(name),
         ModifyData::DateText { text } => !text.is_empty() && plain(text, 256),
@@ -273,9 +275,9 @@ fn read(core: &DocumentCore, target: BodyParagraph, control: usize) -> Option<Mo
         },
         Control::CharOverlap(overlap) => ModifyData::CharOverlap { chars: overlap_text(&overlap.chars), shape: overlap.border_type },
         Control::IndexMark(mark) => ModifyData::IndexMark { first: mark.first_key.clone(), second: mark.second_key.clone() },
-        // Only plain text can be shown and written back; a comment holding objects is left alone.
-        Control::HiddenComment(comment) if comment.paragraphs.iter().all(|paragraph| paragraph.controls.is_empty()) => {
-            ModifyData::HiddenComment { text: comment.paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect::<Vec<_>>().join("\n") }
+        // The comment's text alone is shown; the tables and objects in it are counted and kept.
+        Control::HiddenComment(comment) => {
+            ModifyData::HiddenComment { text: comment_text(&comment.paragraphs), objects: comment_objects(&comment.paragraphs) }
         }
         Control::Field(field) if field.field_type == FieldType::MailMerge => ModifyData::MailMerge { name: field.command.clone() },
         control @ (Control::Bookmark(_) | Control::Field(Field { field_type: FieldType::Bookmark, .. })) => {
@@ -338,19 +340,6 @@ fn set_click_here(field: &mut Field, record: Option<&mut Option<Vec<u8>>>, guide
     }
 }
 
-/// The 숨은 설명 paragraphs for `text`, a paragraph a line, each in the look of the first one.
-fn comment_paragraphs(old: &[Paragraph], text: &str) -> Vec<Paragraph> {
-    let template = old.first().cloned().unwrap_or_else(Paragraph::new_empty);
-    text.split('\n').map(|line| {
-        let mut paragraph = Paragraph::new_empty_like(&template);
-        if let Some(line_seg) = template.line_segs.first() {
-            paragraph.line_segs = vec![LineSeg { text_start: 0, ..line_seg.clone() }];
-        }
-        paragraph.insert_text_at(0, line);
-        paragraph
-    }).collect()
-}
-
 fn write(paragraph: &mut Paragraph, control: usize, data: &ModifyData) -> Result<(), EditDocumentError> {
     let record = paragraph.ctrl_data_records.get_mut(control);
     match (paragraph.controls.get_mut(control), data) {
@@ -368,8 +357,9 @@ fn write(paragraph: &mut Paragraph, control: usize, data: &ModifyData) -> Result
             mark.first_key = first.clone();
             mark.second_key = second.clone();
         }
-        (Some(Control::HiddenComment(comment)), ModifyData::HiddenComment { text }) => {
-            comment.paragraphs = comment_paragraphs(&comment.paragraphs, text);
+        // The comment's own paragraphs take the change, with their 글자 모양, 문단 모양 and objects.
+        (Some(Control::HiddenComment(comment)), ModifyData::HiddenComment { text, .. }) => {
+            set_comment_text(&mut comment.paragraphs, text)?;
         }
         // Both formats keep the name alone: HWP in the control's CTRL_DATA (the header Hangul
         // wrote stays), HWPX in `hp:bookmark` or the field's `name`.
@@ -498,6 +488,11 @@ impl EngineDocument {
         let data = match (&current, data) {
             (ModifyData::Bookmark { others, .. }, ModifyData::Bookmark { name, .. }) => {
                 checked = ModifyData::Bookmark { name: name.clone(), others: others.clone() };
+                &checked
+            }
+            // So is the number of objects the comment holds.
+            (ModifyData::HiddenComment { objects, .. }, ModifyData::HiddenComment { text, .. }) => {
+                checked = ModifyData::HiddenComment { text: text.clone(), objects: *objects };
                 &checked
             }
             _ => data,
@@ -634,7 +629,7 @@ mod tests {
                 Some(ModifyData::IndexMark { first: "첫낱말".into(), second: "둘낱말".into() }), "{label}");
             let (kind, control) = target(&document, 4, end(4));
             assert_eq!(kind, ModifyKind::HiddenComment, "{label}");
-            assert_eq!(document.modify_data(body(4), control), Some(ModifyData::HiddenComment { text: "숨은글".into() }), "{label}");
+            assert_eq!(document.modify_data(body(4), control), Some(ModifyData::HiddenComment { text: "숨은글".into(), objects: 0 }), "{label}");
             for format in saved_formats(label) {
                 document.encode(format).unwrap_or_else(|error| panic!("{label} → {format:?} unchanged: {error:?}"));
             }
@@ -666,7 +661,7 @@ mod tests {
                 (1, field, ModifyData::ClickHere { guide: "새 안내".into(), memo: "새 메모".into(), name: "이름2".into(), editable: false }),
                 (2, overlap, ModifyData::CharOverlap { chars: "34".into(), shape: 3 }),
                 (3, mark, ModifyData::IndexMark { first: "고친낱말".into(), second: String::new() }),
-                (4, comment, ModifyData::HiddenComment { text: "첫 줄\n둘째 줄".into() }),
+                (4, comment, ModifyData::HiddenComment { text: "첫 줄\n둘째 줄".into(), objects: 0 }),
             ];
             for (paragraph, control, data) in &wanted {
                 let before = document.paragraph_text(body(*paragraph)).unwrap().to_owned();
@@ -726,7 +721,7 @@ mod tests {
             (2, overlap, ModifyData::CharOverlap { chars: "12".into(), shape: 7 }),
             (3, mark, ModifyData::IndexMark { first: " ".into(), second: "둘".into() }),
             // A kind that is not the control's own.
-            (3, mark, ModifyData::HiddenComment { text: "글".into() }),
+            (3, mark, ModifyData::HiddenComment { text: "글".into(), objects: 0 }),
         ] {
             assert!(document.set_modify_data(body(paragraph), control, &data).is_err(), "{data:?}");
         }

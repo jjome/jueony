@@ -10,7 +10,9 @@
 //! inside it, and nothing opened from right after it or later in the paragraph. Going back, the
 //! first control met decides: with a field met from after it (12-14: a 날짜/시간 코드 or an empty
 //! 사용자 정보 field in the paragraph before, or a 책갈피 before the field in the caret's own
-//! paragraph) Hangul opened nothing rather than look further back.
+//! paragraph) Hangul opened nothing rather than look further back. A 계산식 field in a body
+//! paragraph (표를 문자열로 leaves one there) opened nothing at all (12-16): not from right before
+//! it, from inside it or from after it, and 계산식 itself works only in a table.
 
 use ::rhwp::model::control::{Control, FieldType};
 
@@ -82,7 +84,9 @@ impl EngineDocument {
                 found.last()
             };
             if let Some(&(control, position, kind)) = chosen {
-                if !reachable(control) {
+                // Hangul opens nothing for a 계산식 field outside a table; a cell's 계산식 is
+                // opened from its cell (`cell_formula`).
+                if !reachable(control) || kind == ModifyKind::Formula {
                     return None;
                 }
                 let at = TextPosition { paragraph: owner, byte: byte_at(&paragraph.text, position) };
@@ -170,5 +174,30 @@ mod tests {
         assert_eq!((field.kind, field.at), (ModifyKind::FieldInput, at(0, "x ".len())));
         assert_eq!(document.modify_target(at(0, "x 2026".len())).map(|found| found.kind), Some(ModifyKind::FieldInput), "inside");
         assert_eq!(document.modify_target(end), None, "right after the field");
+    }
+
+    /// Hangul 2024 (12-16): after 표를 문자열로 the cell's 계산식 field stays in the body paragraph
+    /// (`5 7 12.00`), and 고치기 right before it, inside it and after it opened nothing.
+    #[test]
+    fn modify_opens_nothing_for_a_formula_field_in_the_body() {
+        use crate::{CellParagraph, CellTextPosition, CellTextRange, PageLength};
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let table = document.insert_table_with_width(at(0, 0), 1, 3, PageLength(30000)).unwrap().table;
+        let cell = |column: u16| CellParagraph { table, row: 0, column, paragraph: 0 };
+        for (column, text) in [(0, "5"), (1, "7"), (2, "합계: 원")] {
+            document.replace_cell_text(CellTextRange { paragraph: cell(column), bytes: 0..0 }, text).unwrap();
+        }
+        document.set_cell_formula(CellTextPosition { paragraph: cell(2), byte: "합계: ".len() }, "=SUM(LEFT)", "%g").unwrap();
+        // The cell's paragraph, field and all, as a body paragraph.
+        let moved = document.inner.formula_cell_paragraph(cell(2)).map(|(_, paragraph, _)| paragraph.clone()).unwrap();
+        assert_eq!(moved.text, "합계: 12원");
+        let sections = &mut document.inner.core.document_mut().sections;
+        sections[0].paragraphs.push(moved);
+        let last = sections[0].paragraphs.len() - 1;
+        for caret in ["합계: ".len(), "합계: 1".len(), "합계: 12".len(), "합계: 12원".len()] {
+            assert_eq!(document.modify_target(at(last, caret)), None, "{caret}");
+        }
+        // Before the field there is only the table, further back.
+        assert_eq!(document.modify_target(at(last, 0)).map(|found| found.kind), Some(ModifyKind::Table));
     }
 }

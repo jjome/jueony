@@ -36,7 +36,7 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Err(DocumentError::InvalidRange) => self.set_notice(hwnd, "계산식을 확인하세요. 이 계산식은 계산할 수 없습니다."),
+            Err(DocumentError::InvalidRange) => self.set_notice(hwnd, "계산식을 확인하세요. `??`나 `;;`가 든 계산식과 256바이트를 넘는 계산식은 넣을 수 없습니다."),
             Err(_) => self.set_notice(hwnd, "이 칸에는 계산식을 넣거나 고칠 수 없습니다. 계산식을 확인하세요."),
         }
     }

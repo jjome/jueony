@@ -16,18 +16,17 @@ use crate::mail_merge_data::Record;
 /// Outlook's olFolderContacts.
 const CONTACTS_FOLDER: i32 = 10;
 
-/// The contact properties a record takes, with the field names the merge offers for them.
-pub(crate) const FIELDS: [(&str, &str); 10] = [
-    ("이름", "FullName"),
-    ("성", "LastName"),
-    ("이름(성 제외)", "FirstName"),
-    ("회사", "CompanyName"),
-    ("부서", "Department"),
-    ("직함", "JobTitle"),
-    ("전자 우편", "Email1Address"),
-    ("회사 전화", "BusinessTelephoneNumber"),
-    ("휴대폰", "MobileTelephoneNumber"),
-    ("회사 주소", "BusinessAddress"),
+/// The contact properties a record takes, under the names of Hangul 2024's 주소록 필드 선택하기 list
+/// (12-15, in its order), so a document's 주소록 fields are filled by their own names.
+pub(crate) const FIELDS: [(&str, &str); 25] = [
+    ("표시", "FullName"), ("성", "LastName"), ("이름", "FirstName"), ("애칭", "NickName"), ("직함", "JobTitle"),
+    ("회사", "CompanyName"), ("부서", "Department"), ("배우자", "Spouse"), ("휴대폰", "MobileTelephoneNumber"),
+    ("호출기", "PagerNumber"), ("전자 우편", "Email1Address"), ("집_국가/지역", "HomeAddressCountry"),
+    ("집_시/도", "HomeAddressState"), ("집_구/군/시", "HomeAddressCity"), ("집_주소", "HomeAddressStreet"),
+    ("집_전화", "HomeTelephoneNumber"), ("집_팩스", "HomeFaxNumber"), ("집_우편 번호", "HomeAddressPostalCode"),
+    ("회사_국가/지역", "BusinessAddressCountry"), ("회사_시/도", "BusinessAddressState"),
+    ("회사_구/군/시", "BusinessAddressCity"), ("회사_주소", "BusinessAddressStreet"), ("회사_전화", "BusinessTelephoneNumber"),
+    ("회사_팩스", "BusinessFaxNumber"), ("회사_우편 번호", "BusinessAddressPostalCode"),
 ];
 
 /// Whether classic Outlook's automation is registered on this PC.
@@ -135,11 +134,19 @@ mod tests {
 
     #[test]
     fn a_contact_becomes_a_record_with_the_merge_field_names() {
-        let values: Vec<String> = ["홍길동", "홍", "길동", "회사", "", "", "a@example.com", "", "", ""].iter().map(|value| (*value).to_owned()).collect();
+        let mut values = vec![String::new(); FIELDS.len()];
+        for (index, value) in [(0, "홍길동"), (1, "홍"), (2, "길동"), (5, "회사"), (10, " a@example.com "), (21, "세종대로 1")] {
+            values[index] = value.to_owned();
+        }
         let record = contact_record(&values).unwrap();
         assert_eq!(record.len(), FIELDS.len());
-        assert_eq!(record[0], ("이름".to_owned(), "홍길동".to_owned()));
-        assert_eq!(record[6], ("전자 우편".to_owned(), "a@example.com".to_owned()));
+        assert_eq!(record[0], ("표시".to_owned(), "홍길동".to_owned()));
+        assert_eq!(record[2], ("이름".to_owned(), "길동".to_owned()));
+        assert_eq!(record[10], ("전자 우편".to_owned(), "a@example.com".to_owned()));
+        assert_eq!(record[21], ("회사_주소".to_owned(), "세종대로 1".to_owned()));
+        // The same names, in the same order, as Hangul's 주소록 list.
+        let labels: Vec<&str> = jueony_editor_native::mail_merge_address_fields().iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, FIELDS.map(|(name, _)| name));
         let empty = vec![String::new(); FIELDS.len()];
         assert!(contact_record(&empty).is_none(), "an item with no contact values is left out");
     }

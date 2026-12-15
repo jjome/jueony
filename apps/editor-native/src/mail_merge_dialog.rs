@@ -101,6 +101,8 @@ static LAST_TAB: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize
 
 struct FieldState {
     existing: Vec<String>,
+    /// The list starts with a name made before: Hangul opens with the latest one chosen.
+    made: bool,
     /// 주소록 필드 선택하기: each label and the command Hangul stores for it.
     address: Vec<(&'static str, String)>,
     tab: std::cell::Cell<usize>,
@@ -125,9 +127,69 @@ pub(crate) fn field_start(address: &[(&str, String)], command: Option<&str>, las
     }
 }
 
-/// Names made on 필드 만들기, the latest first. Hangul 2024 lists the names made before there
-/// (12-15: the last one chosen); Jueony keeps them while it runs, before the document's own.
-static MADE_NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// Names made on 필드 만들기, the latest first. Hangul 2024 lists the names made before there, in
+/// another run too, with the latest one chosen (12-15; it keeps them in its registry, under
+/// `MailMerge\FieldMRU`); Jueony keeps them with its other settings, in `mail_merge_fields.txt`.
+/// `None` until the file has been read.
+static MADE_NAMES: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+const MADE_NAMES_FILE: &str = "mail_merge_fields.txt";
+/// The names kept; older ones drop off the end.
+const MADE_NAMES_KEPT: usize = 100;
+
+/// The names a `mail_merge_fields.txt` holds: one a line, the latest first, each once.
+pub(crate) fn parse_made_names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    // A file saved by another editor may start with a byte-order mark.
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let name = line.trim();
+        if crate::mail_merge_data::valid_field_name(name) && !names.iter().any(|known| known == name) && names.len() < MADE_NAMES_KEPT {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+pub(crate) fn format_made_names(names: &[String]) -> String {
+    names.iter().map(|name| format!("{name}\n")).collect()
+}
+
+/// `name` becomes the latest made name.
+pub(crate) fn remember_made_name(names: &mut Vec<String>, name: &str) {
+    names.retain(|known| known != name);
+    names.insert(0, name.to_owned());
+    names.truncate(MADE_NAMES_KEPT);
+}
+
+pub(crate) fn load_made_names(file: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(file).map(|text| parse_made_names(&text)).unwrap_or_default()
+}
+
+pub(crate) fn save_made_names(file: &std::path::Path, names: &[String]) -> bool {
+    std::fs::write(file, format_made_names(names)).is_ok()
+}
+
+/// The made names, read from the user's settings the first time. Tests never read the user's file.
+fn made_names() -> Vec<String> {
+    let Ok(mut kept) = MADE_NAMES.lock() else { return Vec::new() };
+    kept.get_or_insert_with(|| {
+        if cfg!(test) { Vec::new() } else { crate::phrases::named_file(MADE_NAMES_FILE).map(|file| load_made_names(&file)).unwrap_or_default() }
+    }).clone()
+}
+
+/// Keeps `name` as the latest made name, in the user's settings too.
+fn keep_made_name(name: &str) {
+    let mut names = made_names();
+    remember_made_name(&mut names, name);
+    if !cfg!(test) {
+        if let Some(file) = crate::phrases::named_file(MADE_NAMES_FILE) {
+            save_made_names(&file, &names);
+        }
+    }
+    if let Ok(mut kept) = MADE_NAMES.lock() {
+        *kept = Some(names);
+    }
+}
 
 /// The 필드 만들기 list: `made` (the latest first), then the document's field names, each once.
 pub(crate) fn made_list(made: &[String], existing: &[String]) -> Vec<String> {
@@ -141,11 +203,11 @@ pub(crate) fn made_list(made: &[String], existing: &[String]) -> Vec<String> {
 }
 
 fn open_field_dialog(owner: HWND, existing: Vec<String>, command: Option<&str>) -> Option<String> {
-    let made = MADE_NAMES.lock().map(|names| names.clone()).unwrap_or_default();
+    let made = made_names();
     let existing = made_list(&made, &existing);
     let address = jueony_editor_native::mail_merge_address_fields();
     let (tab, row, initial) = field_start(&address, command, LAST_TAB.load(std::sync::atomic::Ordering::Relaxed));
-    let state = FieldState { existing, address, tab: std::cell::Cell::new(tab), row, initial, chosen: RefCell::new(None) };
+    let state = FieldState { existing, made: !made.is_empty(), address, tab: std::cell::Cell::new(tab), row, initial, chosen: RefCell::new(None) };
     run(owner, "메일 머지 필드 넣기", &FIELD_LAYOUT, &state, field_proc);
     state.chosen.take()
 }
@@ -221,6 +283,12 @@ unsafe extern "system" fn field_proc(window: HWND, message: u32, word: WPARAM, p
                 }
             }
             add_rows(window, NAMES, shown.into_iter().cloned());
+            if state.made {
+                // The latest made name is chosen, the name box left as it is (Hangul 2024, 12-15).
+                if let Ok(list) = unsafe { GetDlgItem(Some(window), i32::from(NAMES)) } {
+                    unsafe { SendMessageW(list, windows::Win32::UI::WindowsAndMessaging::LB_SETCURSEL, Some(WPARAM(0)), None) };
+                }
+            }
             add_rows(window, ADDRESS, state.address.iter().map(|(label, _)| (*label).to_owned()));
             if let Ok(list) = unsafe { GetDlgItem(Some(window), i32::from(ADDRESS)) } {
                 unsafe { SendMessageW(list, windows::Win32::UI::WindowsAndMessaging::LB_SETCURSEL, Some(WPARAM(state.row)), None) };
@@ -261,10 +329,7 @@ unsafe extern "system" fn field_proc(window: HWND, message: u32, word: WPARAM, p
             if let Some(command) = field_choice(window, state) {
                 LAST_TAB.store(state.tab.get(), std::sync::atomic::Ordering::Relaxed);
                 if state.tab.get() == 1 {
-                    if let Ok(mut names) = MADE_NAMES.lock() {
-                        names.retain(|name| *name != command);
-                        names.insert(0, command.clone());
-                    }
+                    keep_made_name(&command);
                 }
                 *state.chosen.borrow_mut() = Some(command);
                 let _ = unsafe { EndDialog(window, OK as isize) };
@@ -671,5 +736,28 @@ mod tests {
         let existing = vec!["이름".to_owned(), "abc".to_owned(), "이름".to_owned()];
         assert_eq!(made_list(&made, &existing), ["abc", "city", "이름"]);
         assert!(made_list(&[], &[]).is_empty());
+    }
+
+    /// Hangul 2024 keeps the made names from one run to the next, the latest first (12-15, its
+    /// `MailMerge\FieldMRU`); Jueony's settings file does the same.
+    #[test]
+    fn the_made_names_are_kept_in_the_settings_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(MADE_NAMES_FILE);
+        assert!(load_made_names(&file).is_empty(), "no file yet");
+        let mut names = Vec::new();
+        for name in ["city", "abc", "성명", "abc"] {
+            remember_made_name(&mut names, name);
+        }
+        assert_eq!(names, ["abc", "성명", "city"]);
+        assert!(save_made_names(&file, &names));
+        assert_eq!(load_made_names(&file), names, "another run reads the same names");
+        // Lines that are not names, and repeats, are left out.
+        assert_eq!(parse_made_names("\u{feff}abc\r\n\r\n{x}\r\n abc \r\n이름\n"), ["abc", "이름"]);
+        let many: Vec<String> = (0..150).map(|index| format!("n{index}")).collect();
+        assert_eq!(parse_made_names(&format_made_names(&many)).len(), MADE_NAMES_KEPT);
+        let mut kept = many[..MADE_NAMES_KEPT].to_vec();
+        remember_made_name(&mut kept, "새 이름");
+        assert_eq!((kept.len(), kept[0].as_str(), kept[1].as_str()), (MADE_NAMES_KEPT, "새 이름", "n0"));
     }
 }

@@ -1030,8 +1030,9 @@ impl WindowState {
                     _ => None,
                 })
             }
-            Data::CharOverlap { chars, shape } => {
-                crate::overlap_dialog::edit_overlap(hwnd, chars, *shape).map(|(chars, shape)| Data::CharOverlap { chars, shape })
+            Data::CharOverlap { chars, shape, size, inside } => {
+                crate::overlap_dialog::edit_overlap(hwnd, chars, *shape, *size, *inside)
+                    .map(|choice| Data::CharOverlap { chars: choice.chars, shape: choice.shape, size: choice.size, inside: choice.inside })
             }
             Data::IndexMark { first, second } => {
                 crate::index_dialog::edit_mark(hwnd, first, second).map(|(first, second)| Data::IndexMark { first, second })
@@ -1110,6 +1111,19 @@ impl WindowState {
     pub(super) fn confirm_control_delete(&self, hwnd: HWND, back: bool) -> bool {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return false;
+        }
+        // Backspace right after a 글자 겹치기 takes the control away (Hangul's question for it
+        // was not measured, so none is asked).
+        if back && self.preview.try_borrow().is_ok_and(|preview| preview.char_overlap_to_delete().is_some()) {
+            let result = self.preview.borrow_mut().delete_char_overlap_at_caret();
+            match result {
+                Ok(()) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Err(_) => self.set_notice(hwnd, "이 글자 겹치기는 지울 수 없습니다."),
+            }
+            return true;
         }
         let found = self.preview.try_borrow().ok().and_then(|preview| {
             if preview.ruby_to_delete(back).is_some() || preview.cell_ruby_to_delete(back).is_some() {
@@ -1260,8 +1274,10 @@ impl WindowState {
         }
     }
 
-    /// Hangul's 입력 도우미 > 글자 겹치기, with a circle: the typed number or letter goes in as
-    /// its enclosed character.
+    /// Hangul's 입력 도우미 > 글자 겹치기 (12-15): the letters go in as a 글자 겹치기 control with
+    /// the chosen 겹치기 종류, 글자 크기 조절 and 모양 안에 글자 겹치기, in place of the selection.
+    /// Where a control cannot go (a cell, a text box), a circle or square around one number or
+    /// letter still goes in as its enclosed character.
     pub(super) fn overlap_body_characters(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -1271,8 +1287,17 @@ impl WindowState {
         let chosen = crate::overlap_dialog::choose_overlap(hwnd, selection.trim());
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        if let Some(text) = chosen {
-            self.put_body_text(hwnd, &text);
+        let Some(choice) = chosen else { return };
+        let result = self.preview.borrow_mut().insert_char_overlap(&choice.chars, choice.shape, choice.size, choice.inside);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => match crate::overlap_dialog::enclosed_character(&choice) {
+                Some(text) => self.put_body_text(hwnd, &text),
+                None => self.set_notice(hwnd, "이 위치에는 글자 겹치기를 넣을 수 없습니다. 본문 문단에 커서를 놓고 다시 하세요."),
+            },
         }
     }
 

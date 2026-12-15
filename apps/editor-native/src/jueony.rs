@@ -1720,6 +1720,26 @@ impl Jueony {
         self.host.insert_section_break_with_note_shapes(version, at, footnote, endnote)
     }
 
+    /// 글자 겹치기's 넣기 (Hangul 2024): a 글자 겹치기 control in place of `range` (an empty range
+    /// puts it at the caret), as one undo step. `shape` is 0 테두리 없음 … 13 반전된 재활용 글자,
+    /// `size` the stored 글자 크기 조절 step (−3 is 100 %, each step 10 %) and `inside` 모양 안에
+    /// 글자 겹치기.
+    pub fn insert_char_overlap(
+        &mut self, version: DocumentVersion, range: TextRange, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_char_overlap(version, range, chars, shape, size, inside)
+    }
+
+    /// Where each 글자 겹치기 of a body paragraph sits; the caret there is right after it.
+    pub fn body_char_overlaps(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<TextPosition>, DocumentError> {
+        self.host.body_char_overlaps(version, paragraph)
+    }
+
+    /// Backspace right after a 글자 겹치기: it goes as one undo step and the text stays.
+    pub fn delete_char_overlap(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_char_overlap(version, at)
+    }
+
     /// 덧말 넣기: `ruby` in place of `range` (an empty range puts it at the caret), as one undo step.
     pub fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_ruby(version, range, ruby)

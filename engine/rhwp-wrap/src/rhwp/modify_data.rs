@@ -30,11 +30,6 @@ use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use super::{body_paragraph, EngineDocument};
 use crate::{BodyParagraph, EditDocumentError, FieldInput, ModifyData};
 
-/// 글자 겹치기 takes up to nine letters.
-const MAX_OVERLAP: usize = 9;
-/// The shapes the formats store: 테두리 없음 to 반전된 삼각형 문자.
-const MAX_SHAPE: u8 = 6;
-
 fn plain(text: &str, limit: usize) -> bool {
     text.chars().count() <= limit && !text.chars().any(char::is_control)
 }
@@ -45,10 +40,7 @@ fn valid(data: &ModifyData) -> bool {
         ModifyData::Hyperlink { uri, .. } if uri.is_empty() => true,
         ModifyData::Hyperlink { text, uri } => !text.trim().is_empty() && plain(text, 1024) && plain(uri, 2048),
         ModifyData::ClickHere { guide, memo, name, .. } => plain(guide, 256) && plain(memo, 1024) && plain(name, 64),
-        ModifyData::CharOverlap { chars, shape } => {
-            let count = chars.chars().count();
-            (1..=MAX_OVERLAP).contains(&count) && !chars.trim().is_empty() && plain(chars, MAX_OVERLAP) && *shape <= MAX_SHAPE
-        }
+        ModifyData::CharOverlap { chars, shape, .. } => super::char_overlap::valid_overlap(chars, *shape),
         ModifyData::IndexMark { first, second } => !first.trim().is_empty() && plain(first, 256) && plain(second, 256),
         ModifyData::HiddenComment { text } => text.split('\n').all(|line| plain(line, 4096)),
         ModifyData::Field { field, .. } => !matches!(field, FieldInput::ClickHere { .. }) && valid_field_input(field),
@@ -249,6 +241,10 @@ fn rewrite_field(field: &mut Field, data: &ModifyData) -> Result<(), EditDocumen
 /// symbol codes (the fixture's "12" is U+F0289 U+F0294 there, plain "12" in HWPX); codes the
 /// engine cannot read as letters stay as they are.
 fn overlap_text(chars: &[char]) -> String {
+    // A number of two or three digits is kept as one positioned code for each digit (12-15).
+    if let Some(number) = ::rhwp::renderer::composer::decode_pua_overlap_number(chars) {
+        return number;
+    }
     chars.iter().map(|&ch| ::rhwp::renderer::composer::char_overlap_display_text(ch, true)).collect()
 }
 
@@ -271,7 +267,9 @@ fn read(core: &DocumentCore, target: BodyParagraph, control: usize) -> Option<Mo
                 .unwrap_or_default(),
             editable: field.is_editable_in_form(),
         },
-        Control::CharOverlap(overlap) => ModifyData::CharOverlap { chars: overlap_text(&overlap.chars), shape: overlap.border_type },
+        Control::CharOverlap(overlap) => ModifyData::CharOverlap {
+            chars: overlap_text(&overlap.chars), shape: overlap.border_type, size: overlap.inner_char_size, inside: overlap.expansion == 1,
+        },
         Control::IndexMark(mark) => ModifyData::IndexMark { first: mark.first_key.clone(), second: mark.second_key.clone() },
         // Only plain text can be shown and written back; a comment holding objects is left alone.
         Control::HiddenComment(comment) if comment.paragraphs.iter().all(|paragraph| paragraph.controls.is_empty()) => {
@@ -357,12 +355,14 @@ fn write(paragraph: &mut Paragraph, control: usize, data: &ModifyData) -> Result
         (Some(Control::Field(field)), ModifyData::ClickHere { guide, memo, name, editable }) if field.field_type == FieldType::ClickHere => {
             set_click_here(field, record, guide, memo, name, *editable);
         }
-        (Some(Control::CharOverlap(overlap)), ModifyData::CharOverlap { chars, shape }) => {
+        (Some(Control::CharOverlap(overlap)), ModifyData::CharOverlap { chars, shape, size, inside }) => {
             // Letters that read the same keep the codes the file stored them in.
             if overlap_text(&overlap.chars) != *chars {
                 overlap.chars = chars.chars().collect();
             }
             overlap.border_type = *shape;
+            overlap.inner_char_size = *size;
+            overlap.expansion = u8::from(*inside);
         }
         (Some(Control::IndexMark(mark)), ModifyData::IndexMark { first, second }) => {
             mark.first_key = first.clone();
@@ -620,14 +620,9 @@ mod tests {
             let end = |paragraph: usize| document.paragraph_text(body(paragraph)).unwrap().len();
             let (kind, control) = target(&document, 2, end(2));
             assert_eq!(kind, ModifyKind::CharOverlap, "{label}");
-            let Some(ModifyData::CharOverlap { chars, shape }) = document.modify_data(body(2), control) else { panic!("{label}") };
-            assert_eq!(shape, 1, "{label}");
-            // Hangul's HWP keeps the letters as its own symbol codes the engine does not read as "12".
-            if label == "hwpx" {
-                assert_eq!(chars, "12");
-            } else {
-                assert_eq!(chars.chars().count(), 2, "{chars:?}");
-            }
+            // Hangul's HWP keeps the digits as its own positioned codes; both read as "12".
+            assert_eq!(document.modify_data(body(2), control),
+                Some(ModifyData::CharOverlap { chars: "12".into(), shape: 1, size: -3, inside: false }), "{label}");
             let (kind, control) = target(&document, 3, end(3));
             assert_eq!(kind, ModifyKind::IndexMark, "{label}");
             assert_eq!(document.modify_data(body(3), control),
@@ -664,7 +659,7 @@ mod tests {
             let wanted = [
                 (0, link, ModifyData::Hyperlink { text: "새 글자".into(), uri: "https://example.org/b".into() }),
                 (1, field, ModifyData::ClickHere { guide: "새 안내".into(), memo: "새 메모".into(), name: "이름2".into(), editable: false }),
-                (2, overlap, ModifyData::CharOverlap { chars: "34".into(), shape: 3 }),
+                (2, overlap, ModifyData::CharOverlap { chars: "34".into(), shape: 12, size: 2, inside: true }),
                 (3, mark, ModifyData::IndexMark { first: "고친낱말".into(), second: String::new() }),
                 (4, comment, ModifyData::HiddenComment { text: "첫 줄\n둘째 줄".into() }),
             ];
@@ -722,8 +717,9 @@ mod tests {
         for (paragraph, control, data) in [
             (0, link, ModifyData::Hyperlink { text: " ".into(), uri: "https://example.org/".into() }),
             (0, link, ModifyData::Hyperlink { text: "글".into(), uri: "ftp://example.org/".into() }),
-            (2, overlap, ModifyData::CharOverlap { chars: "1234567890".into(), shape: 1 }),
-            (2, overlap, ModifyData::CharOverlap { chars: "12".into(), shape: 7 }),
+            (2, overlap, ModifyData::CharOverlap { chars: "1234567890".into(), shape: 1, size: -3, inside: false }),
+            (2, overlap, ModifyData::CharOverlap { chars: "1 2".into(), shape: 1, size: -3, inside: false }),
+            (2, overlap, ModifyData::CharOverlap { chars: "12".into(), shape: 14, size: -3, inside: false }),
             (3, mark, ModifyData::IndexMark { first: " ".into(), second: "둘".into() }),
             // A kind that is not the control's own.
             (3, mark, ModifyData::HiddenComment { text: "글".into() }),

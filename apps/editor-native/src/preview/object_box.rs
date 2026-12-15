@@ -43,7 +43,7 @@ pub(crate) fn page_box_objects(page: &DocumentPage) -> Vec<(BodyObjectAddress, P
                 vec![(bounds.x, bounds.y), (bounds.x + bounds.width, bounds.y + bounds.height)]
             }
             jueony_editor_native::PageSimpleShape::Line { from, to, .. } => vec![*from, *to],
-            jueony_editor_native::PageSimpleShape::Path { points, .. } => points.clone(),
+            jueony_editor_native::PageSimpleShape::Path { points, .. } | jueony_editor_native::PageSimpleShape::Mark { points, .. } => points.clone(),
         };
         let (Some(left), Some(top)) = (points.iter().map(|p| p.0).reduce(f64::min), points.iter().map(|p| p.1).reduce(f64::min)) else { continue };
         let right = points.iter().map(|p| p.0).fold(left, f64::max);

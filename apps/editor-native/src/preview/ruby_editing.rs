@@ -206,6 +206,40 @@ impl Preview {
         Ok(())
     }
 
+    /// 글자 겹치기's 넣기 (Hangul 2024): a 글자 겹치기 control in place of the body selection, or at
+    /// the body caret, as one undo step; the caret ends right after it.
+    pub(crate) fn insert_char_overlap(&mut self, chars: &str, shape: u8, size: i8, inside: bool) -> Result<(), DocumentError> {
+        if !self.body_caret_beside_controls() {
+            return Err(DocumentError::Unsupported);
+        }
+        let version = self.text_snapshot()?.version;
+        let paragraph = self.caret.paragraph;
+        let bytes = self.selected_bytes()?.unwrap_or(self.caret.byte..self.caret.byte);
+        let updated = self.editor.insert_char_overlap(version, TextRange { paragraph, bytes: bytes.clone() }, chars, shape, size, inside)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: bytes.start } }));
+        Ok(())
+    }
+
+    /// Where Backspace would remove a 글자 겹치기: the plain body caret, with nothing selected,
+    /// right after one.
+    pub(crate) fn char_overlap_to_delete(&self) -> Option<TextPosition> {
+        let beside = self.body_caret_beside_controls()
+            && self.selected_bytes().ok().flatten().is_none_or(|bytes| bytes.is_empty())
+            && self.editor.body_char_overlaps(self.version, self.caret.paragraph).is_ok_and(|overlaps| overlaps.contains(&self.caret));
+        beside.then_some(self.caret)
+    }
+
+    /// Backspace right after a 글자 겹치기: it goes as one undo step; the text and caret stay.
+    pub(crate) fn delete_char_overlap_at_caret(&mut self) -> Result<(), DocumentError> {
+        let caret = self.char_overlap_to_delete().ok_or(DocumentError::InvalidRange)?;
+        let version = self.text_snapshot()?.version;
+        let updated = self.editor.delete_char_overlap(version, caret)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(())
+    }
+
     /// The 차례 표식 Delete would meet right after the caret inside its paragraph (Hangul asks
     /// first): `true` for 제목 차례 표시, `false` for 차례 숨기기.
     pub(crate) fn contents_mark_to_delete(&self) -> Option<bool> {

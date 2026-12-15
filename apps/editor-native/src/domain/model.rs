@@ -167,8 +167,9 @@ pub enum ModifyData {
     Hyperlink { text: String, uri: String },
     /// 필드 입력 고치기's 누름틀 tab: 안내문, 메모 내용, 필드 이름 and 양식 모드에서 편집 가능.
     ClickHere { guide: String, memo: String, name: String, editable: bool },
-    /// 글자 겹치기: the letters and the shape around them (0 테두리 없음 … 6 반전된 삼각형 문자).
-    CharOverlap { chars: String, shape: u8 },
+    /// 글자 겹치기: the letters, the shape around them (0 테두리 없음 … 13 반전된 재활용 글자),
+    /// 글자 크기 조절 as stored (−3 is 100 %, each step 10 %) and 모양 안에 글자 겹치기.
+    CharOverlap { chars: String, shape: u8, size: i8, inside: bool },
     /// 색인 표시: 첫 번째 낱말 and 두 번째 낱말.
     IndexMark { first: String, second: String },
     /// 숨은 설명: its text, a line for each paragraph.
@@ -1197,6 +1198,8 @@ pub enum PageSimpleShape {
     Ellipse { bounds: PageRect, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
     Line { from: (f64, f64), to: (f64, f64), color: [u8; 3], width: f64 },
     Path { points: Vec<(f64, f64)>, closed: bool, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
+    /// A closed outline belonging to the text (a 글자 겹치기 shape), painted under the text.
+    Mark { points: Vec<(f64, f64)>, fill: Option<[u8; 3]>, stroke: Option<([u8; 3], f64)> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

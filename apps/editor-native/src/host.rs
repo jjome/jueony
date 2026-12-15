@@ -1549,6 +1549,22 @@ impl Host {
         self.editing.insert_section_break_with_note_shapes(doc, version, at, footnote, endnote)
     }
 
+    pub(crate) fn insert_char_overlap(
+        &mut self, version: DocumentVersion, range: TextRange, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_char_overlap(doc, version, range, chars, shape, size, inside)
+    }
+
+    pub(crate) fn body_char_overlaps(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<TextPosition>, DocumentError> {
+        Ok(self.engine().body_char_overlaps(self.current_document(version)?.engine_document(), paragraph))
+    }
+
+    pub(crate) fn delete_char_overlap(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_char_overlap(doc, version, at)
+    }
+
     pub(crate) fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_ruby(doc, version, range, ruby)

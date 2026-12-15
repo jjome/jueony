@@ -3359,6 +3359,19 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn insert_char_overlap(&self, document: &mut Document, range: TextRange, chars: &str, shape: u8, size: i8, inside: bool) -> Result<(), DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.insert_char_overlap(range, chars, shape, size, inside).map(|_| ()).map_err(edit_error)
+    }
+
+    fn body_char_overlaps(&self, document: &Document, paragraph: Paragraph) -> Vec<TextPosition> {
+        document.body_char_overlaps(body_paragraph(paragraph)).into_iter().map(app_position).collect()
+    }
+
+    fn delete_char_overlap(&self, document: &mut Document, at: TextPosition) -> Result<(), DocumentError> {
+        document.delete_char_overlap(engine_position(at)).map(|_| ()).map_err(edit_error)
+    }
+
     fn insert_ruby(&self, document: &mut Document, range: TextRange, ruby: &crate::BodyRuby) -> Result<(), DocumentError> {
         let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
         document.apply(DocumentEdit::InsertRuby { range, main: &ruby.main, ruby: &ruby.ruby, below: ruby.below, style: ruby.style })
@@ -3474,7 +3487,7 @@ impl DocumentEngine for RhwpWrap {
         Some(match document.modify_data(body_paragraph(object.anchor), object.control)? {
             Engine::Hyperlink { text, uri } => App::Hyperlink { text, uri },
             Engine::ClickHere { guide, memo, name, editable } => App::ClickHere { guide, memo, name, editable },
-            Engine::CharOverlap { chars, shape } => App::CharOverlap { chars, shape },
+            Engine::CharOverlap { chars, shape, size, inside } => App::CharOverlap { chars, shape, size, inside },
             Engine::IndexMark { first, second } => App::IndexMark { first, second },
             Engine::HiddenComment { text } => App::HiddenComment { text },
             Engine::Field { field, editable } => App::Field { field: app_field_input(field), editable },
@@ -3491,7 +3504,7 @@ impl DocumentEngine for RhwpWrap {
         let data = match data.clone() {
             App::Hyperlink { text, uri } => Engine::Hyperlink { text, uri },
             App::ClickHere { guide, memo, name, editable } => Engine::ClickHere { guide, memo, name, editable },
-            App::CharOverlap { chars, shape } => Engine::CharOverlap { chars, shape },
+            App::CharOverlap { chars, shape, size, inside } => Engine::CharOverlap { chars, shape, size, inside },
             App::IndexMark { first, second } => Engine::IndexMark { first, second },
             App::HiddenComment { text } => Engine::HiddenComment { text },
             App::Field { field, editable } => Engine::Field { field: engine_field_input(field), editable },
@@ -4775,6 +4788,8 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     crate::model::PageSimpleShape::Line { from, to, color, width },
                 rhwp_wrap::PageSimpleShape::Path { points, closed, fill, stroke } =>
                     crate::model::PageSimpleShape::Path { points, closed, fill, stroke },
+                rhwp_wrap::PageSimpleShape::Mark { points, fill, stroke } =>
+                    crate::model::PageSimpleShape::Mark { points, fill, stroke },
             }).collect(),
             simple_shape_owners: page.simple_shape_owners.into_iter()
                 .map(|owner| owner.map(|owner| crate::BodyObjectAddress { anchor: app_paragraph(owner.anchor), control: owner.control })).collect(),

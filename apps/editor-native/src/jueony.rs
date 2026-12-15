@@ -1825,6 +1825,16 @@ impl Jueony {
         self.host.cross_reference_targets(version)
     }
 
+    /// Makes every 상호 참조 show what its target is now, as Hangul 2024 does when a document is
+    /// saved or printed (a document also opens that way). The version stays when none changed;
+    /// otherwise they change as one undo step, and each change is returned: where the shown
+    /// text started before any of them, and its length in bytes before and after.
+    pub fn refresh_cross_references(
+        &mut self, version: DocumentVersion,
+    ) -> Result<(DocumentVersion, Vec<(TextPosition, usize, usize)>), DocumentError> {
+        self.host.refresh_cross_references(version)
+    }
+
     /// 상호 참조's 넣기: a reference to `target` of `kind` showing `content` (Hangul's codes) as
     /// `shown`, at `at`, as one undo step; the caret follows it.
     pub fn insert_cross_reference(

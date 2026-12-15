@@ -1254,6 +1254,13 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// Makes every 상호 참조 show what its target is now (its page, number, text or 위/아래), as
+    /// Hangul 2024 does when a document opens, is saved or is printed. Returns each change: where
+    /// the shown text started before any of them, and its length in bytes before and after.
+    fn refresh_cross_references(&self, _document: &mut Self::Document) -> Vec<(TextPosition, usize, usize)> {
+        Vec::new()
+    }
+
     /// 상호 참조's 넣기: a reference to `target` of `kind` showing `content` as `shown` at `at`;
     /// returns the caret after it.
     fn insert_cross_reference(

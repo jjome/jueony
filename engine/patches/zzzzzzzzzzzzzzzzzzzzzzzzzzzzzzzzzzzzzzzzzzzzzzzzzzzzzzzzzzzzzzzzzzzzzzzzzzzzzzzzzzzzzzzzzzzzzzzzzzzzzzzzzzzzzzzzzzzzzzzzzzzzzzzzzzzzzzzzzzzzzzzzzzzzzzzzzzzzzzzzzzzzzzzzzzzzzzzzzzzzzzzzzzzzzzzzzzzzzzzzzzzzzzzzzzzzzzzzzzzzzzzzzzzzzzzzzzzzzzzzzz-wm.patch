@@ -1,0 +1,184 @@
+diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
+--- a/src/document_core/queries/field_query.rs
++++ b/src/document_core/queries/field_query.rs
+@@ -1311,16 +1311,121 @@
+ 
+         let start_idx = fr.start_char_idx;
+         let count = fr.end_char_idx.saturating_sub(start_idx);
++        let field_ctrl = fr.control_idx;
++
++        // [Jueony] 이 필드가 시작하는 자리에서 끝난 앞 필드(와 그 자리에 먼저 놓인 빈 필드)는
++        // 새 값에 끌려오지 않는다. `insert_text_at` 은 삽입 자리에서 끝나는 필드를 늘리지만
++        // (필드 끝에서 친 글자는 그 필드의 값이다), 여기서 넣는 글자는 이 필드의 값이다.
++        // 한글 2024 는 맞닿은 상호 참조를 차례로 닫고 연다(12-16 실측).
++        let ended_here: Vec<(usize, usize)> = para
++            .field_ranges
++            .iter()
++            .enumerate()
++            .filter(|(index, range)| {
++                *index != field_range_index
++                    && range.end_char_idx == start_idx
++                    && (range.start_char_idx < start_idx || range.control_idx < field_ctrl)
++            })
++            .map(|(index, range)| (index, range.start_char_idx))
++            .collect();
++        // 이 필드가 끝난 자리에서 시작하는 뒤 필드(컨트롤 순서)는 새 값 뒤로 밀린다.
++        let started_after: Vec<usize> = para
++            .field_ranges
++            .iter()
++            .enumerate()
++            .filter(|(index, range)| {
++                *index != field_range_index
++                    && range.start_char_idx == start_idx + count
++                    && range.control_idx > field_ctrl
++            })
++            .map(|(index, _)| index)
++            .collect();
+ 
+         // 기존 텍스트 삭제 (char_shapes, line_segs, range_tags 등 자동 시프트)
+         if count > 0 {
+             para.delete_text_at(start_idx, count);
+         }
+ 
++        // [Jueony] 값은 이 필드의 BEGIN 슬롯 뒤, END 슬롯 앞에 놓인다. 이 자리 갭에서 BEGIN 까지의
++        // 슬롯 수를 세어 두고, 아래에서 새 글자의 스트림 위치만 거기에 맞춘다. 전에는
++        // `rebuild_char_offsets` 로 문단 전체를 필드 슬롯만으로 다시 계산해, 같은 문단의 각주·
++        // 표·책갈피 슬롯이 사라지고(컨트롤이 문단 끝이나 앞으로 밀림) 문단 첫 자리의 새 필드
++        // 뒤에 오는 필드가 선두 컨트롤로 잘못 세어졌다.
++        let value_place = {
++            let chars: Vec<char> = para.text.chars().collect();
++            let base = if start_idx == 0 {
++                Some(0)
++            } else {
++                para.char_offsets
++                    .get(start_idx - 1)
++                    .zip(chars.get(start_idx - 1))
++                    .map(|(offset, ch)| offset + Paragraph::char_stream_len(*ch))
++            };
++            let gap_end = para
++                .char_offsets
++                .get(start_idx)
++                .copied()
++                .unwrap_or_else(|| para.char_count.saturating_sub(1));
++            let positions = para.control_text_positions();
++            let hidden = para
++                .field_ranges
++                .iter()
++                .enumerate()
++                .filter(|(index, range)| {
++                    *index != field_range_index
++                        && range.end_char_idx == start_idx
++                        && range.start_char_idx < start_idx
++                })
++                .count()
++                + para.orphan_field_ends.iter().filter(|end| end.char_idx == start_idx).count()
++                + para.title_marks.iter().filter(|mark| mark.char_idx == start_idx).count();
++            let before = positions.iter().take(field_ctrl).filter(|&&at| at == start_idx).count();
++            let empties = para
++                .field_ranges
++                .iter()
++                .enumerate()
++                .filter(|(index, range)| {
++                    *index != field_range_index
++                        && range.start_char_idx == start_idx
++                        && range.end_char_idx == start_idx
++                        && range.control_idx < field_ctrl
++                })
++                .count();
++            let slots = (hidden + before + empties + 1) as u32 * 8;
++            base.filter(|base| {
++                para.char_offsets.len() == chars.len()
++                    && positions.get(field_ctrl) == Some(&start_idx)
++                    && gap_end >= base + slots + 8
++            })
++            .map(|base| base + slots)
++        };
++
+         // 새 값 삽입
+         if !value.is_empty() {
+             para.insert_text_at(start_idx, value);
++            if let Some(mut position) = value_place {
++                for (index, ch) in value.chars().enumerate() {
++                    if let Some(offset) = para.char_offsets.get_mut(start_idx + index) {
++                        *offset = position;
++                    }
++                    position += Paragraph::char_stream_len(ch);
++                }
++            }
++        }
++        let inserted = value.chars().count();
++        for (index, start) in ended_here {
++            if let Some(range) = para.field_ranges.get_mut(index) {
++                range.start_char_idx = start;
++                range.end_char_idx = start_idx;
++            }
+         }
++        for index in started_after {
++            if let Some(range) = para.field_ranges.get_mut(index) {
++                range.start_char_idx = start_idx + inserted;
++                range.end_char_idx = range.end_char_idx.max(range.start_char_idx);
++            }
++        }
++        let placed = !value.is_empty() && value_place.is_some();
+ 
+         // field_ranges 갱신: start와 end를 명시적으로 재설정
+         let new_end = start_idx + value.chars().count();
+@@ -1346,7 +1451,10 @@
+         }
+ 
+         // char_offsets 재생성: FIELD_BEGIN/END 갭, 탭 폭, UTF-16 code unit 크기 반영
+-        rebuild_char_offsets(para);
++        // ([Jueony] 값을 제자리에 놓았으면 다른 컨트롤의 슬롯을 지키려고 다시 만들지 않는다.)
++        if !placed {
++            rebuild_char_offsets(para);
++        }
+         para.replace_line_segs(Vec::new());
+ 
+         Ok(())
+@@ -2938,6 +3046,22 @@
+             .filter(|range| range.end_char_idx <= start)
+             .count();
+ 
++    // [Jueony] 이 자리에서 시작하는 필드가 있으면 새 필드는 그 앞(밖)에 놓는다. 한글 2024 는
++    // 필드 바로 앞 캐럿에서 넣은 상호 참조를 그 필드 앞에 따로 둔다(12-16 실측).
++    let first_begin = para
++        .field_ranges
++        .iter()
++        .filter(|range| range.start_char_idx == start && range.end_char_idx > start)
++        .map(|range| range.control_idx)
++        .min();
++    let (insert_idx, insert_pos) = match first_begin {
++        Some(first) if first < insert_idx => (
++            first,
++            insert_pos.saturating_sub((insert_idx - first) as u32 * 8),
++        ),
++        _ => (insert_idx, insert_pos),
++    };
++
+     for range in &mut para.field_ranges {
+         if range.control_idx >= insert_idx {
+             range.control_idx += 1;
+diff --git a/src/serializer/hwpx/context.rs b/src/serializer/hwpx/context.rs
+--- a/src/serializer/hwpx/context.rs
++++ b/src/serializer/hwpx/context.rs
+@@ -497,7 +497,19 @@
+         &mut self, paragraph: &crate::model::paragraph::Paragraph,
+     ) -> Result<u32, crate::serializer::SerializeError> {
+         let Some(ids) = self.checked_cell_para_ids.as_mut() else {
+-            return Ok(self.next_para_id());
++            // [Jueony] 표 칸 문단도 저장된 instanceId 를 그대로 쓴다. 한글 2024 상호 참조의 개요
++            // 대상(`?#id;5;…`)은 칸 안 개요 문단도 이 값으로 가리킨다(12-16 실측). 순번은 본문과
++            // 같이 문단마다 하나씩 나아간다. 순번으로 매겨 둔 작은 값은 종전대로 다시 매긴다 —
++            // 한글과 Jueony 가 대상에 주는 ID 는 그보다 훨씬 크다.
++            let counted = self.next_para_id();
++            let stored = paragraph.raw_header_extra.get(6..10)
++                .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
++                .map(u32::from_le_bytes)
++                .filter(|id| *id >= 0x0100_0000);
++            return Ok(match stored {
++                Some(id) if self.stored_body_para_ids.insert(id) => id,
++                _ => counted,
++            });
+         };
+         ids.remove(&(std::ptr::from_ref(paragraph) as usize)).ok_or_else(||
+             crate::serializer::SerializeError::UnsupportedInput("BOUND_HWPX_CELL_OWNER".into()))

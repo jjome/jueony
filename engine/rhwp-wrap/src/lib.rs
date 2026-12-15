@@ -1402,15 +1402,19 @@ pub struct CrossReferenceTarget {
     pub label: String,
     /// What 번호 shows: `1`, a heading's `1.`, or a 책갈피's name.
     pub number: String,
-    /// What 내용 shows: the caption, the heading's text, or a 책갈피's name.
+    /// What 내용 shows: the caption (a table without one its row, `표 2`), the heading's text,
+    /// the text a 블록 책갈피 spans, or a plain 책갈피's name.
     pub text: String,
-    /// Where it sits in the body, for its page and 위/아래.
+    /// Where it sits in the body, for its page and 위/아래: itself, or the body's table, 글상자
+    /// or note it is inside.
     pub at: TextPosition,
+    /// A 블록 책갈피, which the dialog lists apart and which alone has 책갈피 내용.
+    pub block: bool,
 }
 
 /// 상호 참조's 참조 내용 codes for a 참조 대상 종류, in the order its dialog lists them (Hangul
 /// 2024, 12-15): 표·그림·수식·개요 쪽 번호, 번호, 내용, 위/아래; 각주 쪽 번호, 번호, 위/아래 (written
-/// as 2); 미주 쪽 번호, 번호; 책갈피 쪽 번호, 이름, 위/아래.
+/// as 2); 미주 쪽 번호, 번호; 책갈피 쪽 번호, 이름, 내용 (a 블록 책갈피 alone, 12-16), 위/아래.
 pub fn cross_reference_contents(kind: u8) -> &'static [u8] {
     rhwp::cross_reference::contents(kind)
 }
@@ -2899,13 +2903,39 @@ impl Document {
     /// 고치기's 고치기 (or 넣기) for that control: it takes `data`, as one edit. False when nothing
     /// changed; an error leaves the document as it was.
     pub fn set_modify_data(&mut self, paragraph: BodyParagraph, control: usize, data: &ModifyData) -> Result<bool, EditDocumentError> {
+        if let ModifyData::CrossReference { kind, content, target, .. } = data {
+            // 책갈피 내용 is a 블록 책갈피's alone.
+            if !self.inner.reference_content_fits(*kind, *content, target) {
+                return Err(EditDocumentError::InvalidRange);
+            }
+        }
         self.inner.set_modify_data(paragraph, control, data)
     }
 
-    /// What 상호 참조 can refer to in the body, in Hangul's order of kinds and then document
-    /// order: captioned or not 표, 그림 and 수식, 각주, 미주, 개요 headings and 책갈피.
+    /// What 상호 참조 can refer to, in Hangul's order of kinds and then document order: captioned
+    /// or not 표, 그림 and 수식, 각주, 미주, 개요 headings, 책갈피 and 블록 책갈피, in the body and
+    /// in its table cells, text boxes, captions and notes. The numbers count on through them
+    /// all and follow 새 번호 (Hangul 2024, 12-16).
     pub fn cross_reference_targets(&self) -> Vec<CrossReferenceTarget> {
         self.inner.cross_reference_targets()
+    }
+
+    /// What a reference at `from` shows for 참조 내용 `content` of `target`: its page, number,
+    /// text or 위/아래. None when no listed target of `kind` is named so.
+    pub fn cross_reference_text(&self, from: TextPosition, kind: u8, content: u8, target: &str) -> Option<String> {
+        self.inner.cross_reference_text(from, kind, content, target)
+    }
+
+    /// Whether a reference in the body shows something its target no longer is.
+    pub fn cross_references_are_stale(&self) -> bool {
+        self.inner.cross_references_are_stale()
+    }
+
+    /// Makes every reference in the body show what its target is now, as Hangul 2024 does when
+    /// it opens, saves or prints a document (12-16). Returns each change: where the shown text
+    /// started before any of them, and its length in bytes before and after.
+    pub fn refresh_cross_references(&mut self) -> Vec<(TextPosition, usize, usize)> {
+        self.inner.refresh_cross_references()
     }
 
     /// 상호 참조's 넣기: a reference to `target` (one of [`Document::cross_reference_targets`])

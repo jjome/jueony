@@ -297,6 +297,19 @@ impl WindowState {
         }
     }
 
+    /// Hangul 2024 (12-16): printing, 미리 보기 and a PDF show every 상호 참조 as its target is
+    /// now, as one undo step.
+    pub(super) fn refresh_cross_references(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let changed = self.preview.borrow_mut().refresh_cross_references();
+        if changed {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
+        }
+    }
+
     /// Hangul's 제목 차례 > 차례 만들기: lists the outline paragraphs with their pages at the caret.
     pub(super) fn make_body_contents(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {

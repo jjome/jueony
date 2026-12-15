@@ -220,10 +220,28 @@ impl Preview {
             list.push(Target {
                 page: self.editor.caret_rect(self.version, at).map_or(1, |rect| rect.page_index + 1),
                 above: (at.paragraph.section, at.paragraph.index, at.byte) < caret,
-                target: item.target, label: item.label, number: item.number, text: item.text,
+                target: item.target, label: item.label, number: item.number, text: item.text, block: item.block,
             });
         }
         all
+    }
+
+    /// Makes every 상호 참조 show what its target is now, as Hangul 2024 does when it saves or
+    /// prints (12-16), as one undo step; the caret stays with its text. False when none
+    /// changed, or while the caret is in a table cell or another story (they wait for the next
+    /// time).
+    pub(crate) fn refresh_cross_references(&mut self) -> bool {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() || !self.can_insert_document() {
+            return false;
+        }
+        let Ok((version, changes)) = self.editor.refresh_cross_references(self.version) else { return false };
+        if version == self.version {
+            return false;
+        }
+        let caret = TextPosition { byte: caret_after_changes(self.caret, &changes), ..self.caret };
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        true
     }
 
     /// 상호 참조's 넣기 at the caret, which then follows the reference's text.
@@ -1986,9 +2004,40 @@ mod cell_conversion_tests {
     }
 }
 
+/// Where the caret's byte is after `changes` (each a text that started at a place and went
+/// from one length to another, all places as they were before): text before it moves it, and
+/// a caret inside a changed text goes to its end.
+fn caret_after_changes(caret: TextPosition, changes: &[(TextPosition, usize, usize)]) -> usize {
+    let mut shift = 0_isize;
+    let mut changes: Vec<_> = changes.iter().filter(|(at, _, _)| at.paragraph == caret.paragraph && at.byte < caret.byte).collect();
+    changes.sort_by_key(|(at, _, _)| at.byte);
+    for (at, before, after) in changes {
+        if caret.byte < at.byte + before {
+            return (at.byte as isize + shift) as usize + after;
+        }
+        shift += *after as isize - *before as isize;
+    }
+    (caret.byte as isize + shift) as usize
+}
+
 #[cfg(test)]
 mod cross_reference_tests {
     use super::*;
+
+    /// A caret after a reference whose text grew or shrank moves with its own text; one inside
+    /// goes to the reference's end; one before it, or in another paragraph, stays.
+    #[test]
+    fn the_caret_stays_with_its_text_when_references_before_it_change() {
+        let paragraph = Paragraph { section: 0, index: 3 };
+        let at = |byte: usize| TextPosition { paragraph, byte };
+        let changes = [(at(10), 3, 9), (at(2), 4, 1)];
+        assert_eq!(caret_after_changes(at(20), &changes), 20 - 3 + 6);
+        assert_eq!(caret_after_changes(at(11), &changes), 10 - 3 + 9, "inside the second");
+        assert_eq!(caret_after_changes(at(8), &changes), 8 - 3);
+        assert_eq!(caret_after_changes(at(2), &changes), 2);
+        let other = TextPosition { paragraph: Paragraph { section: 0, index: 4 }, byte: 20 };
+        assert_eq!(caret_after_changes(other, &changes), 20);
+    }
 
     /// 상호 참조 in Hangul 2024's own file (12-15): the dialog's lists hold every kind with the
     /// page and 위/아래 from the caret; 넣기 puts in a field showing the chosen content and 고치기
@@ -2033,5 +2082,38 @@ mod cross_reference_tests {
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단1."));
         preview.restore_history(false);
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단"));
+    }
+
+    /// 한글 2024 (12-16): a file opens with its references showing what their targets are now
+    /// (Hangul's own file, whose heading 첫 제목 was made 바꾼 첫 제목 outside Hangul); typing in
+    /// the heading leaves the reference, and the refresh a save or a print does brings it along
+    /// as one undo step, the caret staying with its text.
+    #[test]
+    fn references_follow_their_targets_when_a_file_opens_and_when_it_is_saved_or_printed() {
+        let mut preview = Preview::new().unwrap();
+        preview.version = preview.editor.open_document(
+            include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-cross-reference-stale.hwpx"),
+        ).unwrap();
+        let find = |preview: &Preview, start: &str| (0..).map(|index| Paragraph { section: 0, index })
+            .take_while(|paragraph| preview.editor.paragraph(preview.version, *paragraph).is_ok())
+            .find(|paragraph| preview.editor.paragraph(preview.version, *paragraph).unwrap().starts_with(start)).unwrap();
+        let reference = find(&preview, "RO2 [");
+        assert_eq!(preview.editor.paragraph(preview.version, reference), Ok("RO2 [바꾼 첫 제목]"));
+        assert!(!preview.refresh_cross_references(), "nothing is left to follow after opening");
+        let heading = find(&preview, "바꾼 첫 제목");
+        assert!(preview.place_body_caret(TextPosition { paragraph: heading, byte: 0 }));
+        for ch in "또 ".chars() {
+            assert!(preview.insert_character(ch));
+        }
+        assert_eq!(preview.editor.paragraph(preview.version, heading), Ok("또 바꾼 첫 제목"));
+        assert_eq!(preview.editor.paragraph(preview.version, reference), Ok("RO2 [바꾼 첫 제목]"), "not while editing");
+        assert!(preview.place_body_caret(TextPosition { paragraph: reference, byte: "RO2 [바꾼 첫 제목]".len() }));
+        assert!(preview.refresh_cross_references());
+        assert_eq!(preview.editor.paragraph(preview.version, reference), Ok("RO2 [또 바꾼 첫 제목]"));
+        assert_eq!(preview.caret, TextPosition { paragraph: reference, byte: "RO2 [또 바꾼 첫 제목]".len() });
+        assert!(!preview.refresh_cross_references());
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, reference), Ok("RO2 [바꾼 첫 제목]"));
+        assert_eq!(preview.editor.paragraph(preview.version, heading), Ok("또 바꾼 첫 제목"));
     }
 }

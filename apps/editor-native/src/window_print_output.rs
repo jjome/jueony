@@ -10,6 +10,8 @@ impl WindowState {
     }
 
     pub(super) fn export_pdf(&self, hwnd: HWND) {
+        // 한글 2024: printing (and its PDF) shows every 상호 참조 as its target is now.
+        self.refresh_cross_references(hwnd);
         let scope = self.pdf_output_scope();
         let path = match file_dialog::save_new_pdf(hwnd) {
             Ok(Some(path)) => path,
@@ -35,6 +37,7 @@ impl WindowState {
         if self.print_job.borrow().is_some() {
             return;
         }
+        self.refresh_cross_references(hwnd);
         let scope = self.pdf_output_scope();
         let pages = self.preview.borrow().page_count();
         let page_count = match pages {
@@ -166,6 +169,7 @@ impl WindowState {
     }
 
     pub(super) fn preview_print(&self, hwnd: HWND) {
+        self.refresh_cross_references(hwnd);
         let scope = self.pdf_output_scope();
         let Ok(count) = self.preview.borrow().page_count() else {
             return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 읽을 수 없습니다.");

@@ -20,6 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use crate::dialog_presets as presets;
 use crate::hangul_chrome::icons::Icon;
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 use crate::preview::{CharacterShape, CharacterShapeTarget};
@@ -89,6 +90,8 @@ const EMPHASES: [&str; 7] = ["없음", "●", "○", "ˇ", "˜", "･", "˸"];
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
 const LANGUAGES: [&str; 8] = ["대표", "한글", "영문", "한자", "일어", "외국어", "기호", "사용자"];
+/// The name 대화 상자 설정 keeps this dialog's saved sets under.
+const PRESETS: &str = "character-shape";
 
 static LAYOUT: Layout = Layout { width: 693, height: 528, controls: &CONTROLS, decor: &[
     Decor::Tabs { x: 26, y: 11, labels: &["기본", "확장", "테두리/배경"] },
@@ -209,6 +212,9 @@ struct State {
     pattern_colour: std::cell::Cell<[u8; 3]>,
     /// 왼쪽, 오른쪽, 위, 아래 as the side buttons left them.
     sides: std::cell::Cell<[(u8, u8, [u8; 3]); 4]>,
+    /// The fonts came from a 대화 상자 설정 set and the 글꼴 list was not touched since: 설정 keeps
+    /// each language's own font instead of spreading the one 대표 shows.
+    preset_fonts: std::cell::Cell<bool>,
 }
 
 /// Shows the dialog and returns the edited shape on 설정, or None on 취소.
@@ -221,6 +227,7 @@ pub(crate) fn edit_character_shape(owner: HWND, target: CharacterShapeTarget) ->
         fill_colour: std::cell::Cell::new(frame.and_then(|frame| frame.fill).unwrap_or([255, 255, 0])),
         pattern_colour: std::cell::Cell::new(frame.filter(|frame| frame.pattern.0 != 0).map_or([0, 0, 0], |frame| frame.pattern.1)),
         sides: std::cell::Cell::new(frame.map_or([NO_SIDE; 4], |frame| frame.sides)),
+        preset_fonts: std::cell::Cell::new(false),
     };
     let template = hd::template("글자 모양", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -495,15 +502,7 @@ fn initialize_effects(window: HWND, state: &State) {
         }
     }
     match shape.effects {
-        Some(effects) => {
-            set_text(window, SHADOW_X, &effects.shadow_x.to_string());
-            set_text(window, SHADOW_Y, &effects.shadow_y.to_string());
-            if let Some(check) = dialog_item(window, KERNING) {
-                // BM_SETCHECK
-                unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(check, 0x00F1, Some(WPARAM(usize::from(effects.kerning))), None) };
-            }
-            show_effects(window, &shape);
-        }
+        Some(_) => show_effect_fields(window, &shape),
         None => {
             for id in (SHADOW_KIND..=KERNING).chain([SHADOW_X + SPIN, SHADOW_Y + SPIN, OUTLINE, SHADOW, EMBOSS, ENGRAVE]) {
                 if let Some(control) = dialog_item(window, id) {
@@ -512,6 +511,18 @@ fn initialize_effects(window: HWND, state: &State) {
             }
         }
     }
+}
+
+/// Shows the 확장 tab's typed fields, the 커닝 box and its other choices.
+fn show_effect_fields(window: HWND, shape: &CharacterShape) {
+    let Some(effects) = shape.effects else { return };
+    set_text(window, SHADOW_X, &effects.shadow_x.to_string());
+    set_text(window, SHADOW_Y, &effects.shadow_y.to_string());
+    if let Some(check) = dialog_item(window, KERNING) {
+        // BM_SETCHECK
+        unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(check, 0x00F1, Some(WPARAM(usize::from(effects.kerning))), None) };
+    }
+    show_effects(window, shape);
 }
 
 /// Reads the 확장 fields and the 커닝 box into the edited shape.
@@ -581,11 +592,204 @@ fn show_tab(window: HWND, tab: usize) {
     hd::set_active_tab(window, tab);
 }
 
+fn colour_text([r, g, b]: [u8; 3]) -> String {
+    format!("{r:02X}{g:02X}{b:02X}")
+}
+
+fn parse_colour(text: &str) -> Option<[u8; 3]> {
+    let value = u32::from_str_radix(text, 16).ok().filter(|_| text.len() == 6)?;
+    Some([(value >> 16) as u8, (value >> 8) as u8, value as u8])
+}
+
+fn list_text<T: ToString>(items: &[T]) -> String {
+    items.iter().map(T::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// Seven per-language numbers, each inside `range`.
+fn parse_list<T: std::str::FromStr + Copy + PartialOrd>(text: &str, range: std::ops::RangeInclusive<T>) -> Option<[T; 7]> {
+    let items: Vec<T> = text.split(',').map(|item| item.parse::<T>().ok().filter(|value| range.contains(value))).collect::<Option<_>>()?;
+    items.try_into().ok()
+}
+
+/// What 대화 상자 설정 saves of the dialog: the whole shape, with each language's font by name
+/// (font numbers belong to one document). `fonts` are the document's declarations per language.
+pub(crate) fn preset_values(shape: &CharacterShape, fonts: &[Vec<(u16, String)>]) -> presets::Values {
+    let mut values = presets::Values::new();
+    presets::put(&mut values, "size", shape.size);
+    for (slot, id) in shape.fonts.iter().enumerate() {
+        if let Some((_, name)) = fonts.get(slot).and_then(|declared| declared.iter().find(|(declared, _)| declared == id)) {
+            presets::put(&mut values, &format!("font.{slot}"), name);
+        }
+    }
+    presets::put(&mut values, "bold", shape.bold);
+    presets::put(&mut values, "italic", shape.italic);
+    presets::put(&mut values, "underline", shape.underline);
+    presets::put(&mut values, "strike", shape.strike);
+    presets::put(&mut values, "script", match shape.script { BodyScript::Normal => 0, BodyScript::Superscript => 1, BodyScript::Subscript => 2 });
+    presets::put(&mut values, "color", colour_text(shape.color));
+    presets::put(&mut values, "ratios", list_text(&shape.metrics.ratios));
+    presets::put(&mut values, "spacings", list_text(&shape.metrics.spacings));
+    presets::put(&mut values, "relative_sizes", list_text(&shape.metrics.relative_sizes));
+    presets::put(&mut values, "offsets", list_text(&shape.metrics.offsets));
+    if let Some(effects) = shape.effects {
+        presets::put(&mut values, "outline", effects.outline);
+        presets::put(&mut values, "shadow", effects.shadow);
+        presets::put(&mut values, "shadow_x", effects.shadow_x);
+        presets::put(&mut values, "shadow_y", effects.shadow_y);
+        presets::put(&mut values, "shadow_color", colour_text(effects.shadow_color));
+        presets::put(&mut values, "underline_shape", effects.underline_shape);
+        presets::put(&mut values, "underline_color", colour_text(effects.underline_color));
+        presets::put(&mut values, "strike_shape", effects.strike_shape);
+        presets::put(&mut values, "strike_color", colour_text(effects.strike_color));
+        presets::put(&mut values, "emphasis", effects.emphasis);
+        presets::put(&mut values, "kerning", effects.kerning);
+        presets::put(&mut values, "emboss", effects.emboss);
+        presets::put(&mut values, "engrave", effects.engrave);
+    }
+    if let Some(shade) = shape.shade {
+        presets::put(&mut values, "shade", colour_text(shade));
+    }
+    if let Some(frame) = shape.decoration {
+        for (side, (kind, width, colour)) in frame.sides.iter().enumerate() {
+            presets::put(&mut values, &format!("side.{side}"), format!("{kind},{width},{}", colour_text(*colour)));
+        }
+        presets::put(&mut values, "fill", frame.fill.map(colour_text).unwrap_or_default());
+        presets::put(&mut values, "pattern", frame.pattern.0);
+        presets::put(&mut values, "pattern_color", colour_text(frame.pattern.1));
+    }
+    values
+}
+
+/// The shape a saved set gives the dialog, over the shape it shows `now`. A value the set
+/// lacks or that is out of range, a font this document does not declare, and the 확장, 음영 and
+/// 테두리/배경 parts where this text's cannot be read keep what the dialog has.
+pub(crate) fn preset_shape(values: &presets::Values, now: &CharacterShape, fonts: &[Vec<(u16, String)>]) -> CharacterShape {
+    let flag = |key: &str, now: bool| presets::parsed::<bool>(values, key).unwrap_or(now);
+    let step = |key: &str, max: u8, now: u8| presets::parsed::<u8>(values, key).filter(|value| *value <= max).unwrap_or(now);
+    let colour = |key: &str, now: [u8; 3]| presets::value(values, key).and_then(parse_colour).unwrap_or(now);
+    let mut shape = now.clone();
+    shape.size = presets::parsed::<i32>(values, "size").filter(|size| (100..=20_000).contains(size)).unwrap_or(now.size);
+    for (slot, id) in shape.fonts.iter_mut().enumerate() {
+        let saved = presets::value(values, &format!("font.{slot}"));
+        if let Some((declared, _)) = saved.and_then(|name| fonts.get(slot)?.iter().find(|(_, declared)| declared == name)) {
+            *id = *declared;
+        }
+    }
+    shape.bold = flag("bold", now.bold);
+    shape.italic = flag("italic", now.italic);
+    shape.underline = flag("underline", now.underline);
+    shape.strike = flag("strike", now.strike);
+    shape.script = match presets::parsed::<u8>(values, "script") {
+        Some(0) => BodyScript::Normal,
+        Some(1) => BodyScript::Superscript,
+        Some(2) => BodyScript::Subscript,
+        _ => now.script,
+    };
+    shape.color = colour("color", now.color);
+    let list = |key: &str| presets::value(values, key);
+    shape.metrics.ratios = list("ratios").and_then(|text| parse_list(text, 50..=200)).unwrap_or(now.metrics.ratios);
+    shape.metrics.spacings = list("spacings").and_then(|text| parse_list(text, -50..=50)).unwrap_or(now.metrics.spacings);
+    shape.metrics.relative_sizes = list("relative_sizes").and_then(|text| parse_list(text, 10..=250)).unwrap_or(now.metrics.relative_sizes);
+    shape.metrics.offsets = list("offsets").and_then(|text| parse_list(text, -100..=100)).unwrap_or(now.metrics.offsets);
+    if let Some(effects) = shape.effects.as_mut() {
+        let offset = |key: &str, now: i8| presets::parsed::<i8>(values, key).filter(|value| (-100..=100).contains(value)).unwrap_or(now);
+        effects.outline = step("outline", 6, effects.outline);
+        effects.shadow = step("shadow", 2, effects.shadow);
+        effects.shadow_x = offset("shadow_x", effects.shadow_x);
+        effects.shadow_y = offset("shadow_y", effects.shadow_y);
+        effects.shadow_color = colour("shadow_color", effects.shadow_color);
+        effects.underline_shape = step("underline_shape", 10, effects.underline_shape);
+        effects.underline_color = colour("underline_color", effects.underline_color);
+        effects.strike_shape = step("strike_shape", 10, effects.strike_shape);
+        effects.strike_color = colour("strike_color", effects.strike_color);
+        effects.emphasis = step("emphasis", 6, effects.emphasis);
+        effects.kerning = flag("kerning", effects.kerning);
+        effects.emboss = flag("emboss", effects.emboss);
+        effects.engrave = flag("engrave", effects.engrave) && !effects.emboss;
+    }
+    if let Some(shade) = shape.shade.as_mut() {
+        *shade = colour("shade", *shade);
+    }
+    if let Some(frame) = shape.decoration.as_mut() {
+        for (side, drawn) in frame.sides.iter_mut().enumerate() {
+            let saved = presets::value(values, &format!("side.{side}")).and_then(|text| {
+                let mut parts = text.split(',');
+                let (kind, width) = (parts.next()?.parse::<u8>().ok()?, parts.next()?.parse::<u8>().ok()?);
+                (kind <= 11 && width <= 15).then_some((kind, width, parse_colour(parts.next()?)?))
+            });
+            *drawn = saved.unwrap_or(*drawn);
+        }
+        frame.fill = match presets::value(values, "fill") {
+            Some("") => None,
+            Some(text) => parse_colour(text).or(frame.fill),
+            None => frame.fill,
+        };
+        let pattern = step("pattern", 6, frame.pattern.0);
+        frame.pattern = (pattern, if pattern == 0 { [0, 0, 0] } else { colour("pattern_color", frame.pattern.1) });
+    }
+    shape
+}
+
+/// Shows the edited shape in every tab's controls again, after a 대화 상자 설정 set replaced it.
+fn show_shape(window: HWND, state: &State) {
+    let shape = state.shape.borrow().clone();
+    set_text(window, SIZE, &format!("{:.1}", f64::from(shape.size) / 100.0));
+    show_metrics(window, state, state.shown.get());
+    fill_fonts(window, state);
+    show_toggles(window, &shape);
+    show_effect_fields(window, &shape);
+    if let Some(frame) = shape.decoration {
+        let (kind, width, _) = frame.sides.iter().copied().find(|side| side.0 != 0).unwrap_or((1, 1, [0, 0, 0]));
+        select(window, BORDER_KIND, usize::from(kind.clamp(1, 11) - 1));
+        select(window, BORDER_WIDTH, usize::from(width.min(15)));
+        select(window, FILL_KIND, usize::from(frame.fill.is_some()));
+        select(window, PATTERN_KIND, usize::from(frame.pattern.0.min(6)));
+        for id in [SIDES, BORDER_COLOUR, FILL_COLOUR, PATTERN_COLOUR] {
+            if let Some(control) = dialog_item(window, id) {
+                let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(control), None, true) };
+            }
+        }
+    }
+}
+
+/// Fills the dialog from the set the 대화 상자 설정 list shows; 사용자 지정 changes nothing.
+fn apply_preset(window: HWND, state: &State) {
+    let Some(values) = presets::chosen(window, PRESETS) else { return };
+    // What is typed for the shown language is part of what the set is laid over.
+    let _ = store_metrics(window, state);
+    let shape = preset_shape(&values, &state.shape.borrow(), &state.target.fonts);
+    if let Some(frame) = shape.decoration {
+        state.sides.set(frame.sides);
+        if let Some(side) = frame.sides.iter().find(|side| side.0 != 0) {
+            state.border_colour.set(side.2);
+        }
+        if let Some(fill) = frame.fill {
+            state.fill_colour.set(fill);
+        }
+        if frame.pattern.0 != 0 {
+            state.pattern_colour.set(frame.pattern.1);
+        }
+    }
+    *state.shape.borrow_mut() = shape;
+    show_shape(window, state);
+    state.preset_fonts.set(true);
+}
+
+fn warn(window: HWND, message: &str) {
+    let wide: Vec<u16> = message.encode_utf16().chain([0]).collect();
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+            Some(window), PCWSTR(wide.as_ptr()), windows::core::w!("글자 모양"),
+            windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
+        )
+    };
+}
+
 fn initialize(window: HWND, state: &State) {
     let owner = unsafe { GetParent(window) }.ok();
     hd::place(window, owner, &LAYOUT);
     hd::set_first_page_decor(window, 2);
-    hd::fill_settings_row(window);
+    presets::attach(window, PRESETS);
     hd::fill_combo(window, LANGUAGE, &LANGUAGES, 0);
     let shape = state.shape.borrow().clone();
     set_text(window, SIZE, &format!("{:.1}", f64::from(shape.size) / 100.0));
@@ -611,7 +815,9 @@ fn read_fields(window: HWND, state: &State) -> Result<(), &'static str> {
     if let Some(index) = hd::combo_selection(window, FONT) {
         let language = slot(entry);
         if let Some((_, name)) = state.target.fonts.get(language).and_then(|fonts| fonts.get(index)) {
-            if entry == 0 {
+            if entry == 0 && state.preset_fonts.get() {
+                // A saved set's fonts stay as the set gave them.
+            } else if entry == 0 {
                 // 대표 applies the font to every language slot that declares the same name.
                 for (slot, fonts) in state.target.fonts.iter().enumerate().take(7) {
                     if let Some((id, _)) = fonts.iter().find(|(_, candidate)| candidate == name) {
@@ -833,6 +1039,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             show_toggles(window, &state.shape.borrow());
             show_effects(window, &state.shape.borrow());
         }
+        presets::COMBO if code == 1 => apply_preset(window, state),
+        FONT if code == 1 => state.preset_fonts.set(false),
+        presets::CONFIGURE => match read_fields(window, state) {
+            Ok(()) => {
+                let values = preset_values(&state.shape.borrow(), &state.target.fonts);
+                presets::configure(window, PRESETS, &values);
+            }
+            Err(message) => warn(window, message),
+        },
         COLOR => pick_color(window, state),
         SHADE => pick_effect_colour(window, state, id),
         SHADOW_COLOUR | UNDER_COLOUR | STRIKE_COLOUR => pick_effect_colour(window, state, id),
@@ -887,4 +1102,80 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         _ => return 0,
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::{BodyCharacterEffects, BodyCharacterMetrics, CharacterFrame};
+
+    fn fonts() -> Vec<Vec<(u16, String)>> {
+        (0..7).map(|slot| vec![(0, "함초롬바탕".to_owned()), (1, "함초롬돋움".to_owned()), (2 + slot, format!("글꼴 {slot}"))]).collect()
+    }
+
+    fn plain() -> CharacterShape {
+        CharacterShape {
+            size: 1000, fonts: [0; 7], bold: false, italic: false, underline: false, strike: false, script: BodyScript::Normal,
+            color: [0, 0, 0], metrics: BodyCharacterMetrics::default(),
+            effects: Some(BodyCharacterEffects {
+                outline: 0, shadow: 0, shadow_x: 10, shadow_y: 10, shadow_color: [178, 178, 178], underline_shape: 0,
+                underline_color: [0, 0, 0], strike_shape: 0, strike_color: [0, 0, 0], emphasis: 0, kerning: false, emboss: false,
+                engrave: false,
+            }),
+            shade: Some([255, 255, 255]),
+            decoration: Some(CharacterFrame { sides: [NO_SIDE; 4], fill: None, pattern: (0, [0, 0, 0]) }),
+        }
+    }
+
+    fn rich() -> CharacterShape {
+        CharacterShape {
+            size: 1450, fonts: [1, 3, 4, 0, 1, 1, 8], bold: true, italic: true, underline: true, strike: false,
+            script: BodyScript::Superscript, color: [200, 16, 46],
+            metrics: BodyCharacterMetrics { ratios: [90, 100, 110, 50, 200, 100, 95], spacings: [-5, 0, 3, -50, 50, 0, 1], relative_sizes: [100, 90, 250, 10, 100, 100, 100], offsets: [0, -100, 100, 5, 0, 0, -3] },
+            effects: Some(BodyCharacterEffects {
+                outline: 3, shadow: 2, shadow_x: -20, shadow_y: 35, shadow_color: [10, 20, 30], underline_shape: 7,
+                underline_color: [0, 0, 255], strike_shape: 2, strike_color: [1, 2, 3], emphasis: 4, kerning: true, emboss: true,
+                engrave: false,
+            }),
+            shade: Some([255, 255, 0]),
+            decoration: Some(CharacterFrame {
+                sides: [(1, 3, [255, 0, 0]), NO_SIDE, (8, 15, [0, 128, 0]), (1, 3, [255, 0, 0])], fill: Some([240, 240, 240]),
+                pattern: (5, [0, 0, 128]),
+            }),
+        }
+    }
+
+    /// 대화 상자 설정: what 구성 saves of 글자 모양 comes back as the same shape.
+    #[test]
+    fn a_saved_set_gives_the_dialog_its_shape_back() {
+        let values = preset_values(&rich(), &fonts());
+        let saved = presets::format(&[(PRESETS.to_owned(), presets::Preset { name: "진하게/밑줄".into(), values })]);
+        let values = presets::parse(&saved).remove(0).1.values;
+        assert_eq!(preset_shape(&values, &plain(), &fonts()), rich(), "over text with another shape");
+        assert_eq!(preset_shape(&presets::Values::new(), &rich(), &fonts()), rich(), "an empty set changes nothing");
+    }
+
+    #[test]
+    fn a_set_keeps_fonts_this_document_lacks_and_parts_it_cannot_read() {
+        let values = preset_values(&rich(), &fonts());
+        // Another document: it declares only the two 함초롬 fonts, under other numbers.
+        let other: Vec<Vec<(u16, String)>> = (0..7).map(|_| vec![(5, "함초롬돋움".to_owned()), (9, "함초롬바탕".to_owned())]).collect();
+        let now = CharacterShape { fonts: [9; 7], effects: None, shade: None, decoration: None, ..plain() };
+        let shape = preset_shape(&values, &now, &other);
+        assert_eq!(shape.fonts, [5, 9, 9, 9, 5, 5, 9], "fonts go by name; one not declared here stays");
+        assert_eq!((shape.effects, shape.shade, shape.decoration), (None, None, None), "what could not be read stays unread");
+        assert_eq!((shape.size, shape.bold, shape.script, shape.color), (1450, true, BodyScript::Superscript, [200, 16, 46]));
+        // Out-of-range and broken values keep the dialog's own.
+        let broken: presets::Values = [
+            ("size", "50"), ("ratios", "100,100,100"), ("spacings", "0,0,0,0,0,0,99"), ("color", "red"), ("script", "7"),
+            ("outline", "9"), ("side.0", "12,1,000000"), ("side.1", "1,2,00FF00"), ("fill", "zz"), ("pattern", "0"), ("pattern_color", "FFFFFF"),
+        ].iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
+        let kept = preset_shape(&broken, &rich(), &fonts());
+        let mut expected = rich();
+        if let Some(frame) = expected.decoration.as_mut() {
+            frame.sides[1] = (1, 2, [0, 255, 0]);
+            frame.pattern = (0, [0, 0, 0]);
+        }
+        assert_eq!(kept, expected);
+    }
 }

@@ -18,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use crate::dialog_presets as presets;
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 
 const SET: u16 = IDOK.0 as u16;
@@ -58,6 +59,8 @@ const PLACE: u16 = 22;
 const SCOPE: u16 = 25;
 
 const TABS: [&str; 2] = ["각주 모양", "미주 모양"];
+/// The name 대화 상자 설정 keeps this dialog's saved sets under.
+const PRESETS: &str = "note-shape";
 
 /// Hangul's 번호 모양 list. The first 17 are table 134 codes 0..=16 (all 미주 offers).
 pub(crate) const NUMBER_SHAPES: [&str; 22] = [
@@ -243,6 +246,8 @@ pub(crate) struct Choice {
 
 struct State {
     start: Start,
+    /// The shapes the two tabs were last filled from: the document's, or a 대화 상자 설정 set's.
+    shapes: RefCell<[NoteShape; 2]>,
     tab: Cell<usize>,
     colours: [Cell<u32>; 2],
     choice: RefCell<Option<Choice>>,
@@ -256,7 +261,8 @@ fn state(window: HWND) -> Option<&'static State> {
 pub(crate) fn choose_note_shapes(owner: HWND, start: Start) -> Option<Choice> {
     let colours = [Cell::new(start.footnote.separator_color), Cell::new(start.endnote.separator_color)];
     let tab = Cell::new(usize::from(start.endnote_tab));
-    let state = State { start, tab, colours, choice: RefCell::new(None) };
+    let shapes = RefCell::new([start.footnote.clone(), start.endnote.clone()]);
+    let state = State { start, shapes, tab, colours, choice: RefCell::new(None) };
     let template = hd::template("주석 모양", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -395,14 +401,18 @@ fn repaint(window: HWND, id: u16) {
     }
 }
 
-fn shape_of_tab(state: &State, tab: usize) -> &NoteShape {
-    if tab == 0 { &state.start.footnote } else { &state.start.endnote }
+fn shape_of_tab(state: &State, tab: usize) -> NoteShape {
+    state.shapes.borrow()[tab.min(1)].clone()
 }
 
+/// Shows a tab's shape in its controls; used again when a 대화 상자 설정 set is chosen.
 fn fill(window: HWND, state: &State, tab: usize) {
     let base = if tab == 0 { FOOT } else { END };
-    let shape = shape_of_tab(state, tab);
+    let shape = &shape_of_tab(state, tab);
     let shapes: &[&str] = if tab == 0 { &NUMBER_SHAPES } else { &NUMBER_SHAPES[..17] };
+    for id in [NUMBER, LINE_KIND, LENGTH, LINE_WIDTH] {
+        presets::reset_combo(window, base + id);
+    }
     hd::fill_combo(window, base + NUMBER, shapes, shape_index(shape.number_format, shape.user_char).min(shapes.len() - 1));
     set_text(window, base + SYMBOL, &shape.user_char.filter(|_| shape.number_format == 0x81).map(String::from).unwrap_or_default());
     set_text(window, base + PREFIX, &shape.prefix.map(String::from).unwrap_or_default());
@@ -422,9 +432,13 @@ fn fill(window: HWND, state: &State, tab: usize) {
     choose_radio(window, base + SIZE, 2, u16::from(shape.small_number));
     choose_radio(window, base + VERTICAL, 2, u16::from(shape.beneath_text));
     choose_radio(window, base + PLACE, if tab == 0 { 3 } else { 2 }, u16::from(shape.placement.min(if tab == 0 { 2 } else { 1 })));
-    let scopes: Vec<&str> = offered_scopes(state.start.sections).into_iter().map(Scope::name).collect();
-    hd::fill_combo(window, base + SCOPE, &scopes, 0);
     refresh(window, tab);
+}
+
+/// The 적용 범위 list, which a 대화 상자 설정 set leaves as it is.
+fn fill_scope(window: HWND, state: &State, tab: usize) {
+    let scopes: Vec<&str> = offered_scopes(state.start.sections).into_iter().map(Scope::name).collect();
+    hd::fill_combo(window, if tab == 0 { FOOT } else { END } + SCOPE, &scopes, 0);
 }
 
 /// Enables what the current choices allow, as Hangul greys them.
@@ -464,7 +478,7 @@ fn show_tab(window: HWND, state: &State, tab: usize) {
 /// One tab read into a shape; on a bad field, its id.
 fn read(window: HWND, state: &State, tab: usize) -> Result<NoteShape, u16> {
     let base = if tab == 0 { FOOT } else { END };
-    let initial = shape_of_tab(state, tab);
+    let initial = &shape_of_tab(state, tab);
     let index = hd::combo_selection(window, base + NUMBER).unwrap_or(0);
     let typed_symbol = parse_decoration(&text(window, base + SYMBOL)).map_err(|()| base + SYMBOL)?;
     let (number_format, user_char) = shape_of(index, typed_symbol.or(initial.user_char));
@@ -521,7 +535,8 @@ fn read(window: HWND, state: &State, tab: usize) -> Result<NoteShape, u16> {
     Ok(shape)
 }
 
-fn accept(window: HWND, state: &State) {
+/// Both tabs read into shapes; a bad field shows its tab, takes the focus and gives `None`.
+fn read_both(window: HWND, state: &State) -> Option<[NoteShape; 2]> {
     let mut read_tabs = Vec::new();
     for tab in 0..2 {
         match read(window, state, tab) {
@@ -531,12 +546,92 @@ fn accept(window: HWND, state: &State) {
                 if let Some(control) = item(window, id) {
                     let _ = unsafe { SetFocus(Some(control)) };
                 }
-                return;
+                return None;
             }
         }
     }
-    let endnote = read_tabs.pop().unwrap_or_else(|| state.start.endnote.clone());
-    let footnote = read_tabs.pop().unwrap_or_else(|| state.start.footnote.clone());
+    let endnote = read_tabs.pop()?;
+    Some([read_tabs.pop()?, endnote])
+}
+
+/// What 대화 상자 설정 saves of the dialog: both tabs' shapes. 적용 범위 belongs to the document
+/// and is not saved.
+pub(crate) fn preset_values(footnote: &NoteShape, endnote: &NoteShape) -> presets::Values {
+    let mut values = presets::Values::new();
+    for (tab, shape) in [("foot", footnote), ("end", endnote)] {
+        let text = |ch: Option<char>| ch.map(String::from).unwrap_or_default();
+        presets::put(&mut values, &format!("{tab}.number_format"), shape.number_format);
+        presets::put(&mut values, &format!("{tab}.user_char"), text(shape.user_char));
+        presets::put(&mut values, &format!("{tab}.prefix"), text(shape.prefix));
+        presets::put(&mut values, &format!("{tab}.suffix"), text(shape.suffix));
+        presets::put(&mut values, &format!("{tab}.start_number"), shape.start_number);
+        presets::put(&mut values, &format!("{tab}.numbering"), shape.numbering);
+        presets::put(&mut values, &format!("{tab}.placement"), shape.placement);
+        presets::put(&mut values, &format!("{tab}.beneath_text"), shape.beneath_text);
+        presets::put(&mut values, &format!("{tab}.small_number"), shape.small_number);
+        presets::put(&mut values, &format!("{tab}.separator_length"), shape.separator_length);
+        presets::put(&mut values, &format!("{tab}.separator_type"), shape.separator_type);
+        presets::put(&mut values, &format!("{tab}.separator_width"), shape.separator_width);
+        presets::put(&mut values, &format!("{tab}.separator_color"), shape.separator_color);
+        presets::put(&mut values, &format!("{tab}.above"), shape.above);
+        presets::put(&mut values, &format!("{tab}.below"), shape.below);
+        presets::put(&mut values, &format!("{tab}.between"), shape.between);
+    }
+    values
+}
+
+/// The shapes a saved set gives the two tabs. A value the set lacks, or one a tab cannot show
+/// (a hand-edited file, a 각주-only choice on 미주), keeps what the tab has now.
+pub(crate) fn preset_shapes(values: &presets::Values, footnote: &NoteShape, endnote: &NoteShape) -> [NoteShape; 2] {
+    let shape = |tab: &str, now: &NoteShape, foot: bool| {
+        let key = |name: &str| format!("{tab}.{name}");
+        let number = |name: &str, max: u8, now: u8| presets::parsed::<u8>(values, &key(name)).filter(|value| *value <= max).unwrap_or(now);
+        let flag = |name: &str, now: bool| presets::parsed::<bool>(values, &key(name)).unwrap_or(now);
+        let letter = |name: &str, now: Option<char>| match presets::value(values, &key(name)) {
+            Some(text) => parse_decoration(text).unwrap_or(now),
+            None => now,
+        };
+        let length = |name: &str, now: i16| presets::parsed::<i16>(values, &key(name)).filter(|value| *value >= 0).unwrap_or(now);
+        NoteShape {
+            number_format: presets::parsed::<u8>(values, &key("number_format"))
+                .filter(|format| *format <= 16 || (foot && matches!(format, 0x80 | 0x81))).unwrap_or(now.number_format),
+            user_char: letter("user_char", now.user_char),
+            prefix: letter("prefix", now.prefix),
+            suffix: letter("suffix", now.suffix),
+            start_number: presets::parsed::<u16>(values, &key("start_number")).unwrap_or(now.start_number),
+            numbering: number("numbering", if foot { 2 } else { 1 }, now.numbering),
+            placement: number("placement", if foot { 2 } else { 1 }, now.placement),
+            beneath_text: foot && flag("beneath_text", now.beneath_text),
+            small_number: flag("small_number", now.small_number),
+            separator_length: presets::parsed::<i32>(values, &key("separator_length")).filter(|length| *length >= -4).unwrap_or(now.separator_length),
+            separator_type: number("separator_type", 11, now.separator_type),
+            separator_width: number("separator_width", 15, now.separator_width),
+            separator_color: presets::parsed::<u32>(values, &key("separator_color")).map_or(now.separator_color, |colour| colour & 0x00FF_FFFF),
+            above: length("above", now.above),
+            below: length("below", now.below),
+            between: presets::parsed::<u16>(values, &key("between")).unwrap_or(now.between),
+        }
+    };
+    [shape("foot", footnote, true), shape("end", endnote, false)]
+}
+
+/// Fills both tabs from the set the 대화 상자 설정 list shows; 사용자 지정 changes nothing.
+fn apply_preset(window: HWND, state: &State) {
+    let Some(values) = presets::chosen(window, PRESETS) else { return };
+    let chosen = {
+        let now = state.shapes.borrow();
+        preset_shapes(&values, &now[0], &now[1])
+    };
+    for (colour, shape) in state.colours.iter().zip(&chosen) {
+        colour.set(shape.separator_color);
+    }
+    *state.shapes.borrow_mut() = chosen;
+    fill(window, state, 0);
+    fill(window, state, 1);
+}
+
+fn accept(window: HWND, state: &State) {
+    let Some([footnote, endnote]) = read_both(window, state) else { return };
     let offered = offered_scopes(state.start.sections);
     let scope = hd::combo_selection(window, FOOT + SCOPE).and_then(|index| offered.get(index).copied()).unwrap_or(offered[0]);
     *state.choice.borrow_mut() = Some(Choice { footnote, endnote, scope });
@@ -570,10 +665,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &LAYOUT);
-        hd::fill_settings_row(window);
+        presets::attach(window, PRESETS);
         if let Some(state) = state(window) {
             fill(window, state, 0);
             fill(window, state, 1);
+            fill_scope(window, state, 0);
+            fill_scope(window, state, 1);
             show_tab(window, state, state.tab.get());
         }
         return 1;
@@ -614,6 +711,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
         }
         (SET, CLICKED) => accept(window, state),
+        (presets::COMBO, SELECTED) => apply_preset(window, state),
+        (presets::CONFIGURE, CLICKED) => {
+            if let Some([footnote, endnote]) = read_both(window, state) {
+                presets::configure(window, PRESETS, &preset_values(&footnote, &endnote));
+            }
+        }
         _ if tab.is_some() && id == base + COLOUR && code == CLICKED => {
             let mut rect = RECT::default();
             if let Some(button) = item(window, id) {
@@ -707,6 +810,45 @@ mod tests {
         let names = |scopes: Vec<Scope>| scopes.into_iter().map(Scope::name).collect::<Vec<_>>();
         assert_eq!(names(offered_scopes(1)), ["문서 전체", "새 구역으로"]);
         assert_eq!(names(offered_scopes(3)), ["현재 구역", "문서 전체", "새 구역으로"]);
+    }
+
+    fn sample() -> NoteShape {
+        NoteShape {
+            number_format: 0, user_char: None, prefix: None, suffix: Some(')'), start_number: 1, numbering: 0, placement: 0,
+            beneath_text: false, small_number: false, separator_length: -1, separator_type: 1, separator_width: 1,
+            separator_color: 0, above: 850, below: 567, between: 283,
+        }
+    }
+
+    /// 대화 상자 설정: what 구성 saves of the two tabs comes back as the same shapes.
+    #[test]
+    fn a_saved_set_gives_both_tabs_their_shapes_back() {
+        let footnote = NoteShape {
+            number_format: 0x81, user_char: Some('※'), prefix: Some('('), suffix: None, start_number: 7, numbering: 2, placement: 2,
+            beneath_text: true, small_number: true, separator_length: 14_173, separator_type: 8, separator_width: 15,
+            separator_color: 0x00FF_8040, above: 1134, below: 0, between: 425,
+        };
+        let endnote = NoteShape { number_format: 2, numbering: 1, start_number: 3, placement: 1, separator_length: -4, between: 0, ..sample() };
+        let values = preset_values(&footnote, &endnote);
+        // Through the settings file and back.
+        let saved = presets::format(&[(PRESETS.to_owned(), presets::Preset { name: "기호 각주".into(), values })]);
+        let values = presets::parse(&saved).remove(0).1.values;
+        assert_eq!(preset_shapes(&values, &sample(), &sample()), [footnote.clone(), endnote.clone()], "over a document with other shapes");
+        assert_eq!(preset_shapes(&values, &footnote, &endnote), [footnote, endnote]);
+    }
+
+    #[test]
+    fn a_set_keeps_what_it_lacks_or_a_tab_cannot_show() {
+        let now = sample();
+        let values: presets::Values = [
+            ("foot.suffix", ""), ("foot.prefix", "[]"), ("foot.numbering", "9"), ("foot.separator_width", "abc"),
+            ("foot.separator_color", "4294967295"), ("foot.above", "-5"),
+            ("end.number_format", "129"), ("end.numbering", "2"), ("end.beneath_text", "true"), ("end.placement", "1"),
+        ].iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
+        let [footnote, endnote] = preset_shapes(&values, &now, &now);
+        assert_eq!(footnote, NoteShape { suffix: None, separator_color: 0x00FF_FFFF, ..now.clone() }, "bad values keep the tab's own");
+        assert_eq!(endnote, NoteShape { placement: 1, ..now.clone() }, "미주 has no 기호, 쪽마다 새로 시작 or 본문 아래");
+        assert_eq!(preset_shapes(&presets::Values::new(), &now, &endnote), [now, endnote], "an empty set changes nothing");
     }
 
     #[test]

@@ -151,6 +151,9 @@ impl WindowState {
         }
         let (version, paragraph) = match preview.tsf_text_snapshot() {
             Ok(snapshot) => (snapshot.version, snapshot.paragraph),
+            // A caret cell that takes no typing (one holding only a 계산식) has no text store to
+            // drain: 되돌리기, 고치기 and 계산식 go on there instead of failing as a lost composition.
+            Err(_) if preview.cell_has_focus() && !tsf.is_composing() => return true,
             Err(_) => {
                 preview.notice_tsf_error();
                 invalidate(hwnd);

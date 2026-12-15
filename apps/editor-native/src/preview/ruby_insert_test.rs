@@ -414,6 +414,30 @@ fn modify_changes_a_link_in_place_as_one_undo_step() {
         vec![("앞 ".len().."앞 링크글".len(), "https://example.com/a".to_owned())]);
 }
 
+/// 하이퍼링크 넣기 at a caret types the text and links it as one edit: one 되돌리기 takes both back
+/// (12-16; the window test found the text staying behind after one undo).
+#[test]
+fn a_typed_link_goes_in_and_comes_out_as_one_undo_step() {
+    let mut preview = Preview::new().unwrap();
+    for unit in "앞 ".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let paragraph = preview.caret.paragraph;
+    let before = preview.version;
+    preview.insert_hyperlink("링크글", "https://example.com/a").unwrap();
+    assert_eq!(preview.version.revision, before.revision + 1);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞 링크글"));
+    assert_eq!(preview.editor.body_hyperlinks(preview.version, paragraph).unwrap(),
+        vec![("앞 ".len().."앞 링크글".len(), "https://example.com/a".to_owned())]);
+    assert_eq!(preview.caret.byte, "앞 링크글".len());
+    preview.restore_history(false);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞 "));
+    assert!(preview.editor.body_hyperlinks(preview.version, paragraph).unwrap().is_empty());
+    preview.restore_history(true);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞 링크글"));
+    assert_eq!(preview.editor.body_hyperlinks(preview.version, paragraph).unwrap().len(), 1);
+}
+
 /// 필드 입력 고치기 on a 누름틀: its guide, memo and name change in place as one undo step.
 #[test]
 fn modify_changes_a_click_here_field_in_place() {

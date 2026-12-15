@@ -207,6 +207,9 @@ mod window_inherited_story_test;
 #[path = "window_footnote_test.rs"]
 mod window_footnote_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_hangul_dialogs_test.rs"]
+mod window_hangul_dialogs_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

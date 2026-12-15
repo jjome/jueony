@@ -983,18 +983,22 @@ impl Preview {
         if display.is_empty() || display.contains(['\r', '\n']) || self.cell_focus.is_some() || self.active_cell_view().is_some() {
             return Err(DocumentError::InvalidRange);
         }
-        let mut version = self.text_snapshot()?.version;
+        let version = self.text_snapshot()?.version;
         let paragraph = self.caret.paragraph;
         let text = self.editor.paragraph(version, paragraph)?.to_owned();
-        let range = match self.selected_bytes()?.filter(|bytes| !bytes.is_empty()) {
-            Some(bytes) if text.get(bytes.clone()) == Some(display) => bytes,
+        let look = crate::phrases::hyperlink_look();
+        let (range, updated) = match self.selected_bytes()?.filter(|bytes| !bytes.is_empty()) {
+            Some(bytes) if text.get(bytes.clone()) == Some(display) => {
+                let updated = self.editor.insert_hyperlink_with_look(version, TextRange { paragraph, bytes: bytes.clone() }, uri, look)?;
+                (bytes, updated)
+            }
+            // The typed text and its link are one edit, so one 되돌리기 takes both back as in Hangul.
             selected => {
                 let at = selected.unwrap_or(self.caret.byte..self.caret.byte);
-                version = self.editor.replace_text(ReplaceText { version, range: TextRange { paragraph, bytes: at.clone() }, replacement: display })?;
-                at.start..at.start + display.len()
+                let updated = self.editor.insert_typed_hyperlink_with_look(version, TextRange { paragraph, bytes: at.clone() }, display, uri, look)?;
+                (at.start..at.start + display.len(), updated)
             }
         };
-        let updated = self.editor.insert_hyperlink_with_look(version, TextRange { paragraph, bytes: range.clone() }, uri, crate::phrases::hyperlink_look())?;
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: range.end } }));
         // 하이퍼링크 글자 모양's 글꼴; a font the document cannot take leaves the link as made.

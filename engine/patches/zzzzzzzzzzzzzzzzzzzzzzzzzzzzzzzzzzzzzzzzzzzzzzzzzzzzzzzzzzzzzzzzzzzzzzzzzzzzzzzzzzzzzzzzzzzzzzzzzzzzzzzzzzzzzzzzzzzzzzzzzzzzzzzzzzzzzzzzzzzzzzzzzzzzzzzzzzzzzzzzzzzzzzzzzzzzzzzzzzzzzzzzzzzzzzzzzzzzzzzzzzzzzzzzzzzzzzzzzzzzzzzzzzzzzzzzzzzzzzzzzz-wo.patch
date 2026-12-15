@@ -1,0 +1,388 @@
+diff --git a/src/document_core/queries/table_formula_field.rs b/src/document_core/queries/table_formula_field.rs
+--- a/src/document_core/queries/table_formula_field.rs
++++ b/src/document_core/queries/table_formula_field.rs
+@@ -1,10 +1,10 @@
+ use super::{DocumentCore, FieldLocation, NestedEntry};
+-use crate::document_core::table_calc::{evaluate_stored_formula, stored_formula_references, TableContext};
++use crate::document_core::table_calc::{evaluate_hangul_formula, evaluate_stored_formula, stored_formula_references, TableContext};
+ use crate::error::HwpError;
+ use crate::model::control::{Control, Field, FieldType, Parameter};
+ use crate::model::paragraph::Paragraph;
+ use crate::model::table::Table;
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::collections::{BTreeMap, BTreeSet};
+ 
+ #[path = "table_formula_insert.rs"]
+@@ -16,6 +16,15 @@
+     HwpError::InvalidField(msg.to_owned())
+ }
+ 
++/// What Hangul 2024 shows, and stores as the field's value, for a 계산식 it cannot calculate
++/// (`=NOPE(1)??%g;;잘못된 계산식`, measured 2026-12-15 and 12-16).
++pub const WRONG_FORMULA: &str = "잘못된 계산식";
++
++/// A field whose stored value is [`WRONG_FORMULA`].
++fn shows_wrong(command: &str) -> bool {
++    command.rsplit_once("??").and_then(|(_, tail)| tail.split_once(";;")).is_some_and(|(_, value)| value == WRONG_FORMULA)
++}
++
+ fn plain_field(p: &Paragraph) -> Result<&Field, HwpError> {
+     let ([Control::Field(f)], [range]) = (p.controls.as_slice(), p.field_ranges.as_slice()) else {
+         return Err(err("셀 전체를 차지하는 계산식 필드 하나를 선택하세요."));
+@@ -248,6 +257,37 @@
+     Ok(Some(n))
+ }
+ 
++/// The number Hangul 2024's 계산식 reads from a cell's text (measured 2026-12-16): the text from
++/// its first digit, sign or decimal point on, read as a sign, digits (the commas among them left
++/// out) and decimals. `12원 34` and `abc12` are 12, `1,23` 123, `(3)` 3, `₩1,200` 1200, `12.5%`
++/// 12.5, `1.2.3` 1.2, `1e3` 1, `3-4` 3 and `--3` 0. Text with none of these (`abc`, `삼`, an
++/// empty cell) is not a number: COUNT and AVG leave it out and arithmetic takes it as 0.
++fn leading_number(text: &str) -> Option<f64> {
++    let start = text.find(|ch: char| ch.is_ascii_digit() || matches!(ch, '+' | '-' | '.'))?;
++    let mut chars = text[start..].chars().peekable();
++    let mut number = String::new();
++    if chars.next_if(|ch| matches!(*ch, '+' | '-')) == Some('-') {
++        number.push('-');
++    }
++    while let Some(ch) = chars.next_if(|ch| ch.is_ascii_digit() || *ch == ',') {
++        if ch != ',' {
++            number.push(ch);
++        }
++    }
++    if chars.next_if_eq(&'.').is_some() {
++        number.push('.');
++        while let Some(ch) = chars.next_if(char::is_ascii_digit) {
++            number.push(ch);
++        }
++    }
++    Some(number.parse::<f64>().ok().filter(|n| n.is_finite()).unwrap_or(0.0))
++}
++
++/// A cell paragraph holding one calculation field that shows [`WRONG_FORMULA`].
++fn wrong_field(p: &Paragraph) -> bool {
++    matches!(p.controls.as_slice(), [Control::Field(f)] if f.field_type == FieldType::Formula && shows_wrong(&f.command))
++}
++
+ // Check the physical owner of every logical slot before using the cached grid.
+ fn validate_formula_grid(table: &Table) -> Result<(), HwpError> {
+     let rows = usize::from(table.row_count);
+@@ -280,16 +320,44 @@
+     table: &'a Table,
+     root: usize,
+     formula: &'a str,
++    /// Calculate as Hangul 2024's 계산식 window does: only its functions, a cell's text read for
++    /// the number it starts with, and a formula that cannot be calculated marked in `wrong`.
++    hangul: bool,
++    /// Set when the last failure was a formula Hangul shows as [`WRONG_FORMULA`], not something
++    /// in the table this calculator does not read.
++    wrong: Cell<bool>,
++    /// The formula cells found wrong so far. Another formula reads such a cell as 0.
++    wrong_cells: RefCell<BTreeSet<usize>>,
+     memo: RefCell<BTreeMap<usize, Option<f64>>>,
+     stack: RefCell<Vec<usize>>,
+ }
+ 
+-impl Calculation<'_> {
++impl<'a> Calculation<'a> {
++    fn new(table: &'a Table, root: usize, formula: &'a str, hangul: bool) -> Self {
++        Self { table, root, formula, hangul, wrong: Cell::new(false), wrong_cells: RefCell::default(), memo: RefCell::default(), stack: RefCell::default() }
++    }
++
++    /// What the field of cell `index` shows with `format`: its value, or [`WRONG_FORMULA`] when
++    /// Hangul could not calculate its formula either.
++    fn shown(&self, index: usize, format: &str) -> Result<String, HwpError> {
++        self.wrong.set(false);
++        match self.value(index) {
++            Ok(value) => display(value.ok_or_else(|| err("계산값이 없습니다."))?, format),
++            Err(_) if self.hangul && self.wrong.get() => Ok(WRONG_FORMULA.to_owned()),
++            Err(error) => Err(error),
++        }
++    }
++
+     fn value(&self, index: usize) -> Result<Option<f64>, HwpError> {
+         if let Some(value) = self.memo.borrow().get(&index) {
+             return Ok(*value);
+         }
++        if self.wrong_cells.borrow().contains(&index) {
++            return self.wrong_cell();
++        }
+         if self.stack.borrow().contains(&index) {
++            // Hangul 2024: `=B4+1` in B4 shows 잘못된 계산식 (2026-12-16).
++            self.wrong.set(true);
+             return Err(err("표 계산식에 순환 참조가 있습니다."));
+         }
+         if self.stack.borrow().len() >= 16 {
+@@ -302,9 +370,17 @@
+         let expr = if index == self.root {
+             self.formula
+         } else if p.controls.is_empty() && p.field_ranges.is_empty() {
+-            return numeric(&p.text);
++            return if self.hangul { Ok(leading_number(&p.text)) } else { numeric(&p.text) };
+         } else {
+-            cell_formula(p)?.0.command.rsplit_once("??").unwrap().0
++            match cell_formula(p) {
++                Ok((field, _)) => field.command.rsplit_once("??").unwrap().0,
++                // A field already showing 잘못된 계산식 that cannot be read at all.
++                Err(_) if self.hangul && wrong_field(p) => {
++                    self.wrong_cells.borrow_mut().insert(index);
++                    return self.wrong_cell();
++                }
++                Err(error) => return Err(error),
++            }
+         };
+         self.stack.borrow_mut().push(index);
+         let failure = RefCell::new(None);
+@@ -314,7 +390,7 @@
+             current_row: cell.row as usize,
+             current_col: cell.col as usize,
+         };
+-        let result = evaluate_stored_formula(expr, &ctx, &self.table.cell_grid, &|col, row| {
++        let read = |col: usize, row: usize| {
+             if failure.borrow().is_some() {
+                 return None;
+             }
+@@ -326,15 +402,38 @@
+                     None
+                 }
+             }
+-        });
++        };
++        let result = if self.hangul {
++            evaluate_hangul_formula(expr, &ctx, &self.table.cell_grid, &read)
++        } else {
++            evaluate_stored_formula(expr, &ctx, &self.table.cell_grid, &read)
++        };
+         self.stack.borrow_mut().pop();
+         if let Some(error) = failure.into_inner() {
+             return Err(error);
+         }
+-        let value = Some(result.map_err(|s| err(&s))?);
++        let value = match result {
++            Ok(value) => Some(value),
++            Err(_) if self.hangul => {
++                self.wrong_cells.borrow_mut().insert(index);
++                return self.wrong_cell();
++            }
++            Err(error) => return Err(err(&error)),
++        };
+         self.memo.borrow_mut().insert(index, value);
+         Ok(value)
+     }
++
++    /// A formula cell that cannot be calculated shows 잘못된 계산식 itself, and a formula reading it
++    /// takes it as 0, as Hangul 2024 does (`=A1+1` beside it is 1, and COUNT counts it; 2026-12-16).
++    fn wrong_cell(&self) -> Result<Option<f64>, HwpError> {
++        if self.stack.borrow().is_empty() {
++            self.wrong.set(true);
++            Err(err("계산할 수 없는 계산식입니다."))
++        } else {
++            Ok(Some(0.0))
++        }
++    }
+ }
+ 
+ // Only fields reachable from the edited cell get new stored values. Check every
+@@ -352,6 +451,8 @@
+                 Ok((field, _)) => field,
+                 // Hangul leaves a result the user changed as it is until its formula is edited.
+                 Err(_) if hand_edited_formula(p) => continue,
++                // So does a field showing 잘못된 계산식 whose command cannot be read.
++                Err(_) if wrong_field(p) => continue,
+                 Err(error) => return Err(error),
+             };
+             let ctx = TableContext {
+@@ -359,7 +460,14 @@
+                 current_row: cell.row.into(), current_col: cell.col.into(),
+             };
+             let (formula, _) = field.command.rsplit_once("??").unwrap();
+-            for referenced in stored_formula_references(formula, &ctx, &table.cell_grid).map_err(|e| err(&e))? {
++            let references = match stored_formula_references(formula, &ctx, &table.cell_grid) {
++                Ok(references) => references,
++                // A formula that cannot be read reads no cell: it stays 잘못된 계산식 until its
++                // formula is changed, and the table's other fields go on following their cells.
++                Err(_) if shows_wrong(&field.command) => continue,
++                Err(error) => return Err(err(&error)),
++            };
++            for referenced in references {
+                 users[referenced].push(index);
+             }
+         }
+@@ -433,6 +541,7 @@
+         expected: &str,
+         formula: &str,
+         format: &str,
++        hangul: bool,
+     ) -> Result<Plan, HwpError> {
+         if self.document.header.distribution
+             || self.document.header.encrypted
+@@ -461,9 +570,10 @@
+         for entry in self.collect_all_fields() {
+             *id_counts.entry(entry.field.field_id).or_insert(0usize) += 1;
+         }
+-        let calc = Calculation { table, root: index, formula, memo: RefCell::default(), stack: RefCell::default() };
+-        let result = calc.value(index)?.ok_or_else(|| err("계산값이 없습니다."))?;
+-        let value = display(result, format)?;
++        let calc = Calculation::new(table, index, formula, hangul);
++        let value = calc.shown(index, format)?;
++        // No number when the field shows 잘못된 계산식.
++        let result = calc.value(index).ok().flatten();
+         let command = format!("{formula}??{format};;{value}");
+         let mut response = serde_json::json!({"ok":true,"fieldId":field_id,"formula":formula,"command":command,"value":value,"result":result});
+         let mut dependents = Vec::new();
+@@ -479,7 +589,7 @@
+                 let (expr, tail) = field.command.rsplit_once("??").unwrap();
+                 (expr, tail.split_once(";;").unwrap().0)
+             };
+-            let next = display(calc.value(i)?.ok_or_else(|| err("계산값이 없습니다."))?, fmt)?;
++            let next = calc.shown(i, fmt)?;
+             let next_command = format!("{expr}??{fmt};;{next}");
+             if next_command == field.command { continue; }
+             if candidate.cell_protect() { return Err(err("연쇄 갱신 대상에 보호된 셀이 있습니다.")); }
+@@ -512,7 +622,7 @@
+ 
+     pub fn preview_table_formula_field_by_path(&self, s: usize, p: usize, path: &FormulaPath,
+         id: u32, expected: &str, formula: &str, format: &str) -> Result<String, HwpError> {
+-        Ok(self.plan_table_formula_field(s, p, path, id, expected, formula, format)?.response)
++        Ok(self.plan_table_formula_field(s, p, path, id, expected, formula, format, false)?.response)
+     }
+ 
+     pub fn update_table_formula_field(
+@@ -531,7 +641,18 @@
+ 
+     pub fn update_table_formula_field_by_path(&mut self, s: usize, p: usize, path: &FormulaPath,
+         id: u32, expected: &str, formula: &str, format: &str) -> Result<String, HwpError> {
+-        let plan = self.plan_table_formula_field(s, p, path, id, expected, formula, format)?;
++        let plan = self.plan_table_formula_field(s, p, path, id, expected, formula, format, false)?;
++        self.commit_formula_plan(s, plan)
++    }
++
++    /// 계산식 창의 설정 (한글 2024): [`Self::update_table_formula_field`]처럼 필드의 계산식과 형식을
++    /// 바꾸되, 한글이 계산하는 함수만 계산하고 계산할 수 없는 계산식은 거절하지 않고
++    /// [`WRONG_FORMULA`]를 값으로 넣는다 (`=??%g;;잘못된 계산식`, 2026-12-16 측정). 그 칸을 읽는 다른
++    /// 계산식도 같은 방식으로 다시 계산한다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn set_table_formula_field(&mut self, s: usize, p: usize, t: usize, i: usize,
++        id: u32, expected: &str, formula: &str, format: &str) -> Result<String, HwpError> {
++        let plan = self.plan_table_formula_field(s, p, &[(t, i, 0)], id, expected, formula, format, true)?;
+         self.commit_formula_plan(s, plan)
+     }
+ 
+diff --git a/src/document_core/queries/table_formula_input.rs b/src/document_core/queries/table_formula_input.rs
+--- a/src/document_core/queries/table_formula_input.rs
++++ b/src/document_core/queries/table_formula_input.rs
+@@ -43,7 +43,8 @@
+     pub fn refresh_table_formula_input_by_path(&mut self, s: usize, p: usize, path: &FormulaPath) -> Result<String, HwpError> {
+         let (table, affected) = self.input_formula_cells(s, p, path)?;
+         // Every expression comes from its stored field. No formula override is applied to the source number.
+-        let calc = Calculation { table, root: usize::MAX, formula: "", memo: RefCell::default(), stack: RefCell::default() };
++        // As Hangul recalculates them: a field that can no longer be calculated shows 잘못된 계산식.
++        let calc = Calculation::new(table, usize::MAX, "", true);
+         let mut changes = Vec::new();
+         let mut counts = BTreeMap::new();
+         if !affected.is_empty() {
+@@ -55,7 +56,7 @@
+             if counts.get(&field.field_id) != Some(&1) { return Err(err("중복된 계산식 필드 ID가 있습니다.")); }
+             let (expr, tail) = field.command.rsplit_once("??").unwrap();
+             let (fmt, _) = tail.split_once(";;").unwrap();
+-            let value = display(calc.value(index)?.ok_or_else(|| err("계산 결과가 없습니다."))?, fmt)?;
++            let value = calc.shown(index, fmt)?;
+             let command = format!("{expr}??{fmt};;{value}");
+             if command == field.command { continue; }
+             if cell.cell_protect() { return Err(err("연쇄 갱신 대상에 보호된 셀이 있습니다.")); }
+diff --git a/src/document_core/table_calc/evaluator.rs b/src/document_core/table_calc/evaluator.rs
+--- a/src/document_core/table_calc/evaluator.rs
++++ b/src/document_core/table_calc/evaluator.rs
+@@ -45,6 +45,57 @@
+     if result.is_finite() { Ok(result) } else { Err("계산 결과가 유한한 숫자가 아닙니다.".into()) }
+ }
+ 
++/// 한글 2024의 계산식 창이 계산하는 함수와 인수 개수 (2026-12-16 측정). 이 밖의 이름(TRUNC, LOG10,
++/// IF 등)과 인수 하나짜리 ROUND, 인수 하나짜리 MOD는 "잘못된 계산식"이었다.
++fn hangul_function(name: &str, args: usize) -> bool {
++    match name {
++        "SUM" | "AVG" | "AVERAGE" | "PRODUCT" | "MIN" | "MAX" | "COUNT" => args >= 1,
++        "ROUND" | "MOD" => args == 2,
++        "SQRT" | "DEGTORAD" | "RADIAN" | "RADTODEG" | "COS" | "SIN" | "TAN" | "ACOS" | "ASIN" | "ATAN" | "ABS" | "INT"
++        | "SIGN" | "CEILING" | "FLOOR" | "EXP" | "LN" | "LOG" => args == 1,
++        _ => false,
++    }
++}
++
++/// 한글 2024의 계산식 창처럼 계산한다: [`evaluate_stored_formula`]에 더해 한글이 계산하지 않는 함수와,
++/// 다른 인수와 함께 쓴 방향(`SUM(LEFT,3)`), 그쪽에 칸이 없는 방향(마지막 칸의 `SUM(RIGHT)`)을 오류로
++/// 돌려준다. 오류는 한글이 "잘못된 계산식"을 보이는 경우다 (2026-12-16 측정).
++pub fn evaluate_hangul_formula(formula: &str, ctx: &TableContext, owners: &[Option<usize>], get_cell: CellValueFn) -> Result<f64, String> {
++    // `=1.5+.5`는 "잘못된 계산식"이고 `=1.+2`는 3이었다: 소수점 앞에는 숫자가 있어야 한다.
++    let mut before = ' ';
++    for ch in formula.chars() {
++        if ch == '.' && !before.is_ascii_digit() {
++            return Err("소수점 앞에 숫자가 없습니다.".into());
++        }
++        before = ch;
++    }
++    let ast = checked_stored_expression(formula, ctx)?;
++    let mut pending = vec![&ast];
++    while let Some(node) = pending.pop() {
++        match node {
++            FormulaNode::FuncCall { name, args } => {
++                if !hangul_function(name, args.len()) {
++                    return Err("한글이 계산하지 않는 함수이거나 인수 개수가 다릅니다.".into());
++                }
++                for arg in args {
++                    if matches!(arg, FormulaNode::Direction(_)) && (args.len() != 1 || collect_coordinates(arg, ctx)?.is_empty()) {
++                        return Err("방향은 칸이 있는 쪽을 혼자 가리켜야 합니다.".into());
++                    }
++                }
++                pending.extend(args);
++            }
++            FormulaNode::Range { start, end } | FormulaNode::BinOp { left: start, right: end, .. } => {
++                pending.push(start);
++                pending.push(end);
++            }
++            FormulaNode::Negate(inner) => pending.push(inner),
++            _ => {}
++        }
++    }
++    let result = eval_node(&ast, ctx, &CellLookup { value: get_cell, owners: Some(owners) })?;
++    if result.is_finite() { Ok(result) } else { Err("계산 결과가 유한한 숫자가 아닙니다.".into()) }
++}
++
+ fn checked_stored_expression(formula: &str, ctx: &TableContext) -> Result<FormulaNode, String> {
+     let ast = super::parser::parse_checked_formula(formula).ok_or("계산식 구문을 확인하세요.")?;
+     let mut pending = vec![&ast];
+@@ -332,7 +383,8 @@
+                 0.0
+             }
+         }),
+-        "INT" => unary_fn(args, ctx, get_cell, |v| v.trunc()),
++        // 한글 2024의 INT는 내림이다: INT(-2.5)=-3, INT(-0.5)=-1, INT(2.9)=2 (2026-12-16 측정).
++        "INT" => unary_fn(args, ctx, get_cell, f64::floor),
+         "CEILING" => unary_fn(args, ctx, get_cell, f64::ceil),
+         "FLOOR" => unary_fn(args, ctx, get_cell, f64::floor),
+         "ROUND" if args.len() == 2 => {
+@@ -353,8 +405,10 @@
+             if args.len() < 2 {
+                 return Err("MOD는 2개 인수 필요".into());
+             }
+-            let a = eval_node(&args[0], ctx, get_cell)?;
+-            let b = eval_node(&args[1], ctx, get_cell)?;
++            // 한글 2024는 정수로 나눈 나머지를 낸다: MOD(7.5,2)=1, MOD(-7,3)=-1, MOD(7,-3)=1,
++            // MOD(7,0)은 "잘못된 계산식" (2026-12-16 측정).
++            let a = eval_node(&args[0], ctx, get_cell)?.trunc();
++            let b = eval_node(&args[1], ctx, get_cell)?.trunc();
+             if b == 0.0 {
+                 Err("0으로 나눌 수 없음".into())
+             } else {
+diff --git a/src/document_core/table_calc/mod.rs b/src/document_core/table_calc/mod.rs
+--- a/src/document_core/table_calc/mod.rs
++++ b/src/document_core/table_calc/mod.rs
+@@ -15,6 +15,6 @@
+ mod tokenizer;
+ 
+ pub use evaluator::{evaluate_formula, TableContext};
+-pub use evaluator::evaluate_stored_formula;
++pub use evaluator::{evaluate_hangul_formula, evaluate_stored_formula};
+ pub(crate) use evaluator::stored_formula_references;
+ pub use parser::FormulaNode;

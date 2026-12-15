@@ -1000,9 +1000,40 @@ mod tests {
         let hwp = preview.editor.encode_document(preview.version, DocumentFormat::Hwp).unwrap();
         let reopened = preview.editor.open_document(&hwp).unwrap();
         assert!(section_xml(preview.editor.encode_document(reopened, DocumentFormat::Hwpx).unwrap()).contains(">=PRODUCT(LEFT)??%g;;2469<"));
-        assert!(preview.set_caret_cell_formula("=", "%g").is_err(), "nothing to calculate");
+        assert!(preview.set_caret_cell_formula("=SUM(LEFT)??", "%g").is_err(), "not a formula a field can hold");
         let undone = preview.editor.undo(preview.version).unwrap();
         assert_eq!(preview.editor.cell_paragraph(undone, cell), Ok("합계: 1,236.50원"), "고치기 is one step");
+    }
+
+    /// Hangul 2024 (12-15, 12-16) puts in a 계산식 it cannot calculate and shows 잘못된 계산식
+    /// (`합계: 잘못된 계산식원`); 고치기 with a right formula calculates again, each as one step.
+    #[test]
+    fn the_formula_window_puts_in_a_formula_it_cannot_calculate() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 3 }, None).unwrap();
+        for (index, value) in ["5", "7", "합계: 원"].iter().enumerate() {
+            if index > 0 {
+                preview.move_table_cell(false);
+            }
+            for character in value.chars() {
+                assert!(preview.insert_character(character));
+            }
+        }
+        preview.cell_focus.as_mut().unwrap().caret.byte = "합계: ".len();
+        let cell = preview.cell_focus.unwrap().caret.paragraph;
+        for formula in ["=", "=SUM(", "=INT(-2.5", "=NOPE(1)", "=SUM(RIGHT)", "=1/0"] {
+            assert_eq!(preview.set_caret_cell_formula(formula, "%g"), Ok(()), "{formula}");
+            assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("합계: 잘못된 계산식원"), "{formula}");
+            let found = preview.caret_cell_formula().flatten().expect("the cell's 계산식");
+            assert_eq!((found.formula.as_str(), found.value.as_str()), (formula, "잘못된 계산식"), "고치기 opens with it");
+            preview.cell_focus.as_mut().unwrap().caret.byte = 0;
+        }
+        assert!(saved_section(&preview).contains(">=1/0??%g;;잘못된 계산식<"));
+        assert_eq!(preview.set_caret_cell_formula("=INT(-2.5)+SUM(LEFT)", "%g"), Ok(()));
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("합계: 9원"), "INT goes down, as in Hangul");
+        let undone = preview.editor.undo(preview.version).unwrap();
+        assert_eq!(preview.editor.cell_paragraph(undone, cell), Ok("합계: 잘못된 계산식원"), "one step");
     }
 
     /// The paragraphs of the first table's first cell as the Hangul comparison reads them: runs

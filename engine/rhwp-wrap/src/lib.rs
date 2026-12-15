@@ -28,7 +28,7 @@ pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::DocumentSummary;
-pub use rhwp::cell_formula::{FORMULA_FORMATS, valid_formula_format};
+pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.
 pub use rhwp::convert_characters;

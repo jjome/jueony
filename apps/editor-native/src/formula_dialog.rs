@@ -53,7 +53,10 @@ static CONTROLS: [Control; 11] = [
     c(COMMA, Kind::Check, [29, 144, 200, 18], "세 자리마다 쉼표로 자리 구분"),
 ];
 
-/// 함수: each entry as listed and the name it puts in the formula, in Hangul 2024's order.
+/// 함수: each entry as listed and the name it puts in the formula, in Hangul 2024's order. An
+/// entry naming two functions puts in its first, and one listing two arguments puts in empty
+/// brackets like the rest (12-16, chosen in the open list of a private Hangul: `AVG()`,
+/// `DEGTORAD()`, `ROUND()`, `MOD()`, the caret between the brackets each time).
 pub(crate) const FUNCTIONS_LIST: [(&str, &str); 25] = [
     ("SUM(..)", "SUM"), ("AVG(..) AVERAGE(..)", "AVG"), ("PRODUCT(..)", "PRODUCT"), ("MIN(..)", "MIN"), ("MAX(..)", "MAX"),
     ("COUNT(..)", "COUNT"), ("ROUND(x,y)", "ROUND"), ("MOD(x,y)", "MOD"), ("SQRT(x)", "SQRT"), ("DEGTORAD(x) RADIAN(x)", "DEGTORAD"),
@@ -107,12 +110,13 @@ pub(crate) fn splice(formula: &[u16], selection: (usize, usize), inserted: &str,
     (text, start + inserted.len() - back.min(inserted.len()))
 }
 
-/// The formula 설정 stores: `=` first (an `@` start, which Hangul also takes, becomes one), or
-/// nothing when nothing follows it.
+/// The formula 설정 stores: `=` first (an `@` start, which Hangul also takes, becomes one). `=`
+/// alone is stored too: Hangul 2024 puts in what it cannot calculate and shows 잘못된 계산식
+/// (12-15: `=??%g;;잘못된 계산식`). Nothing only for text a command cannot hold.
 pub(crate) fn finished_formula(text: &str) -> Option<String> {
     let text = text.trim();
     let body = text.strip_prefix('=').or_else(|| text.strip_prefix('@')).unwrap_or(text).trim();
-    (!body.is_empty() && !body.chars().any(char::is_control)).then(|| format!("={body}"))
+    (!body.chars().any(char::is_control)).then(|| format!("={body}"))
 }
 
 struct State {
@@ -207,7 +211,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (SET, 0) => {
             let text = String::from_utf16_lossy(&formula_text(window));
             let Some(formula) = finished_formula(&text) else {
-                // Nothing to calculate yet: the formula stays open for typing.
+                // Not a formula a field can hold: the window stays open for typing.
                 if let Ok(edit) = unsafe { GetDlgItem(Some(window), i32::from(FORMULA)) } {
                     let _ = unsafe { SetFocus(Some(edit)) };
                 }
@@ -260,7 +264,18 @@ mod tests {
         let (text, caret) = splice(&text, (caret, caret), "RIGHT", 0);
         assert_eq!((String::from_utf16_lossy(&text), caret), ("=1+MAX(RIGHT)".to_owned(), 12));
         assert_eq!(FUNCTIONS_LIST.len(), 25);
+        // Hangul 2024 (12-16): AVG(..) AVERAGE(..) put in `AVG()`, DEGTORAD(x) RADIAN(x) `DEGTORAD()`,
+        // ROUND(x,y) `ROUND()` and MOD(x,y) `MOD()`; typing 7 next gave `AVG(7)`, `ROUND(7)`.
+        assert_eq!(FUNCTIONS_LIST[1], ("AVG(..) AVERAGE(..)", "AVG"));
+        assert_eq!(FUNCTIONS_LIST[6], ("ROUND(x,y)", "ROUND"));
+        assert_eq!(FUNCTIONS_LIST[7], ("MOD(x,y)", "MOD"));
         assert_eq!(FUNCTIONS_LIST[9], ("DEGTORAD(x) RADIAN(x)", "DEGTORAD"));
+        for (wanted, typed) in [("AVG", "AVG(7)"), ("ROUND", "ROUND(7)"), ("MOD", "MOD(7)"), ("DEGTORAD", "DEGTORAD(7)")] {
+            let (_, name) = FUNCTIONS_LIST.iter().find(|(_, name)| *name == wanted).unwrap();
+            let (text, caret) = splice(&wide("="), (0, 1), &format!("{name}()"), 1);
+            let (text, _) = splice(&text, (caret, caret), "7", 0);
+            assert_eq!(String::from_utf16_lossy(&text), typed);
+        }
         assert_eq!(RANGES_LIST.map(|(_, range)| range), ["LEFT", "RIGHT", "ABOVE", "BELOW"]);
     }
 
@@ -283,12 +298,15 @@ mod tests {
         }
     }
 
+    /// Hangul 2024 (12-15) puts in `=` alone and unfinished formulas too; they show 잘못된 계산식.
     #[test]
-    fn a_formula_needs_something_after_its_sign() {
+    fn a_formula_goes_in_with_its_sign_even_when_nothing_follows() {
         assert_eq!(finished_formula(" =SUM(LEFT) "), Some("=SUM(LEFT)".to_owned()));
         assert_eq!(finished_formula("@SUM(LEFT)"), Some("=SUM(LEFT)".to_owned()));
         assert_eq!(finished_formula("SQRT(COUNT())"), Some("=SQRT(COUNT())".to_owned()));
-        assert_eq!(finished_formula("="), None);
-        assert_eq!(finished_formula("  "), None);
+        assert_eq!(finished_formula("=SUM("), Some("=SUM(".to_owned()));
+        assert_eq!(finished_formula("="), Some("=".to_owned()));
+        assert_eq!(finished_formula("  "), Some("=".to_owned()));
+        assert_eq!(finished_formula("=1\t2"), None);
     }
 }

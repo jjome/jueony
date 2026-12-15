@@ -415,10 +415,23 @@ pub(crate) fn edit_paste_choice_text(owner: HWND, initial: &str) -> Result<Optio
         &text, false, None, SelectionCapture::Off, None, true).map(|(text, _)| text)
 }
 
-/// 고치기 on a 숨은 설명: its text, a line for each of its paragraphs. Hangul 2024 opens the 숨은
-/// 설명 itself for editing (12-14); Jueony shows its text here.
-pub(crate) fn edit_hidden_comment(owner: HWND, text: &str) -> Result<Option<String>, StoryDialogError> {
-    show_native_text(owner, "숨은 설명 고치기", "숨은 설명 내용 (줄마다 한 문단)", &text.replace('\n', "\r\n"), false, None,
+/// What the 숨은 설명 window says above its text: what a line is, and that the `objects` tables
+/// and objects of the comment, which it does not show, stay.
+pub(crate) fn hidden_comment_label(objects: usize) -> String {
+    let kept = if objects == 0 {
+        "고치지 않은 글자의 글자 모양과 문단 모양은 그대로 둡니다.".to_owned()
+    } else {
+        format!("글자·문단 모양은 그대로 두고, 표·개체 {objects}개는 보이지 않지만 그대로 남습니다.")
+    };
+    format!("숨은 설명 내용 (줄마다 한 문단, ↵는 강제 줄 나눔). {kept}")
+}
+
+/// 고치기 on a 숨은 설명: its text, a line for each of its paragraphs, with the caret before the
+/// first letter. Hangul 2024 opens the 숨은 설명 itself for editing, the caret at its start
+/// (12-14, 12-15); Jueony has no such screen and shows its text here. `objects` is how many
+/// tables and objects the comment holds besides the text.
+pub(crate) fn edit_hidden_comment(owner: HWND, text: &str, objects: usize) -> Result<Option<String>, StoryDialogError> {
+    show_native_text(owner, "숨은 설명 고치기", &hidden_comment_label(objects), &text.replace('\n', "\r\n"), false, Some((0, 0)),
         SelectionCapture::Off, None, true).map(|(text, _)| text.map(|text| text.replace("\r\n", "\n").replace('\r', "\n")))
 }
 

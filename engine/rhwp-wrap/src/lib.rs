@@ -1361,8 +1361,11 @@ pub enum ModifyData {
     CharOverlap { chars: String, shape: u8 },
     /// 색인 표시: 첫 번째 낱말 and 두 번째 낱말 (empty when there is none).
     IndexMark { first: String, second: String },
-    /// 숨은 설명: its text, a line for each paragraph.
-    HiddenComment { text: String },
+    /// 숨은 설명: its text, a line for each paragraph (↵ for a 강제 줄 나눔 inside one), and how
+    /// many tables, objects and other controls its paragraphs hold. Those are not shown and
+    /// stay whatever the text becomes; a changed line keeps its 문단 모양 and the 글자 모양 of
+    /// the letters that stay.
+    HiddenComment { text: String, objects: usize },
     /// 필드 입력 고치기 for a 사용자 정보, 문서 요약 or 작성한 날짜 field, 파일 이름 넣기 for a 파일
     /// 이름/경로 field and the 날짜/시간 window for a 날짜/시간 코드: the field as 필드 입력 puts it in
     /// (its command, 날짜 형식 and the text it shows) and 양식 모드에서 편집 가능. 고치기 keeps the

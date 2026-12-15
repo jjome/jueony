@@ -1036,11 +1036,16 @@ impl WindowState {
             Data::IndexMark { first, second } => {
                 crate::index_dialog::edit_mark(hwnd, first, second).map(|(first, second)| Data::IndexMark { first, second })
             }
-            Data::HiddenComment { text } => match crate::story_dialog::edit_hidden_comment(hwnd, text) {
-                Ok(text) => text.map(|text| Data::HiddenComment { text }),
-                Err(_) => {
+            // The comment's own paragraphs take the change: their 글자 모양, 문단 모양 and the
+            // tables and objects in them stay (12-15).
+            Data::HiddenComment { text, objects } => match crate::story_dialog::edit_hidden_comment(hwnd, text, *objects) {
+                Ok(text) => text.map(|text| Data::HiddenComment { text, objects: *objects }),
+                Err(error) => {
                     self.file_prompt.set(false);
-                    return self.set_notice(hwnd, "숨은 설명 고치기 창을 열 수 없습니다.");
+                    return self.set_notice(hwnd, match error {
+                        crate::story_dialog::StoryDialogError::InvalidText => "이 숨은 설명은 글이 너무 길거나 글 창에 보일 수 없는 부호가 있어 열 수 없습니다.",
+                        _ => "숨은 설명 고치기 창을 열 수 없습니다.",
+                    });
                 }
             },
             // A 날짜/시간 코드 opens the 날짜/시간 window, as Hangul 2024 does.

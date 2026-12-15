@@ -1210,7 +1210,7 @@ mod tests {
         let line = 1600.0 / 75.0;
         let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
         let lines = |page: &crate::Page| -> Vec<(String, f64)> {
-            page.text.iter().filter(|run| ["before", "end", "after", "lead"].iter().any(|word| run.text.trim().starts_with(word)))
+            page.text.iter().filter(|run| ["before", "end", "after", "lead", "trail"].iter().any(|word| run.text.trim().starts_with(word)))
                 .map(|run| (run.text.trim().to_owned(), run.bounds.y)).collect()
         };
         let summary: Vec<String> = layout.pages.iter().map(|page| {
@@ -1256,8 +1256,9 @@ mod tests {
     /// a 53-row table too. Hangul's saved files and Jueony's own documents, live and reopened, lay
     /// out so. With "lead" before the table in its anchor paragraph, "lead" opened page 2 above
     /// "end"; Hangul's saved file of that case keeps its line positions without the "lead" line on
-    /// page 2 (it saves "after 40" on page 2 and "after 41" at a page top), so the engine, which
-    /// follows saved page tops, ends page 3 after "after 40"; only its first two pages are checked.
+    /// page 2 (it saves "after 40" on page 2 and "after 41" at a page top), but Hangul reopens it
+    /// as it made it (12-15: page 2 ends at "after 39", page 3 holds "after 40".."after 60"), and
+    /// so does the engine, which passes over that one saved page top.
     #[test]
     fn unsplit_flow_off_table_taller_than_the_body_stays_at_its_anchor_like_hangul() {
         let fixture = |name: &str| -> &'static [u8] {
@@ -1271,13 +1272,14 @@ mod tests {
             }
         };
         let mid = [(Some(("before 1", "before 30")), true), (Some(("end", "after 40")), false), (Some(("after 41", "after 60")), false)];
+        let lead = [(Some(("before 1", "before 5")), true), (Some(("lead", "after 39")), false), (Some(("after 40", "after 60")), false)];
         let cases: [(&str, &[(Option<(&str, &str)>, bool)], bool); 6] = [
             ("mid", &mid, true),
             ("mid hwp", &mid, true),
             ("bottom", &[(Some(("before 1", "before 40")), true), (Some(("end", "after 5")), false)], true),
             ("top", &[(None, true), (Some(("end", "after 5")), false)], true),
             ("empty end", &[(Some(("before 1", "before 1")), true), (None, false)], true),
-            ("lead", &[(Some(("before 1", "before 5")), true), (Some(("lead", "after 39")), false)], false),
+            ("lead", &lead, true),
         ];
         for (name, pages, exact) in cases {
             let document = open_document(fixture(name)).unwrap();
@@ -1303,6 +1305,183 @@ mod tests {
         let short = flow_off_long_table(53, 60);
         assert_hangul_flow_off_long_table(&short, "own 53 rows", 53,
             &[(Some(("before 1", "before 5")), true), (Some(("end", "after 40")), false), (Some(("after 41", "after 60")), false)], true);
+    }
+
+    /// The text of `page` outside the table's row labels: text, left and top.
+    fn words(page: &crate::Page) -> Vec<(String, f64, f64)> {
+        page.text.iter().map(|run| (run.text.trim().to_owned(), run.bounds.x, run.bounds.y))
+            .filter(|(text, _, _)| !text.is_empty() && !(text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit())))
+            .collect()
+    }
+
+    /// The first and last body line ("before N", "lead…", "trail", "end", "after N") among `words`.
+    fn line_span(words: &[(String, f64, f64)]) -> (Option<&str>, Option<&str>) {
+        let lines: Vec<&str> = words.iter().map(|word| word.0.as_str())
+            .filter(|text| ["before", "lead", "trail", "end", "after"].iter().any(|word| text.starts_with(word))).collect();
+        (lines.first().copied(), lines.last().copied())
+    }
+
+    /// The top and bottom of the first section's body, in page pixels.
+    fn body_edges(document: &Document) -> (f64, f64) {
+        let section = &document.inner.core.document().sections[0];
+        let body = ::rhwp::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+        (f64::from(body.top) / 75.0, f64::from(body.bottom) / 75.0)
+    }
+
+    /// Text after the table in its anchor paragraph, alone ("trail") or with text before it
+    /// ("lead" and "trail"): Hangul 2024 (12-15, private COM instances, 90 rows after five lines,
+    /// 60 lines after "end") shows it on the anchor line, one line above "end", like text before
+    /// the table, and moves the table whole to page 2.
+    #[test]
+    fn unsplit_table_taller_than_the_body_with_text_after_it_moves_like_hangul() {
+        let pages = [Some(("before 1", "after 34")), None, Some(("after 35", "after 60"))];
+        let fixtures: [(&str, &[u8]); 2] = [
+            ("trail", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-trail.hwpx")),
+            ("lead trail", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-lead-trail.hwpx")),
+        ];
+        let check = |document: &Document, label: &str| {
+            assert_hangul_unsplit_long_table(document, label, 90, &pages);
+            let page = &document.layout(PageRange(0..1)).unwrap().pages[0];
+            let y = |word: &str| page.text.iter().find(|run| run.text.contains(word))
+                .unwrap_or_else(|| panic!("{label}: no {word}")).bounds.y;
+            assert!((y("trail") - y("before 5") - 1600.0 / 75.0).abs() < 0.5, "{label}");
+            assert!((y("end") - y("trail") - 1600.0 / 75.0).abs() < 0.5, "{label}");
+        };
+        for (name, bytes) in fixtures {
+            let document = open_document(bytes).unwrap();
+            check(&document, name);
+            for (format, reopened) in reopened(&document) {
+                check(&reopened, &format!("{name} {format:?}"));
+            }
+        }
+    }
+
+    /// Captions above and beside the table (Hangul 2024, 12-15): the table still moves whole to
+    /// page 2. A top caption stands at the body top below the table's top outer margin (283) and
+    /// the table starts below it by the caption's line (1000) and gap (850). Left and right
+    /// captions stand at the table's top, a left one moving the table right by its width (8504)
+    /// and gap.
+    #[test]
+    fn unsplit_table_taller_than_the_body_with_a_top_or_side_caption_moves_like_hangul() {
+        let fixtures: [(&str, &[u8], f64, f64); 3] = [
+            ("top", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-caption-top.hwpx"), 1850.0 / 75.0, 0.0),
+            ("left", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-caption-left.hwpx"), 0.0, 9354.0 / 75.0),
+            ("right", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-caption-right.hwpx"), 0.0, 0.0),
+        ];
+        for (name, bytes, down, right) in fixtures {
+            let check = |document: &Document, label: &str| {
+                let (body_top, body_bottom) = body_edges(document);
+                let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+                let summary: Vec<String> = layout.pages.iter().map(|page| format!("tables {:?} {:?}", page.tables, line_span(&words(page)))).collect();
+                assert_eq!(layout.pages.len(), 3, "{label}: {summary:#?}");
+                let first = words(&layout.pages[0]);
+                assert_eq!(line_span(&first), (Some("before 1"), Some("after 34")), "{label}: {summary:#?}");
+                assert_eq!(line_span(&words(&layout.pages[2])), (Some("after 35"), Some("after 60")), "{label}: {summary:#?}");
+                assert!(layout.pages[0].tables.is_empty() && layout.pages[2].tables.is_empty(), "{label}: {summary:#?}");
+                let [table] = layout.pages[1].tables.as_slice() else { panic!("{label}: {summary:#?}") };
+                let on_table_page = words(&layout.pages[1]);
+                assert_eq!(line_span(&on_table_page), (None, None), "{label}: {summary:#?}");
+                let top = body_top + 283.0 / 75.0;
+                assert!((table.y - (top + down)).abs() < 0.5, "{label}: {table:?}");
+                assert!((table.x - (first[0].1 + 283.0 / 75.0 + right)).abs() < 0.5, "{label}: {table:?}");
+                assert!((table.height - 90.0 * 1282.0 / 75.0).abs() < 0.5, "{label}: {table:?}");
+                assert!(table.y + table.height > body_bottom, "{label}: {table:?}");
+                let caption = on_table_page.iter().find(|word| word.0.contains("cap")).unwrap_or_else(|| panic!("{label}: {on_table_page:?}"));
+                assert!((caption.2 - top).abs() < 1.0, "{label}: {caption:?}");
+            };
+            let document = open_document(bytes).unwrap();
+            check(&document, name);
+            for (format, reopened) in reopened(&document) {
+                check(&reopened, &format!("{name} {format:?}"));
+            }
+        }
+    }
+
+    /// A footnote in a cell of the table (Hangul 2024, 12-15): with 쪽 영역 안으로 제한 on, the
+    /// note stands at the foot of page 1, the anchor line's page, which so ends at "after 33",
+    /// and the table moves whole to page 2. With it off, the note stands at the foot of the page
+    /// the table stays on (over the table), and "end" opens page 2 as without a note.
+    #[test]
+    fn unsplit_table_taller_than_the_body_with_a_cell_footnote_lays_out_like_hangul() {
+        let fixtures: [(&str, &[u8], [(Option<&str>, Option<&str>); 3], usize); 2] = [
+            ("flow on", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-footnote.hwpx"),
+                [(Some("before 1"), Some("after 33")), (None, None), (Some("after 34"), Some("after 60"))], 1),
+            ("flow off", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-footnote.hwpx"),
+                [(Some("before 1"), Some("before 5")), (Some("end"), Some("after 40")), (Some("after 41"), Some("after 60"))], 0),
+        ];
+        for (name, bytes, spans, table_page) in fixtures {
+            let check = |document: &Document, label: &str| {
+                let (_, body_bottom) = body_edges(document);
+                let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+                let summary: Vec<String> = layout.pages.iter().map(|page| format!("tables {:?} {:?}", page.tables, line_span(&words(page)))).collect();
+                assert_eq!(layout.pages.len(), 3, "{label}: {summary:#?}");
+                for (index, page) in layout.pages.iter().enumerate() {
+                    let words = words(page);
+                    assert_eq!(line_span(&words), spans[index], "{label} page {index}: {summary:#?}");
+                    assert_eq!(page.tables.len(), usize::from(index == table_page), "{label} page {index}: {summary:#?}");
+                    let note = words.iter().find(|word| word.0 == "note");
+                    assert_eq!(note.is_some(), index == 0, "{label} page {index}: {words:?}");
+                    if let Some(note) = note {
+                        assert!(note.2 > body_bottom - 2.0 * 1600.0 / 75.0 && note.2 < body_bottom, "{label}: {note:?}");
+                    }
+                }
+                let table = layout.pages[table_page].tables[0];
+                assert!((table.height - 90.0 * 1282.0 / 75.0).abs() < 0.5 && table.y + table.height > body_bottom, "{label}: {table:?}");
+            };
+            let document = open_document(bytes).unwrap();
+            check(&document, name);
+            for (format, reopened) in reopened(&document) {
+                check(&reopened, &format!("{name} {format:?}"));
+            }
+        }
+    }
+
+    /// 쪽 영역 안으로 제한 off with text after the table, text on both sides, and captions above
+    /// and at the left (Hangul 2024, 12-15): the table stands whole at its anchor (below a top
+    /// caption by the caption's line and gap), and the anchor's text opens page 2 as one line
+    /// above "end"; an empty anchor leaves no line there. Hangul's saved files keep line positions
+    /// that do not count the anchor's text line (they save "after 41" at a page top), but Hangul
+    /// shows and reopens them with page 2 ending at "after 39"; the HWP file too.
+    #[test]
+    fn unsplit_flow_off_table_taller_than_the_body_with_text_after_it_or_a_caption_stays_like_hangul() {
+        let text = |first: &'static str| -> [(Option<(&'static str, &'static str)>, bool); 3] {
+            [(Some(("before 1", "before 5")), true), (Some((first, "after 39")), false), (Some(("after 40", "after 60")), false)]
+        };
+        let empty = [(Some(("before 1", "before 5")), true), (Some(("end", "after 40")), false), (Some(("after 41", "after 60")), false)];
+        let fixtures: [(&str, &[u8], [(Option<(&str, &str)>, bool); 3]); 4] = [
+            ("trail", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-trail.hwpx"), text("trail")),
+            ("trail hwp", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-trail.hwp"), text("trail")),
+            ("lead trail", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-lead-trail.hwpx"), text("leadtrail")),
+            ("caption left", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-caption-left.hwpx"), empty),
+        ];
+        for (name, bytes, pages) in fixtures {
+            let document = open_document(bytes).unwrap();
+            assert_hangul_flow_off_long_table(&document, &format!("Hangul {name}"), 90, &pages, true);
+            for (format, reopened) in reopened(&document) {
+                assert_hangul_flow_off_long_table(&reopened, &format!("Hangul {name} {format:?}"), 90, &pages, true);
+            }
+        }
+        let top = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-caption-top.hwpx")).unwrap();
+        let check = |document: &Document, label: &str| {
+            let (_, body_bottom) = body_edges(document);
+            let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+            let summary: Vec<String> = layout.pages.iter().map(|page| format!("tables {:?} {:?}", page.tables, line_span(&words(page)))).collect();
+            assert_eq!(layout.pages.len(), 3, "{label}: {summary:#?}");
+            let first = words(&layout.pages[0]);
+            assert_eq!(line_span(&first), (Some("before 1"), Some("before 5")), "{label}: {summary:#?}");
+            assert_eq!(line_span(&words(&layout.pages[1])), (Some("end"), Some("after 40")), "{label}: {summary:#?}");
+            assert_eq!(line_span(&words(&layout.pages[2])), (Some("after 41"), Some("after 60")), "{label}: {summary:#?}");
+            let [table] = layout.pages[0].tables.as_slice() else { panic!("{label}: {summary:#?}") };
+            let above = first.iter().find(|word| word.0 == "before 5").unwrap().2 + 1600.0 / 75.0 + 283.0 / 75.0;
+            let caption = first.iter().find(|word| word.0.contains("cap")).unwrap_or_else(|| panic!("{label}: {first:?}"));
+            assert!((caption.2 - above).abs() < 1.0, "{label}: {caption:?}");
+            assert!((table.y - (above + 1850.0 / 75.0)).abs() < 0.5, "{label}: {table:?}");
+            assert!(table.y + table.height > body_bottom && layout.pages[1].tables.is_empty(), "{label}: {summary:#?}");
+        };
+        check(&top, "Hangul caption top");
+        for (format, reopened) in reopened(&top) {
+            check(&reopened, &format!("Hangul caption top {format:?}"));
+        }
     }
 
     /// The body tables of `document`, in order.

@@ -52,6 +52,8 @@ impl EngineDocument {
             wanted.write_records(&mut doc_info.extra_records);
             // A document without a provenance seal (a new one) would otherwise save its old DocInfo.
             doc_info.raw_stream_dirty = true;
+            // Hangul lays the whole document out again under the new switches.
+            core.relayout_for_compatible_document();
             Ok(())
         })?;
         Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: None })
@@ -171,5 +173,135 @@ mod tests {
             assert_eq!(CompatibleProgram::from_code(code), program);
         }
         assert_eq!(CompatibleProgram::from_code(9), CompatibleProgram::Hangul);
+    }
+}
+
+
+/// 호환 문서 layout against documents Hangul 2024 typed and saved itself (12-15/16): the
+/// engine lays them out again and must arrive at Hangul's lines.
+#[cfg(test)]
+mod layout_tests {
+    use ::rhwp::model::compatible_document::CompatibleDocument;
+
+    use crate::{open_document, CompatibleProgram, Document};
+
+    /// Each line of each body paragraph: (start, height, baseline, spacing).
+    fn lines(document: &Document) -> Vec<Vec<(u32, i32, i32, i32)>> {
+        document.inner.core.document().sections[0].paragraphs.iter()
+            .map(|para| para.line_segs.iter().map(|seg| (seg.text_start, seg.line_height, seg.baseline_distance, seg.line_spacing)).collect())
+            .collect()
+    }
+
+    /// Hangul's lines of a fixture and the engine's own after laying every paragraph out again.
+    fn hangul_and_engine(bytes: &[u8]) -> (Vec<Vec<(u32, i32, i32, i32)>>, Vec<Vec<(u32, i32, i32, i32)>>) {
+        let mut document = open_document(bytes).unwrap();
+        let hangul = lines(&document);
+        document.inner.core.relayout_for_compatible_document();
+        (hangul, lines(&document))
+    }
+
+    #[test]
+    fn an_ms_word_document_gets_hanguls_lines() {
+        // 30 paragraphs in 함초롬바탕 10pt: Latin, 한글, mixed, each line spacing type, paragraph
+        // spacing, offsets, a 20pt run. Hangul: 1692 = 1266 + 426 with spacing 1016, more
+        // characters on a Latin line (blanks 0.3 em), a fixed 12pt pitch as spacing -492.
+        let (hangul, engine) = hangul_and_engine(include_bytes!("../../tests/fixtures/hangul-compatible-layout-word.hwpx"));
+        assert_eq!(hangul.len(), 30);
+        assert_eq!(hangul[0], [(0, 1692, 1266, 1016), (101, 1692, 1266, 1016), (186, 1692, 1266, 1016), (272, 1692, 1266, 1016)]);
+        assert_eq!(hangul[15][0], (0, 1692, 1266, -492));
+        assert_eq!(hangul[26], [(0, 3383, 2531, 2028)]);
+        for (index, (hangul, engine)) in hangul.iter().zip(&engine).enumerate() {
+            // Not the switches: the engine fits one more "i" in a line and breaks a line of
+            // tabs earlier in a 한글 문서 too.
+            if index == 6 || index == 24 {
+                continue;
+            }
+            assert_eq!(engine, hangul, "paragraph {index}");
+        }
+    }
+
+    #[test]
+    fn each_font_gives_hanguls_line_height() {
+        // "Ag가" in 29 fonts at 10pt, four fonts at 16 sizes, and 한글·Latin font pairs.
+        let (hangul, engine) = hangul_and_engine(include_bytes!("../../tests/fixtures/hangul-compatible-layout-fonts.hwpx"));
+        assert_eq!(hangul.len(), 134);
+        assert_eq!(hangul[3], [(0, 1729, 1288, 1036)], "맑은 고딕");
+        assert_eq!(hangul[94], [(0, 1150, 938, 688)], "Latin only in Arial");
+        let mut spacing_off = 0;
+        for (index, (hangul, engine)) in hangul.iter().zip(&engine).enumerate() {
+            // 한자 in a font without it: Hangul draws it with another font (not followed).
+            if index == 116 {
+                continue;
+            }
+            assert_eq!(engine.len(), hangul.len(), "paragraph {index}");
+            for (engine, hangul) in engine.iter().zip(hangul) {
+                assert_eq!((engine.0, engine.1, engine.2), (hangul.0, hangul.1, hangul.2), "paragraph {index}");
+                assert!((engine.3 - hangul.3).abs() <= 4, "paragraph {index}: spacing {} for {}", engine.3, hangul.3);
+                spacing_off += usize::from(engine.3 != hangul.3);
+            }
+        }
+        // The percentage's rounding to 4 is not Hangul's in every line.
+        assert!(spacing_off <= 12, "{spacing_off} spacings differ");
+    }
+
+    #[test]
+    fn a_single_blank_between_latin_characters_is_the_fonts_blank() {
+        let (hangul, engine) = hangul_and_engine(include_bytes!("../../tests/fixtures/hangul-compatible-layout-blanks.hwpx"));
+        // "a 1 " fills 98 characters a line (80 in a 한글 문서), "a □ " and "a あ " stay at 66.
+        assert_eq!(hangul[2][1].0 - hangul[2][0].0, 98);
+        assert_eq!(hangul[10][1].0 - hangul[10][0].0, 66);
+        for index in [2, 3, 4, 5, 6, 7, 10, 13, 14, 15, 16, 17, 19, 20, 21, 23, 25, 26, 27, 28, 29, 31, 32, 33, 34, 35, 37] {
+            assert_eq!(engine[index], hangul[index], "paragraph {index}");
+        }
+        // The last line of 한글 alone under a taller Latin font (굴림 + Cambria) grows by the
+        // bottom of the 한글; with a blank on the line it is the Latin font's height.
+        assert_eq!(hangul[38].last(), Some(&(126, 1816, 1126, 916)));
+        assert_eq!(engine[38], hangul[38]);
+        assert_eq!(engine[42], hangul[42]);
+        // Two sizes and two fonts on a line: the tallest font and the largest top.
+        assert_eq!(hangul[41], [(0, 1729, 1408, 1036)]);
+        assert_eq!(engine[39..=41], hangul[39..=41]);
+    }
+
+    #[test]
+    fn the_switches_are_followed_only_under_a_target_and_one_by_one() {
+        let hangul_document = include_bytes!("../../tests/fixtures/hangul-compatible-hangul.hwpx");
+        let with = |target: u32, layout: [u32; 5]| {
+            let mut document = open_document(hangul_document).unwrap();
+            document.inner.atomic_edit(|core| {
+                CompatibleDocument { target, layout }.write_records(&mut core.document_mut().doc_info.extra_records);
+                core.relayout_for_compatible_document();
+                Ok(())
+            }).unwrap();
+            lines(&document)[0].clone()
+        };
+        let plain = [(0, 1000, 850, 600)];
+        assert_eq!(with(0, [0; 5]), plain);
+        // Hangul drops the switches of a 한글 문서 and follows single ones under MS 워드.
+        assert_eq!(with(0, [0x1e3, 0x00cf_f8ff, 0x4f, 0x1ec, 0]), plain);
+        assert_eq!(with(2, [0; 5]), plain);
+        assert_eq!(with(2, [0x80, 0, 0, 0, 0]), plain);
+        assert_eq!(with(2, [0, 1 << 4, 0, 0, 0]), [(0, 1692, 1266, 1016)]);
+        assert_eq!(with(3, [0, 0x0031_0001, 0, 0x24, 0]), plain, "훈민정음 has neither switch");
+    }
+
+    #[test]
+    fn choosing_a_program_lays_the_document_out_again() {
+        let mut document = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-hangul.hwpx")).unwrap();
+        assert_eq!(lines(&document)[0], [(0, 1000, 850, 600)]);
+        let checkpoint = document.checkpoint().unwrap();
+        document.set_compatible_program(CompatibleProgram::MsWord).unwrap();
+        assert_eq!(lines(&document)[0], [(0, 1692, 1266, 1016)]);
+        // Saved and opened again the lines are the same, in both formats.
+        for format in [crate::DocumentFormat::Hwpx, crate::DocumentFormat::Hwp] {
+            let mut reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            reopened.inner.core.relayout_for_compatible_document();
+            assert_eq!(lines(&reopened)[0], [(0, 1692, 1266, 1016)], "{format:?}");
+        }
+        document.set_compatible_program(CompatibleProgram::Hangul2007).unwrap();
+        assert_eq!(lines(&document)[0], [(0, 1000, 850, 600)]);
+        document.set_compatible_program(CompatibleProgram::MsWord).unwrap();
+        document.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(lines(&document)[0], [(0, 1000, 850, 600)]);
     }
 }

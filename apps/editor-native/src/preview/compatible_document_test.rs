@@ -36,3 +36,24 @@ fn the_program_is_set_undone_and_kept_in_both_formats() {
         assert_eq!(reopened.compatible_program().unwrap(), CompatibleProgram::Hangul, "{name}");
     }
 }
+
+#[test]
+fn an_ms_word_document_is_laid_out_with_taller_lines() {
+    let mut preview = Preview::new().unwrap();
+    for unit in "Word 호환".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let caret = preview.caret;
+    let rect = |preview: &Preview| {
+        let rect = preview.editor.caret_rect(preview.version, caret).unwrap();
+        (rect.y, rect.height)
+    };
+    let hangul = rect(&preview);
+    preview.set_compatible_program(CompatibleProgram::MsWord).unwrap();
+    let word = rect(&preview);
+    // 한글 2024: a line of the same text is 1.3 times its font's height in an MS 워드 호환 문서.
+    assert_ne!(word, hangul);
+    assert!(word.0 + word.1 > hangul.0 + hangul.1, "the line reaches further down: {word:?} after {hangul:?}");
+    preview.restore_history(false);
+    assert_eq!(rect(&preview), hangul, "undone, the lines are as before");
+}

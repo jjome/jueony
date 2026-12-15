@@ -95,11 +95,16 @@ pub(crate) fn ruby_from(main: &str, ruby: &str, below: bool, style: u16) -> Opti
         .then(|| BodyRuby { main: main.trim().to_owned(), ruby: ruby.trim().to_owned(), below, style })
 }
 
-/// The 적용할 스타일 list: the style names in ID order (바탕글 alone when the document gives
-/// none) and the row of `style`, or of the first style when `style` is not listed.
+/// The 적용할 스타일 list, as Hangul 2024 shows it (12-16, the dialog's list read through UI
+/// Automation in a private instance): (없음) first, chosen when the dialog opens, then every
+/// style of the document, paragraph and character alike, in ID order (바탕글, 본문, 개요 1–10,
+/// 쪽 번호, 줄 번호, 머리말, 각주, 미주, 메모, 차례 제목, 차례 1–3, 캡션 in a new document).
+/// (없음) stores style 0, as Hangul's 넣기 does. Gives the rows and the row of `style`: (없음)
+/// for 0 or a style the list lacks.
 pub(crate) fn style_rows(styles: &[(u16, String)], style: u16) -> (Vec<(u16, String)>, usize) {
-    let rows = if styles.is_empty() { vec![(0, "바탕글".to_owned())] } else { styles.to_vec() };
-    let row = rows.iter().position(|(id, _)| *id == style).unwrap_or(0);
+    let mut rows = vec![(0, "(없음)".to_owned())];
+    rows.extend(if styles.is_empty() { vec![(0, "바탕글".to_owned())] } else { styles.to_vec() });
+    let row = if style == 0 { 0 } else { rows.iter().skip(1).position(|(id, _)| *id == style).map_or(0, |row| row + 1) };
     (rows, row)
 }
 
@@ -227,11 +232,15 @@ mod tests {
     #[test]
     fn the_style_list_is_the_documents_styles_with_the_rubys_own_chosen() {
         let styles = vec![(0, "바탕글".to_owned()), (1, "본문".to_owned()), (12, "쪽 번호".to_owned()), (18, "차례 제목".to_owned())];
-        assert_eq!(super::style_rows(&styles, 18), (styles.clone(), 3));
+        // (없음) leads the list and is chosen for a new 덧말 (style 0), as in Hangul 2024.
+        let mut rows = vec![(0, "(없음)".to_owned())];
+        rows.extend(styles.clone());
+        assert_eq!(super::style_rows(&styles, 18), (rows.clone(), 4));
+        assert_eq!(super::style_rows(&styles, 1).1, 2);
         assert_eq!(super::style_rows(&styles, 0).1, 0);
-        // A style the list lacks shows the first one.
+        // A style the list lacks shows (없음).
         assert_eq!(super::style_rows(&styles, 40).1, 0);
-        assert_eq!(super::style_rows(&[], 5), (vec![(0, "바탕글".to_owned())], 0));
+        assert_eq!(super::style_rows(&[], 5), (vec![(0, "(없음)".to_owned()), (0, "바탕글".to_owned())], 0));
     }
 
     #[test]

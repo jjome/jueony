@@ -1,0 +1,150 @@
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -2984,9 +2984,35 @@ fn push_ruby_flow_controls(
+     }
+ }
+ 
+-/// [Jueony] 덧말이 놓인 줄의 높이·기준선·줄 간격 — 한/글 2024 실측(12-14, `ruby_layout`).
+-/// 위 덧말이 하나라도 있으면 기준선 위만 늘고(위·아래가 섞인 줄도 1500), 아래 덧말만
+-/// 있으면 기준선 아래가 는다. 퍼센트 줄 간격은 늘어난 높이로 다시 잰다.
++/// [Jueony] 줄 `[start, end)`(UTF-16 자리)에 걸친 글자 모양의 크기가 모두 같은지.
++fn line_has_one_text_size(para: &Paragraph, styles: &ResolvedStyleSet, start: u32, end: u32) -> bool {
++    let shapes = &para.char_shapes;
++    let mut sizes = shapes
++        .iter()
++        .enumerate()
++        .filter(|(index, shape)| {
++            let next = shapes
++                .get(index + 1)
++                .map_or(u32::MAX, |next| next.start_pos);
++            shape.start_pos < end.max(start.saturating_add(1)) && next > start
++        })
++        .map(|(_, shape)| {
++            styles
++                .char_styles
++                .get(shape.char_shape_id as usize)
++                .map_or(0.0, |style| style.font_size)
++        });
++    match sizes.next() {
++        Some(first) => sizes.all(|other| (other - first).abs() < 0.01),
++        None => true,
++    }
++}
++
++/// [Jueony] 덧말이 놓인 줄의 높이·기준선·줄 간격 — 한/글 2024 실측(12-14·12-16, `ruby_layout`).
++/// 줄의 글자 높이는 줄에 놓인 글자와 덧말 상자의 높이 가운데 가장 큰 값이고, 기준선은 그
++/// 기준선들 가운데 가장 큰 값이다(둘을 따로 고른다): 10pt 위 덧말 + 14pt 글자는 1500/1350,
++/// + 16pt 글자는 1600/1360, 10pt 아래 덧말 + 12pt 글자는 1408/1020, 위 30% + 위 100% 는
++/// 2000/1860. 퍼센트 줄 간격은 늘어난 높이로 다시 잰다.
+ fn apply_ruby_line_metrics(
+     para: &Paragraph,
+     styles: &ResolvedStyleSet,
+@@ -2997,7 +3023,7 @@ fn apply_ruby_line_metrics(
+     spacing: (LineSpacingType, f64),
+ ) {
+     let text_len = para.text.chars().count();
+-    let (mut above, mut below) = (0, 0);
++    let mut ruby_box: Option<(i32, i32)> = None;
+     for (index, (control, position)) in para
+         .controls
+         .iter()
+@@ -3017,26 +3043,36 @@ fn apply_ruby_line_metrics(
+             .map(|style| style.font_size)
+             .filter(|size| *size > 0.0)
+             .unwrap_or(12.0);
+-        let (up, down) =
+-            crate::renderer::ruby_layout::line_reach_hwp(round_px_to_hwpunit(declared, dpi), ruby);
+-        above = above.max(up);
+-        below = below.max(down);
++        let (height, baseline) =
++            crate::renderer::ruby_layout::line_box_hwp(round_px_to_hwpunit(declared, dpi), ruby);
++        let (tallest, lowest) = ruby_box.unwrap_or((0, 0));
++        ruby_box = Some((tallest.max(height), lowest.max(baseline)));
+     }
+-    let baseline = seg.baseline_distance;
+-    let descent = seg.line_height.max(seg.text_height) - baseline;
+-    let (new_baseline, new_descent) = if above > 0 {
+-        (baseline.max(above), descent)
+-    } else {
+-        (baseline, descent.max(below))
++    let Some((box_height, box_baseline)) = ruby_box else {
++        return;
+     };
+-    if (new_baseline, new_descent) == (baseline, descent) {
++    let own_height = seg.line_height.max(seg.text_height);
++    let height = own_height.max(box_height);
++    let baseline = seg.baseline_distance.max(box_baseline);
++    if (height, baseline) == (own_height, seg.baseline_distance) {
+         return;
+     }
+-    // 한/글 2024 (12-15): 늘어난 글자 높이는 4 단위로 버리고(15pt 위 덧말 2250 → 2248, 기준선
+-    // 2023), 줄 높이(`vertsize`)는 본말 높이 그대로 둔다. 다음 줄은 글자 높이로 내려간다.
+-    let height = crate::renderer::ruby_layout::floor4(i64::from(new_baseline + new_descent));
++    // 한/글 2024 (12-15): 줄 높이(`vertsize`)는 글자 크기가 하나뿐인 줄이면 본말 높이 그대로
++    // 두고(10pt 위 덧말 1000/1500/1350), 크기가 섞인 줄이면 글자 높이와 같다(12-16: 12pt 나 8pt
++    // 글자가 함께 있으면 1500/1500/1350). 다음 줄은 글자 높이로 내려간다.
++    let line_end = if is_last_line {
++        u32::MAX
++    } else {
++        para.char_offsets
++            .get(range.end)
++            .copied()
++            .unwrap_or(u32::MAX)
++    };
++    if !line_has_one_text_size(para, styles, seg.text_start, line_end) {
++        seg.line_height = height;
++    }
+     seg.text_height = height;
+-    seg.baseline_distance = height - new_descent;
++    seg.baseline_distance = baseline;
+     // 퍼센트 간격은 늘어난 글자 높이에서 가장 가까운 4 의 배수다 (1408 → 844, 1264 → 760).
+     seg.line_spacing = match spacing.0 {
+         LineSpacingType::Percent => {
+diff --git a/src/renderer/ruby_layout.rs b/src/renderer/ruby_layout.rs
+--- a/src/renderer/ruby_layout.rs
++++ b/src/renderer/ruby_layout.rs
+@@ -183,22 +183,29 @@ pub(crate) fn round4(value: f64) -> i32 {
+     ((value / 4.0).round() * 4.0) as i32
+ }
+ 
+-/// 덧말이 줄에 더하는 높이 (HWPUNIT): `(위, 아래)` — 위는 기준선 위 높이, 아래는 기준선
+-/// 아래 높이다. 같은 줄의 가장 큰 값을 줄 높이에 반영한다.
++/// 덧말이 줄 안에서 차지하는 상자 (HWPUNIT): `(높이, 기준선)`. 줄의 글자 높이는 줄에 놓인
++/// 글자와 덧말 상자의 높이 가운데 가장 큰 값, 기준선은 기준선 가운데 가장 큰 값이다.
+ ///
+-/// 한/글 2024 (12-15, 8~30pt·크기 비율 30~120%): 아래 덧말 줄의 글자 높이는 본말 위에서
+-/// 4 단위로 버린 0.91 × 본말과 4 단위로 버린 덧말 크기의 합이다(10pt 908 + 500 = 1408,
+-/// 9pt 816 + 448 = 1264). 위 덧말은 기준선 위가 0.85 × 본말 + 덧말이다.
+-pub(crate) fn line_reach_hwp(declared_hwp: i32, ruby: &Ruby) -> (i32, i32) {
+-    let size = f64::from(declared_hwp);
+-    let ruby_size = size * size_percent(ruby) / 100.0;
+-    let baseline = (ASCENT * size).round() as i32;
++/// 한/글 2024 (12-15, 8~30pt·크기 비율 30~120%): 아래 덧말 상자의 높이는 본말 위에서
++/// 4 단위로 버린 0.91 × 본말과 4 단위로 버린 덧말 크기의 합이고(10pt 908 + 500 = 1408,
++/// 9pt 816 + 448 = 1264) 기준선은 본말 그대로다.
++///
++/// 위 덧말 상자 (12-16, 9~13pt·크기 비율 10~200%): 높이는 본말 + 덧말을 4 단위로 버린 값이고,
++/// 기준선은 높이의 정수 퍼센트다 — (0.85 × 본말 + 덧말) ÷ (본말 + 덧말) 을 퍼센트로 반올림해
++/// (반은 올림: 20% 87.5 → 88, 100% 92.5 → 93) 높이에 곱하고 반올림한다. 10pt 의
++/// 10·20·30·50·80·100·150·200% 가 946·1056·1144·1350·1656·1860·2350·2850,
++/// 9pt 30% 가 1168 의 88% 인 1028, 13pt 70% 가 2208 의 91% 인 2009 다.
++pub(crate) fn line_box_hwp(declared_hwp: i32, ruby: &Ruby) -> (i32, i32) {
++    let size = i64::from(declared_hwp);
++    let ratio = i64::from(if ruby.sz_ratio == 0 { 50 } else { ruby.sz_ratio });
++    let scaled = |percent: i64| size * percent / 100;
+     if is_below(ruby) {
+-        let scaled = |percent: i64| i64::from(declared_hwp) * percent / 100;
+-        let ratio = i64::from(if ruby.sz_ratio == 0 { 50 } else { ruby.sz_ratio });
+-        let bottom = floor4(scaled(100 - BOTTOM_OVERLAP_PERCENT)) + floor4(scaled(ratio));
+-        (0, bottom - baseline)
++        let height = floor4(scaled(100 - BOTTOM_OVERLAP_PERCENT)) + floor4(scaled(ratio));
++        (height, (ASCENT * size as f64).round() as i32)
+     } else {
+-        ((ASCENT * size + ruby_size).round() as i32, 0)
++        let height = floor4(size + scaled(ratio));
++        let ascent_percent = (ASCENT * 100.0).round() as i64;
++        let percent = (200 * (ascent_percent + ratio) + (100 + ratio)) / (2 * (100 + ratio));
++        (height, ((i64::from(height) * percent + 50) / 100) as i32)
+     }
+ }

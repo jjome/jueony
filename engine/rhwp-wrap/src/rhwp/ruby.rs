@@ -951,15 +951,92 @@ mod tests {
         }
         for (index, expected) in stored.iter().enumerate() {
             let paragraph = index + 1;
-            let actual = raw_seg(&document, paragraph);
-            if (16..=18).contains(&paragraph) {
-                // Over the 본말 at 30–100 %, Hangul's baseline is a few units off 0.85 × 본말 +
-                // 덧말 (1144, 1656, 1860 for 1150, 1650, 1850); heights and spacing are the same.
-                assert_eq!((actual.0, actual.1, actual.2, actual.4), (expected.0, expected.1, expected.2, expected.4), "paragraph {paragraph}");
-                assert!((actual.3 - expected.3).abs() <= 10, "paragraph {paragraph}: {actual:?} {expected:?}");
-            } else {
-                assert_eq!(actual, *expected, "paragraph {paragraph}");
-            }
+            // Over the 본말 at 30, 80 and 100 % (16–18) the baseline is Hangul's 1144, 1656 and
+            // 1860 too, not 0.85 × 본말 + 덧말 (12-16).
+            assert_eq!(raw_seg(&document, paragraph), *expected, "paragraph {paragraph}");
+        }
+        assert_eq!([stored[15].3, stored[16].3, stored[17].3], [1144, 1656, 1860]);
+    }
+
+    const RATIOS: &[u8] = include_bytes!("../../tests/fixtures/hangul-ruby-ratios.hwpx");
+    const MIXED: &[u8] = include_bytes!("../../tests/fixtures/hangul-ruby-mixed.hwpx");
+    const MIXED2: &[u8] = include_bytes!("../../tests/fixtures/hangul-ruby-mixed2.hwpx");
+
+    /// Lays `paragraphs` out again by typing a character at their start and taking it back.
+    fn lay_out_again(document: &mut crate::Document, paragraphs: impl IntoIterator<Item = usize>) {
+        for paragraph in paragraphs {
+            let core = &mut document.inner.core;
+            core.insert_text_native(0, paragraph, 0, "x").unwrap_or_else(|error| panic!("paragraph {paragraph}: {error:?}"));
+            core.delete_text_native(0, paragraph, 0, 1).unwrap_or_else(|error| panic!("paragraph {paragraph}: {error:?}"));
+        }
+    }
+
+    /// The baseline of a line with a 덧말 over its 본말 (12-16, a private Hangul COM instance,
+    /// fixture `hangul-ruby-ratios.hwpx`: 漢字 with 한자 over it at 10, 20, 25, 30, 40, 45, 55, 60,
+    /// 70, 75, 80, 90, 100, 110, 120, 150 and 200 % of 10pt in paragraphs 1–17, then at 30, 70 and
+    /// 100 % of 9, 11 and 13pt). The text height is 본말 + 덧말 cut to a multiple of 4, and the
+    /// baseline is a whole percentage of it: (0.85 × 본말 + 덧말) ÷ (본말 + 덧말) rounded to a
+    /// percent, halves up (20 % is 87.5 → 88, 100 % is 92.5 → 93). Laid out again, Jueony's lines
+    /// are Hangul's.
+    #[test]
+    fn a_ruby_over_its_main_text_puts_the_baseline_where_hangul_does() {
+        let hangul = open_document(RATIOS).unwrap();
+        let stored: Vec<_> = (1..=25).map(|paragraph| raw_seg(&hangul, paragraph)).collect();
+        let values = |index: usize| (stored[index].1, stored[index].2, stored[index].3, stored[index].4);
+        // vertsize, textheight, baseline, spacing.
+        assert_eq!(values(0), (1000, 1100, 946, 660));
+        assert_eq!(values(1), (1000, 1200, 1056, 720));
+        assert_eq!(values(2), (1000, 1248, 1098, 748));
+        assert_eq!(values(5), (1000, 1448, 1303, 868));
+        assert_eq!(values(9), (1000, 1748, 1591, 1048));
+        assert_eq!(values(12), (1000, 2000, 1860, 1200));
+        assert_eq!(values(16), (1000, 3000, 2850, 1800));
+        assert_eq!(values(17), (900, 1168, 1028, 700));
+        assert_eq!(values(21), (1100, 1868, 1700, 1120));
+        assert_eq!(values(24), (1300, 2208, 2009, 1324));
+        let mut document = open_document(RATIOS).unwrap();
+        lay_out_again(&mut document, 1..=25);
+        for (index, expected) in stored.iter().enumerate() {
+            assert_eq!(raw_seg(&document, index + 1), *expected, "paragraph {}", index + 1);
+        }
+    }
+
+    /// A 덧말 line that also holds text of another size (12-16, fixtures `hangul-ruby-mixed*.hwpx`):
+    /// the text height is the tallest of the characters and the 덧말 boxes, the baseline the
+    /// lowest of their baselines, each chosen on its own, and `vertsize` is the text height once
+    /// the line's character sizes differ.
+    #[test]
+    fn a_ruby_line_with_other_sizes_takes_the_tallest_box_and_the_lowest_baseline() {
+        let values = |document: &crate::Document, paragraph: usize| {
+            let seg = raw_seg(document, paragraph);
+            (seg.1, seg.2, seg.3, seg.4)
+        };
+        // Paragraphs 1–7: 10pt 본말 with the 덧말 over it and 12, 14 and 16pt text after it; over
+        // it at 100 % with 14pt text; at 30 % with 12pt text; under it at 30 % with 14pt text; two
+        // 덧말 over at 30 and 100 %.
+        let expected = [
+            (1500, 1500, 1350, 900), (1500, 1500, 1350, 900), (1600, 1600, 1360, 960), (2000, 2000, 1860, 1200),
+            (1300, 1300, 1144, 780), (1400, 1400, 1190, 840), (1000, 2000, 1860, 1200),
+        ];
+        let hangul = open_document(MIXED).unwrap();
+        let stored: Vec<_> = (1..=7).map(|paragraph| raw_seg(&hangul, paragraph)).collect();
+        assert_eq!((1..=7).map(|paragraph| values(&hangul, paragraph)).collect::<Vec<_>>(), expected);
+        let mut document = open_document(MIXED).unwrap();
+        lay_out_again(&mut document, 1..=7);
+        assert_eq!((1..=7).map(|paragraph| raw_seg(&document, paragraph)).collect::<Vec<_>>(), stored);
+        // The first paragraph's 20pt 덧말 line starts with the section's 10pt controls; then 12pt
+        // text before a 10pt 덧말, 8pt text after and before one, and 12pt text after and before a
+        // 덧말 under its 본말 (1408 tall on the 12pt baseline).
+        let expected = [
+            (0, (3000, 3000, 2700, 1800)), (5, (1500, 1500, 1350, 900)), (6, (1500, 1500, 1350, 900)),
+            (7, (1500, 1500, 1350, 900)), (8, (1408, 1408, 1020, 844)), (9, (1408, 1408, 1020, 844)),
+        ];
+        let hangul = open_document(MIXED2).unwrap();
+        let mut document = open_document(MIXED2).unwrap();
+        lay_out_again(&mut document, expected.iter().map(|(paragraph, _)| *paragraph));
+        for (paragraph, seg) in expected {
+            assert_eq!(values(&hangul, paragraph), seg, "Hangul's paragraph {paragraph}");
+            assert_eq!(values(&document, paragraph), seg, "paragraph {paragraph} laid out again");
         }
     }
 

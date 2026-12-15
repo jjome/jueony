@@ -27,6 +27,17 @@ pub(crate) struct RubySide {
     after: bool,
 }
 
+/// Whether 두 번 누르기 at (x, y) opens 덧말 고치기 for the 덧말 whose 본말 box runs from `before`
+/// to `after`. Hangul 2024 (12-16, posted clicks in a private instance, 20pt 본말 of two and of
+/// three character widths): it opens from a quarter of a character left of the box to five
+/// eighths of a character short of its right end; further right, and on the text around, the
+/// word is selected instead.
+fn double_click_opens_ruby(main: &str, before: BodyCaretRect, after: BodyCaretRect, x: f64, y: f64) -> bool {
+    let character = (after.x - before.x) / main.chars().count().max(1) as f64;
+    x >= before.x - character / 4.0 && x < after.x - character * 5.0 / 8.0
+        && y >= before.y - before.height && y <= before.y + before.height * 2.0
+}
+
 impl Preview {
     /// A body caret outside cells and objects, with no block running across paragraphs.
     fn body_caret_beside_controls(&self) -> bool {
@@ -270,18 +281,36 @@ impl Preview {
         let page = self.page()?.index;
         let hit = self.editor.hit_test_body(self.version, page, x, y).ok()??;
         let rubies = self.editor.body_rubies(self.version, hit.paragraph).ok()?;
-        rubies.into_iter().map(|(at, _)| at).find(|at| {
-            self.editor.ruby_caret_sides(self.version, *at).ok().flatten().is_some_and(|(before, after)| {
-                // The 덧말 itself is drawn over (or under) the 본말, within about a line.
-                before.page_index == page && (before.x..=after.x).contains(&x)
-                    && y >= before.y - before.height && y <= before.y + before.height * 2.0
-            })
-        })
+        rubies.into_iter().find(|(at, ruby)| {
+            self.editor.ruby_caret_sides(self.version, *at).ok().flatten()
+                .is_some_and(|(before, after)| before.page_index == page && double_click_opens_ruby(&ruby.main, before, after, x, y))
+        }).map(|(at, _)| at)
     }
 
     /// Puts the caret at `at` on the given side of the 덧말 there.
     pub(crate) fn place_caret_beside_ruby(&mut self, at: TextPosition, after: bool) -> bool {
         if !self.place_body_caret(at) {
+            return false;
+        }
+        self.set_ruby_side(after);
+        true
+    }
+
+    /// The 덧말 of a table cell whose 본말 is drawn under the page point (x, y) of the shown
+    /// page, as [`Self::ruby_at_point`] finds one in the body.
+    pub(crate) fn cell_ruby_at_point(&self, x: f64, y: f64) -> Option<CellTextPosition> {
+        let page = self.page()?.index;
+        let hit = self.cell_hit(x, y)?;
+        let rubies = self.editor.cell_rubies(self.version, hit.paragraph).ok()?;
+        rubies.into_iter().find(|(at, ruby)| {
+            self.editor.cell_ruby_caret_sides(self.version, *at).ok().flatten()
+                .is_some_and(|(before, after)| before.page_index == page && double_click_opens_ruby(&ruby.main, before, after, x, y))
+        }).map(|(at, _)| at)
+    }
+
+    /// Puts the cell caret at `at` on the given side of the 덧말 there.
+    pub(crate) fn place_cell_caret_beside_ruby(&mut self, at: CellTextPosition, after: bool) -> bool {
+        if self.set_cell_selection(at, at.byte).is_none() {
             return false;
         }
         self.set_ruby_side(after);

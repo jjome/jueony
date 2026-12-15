@@ -123,6 +123,36 @@ fn the_cell_caret_crosses_a_ruby_in_two_steps_as_in_the_body() {
     assert_eq!(preview.editor.cell_rubies(preview.version, cell).unwrap().len(), 1);
 }
 
+/// 두 번 누르기 on a 덧말 in a table cell finds it, as in the body, and leaves the cell caret at
+/// it for 덧말 고치기 (12-16).
+#[test]
+fn double_clicking_a_cells_ruby_finds_it_for_modify() {
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+    for unit in "앞뒤".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    preview.move_horizontal(Direction::Left, false);
+    preview.insert_ruby(&ruby("漢字", "한자", false)).unwrap();
+    let here = preview.cell_focus.unwrap().caret;
+    let (before, after) = preview.editor.cell_ruby_caret_sides(preview.version, here).unwrap().expect("both sides");
+    let (middle, y) = ((before.x + after.x) / 2.0, before.y + before.height / 2.0);
+    assert_eq!(preview.cell_ruby_at_point(middle, y), Some(here), "on the 본말");
+    assert_eq!(preview.cell_ruby_at_point(middle, before.y - 2.0), Some(here), "on the 덧말 over it");
+    assert_eq!(preview.cell_ruby_at_point(before.x - 4.0, y), None, "on 앞");
+    assert_eq!(preview.cell_ruby_at_point(after.x + 4.0, y), None, "on 뒤");
+    assert_eq!(preview.ruby_at_point(middle, y), None, "not a body 덧말");
+    // From elsewhere in the cell the caret comes to the 덧말, where 덧말 고치기 finds it.
+    preview.move_horizontal(Direction::Right, false);
+    assert_eq!(preview.ruby_at_caret(), None);
+    assert!(preview.place_cell_caret_beside_ruby(here, false));
+    assert_eq!((preview.cell_focus.unwrap().caret, preview.caret_ruby_side()), (here, Some(false)));
+    assert_eq!(preview.ruby_at_caret(), Some(ruby("漢字", "한자", false)));
+    preview.change_ruby(Some(&ruby("漢字", "한자", true))).unwrap();
+    assert!(preview.editor.cell_rubies(preview.version, here.paragraph).unwrap()[0].1.below);
+}
+
 #[test]
 fn a_selection_becomes_a_ruby_and_one_undo_takes_it_back() {
     let mut preview = Preview::new().unwrap();
@@ -270,6 +300,20 @@ fn clicking_on_a_ruby_puts_the_caret_on_the_clicked_side() {
     preview.committed_unit(u16::from(b'X'));
     assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞XY뒤"));
     assert_eq!(preview.editor.body_rubies(preview.version, paragraph).unwrap()[0].0.byte, "앞X".len());
+}
+
+/// Hangul 2024 (12-16, posted double clicks swept across 앞漢字뒤 in a private instance): 덧말
+/// 편집 opens from a quarter of a character left of the 본말 to five eighths of a character
+/// short of its right end; further right and on the text around it the word is selected.
+#[test]
+fn double_clicking_opens_modify_over_the_part_of_the_main_text_hangul_uses() {
+    let (preview, paragraph) = ruby_between_words();
+    let at = jueony_editor_native::TextPosition { paragraph, byte: "앞".len() };
+    let (before, after) = preview.editor.ruby_caret_sides(preview.version, at).unwrap().unwrap();
+    let (width, y) = (after.x - before.x, before.y + before.height / 2.0);
+    for (share, opens) in [(-0.3, false), (-0.05, true), (0.25, true), (0.5, true), (0.65, true), (0.75, false), (0.95, false), (1.2, false)] {
+        assert_eq!(preview.ruby_at_point(before.x + width * share, y).is_some(), opens, "{share} of the 본말 width");
+    }
 }
 
 #[test]

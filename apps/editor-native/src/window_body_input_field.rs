@@ -905,10 +905,14 @@ impl WindowState {
     }
 
     /// 두 번 누르기 on a 덧말 opens 덧말 고치기 for it, as in Hangul; false when none is there.
+    /// A 덧말 in a table cell opens it the same way (12-16).
     pub(super) fn double_click_ruby(&self, hwnd: HWND, lparam: LPARAM) -> bool {
         let placed = self.with_pointer(hwnd, lparam, |preview, x, y| {
-            let at = preview.ruby_at_point(x, y)?;
-            preview.place_caret_beside_ruby(at, false).then_some(())
+            if let Some(at) = preview.ruby_at_point(x, y) {
+                return preview.place_caret_beside_ruby(at, false).then_some(());
+            }
+            let at = preview.cell_ruby_at_point(x, y)?;
+            preview.place_cell_caret_beside_ruby(at, false).then_some(())
         });
         if placed.is_none() {
             return false;

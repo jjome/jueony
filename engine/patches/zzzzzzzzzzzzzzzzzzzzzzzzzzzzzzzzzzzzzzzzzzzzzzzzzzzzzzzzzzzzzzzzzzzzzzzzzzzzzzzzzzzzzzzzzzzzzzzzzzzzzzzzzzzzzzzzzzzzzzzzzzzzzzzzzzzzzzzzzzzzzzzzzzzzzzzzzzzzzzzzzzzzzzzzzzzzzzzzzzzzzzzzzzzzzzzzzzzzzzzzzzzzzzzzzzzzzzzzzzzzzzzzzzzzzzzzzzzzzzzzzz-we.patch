@@ -1,0 +1,764 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index 58d8d07..0ccabbe 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2103,6 +2103,31 @@ impl DocumentCore {
+         }
+     }
+ 
++    /// [Jueony] 호환 문서 switches changed: the styles are resolved again and every body
++    /// paragraph and table cell is laid out again, as Hangul lays the whole document out again
++    /// when the target program changes (12-14).
++    pub fn relayout_for_compatible_document(&mut self) {
++        self.rebuild_resolved_styles();
++        for section_idx in 0..self.document.sections.len() {
++            self.reflow_body_paragraphs_in_section(section_idx);
++            for para_idx in 0..self.document.sections[section_idx].paragraphs.len() {
++                for control_idx in 0..self.document.sections[section_idx].paragraphs[para_idx].controls.len() {
++                    let cells: Vec<(usize, usize)> = match &self.document.sections[section_idx].paragraphs[para_idx].controls[control_idx] {
++                        crate::model::control::Control::Table(table) => {
++                            table.cells.iter().enumerate().map(|(index, cell)| (index, cell.paragraphs.len())).collect()
++                        }
++                        _ => continue,
++                    };
++                    self.reflow_table_cell_paragraphs(section_idx, para_idx, control_idx, &cells);
++                }
++            }
++            self.document.sections[section_idx].raw_stream = None;
++        }
++        self.recompose_all_with_horizontal_shaping();
++        self.mark_all_sections_dirty();
++        self.paginate();
++    }
++
+     /// 이 구역의 본문 문단이 접히는 폭 (px) — 단이 나뉘어 있으면 첫 단 폭, 아니면 본문 상자 폭.
+     ///
+     /// "줄 나눔을 정하는 폭"의 정의는 하나여야 한다. 저장 분할을 버릴지 판단하는 곳(쪽 설정·단
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+index 22c1014..eb4f925 100644
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -97,7 +97,40 @@ fn named_bits() -> [u32; 5] {
+     mask
+ }
+ 
++/// The layout switches the typesetter follows. Measured in Hangul 2024 (12-16) by opening HWP
++/// files that carry one switch each (or Hangul's MS Word set without one): only these changed
++/// the lines of plain text.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct LayoutSwitches {
++    /// `adjustLineheightToFont` (word 1 bit 4): a line is as tall as the fonts on it.
++    pub line_height_to_font: bool,
++    /// Word 0 bit 7 (no HWPX name): a single blank between two Latin characters is as wide as
++    /// the blank of the Latin font, not half an em.
++    pub latin_font_space: bool,
++}
++
+ impl CompatibleDocument {
++    /// The setting of a document: its HWP records, else its HWPX element. Hangul reads an HWPX
++    /// file by its target alone (the listed switches are replaced by the target's own set).
++    pub fn of_doc_info(doc_info: &crate::model::document::DocInfo) -> Option<Self> {
++        Self::from_records(&doc_info.extra_records).or_else(|| {
++            let read = Self::from_hwpx(doc_info.hwpx_head_tail.as_deref()?)?;
++            Some(Self::of_target(read.target))
++        })
++    }
++
++    /// The switches the typesetter follows. A 한글 문서 (target 0) has none: Hangul drops the
++    /// layout words of such a file when it opens it.
++    pub fn switches(&self) -> LayoutSwitches {
++        if self.target == 0 {
++            return LayoutSwitches::default();
++        }
++        LayoutSwitches {
++            line_height_to_font: self.layout[1] & (1 << 4) != 0,
++            latin_font_space: self.layout[0] & (1 << 7) != 0,
++        }
++    }
++
+     /// `target` with the switches Hangul 2024 gives it (none for an unknown target).
+     pub fn of_target(target: u32) -> Self {
+         let layout = HANGUL_LAYOUT.get(target as usize).copied().unwrap_or_default();
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+new file mode 100644
+index 0000000..c01c69f
+--- /dev/null
++++ b/src/renderer/compat_line_metrics.rs
+@@ -0,0 +1,416 @@
++//! [Jueony] 호환 문서 layout: what the layout switches of `hh:compatibleDocument` change in a
++//! line of text. Measured in a private Hangul 2024 (13.0.0.711) on 12-15/16 by typing the same
++//! paragraphs under each target and each single switch, saving HWPX and reading the linesegs.
++//!
++//! `adjustLineheightToFont` (MS 워드 호환): a line is as tall as the fonts on it instead of the
++//! font size.
++//! - A font gives a top (above the baseline) and a bottom in 1/1024 em. Hangul takes the font's
++//!   Windows ascent and descent on a 1024 em grid. A font with an East Asian Unicode range
++//!   (OS/2 `ulUnicodeRange2` bits 16..=27 or 29) adds 15% of ascent + descent to both, which is
++//!   Word's 1.3 line; any other font adds its external leading to the top. 함초롬바탕 10pt:
++//!   1266 + 426 = 1692, Arial 10pt: 938 + 212 = 1150.
++//! - Each character takes the font of its language slot at the base size (the relative size
++//!   does not count); a blank, a digit and ASCII punctuation take the Latin slot. The end of
++//!   the paragraph is one more Latin character, so an empty line has the Latin font's height.
++//! - The line is as tall as its tallest font and its baseline is the largest top (맑은 고딕
++//!   10pt + Arial 15pt: 1729 = 1408 + 321).
++//! - A last line without any Latin character whose Latin font is taller than its text grows by
++//!   the bottom of the text (굴림 한글 + Cambria: 1524 + 292 = 1816), while the spacing still
++//!   follows the Latin font's height.
++//! - The spacing is taken from that height: a percentage snapped to 4 (about one line in eight
++//!   of the measured ones is 4 off: the rounding Hangul uses was not found), a fixed
++//!   pitch minus the height (below zero when the line is taller: 12pt pitch, 1692 line → -492).
++//!
++//! Word 0 bit 7 (MS 워드 호환, unnamed in HWPX): a single blank between two Latin characters is
++//! as wide as the blank of the Latin font (함초롬바탕 0.3 em, Arial 0.278 em); two blanks in a
++//! row and a blank next to 한글 stay half an em.
++
++use crate::model::paragraph::{LineSeg, Paragraph};
++use crate::model::style::LineSpacingType;
++use crate::renderer::layout_frame::FrameRowMetrics;
++use crate::renderer::style_resolver::{detect_lang_category, ResolvedCharStyle, ResolvedStyleSet};
++
++/// Top and bottom (1/1024 em) of a font Hangul does not find: 굴림's.
++const DEFAULT_LINE: (u16, u16) = (1033, 299);
++/// A 한글 character in Arial is drawn with 맑은 고딕.
++const ARIAL_HANGUL_LINE: (u16, u16) = (1319, 452);
++
++/// Top and bottom of a line in each font (1/1024 em) and whether the font has 한글, as Hangul
++/// 2024 laid "Ag" out at 20pt in an MS 워드 호환 document on a PC with these fonts. Fonts that
++/// have 한글 and the default line are left out.
++const FONT_LINES: &[(&str, u16, u16, bool)] = &[
++    ("Ami R", 1046, 392, true),
++    ("Arial", 961, 217, false),
++    ("Arial Black", 1127, 317, false),
++    ("Arial Narrow", 960, 216, false),
++    ("Bahnschrift", 1018, 211, false),
++    ("Baloo", 1033, 299, false),
++    ("Book Antiqua", 984, 289, false),
++    ("Bookman Old Style", 966, 237, false),
++    ("Bookshelf Symbol 7", 880, 144, false),
++    ("Calibri", 1163, 463, false),
++    ("Calibri Light", 1163, 463, false),
++    ("Cambria", 1153, 408, false),
++    ("Cambria Math", 4049, 3380, false),
++    ("Candara", 975, 275, false),
++    ("Candara Light", 975, 275, false),
++    ("Century", 1011, 221, false),
++    ("Century Gothic", 1031, 226, false),
++    ("Comic Sans MS", 1129, 299, false),
++    ("Consolas", 942, 257, false),
++    ("Constantia", 975, 275, false),
++    ("Corbel", 975, 275, false),
++    ("Corbel Light", 975, 275, false),
++    ("Courier New", 853, 308, false),
++    ("Diplomata", 1033, 299, false),
++    ("Dubai", 1156, 572, false),
++    ("Dubai Light", 1156, 572, false),
++    ("Dubai Medium", 1156, 572, false),
++    ("Ebrima", 1309, 461, false),
++    ("FZSong_Superfont", 1033, 299, false),
++    ("Franklin Gothic Medium", 939, 223, false),
++    ("Gabriola", 1220, 665, false),
++    ("Gadugi", 1309, 461, false),
++    ("Garamond", 883, 270, false),
++    ("Georgia", 939, 225, false),
++    ("HCR Batang", 1296, 436, true),
++    ("HCR Batang Ext", 1296, 437, false),
++    ("HCR Batang ExtB", 1296, 436, false),
++    ("HCR Dotum", 1296, 436, true),
++    ("HCR Dotum Ext", 1296, 437, false),
++    ("Haan Wing2", 863, 216, false),
++    ("Hancom Hoonminjeongeum_H", 995, 442, true),
++    ("Hancom Hoonminjeongeum_V", 995, 442, true),
++    ("Hancom MalangMalang Bold", 1263, 454, true),
++    ("Hancom MalangMalang Regular", 1263, 454, true),
++    ("Hancom Ulju Bangudae Petroglyph", 1079, 465, true),
++    ("Hancom Ulju Cheonjeonri Petroglyph", 1075, 430, true),
++    ("HancomEQN", 974, 358, false),
++    ("Headline R", 1040, 348, true),
++    ("HyhwpEQ", 974, 358, false),
++    ("Impact", 1033, 216, false),
++    ("Ink Free", 932, 336, false),
++    ("Javanese Text", 1280, 1045, false),
++    ("Leelawadee", 980, 245, false),
++    ("Leelawadee UI", 1105, 257, false),
++    ("Leelawadee UI Semilight", 1105, 257, false),
++    ("Limelight", 1033, 299, false),
++    ("Lucida Console", 808, 216, false),
++    ("Lucida Sans Unicode", 1123, 451, false),
++    ("MS Gothic", 1034, 298, false),
++    ("MS Outlook", 857, 206, false),
++    ("MS PGothic", 1034, 298, false),
++    ("MS Reference Sans Serif", 1030, 215, false),
++    ("MS Reference Specialty", 1037, 220, false),
++    ("MS UI Gothic", 1034, 298, false),
++    ("MT Extra", 817, 219, false),
++    ("MV Boli", 1167, 484, false),
++    ("Magic R", 1034, 302, true),
++    ("Malgun Gothic", 1319, 452, true),
++    ("Malgun Gothic Semilight", 1319, 452, true),
++    ("Marlett", 1024, 0, false),
++    ("Microsoft Himalaya", 760, 572, false),
++    ("Microsoft JhengHei", 1306, 465, false),
++    ("Microsoft JhengHei Light", 1306, 465, false),
++    ("Microsoft JhengHei UI", 1235, 456, false),
++    ("Microsoft JhengHei UI Light", 1235, 456, false),
++    ("Microsoft New Tai Lue", 950, 390, false),
++    ("Microsoft PhagsPa", 1266, 438, false),
++    ("Microsoft Sans Serif", 944, 215, false),
++    ("Microsoft Tai Le", 950, 353, false),
++    ("Microsoft Uighur", 783, 324, false),
++    ("Microsoft YaHei", 1287, 471, false),
++    ("Microsoft YaHei Light", 1236, 464, false),
++    ("Microsoft YaHei UI", 1235, 456, false),
++    ("Microsoft YaHei UI Light", 1286, 463, false),
++    ("Microsoft Yi Baiti", 1034, 299, false),
++    ("MingLiU-ExtB", 974, 358, false),
++    ("MingLiU_HKSCS-ExtB", 974, 358, false),
++    ("MingLiU_MSCS-ExtB", 974, 358, false),
++    ("Mongolian Baiti", 957, 225, false),
++    ("Monotype Corsiva", 839, 310, false),
++    ("Myanmar Text", 1061, 845, false),
++    ("NSimSun", 1034, 298, false),
++    ("NewJumja", 1024, 0, false),
++    ("Nirmala Text", 1744, 735, false),
++    ("Nirmala Text Semilight", 1744, 735, false),
++    ("Nirmala UI", 1309, 461, false),
++    ("Nirmala UI Semilight", 1309, 461, false),
++    ("Noto Sans KR", 1410, 517, true),
++    ("Noto Serif KR", 1400, 514, true),
++    ("Oleo Script Swash Caps", 1033, 299, false),
++    ("PMingLiU-ExtB", 974, 358, false),
++    ("Palatino Linotype", 1075, 307, false),
++    ("Pyunji R", 1065, 485, true),
++    ("Rochester", 1033, 299, false),
++    ("Sans Serif Collection", 2206, 2319, false),
++    ("Schoolbell", 1033, 299, false),
++    ("Segoe Fluent Icons", 1024, 0, false),
++    ("Segoe MDL2 Assets", 1024, 0, false),
++    ("Segoe Print", 1301, 507, false),
++    ("Segoe Script", 1115, 507, false),
++    ("Segoe UI", 1105, 257, false),
++    ("Segoe UI Black", 1105, 257, false),
++    ("Segoe UI Emoji", 1309, 461, false),
++    ("Segoe UI Historic", 1309, 461, false),
++    ("Segoe UI Light", 1105, 257, false),
++    ("Segoe UI Semibold", 1105, 257, false),
++    ("Segoe UI Semilight", 1105, 257, false),
++    ("Segoe UI Symbol", 1309, 461, false),
++    ("Segoe UI Variable", 1033, 299, false),
++    ("Segoe UI Variable Text", 1105, 257, true),
++    ("SimSun", 1034, 298, false),
++    ("SimSun-ExtB", 1034, 298, false),
++    ("SimSun-ExtG", 1034, 298, false),
++    ("Sitka Text", 1174, 305, false),
++    ("Sylfaen", 1031, 318, false),
++    ("Symbol", 1030, 225, false),
++    ("Tahoma", 1025, 212, false),
++    ("Times New Roman", 957, 222, false),
++    ("Trebuchet MS", 962, 228, false),
++    ("Vast Shadow", 1033, 299, false),
++    ("Verdana", 1030, 215, false),
++    ("Webdings", 819, 205, false),
++    ("Wingdings", 921, 216, false),
++    ("Wingdings 2", 864, 216, false),
++    ("Wingdings 3", 950, 216, false),
++    ("Yet R", 1043, 367, true),
++    ("Yu Gothic", 1207, 508, false),
++    ("Yu Gothic Light", 1211, 503, false),
++    ("Yu Gothic Medium", 1212, 502, false),
++    ("Yu Gothic UI", 1309, 461, false),
++    ("Yu Gothic UI Light", 1309, 461, false),
++    ("Yu Gothic UI Semibold", 1309, 461, false),
++    ("Yu Gothic UI Semilight", 1309, 461, false),
++    ("宋体", 1034, 298, false),
++    ("微軟正黑體", 1306, 465, false),
++    ("微軟正黑體 Light", 1306, 465, false),
++    ("微软雅黑", 1287, 471, false),
++    ("微软雅黑 Light", 1236, 464, false),
++    ("新宋体", 1034, 298, false),
++    ("新細明體-ExtB", 974, 358, false),
++    ("游ゴシック", 1033, 299, false),
++    ("游ゴシック Light", 1211, 503, false),
++    ("游ゴシック Medium", 1212, 502, false),
++    ("細明體-ExtB", 974, 358, false),
++    ("細明體_HKSCS-ExtB", 974, 358, false),
++    ("細明體_MSCS-ExtB", 974, 358, false),
++    ("맑은 고딕", 1319, 452, true),
++    ("맑은 고딕 Semilight", 1319, 452, true),
++    ("양재난초체M", 973, 359, true),
++    ("한컴 고딕", 1224, 507, true),
++    ("한컴 말랑말랑 Bold", 1263, 454, true),
++    ("한컴 말랑말랑 Regular", 1263, 454, true),
++    ("한컴 바겐세일 B", 1284, 422, true),
++    ("한컴 바겐세일 M", 1258, 431, true),
++    ("한컴 백제 B", 1311, 474, true),
++    ("한컴 백제 M", 1273, 472, true),
++    ("한컴 소망 B", 1421, 509, true),
++    ("한컴 소망 M", 1421, 510, true),
++    ("한컴 솔잎 B", 1399, 450, true),
++    ("한컴 솔잎 M", 1398, 447, true),
++    ("한컴 울주 반구대 암각화체", 1079, 465, true),
++    ("한컴 울주 천전리 각석체", 1075, 430, true),
++    ("한컴 윤고딕 230", 1345, 526, true),
++    ("한컴 윤고딕 240", 1369, 526, true),
++    ("한컴 윤고딕 250", 1391, 531, true),
++    ("한컴 윤고딕 720", 1150, 443, true),
++    ("한컴 윤고딕 740", 1173, 427, true),
++    ("한컴 윤고딕 760", 1265, 474, true),
++    ("한컴 윤체 B", 1360, 494, true),
++    ("한컴 윤체 L", 1353, 461, true),
++    ("한컴 윤체 M", 1355, 466, true),
++    ("한컴 쿨재즈 B", 1031, 384, true),
++    ("한컴 쿨재즈 L", 1001, 376, true),
++    ("한컴 쿨재즈 M", 1073, 383, true),
++    ("한컴 훈민정음 가로쓰기", 995, 442, true),
++    ("한컴 훈민정음 세로쓰기", 995, 442, true),
++    ("한컴바탕확장", 1067, 633, false),
++    ("한컴산뜻돋움", 1224, 507, true),
++    ("함초롬돋움", 1296, 436, true),
++    ("함초롬돋움 확장", 1296, 437, false),
++    ("함초롬바탕", 1296, 436, true),
++    ("함초롬바탕 확장", 1296, 437, false),
++    ("함초롬바탕 확장B", 1296, 436, false),
++    ("휴먼고딕", 1042, 362, true),
++    ("휴먼둥근헤드라인", 1040, 348, true),
++    ("휴먼매직체", 1034, 302, true),
++    ("휴먼명조", 1042, 362, true),
++    ("휴먼아미체", 1046, 392, true),
++    ("휴먼옛체", 1043, 367, true),
++    ("휴먼편지체", 1065, 485, true),
++    ("ＭＳ ゴシック", 1034, 298, false),
++    ("ＭＳ Ｐゴシック", 1034, 298, false),
++];
++
++/// Hangul's own (HFT) faces: the line is the font size, the baseline at 80%.
++const HFT_FACES: &[&str] = &["가는공한", "고딕", "굵은공한", "명조", "신명 견고딕", "신명 견명조", "신명 궁서", "신명 신그래픽", "신명 신명조", "신명 중고딕", "신명 중명조", "신명 태고딕", "신명 태명조", "양재 다운명조M", "중간공한", "타이프", "펜흘림", "필기", "한양견고딕", "한양견명조", "한양궁서", "한양그래픽", "한양신명조", "한양중고딕"];
++
++/// Top and bottom in HWPUNIT of a line of `face` at `size`; `east_asian` for a 한글, 한자 or
++/// かな character.
++fn font_line(face: &str, size: i32, east_asian: bool) -> (i32, i32) {
++    if HFT_FACES.contains(&face) {
++        let top = (size * 4 + 2) / 5;
++        return (top, size - top);
++    }
++    let (top, bottom) = match FONT_LINES.iter().find(|(name, ..)| *name == face) {
++        Some((name, _, _, false)) if east_asian => {
++            if *name == "Arial" {
++                ARIAL_HANGUL_LINE
++            } else {
++                DEFAULT_LINE
++            }
++        }
++        Some((_, top, bottom, _)) => (*top, *bottom),
++        None => DEFAULT_LINE,
++    };
++    let scale = |units: u16| ((i64::from(units) * i64::from(size) * 2 + 1024) / 2048) as i32;
++    (scale(top), scale(bottom))
++}
++
++/// The language slot whose font draws `ch` for the line height.
++fn line_slot(ch: char) -> usize {
++    if ch.is_ascii() {
++        1
++    } else {
++        detect_lang_category(ch)
++    }
++}
++
++fn style_line(style: &ResolvedCharStyle, slot: usize) -> (i32, i32) {
++    let face = style.declared_faces.get(slot).map(String::as_str).unwrap_or("");
++    font_line(face, style.base_size_hwp, matches!(slot, 0 | 2 | 3))
++}
++
++/// Whether the blank at `index` takes the Latin font's width: a single blank between two Latin
++/// characters (letters, digits, ASCII punctuation, Greek, curved quotation marks).
++pub(crate) fn blank_is_between_latin(chars: &[char], index: usize) -> bool {
++    let latin = |ch: char| {
++        ch.is_ascii_graphic()
++            || matches!(ch, '\u{00C0}'..='\u{024F}' | '\u{0370}'..='\u{03FF}' | '\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}')
++                && !matches!(ch, '\u{00D7}' | '\u{00F7}')
++    };
++    chars.get(index) == Some(&' ')
++        && index > 0
++        && latin(chars[index - 1])
++        && chars.get(index + 1).is_some_and(|next| latin(*next))
++}
++
++/// The metrics of the row holding the characters `chars` of `para` in a document with
++/// `adjustLineheightToFont`; `None` without the switch.
++pub(crate) fn row_metrics(
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    chars: std::ops::Range<usize>,
++    dpi: f64,
++) -> Option<FrameRowMetrics> {
++    if !styles.layout_switches.line_height_to_font {
++        return None;
++    }
++    let style_at = |index: usize| {
++        let id = para.char_shape_id_at(index).or_else(|| para.char_shapes.first().map(|shape| shape.char_shape_id))?;
++        styles.char_styles.get(id as usize)
++    };
++    let count = para.text.chars().count();
++    // The text of the row: the tallest font and the largest top.
++    let mut text: Option<(i32, i32)> = None;
++    let mut has_latin = false;
++    for (index, ch) in para.text.chars().enumerate().skip(chars.start).take(chars.end.saturating_sub(chars.start)) {
++        if ch == '\n' {
++            continue;
++        }
++        let slot = line_slot(ch);
++        has_latin |= slot == 1;
++        let Some(style) = style_at(index) else { continue };
++        let (top, bottom) = style_line(style, slot);
++        let (height, baseline) = text.unwrap_or((0, 0));
++        text = Some((height.max(top + bottom), baseline.max(top)));
++    }
++    // The end of the paragraph is a Latin character of the last character shape.
++    let end = (chars.end >= count).then(|| style_at(count)).flatten().map(|style| style_line(style, 1));
++    let (line_height, baseline, spaced_height) = match (text, end) {
++        (Some((height, baseline)), Some((top, bottom))) => {
++            let latin_height = top + bottom;
++            let extra = if !has_latin && latin_height > height { height - baseline } else { 0 };
++            (height.max(latin_height) + extra, baseline.max(top), height.max(latin_height))
++        }
++        (Some((height, baseline)), None) => (height, baseline, height),
++        (None, Some((top, bottom))) => (top + bottom, top, top + bottom),
++        (None, None) => {
++            let (top, bottom) = style_at(chars.start).map(|style| style_line(style, 1))?;
++            (top + bottom, top, top + bottom)
++        }
++    };
++    let para_style = styles.para_styles.get(para.para_shape_id as usize);
++    let spacing_type = para_style.map(|style| style.line_spacing_type).unwrap_or(LineSpacingType::Percent);
++    let spacing_value = para_style.map(|style| style.line_spacing).unwrap_or(160.0);
++    let line_spacing = match spacing_type {
++        // A fixed pitch stays the pitch when the fonts are taller than it.
++        LineSpacingType::Fixed => (spacing_value * 7_200.0 / dpi).round() as i32 - line_height,
++        LineSpacingType::Minimum => crate::renderer::composer::compute_line_spacing_hwp(spacing_type, spacing_value, line_height, dpi),
++        // A percentage of the height, to a multiple of 4 (a tie goes down: 1150 at 160% is 688).
++        LineSpacingType::Percent if spacing_value >= 100.0 => {
++            let raw = f64::from(spaced_height) * (spacing_value - 100.0) / 100.0;
++            ((raw / 4.0 + 0.4999).floor() * 4.0) as i32
++        }
++        _ => crate::renderer::composer::compute_line_spacing_hwp(spacing_type, spacing_value, spaced_height, dpi),
++    };
++    Some(FrameRowMetrics {
++        vertical_pos: 0,
++        line_height: line_height.max(1),
++        text_height: line_height.max(1),
++        baseline_distance: baseline,
++        line_spacing,
++    })
++}
++
++/// Gives `seg` the metrics of [`row_metrics`] when the document has the switch.
++pub(crate) fn apply_to_line_seg(
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    chars: std::ops::Range<usize>,
++    dpi: f64,
++    seg: &mut LineSeg,
++) {
++    if let Some(metrics) = row_metrics(para, styles, chars, dpi) {
++        seg.line_height = metrics.line_height;
++        seg.text_height = metrics.text_height;
++        seg.baseline_distance = metrics.baseline_distance;
++        seg.line_spacing = metrics.line_spacing;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn fonts_give_the_lines_hangul_measured() {
++        // 10pt, 12-15: 함초롬바탕 1266 + 426, 맑은 고딕 1288 + 441, 바탕 1009 + 292, Arial 938 + 212,
++        // Times New Roman 935 + 217, Calibri 1136 + 452, 한양신명조 800 + 200.
++        assert_eq!(font_line("함초롬바탕", 1000, true), (1266, 426));
++        assert_eq!(font_line("맑은 고딕", 1000, false), (1288, 441));
++        assert_eq!(font_line("바탕", 1000, true), (1009, 292));
++        assert_eq!(font_line("Arial", 1000, false), (938, 212));
++        assert_eq!(font_line("Times New Roman", 1000, false), (935, 217));
++        assert_eq!(font_line("Calibri", 1000, false), (1136, 452));
++        assert_eq!(font_line("한양신명조", 1000, true), (800, 200));
++        // Other sizes: 함초롬바탕 36pt 4556 + 1533, 바탕 7pt 706 + 204, 맑은 고딕 10.5pt 1352 + 463.
++        assert_eq!(font_line("함초롬바탕", 3600, true), (4556, 1533));
++        assert_eq!(font_line("바탕", 700, true), (706, 204));
++        assert_eq!(font_line("맑은 고딕", 1050, true), (1352, 463));
++        // 한글 in a Latin font is drawn with another font: Arial → 맑은 고딕, the others → 굴림.
++        assert_eq!(font_line("Arial", 2000, true), (2576, 883));
++        assert_eq!(font_line("Times New Roman", 2000, true), (2018, 584));
++        assert_eq!(font_line("없는 글꼴", 2000, false), (2018, 584));
++    }
++
++    #[test]
++    fn only_a_single_blank_between_latin_characters_is_narrow() {
++        let narrow = |text: &str, index: usize| blank_is_between_latin(&text.chars().collect::<Vec<_>>(), index);
++        assert!(narrow("a b", 1) && narrow("1 (", 1) && narrow("a \u{201C}", 1) && narrow("\u{03B1} \u{00E9}", 1));
++        assert!(!narrow("a  b", 1) && !narrow("a  b", 2), "two blanks");
++        assert!(!narrow("a 가", 1) && !narrow("가 a", 1) && !narrow("a \u{25A1}", 1) && !narrow("a \u{00D7}", 1));
++        assert!(!narrow(" a", 0) && !narrow("a ", 1) && !narrow("ab", 1));
++    }
++}
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 9ce8283..b0e7ef6 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -483,7 +483,14 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+                 i as u32
+             };
+             let style_id = find_active_char_shape(char_shapes, utf16_pos);
+-            let ts = metric_scope.style(styles, style_id, current_lang, i);
++            let mut ts = metric_scope.style(styles, style_id, current_lang, i);
++            // [Jueony] 호환 문서 (MS 워드): a single blank between two Latin characters is the
++            // Latin font blank. The blank is measured alone here, so the neighbours are asked now.
++            if ts.font_space_em.is_none()
++                && crate::renderer::compat_line_metrics::blank_is_between_latin(text_chars, i)
++            {
++                ts.font_space_em = ts.latin_word_space_em;
++            }
+             let font_size = token_line_font_size(styles, style_id);
+             let inline_width = inline_width_px_at(inline_controls, i);
+             let unspaced = crate::renderer::TextStyle {
+@@ -3702,6 +3709,7 @@ fn layout_paragraph_in_frame_impl(
+ 
+                 let mut segments = Vec::with_capacity(intervals.len());
+                 let mut maximum_font_size = 0.0f64;
++                let mut row_chars: Option<std::ops::Range<usize>> = None;
+                 let mut inline_metrics = (frame.row_count() == first_row)
+                     .then_some(terminal_inline_metrics)
+                     .flatten();
+@@ -3814,6 +3822,10 @@ fn layout_paragraph_in_frame_impl(
+                     };
+                     let line = &filled.line;
+                     maximum_font_size = maximum_font_size.max(line.max_font_size);
++                    row_chars = Some(match row_chars.take() {
++                        Some(range) => range.start.min(line.start_idx)..range.end.max(line.end_idx),
++                        None => line.start_idx..line.end_idx,
++                    });
+                     for control in inline_controls.iter().filter(|control| {
+                         (line.start_idx..line.end_idx).contains(&control.char_position)
+                             || (line.end_idx == text_chars.len()
+@@ -3861,6 +3873,15 @@ fn layout_paragraph_in_frame_impl(
+                     line_spacing_value,
+                     dpi,
+                 );
++                // [Jueony] 호환 문서 `adjustLineheightToFont`: the row is as tall as its fonts.
++                if let Some(compat) = crate::renderer::compat_line_metrics::row_metrics(
++                    para,
++                    styles,
++                    row_chars.clone().unwrap_or(0..0),
++                    dpi,
++                ) {
++                    metrics = compat;
++                }
+                 if let Some((height_hwp, baseline_distance_hwp)) = inline_metrics {
+                     let inline_owns_row_height = height_hwp > metrics.line_height;
+                     apply_inline_control_frame_height(&mut metrics, height_hwp);
+@@ -3976,6 +3997,16 @@ pub(crate) fn stored_row_metrics(
+         .map(|style| style.font_size)
+         .fold(0.0f64, f64::max);
+ 
++    // [Jueony] 호환 문서 `adjustLineheightToFont`: the row is as tall as its fonts.
++    if styles.layout_switches.line_height_to_font {
++        let start = para.char_offsets.partition_point(|offset| *offset < span_start);
++        let end = para.char_offsets.partition_point(|offset| *offset < span_end);
++        if let Some(compat) =
++            crate::renderer::compat_line_metrics::row_metrics(para, styles, start..end, dpi)
++        {
++            return Some(compat);
++        }
++    }
+     Some(frame_metrics_for_line(
+         max_font_size,
+         fallback_font_size,
+@@ -4758,6 +4789,7 @@ fn reflow_line_segs_impl(
+             // 치수를 복사하면 TAC 그림 높이까지 상속되므로 vpos 원점만 보존한다.
+             let font_size = paragraph_font_size_px(para, styles).unwrap_or(12.0);
+             let mut seg = make_line_seg(0, font_size);
++            crate::renderer::compat_line_metrics::apply_to_line_seg(para, styles, 0..0, dpi, &mut seg);
+             if let Some(template) = orig.as_ref() {
+                 seg.vertical_pos = template.vertical_pos;
+                 // 폭0인 빈 floating table 호스트는 개체 앵커다. 본문 글줄의
+@@ -5039,6 +5071,13 @@ fn reflow_line_segs_impl(
+             text_len,
+         ));
+         let mut text_seg = make_line_seg(utf16_start, fs);
++        crate::renderer::compat_line_metrics::apply_to_line_seg(
++            para,
++            styles,
++            lb.start_idx..lb.end_idx,
++            dpi,
++            &mut text_seg,
++        );
+         if forced_inline_line.is_some_and(|(position, _)| position == lb.start_idx) {
+             let (_, height_hwp) = forced_inline_line.expect("checked inline control");
+             apply_inline_control_line_height(&mut text_seg, height_hwp);
+@@ -5386,7 +5425,7 @@ fn round_px_to_hwpunit(px: f64, dpi: f64) -> i32 {
+ ///
+ /// line_spacing = 현재 줄 하단 → 다음 줄 상단 사이의 추가 간격.
+ /// Y advance = line_height + line_spacing.
+-fn compute_line_spacing_hwp(
++pub(crate) fn compute_line_spacing_hwp(
+     ls_type: LineSpacingType,
+     ls_value: f64,
+     line_height_hwp: i32,
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index 1fb05e8..56a7b6f 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -4665,7 +4665,7 @@ mod line_breaking;
+ /// 금칙 문자 사용자 설정 for the layout that follows.
+ pub use line_breaking::set_custom_line_break_forbidden;
+ pub(crate) use line_breaking::{
+-    control_is_width_neutral_marker, frame_metrics_for_line, stored_lines_break_custom_rule, text_word_ranges,
++    compute_line_spacing_hwp, control_is_width_neutral_marker, frame_metrics_for_line, stored_lines_break_custom_rule, text_word_ranges,
+     tac_object_line_height_hwp,
+ };
+ pub mod lineseg_compare;
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 98aa582..1562bdb 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -839,6 +839,7 @@ pub(crate) fn resolved_to_text_style(
+             // [#7387] 공백은 run 의 언어 슬롯과 무관하게 영문 슬롯 글꼴이 정한다.
+             font_space_em: cs.font_space_em,
+             layout_half_space: false,
++            latin_word_space_em: cs.latin_word_space_em,
+             hft_hangul_face: styles.hft_ascii_halfwidth && cs.hft_hangul_face_for_lang(lang_index),
+             hft_fullwidth_dot: cs.hft_fullwidth_dot_for_lang(lang_index),
+             font_size: cs.font_size_for_lang(lang_index),
+@@ -1600,6 +1601,13 @@ pub(crate) fn char_width_decision<'a>(
+     let font_space_width = matches!(c, ' ' | '\u{00A0}')
+         .then_some(style.font_space_em)
+         .flatten()
++        // [Jueony] 호환 문서 (MS 워드): a single blank between two Latin characters takes the
++        // Latin font blank (한글 2024, 12-16).
++        .or_else(|| {
++            style
++                .latin_word_space_em
++                .filter(|_| crate::renderer::compat_line_metrics::blank_is_between_latin(chars, i))
++        })
+         .map(|em| quantize_hwp_px(font_size * em));
+     let (base_width_raw, width_source, metric, character_match) = if let Some(w) = font_space_width
+     {
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 7e2d3d8..2080b27 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -13,6 +13,7 @@ pub mod canvas;
+ pub mod canvas_text_font;
+ pub mod canvaskit_policy;
+ pub mod composer;
++pub(crate) mod compat_line_metrics;
+ pub mod equation;
+ pub(crate) mod equation_tac_flow;
+ pub mod float_placement;
+@@ -407,6 +408,10 @@ pub struct TextStyle {
+     /// 줄 구성에서 선택한 반각 공백 규칙. 원문의 useFontSpace와 구별한다.
+     #[serde(skip_serializing)]
+     pub layout_half_space: bool,
++    /// [Jueony] 호환 문서 word 0 bit 7: the Latin slot font blank (em) taken by a single blank
++    /// between two Latin characters.
++    #[serde(skip_serializing)]
++    pub latin_word_space_em: Option<f64>,
+     /// [#7051] 이 run 의 글꼴이 **HFT 한글 전용 face** 라서 대체됐는지
+     /// (`FontSubstitutionBoundary::Hft`). 그런 글꼴의 ASCII 는 한컴이 반각(`em/2`)으로
+     /// 전진시키므로 대체 글꼴의 비례 폭을 그대로 쓰면 안 된다. 진짜 영문 HFT
+@@ -617,6 +622,7 @@ impl Default for TextStyle {
+             metric_font_family: None,
+             font_space_em: None,
+             layout_half_space: false,
++            latin_word_space_em: None,
+             hft_hangul_face: false,
+             hft_fullwidth_dot: false,
+             ascii_punct_latin: None,
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index c8d4811..3438fbb 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -75,6 +75,13 @@ pub struct ResolvedCharStyle {
+     /// 한/글은 이 속성이 켜지면 공백을 영문 슬롯 글꼴의 제 공백폭으로 전진시킨다.
+     /// 근거와 문서 내 대조군은 [`crate::renderer::TextStyle::font_space_em`] 에 있다.
+     pub font_space_em: Option<f64>,
++    /// [Jueony] 호환 문서 word 0 bit 7: the blank of the Latin slot font (em) that a single blank
++    /// between two Latin characters takes. `None` without the switch or without a known blank.
++    pub latin_word_space_em: Option<f64>,
++    /// [Jueony] The face each language slot declares (not the substituted chain) and the base
++    /// size in HWPUNIT; the 호환 문서 line height is read from them.
++    pub declared_faces: Vec<String>,
++    pub base_size_hwp: i32,
+     /// 글꼴 크기 (px)
+     pub font_size: f64,
+     /// 언어별 상대 크기를 적용한 글리프 크기(px). 기본 줄 크기와 구분한다.
+@@ -144,6 +151,9 @@ impl Default for ResolvedCharStyle {
+             ascii_punct_latin_slot: false,
+             font_families_metric_face: Vec::new(),
+             font_space_em: None,
++            latin_word_space_em: None,
++            declared_faces: Vec::new(),
++            base_size_hwp: 0,
+             font_size: 12.0,
+             font_sizes: Vec::new(),
+             bold: false,
+@@ -460,6 +470,8 @@ pub struct ResolvedStyleSet {
+     /// 그 신호가 없는 저장본에서 문서 자신의 저장 줄이 반각 조판을 증언할 때 켠다
+     /// (`hft_ascii_evidence`). `hwp3_variant` 의 다른 보정(문단 간격 등)과는 독립이다.
+     pub hft_ascii_halfwidth: bool,
++    /// [Jueony] The 호환 문서 layout switches of the document.
++    pub layout_switches: crate::model::compatible_document::LayoutSwitches,
+     /// 한 pagination/edit transaction의 모든 fresh-layout 소비자가 함께 읽는
+     /// exact-font source snapshot. Font payload는 registry의 Arc에 한 번만 있고,
+     /// 스타일 복제는 snapshot owner만 공유한다.
+@@ -645,7 +657,18 @@ pub fn resolve_styles_with_variant(
+     dpi: f64,
+     is_hwp3_variant: bool,
+ ) -> ResolvedStyleSet {
+-    let char_styles = resolve_char_styles(doc_info, dpi);
++    let mut char_styles = resolve_char_styles(doc_info, dpi);
++    let layout_switches = crate::model::compatible_document::CompatibleDocument::of_doc_info(doc_info)
++        .map(|setting| setting.switches())
++        .unwrap_or_default();
++    if layout_switches.latin_font_space {
++        for style in &mut char_styles {
++            style.latin_word_space_em = style
++                .font_families
++                .get(1)
++                .and_then(|chain| declared_space_advance_em(chain, style.bold, style.italic));
++        }
++    }
+     let para_styles = resolve_para_styles_with_variant(doc_info, dpi, is_hwp3_variant);
+     let border_styles = resolve_border_styles(doc_info);
+     let numberings = doc_info.numberings.clone();
+@@ -672,6 +695,7 @@ pub fn resolve_styles_with_variant(
+         bullets,
+         hwp3_variant: is_hwp3_variant,
+         hft_ascii_halfwidth: is_hwp3_variant,
++        layout_switches,
+         kerning_measurement_context: None,
+         horizontal_shaping_context: None,
+         supplemental_metrics: None,
+@@ -737,10 +761,12 @@ fn resolve_single_char_style(cs: &CharShape, doc_info: &DocInfo, dpi: f64) -> Re
+     let mut ratios = Vec::with_capacity(LANG_COUNT);
+     let mut font_sizes = Vec::with_capacity(LANG_COUNT);
+     let mut latin_slot_legacy = false;
++    let mut declared_faces = Vec::with_capacity(LANG_COUNT);
+ 
+     for lang in 0..LANG_COUNT {
+         let font_id = cs.font_ids[lang];
+         let decision = lookup_font_name_decision(doc_info, lang, font_id);
++        declared_faces.push(decision.requested_face.clone().unwrap_or_default());
+         if lang == 1 {
+             latin_slot_legacy =
+                 decision.substitution_boundary == Some(FontSubstitutionBoundary::LegacyLatin);
+@@ -841,6 +867,9 @@ fn resolve_single_char_style(cs: &CharShape, doc_info: &DocInfo, dpi: f64) -> Re
+         ascii_punct_latin_slot,
+         font_families_metric_face,
+         font_space_em,
++        latin_word_space_em: None,
++        declared_faces,
++        base_size_hwp: cs.base_size,
+         font_size,
+         font_sizes,
+         bold: cs.bold,

@@ -14,12 +14,33 @@
 //! (`표 1 표글`, a table without a caption as `표 2`), `1) 각주글` and `1.첫 제목`. 상호 참조
 //! 고치기 changes the kind, content and target of the field in place (its field ID stays), and
 //! one 되돌리기 takes the change back. A command whose ID names nothing of its kind shows `?`.
+//!
+//! Targets everywhere (12-16, the same way; a table whose cell holds a heading, a bookmark, a
+//! footnote and a captioned table, a 글상자 holding the same, a table after 새 번호 7, a
+//! footnote after 새 번호 5, a table without a caption between two captioned ones, a 블록
+//! 책갈피): 참조 대상 선택 lists the tables in cells and text boxes with the body's, numbered
+//! in document order (`표 1 표글`, `표 2 속표글` in the cell, `표 3 상자표글` in the 글상자,
+//! `표 4 둘째표글`, `표 7 셋째표글`), a table without a caption taking a number too (`표 1`,
+//! `표 2`, `표 3 뒤표글`), and 새 번호 setting the next one. The footnotes read 1 (cell), 2
+//! (글상자) and 5, the headings `1.`, `2.` (cell) and `3.` (글상자). A 블록 책갈피 is named like
+//! a 책갈피 and also has 책갈피 내용 (code 2, `OBJECT_TYPE_CONTENTS`), showing the text it
+//! spans; code 2 on a plain 책갈피 shows `?`.
+//!
+//! When the shown text follows its target (12-16): when the document opens and when it is
+//! saved (the help adds printing, 미리 보기 and following a reference's link), not while it is
+//! edited. A file whose heading was changed outside Hangul opened with the new heading in its
+//! reference (the reference's paragraph three letters longer, by `GetPos`) and was not marked
+//! changed. Two more letters typed into the heading left the reference's paragraph as long as
+//! it was, through moving about and 되돌리기; `SaveAs` made it two letters longer, and the
+//! file held the new text. A footnote, a table and a page break put before the targets
+//! likewise showed in the number, caption and page of the next file saved (or text exported).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use ::rhwp::model::control::{Control, Field, FieldType, Parameter, ParameterList};
+use ::rhwp::model::control::{AutoNumberType, Control, Field, FieldType, Parameter, ParameterList};
 use ::rhwp::model::document::Document as Model;
 use ::rhwp::model::paragraph::Paragraph;
+use ::rhwp::model::shape::ShapeObject;
 
 use super::EngineDocument;
 use crate::{BodyParagraph, CrossReferenceTarget, DocumentFormat, EditDocumentError, ModifyData, TextPosition};
@@ -44,13 +65,16 @@ const REFERENCE_CONTENTS: [&str; 4] = ["OBJECT_TYPE_PAGE", "OBJECT_TYPE_NUMBER",
 /// with (0x80000000) and far above the counters the engine numbers new objects with.
 const FIRST_GIVEN_ID: u32 = 0x1000_0001;
 
-/// The 참조 내용 codes for `kind`, in its dialog's order.
+/// 참조 내용 code 2: 캡션 내용, 개요 내용, a 각주's 위/아래, a 블록 책갈피's 책갈피 내용.
+const TEXT: u8 = 2;
+
+/// The 참조 내용 codes for `kind`, in its dialog's order. A 책갈피 has 책갈피 내용 (2) only when
+/// it is a 블록 책갈피.
 pub(crate) fn contents(kind: u8) -> &'static [u8] {
     match kind {
-        0..=2 | OUTLINE => &[0, 1, 2, 3],
+        0..=2 | OUTLINE | BOOKMARK => &[0, 1, 2, 3],
         FOOTNOTE => &[0, 1, 2],
         4 => &[0, 1],
-        BOOKMARK => &[0, 1, 3],
         _ => &[],
     }
 }
@@ -99,17 +123,21 @@ fn parameters(kind: u8, content: u8, target: &str, command: &str) -> ParameterLi
     ParameterList { name: Some(String::new()), items }
 }
 
-/// Where a target's ID is kept: a heading paragraph, or a control of a body paragraph.
+/// Where a target's ID is kept: a heading paragraph, a control of a body paragraph, or the
+/// `holder`th paragraph or control [`walk`] meets in its section (inside a table cell, a
+/// 글상자, a caption or a note).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
     Paragraph(BodyParagraph),
     Control(BodyParagraph, usize),
+    Nested { section: usize, holder: usize },
 }
 
 impl Place {
     pub(crate) fn section(self) -> usize {
         match self {
             Place::Paragraph(at) | Place::Control(at, _) => at.section,
+            Place::Nested { section, .. } => section,
         }
     }
 }
@@ -122,8 +150,139 @@ struct Listed {
     give: Option<u32>,
 }
 
+/// One step from a paragraph into a story it holds: the paragraph, its control and which of
+/// the control's stories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Step {
+    paragraph: usize,
+    control: usize,
+    story: usize,
+}
+
+/// How deep the walk follows tables in tables, as the engine's own queries do.
+const MAX_DEPTH: usize = 8;
+
+fn shape_stories<'a>(shape: &'a ShapeObject, stories: &mut Vec<&'a [Paragraph]>) {
+    match shape {
+        ShapeObject::Group(group) => {
+            for child in &group.children {
+                shape_stories(child, stories);
+            }
+            stories.extend(group.caption.as_ref().map(|caption| caption.paragraphs.as_slice()));
+        }
+        ShapeObject::Picture(picture) => stories.extend(picture.caption.as_ref().map(|caption| caption.paragraphs.as_slice())),
+        _ => {
+            let Some(drawing) = shape.drawing() else { return };
+            stories.extend(drawing.text_box.as_ref().map(|text_box| text_box.paragraphs.as_slice()));
+            stories.extend(drawing.caption.as_ref().map(|caption| caption.paragraphs.as_slice()));
+        }
+    }
+}
+
+/// The paragraph lists a control holds, in document order: a table's cells and its caption, a
+/// 글상자's text, a caption, a note's text.
+fn stories(control: &Control) -> Vec<&[Paragraph]> {
+    let mut stories: Vec<&[Paragraph]> = Vec::new();
+    match control {
+        Control::Table(table) => {
+            stories.extend(table.cells.iter().map(|cell| cell.paragraphs.as_slice()));
+            stories.extend(table.caption.as_ref().map(|caption| caption.paragraphs.as_slice()));
+        }
+        Control::Picture(picture) => stories.extend(picture.caption.as_ref().map(|caption| caption.paragraphs.as_slice())),
+        Control::Equation(equation) => stories.extend(equation.caption.as_ref().map(|caption| caption.paragraphs.as_slice())),
+        Control::Shape(shape) => shape_stories(shape, &mut stories),
+        Control::Footnote(note) => stories.push(&note.paragraphs),
+        Control::Endnote(note) => stories.push(&note.paragraphs),
+        _ => {}
+    }
+    stories
+}
+
+fn shape_stories_mut<'a>(shape: &'a mut ShapeObject, stories: &mut Vec<&'a mut Vec<Paragraph>>) {
+    match shape {
+        ShapeObject::Group(group) => {
+            for child in &mut group.children {
+                shape_stories_mut(child, stories);
+            }
+            stories.extend(group.caption.as_mut().map(|caption| &mut caption.paragraphs));
+        }
+        ShapeObject::Picture(picture) => stories.extend(picture.caption.as_mut().map(|caption| &mut caption.paragraphs)),
+        _ => {
+            let Some(drawing) = shape.drawing_mut() else { return };
+            stories.extend(drawing.text_box.as_mut().map(|text_box| &mut text_box.paragraphs));
+            stories.extend(drawing.caption.as_mut().map(|caption| &mut caption.paragraphs));
+        }
+    }
+}
+
+/// [`stories`], to change.
+fn stories_mut(control: &mut Control) -> Vec<&mut Vec<Paragraph>> {
+    let mut stories: Vec<&mut Vec<Paragraph>> = Vec::new();
+    match control {
+        Control::Table(table) => {
+            stories.extend(table.cells.iter_mut().map(|cell| &mut cell.paragraphs));
+            stories.extend(table.caption.as_mut().map(|caption| &mut caption.paragraphs));
+        }
+        Control::Picture(picture) => stories.extend(picture.caption.as_mut().map(|caption| &mut caption.paragraphs)),
+        Control::Equation(equation) => stories.extend(equation.caption.as_mut().map(|caption| &mut caption.paragraphs)),
+        Control::Shape(shape) => shape_stories_mut(shape, &mut stories),
+        Control::Footnote(note) => stories.push(&mut note.paragraphs),
+        Control::Endnote(note) => stories.push(&mut note.paragraphs),
+        _ => {}
+    }
+    stories
+}
+
+/// Every paragraph and control of `paragraphs` and of the stories they hold, in document
+/// order: `meet` gets the way in, the paragraph and, for a control, its index. A control is
+/// met before what it holds.
+fn walk<'a>(paragraphs: &'a [Paragraph], path: &mut Vec<Step>, meet: &mut dyn FnMut(&[Step], usize, &'a Paragraph, Option<usize>)) {
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        meet(path, index, paragraph, None);
+        for (control, item) in paragraph.controls.iter().enumerate() {
+            meet(path, index, paragraph, Some(control));
+            if path.len() >= MAX_DEPTH {
+                continue;
+            }
+            for (story, inner) in stories(item).into_iter().enumerate() {
+                path.push(Step { paragraph: index, control, story });
+                walk(inner, path, meet);
+                path.pop();
+            }
+        }
+    }
+}
+
+/// The paragraph `path` and `paragraph` lead to.
+fn paragraph_mut<'a>(paragraphs: &'a mut Vec<Paragraph>, path: &[Step], paragraph: usize) -> Option<&'a mut Paragraph> {
+    let mut list = paragraphs;
+    for step in path {
+        let current = list;
+        let control = current.get_mut(step.paragraph)?.controls.get_mut(step.control)?;
+        list = stories_mut(control).into_iter().nth(step.story)?;
+    }
+    list.get_mut(paragraph)
+}
+
 fn paragraph_id(paragraph: &Paragraph) -> u32 {
     paragraph.raw_header_extra.get(6..10).map_or(0, |bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+/// The kind a 새 번호 renumbers: 표, 그림, 수식, 각주 or 미주 (쪽 번호 is no target).
+fn counted_kind(number: AutoNumberType) -> Option<usize> {
+    Some(match number {
+        AutoNumberType::Table => 0,
+        AutoNumberType::Picture => 1,
+        AutoNumberType::Equation => 2,
+        AutoNumberType::Footnote => 3,
+        AutoNumberType::Endnote => 4,
+        _ => return None,
+    })
+}
+
+/// Where control `control` stands in its paragraph's text, in bytes.
+fn control_byte(paragraph: &Paragraph, control: usize) -> usize {
+    paragraph.control_text_positions().get(control).map_or(0, |&scalar| scalar_byte(&paragraph.text, scalar))
 }
 
 fn control_id(control: &Control) -> Option<u32> {
@@ -140,20 +299,33 @@ fn control_id(control: &Control) -> Option<u32> {
 
 /// Gives the target at `place` the instance ID `id`.
 pub(crate) fn give_id(model: &mut Model, place: Place, id: u32) -> Result<(), EditDocumentError> {
-    let at = match place {
-        Place::Paragraph(at) | Place::Control(at, _) => at,
+    let section = model.sections.get_mut(place.section()).ok_or(EditDocumentError::InvalidRange)?;
+    let (path, index, control) = match place {
+        Place::Paragraph(at) => (Vec::new(), at.paragraph, None),
+        Place::Control(at, control) => (Vec::new(), at.paragraph, Some(control)),
+        Place::Nested { holder, .. } => {
+            // The way to what the walk met `holder`th, as the list numbered it.
+            let mut count = 0;
+            let mut found = None;
+            walk(&section.paragraphs, &mut Vec::new(), &mut |path, index, _, control| {
+                if count == holder {
+                    found = Some((path.to_vec(), index, control));
+                }
+                count += 1;
+            });
+            found.ok_or(EditDocumentError::InvalidRange)?
+        }
     };
-    let paragraph = model.sections.get_mut(at.section).and_then(|section| section.paragraphs.get_mut(at.paragraph))
-        .ok_or(EditDocumentError::InvalidRange)?;
-    match place {
-        Place::Paragraph(_) => {
+    let paragraph = paragraph_mut(&mut section.paragraphs, &path, index).ok_or(EditDocumentError::InvalidRange)?;
+    match control {
+        None => {
             // HWP keeps it at bytes 6..10 of the PARA_HEADER tail, HWPX as `hp:p id`.
             if paragraph.raw_header_extra.len() < 10 {
                 paragraph.raw_header_extra.resize(10, 0);
             }
             paragraph.raw_header_extra[6..10].copy_from_slice(&id.to_le_bytes());
         }
-        Place::Control(_, control) => match paragraph.controls.get_mut(control) {
+        Some(control) => match paragraph.controls.get_mut(control) {
             Some(Control::Table(table)) => table.common.instance_id = id,
             Some(Control::Picture(picture)) => picture.common.instance_id = id,
             Some(Control::Equation(equation)) => equation.common.instance_id = id,
@@ -206,62 +378,108 @@ impl EngineDocument {
         let document = self.core.document();
         let mut kinds: [Vec<Listed>; 7] = Default::default();
         let mut used = BTreeSet::new();
-        let mut counts = [0_u32; 5];
+        // 표, 그림, 수식, 각주 and 미주 count on through the document, in cells and text boxes too,
+        // a table without a caption taking a number; 새 번호 sets the next one.
+        let starts = &document.doc_properties;
+        let mut counts = [
+            starts.table_start_num, starts.picture_start_num, starts.equation_start_num, starts.footnote_start_num, starts.endnote_start_num,
+        ].map(|start| u32::from(start.saturating_sub(1)));
+        // The paragraphs inside controls by the way to them: where the walk met them and their ID.
+        let mut nested: HashMap<(usize, Vec<Step>, usize), (usize, u32)> = HashMap::new();
         for (section, body) in document.sections.iter().enumerate() {
-            for (index, paragraph) in body.paragraphs.iter().enumerate() {
-                used.insert(paragraph_id(paragraph));
-                used.extend(paragraph.controls.iter().filter_map(control_id));
-                let anchor = BodyParagraph { section, paragraph: index };
-                let positions = paragraph.control_text_positions();
-                for (control, item) in paragraph.controls.iter().enumerate() {
-                    let at = TextPosition {
-                        paragraph: anchor,
-                        byte: positions.get(control).map_or(0, |&scalar| scalar_byte(&paragraph.text, scalar)),
-                    };
-                    let (kind, caption, note) = match item {
-                        Control::Table(table) => (0, table.caption.as_ref(), None),
-                        Control::Picture(picture) => (1, picture.caption.as_ref(), None),
-                        Control::Equation(equation) => (2, equation.caption.as_ref(), None),
-                        Control::Footnote(note) => (3, None, Some((&note.paragraphs, note.number_shape, note.user_char, note.before_decoration_letter, note.after_decoration_letter))),
-                        Control::Endnote(note) => (4, None, Some((&note.paragraphs, note.number_shape, note.user_char, note.before_decoration_letter, note.after_decoration_letter))),
-                        _ => continue,
-                    };
-                    counts[kind] += 1;
-                    let ordinal = counts[kind];
-                    let (label, number, text) = match note {
-                        Some((paragraphs, shape, user, before, after)) => {
-                            let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
-                            // The note's own number is drawn in front of its text; the list shows
-                            // its marker there instead (`1) 각주글`).
-                            let body = numbered_text(paragraphs, "");
-                            let marker = ::rhwp::model::footnote::note_marker_text(ordinal, shape, user, before, after);
-                            let symbol = char::from_u32(u32::from(user)).unwrap_or('\0');
-                            let number = ::rhwp::model::footnote::format_note_number(ordinal, shape, symbol);
-                            (format!("{marker}{body}"), number, body.trim().to_owned())
-                        }
-                        None => {
-                            let number = ordinal.to_string();
-                            let caption = caption.map(|caption| numbered_text(&caption.paragraphs, &number).trim().to_owned()).unwrap_or_default();
-                            let label = if caption.is_empty() { format!("{} {number}", KIND_NAMES[kind]) } else { caption.clone() };
-                            (label, number, caption)
-                        }
-                    };
-                    let id = control_id(item).unwrap_or(0);
-                    kinds[kind].push(Listed {
-                        target: CrossReferenceTarget { kind: kind as u8, target: id.to_string(), label, number, text, at },
-                        place: Some(Place::Control(anchor, control)),
-                        give: None,
-                    });
+            let starts = &body.section_def;
+            for (kind, start) in [(0, starts.table_num), (1, starts.picture_num), (2, starts.equation_num)] {
+                if start > 0 {
+                    counts[kind] = u32::from(start) - 1;
                 }
             }
+            let mut holder = 0;
+            walk(&body.paragraphs, &mut Vec::new(), &mut |path, index, paragraph, control| {
+                let met = holder;
+                holder += 1;
+                let Some(control) = control else {
+                    used.insert(paragraph_id(paragraph));
+                    if !path.is_empty() {
+                        nested.insert((section, path.to_vec(), index), (met, paragraph_id(paragraph)));
+                    }
+                    return;
+                };
+                let item = &paragraph.controls[control];
+                used.extend(control_id(item));
+                // Where it stands in the body: itself, or the body control it is inside.
+                let (anchor, outer) = path.first().map_or((index, control), |step| (step.paragraph, step.control));
+                let anchor = BodyParagraph { section, paragraph: anchor };
+                let at = || TextPosition { paragraph: anchor, byte: body.paragraphs.get(anchor.paragraph).map_or(0, |owner| control_byte(owner, outer)) };
+                let place = if path.is_empty() { Place::Control(anchor, control) } else { Place::Nested { section, holder: met } };
+                let (kind, caption, note) = match item {
+                    Control::Table(table) => (0, table.caption.as_ref(), None),
+                    Control::Picture(picture) => (1, picture.caption.as_ref(), None),
+                    Control::Equation(equation) => (2, equation.caption.as_ref(), None),
+                    Control::Footnote(note) => (3, None, Some((&note.paragraphs, note.number_shape, note.user_char, note.before_decoration_letter, note.after_decoration_letter))),
+                    Control::Endnote(note) => (4, None, Some((&note.paragraphs, note.number_shape, note.user_char, note.before_decoration_letter, note.after_decoration_letter))),
+                    Control::NewNumber(number) => {
+                        if let Some(kind) = counted_kind(number.number_type) {
+                            counts[kind] = u32::from(number.number.saturating_sub(1));
+                        }
+                        return;
+                    }
+                    Control::Bookmark(bookmark) => {
+                        let name = bookmark.name.clone();
+                        kinds[usize::from(BOOKMARK)].push(Listed {
+                            target: CrossReferenceTarget { kind: BOOKMARK, target: name.clone(), label: name.clone(), number: name.clone(), text: name, at: at(), block: false },
+                            place: None,
+                            give: None,
+                        });
+                        return;
+                    }
+                    // A 블록 책갈피 is a field around its text.
+                    Control::Field(field) if field.field_type == FieldType::Bookmark => {
+                        let name = field.ctrl_data_name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| field.command.clone());
+                        let text = paragraph.field_ranges.iter().find(|range| range.control_idx == control).map(|range| {
+                            paragraph.text.chars().skip(range.start_char_idx).take(range.end_char_idx.saturating_sub(range.start_char_idx)).collect()
+                        }).unwrap_or_default();
+                        kinds[usize::from(BOOKMARK)].push(Listed {
+                            target: CrossReferenceTarget { kind: BOOKMARK, target: name.clone(), label: name.clone(), number: name, text, at: at(), block: true },
+                            place: None,
+                            give: None,
+                        });
+                        return;
+                    }
+                    _ => return,
+                };
+                counts[kind] += 1;
+                let ordinal = counts[kind];
+                let (label, number, text) = match note {
+                    Some((paragraphs, shape, user, before, after)) => {
+                        let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
+                        // The note's own number is drawn in front of its text; the list shows
+                        // its marker there instead (`1) 각주글`).
+                        let body = numbered_text(paragraphs, "");
+                        let marker = ::rhwp::model::footnote::note_marker_text(ordinal, shape, user, before, after);
+                        let symbol = char::from_u32(u32::from(user)).unwrap_or('\0');
+                        let number = ::rhwp::model::footnote::format_note_number(ordinal, shape, symbol);
+                        (format!("{marker}{body}"), number, body.trim().to_owned())
+                    }
+                    None => {
+                        let number = ordinal.to_string();
+                        let caption = caption.map(|caption| numbered_text(&caption.paragraphs, &number).trim().to_owned()).unwrap_or_default();
+                        // Without a caption 캡션 내용 shows the row too (`표 2`).
+                        let label = if caption.is_empty() { format!("{} {number}", KIND_NAMES[kind]) } else { caption };
+                        (label.clone(), number, label)
+                    }
+                };
+                let id = control_id(item).unwrap_or(0);
+                kinds[kind].push(Listed {
+                    target: CrossReferenceTarget { kind: kind as u8, target: id.to_string(), label, number, text, at: at(), block: false },
+                    place: Some(place),
+                    give: None,
+                });
+            });
         }
-        // 개요 headings in the body, numbered as they are drawn.
+        // 개요 headings in the body and in table cells, numbered as they are drawn.
         let outline: serde_json::Value = self.core.get_outline_navigation_native().ok()
             .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
         for item in outline["outline"].as_array().map_or(&[][..], Vec::as_slice) {
-            if item.get("cellPath").is_some() || item.get("controlIndex").is_some() {
-                continue;
-            }
             let (Some(section), Some(index)) = (item["section"].as_u64(), item["paragraph"].as_u64()) else { continue };
             let anchor = BodyParagraph { section: section as usize, paragraph: index as usize };
             let Some(paragraph) = super::body_paragraph(&self.core, anchor) else { continue };
@@ -270,22 +488,30 @@ impl EngineDocument {
             if title.is_empty() {
                 continue;
             }
+            // In a cell: the engine names the way down from the body's table.
+            let (place, id, byte) = match item.get("cellPath").and_then(serde_json::Value::as_array) {
+                None if item.get("controlIndex").is_some() => continue,
+                None => (Place::Paragraph(anchor), paragraph_id(paragraph), 0),
+                Some(cells) => {
+                    let mut path = Vec::new();
+                    let mut inner = anchor.paragraph;
+                    for cell in cells {
+                        let field = |name: &str| cell[name].as_u64().map(|value| value as usize);
+                        let (Some(control), Some(story), Some(next)) = (field("controlIndex"), field("cellIndex"), field("cellParaIndex")) else { break };
+                        path.push(Step { paragraph: inner, control, story });
+                        inner = next;
+                    }
+                    let Some(outer) = path.first().map(|step| step.control).filter(|_| path.len() == cells.len()) else { continue };
+                    let Some(&(holder, id)) = nested.get(&(anchor.section, path, inner)) else { continue };
+                    (Place::Nested { section: anchor.section, holder }, id, control_byte(paragraph, outer))
+                }
+            };
             kinds[usize::from(OUTLINE)].push(Listed {
                 target: CrossReferenceTarget {
-                    kind: OUTLINE, target: paragraph_id(paragraph).to_string(), label: format!("{number}{title}"),
-                    number, text: title, at: TextPosition { paragraph: anchor, byte: 0 },
+                    kind: OUTLINE, target: id.to_string(), label: format!("{number}{title}"),
+                    number, text: title, at: TextPosition { paragraph: anchor, byte }, block: false,
                 },
-                place: Some(Place::Paragraph(anchor)),
-                give: None,
-            });
-        }
-        for bookmark in self.body_bookmarks().unwrap_or_default() {
-            kinds[usize::from(BOOKMARK)].push(Listed {
-                target: CrossReferenceTarget {
-                    kind: BOOKMARK, target: bookmark.name.clone(), label: bookmark.name.clone(),
-                    number: bookmark.name.clone(), text: bookmark.name, at: bookmark.position,
-                },
-                place: None,
+                place: Some(place),
                 give: None,
             });
         }
@@ -316,6 +542,82 @@ impl EngineDocument {
         self.listed().into_iter().map(|entry| entry.target).collect()
     }
 
+    /// Whether `content` is one the dialog offers for `target`: 책갈피 내용 only for a 블록
+    /// 책갈피 (Hangul turns it into 책갈피 이름 when a plain 책갈피 is chosen).
+    pub(crate) fn reference_content_fits(&self, kind: u8, content: u8, target: &str) -> bool {
+        kind != BOOKMARK || content != TEXT
+            || self.listed().iter().any(|entry| entry.target.kind == BOOKMARK && entry.target.block && entry.target.target == target)
+    }
+
+    /// What a reference standing at `from` shows for `content` of `target`, one of `targets`
+    /// (Hangul 2024, 12-16): the page it is on, its number (a 책갈피's name), its caption or
+    /// text (a table without a caption its row, a plain 책갈피 `?`), or 위 when it stands
+    /// before the reference and 아래 otherwise. None when nothing listed is named.
+    fn shown_text(&self, targets: &[CrossReferenceTarget], from: TextPosition, kind: u8, content: u8, target: &str) -> Option<String> {
+        let found = targets.iter().find(|item| item.kind == kind && item.target == target)?;
+        let place = |at: TextPosition| (at.paragraph.section, at.paragraph.paragraph, at.byte);
+        Some(match (kind, content) {
+            (_, 0) => self.caret_rect(found.at).map_or(1, |rect| rect.page_index + 1).to_string(),
+            (_, 1) => found.number.clone(),
+            (FOOTNOTE, TEXT) | (_, 3) => (if place(found.at) < place(from) { "위" } else { "아래" }).to_owned(),
+            (BOOKMARK, TEXT) if !found.block => "?".to_owned(),
+            (_, TEXT) => found.text.clone(),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn cross_reference_text(&self, from: TextPosition, kind: u8, content: u8, target: &str) -> Option<String> {
+        contents(kind).contains(&content).then(|| self.shown_text(&self.cross_reference_targets(), from, kind, content, target)).flatten()
+    }
+
+    /// The body's references whose shown text no longer says what their target is: where the
+    /// text of each starts and how long it is, its control and what it should hold.
+    fn stale_references(&self) -> Vec<(TextPosition, usize, usize, ModifyData)> {
+        let mut stale = Vec::new();
+        let mut targets: Option<Vec<CrossReferenceTarget>> = None;
+        for (section, body) in self.core.document().sections.iter().enumerate() {
+            for (index, paragraph) in body.paragraphs.iter().enumerate() {
+                for range in &paragraph.field_ranges {
+                    if !matches!(paragraph.controls.get(range.control_idx), Some(Control::Field(field)) if field.field_type == FieldType::CrossRef) {
+                        continue;
+                    }
+                    let at = BodyParagraph { section, paragraph: index };
+                    let Some(ModifyData::CrossReference { kind, content, target, shown }) = self.modify_data(at, range.control_idx) else { continue };
+                    let from = TextPosition { paragraph: at, byte: scalar_byte(&paragraph.text, range.start_char_idx) };
+                    let targets = targets.get_or_insert_with(|| self.cross_reference_targets());
+                    // A reference to something that is not listed keeps what it shows.
+                    let Some(now) = self.shown_text(targets, from, kind, content, &target) else { continue };
+                    if now != shown && valid(kind, content, &target, &now) {
+                        stale.push((from, shown.len(), range.control_idx, ModifyData::CrossReference { kind, content, target, shown: now }));
+                    }
+                }
+            }
+        }
+        stale
+    }
+
+    /// Whether a body reference shows something its target no longer is.
+    pub(crate) fn cross_references_are_stale(&self) -> bool {
+        !self.stale_references().is_empty()
+    }
+
+    /// Makes every body reference show what its target is now, as Hangul does when it opens,
+    /// saves or prints a document (12-16). Returns each change: where the shown text started
+    /// before any of them, and its length in bytes before and after. A reference that cannot be
+    /// written again (its section is Hangul's own HWP the engine cannot rebuild) stays as it is.
+    pub(crate) fn refresh_cross_references(&mut self) -> Vec<(TextPosition, usize, usize)> {
+        let mut changes = Vec::new();
+        // A reference in front of another in its paragraph moves it, but not its control.
+        for (from, length, control, data) in self.stale_references() {
+            let ModifyData::CrossReference { shown, .. } = &data else { continue };
+            let now = shown.len();
+            if self.set_modify_data(from.paragraph, control, &data) == Ok(true) {
+                changes.push((from, length, now));
+            }
+        }
+        changes
+    }
+
     /// The ID to give for a reference to `target` of `kind`: None when it has one (or is a
     /// 책갈피). A target that is not listed is refused unless it is `unchanged` (what the
     /// reference names already).
@@ -334,7 +636,7 @@ impl EngineDocument {
         &mut self, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
     ) -> Result<TextPosition, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
-        if !valid(kind, content, target, shown) {
+        if !valid(kind, content, target, shown) || !self.reference_content_fits(kind, content, target) {
             return Err(InvalidRange);
         }
         let give = self.reference_target_id(kind, target, false)?;
@@ -396,9 +698,12 @@ impl EngineDocument {
             self.core.set_document(staged);
             let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
                 // Found from its place: a file read again orders the paragraph's controls by
-                // where they stand.
-                let found = candidate.modify_target(at).filter(|found| found.kind == crate::ModifyKind::CrossReference)
-                    .and_then(|found| candidate.modify_data(at.paragraph, found.control));
+                // where they stand. A footnote may stand at the same place, in front of it.
+                let found = super::body_paragraph(&candidate.core, at.paragraph).and_then(|owner| {
+                    owner.field_ranges.iter().filter(|range| range.start_char_idx == char_offset)
+                        .filter_map(|range| candidate.modify_data(at.paragraph, range.control_idx))
+                        .find(|data| *data == wanted)
+                });
                 let listed = kind == BOOKMARK || candidate.cross_reference_targets().iter().any(|item| item.kind == kind && item.target == target);
                 // The paragraph's other fields keep their text. The engine's save can run a new
                 // field into another one (right against its end, or before a field or note of a
@@ -431,6 +736,11 @@ mod tests {
 
     const HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference.hwp");
     const HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference.hwpx");
+    const NESTED_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-nested.hwp");
+    const NESTED_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-nested.hwpx");
+    const ADJACENT_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-adjacent.hwp");
+    const ADJACENT_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-adjacent.hwpx");
+    const STALE_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-stale.hwpx");
 
     fn body(paragraph: usize) -> BodyParagraph {
         BodyParagraph { section: 0, paragraph }
@@ -451,6 +761,17 @@ mod tests {
         (at, found.control, document.modify_data(at, found.control))
     }
 
+    /// The references Hangul put in right after a `[`: the paragraph's text before it, where
+    /// the reference starts and what it holds.
+    fn bracketed(document: &Document) -> Vec<(String, TextPosition, ModifyData)> {
+        (0..).map(body).take_while(|at| document.paragraph_text(*at).is_ok()).filter_map(|at| {
+            let text = document.paragraph_text(at).unwrap();
+            let from = TextPosition { paragraph: at, byte: text.find('[')? + 1 };
+            let found = document.modify_target(from).filter(|found| found.kind == ModifyKind::CrossReference)?;
+            Some((text[..from.byte - 1].trim().to_owned(), from, document.modify_data(at, found.control)?))
+        }).collect()
+    }
+
     fn rows(targets: &[CrossReferenceTarget], kind: u8) -> Vec<(String, String, String)> {
         targets.iter().filter(|item| item.kind == kind).map(|item| (item.label.clone(), item.number.clone(), item.text.clone())).collect()
     }
@@ -468,7 +789,7 @@ mod tests {
         for (label, bytes) in [("hwp", HWP), ("hwpx", HWPX)] {
             let document = open_document(bytes).unwrap();
             let targets = document.cross_reference_targets();
-            assert_eq!(rows(&targets, 0), [row("표 1 표글", "1", "표 1 표글"), row("표 2", "2", "")], "{label}");
+            assert_eq!(rows(&targets, 0), [row("표 1 표글", "1", "표 1 표글"), row("표 2", "2", "표 2")], "{label}");
             assert_eq!(rows(&targets, 1), [row("그림 1 그림글", "1", "그림 1 그림글")], "{label}");
             assert_eq!(rows(&targets, 2), [row("수식 1 수식글", "1", "수식 1 수식글")], "{label}");
             assert_eq!(rows(&targets, 3), [row("1) 각주글", "1", "각주글")], "{label}");
@@ -490,143 +811,254 @@ mod tests {
                     assert!(target.starts_with('#') && target != "#0", "{label} {target}");
                 }
             }
+            // What each shows is what Jueony works out for it.
+            assert!(!document.cross_references_are_stale(), "{label}");
         }
     }
 
-    /// 상호 참조 고치기 changes a reference to another kind, content and target in place, as one
-    /// edit; the file keeps it, and the heading keeps the ID Hangul gave it.
+    /// Hangul 2024's own file (12-16): a captioned table whose first cell holds a heading 칸제목,
+    /// a bookmark 칸갈피, a footnote 칸각주 and a table captioned 속표글; a 글상자 holding 상자제목,
+    /// 상자갈피, 상자각주 and a table captioned 상자표글; a 블록 책갈피 덩이 over 블록 and a
+    /// bookmark 갈피1; a table 둘째표글; 새 번호 7 and a table 셋째표글; 새 번호 5 and a footnote
+    /// 둘째각주. Hangul put in a reference with every 참조 내용 to each (`T0-0 [1]` …).
     #[test]
-    fn modify_changes_a_reference_to_any_kind_and_keeps_it_through_saving() {
-        let mut document = open_document(HWPX).unwrap();
-        let targets = document.cross_reference_targets();
-        let target = |kind: u8, index: usize| targets.iter().filter(|item| item.kind == kind).nth(index).unwrap().target.clone();
-        let wanted = [
-            ("참조표 ", ModifyData::CrossReference { kind: 5, content: 1, target: target(5, 0), shown: "1.".into() }, "참조표 1. 끝"),
-            ("참조각주 ", ModifyData::CrossReference { kind: 4, content: 0, target: target(4, 0), shown: "1".into() }, "참조각주 1 끝"),
-            ("참조책갈피 ", ModifyData::CrossReference { kind: 0, content: 2, target: target(0, 1), shown: "표 2".into() }, "참조책갈피 표 2 끝"),
-            ("참조개요 ", ModifyData::CrossReference { kind: 3, content: 2, target: target(3, 0), shown: "위".into() }, "참조개요 위 끝"),
-            ("참조그림 ", ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into() }, "참조그림 갈피1 끝"),
-        ];
-        let mut places = Vec::new();
-        for (start, data, text) in &wanted {
-            let (at, control, _) = reference(&document, start);
-            assert!(document.set_modify_data(at, control, data).unwrap(), "{start}");
-            assert!(!document.set_modify_data(at, control, data).unwrap(), "{start}: the same again");
-            assert_eq!(document.paragraph_text(at).unwrap(), *text);
-            assert_eq!(document.modify_data(at, control).as_ref(), Some(data), "{start}");
-            places.push((at, control));
-        }
-        // Hangul's HWPX references carry parameters HWP cannot hold, so the file stays HWPX.
-        for format in [DocumentFormat::Hwpx] {
-            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
-            let listed = reopened.cross_reference_targets();
-            for ((at, control), (start, data, text)) in places.iter().zip(&wanted) {
-                assert_eq!(reopened.paragraph_text(*at).unwrap(), *text, "{format:?}");
-                let read = reopened.modify_data(*at, *control);
-                assert_eq!(read.as_ref(), Some(data), "{format:?} {start}");
-                let Some(ModifyData::CrossReference { kind, target, .. }) = read else { unreachable!() };
-                assert!(listed.iter().any(|item| item.kind == kind && item.target == target), "{format:?} {start}: {target}");
+    fn targets_in_cells_and_text_boxes_count_on_and_follow_new_numbers_as_hangul_lists_them() {
+        for (label, bytes) in [("hwp", NESTED_HWP), ("hwpx", NESTED_HWPX)] {
+            let document = open_document(bytes).unwrap();
+            let targets = document.cross_reference_targets();
+            assert_eq!(rows(&targets, 0), [
+                row("표 1 표글", "1", "표 1 표글"), row("표 2 속표글", "2", "표 2 속표글"), row("표 3 상자표글", "3", "표 3 상자표글"),
+                row("표 4 둘째표글", "4", "표 4 둘째표글"), row("표 7 셋째표글", "7", "표 7 셋째표글"),
+            ], "{label}");
+            assert_eq!(rows(&targets, 3), [row("1) 칸각주", "1", "칸각주"), row("2) 상자각주", "2", "상자각주"), row("5) 둘째각주", "5", "둘째각주")], "{label}");
+            // The engine numbers the headings of the body and of table cells; Hangul also lists
+            // the 글상자's as `3.상자제목`.
+            assert_eq!(rows(&targets, 5), [row("1.첫 제목", "1.", "첫 제목"), row("2.칸제목", "2.", "칸제목")], "{label}");
+            let marks: Vec<(&str, &str, bool)> = targets.iter().filter(|item| item.kind == 6)
+                .map(|item| (item.target.as_str(), item.text.as_str(), item.block)).collect();
+            assert_eq!(marks, [("칸갈피", "칸갈피", false), ("상자갈피", "상자갈피", false), ("덩이", "블록", true), ("갈피1", "갈피1", false)], "{label}");
+            // Every reference names a listed target and shows what Jueony works out for it:
+            // the page, the number, the caption or text (`?` for a plain 책갈피's 내용) and 위.
+            let mut checked = 0;
+            for (name, from, data) in bracketed(&document) {
+                let ModifyData::CrossReference { kind, content, target, shown } = data else { unreachable!() };
+                if name.starts_with("O2-") {
+                    continue;
+                }
+                assert!(targets.iter().any(|item| item.kind == kind && item.target == target), "{label} {name}: {target}");
+                assert_eq!(document.cross_reference_text(from, kind, content, &target), Some(shown), "{label} {name}");
+                checked += 1;
             }
+            assert_eq!(checked, 5 * 4 + 3 * 3 + 2 * 4 + 4 * 4, "{label}");
+            assert!(!document.cross_references_are_stale(), "{label}");
         }
     }
 
-    /// Every listed target, each reference after its own letter so none runs into another.
+    /// A reference to a table in a cell, to a heading in a cell and to a 블록 책갈피's text goes
+    /// in and survives saving; 책갈피 내용 is refused for a plain 책갈피, in 넣기 and in 고치기.
     #[test]
-    fn a_reference_goes_in_for_every_kind_and_survives_saving() {
-        let mut document = open_document(HWPX).unwrap();
+    fn a_reference_goes_in_to_a_target_in_a_cell_and_to_a_block_bookmark_s_text() {
+        let mut document = open_document(NESTED_HWPX).unwrap();
         let end = find(&document, "끝 문단");
-        let letters = "abcdefgh";
         let start = "끝 문단".len();
-        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: end, bytes: start..start }, replacement: letters }).unwrap();
         let targets = document.cross_reference_targets();
-        assert_eq!(targets.len(), letters.len());
-        let mut put = Vec::new();
+        let named = |label: &str| targets.iter().find(|item| item.label == label).unwrap_or_else(|| panic!("{label}")).target.clone();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: end, bytes: start..start }, replacement: "abc" }).unwrap();
         // From the last letter back, so the places before it stay.
-        for (index, item) in targets.iter().enumerate().rev() {
-            let at = TextPosition { paragraph: end, byte: start + index + 1 };
-            let content = *super::contents(item.kind).last().unwrap();
-            let shown = format!("[{}]", item.number);
-            let after = document.insert_cross_reference(at, item.kind, content, &item.target, &shown).unwrap();
-            assert_eq!(after.byte, at.byte + shown.len());
-            put.push((letters.as_bytes()[index] as char, ModifyData::CrossReference { kind: item.kind, content, target: item.target.clone(), shown }));
+        let wanted = [
+            (3, ModifyData::CrossReference { kind: 6, content: 2, target: "덩이".into(), shown: "블록".into() }),
+            (2, ModifyData::CrossReference { kind: 5, content: 1, target: named("2.칸제목"), shown: "2.".into() }),
+            (1, ModifyData::CrossReference { kind: 0, content: 2, target: named("표 2 속표글"), shown: "표 2 속표글".into() }),
+        ];
+        for (offset, data) in &wanted {
+            let ModifyData::CrossReference { kind, content, target, shown } = data else { unreachable!() };
+            let at = TextPosition { paragraph: end, byte: start + offset };
+            assert_eq!(document.cross_reference_text(at, *kind, *content, target).as_ref(), Some(shown));
+            document.insert_cross_reference(at, *kind, *content, target, shown).unwrap();
         }
-        let text = "끝 문단a[1]b[2]c[1]d[1]e[1]f[1]g[1.]h[갈피1]";
+        let text = "끝 문단a표 2 속표글b2.c블록";
         assert_eq!(document.paragraph_text(end).unwrap(), text);
+        let at = TextPosition { paragraph: end, byte: start };
+        assert_eq!(document.insert_cross_reference(at, 6, 2, "갈피1", "?"), Err(EditDocumentError::InvalidRange));
+        let first = document.modify_target(TextPosition { paragraph: end, byte: start + 1 }).unwrap();
+        let plain = ModifyData::CrossReference { kind: 6, content: 2, target: "갈피1".into(), shown: "?".into() };
+        assert_eq!(document.set_modify_data(end, first.control, &plain), Err(EditDocumentError::InvalidRange));
+        assert_eq!(document.paragraph_text(end).unwrap(), text);
+        assert!(!document.cross_references_are_stale());
         let reopened = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
-        for read in [&document, &reopened] {
-            assert_eq!(read.paragraph_text(end).unwrap(), text);
-            for (letter, data) in &put {
-                let at = TextPosition { paragraph: end, byte: text.find(*letter).unwrap() + 1 };
-                let found = read.modify_target(at).unwrap();
-                assert_eq!(found.kind, ModifyKind::CrossReference, "{letter}");
-                assert_eq!(read.modify_data(end, found.control).as_ref(), Some(data), "{letter}");
-            }
+        assert_eq!(reopened.paragraph_text(end).unwrap(), text);
+        let listed = reopened.cross_reference_targets();
+        for ((_, data), letter) in wanted.iter().zip(["c", "b", "a"]) {
+            let at = TextPosition { paragraph: end, byte: text.find(letter).unwrap() + 1 };
+            let found = reopened.modify_target(at).unwrap();
+            assert_eq!(reopened.modify_data(end, found.control).as_ref(), Some(data), "{letter}");
+            let ModifyData::CrossReference { kind, target, .. } = data else { unreachable!() };
+            assert!(listed.iter().any(|item| item.kind == *kind && item.target == *target), "{letter}");
         }
+        assert!(!reopened.cross_references_are_stale());
     }
 
-    /// A heading or note Jueony made has no ID: the reference gives it one in the same edit,
-    /// and an HWP or HWPX save keeps it, so the reference still names it.
+    /// A target in a cell without an ID gets one where the walk met it, and nothing else does.
     #[test]
-    fn a_target_without_an_id_gets_one_that_survives_both_formats() {
+    fn a_target_in_a_cell_takes_the_id_it_is_given() {
+        use ::rhwp::model::control::Control;
+        let document = open_document(NESTED_HWPX).unwrap();
+        let listed = document.inner.listed();
+        let place = |label: &str| listed.iter().find(|entry| entry.target.label == label).and_then(|entry| entry.place).unwrap();
+        let (table, heading) = (place("표 2 속표글"), place("2.칸제목"));
+        assert!(matches!(table, super::Place::Nested { .. }) && matches!(heading, super::Place::Nested { .. }), "{table:?} {heading:?}");
+        let mut model = document.inner.core.document().clone();
+        super::give_id(&mut model, table, 4242).unwrap();
+        super::give_id(&mut model, heading, 777).unwrap();
+        let (mut tables, mut headings) = (Vec::new(), Vec::new());
+        for section in &model.sections {
+            super::walk(&section.paragraphs, &mut Vec::new(), &mut |path, _, paragraph, control| match control {
+                Some(control) => {
+                    if let Control::Table(table) = &paragraph.controls[control] {
+                        tables.push(table.common.instance_id);
+                    }
+                }
+                None if !path.is_empty() && paragraph.text.contains("칸제목") => headings.push(super::paragraph_id(paragraph)),
+                None => {}
+            });
+        }
+        assert_eq!(tables.len(), 5);
+        assert_eq!((tables[1], tables.iter().filter(|id| **id == 4242).count()), (4242, 1));
+        assert_eq!(headings, [777]);
+    }
+
+    /// The shown text follows the target (Hangul 2024, 12-16): a file whose heading was changed
+    /// outside Hangul, a heading that gets more text and another heading before it, and 새 번호
+    /// before a table.
+    #[test]
+    fn references_show_what_their_targets_are_after_a_refresh() {
+        // Hangul's file; its heading 첫 제목 was then made 바꾼 첫 제목 in the XML.
+        let mut stale = open_document(STALE_HWPX).unwrap();
+        let at = find(&stale, "RO2 [");
+        assert_eq!(stale.paragraph_text(at).unwrap(), "RO2 [첫 제목]");
+        assert!(stale.cross_references_are_stale());
+        let start = TextPosition { paragraph: at, byte: "RO2 [".len() };
+        assert_eq!(stale.refresh_cross_references(), [(start, "첫 제목".len(), "바꾼 첫 제목".len())]);
+        assert_eq!(stale.paragraph_text(at).unwrap(), "RO2 [바꾼 첫 제목]");
+        assert!(!stale.cross_references_are_stale());
+        assert_eq!(stale.refresh_cross_references(), []);
+        let reopened = open_document(&stale.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        assert_eq!(reopened.paragraph_text(at).unwrap(), "RO2 [바꾼 첫 제목]");
+        assert!(!reopened.cross_references_are_stale());
+
+        // A document Jueony made: 앞, a heading 제목 and references to its number and its text.
         let mut made = new_document(NewDocument::default()).unwrap();
-        made.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "제목 본문 셋째 넷째" }).unwrap();
-        for split in ["제목 본문 셋째", "제목 본문", "제목"] {
+        made.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "앞제목 번호 내용" }).unwrap();
+        for split in ["앞제목 번호", "앞제목", "앞"] {
             made.apply(DocumentEdit::SplitParagraph { at: TextPosition { paragraph: body(0), byte: split.len() } }).unwrap();
         }
+        made.set_body_paragraph_outline(body(1), Some(0)).unwrap();
+        let heading = made.cross_reference_targets().into_iter().find(|item| item.kind == 5).unwrap();
+        made.insert_cross_reference(TextPosition { paragraph: body(2), byte: 1 }, 5, 1, &heading.target, "1.").unwrap();
+        made.insert_cross_reference(TextPosition { paragraph: body(3), byte: 1 }, 5, 2, &heading.target, "제목").unwrap();
+        assert!(!made.cross_references_are_stale());
+        made.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(1), bytes: 0..0 }, replacement: "새 " }).unwrap();
         made.set_body_paragraph_outline(body(0), Some(0)).unwrap();
-        made.add_body_note(TextPosition { paragraph: body(1), byte: " 본문".len() }, crate::BodyNoteKind::Footnote).unwrap();
-        // Saved and opened again, as a file Jueony wrote.
-        let mut document = open_document(&made.encode(DocumentFormat::Hwp).unwrap()).unwrap();
-        let targets = document.cross_reference_targets();
-        let heading = targets.iter().find(|item| item.kind == 5).expect("the heading").clone();
-        assert_eq!((heading.label.as_str(), heading.number.as_str(), heading.text.as_str()), ("1.제목", "1.", "제목"));
-        let note = targets.iter().find(|item| item.kind == 3).expect("the footnote").clone();
-        let wanted = [
-            (body(2), ModifyData::CrossReference { kind: 3, content: 1, target: note.target.clone(), shown: "1".into() }, " 1셋째"),
-            (body(3), ModifyData::CrossReference { kind: 5, content: 2, target: heading.target.clone(), shown: "제목".into() }, " 제목넷째"),
-        ];
-        for (paragraph, data, text) in &wanted {
-            let ModifyData::CrossReference { kind, content, target, shown } = data else { unreachable!() };
-            document.insert_cross_reference(TextPosition { paragraph: *paragraph, byte: 1 }, *kind, *content, target, shown).unwrap();
-            assert_eq!(document.paragraph_text(*paragraph).unwrap(), *text);
-        }
-        let named = |list: &[CrossReferenceTarget]| list.iter().map(|item| (item.kind, item.target.clone())).collect::<Vec<_>>();
-        assert_eq!(named(&document.cross_reference_targets()), named(&targets), "the IDs they were listed with");
+        assert!(made.cross_references_are_stale());
+        assert_eq!(made.refresh_cross_references().len(), 2);
+        assert_eq!((made.paragraph_text(body(2)).unwrap(), made.paragraph_text(body(3)).unwrap()), (" 2.번호", " 새 제목내용"));
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
-            assert_eq!(named(&reopened.cross_reference_targets()), named(&targets), "{format:?}");
-            for (paragraph, data, text) in &wanted {
-                assert_eq!(reopened.paragraph_text(*paragraph).unwrap(), *text, "{format:?}");
-                let found = reopened.modify_target(TextPosition { paragraph: *paragraph, byte: 1 }).unwrap();
-                assert_eq!(reopened.modify_data(*paragraph, found.control).as_ref(), Some(data), "{format:?}");
+            let reopened = open_document(&made.encode(format).unwrap()).unwrap();
+            assert_eq!((reopened.paragraph_text(body(2)).unwrap(), reopened.paragraph_text(body(3)).unwrap()), (" 2.번호", " 새 제목내용"), "{format:?}");
+            assert!(!reopened.cross_references_are_stale(), "{format:?}");
+        }
+
+        // 새 번호 7 in front of Hangul's first table: its number and caption follow.
+        let mut document = open_document(HWPX).unwrap();
+        let table = find(&document, "표 ");
+        document.apply(DocumentEdit::InsertNewNumber { at: TextPosition { paragraph: table, byte: 0 }, kind: 4, start: 7 }).unwrap();
+        assert_eq!(rows(&document.cross_reference_targets(), 0), [row("표 7 표글", "7", "표 7 표글"), row("표 8", "8", "표 8")]);
+        assert_eq!(document.refresh_cross_references().len(), 1);
+        let reference = find(&document, "참조표 ");
+        assert_eq!(document.paragraph_text(reference).unwrap(), "참조표 표 7 표글 끝");
+    }
+
+    /// Hangul 2024 keeps references side by side and one put in before another (12-16, fixture
+    /// `hangul-cross-reference-adjacent`: `AD [표 1 표글갈피13]`, `BF [1] 가운데 갈피1 끝` and a
+    /// footnote). Jueony puts one in right before a field, right after it, at the start of its
+    /// paragraph and after a footnote at the paragraph's end; the fields and the footnote stay
+    /// what and where they were through saving.
+    #[test]
+    fn a_reference_goes_in_beside_another_field_and_around_a_footnote() {
+        for (label, bytes, format) in [
+            ("hwp", HWP, DocumentFormat::Hwp), ("hwpx", HWPX, DocumentFormat::Hwpx),
+            ("adjacent hwp", ADJACENT_HWP, DocumentFormat::Hwp), ("adjacent hwpx", ADJACENT_HWPX, DocumentFormat::Hwpx),
+        ] {
+            // As a file Jueony wrote, which it can write again in that format.
+            let saved = open_document(bytes).unwrap().encode(format).unwrap();
+            let original = open_document(&saved).unwrap();
+            let table = original.cross_reference_targets().into_iter().find(|item| item.kind == 0).unwrap();
+            let notes = |document: &Document| document.cross_reference_targets().into_iter().filter(|item| item.kind == 3)
+                .map(|item| (item.label, item.at.paragraph)).collect::<Vec<_>>();
+            for start in ["참조표 ", "참조각주 ", "각주 ", "AD [", "BF ["] {
+                let Some(at) = (0..).map(body).take_while(|at| original.paragraph_text(*at).is_ok())
+                    .find(|at| original.paragraph_text(*at).unwrap().starts_with(start)) else { continue };
+                let text = original.paragraph_text(at).unwrap().to_owned();
+                // The start, right before what follows the label, the end, and right after each field.
+                let mut places = vec![0, start.len(), text.len()];
+                let fields: Vec<(usize, ModifyData)> = (0..=text.len()).filter(|byte| text.is_char_boundary(*byte)).filter_map(|byte| {
+                    let found = original.modify_target(TextPosition { paragraph: at, byte })?;
+                    (found.kind == ModifyKind::CrossReference && found.at.byte == byte).then(|| (byte, original.modify_data(at, found.control).unwrap()))
+                }).collect();
+                for (byte, data) in &fields {
+                    let ModifyData::CrossReference { shown, .. } = data else { unreachable!() };
+                    places.extend([*byte, byte + shown.len()]);
+                }
+                places.sort_unstable();
+                places.dedup();
+                for byte in places {
+                    let mut document = open_document(&saved).unwrap();
+                    let put = TextPosition { paragraph: at, byte };
+                    let result = document.insert_cross_reference(put, 0, 1, &table.target, "N");
+                    assert_eq!(result, Ok(TextPosition { paragraph: at, byte: byte + 1 }), "{label} {text:?} at {byte}");
+                    let wanted = format!("{}N{}", &text[..byte], &text[byte..]);
+                    let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                    for read in [&document, &reopened] {
+                        assert_eq!(read.paragraph_text(at).unwrap(), wanted, "{label} at {byte}");
+                        let new = ModifyData::CrossReference { kind: 0, content: 1, target: table.target.clone(), shown: "N".into() };
+                        assert!((0..32).any(|control| read.modify_data(at, control).as_ref() == Some(&new)), "{label} {text:?} at {byte}");
+                        // The fields that were there hold what they held, one byte on when after it.
+                        for (was, data) in &fields {
+                            let now = if *was >= byte { was + 1 } else { *was };
+                            let found = read.modify_target(TextPosition { paragraph: at, byte: now }).unwrap();
+                            assert_eq!(read.modify_data(at, found.control).as_ref(), Some(data), "{label} {text:?} at {byte}: the field at {was}");
+                        }
+                        assert_eq!(notes(read), notes(&original), "{label} {text:?} at {byte}");
+                    }
+                }
             }
         }
     }
 
+    /// A reference between two others follows its target without touching its neighbours.
     #[test]
-    fn what_hangul_cannot_write_is_refused_and_leaves_the_document() {
-        let mut document = open_document(HWPX).unwrap();
-        let before = document.encode(DocumentFormat::Hwpx).unwrap();
-        let (at, control, _) = reference(&document, "참조표 ");
-        let table = document.cross_reference_targets()[0].target.clone();
-        let picture = document.cross_reference_targets().iter().find(|item| item.kind == 1).unwrap().target.clone();
-        for data in [
-            // A 미주 has no 내용, a 책갈피 no 2, and there are seven kinds.
-            ModifyData::CrossReference { kind: 4, content: 2, target: table.clone(), shown: "1".into() },
-            ModifyData::CrossReference { kind: 6, content: 2, target: "갈피1".into(), shown: "1".into() },
-            ModifyData::CrossReference { kind: 7, content: 0, target: table.clone(), shown: "1".into() },
-            // A table's ID named as a picture, and IDs that name nothing.
-            ModifyData::CrossReference { kind: 1, content: 0, target: table.clone(), shown: "1".into() },
-            ModifyData::CrossReference { kind: 0, content: 0, target: picture, shown: "1".into() },
-            ModifyData::CrossReference { kind: 0, content: 0, target: "#12".into(), shown: "1".into() },
-            ModifyData::CrossReference { kind: 0, content: 0, target: "#x1".into(), shown: "1".into() },
-            ModifyData::CrossReference { kind: 0, content: 0, target: table.clone(), shown: "두\n줄".into() },
-        ] {
-            assert!(document.set_modify_data(at, control, &data).is_err(), "{data:?}");
-            let ModifyData::CrossReference { kind, content, target, shown } = &data else { unreachable!() };
-            let end = TextPosition { paragraph: at, byte: document.paragraph_text(at).unwrap().len() };
-            assert_eq!(document.insert_cross_reference(end, *kind, *content, target, shown), Err(EditDocumentError::InvalidRange), "{data:?}");
+    fn a_refresh_changes_a_reference_between_two_others_alone() {
+        let mut document = open_document(ADJACENT_HWPX).unwrap();
+        let at = find(&document, "AD [");
+        assert_eq!(document.paragraph_text(at).unwrap(), "AD [표 1 표글갈피13]");
+        let middle = TextPosition { paragraph: at, byte: "AD [표 1 표글".len() };
+        let found = document.modify_target(middle).unwrap();
+        let Some(ModifyData::CrossReference { kind, target, .. }) = document.modify_data(at, found.control) else { panic!() };
+        let longer = ModifyData::CrossReference { kind, content: 0, target, shown: "12".into() };
+        assert!(document.set_modify_data(at, found.control, &longer).unwrap());
+        assert_eq!(document.paragraph_text(at).unwrap(), "AD [표 1 표글123]");
+        let reopened = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        for read in [&document, &reopened] {
+            let shown: Vec<String> = ["AD [", "AD [표 1 표글", "AD [표 1 표글12"].iter().map(|before| {
+                let found = read.modify_target(TextPosition { paragraph: at, byte: before.len() }).unwrap();
+                let Some(ModifyData::CrossReference { shown, .. }) = read.modify_data(at, found.control) else { panic!("{before}") };
+                shown
+            }).collect();
+            assert_eq!(shown, ["표 1 표글", "12", "3"]);
         }
-        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), before);
+        // What Hangul stored is what Jueony works out, so opening changes nothing.
+        for bytes in [ADJACENT_HWP, ADJACENT_HWPX] {
+            assert!(!open_document(bytes).unwrap().cross_references_are_stale());
+        }
     }
 }

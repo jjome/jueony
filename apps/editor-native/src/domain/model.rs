@@ -203,8 +203,10 @@ pub struct CrossReferenceTarget {
     pub number: String,
     /// What 내용 shows.
     pub text: String,
-    /// Where it sits in the body.
+    /// Where it sits in the body (the body's table, 글상자 or note it is inside).
     pub at: TextPosition,
+    /// A 블록 책갈피: listed apart, and the only target with 책갈피 내용.
+    pub block: bool,
 }
 
 /// 필드 입력 (Ctrl+K,E): the field one of its tabs puts in. `shown` is the text the field shows.

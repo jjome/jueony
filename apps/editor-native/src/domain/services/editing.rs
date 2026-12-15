@@ -797,7 +797,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.create_from(id, self.engine.create()?)
     }
 
-    pub(crate) fn create_from(&self, id: DocumentId, document: E::Document) -> Result<EngineDocument<E>, DocumentError> {
+    pub(crate) fn create_from(&self, id: DocumentId, mut document: E::Document) -> Result<EngineDocument<E>, DocumentError> {
+        // 한글 2024 (12-16): a document opens with its 상호 참조 showing what their targets are
+        // now, and is not counted as changed for it.
+        self.engine.refresh_cross_references(&mut document);
         Ok(OpenDocument {
             document,
             version: DocumentVersion::initial(id),
@@ -815,16 +818,7 @@ impl<E: DocumentEngine> Editing<E> {
         id: DocumentId,
         bytes: &[u8],
     ) -> Result<EngineDocument<E>, DocumentError> {
-        Ok(OpenDocument {
-            document: self.engine.open(bytes)?,
-            version: DocumentVersion::initial(id),
-            history: History::new(),
-            text_changes: std::collections::VecDeque::new(),
-            #[cfg(windows)]
-            content_read_only: false,
-            #[cfg(windows)]
-            edit_policy: None,
-        })
+        self.create_from(id, self.engine.open(bytes)?)
     }
 
     pub(crate) fn paragraph<'a>(
@@ -1181,6 +1175,21 @@ impl<E: DocumentEngine> Editing<E> {
         }
         let (version, caret) = self.record_change(document, |engine, document| engine.insert_cross_reference(document, at, kind, content, target, shown))?;
         Ok(EditReceipt { version, caret })
+    }
+
+    /// 한글 2024 (12-16): saving and printing make every 상호 참조 show what its target is now.
+    /// The version stays when none changed; otherwise they change as one undo step.
+    pub(crate) fn refresh_cross_references(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+    ) -> Result<(DocumentVersion, Vec<(TextPosition, usize, usize)>), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changes = engine.refresh_cross_references(document);
+            let changed = !changes.is_empty();
+            Ok((changes, changed))
+        })
     }
 
     pub(crate) fn mark_contents(

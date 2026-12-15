@@ -3506,7 +3506,12 @@ impl DocumentEngine for RhwpWrap {
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {
         document.cross_reference_targets().into_iter().map(|item| crate::CrossReferenceTarget {
             kind: item.kind, target: item.target, label: item.label, number: item.number, text: item.text, at: app_position(item.at),
+            block: item.block,
         }).collect()
+    }
+
+    fn refresh_cross_references(&self, document: &mut Document) -> Vec<(TextPosition, usize, usize)> {
+        document.refresh_cross_references().into_iter().map(|(at, before, after)| (app_position(at), before, after)).collect()
     }
 
     fn insert_cross_reference(

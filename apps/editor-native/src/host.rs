@@ -1638,6 +1638,13 @@ impl Host {
         Ok(self.engine().cross_reference_targets(self.current_document(version)?.engine_document()))
     }
 
+    pub(crate) fn refresh_cross_references(
+        &mut self, version: DocumentVersion,
+    ) -> Result<(DocumentVersion, Vec<(TextPosition, usize, usize)>), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.refresh_cross_references(doc, version)
+    }
+
     pub(crate) fn insert_cross_reference(
         &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
     ) -> Result<EditReceipt, DocumentError> {

@@ -383,7 +383,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         &[M::AddEndnote, M::EditEndnote, M::ViewBodyEndnote, M::ViewDirectCellEndnote, M::PreviousEndnote, M::NextEndnote],
         "Ctrl+N,E", C::BodyText, V::Full, ""),
     mapped(87, A::Insert, "각주·미주 모양", "", X::Document, &[M::NoteShape], "입력 > 주석 > 각주/미주 모양", C::Editable, V::Partial,
-        "주석 모양 창(각주 모양·미주 모양 탭)에서 번호 모양·장식 문자·시작 번호·번호 매기기·구분선·여백·내용 번호 크기·위치를 바꿔 저장한다. 쪽마다 새로 시작은 구역 안에서 차례로 매기고, 단 각주 위치·각주 세로 위치·작게는 저장만 한다. 적용 범위 새 구역으로는 캐럿에서 구역을 나누고 새 구역에 두 탭의 모양을 쓴다. 대화 상자 설정은 없다."),
+        "주석 모양 창(각주 모양·미주 모양 탭)에서 번호 모양·장식 문자·시작 번호·번호 매기기·구분선·여백·내용 번호 크기·위치를 바꿔 저장한다. 쪽마다 새로 시작은 구역 안에서 차례로 매기고, 단 각주 위치·각주 세로 위치·작게는 저장만 한다. 적용 범위 새 구역으로는 캐럿에서 구역을 나누고 새 구역에 두 탭의 모양을 쓴다. 대화 상자 설정은 구성에서 두 탭의 값을 이름으로 저장해 두고 목록에서 골라 채운다."),
     mapped(88, A::Insert, "날짜·시간·파일명", "", X::Document, &[M::InsertCalendarStampNow, M::InsertCalendarCode, M::InsertCalendarStamp], "Ctrl+K,D / Ctrl+K,C / Ctrl+K,F", C::BodyText, V::Partial,
         "날짜·시간 문자열만 넣는다."),
     mapped(89, A::Insert, "덧말", "", X::Document, &[M::EditRuby, M::RemoveRuby], "입력 > 덧말 넣기 / 빠른 메뉴 / 편집 > 고치기 / 두 번 누르기", C::BodyText, V::Partial,

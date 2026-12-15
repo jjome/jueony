@@ -20,6 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::dialog_presets as presets;
 use crate::hangul_chrome::icons::Icon;
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 use crate::preview::{ParagraphShape, ParagraphShapeTarget};
@@ -818,12 +819,126 @@ fn show_tab(window: HWND, tab: usize) {
     hd::set_active_tab(window, tab);
 }
 
+/// The name 대화 상자 설정 keeps this dialog's saved sets under.
+const PRESETS: &str = "paragraph-shape";
+
+/// What 대화 상자 설정 saves of the dialog: the 기본 and 확장 tabs' shape. 탭 설정 and 테두리/배경
+/// belong to the paragraph and are not saved.
+pub(crate) fn preset_values(shape: &ParagraphShape) -> presets::Values {
+    let mut values = presets::Values::new();
+    presets::put(&mut values, "alignment", ALIGNMENTS.iter().position(|(alignment, _)| *alignment == shape.alignment).unwrap_or(0));
+    presets::put(&mut values, "margin_left", shape.geometry.margin_left);
+    presets::put(&mut values, "margin_right", shape.geometry.margin_right);
+    presets::put(&mut values, "indent", shape.geometry.indent);
+    presets::put(&mut values, "spacing_before", shape.geometry.spacing_before);
+    presets::put(&mut values, "spacing_after", shape.geometry.spacing_after);
+    presets::put(&mut values, "line_spacing", shape.line_spacing);
+    if let Some(breaking) = shape.breaking {
+        presets::put(&mut values, "korean_by_word", breaking.korean_by_word);
+        presets::put(&mut values, "english", breaking.english);
+        presets::put(&mut values, "minimum_space", breaking.minimum_space);
+        presets::put(&mut values, "grid", breaking.grid);
+    }
+    if let Some(options) = shape.options {
+        for (name, on) in OPTION_NAMES.into_iter().zip(option_flags(&options)) {
+            presets::put(&mut values, name, on);
+        }
+        presets::put(&mut values, "vertical_align", options.vertical_align);
+    }
+    values
+}
+
+/// The 확장 checkboxes' names in a saved set, in `OPTION_CHECKS` order.
+const OPTION_NAMES: [&str; 8] = [
+    "widow_orphan", "keep_with_next", "keep_lines", "page_break_before", "single_line", "auto_space_korean_english",
+    "auto_space_korean_number", "font_line_height",
+];
+
+/// The shape a saved set gives the dialog, over the shape it shows `now`. A value the set
+/// lacks or the dialog's fields would refuse, and the 줄 나눔 기준 and 확장 parts where this
+/// paragraph's cannot be changed, keep what the dialog has; 문단 종류 is never changed.
+pub(crate) fn preset_shape(values: &presets::Values, now: &ParagraphShape) -> ParagraphShape {
+    // The fields take 0 to 1000 pt, 200 units each.
+    let length = |key: &str, now: i32| presets::parsed::<i32>(values, key).filter(|units| (0..=200_000).contains(units)).unwrap_or(now);
+    let flag = |key: &str, now: bool| presets::parsed::<bool>(values, key).unwrap_or(now);
+    let mut shape = *now;
+    shape.alignment = presets::parsed::<usize>(values, "alignment").and_then(|index| ALIGNMENTS.get(index)).map_or(now.alignment, |(alignment, _)| *alignment);
+    shape.geometry.margin_left = length("margin_left", now.geometry.margin_left);
+    shape.geometry.margin_right = length("margin_right", now.geometry.margin_right);
+    shape.geometry.indent = presets::parsed::<i32>(values, "indent").filter(|units| (-200_000..=200_000).contains(units)).unwrap_or(now.geometry.indent);
+    shape.geometry.spacing_before = length("spacing_before", now.geometry.spacing_before);
+    shape.geometry.spacing_after = length("spacing_after", now.geometry.spacing_after);
+    shape.line_spacing = presets::parsed::<i32>(values, "line_spacing").filter(|percent| (50..=500).contains(percent)).unwrap_or(now.line_spacing);
+    if let Some(breaking) = shape.breaking.as_mut() {
+        breaking.korean_by_word = flag("korean_by_word", breaking.korean_by_word);
+        breaking.english = presets::parsed::<u8>(values, "english").filter(|unit| *unit <= 2).unwrap_or(breaking.english);
+        breaking.minimum_space = presets::parsed::<u8>(values, "minimum_space").filter(|space| (25..=100).contains(space)).unwrap_or(breaking.minimum_space);
+        breaking.grid = flag("grid", breaking.grid);
+    }
+    if let Some(options) = shape.options.as_mut() {
+        let [widow_orphan, keep_with_next, keep_lines, page_break_before, single_line, english, number, font_line_height] = option_flags(options);
+        options.widow_orphan = flag(OPTION_NAMES[0], widow_orphan);
+        options.keep_with_next = flag(OPTION_NAMES[1], keep_with_next);
+        options.keep_lines = flag(OPTION_NAMES[2], keep_lines);
+        options.page_break_before = flag(OPTION_NAMES[3], page_break_before);
+        options.single_line = flag(OPTION_NAMES[4], single_line);
+        options.auto_space_korean_english = flag(OPTION_NAMES[5], english);
+        options.auto_space_korean_number = flag(OPTION_NAMES[6], number);
+        options.font_line_height = flag(OPTION_NAMES[7], font_line_height);
+        options.vertical_align = presets::parsed::<u8>(values, "vertical_align").filter(|align| *align <= 3).unwrap_or(options.vertical_align);
+    }
+    shape
+}
+
+fn select(window: HWND, id: u16, index: usize) {
+    const CB_SETCURSEL: u32 = 0x014E;
+    if let Ok(combo) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+        unsafe { SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(index)), None) };
+    }
+}
+
+/// Fills the 기본 and 확장 tabs from the set the 대화 상자 설정 list shows, laid over what the
+/// dialog holds now; 사용자 지정, or fields that do not read as a shape, change nothing.
+fn apply_preset(window: HWND, state: &State) {
+    let Some(values) = presets::chosen(window, PRESETS) else { return };
+    let Ok(now) = read(window, state) else { return presets::show_custom(window) };
+    let shape = preset_shape(&values, &now);
+    let geometry = shape.geometry;
+    set_text(window, LEFT, &points(geometry.margin_left));
+    set_text(window, RIGHT, &points(geometry.margin_right));
+    set_text(window, FIRST_LINE, &points(geometry.indent.abs()));
+    let mode = match geometry.indent {
+        0 => NORMAL,
+        indent if indent > 0 => INDENT,
+        _ => HANGING,
+    };
+    let _ = unsafe { CheckRadioButton(window, i32::from(NORMAL), i32::from(HANGING), i32::from(mode)) };
+    set_text(window, LINE, &shape.line_spacing.to_string());
+    set_text(window, BEFORE, &points(geometry.spacing_before));
+    set_text(window, AFTER, &points(geometry.spacing_after));
+    if let Some(breaking) = shape.breaking {
+        select(window, KOREAN_BREAK, usize::from(!breaking.korean_by_word));
+        select(window, ENGLISH_BREAK, usize::from(breaking.english.min(2)));
+        set_text(window, MIN_SPACE, &breaking.minimum_space.to_string());
+        set_check(window, GRID, breaking.grid);
+    }
+    if let Some(options) = shape.options {
+        for (id, on) in OPTION_CHECKS.into_iter().zip(option_flags(&options)) {
+            set_check(window, id, on);
+        }
+        select(window, VERTICAL_ALIGN, usize::from(options.vertical_align.min(3)));
+    }
+    first_line_mode(window);
+    state.alignment.set(shape.alignment);
+    show_alignment(window, shape.alignment);
+}
+
 fn initialize(window: HWND, state: &State) {
     let owner = unsafe { GetParent(window) }.ok();
     hd::place(window, owner, &LAYOUT);
     // The preview frame belongs to 기본 only, as in Hangul.
     hd::set_first_page_decor(window, 2);
-    hd::fill_settings_row(window);
+    presets::attach(window, PRESETS);
     hd::fill_combo(window, LINE_MODE, &["글자에 따라"], 0);
     let shape = state.target.shape;
     let breaking = shape.breaking.unwrap_or(ParagraphBreaking { korean_by_word: false, english: 0, minimum_space: 100, grid: true });
@@ -999,6 +1114,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 unsafe { MessageBoxW(Some(window), PCWSTR(wide.as_ptr()), w!("문단 모양"), MB_ICONWARNING) };
             }
         },
+        presets::COMBO if (word.0 >> 16) as u16 == 1 => apply_preset(window, state),
+        presets::CONFIGURE => match read(window, state) {
+            Ok(shape) => presets::configure(window, PRESETS, &preset_values(&shape)),
+            Err(message) => {
+                let wide: Vec<u16> = message.encode_utf16().chain([0]).collect();
+                unsafe { MessageBoxW(Some(window), PCWSTR(wide.as_ptr()), w!("문단 모양"), MB_ICONWARNING) };
+            }
+        },
         NORMAL | INDENT | HANGING => first_line_mode(window),
         TAB_ADD => {
             if let Err(message) = add_tab(window, state) {
@@ -1054,6 +1177,60 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), count, "control ids repeat");
+    }
+
+    fn body() -> ParagraphShape {
+        ParagraphShape {
+            alignment: ParagraphAlignment::Justify,
+            geometry: jueony_editor_native::ParagraphGeometry { margin_left: 0, margin_right: 0, indent: 0, spacing_before: 0, spacing_after: 0 },
+            line_spacing: 160,
+            breaking: Some(ParagraphBreaking { korean_by_word: false, english: 0, minimum_space: 100, grid: true }),
+            options: Some(ParagraphOptions {
+                kind: 1, level: 2, widow_orphan: false, keep_with_next: false, keep_lines: false, page_break_before: false,
+                vertical_align: 0, font_line_height: false, single_line: false, auto_space_korean_english: false,
+                auto_space_korean_number: false,
+            }),
+        }
+    }
+
+    /// 대화 상자 설정: what 구성 saves of 문단 모양 comes back as the same shape, except 문단 종류.
+    #[test]
+    fn a_saved_set_gives_the_dialog_its_shape_back() {
+        let quote = ParagraphShape {
+            alignment: ParagraphAlignment::Center,
+            geometry: jueony_editor_native::ParagraphGeometry { margin_left: 2000, margin_right: 1000, indent: -3000, spacing_before: 500, spacing_after: 250 },
+            line_spacing: 130,
+            breaking: Some(ParagraphBreaking { korean_by_word: true, english: 2, minimum_space: 60, grid: false }),
+            options: Some(ParagraphOptions {
+                kind: 0, level: 0, widow_orphan: true, keep_with_next: true, keep_lines: false, page_break_before: true,
+                vertical_align: 3, font_line_height: true, single_line: false, auto_space_korean_english: true,
+                auto_space_korean_number: false,
+            }),
+        };
+        let saved = presets::format(&[(PRESETS.to_owned(), presets::Preset { name: "인용".into(), values: preset_values(&quote) })]);
+        let values = presets::parse(&saved).remove(0).1.values;
+        let applied = preset_shape(&values, &body());
+        // The outline paragraph stays an outline paragraph of its level.
+        let expected = ParagraphShape { options: quote.options.map(|options| ParagraphOptions { kind: 1, level: 2, ..options }), ..quote };
+        assert_eq!(applied, expected);
+        assert_eq!(preset_shape(&presets::Values::new(), &quote), quote, "an empty set changes nothing");
+    }
+
+    #[test]
+    fn a_set_keeps_what_the_fields_would_refuse_or_the_paragraph_cannot_take() {
+        let values: presets::Values = [
+            ("alignment", "9"), ("margin_left", "-200"), ("margin_right", "4000"), ("line_spacing", "20"), ("english", "5"),
+            ("minimum_space", "10"), ("grid", "false"), ("widow_orphan", "true"), ("vertical_align", "8"),
+        ].iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
+        let mut expected = body();
+        expected.geometry.margin_right = 4000;
+        if let (Some(breaking), Some(options)) = (expected.breaking.as_mut(), expected.options.as_mut()) {
+            breaking.grid = false;
+            options.widow_orphan = true;
+        }
+        assert_eq!(preset_shape(&values, &body()), expected);
+        let locked = ParagraphShape { breaking: None, options: None, ..body() };
+        assert_eq!(preset_shape(&values, &locked), ParagraphShape { geometry: expected.geometry, ..locked }, "unreadable parts stay unread");
     }
 
     #[test]

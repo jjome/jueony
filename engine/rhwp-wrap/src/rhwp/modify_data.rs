@@ -20,7 +20,9 @@
 
 use ::rhwp::document_core::hyperlink::HyperlinkTarget;
 use ::rhwp::model::control::{Control, Field, FieldType, Parameter};
-use ::rhwp::model::paragraph::Paragraph;
+use ::rhwp::model::document::Section;
+use ::rhwp::model::paragraph::{LineSeg, Paragraph};
+use ::rhwp::model::raw_provenance::record_digest;
 use ::rhwp::DocumentCore;
 
 use super::cross_reference::{give_id, Place};
@@ -30,6 +32,9 @@ use super::mail_merge::{merge_name, valid_merge_command};
 use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use super::{body_paragraph, EngineDocument};
 use crate::{BodyParagraph, EditDocumentError, FieldInput, ModifyData};
+
+#[path = "modify_records.rs"]
+mod records;
 
 /// 글자 겹치기 takes up to nine letters.
 const MAX_OVERLAP: usize = 9;
@@ -134,6 +139,31 @@ fn rename_in_records(raw: &[u8], paragraph: usize, control: usize, old: &str, na
     records[data].size = renamed.len() as u32;
     records[data].data = renamed;
     Some(write_records(&records))
+}
+
+/// Section `section` as it is before an edit, when its stored HWP records cannot be written
+/// again from the model (Hangul's own HWP): the edit then keeps them with `keep_stored`.
+fn stored_before(core: &DocumentCore, section: usize) -> Result<Option<Section>, EditDocumentError> {
+    let original = core.document().sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
+    Ok((!raw_section_can_rebuild(original, &copy_section_model(original))).then(|| original.clone()))
+}
+
+/// After an edit, gives section `section` its stored records back with only what the edit
+/// changed written into them, so that saving writes everything else as Hangul did. `gone`
+/// names a control (paragraph, index) the edit took away. `false` when the changed records
+/// are not ones the engine writes exactly; the section then stays as the edit left it.
+fn keep_stored(core: &mut DocumentCore, section: usize, before: &Section, gone: Option<(usize, usize)>) -> bool {
+    let Some(stored) = before.raw_stream.as_deref() else { return false };
+    let Some(after) = core.document().sections.get(section) else { return false };
+    if record_digest(&before.section_def) != record_digest(&after.section_def) {
+        return false;
+    }
+    let Some(raw) = records::rewrite_changed(stored, &before.paragraphs, &after.paragraphs, gone) else { return false };
+    let Some(section) = core.document_mut().sections.get_mut(section) else { return false };
+    section.raw_stream = Some(raw);
+    // The records and the model now say the same: saving writes the records.
+    section.seal_raw_provenance();
+    true
 }
 
 /// The other bookmarks' names, leaving out the one named `own` once.
@@ -324,6 +354,13 @@ fn set_click_here(field: &mut Field, record: Option<&mut Option<Vec<u8>>>, guide
             }
         }
         field.command = command;
+        // An empty 누름틀 shows its guide between its marks in HWP; that text follows the guide.
+        if let Some(residue) = field.guide_residue.as_mut() {
+            residue.text = guide.to_owned();
+        }
+        if guide.is_empty() {
+            field.guide_residue = None;
+        }
     }
     // 양식 모드에서 편집 가능 is bit 0 of the field's properties and of its `Prop` parameter.
     for item in &mut field.parameters.items {
@@ -407,10 +444,11 @@ impl EngineDocument {
             ModifyData::CrossReference { shown, .. } => shown.clone(),
             _ => return Err(InvalidRange),
         };
+        // Hangul's own HWP sections keep their stored records but for what this edit changes.
+        let mut kept: Vec<(usize, Section)> = Vec::new();
         for section in [Some(target.section), give.map(|(place, _)| place.section())].into_iter().flatten() {
-            let original = self.core.document().sections.get(section).ok_or(InvalidRange)?;
-            if !raw_section_can_rebuild(original, &copy_section_model(original)) {
-                return Err(UnsupportedContent);
+            if kept.iter().all(|(index, _)| *index != section) {
+                kept.extend(stored_before(&self.core, section)?.map(|before| (section, before)));
             }
         }
         // The engine finds a field by its ID; it must name this field alone.
@@ -441,6 +479,11 @@ impl EngineDocument {
                 staged.sections.get_mut(place.section()).ok_or(EditFailed)?.raw_stream = None;
             }
             core.set_document(staged);
+            for (section, before) in &kept {
+                if !keep_stored(core, *section, before, None) {
+                    return Err(UnsupportedContent);
+                }
+            }
             (read(core, target, control).as_ref() == Some(data)).then_some(()).ok_or(EditFailed)
         })?;
         Ok(true)
@@ -453,10 +496,7 @@ impl EngineDocument {
         let paragraph = body_paragraph(&self.core, target).ok_or(InvalidRange)?;
         let start = paragraph.field_ranges.iter().find(|range| range.control_idx == control).ok_or(InvalidRange)?.start_char_idx;
         let fields = paragraph.field_ranges.len();
-        let original = self.core.document().sections.get(target.section).ok_or(InvalidRange)?;
-        if !raw_section_can_rebuild(original, &copy_section_model(original)) {
-            return Err(UnsupportedContent);
-        }
+        let kept = stored_before(&self.core, target.section)?;
         self.atomic_edit(|core| {
             // The engine takes away 누름틀 only; the code becomes one for that step.
             let mut staged = core.document().clone();
@@ -469,6 +509,11 @@ impl EngineDocument {
             core.set_document(staged);
             core.remove_field_at(target.section, target.paragraph, start).map_err(|_| UnsupportedContent)?;
             core.insert_text_native(target.section, target.paragraph, start, text).map_err(|_| UnsupportedContent)?;
+            if let Some(before) = &kept {
+                if !keep_stored(core, target.section, before, Some((target.paragraph, control))) {
+                    return Err(UnsupportedContent);
+                }
+            }
             let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;
             let placed: String = paragraph.text.chars().skip(start).take(text.chars().count()).collect();
             (placed == text && paragraph.field_ranges.len() + 1 == fields).then_some(()).ok_or(EditFailed)
@@ -529,11 +574,20 @@ impl EngineDocument {
             };
             let field_id = field.field_id;
             let link = HyperlinkTarget::body(target.section, target.paragraph);
+            // In Hangul's own HWP section the stored records stay but for the link's paragraph,
+            // where the engine writes that paragraph as stored; otherwise the model is written.
+            let kept = stored_before(&self.core, target.section)?;
             if uri.is_empty() {
                 // 링크 지우기: the link goes and its text takes the paragraph style's look back,
                 // keeping the link's size, as Hangul 2024 does (12-14).
                 let before = self.body_hyperlinks(target).len();
-                self.atomic_edit(|core| core.remove_hyperlink_plain_native(&link, field_id).map_err(|_| UnsupportedContent))?;
+                self.atomic_edit(|core| {
+                    core.remove_hyperlink_plain_native(&link, field_id).map_err(|_| UnsupportedContent)?;
+                    if let Some(before) = &kept {
+                        keep_stored(core, target.section, before, Some((target.paragraph, control)));
+                    }
+                    Ok(())
+                })?;
                 return (self.body_hyperlinks(target).len() + 1 == before).then_some(true).ok_or(EditFailed);
             }
             let command = super::hyperlinks::link_command(uri)?;
@@ -546,28 +600,39 @@ impl EngineDocument {
                 if text != old_text {
                     core.replace_hyperlink_text_native(&link, field_id, text).map_err(|_| UnsupportedContent)?;
                 }
+                if let Some(before) = &kept {
+                    keep_stored(core, target.section, before, None);
+                }
                 (read(core, target, control).as_ref() == Some(data)).then_some(()).ok_or(EditFailed)
             })?;
             return Ok(true);
         }
         let original = self.core.document().sections.get(target.section).ok_or(InvalidRange)?;
-        // A bookmark in a section the engine cannot write again byte for byte (Hangul's own
-        // HWP) is renamed in the stored records; everything else stays as Hangul wrote it.
-        let raw = if raw_section_can_rebuild(original, &copy_section_model(original)) {
-            None
-        } else {
-            let (ModifyData::Bookmark { name: old, .. }, ModifyData::Bookmark { name, .. }) = (&current, data) else {
-                return Err(UnsupportedContent);
-            };
-            let stored = original.raw_stream.as_deref().ok_or(UnsupportedContent)?;
-            Some(rename_in_records(stored, target.paragraph, control, old, name).ok_or(UnsupportedContent)?)
-        };
+        let rebuilds = raw_section_can_rebuild(original, &copy_section_model(original));
         let mut staged = self.core.document().clone();
         let section = staged.sections.get_mut(target.section).ok_or(InvalidRange)?;
         write(section.paragraphs.get_mut(target.paragraph).ok_or(InvalidRange)?, control, data)?;
-        section.raw_stream = raw;
+        // In a section the engine cannot write again byte for byte (Hangul's own HWP) only the
+        // control's stored records change: a bookmark's CTRL_DATA, or what the engine writes for
+        // the control exactly as stored. Everything else stays as Hangul wrote it.
+        section.raw_stream = if rebuilds {
+            None
+        } else {
+            let stored = original.raw_stream.as_deref().ok_or(UnsupportedContent)?;
+            let renamed = match (&current, data) {
+                (ModifyData::Bookmark { name: old, .. }, ModifyData::Bookmark { name, .. }) => {
+                    rename_in_records(stored, target.paragraph, control, old, name)
+                }
+                _ => None,
+            };
+            Some(renamed.or_else(|| records::rewrite_changed(stored, &original.paragraphs, &section.paragraphs, None)).ok_or(UnsupportedContent)?)
+        };
         self.atomic_edit(|core| {
             core.set_document(staged);
+            if !rebuilds {
+                // The records and the model say the same again: saving writes the records.
+                core.document_mut().sections.get_mut(target.section).ok_or(EditFailed)?.seal_raw_provenance();
+            }
             (read(core, target, control).as_ref() == Some(data)).then_some(()).ok_or(EditFailed)
         })?;
         Ok(true)
@@ -663,8 +728,16 @@ mod tests {
                 (3, mark, ModifyData::IndexMark { first: "고친낱말".into(), second: String::new() }),
                 (4, comment, ModifyData::HiddenComment { text: "첫 줄\n둘째 줄".into(), objects: 0 }),
             ];
+            // Hangul's HWP keeps a 색인 표시's last four bytes and a 숨은 설명's list header in a
+            // form the engine does not write; their records cannot be written as stored, so
+            // 고치기 leaves them (the other three change in the stored records).
+            let kept = |data: &ModifyData| label == "hwp" && matches!(data, ModifyData::IndexMark { .. } | ModifyData::HiddenComment { .. });
             for (paragraph, control, data) in &wanted {
                 let before = document.paragraph_text(body(*paragraph)).unwrap().to_owned();
+                if kept(data) {
+                    assert_eq!(document.set_modify_data(body(*paragraph), *control, data), Err(crate::EditDocumentError::UnsupportedContent), "{label} {data:?}");
+                    continue;
+                }
                 assert!(document.set_modify_data(body(*paragraph), *control, data).unwrap(), "{label} {data:?}");
                 // The same values again change nothing.
                 assert!(!document.set_modify_data(body(*paragraph), *control, data).unwrap(), "{label} {data:?}");
@@ -678,7 +751,7 @@ mod tests {
                 let encoded = document.encode(format).unwrap_or_else(|error| panic!("{label} → {format:?}: {error:?}"));
                 let reopened = open_document(&encoded).unwrap();
                 for (paragraph, control, data) in &wanted {
-                    assert_eq!(reopened.modify_data(body(*paragraph), *control).as_ref(), Some(data), "{label} → {format:?}");
+                    assert_eq!(reopened.modify_data(body(*paragraph), *control).as_ref() == Some(data), !kept(data), "{label} → {format:?}");
                 }
             }
         }
@@ -769,7 +842,7 @@ mod tests {
 
     #[test]
     fn modify_changes_hangul_s_other_fields_in_place_and_keeps_them_through_saving() {
-        for (label, bytes) in [("hwpx", FIELDS_HWPX)] {
+        for (label, bytes) in [("hwp", FIELDS_HWP), ("hwpx", FIELDS_HWPX)] {
             let mut document = open_document(bytes).unwrap();
             let control = |document: &crate::Document, paragraph: usize, caret: usize| target(document, paragraph, caret).1;
             let date = control(&document, 0, "날짜 ".len());
@@ -841,7 +914,7 @@ mod tests {
     /// (Hangul 2024, 12-14).
     #[test]
     fn modify_leaves_a_date_code_s_date_as_plain_text() {
-        for (label, bytes) in [("hwpx", FIELDS_HWPX)] {
+        for (label, bytes) in [("hwp", FIELDS_HWP), ("hwpx", FIELDS_HWPX)] {
             let mut document = open_document(bytes).unwrap();
             let (_, date) = target(&document, 0, "날짜 ".len());
             let text = ModifyData::DateText { text: "2026. 12. 14.".into() };
@@ -856,16 +929,169 @@ mod tests {
         }
     }
 
+    /// The first section's stored HWP records, a list a body paragraph: (tag, level, data).
+    fn stored(document: &crate::Document) -> Vec<Vec<(u16, u16, Vec<u8>)>> {
+        let raw = document.inner.core.document().sections[0].raw_stream.as_deref().expect("stored records");
+        let mut paragraphs: Vec<Vec<(u16, u16, Vec<u8>)>> = Vec::new();
+        for record in ::rhwp::parser::record::Record::read_all(raw).unwrap() {
+            if record.level == 0 {
+                paragraphs.push(Vec::new());
+            }
+            paragraphs.last_mut().unwrap().push((record.tag_id, record.level, record.data));
+        }
+        paragraphs
+    }
+
+    /// The level-1 CTRL_HEADER records of a stored paragraph.
+    fn control_headers(paragraph: &[(u16, u16, Vec<u8>)]) -> Vec<&[u8]> {
+        paragraph.iter().filter(|(tag, level, _)| *tag == ::rhwp::parser::tags::HWPTAG_CTRL_HEADER && *level == 1)
+            .map(|(_, _, data)| data.as_slice()).collect()
+    }
+
     /// Hangul's HWP section here does not come back byte for byte from the engine's model, so
-    /// writing it again could lose what the engine does not hold: 고치기 refuses and leaves it.
+    /// writing it again from the model could lose what the engine does not hold. 고치기 writes
+    /// only the field's paragraph into the stored records; saving writes those records, and
+    /// one undo brings the file back byte for byte.
     #[test]
-    fn modify_refuses_a_hangul_hwp_section_it_cannot_write_again() {
-        let mut document = open_document(FIELDS_HWP).unwrap();
-        let (_, date) = target(&document, 0, "날짜 ".len());
-        let before = document.encode(DocumentFormat::Hwp).unwrap();
-        let text = ModifyData::DateText { text: "2026. 12. 14.".into() };
-        assert_eq!(document.set_modify_data(body(0), date, &text), Err(crate::EditDocumentError::UnsupportedContent));
-        assert_eq!(document.encode(DocumentFormat::Hwp).unwrap(), before);
+    fn modify_keeps_hangul_s_stored_hwp_records_but_for_the_field_s_paragraph() {
+        use ::rhwp::parser::{record::Record, tags};
+        // The 책갈피 paragraph's line record gets a flag the engine's model does not hold, as
+        // a part of Hangul's file the engine cannot write again would be.
+        let odd = || {
+            let mut document = open_document(FIELDS_HWP).unwrap();
+            let section = &mut document.inner.core.document_mut().sections[0];
+            let mut records = Record::read_all(section.raw_stream.as_deref().unwrap()).unwrap();
+            let line = records.iter().enumerate().filter(|(_, record)| record.level == 1 && record.tag_id == tags::HWPTAG_PARA_LINE_SEG)
+                .nth(3).unwrap().0;
+            *records[line].data.last_mut().unwrap() ^= 0x40;
+            section.raw_stream = Some(::rhwp::serializer::record_writer::write_records(&records));
+            section.seal_raw_provenance();
+            assert!(!super::raw_section_can_rebuild(section, &super::copy_section_model(section)));
+            document
+        };
+        let original = odd().encode(DocumentFormat::Hwp).unwrap();
+        assert_ne!(stored(&odd())[3], stored(&open_document(FIELDS_HWP).unwrap())[3]);
+        assert_eq!(stored(&open_document(&original).unwrap()), stored(&odd()), "the odd record is saved");
+        let cases = [
+            (0, "날짜 ", ModifyData::Field {
+                field: FieldInput::Date { command: r"\:1. 2. 3.;0;".into(), format: "YYYY. M. D.".into(), shown: "2026. 12. 14.".into() },
+                editable: false,
+            }, "날짜 2026. 12. 14. 끝", 0),
+            (0, "날짜 ", ModifyData::DateText { text: "2026. 12. 14.".into() }, "날짜 2026. 12. 14. 끝", 1),
+            (1, "요약 ", ModifyData::Field { field: FieldInput::Summary { command: "$author".into(), shown: "지은이".into() }, editable: true }, "요약 지은이 끝", 0),
+            (2, "경로 ", ModifyData::Field { field: FieldInput::Path { command: "$P$F".into(), shown: r"C:\문서\가.hwp".into() }, editable: false }, r"경로 C:\문서\가.hwp 끝", 0),
+            (4, "참조 ", ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into() }, "참조 갈피1 끝", 0),
+            (5, "머지 ", ModifyData::MailMerge { name: "성명".into() }, "머지 {{성명}} 끝", 0),
+        ];
+        for (paragraph, lead, data, text, gone) in cases {
+            let mut document = odd();
+            let before = stored(&document);
+            let (_, control) = target(&document, paragraph, lead.len());
+            let checkpoint = document.checkpoint().unwrap();
+            assert!(document.set_modify_data(body(paragraph), control, &data).unwrap(), "{data:?}");
+            assert_eq!(document.paragraph_text(body(paragraph)).unwrap(), text, "{data:?}");
+            let after = stored(&document);
+            assert_eq!(after.len(), before.len(), "{data:?}");
+            for (index, (old, new)) in before.iter().zip(&after).enumerate() {
+                assert_eq!(old == new, index != paragraph, "{data:?}: paragraph {index}");
+            }
+            // The other controls of the paragraph (구역·단 정의 in the first) stay as stored.
+            let (old, new) = (control_headers(&before[paragraph]), control_headers(&after[paragraph]));
+            assert_eq!(new.len() + gone, old.len(), "{data:?}");
+            assert_eq!(old.iter().filter(|header| !new.contains(header)).count(), 1, "{data:?}: one control's header changed");
+            // Saving writes those records, and the file opens with the change.
+            let saved = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+            assert_eq!(stored(&saved), after, "{data:?}");
+            assert_eq!(saved.paragraph_text(body(paragraph)).unwrap(), text, "{data:?}");
+            if gone == 0 {
+                match (&data, saved.modify_data(body(paragraph), control)) {
+                    // HWP keeps a field's command alone, not the 날짜 형식 named beside it.
+                    (ModifyData::Field { field: FieldInput::Date { command, shown, .. }, .. },
+                        Some(ModifyData::Field { field: FieldInput::Date { command: got, shown: seen, .. }, .. })) => {
+                        assert_eq!((&got, &seen), (command, shown));
+                    }
+                    (_, read) => assert_eq!(read.as_ref(), Some(&data)),
+                }
+            } else {
+                assert_eq!(saved.modify_target(TextPosition { paragraph: body(paragraph), byte: lead.len() }), None, "no code left");
+            }
+            // One undo step: the stored records and the file are as Hangul wrote them again.
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(stored(&document), before, "{data:?}");
+            assert!(document.encode(DocumentFormat::Hwp).unwrap() == original, "{data:?}: undone byte for byte");
+        }
+    }
+
+    /// Stored records the engine would not write the same way stay untouched while another
+    /// paragraph changes; a change to the paragraph that holds them is refused.
+    #[test]
+    fn stored_records_the_engine_cannot_write_are_kept_or_the_change_refused() {
+        use ::rhwp::model::control::Control;
+        use ::rhwp::parser::{record::Record, tags};
+        use ::rhwp::serializer::record_writer::write_records;
+        let document = open_document(FIELDS_HWP).unwrap();
+        let section = &document.inner.core.document().sections[0];
+        // The first paragraph's line record gets a flag the engine's model does not hold.
+        let mut records = Record::read_all(section.raw_stream.as_deref().unwrap()).unwrap();
+        let line = records.iter().position(|record| record.tag_id == tags::HWPTAG_PARA_LINE_SEG).unwrap();
+        assert_eq!(records[line].level, 1);
+        *records[line].data.last_mut().unwrap() ^= 0x40;
+        let odd = write_records(&records);
+        let changed = |paragraph: usize| {
+            let mut after = section.paragraphs.clone();
+            let field = after[paragraph].controls.iter_mut().find_map(|control| match control {
+                Control::Field(field) => Some(field),
+                _ => None,
+            }).unwrap();
+            field.command.push('x');
+            after
+        };
+        let raw = super::records::rewrite_changed(&odd, &section.paragraphs, &changed(1), None).expect("another paragraph");
+        let read = |raw: &[u8]| Record::read_all(raw).unwrap().into_iter().map(|record| (record.tag_id, record.level, record.data)).collect::<Vec<_>>();
+        let (old, new) = (read(&odd), read(&raw));
+        assert_eq!(old.len(), new.len());
+        let differing: Vec<usize> = (0..old.len()).filter(|&index| old[index] != new[index]).collect();
+        assert_eq!(differing.len(), 1, "one CTRL_HEADER: {differing:?}");
+        assert_eq!(new[differing[0]].0, tags::HWPTAG_CTRL_HEADER);
+        assert!(differing[0] > line, "the odd line record stays");
+        // A command alone leaves the first paragraph's own records, the odd one too, as stored.
+        let raw = super::records::rewrite_changed(&odd, &section.paragraphs, &changed(0), None).expect("the field's header alone");
+        assert_eq!(read(&raw)[line], old[line]);
+        // Its own records would have to be written again for another 문단 모양: refused.
+        let mut shaped = section.paragraphs.clone();
+        shaped[0].para_shape_id += 1;
+        assert_eq!(super::records::rewrite_changed(&odd, &section.paragraphs, &shaped, None), None, "its own paragraph");
+        // Nothing changed: the stored records come back as they are.
+        assert_eq!(super::records::rewrite_changed(&odd, &section.paragraphs, &section.paragraphs, None), Some(odd));
+    }
+
+    /// Hangul 2024's own 고치기 of a link (12-16, `ModifyHyperlink` in a private COM instance):
+    /// `hangul-modify-link.hwp` is 앞 [링크글 → https://example.com/a] 끝 with a 문서 요약 field, a
+    /// 책갈피 and a 상호 참조 below, and `…-after.hwp` what Hangul saved after the link became
+    /// "새 글자 긴 것" → https://example.org/b. Jueony's 고치기 on the first file writes the link's
+    /// paragraph as Hangul did and leaves every other paragraph's records as they were.
+    #[test]
+    fn modify_writes_a_link_s_paragraph_as_hangul_s_own_modify_does() {
+        use ::rhwp::parser::tags::{HWPTAG_CTRL_HEADER, HWPTAG_PARA_CHAR_SHAPE, HWPTAG_PARA_TEXT};
+        const BEFORE: &[u8] = include_bytes!("../../tests/fixtures/hangul-modify-link.hwp");
+        const AFTER: &[u8] = include_bytes!("../../tests/fixtures/hangul-modify-link-after.hwp");
+        let mut document = open_document(BEFORE).unwrap();
+        let hangul = open_document(AFTER).unwrap();
+        let (kind, link) = target(&document, 0, "앞 ".len());
+        assert_eq!(kind, ModifyKind::Hyperlink);
+        let data = ModifyData::Hyperlink { text: "새 글자 긴 것".into(), uri: "https://example.org/b".into() };
+        assert_eq!(hangul.modify_data(body(0), link).as_ref(), Some(&data));
+        assert!(document.set_modify_data(body(0), link, &data).unwrap());
+        let saved = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let (before, mine, theirs) = (stored(&open_document(BEFORE).unwrap()), stored(&saved), stored(&hangul));
+        let of = |paragraph: &[(u16, u16, Vec<u8>)], wanted: u16| {
+            paragraph.iter().filter(|(tag, level, _)| *tag == wanted && *level == 1).map(|(_, _, data)| data.clone()).collect::<Vec<_>>()
+        };
+        for tag in [HWPTAG_PARA_TEXT, HWPTAG_PARA_CHAR_SHAPE, HWPTAG_CTRL_HEADER] {
+            assert_eq!(of(&mine[0], tag), of(&theirs[0], tag), "tag {tag}");
+        }
+        assert_eq!(mine.len(), before.len());
+        assert!(mine[1..] == before[1..], "the other paragraphs stay as Hangul wrote them");
     }
 
     /// The same changes in an HWP Jueony wrote: a 문서 요약 field and a 날짜/시간 코드 (each its

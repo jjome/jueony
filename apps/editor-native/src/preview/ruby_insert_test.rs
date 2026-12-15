@@ -399,6 +399,41 @@ fn modify_changes_a_date_code_in_place_or_leaves_its_date_as_text() {
     assert_eq!(preview.modify_target().map(|found| found.kind), Some(ModifyKind::FieldInput));
 }
 
+/// 고치기 in an HWP Hangul 2024 saved (12-16). The engine cannot write that file's section again
+/// byte for byte from its model, and 고치기 used to answer "그 내용을 적용할 수 없습니다" there. The
+/// wrapper now writes only the field's paragraph into the stored records: each 고치기 is one undo
+/// step and the saved HWP opens with the change.
+#[test]
+fn modify_changes_fields_of_an_hwp_hangul_saved_as_one_undo_each() {
+    use jueony_editor_native::{DocumentFormat, FieldInputSpec, ModifyData, ModifyKind, Paragraph, TextPosition};
+    const HWP: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-modify-fields.hwp");
+    let mut preview = Preview::new().unwrap();
+    preview.version = preview.editor.open_document(HWP).unwrap();
+    let paragraph = |index: usize| Paragraph { section: 0, index };
+    let cases = [
+        (1, "요약 ", ModifyKind::FieldInput,
+            ModifyData::Field { field: FieldInputSpec::Summary { command: "$author".into(), shown: "지은이".into() }, editable: true }, "요약 지은이 끝"),
+        (4, "참조 ", ModifyKind::CrossReference,
+            ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into() }, "참조 갈피1 끝"),
+        (5, "머지 ", ModifyKind::MailMerge, ModifyData::MailMerge { name: "성명".into() }, "머지 {{성명}} 끝"),
+        (0, "날짜 ", ModifyKind::FieldInput, ModifyData::DateText { text: "2026. 12. 14.".into() }, "날짜 2026. 12. 14. 끝"),
+    ];
+    for (index, lead, kind, data, text) in cases {
+        let before = preview.editor.paragraph(preview.version, paragraph(index)).unwrap().to_owned();
+        assert!(preview.place_body_caret(TextPosition { paragraph: paragraph(index), byte: lead.len() }), "{data:?}");
+        let target = preview.modify_target().unwrap();
+        assert_eq!(target.kind, kind, "{data:?}");
+        assert!(preview.set_modify_data(target, &data).unwrap(), "{data:?}");
+        assert_eq!(preview.editor.paragraph(preview.version, paragraph(index)), Ok(text), "{data:?}");
+        let saved = preview.editor.encode_document(preview.version, DocumentFormat::Hwp).unwrap();
+        let mut reopened = Preview::new().unwrap();
+        reopened.version = reopened.editor.open_document(&saved).unwrap();
+        assert_eq!(reopened.editor.paragraph(reopened.version, paragraph(index)), Ok(text), "{data:?}: saved as HWP");
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, paragraph(index)), Ok(before.as_str()), "{data:?}: one undo");
+    }
+}
+
 /// 책갈피 이름 바꾸기 (Hangul 2024, 12-15): 고치기 on a 책갈피 renames it in place as one undo
 /// step, keeping the spaces typed; an empty name changes nothing.
 #[test]

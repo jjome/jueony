@@ -1,0 +1,48 @@
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -1329,6 +1329,8 @@ fn close_empty_fields(
+ struct FieldEndMarker {
+     ctrl_id: u32,
+     memo_index: u32,
++    /// The first bit of the field's properties, which Hangul writes after the id.
++    form_editable: u16,
+ }
+ 
+ fn field_end_marker(ctrl: &Control) -> FieldEndMarker {
+@@ -1340,19 +1342,17 @@ fn field_end_marker(ctrl: &Control) -> FieldEndMarker {
+             FieldEndMarker {
+                 ctrl_id: tags::FIELD_MEMO,
+                 memo_index: memo_field_index(field),
++                form_editable: 0,
+             }
+         }
+-        // HWP5 FORMULA ends with "umf" + extra properties; only its
+-        // begin slot stores the complete %fmu fourcc.
+-        Control::Field(field) if field.field_type == crate::model::control::FieldType::Formula => {
+-            FieldEndMarker {
+-                ctrl_id: (field.ctrl_id & 0x00ff_ffff) | ((field.extra_properties as u32) << 24),
+-                memo_index: 0,
+-            }
+-        }
++        // Hangul 2024 ends every field with the three letters of its id, the extra
++        // properties byte and the first bit of its properties (measured on %clk %hlk
++        // %dte %smr %pat %xrf %mmg %bmk %fmu, 12-16: `04 00 6b 6c 63 09 01 00 ...`); only
++        // the begin slot stores the complete fourcc.
+         Control::Field(field) => FieldEndMarker {
+-            ctrl_id: field.ctrl_id,
++            ctrl_id: (field.ctrl_id & 0x00ff_ffff) | ((field.extra_properties as u32) << 24),
+             memo_index: 0,
++            form_editable: (field.properties & 1) as u16,
+         },
+         _ => FieldEndMarker::default(),
+     }
+@@ -1390,6 +1390,8 @@ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
+         ]);
+     } else {
+         push_extended_ctrl(code_units, 0x0004, marker.ctrl_id);
++        let slot = code_units.len() - 5;
++        code_units[slot] = marker.form_editable;
+     }
+ }
+ 

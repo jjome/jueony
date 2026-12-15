@@ -864,22 +864,245 @@ mod tests {
     /// `Line 1` .. `Line 120` with footnotes on lines 3 and 6 and 100, as in Hangul's files but
     /// with no stored line positions, so the engine lays every line out itself.
     fn columns_with_notes(columns: u8) -> crate::Document {
+        lines_with_notes(columns, 120, &[(3, "note a"), (6, "note b"), (100, "note c")])
+    }
+
+    /// A Jueony-made A4 section of `columns` columns (8 mm apart when several) holding one-line
+    /// paragraphs `Line 1` .. `Line last` with a footnote after each line listed in `notes`.
+    fn lines_with_notes(columns: u8, last: usize, notes: &[(usize, &str)]) -> crate::Document {
         let mut document = new_document(NewDocument::default()).unwrap();
-        assert_eq!(document.set_section_columns(0, columns, crate::PageLength(2268)), Ok(true));
+        if columns > 1 {
+            assert_eq!(document.set_section_columns(0, columns, crate::PageLength(2268)), Ok(true));
+        }
         let core = &mut document.inner.core;
-        for _ in 1..120 {
+        for _ in 1..last {
             core.split_paragraph_native(0, 0, 0, None).unwrap();
         }
-        for line in 1..=120usize {
+        for line in 1..=last {
             let text = format!("Line {line}");
             core.insert_text_native(0, line - 1, 0, &text).unwrap();
-            if let Some(note) = [(3, "note a"), (6, "note b"), (100, "note c")].iter().find(|(at, _)| *at == line).map(|(_, note)| note) {
+            if let Some(note) = notes.iter().find(|(at, _)| *at == line).map(|(_, note)| note) {
                 let made: serde_json::Value = serde_json::from_str(&core.insert_footnote_native(0, line - 1, text.chars().count()).unwrap()).unwrap();
                 let control = usize::try_from(made["controlIdx"].as_u64().unwrap()).unwrap();
                 core.insert_text_in_footnote_native(0, line - 1, control, 0, 2, note).unwrap();
             }
         }
         document
+    }
+
+    type Pages = &'static [(&'static [(u32, u32)], &'static [(f64, f64, f64, usize)])];
+
+    // Hangul 2024 (12-16, private COM instance): an A4 section in one column of one-line
+    // paragraphs `Line 1` .. `Line 60` with one-line footnotes after the listed lines. Its page
+    // images (CreatePageImage, 96 dpi): the body lines on each page and the separator (x, y,
+    // length) with the number of note lines under it. The notes end at the body's bottom edge
+    // (1009 px); a page holds 41 lines without notes, 40 with one note (0.6 px to spare), 39
+    // with two and 37 with five, which is the body height less 구분선 위 850, 구분선 아래 567,
+    // the note lines (900 each) and 각주 사이 283 between notes, with no other margin.
+    const ONE_NOTE: Pages = &[(&[(1, 40)], &[(113.4, 990.0, 189.0, 1)]), (&[(41, 60)], &[])];
+    const TWO_NOTES: Pages = &[(&[(1, 39)], &[(113.4, 974.0, 189.0, 2)]), (&[(40, 60)], &[])];
+    const FIVE_NOTES: Pages = &[(&[(1, 37)], &[(113.4, 926.0, 189.0, 5)]), (&[(38, 60)], &[])];
+    /// A five-line note after line 3: its lines are 900 high and 272 apart.
+    const LONG_NOTE: Pages = &[(&[(1, 37)], &[(113.4, 927.0, 189.0, 5)]), (&[(38, 60)], &[])];
+    /// The only note after line 40: the line stays, the page is full with it.
+    const NOTE_ON_LINE_40: Pages = &[(&[(1, 40)], &[(113.4, 990.0, 189.0, 1)]), (&[(41, 60)], &[])];
+    /// The only note after line 41, the last line a page without notes holds: Hangul keeps the
+    /// line on page 1 and puts its note on page 2.
+    const NOTE_ON_LINE_41: Pages = &[(&[(1, 41)], &[]), (&[(42, 60)], &[(113.4, 990.0, 189.0, 1)])];
+
+    fn single_column_cases() -> Vec<(&'static str, Vec<(usize, String)>, Pages)> {
+        let long = vec!["word"; 70].join(" ");
+        let notes = |lines: &[usize]| lines.iter().zip(["note a", "note b", "note c", "note d", "note e"]).map(|(at, note)| (*at, note.to_owned())).collect::<Vec<_>>();
+        vec![
+            ("one note", notes(&[3]), ONE_NOTE),
+            ("two notes", notes(&[3, 6]), TWO_NOTES),
+            ("five notes", notes(&[3, 6, 9, 12, 15]), FIVE_NOTES),
+            ("a note on line 40", notes(&[40]), NOTE_ON_LINE_40),
+            ("a note on line 41", notes(&[41]), NOTE_ON_LINE_41),
+            ("a five-line note", vec![(3, long)], LONG_NOTE),
+        ]
+    }
+
+    /// Footnotes in one column reserve exactly what Hangul 2024 reserves: Hangul's own files
+    /// draw the lines and separators of its page images.
+    #[test]
+    fn hanguls_single_column_footnote_pages_are_drawn_like_hangul() {
+        let files: [(&[u8], &str, Pages); 6] = [
+            (include_bytes!("../../tests/fixtures/hangul-note-single-one.hwpx"), "one note", ONE_NOTE),
+            (include_bytes!("../../tests/fixtures/hangul-note-single-one.hwp"), "one note (HWP)", ONE_NOTE),
+            (include_bytes!("../../tests/fixtures/hangul-note-single-two.hwpx"), "two notes", TWO_NOTES),
+            (include_bytes!("../../tests/fixtures/hangul-note-single-five.hwpx"), "five notes", FIVE_NOTES),
+            (include_bytes!("../../tests/fixtures/hangul-note-single-last-line.hwpx"), "a note on line 41", NOTE_ON_LINE_41),
+            (include_bytes!("../../tests/fixtures/hangul-note-single-long.hwpx"), "a five-line note", LONG_NOTE),
+        ];
+        for (bytes, what, pages) in files {
+            assert_column_pages(&open_document(bytes).unwrap(), pages, &format!("Hangul's {what}"), 2.0);
+        }
+    }
+
+    /// The same documents made in Jueony (no stored line positions, the engine breaks every
+    /// page): the pages hold the lines Hangul puts there. Before 12-16 a page with notes kept a
+    /// 40 px safety margin, took back the empty footer band and left 4 px for drift, so one note
+    /// left only 39 lines on the page.
+    #[test]
+    fn single_column_footnotes_made_in_jueony_fill_the_page_like_hangul() {
+        for (what, notes, pages) in single_column_cases() {
+            let notes: Vec<(usize, &str)> = notes.iter().map(|(at, note)| (*at, note.as_str())).collect();
+            assert_column_pages(&lines_with_notes(1, 60, &notes), pages, &format!("Jueony's {what}"), 2.0);
+        }
+    }
+
+    /// 구분선 위·구분선 아래·각주 사이 changed on Hangul's own file (its stored line positions
+    /// break page 1 after line 39): Hangul breaks the pages again with the new reservation
+    /// (12-16: 구분선 위 10 mm leaves 38 lines, 구분선 아래 10 mm 37, 구분선 위 1 mm with 각주
+    /// 사이 5 mm 38, 구분선 위 1 mm alone 39), and so does Jueony. One undo brings back the
+    /// stored breaks. A Jueony-made document breaks the same way.
+    #[test]
+    fn changing_only_the_note_spacings_rebreaks_the_pages_like_hangul() {
+        const HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-note-single-two.hwpx");
+        // (구분선 위, 구분선 아래, 각주 사이) and Hangul's last line and separator y on page 1.
+        let cases: [((i16, i16, u16), u32, f64); 4] = [((2834, 567, 283), 38, 974.0), ((850, 2834, 283), 37, 944.0), ((283, 566, 1417), 38, 959.0), ((283, 567, 283), 39, 974.0)];
+        for ((above, below, between), last, y) in cases {
+            for hanguls in [true, false] {
+                let mut document = if hanguls { open_document(HANGUL).unwrap() } else { lines_with_notes(1, 60, &[(3, "note a"), (6, "note b")]) };
+                let what = format!("{} file with ({above}, {below}, {between})", if hanguls { "Hangul's" } else { "Jueony's" });
+                assert_column_pages(&document, TWO_NOTES, &format!("{what}, before"), 2.0);
+                let undo = document.checkpoint().unwrap();
+                let mut shape = document.note_shape(0, false).unwrap();
+                (shape.above, shape.below, shape.between) = (above, below, between);
+                assert!(document.set_note_shape(None, false, &shape).unwrap().changed);
+                let pages = column_pages(&document);
+                assert_eq!(pages.len(), 2, "{what}: {pages:?}");
+                assert_eq!((pages[0].columns.as_slice(), pages[1].columns.as_slice()), (&[(1, last)][..], &[(last + 1, 60)][..]), "{what}: {pages:?}");
+                assert_eq!(pages[0].areas.len(), 1, "{what}: {pages:?}");
+                assert!((pages[0].areas[0].1 - y).abs() < 2.0 && pages[0].areas[0].3.len() == 2, "{what}: {pages:?}");
+                document.restore_checkpoint(&undo).unwrap();
+                assert_column_pages(&document, TWO_NOTES, &format!("{what}, undone"), 2.0);
+            }
+        }
+    }
+
+    /// 구분선 길이 like Hangul 2024 (12-16): an area across the page (one column, or 전단 in
+    /// several) measures 단 너비의 1/3 and 단 너비 on the body width (189 px and 567 px on A4),
+    /// an area under a column (각 단 아래, 오른쪽 단 아래) on that column's width (56 px and
+    /// 169 px in three columns, where 5 cm is cut to the column's 169 px); 2 cm is 76 px.
+    #[test]
+    fn the_separator_length_follows_the_area_it_is_drawn_in_like_hangul() {
+        let lengths = |document: &mut crate::Document, placement: u8, length: i32| {
+            let mut shape = document.note_shape(0, false).unwrap();
+            (shape.placement, shape.separator_length) = (placement, length);
+            document.set_note_shape(None, false, &shape).unwrap();
+            column_pages(document)[0].areas.iter().map(|area| area.2).collect::<Vec<f64>>()
+        };
+        let mut one = open_document(include_bytes!("../../tests/fixtures/hangul-note-single-two.hwpx")).unwrap();
+        for (length, hangul) in [(-1, 189.0), (-2, 75.6), (-3, 189.0), (-4, 566.9)] {
+            let found = lengths(&mut one, 0, length);
+            assert!(found.len() == 1 && (found[0] - hangul).abs() < 2.0, "one column, {length}: {found:?}");
+        }
+        let mut three = open_document(include_bytes!("../../tests/fixtures/hangul-note-columns-each.hwpx")).unwrap();
+        let cases: [(u8, i32, &[f64]); 10] = [
+            (0, -1, &[168.8, 168.8]), (0, -2, &[75.6, 75.6]), (0, -3, &[56.3, 56.3]), (0, -4, &[168.8, 168.8]),
+            (1, -1, &[189.0]), (1, -3, &[189.0]), (1, -4, &[566.9]),
+            (2, -1, &[168.8]), (2, -3, &[56.3]), (2, -4, &[168.8]),
+        ];
+        for (placement, length, hangul) in cases {
+            let found = lengths(&mut three, placement, length);
+            assert_eq!(found.len(), hangul.len(), "three columns, {placement}, {length}: {found:?}");
+            assert!(found.iter().zip(hangul).all(|(got, want)| (got - want).abs() < 2.0), "three columns, {placement}, {length}: {found:?}");
+        }
+    }
+
+    // Hangul 2024 (12-16): five one-line paragraphs in one column, then a 다단 설정 나누기 into
+    // two columns (새 다단으로) holding `Line 6` .. `Line 90` with footnotes after lines 10 and
+    // 60. The two-column zone starts 500 HWPUNIT under the first zone and each of its columns
+    // holds 36 lines without notes; a note under a column leaves it 34 (각 단 아래), both notes
+    // under the right column leave it 33 (오른쪽 단 아래).
+    const ZONES_EACH: Pages = &[
+        (&[(1, 5), (6, 39), (40, 73)], &[(113.4, 990.0, 189.0, 1), (412.0, 990.0, 189.0, 1)]),
+        (&[(74, 90)], &[]),
+    ];
+    const ZONES_RIGHT: Pages = &[(&[(1, 5), (6, 41), (42, 74)], &[(412.0, 974.0, 189.0, 2)]), (&[(75, 90)], &[])];
+    /// With a footnote after line 2 as well: Hangul starts the two-column zone on page 2, since
+    /// the first zone's note area sits at the foot of page 1.
+    const ZONES_AFTER_NOTE: Pages = &[
+        (&[(1, 5)], &[(113.4, 990.0, 189.0, 1)]),
+        (&[(6, 45), (46, 85)], &[(113.4, 990.0, 189.0, 1), (412.0, 990.0, 189.0, 1)]),
+        (&[(86, 90)], &[]),
+    ];
+
+    /// A page whose column count changes (다단 설정 나누기): the notes of its last zone sit
+    /// under that zone's columns as on any page of several columns, and a zone that follows
+    /// footnotes starts on the next page, as in Hangul 2024's files.
+    #[test]
+    fn footnotes_on_a_page_of_two_column_zones_like_hangul() {
+        let files: [(&[u8], &str, Pages); 3] = [
+            (include_bytes!("../../tests/fixtures/hangul-note-zones-each.hwpx"), "each", ZONES_EACH),
+            (include_bytes!("../../tests/fixtures/hangul-note-zones-right.hwpx"), "right", ZONES_RIGHT),
+            (include_bytes!("../../tests/fixtures/hangul-note-zones-after-note.hwpx"), "after a note", ZONES_AFTER_NOTE),
+        ];
+        for (bytes, what, pages) in files {
+            assert_column_pages(&open_document(bytes).unwrap(), pages, &format!("Hangul's zones, {what}"), 2.0);
+        }
+        // 오른쪽 단 아래 set on the 각 단 아래 file breaks the columns again: both notes go under
+        // the right column where Hangul draws them and only that column is shortened (33 lines
+        // as in Hangul). The engine's own gap between the zones is wider than Hangul's 500
+        // HWPUNIT, so its left column holds 35 lines where Hangul's holds 36.
+        let mut document = open_document(files[0].0).unwrap();
+        let mut shape = document.note_shape(0, false).unwrap();
+        shape.placement = 2;
+        assert!(document.set_note_shape(None, false, &shape).unwrap().changed);
+        let pages = column_pages(&document);
+        assert_eq!(pages[0].columns, [(1, 5), (6, 40), (41, 73)], "zones, each → right: {pages:?}");
+        let areas: Vec<_> = pages[0].areas.iter().map(|area| (area.0.round(), area.1.round(), area.2.round(), area.3.len())).collect();
+        assert_eq!(areas, [(412.0, 973.0, 189.0, 2)], "zones, each → right: {pages:?}");
+    }
+
+    /// Writes what the engine draws for the single-column cases to the file named by
+    /// `JUEONY_WG_PROBE_OUT` (the files in `JUEONY_VO_PROBE` too); does nothing without it.
+    #[test]
+    fn probe_single_column_notes() {
+        use std::fmt::Write as _;
+        let Ok(out) = std::env::var("JUEONY_WG_PROBE_OUT") else { return };
+        let mut text = String::new();
+        let mut dump = |name: &str, document: &crate::Document| {
+            writeln!(text, "== {name}").unwrap();
+            for (index, page) in column_pages(document).iter().enumerate() {
+                writeln!(text, "  page {index}: {:?}", page.columns).unwrap();
+                for area in &page.areas {
+                    writeln!(text, "    area sep x={:.1} y={:.1} len={:.1} {} lines", area.0, area.1, area.2, area.3.len()).unwrap();
+                }
+            }
+        };
+        for (name, notes, _) in single_column_cases() {
+            let notes: Vec<(usize, &str)> = notes.iter().map(|(at, note)| (*at, note.as_str())).collect();
+            dump(&format!("fresh {name}"), &lines_with_notes(1, 60, &notes));
+        }
+        for (above, below, between) in [(2834, 567, 283), (850, 2834, 283), (283, 566, 1417), (283, 567, 283)] {
+            for hanguls in [true, false] {
+                let mut document = if hanguls { open_document(include_bytes!("../../tests/fixtures/hangul-note-single-two.hwpx")).unwrap() } else { lines_with_notes(1, 60, &[(3, "note a"), (6, "note b")]) };
+                let mut shape = document.note_shape(0, false).unwrap();
+                (shape.above, shape.below, shape.between) = (above, below, between);
+                document.set_note_shape(None, false, &shape).unwrap();
+                dump(&format!("spacing ({above}, {below}, {between}) hangul={hanguls}"), &document);
+            }
+        }
+        let mut paths: Vec<String> = std::env::var("JUEONY_VO_PROBE").map(|list| list.split(';').map(str::to_owned).collect()).unwrap_or_default();
+        if let Ok(list) = std::fs::read_to_string(format!("{out}.list")) {
+            paths.extend(list.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned));
+        }
+        for path in &paths {
+            let mut document = open_document(&std::fs::read(path).unwrap()).unwrap();
+            dump(path, &document);
+            let mut shape = document.note_shape(0, false).unwrap();
+            for placement in [0, 1, 2] {
+                if shape.placement != placement && document.section_columns(0).is_ok() && path.contains("D2-") {
+                    shape.placement = placement;
+                    document.set_note_shape(None, false, &shape).unwrap();
+                    dump(&format!("{path} → placement {placement}"), &document);
+                }
+            }
+        }
+        std::fs::write(out, text).unwrap();
     }
 
     #[test]

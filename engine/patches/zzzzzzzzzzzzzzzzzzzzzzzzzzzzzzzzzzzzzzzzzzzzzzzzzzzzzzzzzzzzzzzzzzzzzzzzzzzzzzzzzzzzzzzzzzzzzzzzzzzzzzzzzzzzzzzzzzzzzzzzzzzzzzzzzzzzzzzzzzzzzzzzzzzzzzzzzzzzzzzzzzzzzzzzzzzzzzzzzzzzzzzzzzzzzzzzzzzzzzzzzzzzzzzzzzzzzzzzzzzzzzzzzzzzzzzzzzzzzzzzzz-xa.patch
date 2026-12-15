@@ -1,0 +1,175 @@
+diff --git a/src/diagnostics/ir_field_sweep.rs b/src/diagnostics/ir_field_sweep.rs
+--- a/src/diagnostics/ir_field_sweep.rs
++++ b/src/diagnostics/ir_field_sweep.rs
+@@ -646,6 +646,7 @@ fn sweep_paragraph(base: &str, a: &Paragraph, b: &Paragraph, out: &mut Divergenc
+         range_tags,
+         field_ranges,
+         orphan_field_ends,
++        field_end_full_ids: _,
+         controls,
+         ctrl_data_records,
+         char_count_msb,
+diff --git a/src/model/native_origin_paint139.rs b/src/model/native_origin_paint139.rs
+--- a/src/model/native_origin_paint139.rs
++++ b/src/model/native_origin_paint139.rs
+@@ -34,7 +34,7 @@ fn other(p:&Paragraph)->Option<[u8;32]>{
+  let Paragraph{char_count,control_mask,para_shape_id,style_id,column_type,raw_break_type,page_break_synthesized,
+  text,char_offsets,char_shapes,line_segs:_,layout_space_metrics,hwpx_axis_shift,layout_only_fill_lines,
+  source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,completed_native_rows:_,
+- native_origin_paint_input:_,native_frame_observation:_,reset_flow_observation:_,range_tags,field_ranges,orphan_field_ends,controls,
++ native_origin_paint_input:_,native_frame_observation:_,reset_flow_observation:_,range_tags,field_ranges,orphan_field_ends,field_end_full_ids:_,controls,
+  ctrl_data_records,char_count_msb,raw_header_extra,has_para_text,tab_extended,title_marks,markpen_marks,
+  numbering_restart,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker}=p;
+  let marker=match numbering_marker{NumberingMarker::Unresolved=>0u8,NumberingMarker::Absent=>1,NumberingMarker::Text(..)=>return None};
+diff --git a/src/model/native_tac_spacing_input126.rs b/src/model/native_tac_spacing_input126.rs
+--- a/src/model/native_tac_spacing_input126.rs
++++ b/src/model/native_tac_spacing_input126.rs
+@@ -99,7 +99,7 @@ pub(super) fn input(index:usize,paragraph:&Paragraph,next:Option<&Paragraph>,con
+     let Paragraph{char_count,control_mask,para_shape_id,style_id,column_type,raw_break_type,page_break_synthesized,
+       text,char_offsets,char_shapes,line_segs:_,layout_space_metrics:_,hwpx_axis_shift,layout_only_fill_lines,
+       source_line_seg_vertical_pos:_,native_source_synthetic_seal:_,native_source_synthetic_context:_,native_origin_paint_input:_,completed_native_rows:_,
+-      native_frame_observation:_,reset_flow_observation:_,range_tags,field_ranges,orphan_field_ends,controls,
++      native_frame_observation:_,reset_flow_observation:_,range_tags,field_ranges,orphan_field_ends,field_end_full_ids:_,controls,
+       ctrl_data_records,char_count_msb,raw_header_extra,has_para_text,tab_extended,title_marks,markpen_marks,
+       numbering_restart,stored_text_partition_dirty:_,cell_format_vpos_dirty:_,cell_vpos_reset:_,numbering_marker:_}=paragraph;
+     // The table keeps its marker and native geometry. Only the detached note
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -110,6 +110,11 @@ pub struct Paragraph {
+     pub field_ranges: Vec<FieldRange>,
+     /// 고아 FIELD_END (다단락 필드의 종료 마커 — begin 이 다른 문단). HWPX 전용 (Task #1556).
+     pub orphan_field_ends: Vec<OrphanFieldEnd>,
++    /// [Jueony] HWP5 필드 끝 마커가 짝 필드의 4글자 ctrl_id 를 통째로 실었다(예전 Jueony 저장본).
++    /// 한글 2024 는 3글자 + 기타 속성 바이트 + 속성 첫 비트를 쓴다. 읽은 표기를 그대로 다시 써서
++    /// 저장본 바이트를 지킨다.
++    #[serde(skip_serializing_if = "std::ops::Not::not")]
++    pub field_end_full_ids: bool,
+     /// 컨트롤 목록 (표, 그림, 각주 등)
+     pub controls: Vec<Control>,
+     /// 각 컨트롤에 대응하는 CTRL_DATA 레코드 (라운드트립 보존용)
+@@ -1983,6 +1988,7 @@ impl Paragraph {
+             range_tags: new_range_tags,
+             field_ranges: new_field_ranges, // 새 문단으로 이관된 필드 범위
+             orphan_field_ends: Vec::new(),
++            field_end_full_ids: false,
+             char_count: new_char_count,
+             para_shape_id: self.para_shape_id,
+             style_id: self.style_id,
+diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
+--- a/src/parser/body_text.rs
++++ b/src/parser/body_text.rs
+@@ -42,6 +42,8 @@ struct ParaTextParts {
+     tab_extended: Vec<[u16; 7]>,
+     title_marks: Vec<TitleMark>,
+     orphan_field_ends: Vec<OrphanFieldEnd>,
++    /// [Jueony] 짝 있는 필드 끝 마커가 4글자 ctrl_id 를 통째로 실었다(`6b 6c 63 25`).
++    field_end_full_ids: bool,
+     /// [#5174] PARA_TEXT 에 묶음 빈칸 **제어코드**(0x001E)가 실제로 있었는가.
+     ///
+     /// 리터럴 `a0 00` 과 갈라야 저장에서 원본 표기를 되돌릴 수 있다. PARA_HEADER 의
+@@ -306,6 +308,7 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+                 para.tab_extended = parts.tab_extended;
+                 para.title_marks = parts.title_marks;
+                 para.orphan_field_ends = parts.orphan_field_ends;
++                para.field_end_full_ids = parts.field_end_full_ids;
+                 para.has_para_text = true;
+                 // [#5174] 묶음 빈칸 표기 출처는 **텍스트 축이 권위**다. PARA_HEADER 가 비트
+                 // 30 을 빠뜨린 문단이 한컴 원본에도 있어(오라클 실측 9경로), 헤더만 믿으면
+@@ -447,6 +450,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+     let mut tab_extended: Vec<[u16; 7]> = Vec::new();
+     let mut title_marks: Vec<TitleMark> = Vec::new();
+     let mut orphan_field_ends: Vec<OrphanFieldEnd> = Vec::new();
++    let mut field_end_full_ids = false;
+     let mut nb_space_control = false;
+     let mut pos = 0;
+     // 확장 컨트롤(extended) 카운터 → controls[] 인덱스와 1:1 대응
+@@ -533,6 +537,10 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+             } else if ch == 0x0004 {
+                 // FIELD_END: 인라인 컨트롤 → controls[]에 대응하지 않음
+                 if let Some((start_idx, field_ctrl_idx)) = field_stack.pop() {
++                    // 예전 Jueony 는 끝 마커에 `%clk` 를 통째로(넷째 바이트 '%') 썼다.
++                    if data.get(pos + 5) == Some(&b'%') {
++                        field_end_full_ids = true;
++                    }
+                     // HWP5 는 인라인 개체도 char_count 를 전진시키므로(8유닛 슬롯)
+                     // 텍스트 축 0길이가 곧 "안쪽이 비었다"를 뜻한다 — 별도 보정 불필요.
+                     field_ranges.push(FieldRange {
+@@ -691,6 +699,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+         tab_extended,
+         title_marks,
+         orphan_field_ends,
++        field_end_full_ids,
+         nb_space_control,
+     }
+ }
+diff --git a/src/parser/body_text/tests.rs b/src/parser/body_text/tests.rs
+--- a/src/parser/body_text/tests.rs
++++ b/src/parser/body_text/tests.rs
+@@ -1270,6 +1270,7 @@ fn parse_para_text_reference(data: &[u8]) -> ParaTextParts {
+         tab_extended,
+         title_marks,
+         orphan_field_ends,
++        field_end_full_ids: false,
+         nb_space_control,
+     }
+ }
+diff --git a/src/renderer/selected_composition_observer127.rs b/src/renderer/selected_composition_observer127.rs
+--- a/src/renderer/selected_composition_observer127.rs
++++ b/src/renderer/selected_composition_observer127.rs
+@@ -464,7 +464,7 @@ fn source_layout_supplement_scope161(paragraphs:&[Paragraph],h:&mut BoundedHash,
+   let Paragraph{char_count:_,control_mask:_,para_shape_id:_,style_id:_,column_type:_,raw_break_type:_,page_break_synthesized:_,
+    text:_,char_offsets:_,char_shapes:_,line_segs:_,layout_space_metrics,hwpx_axis_shift:_,layout_only_fill_lines:_,
+    source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,native_origin_paint_input,completed_native_rows,
+-   native_frame_observation:_,reset_flow_observation,range_tags:_,field_ranges:_,orphan_field_ends:_,controls,
++   native_frame_observation:_,reset_flow_observation,range_tags:_,field_ranges:_,orphan_field_ends:_,field_end_full_ids:_,controls,
+    ctrl_data_records:_,char_count_msb:_,raw_header_extra:_,has_para_text:_,tab_extended:_,title_marks:_,markpen_marks:_,
+    numbering_restart:_,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker}=p;
+   // native_frame_observation is an allocator OUTPUT, not a formatting input.
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -838,7 +838,7 @@ fn serialize_para_text(para: &Paragraph) -> ParaTextResult {
+ 
+     for fr in &para.field_ranges {
+         let marker = if let Some(control) = para.controls.get(fr.control_idx) {
+-            field_end_marker(control)
++            field_end_marker(control, para.field_end_full_ids)
+         } else {
+             FieldEndMarker::default()
+         };
+@@ -1333,7 +1333,7 @@ struct FieldEndMarker {
+     form_editable: u16,
+ }
+ 
+-fn field_end_marker(ctrl: &Control) -> FieldEndMarker {
++fn field_end_marker(ctrl: &Control, full_ids: bool) -> FieldEndMarker {
+     match ctrl {
+         Control::Field(field)
+             if field.field_type == crate::model::control::FieldType::Memo
+@@ -1349,6 +1349,13 @@ fn field_end_marker(ctrl: &Control) -> FieldEndMarker {
+         // properties byte and the first bit of its properties (measured on %clk %hlk
+         // %dte %smr %pat %xrf %mmg %bmk %fmu, 12-16: `04 00 6b 6c 63 09 01 00 ...`); only
+         // the begin slot stores the complete fourcc.
++        // [Jueony] A paragraph read with whole ids at its ends (older Jueony files) keeps them,
++        // so an unchanged paragraph saves to the same bytes.
++        Control::Field(field)
++            if full_ids && field.field_type != crate::model::control::FieldType::Formula =>
++        {
++            FieldEndMarker { ctrl_id: field.ctrl_id, memo_index: 0, form_editable: 0 }
++        }
+         Control::Field(field) => FieldEndMarker {
+             ctrl_id: (field.ctrl_id & 0x00ff_ffff) | ((field.extra_properties as u32) << 24),
+             memo_index: 0,
+diff --git a/src/serializer/hwpx/current_frame_rows.rs b/src/serializer/hwpx/current_frame_rows.rs
+--- a/src/serializer/hwpx/current_frame_rows.rs
++++ b/src/serializer/hwpx/current_frame_rows.rs
+@@ -36,7 +36,7 @@ fn paragraph_supplements(p:&Paragraph,depth:usize,budget:&mut usize,out:&mut Vec
+  let Paragraph{char_count:_,control_mask:_,para_shape_id:_,style_id:_,column_type:_,raw_break_type:_,page_break_synthesized:_,
+   text:_,char_offsets:_,char_shapes:_,line_segs:_,layout_space_metrics,hwpx_axis_shift:_,layout_only_fill_lines:_,
+   source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,native_origin_paint_input,completed_native_rows,
+-  native_frame_observation,reset_flow_observation:_,range_tags:_,field_ranges:_,orphan_field_ends:_,controls,ctrl_data_records:_,
++  native_frame_observation,reset_flow_observation:_,range_tags:_,field_ranges:_,orphan_field_ends:_,field_end_full_ids:_,controls,ctrl_data_records:_,
+   char_count_msb:_,raw_header_extra:_,has_para_text:_,tab_extended:_,title_marks:_,markpen_marks:_,numbering_restart:_,
+   stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker}=p;
+  if controls.len()>4096||(!captions&&completed_native_rows.is_some())||layout_space_metrics.len()>MAX_ROWS

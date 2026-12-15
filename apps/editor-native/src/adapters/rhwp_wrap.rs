@@ -5031,6 +5031,26 @@ mod tests {
         assert!(note_x(&editor, right, "note a") > 500.0);
     }
 
+    /// 주석 모양의 여백 in one column (Hangul 2024's file: two footnotes, 39 lines on page 1):
+    /// with 구분선 위 10 mm Hangul breaks the pages again and leaves 38 lines on page 1, and so
+    /// does Jueony instead of keeping the stored breaks; one undo brings the 39 lines back.
+    #[test]
+    fn footnote_spacings_rebreak_a_single_column_page() {
+        let mut editor = crate::open();
+        let two = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-note-single-two.hwpx")).unwrap();
+        let lines = |editor: &crate::Jueony, version| -> usize {
+            editor.page_layout(version, 0..1).unwrap().pages[0].text.iter()
+                .filter(|run| run.text.trim_start().starts_with("Line")).count()
+        };
+        let before = lines(&editor, two);
+        let mut shape = editor.note_shape(two, 0, false).unwrap().unwrap();
+        shape.above = 2834;
+        let spaced = editor.set_note_shapes(two, &[(None, false, shape)]).unwrap();
+        assert_eq!((before, lines(&editor, spaced)), (39, 38), "lines on page 1 before and after 구분선 위 10 mm");
+        let undone = editor.undo(spaced).unwrap();
+        assert_eq!(lines(&editor, undone), 39);
+    }
+
     /// 주석 모양의 적용 범위 새 구역으로 (Hangul 2024, 12-14): the section splits at the caret
     /// among footnotes, only the new section takes the shapes, the numbers count on, and one undo
     /// takes back the split and the shapes together, as in Hangul.

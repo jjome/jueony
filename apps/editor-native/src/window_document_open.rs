@@ -162,16 +162,23 @@ impl WindowState {
         self.file_prompt.set(true);
         let chosen = crate::compatible_document_dialog::show(hwnd, current);
         self.file_prompt.set(false);
-        let Some(chosen) = chosen else { return };
-        match self.preview.borrow_mut().set_compatible_program(chosen) {
-            Ok(true) => {
-                self.refresh_file_view(hwnd);
-                self.set_notice(hwnd, format!(
-                    "호환 문서를 {}로 바꿨습니다. 저장하면 함께 저장됩니다.", crate::compatible_document_dialog::label(chosen),
-                ));
-            }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "호환 문서를 바꿀 수 없습니다."),
+        let Some(crate::compatible_document_dialog::Choice { program: chosen, new_documents }) = chosen else { return };
+        let label = crate::compatible_document_dialog::label(chosen);
+        let changed = self.preview.borrow_mut().set_compatible_program(chosen);
+        if changed == Ok(true) {
+            self.refresh_file_view(hwnd);
+        }
+        // 현재 설정 값을 새 문서에 적용: Hangul keeps the program for new documents (12-16).
+        let kept = new_documents.then(|| crate::phrases::save_new_document_program(chosen));
+        match (changed, kept) {
+            (Err(_), _) => self.set_notice(hwnd, "호환 문서를 바꿀 수 없습니다."),
+            (_, Some(false)) => self.set_notice(hwnd, "새 문서에 적용할 호환 문서 설정을 저장할 수 없습니다."),
+            (Ok(true), Some(true)) => self.set_notice(hwnd, format!(
+                "호환 문서를 {label}로 바꾸고 새 문서에도 적용합니다. 저장하면 함께 저장됩니다.",
+            )),
+            (Ok(false), Some(true)) => self.set_notice(hwnd, format!("새 문서를 {label}로 만듭니다.")),
+            (Ok(true), None) => self.set_notice(hwnd, format!("호환 문서를 {label}로 바꿨습니다. 저장하면 함께 저장됩니다.")),
+            (Ok(false), None) => {}
         }
         invalidate(hwnd);
     }

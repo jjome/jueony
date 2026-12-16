@@ -6,21 +6,28 @@
 //! What Hangul lists (12-14): 한글 문서 and MS 워드 호환 문서 always, in its target code order,
 //! with 한글 2007 호환 문서 between them or 훈민정음 호환 문서 after them only for a document that
 //! already has that target; the row of the document's target starts selected. Hangul greys the
-//! check box while 훈민정음 is the document's target. Jueony keeps no 호환 문서 default for new
-//! documents, so the check box stays greyed.
+//! check box while 훈민정음 is the document's target.
+//!
+//! 현재 설정 값을 새 문서에 적용 (12-16): the box always opens cleared; 설정 with it ticked changes
+//! the document and keeps the chosen program for every new document (새 문서, a new tab or window,
+//! and the first blank document Jueony starts with). Hangul keeps that in its 새 문서 template,
+//! not in HKCU; Jueony keeps it in its own `compatible_document.txt`. Hangul's Alt+P (the list)
+//! and Alt+N (the box) show no letter in the labels, so the dialog takes them itself.
 
 use std::cell::RefCell;
 
 use jueony_editor_native::CompatibleProgram;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{BST_CHECKED, IsDlgButtonChecked};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, IDCANCEL, IDOK, LB_ADDSTRING,
-    LB_GETCURSEL, LB_SETCURSEL, SendMessageW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND,
-    WM_INITDIALOG,
+    BM_CLICK, DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, GetWindowLongPtrW, IDCANCEL, IDOK,
+    LB_ADDSTRING, LB_GETCURSEL, LB_SETCURSEL, SendMessageW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE,
+    WM_COMMAND, WM_INITDIALOG, WM_SYSCOMMAND,
 };
 
-use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, off};
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c};
 
 const SET: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -31,6 +38,8 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 const CLICKED: u16 = 0;
 /// LBN_DBLCLK.
 const DOUBLE_CLICKED: u16 = 2;
+/// SC_KEYMENU: an Alt+letter that no label's `&` matched.
+const KEY_MENU: usize = 0xF100;
 
 /// Hangul's window less its 31-pixel title bar and 1-pixel edges.
 static LAYOUT: Layout = Layout {
@@ -45,7 +54,7 @@ static CONTROLS: [Control; 5] = [
     c(CANCEL, Kind::Button, [306, 45, 80, 28], "취소"),
     c(0, Kind::Label, [29, 24, 69, 24], "프로그램 선택"),
     c(LIST, Kind::List, [30, 55, 249, 92], ""),
-    off(NEW_DOCUMENTS, Kind::Check, [29, 154, 174, 18], "현재 설정 값을 새 문서에 적용"),
+    c(NEW_DOCUMENTS, Kind::Check, [29, 154, 174, 18], "현재 설정 값을 새 문서에 적용"),
 ];
 
 /// The list's name for `program`.
@@ -66,14 +75,36 @@ pub(crate) fn programs(current: CompatibleProgram) -> Vec<CompatibleProgram> {
         .collect()
 }
 
+/// Whether 현재 설정 값을 새 문서에 적용 can be ticked: Hangul greys it while the document is a
+/// 훈민정음 호환 문서 (12-14) and leaves it on for the other programs (12-16).
+pub(crate) fn new_documents_offered(current: CompatibleProgram) -> bool {
+    current != CompatibleProgram::Hunmin
+}
+
+/// The control Hangul's unshown Alt+letter goes to: P the program list, N the check box.
+fn unshown_access_key(key: u16) -> Option<u16> {
+    match char::from_u32(u32::from(key))?.to_ascii_uppercase() {
+        'P' => Some(LIST),
+        'N' => Some(NEW_DOCUMENTS),
+        _ => None,
+    }
+}
+
+/// What 설정 chose: the document's program, and whether new documents start with it too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Choice {
+    pub(crate) program: CompatibleProgram,
+    pub(crate) new_documents: bool,
+}
+
 struct State {
     rows: Vec<CompatibleProgram>,
     current: CompatibleProgram,
-    result: RefCell<Option<CompatibleProgram>>,
+    result: RefCell<Option<Choice>>,
 }
 
-/// Shows 호환 문서 over the document's `current` program; the chosen program on 설정.
-pub(crate) fn show(owner: HWND, current: CompatibleProgram) -> Option<CompatibleProgram> {
+/// Shows 호환 문서 over the document's `current` program; what 설정 chose.
+pub(crate) fn show(owner: HWND, current: CompatibleProgram) -> Option<Choice> {
     let state = State { rows: programs(current), current, result: RefCell::new(None) };
     let template = hd::template("호환 문서", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -93,7 +124,8 @@ fn list(window: HWND) -> Option<HWND> {
 fn choose(window: HWND, state: &State) {
     let row = list(window).map_or(-1, |list| unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0);
     let chosen = usize::try_from(row).ok().and_then(|row| state.rows.get(row).copied()).unwrap_or(state.current);
-    *state.result.borrow_mut() = Some(chosen);
+    let new_documents = unsafe { IsDlgButtonChecked(window, i32::from(NEW_DOCUMENTS)) } == BST_CHECKED.0;
+    *state.result.borrow_mut() = Some(Choice { program: chosen, new_documents });
     let _ = unsafe { EndDialog(window, SET as isize) };
 }
 
@@ -109,8 +141,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             let row = state.rows.iter().position(|program| *program == state.current).unwrap_or(0);
             unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(row)), None) };
+            if let Ok(check) = unsafe { GetDlgItem(Some(window), i32::from(NEW_DOCUMENTS)) } {
+                let _ = unsafe { EnableWindow(check, new_documents_offered(state.current)) };
+            }
             // Hangul opens with the list focused on the document's program.
-            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(list)) };
+            let _ = unsafe { SetFocus(Some(list)) };
             return 0;
         }
         return 1;
@@ -122,6 +157,17 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     match message {
         WM_CLOSE => {
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
+            1
+        }
+        WM_SYSCOMMAND if word.0 & 0xFFF0 == KEY_MENU => {
+            let Some(id) = u16::try_from(parameter.0).ok().and_then(unshown_access_key) else { return 0 };
+            let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { return 0 };
+            if unsafe { IsWindowEnabled(control) }.as_bool() {
+                let _ = unsafe { SetFocus(Some(control)) };
+                if id == NEW_DOCUMENTS {
+                    unsafe { SendMessageW(control, BM_CLICK, None, None) };
+                }
+            }
             1
         }
         WM_COMMAND => {
@@ -162,6 +208,23 @@ mod tests {
         assert_eq!(at(LIST), [30, 55, 249, 92], "the list's frame is Hangul's 251 x 94 border at (29, 54)");
         assert_eq!(at(SET), [306, 11, 80, 28]);
         assert_eq!(at(CANCEL), [306, 45, 80, 28]);
-        assert!(!CONTROLS.iter().find(|control| control.id == NEW_DOCUMENTS).unwrap().enabled);
+        assert_eq!(at(NEW_DOCUMENTS), [29, 154, 174, 18]);
+    }
+
+    #[test]
+    fn new_documents_can_take_every_program_but_hunmin() {
+        // 12-16: the box opens cleared and can be ticked unless the document is 훈민정음 호환.
+        assert!(CONTROLS.iter().find(|control| control.id == NEW_DOCUMENTS).unwrap().enabled);
+        assert!(new_documents_offered(Hangul) && new_documents_offered(Hangul2007) && new_documents_offered(MsWord));
+        assert!(!new_documents_offered(Hunmin));
+    }
+
+    #[test]
+    fn hanguls_unshown_access_keys_reach_the_list_and_the_box() {
+        // Hangul's UI Automation names: the list is ALT+P, the box ALT+N; neither label shows it.
+        assert_eq!(unshown_access_key(u16::from(b'p')), Some(LIST));
+        assert_eq!(unshown_access_key(u16::from(b'N')), Some(NEW_DOCUMENTS));
+        assert_eq!(unshown_access_key(u16::from(b'd')), None, "설정(&D) shows its letter");
+        assert!(CONTROLS.iter().all(|control| !control.text.contains("(&N)") && !control.text.contains("(&P)")));
     }
 }

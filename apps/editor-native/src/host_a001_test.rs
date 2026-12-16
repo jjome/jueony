@@ -51,6 +51,31 @@ fn a001_new_document_binding_is_part_of_the_blank_document() {
     }
 }
 
+/// 호환 문서's "현재 설정 값을 새 문서에 적용": Hangul's 새 문서 (12-16, FileNew, FileNewTab and a
+/// new tab) starts with the chosen program and its layout switches, with nothing to undo.
+#[test]
+fn a001_new_document_program_is_part_of_the_blank_document() {
+    use crate::CompatibleProgram::*;
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        for program in [Hangul, Hangul2007, MsWord, Hunmin] {
+            let mut host = Host::open();
+            let made = host.create_new_document(None, None, Some(crate::PageBinding::Facing), program).unwrap();
+            assert_eq!(made.revision, 0);
+            assert_eq!(host.compatible_program(made).unwrap(), program);
+            assert_eq!(host.section_page_binding(made, 0).unwrap(), crate::PageBinding::Facing);
+            assert_eq!(host.history_availability(made), (false, false), "{program:?} {format:?}");
+            let reopened = host.open_document(&host.encode(made, format).unwrap()).unwrap();
+            assert_eq!(host.compatible_program(reopened).unwrap(), program, "{format:?}");
+        }
+        // Without the setting a new document stays 한글 문서, the same bytes as before.
+        let mut host = Host::open();
+        let plain = host.create_document_with_page_defaults(None, None, None).unwrap();
+        let hangul = host.create_new_document(None, None, None, Hangul).unwrap();
+        assert_eq!(host.compatible_program(plain).unwrap(), Hangul);
+        assert_eq!(host.encode(plain, format).unwrap(), host.encode(hangul, format).unwrap());
+    }
+}
+
 /// 환경 설정's 하이퍼링크 글자 모양 dresses a new link in the same history entry.
 #[test]
 fn a001_hyperlink_look_is_part_of_the_link_edit() {

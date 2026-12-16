@@ -190,10 +190,23 @@ impl Host {
     pub(crate) fn create_document_with_page_defaults(
         &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>, binding: Option<crate::PageBinding>,
     ) -> Result<DocumentVersion, DocumentError> {
+        self.create_new_document(paper, font_ids, binding, crate::CompatibleProgram::Hangul)
+    }
+
+    /// Like [`Self::create_document_with_page_defaults`], kept compatible with `program`: 호환 문서's
+    /// "현재 설정 값을 새 문서에 적용" makes every new document start with that program and its
+    /// layout switches, as Hangul's 새 문서 template does, so there is nothing to undo either.
+    pub(crate) fn create_new_document(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>, binding: Option<crate::PageBinding>,
+        program: crate::CompatibleProgram,
+    ) -> Result<DocumentVersion, DocumentError> {
         self.register(|editing, id| {
             let mut document = editing.engine().create_with_defaults(paper, font_ids)?;
             if let Some(binding) = binding {
                 editing.engine().set_section_range_page_binding(&mut document, 0..1, binding)?;
+            }
+            if program != crate::CompatibleProgram::Hangul {
+                editing.engine().set_compatible_program(&mut document, program)?;
             }
             editing.create_from(id, document)
         })

@@ -237,6 +237,15 @@ impl Jueony {
         self.host.create_document_with_page_defaults(paper, font_ids, binding)
     }
 
+    /// 새 문서: [`Self::create_document_with_page_defaults`] kept compatible with `program`, the
+    /// 호환 문서 that "현재 설정 값을 새 문서에 적용" chose; part of the blank document, not an edit.
+    pub fn create_new_document(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>, binding: Option<crate::PageBinding>,
+        program: crate::CompatibleProgram,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_new_document(paper, font_ids, binding, program)
+    }
+
     /// Load an unbound, read-only snapshot.
     #[cfg(windows)]
     pub fn open_read_only_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {

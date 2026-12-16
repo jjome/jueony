@@ -1264,6 +1264,20 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// The fields of a cell paragraph (a 상호 참조, 누름틀, 하이퍼링크 …) in order: their bytes,
+    /// whether the caret steps over each one whole, and Hangul's name for it.
+    fn cell_fields(&self, _document: &Self::Document, _paragraph: crate::CellParagraph) -> Vec<(std::ops::Range<usize>, bool, &'static str)> {
+        Vec::new()
+    }
+
+    /// 지움 for the field right before (`back`, BackSpace) or after (Delete) a cell caret: it goes
+    /// with its text; returns the caret, where the field began.
+    fn delete_cell_field(
+        &self, _document: &mut Self::Document, _at: crate::CellTextPosition, _back: bool,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` goes with its 본말.
     fn delete_ruby(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

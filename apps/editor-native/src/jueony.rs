@@ -1838,6 +1838,22 @@ impl Jueony {
         self.host.cell_rubies(version, paragraph)
     }
 
+    /// The fields of a cell paragraph (a 상호 참조, 누름틀, 하이퍼링크 …) in order: their bytes,
+    /// whether the caret steps over each one whole (Hangul 2024, 12-17), and Hangul's name for it.
+    pub fn cell_fields(
+        &self, version: DocumentVersion, paragraph: crate::CellParagraph,
+    ) -> Result<Vec<(std::ops::Range<usize>, bool, &'static str)>, DocumentError> {
+        self.host.cell_fields(version, paragraph)
+    }
+
+    /// 지움 for the field right before (`back`, BackSpace) or after (Delete) a cell caret: it goes
+    /// with its text as one undo step; returns the new version and the caret, where it began.
+    pub fn delete_cell_field(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, back: bool,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        self.host.delete_cell_field(version, at, back)
+    }
+
     /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` and its 본말 go, as one
     /// undo step.
     pub fn delete_ruby(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {

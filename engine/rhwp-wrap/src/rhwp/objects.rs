@@ -1275,6 +1275,16 @@ impl EngineDocument {
             (Control::Table(table), ObjectStory::Caption) => (table.common.locked, TABLE_CAPTION_CELL),
             _ => return Err(EditDocumentError::UnsupportedContent),
         };
+        // A 글상자 paragraph with a 상호 참조 (or other fields) in it takes typing around them,
+        // as a table cell's does (Hangul 2024, 12-17).
+        if matches!(story, ObjectStory::TextBox) && !locked && super::cell_fields::is_field_paragraph(source) {
+            let original = &self.core.document().sections[section];
+            if !raw_section_can_rebuild(original, &copy_section_model(original)) {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let at = super::cell_fields::StoryAt::text_box(owner, paragraph);
+            return self.atomic_edit(|core| super::cell_fields::replace_field_story_text(core, at, bytes, replacement));
+        }
         if locked || !source.controls.is_empty()
             || has_unmapped_annotations(source) || source.text.chars().any(char::is_control)
         {

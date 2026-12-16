@@ -1181,6 +1181,28 @@ impl WindowState {
             }
             return true;
         }
+        // Delete right before a field in a table cell, or Backspace right after it: Hangul 2024 asks
+        // "[(A1): 상호 참조] 를 지울까요?" (also 하이퍼링크, 누름틀; 지움/취소) and 지움 takes the field
+        // and its text away (12-17).
+        let field = self.preview.try_borrow().ok().and_then(|preview| preview.cell_field_to_delete(back));
+        if let Some(label) = field {
+            self.file_prompt.set(true);
+            let yes = ask_delete(hwnd, &cell_field_question(label));
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if !yes {
+                return true;
+            }
+            let result = self.preview.borrow_mut().delete_cell_field_at_caret(back);
+            match result {
+                Ok(()) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Err(_) => self.set_notice(hwnd, format!("이 {label}은(는) 지울 수 없습니다.")),
+            }
+            return true;
+        }
         // Delete right before a 색인 표시 or 숨은 설명: Hangul 2024 asks "[색인 표시] 를 지울까요?"
         // or "[숨은 설명] 을 지울까요?" (지움/취소) and 지움 takes the control, with what a 숨은
         // 설명 holds, away (12-17).
@@ -1955,6 +1977,13 @@ fn marked_control_question(kind: jueony_editor_native::ModifyKind) -> String {
     format!("{what}{ending} 지울까요?")
 }
 
+/// The question before Backspace or Delete takes a cell's field, with the particle its name
+/// takes: "상호 참조를 지울까요?", "누름틀을 지울까요?".
+fn cell_field_question(label: &str) -> String {
+    let closed = label.chars().last().is_some_and(|last| matches!(u32::from(last), 0xAC00..=0xD7A3) && (u32::from(last) - 0xAC00) % 28 != 0);
+    format!("{label}{} 지울까요?", if closed { "을" } else { "를" })
+}
+
 /// Jueony's question before Backspace or Delete takes a 덧말 or a 차례 표식: 예 removes it.
 #[cfg(not(test))]
 fn ask_delete(owner: HWND, question: &str) -> bool {
@@ -1979,5 +2008,13 @@ mod marked_control_tests {
     fn delete_asks_about_the_index_mark_or_the_hidden_comment_by_name() {
         assert_eq!(super::marked_control_question(ModifyKind::IndexMark), "색인 표시를 지울까요?");
         assert_eq!(super::marked_control_question(ModifyKind::HiddenComment), "숨은 설명과 그 내용을 지울까요?");
+    }
+
+    /// Hangul 2024 asks "[상호 참조] 를"·"[누름틀] 을 지울까요?" before a cell's field goes (12-17).
+    #[test]
+    fn delete_asks_about_a_cell_field_by_name() {
+        assert_eq!(super::cell_field_question("상호 참조"), "상호 참조를 지울까요?");
+        assert_eq!(super::cell_field_question("누름틀"), "누름틀을 지울까요?");
+        assert_eq!(super::cell_field_question("하이퍼링크"), "하이퍼링크를 지울까요?");
     }
 }

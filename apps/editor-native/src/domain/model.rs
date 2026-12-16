@@ -209,6 +209,8 @@ pub struct CrossReferenceTarget {
     pub at: TextPosition,
     /// A 블록 책갈피: listed apart, and the only target with 책갈피 내용.
     pub block: bool,
+    /// The page it is on, from 1.
+    pub page: u32,
 }
 
 /// 필드 입력 (Ctrl+K,E): the field one of its tabs puts in. `shown` is the text the field shows.
@@ -589,8 +591,13 @@ pub struct BodyObjectAddress {
     pub control: usize,
 }
 
+/// What stands for each 글자 겹치기 in the text a 머리말/꼬리말 edit box shows (the object
+/// replacement character); it cannot be typed, and taking it out takes its 글자 겹치기 away.
+pub const OVERLAP_MARK: char = '\u{FFFC}';
+
 /// A paragraph outside the body text that can hold a 글자 겹치기 (Hangul 2024 puts one in a table
-/// cell, a text box, a 머리말/꼬리말 and a 각주/미주 the same way as in the body).
+/// cell, a text box, a 머리말/꼬리말 and a 각주/미주 the same way as in the body). A merged cell is
+/// named by its first row and column.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoryParagraph {
     Cell(CellParagraph),

@@ -1245,6 +1245,63 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Typing with the body caret in front of the 글자 겹치기 at `at`: `text` goes in front of it.
+    fn type_before_char_overlap(&self, _document: &mut Self::Document, _at: TextPosition, _text: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Typing in front of the 글자 겹치기 at caret byte `at` of a story paragraph; gives the caret
+    /// byte, still in front of it.
+    fn type_before_story_char_overlap(
+        &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _at: usize, _text: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The letters of a story paragraph (a merged cell by its first row and column).
+    fn story_paragraph_text(&self, _document: &Self::Document, _paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A story paragraph holding 글자 겹치기 and no other control, as the edit box shows it: its
+    /// text with [`crate::OVERLAP_MARK`] where each one stands.
+    fn story_overlap_text(&self, _document: &Self::Document, _paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Applies the edit box's text for [`Self::story_overlap_text`]; false when nothing changed.
+    fn replace_story_overlap_text(
+        &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _original: &str, _edited: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Each 글자 겹치기 of a nested table's cell paragraph: the caret byte right after it and its values.
+    fn nested_cell_char_overlaps(&self, _document: &Self::Document, _address: &crate::NestedCellAddress) -> Vec<(usize, crate::ModifyData)> {
+        Vec::new()
+    }
+
+    /// 글자 겹치기's 넣기 in a nested table's cell in place of `bytes`; gives the caret byte after it.
+    fn insert_nested_cell_char_overlap(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _bytes: std::ops::Range<usize>,
+        _chars: &str, _shape: u8, _size: i8, _inside: bool,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before a nested cell caret byte `at`.
+    fn change_nested_cell_char_overlap(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize, _change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The caret drawn in front of and after the 글자 겹치기 right before `caret` (the caret drawn
+    /// at its position), in the body or a story.
+    fn char_overlap_caret_sides(&self, _document: &Self::Document, _caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        None
+    }
+
     /// 덧말 넣기: `ruby.main` with `ruby.ruby` over (or under) it in place of `range`.
     fn insert_ruby(&self, _document: &mut Self::Document, _range: TextRange, _ruby: &crate::BodyRuby) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
@@ -1329,6 +1386,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Takes the 색인 표시 or 숨은 설명 at `object` away, the text around it staying (Hangul's
+    /// Delete on it, or 숨은 설명 지우기).
+    fn delete_marked_control(&self, _document: &mut Self::Document, _object: crate::BodyObjectAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피.
     fn cross_reference_targets(&self, _document: &Self::Document) -> Vec<crate::CrossReferenceTarget> {
         Vec::new()
@@ -1346,6 +1409,15 @@ pub(crate) trait DocumentEngine {
     fn insert_cross_reference(
         &self, _document: &mut Self::Document, _at: TextPosition, _kind: u8, _content: u8, _target: &str, _shown: &str,
     ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 상호 참조's 넣기 at `byte` of a table cell's or 글상자's paragraph; gives the caret byte after it.
+    #[allow(clippy::too_many_arguments)]
+    fn insert_story_cross_reference(
+        &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _byte: usize, _kind: u8, _content: u8, _target: &str,
+        _shown: &str,
+    ) -> Result<usize, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -2162,8 +2234,11 @@ pub(crate) trait DocumentEngine {
         Ok(false)
     }
 
-    /// Enter in a cell: splits the caret's paragraph and returns the new paragraph's start.
-    fn split_cell_paragraph(&self, _document: &mut Self::Document, _at: CellTextPosition) -> Result<CellTextPosition, DocumentError> {
+    /// Enter in a cell: splits the caret's paragraph and returns the new paragraph's start; a
+    /// 덧말 at the caret goes along unless the caret is on its back side (`after_ruby`).
+    fn split_cell_paragraph(
+        &self, _document: &mut Self::Document, _at: CellTextPosition, _after_ruby: bool,
+    ) -> Result<CellTextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

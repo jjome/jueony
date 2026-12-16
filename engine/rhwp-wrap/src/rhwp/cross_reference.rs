@@ -49,7 +49,7 @@ use ::rhwp::model::paragraph::Paragraph;
 use ::rhwp::model::shape::ShapeObject;
 
 use super::EngineDocument;
-use crate::{BodyParagraph, CrossReferenceTarget, DocumentFormat, EditDocumentError, ModifyData, TextPosition};
+use crate::{BodyParagraph, CrossReferenceTarget, DocumentFormat, EditDocumentError, ModifyData, StoryParagraph, TextPosition};
 
 /// 참조 대상 종류 for a 책갈피, a 개요 heading and a 각주.
 pub(crate) const BOOKMARK: u8 = 6;
@@ -148,12 +148,56 @@ impl Place {
     }
 }
 
+/// Where something stands: its section, the way [`walk`] takes to its paragraph list (none for
+/// the body), the paragraph in that list and the byte in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Spot {
+    section: usize,
+    path: Vec<Step>,
+    paragraph: usize,
+    byte: usize,
+}
+
+impl Spot {
+    /// Whether a target at `self` is 위 a reference at `from` (Hangul 2024, 12-16). In one
+    /// paragraph list it is when it stands before it. Between a table cell's or 글상자's list
+    /// and another, Hangul compares the paragraphs' numbers in their own lists alone: a body
+    /// bookmark in paragraph 0 is 아래 a reference in a cell's paragraph 0 and 위 one in its
+    /// paragraph 1, and a body reference after the table finds the cell's bookmarks 위.
+    fn above(&self, from: &Spot) -> bool {
+        if self.section != from.section {
+            return self.section < from.section;
+        }
+        if self.path == from.path {
+            return (self.paragraph, self.byte) < (from.paragraph, from.byte);
+        }
+        self.paragraph < from.paragraph
+    }
+}
+
 /// A listed target, and the ID it gets when a reference to it goes in (it has none yet, or
 /// shares its ID with one listed before it).
 struct Listed {
     target: CrossReferenceTarget,
     place: Option<Place>,
     give: Option<u32>,
+    spot: Spot,
+}
+
+/// A 상호 참조 anywhere in a section: in a body paragraph (`path` empty) or in a paragraph of a
+/// table cell, 글상자, caption or note, which [`walk`] reaches by `path`.
+struct FoundReference {
+    section: usize,
+    path: Vec<Step>,
+    paragraph: usize,
+    control: usize,
+    field_id: u32,
+    /// Where its text starts in its paragraph, in bytes.
+    start: usize,
+    spot: Spot,
+    /// Where it stands in the body: itself, or the body's control it is inside.
+    anchor: TextPosition,
+    data: ModifyData,
 }
 
 /// One step from a paragraph into a story it holds: the paragraph, its control and which of
@@ -270,6 +314,16 @@ fn paragraph_mut<'a>(paragraphs: &'a mut Vec<Paragraph>, path: &[Step], paragrap
     list.get_mut(paragraph)
 }
 
+/// [`paragraph_mut`], to read.
+fn paragraph_ref<'a>(paragraphs: &'a [Paragraph], path: &[Step], paragraph: usize) -> Option<&'a Paragraph> {
+    let mut list = paragraphs;
+    for step in path {
+        let control = list.get(step.paragraph)?.controls.get(step.control)?;
+        list = stories(control).into_iter().nth(step.story)?;
+    }
+    list.get(paragraph)
+}
+
 fn paragraph_id(paragraph: &Paragraph) -> u32 {
     paragraph.raw_header_extra.get(6..10).map_or(0, |bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
@@ -345,7 +399,11 @@ pub(crate) fn give_id(model: &mut Model, place: Place, id: u32) -> Result<(), Ed
 
 /// The type, command and shown text of every field in body paragraph `at`, in order.
 fn fields_of(document: &EngineDocument, at: BodyParagraph) -> Vec<(FieldType, String, String)> {
-    let Some(paragraph) = super::body_paragraph(&document.core, at) else { return Vec::new() };
+    super::body_paragraph(&document.core, at).map(paragraph_fields).unwrap_or_default()
+}
+
+/// The type, command and shown text of every field in `paragraph`, in order.
+fn paragraph_fields(paragraph: &Paragraph) -> Vec<(FieldType, String, String)> {
     paragraph.field_ranges.iter().filter_map(|range| {
         let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { return None };
         let shown: String = paragraph.text.chars().skip(range.start_char_idx)
@@ -405,9 +463,7 @@ impl EngineDocument {
                 holder += 1;
                 let Some(control) = control else {
                     used.insert(paragraph_id(paragraph));
-                    if !path.is_empty() {
-                        nested.insert((section, path.to_vec(), index), (met, paragraph_id(paragraph)));
-                    }
+                    nested.insert((section, path.to_vec(), index), (met, paragraph_id(paragraph)));
                     return;
                 };
                 let item = &paragraph.controls[control];
@@ -416,6 +472,7 @@ impl EngineDocument {
                 let (anchor, outer) = path.first().map_or((index, control), |step| (step.paragraph, step.control));
                 let anchor = BodyParagraph { section, paragraph: anchor };
                 let at = || TextPosition { paragraph: anchor, byte: body.paragraphs.get(anchor.paragraph).map_or(0, |owner| control_byte(owner, outer)) };
+                let spot = Spot { section, path: path.to_vec(), paragraph: index, byte: control_byte(paragraph, control) };
                 let place = if path.is_empty() { Place::Control(anchor, control) } else { Place::Nested { section, holder: met } };
                 let (kind, caption, note) = match item {
                     Control::Table(table) => (0, table.caption.as_ref(), None),
@@ -432,9 +489,10 @@ impl EngineDocument {
                     Control::Bookmark(bookmark) => {
                         let name = bookmark.name.clone();
                         kinds[usize::from(BOOKMARK)].push(Listed {
-                            target: CrossReferenceTarget { kind: BOOKMARK, target: name.clone(), label: name.clone(), number: name.clone(), text: name, at: at(), block: false },
+                            target: CrossReferenceTarget { kind: BOOKMARK, target: name.clone(), label: name.clone(), number: name.clone(), text: name, at: at(), block: false, page: 0 },
                             place: None,
                             give: None,
+                            spot: spot.clone(),
                         });
                         return;
                     }
@@ -445,9 +503,10 @@ impl EngineDocument {
                             paragraph.text.chars().skip(range.start_char_idx).take(range.end_char_idx.saturating_sub(range.start_char_idx)).collect()
                         }).unwrap_or_default();
                         kinds[usize::from(BOOKMARK)].push(Listed {
-                            target: CrossReferenceTarget { kind: BOOKMARK, target: name.clone(), label: name.clone(), number: name, text, at: at(), block: true },
+                            target: CrossReferenceTarget { kind: BOOKMARK, target: name.clone(), label: name.clone(), number: name, text, at: at(), block: true, page: 0 },
                             place: None,
                             give: None,
+                            spot: spot.clone(),
                         });
                         return;
                     }
@@ -476,9 +535,10 @@ impl EngineDocument {
                 };
                 let id = control_id(item).unwrap_or(0);
                 kinds[kind].push(Listed {
-                    target: CrossReferenceTarget { kind: kind as u8, target: id.to_string(), label, number, text, at: at(), block: false },
+                    target: CrossReferenceTarget { kind: kind as u8, target: id.to_string(), label, number, text, at: at(), block: false, page: 0 },
                     place: Some(place),
                     give: None,
+                    spot,
                 });
             });
         }
@@ -497,9 +557,12 @@ impl EngineDocument {
             }
             // In a cell or a text box: the engine names the way down from the body's control,
             // a text box by the place of its story among the control's ([`stories`]).
-            let (place, id, byte) = match item.get("cellPath").and_then(serde_json::Value::as_array) {
+            let (place, id, byte, spot) = match item.get("cellPath").and_then(serde_json::Value::as_array) {
                 None if item.get("controlIndex").is_some() => continue,
-                None => (Place::Paragraph(anchor), paragraph_id(paragraph), 0),
+                None => {
+                    let spot = Spot { section: anchor.section, path: Vec::new(), paragraph: anchor.paragraph, byte: 0 };
+                    (Place::Paragraph(anchor), paragraph_id(paragraph), 0, spot)
+                }
                 Some(cells) => {
                     let mut path = Vec::new();
                     let mut inner = anchor.paragraph;
@@ -510,17 +573,19 @@ impl EngineDocument {
                         inner = next;
                     }
                     let Some(outer) = path.first().map(|step| step.control).filter(|_| path.len() == cells.len()) else { continue };
-                    let Some(&(holder, id)) = nested.get(&(anchor.section, path, inner)) else { continue };
-                    (Place::Nested { section: anchor.section, holder }, id, control_byte(paragraph, outer))
+                    let Some(&(holder, id)) = nested.get(&(anchor.section, path.clone(), inner)) else { continue };
+                    let spot = Spot { section: anchor.section, path, paragraph: inner, byte: 0 };
+                    (Place::Nested { section: anchor.section, holder }, id, control_byte(paragraph, outer), spot)
                 }
             };
             kinds[usize::from(OUTLINE)].push(Listed {
                 target: CrossReferenceTarget {
                     kind: OUTLINE, target: id.to_string(), label: format!("{number}{title}"),
-                    number, text: title, at: TextPosition { paragraph: anchor, byte }, block: false,
+                    number, text: title, at: TextPosition { paragraph: anchor, byte }, block: false, page: 0,
                 },
                 place: Some(place),
                 give: None,
+                spot,
             });
         }
         // `#` and the ID; a target without one, or sharing one listed before it, is named by
@@ -546,8 +611,22 @@ impl EngineDocument {
         listed
     }
 
+    /// The page `at` is on, from 1. The caret cannot stand in a paragraph that holds a picture
+    /// or an equation as a character, or a field, so such a paragraph is found on the page it
+    /// starts on (Hangul's file `hangul-cross-reference-boxes` has its paragraph of the body's
+    /// picture, equation and endnote start page 2, which Jueony read as 1 before, 12-16).
+    fn page_of(&self, at: TextPosition) -> u32 {
+        if let Ok(rect) = self.caret_rect(at) {
+            return rect.page_index + 1;
+        }
+        self.core.get_page_of_position_native(at.paragraph.section, at.paragraph.paragraph).ok()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .and_then(|answer| answer["page"].as_u64())
+            .map_or(1, |page| u32::try_from(page).unwrap_or(u32::MAX - 1) + 1)
+    }
+
     pub(crate) fn cross_reference_targets(&self) -> Vec<CrossReferenceTarget> {
-        self.listed().into_iter().map(|entry| entry.target).collect()
+        self.listed().into_iter().map(|entry| CrossReferenceTarget { page: self.page_of(entry.target.at), ..entry.target }).collect()
     }
 
     /// Whether `content` is one the dialog offers for `target`: 책갈피 내용 only for a 블록
@@ -561,69 +640,140 @@ impl EngineDocument {
     /// (Hangul 2024, 12-16): the page it is on, its number (a 책갈피's name), its caption or
     /// text (a table without a caption its row, a plain 책갈피 `?`), or 위 when it stands
     /// before the reference and 아래 otherwise. None when nothing listed is named.
-    fn shown_text(&self, targets: &[CrossReferenceTarget], from: TextPosition, kind: u8, content: u8, target: &str) -> Option<String> {
-        let found = targets.iter().find(|item| item.kind == kind && item.target == target)?;
-        let place = |at: TextPosition| (at.paragraph.section, at.paragraph.paragraph, at.byte);
+    fn shown_text(&self, targets: &[Listed], from: &Spot, kind: u8, content: u8, target: &str) -> Option<String> {
+        let found = targets.iter().find(|item| item.target.kind == kind && item.target.target == target)?;
         Some(match (kind, content) {
-            (_, 0) => self.caret_rect(found.at).map_or(1, |rect| rect.page_index + 1).to_string(),
-            (_, 1) => found.number.clone(),
-            (FOOTNOTE, TEXT) | (_, 3) => (if place(found.at) < place(from) { "위" } else { "아래" }).to_owned(),
-            (BOOKMARK, TEXT) if !found.block => "?".to_owned(),
-            (_, TEXT) => found.text.clone(),
+            (_, 0) => self.page_of(found.target.at).to_string(),
+            (_, 1) => found.target.number.clone(),
+            (FOOTNOTE, TEXT) | (_, 3) => (if found.spot.above(&from) { "위" } else { "아래" }).to_owned(),
+            (BOOKMARK, TEXT) if !found.target.block => "?".to_owned(),
+            (_, TEXT) => found.target.text.clone(),
             _ => return None,
         })
     }
 
     pub(crate) fn cross_reference_text(&self, from: TextPosition, kind: u8, content: u8, target: &str) -> Option<String> {
-        contents(kind).contains(&content).then(|| self.shown_text(&self.cross_reference_targets(), from, kind, content, target)).flatten()
+        let from = Spot { section: from.paragraph.section, path: Vec::new(), paragraph: from.paragraph.paragraph, byte: from.byte };
+        contents(kind).contains(&content).then(|| self.shown_text(&self.listed(), &from, kind, content, target)).flatten()
     }
 
-    /// The body's references whose shown text no longer says what their target is: where the
-    /// text of each starts and how long it is, its control and what it should hold.
-    fn stale_references(&self) -> Vec<(TextPosition, usize, usize, ModifyData)> {
-        let mut stale = Vec::new();
-        let mut targets: Option<Vec<CrossReferenceTarget>> = None;
+    /// Every reference of the document, in the body and in table cells, 글상자, captions and
+    /// notes, in the order [`walk`] meets them.
+    fn references(&self) -> Vec<FoundReference> {
+        let mut found = Vec::new();
         for (section, body) in self.core.document().sections.iter().enumerate() {
-            for (index, paragraph) in body.paragraphs.iter().enumerate() {
+            walk(&body.paragraphs, &mut Vec::new(), &mut |path, index, paragraph, control| {
+                if control.is_some() {
+                    return;
+                }
                 for range in &paragraph.field_ranges {
-                    if !matches!(paragraph.controls.get(range.control_idx), Some(Control::Field(field)) if field.field_type == FieldType::CrossRef) {
+                    let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { continue };
+                    if field.field_type != FieldType::CrossRef {
                         continue;
                     }
-                    let at = BodyParagraph { section, paragraph: index };
-                    let Some(ModifyData::CrossReference { kind, content, target, shown }) = self.modify_data(at, range.control_idx) else { continue };
-                    let from = TextPosition { paragraph: at, byte: scalar_byte(&paragraph.text, range.start_char_idx) };
-                    let targets = targets.get_or_insert_with(|| self.cross_reference_targets());
-                    // A reference to something that is not listed keeps what it shows.
-                    let Some(now) = self.shown_text(targets, from, kind, content, &target) else { continue };
-                    if now != shown && valid(kind, content, &target, &now) {
-                        stale.push((from, shown.len(), range.control_idx, ModifyData::CrossReference { kind, content, target, shown: now }));
-                    }
+                    let Some((target, kind, content)) = super::modify_data::parse_reference(&field.command) else { continue };
+                    let Some(shown) = super::modify_data::field_text(paragraph, range.control_idx) else { continue };
+                    let start = scalar_byte(&paragraph.text, range.start_char_idx);
+                    let spot = Spot { section, path: path.to_vec(), paragraph: index, byte: start };
+                    let anchor = match path.first() {
+                        None => TextPosition { paragraph: BodyParagraph { section, paragraph: index }, byte: start },
+                        Some(step) => TextPosition {
+                            paragraph: BodyParagraph { section, paragraph: step.paragraph },
+                            byte: body.paragraphs.get(step.paragraph).map_or(0, |owner| control_byte(owner, step.control)),
+                        },
+                    };
+                    found.push(FoundReference {
+                        section, path: path.to_vec(), paragraph: index, control: range.control_idx, field_id: field.field_id, start, spot, anchor,
+                        data: ModifyData::CrossReference { kind, content, target, shown },
+                    });
                 }
-            }
+            });
         }
-        stale
+        found
     }
 
-    /// Whether a body reference shows something its target no longer is.
+    /// The references whose shown text no longer says what their target is, and what each
+    /// should show.
+    fn stale_references(&self) -> Vec<(FoundReference, String)> {
+        let found = self.references();
+        if found.is_empty() {
+            return Vec::new();
+        }
+        let targets = self.listed();
+        found.into_iter().filter_map(|reference| {
+            let ModifyData::CrossReference { kind, content, target, shown } = &reference.data else { return None };
+            // A reference to something that is not listed keeps what it shows.
+            let now = self.shown_text(&targets, &reference.spot, *kind, *content, target)?;
+            (now != *shown && valid(*kind, *content, target, &now)).then_some((reference, now))
+        }).collect()
+    }
+
+    /// Whether a reference shows something its target no longer is.
     pub(crate) fn cross_references_are_stale(&self) -> bool {
         !self.stale_references().is_empty()
     }
 
-    /// Makes every body reference show what its target is now, as Hangul does when it opens,
-    /// saves or prints a document (12-16). Returns each change: where the shown text started
-    /// before any of them, and its length in bytes before and after. A reference that cannot be
+    /// Makes every reference, in the body and in table cells and 글상자, show what its target is
+    /// now, as Hangul does when it opens, saves or prints a document (12-16). Returns each
+    /// change: where the shown text started before any of them, and its length in bytes before
+    /// and after; a reference inside a table or 글상자 is reported where that control stands in
+    /// the body, with no change of length (the body's text stays). A reference that cannot be
     /// written again (its section is Hangul's own HWP the engine cannot rebuild) stays as it is.
     pub(crate) fn refresh_cross_references(&mut self) -> Vec<(TextPosition, usize, usize)> {
         let mut changes = Vec::new();
         // A reference in front of another in its paragraph moves it, but not its control.
-        for (from, length, control, data) in self.stale_references() {
-            let ModifyData::CrossReference { shown, .. } = &data else { continue };
-            let now = shown.len();
-            if self.set_modify_data(from.paragraph, control, &data) == Ok(true) {
-                changes.push((from, length, now));
+        for (reference, now) in self.stale_references() {
+            let ModifyData::CrossReference { kind, content, target, shown } = reference.data.clone() else { continue };
+            if reference.path.is_empty() {
+                let at = BodyParagraph { section: reference.section, paragraph: reference.paragraph };
+                let lengths = (shown.len(), now.len());
+                let wanted = ModifyData::CrossReference { kind, content, target, shown: now };
+                if self.set_modify_data(at, reference.control, &wanted) == Ok(true) {
+                    changes.push((TextPosition { paragraph: at, byte: reference.start }, lengths.0, lengths.1));
+                }
+            } else if self.refresh_nested_reference(&reference, &now).is_ok() {
+                changes.push((reference.anchor, 0, 0));
             }
         }
         changes
+    }
+
+    /// Makes a reference in a cell, 글상자, caption or note show `now`, as one edit; its field
+    /// keeps everything else. Hangul's own HWP section keeps its stored records but for the
+    /// paragraph that changed, or the reference stays as it is.
+    fn refresh_nested_reference(&mut self, reference: &FoundReference, now: &str) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let FoundReference { section, ref path, paragraph, control, field_id, .. } = *reference;
+        let owner = self.core.document().sections.get(section).and_then(|body| paragraph_ref(&body.paragraphs, path, paragraph)).ok_or(InvalidRange)?;
+        let Some(Control::Field(field)) = owner.controls.get(control) else { return Err(InvalidRange) };
+        let properties = field.properties;
+        let kept = super::modify_data::stored_before(&self.core, section)?;
+        let shows = |core: &::rhwp::DocumentCore| {
+            core.document().sections.get(section).and_then(|body| paragraph_ref(&body.paragraphs, path, paragraph))
+                .and_then(|owner| super::modify_data::field_text(owner, control)).is_some_and(|text| text == now)
+        };
+        self.atomic_edit(|core| {
+            // The engine finds a field by its ID; it must find this one.
+            core.set_field_value_by_id(field_id, now).map_err(|_| UnsupportedContent)?;
+            if !shows(core) {
+                return Err(UnsupportedContent);
+            }
+            let mut staged = core.document().clone();
+            let body = staged.sections.get_mut(section).ok_or(EditFailed)?;
+            let Some(Control::Field(field)) = paragraph_mut(&mut body.paragraphs, path, paragraph).and_then(|owner| owner.controls.get_mut(control)) else {
+                return Err(EditFailed);
+            };
+            // Writing the text marks the field filled; the reference stays as it was.
+            field.properties = properties;
+            body.raw_stream = None;
+            core.set_document(staged);
+            if let Some(before) = &kept {
+                if !super::modify_data::keep_stored(core, section, before, None) {
+                    return Err(UnsupportedContent);
+                }
+            }
+            shows(core).then_some(()).ok_or(EditFailed)
+        })
     }
 
     /// The ID to give for a reference to `target` of `kind`: None when it has one (or is a
@@ -733,6 +883,123 @@ impl EngineDocument {
         self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
         result
     }
+
+    /// 상호 참조's 넣기 with the caret in a body table's cell or a 글상자: the reference goes in at
+    /// `byte` of that paragraph as in the body, as one edit, and must come back from every
+    /// format the document could be saved in. Gives the caret byte right after it.
+    pub(crate) fn insert_story_cross_reference(
+        &mut self, story: StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<usize, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, ParagraphNotFound, RecoveryFailed, UnsupportedContent};
+        if !valid(kind, content, target, shown) || !self.reference_content_fits(kind, content, target) {
+            return Err(InvalidRange);
+        }
+        let (section, parent, owner, cell, index, text_box) = match story {
+            StoryParagraph::Cell(at) => {
+                let table = super::body_table(&self.core, at.table).ok_or(ParagraphNotFound)?;
+                let (cell, _) = super::unmerged_cell(table, at.row, at.column)?;
+                (at.table.anchor.section, at.table.anchor.paragraph, at.table.control, cell, at.paragraph, false)
+            }
+            StoryParagraph::TextBox { owner, paragraph } => {
+                let holds_text = matches!(
+                    super::body_paragraph(&self.core, owner.anchor).and_then(|host| host.controls.get(owner.control)),
+                    Some(Control::Shape(shape)) if !matches!(shape.as_ref(), ShapeObject::Group(_) | ShapeObject::Picture(_))
+                        && shape.drawing().is_some_and(|drawing| drawing.text_box.is_some())
+                );
+                if !holds_text {
+                    return Err(ParagraphNotFound);
+                }
+                (owner.anchor.section, owner.anchor.paragraph, owner.control, 0, paragraph, true)
+            }
+            _ => return Err(UnsupportedContent),
+        };
+        // A cell is its table's story of that number; a 글상자's text its shape's first story.
+        let path = [Step { paragraph: parent, control: owner, story: cell }];
+        let read = |document: &EngineDocument| -> Option<Paragraph> {
+            document.core.document().sections.get(section).and_then(|body| paragraph_ref(&body.paragraphs, &path, index)).cloned()
+        };
+        let paragraph = read(self).ok_or(ParagraphNotFound)?;
+        let char_offset = paragraph.text.get(..byte).ok_or(InvalidRange)?.chars().count();
+        let others = paragraph_fields(&paragraph);
+        let give = self.reference_target_id(kind, target, false)?;
+        // Giving an ID or changing the story writes the section again from the model; it must
+        // come back whole.
+        for changed in [Some(section), give.map(|(place, _)| place.section())].into_iter().flatten() {
+            let original = self.core.document().sections.get(changed).ok_or(InvalidRange)?;
+            if !super::preservation::raw_section_can_rebuild(original, &super::preservation::copy_section_model(original)) {
+                return Err(UnsupportedContent);
+            }
+        }
+        let wanted = ModifyData::CrossReference { kind, content, target: target.to_owned(), shown: shown.to_owned() };
+        let command = command(kind, content, target, "0;0;");
+        let savable: Vec<DocumentFormat> = [DocumentFormat::Hwp, DocumentFormat::Hwpx].into_iter()
+            .filter(|format| self.encode(*format).is_ok()).collect();
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let result = (|| -> Result<usize, EditDocumentError> {
+            if let Some((place, id)) = give {
+                let mut staged = self.core.document().clone();
+                give_id(&mut staged, place, id)?;
+                staged.sections.get_mut(place.section()).ok_or(EditFailed)?.raw_stream = None;
+                self.core.set_document(staged);
+            }
+            // As in the body: a 누름틀 goes in, takes the text and becomes the reference.
+            let field_id = self.atomic_edit(|core| {
+                let reply = core.insert_click_here_field_at_in_cell(section, parent, owner, cell, index, char_offset, text_box, "", "", "", false)
+                    .map_err(|_| UnsupportedContent)?;
+                let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| EditFailed)?;
+                let field_id = reply["fieldId"].as_u64().and_then(|id| u32::try_from(id).ok()).ok_or(EditFailed)?;
+                if !shown.is_empty() {
+                    core.set_field_value_by_id(field_id, shown).map_err(|_| UnsupportedContent)?;
+                }
+                Ok(field_id)
+            })?;
+            let mut staged = self.core.document().clone();
+            let body = staged.sections.get_mut(section).ok_or(EditFailed)?;
+            let holder = paragraph_mut(&mut body.paragraphs, &path, index).ok_or(EditFailed)?;
+            let field = holder.controls.iter_mut().find_map(|item| match item {
+                Control::Field(field) if field.field_id == field_id => Some(field),
+                _ => None,
+            }).ok_or(EditFailed)?;
+            *field = Field {
+                field_type: FieldType::CrossRef,
+                ctrl_id: ::rhwp::parser::tags::FIELD_CROSSREF,
+                command: command.clone(),
+                properties: 0x2,
+                field_id: field.field_id,
+                instance_id: field.instance_id,
+                parameters: parameters(kind, content, target, &command),
+                ..Default::default()
+            };
+            body.raw_stream = None;
+            self.core.set_document(staged);
+            let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+                let holder = read(candidate).ok_or(EditFailed)?;
+                let found = holder.field_ranges.iter().filter(|range| range.start_char_idx == char_offset).any(|range| {
+                    let read = match holder.controls.get(range.control_idx) {
+                        Some(Control::Field(field)) if field.field_type == FieldType::CrossRef => super::modify_data::parse_reference(&field.command),
+                        _ => None,
+                    };
+                    let text = super::modify_data::field_text(&holder, range.control_idx);
+                    read.zip(text).map(|((target, kind, content), shown)| ModifyData::CrossReference { kind, content, target, shown }).as_ref() == Some(&wanted)
+                });
+                let listed = kind == BOOKMARK || candidate.cross_reference_targets().iter().any(|item| item.kind == kind && item.target == target);
+                let mut fields = paragraph_fields(&holder);
+                let new = fields.iter().position(|field| *field == (FieldType::CrossRef, command.clone(), shown.to_owned()));
+                let others_kept = new.map(|index| fields.remove(index)).is_some() && fields == others;
+                (found && listed && others_kept).then_some(()).ok_or(EditFailed)
+            };
+            check(self)?;
+            for format in &savable {
+                check(&EngineDocument::open(&self.encode(*format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(byte + shown.len())
+        })();
+        if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        result
+    }
 }
 
 #[cfg(test)]
@@ -751,6 +1018,8 @@ mod tests {
     const STALE_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-stale.hwpx");
     const BOXES_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-boxes.hwp");
     const BOXES_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-boxes.hwpx");
+    const CELL_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-cell.hwp");
+    const CELL_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-cell.hwpx");
 
     fn body(paragraph: usize) -> BodyParagraph {
         BodyParagraph { section: 0, paragraph }
@@ -887,22 +1156,104 @@ mod tests {
                 row("1.첫 제목", "1.", "첫 제목"), row("2.칸제목", "2.", "칸제목"), row("3.상자제목", "3.", "상자제목"),
                 row("가.상자둘째", "가.", "상자둘째"), row("4.뒤 제목", "4.", "뒤 제목"),
             ], "{label}");
-            let (mut checked, mut pages) = (0, Vec::new());
+            let mut checked = 0;
             for (name, from, data) in bracketed(&document) {
                 let ModifyData::CrossReference { kind, content, target, shown } = data else { unreachable!() };
                 assert!(targets.iter().any(|item| item.kind == kind && item.target == target), "{label} {name}: {target}");
-                let worked_out = document.cross_reference_text(from, kind, content, &target);
-                // Hangul lays the body's last paragraph out on page 2; Jueony keeps it on page 1.
-                if content == 0 && shown == "2" {
-                    pages.push((name, worked_out));
-                    continue;
-                }
-                assert_eq!(worked_out, Some(shown), "{label} {name}");
+                // The body's last paragraph (its picture, equation and endnote) starts page 2,
+                // as Hangul lays it out: `P2-0 [2]`.
+                assert_eq!(document.cross_reference_text(from, kind, content, &target), Some(shown), "{label} {name}");
                 checked += 1;
             }
-            assert_eq!(checked, 3 * 4 + 3 * 4 + 3 * 2 + 5 * 4 - 3, "{label}");
-            let one = || Some("1".to_owned());
-            assert_eq!(pages, [("P2-0".to_owned(), one()), ("Q2-0".to_owned(), one()), ("E2-0".to_owned(), one())], "{label}");
+            assert_eq!(checked, 3 * 4 + 3 * 4 + 3 * 2 + 5 * 4, "{label}");
+            let pages: Vec<u32> = targets.iter().filter(|item| matches!(item.kind, 1 | 2 | 4)).map(|item| item.page).collect();
+            assert_eq!(pages, [1, 1, 2, 1, 1, 2, 1, 1, 2], "{label}");
+            assert!(!document.cross_references_are_stale(), "{label}");
+        }
+    }
+
+    /// With the caret in a table cell or a 글상자, a reference goes in as in the body and comes
+    /// back from saving; a refresh makes one that shows what its target no longer is follow it,
+    /// in its cell or 글상자, and so does opening the file again.
+    #[test]
+    fn a_reference_goes_in_and_follows_its_target_in_a_cell_and_a_text_box() {
+        use crate::{BodyObjectAddress, CellParagraph, StoryParagraph, TableAddress};
+        use ::rhwp::model::control::Control;
+        for (bytes, format) in [(BOXES_HWPX, DocumentFormat::Hwpx), (BOXES_HWP, DocumentFormat::Hwp)] {
+            // As a file Jueony wrote, which it can write again in that format.
+            let mut document = open_document(&open_document(bytes).unwrap().encode(format).unwrap()).unwrap();
+            document.refresh_cross_references();
+            assert!(!document.cross_references_are_stale(), "{format:?}");
+            // The first cell's and the 글상자's last paragraph, at its end.
+            let (mut cell, mut boxed) = (None, None);
+            for (index, paragraph) in document.inner.core.document().sections[0].paragraphs.iter().enumerate() {
+                for (control, item) in paragraph.controls.iter().enumerate() {
+                    match item {
+                        Control::Table(table) if cell.is_none() => {
+                            let last = table.cells[0].paragraphs.len() - 1;
+                            let story = CellParagraph { table: TableAddress { anchor: body(index), control }, row: 0, column: 0, paragraph: last };
+                            cell = Some((StoryParagraph::Cell(story), table.cells[0].paragraphs[last].text.len()));
+                        }
+                        Control::Shape(shape) if boxed.is_none() => {
+                            let Some(text_box) = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()) else { continue };
+                            let last = text_box.paragraphs.len() - 1;
+                            let owner = BodyObjectAddress { anchor: body(index), control };
+                            boxed = Some((StoryParagraph::TextBox { owner, paragraph: last }, text_box.paragraphs[last].text.len()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let ((cell, in_cell), (boxed, in_box)) = (cell.unwrap(), boxed.unwrap());
+            let targets = document.cross_reference_targets();
+            let named = |label: &str| targets.iter().find(|item| item.label == label).unwrap_or_else(|| panic!("{label}")).target.clone();
+            let (first, after) = (named("1.첫 제목"), named("4.뒤 제목"));
+            assert_eq!(document.insert_story_cross_reference(cell, in_cell, 5, 1, &first, "1."), Ok(in_cell + 2), "{format:?}");
+            // Text that is not what the heading says: the next refresh writes the heading.
+            assert_eq!(document.insert_story_cross_reference(boxed, in_box, 5, 2, &after, "옛 글"), Ok(in_box + "옛 글".len()), "{format:?}");
+            // A plain 책갈피 has no 책갈피 내용, nor does a 머리말 take one here.
+            assert_eq!(document.insert_story_cross_reference(cell, 0, 6, 2, "없음", "?"), Err(EditDocumentError::InvalidRange));
+            let nested = |document: &Document| -> Vec<ModifyData> {
+                document.inner.references().into_iter().filter(|found| !found.path.is_empty()).map(|found| found.data).collect()
+            };
+            let reference = |target: &str, content, shown: &str| ModifyData::CrossReference { kind: 5, content, target: target.into(), shown: shown.into() };
+            assert_eq!(nested(&document), [reference(&first, 1, "1."), reference(&after, 2, "옛 글")], "{format:?}");
+            assert!(document.cross_references_are_stale(), "{format:?}");
+            // Saved as it is, the file shows the old text until it is opened again.
+            let stale = document.encode(format).unwrap();
+            let changes = document.refresh_cross_references();
+            assert_eq!(changes.iter().map(|change| (change.1, change.2)).collect::<Vec<_>>(), [(0, 0)], "{format:?}");
+            assert!(!document.cross_references_are_stale(), "{format:?}");
+            let wanted = [reference(&first, 1, "1."), reference(&after, 2, "뒤 제목")];
+            assert_eq!(nested(&document), wanted, "{format:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(nested(&reopened), wanted, "{format:?}");
+            assert!(!reopened.cross_references_are_stale(), "{format:?}");
+            let mut opened = open_document(&stale).unwrap();
+            assert!(opened.cross_references_are_stale(), "{format:?}");
+            opened.refresh_cross_references();
+            assert_eq!(nested(&opened), wanted, "{format:?}");
+        }
+    }
+
+    /// Hangul 2024's own file (12-16): bookmarks 갈피0 at the end of body paragraph 0 and 갈피1 at
+    /// the end of paragraph 1, then a table whose cell holds `칸 [갈피0] [갈피1] [칸갈피]` and `둘
+    /// [갈피0] [갈피1] 끝` with the bookmark 칸갈피 at its end, then `뒤 [칸갈피] [갈피1]`, each a
+    /// 위/아래 reference. Hangul shows 아래 아래 아래, 위 아래 and 위 위: between the cell's
+    /// paragraphs and the body's it compares the paragraphs' numbers in their own lists alone.
+    #[test]
+    fn up_or_down_between_a_cell_and_the_body_reads_as_hangul_shows_it() {
+        for (label, bytes) in [("hwp", CELL_HWP), ("hwpx", CELL_HWPX)] {
+            let document = open_document(bytes).unwrap();
+            let found: Vec<(bool, String)> = document.inner.references().into_iter().map(|found| {
+                let ModifyData::CrossReference { shown, .. } = found.data else { unreachable!() };
+                (found.path.is_empty(), shown)
+            }).collect();
+            let row = |body: bool, shown: &str| (body, shown.to_owned());
+            assert_eq!(found, [
+                row(false, "아래"), row(false, "아래"), row(false, "아래"), row(false, "위"), row(false, "아래"), row(true, "위"), row(true, "위"),
+            ], "{label}");
+            assert!(!document.cross_references_are_stale(), "{label}");
         }
     }
 

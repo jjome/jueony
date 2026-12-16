@@ -1,0 +1,13 @@
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -2127,6 +2127,9 @@ fn is_fullwidth_symbol(c: char) -> bool {
+     )
+     || ('\u{2190}'..='\u{21FF}').contains(&c) // Arrows (→, ⇨, ⇒ 등)
+     || ('\u{2460}'..='\u{24FF}').contains(&c) // Enclosed Alphanumerics (①②③ 등)
++    // [Jueony] 선 그리기 문자(─│┌┼ 등): 한글 2024(12-16)에서 "─"·"│"·"┌"·"┼" 100자
++    // 문단이 "가" 100자와 같이 43자마다 줄을 나눴다 — 반각이 아니라 전각이다.
++    || ('\u{2500}'..='\u{257F}').contains(&c) // Box Drawing
+     || ('\u{25A0}'..='\u{25FF}').contains(&c) // Geometric Shapes (□■▲◆○ 등, 섹션 머리 기호)
+     || ('\u{2600}'..='\u{26FF}').contains(&c) // Miscellaneous Symbols (☆★ 등)
+     || ('\u{2700}'..='\u{27BF}').contains(&c) // Dingbats (✓✗ 등)

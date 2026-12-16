@@ -142,8 +142,10 @@ impl ColumnBreak {
         };
         let old = caret(paragraph, self.offset).ok_or(failed)?;
         let new = caret(next, 0).ok_or(failed)?;
-        // 뒤 문단은 같은 쪽의 오른쪽 단이나 다음 쪽에서 시작해야 한다.
-        let moved = new.page_index > old.page_index || (new.page_index == old.page_index && new.x > old.x);
+        // 뒤 문단은 같은 쪽의 오른쪽 단이나 다음 쪽에서 시작해야 한다. 배분 다단에서는 한글
+        // 2024 처럼 앞 줄을 단마다 나눈 띠 아래의 새 띠에서 시작한다(12-16).
+        let moved = new.page_index > old.page_index
+            || (new.page_index == old.page_index && (new.x > old.x || new.y > old.y + 0.5));
         if !moved || new.page_index >= core.page_count() {
             return Err(failed);
         }

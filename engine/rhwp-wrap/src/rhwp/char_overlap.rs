@@ -145,6 +145,70 @@ impl EngineDocument {
         result
     }
 
+    /// Typing with the caret on the front side of the 글자 겹치기 at `at` (Hangul 2024, 12-16: X
+    /// typed there in 앞⑫뒤 gives 앞X⑫뒤 and the caret stays in front of it). The text is typed
+    /// as at any caret, which puts it after the controls there, and they then move after it, as
+    /// one edit.
+    pub(crate) fn type_before_char_overlap(&mut self, at: TextPosition, text: &str) -> Result<AppliedEdit, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange};
+        let range = TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte };
+        let held = self.char_overlaps_before(&range);
+        if held == 0 || text.is_empty() {
+            return Err(InvalidRange);
+        }
+        let target = at.paragraph;
+        let start = body_paragraph(&self.core, target).and_then(|paragraph| paragraph.text.get(..at.byte))
+            .map(|prefix| prefix.chars().count()).ok_or(InvalidRange)?;
+        let end = start + text.chars().count();
+        let links = super::control_codes::field_ids(&self.core, target);
+        self.prune_checkpoints();
+        let snapshot = self.core.save_snapshot_native();
+        let result = self.replace_text_with_rollback(range, text, Some(snapshot)).and_then(|edit| {
+            Self::apply_with_rollback(&mut self.core, snapshot, |core| {
+                for _ in 0..held {
+                    let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;
+                    let Some(&(index, _)) = overlap_scalars(paragraph).iter().find(|&&(_, position)| position == start) else { break };
+                    let Some(Control::CharOverlap(control)) = paragraph.controls.get(index).cloned() else { return Err(EditFailed) };
+                    core.delete_control_native(target.section, target.paragraph, index).map_err(|_| EditFailed)?;
+                    core.insert_char_overlap_native(target.section, target.paragraph, end, control).map_err(|_| EditFailed)?;
+                }
+                super::control_codes::repoint_field_ranges(core, target, &links)?;
+                let moved = body_paragraph(core, target).map(overlap_scalars).unwrap_or_default();
+                (moved.iter().filter(|&&(_, position)| position == end).count() >= held).then_some(edit).ok_or(EditFailed)
+            })
+        });
+        self.core.discard_snapshot_native(snapshot);
+        result
+    }
+
+    /// Where the caret is drawn on each side of a 글자 겹치기 drawn right before `caret` (which the
+    /// engine draws after it): the left and right edges of its box on the caret's line.
+    pub(crate) fn char_overlap_caret_sides(&self, caret: crate::CaretRect) -> Option<(crate::CaretRect, crate::CaretRect)> {
+        use ::rhwp::renderer::render_tree::RenderNodeType;
+
+        fn find(node: &RenderNode, caret: &crate::CaretRect, best: &mut Option<(f64, f64)>) {
+            if let RenderNodeType::TextRun(run) = &node.node_type {
+                let (top, bottom) = (node.bbox.y, node.bbox.y + node.bbox.height);
+                let right = node.bbox.x + node.bbox.width;
+                let distance = (right - caret.x).abs();
+                if run.char_overlap.is_some() && bottom >= caret.y && top <= caret.y + caret.height && distance <= 1.5
+                    && best.is_none_or(|(_, nearest)| distance < nearest)
+                {
+                    *best = Some((node.bbox.x, distance));
+                }
+            }
+            for child in &node.children {
+                find(child, caret, best);
+            }
+        }
+
+        let tree = self.core.build_page_render_tree(caret.page_index).ok()?;
+        let mut best = None;
+        find(&tree.root, &caret, &mut best);
+        let (left, _) = best?;
+        Some((crate::CaretRect { x: left, ..caret }, caret))
+    }
+
     pub(crate) fn body_char_overlaps(&self, target: BodyParagraph) -> Vec<TextPosition> {
         let Some(paragraph) = body_paragraph(&self.core, target) else { return Vec::new() };
         let byte = |scalar: usize| paragraph.text.char_indices().nth(scalar).map_or(paragraph.text.len(), |(byte, _)| byte);
@@ -312,6 +376,50 @@ mod tests {
             document.delete_char_overlap(TextPosition { paragraph: body(0), byte: at }).unwrap();
             assert_eq!(document.paragraph_text(body(0)).unwrap(), "앞x뒤끝");
             assert!(overlaps(&document, 0).is_empty() && document.body_char_overlaps(body(0)).is_empty());
+        }
+    }
+
+    /// Hangul 2024 (12-16, 20 pt at 300 dpi): ten circled 12 end where ten 가 do in 함초롬바탕
+    /// (0.97 of the letter size), and a 테두리 없음 stacked 1 takes only the width of 1.
+    #[test]
+    fn overlap_takes_one_full_width_cell_and_has_a_caret_on_each_side() {
+        let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "가가" }).unwrap();
+        let at = "가".len();
+        document.insert_char_overlap(TextRange { paragraph: body(0), bytes: at..at }, "12", 1, -3, false).unwrap();
+        let caret = |document: &crate::Document, byte: usize| document.caret_rect(TextPosition { paragraph: body(0), byte }).unwrap();
+        let letter = caret(&document, "가가".len()).x - caret(&document, at).x;
+        let cell = caret(&document, at).x - caret(&document, 0).x - letter;
+        assert!(letter > 5.0 && (cell - letter).abs() < 0.5, "cell {cell} letter {letter}");
+        // The caret has a side in front of it and one after it.
+        let (before, after) = document.char_overlap_caret_sides(caret(&document, at)).unwrap();
+        assert_eq!(after, caret(&document, at));
+        assert!((after.x - before.x - cell).abs() < 0.5 && (before.x - caret(&document, 0).x - letter).abs() < 0.5);
+        assert_eq!(document.char_overlap_caret_sides(caret(&document, 0)), None);
+        // A stacked letter with no shape takes its own width.
+        let end = "가가".len();
+        document.insert_char_overlap(TextRange { paragraph: body(0), bytes: end..end }, "1", 0, -3, true).unwrap();
+        let (front, back) = document.char_overlap_caret_sides(caret(&document, end)).unwrap();
+        assert!(back.x - front.x > 2.0 && back.x - front.x < letter * 0.7, "{} {letter}", back.x - front.x);
+    }
+
+    /// Hangul 2024 (12-16): X typed in front of ⑫ in 앞⑫뒤 gives 앞X⑫뒤 (one undo step).
+    #[test]
+    fn text_typed_in_front_of_an_overlap_stays_in_front_of_it() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+            document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "앞뒤" }).unwrap();
+            let at = TextPosition { paragraph: body(0), byte: "앞".len() };
+            assert!(document.type_before_char_overlap(at, "X").is_err(), "no 글자 겹치기 there yet");
+            document.insert_char_overlap(TextRange { paragraph: body(0), bytes: at.byte..at.byte }, "12", 1, -3, false).unwrap();
+            document.type_before_char_overlap(at, "XY").unwrap();
+            assert_eq!(document.paragraph_text(body(0)).unwrap(), "앞XY뒤");
+            let moved = vec![TextPosition { paragraph: body(0), byte: "앞XY".len() }];
+            assert_eq!(document.body_char_overlaps(body(0)), moved);
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(body(0)).unwrap(), "앞XY뒤", "{format:?}");
+            assert_eq!(reopened.body_char_overlaps(body(0)), moved, "{format:?}");
+            assert!(document.type_before_char_overlap(at, "").is_err());
         }
     }
 }

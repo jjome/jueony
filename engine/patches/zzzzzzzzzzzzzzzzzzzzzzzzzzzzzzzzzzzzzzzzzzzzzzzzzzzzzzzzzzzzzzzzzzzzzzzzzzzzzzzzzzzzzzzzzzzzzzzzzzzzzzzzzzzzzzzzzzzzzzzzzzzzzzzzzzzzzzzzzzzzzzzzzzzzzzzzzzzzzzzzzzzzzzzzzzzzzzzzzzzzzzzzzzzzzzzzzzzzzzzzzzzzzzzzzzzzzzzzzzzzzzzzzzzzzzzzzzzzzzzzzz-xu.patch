@@ -1,0 +1,234 @@
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -102,6 +102,9 @@
+ /// the lines of plain text.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub struct LayoutSwitches {
++    /// `extendLineheightToOffset` (word 0 bit 6, MS Word): text raised or lowered by 글자 위치
++    /// past the top or bottom of its line widens the line by that much (not under fixed spacing).
++    pub line_extends_to_offset: bool,
+     /// `adjustLineheightToFont` (word 1 bit 4): a line is as tall as the fonts on it.
+     pub line_height_to_font: bool,
+     /// Word 0 bit 7 (no HWPX name): a single blank between two Latin characters is as wide as
+@@ -150,6 +153,7 @@
+         }
+         let blanks_stay_past_right = self.layout[1] & 1 != 0;
+         LayoutSwitches {
++            line_extends_to_offset: self.layout[0] & (1 << 6) != 0,
+             line_height_to_font: self.layout[1] & (1 << 4) != 0,
+             latin_font_space: self.layout[0] & (1 << 7) != 0,
+             blanks_stay_past_right,
+@@ -369,4 +373,13 @@
+         let alone = CompatibleDocument { target: 2, layout: [0, 1 << 21, 0, 0, 0] }.switches();
+         assert!(!alone.blank_height_ignored && alone.last_period_hangs);
+     }
++
++    #[test]
++    fn only_the_word_set_widens_lines_to_offsets() {
++        assert!(CompatibleDocument::of_target(2).switches().line_extends_to_offset);
++        assert!(!CompatibleDocument::of_target(3).switches().line_extends_to_offset);
++        assert!(!CompatibleDocument { target: 0, layout: HANGUL_LAYOUT[2] }.switches().line_extends_to_offset);
++        let alone = CompatibleDocument { target: 2, layout: [1 << 6, 0, 0, 0, 0] }.switches();
++        assert!(alone.line_extends_to_offset && !alone.line_height_to_font);
++    }
+ }
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -4092,6 +4092,13 @@
+                 ) {
+                     metrics = compat;
+                 }
++                // [Jueony] 호환 문서 `extendLineheightToOffset`: raised or lowered text widens it.
++                crate::renderer::compat_line_metrics::extend_to_offsets(
++                    para,
++                    styles,
++                    row_chars.clone().unwrap_or(0..0),
++                    &mut metrics,
++                );
+                 if let Some((height_hwp, baseline_distance_hwp)) = inline_metrics {
+                     let inline_owns_row_height = height_hwp > metrics.line_height;
+                     apply_inline_control_frame_height(&mut metrics, height_hwp);
+@@ -4208,22 +4215,25 @@
+         .fold(0.0f64, f64::max);
+ 
+     // [Jueony] 호환 문서 `adjustLineheightToFont`: the row is as tall as its fonts.
+-    if styles.layout_switches.line_height_to_font {
+-        let start = para.char_offsets.partition_point(|offset| *offset < span_start);
+-        let end = para.char_offsets.partition_point(|offset| *offset < span_end);
+-        if let Some(compat) =
+-            crate::renderer::compat_line_metrics::row_metrics(para, styles, start..end, dpi)
+-        {
+-            return Some(compat);
+-        }
++    let start = para.char_offsets.partition_point(|offset| *offset < span_start);
++    let end = para.char_offsets.partition_point(|offset| *offset < span_end);
++    let mut metrics = if styles.layout_switches.line_height_to_font {
++        crate::renderer::compat_line_metrics::row_metrics(para, styles, start..end, dpi)
++    } else {
++        None
+     }
+-    Some(frame_metrics_for_line(
+-        max_font_size,
+-        fallback_font_size,
+-        line_spacing_type,
+-        line_spacing_value,
+-        dpi,
+-    ))
++    .unwrap_or_else(|| {
++        frame_metrics_for_line(
++            max_font_size,
++            fallback_font_size,
++            line_spacing_type,
++            line_spacing_value,
++            dpi,
++        )
++    });
++    // [Jueony] 호환 문서 `extendLineheightToOffset`: raised or lowered text widens the row.
++    crate::renderer::compat_line_metrics::extend_to_offsets(para, styles, start..end, &mut metrics);
++    Some(metrics)
+ }
+ 
+ /// Resolve a paragraph's stored rows through the caller's frame.
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -24,6 +24,8 @@
+ //! Word 0 bit 7 (MS 워드 호환, unnamed in HWPX): a single blank between two Latin characters is
+ //! as wide as the blank of the Latin font (함초롬바탕 0.3 em, Arial 0.278 em); two blanks in a
+ //! row and a blank next to 한글 stay half an em.
++//!
++//! `extendLineheightToOffset` (MS 워드 호환, word 0 bit 6): see [`extend_to_offsets`].
+ 
+ use crate::model::paragraph::{LineSeg, Paragraph};
+ use crate::model::style::LineSpacingType;
+@@ -372,12 +374,98 @@ pub(crate) fn apply_to_line_seg(
+     dpi: f64,
+     seg: &mut LineSeg,
+ ) {
+-    if let Some(metrics) = row_metrics(para, styles, chars, dpi) {
++    if let Some(metrics) = row_metrics(para, styles, chars.clone(), dpi) {
+         seg.line_height = metrics.line_height;
+         seg.text_height = metrics.text_height;
+         seg.baseline_distance = metrics.baseline_distance;
+         seg.line_spacing = metrics.line_spacing;
+     }
++    if styles.layout_switches.line_extends_to_offset {
++        let mut metrics = FrameRowMetrics {
++            vertical_pos: seg.vertical_pos,
++            line_height: seg.line_height,
++            text_height: seg.text_height,
++            baseline_distance: seg.baseline_distance,
++            line_spacing: seg.line_spacing,
++        };
++        extend_to_offsets(para, styles, chars, &mut metrics);
++        seg.line_height = metrics.line_height;
++        seg.text_height = metrics.text_height;
++        seg.baseline_distance = metrics.baseline_distance;
++    }
++}
++
++/// How far (above, below) in HWPUNIT the characters `chars` of `para`, raised or lowered by
++/// their 글자 위치, reach past a line with `baseline` from its top and `depth` under it.
++fn offset_reach(
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    chars: std::ops::Range<usize>,
++    baseline: i32,
++    depth: i32,
++) -> (i32, i32) {
++    let style_at = |index: usize| {
++        let id = para.char_shape_id_at(index).or_else(|| para.char_shapes.first().map(|shape| shape.char_shape_id))?;
++        styles.char_styles.get(id as usize)
++    };
++    let (mut above, mut below) = (0, 0);
++    for (index, ch) in para.text.chars().enumerate().skip(chars.start).take(chars.end.saturating_sub(chars.start)) {
++        if ch.is_control() {
++            continue;
++        }
++        let slot = line_slot(ch);
++        let Some(style) = style_at(index) else { continue };
++        let offset = i64::from(style.char_position_offsets.get(slot).copied().unwrap_or(0));
++        if offset == 0 {
++            continue;
++        }
++        let size = style.base_size_hwp;
++        let (top, bottom) = if styles.layout_switches.line_height_to_font {
++            style_line(style, slot)
++        } else {
++            let top = (size * 85 + 50) / 100;
++            (top, size - top)
++        };
++        // The base size counts, not the relative size (상대 크기 50 %, -50 %: 500 at 10pt).
++        let shift = ((i64::from(size) * offset * 2 + offset.signum() * 100) / 200) as i32;
++        if shift < 0 {
++            above = above.max(top - shift - baseline);
++        } else {
++            below = below.max(bottom + shift - depth);
++        }
++    }
++    (above, below)
++}
++
++/// `extendLineheightToOffset` (MS 워드 호환): text raised or lowered past the top or bottom of
++/// its row widens the row by that much; the spacing stays that of the unwidened row, and a
++/// fixed line spacing ignores it. Measured in Hangul 2024 on 12-16 (the line record keeps its
++/// height and the line moves down; Jueony folds the reach into the row, which places the text
++/// and the next row at the same heights): 10pt 함초롬바탕 lowered 20 % → 200 under the line,
++/// raised 100 % → 1000 over it, 20pt lowered 30 % → 600; 10pt lowered 50 % in a 20pt line → 74
++/// (426 + 500 past 852); only the line holding the character; only the offset of the
++/// character's own language slot.
++pub(crate) fn extend_to_offsets(
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    chars: std::ops::Range<usize>,
++    metrics: &mut FrameRowMetrics,
++) {
++    if !styles.layout_switches.line_extends_to_offset {
++        return;
++    }
++    let fixed = styles
++        .para_styles
++        .get(para.para_shape_id as usize)
++        .is_some_and(|style| style.line_spacing_type == LineSpacingType::Fixed);
++    if fixed {
++        return;
++    }
++    let depth = metrics.line_height - metrics.baseline_distance;
++    let (above, below) = offset_reach(para, styles, chars, metrics.baseline_distance, depth);
++    metrics.line_height += above + below;
++    metrics.text_height += above + below;
++    metrics.baseline_distance += above;
+ }
+ 
+ #[cfg(test)]
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -82,6 +82,9 @@ pub struct ResolvedCharStyle {
+     /// size in HWPUNIT; the 호환 문서 line height is read from them.
+     pub declared_faces: Vec<String>,
+     pub base_size_hwp: i32,
++    /// [Jueony] 글자 위치 of each language slot (−100..=100 % of the base size, + is down); the
++    /// 호환 문서 `extendLineheightToOffset` line reads it.
++    pub char_position_offsets: [i8; 7],
+     /// 글꼴 크기 (px)
+     pub font_size: f64,
+     /// 언어별 상대 크기를 적용한 글리프 크기(px). 기본 줄 크기와 구분한다.
+@@ -154,6 +157,7 @@ impl Default for ResolvedCharStyle {
+             latin_word_space_em: None,
+             declared_faces: Vec::new(),
+             base_size_hwp: 0,
++            char_position_offsets: [0; 7],
+             font_size: 12.0,
+             font_sizes: Vec::new(),
+             bold: false,
+@@ -870,6 +874,7 @@ fn resolve_single_char_style(cs: &CharShape, doc_info: &DocInfo, dpi: f64) -> Re
+         latin_word_space_em: None,
+         declared_faces,
+         base_size_hwp: cs.base_size,
++        char_position_offsets: cs.char_offsets,
+         font_size,
+         font_sizes,
+         bold: cs.bold,

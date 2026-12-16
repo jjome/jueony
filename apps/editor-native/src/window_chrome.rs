@@ -300,8 +300,9 @@ impl WindowState {
             MenuCommand::InsertThousandsSeparators | MenuCommand::RemoveThousandsSeparators => preview.thousands_separator_target().is_some(),
             // Hangul runs 글자 바꾸기 only on a block (한자로 바꾸기 works at the caret too).
             // They also work on a block in a table (an F5 cell block too), as in Hangul.
-            MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana
-            | MenuCommand::ConvertToHangul | MenuCommand::ConvertChinese => preview.has_character_conversion_block(),
+            MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana => preview.has_character_conversion_block(),
+            MenuCommand::ConvertToHangul | MenuCommand::ConvertChinese => preview.has_character_conversion_block()
+                || preview.story_conversion_block().is_some(),
             MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
             MenuCommand::GroupObjects => preview.boxed_object_count() >= 2,

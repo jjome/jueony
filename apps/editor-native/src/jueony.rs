@@ -1790,6 +1790,75 @@ impl Jueony {
         self.host.change_story_char_overlap(version, paragraph, at, change)
     }
 
+    /// The letters of a story paragraph (a merged cell by its first row and column), without its
+    /// controls.
+    pub fn story_paragraph_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.host.story_paragraph_text(version, paragraph)
+    }
+
+    /// A story paragraph holding 글자 겹치기 and no other control as the 머리말/꼬리말 edit box
+    /// shows it: its text with [`crate::OVERLAP_MARK`] where each one stands (Hangul 2024 edits
+    /// such a header on the page, with the caret on each side of every overlap).
+    pub fn story_overlap_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.host.story_overlap_text(version, paragraph)
+    }
+
+    /// The edit box's text for [`Self::story_overlap_text`] (`original`), as one undo step: typed
+    /// text goes around the marks, a mark taken out takes its 글자 겹치기 away; a mark cannot be
+    /// typed. The version stays when nothing changed.
+    pub fn replace_story_overlap_text(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, original: &str, edited: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_story_overlap_text(version, paragraph, original, edited)
+    }
+
+    /// Each 글자 겹치기 of a nested table's cell paragraph: the caret byte right after it and its values.
+    pub fn nested_cell_char_overlaps(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<Vec<(usize, crate::ModifyData)>, DocumentError> {
+        self.host.nested_cell_char_overlaps(version, address)
+    }
+
+    /// 글자 겹치기's 넣기 in a cell of a table inside a table cell, in place of `bytes`, as one
+    /// undo step. Gives the caret byte right after it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_nested_cell_char_overlap(version, address, bytes, chars, shape, size, inside)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before the nested cell caret
+    /// byte `at`, as one undo step.
+    pub fn change_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.change_nested_cell_char_overlap(version, address, at, change)
+    }
+
+    /// Typing with the body caret in front of the 글자 겹치기 at `at` (Hangul 2024 has a caret
+    /// position on each side of one): `text` goes in front of it, as one undo step.
+    pub fn type_before_char_overlap(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {
+        self.host.type_before_char_overlap(version, at, text)
+    }
+
+    /// Typing in front of the 글자 겹치기 at caret byte `at` of a story paragraph, as one undo
+    /// step; gives the caret byte, still in front of it.
+    pub fn type_before_story_char_overlap(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.type_before_story_char_overlap(version, paragraph, at, text)
+    }
+
+    /// The caret drawn in front of and after the 글자 겹치기 right before `caret` (the caret drawn
+    /// at its position), in the body or a story.
+    pub fn char_overlap_caret_sides(
+        &self, version: DocumentVersion, caret: crate::BodyCaretRect,
+    ) -> Result<Option<(crate::BodyCaretRect, crate::BodyCaretRect)>, DocumentError> {
+        self.host.char_overlap_caret_sides(version, caret)
+    }
+
     /// 덧말 넣기: `ruby` in place of `range` (an empty range puts it at the caret), as one undo step.
     pub fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_ruby(version, range, ruby)
@@ -1889,6 +1958,12 @@ impl Jueony {
         self.host.set_modify_data(version, object, data)
     }
 
+    /// Takes the 색인 표시 or 숨은 설명 at `object` away, its text staying, as one undo step
+    /// (Hangul's Delete on it, or 숨은 설명 지우기).
+    pub fn delete_marked_control(&mut self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_marked_control(version, object)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피, by kind
     /// and then in document order.
     pub fn cross_reference_targets(&self, version: DocumentVersion) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {
@@ -1911,6 +1986,15 @@ impl Jueony {
         &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
     ) -> Result<EditReceipt, DocumentError> {
         self.host.insert_cross_reference(version, at, kind, content, target, shown)
+    }
+
+    /// 상호 참조's 넣기 at `byte` of a table cell's or 글상자's paragraph, as one undo step.
+    /// Gives the caret byte right after it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_story_cross_reference(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_story_cross_reference(version, paragraph, byte, kind, content, target, shown)
     }
 
     /// The 차례 표식 right after the body caret inside its paragraph (`true`: 제목 차례 표시).
@@ -3826,9 +3910,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.type_cell_text(request)
     }
 
-    /// Enter in a table cell: splits the caret's paragraph (Hangul 2024, 12-16).
-    pub fn split_cell_paragraph(&mut self, version: DocumentVersion, at: CellTextPosition) -> Result<CellEditReceipt, DocumentError> {
-        self.host.split_cell_paragraph(version, at)
+    /// Enter in a table cell: the block from `start` to `end` goes and the paragraph splits there,
+    /// in one edit (Hangul 2024, 12-16, 12-17); a 덧말 at a plain caret stays when `after_ruby`.
+    pub fn split_cell_paragraph(
+        &mut self, version: DocumentVersion, start: CellTextPosition, end: CellTextPosition, after_ruby: bool,
+    ) -> Result<CellEditReceipt, DocumentError> {
+        self.host.split_cell_paragraph(version, start, end, after_ruby)
     }
 
     /// Replaces a block that crosses the paragraphs of one table cell, joining them.

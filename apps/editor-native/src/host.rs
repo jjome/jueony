@@ -1613,6 +1613,61 @@ impl Host {
         self.editing.change_story_char_overlap(doc, version, paragraph, at, change)
     }
 
+    pub(crate) fn story_paragraph_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.engine().story_paragraph_text(self.current_document(version)?.engine_document(), paragraph)
+    }
+
+    pub(crate) fn story_overlap_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.engine().story_overlap_text(self.current_document(version)?.engine_document(), paragraph)
+    }
+
+    pub(crate) fn replace_story_overlap_text(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, original: &str, edited: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_story_overlap_text(doc, version, paragraph, original, edited)
+    }
+
+    pub(crate) fn nested_cell_char_overlaps(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<Vec<(usize, crate::ModifyData)>, DocumentError> {
+        Ok(self.engine().nested_cell_char_overlaps(self.current_document(version)?.engine_document(), address))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_nested_cell_char_overlap(doc, version, address, bytes, chars, shape, size, inside)
+    }
+
+    pub(crate) fn change_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.change_nested_cell_char_overlap(doc, version, address, at, change)
+    }
+
+    pub(crate) fn type_before_char_overlap(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_before_char_overlap(doc, version, at, text)
+    }
+
+    pub(crate) fn type_before_story_char_overlap(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_before_story_char_overlap(doc, version, paragraph, at, text)
+    }
+
+    pub(crate) fn char_overlap_caret_sides(
+        &self, version: DocumentVersion, caret: BodyCaretRect,
+    ) -> Result<Option<(BodyCaretRect, BodyCaretRect)>, DocumentError> {
+        Ok(self.engine().char_overlap_caret_sides(self.current_document(version)?.engine_document(), caret))
+    }
+
     pub(crate) fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_ruby(doc, version, range, ruby)
@@ -1698,6 +1753,11 @@ impl Host {
         self.editing.set_modify_data(doc, version, object, data)
     }
 
+    pub(crate) fn delete_marked_control(&mut self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_marked_control(doc, version, object)
+    }
+
     pub(crate) fn cross_reference_targets(&self, version: DocumentVersion) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {
         Ok(self.engine().cross_reference_targets(self.current_document(version)?.engine_document()))
     }
@@ -1714,6 +1774,14 @@ impl Host {
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_cross_reference(doc, version, at, kind, content, target, shown)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_story_cross_reference(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_story_cross_reference(doc, version, paragraph, byte, kind, content, target, shown)
     }
 
     pub(crate) fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
@@ -3426,9 +3494,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.type_cell_text(doc, request)
     }
 
-    pub(crate) fn split_cell_paragraph(&mut self, version: DocumentVersion, at: CellTextPosition) -> Result<CellEditReceipt, DocumentError> {
+    pub(crate) fn split_cell_paragraph(
+        &mut self, version: DocumentVersion, start: CellTextPosition, end: CellTextPosition, after_ruby: bool,
+    ) -> Result<CellEditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.split_cell_paragraph(doc, version, at)
+        self.editing.split_cell_paragraph(doc, version, start, end, after_ruby)
     }
 
     pub(crate) fn replace_cell_span(

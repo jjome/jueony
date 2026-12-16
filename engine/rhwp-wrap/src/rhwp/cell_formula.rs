@@ -379,6 +379,130 @@ mod tests {
         }
     }
 
+    /// More of Hangul 2024's values (12-16, `TableFormula` in a private instance, saved as HWPX):
+    /// a sign after `*` or `/` ends everything before it and what is left adds up, values written
+    /// apart join as text that must be a number, a range runs forward, and cells hold one value
+    /// each whatever their sign, empty and text cells being 0 and left out of COUNT and AVG.
+    #[test]
+    fn mixed_orders_signs_and_cells_take_hangul_s_values() {
+        let cases: [(&str, &str, &[(&str, &str)]); 3] = [
+            ("5", "7", &[
+                ("=1+2*-3", "-1"), ("=10+10/-2", "-1"), ("=7*-2*3", "-6"), ("=-2*-3", "-3"), ("=2*(-3)+1", "-5"),
+                ("=-(2+3)*2", "-10"), ("=2- -3", "5"), ("=4/2*-1+1", "0"), ("=1-2*-3-4", "-9"), ("=-A1*-B1", "-7"),
+                ("=A1/-B1*2", "-14"), ("=1+2*+3", "5"), ("=2*--3", "3"), ("=---3", "-3"), ("=1---1", "0"), ("=0*-1", "-1"),
+                ("=1/-0", "0"), ("=-1*0", "0"), ("=-0", "0"), ("=1+2 3*4", "93"), ("=A1 B1*2", "114"), ("=2.5 3", "2.53"),
+                ("=1 .5", "1.5"), ("=A1 .5", "5.5"), ("=3 SUM(A1:B1)", "312"), ("=SQRT(A1 B1)", "7.549834"),
+                ("=1.5 2.5", WRONG_FORMULA), ("=SUM(B1:A1)", WRONG_FORMULA), ("=A1:B1", WRONG_FORMULA), ("=SUM(A1,,B1)", WRONG_FORMULA),
+                ("=SUM(A1:B1)/0", WRONG_FORMULA), ("=0*(1/0)", WRONG_FORMULA), ("=SIN(30)", "-0.988032"), ("=2/3*3", "2"),
+                ("=ROUND(A1/B1,-1)", "0"), ("=PRODUCT(A1:B1,0.5)", "17.5"), ("=123456789012.345", "123456789012.345001"),
+            ]),
+            ("-5", "2", &[
+                ("=2*A1", "-10"), ("=10-A1", "15"), ("=10/A1", "-2"), ("=B1*-A1", "5"), ("=B1--A1", "-3"), ("=-A1*B1", "10"),
+                ("=1+2*A1", "-9"), ("=A1 B1", WRONG_FORMULA), ("=B1 A1", WRONG_FORMULA), ("=SQRT(A1)", WRONG_FORMULA),
+                ("=SQRT(-A1)", "2.236068"), ("=MOD(A1,B1)", "-1"), ("=INT(A1/B1)", "-3"), ("=PRODUCT(LEFT)", "-10"),
+            ]),
+            ("abc", "7", &[
+                ("=A1+B1", "7"), ("=B1/A1", WRONG_FORMULA), ("=-A1", "0"), ("=COUNT(A1:B1)", "1"), ("=AVG(A1:B1)", "7"),
+                ("=MIN(A1:B1)", "7"), ("=A1 B1", "7"), ("=B1 A1", "70"), ("=2*A1+1", "1"), ("=A1-3", "-3"),
+            ]),
+        ];
+        for (a1, b1, formulas) in cases {
+            for (formula, value) in formulas.iter().copied() {
+                let (mut doc, table) = table_document(&[[a1, b1, ""]]);
+                let cell = CellParagraph { table, row: 0, column: 2, paragraph: 0 };
+                let stored = doc.set_cell_formula(CellTextPosition { paragraph: cell, byte: 0 }, formula, "%g").unwrap();
+                assert_eq!(stored.value, value, "{formula} beside {a1}, {b1}");
+            }
+        }
+        // An empty A1 is 0 too.
+        let (mut doc, table) = table_document(&[["", "7", ""]]);
+        let at = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 2, paragraph: 0 }, byte: 0 };
+        assert_eq!(doc.set_cell_formula(at, "=B1 A1", "%g").unwrap().value, "70");
+    }
+
+    /// Hangul 2024 keeps the sign of a negative value rounded to zero, as C does (12-16): `-0`,
+    /// `-0.00`; an exact zero has none (`=-0`, `=-1*0`).
+    #[test]
+    fn a_negative_value_rounded_to_zero_keeps_its_sign() {
+        for (formula, format, value) in [
+            ("=-0.4", "%.0f", "-0"), ("=-0.4", "%.0f,", "-0"), ("=-0.5", "%.0f", "-1"), ("=-0.0000001", "%g", "-0"),
+            ("=-0.0000001", "%.2f,", "-0.00"), ("=-1/3", "%.0f", "-0"), ("=0.0000001", "%.1f", "0.0"), ("=-0", "%.2f", "0.00"),
+            ("=-1*0", "%.0f", "0"), ("=999.995", "%.2f,", "1,000.00"), ("=1.005", "%.2f", "1.00"), ("=-1234567.891", "%g,", "-1,234,567.891"),
+        ] {
+            let (mut doc, table) = table_document(&[["", "", ""]]);
+            let at = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 2, paragraph: 0 }, byte: 0 };
+            assert_eq!(doc.set_cell_formula(at, formula, format).unwrap().value, value, "{formula} {format}");
+        }
+    }
+
+    /// Hangul 2024 reads a formula cell through the text it shows (12-16): `=A1*3` beside `=1/3`
+    /// shown as 0.33 is 0.99, beside `=2/3` shown as 0.666667 it is 2.000001, and `-1,234.50`
+    /// doubles to -2469. The fields keep following when the plain cell under them changes.
+    #[test]
+    fn a_formula_reads_another_through_the_text_it_shows() {
+        let (mut doc, table) = table_document(&[["", "", "", ""], ["", "", "", ""], ["", "", "", ""]]);
+        let cell = |row: u16, column: u16| CellParagraph { table, row, column, paragraph: 0 };
+        let at = |row: u16, column: u16| CellTextPosition { paragraph: cell(row, column), byte: 0 };
+        assert_eq!(doc.set_cell_formula(at(0, 0), "=1/3", "%.2f").unwrap().value, "0.33");
+        assert_eq!(doc.set_cell_formula(at(0, 1), "=A1*3", "%g").unwrap().value, "0.99");
+        assert_eq!(doc.set_cell_formula(at(0, 2), "=A1*3", "%.4f").unwrap().value, "0.9900");
+        assert_eq!(doc.set_cell_formula(at(0, 3), "=SUM(LEFT)", "%g").unwrap().value, "2.31");
+        assert_eq!(doc.set_cell_formula(at(1, 0), "=2/3", "%g").unwrap().value, "0.666667");
+        assert_eq!(doc.set_cell_formula(at(1, 1), "=A2*3", "%g").unwrap().value, "2.000001");
+        assert_eq!(doc.set_cell_formula(at(1, 2), "=ROUND(A2,2)", "%.4f").unwrap().value, "0.6700");
+        assert_eq!(doc.set_cell_formula(at(2, 0), "=-1234.5", "%.2f,").unwrap().value, "-1,234.50");
+        assert_eq!(doc.set_cell_formula(at(2, 1), "=A3*2", "%g").unwrap().value, "-2469");
+        assert_eq!(doc.set_cell_formula(at(2, 2), "=10-A3", "%g").unwrap().value, "1244.5");
+        // 고치기 of a formula others read: they read its new shown text.
+        assert_eq!(doc.set_cell_formula(at(0, 0), "=1/3", "%.1f").unwrap().value, "0.3");
+        assert_eq!(shown(&doc, cell(0, 1)), "0.9");
+        assert_eq!(shown(&doc, cell(0, 2)), "0.9000");
+        assert_eq!(shown(&doc, cell(0, 3)), "2.1");
+        // Through a plain cell.
+        let (mut doc, table) = table_document(&[["1", "", ""]]);
+        let cell = |column: u16| CellParagraph { table, row: 0, column, paragraph: 0 };
+        let at = |column: u16| CellTextPosition { paragraph: cell(column), byte: 0 };
+        assert_eq!(doc.set_cell_formula(at(1), "=A1/3", "%.2f").unwrap().value, "0.33");
+        assert_eq!(doc.set_cell_formula(at(2), "=B1*3", "%g").unwrap().value, "0.99");
+        doc.replace_cell_text(CellTextRange { paragraph: cell(0), bytes: 0..1 }, "2").unwrap();
+        assert_eq!(doc.refresh_formulas_reading(cell(0)), Ok(true));
+        assert_eq!(shown(&doc, cell(1)), "0.67");
+        assert_eq!(shown(&doc, cell(2)), "2.01");
+    }
+
+    /// Hangul 2024 stores a 계산식 without `=` as written and calculates it as if it had one (12-16:
+    /// `SUM(LEFT)`, `@SUM(LEFT)`, `A1+B1`, `-A1` beside 5 and 7 stored 12, 12, 12, -5). Such a field
+    /// in a file follows its cells, is read by other formulas and takes 고치기.
+    #[test]
+    fn a_formula_without_its_sign_calculates_and_takes_changes() {
+        let (mut doc, table) = table_document(&[["5", "7", "", "", ""]]);
+        let cell = |column: u16| CellParagraph { table, row: 0, column, paragraph: 0 };
+        for (column, command) in [(2, "SUM(LEFT)??%g;;12"), (3, "@A1+B1??%g;;12")] {
+            let (index, paragraph, _) = doc.inner.formula_cell_paragraph(cell(column)).unwrap();
+            let text = paragraph.text.clone();
+            let core = &mut doc.inner.core;
+            core.insert_table_formula_value_at(table.anchor.section, table.anchor.paragraph, table.control, index, 0, &text, command).unwrap();
+        }
+        assert_eq!(doc.cell_formula(cell(2)).unwrap().formula, "SUM(LEFT)");
+        // The cells it reads change: both follow.
+        doc.replace_cell_text(CellTextRange { paragraph: cell(0), bytes: 1..1 }, "0").unwrap();
+        assert_eq!(doc.refresh_formulas_reading(cell(0)), Ok(true));
+        assert_eq!(shown(&doc, cell(2)), "57");
+        assert_eq!(shown(&doc, cell(3)), "57");
+        // Another formula reads them.
+        let at = |column: u16| CellTextPosition { paragraph: cell(column), byte: 0 };
+        assert_eq!(doc.set_cell_formula(at(4), "=C1+D1", "%g").unwrap().value, "114");
+        // 고치기 changes it and the formula reading it.
+        let changed = doc.set_cell_formula(at(2), "=PRODUCT(A1:B1)", "%g").unwrap();
+        assert_eq!(changed.value, "350");
+        assert_eq!(shown(&doc, cell(4)), "407");
+        for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&doc.encode(saved).unwrap()).unwrap();
+            assert_eq!(reopened.cell_formula(cell(3)).unwrap().formula, "@A1+B1", "{saved:?}");
+            assert_eq!(shown(&reopened, cell(4)), "407", "{saved:?}");
+        }
+    }
+
     #[test]
     fn a_formula_or_format_the_command_cannot_hold_changes_nothing() {
         let (mut doc, table) = table_document(&[["1", "2", ""]]);

@@ -841,6 +841,9 @@ mod tests {
         assert!(layout.pages.last().unwrap().text.iter().any(|run| run.text == "end"), "{label}");
     }
 
+    #[path = "../../table_split_columns_tests.rs"]
+    mod split_columns;
+
     fn reopened(document: &Document) -> [(DocumentFormat, Document); 2] {
         FORMATS.map(|format| (format, open_document(&document.encode(format).unwrap()).unwrap()))
     }
@@ -1684,6 +1687,172 @@ mod tests {
             for (label, document) in with_reopened(document, name) {
                 assert_hangul_multicolumn_unsplit(&document, &label, 2, 30, row, pages);
             }
+        }
+    }
+
+    /// Each page's first and last body line and its tables, for the 12-17 checks below; panics
+    /// unless the pages are `spans` and the tables per page are `tables`.
+    fn assert_page_spans(document: &Document, label: &str, spans: &[(Option<&str>, Option<&str>)], tables: &[usize]) -> Vec<crate::Page> {
+        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+        let summary: Vec<String> = layout.pages.iter().map(|page| format!("tables {:?} {:?}", page.tables, line_span(&words(page)))).collect();
+        assert_eq!(layout.pages.len(), spans.len(), "{label}: {summary:#?}");
+        for (index, page) in layout.pages.iter().enumerate() {
+            assert_eq!(line_span(&words(page)), spans[index], "{label} page {index}: {summary:#?}");
+            assert_eq!(page.tables.len(), tables[index], "{label} page {index}: {summary:#?}");
+        }
+        layout.pages
+    }
+
+    /// The boxes of the body pictures the engine draws on page `index` (render tree image nodes).
+    fn picture_boxes(document: &Document, index: u32) -> Vec<crate::Rect> {
+        fn walk(node: &::rhwp::renderer::render_tree::RenderNode, boxes: &mut Vec<crate::Rect>) {
+            if let ::rhwp::renderer::render_tree::RenderNodeType::Image(image) = &node.node_type {
+                if node.visible && image.para_index.is_some() && image.cell_index.is_none() {
+                    boxes.push(super::super::page_rect(node.bbox));
+                }
+            }
+            for child in &node.children {
+                walk(child, boxes);
+            }
+        }
+        let tree = document.inner.core.build_page_render_tree(index).unwrap();
+        let mut boxes = Vec::new();
+        walk(&tree.root, &mut boxes);
+        boxes
+    }
+
+    /// The top of `text` among the words of `page`.
+    fn word_y(page: &crate::Page, text: &str, label: &str) -> f64 {
+        words(page).iter().find(|word| word.0 == text).unwrap_or_else(|| panic!("{label}: no {text} in {:?}", words(page))).2
+    }
+
+    /// A small table in the anchor paragraph of a 90-row unsplit table, after or before it
+    /// (Hangul 2024, 12-15, one column): with 쪽 영역 안으로 제한 on the small table stays at the
+    /// anchor below "before 5" and its 283 top outer margin, the empty anchor line follows below
+    /// it and its bottom outer margin, "end" one line lower, and only the big table moves to page
+    /// 2, so page 1 ends at "after 33". With it off both tables stand at the anchor, their tops
+    /// together, and the empty anchor line opens page 2 above "end" (page 2 ends at "after 39").
+    #[test]
+    fn unsplit_table_with_a_small_table_in_its_anchor_lays_out_like_hangul() {
+        let (line, margin, big) = (1600.0 / 75.0, 283.0 / 75.0, 90.0 * 1282.0 / 75.0);
+        let flow_on: [(&str, &[u8]); 2] = [
+            ("after", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-small.hwpx")),
+            ("before", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-small-before.hwpx")),
+        ];
+        for (name, bytes) in flow_on {
+            for (label, document) in with_reopened(open_document(bytes).unwrap(), name) {
+                // Saved as HWP, the stale line positions of Hangul's "after" file keep one more
+                // line ("after 34") on page 1 (left in the comparison doc).
+                if name == "after" && label.ends_with("Hwp") {
+                    continue;
+                }
+                let (body_top, _) = body_edges(&document);
+                let pages = assert_page_spans(&document, &label,
+                    &[(Some("before 1"), Some("after 33")), (None, None), (Some("after 34"), Some("after 60"))], &[1, 1, 0]);
+                let small = pages[0].tables[0];
+                assert!((small.y - (word_y(&pages[0], "before 5", &label) + line + margin)).abs() < 0.5, "{label}: {small:?}");
+                assert!(small.height < 2.0 * line, "{label}: {small:?}");
+                // With the small table after the big one in Hangul's file, the engine draws the
+                // anchor line from that file's stale line position, the small table's bottom outer
+                // margin (3.8 px) higher than Hangul (left in the comparison doc).
+                let slack = if name == "after" { margin + 0.5 } else { 0.5 };
+                assert!((word_y(&pages[0], "end", &label) - (small.y + small.height + margin + line)).abs() < slack, "{label}: {small:?}");
+                let table = pages[1].tables[0];
+                assert!((table.y - (body_top + margin)).abs() < 0.5 && (table.height - big).abs() < 0.5, "{label}: {table:?}");
+            }
+        }
+        let flow_off = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-small.hwpx")).unwrap();
+        for (label, document) in with_reopened(flow_off, "flow off") {
+            let (body_top, _) = body_edges(&document);
+            let pages = assert_page_spans(&document, &label,
+                &[(Some("before 1"), Some("before 5")), (Some("end"), Some("after 39")), (Some("after 40"), Some("after 60"))], &[2, 0, 0]);
+            let top = word_y(&pages[0], "before 5", &label) + line + margin;
+            for table in &pages[0].tables {
+                assert!((table.y - top).abs() < 0.5, "{label}: {:?}", pages[0].tables);
+            }
+            assert!((word_y(&pages[1], "end", &label) - (body_top + line)).abs() < 0.5, "{label}");
+        }
+    }
+
+    /// A picture placed 위아래 (not as a character) in the anchor paragraph of a 90-row unsplit
+    /// table (Hangul 2024, 12-17, one column, a 18000×9000 picture after the table, 쪽 영역 안으로
+    /// 제한 on): the picture stands at the anchor below "before 5", the empty anchor line and "end"
+    /// follow below it, page 1 ends at "after 28", and only the table moves to page 2.
+    #[test]
+    fn unsplit_table_with_a_picture_in_its_anchor_lays_out_like_hangul() {
+        let (line, margin, picture_height) = (1600.0 / 75.0, 283.0 / 75.0, 9000.0 / 75.0);
+        let document = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-float-picture.hwpx")).unwrap();
+        for (label, document) in with_reopened(document, "float picture") {
+            let (body_top, _) = body_edges(&document);
+            let pages = assert_page_spans(&document, &label,
+                &[(Some("before 1"), Some("after 28")), (None, None), (Some("after 29"), Some("after 60"))], &[0, 1, 0]);
+            let boxes: Vec<Vec<crate::Rect>> = (0..pages.len() as u32).map(|index| picture_boxes(&document, index)).collect();
+            assert_eq!(boxes.iter().map(Vec::len).collect::<Vec<_>>(), [1, 0, 0], "{label}: {boxes:?}");
+            let picture = boxes[0][0];
+            assert!((picture.height - picture_height).abs() < 0.5, "{label}: {picture:?}");
+            assert!((picture.y - (word_y(&pages[0], "before 5", &label) + line)).abs() < 1.0, "{label}: {picture:?}");
+            let end = word_y(&pages[0], "end", &label) - (picture.y + picture.height);
+            assert!((end - line).abs() < 0.5, "{label}: end {end} below the picture");
+            let table = pages[1].tables[0];
+            assert!((table.y - (body_top + margin)).abs() < 0.5, "{label}: {table:?}");
+        }
+    }
+
+    /// Text and a cell footnote together in the anchor of a 90-row unsplit table with 쪽 영역
+    /// 안으로 제한 off (Hangul 2024, 12-17, "lead" before the table): the table stays at its anchor
+    /// on page 1, and the footnote follows the "lead" line to the foot of page 2, which so ends at
+    /// "after 38" (one line earlier than without the note).
+    #[test]
+    fn unsplit_flow_off_table_with_text_and_a_cell_footnote_lays_out_like_hangul() {
+        let document = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-lead-footnote.hwpx")).unwrap();
+        for (label, document) in with_reopened(document, "lead footnote") {
+            let (body_top, body_bottom) = body_edges(&document);
+            let pages = assert_page_spans(&document, &label,
+                &[(Some("before 1"), Some("before 5")), (Some("lead"), Some("after 38")), (Some("after 39"), Some("after 60"))], &[1, 0, 0]);
+            assert!((word_y(&pages[1], "lead", &label) - body_top).abs() < 0.5, "{label}");
+            for (index, page) in pages.iter().enumerate() {
+                let note = words(page).into_iter().find(|word| word.0 == "note");
+                assert_eq!(note.is_some(), index == 1, "{label} page {index}: {:?}", words(page));
+                if let Some(note) = note {
+                    assert!(note.2 > body_bottom - 2.0 * 1600.0 / 75.0 && note.2 < body_bottom, "{label}: {note:?}");
+                }
+            }
+        }
+    }
+
+    /// Two 90-row unsplit tables, the second anchored on an empty paragraph after "after 2"
+    /// (Hangul 2024, 12-17). With 쪽 영역 안으로 제한 on each takes a page of its own in turn (pages
+    /// 2 and 3, the HWP file too) while both empty anchor lines and the text after them fill page
+    /// 1 to "after 33"; "after 34" opens page 4. With it off each stands at its anchor: "end",
+    /// "after 1" and "after 2" open page 2 above the second table and "after 3" opens page 3.
+    /// Hangul's saved files keep line positions of an older layout after the tables (a page top
+    /// at "after 9"); Hangul shows them as made, and so does the engine.
+    #[test]
+    fn two_unsplit_tables_taller_than_the_body_lay_out_like_hangul() {
+        let (line, margin, big) = (1600.0 / 75.0, 283.0 / 75.0, 90.0 * 1282.0 / 75.0);
+        let fixtures: [(&str, &[u8]); 2] = [
+            ("twin", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-twin.hwpx")),
+            ("twin hwp", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-twin.hwp")),
+        ];
+        for (name, bytes) in fixtures {
+            for (label, document) in with_reopened(open_document(bytes).unwrap(), name) {
+                let (body_top, _) = body_edges(&document);
+                let pages = assert_page_spans(&document, &label,
+                    &[(Some("before 1"), Some("after 33")), (None, None), (None, None), (Some("after 34"), Some("after 60"))], &[0, 1, 1, 0]);
+                assert!((word_y(&pages[0], "after 3", &label) - word_y(&pages[0], "after 2", &label) - 2.0 * line).abs() < 0.5, "{label}");
+                for (index, first) in [(1, "r1"), (2, "s1")] {
+                    let table = pages[index].tables[0];
+                    assert!((table.y - (body_top + margin)).abs() < 0.5 && (table.height - big).abs() < 0.5, "{label} page {index}: {table:?}");
+                    assert!(pages[index].text.iter().any(|run| run.text.trim() == first), "{label} page {index}");
+                }
+            }
+        }
+        let flow_off = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-twin.hwpx")).unwrap();
+        for (label, document) in with_reopened(flow_off, "flow off twin") {
+            let pages = assert_page_spans(&document, &label,
+                &[(Some("before 1"), Some("before 5")), (Some("end"), Some("after 2")), (Some("after 3"), Some("after 43")), (Some("after 44"), Some("after 60"))], &[1, 1, 0, 0]);
+            let table = pages[1].tables[0];
+            assert!((table.y - (word_y(&pages[1], "after 2", &label) + line + margin)).abs() < 0.5, "{label}: {table:?}");
         }
     }
 

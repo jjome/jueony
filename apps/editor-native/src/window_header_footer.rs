@@ -6,6 +6,7 @@ impl WindowState {
         let (version, address, original) = match captured {
             Ok(Some(captured)) => captured,
             Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
+            Err(DocumentError::Unsupported) if self.edit_overlap_header_footer(hwnd, kind) => return,
             Err(DocumentError::Unsupported) if self.view_two_paragraph_header_footer(hwnd, kind) => return,
             Err(DocumentError::Unsupported) if self.view_paragraph_header_footer(hwnd, kind) => return,
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
@@ -16,15 +17,18 @@ impl WindowState {
         // editor laid over its band; longer ones keep the separate editor.
         let band = (!original.contains('\n'))
             .then(|| self.header_band_screen_rect(hwnd, kind == HeaderFooterKind::Footer)).flatten();
-        let (edited, range) = if let Some((rect, zoom)) = band {
-            let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
-            (crate::inplace_editor::edit_in_place(hwnd, rect, &original, font), None)
-        } else {
-            match edit_story_text(hwnd, kind, address.pages, &original,
-                restored.map(|selection| (selection.anchor, selection.focus))) {
-                Ok(result) => result,
-                Err(error) => return self.set_notice(hwnd, error.to_string()),
+        // The box's context menu also offers 글자 겹치기, as Hangul does in a header being edited.
+        let (shown, overlap) = crate::edit_box_conversion::with_overlap_entry(|| match band {
+            Some((rect, zoom)) => {
+                let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
+                Ok((crate::inplace_editor::edit_in_place(hwnd, rect, &original, font), None))
             }
+            None => edit_story_text(hwnd, kind, address.pages, &original,
+                restored.map(|selection| (selection.anchor, selection.focus))),
+        });
+        let (edited, range) = match shown {
+            Ok(result) => result,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let current = self.preview.borrow();
         let same_target = Arc::ptr_eq(&owner, &current.story_view_owner())
@@ -44,10 +48,20 @@ impl WindowState {
         let result = edited.as_ref().map(|edited| {
             self.preview.borrow_mut().apply_header_footer_text(version, address, &original, edited)
         }).unwrap_or(Ok(false));
+        let story_text = edited.clone().unwrap_or_else(|| original.clone());
+        let overlap = overlap.filter(|_| result.is_ok());
         if let Some(selection) = restored {
             if result.is_ok() {
                 self.preview.borrow_mut().return_from_story(selection.body_return);
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
+            }
+        }
+        // The block the box held stays for 편집 > 글자 바꾸기, as Hangul converts in a header.
+        let block = crate::edit_box_conversion::take_block().filter(|_| edited.is_some() && result.is_ok());
+        if let Some((text, units)) = block {
+            let current = self.preview.borrow().header_footer_for_edit(kind).ok().flatten();
+            if let Some((_, address, _)) = current {
+                self.preview.borrow_mut().remember_story_block(crate::preview::StoryBlockOwner::HeaderFooter(address), &text, units);
             }
         }
         match result {
@@ -58,6 +72,57 @@ impl WindowState {
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말에 변경을 적용할 수 없습니다."),
         }
+        if let Some(units) = overlap {
+            let story = jueony_editor_native::StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
+            self.overlap_story_characters(hwnd, story, &story_text, units);
+        }
+    }
+
+    /// A one-paragraph 머리말/꼬리말 holding 글자 겹치기 (Hangul 2024 edits it on the page, the
+    /// caret standing on each side of every overlap, 12-17): the same box opens with a mark (￼)
+    /// where each one stands. Text typed around the marks goes in around them, a mark taken out
+    /// takes its 글자 겹치기 away, and the box's 글자 겹치기 item over a mark (or right after one)
+    /// opens its 고치기. True when the header was one of these.
+    fn edit_overlap_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) -> bool {
+        let Some((version, address, original)) = self.preview.borrow().overlap_header_footer_for_edit(kind) else { return false };
+        let band = self.header_band_screen_rect(hwnd, kind == HeaderFooterKind::Footer);
+        let (shown, overlap) = crate::edit_box_conversion::with_overlap_entry(|| match band {
+            Some((rect, zoom)) => {
+                let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
+                Ok(crate::inplace_editor::edit_in_place(hwnd, rect, &original, font))
+            }
+            None => edit_story_text(hwnd, kind, address.pages, &original, None).map(|(edited, _)| edited),
+        });
+        let edited = match shown {
+            Ok(edited) => edited,
+            Err(error) => {
+                self.set_notice(hwnd, error.to_string());
+                return true;
+            }
+        };
+        if self.preview.borrow().overlap_header_footer_for_edit(kind) != Some((version, address, original.clone())) {
+            self.set_notice(hwnd, "머리말·꼬리말 편집 대상이 변경되었습니다.");
+            return true;
+        }
+        if let Some(edited) = &edited {
+            let result = self.preview.borrow_mut().apply_overlap_header_footer_text(version, address, &original, edited);
+            match result {
+                Ok(true) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    self.set_notice(hwnd, "글자 겹치기 표시(￼)는 새로 칠 수 없습니다. 표시를 지우면 그 글자 겹치기가 지워집니다.");
+                    return true;
+                }
+            }
+        }
+        if let Some(units) = overlap {
+            let story = jueony_editor_native::StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
+            self.overlap_marked_story(hwnd, story, edited.as_deref().unwrap_or(&original), units);
+        }
+        true
     }
 
     /// 머리말/꼬리말 창을 열고 고른 머리말이나 꼬리말을 만든다. `edit_existing`이면(Ctrl+N,H)

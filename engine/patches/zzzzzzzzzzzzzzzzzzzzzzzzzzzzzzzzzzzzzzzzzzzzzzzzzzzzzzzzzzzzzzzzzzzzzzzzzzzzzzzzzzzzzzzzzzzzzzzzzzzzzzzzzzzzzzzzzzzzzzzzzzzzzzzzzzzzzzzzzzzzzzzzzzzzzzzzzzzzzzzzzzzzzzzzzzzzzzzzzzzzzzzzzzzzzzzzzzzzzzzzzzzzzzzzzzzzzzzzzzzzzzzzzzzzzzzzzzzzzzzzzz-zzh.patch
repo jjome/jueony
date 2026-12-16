@@ -16,6 +16,73 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
                                      0.0
                                  } else {
                                      raw
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -664,6 +664,25 @@ fn para_has_visible_text(para: &Paragraph) -> bool {
+     para.text.chars().any(|c| c > '\u{001F}' && c != '\u{FFFC}')
+ }
+ 
++/// 앵커 문단에 글자처럼 취급한 그림이 있는지. 큰 나누지 않음 표의 앵커에서 그 그림은 앵커 글처럼
++/// 앵커 줄과 함께 간다(한글 2024 대조 12-17).
++fn para_has_inline_picture(para: &Paragraph) -> bool {
++    para.controls
++        .iter()
++        .any(|control| matches!(control, Control::Picture(picture) if picture.common.treat_as_char))
++}
++
++/// 큰 나누지 않음 표의 앵커 줄과 함께 간 글자처럼 취급한 그림(한글 2024 대조 12-17)은 그 줄(앵커
++/// 문단의 부분 항목)이 줄 안에 그린다. 문단의 개체 순회가 표 문단의 개체 항목으로 다시 놓으면
++/// 배치가 그림을 줄 아래에 한 번 더 내려 그리므로 놓지 않게 표시한다.
++fn mark_anchor_inline_pictures(st: &mut TypesetState, para_idx: usize, para: &Paragraph) {
++    for (index, control) in para.controls.iter().enumerate() {
++        if matches!(control, Control::Picture(picture) if picture.common.treat_as_char) {
++            st.mark_unsplit_anchor_companion(para_idx, index);
++        }
++    }
++}
++
+ fn para_has_non_whitespace_text(para: &Paragraph) -> bool {
+     para.text
+         .chars()
+@@ -5651,8 +5670,10 @@ impl TypesetEngine {
+                     }
+                     UnsplitAnchorCompanion::Table { top, height, bottom }
+                 }
+-                // 글자처럼 취급한 그림은 한글에서 앵커 글처럼 앵커 줄과 함께 가지만(12-17), 배치가
+-                // 그 그림을 같은 문단의 표 아래에 그리므로 기존 경로에 둔다.
++                // 글자처럼 취급한 그림은 한글 2024에서 앵커 글처럼 앵커 줄과 함께 간다(12-17): 제한을
++                // 켜면 그림 줄이 앵커 자리에 남고, 끄면 다음 쪽 맨 위로 간다. 개체가 아니라 앵커
++                // 글로 센다(`para_has_inline_picture`).
++                Control::Picture(picture) if picture.common.treat_as_char => continue,
+                 Control::Picture(picture)
+                     if crate::renderer::float_placement::is_para_topbottom_float(&picture.common)
+                         && crate::renderer::float_placement::signed_hwpunit(
+@@ -5846,6 +5867,7 @@ impl TypesetEngine {
+                 end_line: host_lines,
+             });
+             st.advance_flow_by(host_h);
++            mark_anchor_inline_pictures(st, para_idx, para);
+             st.mark_pre_emitted_host(para_idx);
+         }
+         let top = hwpunit_to_px(i32::from(table.outer_margin_top), self.dpi);
+@@ -5918,7 +5940,7 @@ impl TypesetEngine {
+         let float_picture = companions
+             .iter()
+             .any(|(_, companion)| matches!(companion, UnsplitAnchorCompanion::FloatPicture { .. }));
+-        let has_text = para_has_visible_text(para) || has_companions;
++        let has_text = para_has_visible_text(para) || has_companions || para_has_inline_picture(para);
+         // 표 칸의 각주는 표가 선 쪽 아래(표 위에 겹쳐)에 놓인다(12-15, 빈 앵커). 앵커에 글이
+         // 있으면 각주는 그 글 줄을 따라 다음 쪽 아래에 놓인다(12-17, "lead"): 호출자가 이 함수
+         // 뒤에 지금 쪽(글 줄의 쪽)에 각주를 등록하므로 그대로 맞는다.
+@@ -6041,6 +6063,7 @@ impl TypesetEngine {
+                 end_line: host_lines,
+             });
+             st.advance_flow_by(host_fmt.line_advances_sum(0..host_lines));
++            mark_anchor_inline_pictures(st, para_idx, para);
+         }
+         true
+     }
 diff --git a/src/renderer/typeset/controls/flow_table.rs b/src/renderer/typeset/controls/flow_table.rs
 --- a/src/renderer/typeset/controls/flow_table.rs
 +++ b/src/renderer/typeset/controls/flow_table.rs
@@ -97,10 +164,21 @@ diff --git a/src/renderer/typeset/section.rs b/src/renderer/typeset/section.rs
  
          // [미주 배치 — Hancom EndnoteEndOfSection/EndnoteEndOfDocument]
          let issue2424_endnote_started = issue2424_ts_enabled.then(std::time::Instant::now);
+diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
+--- a/src/renderer/typeset/state.rs
++++ b/src/renderer/typeset/state.rs
+@@ -778,6 +778,7 @@ impl TypesetState {
+             self.enter_next_column_footnotes();
+             self.place_pending_column_footnotes();
+             self.data.current_height = 0.0;
++            self.place_last_column_table_piece();
+             // 이어진 각주로 가득 찬 단은 건너뛴다(`advance_column_or_new_page` 와 같다).
+             if std::mem::take(&mut self.data.column_full_of_notes) {
+                 self.advance_column_or_new_page();
 diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
 --- a/src/renderer/typeset/state/commands.rs
 +++ b/src/renderer/typeset/state/commands.rs
-@@ -49,8 +49,119 @@ impl TypesetState {
+@@ -50,8 +50,119 @@ impl TypesetState {
          super::finalize::finalize_pages(&mut self.data.pages, entries, number, paragraphs);
      }
      pub(in crate::renderer::typeset) fn append_item(&mut self, item: PageItem) {
@@ -223,7 +301,7 @@ diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state
 diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/data.rs
 --- a/src/renderer/typeset/state/data.rs
 +++ b/src/renderer/typeset/state/data.rs
-@@ -217,6 +217,13 @@ pub(in crate::renderer::typeset) struct StateView {
+@@ -228,6 +228,13 @@ pub(in crate::renderer::typeset) struct StateView {
      /// (12-17: 둘째 앵커 바로 뒤 "after 3"을 단 맨 위로), 그 뒤에 연 단이 줄 위치 0인 문단으로
      /// 시작할 때까지 저장 되감김을 따르지 않는다.
      pub(in crate::renderer::typeset) stale_column_ladder_after_twin_tables: Option<(usize, u16)>,
@@ -237,7 +315,7 @@ diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/dat
  
      /// [#2015] pre-emit 한 host 텍스트의 실제 높이(px). vert_offset(para_start 기준)를
      /// current_height(=para_start+host_h) 기준으로 환산할 때 감액분으로 쓴다. typeset 예산과
-@@ -389,3 +396,25 @@ pub(in crate::renderer::typeset) struct StateView {
+@@ -400,3 +407,25 @@ pub(in crate::renderer::typeset) struct StateView {
      /// lazy 기준 역산이 그 트림분을 기준점에 싣지 않도록 `HeightCursor` 로 넘긴다.
      pub(in crate::renderer::typeset) vpos_prev_trimmed_sb_px: f64,
  }
@@ -266,7 +344,7 @@ diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/dat
 diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
 --- a/src/renderer/typeset/state/transition.rs
 +++ b/src/renderer/typeset/state/transition.rs
-@@ -85,6 +85,8 @@ impl TypesetState {
+@@ -88,6 +88,8 @@ impl TypesetState {
                  anchor_table_host_text_frame: None,
                  stale_column_ladder_shift: None,
                  stale_column_ladder_after_twin_tables: None,
@@ -275,7 +353,7 @@ diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/sta
                  pre_emitted_host_heights: std::collections::HashMap::new(),
                  pre_emitted_host_content_heights: std::collections::HashMap::new(),
                  skip_safety_margin_once: false,
-@@ -525,6 +527,21 @@ impl TypesetState {
+@@ -528,6 +530,21 @@ impl TypesetState {
      }
  
      pub(in crate::renderer::typeset) fn advance_column_or_new_page(&mut self) {
@@ -297,97 +375,19 @@ diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/sta
          // 평행 다단의 단은 쪽을 넘으면 다음 쪽의 같은 단에서 잇는다(한글 2024, 12-16).
          if self.in_parallel_columns() {
              self.continue_parallel_column_on_next_page();
-@@ -556,6 +573,7 @@ impl TypesetState {
+@@ -559,6 +576,7 @@ impl TypesetState {
              self.data.column_had_compact_endnote_rewind = false;
              self.reset_vpos_cursor();
              self.place_deferred_next_column_tables();
 +            self.place_last_column_table_piece();
-         } else {
-             self.push_new_page();
- 
-@@ -597,6 +615,7 @@ impl TypesetState {
+             // 이어진 각주(또는 오른쪽 단에 쌓인 앞 단의 각주)로 단이 가득 차면 한글 2024 는 그
+             // 단에 본문을 한 줄도 두지 않고 다음 단(마지막 단이면 다음 쪽)에서 잇는다(12-17 실측).
+             if std::mem::take(&mut self.data.column_full_of_notes) {
+@@ -676,6 +694,7 @@ impl TypesetState {
  
      /// 강제 새 페이지
      pub(in crate::renderer::typeset) fn force_new_page(&mut self) {
 +        self.place_unreached_last_column_table_piece();
          self.flush_column();
          self.push_new_page();
-     }
-diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
---- a/src/renderer/typeset/state.rs
-+++ b/src/renderer/typeset/state.rs
-@@ -778,6 +778,7 @@ impl TypesetState {
-             self.enter_next_column_footnotes();
-             self.place_pending_column_footnotes();
-             self.data.current_height = 0.0;
-+            self.place_last_column_table_piece();
-         } else {
-             self.advance_column_or_new_page();
-         }
-diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
---- a/src/renderer/typeset.rs
-+++ b/src/renderer/typeset.rs
-@@ -664,6 +664,25 @@ fn para_has_visible_text(para: &Paragraph) -> bool {
-     para.text.chars().any(|c| c > '\u{001F}' && c != '\u{FFFC}')
- }
- 
-+/// 앵커 문단에 글자처럼 취급한 그림이 있는지. 큰 나누지 않음 표의 앵커에서 그 그림은 앵커 글처럼
-+/// 앵커 줄과 함께 간다(한글 2024 대조 12-17).
-+fn para_has_inline_picture(para: &Paragraph) -> bool {
-+    para.controls
-+        .iter()
-+        .any(|control| matches!(control, Control::Picture(picture) if picture.common.treat_as_char))
-+}
-+
-+/// 큰 나누지 않음 표의 앵커 줄과 함께 간 글자처럼 취급한 그림(한글 2024 대조 12-17)은 그 줄(앵커
-+/// 문단의 부분 항목)이 줄 안에 그린다. 문단의 개체 순회가 표 문단의 개체 항목으로 다시 놓으면
-+/// 배치가 그림을 줄 아래에 한 번 더 내려 그리므로 놓지 않게 표시한다.
-+fn mark_anchor_inline_pictures(st: &mut TypesetState, para_idx: usize, para: &Paragraph) {
-+    for (index, control) in para.controls.iter().enumerate() {
-+        if matches!(control, Control::Picture(picture) if picture.common.treat_as_char) {
-+            st.mark_unsplit_anchor_companion(para_idx, index);
-+        }
-+    }
-+}
-+
- fn para_has_non_whitespace_text(para: &Paragraph) -> bool {
-     para.text
-         .chars()
-@@ -5651,8 +5670,10 @@ impl TypesetEngine {
-                     }
-                     UnsplitAnchorCompanion::Table { top, height, bottom }
-                 }
--                // 글자처럼 취급한 그림은 한글에서 앵커 글처럼 앵커 줄과 함께 가지만(12-17), 배치가
--                // 그 그림을 같은 문단의 표 아래에 그리므로 기존 경로에 둔다.
-+                // 글자처럼 취급한 그림은 한글 2024에서 앵커 글처럼 앵커 줄과 함께 간다(12-17): 제한을
-+                // 켜면 그림 줄이 앵커 자리에 남고, 끄면 다음 쪽 맨 위로 간다. 개체가 아니라 앵커
-+                // 글로 센다(`para_has_inline_picture`).
-+                Control::Picture(picture) if picture.common.treat_as_char => continue,
-                 Control::Picture(picture)
-                     if crate::renderer::float_placement::is_para_topbottom_float(&picture.common)
-                         && crate::renderer::float_placement::signed_hwpunit(
-@@ -5846,6 +5867,7 @@ impl TypesetEngine {
-                 end_line: host_lines,
-             });
-             st.advance_flow_by(host_h);
-+            mark_anchor_inline_pictures(st, para_idx, para);
-             st.mark_pre_emitted_host(para_idx);
-         }
-         let top = hwpunit_to_px(i32::from(table.outer_margin_top), self.dpi);
-@@ -5918,7 +5940,7 @@ impl TypesetEngine {
-         let float_picture = companions
-             .iter()
-             .any(|(_, companion)| matches!(companion, UnsplitAnchorCompanion::FloatPicture { .. }));
--        let has_text = para_has_visible_text(para) || has_companions;
-+        let has_text = para_has_visible_text(para) || has_companions || para_has_inline_picture(para);
-         // 표 칸의 각주는 표가 선 쪽 아래(표 위에 겹쳐)에 놓인다(12-15, 빈 앵커). 앵커에 글이
-         // 있으면 각주는 그 글 줄을 따라 다음 쪽 아래에 놓인다(12-17, "lead"): 호출자가 이 함수
-         // 뒤에 지금 쪽(글 줄의 쪽)에 각주를 등록하므로 그대로 맞는다.
-@@ -6041,6 +6063,7 @@ impl TypesetEngine {
-                 end_line: host_lines,
-             });
-             st.advance_flow_by(host_fmt.line_advances_sum(0..host_lines));
-+            mark_anchor_inline_pictures(st, para_idx, para);
-         }
-         true
      }

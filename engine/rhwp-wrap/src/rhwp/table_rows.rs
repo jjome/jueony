@@ -446,7 +446,16 @@ impl EngineDocument {
         Ok((rows, columns))
     }
 
+    /// Whether 표 붙이기 can join the table at `front` with the one at `rear`: the joined
+    /// table's height, or an error.
     pub(crate) fn check_table_join(&self, front: TableAddress, rear: TableAddress) -> Result<u32, EditDocumentError> {
+        match self.check_one_page_table_join(front, rear) {
+            Err(EditDocumentError::UnsupportedContent | EditDocumentError::InvalidRange) => self.check_row_table_join(front, rear),
+            other => other,
+        }
+    }
+
+    fn check_one_page_table_join(&self, front: TableAddress, rear: TableAddress) -> Result<u32, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let anchor = front.anchor;
         if rear.anchor.section != anchor.section || anchor.paragraph.checked_add(2) != Some(rear.anchor.paragraph)
@@ -510,7 +519,10 @@ impl EngineDocument {
 
     pub(crate) fn join_table_with_next(&mut self, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
         use EditDocumentError::EditFailed;
-        let height = self.check_table_join(front, rear)?;
+        let height = match self.check_one_page_table_join(front, rear) {
+            Err(EditDocumentError::UnsupportedContent | EditDocumentError::InvalidRange) => return self.join_row_tables(front, rear),
+            other => other?,
+        };
         let verify_hwp = self.opened_format == Some(crate::DocumentFormat::Hwp);
         let anchor = front.anchor;
         let first = body_table(&self.core, front).ok_or(EditFailed)?;
@@ -557,6 +569,109 @@ impl EngineDocument {
                 verify_joined_hwp(core, front, &cells, original_metadata, height)?;
             }
             Ok(())
+        })
+    }
+
+    /// 표 붙이기 of two plain tables (no merged cells, title rows, captions or form cells) of the
+    /// same columns, next to each other (as Hangul's 표 나누기 leaves them) or one empty paragraph
+    /// apart (as Jueony's leaves them), whatever their rows and pages: Hangul 2024
+    /// (12-16) joined two 30-row tables from the top of A4 into one 60-row table cut after row
+    /// 50, stored 64100 tall (its rows on the first page). The joined height, or an error.
+    fn check_row_table_join(&self, front: TableAddress, rear: TableAddress) -> Result<u32, EditDocumentError> {
+        use EditDocumentError::{InvalidRange, UnsupportedContent};
+        let anchor = front.anchor;
+        let apart = rear.anchor.paragraph.wrapping_sub(anchor.paragraph);
+        if rear.anchor.section != anchor.section || !(1..=2).contains(&apart) || rear.control != 0 {
+            return Err(InvalidRange);
+        }
+        let first = body_table(&self.core, front).ok_or(InvalidRange)?;
+        let second = body_table(&self.core, rear).ok_or(InvalidRange)?;
+        let section = &self.core.document().sections[anchor.section];
+        let gaps = &section.paragraphs[anchor.paragraph + 1..rear.anchor.paragraph];
+        let rear_host = &section.paragraphs[rear.anchor.paragraph];
+        let plain = |table: &Table| supports_simple_table(table) && !table.cells.iter().any(|cell| cell.is_header || cell.editable_in_form() || cell.cell_protect() || cell.field_name.is_some());
+        let mut metadata = second.clone();
+        metadata.common.instance_id = first.common.instance_id;
+        // Hangul's 표 나누기 gives the second table the next z-order (12-16); the joined table keeps the first's.
+        metadata.common.z_order = first.common.z_order;
+        if let (Some(rear_order), Some(front_order)) = (metadata.raw_ctrl_data.get_mut(20..24), first.raw_ctrl_data.get(20..24)) {
+            rear_order.copy_from_slice(front_order);
+        }
+        metadata.raw_ctrl_seal.clone_from(&first.raw_ctrl_seal);
+        // Hangul marks the second table of its 표 나누기 in the record's high bits (0x06000000, 12-16).
+        if (metadata.raw_table_record_attr ^ first.raw_table_record_attr) & 0x00FF_FFFF == 0 {
+            metadata.raw_table_record_attr = first.raw_table_record_attr;
+        }
+        if let (Some(rear_id), Some(front_id)) = (metadata.raw_ctrl_data.get_mut(32..36), first.raw_ctrl_data.get(32..36)) {
+            rear_id.copy_from_slice(front_id);
+        }
+        let rows = u32::from(first.row_count) + u32::from(second.row_count);
+        if !matches!(self.opened_format, None | Some(crate::DocumentFormat::Hwp) | Some(crate::DocumentFormat::Hwpx))
+            || !raw_section_can_rebuild(section, &copy_section_model(section)) || !simple_table_anchor(&self.core, front)
+            || gaps.iter().any(|gap| !gap.text.is_empty() || !gap.controls.is_empty() || has_unmapped_annotations(gap))
+            || !rear_host.text.is_empty() || rear_host.controls.len() != 1 || has_unmapped_annotations(rear_host)
+            || gaps.iter().chain([rear_host]).any(|paragraph| {
+                paragraph.column_type != ::rhwp::model::paragraph::ColumnBreakType::None || paragraph.raw_break_type != 0
+            })
+            || first.common.instance_id == second.common.instance_id
+            || first.common.horizontal_offset != 0 || first.common.vertical_offset != 0
+            || !plain(first) || !plain(second) || first.col_count != second.col_count || rows > 4096
+            || first.get_column_widths() != second.get_column_widths()
+            || table_metadata(first) != table_metadata(&metadata)
+        {
+            return Err(UnsupportedContent);
+        }
+        let heights = |table: &Table| table.get_raw_row_heights().into_iter().map(u64::from).sum::<u64>();
+        u32::try_from(heights(first) + heights(second)).ok().filter(|&height| height <= i32::MAX as u32 / 2).ok_or(UnsupportedContent)
+    }
+
+    fn join_row_tables(&mut self, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
+        use EditDocumentError::EditFailed;
+        self.check_row_table_join(front, rear)?;
+        let anchor = front.anchor;
+        let removed = rear.anchor.paragraph - anchor.paragraph;
+        let first = body_table(&self.core, front).ok_or(EditFailed)?;
+        let second = body_table(&self.core, rear).ok_or(EditFailed)?;
+        let rows = first.row_count + second.row_count;
+        let original_metadata = table_metadata(first);
+        let mut cells = first.cells.clone();
+        cells.extend(second.cells.iter().cloned().map(|mut cell| { cell.row += first.row_count; cell }));
+        let document = self.core.document();
+        let before = copy_section_model(&document.sections[anchor.section]);
+        let neighbors = other_section_state(document, anchor.section);
+        let resources = document_resource_state(document);
+        self.atomic_edit(|core| {
+            core.merge_table_with_next_native(anchor.section, anchor.paragraph, front.control).map_err(|_| EditFailed)?;
+            let model = core.document();
+            let section = &model.sections[anchor.section];
+            let table = body_table(core, front).ok_or(EditFailed)?;
+            if document_resource_state(model) != resources || other_section_state(model, anchor.section) != neighbors
+                || record_digest(&section.section_def) != record_digest(&before.section_def)
+                || section.paragraphs.len() + removed != before.paragraphs.len()
+                || table.row_count != rows || !supports_simple_table(table) || table_metadata(table) != original_metadata
+                || table.cells.iter().map(|cell| (cell.row, cell.col)).ne(cells.iter().map(|cell| (cell.row, cell.col)))
+                || table.cells.iter().zip(&cells).any(|(have, want)| {
+                    record_digest(&have.paragraphs) != record_digest(&want.paragraphs) || have.width != want.width
+                })
+            {
+                return Err(EditFailed);
+            }
+            for (index, actual) in section.paragraphs.iter().enumerate() {
+                if index == anchor.paragraph {
+                    continue;
+                }
+                let mut actual = actual.clone();
+                let mut original = before.paragraphs[index + if index > anchor.paragraph { removed } else { 0 }].clone();
+                for (old, new) in original.line_segs.iter_mut().zip(&actual.line_segs) {
+                    old.vertical_pos = new.vertical_pos;
+                }
+                actual.source_line_seg_vertical_pos.clone_from(&original.source_line_seg_vertical_pos);
+                if record_digest(&actual) != record_digest(&original) {
+                    return Err(EditFailed);
+                }
+            }
+            // Hangul stores a joined table running over a page as tall as its first-page rows.
+            super::text_to_table::fit_split_table_height(core, front)
         })
     }
 
@@ -884,8 +999,14 @@ impl EngineDocument {
                 .map_err(|_| TableStructureError::UnsupportedContent)?;
             Some((expected_height, headings + u16::from(inserted_title), bands))
         } else { None };
+        // A plain table running over pages takes rows too: Hangul 2024 (12-16) added 20 rows to a
+        // 40-row table, cut after row 50. Its layout is checked below instead of one page's grid.
+        let may_run_over = !preserve_page && old_title_rows.is_none() && two_page_heading_rows.is_none()
+            && !heading_span && !merged_last && body_span.is_none()
+            && table.cells.iter().all(|cell| cell.row_span == 1 && cell.col_span == 1);
         let page = if two_page_before.is_some() { 0 } else {
             grid_page(&self.core, table).map_err(|_| TableStructureError::UpdateFailed)?
+                .or_else(|| (may_run_over && super::text_to_table::laid_out_over_pages(&self.core, address)).then_some(0))
                 .ok_or(TableStructureError::UnsupportedContent)?
         };
 
@@ -956,7 +1077,9 @@ impl EngineDocument {
                     core, address, format.ok_or(EditDocumentError::UnsupportedContent)?, rows, *headings, Some(index), shifted_span,
                 );
             }
-            let new_page = grid_page(core, &table)?.ok_or(EditDocumentError::EditFailed)?;
+            let new_page = grid_page(core, &table)?
+                .or_else(|| (may_run_over && super::text_to_table::laid_out_over_pages(core, address)).then_some(0))
+                .ok_or(EditDocumentError::EditFailed)?;
             if preserve_page && (new_page != page || core.page_count() != page_count) {
                 return Err(EditDocumentError::EditFailed);
             }
@@ -993,6 +1116,11 @@ impl EngineDocument {
                 } else {
                     verify_hwpx_table_geometry(core, &[address], Some(index))?;
                 }
+            }
+            if !preserve_page && title_layout.is_none() {
+                // Hangul 2024 (12-16) stores a table a row has carried over a page as tall as its
+                // rows on the first page: 64100 for 40 rows and 20 more from the top of A4.
+                super::text_to_table::fit_split_table_height(core, address)?;
             }
             Ok(())
         }).map_err(|error| match error {

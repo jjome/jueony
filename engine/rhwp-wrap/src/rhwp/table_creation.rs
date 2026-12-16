@@ -1038,15 +1038,44 @@ mod tests {
                 assert_eq!(cut(&reopened), pages, "{rows} rows {format:?}");
             }
         }
-        // A row added to a full page's table: Hangul (12-16) stored 64100 again for 40 + 20 rows
-        // and for two 30-row tables joined (표 붙이기, which Jueony does on one page only). Jueony
-        // adds a row below 50 rows but still stores all 51 rows' height (left open).
+        // A row added to a full page's table: Hangul (12-16) stored 64100 again for 40 + 20 rows.
+        // Jueony now stores the first page's 50 rows too (12-17), cut and reopened alike.
         let mut document = new_document(NewDocument::default()).unwrap();
-        let created = document.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 50, 2, PageLength(41_954)).unwrap();
-        assert_eq!((document.inner.core.page_count(), body_table(&document.inner.core, created.table).unwrap().common.height), (1, 50 * 1282));
-        document.insert_table_row(created.table, 50).unwrap();
+        let created = document.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 40, 2, PageLength(41_954)).unwrap();
+        for row in 40..60 {
+            document.insert_table_row(created.table, row).unwrap();
+        }
         let table = body_table(&document.inner.core, created.table).unwrap();
-        assert_eq!((table.row_count, table.common.height), (51, 51 * 1282));
+        assert_eq!((table.row_count, table.common.height), (60, 64_100));
+        assert_eq!(cut(&document), [(0, 49), (50, 59)]);
+        for (format, reopened) in reopened(&document) {
+            assert_eq!(body_table(&reopened.inner.core, created.table).unwrap().common.height, 64_100, "{format:?}");
+            assert_eq!(cut(&reopened), [(0, 49), (50, 59)], "{format:?}");
+        }
+        // A row added to a table on one page still stores all its rows.
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let created = document.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 40, 2, PageLength(41_954)).unwrap();
+        document.insert_table_row(created.table, 40).unwrap();
+        assert_eq!(body_table(&document.inner.core, created.table).unwrap().common.height, 41 * 1282);
+
+        // 표 붙이기 of Hangul's own two 30-row tables (its 60×2 table cut at row 31, the second table
+        // in the next paragraph, no empty paragraph between): Hangul stored
+        // the joined table 64100 tall, rows 1-50 on page 1 (12-16). Jueony joins them the same.
+        let joined_by_hangul = open_document(include_bytes!("../../tests/fixtures/hangul-table-join-thirty-thirty.hwp")).unwrap();
+        assert_eq!(hangul(include_bytes!("../../tests/fixtures/hangul-table-join-thirty-thirty.hwp"), 0), 64_100);
+        assert_eq!(cut(&joined_by_hangul), [(0, 49), (50, 59)]);
+        let mut document = open_document(include_bytes!("../../tests/fixtures/hangul-table-split-sixty-at-thirty-one.hwp")).unwrap();
+        let front = document.tables_in_paragraph(FIRST).unwrap()[0];
+        let rear = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).unwrap()[0];
+        assert!(document.can_join_table_with_next(front, rear));
+        document.join_table_with_next(front, rear).unwrap();
+        let table = body_table(&document.inner.core, front).unwrap();
+        assert_eq!((table.row_count, table.col_count, table.common.height), (60, 2, 64_100));
+        assert_eq!(cut(&document), [(0, 49), (50, 59)]);
+        for (format, reopened) in reopened(&document) {
+            assert_eq!(body_table(&reopened.inner.core, front).unwrap().common.height, 64_100, "{format:?}");
+            assert_eq!(cut(&reopened), [(0, 49), (50, 59)], "{format:?}");
+        }
 
         // A table on one page keeps the height of all its rows.
         let mut document = new_document(NewDocument::default()).unwrap();
@@ -2273,3 +2302,4 @@ mod tests {
         }
     }
 }
+

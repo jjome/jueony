@@ -5714,6 +5714,26 @@ mod tests {
             let made = editor.insert_table_with_width(blank, TextPosition { paragraph: first, byte: 0 }, count, 1, PageLength(41_954)).unwrap();
             assert_eq!(editor.table_size(made.version, made.table).unwrap().1, PageLength(height), "{count} rows");
         }
+
+        // 줄 추가 carrying a 40-row table over the page (Hangul 2024, 12-16: 40 + 20 rows → 64100).
+        let blank = editor.create_document().unwrap();
+        let made = editor.insert_table_with_width(blank, TextPosition { paragraph: first, byte: 0 }, 40, 2, PageLength(41_954)).unwrap();
+        let mut version = made.version;
+        for row in 40..60 {
+            version = editor.insert_table_row(version, made.table, row).unwrap().version;
+        }
+        assert_eq!(editor.table_size(version, made.table).unwrap().1, PageLength(64_100));
+
+        // 표 붙이기 of Hangul's own 60×2 table cut at row 31, the second table in the next
+        // paragraph: Hangul's joined table is 64100 tall (12-16), and so is Jueony's.
+        let split = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-table-split-sixty-at-thirty-one.hwp")).unwrap();
+        let front = editor.tables(split, first).unwrap()[0];
+        let rear = editor.tables(split, Paragraph { section: 0, index: 1 }).unwrap()[0];
+        assert!(editor.can_join_table_with_next(split, front, rear));
+        let joined = editor.join_table_with_next(split, front, rear).unwrap();
+        assert_eq!(editor.table_size(joined, front).unwrap().1, PageLength(64_100));
+        let undone = editor.undo(joined).unwrap();
+        assert_eq!(editor.table_size(undone, front).unwrap().1, PageLength(38_460));
     }
 
     /// 글자 바꾸기 through the editor: the fixture's paragraphs 1..=6 hold the same line, which

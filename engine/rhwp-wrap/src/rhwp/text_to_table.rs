@@ -563,6 +563,30 @@ fn first_page_rows(core: &mut DocumentCore, table: TableAddress) -> Option<u16> 
     Some(if next.contains(&last) { last } else { last + 1 })
 }
 
+/// Whether the table at `table` is laid out on two or more pages with every row painted, each
+/// page going on from the row the page before ended with (or cut at its bottom).
+pub(super) fn laid_out_over_pages(core: &DocumentCore, table: TableAddress) -> bool {
+    let Some(row_count) = body_table(core, table).map(|made| made.row_count) else { return false };
+    let mut next = 0u16;
+    let mut pages = 0;
+    for page in 0..core.page_count() {
+        let Ok(tree) = core.build_page_render_tree(page) else { return false };
+        let mut fragments = Vec::new();
+        super::table_pagination::collect_direct_table_nodes(&tree.root, table, &mut fragments);
+        let mut rows = Vec::new();
+        for fragment in fragments {
+            collect_cell_rows(fragment, &mut rows);
+        }
+        let (Some(&first), Some(&last)) = (rows.iter().min(), rows.iter().max()) else { continue };
+        if !(first == next || first + 1 == next) || last < first {
+            return false;
+        }
+        pages += 1;
+        next = last + 1;
+    }
+    pages >= 2 && next == row_count
+}
+
 /// The rows of the cells under a table's render node, not those of tables nested in them.
 fn collect_cell_rows(node: &super::RenderNode, rows: &mut Vec<u16>) {
     for child in &node.children {
@@ -591,7 +615,7 @@ fn like_hanguls_text_table(table: &mut Table) {
     }
 }
 
-/// Gives a table that 표 만들기 left running over pages the height Hangul 2024 saves for it,
+/// Gives a table that 표 만들기, 줄 추가 or 표 붙이기 left running over pages the height Hangul 2024 saves for it,
 /// that of its rows on the first page (12-16: 64100 for 60 rows from the top of a page), when it
 /// starts at the top of its page and has no cells spanning rows. A table after text keeps the
 /// height of all its rows: read back with its first-page height, the engine leaves a row of

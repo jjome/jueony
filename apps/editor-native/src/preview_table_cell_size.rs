@@ -786,10 +786,13 @@ impl Preview {
     pub(crate) fn next_table_join_target(&self) -> Option<(TableCellTarget, TableAddress)> {
         let target = self.single_table_cell_target()?;
         let front = target.cell.table;
-        let anchor = Paragraph { index: front.anchor.index.checked_add(2)?, ..front.anchor };
-        let tables = self.editor.tables(self.version, anchor).ok()?;
-        let [rear] = tables.as_slice() else { return None };
-        self.editor.can_join_table_with_next(self.version, front, *rear).then_some((target, *rear))
+        // Hangul's 표 나누기 leaves the second table in the next paragraph, Jueony's one further on.
+        [1, 2].into_iter().find_map(|apart| {
+            let anchor = Paragraph { index: front.anchor.index.checked_add(apart)?, ..front.anchor };
+            let tables = self.editor.tables(self.version, anchor).ok()?;
+            let [rear] = tables.as_slice() else { return None };
+            self.editor.can_join_table_with_next(self.version, front, *rear).then_some(*rear)
+        }).map(|rear| (target, rear))
     }
 
     pub(crate) fn join_selected_with_next(&mut self, target: TableCellTarget, rear: TableAddress) -> Result<(), DocumentError> {

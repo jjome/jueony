@@ -1697,6 +1697,17 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.change_cell_ruby(document, at, ruby))
     }
 
+    /// 지움 for the field beside a cell caret (BackSpace after it, Delete before it) as one
+    /// history entry; gives the caret.
+    pub(crate) fn delete_cell_field(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, back: bool,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_cell_field(document, at, back))
+    }
+
     /// 덧말을 지움 (the 덧말 and its 본말) as one history entry.
     pub(crate) fn delete_ruby(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,

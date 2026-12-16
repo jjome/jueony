@@ -1,7 +1,7 @@
 use ::rhwp::DocumentCore;
 
 use super::sources::{supports_cell_paragraph_source, supports_cell_source, supports_ruby_cell_paragraph, supports_table_sources};
-use super::{body_paragraph, body_table, parse_body_caret_rect, resolve_cell_paragraph,
+use super::{body_paragraph, body_table, cell_fields, parse_body_caret_rect, resolve_typing_cell_paragraph,
     scalar_json_field, EngineDocument, ResolvedCellParagraph};
 use crate::{BodyParagraph, CaretRect, CellGeometryError, CellParagraph, CellTextPosition,
     EditDocumentError, Page, Rect, TableCellRegion};
@@ -68,8 +68,15 @@ impl EngineDocument {
             return Ok(None);
         }
         let text = &cell.paragraph.text;
-        let byte = text.char_indices().map(|(byte, _)| byte).chain([text.len()])
-            .nth(super::char_overlap::text_scalar(cell.paragraph, hit.scalar).min(text.chars().count())).ok_or(unavailable)?;
+        let mut scalar = super::char_overlap::text_scalar(cell.paragraph, hit.scalar).min(text.chars().count());
+        // The caret has no place inside a 상호 참조 or another field it steps over (Hangul 2024,
+        // 12-17): a click there goes to its nearer edge.
+        if let Some(span) = cell_fields::field_spans(cell.paragraph).unwrap_or_default().into_iter()
+            .find(|span| span.whole() && span.start < scalar && scalar < span.end)
+        {
+            scalar = if scalar - span.start <= span.end - scalar { span.start } else { span.end };
+        }
+        let byte = text.char_indices().map(|(byte, _)| byte).chain([text.len()]).nth(scalar).ok_or(unavailable)?;
         Ok(Some(CellTextPosition { paragraph: address, byte }))
     }
 
@@ -108,13 +115,15 @@ fn ordinary_cell_paragraph(core: &DocumentCore, target: CellParagraph) -> Result
     if !supports_table_sources(host) || model.common.locked {
         return Err(unsupported);
     }
-    let resolved = resolve_cell_paragraph(core, target).map_err(|error| match error {
+    let resolved = resolve_typing_cell_paragraph(core, target).map_err(|error| match error {
         EditDocumentError::ParagraphNotFound => missing,
         _ => unsupported,
     })?;
     // A cell of several paragraphs takes the caret in each, as in Hangul (12-16), when every one
-    // of them is text; a cell that also holds a table or other object keeps its block selection.
-    let text_paragraph = |paragraph| supports_cell_paragraph_source(paragraph) || supports_ruby_cell_paragraph(paragraph);
+    // of them is text (with 덧말, or with fields such as a 상호 참조, 12-17); a cell that also
+    // holds a table or other object keeps its block selection.
+    let text_paragraph = |paragraph| supports_cell_paragraph_source(paragraph) || supports_ruby_cell_paragraph(paragraph)
+        || cell_fields::is_field_paragraph(paragraph);
     if !supports_cell_source(resolved.cell) || !resolved.cell.paragraphs.iter().all(text_paragraph) {
         return Err(unsupported);
     }

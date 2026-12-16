@@ -14,6 +14,7 @@ mod character_replacement;
 mod bookmarks;
 mod cell_geometry;
 mod cell_paragraphs;
+mod cell_fields;
 mod cell_view;
 mod body_paste;
 mod cell_find;
@@ -323,11 +324,13 @@ impl EngineDocument {
     ) -> Result<AppliedCellEdit, EditDocumentError> {
         let target = range.paragraph;
         let resolved = resolve_typing_cell_paragraph(core, target)?;
-        if resolved.cell.cell_protect()
-            || resolved.cell.field_name.is_some()
-            || resolved.cell.text_direction != 0
-            || (has_unmapped_annotations(resolved.paragraph) && !is_text_with_formula(resolved.paragraph))
-        {
+        if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() || resolved.cell.text_direction != 0 {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if cell_fields::is_field_paragraph(resolved.paragraph) {
+            return cell_fields::replace_field_cell_text(core, range, replacement);
+        }
+        if has_unmapped_annotations(resolved.paragraph) && !is_text_with_formula(resolved.paragraph) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let original = resolved.paragraph.text.as_str();
@@ -2100,7 +2103,11 @@ fn resolve_typing_cell_paragraph(
     let table = body_table(core, target.table).ok_or(missing)?;
     let (index, cell) = unmerged_cell(table, target.row, target.column)?;
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
-    if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) && !only_rubies(paragraph) {
+    // A paragraph whose only controls are fields (a 상호 참조 put in a cell, 12-17) is typed
+    // around them too (`cell_fields`).
+    if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) && !only_rubies(paragraph)
+        && cell_fields::field_spans(paragraph).is_none()
+    {
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok(ResolvedCellParagraph { cell, paragraph, index })

@@ -1006,6 +1006,20 @@ pub struct CellTextRange {
     pub bytes: Range<usize>,
 }
 
+/// A field in a table cell's paragraph (a 상호 참조, 날짜 코드, 누름틀, 하이퍼링크 …), as the
+/// caret meets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellField {
+    /// Its text, in paragraph-relative UTF-8 bytes.
+    pub bytes: Range<usize>,
+    /// The caret steps over it in one step and Delete or BackSpace beside it takes it away whole
+    /// (Hangul 2024 asks "[상호 참조] 를 지울까요?" first); false for a 누름틀, link, memo or
+    /// 블록 책갈피, whose text the caret goes through.
+    pub whole: bool,
+    /// Hangul's name for it, as its 지울까요? question shows it.
+    pub label: &'static str,
+}
+
 pub enum ClipboardTextRange {
     Body(TextRange),
     Cell(CellTextRange),
@@ -4956,6 +4970,19 @@ impl Document {
 
     pub fn cell_paragraph_text(&self, paragraph: CellParagraph) -> Result<&str, ReadDocumentError> {
         self.inner.cell_paragraph_text(paragraph)
+    }
+
+    /// The fields of a table cell's paragraph in order (empty when it holds none). Typing,
+    /// Enter, BackSpace and Delete work around them as Hangul 2024 does (12-17).
+    pub fn cell_fields(&self, paragraph: CellParagraph) -> Result<Vec<CellField>, ReadDocumentError> {
+        self.inner.cell_fields(paragraph)
+    }
+
+    /// 지움 for the field the caret steps over right before (`back`, BackSpace) or after
+    /// (Delete) the cell caret: the field goes with its text as one edit, and the caret stands
+    /// where it began.
+    pub fn delete_cell_field(&mut self, at: CellTextPosition, back: bool) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.delete_cell_field(at, back)
     }
 
     /// Tests for a cell origin in the exact table ownership path.

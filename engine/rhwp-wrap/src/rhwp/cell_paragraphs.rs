@@ -8,9 +8,10 @@
 //! holds a 덧말 takes it away. The core's split leaves 덧말 in the first paragraph and its delete
 //! does not know them, so they are taken out first and put back where they belong.
 
-use ::rhwp::model::control::{Control, Ruby};
+use ::rhwp::model::control::{Control, FieldType, Ruby};
 use ::rhwp::model::paragraph::Paragraph;
 
+use super::cell_fields;
 use super::sources::{supports_cell_paragraph_source, supports_cell_source, supports_ruby_cell_paragraph, supports_table_sources};
 use super::*;
 
@@ -31,6 +32,8 @@ struct PlainCell {
     index: usize,
     texts: Vec<String>,
     rubies: Vec<Vec<CellParagraphRuby>>,
+    /// Each paragraph's fields (a 상호 참조 put in the cell, 12-17).
+    fields: Vec<Vec<(usize, usize, FieldType)>>,
 }
 
 /// The cell's index in its table and its paragraphs' texts, when every paragraph is text (with 덧말).
@@ -52,6 +55,7 @@ fn plain_cell(core: &DocumentCore, target: CellParagraph) -> Result<PlainCell, E
     let text_paragraph = |paragraph: &Paragraph| {
         supports_cell_paragraph_source(paragraph)
             || (supports_ruby_cell_paragraph(paragraph) && paragraph.field_ranges.is_empty())
+            || cell_fields::is_field_paragraph(paragraph)
     };
     if !cell.paragraphs.iter().all(text_paragraph) {
         return Err(unsupported);
@@ -60,7 +64,18 @@ fn plain_cell(core: &DocumentCore, target: CellParagraph) -> Result<PlainCell, E
         index,
         texts: cell.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect(),
         rubies: cell.paragraphs.iter().map(paragraph_rubies).collect(),
+        fields: cell.paragraphs.iter().map(field_slots).collect(),
     })
+}
+
+/// Where a paragraph's fields stand (text scalars) and what they are, for checking an edit.
+fn field_slots(paragraph: &Paragraph) -> Vec<(usize, usize, FieldType)> {
+    cell_fields::field_spans(paragraph).unwrap_or_default().into_iter().map(|span| (span.start, span.end, span.kind)).collect()
+}
+
+/// The fields of `slots` from `from` on, `by` scalars earlier.
+fn fields_moved(slots: &[(usize, usize, FieldType)], from: usize, by: usize) -> Vec<(usize, usize, FieldType)> {
+    slots.iter().filter(|(start, _, _)| *start >= from).map(|&(start, end, kind)| (start - by, end - by, kind)).collect()
 }
 
 /// Where the 덧말 of a paragraph stand, for checking an edit.
@@ -78,11 +93,19 @@ impl EngineDocument {
     /// side (`after_ruby`).
     pub(crate) fn split_cell_paragraph(&mut self, at: CellTextPosition, after_ruby: bool) -> Result<CellTextPosition, EditDocumentError> {
         let target = at.paragraph;
-        let PlainCell { index: cell_index, texts, rubies } = plain_cell(&self.core, target)?;
+        let PlainCell { index: cell_index, texts, rubies, fields } = plain_cell(&self.core, target)?;
         let text = &texts[target.paragraph];
         let head = text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.to_owned();
         let tail = text[at.byte..].to_owned();
         let offset = head.chars().count();
+        // Enter on either side of a field splits there and the field goes with its side (Hangul
+        // 2024, 12-17); there is no splitting inside one.
+        let slots = &fields[target.paragraph];
+        if slots.iter().any(|&(start, end, _)| start < offset && offset < end) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let kept: Vec<_> = slots.iter().filter(|(_, end, _)| *end <= offset).copied().collect();
+        let carried = fields_moved(slots, offset, offset);
         let TableAddress { anchor, control } = target.table;
         let next = CellParagraph { paragraph: target.paragraph + 1, ..target };
         let (moving, staying): (Vec<_>, Vec<_>) = rubies[target.paragraph].iter().cloned()
@@ -96,6 +119,13 @@ impl EngineDocument {
             core.split_paragraph_in_cell_native(
                 anchor.section, anchor.paragraph, control, cell_index, target.paragraph, offset, None,
             ).map_err(failed)?;
+            if !slots.is_empty() {
+                for index in [target.paragraph, next.paragraph] {
+                    if let Some(paragraph) = cell_fields::StoryAt::cell(target.table, cell_index, index).paragraph_mut(core) {
+                        cell_fields::resettle(paragraph);
+                    }
+                }
+            }
             for (scalar, _, ruby) in &moving {
                 core.insert_ruby_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, next.paragraph, scalar - offset, ruby.clone())
                     .map_err(failed)?;
@@ -106,6 +136,7 @@ impl EngineDocument {
                 || after.texts[target.paragraph] != head || after.texts[next.paragraph] != tail
                 || ruby_slots(&after.rubies[target.paragraph]) != ruby_slots(&staying)
                 || ruby_slots(&after.rubies[next.paragraph]) != moved
+                || after.fields[target.paragraph] != kept || after.fields[next.paragraph] != carried
             {
                 return Err(EditDocumentError::EditFailed);
             }
@@ -126,7 +157,7 @@ impl EngineDocument {
         if start.paragraph == end.paragraph {
             return self.replace_cell_text(CellTextRange { paragraph: start.paragraph, bytes: start.byte..end.byte }, replacement);
         }
-        let PlainCell { index: cell_index, texts, rubies } = plain_cell(&self.core, end.paragraph)?;
+        let PlainCell { index: cell_index, texts, rubies, fields } = plain_cell(&self.core, end.paragraph)?;
         let (first, last) = (start.paragraph.paragraph, end.paragraph.paragraph);
         let first_text = &texts[first];
         let last_text = &texts[last];
@@ -138,6 +169,19 @@ impl EngineDocument {
         let first_length = first_text.chars().count();
         let end_scalar = last_text[..end.byte].chars().count();
         let replaced = replacement.chars().count();
+        // Fields stay whole: the block may end against one but not take any (Hangul asks before a
+        // field goes); those it leaves join the paragraph where their text lands.
+        let untouched = fields[first].iter().all(|(_, field_end, _)| *field_end <= offset)
+            && fields[first + 1..last].iter().all(Vec::is_empty)
+            && fields[last].iter().all(|(field_start, _, _)| *field_start >= end_scalar);
+        if !untouched {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let joined_fields: Vec<(usize, usize, FieldType)> = fields[first].iter().copied()
+            .chain(fields[last].iter().map(|&(field_start, field_end, kind)| {
+                (field_start + offset + replaced - end_scalar, field_end + offset + replaced - end_scalar, kind)
+            }))
+            .collect();
         // The 덧말 the block leaves: those before it in the first paragraph (a block that deletes
         // nothing there keeps the one at its end) and those at or after its end in the last, in
         // order, where they stand in the joined paragraph.
@@ -175,6 +219,11 @@ impl EngineDocument {
                 core.merge_paragraph_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, first + 1)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
+            if !joined_fields.is_empty() {
+                if let Some(paragraph) = cell_fields::StoryAt::cell(start.paragraph.table, cell_index, first).paragraph_mut(core) {
+                    cell_fields::resettle(paragraph);
+                }
+            }
             if !replacement.is_empty() {
                 core.insert_text_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, first, offset, replacement)
                     .map_err(|_| EditDocumentError::EditFailed)?;
@@ -186,7 +235,7 @@ impl EngineDocument {
             let after = plain_cell(core, start.paragraph).map_err(|_| EditDocumentError::EditFailed)?;
             let slots: Vec<usize> = kept.iter().map(|(scalar, _)| *scalar).collect();
             if after.index != cell_index || after.texts.len() != texts.len() - (last - first) || after.texts[first] != expected
-                || (held && ruby_slots(&after.rubies[first]) != slots)
+                || (held && ruby_slots(&after.rubies[first]) != slots) || after.fields[first] != joined_fields
             {
                 return Err(EditDocumentError::EditFailed);
             }

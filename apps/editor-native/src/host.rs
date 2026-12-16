@@ -1691,6 +1691,19 @@ impl Host {
         Ok(self.engine().cell_rubies(self.current_document(version)?.engine_document(), paragraph))
     }
 
+    pub(crate) fn cell_fields(
+        &self, version: DocumentVersion, paragraph: crate::CellParagraph,
+    ) -> Result<Vec<(std::ops::Range<usize>, bool, &'static str)>, DocumentError> {
+        Ok(self.engine().cell_fields(self.current_document(version)?.engine_document(), paragraph))
+    }
+
+    pub(crate) fn delete_cell_field(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, back: bool,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_cell_field(doc, version, at, back)
+    }
+
     pub(crate) fn delete_ruby(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_ruby(doc, version, at)

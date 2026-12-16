@@ -101,6 +101,16 @@ unsafe extern "system" fn conversion_edit_proc(
             return windows::Win32::Foundation::LRESULT(0);
         }
     }
+    // Alt+F9 and Alt+Shift+F9 run 한글로 and 간체/번체 바꾸기 on the box, as in the body.
+    if message == windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN {
+        let window = HWND(box_window as *mut core::ffi::c_void);
+        if let Some(state) = state(window) {
+            if crate::edit_box_conversion::shortcut(edit, window, word, &state.busy) {
+                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON.0)) };
+                return windows::Win32::Foundation::LRESULT(0);
+            }
+        }
+    }
     unsafe { windows::Win32::UI::Shell::DefSubclassProc(edit, message, word, data) }
 }
 

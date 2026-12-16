@@ -2173,6 +2173,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.replace_body_note_text(document, request)
     }
 
+    pub(crate) fn replace_body_note_characters(
+        &mut self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_body_note_characters(document, version, address, text)
+    }
+
     pub(crate) fn cell_input_field(&self, version: DocumentVersion, address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'_>, DocumentError> {
         self.editing.cell_input_field(self.current_document(version)?, address)
     }

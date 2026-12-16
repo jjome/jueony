@@ -26,9 +26,13 @@ mod phrases {
 // `story_dialog.rs` opens the edit box's 글자 바꾸기 context menu through `edit_box_conversion.rs`,
 // which needs the editor's preview and conversion dialog. These tests never open that menu.
 mod edit_box_conversion {
-    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 
     pub(crate) fn context_menu(_edit: HWND, _owner: HWND, _position: LPARAM, _busy: &std::cell::Cell<bool>) {}
+
+    pub(crate) fn shortcut(_edit: HWND, _owner: HWND, _key: WPARAM, _busy: &std::cell::Cell<bool>) -> bool {
+        false
+    }
 }
 
 // `story_dialog.rs` only needs the COM apartment guard from `file_dialog.rs`. That file has nested

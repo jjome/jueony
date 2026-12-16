@@ -1200,8 +1200,9 @@ fn conversion_steps(
 
 /// The edit boxes' context menu with a block chosen and nothing to undo.
 const MENU_WITH_BLOCK: &str = "[(\"되돌리기(&U)\", false), (\"오려 두기(&T)\", true), (\"복사하기(&C)\", true), (\"붙이기(&P)\", true), \
-    (\"지우기(&D)\", true), (\"모두 선택(&A)\", true), (\"대문자/소문자 바꾸기(&L)...\", true), (\"전각/반각 바꾸기(&W)...\", true), \
-    (\"일어 바꾸기(&J)...\", true)]";
+    (\"지우기(&D)\", true), (\"모두 선택(&A)\", true), (\"한글로 바꾸기(&K)...\\tAlt+F9\", true), \
+    (\"대문자/소문자 바꾸기(&L)...\", true), (\"전각/반각 바꾸기(&W)...\", true), \
+    (\"일어 바꾸기(&J)...\", true), (\"간체/번체 바꾸기(&S)...\\tAlt+Shift+F9\", true)]";
 
 /// The 머리말 box laid over the page: its context menu offers 글자 바꾸기 on the box's block, the
 /// box stays open behind the menu and the 바꾸기 window, and what it then applies is one undo step.

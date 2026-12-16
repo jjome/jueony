@@ -115,6 +115,10 @@ fn width_pair(ch: char, to_full: bool, targets: u8) -> Option<char> {
                 0xA2 => 0xFFE0, 0xA3 => 0xFFE1, 0xA5 => 0xFFE5, 0xA6 => 0xFFE4, 0xAC => 0xFFE2, 0xAF => 0xFFE3,
                 0x20A9 => 0xFFE6, 0xFF61 => 0x3002, 0xFF62 => 0x300C, 0xFF63 => 0x300D, 0xFF64 => 0x3001,
                 0xFFE8 => 0x2502, 0xFFE9..=0xFFEC => code - 0xFFE9 + 0x2190, 0xFFED => 0x25A0, 0xFFEE => 0x25CB,
+                // Hangul's own pairs: ‘’“” widen to U+A850..A853 (Phags-pa letters) and U+A854/A855
+                // to 『』, and back (measured 12-16).
+                0x2018 | 0x2019 => code - 0x2018 + 0xA850, 0x201C | 0x201D => code - 0x201C + 0xA852,
+                0xA854 | 0xA855 => code - 0xA854 + 0x300E,
                 _ => return None,
             },
             _ => return None,
@@ -133,6 +137,8 @@ fn width_pair(ch: char, to_full: bool, targets: u8) -> Option<char> {
             _ if targets & WIDTH_SYMBOLS != 0 => match code {
                 0x2191..=0x2193 => code - 0x2190 + 0xFFE9, 0x2502 => 0xFFE8, 0x25A0 => 0xFFED, 0x25CB => 0xFFEE,
                 0x3001 => 0xFF64, 0x3002 => 0xFF61, 0x300C => 0xFF62, 0x300D => 0xFF63, 0xFFE6 => 0x20A9,
+                0xA850 | 0xA851 => code - 0xA850 + 0x2018, 0xA852 | 0xA853 => code - 0xA852 + 0x201C,
+                0x300E | 0x300F => code - 0x300E + 0xA854,
                 _ => return None,
             },
             _ => return None,
@@ -170,11 +176,12 @@ pub(crate) fn convert_width(ch: char, to_full: bool, targets: u8) -> char {
 }
 
 /// 일어 바꾸기 for one character: hiragana to katakana or back (ゔ ゝ ゞ included; ヵ ヶ stay).
+/// Hangul also shifts ゠ to the unassigned U+3040 and back (measured 12-16).
 pub(crate) fn convert_kana(ch: char, to_katakana: bool) -> char {
     let code = ch as u32;
     let mapped = match (to_katakana, code) {
-        (true, 0x3041..=0x3094 | 0x309D | 0x309E) => code + 0x60,
-        (false, 0x30A1..=0x30F4 | 0x30FD | 0x30FE) => code - 0x60,
+        (true, 0x3040..=0x3094 | 0x309D | 0x309E) => code + 0x60,
+        (false, 0x30A0..=0x30F4 | 0x30FD | 0x30FE) => code - 0x60,
         _ => return ch,
     };
     char::from_u32(mapped).unwrap_or(ch)
@@ -562,6 +569,35 @@ impl EngineDocument {
         })?;
         Ok(true)
     }
+
+    /// 글자 바꾸기 while editing a 각주/미주 paragraph: `text` replaces its text character for
+    /// character, and every character keeps its shape, as one undo step. Hangul converts a block
+    /// in a note being edited like one in the body (12-16).
+    pub(crate) fn replace_body_note_characters(
+        &mut self, address: crate::BodyNoteAddress, text: &str,
+    ) -> Result<bool, crate::BodyNoteError> {
+        use crate::BodyNoteError as Error;
+        let owner = body_paragraph(&self.core, address.anchor).ok_or(Error::BodyNotFound)?;
+        let paragraphs = match (owner.controls.get(address.control), address.kind) {
+            (Some(Control::Footnote(note)), crate::BodyNoteKind::Footnote) => &note.paragraphs,
+            (Some(Control::Endnote(note)), crate::BodyNoteKind::Endnote) => &note.paragraphs,
+            _ => return Err(Error::NoteNotFound),
+        };
+        let paragraph = paragraphs.get(address.paragraph).ok_or(Error::NoteNotFound)?;
+        let (old, new): (Vec<char>, Vec<char>) = (paragraph.text.chars().collect(), text.chars().collect());
+        if old.len() != new.len() || new.iter().zip(&old).any(|(a, b)| a.len_utf16() != b.len_utf16()) {
+            return Err(Error::InvalidRange);
+        }
+        let Some(first) = new.iter().zip(&old).position(|(a, b)| a != b) else { return Ok(false) };
+        let shapes = preservation::character_shapes(paragraph).ok_or(Error::UnsupportedContent)?;
+        let place = Place::Attached { anchor: address.anchor, control: address.control, paragraph: address.paragraph };
+        let planned = vec![Planned { place, text: text.to_owned(), first, shapes }];
+        self.apply_conversion(address.anchor, planned).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => Error::RecoveryFailed,
+            _ => Error::UpdateFailed,
+        })?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -757,16 +793,39 @@ mod tests {
     }
 
     #[test]
-    fn hangul_leaves_a_few_pairs_jueony_does_not_copy() {
-        // Hangul turns ‘ ’ “ ” into U+A850..A853 and 『 』 into U+A854/A855 (Phags-pa letters) and
-        // ゠ into the unassigned U+3040; Jueony leaves them.
-        for ch in ['\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}'] {
-            assert_eq!(convert_width(ch, true, 31), ch);
+    fn hangul_own_pairs_for_quotes_corner_brackets_and_the_double_hyphen() {
+        // Measured in Hangul 2024 (12-16): with 기호, ‘ ’ “ ” widen to U+A850..A853 (Phags-pa
+        // letters) and those narrow back; 『 』 narrow to U+A854/A855 and those widen back.
+        let quotes = ['\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}'];
+        let phags = ['\u{A850}', '\u{A851}', '\u{A852}', '\u{A853}'];
+        for (&quote, &letter) in quotes.iter().zip(&phags) {
+            for targets in [WIDTH_SYMBOLS, 31] {
+                assert_eq!(convert_width(quote, true, targets), letter);
+                assert_eq!(convert_width(letter, false, targets), quote);
+                assert_eq!(convert_width(quote, false, targets), quote);
+                assert_eq!(convert_width(letter, true, targets), letter);
+            }
+            assert_eq!(convert_width(quote, true, WIDTH_LETTERS), quote);
         }
-        for ch in ['\u{300E}', '\u{300F}'] {
+        for (corner, letter) in [('\u{300E}', '\u{A854}'), ('\u{300F}', '\u{A855}')] {
+            assert_eq!(convert_width(corner, false, WIDTH_SYMBOLS), letter);
+            assert_eq!(convert_width(letter, true, WIDTH_SYMBOLS), corner);
+            assert_eq!(convert_width(corner, true, 31), corner);
+            assert_eq!(convert_width(corner, false, WIDTH_LETTERS | WIDTH_KATAKANA), corner);
+        }
+        // ‚ ‛ „ ‟ and A856 stay; ゠ and the unassigned U+3040 change places in 일어 바꾸기.
+        for ch in ['\u{201A}', '\u{201B}', '\u{201E}', '\u{201F}', '\u{A856}', '\u{A84F}'] {
+            assert_eq!(convert_width(ch, true, 31), ch);
             assert_eq!(convert_width(ch, false, 31), ch);
         }
-        assert_eq!(convert_kana('\u{30A0}', false), '\u{30A0}');
+        assert_eq!(convert_kana('\u{30A0}', false), '\u{3040}');
+        assert_eq!(convert_kana('\u{3040}', true), '\u{30A0}');
+        assert_eq!(convert_kana('\u{30A0}', true), '\u{30A0}');
+        assert_eq!(convert_kana('\u{309F}', true), '\u{309F}');
+        assert_eq!(convert_kana('\u{30FF}', false), '\u{30FF}');
+        let line: Vec<char> = "‘a’ 『b』 ゠".chars().collect();
+        let wide: String = convert_characters(&line, CharacterConversion::Width { full: true, targets: 31 }).into_iter().collect();
+        assert_eq!(wide, "\u{A850}ａ\u{A851}　『ｂ』　゠");
     }
 
     // A header "head **ab**c", "front abc", a 2×2 table whose A1 ("abc one") holds a 2×2 table
@@ -952,5 +1011,44 @@ mod tests {
         let after = stories(&document);
         let header = |all: &[(String, Vec<u32>)]| all.iter().find(|(text, _)| text.eq_ignore_ascii_case("head abc") || text == "HEAD xyz").cloned().unwrap();
         assert_eq!(header(&after).1, header(&before).1);
+    }
+
+    /// Hangul 2024 converts a block in a 각주 being edited (12-16); Jueony's note box gives the
+    /// converted text back, which replaces the note's characters one for one.
+    #[test]
+    fn a_note_block_converts_one_for_one_and_keeps_shapes() {
+        let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: body, bytes: 0..0 }, replacement: "body" }).unwrap();
+        // A note is edited in a document that was read (its section can be written again).
+        let mut document = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let address = document.add_body_note(TextPosition { paragraph: body, byte: 4 }, crate::BodyNoteKind::Footnote).unwrap();
+        // Text goes after the note's number (the new note's own text stays before it).
+        let prefix = document.body_note_text(address).unwrap().to_owned();
+        let end = prefix.len();
+        document.replace_body_note_text(address, end..end, "note abc \u{2018}q\u{2019}").unwrap();
+        let shapes = |document: &crate::Document| {
+            let place = Place::Attached { anchor: address.anchor, control: address.control, paragraph: address.paragraph };
+            preservation::character_shapes(place_paragraph(&document.inner.core, &place).unwrap()).unwrap()
+        };
+        let before = shapes(&document);
+        let block: String = convert_characters(&"note abc \u{2018}q\u{2019}".chars().collect::<Vec<_>>(),
+            CharacterConversion::Width { full: true, targets: 31 }).into_iter().collect();
+        assert_eq!(block, "ｎｏｔｅ　ａｂｃ　\u{A850}ｑ\u{A851}");
+        let converted = format!("{prefix}{block}");
+        assert!(document.replace_body_note_characters(address, &converted).unwrap());
+        assert_eq!(document.body_note_text(address).unwrap(), converted);
+        assert_eq!(shapes(&document), before);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_note_text(address).unwrap(), converted, "{format:?}");
+        }
+        // Nothing to change, another length, a wider character and a missing note.
+        assert!(!document.replace_body_note_characters(address, &converted).unwrap());
+        assert!(document.replace_body_note_characters(address, "short").is_err());
+        let wide = format!("{}\u{1F600}", converted.chars().skip(1).collect::<String>());
+        assert!(document.replace_body_note_characters(address, &wide).is_err());
+        let endnote = crate::BodyNoteAddress { kind: crate::BodyNoteKind::Endnote, ..address };
+        assert_eq!(document.replace_body_note_characters(endnote, &converted), Err(crate::BodyNoteError::NoteNotFound));
     }
 }

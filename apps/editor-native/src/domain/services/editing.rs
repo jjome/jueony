@@ -2383,6 +2383,19 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(crate::note_editing::BodyNoteEditReceipt { version, caret_byte, return_to })
     }
 
+    /// 글자 바꾸기 in a 각주/미주 box: `text` replaces the note paragraph character for character,
+    /// each keeping its shape, as one undo step.
+    pub(crate) fn replace_body_note_characters(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_body_note_characters(document, address, text).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn cell_input_field<'a>(&self, document: &'a EngineDocument<E>, address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'a>, DocumentError> {
         self.engine.cell_input_field(&document.document, address)
     }

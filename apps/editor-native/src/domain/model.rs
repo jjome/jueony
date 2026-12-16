@@ -50,6 +50,63 @@ pub struct ParagraphStyleOwners {
     pub next_style_sources: Vec<u8>,
 }
 
+/// One border line of a page (쪽 테두리/배경): `kind` 0 없음, 1 실선 … 11 얇고 굵고 얇은 삼중선;
+/// `width` 0 = 0.1 mm … 15 = 5 mm.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PageBorderLine {
+    pub kind: u8,
+    pub width: u8,
+    pub color: [u8; 3],
+}
+
+/// 채우기 of a 쪽 테두리/배경 entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PageFill {
+    /// 색 채우기 없음.
+    #[default]
+    None,
+    /// 면 색 and an optional 무늬 (모양 1 가로줄 … 6 격자, 무늬 색).
+    Colour { face: [u8; 3], pattern: Option<(u8, [u8; 3])> },
+    Gradient(TableGradient),
+    /// 그림: 채우기 유형 index and the PNG or JPEG bytes.
+    Picture { mode: u8, bytes: Vec<u8> },
+}
+
+/// One 쪽 테두리/배경 entry (양쪽, 홀수 쪽 or 짝수 쪽).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageBorderEntry {
+    /// 왼쪽, 오른쪽, 위, 아래.
+    pub lines: [PageBorderLine; 4],
+    /// 위치 종이 기준 (otherwise 쪽 기준).
+    pub paper_based: bool,
+    /// 여백 왼쪽, 오른쪽, 위쪽, 아래쪽 in HWPUNIT.
+    pub offsets: [i16; 4],
+    pub header_inside: bool,
+    pub footer_inside: bool,
+    pub fill: PageFill,
+    /// 채울 영역: 0 종이, 1 쪽, 2 테두리.
+    pub fill_area: u8,
+}
+
+impl Default for PageBorderEntry {
+    /// A new Hangul 2024 document's entry: no lines, 쪽 기준, 5 mm on every side.
+    fn default() -> Self {
+        Self {
+            lines: [PageBorderLine::default(); 4], paper_based: false, offsets: [1417; 4], header_inside: false,
+            footer_inside: false, fill: PageFill::None, fill_area: 0,
+        }
+    }
+}
+
+/// 쪽 테두리/배경 of a section: 양쪽, 홀수 쪽 and 짝수 쪽 entries; 적용 쪽 of the border and of the
+/// fill (0 모두, 1 첫 쪽 제외, 2 첫 쪽만).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageBorderSetting {
+    pub entries: [PageBorderEntry; 3],
+    pub border_pages: u8,
+    pub fill_pages: u8,
+}
+
 /// 주석 모양 (Hangul's 각주 모양 / 미주 모양 tabs): a section's note numbering and separator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteShape {

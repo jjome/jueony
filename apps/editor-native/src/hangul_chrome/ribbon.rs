@@ -165,8 +165,6 @@ const BOOKMARK: &[M] = &[M::BodyBookmarks, M::AddBodyBookmark, M::FindBodyBookma
     M::PreviousBodyBookmark, M::NextBodyBookmark];
 const HEADER: &[M] = &[M::CreateHeader, M::EditHeader, M::CenterHeader, M::BoldHeader, M::DeleteHeader];
 const FOOTER: &[M] = &[M::CreateFooter, M::EditFooter, M::CenterFooter, M::BoldFooter, M::DeleteFooter];
-const BORDER: &[M] = &[M::SectionPageBorderPolicy, M::SectionSolidBackground, M::SectionOddBackground,
-    M::SectionEvenBackground, M::SectionPngBackground, M::SectionPageGradient];
 const MASTER: &[M] = &[M::SectionMasterLine, M::SectionMasterPosition];
 const NUMBERING: &[M] = &[M::ParagraphNumbering, M::CreateBasicNumbering, M::CloneBasicNumbering, M::ParagraphOutline];
 const BULLETS: &[M] = &[M::ParagraphBullet, M::CreateBasicBullet];
@@ -318,7 +316,7 @@ const PAGE: &[Item] = &[
     l(Icon::MasterPage, "바탕쪽", Menu(MASTER)),
     la(Icon::Header, "머리말", Split(M::CreateHeader, HEADER)),
     la(Icon::Footer, "꼬리말", Split(M::CreateFooter, FOOTER)),
-    l(Icon::PageBorder, "쪽 테두리/\n배경", Menu(BORDER)),
+    l(Icon::PageBorder, "쪽 테두리/\n배경", Cmd(M::PageBorderDialog)),
     l(Icon::PageNumber, "쪽 번호\n매기기", Cmd(M::PageNumberPlacement)),
     l(Icon::NewNumber, "새 번호로\n시작", Cmd(M::InsertNewNumber)),
     l(Icon::HidePage, "현재 쪽만\n감추기", Cmd(M::HideBodyPage)),

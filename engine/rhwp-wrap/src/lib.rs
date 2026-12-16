@@ -25,7 +25,7 @@ pub use rhwp::presentation::{
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::DocumentSummary;
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
@@ -3198,6 +3198,17 @@ impl Document {
     /// edit, as the dialog's 설정 applies both tabs.
     pub fn set_note_shapes(&mut self, changes: &[(Option<usize>, bool, &NoteShape)]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_note_shapes(changes)
+    }
+
+    /// 쪽 테두리/배경 of a section as Hangul 2024's dialog shows it: 양쪽, 홀수 쪽 and 짝수 쪽 entries
+    /// and 적용 쪽 for the border and the fill.
+    pub fn page_border_setting(&self, section: usize) -> Result<PageBorderSetting, EditDocumentError> {
+        self.inner.page_border_setting(section)
+    }
+
+    /// 쪽 테두리/배경's 설정 for one section, or every section (`None`, 문서 전체), as one edit.
+    pub fn set_page_border_setting(&mut self, section: Option<usize>, setting: &PageBorderSetting) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_page_border_setting(section, setting)
     }
 
     /// The number a body note at `control` of a body paragraph shows (`1)`, `(가]`, `**`).

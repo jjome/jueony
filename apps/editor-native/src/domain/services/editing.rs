@@ -1988,6 +1988,38 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret: caret.expect("successful split records a caret") })
     }
 
+    /// 쪽 테두리/배경's 설정 as one history entry; the version stays when nothing changed.
+    pub(crate) fn set_page_border_setting(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: Option<usize>, setting: &crate::PageBorderSetting,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_page_border_setting(document, section, setting)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 쪽 테두리/배경's 적용 범위 새 구역으로, as one history entry: splits the section at `at` and
+    /// gives the new section `setting`. The receipt's caret is at the start of the new section.
+    pub(crate) fn insert_section_break_with_page_border(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, setting: &crate::PageBorderSetting,
+    ) -> Result<EditReceipt, DocumentError> {
+        let new_section = at.paragraph.section.checked_add(1).ok_or(DocumentError::InvalidRange)?;
+        let mut caret = None;
+        let version = self.publish_recorded_edit(document, version, |engine, document| {
+            let moved = engine.insert_section_break(document, at)?;
+            if moved.paragraph.section != new_section || moved.paragraph.index != 0 || moved.byte != 0 {
+                return Err(DocumentError::EngineFailure);
+            }
+            engine.set_page_border_setting(document, Some(new_section), setting)?;
+            caret = Some(moved);
+            Ok(true)
+        }, || Ok::<(), std::convert::Infallible>(()))?.unwrap_or_else(|never| match never {});
+        Ok(EditReceipt { version, caret: caret.expect("successful split records a caret") })
+    }
+
     /// 고치기 for a 하이퍼링크, 누름틀, 글자 겹치기, 색인 표시 or 숨은 설명 as one history entry; the
     /// version stays when nothing changed.
     pub(crate) fn set_modify_data(

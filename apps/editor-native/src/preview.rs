@@ -50,6 +50,8 @@ mod object_group;
 pub(crate) mod drawn_text_box;
 #[path = "preview/column_block.rs"]
 pub(crate) mod column_block;
+#[path = "preview/page_border.rs"]
+mod page_border;
 #[path = "preview/table_properties.rs"]
 mod table_properties;
 pub(crate) use table_properties::TableProperties;

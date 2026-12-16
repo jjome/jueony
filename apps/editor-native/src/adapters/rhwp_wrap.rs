@@ -781,6 +781,56 @@ fn table_row_dimensions(
     Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
 }
 
+fn page_border_setting_from_wrap(setting: &rhwp_wrap::PageBorderSetting) -> crate::PageBorderSetting {
+    let entry = |entry: &rhwp_wrap::PageBorderEntry| crate::PageBorderEntry {
+        lines: entry.lines.map(|line| crate::PageBorderLine { kind: line.kind, width: line.width, color: line.color }),
+        paper_based: entry.paper_based,
+        offsets: entry.offsets,
+        header_inside: entry.header_inside,
+        footer_inside: entry.footer_inside,
+        fill: match &entry.fill {
+            rhwp_wrap::PageFill::None => crate::PageFill::None,
+            rhwp_wrap::PageFill::Colour { face, pattern } => crate::PageFill::Colour { face: *face, pattern: *pattern },
+            rhwp_wrap::PageFill::Gradient(g) => crate::PageFill::Gradient(crate::TableGradient {
+                start: g.start, end: g.end, kind: g.kind, angle: g.angle, center_x: g.center_x, center_y: g.center_y,
+                blur: g.blur, blur_center: g.blur_center,
+            }),
+            rhwp_wrap::PageFill::Picture { mode, bytes } => crate::PageFill::Picture { mode: *mode, bytes: bytes.clone() },
+        },
+        fill_area: entry.fill_area,
+    };
+    crate::PageBorderSetting {
+        entries: [entry(&setting.entries[0]), entry(&setting.entries[1]), entry(&setting.entries[2])],
+        border_pages: setting.border_pages,
+        fill_pages: setting.fill_pages,
+    }
+}
+
+fn page_border_setting_to_wrap(setting: &crate::PageBorderSetting) -> rhwp_wrap::PageBorderSetting {
+    let entry = |entry: &crate::PageBorderEntry| rhwp_wrap::PageBorderEntry {
+        lines: entry.lines.map(|line| rhwp_wrap::PageBorderLine { kind: line.kind, width: line.width, color: line.color }),
+        paper_based: entry.paper_based,
+        offsets: entry.offsets,
+        header_inside: entry.header_inside,
+        footer_inside: entry.footer_inside,
+        fill: match &entry.fill {
+            crate::PageFill::None => rhwp_wrap::PageFill::None,
+            crate::PageFill::Colour { face, pattern } => rhwp_wrap::PageFill::Colour { face: *face, pattern: *pattern },
+            crate::PageFill::Gradient(g) => rhwp_wrap::PageFill::Gradient(rhwp_wrap::TableGradient {
+                start: g.start, end: g.end, kind: g.kind, angle: g.angle, center_x: g.center_x, center_y: g.center_y,
+                blur: g.blur, blur_center: g.blur_center,
+            }),
+            crate::PageFill::Picture { mode, bytes } => rhwp_wrap::PageFill::Picture { mode: *mode, bytes: bytes.clone() },
+        },
+        fill_area: entry.fill_area,
+    };
+    rhwp_wrap::PageBorderSetting {
+        entries: [entry(&setting.entries[0]), entry(&setting.entries[1]), entry(&setting.entries[2])],
+        border_pages: setting.border_pages,
+        fill_pages: setting.fill_pages,
+    }
+}
+
 fn engine_table_delimiter(delimiter: &crate::TableDelimiter) -> rhwp_wrap::TableDelimiter {
     match delimiter {
         crate::TableDelimiter::Auto => rhwp_wrap::TableDelimiter::Auto,
@@ -3863,6 +3913,16 @@ impl DocumentEngine for RhwpWrap {
         let changes: Vec<(Option<usize>, bool, &rhwp_wrap::NoteShape)> =
             changes.iter().zip(&shapes).map(|((section, endnote, _), shape)| (*section, *endnote, shape)).collect();
         document.set_note_shapes(&changes).map(|applied| applied.changed).map_err(edit_error)
+    }
+
+    fn page_border_setting(&self, document: &Document, section: usize) -> Option<crate::PageBorderSetting> {
+        document.page_border_setting(section).ok().map(|setting| page_border_setting_from_wrap(&setting))
+    }
+
+    fn set_page_border_setting(
+        &self, document: &mut Document, section: Option<usize>, setting: &crate::PageBorderSetting,
+    ) -> Result<bool, DocumentError> {
+        document.set_page_border_setting(section, &page_border_setting_to_wrap(setting)).map(|applied| applied.changed).map_err(edit_error)
     }
 
     fn body_hyperlinks(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {

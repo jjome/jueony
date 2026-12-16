@@ -2,6 +2,43 @@ use super::*;
 use jueony_editor_native::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 impl WindowState {
+    /// 쪽 테두리/배경: Hangul 2024's dialog on the caret section's setting; 설정 applies both tabs
+    /// as one undo step, to the section, the document or a new section split at the caret.
+    pub(super) fn page_border_dialog(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some((setting, section, sections)) = self.preview.borrow().page_border_setting() else {
+            return self.set_notice(hwnd, "이 문서에서는 쪽 테두리/배경을 읽을 수 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let choice = crate::page_border_dialog::choose_page_border(hwnd, setting.clone(), sections);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(choice) = choice else { return };
+        use crate::page_border_dialog::Scope;
+        let result = match choice.scope {
+            // 새 구역으로: 한글처럼 캐럿에서 구역을 나누고 새 구역에 설정을 준다(되돌리기 한 번).
+            Scope::NewSection => self.preview.borrow_mut().set_page_border_in_new_section(&choice.setting).map(|()| true),
+            Scope::Section => self.preview.borrow_mut().set_page_border_setting(Some(section), &choice.setting),
+            Scope::Document => self.preview.borrow_mut().set_page_border_setting(None, &choice.setting),
+        };
+        match result {
+            Ok(true) => {
+                if choice.scope == Scope::NewSection {
+                    let mut view = self.view.get();
+                    view.reset_scroll();
+                    self.view.set(view);
+                }
+                self.set_notice(hwnd, "쪽 테두리/배경을 바꿨습니다.");
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "쪽 테두리/배경을 바꿀 수 없습니다. 이 구역의 내용이나 그림 파일을 확인하세요."),
+        }
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.refresh_file_view(hwnd);
+    }
+
     pub(super) fn change_section_page_border_policy(&self, hwnd: HWND) {
         let captured = self.preview.borrow().current_section_page_border_policy();
         let Ok(captured) = captured else {

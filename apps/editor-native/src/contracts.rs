@@ -1178,6 +1178,18 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 쪽 테두리/배경 of a section, as Hangul 2024's dialog shows it; `None` when it cannot be read.
+    fn page_border_setting(&self, _document: &Self::Document, _section: usize) -> Option<crate::PageBorderSetting> {
+        None
+    }
+
+    /// 쪽 테두리/배경's 설정 for one section or every section (`None`), as one edit; false when nothing changed.
+    fn set_page_border_setting(
+        &self, _document: &mut Self::Document, _section: Option<usize>, _setting: &crate::PageBorderSetting,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_hyperlinks(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

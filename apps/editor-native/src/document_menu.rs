@@ -702,6 +702,8 @@ pub(crate) enum MenuCommand {
     /// the comment's editing screen (Hangul 2024).
     CloseHiddenComment = 4784,
     DeleteHiddenComment = 4785,
+    /// 쪽 테두리/배경 (쪽 > 쪽 테두리/배경): Hangul 2024's dialog for the caret section.
+    PageBorderDialog = 4700,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -755,6 +757,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
         (MenuCommand::SectionRangePageSetup, w!("선택 구역 범위 용지 설정...")),
         (MenuCommand::SectionSettings, w!("구역 설정...\tCtrl+N,G")),
+        (MenuCommand::PageBorderDialog, w!("쪽 테두리/배경...")),
         (MenuCommand::SectionPageBorderPolicy, w!("현재 구역 쪽 테두리 범위...")),
         (MenuCommand::PageNumberPlacement, w!("쪽 번호 위치...\tCtrl+N,P")),
         (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),

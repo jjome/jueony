@@ -1,0 +1,154 @@
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -2985,7 +2985,7 @@
+         let sec_idx = page_content.section_index;
+         let section_def = &self.document.sections[sec_idx].section_def;
+         let page_def = &section_def.page_def;
+-        let page_border_fill = jueony_page_border_fill(section_def,page_content.page_number);
++        let page_border_fill = jueony_page_border_fill(section_def,page_content.page_number,&self.document.doc_info.border_fills);
+         let ml = hwpunit_to_px(page_def.margin_left as i32, self.dpi);
+         let mr = hwpunit_to_px(page_def.margin_right as i32, self.dpi);
+         let mt = hwpunit_to_px(page_def.margin_top as i32, self.dpi);
+@@ -7985,7 +7985,7 @@
+             .document
+             .sections
+             .get(page_content.section_index)
+-            .map(|s| jueony_page_border_fill(&s.section_def,page_content.page_number));
++            .map(|s| jueony_page_border_fill(&s.section_def,page_content.page_number,&self.document.doc_info.border_fills));
+         let outline_num_id = self
+             .document
+             .sections
+@@ -8090,6 +8090,15 @@
+             .unwrap_or((false, false));
+         self.layout_engine
+             .set_page_border_fill_first_page_only(first_page_border, first_page_fill);
++        // [jueony -ze] 적용 쪽 '첫 쪽 제외' (flags bit 3/4, HWPX HIDE_FIRST): 구역 첫 쪽에서 감춘다.
++        let (hide_first_border, hide_first_fill) = self
++            .document
++            .sections
++            .get(page_content.section_index)
++            .map(|s| (s.section_def.hide_border, s.section_def.hide_fill))
++            .unwrap_or((false, false));
++        self.layout_engine
++            .set_page_border_fill_hidden_on_first_page(hide_first_border, hide_first_fill);
+ 
+         let wrap_around_paras = self
+             .pagination
+@@ -10265,9 +10274,26 @@
+ }
+ 
+ // Query geometry and drawing use the same slot and displayed page number.
+-fn jueony_page_border_fill(section:&crate::model::document::SectionDef,page_number:u32)->&crate::model::page::PageBorderFill {
++// [jueony -ze] Hangul 2024 (12-16) draws an even or odd page with its own entry only when that
++// entry's border fill draws something; an empty entry (no line, no fill) falls back to 양쪽.
++fn jueony_page_border_fill<'a>(section:&'a crate::model::document::SectionDef,page_number:u32,fills:&[crate::model::style::BorderFill])->&'a crate::model::page::PageBorderFill {
+     let slot=if page_number==0 {None} else if page_number.is_multiple_of(2) {Some(0)} else {Some(1)};
+-    slot.and_then(|index|section.extra_page_border_fills.get(index)).unwrap_or(&section.page_border_fill)
++    slot.and_then(|index|section.extra_page_border_fills.get(index))
++        .filter(|entry|jueony_page_border_fill_draws(entry,fills))
++        .unwrap_or(&section.page_border_fill)
++}
++
++/// Whether a 쪽 테두리/배경 entry draws a line or a fill.
++pub fn jueony_page_border_fill_draws(entry:&crate::model::page::PageBorderFill,fills:&[crate::model::style::BorderFill])->bool {
++    use crate::model::style::{BorderLineType,FillType};
++    let Some(fill)=entry.border_fill_id.checked_sub(1).and_then(|index|fills.get(usize::from(index))) else {return false};
++    fill.borders.iter().any(|line|line.line_type!=BorderLineType::None)
++        || match fill.fill.fill_type {
++            FillType::None=>false,
++            FillType::Solid=>fill.fill.solid.is_some_and(|solid|solid.pattern_type>0||crate::model::color::opaque_rgb(solid.background_color).is_some()),
++            FillType::Gradient=>fill.fill.gradient.is_some(),
++            FillType::Image=>fill.fill.image.is_some(),
++        }
+ }
+ 
+ thread_local! {
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -1852,7 +1852,8 @@
+             }
+             b"border" => {
+                 let v = attr_str(&attr);
+-                sec_def.hide_border = v == "HIDE_ALL";
++                // [jueony -ze] 한글 2024 의 적용 쪽 '첫 쪽 제외'는 HIDE_FIRST 로 저장된다(12-16 실측).
++                sec_def.hide_border = v == "HIDE_FIRST" || v == "HIDE_ALL";
+                 if sec_def.hide_border {
+                     sec_def.flags |= 0x0008;
+                 } else {
+@@ -1868,7 +1869,7 @@
+             }
+             b"fill" => {
+                 let v = attr_str(&attr);
+-                sec_def.hide_fill = v == "HIDE_ALL";
++                sec_def.hide_fill = v == "HIDE_FIRST" || v == "HIDE_ALL";
+                 if sec_def.hide_fill {
+                     sec_def.flags |= 0x0010;
+                 } else {
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4185,6 +4185,8 @@
+     /// HWPX visibility SHOW_FIRST). (border, fill) 순. 기본 (false, false) =
+     /// 제한 없음 — 전 쪽 적용(한글 실측: 156494214 테두리 3/3쪽).
+     page_border_fill_first_page_only: std::cell::Cell<(bool, bool)>,
++    /// [jueony -ze] 적용 쪽 '첫 쪽 제외' (HWP5 flags bit 3/4, HWPX HIDE_FIRST): (border, fill).
++    page_border_fill_hidden_on_first_page: std::cell::Cell<(bool, bool)>,
+     /// 파일 이름 (머리말/꼬리말 필드 치환용)
+     file_name: std::cell::RefCell<String>,
+     /// 문단 테두리/배경 범위 수집
+@@ -4421,6 +4423,7 @@
+             current_page_number: std::cell::Cell::new(0),
+             current_page_is_section_first: std::cell::Cell::new(true),
+             page_border_fill_first_page_only: std::cell::Cell::new((false, false)),
++            page_border_fill_hidden_on_first_page: std::cell::Cell::new((false, false)),
+             file_name: std::cell::RefCell::new(String::new()),
+             para_border_ranges: std::cell::RefCell::new(Vec::new()),
+             collect_cell_para_borders: std::cell::Cell::new(false),
+@@ -5140,6 +5143,11 @@
+         self.page_border_fill_first_page_only.set((border, fill));
+     }
+ 
++    /// [jueony -ze] 구역 첫 쪽에서 쪽 테두리/배경을 감춘다(적용 쪽 '첫 쪽 제외').
++    pub fn set_page_border_fill_hidden_on_first_page(&self, border: bool, fill: bool) {
++        self.page_border_fill_hidden_on_first_page.set((border, fill));
++    }
++
+     /// 파일 이름을 설정한다 (머리말/꼬리말 필드 치환용).
+     pub fn set_file_name(&self, name: &str) {
+         *self.file_name.borrow_mut() = name.to_string();
+@@ -6334,7 +6342,9 @@
+         // 성북구 실측: 한글은 남색 배경을 1쪽에만 칠한다 — rhwp 는 172쪽 전부였다.
+         let hide_fill = hide_fill
+             || (self.page_border_fill_first_page_only.get().1
+-                && !self.current_page_is_section_first.get());
++                && !self.current_page_is_section_first.get())
++            || (self.page_border_fill_hidden_on_first_page.get().1
++                && self.current_page_is_section_first.get());
+         let (page_bg_color, page_bg_gradient, page_bg_image) = if hide_fill {
+             (Some(0x00FFFFFF), None, None)
+         } else if let Some(pbf) = page_border_fill {
+@@ -6524,6 +6534,9 @@
+         {
+             return;
+         }
++        if self.page_border_fill_hidden_on_first_page.get().0 && self.current_page_is_section_first.get() {
++            return;
++        }
+         if let Some(pbf) = page_border_fill.filter(|p| p.border_fill_id > 0) {
+             let bf_idx = (pbf.border_fill_id - 1) as usize;
+             if let Some(bs) = styles.border_styles.get(bf_idx) {
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -90,7 +90,8 @@
+     // 한글 2022 가 같은 문서를 HWPX 로 저장할 때 쓰는 어휘 그대로다(성북구 실측).
+     let bf = |hide: bool, first: bool| {
+         if hide {
+-            "HIDE_ALL"
++            // [jueony -ze] 한글 2024 는 첫 쪽 제외(HWP5 bit 3/4)를 HIDE_FIRST 로 쓴다(12-16 실측).
++            "HIDE_FIRST"
+         } else if first {
+             "SHOW_FIRST"
+         } else {

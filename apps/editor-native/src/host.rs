@@ -1568,6 +1568,24 @@ impl Host {
         self.editing.set_note_shapes(doc, version, changes)
     }
 
+    pub(crate) fn page_border_setting(&self, version: DocumentVersion, section: usize) -> Result<Option<crate::PageBorderSetting>, DocumentError> {
+        Ok(self.engine().page_border_setting(self.current_document(version)?.engine_document(), section))
+    }
+
+    pub(crate) fn set_page_border_setting(
+        &mut self, version: DocumentVersion, section: Option<usize>, setting: &crate::PageBorderSetting,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_page_border_setting(doc, version, section, setting)
+    }
+
+    pub(crate) fn insert_section_break_with_page_border(
+        &mut self, version: DocumentVersion, at: TextPosition, setting: &crate::PageBorderSetting,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_section_break_with_page_border(doc, version, at, setting)
+    }
+
     pub(crate) fn insert_section_break_with_note_shapes(
         &mut self, version: DocumentVersion, at: TextPosition, footnote: &crate::NoteShape, endnote: &crate::NoteShape,
     ) -> Result<EditReceipt, DocumentError> {

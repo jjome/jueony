@@ -101,3 +101,24 @@ fn a_tab_past_the_right_edge_stays_on_the_line_in_a_hunmin_document() {
     assert!(hangul.y > first.y && (hunmin.y - hangul.y).abs() < 0.5, "{hangul:?} {hunmin:?}");
     assert!(hangul.x - hunmin.x > 40.0, "the tab is not on the second line: {hangul:?} {hunmin:?}");
 }
+
+#[test]
+fn own_tab_stops_count_from_the_column_like_hangul() {
+    // Hangul 2024 saved this 한글 문서 (12-17). Paragraph 5 is "가가␉나" with a 10000 left margin
+    // and a left stop at 41000.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../engine/rhwp-wrap/tests/fixtures/hangul-compatible-layout-hunmin-hangul.hwpx");
+    let mut preview = Preview::new().unwrap();
+    preview.open_file(path).unwrap();
+    let at = |index: usize, byte: usize| jueony_editor_native::TextPosition {
+        paragraph: jueony_editor_native::Paragraph { section: 0, index },
+        byte,
+    };
+    let rect = |preview: &Preview, position| preview.editor.caret_rect(preview.version, position).unwrap();
+    for program in [CompatibleProgram::Hunmin, CompatibleProgram::Hangul] {
+        preview.set_compatible_program(program).unwrap();
+        // The stop counts from the column, so the line keeps "나" (it broke before the tab).
+        let (start, end) = (rect(&preview, at(5, 0)), rect(&preview, at(5, "가가\t나".len())));
+        assert!((end.y - start.y).abs() < 0.5, "{program:?}: {start:?} {end:?}");
+    }
+}

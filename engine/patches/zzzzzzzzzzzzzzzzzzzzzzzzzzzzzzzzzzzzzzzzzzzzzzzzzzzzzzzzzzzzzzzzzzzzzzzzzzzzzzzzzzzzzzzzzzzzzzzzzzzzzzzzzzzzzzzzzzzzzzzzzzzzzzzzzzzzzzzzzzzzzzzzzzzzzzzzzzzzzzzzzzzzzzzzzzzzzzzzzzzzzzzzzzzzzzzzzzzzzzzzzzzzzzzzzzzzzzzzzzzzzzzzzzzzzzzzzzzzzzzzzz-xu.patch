@@ -1,7 +1,7 @@
 diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
 --- a/src/model/compatible_document.rs
 +++ b/src/model/compatible_document.rs
-@@ -102,6 +102,9 @@ fn named_bits() -> [u32; 5] {
+@@ -102,6 +102,9 @@
  /// the lines of plain text.
  #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
  pub struct LayoutSwitches {
@@ -11,7 +11,7 @@ diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
      /// `adjustLineheightToFont` (word 1 bit 4): a line is as tall as the fonts on it.
      pub line_height_to_font: bool,
      /// Word 0 bit 7 (no HWPX name): a single blank between two Latin characters is as wide as
-@@ -134,6 +137,7 @@ impl CompatibleDocument {
+@@ -150,6 +153,7 @@
          }
          let blanks_stay_past_right = self.layout[1] & 1 != 0;
          LayoutSwitches {
@@ -19,9 +19,9 @@ diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
              line_height_to_font: self.layout[1] & (1 << 4) != 0,
              latin_font_space: self.layout[0] & (1 << 7) != 0,
              blanks_stay_past_right,
-@@ -337,4 +341,13 @@ mod tests {
-         let alone = CompatibleDocument { target: 2, layout: [0, 1, 0, 0, 0] }.switches();
-         assert!(alone.blanks_stay_past_right && alone.tabs_stay_past_right);
+@@ -369,4 +373,13 @@
+         let alone = CompatibleDocument { target: 2, layout: [0, 1 << 21, 0, 0, 0] }.switches();
+         assert!(!alone.blank_height_ignored && alone.last_period_hangs);
      }
 +
 +    #[test]
@@ -33,6 +33,64 @@ diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
 +        assert!(alone.line_extends_to_offset && !alone.line_height_to_font);
 +    }
  }
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -4092,6 +4092,13 @@
+                 ) {
+                     metrics = compat;
+                 }
++                // [Jueony] 호환 문서 `extendLineheightToOffset`: raised or lowered text widens it.
++                crate::renderer::compat_line_metrics::extend_to_offsets(
++                    para,
++                    styles,
++                    row_chars.clone().unwrap_or(0..0),
++                    &mut metrics,
++                );
+                 if let Some((height_hwp, baseline_distance_hwp)) = inline_metrics {
+                     let inline_owns_row_height = height_hwp > metrics.line_height;
+                     apply_inline_control_frame_height(&mut metrics, height_hwp);
+@@ -4208,22 +4215,25 @@
+         .fold(0.0f64, f64::max);
+ 
+     // [Jueony] 호환 문서 `adjustLineheightToFont`: the row is as tall as its fonts.
+-    if styles.layout_switches.line_height_to_font {
+-        let start = para.char_offsets.partition_point(|offset| *offset < span_start);
+-        let end = para.char_offsets.partition_point(|offset| *offset < span_end);
+-        if let Some(compat) =
+-            crate::renderer::compat_line_metrics::row_metrics(para, styles, start..end, dpi)
+-        {
+-            return Some(compat);
+-        }
++    let start = para.char_offsets.partition_point(|offset| *offset < span_start);
++    let end = para.char_offsets.partition_point(|offset| *offset < span_end);
++    let mut metrics = if styles.layout_switches.line_height_to_font {
++        crate::renderer::compat_line_metrics::row_metrics(para, styles, start..end, dpi)
++    } else {
++        None
+     }
+-    Some(frame_metrics_for_line(
+-        max_font_size,
+-        fallback_font_size,
+-        line_spacing_type,
+-        line_spacing_value,
+-        dpi,
+-    ))
++    .unwrap_or_else(|| {
++        frame_metrics_for_line(
++            max_font_size,
++            fallback_font_size,
++            line_spacing_type,
++            line_spacing_value,
++            dpi,
++        )
++    });
++    // [Jueony] 호환 문서 `extendLineheightToOffset`: raised or lowered text widens the row.
++    crate::renderer::compat_line_metrics::extend_to_offsets(para, styles, start..end, &mut metrics);
++    Some(metrics)
+ }
+ 
+ /// Resolve a paragraph's stored rows through the caller's frame.
 diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
 --- a/src/renderer/compat_line_metrics.rs
 +++ b/src/renderer/compat_line_metrics.rs
@@ -145,64 +203,6 @@ diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metr
  }
  
  #[cfg(test)]
-diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
---- a/src/renderer/composer/line_breaking.rs
-+++ b/src/renderer/composer/line_breaking.rs
-@@ -3936,6 +3936,13 @@ fn layout_paragraph_in_frame_impl(
-                 ) {
-                     metrics = compat;
-                 }
-+                // [Jueony] 호환 문서 `extendLineheightToOffset`: raised or lowered text widens it.
-+                crate::renderer::compat_line_metrics::extend_to_offsets(
-+                    para,
-+                    styles,
-+                    row_chars.clone().unwrap_or(0..0),
-+                    &mut metrics,
-+                );
-                 if let Some((height_hwp, baseline_distance_hwp)) = inline_metrics {
-                     let inline_owns_row_height = height_hwp > metrics.line_height;
-                     apply_inline_control_frame_height(&mut metrics, height_hwp);
-@@ -4052,22 +4059,25 @@ pub(crate) fn stored_row_metrics(
-         .fold(0.0f64, f64::max);
- 
-     // [Jueony] 호환 문서 `adjustLineheightToFont`: the row is as tall as its fonts.
--    if styles.layout_switches.line_height_to_font {
--        let start = para.char_offsets.partition_point(|offset| *offset < span_start);
--        let end = para.char_offsets.partition_point(|offset| *offset < span_end);
--        if let Some(compat) =
--            crate::renderer::compat_line_metrics::row_metrics(para, styles, start..end, dpi)
--        {
--            return Some(compat);
--        }
-+    let start = para.char_offsets.partition_point(|offset| *offset < span_start);
-+    let end = para.char_offsets.partition_point(|offset| *offset < span_end);
-+    let mut metrics = if styles.layout_switches.line_height_to_font {
-+        crate::renderer::compat_line_metrics::row_metrics(para, styles, start..end, dpi)
-+    } else {
-+        None
-     }
--    Some(frame_metrics_for_line(
--        max_font_size,
--        fallback_font_size,
--        line_spacing_type,
--        line_spacing_value,
--        dpi,
--    ))
-+    .unwrap_or_else(|| {
-+        frame_metrics_for_line(
-+            max_font_size,
-+            fallback_font_size,
-+            line_spacing_type,
-+            line_spacing_value,
-+            dpi,
-+        )
-+    });
-+    // [Jueony] 호환 문서 `extendLineheightToOffset`: raised or lowered text widens the row.
-+    crate::renderer::compat_line_metrics::extend_to_offsets(para, styles, start..end, &mut metrics);
-+    Some(metrics)
- }
- 
- /// Resolve a paragraph's stored rows through the caller's frame.
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs

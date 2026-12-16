@@ -530,6 +530,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             if state.capture != SelectionCapture::Off && !unsafe { SetWindowSubclass(edit, Some(selection_edit_proc), 1, state as *const DialogState as usize) }.as_bool() {
                 return Err(Error::from_thread());
             }
+            if matches!(state.action, Some(TextDialogAction::Convertible)) {
+                crate::edit_box_conversion::clear_block();
+            }
             if matches!(state.action, Some(TextDialogAction::Convertible))
                 && !unsafe { SetWindowSubclass(edit, Some(conversion_edit_proc), 2, 0) }.as_bool()
             {
@@ -632,6 +635,10 @@ fn apply_text(window: HWND, state: &DialogState) -> WinResult<()> {
         if read == length {
             if let Ok(value) = String::from_utf16(&units[..read]) {
                 if if state.multiline { valid_multiline_text(&value) } else { valid_text(&value) } {
+                    // A story box's block stays for 편집 > 글자 바꾸기 once the box is gone.
+                    if matches!(state.action, Some(TextDialogAction::Convertible)) {
+                        crate::edit_box_conversion::remember_block(edit);
+                    }
                     remember_selection(window, state);
                     let value = if state.multiline { value.replace("\r\n", "\n") } else { value };
                     state.applied.replace(Some(value));

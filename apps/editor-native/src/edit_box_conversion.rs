@@ -5,7 +5,8 @@
 //! box's block, in the order of Hangul's 편집 > 글자 바꾸기, and Alt+F9 and Alt+Shift+F9 work in the
 //! box as in the body. Hangul 2024 runs all of them on a block in a 머리말 or a 각주 being edited
 //! (measured 12-16). Except for 한글로 바꾸기 with 漢字(한글), the characters change one for one,
-//! so a header or a note keeps each one's shape when the box applies.
+//! so a header or a note keeps each one's shape when the box applies. The block a box holds when
+//! it applies stays for the 편집 menu's 글자 바꾸기 afterwards (`preview::story_conversion`).
 
 use jueony_editor_native::CharacterConversion;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -93,6 +94,30 @@ fn text(edit: HWND) -> Vec<u16> {
     let read = unsafe { GetWindowTextW(edit, &mut units) }.max(0) as usize;
     units.truncate(read);
     units
+}
+
+thread_local! {
+    /// The text and the block (UTF-16 ends, start first) of the box that applied last.
+    static APPLIED_BLOCK: std::cell::RefCell<Option<(String, (usize, usize))>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Forgets the block of the box that applied last; called as a box opens.
+pub(crate) fn clear_block() {
+    APPLIED_BLOCK.with(|block| block.borrow_mut().take());
+}
+
+/// Keeps the text and block of `edit` as its box applies, so that 편집 > 글자 바꾸기 can work on
+/// that block in the story afterwards (see `preview::story_conversion`).
+pub(crate) fn remember_block(edit: HWND) {
+    let (start, end) = selection(edit);
+    let applied = String::from_utf16(&text(edit)).ok().map(|text| (text, (start.min(end), start.max(end))));
+    APPLIED_BLOCK.with(|block| *block.borrow_mut() = applied);
+}
+
+/// The text and block of the box that applied last (taken once), if a box applied since the
+/// last [`clear_block`].
+pub(crate) fn take_block() -> Option<(String, (usize, usize))> {
+    APPLIED_BLOCK.with(|block| block.borrow_mut().take())
 }
 
 /// Converts the block of `edit` in place (one EDIT undo step) and keeps it selected. False when

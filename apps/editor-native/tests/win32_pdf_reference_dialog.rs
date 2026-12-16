@@ -33,6 +33,10 @@ mod edit_box_conversion {
     pub(crate) fn shortcut(_edit: HWND, _owner: HWND, _key: WPARAM, _busy: &std::cell::Cell<bool>) -> bool {
         false
     }
+
+    pub(crate) fn clear_block() {}
+
+    pub(crate) fn remember_block(_edit: HWND) {}
 }
 
 // `story_dialog.rs` only needs the COM apartment guard from `file_dialog.rs`. That file has nested

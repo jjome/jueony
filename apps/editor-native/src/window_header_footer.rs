@@ -50,6 +50,14 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
             }
         }
+        // The block the box held stays for 편집 > 글자 바꾸기, as Hangul converts in a header.
+        let block = crate::edit_box_conversion::take_block().filter(|_| edited.is_some() && result.is_ok());
+        if let Some((text, units)) = block {
+            let current = self.preview.borrow().header_footer_for_edit(kind).ok().flatten();
+            if let Some((_, address, _)) = current {
+                self.preview.borrow_mut().remember_story_block(crate::preview::StoryBlockOwner::HeaderFooter(address), &text, units);
+            }
+        }
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

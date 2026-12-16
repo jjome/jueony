@@ -793,9 +793,10 @@ impl Preview {
     }
 
     /// Whether 대문자/소문자, 전각/반각 and 일어 바꾸기 have a block to work on: in the body or in
-    /// a table, nested ones included.
+    /// a table, nested ones included, or the block a story box left (see `story_conversion`).
     pub(crate) fn has_character_conversion_block(&self) -> bool {
         self.character_conversion_span().is_some() || self.cell_conversion_span().is_some()
+            || self.story_conversion_block().is_some()
     }
 
     /// 글자 바꾸기 in a table: the text block stays selected over the changed characters, and an
@@ -871,6 +872,9 @@ impl Preview {
     pub(crate) fn convert_selected_characters(&mut self, conversion: jueony_editor_native::CharacterConversion) -> Result<bool, DocumentError> {
         if let Some(span) = self.cell_conversion_span() {
             return self.convert_cell_characters(span, conversion);
+        }
+        if self.character_conversion_span().is_none() && self.story_conversion_block().is_some() {
+            return self.convert_story_block(|text, start, end| crate::edit_box_conversion::converted_selection(text, start, end, conversion));
         }
         let (start, end) = self.character_conversion_span().ok_or(DocumentError::InvalidRange)?;
         let version = self.text_snapshot()?.version;

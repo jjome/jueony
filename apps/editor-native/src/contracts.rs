@@ -2115,8 +2115,11 @@ pub(crate) trait DocumentEngine {
         Ok(false)
     }
 
-    /// Enter in a cell: splits the caret's paragraph and returns the new paragraph's start.
-    fn split_cell_paragraph(&self, _document: &mut Self::Document, _at: CellTextPosition) -> Result<CellTextPosition, DocumentError> {
+    /// Enter in a cell: splits the caret's paragraph and returns the new paragraph's start; a
+    /// 덧말 at the caret goes along unless the caret is on its back side (`after_ruby`).
+    fn split_cell_paragraph(
+        &self, _document: &mut Self::Document, _at: CellTextPosition, _after_ruby: bool,
+    ) -> Result<CellTextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

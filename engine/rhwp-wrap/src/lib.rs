@@ -4901,9 +4901,10 @@ impl Document {
     }
 
     /// Enter in a plain table cell whose every paragraph is text: splits the caret's paragraph
-    /// and returns the start of the new paragraph after it, as Hangul 2024 does.
-    pub fn split_cell_paragraph(&mut self, at: CellTextPosition) -> Result<CellTextPosition, EditDocumentError> {
-        self.inner.split_cell_paragraph(at)
+    /// and returns the start of the new paragraph after it, as Hangul 2024 does. A 덧말 at the
+    /// caret goes into the new paragraph unless the caret is on its back side (`after_ruby`).
+    pub fn split_cell_paragraph(&mut self, at: CellTextPosition, after_ruby: bool) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.split_cell_paragraph(at, after_ruby)
     }
 
     /// Replaces the ordered text from `start` to `end` in one such cell, joining the paragraphs

@@ -139,7 +139,7 @@ fn double_clicking_a_cells_ruby_finds_it_for_modify() {
     let (before, after) = preview.editor.cell_ruby_caret_sides(preview.version, here).unwrap().expect("both sides");
     let (middle, y) = ((before.x + after.x) / 2.0, before.y + before.height / 2.0);
     assert_eq!(preview.cell_ruby_at_point(middle, y), Some(here), "on the 본말");
-    assert_eq!(preview.cell_ruby_at_point(middle, before.y - 2.0), Some(here), "on the 덧말 over it");
+    assert_eq!(preview.cell_ruby_at_point(middle, before.y - 2.0), None, "on the 덧말 over it, Hangul selects the word");
     assert_eq!(preview.cell_ruby_at_point(before.x - 4.0, y), None, "on 앞");
     assert_eq!(preview.cell_ruby_at_point(after.x + 4.0, y), None, "on 뒤");
     assert_eq!(preview.ruby_at_point(middle, y), None, "not a body 덧말");
@@ -707,4 +707,67 @@ fn a_char_overlap_goes_into_a_table_cell_and_out_again() {
     assert_eq!(preview.editor.story_char_overlaps(preview.version, story).unwrap(), [("앞".len(), circle)]);
     // What cannot be stored is refused.
     assert!(preview.insert_char_overlap("가 나", 1, -3, false).is_err());
+}
+
+/// Hangul 2024 (12-17, a private COM instance): in a cell of three paragraphs, 가나다 / 라마바사 /
+/// 아자, 마바 becomes a 덧말 of the middle paragraph and is edited there; Enter on the 덧말's
+/// front side takes it into the new paragraph (the caret before it), on its back side leaves it,
+/// and BackSpace at the new paragraph's start brings it back, each one undo step.
+#[test]
+fn a_ruby_in_a_cell_of_several_paragraphs_is_put_edited_and_carried_like_hangul() {
+    use jueony_editor_native::{CellParagraph, CellTextPosition};
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+    for (index, text) in ["가나다", "라마바사", "아자"].into_iter().enumerate() {
+        if index > 0 {
+            assert!(preview.committed_unit(13));
+        }
+        for unit in text.encode_utf16() {
+            preview.committed_unit(unit);
+        }
+    }
+    let first = preview.cell_focus.unwrap().caret.paragraph;
+    let cell = |paragraph| CellParagraph { paragraph, ..first };
+    let texts = |preview: &Preview| (0..5).map_while(|index| preview.editor.cell_paragraph(preview.version, cell(index)).ok().map(str::to_owned)).collect::<Vec<_>>();
+    let rubies = |preview: &Preview| (0..texts(preview).len())
+        .map(|index| preview.editor.cell_rubies(preview.version, cell(index)).unwrap().into_iter().map(|(at, _)| at.byte).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let ka = "가".len();
+    assert!(preview.set_cell_selection(CellTextPosition { paragraph: cell(1), byte: 3 * ka }, ka).is_some());
+    preview.insert_ruby(&ruby("마바", "ma", false)).unwrap();
+    let here = CellTextPosition { paragraph: cell(1), byte: ka };
+    assert_eq!(texts(&preview), ["가나다", "라사", "아자"]);
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell(1)).unwrap(), [(here, ruby("마바", "ma", false))]);
+    assert_eq!(preview.cell_focus.unwrap().caret, here);
+    // 두 번 누르기 opens it from its 본말 line only, not from the 덧말 text over it or the lines
+    // of the paragraphs above and below.
+    let (before, after) = preview.editor.cell_ruby_caret_sides(preview.version, here).unwrap().expect("both sides");
+    let middle = (before.x + after.x) / 2.0;
+    assert_eq!(preview.cell_ruby_at_point(middle, before.y + before.height / 2.0), Some(here));
+    assert_eq!(preview.cell_ruby_at_point(middle, before.y - 2.0), None, "on the 덧말 text");
+    for paragraph in [0, 2] {
+        let line = preview.editor.cell_caret_rect(preview.version, CellTextPosition { paragraph: cell(paragraph), byte: 0 }).unwrap();
+        assert_eq!(preview.cell_ruby_at_point(middle, line.y + line.height / 2.0), None, "on paragraph {paragraph}");
+    }
+    // 덧말 고치기 at it.
+    assert_eq!(preview.ruby_at_caret(), Some(ruby("마바", "ma", false)));
+    preview.change_ruby(Some(&ruby("마바", "mb", true))).unwrap();
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell(1)).unwrap()[0].1, ruby("마바", "mb", true));
+    // Enter on its back side leaves it.
+    assert!(preview.place_cell_caret_beside_ruby(here, true));
+    assert!(preview.committed_unit(13));
+    assert_eq!((texts(&preview), rubies(&preview)), (vec!["가나다".to_owned(), "라".into(), "사".into(), "아자".into()], vec![vec![], vec![ka], vec![], vec![]]));
+    preview.restore_history(false);
+    assert_eq!((texts(&preview), rubies(&preview)), (vec!["가나다".to_owned(), "라사".into(), "아자".into()], vec![vec![], vec![ka], vec![]]));
+    // Enter on its front side takes it down, the caret before it.
+    assert!(preview.place_cell_caret_beside_ruby(here, false));
+    assert!(preview.committed_unit(13));
+    assert_eq!((texts(&preview), rubies(&preview)), (vec!["가나다".to_owned(), "라".into(), "사".into(), "아자".into()], vec![vec![], vec![], vec![0], vec![]]));
+    let moved = CellTextPosition { paragraph: cell(2), byte: 0 };
+    assert_eq!((preview.cell_focus.unwrap().caret, preview.caret_ruby_side()), (moved, Some(false)));
+    // BackSpace there joins the paragraphs again with the 덧말 in place.
+    assert!(preview.committed_unit(8));
+    assert_eq!((texts(&preview), rubies(&preview)), (vec!["가나다".to_owned(), "라사".into(), "아자".into()], vec![vec![], vec![ka], vec![]]));
+    assert_eq!((preview.cell_focus.unwrap().caret, preview.caret_ruby_side()), (here, Some(false)));
 }

@@ -32,11 +32,13 @@ pub(crate) struct RubySide {
 /// to `after`. Hangul 2024 (12-16, posted clicks in a private instance, 20pt 본말 of two and of
 /// three character widths): it opens from a quarter of a character left of the box to five
 /// eighths of a character short of its right end; further right, and on the text around, the
-/// word is selected instead.
+/// word is selected instead. Only the 본말 line opens it, not the 덧말 text over or under it; the
+/// caret drawn beside a 덧말 spans just that line, so in a cell of several paragraphs the lines of
+/// the paragraphs above and below do not open it either (12-17).
 fn double_click_opens_ruby(main: &str, before: BodyCaretRect, after: BodyCaretRect, x: f64, y: f64) -> bool {
     let character = (after.x - before.x) / main.chars().count().max(1) as f64;
     x >= before.x - character / 4.0 && x < after.x - character * 5.0 / 8.0
-        && y >= before.y - before.height && y <= before.y + before.height * 2.0
+        && y >= before.y && y <= before.y + before.height
 }
 
 impl Preview {

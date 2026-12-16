@@ -173,6 +173,45 @@ impl Preview {
         Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
     }
 
+    /// PageUp/PageDown in a cell: Hangul's `MovePageUp`·`MovePageDown` take the caret out of the
+    /// table into the body text (12-16, 12-17: from every cell and paragraph it landed where the
+    /// same key from the body around the table lands). The caret goes up or down through the
+    /// table's lines and out of it, then on through the body for what is left of `lines`.
+    pub(crate) fn page_out_of_cell(&mut self, down: bool, lines: usize) -> Option<BodyCaretRect> {
+        self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none())?;
+        let mut moved = None;
+        let mut steps = 0usize;
+        while self.cell_focus.is_some() && steps < 100_000 {
+            let Some(rect) = self.move_vertical_through_table(down) else { break };
+            moved = Some(rect);
+            steps += 1;
+        }
+        if self.cell_focus.is_none() && steps < lines {
+            if let Some(rect) = self.move_body_visual_lines(down, false, lines - steps) {
+                moved = Some(rect);
+            }
+        }
+        moved
+    }
+
+    /// Shift+PageUp/PageDown in a cell: the block runs to the cell's start or end and the caret
+    /// stays in the cell (Hangul's `MoveSelPageUp`·`MoveSelPageDown`, 12-17).
+    pub(crate) fn extend_cell_to_edge(&mut self, down: bool) -> Option<BodyCaretRect> {
+        let focus = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none())?;
+        let anchor = self.cell_block_anchor()?;
+        let mut target = CellTextPosition { paragraph: CellParagraph { paragraph: 0, ..focus.caret.paragraph }, byte: 0 };
+        if down {
+            target = focus.caret;
+            while let Some((paragraph, length)) = self.neighbouring_cell_paragraph(target.paragraph, true) {
+                target = CellTextPosition { paragraph, byte: length };
+            }
+            target.byte = self.editor.cell_paragraph(self.version, target.paragraph).ok()?.len();
+        }
+        self.set_cell_span(target, anchor)?;
+        let rect = self.editor.cell_caret_rect(self.version, target).ok()?;
+        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+    }
+
     /// Home/End (and with Shift) in a cell: the start or end of the caret's line.
     pub(crate) fn move_cell_line_edge(&mut self, end: bool, extend: bool) -> bool {
         let Some(focus) = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none()) else { return false };
@@ -232,9 +271,18 @@ impl Preview {
     pub(super) fn join_cell_paragraph_backward(&mut self) -> bool {
         let Some(focus) = self.cell_focus.filter(|focus| focus.caret.byte == 0 && focus.anchor.is_none()) else { return false };
         let Some((previous, length)) = self.neighbouring_cell_paragraph(focus.caret.paragraph, false) else { return false };
+        let carried = self.ruby_at_paragraph_start(focus.caret.paragraph);
         let result = self.editor.replace_cell_span(self.version, CellTextPosition { paragraph: previous, byte: length }, focus.caret, "");
         self.apply_cell_edit(result, None);
+        self.keep_ruby_side(Some(!carried));
         true
+    }
+
+    /// Whether a 덧말 stands at the start of `paragraph`. A join leaves the caret on the front
+    /// side of a 덧말 it brought along and behind one that ended the paragraph before, as Hangul
+    /// leaves it (12-17).
+    fn ruby_at_paragraph_start(&self, paragraph: CellParagraph) -> bool {
+        self.editor.cell_rubies(self.version, paragraph).is_ok_and(|rubies| rubies.iter().any(|(at, _)| at.byte == 0))
     }
 
     /// Delete at a cell paragraph's end joins the next one to it; false at the last.
@@ -243,29 +291,31 @@ impl Preview {
         let at_end = self.editor.cell_paragraph(self.version, focus.caret.paragraph).is_ok_and(|text| text.len() == focus.caret.byte);
         let Some((next, _)) = self.neighbouring_cell_paragraph(focus.caret.paragraph, true).filter(|_| at_end) else { return false };
         self.cancel_pending_input();
+        let carried = self.ruby_at_paragraph_start(next);
         let result = self.editor.replace_cell_span(self.version, focus.caret, CellTextPosition { paragraph: next, byte: 0 }, "");
         self.apply_cell_edit(result, None);
+        self.keep_ruby_side(Some(!carried));
         true
     }
 
     /// Enter in a cell: what is selected goes, then the paragraph splits at the caret and the caret
-    /// goes to the new paragraph's start.
+    /// goes to the new paragraph's start, all one undo step as in Hangul (12-17). A 덧말 at the
+    /// caret goes down with it from its front side and stays from its back side.
     pub(super) fn split_focused_cell_paragraph(&mut self) {
         let Some(focus) = self.cell_focus else { return };
-        let mut version = self.version;
-        let mut caret = focus.caret;
+        let caret = focus.caret;
         let block = self.cell_span().or_else(|| focus.anchor.filter(|anchor| *anchor != caret.byte).map(|anchor| {
             ordered(CellTextPosition { byte: anchor, ..caret }, caret)
         }));
-        if let Some((start, end)) = block {
-            match self.editor.replace_cell_span(version, start, end, "") {
-                Ok(receipt) => (version, caret) = (receipt.version, receipt.caret),
-                Err(_) => return self.show_notice("현재 셀의 입력을 적용할 수 없습니다."),
+        let (start, end) = block.unwrap_or((caret, caret));
+        let after_ruby = block.is_none() && self.caret_ruby_side() == Some(true);
+        match self.editor.split_cell_paragraph(self.version, start, end, after_ruby) {
+            Ok(receipt) => {
+                self.publish_cell_caret(receipt.version, receipt.caret);
+                // The caret starts the new paragraph, before a 덧말 that went along.
+                self.keep_ruby_side(Some(false));
             }
-        }
-        match self.editor.split_cell_paragraph(version, caret) {
-            Ok(receipt) => self.publish_cell_caret(receipt.version, receipt.caret),
-            Err(_) if version != self.version => self.publish_cell_caret(version, caret),
+            Err(_) if block.is_some() => self.show_notice("현재 셀의 입력을 적용할 수 없습니다."),
             Err(_) => self.show_notice("이 셀에서는 문단을 나눌 수 없습니다."),
         }
     }
@@ -372,6 +422,54 @@ mod tests {
         assert_eq!(at(&preview), (0, 0, 2, 0));
         preview.restore_history(false);
         assert_eq!(texts(&preview), ["가나다", "라마바사", "아자"], "one undo puts it back");
+    }
+
+    /// Hangul 2024 (12-17): Enter over 나다 / 라 leaves 가 / 마바사 / 아자, and one 되돌리기 brings
+    /// back the three paragraphs as they were.
+    #[test]
+    fn enter_over_a_block_across_cell_paragraphs_is_one_undo_step_like_hangul() {
+        let mut preview = three_paragraph_cell();
+        put(&mut preview, 0, KA);
+        assert!(preview.extend_cell_vertical(true).is_some());
+        assert!(preview.committed_unit(13));
+        assert_eq!(texts(&preview), ["가", "마바사", "아자"]);
+        assert_eq!(at(&preview), (0, 0, 1, 0));
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), ["가나다", "라마바사", "아자"], "one undo puts it back");
+        // A block inside one paragraph too.
+        put(&mut preview, 1, KA);
+        preview.move_horizontal(Direction::Right, true);
+        assert!(preview.committed_unit(13));
+        assert_eq!(texts(&preview), ["가나다", "라", "바사", "아자"]);
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), ["가나다", "라마바사", "아자"]);
+    }
+
+    /// Hangul 2024 (12-16, 12-17): PageUp and PageDown take the caret out of the table into the
+    /// body, and Shift+PageUp/PageDown select to the cell's start or end and stay in it.
+    #[test]
+    fn page_keys_in_a_cell_go_out_of_the_table_like_hangul() {
+        let mut preview = three_paragraph_cell();
+        let anchor = preview.cell_focus.unwrap().caret.paragraph.table.anchor;
+        put(&mut preview, 1, KA);
+        assert!(preview.page_out_of_cell(false, 10).is_some());
+        assert!(preview.cell_focus.is_none(), "out of the table");
+        assert_eq!(preview.caret, TextPosition { paragraph: Paragraph { index: anchor.index - 1, ..anchor }, byte: 0 });
+        let mut preview = three_paragraph_cell();
+        put(&mut preview, 0, KA);
+        assert!(preview.page_out_of_cell(true, 10).is_some());
+        assert!(preview.cell_focus.is_none(), "out of the table");
+        assert!(preview.caret.paragraph.index > anchor.index, "{:?}", preview.caret);
+        // Shift+PageDown and Shift+PageUp.
+        let mut preview = three_paragraph_cell();
+        put(&mut preview, 0, KA);
+        assert!(preview.extend_cell_to_edge(true).is_some());
+        assert_eq!(at(&preview), (0, 0, 2, 2 * KA));
+        assert_eq!(preview.cell_span_text().as_deref(), Some("나다\r\n라마바사\r\n아자"));
+        put(&mut preview, 2, KA);
+        assert!(preview.extend_cell_to_edge(false).is_some());
+        assert_eq!(at(&preview), (0, 0, 0, 0));
+        assert_eq!(preview.cell_span_text().as_deref(), Some("가나다\r\n라마바사\r\n아"));
     }
 
     #[test]

@@ -1,12 +1,40 @@
 //! A plain table cell that holds more than one paragraph, edited as Hangul 2024 edits it (12-16):
 //! Enter splits the caret's paragraph, and BackSpace, Delete or typing over a block that crosses
 //! paragraphs of the cell joins them in one edit.
+//!
+//! 덧말 go with their text (Hangul 2024, 12-17, a 덧말 in the middle paragraph of a three-paragraph
+//! cell): Enter on the 덧말's front side takes it into the new paragraph and on its back side
+//! leaves it, BackSpace at a paragraph's start brings the paragraph's 덧말 along, and a block that
+//! holds a 덧말 takes it away. The core's split leaves 덧말 in the first paragraph and its delete
+//! does not know them, so they are taken out first and put back where they belong.
 
-use super::sources::{supports_cell_paragraph_source, supports_cell_source, supports_table_sources};
+use ::rhwp::model::control::{Control, Ruby};
+use ::rhwp::model::paragraph::Paragraph;
+
+use super::sources::{supports_cell_paragraph_source, supports_cell_source, supports_ruby_cell_paragraph, supports_table_sources};
 use super::*;
 
-/// The cell's index in its table and its paragraphs' texts, when every paragraph is plain text.
-fn plain_cell(core: &DocumentCore, target: CellParagraph) -> Result<(usize, Vec<String>), EditDocumentError> {
+/// A 덧말 of a cell paragraph: its text scalar, its control index and the control.
+type CellParagraphRuby = (usize, usize, Ruby);
+
+fn paragraph_rubies(paragraph: &Paragraph) -> Vec<CellParagraphRuby> {
+    paragraph.controls.iter().zip(paragraph.control_text_positions()).enumerate()
+        .filter_map(|(index, (control, position))| match control {
+            Control::Ruby(ruby) => Some((position, index, ruby.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A plain cell: its index in its table and its paragraphs' texts and 덧말.
+struct PlainCell {
+    index: usize,
+    texts: Vec<String>,
+    rubies: Vec<Vec<CellParagraphRuby>>,
+}
+
+/// The cell's index in its table and its paragraphs' texts, when every paragraph is text (with 덧말).
+fn plain_cell(core: &DocumentCore, target: CellParagraph) -> Result<PlainCell, EditDocumentError> {
     let missing = EditDocumentError::ParagraphNotFound;
     let unsupported = EditDocumentError::UnsupportedContent;
     let host = body_paragraph(core, target.table.anchor).ok_or(missing)?;
@@ -21,10 +49,23 @@ fn plain_cell(core: &DocumentCore, target: CellParagraph) -> Result<(usize, Vec<
     if target.paragraph >= cell.paragraphs.len() {
         return Err(missing);
     }
-    if !cell.paragraphs.iter().all(supports_cell_paragraph_source) {
+    let text_paragraph = |paragraph: &Paragraph| {
+        supports_cell_paragraph_source(paragraph)
+            || (supports_ruby_cell_paragraph(paragraph) && paragraph.field_ranges.is_empty())
+    };
+    if !cell.paragraphs.iter().all(text_paragraph) {
         return Err(unsupported);
     }
-    Ok((index, cell.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect()))
+    Ok(PlainCell {
+        index,
+        texts: cell.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect(),
+        rubies: cell.paragraphs.iter().map(paragraph_rubies).collect(),
+    })
+}
+
+/// Where the 덧말 of a paragraph stand, for checking an edit.
+fn ruby_slots(rubies: &[CellParagraphRuby]) -> Vec<usize> {
+    rubies.iter().map(|(scalar, _, _)| *scalar).collect()
 }
 
 fn same_cell(left: CellParagraph, right: CellParagraph) -> bool {
@@ -33,23 +74,38 @@ fn same_cell(left: CellParagraph, right: CellParagraph) -> bool {
 
 impl EngineDocument {
     /// Enter in a cell: the caret's paragraph is split there and the caret goes to the start of
-    /// the new paragraph after it.
-    pub(crate) fn split_cell_paragraph(&mut self, at: CellTextPosition) -> Result<CellTextPosition, EditDocumentError> {
+    /// the new paragraph after it. A 덧말 at the caret goes along unless the caret is on its back
+    /// side (`after_ruby`).
+    pub(crate) fn split_cell_paragraph(&mut self, at: CellTextPosition, after_ruby: bool) -> Result<CellTextPosition, EditDocumentError> {
         let target = at.paragraph;
-        let (cell_index, texts) = plain_cell(&self.core, target)?;
+        let PlainCell { index: cell_index, texts, rubies } = plain_cell(&self.core, target)?;
         let text = &texts[target.paragraph];
         let head = text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.to_owned();
         let tail = text[at.byte..].to_owned();
         let offset = head.chars().count();
         let TableAddress { anchor, control } = target.table;
         let next = CellParagraph { paragraph: target.paragraph + 1, ..target };
+        let (moving, staying): (Vec<_>, Vec<_>) = rubies[target.paragraph].iter().cloned()
+            .partition(|(scalar, _, _)| *scalar > offset || (*scalar == offset && !after_ruby));
         self.atomic_edit(|core| {
+            let failed = |_| EditDocumentError::EditFailed;
+            for (_, index, _) in moving.iter().rev() {
+                core.delete_ruby_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, target.paragraph, *index)
+                    .map_err(failed)?;
+            }
             core.split_paragraph_in_cell_native(
                 anchor.section, anchor.paragraph, control, cell_index, target.paragraph, offset, None,
-            ).map_err(|_| EditDocumentError::EditFailed)?;
-            let (after_index, after) = plain_cell(core, target).map_err(|_| EditDocumentError::EditFailed)?;
-            if after_index != cell_index || after.len() != texts.len() + 1
-                || after[target.paragraph] != head || after[next.paragraph] != tail
+            ).map_err(failed)?;
+            for (scalar, _, ruby) in &moving {
+                core.insert_ruby_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, next.paragraph, scalar - offset, ruby.clone())
+                    .map_err(failed)?;
+            }
+            let after = plain_cell(core, target).map_err(|_| EditDocumentError::EditFailed)?;
+            let moved: Vec<usize> = moving.iter().map(|(scalar, _, _)| scalar - offset).collect();
+            if after.index != cell_index || after.texts.len() != texts.len() + 1
+                || after.texts[target.paragraph] != head || after.texts[next.paragraph] != tail
+                || ruby_slots(&after.rubies[target.paragraph]) != ruby_slots(&staying)
+                || ruby_slots(&after.rubies[next.paragraph]) != moved
             {
                 return Err(EditDocumentError::EditFailed);
             }
@@ -70,7 +126,7 @@ impl EngineDocument {
         if start.paragraph == end.paragraph {
             return self.replace_cell_text(CellTextRange { paragraph: start.paragraph, bytes: start.byte..end.byte }, replacement);
         }
-        let (cell_index, texts) = plain_cell(&self.core, end.paragraph)?;
+        let PlainCell { index: cell_index, texts, rubies } = plain_cell(&self.core, end.paragraph)?;
         let (first, last) = (start.paragraph.paragraph, end.paragraph.paragraph);
         let first_text = &texts[first];
         let last_text = &texts[last];
@@ -79,6 +135,19 @@ impl EngineDocument {
         let tail = &last_text[end.byte..];
         let expected = format!("{head}{replacement}{tail}");
         let offset = head.chars().count();
+        let first_length = first_text.chars().count();
+        let end_scalar = last_text[..end.byte].chars().count();
+        let replaced = replacement.chars().count();
+        // The 덧말 the block leaves: those before it in the first paragraph (a block that deletes
+        // nothing there keeps the one at its end) and those at or after its end in the last, in
+        // order, where they stand in the joined paragraph.
+        let mut kept: Vec<(usize, Ruby)> = rubies[first].iter()
+            .filter(|(scalar, _, _)| *scalar < offset || (offset == first_length && *scalar == offset))
+            .map(|(scalar, _, ruby)| (*scalar, ruby.clone()))
+            .collect();
+        kept.extend(rubies[last].iter().filter(|(scalar, _, _)| *scalar >= end_scalar)
+            .map(|(scalar, _, ruby)| (offset + replaced + scalar - end_scalar, ruby.clone())));
+        let held = rubies[first..=last].iter().any(|list| !list.is_empty());
         let TableAddress { anchor, control } = start.paragraph.table;
         let delete = |core: &mut DocumentCore, paragraph: usize, from: usize, count: usize| {
             if count == 0 {
@@ -88,6 +157,13 @@ impl EngineDocument {
                 .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
         };
         self.atomic_edit(|core| {
+            // The 덧말 come out first and go back into the joined paragraph at the end.
+            for (paragraph, list) in rubies.iter().enumerate().take(last + 1).skip(first) {
+                for (_, index, _) in list.iter().rev() {
+                    core.delete_ruby_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, paragraph, *index)
+                        .map_err(|_| EditDocumentError::EditFailed)?;
+                }
+            }
             // The selected tail of the first paragraph, the middle paragraphs' text and the
             // selected head of the last; then the emptied paragraphs join the first one.
             delete(core, first, offset, first_text[start.byte..].chars().count())?;
@@ -103,8 +179,15 @@ impl EngineDocument {
                 core.insert_text_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, first, offset, replacement)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
-            let (after_index, after) = plain_cell(core, start.paragraph).map_err(|_| EditDocumentError::EditFailed)?;
-            if after_index != cell_index || after.len() != texts.len() - (last - first) || after[first] != expected {
+            for (scalar, ruby) in &kept {
+                core.insert_ruby_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, first, *scalar, ruby.clone())
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            let after = plain_cell(core, start.paragraph).map_err(|_| EditDocumentError::EditFailed)?;
+            let slots: Vec<usize> = kept.iter().map(|(scalar, _)| *scalar).collect();
+            if after.index != cell_index || after.texts.len() != texts.len() - (last - first) || after.texts[first] != expected
+                || (held && ruby_slots(&after.rubies[first]) != slots)
+            {
                 return Err(EditDocumentError::EditFailed);
             }
             Ok(AppliedCellEdit {
@@ -132,7 +215,7 @@ mod tests {
         let mut caret = CellTextPosition { paragraph: cell(0), byte: 0 };
         for (index, text) in ["가나다", "라마바사", "아자"].into_iter().enumerate() {
             if index > 0 {
-                caret = document.split_cell_paragraph(caret).unwrap();
+                caret = document.split_cell_paragraph(caret, false).unwrap();
             }
             caret = document.replace_cell_text(crate::CellTextRange { paragraph: caret.paragraph, bytes: caret.byte..caret.byte }, text)
                 .unwrap().caret;
@@ -197,6 +280,69 @@ mod tests {
         let _ = document.layout(PageRange(0..1)).unwrap();
     }
 
+    /// Hangul 2024 (12-17): with 가나다 / 라[마바]사 / 아자, the 덧말 마바 over "ma", Enter on its
+    /// front side takes it down and on its back side leaves it, BackSpace at 라's start brings it
+    /// along, a block ending before it keeps it and a block over it takes it away.
+    #[test]
+    fn rubies_go_with_their_text_when_cell_paragraphs_split_and_join_like_hangul() {
+        let ruby_cell = || {
+            let (mut document, table) = three_paragraph_cell();
+            let middle = CellParagraph { table, row: 0, column: 0, paragraph: 1 };
+            document.insert_cell_ruby(crate::CellTextRange { paragraph: middle, bytes: 3..9 }, "마바", "ma", false, 0).unwrap();
+            (document, table)
+        };
+        let at = |table, paragraph, byte| CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph }, byte };
+        let rubies = |document: &Document, table| -> Vec<Vec<usize>> {
+            (0..texts(document, table).len()).map(|paragraph| {
+                document.cell_rubies(CellParagraph { table, row: 0, column: 0, paragraph }).iter().map(|ruby| ruby.at.byte).collect()
+            }).collect()
+        };
+        let (document, table) = ruby_cell();
+        assert_eq!((texts(&document, table), rubies(&document, table)), (vec!["가나다".to_owned(), "라사".into(), "아자".into()], vec![vec![], vec![3], vec![]]));
+        assert!(document.cell_caret_rect(at(table, 2, 0)).is_ok(), "every paragraph keeps the caret");
+
+        // Enter on the 덧말's front side, on its back side, and before 라.
+        let (mut document, table) = ruby_cell();
+        assert_eq!(document.split_cell_paragraph(at(table, 1, 3), false).unwrap(), at(table, 2, 0));
+        assert_eq!(texts(&document, table), ["가나다", "라", "사", "아자"]);
+        assert_eq!(rubies(&document, table), [vec![], vec![], vec![0usize], vec![]]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let opened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!((texts(&opened, table), rubies(&opened, table)), (texts(&document, table), rubies(&document, table)), "{format:?}");
+            assert_eq!(opened.cell_rubies(CellParagraph { table, row: 0, column: 0, paragraph: 2 })[0].main, "마바");
+        }
+        let (mut document, table) = ruby_cell();
+        document.split_cell_paragraph(at(table, 1, 3), true).unwrap();
+        assert_eq!(rubies(&document, table), [vec![], vec![3usize], vec![], vec![]]);
+        let (mut document, table) = ruby_cell();
+        document.split_cell_paragraph(at(table, 1, 0), false).unwrap();
+        assert_eq!((texts(&document, table), rubies(&document, table)), (vec!["가나다".to_owned(), "".into(), "라사".into(), "아자".into()], vec![vec![], vec![], vec![3], vec![]]));
+
+        // BackSpace at 라's start and Delete at 사's end join with the 덧말 in place.
+        let (mut document, table) = ruby_cell();
+        document.replace_cell_span(at(table, 0, 9), at(table, 1, 0), "").unwrap();
+        assert_eq!((texts(&document, table), rubies(&document, table)), (vec!["가나다라사".to_owned(), "아자".into()], vec![vec![12], vec![]]));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let opened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(rubies(&opened, table), [vec![12usize], vec![]], "{format:?}");
+        }
+        let (mut document, table) = ruby_cell();
+        document.replace_cell_span(at(table, 1, 6), at(table, 2, 0), "").unwrap();
+        assert_eq!((texts(&document, table), rubies(&document, table)), (vec!["가나다".to_owned(), "라사아자".into()], vec![vec![], vec![3]]));
+
+        // A block from 가| to 라| keeps it; typing over it puts the text before it; a block over it
+        // takes it away.
+        let (mut document, table) = ruby_cell();
+        document.replace_cell_span(at(table, 0, 3), at(table, 1, 3), "").unwrap();
+        assert_eq!((texts(&document, table), rubies(&document, table)), (vec!["가사".to_owned(), "아자".into()], vec![vec![3], vec![]]));
+        let (mut document, table) = ruby_cell();
+        document.replace_cell_span(at(table, 0, 3), at(table, 1, 3), "X").unwrap();
+        assert_eq!((texts(&document, table), rubies(&document, table)), (vec!["가X사".to_owned(), "아자".into()], vec![vec![4], vec![]]));
+        let (mut document, table) = ruby_cell();
+        document.replace_cell_span(at(table, 0, 3), at(table, 1, 6), "").unwrap();
+        assert_eq!((texts(&document, table), rubies(&document, table)), (vec!["가".to_owned(), "아자".into()], vec![vec![], vec![]]));
+    }
+
     #[test]
     fn a_cell_with_a_paragraph_holding_a_table_still_takes_no_caret() {
         let (mut document, table) = three_paragraph_cell();
@@ -204,6 +350,6 @@ mod tests {
         document.insert_table_in_cell(CellTextPosition { paragraph: parent, byte: 0 }, 1, 1).unwrap();
         assert_eq!(document.cell_caret_rect(CellTextPosition { paragraph: CellParagraph { paragraph: 0, ..parent }, byte: 0 }),
             Err(CellGeometryError::UnsupportedContent));
-        assert!(document.split_cell_paragraph(CellTextPosition { paragraph: CellParagraph { paragraph: 0, ..parent }, byte: 0 }).is_err());
+        assert!(document.split_cell_paragraph(CellTextPosition { paragraph: CellParagraph { paragraph: 0, ..parent }, byte: 0 }, false).is_err());
     }
 }

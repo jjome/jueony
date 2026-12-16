@@ -4430,9 +4430,9 @@ impl DocumentEngine for RhwpWrap {
         document.refresh_formulas_reading(engine_cell(input)).map_err(edit_error)
     }
 
-    fn split_cell_paragraph(&self, document: &mut Document, at: CellTextPosition) -> Result<CellTextPosition, DocumentError> {
+    fn split_cell_paragraph(&self, document: &mut Document, at: CellTextPosition, after_ruby: bool) -> Result<CellTextPosition, DocumentError> {
         let position = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
-        let caret = document.split_cell_paragraph(position).map_err(edit_error)?;
+        let caret = document.split_cell_paragraph(position, after_ruby).map_err(edit_error)?;
         Ok(CellTextPosition { paragraph: app_cell(caret.paragraph), byte: caret.byte })
     }
 

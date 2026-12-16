@@ -825,9 +825,25 @@ impl Preview {
                 table: view.path.root(), first: (anchor.row, anchor.column), last: (focus.row, focus.column),
             });
         }
+        // A block across the paragraphs of a cell (Hangul 2024 converts it, 12-14 and 12-17).
+        if let Some((start, end)) = self.cell_span() {
+            return Some(CellConversionSpan::Paragraphs { start, end });
+        }
         let CellFocus { caret, anchor: Some(anchor) } = self.cell_focus? else { return None };
         let bytes = caret.byte.min(anchor)..caret.byte.max(anchor);
         (!bytes.is_empty()).then(|| CellConversionSpan::Text(CellTextRange { paragraph: caret.paragraph, bytes }))
+    }
+
+    /// The caret and anchor of a block across the paragraphs of the focused cell, each with its
+    /// character count in its paragraph, to put the block back after the UTF-8 lengths change.
+    fn cell_span_ends(&self, version: DocumentVersion) -> Result<[(CellTextPosition, usize); 2], DocumentError> {
+        let ((start, end), caret) = self.cell_span().zip(self.cell_focus.map(|focus| focus.caret)).ok_or(DocumentError::InvalidRange)?;
+        let anchor = if caret == start { end } else { start };
+        let count = |position: CellTextPosition| -> Result<usize, DocumentError> {
+            let text = self.editor.cell_paragraph(version, position.paragraph)?;
+            text.get(..position.byte).map(|prefix| prefix.chars().count()).ok_or(DocumentError::InvalidRange)
+        };
+        Ok([(caret, count(caret)?), (anchor, count(anchor)?)])
     }
 
     /// Whether 대문자/소문자, 전각/반각 and 일어 바꾸기 have a block to work on: in the body or in
@@ -864,11 +880,26 @@ impl Preview {
             }
             _ => None,
         };
+        // A block across the cell's paragraphs: its caret and anchor as character counts.
+        let span_ends = match &span {
+            jueony_editor_native::CellConversionSpan::Paragraphs { .. } => Some(self.cell_span_ends(version)?),
+            _ => None,
+        };
         let updated = self.editor.convert_cell_characters(version, &span, conversion)?;
         if updated == version {
             return Ok(false);
         }
         self.cancel_pending_input();
+        if let Some([(caret, caret_chars), (anchor, anchor_chars)]) = span_ends {
+            let at = |editor: &Jueony, position: CellTextPosition, chars: usize| -> Result<CellTextPosition, DocumentError> {
+                let text = editor.cell_paragraph(updated, position.paragraph)?;
+                Ok(CellTextPosition { byte: text.char_indices().nth(chars).map_or(text.len(), |(byte, _)| byte), ..position })
+            };
+            let (caret, anchor) = (at(&self.editor, caret, caret_chars)?, at(&self.editor, anchor, anchor_chars)?);
+            self.publish_cell_caret(updated, caret);
+            self.set_cell_span(caret, anchor);
+            return Ok(true);
+        }
         if let (Some((address, caret_chars, anchor_chars)), Some((path, CellViewLocation::Caret { cell, paragraph, .. }))) =
             (nested_ends, location.clone())
         {
@@ -896,6 +927,7 @@ impl Preview {
                 jueony_editor_native::CellConversionSpan::Block { table, .. } => table.anchor,
                 jueony_editor_native::CellConversionSpan::NestedText { address, .. } => address.anchor,
                 jueony_editor_native::CellConversionSpan::NestedBlock { cell, .. } => cell.anchor,
+                jueony_editor_native::CellConversionSpan::Paragraphs { start, .. } => start.paragraph.table.anchor,
             };
             self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph: anchor, byte: 0 } }));
             if let Some((path, location)) = location {
@@ -983,6 +1015,11 @@ impl Preview {
             let end = match &span {
                 CellConversionSpan::Text(range) => paragraphs.first().map(|first| (first.place.clone(), range.bytes.end)),
                 CellConversionSpan::NestedText { bytes, .. } => paragraphs.first().map(|first| (first.place.clone(), bytes.end)),
+                // A block across a cell's paragraphs ends in its last one (the cell's own
+                // paragraph, not one of a table nested in it).
+                CellConversionSpan::Paragraphs { end, .. } => paragraphs.iter().rev().find(|paragraph| matches!(&paragraph.place,
+                    jueony_editor_native::ConversionPlace::Story { path, .. } if path.len() == 1 && path[0].2 == end.paragraph.paragraph))
+                    .map(|last| (last.place.clone(), end.byte)),
                 _ => None,
             };
             let block = ConversionBlock::Cell { span, location: self.cell_view_location(), focus: self.cell_focus, ends, end };
@@ -1031,6 +1068,13 @@ impl Preview {
                         self.publish_cell_caret(updated, caret);
                         self.set_cell_selection(caret, moved(*anchor));
                     }
+                    (CellConversionSpan::Paragraphs { start, end: last }, Some(CellFocus { caret, .. }), _, _) if end.is_some() => {
+                        // The block keeps its direction; its end moves with the text put in before it.
+                        let last = CellTextPosition { byte: end_byte, ..*last };
+                        let (caret, anchor) = if caret == start { (*start, last) } else { (last, *start) };
+                        self.publish_cell_caret(updated, caret);
+                        self.set_cell_span(caret, anchor);
+                    }
                     (CellConversionSpan::NestedText { address, .. }, _, Some((path, CellViewLocation::Caret { cell, paragraph, .. })), Some((caret, anchor))) => {
                         self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph: address.anchor, byte: 0 } }));
                         let (Ok(caret), Ok(anchor)) = (u32::try_from(moved(*caret)), u32::try_from(moved(*anchor))) else { return Ok(true) };
@@ -1045,6 +1089,7 @@ impl Preview {
                             CellConversionSpan::Block { table, .. } => table.anchor,
                             CellConversionSpan::NestedText { address, .. } => address.anchor,
                             CellConversionSpan::NestedBlock { cell, .. } => cell.anchor,
+                            CellConversionSpan::Paragraphs { start, .. } => start.paragraph.table.anchor,
                         };
                         self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph: anchor, byte: 0 } }));
                         if let Some((path, location)) = location {

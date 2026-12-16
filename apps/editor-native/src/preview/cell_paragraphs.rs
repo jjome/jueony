@@ -439,12 +439,17 @@ mod tests {
     /// A 2×2 table after a body paragraph, its first cell typed as in Hangul's measurement:
     /// 가나다 Enter 라마바사 Enter 아자.
     fn three_paragraph_cell() -> Preview {
+        typed_cell(["가나다", "라마바사", "아자"])
+    }
+
+    /// A 2×2 table after a body paragraph, its first cell typed with Enter between `lines`.
+    fn typed_cell<const N: usize>(lines: [&str; N]) -> Preview {
         let mut preview = Preview::new().unwrap();
         assert!(preview.insert_character('앞'));
         assert!(preview.committed_unit(13));
         let base = preview.body_insertion().unwrap();
         preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
-        for (index, text) in ["가나다", "라마바사", "아자"].into_iter().enumerate() {
+        for (index, text) in lines.into_iter().enumerate() {
             if index > 0 {
                 assert!(preview.committed_unit(13), "Enter splits the cell paragraph");
             }
@@ -771,6 +776,44 @@ mod tests {
         preview.move_horizontal(Direction::Left, false);
         assert_eq!(at(&preview), (0, 0, 0, KA));
         assert!(preview.cell_span().is_none());
+    }
+
+    /// Hangul 2024 converts a block across the paragraphs of a cell (12-14) and one 되돌리기 brings
+    /// all of it back (12-17). 글자 바꾸기 and 한글로 바꾸기 change just the block's part of each
+    /// paragraph, one undo step each, and the block stays over the result in its direction.
+    #[test]
+    fn a_block_across_cell_paragraphs_converts_in_one_undo_step_like_hangul() {
+        let mut preview = typed_cell(["가韓國ab", "cd大學나", "아자"]);
+        let original = texts(&preview);
+        let cell = CellParagraph { paragraph: 0, ..preview.cell_focus.unwrap().caret.paragraph };
+        let position = |paragraph, byte| CellTextPosition { paragraph: CellParagraph { paragraph, ..cell }, byte };
+        let (start, end) = (position(0, KA), position(1, "cd大學".len()));
+        preview.set_cell_span(end, start).unwrap();
+        assert_eq!(preview.cell_conversion_span(), Some(jueony_editor_native::CellConversionSpan::Paragraphs { start, end }));
+        assert!(preview.has_character_conversion_block());
+        // 대문자로: the block keeps its ends.
+        assert_eq!(preview.convert_selected_characters(jueony_editor_native::CharacterConversion::Case(0)), Ok(true));
+        assert_eq!(texts(&preview), ["가韓國AB", "CD大學나", "아자"]);
+        assert_eq!(preview.cell_span(), Some((start, end)));
+        // 한글로 바꾸기 with 漢字(한글): the brackets go in each paragraph and the block's end moves.
+        let mut never = |_: char, _: &[char]| -> Option<char> { panic!("one reading each") };
+        let options = crate::hangul_conversion::Options { bracket: true, ..crate::hangul_conversion::Options::DEFAULT };
+        assert_eq!(preview.convert_selected_to_hangul(options, &mut never), Ok(true));
+        assert_eq!(texts(&preview), ["가韓國(한국)AB", "CD大學(대학)나", "아자"]);
+        assert_eq!(preview.cell_span(), Some((start, position(1, "CD大學(대학)".len()))));
+        assert_eq!(at(&preview), (0, 0, 1, "CD大學(대학)".len()), "the caret stays at the block's end");
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), ["가韓國AB", "CD大學나", "아자"], "one undo step");
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), original, "one undo step");
+        // A block made backwards keeps its caret at the start, 표시 방식 한글.
+        preview.set_cell_span(start, end).unwrap();
+        assert_eq!(preview.convert_selected_to_hangul(crate::hangul_conversion::Options::DEFAULT, &mut never), Ok(true));
+        assert_eq!(texts(&preview), ["가한국ab", "cd대학나", "아자"]);
+        assert_eq!(preview.cell_span(), Some((start, position(1, "cd대학".len()))));
+        assert_eq!(at(&preview), (0, 0, 0, KA));
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), original);
     }
 }
 

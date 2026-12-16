@@ -1575,6 +1575,28 @@ impl WindowState {
         // As in Hangul, a word before the caret goes first: the user's own words, then the Hanja
         // dictionary's (한자 단어 등록's 바꾸기 only steers that dialog's 한자로 button).
         let words = crate::hanja_words::load();
+        // The block a 머리말/꼬리말, 각주/미주 or 글상자 box left, while it stands (Hangul converts a
+        // block in the story being edited): its word or syllable, one undo step.
+        let story = self.preview.borrow().story_conversion_block();
+        if let Some((_, text, (anchor, focus))) = story {
+            let target = crate::edit_box_conversion::hanja_target(&text, anchor.min(focus)..anchor.max(focus), &words);
+            self.file_prompt.set(true);
+            let replacement = if target.is_none() {
+                crate::hanja_dialog::report_nothing_to_convert(hwnd);
+                None
+            } else {
+                crate::edit_box_conversion::choose_hanja_replacement(hwnd, target)
+            };
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            let Some(replacement) = replacement else { return };
+            let result = self.preview.borrow_mut().convert_story_block(|_, _, _| Some(replacement.encode_utf16().collect()));
+            match result {
+                Ok(_) => self.refresh_file_view(hwnd),
+                Err(_) => self.set_notice(hwnd, "이 위치의 글자는 한자로 바꿀 수 없습니다."),
+            }
+            return;
+        }
         {
             let found = {
                 let preview = self.preview.borrow();

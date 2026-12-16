@@ -1224,6 +1224,10 @@ pub enum CellConversionSpan {
     /// An F5 cell block in a nested table, from the corner cell `cell` (any paragraph of it; its
     /// last step names the nested table) to the (row, column) corner `last`.
     NestedBlock { cell: NestedCellAddress, last: (u16, u16) },
+    /// A block across paragraphs of one cell of a body table, `start` before `end`: the rest of
+    /// the first paragraph, the paragraphs between and the last one up to `end` (Hangul 2024
+    /// converts such a block, 12-14).
+    Paragraphs { start: CellTextPosition, end: CellTextPosition },
 }
 
 /// Hangul 2024's 글자 바꾸기 choices.

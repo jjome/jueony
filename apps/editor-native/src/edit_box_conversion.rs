@@ -1,10 +1,10 @@
 //! 글자 바꾸기 in the 머리말/꼬리말, 글상자 and 각주/미주 edit boxes. Hangul 2024 converts a block while a
 //! header or a text box is being edited (measured 12-14 and 12-15); Jueony edits those in a box
 //! over the page, where the menus cannot be reached, so the box's own context menu (right button,
-//! Shift+F10 or the menu key) offers 한글로, 대문자/소문자, 전각/반각, 일어 and 간체/번체 바꾸기 on the
-//! box's block, in the order of Hangul's 편집 > 글자 바꾸기, and Alt+F9 and Alt+Shift+F9 work in the
-//! box as in the body. Hangul 2024 runs all of them on a block in a 머리말 or a 각주 being edited
-//! (measured 12-16). Except for 한글로 바꾸기 with 漢字(한글), the characters change one for one,
+//! Shift+F10 or the menu key) offers 한자로, 한글로, 대문자/소문자, 전각/반각, 일어 and 간체/번체
+//! 바꾸기 on the box's block, in the order of Hangul's 편집 > 글자 바꾸기, and F9, Alt+F9 and
+//! Alt+Shift+F9 work in the box as in the body. Hangul 2024 runs all of them on a block in a 머리말
+//! or a 각주 being edited (measured 12-16; F9 12-17). Except for 한글로 바꾸기 with 漢字(한글), the characters change one for one,
 //! so a header or a note keeps each one's shape when the box applies. The block a box holds when
 //! it applies stays for the 편집 menu's 글자 바꾸기 afterwards (`preview::story_conversion`).
 
@@ -30,6 +30,7 @@ enum Item {
     Clear,
     SelectAll,
     Convert(Dialog),
+    Hanja,
     Hangul,
     Chinese,
     Overlap,
@@ -122,6 +123,90 @@ pub(crate) fn hangul_selection(
     choose: &mut dyn FnMut(char, &[char]) -> Option<char>,
 ) -> Option<Vec<u16>> {
     planned_selection(text, start, end, |block| crate::hangul_conversion::plan(block, 0..block.len(), &[], options, choose))
+}
+
+/// What 한자로 바꾸기 (F9) converts in a story's text: a registered or dictionary word, or one
+/// Hangul syllable, with its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HanjaTarget {
+    Word { bytes: std::ops::Range<usize>, hangul: String, written: Vec<String> },
+    Syllable { bytes: std::ops::Range<usize>, syllable: char },
+}
+
+impl HanjaTarget {
+    pub(crate) fn bytes(&self) -> std::ops::Range<usize> {
+        match self {
+            Self::Word { bytes, .. } | Self::Syllable { bytes, .. } => bytes.clone(),
+        }
+    }
+}
+
+/// F9 in `text` with the block `selected` (bytes; empty for the caret), as in the body
+/// (`Preview::hanja_word_target`, `hanja_dictionary_target` and `hanja_target`): a registered word
+/// ending at the caret or making up the block, then (without a block) a dictionary word ending at
+/// the caret, then a block of one Hangul syllable or the syllable before the caret, when it has
+/// Hanja. None when there is nothing to convert, which Hangul reports in an error box.
+pub(crate) fn hanja_target(text: &str, selected: std::ops::Range<usize>, words: &crate::hanja_words::HanjaWords) -> Option<HanjaTarget> {
+    let block = !selected.is_empty();
+    let before = text.get(..selected.end)?;
+    let end = selected.end;
+    let user = words.word_ending(before).map(|(length, hangul, written)| (end - length..end, hangul, written))
+        .filter(|(bytes, _, _)| !block || bytes.start == selected.start);
+    let dictionary = if block { None } else {
+        crate::hanja_dictionary::word_ending(before).map(|(length, hangul, written)| {
+            (end - length..end, hangul.to_owned(), written.iter().map(|word| (*word).to_owned()).collect())
+        })
+    };
+    if let Some((bytes, hangul, written)) = crate::hanja_dialog::merged_word_target(user, dictionary) {
+        return Some(HanjaTarget::Word { bytes, hangul, written });
+    }
+    let bytes = if block { selected } else { before.char_indices().last()?.0..end };
+    let mut chars = text.get(bytes.clone())?.chars();
+    let syllable = chars.next().filter(|ch| crate::hanja::is_syllable(*ch) && chars.next().is_none())?;
+    (!crate::hanja::candidates(syllable).is_empty()).then_some(HanjaTarget::Syllable { bytes, syllable })
+}
+
+/// Shows 한자로 바꾸기 for `target` and gives what goes in its place in the chosen 입력 형식, or
+/// None when it was cancelled; `None` for no target shows Hangul's error box.
+pub(crate) fn choose_hanja_replacement(owner: HWND, target: Option<HanjaTarget>) -> Option<String> {
+    match target? {
+        HanjaTarget::Word { hangul, written, .. } => {
+            let (hanja, form) = crate::hanja_dialog::choose_hanja_word(owner, &hangul, written)?;
+            Some(crate::hanja_words::formatted_word(&hanja, &hangul, form))
+        }
+        HanjaTarget::Syllable { syllable, .. } => {
+            let (hanja, form) = crate::hanja_dialog::choose_hanja(owner, syllable)?;
+            Some(crate::hanja::formatted(hanja, syllable, form))
+        }
+    }
+}
+
+/// 한자로 바꾸기 (F9) in the box, as in the body: the word or syllable at the box's caret or block
+/// becomes the chosen Hanja (one EDIT undo step, so one undo step in the story when the box
+/// applies), with the caret after it; with nothing to convert Hangul's error box says so.
+fn convert_to_hanja(edit: HWND, owner: HWND) {
+    let units = text(edit);
+    let (start, end) = selection(edit);
+    let Ok(content) = String::from_utf16(&units) else { return };
+    let byte = |unit: usize| content.char_indices().map(|(index, _)| index).chain([content.len()])
+        .find(|&index| content[..index].encode_utf16().count() == unit);
+    let (Some(first), Some(second)) = (byte(start.min(end)), byte(start.max(end))) else { return };
+    let target = hanja_target(&content, first..second, &crate::hanja_words::load());
+    let Some(bytes) = target.as_ref().map(HanjaTarget::bytes) else {
+        crate::hanja_dialog::report_nothing_to_convert(owner);
+        return;
+    };
+    let Some(replacement) = choose_hanja_replacement(owner, target) else { return };
+    let from = content[..bytes.start].encode_utf16().count();
+    let to = from + content[bytes].encode_utf16().count();
+    let mut wide: Vec<u16> = replacement.encode_utf16().collect();
+    let after = from + wide.len();
+    wide.push(0);
+    unsafe {
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(from)), Some(LPARAM(to as isize)));
+        SendMessageW(edit, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(wide.as_ptr() as isize)));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(after)), Some(LPARAM(after as isize)));
+    }
 }
 
 /// Puts `replacement` in place of the block (one EDIT undo step) and selects it.
@@ -219,6 +304,7 @@ fn run(edit: HWND, owner: HWND, item: Item) {
                 convert_block(edit, conversion);
             }
         }
+        Item::Hanja => convert_to_hanja(edit, owner),
         Item::Hangul => convert_to_hangul(edit, owner),
         Item::Chinese => convert_chinese(edit, owner),
         _ => return,
@@ -226,16 +312,24 @@ fn run(edit: HWND, owner: HWND, item: Item) {
     let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(edit)) };
 }
 
-/// WM_SYSKEYDOWN of a box's edit control: Alt+F9 runs 한글로 바꾸기 and Alt+Shift+F9 간체/번체
-/// 바꾸기 on the box, as those keys do in the body. True when the key was one of them.
+/// WM_KEYDOWN or WM_SYSKEYDOWN of a box's edit control: F9 runs 한자로 바꾸기, Alt+F9 한글로 바꾸기
+/// and Alt+Shift+F9 간체/번체 바꾸기 on the box, as those keys do in the body. True when the key
+/// was one of them.
 pub(crate) fn shortcut(edit: HWND, owner: HWND, key: WPARAM, busy: &std::cell::Cell<bool>) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_F9, VK_MENU, VK_SHIFT};
     let down = |key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { GetKeyState(i32::from(key.0)) } < 0;
-    if key.0 != usize::from(VK_F9.0) || !down(VK_MENU) || down(VK_CONTROL) {
+    if key.0 != usize::from(VK_F9.0) || down(VK_CONTROL) {
         return false;
     }
+    let item = match (down(VK_MENU), down(VK_SHIFT)) {
+        (true, true) => Item::Chinese,
+        (true, false) => Item::Hangul,
+        (false, false) => Item::Hanja,
+        // Shift+F9 is 한자 사전, which the box leaves alone.
+        (false, true) => return false,
+    };
     busy.set(true);
-    run(edit, owner, if down(VK_SHIFT) { Item::Chinese } else { Item::Hangul });
+    run(edit, owner, item);
     busy.set(false);
     true
 }
@@ -267,6 +361,7 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
     separator();
     add(Item::SelectAll, "모두 선택(&A)", true);
     separator();
+    add(Item::Hanja, "한자로 바꾸기(&H)...\tF9", true);
     add(Item::Hangul, "한글로 바꾸기(&K)...\tAlt+F9", block);
     add(Item::Convert(Dialog::Case), "대문자/소문자 바꾸기(&L)...", block);
     add(Item::Convert(Dialog::Width), "전각/반각 바꾸기(&W)...", block);
@@ -296,7 +391,7 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
         Some(Item::Paste) => { unsafe { SendMessageW(edit, WM_PASTE, None, None) }; }
         Some(Item::Clear) => { unsafe { SendMessageW(edit, WM_CLEAR, None, None) }; }
         Some(Item::SelectAll) => { unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) }; }
-        Some(item @ (Item::Convert(_) | Item::Hangul | Item::Chinese)) => run(edit, owner, item),
+        Some(item @ (Item::Convert(_) | Item::Hanja | Item::Hangul | Item::Chinese)) => run(edit, owner, item),
         Some(Item::Overlap) => {
             // The box applies what was typed; the 글자 겹치기 goes in at its block after it closed.
             OVERLAP_ENTRY.with(|entry| entry.set((true, Some((start.min(end), start.max(end))))));
@@ -313,6 +408,39 @@ mod tests {
 
     fn units(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
+    }
+
+    /// F9 in a box finds what the body's F9 finds (12-17: Hangul 2024 opens 한자로 바꾸기 for the
+    /// syllable before the caret in a 머리말 being edited): a registered word ending at the caret
+    /// or making up the block, a dictionary word ending at the caret, then one syllable.
+    #[test]
+    fn f9_in_a_box_finds_the_word_or_syllable_the_body_would() {
+        let mut words = crate::hanja_words::HanjaWords::default();
+        let none = words.clone();
+        let text = "머리 대한민국 한 abc";
+        let end_of = |part: &str| text.find(part).unwrap() + part.len();
+        let caret = |at: usize| at..at;
+        // A dictionary word before the caret, two syllables or more.
+        let Some(HanjaTarget::Word { bytes, hangul, written }) = hanja_target(text, caret(end_of("대한민국")), &none) else { panic!() };
+        assert_eq!((bytes, hangul.as_str()), (text.find("대한민국").unwrap()..end_of("대한민국"), "대한민국"));
+        assert!(written.iter().any(|word| word == "大韓民國"));
+        // One syllable before the caret or as the block.
+        let han = text.find("한 ").unwrap();
+        assert_eq!(hanja_target(text, caret(han + "한".len()), &none), Some(HanjaTarget::Syllable { bytes: han..han + "한".len(), syllable: '한' }));
+        assert_eq!(hanja_target(text, han..han + "한".len(), &none), Some(HanjaTarget::Syllable { bytes: han..han + "한".len(), syllable: '한' }));
+        // A block of a word is not a dictionary word; nothing to convert after Latin letters or a blank.
+        assert_eq!(hanja_target(text, text.find("대한민국").unwrap()..end_of("대한민국"), &none), None);
+        assert_eq!(hanja_target(text, caret(text.len()), &none), None);
+        assert_eq!(hanja_target(text, caret(end_of("머리 ")), &none), None);
+        assert_eq!(hanja_target(text, caret(0), &none), None);
+        // A registered word goes first, at the caret or as the whole block.
+        assert!(words.add("민국", "民國"));
+        let registered = Some(HanjaTarget::Word { bytes: end_of("대한")..end_of("대한민국"), hangul: "민국".into(), written: vec!["民國".into()] });
+        assert_eq!(hanja_target(text, end_of("대한")..end_of("대한민국"), &words), registered);
+        assert_eq!(hanja_target(text, caret(end_of("대한민국")), &words), registered, "the user's word before the dictionary's, as in the body");
+        assert_eq!(hanja_target(text, text.find("대한민국").unwrap()..end_of("대한민국"), &words), None, "the block is not the registered word");
+        // A cut character is no target.
+        assert_eq!(hanja_target(text, caret(1), &none), None);
     }
 
     /// Only the boxes shown through `with_overlap_entry` offer 글자 겹치기, and each gets back only

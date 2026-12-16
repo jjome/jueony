@@ -564,6 +564,25 @@ impl EngineDocument {
                 walk_story(&self.core, place, Some(range.bytes), false, false, inline, out)?;
                 target.table.anchor
             }
+            crate::CellConversionSpan::Paragraphs { start, end } => {
+                let (first, last) = (start.paragraph, end.paragraph);
+                if (first.table, first.row, first.column) != (last.table, last.row, last.column)
+                    || (first.paragraph, start.byte) >= (last.paragraph, end.byte)
+                {
+                    return Err(EditDocumentError::InvalidRange);
+                }
+                let source = body_table(&self.core, first.table).ok_or(missing)?;
+                cell_origin(source, first.row, first.column).ok_or(missing)?;
+                let cell = source.cell_index_at(first.row, first.column).ok_or(missing)?;
+                for index in first.paragraph..=last.paragraph {
+                    let place = Place::Body(first.table.anchor).child((first.table.control, cell, index));
+                    let length = place_paragraph(&self.core, &place).ok_or(missing)?.text.len();
+                    let from = if index == first.paragraph { start.byte } else { 0 };
+                    let to = if index == last.paragraph { end.byte } else { length };
+                    walk_story(&self.core, place, Some(from..to), index != last.paragraph, false, inline, out)?;
+                }
+                first.table.anchor
+            }
             crate::CellConversionSpan::Block { table, first, last } => {
                 let source = body_table(&self.core, table).ok_or(missing)?;
                 let cells = block_cells(source, first, last)?;
@@ -1240,6 +1259,40 @@ mod tests {
         // 글자 바꾸기 crosses the break the same way.
         document.apply(DocumentEdit::ConvertCharacters { start: TextPosition { paragraph: first, byte: 0 }, end: scope_end(&scope), conversion: CharacterConversion::Case(0) }).unwrap();
         assert_eq!((document.paragraph_text(first).unwrap(), document.paragraph_text(second).unwrap()), ("리한 AB", "노국 CD"));
+    }
+
+    /// Hangul 2024 converts a block across the paragraphs of one cell (12-14) in one undo step
+    /// (12-17: 韓國 | 大學 across A1's two paragraphs became 한국 | 대학, one 되돌리기 brought both
+    /// back). The block lists the rest of the first paragraph and the start of the last, and both
+    /// 글자 바꾸기 and one story edit change just those parts.
+    #[test]
+    fn a_block_across_cell_paragraphs_converts_its_part_of_each() {
+        let (source, table, _) = table_document();
+        let at = |paragraph, byte| crate::CellTextPosition { paragraph: crate::CellParagraph { table, row: 0, column: 0, paragraph }, byte };
+        let span = crate::CellConversionSpan::Paragraphs { start: at(0, 4), end: at(1, 3) };
+        let listed = source.conversion_paragraphs(&crate::ConversionScope::Cell(span.clone())).unwrap();
+        let pieces: Vec<&str> = listed.iter().map(|paragraph| &paragraph.text[paragraph.bytes.clone()]).collect();
+        assert_eq!(pieces, ["one", "def"]);
+        let mut document = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let applied = document.apply(DocumentEdit::ConvertCellCharacters { span: span.clone(), conversion: CharacterConversion::Case(0) }).unwrap();
+        assert!(applied.changed);
+        assert_eq!(table_texts(&document, table), ["abc ONE", "DEF two", "ghi", "jkl", "mno"]);
+        // One edit changes both paragraphs, a reading in brackets included.
+        let replacements: Vec<crate::StoryCharacterReplacement> = listed.iter().map(|paragraph| crate::StoryCharacterReplacement {
+            place: paragraph.place.clone(), bytes: paragraph.bytes.clone(), text: format!("{}(가)", &paragraph.text[paragraph.bytes.clone()]),
+        }).collect();
+        let mut document = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        assert!(document.apply(DocumentEdit::ReplaceStoryCharacters { replacements: &replacements }).unwrap().changed);
+        assert_eq!(table_texts(&document, table), ["abc one(가)", "def(가) two", "ghi", "jkl", "mno"]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            assert_eq!(table_texts(&open_document(&document.encode(format).unwrap()).unwrap(), table), table_texts(&document, table), "{format:?}");
+        }
+        // A reversed block, one with its ends in two cells and an empty one are refused.
+        let other = crate::CellTextPosition { paragraph: crate::CellParagraph { table, row: 0, column: 1, paragraph: 0 }, byte: 1 };
+        for (start, end) in [(at(1, 3), at(0, 4)), (at(0, 1), other), (at(1, 2), at(1, 2))] {
+            let span = crate::CellConversionSpan::Paragraphs { start, end };
+            assert!(source.conversion_paragraphs(&crate::ConversionScope::Cell(span)).is_err(), "{start:?} {end:?}");
+        }
     }
 
     fn scope_end(scope: &crate::ConversionScope) -> TextPosition {

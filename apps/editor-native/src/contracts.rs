@@ -78,6 +78,8 @@ pub enum CellConversionSpan {
     /// An F5 cell block in a nested table from the corner cell `cell` (its last step names the
     /// nested table) to the (row, column) corner `last`.
     NestedBlock { cell: crate::NestedCellAddress, last: (u16, u16) },
+    /// A block across paragraphs of one cell of a body table, `start` before `end`.
+    Paragraphs { start: crate::CellTextPosition, end: crate::CellTextPosition },
 }
 
 /// One change of 한글로 바꾸기: `range` (in a body paragraph's text before the edit) becomes

@@ -190,6 +190,28 @@ mod tests {
         assert!(preview.story_conversion_block().is_none());
     }
 
+    /// F9 on the block a header box left converts its syllable to the chosen Hanja in the chosen
+    /// 입력 형식 as one undo step, as F9 in the box does (12-17), and the block covers the result.
+    #[test]
+    fn f9_converts_the_syllable_a_header_box_left_in_one_undo_step() {
+        let mut preview = Preview::new().unwrap();
+        let target = preview.header_footer_target();
+        preview.create_header_footer(target, HeaderFooterKind::Header, HeaderFooterPages::All, HeaderFooterTemplate::Empty).unwrap();
+        let (version, address, original) = preview.header_footer_for_edit(HeaderFooterKind::Header).unwrap().unwrap();
+        let text = "head 한 abc";
+        assert_eq!(preview.apply_header_footer_text(version, address, &original, text), Ok(true));
+        preview.remember_story_block(StoryBlockOwner::HeaderFooter(address), text, (units("head "), units("head 한")));
+        let (_, block_text, (anchor, focus)) = preview.story_conversion_block().unwrap();
+        let found = crate::edit_box_conversion::hanja_target(&block_text, anchor..focus, &crate::hanja_words::HanjaWords::default());
+        assert_eq!(found, Some(crate::edit_box_conversion::HanjaTarget::Syllable { bytes: anchor..focus, syllable: '한' }));
+        let replacement = crate::hanja::formatted('韓', '한', 1);
+        assert_eq!(preview.convert_story_block(|_, _, _| Some(replacement.encode_utf16().collect())), Ok(true));
+        assert_eq!(preview.header_footer_for_edit(HeaderFooterKind::Header).unwrap().unwrap().2, "head 韓(한) abc");
+        assert_eq!(preview.story_conversion_block().map(|(_, _, range)| range), Some(("head ".len(), "head 韓(한)".len())));
+        preview.restore_history(false);
+        assert_eq!(preview.header_footer_for_edit(HeaderFooterKind::Header).unwrap().unwrap().2, text);
+    }
+
     /// The same in a 각주 (Hangul 2024 converts a block in a note being edited, 12-16), with
     /// 한글로 바꾸기; moving the body caret ends the block.
     #[test]

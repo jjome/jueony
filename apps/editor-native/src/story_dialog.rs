@@ -755,7 +755,7 @@ unsafe extern "system" fn conversion_edit_proc(
         crate::edit_box_conversion::context_menu(edit, dialog, data, &Cell::new(false));
         return windows::Win32::Foundation::LRESULT(0);
     }
-    if message == windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN
+    if (message == windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN || message == windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN)
         && let Ok(dialog) = unsafe { GetParent(edit) }
         && crate::edit_box_conversion::shortcut(edit, dialog, word, &Cell::new(false))
     {

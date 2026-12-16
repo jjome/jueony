@@ -885,6 +885,10 @@ fn engine_conversion_span(span: &crate::CellConversionSpan) -> rhwp_wrap::CellCo
         crate::CellConversionSpan::NestedBlock { cell, last } => rhwp_wrap::CellConversionSpan::NestedBlock {
             cell: engine_nested_cell(cell), last: *last,
         },
+        crate::CellConversionSpan::Paragraphs { start, end } => rhwp_wrap::CellConversionSpan::Paragraphs {
+            start: rhwp_wrap::CellTextPosition { paragraph: engine_cell(start.paragraph), byte: start.byte },
+            end: rhwp_wrap::CellTextPosition { paragraph: engine_cell(end.paragraph), byte: end.byte },
+        },
     }
 }
 

@@ -5411,6 +5411,40 @@ mod tests {
         }
     }
 
+    /// A footnote longer than a column (Hangul 2024, 12-17: a hundred one-line paragraphs after
+    /// line 36 of `Line 1` .. `Line 150` in three columns): under 각 단 아래 Hangul keeps six
+    /// lines under column 1, fills column 2 with 55 (no body text) and puts the last 39 under
+    /// column 3; under 오른쪽 단 아래 it fills the right column with 55 and continues 45 under
+    /// page 2's right column. Jueony draws Hangul's files so, and still does after an edit.
+    #[test]
+    fn a_footnote_longer_than_a_column_continues_like_hangul() {
+        fn note_lines(editor: &crate::Jueony, version: crate::DocumentVersion) -> Vec<[Vec<usize>; 3]> {
+            editor.page_layout(version, 0..2).unwrap().pages.iter().map(|page| {
+                let mut columns: [Vec<usize>; 3] = Default::default();
+                for run in &page.text {
+                    let Some(k) = run.text.trim().strip_prefix("Note 36-").and_then(|k| k.parse().ok()) else { continue };
+                    let column = if run.bounds.x < 290.0 { 0 } else if run.bounds.x < 490.0 { 1 } else { 2 };
+                    columns[column].push(k);
+                }
+                columns
+            }).collect()
+        }
+        let cases: [(&[u8], [[std::ops::RangeInclusive<usize>; 3]; 2]); 2] = [
+            (include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-note-split-columns-100-each.hwpx"), [[1..=6, 7..=61, 62..=100], [1..=0, 1..=0, 1..=0]]),
+            (include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-note-split-columns-100-right.hwpx"), [[1..=0, 1..=0, 1..=55], [1..=0, 1..=0, 56..=100]]),
+        ];
+        for (bytes, expected) in cases {
+            let expected: Vec<[Vec<usize>; 3]> = expected.iter().map(|page| page.clone().map(|range| range.collect())).collect();
+            let mut editor = crate::open();
+            let file = editor.open_document(bytes).unwrap();
+            assert_eq!(note_lines(&editor, file), expected, "Hangul's file");
+            let typed = editor.replace_text(crate::ReplaceText {
+                version: file, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 }, replacement: "x",
+            }).unwrap();
+            assert_eq!(note_lines(&editor, typed), expected, "after an edit");
+        }
+    }
+
     /// 주석 모양의 적용 범위 새 구역으로 (Hangul 2024, 12-14): the section splits at the caret
     /// among footnotes, only the new section takes the shapes, the numbers count on, and one undo
     /// takes back the split and the shapes together, as in Hangul.

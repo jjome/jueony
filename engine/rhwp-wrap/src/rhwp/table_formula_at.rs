@@ -33,7 +33,7 @@ impl EngineDocument {
         let table = super::body_table(&self.core, input.table).ok_or(ParagraphNotFound)?;
         let has_formula = table.cells.iter().flat_map(|cell| &cell.paragraphs).flat_map(|paragraph| &paragraph.controls)
             .any(|control| matches!(control, Control::Field(field) if field.field_type == FieldType::Formula));
-        if !has_formula || input.paragraph != 0 {
+        if !has_formula {
             return Ok(false);
         }
         let (index, _) = super::unmerged_cell(table, input.row, input.column)?;

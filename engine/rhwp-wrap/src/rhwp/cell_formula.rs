@@ -59,6 +59,13 @@ impl EngineDocument {
         Some((index, cell.paragraphs.get(at.paragraph)?, cell.paragraphs.len()))
     }
 
+    /// Whether another paragraph of `at`'s cell than `at` holds a calculation field.
+    fn cell_has_formula_elsewhere(&self, at: CellParagraph) -> bool {
+        let Some(table) = super::body_table(&self.core, at.table) else { return false };
+        let Ok((_, cell)) = super::unmerged_cell(table, at.row, at.column) else { return false };
+        cell.paragraphs.iter().enumerate().any(|(index, paragraph)| index != at.paragraph && formula_field(paragraph).is_some())
+    }
+
     /// The 계산식 of a cell paragraph: its one calculation field, filling the cell or among its text.
     pub(crate) fn cell_formula(&self, at: CellParagraph) -> Option<CellFormula> {
         let (_, paragraph, _) = self.formula_cell_paragraph(at)?;
@@ -77,19 +84,20 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let target = at.paragraph;
-        // The engine keeps calculation fields in a cell's first and only paragraph.
-        let (index, paragraph, paragraphs) = self.formula_cell_paragraph(target).ok_or(ParagraphNotFound)?;
-        if target.paragraph != 0 || paragraphs != 1 {
-            return Err(UnsupportedContent);
-        }
+        // Hangul 2024 puts a 계산식 in any paragraph of a cell of several (12-16); the engine keeps
+        // one calculation field to a cell.
+        let (index, paragraph, _) = self.formula_cell_paragraph(target).ok_or(ParagraphNotFound)?;
         let existing = formula_field(paragraph).map(|(_, id, _, command)| (id, command));
         let text = paragraph.text.clone();
         let offset = text.get(..at.byte).ok_or(InvalidRange)?.chars().count();
-        if existing.is_none() && !paragraph.controls.is_empty() {
+        if existing.is_none() && (!paragraph.controls.is_empty() || self.cell_has_formula_elsewhere(target)) {
             return Err(UnsupportedContent);
         }
         let anchor = target.table.anchor;
         let control = target.table.control;
+        // The edit must survive the saves the document took before it (one Hangul saved as HWPX may
+        // not save as HWP at all).
+        let savable: Vec<DocumentFormat> = [DocumentFormat::Hwp, DocumentFormat::Hwpx].into_iter().filter(|format| self.encode(*format).is_ok()).collect();
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| -> Result<CellFormula, EditDocumentError> {
             let (id, expected) = match existing {
@@ -98,7 +106,7 @@ impl EngineDocument {
                     // A field showing 0 first; the planner below gives it its value.
                     let seed = format!("{formula}??{format};;0");
                     let reply = self.atomic_edit(|core| {
-                        core.insert_table_formula_value_at(anchor.section, anchor.paragraph, control, index, offset, &text, &seed)
+                        core.insert_table_formula_value_in(anchor.section, anchor.paragraph, control, index, target.paragraph, offset, &text, &seed)
                             .map_err(|_| UnsupportedContent)
                     })?;
                     let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| EditFailed)?;
@@ -115,7 +123,7 @@ impl EngineDocument {
                 return Err(EditFailed);
             }
             let shown = self.formula_cell_paragraph(target).map(|(_, paragraph, _)| paragraph.text.clone()).ok_or(EditFailed)?;
-            for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for &saved in &savable {
                 let reopened = EngineDocument::open(&self.encode(saved).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?;
                 let again = reopened.formula_cell_paragraph(target).map(|(_, paragraph, _)| paragraph.text.clone());
                 if reopened.cell_formula(target).as_ref() != Some(&stored) || again.as_ref() != Some(&shown) {
@@ -514,5 +522,204 @@ mod tests {
         }
         assert_eq!(doc.encode(DocumentFormat::Hwpx).unwrap(), before);
         assert_eq!(doc.cell_formula(cell), None);
+    }
+
+    /// A document Hangul 2024 saved (12-16, a private instance putting each 계산식 in with
+    /// `TableFormula`'s `Command`) and the address of its first body table.
+    fn hangul_table(bytes: &[u8]) -> (crate::Document, crate::TableAddress) {
+        let doc = open_document(bytes).unwrap();
+        let paragraph = doc.inner.core.document().sections[0].paragraphs[0].controls.iter()
+            .position(|control| matches!(control, ::rhwp::model::control::Control::Table(_))).unwrap();
+        let anchor = crate::BodyParagraph { section: 0, paragraph: 0 };
+        (doc, crate::TableAddress { anchor, control: paragraph })
+    }
+
+    /// 고치기 with the cell's own 계산식 and 형식, as Hangul's 계산식 window gives them back: the value
+    /// Hangul stored for it when the table was as it is in the file.
+    fn again(doc: &mut crate::Document, cell: CellParagraph) -> String {
+        let found = doc.cell_formula(cell).unwrap();
+        let at = CellTextPosition { paragraph: cell, byte: 0 };
+        doc.set_cell_formula(at, &found.formula, &found.format).unwrap().value
+    }
+
+    fn saved_in_both(doc: &crate::Document, cell: CellParagraph, wanted: &str) {
+        for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            // A document Hangul saved as HWPX the engine may not write as HWP at all.
+            let Ok(bytes) = doc.encode(saved) else { assert_eq!(saved, DocumentFormat::Hwp); continue };
+            let reopened = open_document(&bytes).unwrap();
+            assert_eq!(reopened.cell_formula(cell).map(|found| found.value).as_deref(), Some(wanted), "{saved:?}");
+            assert_eq!(shown(&reopened, cell), wanted, "{saved:?}");
+        }
+    }
+
+    /// Hangul 2024 (12-16): a formula reading back to itself through other formula cells shows
+    /// nothing (`=A1+C1+B1??%g;;`) and the other fields of the ring keep their values; a formula
+    /// reading its own cell is 잘못된 계산식.
+    #[test]
+    fn a_ring_of_formulas_shows_nothing_and_leaves_the_others() {
+        // A1 `=D1` 0, B1 21, C1 3, D1 `=A1+C1+B1` showing nothing.
+        let (mut doc, table) = hangul_table(include_bytes!("../../tests/fixtures/hangul-formula-cyc1.hwpx"));
+        let cell = |column: u16| CellParagraph { table, row: 0, column, paragraph: 0 };
+        assert_eq!(doc.cell_formula(cell(3)).unwrap().value, "");
+        assert_eq!(again(&mut doc, cell(3)), "");
+        assert_eq!((shown(&doc, cell(0)), shown(&doc, cell(3))), ("0".to_owned(), String::new()));
+        saved_in_both(&doc, cell(3), "");
+        // A1 `=B1+1` 1 and B1 `=A1+1` showing nothing; then a ring of three after A1 5.
+        for (fixture, ring, kept) in [
+            (&include_bytes!("../../tests/fixtures/hangul-formula-cyc2.hwpx")[..], 1, vec![(0, "1")]),
+            (&include_bytes!("../../tests/fixtures/hangul-formula-cyc3.hwpx")[..], 3, vec![(1, "5"), (2, "10")]),
+        ] {
+            let (mut doc, table) = hangul_table(fixture);
+            let cell = |column: u16| CellParagraph { table, row: 0, column, paragraph: 0 };
+            assert_eq!(again(&mut doc, cell(ring)), "");
+            for (column, value) in kept {
+                assert_eq!(shown(&doc, cell(column)), value);
+            }
+            saved_in_both(&doc, cell(ring), "");
+        }
+        // A ring of three: A1 `=B1+1` 2, B1 `=C1+1` 1, C1 `=A1+1` showing nothing.
+        let (mut doc, table) = hangul_table(include_bytes!("../../tests/fixtures/hangul-formula-cyc6.hwpx"));
+        let cell = |column: u16| CellParagraph { table, row: 0, column, paragraph: 0 };
+        assert_eq!(again(&mut doc, cell(2)), "");
+        assert_eq!((shown(&doc, cell(0)), shown(&doc, cell(1))), ("2".to_owned(), "1".to_owned()));
+        // A1 `1` and then `=B1+1` showing nothing beside B1 `=A1+1` 2, C1 `=B1*2` 4 and D1
+        // `=B1+C1` 6, which stay; a formula set to read the ring shows nothing either (as C1
+        // `=B1+5` beside A1 and B1 reading each other did).
+        let (mut doc, table) = hangul_table(include_bytes!("../../tests/fixtures/hangul-formula-cyc5.hwpx"));
+        let cell = |column: u16| CellParagraph { table, row: 0, column, paragraph: 0 };
+        assert_eq!(doc.cell_paragraph_text(cell(0)), Ok("1"));
+        assert_eq!(again(&mut doc, cell(0)), "");
+        assert_eq!([1, 2, 3].map(|column| shown(&doc, cell(column))), ["2", "4", "6"]);
+        assert_eq!(again(&mut doc, cell(3)), "");
+        assert_eq!([1, 2].map(|column| shown(&doc, cell(column))), ["2", "4"]);
+        saved_in_both(&doc, cell(3), "");
+        // C1 `=SUM(A1:C1)` reads its own cell; B1 `=SUM(LEFT)` reads A1 (21 since it was typed).
+        let (mut doc, table) = hangul_table(include_bytes!("../../tests/fixtures/hangul-formula-self.hwpx"));
+        let cell = |column: u16| CellParagraph { table, row: 0, column, paragraph: 0 };
+        assert_eq!(again(&mut doc, cell(2)), WRONG_FORMULA);
+        assert_eq!(again(&mut doc, cell(1)), "21");
+        assert_eq!(shown(&doc, cell(2)), WRONG_FORMULA);
+    }
+
+    /// Hangul 2024 (12-16): a cell of several paragraphs is read for the first number of its text,
+    /// a paragraph or line break ending it, and a 계산식 goes in any of its paragraphs; a formula cell
+    /// is read as the text its field shows.
+    #[test]
+    fn cells_of_several_paragraphs_are_read_and_take_formulas_as_hangul_s() {
+        let (mut doc, table) = hangul_table(include_bytes!("../../tests/fixtures/hangul-formula-multi.hwpx"));
+        let cell = |row: u16, column: u16, paragraph: usize| CellParagraph { table, row, column, paragraph };
+        // Rows: `5¶7`, `¶5`, `5¶`, `abc¶5`, `5↵7`, `5¶abc`, `↵5`, `1¶2¶3`, empty, a blank; B 10.
+        let sums = ["15", "15", "15", "15", "15", "15", "15", "11", "10", "10"];
+        let counts = ["2", "2", "2", "2", "2", "2", "2", "2", "1", "1"];
+        for row in 0..10u16 {
+            assert_eq!(doc.cell_formula(cell(row, 2, 0)).unwrap().value, sums[row as usize], "row {row}");
+            assert_eq!(again(&mut doc, cell(row, 2, 0)), sums[row as usize], "C{}", row + 1);
+            assert_eq!(again(&mut doc, cell(row, 3, 0)), counts[row as usize], "D{}", row + 1);
+            // E: `x` and then `=B?*2` in the second paragraph; F `=E?+1` reads it as 20.
+            assert_eq!(again(&mut doc, cell(row, 4, 1)), "20", "E{}", row + 1);
+            assert_eq!(again(&mut doc, cell(row, 5, 0)), "21", "F{}", row + 1);
+        }
+        // 고치기 of the second paragraph's 계산식, and F following it.
+        let at = CellTextPosition { paragraph: cell(0, 4, 1), byte: 0 };
+        assert_eq!(doc.set_cell_formula(at, "=B?*3", "%g").unwrap().value, "30");
+        assert_eq!(shown(&doc, cell(0, 5, 0)), "31");
+        saved_in_both(&doc, cell(0, 4, 1), "30");
+        // A new 계산식 in the second paragraph of a cell of two, and C1 following its first number.
+        let (mut doc, table) = table_document(&[["5", "10", "", ""]]);
+        let cell = |column: u16, paragraph: usize| CellParagraph { table, row: 0, column, paragraph };
+        doc.set_cell_formula(CellTextPosition { paragraph: cell(2, 0), byte: 0 }, "=A1+B1", "%g").unwrap();
+        doc.split_cell_paragraph(CellTextPosition { paragraph: cell(0, 0), byte: 0 }, false).unwrap();
+        doc.replace_cell_text(CellTextRange { paragraph: cell(0, 0), bytes: 0..0 }, "abc").unwrap();
+        assert_eq!(doc.refresh_formulas_reading(cell(0, 0)), Ok(false), "abc¶5 still reads 5");
+        doc.replace_cell_text(CellTextRange { paragraph: cell(0, 1), bytes: 0..1 }, "7").unwrap();
+        assert_eq!(doc.refresh_formulas_reading(cell(0, 1)), Ok(true));
+        assert_eq!(shown(&doc, cell(2, 0)), "17");
+        let at = CellTextPosition { paragraph: cell(0, 1), byte: 1 };
+        assert_eq!(doc.set_cell_formula(at, "=B1*2", "%g").unwrap().value, "20");
+        assert_eq!(doc.cell_paragraph_text(cell(0, 1)), Ok("720"));
+        // C1 reads A1 through the text its field shows, 20, as Hangul reads a formula cell.
+        assert_eq!(again(&mut doc, cell(2, 0)), "30");
+        for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&doc.encode(saved).unwrap()).unwrap();
+            assert_eq!(reopened.cell_formula(cell(0, 1)).map(|found| found.value).as_deref(), Some("20"), "{saved:?}");
+            assert_eq!(reopened.cell_paragraph_text(cell(0, 1)), Ok("720"), "{saved:?}");
+        }
+    }
+
+    /// Hangul 2024 (12-16): with A1:B1 and C2:C3 merged, ranges and directions take a merged cell
+    /// only where it starts, an address a merged cell covers is 잘못된 계산식, and a formula cell
+    /// showing 5 followed by the text 4 is read as 5.
+    #[test]
+    fn merged_cells_are_read_where_they_start() {
+        let (mut doc, table) = hangul_table(include_bytes!("../../tests/fixtures/hangul-formula-merge.hwpx"));
+        let cell = |row: u16, column: u16| CellParagraph { table, row, column, paragraph: 0 };
+        let wanted = [
+            ((0, 3), "11"), ((1, 3), "10"), ((2, 3), WRONG_FORMULA), ((3, 0), WRONG_FORMULA), ((3, 1), "9"),
+            ((3, 2), "32"), ((3, 3), "7"), ((4, 0), "9"), ((4, 1), "2"), ((4, 2), "10"),
+        ];
+        for ((row, column), value) in wanted {
+            assert_eq!(doc.cell_formula(cell(row, column)).unwrap().value, value, "stored {row},{column}");
+            assert_eq!(again(&mut doc, cell(row, column)), value, "{row},{column}");
+        }
+        saved_in_both(&doc, cell(1, 3), "10");
+        // A1:A2 merged holding `=A?+1` (its own cell: 잘못된 계산식) and the text 4, B1 5, C1
+        // `=SUM(LEFT)` 9, B2 `=SUM(LEFT)` with only A2's covered slot to its left (잘못된 계산식),
+        // C2 6, A3 `=SUM(A1:A3)` (its own cell) and B3 `=A3+1` 1.
+        let (mut doc, table) = hangul_table(include_bytes!("../../tests/fixtures/hangul-formula-merge-column.hwpx"));
+        let cell = |row: u16, column: u16| CellParagraph { table, row, column, paragraph: 0 };
+        assert_eq!(again(&mut doc, cell(1, 1)), WRONG_FORMULA);
+        // The table's other fields are calculated again, but C1 reading the wrong A1 keeps 9.
+        assert_eq!(shown(&doc, cell(0, 2)), "9");
+        assert_eq!(again(&mut doc, cell(2, 0)), WRONG_FORMULA);
+        assert_eq!(again(&mut doc, cell(2, 1)), "1");
+        assert_eq!(shown(&doc, cell(0, 2)), "9");
+    }
+
+    /// Hangul 2024 (12-16): a formula reads a result the user typed over as the text it shows
+    /// (`=A1*1` beside `=2+3` typed over to 95 is 95) and leaves that result until its 계산식 is
+    /// changed; 고치기 then calculates it again.
+    #[test]
+    fn a_result_typed_over_is_read_as_shown_until_it_is_changed() {
+        // A1 `=2+3` showing 95, B1 `=A1*1` 95, C1 42, D1 `=C1+1` showing 75.
+        let (mut doc, table) = hangul_table(include_bytes!("../../tests/fixtures/hangul-formula-hand.hwpx"));
+        let cell = |column: u16| CellParagraph { table, row: 0, column, paragraph: 0 };
+        assert_eq!(again(&mut doc, cell(1)), "95");
+        assert_eq!(shown(&doc, cell(0)), "95");
+        // C1 changes: D1, typed over, stays.
+        doc.replace_cell_text(CellTextRange { paragraph: cell(2), bytes: 0..2 }, "8").unwrap();
+        assert_eq!(doc.refresh_formulas_reading(cell(2)), Ok(false));
+        assert_eq!(shown(&doc, cell(3)), "75");
+        // 고치기 of A1 with its own 계산식 shows 5 again, and B1 follows.
+        assert_eq!(again(&mut doc, cell(0)), "5");
+        assert_eq!((shown(&doc, cell(0)), shown(&doc, cell(1))), ("5".to_owned(), "5".to_owned()));
+        assert_eq!(again(&mut doc, cell(3)), "9");
+        saved_in_both(&doc, cell(3), "9");
+    }
+
+    /// Hangul 2024 (12-16): a cell holding a nested table is read as its own text, without the
+    /// nested table's (beside A1 7, A2 `=A1+B1` is 7 and B2 `=SUM(ABOVE)` 0).
+    #[test]
+    fn a_cell_holding_a_table_is_read_without_the_table_s_text() {
+        let (mut doc, table) = hangul_table(include_bytes!("../../tests/fixtures/hangul-formula-nest2.hwpx"));
+        let cell = |row: u16, column: u16| CellParagraph { table, row, column, paragraph: 0 };
+        assert_eq!(again(&mut doc, cell(1, 0)), "7");
+        assert_eq!(again(&mut doc, cell(1, 1)), "0");
+        let at = CellTextPosition { paragraph: cell(1, 1), byte: 0 };
+        assert_eq!(doc.set_cell_formula(at, "=COUNT(A1:B1)", "%g").unwrap().value, "1");
+    }
+    /// Hangul 2024 (12-16): beside -0.1, -0.2 and 0.3, in either order, `=SUM(A1:A3)` shows 0.00,
+    /// 0 and 0 with `%.2f`, `%g` and `%.0f`, while `=A1+A2+A3` keeps the sign of what is left.
+    #[test]
+    fn a_sum_of_values_that_cancel_out_is_an_unsigned_zero() {
+        for values in [["-0.1", "-0.2", "0.3"], ["0.3", "-0.1", "-0.2"]] {
+            let (mut doc, table) = table_document(&[[values[0], "", ""], [values[1], "", ""], [values[2], "", ""]]);
+            let at = |row: u16, column: u16| CellTextPosition { paragraph: CellParagraph { table, row, column, paragraph: 0 }, byte: 0 };
+            for (row, format, wanted) in [(0, "%.2f", "0.00"), (1, "%g", "0"), (2, "%.0f", "0")] {
+                assert_eq!(doc.set_cell_formula(at(row, 1), "=SUM(A1:A3)", format).unwrap().value, wanted, "{values:?} {format}");
+            }
+            for (row, format, wanted) in [(0, "%g", "-0"), (1, "%.0f", "-0"), (2, "%.2f", "-0.00")] {
+                assert_eq!(doc.set_cell_formula(at(row, 2), "=A1+A2+A3", format).unwrap().value, wanted, "{values:?} {format}");
+            }
+        }
     }
 }

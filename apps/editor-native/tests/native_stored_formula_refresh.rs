@@ -90,6 +90,8 @@ fn n009_direct_average_refresh_matches_a_disposable_copy_and_reopens() {
 /// N009: stored table formulas whose SUM has no numbers, or numbers that cancel out, store and
 /// refresh 0 without a minus sign. The engine's empty f64 sum is -0.0 since Rust 1.83, and
 /// -0.1 - 0.2 + 0.3 is a small negative number. The field text and its last result agree.
+/// Hangul 2024 does the same (12-16): beside -0.1, -0.2 and 0.3 (in either order) `=SUM(A1:A3)`
+/// stores 0.00, 0 and 0 with `%.2f`, `%g` and `%.0f`, while `=A1+A2+A3` keeps the sign (-0.00, -0).
 #[test]
 fn n009_stored_sums_of_nothing_and_of_cancelling_values_keep_an_unsigned_zero() {
     let scratch = tempfile::tempdir().unwrap();

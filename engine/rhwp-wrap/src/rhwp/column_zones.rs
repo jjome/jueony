@@ -241,6 +241,73 @@ fn zones_and_bands_after_footnotes_start_on_the_next_page_like_hangul() {
     assert_places(&bands, NOTE_BANDS, "Jueony's note in a 배분 band");
 }
 
+/// Hangul 2024 (12-17, same instance and drawing): one-column zones of five lines `Line 1` ..
+/// followed by a two-column zone, with an object paragraph closing the first zone (`end`) or
+/// opening the second (`head`), and two-column zones of nine or ten lines closing with an object
+/// before a one-column zone. A treat-as-char table, picture (40 × 15 mm) or equation, and a
+/// floating (top and bottom) table all count as the zone's lowest line, the line box of an
+/// object being the object with its outer margins: the next zone starts 1134 HWPUNIT under it,
+/// and a two-column zone shares out the object paragraph with its lines (10 lines and a picture
+/// 7 + 3, an equation 6 + 4, nine lines and a table 6 + 3). The spacing below the last paragraph
+/// of a zone is dropped at the boundary; the spacing above the first paragraph of the new zone
+/// is kept (also both together).
+const OBJECT_ZONES: &[(&[u8], &str, &[Place])] = &[
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-table-end.hwpx"), "a table ending a zone", &[(5, 0, 1, 0, 0, 685), (6, 0, 2, 0, 0, 929), (11, 0, 2, 0, 0, 1262)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-table-head.hwpx"), "a table opening a zone", &[(6, 0, 2, 0, 0, 929), (11, 0, 2, 0, 0, 1262)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-float-table-end.hwpx"), "a floating table ending a zone", &[(6, 0, 2, 0, 0, 929), (11, 0, 2, 0, 0, 1262)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-float-table-head.hwpx"), "a floating table opening a zone", &[(6, 0, 2, 0, 0, 904), (11, 0, 2, 0, 0, 1237)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-picture-end.hwpx"), "a picture ending a zone", &[(6, 0, 2, 0, 0, 976), (11, 0, 2, 0, 0, 1309)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-picture-head.hwpx"), "a picture opening a zone", &[(6, 0, 2, 0, 0, 976), (11, 0, 2, 0, 0, 1309)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-equation-end.hwpx"), "an equation ending a zone", &[(6, 0, 2, 0, 0, 892), (11, 0, 2, 0, 0, 1225)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-equation-head.hwpx"), "an equation opening a zone", &[(6, 0, 2, 0, 0, 892), (11, 0, 2, 0, 0, 1225)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-two-picture-end.hwpx"), "a picture ending two columns", &[(7, 0, 2, 0, 0, 819), (8, 0, 2, 0, 1, 418), (10, 0, 2, 0, 1, 551), (11, 0, 1, 0, 0, 907), (13, 0, 1, 0, 0, 1040)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-two-equation-end.hwpx"), "an equation ending two columns", &[(6, 0, 2, 0, 0, 751), (7, 0, 2, 0, 1, 418), (10, 0, 2, 0, 1, 618), (11, 0, 1, 0, 0, 840), (13, 0, 1, 0, 0, 973)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-two-table-end.hwpx"), "a table ending two columns", &[(6, 0, 2, 0, 0, 751), (7, 0, 2, 0, 1, 418), (9, 0, 2, 0, 1, 551), (10, 0, 1, 0, 0, 840), (12, 0, 1, 0, 0, 973)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-two-picture-head.hwpx"), "a picture opening two columns", &[(5, 0, 2, 0, 0, 684), (10, 0, 2, 0, 1, 684), (11, 0, 2, 0, 0, 976), (16, 0, 2, 0, 0, 1309)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-spacing-above.hwpx"), "spacing above the new zone", &[(6, 0, 2, 0, 0, 815), (11, 0, 2, 0, 0, 1148)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-spacing-below.hwpx"), "spacing below the zone", &[(6, 0, 2, 0, 0, 773), (11, 0, 2, 0, 0, 1107)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-spacing-both.hwpx"), "spacing below and above", &[(6, 0, 2, 0, 0, 794), (11, 0, 2, 0, 0, 1128)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-two-spacing-above.hwpx"), "spacing above after two columns", &[(5, 0, 2, 0, 0, 684), (6, 0, 2, 0, 1, 418), (11, 0, 1, 0, 0, 815), (13, 0, 1, 0, 0, 948)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-two-spacing-below.hwpx"), "spacing below two columns", &[(5, 0, 2, 0, 0, 684), (6, 0, 2, 0, 1, 418), (11, 0, 1, 0, 0, 773), (13, 0, 1, 0, 0, 907)]),
+];
+
+/// Hangul's files with objects or paragraph spacing at a zone boundary are drawn where Hangul
+/// draws them. Before 12-17 such zones were joined with the older estimates (1200 HWPUNIT after
+/// a one-column zone, the table band's remaining height) and kept their lines in one column.
+#[test]
+fn hanguls_zones_with_objects_and_spacing_start_like_hangul() {
+    let mut failures = Vec::new();
+    for (bytes, what, places) in OBJECT_ZONES {
+        let document = open_document(bytes).unwrap();
+        if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| assert_places(&document, places, &format!("Hangul's {what}")))) {
+            failures.push(error.downcast_ref::<String>().cloned().unwrap_or_default());
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The same boundaries in documents made in Jueony: the spacing above the first paragraph of the
+/// new zone moves it down and the spacing below the last paragraph of the zone before does not.
+/// Before 12-17 Jueony dropped the spacing above at the zone's top and counted the one below.
+#[test]
+fn zones_with_paragraph_spacing_made_in_jueony_lay_out_like_hangul() {
+    // The wrapper's 문단 모양 edit shifts stored lines for a changed spacing below only in one plain
+    // column, so the spacings go straight to the engine here.
+    let spaced = |before: i32, after: i32| {
+        let mut document = zones(0, &[zone(1, 0, 5), zone(2, 0, 6)]);
+        let core = &mut document.inner.core;
+        core.apply_para_format_native(0, 4, &format!(r#"{{"spacingAfter":{after}}}"#)).unwrap();
+        core.apply_para_format_native(0, 5, &format!(r#"{{"spacingBefore":{before}}}"#)).unwrap();
+        document
+    };
+    // The model keeps paragraph spacing in 1/14400 inch: 2000 is Hangul's 1000 HWPUNIT.
+    assert_places(&spaced(2000, 0), &[(6, 0, 2, 0, 0, 815), (11, 0, 2, 0, 0, 1148)], "Jueony's spacing above the new zone");
+    assert_places(&spaced(0, 2000), &[(6, 0, 2, 0, 0, 773), (11, 0, 2, 0, 0, 1107)], "Jueony's spacing below the zone");
+    // Only the zone's first line: with both spacings Jueony still draws the lines after it 500
+    // HWPUNIT higher than Hangul (left over, see the comparison doc).
+    assert_places(&spaced(1000, 2000), &[(6, 0, 2, 0, 0, 794)], "Jueony's spacing below and above");
+}
+
 /// Writes the engine's line boxes of the files in `JUEONY_YE_PROBE` (`;`-separated) and of the
 /// Jueony-made cases to the file named by `JUEONY_YE_PROBE_OUT`; does nothing without it.
 #[test]
@@ -265,13 +332,17 @@ fn probe_zone_lines() {
         }
         if std::env::var("JUEONY_YE_ITEMS").is_ok() {
             writeln!(text, "{}", document.inner.core.dump_page_items(None)).unwrap();
+            for (index, paragraph) in document.inner.core.document().sections[0].paragraphs.iter().enumerate() {
+                let segs: Vec<String> = paragraph.line_segs.iter().map(|seg| format!("v{} h{} s{}", seg.vertical_pos, seg.line_height, seg.line_spacing)).collect();
+                writeln!(text, "  p{index} {:?} controls {} shape {} [{}]", paragraph.text.chars().take(10).collect::<String>(), paragraph.controls.len(), paragraph.para_shape_id, segs.join(", ")).unwrap();
+            }
         }
     };
     let list = std::env::var("JUEONY_YE_PROBE").unwrap_or_default();
     for path in list.split(';').filter(|path| !path.is_empty()) {
         dump(path, &open_document(&std::fs::read(path).unwrap()).unwrap());
     }
-    dump("made one-two", &zones(0, &[zone(1, 0, 5), zone(2, 2268, 80)]));
+    dump("made one-two",&zones(0, &[zone(1, 0, 5), zone(2, 2268, 80)]));
     dump("made seven", &zones(0, &[zone(1, 0, 5), zone(2, 0, 10), zone(1, 0, 5), zone(3, 1000, 9), zone(2, 4000, 6), zone(1, 0, 6)]));
     dump("made two-three", &zones(0, &[zone(2, 0, 10), zone(3, 0, 9)]));
     dump("made note two columns", &zones(0, &[zone(1, 0, 5), Zone { notes: &[3], ..zone(2, 0, 10) }, zone(1, 0, 5)]));

@@ -5542,6 +5542,30 @@ mod tests {
         assert!((run(16).baseline_y - run(10).baseline_y - gap).abs() < 1.0, "zone 3 under zone 2");
     }
 
+    /// 문단 아래 간격 at a 다단 설정 나누기 like Hangul 2024 (12-17): the spacing below the last
+    /// paragraph of a zone is dropped at the boundary, so with 1000 HWPUNIT below line 5 line 6
+    /// still starts 1134 HWPUNIT under line 5's line box. Before 12-17 the spacing below was
+    /// counted.
+    #[test]
+    fn paragraph_spacing_below_a_column_zone_is_dropped_like_hangul() {
+        let mut editor = crate::open();
+        let lines = ["Line 1", "Line 2", "Line 3", "Line 4", "Line 5Line 6", "Line 7", "Line 8"];
+        let typed = typed_lines(&mut editor, &lines);
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        // Both halves of "Line 5Line 6" keep its 문단 모양 when the break splits it.
+        let five = Paragraph { section: 0, index: 4 };
+        let mut spacing = editor.paragraph_geometry(typed, five).unwrap();
+        spacing.spacing_after = 2000;
+        let spaced = editor.set_paragraph_geometry(typed, five, spacing).unwrap();
+        let version = editor.insert_multi_column_break(spaced, at(4, "Line 5".len()), 2, PageLength(0)).unwrap().version;
+        let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
+        let run = |line: u32| page.text.iter().find(|run| run.text.trim() == format!("Line {line}"))
+            .unwrap_or_else(|| panic!("Line {line}: {:?}", page.text.iter().map(|run| &run.text).collect::<Vec<_>>()));
+        let gap = 2134.0 / 75.0;
+        assert!((run(6).baseline_y - run(5).baseline_y - gap).abs() < 1.0,
+            "line 6 at {:.2} under line 5 at {:.2}, Hangul {gap:.2}", run(6).baseline_y, run(5).baseline_y);
+    }
+
     /// 평행 단 like Hangul 2024 (12-16): Ctrl+Shift+Enter after line 3 starts line 4 at the top of
     /// the same row in the second column; after line 8 in the last column it starts a new row
     /// 1134 HWPUNIT under the lowest line of the row (line 8). The kind survives saving.

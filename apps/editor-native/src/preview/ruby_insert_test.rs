@@ -139,7 +139,7 @@ fn double_clicking_a_cells_ruby_finds_it_for_modify() {
     let (before, after) = preview.editor.cell_ruby_caret_sides(preview.version, here).unwrap().expect("both sides");
     let (middle, y) = ((before.x + after.x) / 2.0, before.y + before.height / 2.0);
     assert_eq!(preview.cell_ruby_at_point(middle, y), Some(here), "on the 본말");
-    assert_eq!(preview.cell_ruby_at_point(middle, before.y - 2.0), Some(here), "on the 덧말 over it");
+    assert_eq!(preview.cell_ruby_at_point(middle, before.y - 2.0), None, "on the 덧말 over it, Hangul selects the word");
     assert_eq!(preview.cell_ruby_at_point(before.x - 4.0, y), None, "on 앞");
     assert_eq!(preview.cell_ruby_at_point(after.x + 4.0, y), None, "on 뒤");
     assert_eq!(preview.ruby_at_point(middle, y), None, "not a body 덧말");
@@ -629,6 +629,49 @@ fn modify_changes_an_index_mark_and_a_hidden_comment_of_an_hwp_hangul_saved() {
     assert_eq!(preview.modify_data(target), Some(mark("첫낱말", "둘낱말")), "one undo step");
 }
 
+/// Delete right before a 색인 표시 or 숨은 설명 (Hangul 2024, 12-17: "[색인 표시] 를 지울까요?",
+/// "[숨은 설명] 을 지울까요?", 지움 takes it away) and the 숨은 설명 window's 숨은 설명 지우기: the
+/// control goes, the text around it stays, and each is one undo step, in an HWP Hangul saved.
+#[test]
+fn delete_takes_an_index_mark_and_a_hidden_comment_away_as_one_undo_step_each() {
+    use jueony_editor_native::{ModifyData, ModifyKind, Paragraph, TextPosition};
+    use crate::story_dialog::{HiddenCommentEdit, hidden_comment_outcome};
+    let mut preview = Preview::new().unwrap();
+    preview.version = preview.editor.open_document(
+        include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-comment-index.hwp"),
+    ).unwrap();
+    let first = Paragraph { section: 0, index: 0 };
+    let at = |paragraph: Paragraph, byte: usize| TextPosition { paragraph, byte };
+    // Only right before the mark: not a letter earlier, not after the blank behind it.
+    for byte in ["색인".len(), "색인  ".len()] {
+        assert!(preview.place_body_caret(at(first, byte)));
+        assert_eq!(preview.marked_control_to_delete(), None, "{byte}");
+    }
+    assert!(preview.place_body_caret(at(first, "색인 ".len())));
+    let mark = preview.marked_control_to_delete().expect("the 색인 표시 right after the caret");
+    assert_eq!((mark.kind, mark.at), (ModifyKind::IndexMark, at(first, "색인 ".len())));
+    preview.delete_marked_control(mark).unwrap();
+    assert_eq!(preview.editor.paragraph(preview.version, first), Ok("색인  뒤"));
+    assert_eq!(preview.caret, mark.at);
+    assert_eq!(preview.marked_control_to_delete(), None);
+    assert_eq!(preview.modify_target(), None, "no control is left before the caret");
+    let second = Paragraph { section: 0, index: 1 };
+    assert!(preview.place_body_caret(at(second, "설명 ".len())));
+    let comment = preview.marked_control_to_delete().expect("the 숨은 설명 right after the caret");
+    assert_eq!(comment.kind, ModifyKind::HiddenComment);
+    preview.delete_marked_control(comment).unwrap();
+    assert_eq!(preview.editor.paragraph(preview.version, second), Ok("설명  뒤"));
+    assert_ne!(preview.modify_target().map(|target| target.kind), Some(ModifyKind::HiddenComment));
+    preview.restore_history(false);
+    assert_eq!(preview.modify_data(comment), Some(ModifyData::HiddenComment { text: "숨은 글\n둘째 줄".into(), objects: 0 }), "one undo step");
+    preview.restore_history(false);
+    assert_eq!(preview.modify_data(mark), Some(ModifyData::IndexMark { first: "첫낱말".into(), second: "둘낱말".into() }), "one undo step");
+    // The 숨은 설명 window: 숨은 설명 지우기 wins over the text; 닫기 gives the text, a line a paragraph.
+    assert_eq!(hidden_comment_outcome(Some("글".into()), true), Some(HiddenCommentEdit::Remove));
+    assert_eq!(hidden_comment_outcome(Some("첫\r\n둘".into()), false), Some(HiddenCommentEdit::Change("첫\n둘".into())));
+    assert_eq!(hidden_comment_outcome(None, false), None);
+}
+
 /// 글자 겹치기's 넣기 (Hangul 2024, 12-15): a real control goes in at the body caret as one undo
 /// step, typing goes on after it, 고치기 finds it with its values, and Backspace right after it
 /// takes it away.
@@ -645,14 +688,14 @@ fn a_char_overlap_goes_in_as_a_control_and_is_modified_and_removed() {
     assert_eq!(preview.caret, at);
     assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞"));
     assert_eq!(preview.editor.body_char_overlaps(preview.version, paragraph).unwrap(), [at]);
-    assert_eq!(preview.char_overlap_to_delete(), Some(at));
+    assert_eq!(preview.char_overlap_to_delete(true), Some(at));
     let target = preview.modify_target().expect("고치기 finds the 글자 겹치기");
     assert_eq!(target.kind, ModifyKind::CharOverlap);
     assert_eq!(preview.modify_data(target), Some(ModifyData::CharOverlap { chars: "가나".into(), shape: 7, size: 2, inside: true }));
     // Typing goes on after it; the caret is no longer right after it.
     preview.committed_unit(u16::from(b'X'));
     assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞X"));
-    assert_eq!(preview.char_overlap_to_delete(), None);
+    assert_eq!(preview.char_overlap_to_delete(true), None);
     preview.restore_history(false);
     assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞"));
     // Backspace right after it removes it; one undo brings it back, another takes the insert back.
@@ -690,12 +733,12 @@ fn a_char_overlap_goes_into_a_table_cell_and_out_again() {
     assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞"));
     let circle = ModifyData::CharOverlap { chars: "12".into(), shape: 1, size: -3, inside: false };
     assert_eq!(preview.editor.story_char_overlaps(preview.version, story).unwrap(), [("앞".len(), circle.clone())]);
-    assert_eq!(preview.cell_char_overlap_to_delete(), Some(at));
+    assert_eq!(preview.cell_char_overlap_to_delete(true), Some(at));
     // Typing goes on after it.
     preview.committed_unit(u16::from(b'X'));
     assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞X"));
     assert_eq!(preview.editor.story_char_overlaps(preview.version, story).unwrap(), [("앞".len(), circle.clone())]);
-    assert_eq!(preview.cell_char_overlap_to_delete(), None);
+    assert_eq!(preview.cell_char_overlap_to_delete(true), None);
     preview.restore_history(false);
     let version = preview.version;
     preview.publish_cell_caret(version, at);
@@ -707,4 +750,157 @@ fn a_char_overlap_goes_into_a_table_cell_and_out_again() {
     assert_eq!(preview.editor.story_char_overlaps(preview.version, story).unwrap(), [("앞".len(), circle)]);
     // What cannot be stored is refused.
     assert!(preview.insert_char_overlap("가 나", 1, -3, false).is_err());
+}
+
+/// Hangul 2024 (12-16, a private COM instance, 앞⑫뒤): the caret stops in front of the 글자 겹치기
+/// and after it, X typed in front of it gives 앞X⑫뒤 with the caret still in front, Backspace
+/// after it and Delete in front of it meet it (Hangul asks "[글자 겹치기] 를 지울까요?"), and
+/// Backspace in front of it takes 앞.
+#[test]
+fn the_caret_stands_on_each_side_of_a_char_overlap_and_types_in_front_of_it() {
+    let mut preview = Preview::new().unwrap();
+    for unit in "앞뒤".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let paragraph = preview.caret.paragraph;
+    preview.move_horizontal(Direction::Left, false);
+    let at = "앞".len();
+    preview.insert_char_overlap("12", 1, -3, false).unwrap();
+    assert_eq!((preview.caret.byte, preview.caret_ruby_side()), (at, Some(true)));
+    assert!(!preview.caret_beside_ruby(), "no 덧말 menu items");
+    let after = preview.displayed_caret_at(at, true).unwrap();
+    assert_eq!((preview.char_overlap_to_delete(true), preview.char_overlap_to_delete(false)), (Some(preview.caret), None));
+    // ← stays at the same position, in front of it; ← again goes before 앞.
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!((preview.caret.byte, preview.caret_ruby_side()), (at, Some(false)));
+    let before = preview.displayed_caret_at(at, true).unwrap();
+    assert!(after.x - before.x > 8.0, "the 글자 겹치기 lies between {before:?} and {after:?}");
+    assert_eq!((preview.char_overlap_to_delete(true), preview.char_overlap_to_delete(false)), (None, Some(preview.caret)));
+    assert_eq!(preview.ruby_to_delete(false), None, "no 덧말 question");
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!((preview.caret.byte, preview.caret_ruby_side()), (0, None));
+    preview.move_horizontal(Direction::Right, false);
+    assert_eq!((preview.caret.byte, preview.caret_ruby_side()), (at, Some(false)));
+    // Typing there goes in front of it, the caret staying in front; one undo takes it back.
+    preview.committed_unit(u16::from(b'X'));
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞X뒤"));
+    assert_eq!(preview.editor.body_char_overlaps(preview.version, paragraph).unwrap(), [jueony_editor_native::TextPosition { paragraph, byte: "앞X".len() }]);
+    assert_eq!((preview.caret.byte, preview.caret_ruby_side()), ("앞X".len(), Some(false)));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞뒤"));
+    assert_eq!(preview.editor.body_char_overlaps(preview.version, paragraph).unwrap(), [jueony_editor_native::TextPosition { paragraph, byte: at }]);
+    // 지움 in front of it takes it away and leaves the text.
+    preview.place_body_caret(jueony_editor_native::TextPosition { paragraph, byte: at });
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!(preview.char_overlap_to_delete(false), Some(preview.caret));
+    preview.delete_char_overlap_at_caret().unwrap();
+    assert!(preview.editor.body_char_overlaps(preview.version, paragraph).unwrap().is_empty());
+    assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("앞뒤"));
+}
+
+/// The cell caret has the same two sides of a 글자 겹치기 (12-16).
+#[test]
+fn the_cell_caret_types_in_front_of_a_char_overlap() {
+    use jueony_editor_native::StoryParagraph;
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+    let cell = preview.cell_focus.expect("the caret is in the first cell").caret.paragraph;
+    for unit in "앞".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    preview.insert_char_overlap("12", 1, -3, false).unwrap();
+    assert_eq!(preview.caret_ruby_side(), Some(true));
+    assert_eq!(preview.cell_char_overlap_to_delete(true).map(|at| at.byte), Some("앞".len()));
+    preview.move_horizontal(Direction::Left, false);
+    assert_eq!((preview.cell_focus.unwrap().caret.byte, preview.caret_ruby_side()), ("앞".len(), Some(false)));
+    assert_eq!(preview.cell_char_overlap_to_delete(false).map(|at| at.byte), Some("앞".len()));
+    preview.committed_unit(u16::from(b'Y'));
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞Y"));
+    let bytes: Vec<usize> = preview.editor.story_char_overlaps(preview.version, StoryParagraph::Cell(cell)).unwrap().into_iter().map(|(byte, _)| byte).collect();
+    assert_eq!(bytes, ["앞Y".len()]);
+    assert_eq!((preview.cell_focus.unwrap().caret.byte, preview.caret_ruby_side()), ("앞Y".len(), Some(false)));
+}
+
+/// 글자 겹치기 asked for from a 머리말 box (12-16): it goes into the header paragraph in place of
+/// the box's block as one undo step.
+#[test]
+fn a_char_overlap_goes_into_a_header_from_its_box() {
+    use jueony_editor_native::{HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate, StoryParagraph};
+    let mut preview = Preview::new().unwrap();
+    let target = preview.header_footer_target();
+    preview.create_header_footer(target, HeaderFooterKind::Header, HeaderFooterPages::All, HeaderFooterTemplate::Empty).unwrap();
+    let (version, address, original) = preview.header_footer_for_edit(HeaderFooterKind::Header).unwrap().unwrap();
+    assert!(preview.apply_header_footer_text(version, address, &original, "머리뒤").unwrap());
+    let story = StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
+    let at = "머리".len();
+    preview.insert_char_overlap_in_story(story, at..at, "12", 1, -3, false).unwrap();
+    let overlaps = preview.editor.story_char_overlaps(preview.version, story).unwrap();
+    assert_eq!(overlaps, [(at, jueony_editor_native::ModifyData::CharOverlap { chars: "12".into(), shape: 1, size: -3, inside: false })]);
+    preview.restore_history(false);
+    assert!(preview.editor.story_char_overlaps(preview.version, story).unwrap().is_empty());
+    assert!(preview.insert_char_overlap_in_story(story, at..at, "가 나", 1, -3, false).is_err());
+}
+
+/// Hangul 2024 (12-17, a private COM instance): in a cell of three paragraphs, 가나다 / 라마바사 /
+/// 아자, 마바 becomes a 덧말 of the middle paragraph and is edited there; Enter on the 덧말's
+/// front side takes it into the new paragraph (the caret before it), on its back side leaves it,
+/// and BackSpace at the new paragraph's start brings it back, each one undo step.
+#[test]
+fn a_ruby_in_a_cell_of_several_paragraphs_is_put_edited_and_carried_like_hangul() {
+    use jueony_editor_native::{CellParagraph, CellTextPosition};
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+    for (index, text) in ["가나다", "라마바사", "아자"].into_iter().enumerate() {
+        if index > 0 {
+            assert!(preview.committed_unit(13));
+        }
+        for unit in text.encode_utf16() {
+            preview.committed_unit(unit);
+        }
+    }
+    let first = preview.cell_focus.unwrap().caret.paragraph;
+    let cell = |paragraph| CellParagraph { paragraph, ..first };
+    let texts = |preview: &Preview| (0..5).map_while(|index| preview.editor.cell_paragraph(preview.version, cell(index)).ok().map(str::to_owned)).collect::<Vec<_>>();
+    let rubies = |preview: &Preview| (0..texts(preview).len())
+        .map(|index| preview.editor.cell_rubies(preview.version, cell(index)).unwrap().into_iter().map(|(at, _)| at.byte).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let ka = "가".len();
+    assert!(preview.set_cell_selection(CellTextPosition { paragraph: cell(1), byte: 3 * ka }, ka).is_some());
+    preview.insert_ruby(&ruby("마바", "ma", false)).unwrap();
+    let here = CellTextPosition { paragraph: cell(1), byte: ka };
+    assert_eq!(texts(&preview), ["가나다", "라사", "아자"]);
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell(1)).unwrap(), [(here, ruby("마바", "ma", false))]);
+    assert_eq!(preview.cell_focus.unwrap().caret, here);
+    // 두 번 누르기 opens it from its 본말 line only, not from the 덧말 text over it or the lines
+    // of the paragraphs above and below.
+    let (before, after) = preview.editor.cell_ruby_caret_sides(preview.version, here).unwrap().expect("both sides");
+    let middle = (before.x + after.x) / 2.0;
+    assert_eq!(preview.cell_ruby_at_point(middle, before.y + before.height / 2.0), Some(here));
+    assert_eq!(preview.cell_ruby_at_point(middle, before.y - 2.0), None, "on the 덧말 text");
+    for paragraph in [0, 2] {
+        let line = preview.editor.cell_caret_rect(preview.version, CellTextPosition { paragraph: cell(paragraph), byte: 0 }).unwrap();
+        assert_eq!(preview.cell_ruby_at_point(middle, line.y + line.height / 2.0), None, "on paragraph {paragraph}");
+    }
+    // 덧말 고치기 at it.
+    assert_eq!(preview.ruby_at_caret(), Some(ruby("마바", "ma", false)));
+    preview.change_ruby(Some(&ruby("마바", "mb", true))).unwrap();
+    assert_eq!(preview.editor.cell_rubies(preview.version, cell(1)).unwrap()[0].1, ruby("마바", "mb", true));
+    // Enter on its back side leaves it.
+    assert!(preview.place_cell_caret_beside_ruby(here, true));
+    assert!(preview.committed_unit(13));
+    assert_eq!((texts(&preview), rubies(&preview)), (vec!["가나다".to_owned(), "라".into(), "사".into(), "아자".into()], vec![vec![], vec![ka], vec![], vec![]]));
+    preview.restore_history(false);
+    assert_eq!((texts(&preview), rubies(&preview)), (vec!["가나다".to_owned(), "라사".into(), "아자".into()], vec![vec![], vec![ka], vec![]]));
+    // Enter on its front side takes it down, the caret before it.
+    assert!(preview.place_cell_caret_beside_ruby(here, false));
+    assert!(preview.committed_unit(13));
+    assert_eq!((texts(&preview), rubies(&preview)), (vec!["가나다".to_owned(), "라".into(), "사".into(), "아자".into()], vec![vec![], vec![], vec![0], vec![]]));
+    let moved = CellTextPosition { paragraph: cell(2), byte: 0 };
+    assert_eq!((preview.cell_focus.unwrap().caret, preview.caret_ruby_side()), (moved, Some(false)));
+    // BackSpace there joins the paragraphs again with the 덧말 in place.
+    assert!(preview.committed_unit(8));
+    assert_eq!((texts(&preview), rubies(&preview)), (vec!["가나다".to_owned(), "라사".into(), "아자".into()], vec![vec![], vec![ka], vec![]]));
+    assert_eq!((preview.cell_focus.unwrap().caret, preview.caret_ruby_side()), (here, Some(false)));
 }

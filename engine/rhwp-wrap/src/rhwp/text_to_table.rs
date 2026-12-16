@@ -325,8 +325,6 @@ impl EngineDocument {
                     Self::fill_cell_paragraph(core, table, column_count, index, 0, cell)?;
                 }
             }
-            fit_table_height(core, table)?;
-            let before = prefix_controls(core, first, prefix)?;
             // The text after the block follows the table; the text before it holds the table.
             if suffix {
                 core.merge_paragraph_native(section, host.paragraph + 1).map_err(|_| EditFailed)?;
@@ -337,7 +335,7 @@ impl EngineDocument {
             if core.document().sections[section].paragraphs.len() != paragraph_count + 1 - rows.len() {
                 return Err(UnsupportedContent);
             }
-            super::table_creation::store_first_page_height(core, TableAddress { anchor: first, control: before + table.control })
+            fit_table_height(core, table_in(core, first)?)
         })?;
         Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: Some(start) })
     }
@@ -355,9 +353,10 @@ impl EngineDocument {
     /// "뒤" → table, empty lines, "뒤"; a second box after "중간" stayed text). The paragraphs before
     /// the box lost their text, and the table went where the block starts: text before the block
     /// stayed ("xy앞" from "앞" → "xy" and the table). From each later line up to the box's bottom
-    /// it deleted the characters lying at or right of the block's start (in x): with the block
+    /// it deleted the characters from the edge nearest the block's start (in x) on: with the block
     /// starting after "xy" or in an indented 본문 line, each 5-character box line kept its first one
-    /// or two characters. A block without a whole box was refused.
+    /// or two characters (box drawing characters are as wide as Hangul syllables). A block without
+    /// a whole box was refused.
     fn convert_box_drawing(&mut self, start: TextPosition, end: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidTableSize, UnsupportedContent};
         let (first, last) = (start.paragraph, end.paragraph);
@@ -385,16 +384,20 @@ impl EngineDocument {
         if columns > MAX_COLUMNS || rows.len() > usize::from(u16::MAX) {
             return Err(InvalidTableSize);
         }
-        // Where each later line up to the box's bottom loses its text: its first character at or
-        // right of the block's start.
-        let left = self.caret_rect(start).map_err(|_| UnsupportedContent)?.x - 0.01;
+        // Where each later line up to the box's bottom loses its text: the caret moving down from
+        // the block's start lands at the nearest character edge, so the first character whose
+        // middle lies right of the start goes. Hangul 2024 (12-16) kept "┌" of a box line under a
+        // block starting after "xy" (1090 wide, box characters 1000) and "┌─" under one starting
+        // in 본문 (1500 in).
+        let left = self.caret_rect(start).map_err(|_| UnsupportedContent)?.x + 0.01;
         let mut cuts = Vec::new();
         for (offset, line) in lines[1..=bottom].iter().enumerate() {
             let paragraph = BodyParagraph { paragraph: first.paragraph + 1 + offset, ..first };
             let count = line.text.chars().count();
+            let x_at = |byte| self.caret_rect(TextPosition { paragraph, byte }).map(|rect| rect.x).map_err(|_| UnsupportedContent);
             let mut cut = count;
-            for (index, (byte, _)) in line.text.char_indices().enumerate() {
-                if self.caret_rect(TextPosition { paragraph, byte }).map_err(|_| UnsupportedContent)?.x >= left {
+            for (index, (byte, ch)) in line.text.char_indices().enumerate() {
+                if (x_at(byte)? + x_at(byte + ch.len_utf8())?) / 2.0 > left {
                     cut = index;
                     break;
                 }
@@ -431,8 +434,6 @@ impl EngineDocument {
                     }
                 }
             }
-            fit_table_height(core, table)?;
-            let before = prefix_controls(core, first, prefix)?;
             // The text before the block holds the table.
             if prefix {
                 core.merge_paragraph_native(section, host.paragraph).map_err(|_| EditFailed)?;
@@ -440,7 +441,7 @@ impl EngineDocument {
             if core.document().sections[section].paragraphs.len() != paragraph_count {
                 return Err(UnsupportedContent);
             }
-            super::table_creation::store_first_page_height(core, TableAddress { anchor: first, control: before + table.control })
+            fit_table_height(core, table_in(core, first)?)
         })?;
         Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: Some(start) })
     }
@@ -485,23 +486,25 @@ fn box_rows(lines: &[&Paragraph]) -> Option<(Vec<Vec<Vec<CellText>>>, usize)> {
     Some((rows, columns))
 }
 
-/// The number of controls the paragraph before the block (`first`, split off when `prefix`)
-/// holds: the new table follows them once the block is joined to it.
-fn prefix_controls(core: &DocumentCore, first: BodyParagraph, prefix: bool) -> Result<usize, EditDocumentError> {
-    if !prefix {
-        return Ok(0);
-    }
-    body_paragraph(core, first).map(|paragraph| paragraph.controls.len()).ok_or(EditDocumentError::EditFailed)
+/// The (only) table in body paragraph `paragraph`, where 문자열을 표로 leaves its new table.
+fn table_in(core: &DocumentCore, paragraph: BodyParagraph) -> Result<TableAddress, EditDocumentError> {
+    let host = body_paragraph(core, paragraph).ok_or(EditDocumentError::EditFailed)?;
+    let control = host.controls.iter().position(|control| matches!(control, Control::Table(_))).ok_or(EditDocumentError::EditFailed)?;
+    Ok(TableAddress { anchor: paragraph, control })
 }
 
 /// Gives the new table at `table` the height its rows take, as Hangul saves it: each row is as
 /// tall as its tallest cell's padding and lines (a box row of two lines made Hangul's 2 × 2 table
-/// 2882 + 1282 tall, 12-14).
-fn fit_table_height(core: &mut DocumentCore, table: TableAddress) -> Result<(), EditDocumentError> {
+/// 2882 + 1282 tall, 12-14). Of a table running over pages Hangul 2024 (12-16) saved the height
+/// of the rows on its first page only: 64100 (50 rows of 1282) for 60 or 120 rows from the top
+/// of an A4 page, 56408 (44 rows) for 60 rows after five lines.
+pub(super) fn fit_table_height(core: &mut DocumentCore, table: TableAddress) -> Result<(), EditDocumentError> {
+    let first_page_rows = first_page_rows(core, table);
     let host = core.document_mut().sections.get_mut(table.anchor.section)
         .and_then(|section| section.paragraphs.get_mut(table.anchor.paragraph)).ok_or(EditDocumentError::EditFailed)?;
     let Some(Control::Table(made)) = host.controls.get_mut(table.control) else { return Err(EditDocumentError::EditFailed) };
-    let mut total = 0_u32;
+    let rows = first_page_rows.filter(|&rows| rows > 0).map_or(made.row_count, |rows| rows.min(made.row_count));
+    let mut heights = Vec::new();
     for row in 0..made.row_count {
         let tallest = made.cells.iter().filter(|cell| cell.row == row).map(|cell| {
             let lines: Vec<_> = cell.paragraphs.iter().flat_map(|paragraph| &paragraph.line_segs).collect();
@@ -510,13 +513,65 @@ fn fit_table_height(core: &mut DocumentCore, table: TableAddress) -> Result<(), 
             let height = i32::from(cell.padding.top) + content + i32::from(cell.padding.bottom);
             u32::try_from(height).unwrap_or(0).max(cell.height)
         }).max().unwrap_or(0);
-        total += tallest;
+        heights.push(tallest);
     }
+    let total: u32 = heights[..usize::from(rows)].iter().sum();
     made.common.height = total;
     if let Some(bytes) = made.raw_ctrl_data.get_mut(16..20) {
         bytes.copy_from_slice(&total.to_le_bytes());
     }
+    // Hangul writes the line of a paragraph holding only such a table 0 wide (12-16, 60×1 표 만들기);
+    // read back with the line as wide as the body, the table was laid out on one page.
+    let split = rows < made.row_count;
+    if split && host.text.is_empty() {
+        for line in &mut host.line_segs {
+            line.segment_width = 0;
+        }
+    }
     Ok(())
+}
+
+/// How many whole rows of the table at `table` the page it starts on holds, as laid out now, or
+/// `None` when it cannot be told. A row that goes on to the next page is not whole.
+fn first_page_rows(core: &mut DocumentCore, table: TableAddress) -> Option<u16> {
+    let row_count = match body_table(core, table) { Some(made) => made.row_count, None => return None };
+    let pages = core.pages_covering_paragraphs(&[(table.anchor.section, table.anchor.paragraph)])?;
+    let rows_on = |core: &DocumentCore, page: u32| -> Option<Vec<u16>> {
+        let tree = core.build_page_render_tree(page).ok()?;
+        let mut fragments = Vec::new();
+        super::table_pagination::collect_direct_table_nodes(&tree.root, table, &mut fragments);
+        let mut rows = Vec::new();
+        for fragment in fragments {
+            collect_cell_rows(fragment, &mut rows);
+        }
+        Some(rows)
+    };
+    let mut pages = pages.into_iter();
+    let (first, page) = loop {
+        let page = pages.next()?;
+        let rows = rows_on(core, page)?;
+        if !rows.is_empty() {
+            break (rows, page);
+        }
+    };
+    let last = *first.iter().max()?;
+    if last + 1 >= row_count {
+        return Some(row_count);
+    }
+    // A row cut at the page's bottom shows again on the next page.
+    let next = if page + 1 < core.page_count() { rows_on(core, page + 1)? } else { Vec::new() };
+    Some(if next.contains(&last) { last } else { last + 1 })
+}
+
+/// The rows of the cells under a table's render node, not those of tables nested in them.
+fn collect_cell_rows(node: &super::RenderNode, rows: &mut Vec<u16>) {
+    for child in &node.children {
+        match &child.node_type {
+            super::RenderNodeType::TableCell(cell) => rows.push(cell.row),
+            super::RenderNodeType::Table(_) => {}
+            _ => collect_cell_rows(child, rows),
+        }
+    }
 }
 
 /// The table attributes Hangul 2024 saves on a table 문자열을 표로 made: numbered as a table,
@@ -534,4 +589,22 @@ fn like_hanguls_text_table(table: &mut Table) {
     if let Some(flags) = table.raw_ctrl_data.get_mut(0..4) {
         flags.copy_from_slice(&attr.to_le_bytes());
     }
+}
+
+/// Gives a table that 표 만들기 left running over pages the height Hangul 2024 saves for it,
+/// that of its rows on the first page (12-16: 64100 for 60 rows from the top of a page), when it
+/// starts at the top of its page and has no cells spanning rows. A table after text keeps the
+/// height of all its rows: read back with its first-page height, the engine leaves a row of
+/// page 1 out (as it does for Hangul's own HWP file).
+pub(super) fn fit_split_table_height(core: &mut DocumentCore, table: TableAddress) -> Result<(), EditDocumentError> {
+    let Some(made) = body_table(core, table) else { return Err(EditDocumentError::EditFailed) };
+    let row_count = made.row_count;
+    if made.cells.iter().any(|cell| cell.row_span != 1) {
+        return Ok(());
+    }
+    let at_top = body_paragraph(core, table.anchor).and_then(|host| host.line_segs.first()).is_some_and(|line| line.vertical_pos == 0);
+    if !at_top || first_page_rows(core, table).is_none_or(|rows| rows == 0 || rows >= row_count) {
+        return Ok(());
+    }
+    fit_table_height(core, table)
 }

@@ -204,6 +204,46 @@ impl EngineDocument {
         Ok(bytes.start)
     }
 
+    /// Typing with the caret on the front side of the 글자 겹치기 at caret byte `at` of a story
+    /// paragraph (Hangul 2024, 12-16: X typed there in 앞⑫뒤 gives 앞X⑫뒤 and the caret stays in
+    /// front of the 글자 겹치기), as one edit. Gives the caret byte, after the typed text.
+    pub(crate) fn type_before_story_char_overlap(
+        &mut self, target: StoryParagraph, at: usize, text: &str,
+    ) -> Result<usize, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange};
+        let (address, story, paragraph) = resolve(&self.core, target)?;
+        let start = paragraph.text.get(..at).ok_or(InvalidRange)?.chars().count();
+        let held = overlaps_at(paragraph, start);
+        if held == 0 || text.is_empty() || text.chars().any(char::is_control) {
+            return Err(InvalidRange);
+        }
+        let expected = {
+            let mut changed = paragraph.text.clone();
+            changed.insert_str(at, text);
+            changed
+        };
+        let end = start + text.chars().count();
+        let Address { section, parent, control: owner, cell, paragraph: row } = address;
+        self.atomic_edit(|core| {
+            match story {
+                Story::Cell => core.insert_text_in_cell_native(section, parent, owner, cell, row, start, text).map(drop),
+                Story::HeaderFooter(header, marker) => core.insert_text_in_header_footer_native(section, header, marker, row, start, text).map(drop),
+                Story::Note => core.insert_text_in_footnote_native(section, parent, owner, row, start, text).map(drop),
+            }.map_err(failed)?;
+            // Those left in front of the typed text go behind it, in their order.
+            for _ in 0..held {
+                let (_, _, paragraph) = resolve(core, target).map_err(failed)?;
+                let Some((index, _, moved)) = overlaps(paragraph).into_iter().find(|&(_, position, _)| position == start) else { break };
+                let moved = moved.clone();
+                core.delete_char_overlap_in_story_native(section, parent, owner, cell, row, index).map_err(failed)?;
+                core.insert_char_overlap_in_story_native(section, parent, owner, cell, row, end, moved).map_err(failed)?;
+            }
+            let (_, _, paragraph) = resolve(core, target).map_err(failed)?;
+            (paragraph.text == expected && overlaps_at(paragraph, end) >= held).then_some(()).ok_or(EditFailed)
+        })?;
+        Ok(at + text.len())
+    }
+
     /// 고치기 (`Some`) or removal (`None`, Backspace right after it) of the 글자 겹치기 right before
     /// the caret byte `at` of a story paragraph, as one edit; the text stays.
     pub(crate) fn change_story_char_overlap(
@@ -406,6 +446,30 @@ mod tests {
             assert_eq!(reopened.cell_paragraph_text(paragraph), Ok("앞x뒤끝"), "{format:?}");
             assert_eq!(reopened.story_char_overlaps(story), document.story_char_overlaps(story), "{format:?}");
         }
+        // Typed on its front side, the text goes in front of it and the caret stays there; the
+        // caret has a side drawn on each edge of it.
+        let after = document.cell_caret_rect(crate::CellTextPosition { paragraph, byte: at }).unwrap();
+        let (before, drawn) = document.char_overlap_caret_sides(after).unwrap();
+        assert!(drawn == after && after.x - before.x > 10.0, "{before:?} {after:?}");
+        assert_eq!(document.type_before_story_char_overlap(story, at, "Y"), Ok(at + 1));
+        assert_eq!(document.cell_paragraph_text(paragraph), Ok("앞Yx뒤끝"));
+        assert_eq!(document.story_char_overlaps(story).into_iter().map(|(byte, _)| byte).collect::<Vec<_>>(), vec![at + 1, end + 1]);
+        assert!(document.type_before_story_char_overlap(story, 0, "Z").is_err());
     }
 
+    #[test]
+    fn text_typed_in_front_of_an_overlap_in_a_header_or_note_stays_in_front() {
+        for bytes in [HWP, HWPX] {
+            let mut document = open_document(bytes).unwrap();
+            for story in [header(&document), note(&document)] {
+                let (at, _) = document.story_char_overlaps(story)[0].clone();
+                let before = text(&document, story);
+                assert_eq!(document.type_before_story_char_overlap(story, at, "가"), Ok(at + "가".len()), "{story:?}");
+                let mut wanted = before.clone();
+                wanted.insert_str(at, "가");
+                assert_eq!(text(&document, story), wanted, "{story:?}");
+                assert_eq!(document.story_char_overlaps(story)[0].0, at + "가".len(), "{story:?}");
+            }
+        }
+    }
 }

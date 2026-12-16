@@ -5,7 +5,8 @@
 //! box's block, in the order of Hangul's 편집 > 글자 바꾸기, and Alt+F9 and Alt+Shift+F9 work in the
 //! box as in the body. Hangul 2024 runs all of them on a block in a 머리말 or a 각주 being edited
 //! (measured 12-16). Except for 한글로 바꾸기 with 漢字(한글), the characters change one for one,
-//! so a header or a note keeps each one's shape when the box applies.
+//! so a header or a note keeps each one's shape when the box applies. The block a box holds when
+//! it applies stays for the 편집 menu's 글자 바꾸기 afterwards (`preview::story_conversion`).
 
 use jueony_editor_native::CharacterConversion;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -13,7 +14,8 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Controls::{EM_CANUNDO, EM_GETSEL, EM_REPLACESEL, EM_SETSEL};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCaretPos, GetWindowTextLengthW, GetWindowTextW, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, SendMessageW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLEAR, WM_COPY, WM_CUT, WM_PASTE, WM_UNDO,
+    IDOK, MF_STRING, PostMessageW, SendMessageW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLEAR, WM_COMMAND, WM_COPY, WM_CUT,
+    WM_PASTE, WM_UNDO,
 };
 use windows::core::PCWSTR;
 
@@ -30,6 +32,24 @@ enum Item {
     Convert(Dialog),
     Hangul,
     Chinese,
+    Overlap,
+}
+
+thread_local! {
+    /// Whether the box being shown may offer 글자 겹치기 (a 머리말/꼬리말 or 각주/미주 box), and the
+    /// block (UTF-16 offsets) it was asked for.
+    static OVERLAP_ENTRY: std::cell::Cell<(bool, Option<(usize, usize)>)> = const { std::cell::Cell::new((false, None)) };
+}
+
+/// Runs `show` (a 머리말/꼬리말 or 각주/미주 box) with 글자 겹치기 in the box's context menu. Hangul 2024
+/// puts 글자 겹치기 in a header or a note being edited (12-16); Jueony's box holds plain text, so
+/// choosing it closes the box with what was typed, and the caller then opens the 글자 겹치기
+/// dialog for the returned block (UTF-16 offsets in the box's text, start before end).
+pub(crate) fn with_overlap_entry<T>(show: impl FnOnce() -> T) -> (T, Option<(usize, usize)>) {
+    let outer = OVERLAP_ENTRY.with(|entry| entry.replace((true, None)));
+    let shown = show();
+    let (_, asked) = OVERLAP_ENTRY.with(|entry| entry.replace(outer));
+    (shown, asked)
 }
 
 /// The block's replacement after `conversion`, or None when no character in it changes. `start`
@@ -93,6 +113,30 @@ fn text(edit: HWND) -> Vec<u16> {
     let read = unsafe { GetWindowTextW(edit, &mut units) }.max(0) as usize;
     units.truncate(read);
     units
+}
+
+thread_local! {
+    /// The text and the block (UTF-16 ends, start first) of the box that applied last.
+    static APPLIED_BLOCK: std::cell::RefCell<Option<(String, (usize, usize))>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Forgets the block of the box that applied last; called as a box opens.
+pub(crate) fn clear_block() {
+    APPLIED_BLOCK.with(|block| block.borrow_mut().take());
+}
+
+/// Keeps the text and block of `edit` as its box applies, so that 편집 > 글자 바꾸기 can work on
+/// that block in the story afterwards (see `preview::story_conversion`).
+pub(crate) fn remember_block(edit: HWND) {
+    let (start, end) = selection(edit);
+    let applied = String::from_utf16(&text(edit)).ok().map(|text| (text, (start.min(end), start.max(end))));
+    APPLIED_BLOCK.with(|block| *block.borrow_mut() = applied);
+}
+
+/// The text and block of the box that applied last (taken once), if a box applied since the
+/// last [`clear_block`].
+pub(crate) fn take_block() -> Option<(String, (usize, usize))> {
+    APPLIED_BLOCK.with(|block| block.borrow_mut().take())
 }
 
 /// Converts the block of `edit` in place (one EDIT undo step) and keeps it selected. False when
@@ -194,6 +238,10 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
     add(Item::Convert(Dialog::Kana), "일어 바꾸기(&J)...", block);
     // 복사하기 has C here, so 간체/번체 바꾸기 takes S.
     add(Item::Chinese, "간체/번체 바꾸기(&S)...\tAlt+Shift+F9", block);
+    if OVERLAP_ENTRY.with(|entry| entry.get().0) {
+        separator();
+        add(Item::Overlap, "글자 겹치기(&O)...", true);
+    }
     // From the keyboard (-1, -1) the menu opens at the caret.
     let (mut x, mut y) = ((position.0 & 0xFFFF) as i16 as i32, ((position.0 >> 16) & 0xFFFF) as i16 as i32);
     if x == -1 && y == -1 {
@@ -214,6 +262,11 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
         Some(Item::Clear) => { unsafe { SendMessageW(edit, WM_CLEAR, None, None) }; }
         Some(Item::SelectAll) => { unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) }; }
         Some(item @ (Item::Convert(_) | Item::Hangul | Item::Chinese)) => run(edit, owner, item),
+        Some(Item::Overlap) => {
+            // The box applies what was typed; the 글자 겹치기 goes in at its block after it closed.
+            OVERLAP_ENTRY.with(|entry| entry.set((true, Some((start.min(end), start.max(end))))));
+            let _ = unsafe { PostMessageW(Some(owner), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0)) };
+        }
         None => {}
     }
     busy.set(false);
@@ -225,6 +278,20 @@ mod tests {
 
     fn units(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
+    }
+
+    /// Only the boxes shown through `with_overlap_entry` offer 글자 겹치기, and each gets back only
+    /// what was asked in it.
+    #[test]
+    fn only_header_and_note_boxes_take_an_overlap_request() {
+        assert!(!OVERLAP_ENTRY.with(|entry| entry.get().0));
+        let (inner, asked) = with_overlap_entry(|| {
+            assert!(OVERLAP_ENTRY.with(|entry| entry.get().0));
+            OVERLAP_ENTRY.with(|entry| entry.set((true, Some((1, 3)))));
+            with_overlap_entry(|| 7)
+        });
+        assert_eq!((inner, asked), ((7, None), Some((1, 3))));
+        assert_eq!(OVERLAP_ENTRY.with(|entry| entry.get()), (false, None));
     }
 
     #[test]

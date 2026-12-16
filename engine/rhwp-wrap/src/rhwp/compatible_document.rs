@@ -215,6 +215,12 @@ mod layout_tests {
             if index == 6 {
                 continue;
             }
+            // Text lowered and raised by half its size: Hangul moves the line down by 500 and the
+            // next one by 500 more; the engine folds both into the row.
+            if index == 20 {
+                assert_eq!(engine, &[(0, 2692, 1766, 1016)]);
+                continue;
+            }
             assert_eq!(engine, hangul, "paragraph {index}");
         }
     }
@@ -304,6 +310,81 @@ mod layout_tests {
         assert_eq!(lines(&document)[0], [(0, 1000, 850, 600)]);
     }
 
+    /// Every body line in order: (vertical position, start, height, baseline, spacing).
+    fn placed_lines(document: &Document) -> Vec<(i32, u32, i32, i32, i32)> {
+        document.inner.core.document().sections[0].paragraphs.iter()
+            .flat_map(|para| para.line_segs.iter().map(|seg| (seg.vertical_pos, seg.text_start, seg.line_height, seg.baseline_distance, seg.line_spacing)))
+            .collect()
+    }
+
+    /// The room over each line of Hangul's: what its vertical position adds to the line before
+    /// (the position itself at the top of a page).
+    fn hangul_room_over(lines: &[(i32, u32, i32, i32, i32)]) -> Vec<i32> {
+        (0..lines.len()).map(|index| match index.checked_sub(1).map(|before| lines[before]) {
+            Some(before) if lines[index].0 >= before.0 => lines[index].0 - before.0 - before.2 - before.4,
+            _ => lines[index].0,
+        }).collect()
+    }
+
+    /// The room over each line of the engine's, which folds raised and lowered text into its rows:
+    /// the row's growth over Hangul's baseline plus the growth of the row before under it.
+    fn engine_room_over(hangul: &[(i32, u32, i32, i32, i32)], engine: &[(i32, u32, i32, i32, i32)]) -> Vec<i32> {
+        let over = |index: usize| engine[index].3 - hangul[index].3;
+        let under = |index: usize| engine[index].2 - hangul[index].2 - over(index);
+        (0..engine.len()).map(|index| match index.checked_sub(1) {
+            Some(before) if hangul[index].0 >= hangul[before].0 => over(index) + under(before),
+            _ => over(index),
+        }).collect()
+    }
+
+    #[test]
+    fn raised_and_lowered_text_widens_its_line_as_in_hangul() {
+        // 12-16: one-line paragraphs between plain lines in 함초롬바탕 10pt under MS 워드 호환:
+        // lowered 20 % → 200 under, raised 20 % → 200 over, ±100 % → 1000, 20pt lowered 30 % →
+        // 600, 50 % 상대 크기 raised 50 % → 500 (the base size counts), a 한글-only offset on
+        // Latin text → 0 and on 한글 → 500, lowered 20 % and 10 % and raised 20 % → 200 each
+        // side, raised 100 % on the second line of three → 1000 at the top of the next page.
+        // Then 10pt in a 20pt line: lowered 50 % → 74 (426 + 500 past 852), raised 50 % and
+        // lowered 20 % → 0; fixed spacing → 0; lowered 50 % on the first of three lines → 500.
+        for (bytes, lines) in [
+            (&include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets.hwpx")[..], 24),
+            (&include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets-mixed.hwpx")[..], 16),
+        ] {
+            let mut document = open_document(bytes).unwrap();
+            let hangul = placed_lines(&document);
+            document.inner.core.relayout_for_compatible_document();
+            let engine = placed_lines(&document);
+            assert_eq!(hangul.len(), lines);
+            assert_eq!(engine.len(), lines);
+            for (hangul, engine) in hangul.iter().zip(&engine) {
+                assert_eq!((engine.1, engine.4), (hangul.1, hangul.4), "start and spacing of {hangul:?}");
+            }
+            assert_eq!(engine_room_over(&hangul, &engine), hangul_room_over(&hangul));
+        }
+        let hangul = placed_lines(&open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets.hwpx")).unwrap());
+        assert_eq!(hangul_room_over(&hangul)[..10], [0, 0, 0, 200, 200, 0, 0, 1000, 1000, 0]);
+        assert_eq!(hangul_room_over(&hangul)[21], 1000, "the second line of three, on the next page");
+        let mixed = placed_lines(&open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets-mixed.hwpx")).unwrap());
+        assert_eq!(hangul_room_over(&mixed)[..10], [0, 0, 0, 74, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn offsets_widen_no_line_outside_the_word_set() {
+        let mut document = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets.hwpx")).unwrap();
+        let plain = |document: &Document| placed_lines(document).iter().all(|line| (line.2, line.3) == (1000, 850) || (line.2, line.3) == (2000, 1700));
+        document.set_compatible_program(CompatibleProgram::Hangul).unwrap();
+        assert!(plain(&document));
+        // The switch alone widens the lines of the font size: 10pt lowered 20 % → 150 + 200 - 150.
+        document.inner.atomic_edit(|core| {
+            CompatibleDocument { target: 2, layout: [1 << 6, 0, 0, 0, 0] }.write_records(&mut core.document_mut().doc_info.extra_records);
+            core.relayout_for_compatible_document();
+            Ok(())
+        }).unwrap();
+        let lines = placed_lines(&document);
+        assert_eq!((lines[2].2, lines[2].3, lines[2].4), (1200, 850, 600));
+        assert_eq!((lines[4].2, lines[4].3), (1200, 1050));
+    }
+
     /// The line starts of each paragraph: Hangul's and the engine's after laying it out again.
     fn starts(bytes: &[u8]) -> (Vec<Vec<u32>>, Vec<Vec<u32>>) {
         let (hangul, engine) = hangul_and_engine(bytes);
@@ -312,13 +393,6 @@ mod layout_tests {
         };
         (starts(hangul), starts(engine))
     }
-
-    /// Paragraphs of the tab fixtures with the section's tab stops (every 4000 HWPUNIT), or with
-    /// their own stops where the section's give the same lines. The others (own left stop past
-    /// the edge, right·center·decimal stops near it) break differently in every target: the
-    /// engine's line breaking counts only the section's stops.
-    const SECTION_STOPS: [usize; 32] =
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 23, 25, 27, 31, 35, 37, 38, 40, 41, 43, 44, 46];
 
     #[test]
     fn a_tab_past_the_right_edge_goes_where_hangul_puts_it() {
@@ -336,10 +410,124 @@ mod layout_tests {
         assert_eq!((&hangul[16][..], &hunmin[16][..]), (&[0, 42][..], &[0, 66][..]));
         // 41 "가" and eight blanks: 훈민정음 keeps all eight on the line.
         assert_eq!((&hangul[10][..], &hunmin[10][..]), (&[0, 47][..], &[0, 49][..]));
-        for index in SECTION_STOPS {
+        // Every paragraph, those with their own stops too (12-17): a left stop past the edge,
+        // right·center·decimal text put against the line end when it does not fit before its stop
+        // (or a tab of no room when it does not fit at all, the text running on to the next line).
+        assert_eq!(hangul[22], [0, 41, 49], "own left stop 45000: the tab alone on a line");
+        assert_eq!(hunmin[22], [0, 49]);
+        assert_eq!(hangul[28], [0, 48], "7 digits wider than the room: no room for the tab");
+        for (index, (engine, hangul)) in engine.iter().zip(&hangul).enumerate() {
+            assert_eq!(engine, hangul, "한글 문서 paragraph {index}");
+        }
+        for (index, (engine, hunmin)) in hunmin_engine.iter().zip(&hunmin).enumerate() {
+            assert_eq!(engine, hunmin, "훈민정음 paragraph {index}");
+        }
+    }
+
+    #[test]
+    fn tab_stops_count_from_the_column_and_text_too_wide_goes_to_the_line_end() {
+        // Saved by Hangul 2024 from one document as a 한글 문서 and as a 훈민정음 호환 문서 (12-17).
+        // 0 title; 1-9 left margins and indents with own and section stops ("가가␉나" with a 10000
+        // margin and a stop at 41000 stays on one line: the stop counts from the column);
+        // 10-18 right·center·decimal text near the line end.
+        let (hangul, engine) = starts(include_bytes!("../../tests/fixtures/hangul-compatible-layout-hunmin-hangul.hwpx"));
+        let (hunmin, hunmin_engine) = starts(include_bytes!("../../tests/fixtures/hangul-compatible-layout-hunmin-hunmin.hwpx"));
+        assert_eq!((hangul.len(), hunmin.len()), (38, 38));
+        assert_eq!(hangul[5], [0], "10000 margin, 가가 and a stop at 41000");
+        assert_eq!(hangul[16], [0, 50], "R42000 \"1␉2\": the second tab starts the next line");
+        assert_eq!(hunmin[16], [0, 58]);
+        assert_eq!(hangul[18], [0, 51], "center text wider than the room: 13 more 가 on the line");
+        for index in 0..19 {
             assert_eq!(engine[index], hangul[index], "한글 문서 paragraph {index}");
             assert_eq!(hunmin_engine[index], hunmin[index], "훈민정음 paragraph {index}");
         }
+    }
+
+    #[test]
+    fn hunmin_blanks_after_the_first_character_do_not_make_a_line_taller() {
+        // Paragraphs 19-27 of the same documents: 30pt blanks and tabs in 10pt text. Hangul keeps
+        // the line's own height in a 훈민정음 문서 (`doNotApplyWhiteSpaceHeight`): the line advances
+        // by 1000 + 600 although the stored height stays 3000. A blank starting the line, or a
+        // line of blanks alone, still counts. Compared: start, text height, baseline, spacing.
+        let text_lines = |document: &Document| -> Vec<Vec<(u32, i32, i32, i32)>> {
+            document.inner.core.document().sections[0].paragraphs.iter()
+                .map(|para| para.line_segs.iter().map(|seg| (seg.text_start, seg.text_height, seg.baseline_distance, seg.line_spacing)).collect())
+                .collect()
+        };
+        for (bytes, target) in [
+            (&include_bytes!("../../tests/fixtures/hangul-compatible-layout-hunmin-hangul.hwpx")[..], "한글 문서"),
+            (&include_bytes!("../../tests/fixtures/hangul-compatible-layout-hunmin-hunmin.hwpx")[..], "훈민정음"),
+        ] {
+            let mut document = open_document(bytes).unwrap();
+            let hangul = text_lines(&document);
+            document.inner.core.relayout_for_compatible_document();
+            let engine = text_lines(&document);
+            for index in 19..28 {
+                assert_eq!(engine[index], hangul[index], "{target} paragraph {index}");
+            }
+            if target == "훈민정음" {
+                assert_eq!(hangul[19], [(0, 1000, 850, 600)], "가 + 30pt blank + 나");
+                assert_eq!(hangul[22], [(0, 3000, 2550, 1800)], "a 30pt blank starting the line");
+            } else {
+                assert_eq!(hangul[19], [(0, 3000, 2550, 1800)]);
+            }
+        }
+    }
+
+    #[test]
+    fn hunmin_lets_a_period_ending_a_justified_line_stand_past_the_edge() {
+        // 43 "가" and "." then 나… (paragraph 28): Hangul justifies the whole first line to the
+        // right edge (51024 HWPUNIT from the paper's left) in a 한글 문서; in a 훈민정음 문서
+        // (`doNotAlignLastPeriod`) the 가 fill the line and the period starts at the edge
+        // (page images at 300 dpi, 12-17: its ink ends 14 px further right). A comma too.
+        let edge = 51024.0 * 96.0 / 7200.0;
+        // The rightmost period and comma of the document (the ones ending a line).
+        let rightmost = |bytes: &[u8], mark: &str| -> f64 {
+            let document = open_document(bytes).unwrap();
+            let total = document.layout(crate::PageRange(0..1)).unwrap().total_pages;
+            let layout = document.layout(crate::PageRange(0..total)).unwrap();
+            layout.pages.iter().flat_map(|page| page.text.iter())
+                .filter(|run| run.text.trim_end().ends_with(mark))
+                .map(|run| run.bounds.x + run.bounds.width)
+                .fold(f64::MIN, f64::max)
+        };
+        for mark in [".", ","] {
+            let hangul = rightmost(include_bytes!("../../tests/fixtures/hangul-compatible-layout-hunmin-hangul.hwpx"), mark);
+            let hunmin = rightmost(include_bytes!("../../tests/fixtures/hangul-compatible-layout-hunmin-hunmin.hwpx"), mark);
+            // Hangul: 14 px at 300 dpi (4.5 DIPs) further right; the period is 320 HWPUNIT.
+            let moved = hunmin - hangul;
+            assert!((3.5..6.0).contains(&moved), "{mark} ends at {hangul} in a 한글 문서 and {hunmin} in 훈민정음 (edge {edge})");
+        }
+    }
+
+    #[test]
+    fn hunmin_keeps_the_line_of_an_empty_paragraph_holding_a_table() {
+        // Paragraph 22 holds only a 자리 차지 table (Hangul's 표 만들기 at the end, 12-17). Hangul
+        // writes its line with no width in a 한글 문서 (taken into the table's band) and with
+        // the full width below the table in a 훈민정음 문서 (`doNotAdjustEmptyAnchorLine`).
+        let width = |document: &Document| document.inner.core.document().sections[0].paragraphs[22].line_segs[0].segment_width;
+        let hangul = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-objects-hangul.hwpx")).unwrap();
+        let hunmin = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-objects-hunmin.hwpx")).unwrap();
+        assert_eq!((width(&hangul), width(&hunmin)), (0, 42520));
+        let mut document = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-objects-hangul.hwpx")).unwrap();
+        // Opened, the line is read as Hangul wrote it; laid out again it is a line of its own
+        // below the table, as in a 훈민정음 문서 (Jueony does so in a 한글 문서 too).
+        assert_eq!(width(&document), 0);
+        document.set_compatible_program(CompatibleProgram::Hunmin).unwrap();
+        assert_eq!(width(&document), 42520);
+    }
+
+    #[test]
+    fn choosing_hunmin_keeps_blank_lines_low() {
+        let mut document = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-hunmin-hangul.hwpx")).unwrap();
+        let height = |document: &Document, index: usize| {
+            let seg = &document.inner.core.document().sections[0].paragraphs[index].line_segs[0];
+            (seg.text_height, seg.line_spacing)
+        };
+        document.set_compatible_program(CompatibleProgram::Hunmin).unwrap();
+        assert_eq!(height(&document, 19), (1000, 600));
+        document.set_compatible_program(CompatibleProgram::Hangul).unwrap();
+        assert_eq!(height(&document, 19), (3000, 1800));
     }
 
     #[test]

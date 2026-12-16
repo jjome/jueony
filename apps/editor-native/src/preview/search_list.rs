@@ -212,13 +212,19 @@ impl Preview {
     /// with the page it is on and whether it stands above the caret.
     pub(crate) fn reference_targets(&self) -> Vec<Vec<crate::cross_reference_dialog::Target>> {
         use crate::cross_reference_dialog::Target;
-        let caret = (self.caret.paragraph.section, self.caret.paragraph.index, self.caret.byte);
+        // In a table cell or a 글상자 the caret stands where its table or box does: what is in
+        // a paragraph before that one is above it.
+        let caret = match (self.cell_focus, self.visible_selected_text_box()) {
+            (Some(cell), _) => (cell.caret.paragraph.table.anchor.section, cell.caret.paragraph.table.anchor.index, 0),
+            (None, Some(owner)) => (owner.anchor.section, owner.anchor.index, 0),
+            (None, None) => (self.caret.paragraph.section, self.caret.paragraph.index, self.caret.byte),
+        };
         let mut all = vec![Vec::new(); crate::cross_reference_dialog::KINDS.len()];
         for item in self.editor.cross_reference_targets(self.version).unwrap_or_default() {
             let at = item.at;
             let Some(list) = all.get_mut(usize::from(item.kind)) else { continue };
             list.push(Target {
-                page: self.editor.caret_rect(self.version, at).map_or(1, |rect| rect.page_index + 1),
+                page: item.page,
                 above: (at.paragraph.section, at.paragraph.index, at.byte) < caret,
                 target: item.target, label: item.label, number: item.number, text: item.text, block: item.block,
             });
@@ -246,6 +252,38 @@ impl Preview {
 
     /// 상호 참조's 넣기 at the caret, which then follows the reference's text.
     pub(crate) fn insert_cross_reference(&mut self, reference: &crate::cross_reference_dialog::Reference) -> Result<(), DocumentError> {
+        use jueony_editor_native::StoryParagraph;
+        let crate::cross_reference_dialog::Reference { kind, content, ref target, ref shown } = *reference;
+        // In a table cell it goes in at the cell's caret, with nothing selected.
+        if let Some(cell) = self.cell_focus {
+            if self.active_cell_view().is_some() || self.merged_cell.is_some() || !self.active_selection().is_ok_and(|range| range.is_none()) {
+                return Err(DocumentError::Unsupported);
+            }
+            let at = CellTextPosition { byte: self.active_byte(), ..cell.caret };
+            let (version, byte) = self.editor.insert_story_cross_reference(
+                self.version, StoryParagraph::Cell(at.paragraph), at.byte, kind, content, target, shown,
+            )?;
+            self.cancel_pending_input();
+            self.publish_cell_caret(version, CellTextPosition { byte, ..at });
+            return Ok(());
+        }
+        // In the selected 글상자 it goes in at the caret the last edit there left, or else at the
+        // end of its last paragraph, as 글자 겹치기 does.
+        if let Some(owner) = self.visible_selected_text_box() {
+            let capture = self.selected_text_box_for_edit()?;
+            let at = self.draft_text_box_range(&capture).filter(|(anchor, focus)| anchor == focus && capture.paragraph == 0)
+                .map_or(capture.original.len(), |(_, focus)| focus);
+            let story = StoryParagraph::TextBox { owner, paragraph: capture.paragraph };
+            let (version, byte) = self.editor.insert_story_cross_reference(capture.version, story, at, kind, content, target, shown)?;
+            self.cancel_pending_input();
+            self.refresh_story_page(version);
+            self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == owner))
+                .map(|page| (version, page.index, owner));
+            if capture.paragraph == 0 {
+                self.remember_draft_text_box(owner, (byte, byte));
+            }
+            return Ok(());
+        }
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);
         }
@@ -793,9 +831,10 @@ impl Preview {
     }
 
     /// Whether 대문자/소문자, 전각/반각 and 일어 바꾸기 have a block to work on: in the body or in
-    /// a table, nested ones included.
+    /// a table, nested ones included, or the block a story box left (see `story_conversion`).
     pub(crate) fn has_character_conversion_block(&self) -> bool {
         self.character_conversion_span().is_some() || self.cell_conversion_span().is_some()
+            || self.story_conversion_block().is_some()
     }
 
     /// 글자 바꾸기 in a table: the text block stays selected over the changed characters, and an
@@ -871,6 +910,9 @@ impl Preview {
     pub(crate) fn convert_selected_characters(&mut self, conversion: jueony_editor_native::CharacterConversion) -> Result<bool, DocumentError> {
         if let Some(span) = self.cell_conversion_span() {
             return self.convert_cell_characters(span, conversion);
+        }
+        if self.character_conversion_span().is_none() && self.story_conversion_block().is_some() {
+            return self.convert_story_block(|text, start, end| crate::edit_box_conversion::converted_selection(text, start, end, conversion));
         }
         let (start, end) = self.character_conversion_span().ok_or(DocumentError::InvalidRange)?;
         let version = self.text_snapshot()?.version;
@@ -2108,12 +2150,50 @@ mod cross_reference_tests {
         assert_eq!(labels[2], ["수식 1 칸수식글", "수식 2 상자수식글", "수식 3 본문수식글"]);
         assert_eq!(labels[4], ["1) 칸미주글", "2) 상자미주글", "3) 본문미주"]);
         assert_eq!(labels[5], ["1.첫 제목", "2.칸제목", "3.상자제목", "가.상자둘째", "4.뒤 제목"]);
+        // The body's picture, equation and endnote stand on page 2, as Hangul lays them out.
+        let pages: Vec<Vec<u32>> = [1, 2, 4].iter().map(|kind| targets[*kind].iter().map(|item| item.page).collect()).collect();
+        assert_eq!(pages, [[1, 1, 2], [1, 1, 2], [1, 1, 2]]);
         let heading = &targets[5][2];
         let reference = crate::cross_reference_dialog::Reference { kind: 5, content: 1, target: heading.target.clone(), shown: heading.number.clone() };
         preview.insert_cross_reference(&reference).unwrap();
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단3."));
         preview.restore_history(false);
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단"));
+    }
+
+    /// With the caret in a table cell the reference goes in at the cell's caret as one undo step
+    /// and the caret follows it there; one whose text is not what its target is now follows it
+    /// at the next refresh, which is an undo step of its own.
+    #[test]
+    fn a_reference_goes_in_at_a_table_cell_s_caret_and_follows_its_target() {
+        use jueony_editor_native::CellTextPosition;
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+        let cell = preview.cell_focus.expect("the caret is in the first cell").caret.paragraph;
+        for unit in "앞".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let targets = preview.reference_targets();
+        let table = targets[0].first().expect("the table is listed").clone();
+        assert_eq!((table.label.as_str(), table.number.as_str()), ("표 1", "1"));
+        let reference = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target.clone(), shown: "1".into() };
+        preview.insert_cross_reference(&reference).unwrap();
+        assert_eq!(preview.cell_focus.expect("the caret stays in the cell").caret, CellTextPosition { paragraph: cell, byte: "앞1".len() });
+        // What it shows is what its target is: nothing to refresh.
+        assert_eq!(preview.editor.refresh_cross_references(preview.version).unwrap().0, preview.version);
+        preview.restore_history(false);
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞"));
+        // Text that is not the table's number: a refresh writes it, as one undo step.
+        let stale = crate::cross_reference_dialog::Reference { shown: "9".into(), ..reference };
+        preview.cell_focus = Some(CellFocus { caret: CellTextPosition { paragraph: cell, byte: "앞".len() }, anchor: None });
+        preview.insert_cross_reference(&stale).unwrap();
+        assert_eq!(preview.cell_focus.expect("the caret stays in the cell").caret.byte, "앞9".len());
+        let before = preview.version;
+        let (version, changes) = preview.editor.refresh_cross_references(before).unwrap();
+        assert_ne!(version, before);
+        assert_eq!(changes.iter().map(|change| (change.1, change.2)).collect::<Vec<_>>(), [(0, 0)], "the body's text stays");
+        assert_eq!(preview.editor.refresh_cross_references(version).unwrap(), (version, Vec::new()), "it shows the number now");
     }
 
     /// 한글 2024 (12-16): a file opens with its references showing what their targets are now

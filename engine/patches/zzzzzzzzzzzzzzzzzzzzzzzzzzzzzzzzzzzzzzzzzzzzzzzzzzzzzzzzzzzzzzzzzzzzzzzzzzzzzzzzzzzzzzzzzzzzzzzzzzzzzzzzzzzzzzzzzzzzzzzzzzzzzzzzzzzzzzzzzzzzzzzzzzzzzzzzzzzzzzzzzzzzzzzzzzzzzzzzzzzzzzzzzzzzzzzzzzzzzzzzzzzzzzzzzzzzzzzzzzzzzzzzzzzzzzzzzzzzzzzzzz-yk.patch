@@ -1,0 +1,149 @@
+diff --git a/src/renderer/typeset/notes/footnotes/body.rs b/src/renderer/typeset/notes/footnotes/body.rs
+--- a/src/renderer/typeset/notes/footnotes/body.rs
++++ b/src/renderer/typeset/notes/footnotes/body.rs
+@@ -5,7 +5,9 @@ use crate::renderer::typeset::notes::footnotes::boundary::{
+     native_hwp5_footnote_fragment_height, native_hwp5_footnote_reset_fragments,
+     native_hwp5_two_line_footnote_fragments, NativeHwp5FootnoteFragmentSplit,
+ };
+-use crate::renderer::typeset::notes::footnotes::measure::composed_footnote_content_height;
++use crate::renderer::typeset::notes::footnotes::measure::{
++    composed_footnote_content_height, composed_footnote_lines, footnote_lines_height,
++};
+ use crate::renderer::typeset::{
+     estimate_footnote_note_height, hwpunit_to_px,
+     native_hwp5_rowbreak_host_precedes_first_fragment, Control, Footnote, FootnoteRef,
+@@ -380,24 +382,77 @@ impl TypesetEngine {
+             // 줄은 그 쪽에 두고 각주만 다음 쪽에 둔다(12-16 실측: 각주 없는 A4 한 쪽의 41번째
+             // 줄에 각주를 달면 1쪽은 41줄 그대로이고 각주는 2쪽 바닥). 저장 줄 위치의 증거가
+             // 없는(새로 조판한) 문단도 같은 식으로, 4px 넘게 모자랄 때만 넘긴다.
+-            let note_overflows_marker_page = !move_to_next_reset_page
++            let trailing_spacing = para
++                .line_segs
++                .last()
++                .map_or(0.0, |line| hwpunit_to_px(line.line_spacing.max(0), self.dpi));
++            let note_lines = composed_footnote_lines(fn_ctrl, self.dpi);
++            let marker_is_last_line = !move_to_next_reset_page
+                 && !hwpx_note_overflows_current_page
+                 && st.col_count == 1
+                 && matches!(
+                     st.current_items.last(),
+                     Some(crate::renderer::pagination::PageItem::FullParagraph { para_index })
+                         if *para_index == para_idx
+-                )
++                );
++            let note_overflows_marker_page = marker_is_last_line
+                 && !st.footnote_fragment_fits_current_page(
+-                    fn_height,
++                    fn_height.max(footnote_lines_height(&note_lines, 0..note_lines.len())),
+                     true,
+                     false,
+-                    -(para
+-                        .line_segs
+-                        .last()
+-                        .map_or(0.0, |line| hwpunit_to_px(line.line_spacing.max(0), self.dpi))
+-                        + 4.0),
++                    -(trailing_spacing + 4.0),
+                 );
++            // 그 줄 아래에 각주의 앞 몇 줄만 들어가면 한글 2024 는 줄과 들어가는 각주 줄을 그
++            // 쪽에 두고 나머지 줄을 다음 쪽 바닥에 이어 놓는다(12-16 실측: A4 한 단의 34·38·40번째
++            // 줄에 열 줄 각주를 달면 1쪽에 9·3·1줄, 2쪽에 나머지가 번호 없이 구분선 아래에 놓이고
++            // 2쪽의 다른 각주는 그 뒤에 온다. 한 문단이 여러 줄로 접힌 각주도 줄 단위로 나눈다).
++            // 한 줄도 들어가지 않으면 전처럼 각주 전체를 다음 쪽에 둔다.
++            let split_line = note_overflows_marker_page
++                .then(|| {
++                    (1..note_lines.len()).rev().find(|&end| {
++                        st.footnote_fragment_fits_current_page(
++                            footnote_lines_height(&note_lines, 0..end),
++                            true,
++                            false,
++                            -trailing_spacing,
++                        )
++                    })
++                })
++                .flatten();
++            if let Some(split_line) = split_line {
++                let prefix = crate::renderer::pagination::FootnoteFragment {
++                    start_line: 0,
++                    end_line: split_line,
++                    draw_separator: true,
++                    draw_number: true,
++                };
++                let suffix = crate::renderer::pagination::FootnoteFragment {
++                    start_line: split_line,
++                    end_line: note_lines.len(),
++                    draw_separator: true,
++                    draw_number: false,
++                };
++                st.record_current_footnote(FootnoteRef {
++                    number: fn_ctrl.number,
++                    source: source.clone(),
++                    fragment: Some(prefix),
++                });
++                st.add_footnote_fragment_height(
++                    footnote_lines_height(&note_lines, 0..split_line),
++                    true,
++                );
++                st.force_new_page();
++                st.record_current_footnote(FootnoteRef {
++                    number: fn_ctrl.number,
++                    source,
++                    fragment: Some(suffix),
++                });
++                st.add_footnote_fragment_height(
++                    footnote_lines_height(&note_lines, split_line..note_lines.len()),
++                    true,
++                );
++                return;
++            }
+             if move_to_next_reset_page
+                 || hwpx_note_overflows_current_page
+                 || note_overflows_marker_page
+diff --git a/src/renderer/typeset/notes/footnotes/measure.rs b/src/renderer/typeset/notes/footnotes/measure.rs
+--- a/src/renderer/typeset/notes/footnotes/measure.rs
++++ b/src/renderer/typeset/notes/footnotes/measure.rs
+@@ -45,6 +45,45 @@ pub(in crate::renderer::typeset) fn composed_footnote_content_height(
+     height
+ }
+ 
++/// 각주의 줄마다 (줄 높이, 뒤 줄간격) — 문단을 이어 센 `layout_footnote_area`의 줄 차례다.
++/// 빈 문단은 400HU 한 줄이다.
++pub(in crate::renderer::typeset) fn composed_footnote_lines(
++    footnote: &Footnote,
++    dpi: f64,
++) -> Vec<(f64, f64)> {
++    let mut lines = Vec::new();
++    for para in &footnote.paragraphs {
++        let composed = crate::renderer::composer::compose_paragraph(para);
++        if composed.lines.is_empty() {
++            lines.push((hwpunit_to_px(400, dpi), 0.0));
++            continue;
++        }
++        for line in &composed.lines {
++            lines.push((
++                hwpunit_to_px(line.line_height, dpi),
++                hwpunit_to_px(line.line_spacing, dpi),
++            ));
++        }
++    }
++    lines
++}
++
++/// `composed_footnote_lines`의 `range` 줄이 차지하는 높이(마지막 줄의 줄간격은 빼고).
++pub(in crate::renderer::typeset) fn footnote_lines_height(
++    lines: &[(f64, f64)],
++    range: std::ops::Range<usize>,
++) -> f64 {
++    let end = range.end.min(lines.len());
++    let start = range.start.min(end);
++    lines[start..end]
++        .iter()
++        .enumerate()
++        .map(|(index, (height, spacing))| {
++            height + if start + index + 1 < end { *spacing } else { 0.0 }
++        })
++        .sum()
++}
++
+ /// 표 셀 fragment queue의 기존 최소 예약값은 400HU다. Body 각주의 exact metric과
+ /// 섞지 않고 queue 경로에서만 이 하한을 유지한다.
+ pub(in crate::renderer::typeset) fn queued_table_footnote_content_height(

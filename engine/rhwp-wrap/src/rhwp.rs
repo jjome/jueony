@@ -40,6 +40,8 @@ mod numbering_preview;
 mod page_break;
 mod column_break;
 mod multi_column_break;
+#[cfg(test)]
+mod column_zones;
 mod plain_character_shape;
 mod notes;
 mod cell_endnote_view;

@@ -578,6 +578,12 @@ impl WindowState {
                 } else if lines == 1 {
                     // Shift+↑/↓ in a cell selects across its paragraphs (12-16).
                     moved = preview.extend_cell_vertical(down);
+                } else if shift {
+                    // Shift+PageUp/PageDown in a cell selects to its start or end (12-17).
+                    moved = preview.extend_cell_to_edge(down);
+                } else {
+                    // PageUp/PageDown in a cell go out of the table into the body (12-16).
+                    moved = preview.page_out_of_cell(down, lines);
                 }
                 if moved.is_none() {
                     moved = preview.move_body_visual_lines(down, shift, lines);

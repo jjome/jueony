@@ -1177,6 +1177,19 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    /// 상호 참조's 넣기 in a table cell's or 글상자's paragraph as one history entry; gives the
+    /// caret byte right after it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_story_cross_reference(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8,
+        content: u8, target: &str, shown: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_story_cross_reference(document, paragraph, byte, kind, content, target, shown))
+    }
+
     /// 한글 2024 (12-16): saving and printing make every 상호 참조 show what its target is now.
     /// The version stays when none changed; otherwise they change as one undo step.
     pub(crate) fn refresh_cross_references(
@@ -1572,6 +1585,37 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// Typing with the body caret in front of the 글자 겹치기 at `at`, as one history entry.
+    pub(crate) fn type_before_char_overlap(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if text.is_empty() || !self.paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let before = document.version();
+        let (version, ()) = self.record_change(document, |engine, document| engine.type_before_char_overlap(document, at, text))?;
+        document.describe_edit(before, vec![crate::TextChange::in_paragraph(
+            DocumentSourceLocation::Body(at.paragraph), at.byte..at.byte, text.len(),
+        )]);
+        Ok(version)
+    }
+
+    /// Typing in front of a story paragraph's 글자 겹치기 as one history entry; gives the caret byte.
+    pub(crate) fn type_before_story_char_overlap(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if text.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_change(document, |engine, document| engine.type_before_story_char_overlap(document, paragraph, at, text))
+    }
+
     /// 덧말 넣기 as one history entry: the selection (if any) becomes the 덧말.
     pub(crate) fn insert_ruby(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby,
@@ -1887,6 +1931,17 @@ impl<E: DocumentEngine> Editing<E> {
             let changed = engine.set_modify_data(document, object, data)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
+    }
+
+    /// Takes the 색인 표시 or 숨은 설명 at `object` away as one history entry.
+    pub(crate) fn delete_marked_control(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: crate::BodyObjectAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_marked_control(document, object))
+            .map(|(version, ())| version)
     }
 
     /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
@@ -3800,15 +3855,23 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(CellEditReceipt { version, caret })
     }
 
-    /// Enter in a cell of text paragraphs: one edit that splits the caret's paragraph.
+    /// Enter in a cell of text paragraphs: one edit that takes away the ordered block from `start`
+    /// to `end` (none when they are the same) and splits the paragraph there, one undo step as in
+    /// Hangul 2024 (12-17). Where the paragraph cannot split, the block still goes.
     pub(crate) fn split_cell_paragraph(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: CellTextPosition,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        start: CellTextPosition, end: CellTextPosition, after_ruby: bool,
     ) -> Result<CellEditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
         let (version, caret) = self.record_optional_change(document, |engine, document| {
-            engine.split_cell_paragraph(document, at).map(|caret| (caret, true))
+            if start == end {
+                return engine.split_cell_paragraph(document, start, after_ruby).map(|caret| (caret, true));
+            }
+            let at = engine.replace_cell_span(document, start, end, "")?;
+            let _ = engine.refresh_formulas_reading(document, start.paragraph);
+            Ok((engine.split_cell_paragraph(document, at, false).unwrap_or(at), true))
         })?;
         Ok(CellEditReceipt { version, caret })
     }

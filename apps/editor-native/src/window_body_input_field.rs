@@ -293,7 +293,7 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 상호 참조를 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),
+            Err(_) => self.set_notice(hwnd, "이 위치에는 상호 참조를 넣을 수 없습니다. 본문 문단이나 표 칸, 글상자에 커서를 놓으세요."),
         }
     }
 
@@ -1065,7 +1065,14 @@ impl WindowState {
             // The comment's own paragraphs take the change: their 글자 모양, 문단 모양 and the
             // tables and objects in them stay (12-15).
             Data::HiddenComment { text, objects } => match crate::story_dialog::edit_hidden_comment(hwnd, text, *objects) {
-                Ok(text) => text.map(|text| Data::HiddenComment { text, objects: *objects }),
+                Ok(Some(crate::story_dialog::HiddenCommentEdit::Change(text))) => Some(Data::HiddenComment { text, objects: *objects }),
+                Ok(None) => None,
+                // 숨은 설명 지우기 (12-17): the comment goes with all it holds, as one undo step.
+                Ok(Some(crate::story_dialog::HiddenCommentEdit::Remove)) => {
+                    self.file_prompt.set(false);
+                    let _ = unsafe { SetFocus(Some(hwnd)) };
+                    return self.delete_marked_control(hwnd, target);
+                }
                 Err(error) => {
                     self.file_prompt.set(false);
                     return self.set_notice(hwnd, match error {
@@ -1128,6 +1135,18 @@ impl WindowState {
         }
     }
 
+    /// Takes the 색인 표시 or 숨은 설명 `target` away as one undo step, the text staying.
+    fn delete_marked_control(&self, hwnd: HWND, target: jueony_editor_native::ModifyTarget) {
+        let result = self.preview.borrow_mut().delete_marked_control(target);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, format!("이 {}은(는) 지울 수 없습니다.", target.kind.label())),
+        }
+    }
+
     /// Whether 고치기 has something to open (편집 > 고치기 is greyed otherwise).
     pub(super) fn can_modify_control(&self, hwnd: HWND) -> bool {
         self.object_properties_command(hwnd).is_some() || self.preview.try_borrow().is_ok_and(|preview| {
@@ -1142,9 +1161,16 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return false;
         }
-        // Backspace right after a 글자 겹치기 takes the control away (Hangul's question for it
-        // was not measured, so none is asked).
-        if back && self.preview.try_borrow().is_ok_and(|preview| preview.char_overlap_to_delete().is_some() || preview.cell_char_overlap_to_delete().is_some()) {
+        // Backspace right after a 글자 겹치기 or Delete right in front of it asks first, as in
+        // Hangul 2024 (12-16: "[글자 겹치기] 를 지울까요?", 지움/취소), and 지움 takes the control away.
+        if self.preview.try_borrow().is_ok_and(|preview| preview.char_overlap_to_delete(back).is_some() || preview.cell_char_overlap_to_delete(back).is_some()) {
+            self.file_prompt.set(true);
+            let yes = ask_delete(hwnd, "글자 겹치기를 지울까요?");
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if !yes {
+                return true;
+            }
             let result = self.preview.borrow_mut().delete_char_overlap_at_caret();
             match result {
                 Ok(()) => {
@@ -1152,6 +1178,20 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                 }
                 Err(_) => self.set_notice(hwnd, "이 글자 겹치기는 지울 수 없습니다."),
+            }
+            return true;
+        }
+        // Delete right before a 색인 표시 or 숨은 설명: Hangul 2024 asks "[색인 표시] 를 지울까요?"
+        // or "[숨은 설명] 을 지울까요?" (지움/취소) and 지움 takes the control, with what a 숨은
+        // 설명 holds, away (12-17).
+        let marked = (!back).then(|| self.preview.try_borrow().ok().and_then(|preview| preview.marked_control_to_delete())).flatten();
+        if let Some(target) = marked {
+            self.file_prompt.set(true);
+            let yes = ask_delete(hwnd, &marked_control_question(target.kind));
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if yes {
+                self.delete_marked_control(hwnd, target);
             }
             return true;
         }
@@ -1329,6 +1369,33 @@ impl WindowState {
                 Some(text) => self.put_body_text(hwnd, &text),
                 None => self.set_notice(hwnd, "이 위치에는 글자 겹치기를 넣을 수 없습니다. 본문 문단에 커서를 놓고 다시 하세요."),
             },
+        }
+    }
+
+    /// 글자 겹치기 asked for from a 머리말/꼬리말 or 각주/미주 box's context menu (Hangul 2024 puts
+    /// one in a header or a note being edited, 12-16): after the box applied `text`, the dialog
+    /// opens for the box's block (`units`, UTF-16 offsets in `text`) and the control goes into the
+    /// story paragraph in place of it, as one undo step.
+    pub(super) fn overlap_story_characters(
+        &self, hwnd: HWND, story: jueony_editor_native::StoryParagraph, text: &str, units: (usize, usize),
+    ) {
+        let byte = |offset: usize| text.char_indices().map(|(index, _)| index).chain([text.len()])
+            .find(|&index| text[..index].encode_utf16().count() == offset);
+        let (Some(start), Some(end)) = (byte(units.0), byte(units.1)) else {
+            return self.set_notice(hwnd, "이 위치에는 글자 겹치기를 넣을 수 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let chosen = crate::overlap_dialog::choose_overlap(hwnd, text[start..end].trim());
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(choice) = chosen else { return };
+        let result = self.preview.borrow_mut().insert_char_overlap_in_story(story, start..end, &choice.chars, choice.shape, choice.size, choice.inside);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 글자 겹치기를 넣을 수 없습니다."),
         }
     }
 
@@ -1679,7 +1746,11 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if self.preview.borrow().character_conversion_span().is_none() {
+        // With no body block, the block a 머리말/꼬리말, 각주/미주 or 글상자 box left (Hangul runs it
+        // on a block in the story being edited).
+        let story = self.preview.borrow().character_conversion_span().is_none()
+            && self.preview.borrow().story_conversion_block().is_some();
+        if !story && self.preview.borrow().character_conversion_span().is_none() {
             return self.set_notice(hwnd, "바꿀 한자를 본문에서 블록으로 먼저 설정하세요.");
         }
         self.file_prompt.set(true);
@@ -1687,7 +1758,11 @@ impl WindowState {
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(traditional) = chosen else { return };
-        let result = self.preview.borrow_mut().convert_selected_chinese(traditional);
+        let result = if story {
+            self.preview.borrow_mut().convert_story_block(|text, start, end| crate::edit_box_conversion::chinese_selection(text, start, end, traditional))
+        } else {
+            self.preview.borrow_mut().convert_selected_chinese(traditional)
+        };
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
@@ -1707,6 +1782,10 @@ impl WindowState {
         }
         let source = self.preview.borrow().hangul_conversion_source();
         let Ok(source) = source else {
+            let story = self.preview.borrow().story_conversion_block();
+            if let Some((_, text, range)) = story {
+                return self.convert_story_to_hangul(hwnd, &text, range);
+            }
             return self.set_notice(hwnd, "한글로 바꿀 한자를 본문에서 블록으로 먼저 설정하세요.");
         };
         // The dialogs run with no borrow of the preview held.
@@ -1727,6 +1806,36 @@ impl WindowState {
             }
             Some(Ok(false)) => self.set_notice(hwnd, "블록에 한글로 바꿀 글자가 없습니다."),
             Some(Err(_)) => self.set_notice(hwnd, "이 블록의 한자는 바꿀 수 없습니다. 본문에서 다시 블록을 설정하세요."),
+        }
+    }
+
+    /// 한글로 바꾸기 on the block a 머리말/꼬리말, 각주/미주 or 글상자 box left: `text` is the story's
+    /// text and `range` the block's ends in it (UTF-8 bytes). One undo step, as in Hangul.
+    fn convert_story_to_hangul(&self, hwnd: HWND, text: &str, range: (usize, usize)) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let offset = |byte: usize| text.get(..byte).map(|prefix| prefix.encode_utf16().count());
+        let (Some(anchor), Some(focus)) = (offset(range.0), offset(range.1)) else { return };
+        let (start, end) = (anchor.min(focus), anchor.max(focus));
+        // The dialogs run with no borrow of the preview held.
+        self.file_prompt.set(true);
+        let planned = crate::hangul_conversion_dialog::choose_options(hwnd).map(|options| {
+            let mut choose = |hanja: char, readings: &[char]| crate::hangul_conversion_dialog::choose_reading(hwnd, hanja, readings);
+            crate::edit_box_conversion::hangul_selection(&units, start, end, options, &mut choose)
+        });
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(planned) = planned else { return };
+        let result = self.preview.borrow_mut().convert_story_block(|current, from, to| {
+            (current == units.as_slice() && (from, to) == (start, end)).then_some(planned).flatten()
+        });
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, "블록의 한자를 한글로 바꿨습니다.");
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, "블록에 한글로 바꿀 글자가 없습니다."),
+            Err(_) => self.set_notice(hwnd, "이 블록의 한자는 바꿀 수 없습니다. 다시 블록을 설정하세요."),
         }
     }
 
@@ -1880,6 +1989,14 @@ fn remember_contents(choice: crate::contents_dialog::Choice, entries: &[(u8, Str
     LAST_CONTENTS.with(|last| *last.borrow_mut() = Some((choice, lines)));
 }
 
+/// Jueony's question before Delete takes a 색인 표시 or a 숨은 설명 (Hangul 2024: "[색인 표시] 를
+/// 지울까요?", "[숨은 설명] 을 지울까요?").
+fn marked_control_question(kind: jueony_editor_native::ModifyKind) -> String {
+    let what = kind.label();
+    let ending = if kind == jueony_editor_native::ModifyKind::HiddenComment { "과 그 내용을" } else { "를" };
+    format!("{what}{ending} 지울까요?")
+}
+
 /// Jueony's question before Backspace or Delete takes a 덧말 or a 차례 표식: 예 removes it.
 #[cfg(not(test))]
 fn ask_delete(owner: HWND, question: &str) -> bool {
@@ -1892,4 +2009,17 @@ fn ask_delete(owner: HWND, question: &str) -> bool {
 fn ask_delete(_owner: HWND, _question: &str) -> bool {
     // Tests never show a message box; the answer is 아니요.
     false
+}
+
+#[cfg(test)]
+mod marked_control_tests {
+    use jueony_editor_native::ModifyKind;
+
+    /// The question before Delete takes a 색인 표시 or a 숨은 설명 names it; the 숨은 설명's says its
+    /// content goes too, as Hangul's 지움 takes it (12-17).
+    #[test]
+    fn delete_asks_about_the_index_mark_or_the_hidden_comment_by_name() {
+        assert_eq!(super::marked_control_question(ModifyKind::IndexMark), "색인 표시를 지울까요?");
+        assert_eq!(super::marked_control_question(ModifyKind::HiddenComment), "숨은 설명과 그 내용을 지울까요?");
+    }
 }

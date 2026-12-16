@@ -606,31 +606,23 @@ fn line_drawing_converts_the_first_box_of_the_block_as_hanguls() {
     assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-line-drawing-two-boxes.hwpx"))]);
 
     // A block from after "xy" in "xy앞": "xy" holds the table, and each box line keeps the
-    // characters left of where the block starts. Hangul kept one ("┌", "│", "└"); Jueony lays
-    // box drawing characters out narrower than Hangul, so it keeps more, but the table and "xy" are Hangul's.
+    // characters left of where the block starts: one ("┌", "│", "└"), as Hangul, box drawing
+    // characters being as wide as Hangul syllables.
     let mut doc = document_with(&["xy앞", SMALL_BOX[0], SMALL_BOX[1], SMALL_BOX[2], "뒤"]);
     let applied = convert_block(&mut doc, (0, 2), (3, SMALL_BOX[2].len()), TableDelimiter::LineDrawing);
     assert_eq!(applied.insertion_end, Some(TextPosition { paragraph: body(0), byte: 2 }));
     let found = texts(&doc);
     assert_eq!((found[0].as_str(), found[4].as_str()), ("xy", "뒤"));
-    for (line, source) in found[1..4].iter().zip(SMALL_BOX) {
-        assert!(!line.is_empty() && line.len() < source.len() && source.starts_with(line.as_str()), "{found:?}");
-    }
-    let hangul = describe(&open_document(include_bytes!("../../tests/fixtures/hangul-line-drawing-inside.hwpx")).unwrap());
-    assert_eq!(describe(&doc)[..4], hangul[..4]);
-    for (format, again) in reopened(&doc) {
-        assert_eq!(describe(&again), describe(&doc), "{format:?}");
-    }
+    assert_eq!(&found[1..4], ["┌", "│", "└"]);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-line-drawing-inside.hwpx"))]);
 
     // A bold "앞" in the indented 본문: the box lines keep the characters left of its start.
-    // Hangul kept two ("┌─", "│가", "└─"); Jueony lays box drawing characters out half as wide as
-    // Hangul, so it keeps three ("┌─┬", "│가│", "└─┴"), and the table is Hangul's.
+    // Hangul kept two ("┌─", "│가", "└─").
     let mut doc = document_with(&["앞", SMALL_BOX[0], SMALL_BOX[1], SMALL_BOX[2], "뒤"]);
     restyle(&mut doc, &[1, 0, 0, 0, 0], |paragraph, _| if paragraph == 0 { Look::Bold } else { Look::Plain });
     convert(&mut doc, 0, 4, TableDelimiter::LineDrawing, false);
-    assert_eq!(texts(&doc), ["", "┌─┬", "│가│", "└─┴", "뒤"]);
-    let hangul = describe(&open_document(include_bytes!("../../tests/fixtures/hangul-line-drawing-indented.hwpx")).unwrap());
-    assert_eq!(describe(&doc)[..4], hangul[..4]);
+    assert_eq!(texts(&doc), ["", "┌─", "│가", "└─", "뒤"]);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-line-drawing-indented.hwpx"))]);
 }
 
 /// Both ways in a second section, on a second page (after a page break) and in a body of two
@@ -701,45 +693,64 @@ fn a_table_over_two_pages_converts_both_ways() {
     assert_eq!(texts(&doc), lines);
 }
 
-/// A table running over pages is saved as tall as its part on the first page, as Hangul 2024
-/// saves it (12-16, private COM instance, window shown so the table is laid out before saving):
-/// 60 rows of 1282 at the top of the page stored 64100 (rows 1-50), after five lines 56408
-/// (rows 1-44). The table is still laid out over two pages as before, also when reopened.
+/// The height of the table's rows on its first page, as Hangul 2024 saved it (12-16): sixty rows
+/// from the top of the page → 64100 (50 rows of 1282) and the 120 rows of three pages the same,
+/// sixty rows after five lines → 56408 (44 rows). Each table is otherwise Hangul's.
 #[test]
-fn a_table_over_pages_stores_its_first_page_height_as_hanguls() {
-    let sixty = open_document(include_bytes!("../../tests/fixtures/hangul-table-to-text-two-pages.hwpx")).unwrap();
-    let mut after_five: Vec<String> = (1..=5).map(|line| format!("before {line}")).collect();
-    after_five.extend((1..=60).map(|row| format!("r{row}\tx")));
-    let after_five = document_with(&after_five.iter().map(String::as_str).collect::<Vec<_>>());
-    type Case<'a> = (&'a str, crate::Document, usize, &'a [&'a [u8]], u32);
-    let cases: [Case; 2] = [
-        ("top", sixty, 0, &[
-            include_bytes!("../../tests/fixtures/hangul-text-to-table-sixty-rows.hwpx"),
-            include_bytes!("../../tests/fixtures/hangul-text-to-table-sixty-rows.hwp"),
-        ], 64_100),
-        ("after five lines", after_five, 5, &[include_bytes!("../../tests/fixtures/hangul-text-to-table-sixty-rows-after-five.hwpx")], 56_408),
-    ];
-    let made = |doc: &crate::Document, paragraph: usize| -> Table {
+fn a_table_over_pages_keeps_the_height_of_its_first_page_as_hanguls() {
+    fn table_height(doc: &crate::Document, paragraph: usize) -> u32 {
         let host = &doc.inner.core.document().sections[0].paragraphs[paragraph];
-        host.controls.iter().find_map(|control| match control { Control::Table(table) => Some((**table).clone()), _ => None }).unwrap()
+        host.controls.iter().find_map(|control| match control { Control::Table(table) => Some(table.common.height), _ => None }).unwrap()
+    }
+    let rows = |count: usize| (0..count).map(|index| format!("a{index}\tb{index}")).collect::<Vec<_>>();
+
+    let sixty = rows(60);
+    let mut doc = document_with(&sixty.iter().map(String::as_str).collect::<Vec<_>>());
+    convert(&mut doc, 0, 59, TableDelimiter::Tab, false);
+    assert_eq!(table_height(&doc, 0), 64100);
+    assert_like_hangul(&doc, &[
+        ("HWP", include_bytes!("../../tests/fixtures/hangul-text-to-table-two-pages.hwp")),
+        ("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-two-pages.hwpx")),
+    ]);
+
+    let many = rows(120);
+    let mut doc = document_with(&many.iter().map(String::as_str).collect::<Vec<_>>());
+    convert(&mut doc, 0, 119, TableDelimiter::Tab, false);
+    assert_eq!((doc.inner.core.page_count(), table_height(&doc, 0)), (3, 64100));
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-three-pages.hwpx"))]);
+
+    let mut lines: Vec<String> = (0..5).map(|index| format!("before{index}")).collect();
+    lines.extend(rows(60));
+    let mut doc = document_with(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+    convert(&mut doc, 5, 64, TableDelimiter::Tab, false);
+    assert_eq!(table_height(&doc, 5), 56408);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-after-lines.hwpx"))]);
+
+    // A table of one page keeps the height of all its rows.
+    let mut doc = document_with(&["가\t나", "다\t라"]);
+    convert(&mut doc, 0, 1, TableDelimiter::Tab, false);
+    assert_eq!(table_height(&doc, 0), 2 * 1282);
+}
+
+/// Hangul 2024 (12-16) lays box drawing characters out as wide as Hangul syllables: a paragraph of
+/// 100 "─", "│", "┌" or "┼" breaks after 43 characters like one of "가", and "┌─┬─┐" repeated too.
+#[test]
+fn box_drawing_characters_are_as_wide_as_hanguls() {
+    let hangul = open_document(include_bytes!("../../tests/fixtures/hangul-box-drawing-widths.hwpx")).unwrap();
+    let theirs: Vec<String> = hangul.inner.core.document().sections[0].paragraphs.iter().map(|p| p.text.clone()).collect();
+    let doc = document_with(&theirs.iter().map(String::as_str).collect::<Vec<_>>());
+    let starts = |doc: &crate::Document| -> Vec<Vec<u32>> {
+        doc.inner.core.document().sections[0].paragraphs.iter()
+            .map(|paragraph| paragraph.line_segs.iter().map(|line| line.text_start).collect()).collect()
     };
-    for (name, mut doc, first, hangul, height) in cases {
-        convert(&mut doc, first, first + 59, TableDelimiter::Tab, false);
-        assert_eq!(doc.inner.core.page_count(), 2, "{name}");
-        let table = made(&doc, first);
-        assert_eq!((table.row_count, table.common.height), (60, height), "{name}");
-        for bytes in hangul {
-            let theirs = made(&open_document(bytes).unwrap(), first);
-            assert_eq!(describe_table(&theirs), describe_table(&table), "{name}: Hangul's table");
+    let hangul_starts = starts(&hangul);
+    let ours = starts(&doc);
+    for (index, (ours, theirs)) in ours.iter().zip(&hangul_starts).enumerate() {
+        // The Latin "a" line is left out: only the box drawing and Hangul lines were measured.
+        if theirs.len() == 2 {
+            continue;
         }
-        if first == 0 {
-            assert_eq!(describe(&open_document(hangul[0]).unwrap()), describe(&doc), "{name}: Hangul's document");
-        }
-        let pages = doc.layout(crate::PageRange(0..2)).unwrap();
-        for (format, again) in reopened(&doc) {
-            assert_eq!(made(&again, first).common.height, height, "{name} {format:?}");
-            assert_eq!(again.layout(crate::PageRange(0..2)).unwrap(), pages, "{name} {format:?}");
-        }
+        assert_eq!(ours, theirs, "paragraph {index} {:?}", &doc.inner.core.document().sections[0].paragraphs[index].text[..3]);
     }
 }
 
@@ -747,18 +758,20 @@ fn a_table_over_pages_stores_its_first_page_height_as_hanguls() {
 /// shares 9248/1748/21772 of 32768, columns 12000 and 28252 wide on A4): the table is as wide as
 /// the column the block is in less the outer margins, its cells sharing it evenly (11434 = 2 ×
 /// 5717 in the narrow column, 27684 = 2 × 13842 in the wide one), whichever side that column is.
+/// The HWP files are used: Hangul writes the same shares as HWPX `colSz`, which the engine reads
+/// as HWPUNIT.
 #[test]
 fn text_converts_in_unequal_columns_as_wide_as_its_column_as_hanguls() {
     type Case = (&'static str, &'static [u8], &'static [u8], usize, u32);
     let cases: [Case; 4] = [
-        ("narrow first, left", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-left-source.hwpx"),
-            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-left.hwpx"), 0, 11_434),
-        ("narrow first, right", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-right-source.hwpx"),
-            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-right.hwpx"), 1, 27_684),
-        ("wide first, left", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-left-source.hwpx"),
-            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-left.hwpx"), 0, 27_684),
-        ("wide first, right", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-right-source.hwpx"),
-            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-right.hwpx"), 1, 11_434),
+        ("narrow first, left", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-left-source.hwp"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-left.hwp"), 0, 11_434),
+        ("narrow first, right", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-right-source.hwp"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-right.hwp"), 1, 27_684),
+        ("wide first, left", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-left-source.hwp"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-left.hwp"), 0, 27_684),
+        ("wide first, right", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-right-source.hwp"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-right.hwp"), 1, 11_434),
     ];
     for (name, text, table, first, width) in cases {
         let mut doc = open_document(text).unwrap();

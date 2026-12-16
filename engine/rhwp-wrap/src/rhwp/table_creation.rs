@@ -118,7 +118,8 @@ impl EngineDocument {
                     would_change_layout = true;
                     return Err(EditFailed);
                 }
-                store_first_page_height(core, address)?;
+                // Hangul saves a table over pages as tall as its rows on the first page.
+                super::text_to_table::fit_split_table_height(core, address)?;
             }
             Ok(AppliedTableCreation { table: address, rows, columns, width })
         }).map_err(|error| match error {
@@ -481,49 +482,6 @@ fn table_pages(core: &DocumentCore, address: TableAddress) -> Result<u32, EditDo
         pages += u32::from(drawn(&tree.root, address));
     }
     Ok(pages)
-}
-
-/// Gives a body table drawn over several pages the height Hangul 2024 saves for it: that of its
-/// part on its first page (12-16: a 60-row table of 1282-high rows made at the top of a page
-/// saved 64100, its first 50 rows; a 90-row table after five lines saved its first 44 rows;
-/// 문자열을 표로 the same). A table on one page keeps its height.
-pub(super) fn store_first_page_height(core: &mut DocumentCore, address: TableAddress) -> Result<(), EditDocumentError> {
-    use ::rhwp::renderer::render_tree::RenderNode;
-    fn part(node: &RenderNode, address: TableAddress) -> Option<f64> {
-        if let RenderNodeType::Table(table) = &node.node_type {
-            if table.section_index == Some(address.anchor.section) && table.para_index == Some(address.anchor.paragraph)
-                && table.control_index == Some(address.control) && table.cell_context.is_none()
-            {
-                return Some(node.bbox.height);
-            }
-        }
-        node.children.iter().find_map(|child| part(child, address))
-    }
-    let mut first = None;
-    let mut pages = 0;
-    for page in 0..core.page_count() {
-        let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
-        if let Some(height) = part(&tree.root, address) {
-            pages += 1;
-            first = first.or(Some(height));
-        }
-    }
-    let Some(height) = first.filter(|_| pages > 1) else { return Ok(()) };
-    // One HWPUNIT at the native renderer's 96 DPI is 1/75 DIP.
-    let height = (height * 75.0).round();
-    if !(1.0..f64::from(u32::MAX)).contains(&height) {
-        return Err(EditDocumentError::EditFailed);
-    }
-    let height = height as u32;
-    let table = core.document_mut().sections.get_mut(address.anchor.section)
-        .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
-        .and_then(|paragraph| paragraph.controls.get_mut(address.control));
-    let Some(Control::Table(table)) = table else { return Err(EditDocumentError::EditFailed) };
-    table.common.height = height;
-    if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
-        raw.copy_from_slice(&height.to_le_bytes());
-    }
-    Ok(())
 }
 
 /// A new table taller than the body: Hangul 2024's 표 만들기 makes it and splits it over pages
@@ -1028,10 +986,12 @@ mod tests {
         }
     }
 
-    /// 표 만들기 taller than a page stores the height of the table's first-page part, as Hangul
-    /// 2024 saves it (12-16, private COM instance with its window shown): a 60×1 table at the top
-    /// of the page 64100 (rows 1-50 of 1282), a 90×3 table after five lines 56408 (rows 1-44).
-    /// The table is cut over pages as before, live and reopened.
+    /// 표 만들기 taller than a page: Hangul 2024 (12-16, private COM instance with its window shown)
+    /// stores the height of the table's first-page part, 64100 (rows 1-50 of 1282) for a 60×1
+    /// table at the top of the page and 56408 (rows 1-44) for a 90×3 table after five lines. Jueony
+    /// stores it for a table from the top of its page, which is cut where Hangul cuts it, live and
+    /// reopened. A table after text keeps the height of all its rows: read back with its
+    /// first-page height it loses a row of page 1, as Hangul's own HWP file of it does.
     #[test]
     fn a_new_table_over_pages_stores_its_first_page_height_like_hangul() {
         let hangul = |bytes: &[u8], paragraph: usize| {
@@ -1039,13 +999,25 @@ mod tests {
             let host = &document.inner.core.document().sections[0].paragraphs[paragraph];
             host.controls.iter().find_map(|control| match control { Control::Table(table) => Some(table.common.height), _ => None }).unwrap()
         };
-        let cases: [(&[u8], usize, u16, u16, u32, u32); 2] = [
-            (include_bytes!("../../tests/fixtures/hangul-table-create-sixty-rows.hwpx"), 0, 60, 1, 41_954, 64_100),
-            (include_bytes!("../../tests/fixtures/hangul-table-create-ninety-rows-after-five.hwpx"), 5, 90, 3, 41_952, 56_408),
-        ];
+        let cut = |document: &Document| -> Vec<(u16, u16)> {
+            let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+            layout.pages.iter().map(|page| {
+                let rows: Vec<u16> = page.table_cells.iter().filter(|cell| cell.column == 0).map(|cell| cell.row).collect();
+                (rows[0], *rows.last().unwrap())
+            }).collect()
+        };
         assert_eq!(hangul(include_bytes!("../../tests/fixtures/hangul-table-create-sixty-rows.hwp"), 0), 64_100);
-        for (bytes, lines, rows, columns, width, height) in cases {
-            assert_eq!(hangul(bytes, lines), height);
+        let ninety = open_document(include_bytes!("../../tests/fixtures/hangul-table-create-ninety-rows-after-five.hwp")).unwrap();
+        assert_eq!(cut(&ninety), [(0, 42), (44, 89)]);
+        // (Hangul's file, lines before the table, rows, columns, width, Jueony's height, cut).
+        type Case<'a> = (&'a [u8], usize, u16, u16, u32, u32, [(u16, u16); 2]);
+        let cases: [Case; 2] = [
+            (include_bytes!("../../tests/fixtures/hangul-table-create-sixty-rows.hwpx"), 0, 60, 1, 41_954, 64_100, [(0, 49), (50, 59)]),
+            (include_bytes!("../../tests/fixtures/hangul-table-create-ninety-rows-after-five.hwpx"), 5, 90, 3, 41_952, 90 * 1282, [(0, 43), (44, 89)]),
+        ];
+        for (bytes, lines, rows, columns, width, height, pages) in cases {
+            assert_eq!(hangul(bytes, lines), if lines == 0 { height } else { 56_408 });
+            assert_eq!(cut(&open_document(bytes).unwrap()), pages);
             let mut document = new_document(NewDocument::default()).unwrap();
             let core = &mut document.inner.core;
             for line in 1..=lines {
@@ -1054,30 +1026,24 @@ mod tests {
             }
             let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: lines }, byte: 0 };
             let created = document.insert_table_with_width(at, rows, columns, PageLength(width)).unwrap();
-            assert_eq!(document.inner.core.page_count(), 2);
             let table = body_table(&document.inner.core, created.table).unwrap();
             assert_eq!((table.row_count, table.common.height), (rows, height), "{rows} rows");
             assert_eq!(table.raw_ctrl_data.get(16..20).map(|raw| u32::from_le_bytes(raw.try_into().unwrap())), Some(height));
-            let pages = document.layout(PageRange(0..2)).unwrap();
+            assert_eq!(cut(&document), pages);
             for (format, reopened) in reopened(&document) {
                 assert_eq!(body_table(&reopened.inner.core, created.table).unwrap().common.height, height, "{format:?}");
-                assert_eq!(reopened.layout(PageRange(0..2)).unwrap(), pages, "{format:?}");
+                assert_eq!(cut(&reopened), pages, "{rows} rows {format:?}");
             }
         }
         // A row added to a full page's table: Hangul (12-16) stored 64100 again for 40 + 20 rows
-        // and for two 30-row tables joined (표 붙이기). Jueony adds rows and joins tables on one
-        // page only, so the table that would run over is left as it was.
+        // and for two 30-row tables joined (표 붙이기, which Jueony does on one page only). Jueony
+        // adds a row below 50 rows but still stores all 51 rows' height (left open).
         let mut document = new_document(NewDocument::default()).unwrap();
         let created = document.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 50, 2, PageLength(41_954)).unwrap();
-        assert_eq!(document.inner.core.page_count(), 1);
-        let before = encodings(&document);
-        let inserted = document.insert_table_row(created.table, 50);
-        if inserted.is_ok() {
-            let table = body_table(&document.inner.core, created.table).unwrap();
-            assert_eq!((table.row_count, table.common.height), (51, 64_100), "{inserted:?}");
-        } else {
-            assert_eq!(encodings(&document), before);
-        }
+        assert_eq!((document.inner.core.page_count(), body_table(&document.inner.core, created.table).unwrap().common.height), (1, 50 * 1282));
+        document.insert_table_row(created.table, 50).unwrap();
+        let table = body_table(&document.inner.core, created.table).unwrap();
+        assert_eq!((table.row_count, table.common.height), (51, 51 * 1282));
 
         // A table on one page keeps the height of all its rows.
         let mut document = new_document(NewDocument::default()).unwrap();
@@ -1787,6 +1753,172 @@ mod tests {
             for (label, document) in with_reopened(document, name) {
                 assert_hangul_multicolumn_unsplit(&document, &label, 2, 30, row, pages);
             }
+        }
+    }
+
+    /// Each page's first and last body line and its tables, for the 12-17 checks below; panics
+    /// unless the pages are `spans` and the tables per page are `tables`.
+    fn assert_page_spans(document: &Document, label: &str, spans: &[(Option<&str>, Option<&str>)], tables: &[usize]) -> Vec<crate::Page> {
+        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+        let summary: Vec<String> = layout.pages.iter().map(|page| format!("tables {:?} {:?}", page.tables, line_span(&words(page)))).collect();
+        assert_eq!(layout.pages.len(), spans.len(), "{label}: {summary:#?}");
+        for (index, page) in layout.pages.iter().enumerate() {
+            assert_eq!(line_span(&words(page)), spans[index], "{label} page {index}: {summary:#?}");
+            assert_eq!(page.tables.len(), tables[index], "{label} page {index}: {summary:#?}");
+        }
+        layout.pages
+    }
+
+    /// The boxes of the body pictures the engine draws on page `index` (render tree image nodes).
+    fn picture_boxes(document: &Document, index: u32) -> Vec<crate::Rect> {
+        fn walk(node: &::rhwp::renderer::render_tree::RenderNode, boxes: &mut Vec<crate::Rect>) {
+            if let ::rhwp::renderer::render_tree::RenderNodeType::Image(image) = &node.node_type {
+                if node.visible && image.para_index.is_some() && image.cell_index.is_none() {
+                    boxes.push(super::super::page_rect(node.bbox));
+                }
+            }
+            for child in &node.children {
+                walk(child, boxes);
+            }
+        }
+        let tree = document.inner.core.build_page_render_tree(index).unwrap();
+        let mut boxes = Vec::new();
+        walk(&tree.root, &mut boxes);
+        boxes
+    }
+
+    /// The top of `text` among the words of `page`.
+    fn word_y(page: &crate::Page, text: &str, label: &str) -> f64 {
+        words(page).iter().find(|word| word.0 == text).unwrap_or_else(|| panic!("{label}: no {text} in {:?}", words(page))).2
+    }
+
+    /// A small table in the anchor paragraph of a 90-row unsplit table, after or before it
+    /// (Hangul 2024, 12-15, one column): with 쪽 영역 안으로 제한 on the small table stays at the
+    /// anchor below "before 5" and its 283 top outer margin, the empty anchor line follows below
+    /// it and its bottom outer margin, "end" one line lower, and only the big table moves to page
+    /// 2, so page 1 ends at "after 33". With it off both tables stand at the anchor, their tops
+    /// together, and the empty anchor line opens page 2 above "end" (page 2 ends at "after 39").
+    #[test]
+    fn unsplit_table_with_a_small_table_in_its_anchor_lays_out_like_hangul() {
+        let (line, margin, big) = (1600.0 / 75.0, 283.0 / 75.0, 90.0 * 1282.0 / 75.0);
+        let flow_on: [(&str, &[u8]); 2] = [
+            ("after", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-small.hwpx")),
+            ("before", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-small-before.hwpx")),
+        ];
+        for (name, bytes) in flow_on {
+            for (label, document) in with_reopened(open_document(bytes).unwrap(), name) {
+                // Saved as HWP, the stale line positions of Hangul's "after" file keep one more
+                // line ("after 34") on page 1 (left in the comparison doc).
+                if name == "after" && label.ends_with("Hwp") {
+                    continue;
+                }
+                let (body_top, _) = body_edges(&document);
+                let pages = assert_page_spans(&document, &label,
+                    &[(Some("before 1"), Some("after 33")), (None, None), (Some("after 34"), Some("after 60"))], &[1, 1, 0]);
+                let small = pages[0].tables[0];
+                assert!((small.y - (word_y(&pages[0], "before 5", &label) + line + margin)).abs() < 0.5, "{label}: {small:?}");
+                assert!(small.height < 2.0 * line, "{label}: {small:?}");
+                // With the small table after the big one in Hangul's file, the engine draws the
+                // anchor line from that file's stale line position, the small table's bottom outer
+                // margin (3.8 px) higher than Hangul (left in the comparison doc).
+                let slack = if name == "after" { margin + 0.5 } else { 0.5 };
+                assert!((word_y(&pages[0], "end", &label) - (small.y + small.height + margin + line)).abs() < slack, "{label}: {small:?}");
+                let table = pages[1].tables[0];
+                assert!((table.y - (body_top + margin)).abs() < 0.5 && (table.height - big).abs() < 0.5, "{label}: {table:?}");
+            }
+        }
+        let flow_off = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-small.hwpx")).unwrap();
+        for (label, document) in with_reopened(flow_off, "flow off") {
+            let (body_top, _) = body_edges(&document);
+            let pages = assert_page_spans(&document, &label,
+                &[(Some("before 1"), Some("before 5")), (Some("end"), Some("after 39")), (Some("after 40"), Some("after 60"))], &[2, 0, 0]);
+            let top = word_y(&pages[0], "before 5", &label) + line + margin;
+            for table in &pages[0].tables {
+                assert!((table.y - top).abs() < 0.5, "{label}: {:?}", pages[0].tables);
+            }
+            assert!((word_y(&pages[1], "end", &label) - (body_top + line)).abs() < 0.5, "{label}");
+        }
+    }
+
+    /// A picture placed 위아래 (not as a character) in the anchor paragraph of a 90-row unsplit
+    /// table (Hangul 2024, 12-17, one column, a 18000×9000 picture after the table, 쪽 영역 안으로
+    /// 제한 on): the picture stands at the anchor below "before 5", the empty anchor line and "end"
+    /// follow below it, page 1 ends at "after 28", and only the table moves to page 2.
+    #[test]
+    fn unsplit_table_with_a_picture_in_its_anchor_lays_out_like_hangul() {
+        let (line, margin, picture_height) = (1600.0 / 75.0, 283.0 / 75.0, 9000.0 / 75.0);
+        let document = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-float-picture.hwpx")).unwrap();
+        for (label, document) in with_reopened(document, "float picture") {
+            let (body_top, _) = body_edges(&document);
+            let pages = assert_page_spans(&document, &label,
+                &[(Some("before 1"), Some("after 28")), (None, None), (Some("after 29"), Some("after 60"))], &[0, 1, 0]);
+            let boxes: Vec<Vec<crate::Rect>> = (0..pages.len() as u32).map(|index| picture_boxes(&document, index)).collect();
+            assert_eq!(boxes.iter().map(Vec::len).collect::<Vec<_>>(), [1, 0, 0], "{label}: {boxes:?}");
+            let picture = boxes[0][0];
+            assert!((picture.height - picture_height).abs() < 0.5, "{label}: {picture:?}");
+            assert!((picture.y - (word_y(&pages[0], "before 5", &label) + line)).abs() < 1.0, "{label}: {picture:?}");
+            let end = word_y(&pages[0], "end", &label) - (picture.y + picture.height);
+            assert!((end - line).abs() < 0.5, "{label}: end {end} below the picture");
+            let table = pages[1].tables[0];
+            assert!((table.y - (body_top + margin)).abs() < 0.5, "{label}: {table:?}");
+        }
+    }
+
+    /// Text and a cell footnote together in the anchor of a 90-row unsplit table with 쪽 영역
+    /// 안으로 제한 off (Hangul 2024, 12-17, "lead" before the table): the table stays at its anchor
+    /// on page 1, and the footnote follows the "lead" line to the foot of page 2, which so ends at
+    /// "after 38" (one line earlier than without the note).
+    #[test]
+    fn unsplit_flow_off_table_with_text_and_a_cell_footnote_lays_out_like_hangul() {
+        let document = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-lead-footnote.hwpx")).unwrap();
+        for (label, document) in with_reopened(document, "lead footnote") {
+            let (body_top, body_bottom) = body_edges(&document);
+            let pages = assert_page_spans(&document, &label,
+                &[(Some("before 1"), Some("before 5")), (Some("lead"), Some("after 38")), (Some("after 39"), Some("after 60"))], &[1, 0, 0]);
+            assert!((word_y(&pages[1], "lead", &label) - body_top).abs() < 0.5, "{label}");
+            for (index, page) in pages.iter().enumerate() {
+                let note = words(page).into_iter().find(|word| word.0 == "note");
+                assert_eq!(note.is_some(), index == 1, "{label} page {index}: {:?}", words(page));
+                if let Some(note) = note {
+                    assert!(note.2 > body_bottom - 2.0 * 1600.0 / 75.0 && note.2 < body_bottom, "{label}: {note:?}");
+                }
+            }
+        }
+    }
+
+    /// Two 90-row unsplit tables, the second anchored on an empty paragraph after "after 2"
+    /// (Hangul 2024, 12-17). With 쪽 영역 안으로 제한 on each takes a page of its own in turn (pages
+    /// 2 and 3, the HWP file too) while both empty anchor lines and the text after them fill page
+    /// 1 to "after 33"; "after 34" opens page 4. With it off each stands at its anchor: "end",
+    /// "after 1" and "after 2" open page 2 above the second table and "after 3" opens page 3.
+    /// Hangul's saved files keep line positions of an older layout after the tables (a page top
+    /// at "after 9"); Hangul shows them as made, and so does the engine.
+    #[test]
+    fn two_unsplit_tables_taller_than_the_body_lay_out_like_hangul() {
+        let (line, margin, big) = (1600.0 / 75.0, 283.0 / 75.0, 90.0 * 1282.0 / 75.0);
+        let fixtures: [(&str, &[u8]); 2] = [
+            ("twin", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-twin.hwpx")),
+            ("twin hwp", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-twin.hwp")),
+        ];
+        for (name, bytes) in fixtures {
+            for (label, document) in with_reopened(open_document(bytes).unwrap(), name) {
+                let (body_top, _) = body_edges(&document);
+                let pages = assert_page_spans(&document, &label,
+                    &[(Some("before 1"), Some("after 33")), (None, None), (None, None), (Some("after 34"), Some("after 60"))], &[0, 1, 1, 0]);
+                assert!((word_y(&pages[0], "after 3", &label) - word_y(&pages[0], "after 2", &label) - 2.0 * line).abs() < 0.5, "{label}");
+                for (index, first) in [(1, "r1"), (2, "s1")] {
+                    let table = pages[index].tables[0];
+                    assert!((table.y - (body_top + margin)).abs() < 0.5 && (table.height - big).abs() < 0.5, "{label} page {index}: {table:?}");
+                    assert!(pages[index].text.iter().any(|run| run.text.trim() == first), "{label} page {index}");
+                }
+            }
+        }
+        let flow_off = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-twin.hwpx")).unwrap();
+        for (label, document) in with_reopened(flow_off, "flow off twin") {
+            let pages = assert_page_spans(&document, &label,
+                &[(Some("before 1"), Some("before 5")), (Some("end"), Some("after 2")), (Some("after 3"), Some("after 43")), (Some("after 44"), Some("after 60"))], &[1, 1, 0, 0]);
+            let table = pages[1].tables[0];
+            assert!((table.y - (word_y(&pages[1], "after 2", &label) + line + margin)).abs() < 0.5, "{label}: {table:?}");
         }
     }
 

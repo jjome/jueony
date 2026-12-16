@@ -1422,6 +1422,9 @@ pub struct CrossReferenceTarget {
     pub at: TextPosition,
     /// A 블록 책갈피, which the dialog lists apart and which alone has 책갈피 내용.
     pub block: bool,
+    /// The page it is on, from 1 (where the caret cannot stand at it, the page its paragraph
+    /// starts on), as 쪽 번호 shows it.
+    pub page: u32,
 }
 
 /// 상호 참조's 참조 내용 codes for a 참조 대상 종류, in the order its dialog lists them (Hangul
@@ -2984,6 +2987,26 @@ impl Document {
         self.inner.change_story_char_overlap(paragraph, at, change)
     }
 
+    /// Typing with the caret in front of the 글자 겹치기 at the body caret `at` (Hangul 2024 has a
+    /// caret position on each side of one): `text` goes in front of it, as one edit. Typing right
+    /// after it is a plain [`DocumentEdit::ReplaceText`] at `at`.
+    pub fn type_before_char_overlap(&mut self, at: TextPosition, text: &str) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.type_before_char_overlap(at, text)
+    }
+
+    /// [`Self::type_before_char_overlap`] in a table cell, text box, 머리말/꼬리말 or 각주/미주
+    /// paragraph, at caret byte `at`. Gives the caret byte, still in front of the 글자 겹치기.
+    pub fn type_before_story_char_overlap(&mut self, paragraph: StoryParagraph, at: usize, text: &str) -> Result<usize, EditDocumentError> {
+        self.inner.type_before_story_char_overlap(paragraph, at, text)
+    }
+
+    /// The caret drawn on each side of the 글자 겹치기 right before `caret` (the caret the engine
+    /// draws at a 글자 겹치기's position, after it), in the body or any story; `None` when no
+    /// 글자 겹치기 is drawn there.
+    pub fn char_overlap_caret_sides(&self, caret: CaretRect) -> Option<(CaretRect, CaretRect)> {
+        self.inner.char_overlap_caret_sides(caret)
+    }
+
     /// What 상호 참조 can refer to, in Hangul's order of kinds and then document order: captioned
     /// or not 표, 그림 and 수식, 각주, 미주, 개요 headings, 책갈피 and 블록 책갈피, in the body and
     /// in its table cells, text boxes, captions and notes. The numbers count on through them
@@ -2998,14 +3021,17 @@ impl Document {
         self.inner.cross_reference_text(from, kind, content, target)
     }
 
-    /// Whether a reference in the body shows something its target no longer is.
+    /// Whether a reference, in the body or in a table cell, 글상자, caption or note, shows
+    /// something its target no longer is.
     pub fn cross_references_are_stale(&self) -> bool {
         self.inner.cross_references_are_stale()
     }
 
-    /// Makes every reference in the body show what its target is now, as Hangul 2024 does when
-    /// it opens, saves or prints a document (12-16). Returns each change: where the shown text
-    /// started before any of them, and its length in bytes before and after.
+    /// Makes every reference, in the body and in table cells and 글상자, show what its target is
+    /// now, as Hangul 2024 does when it opens, saves or prints a document (12-16). Returns each
+    /// change: where the shown text started before any of them, and its length in bytes before
+    /// and after; one inside a table or 글상자 is reported where that control stands in the body,
+    /// with both lengths 0 (the body's text stays).
     pub fn refresh_cross_references(&mut self) -> Vec<(TextPosition, usize, usize)> {
         self.inner.refresh_cross_references()
     }
@@ -3017,6 +3043,14 @@ impl Document {
         &mut self, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
     ) -> Result<TextPosition, EditDocumentError> {
         self.inner.insert_cross_reference(at, kind, content, target, shown)
+    }
+
+    /// 상호 참조's 넣기 with the caret at `byte` of a body table's cell or a 글상자 paragraph, as
+    /// in the body (Hangul 2024 puts references there too). Returns the caret byte after it.
+    pub fn insert_story_cross_reference(
+        &mut self, paragraph: StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.insert_story_cross_reference(paragraph, byte, kind, content, target, shown)
     }
 
     /// The 차례 표식 right after the caret `at` inside its paragraph (not at its start, where the
@@ -4901,9 +4935,10 @@ impl Document {
     }
 
     /// Enter in a plain table cell whose every paragraph is text: splits the caret's paragraph
-    /// and returns the start of the new paragraph after it, as Hangul 2024 does.
-    pub fn split_cell_paragraph(&mut self, at: CellTextPosition) -> Result<CellTextPosition, EditDocumentError> {
-        self.inner.split_cell_paragraph(at)
+    /// and returns the start of the new paragraph after it, as Hangul 2024 does. A 덧말 at the
+    /// caret goes into the new paragraph unless the caret is on its back side (`after_ruby`).
+    pub fn split_cell_paragraph(&mut self, at: CellTextPosition, after_ruby: bool) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.split_cell_paragraph(at, after_ruby)
     }
 
     /// Replaces the ordered text from `start` to `end` in one such cell, joining the paragraphs

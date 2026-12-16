@@ -220,18 +220,12 @@ impl Preview {
             let current = regions.iter().find(|region| {
                 region.table == caret.paragraph.table && region.row == caret.paragraph.row && region.column == caret.paragraph.column
             })?.clone();
-            // Another line of the same cell first.
-            let probe = if down { rect.y + rect.height * 1.5 } else { rect.y - rect.height * 0.5 };
+            // Another line of the same cell first, through all its paragraphs (12-16).
             let bounds = current.bounds;
-            if probe > bounds.y && probe < bounds.y + bounds.height {
-                if let Some(next) = self.cell_hit(rect.x, probe).filter(|next| {
-                    next.paragraph.row == caret.paragraph.row && next.paragraph.column == caret.paragraph.column
-                        && self.editor.cell_caret_rect(self.version, *next).is_ok_and(|line| (line.y - rect.y).abs() > rect.height / 2.0)
-                }) {
-                    self.set_cell_selection(next, next.byte)?;
-                    let line = self.editor.cell_caret_rect(self.version, next).ok()?;
-                    return Some(BodyCaretRect { page_index: line.page_index, x: line.x, y: line.y, height: line.height });
-                }
+            if let Some(next) = self.cell_line_neighbour(caret, down) {
+                self.set_cell_selection(next, next.byte)?;
+                let line = self.editor.cell_caret_rect(self.version, next).ok()?;
+                return Some(BodyCaretRect { page_index: line.page_index, x: line.x, y: line.y, height: line.height });
             }
             // Then the cell above or below in the same column.
             let column_x = rect.x;

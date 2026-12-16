@@ -4900,6 +4900,20 @@ impl Document {
         self.inner.replace_cell_text(range, replacement)
     }
 
+    /// Enter in a plain table cell whose every paragraph is text: splits the caret's paragraph
+    /// and returns the start of the new paragraph after it, as Hangul 2024 does.
+    pub fn split_cell_paragraph(&mut self, at: CellTextPosition) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.split_cell_paragraph(at)
+    }
+
+    /// Replaces the ordered text from `start` to `end` in one such cell, joining the paragraphs
+    /// between them (BackSpace or Delete at a paragraph edge, a block across paragraphs).
+    pub fn replace_cell_span(
+        &mut self, start: CellTextPosition, end: CellTextPosition, replacement: &str,
+    ) -> Result<AppliedCellEdit, EditDocumentError> {
+        self.inner.replace_cell_span(start, end, replacement)
+    }
+
     pub fn apply(&mut self, edit: DocumentEdit<'_>) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.apply(edit)
     }

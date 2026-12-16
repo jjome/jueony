@@ -88,6 +88,16 @@ impl WindowState {
         let alt = pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
         let control = pressed(VK_CONTROL.0);
         let key = message.wParam.0 as u16;
+        // Ctrl+←/→ (Shift: to extend) in a table cell go a word, over its paragraph breaks (12-16).
+        if message.message == WM_KEYDOWN && !alt && control && [VK_LEFT.0, VK_RIGHT.0].contains(&key)
+            && self.cell_has_focus() && !self.cell_view_active()
+        {
+            if !self.file_prompt.get() && self.paint_error.get().is_none() && !self.tsf_is_composing() {
+                let (forward, extend) = (key == VK_RIGHT.0, pressed(VK_SHIFT.0));
+                self.run_edit_key(hwnd, |preview| { preview.move_cell_word(forward, extend); });
+            }
+            return true;
+        }
         let extend_word = !alt && control && pressed(VK_SHIFT.0) && [VK_LEFT.0, VK_RIGHT.0].contains(&key);
         type Move = fn(&mut Preview, bool) -> Option<BodyCaretRect>;
         let (move_caret, forward): (Move, bool) = match (message.message, alt, control, pressed(VK_SHIFT.0), key) {

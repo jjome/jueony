@@ -172,6 +172,16 @@ impl WindowState {
             }
             return true;
         }
+        // Home/End in a table cell go to the ends of the caret's line, Shift extending (12-16).
+        if !control && (key == VK_HOME.0 || key == VK_END.0) && self.cell_has_focus() && !self.cell_view_active()
+            && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) && unsafe { GetFocus() } == hwnd
+        {
+            if !self.tsf_is_composing() && self.paint_error.get().is_none() {
+                let end = key == VK_END.0;
+                self.run_edit_key(hwnd, |preview| { preview.move_cell_line_edge(end, shift); });
+            }
+            return true;
+        }
         if let Some(end) = self.plain_body_line_key(hwnd, key, control, shift) {
             self.run_edit_key(hwnd, |preview| preview.move_body_line_edge(end));
             return true;
@@ -565,6 +575,9 @@ impl WindowState {
                 // Into, through and out of a table first, as Hangul's ↑ and ↓ go.
                 if lines == 1 && !shift {
                     moved = preview.move_vertical_through_table(down);
+                } else if lines == 1 {
+                    // Shift+↑/↓ in a cell selects across its paragraphs (12-16).
+                    moved = preview.extend_cell_vertical(down);
                 }
                 if moved.is_none() {
                     moved = preview.move_body_visual_lines(down, shift, lines);

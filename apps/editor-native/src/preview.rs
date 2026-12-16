@@ -13,6 +13,8 @@ pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 mod search_list;
 #[path = "preview/ruby_editing.rs"]
 mod ruby_editing;
+#[path = "preview/cell_paragraphs.rs"]
+mod cell_paragraphs;
 #[path = "preview/go_to.rs"]
 mod go_to;
 #[path = "preview/presentation_settings.rs"]
@@ -318,6 +320,9 @@ pub struct Preview {
     /// Which side of a 덧말 at the caret the caret is on (a 덧말 has one text position for both).
     ruby_side: Option<ruby_editing::RubySide>,
     cell_focus: Option<CellFocus>,
+    /// A block that crosses the paragraphs of the focused cell (12-16): its anchor, while the
+    /// caret stays where it was put.
+    cell_span: Option<cell_paragraphs::CellSpan>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     picture_pair_focus: Option<(DocumentVersion, u32, [BodyObjectAddress; 2])>,
     mixed_object_focus: std::cell::Cell<Option<(DocumentVersion, u32, [MixedObjectOwner; 2])>>,
@@ -595,6 +600,7 @@ impl Preview {
             wrapped_line_end: None,
             ruby_side: None,
             cell_focus: None,
+            cell_span: None,
             picture_focus: None,
             picture_pair_focus: None,
             mixed_object_focus: std::cell::Cell::new(None),
@@ -3968,7 +3974,16 @@ impl Preview {
         }
         if let Some(cell) = self.cell_focus {
             // The cell caret crosses a 덧말 in two steps too, as in the body (12-15).
+            if self.cell_span().is_some() && self.move_cell_across_paragraphs(direction, extend) {
+                return;
+            }
             if !extend && self.step_across_ruby(direction) {
+                return;
+            }
+            // At a paragraph's edge the caret goes on into the cell's next or previous paragraph
+            // (12-16), and from the cell's end into the next cell.
+            if self.move_cell_across_paragraphs(direction, extend) {
+                self.notice = None;
                 return;
             }
             let moved = self.editor.cell_paragraph(self.version, cell.caret.paragraph).and_then(|text| {
@@ -4426,8 +4441,15 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 }
                 self.set_body_selection(caret, anchor, true)
             }),
-            PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| caret.paragraph == anchor.paragraph)
-                .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
+            // A drag may run across the paragraphs of its cell (12-16).
+            PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| {
+                let (from, to) = (caret.paragraph, anchor.paragraph);
+                from.table == to.table && from.row == to.row && from.column == to.column
+            }).and_then(|caret| {
+                let before = (self.cell_focus, self.cell_span());
+                self.set_cell_span(caret, anchor)?;
+                Some(before != (self.cell_focus, self.cell_span()))
+            }),
             PointerPosition::MergedCell | PointerPosition::CellView | PointerPosition::Picture => None,
         }.unwrap_or(false)
     }
@@ -4704,8 +4726,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.cell_view = None;
         let range = text_span(caret.byte, Some(anchor), text).ok()?;
         let next = CellFocus { caret, anchor: range.map(|_| anchor) };
-        let changed = self.cell_focus != Some(next);
+        let changed = self.cell_focus != Some(next) || self.cell_span.is_some();
         self.cell_focus = Some(next);
+        self.cell_span = None;
         self.selection.clear();
         self.notice = None;
         self.cancel_pending_input();
@@ -6845,6 +6868,14 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         {
             return Err(ClipboardError::UnsupportedTarget);
         }
+        if let Some(text) = self.cell_span_text() {
+            // A block across the paragraphs of a cell, a line break between them (12-16).
+            copy_selection(clipboard, &text)?;
+            if cut {
+                self.delete_cell_span();
+            }
+            return Ok(());
+        }
         if self.has_body_span() {
             if cut {
                 return self.cut_body_span(clipboard, tab_unchanged);
@@ -7354,6 +7385,12 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return;
         }
         if let DocumentSourceLocation::Cell(paragraph) = edit.paragraph {
+            // Text composed over a block across the cell's paragraphs replaces the block.
+            if self.cell_focus.is_some_and(|cell| cell.caret.paragraph == paragraph && edit.bytes == (cell.caret.byte..cell.caret.byte))
+                && self.type_over_cell_span(&edit.replacement)
+            {
+                return;
+            }
             if self.cell_focus.is_some_and(|cell| cell.caret.paragraph == paragraph)
                 && self.type_before_cell_ruby(&edit.bytes, &edit.replacement)
             {
@@ -8355,7 +8392,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if unit == 13 {
             self.cancel_pending_input();
             if self.cell_focus.is_some() {
-                self.show_notice("현재 표에서는 한 문단 안의 입력을 지원합니다.");
+                // Enter splits the cell's paragraph, as in Hangul (12-16).
+                self.split_focused_cell_paragraph();
                 return true;
             }
             let result = self.editor.split_paragraph(self.version, self.caret);
@@ -8452,7 +8490,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if self.exit_empty_block_selection() {
             return true;
         }
-        if self.delete_body_selection() {
+        if self.delete_body_selection() || self.delete_cell_span() {
             return true;
         }
         match self.active_selection() {
@@ -8468,7 +8506,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 self.replace(last..byte, "");
                 return true;
             }
-            return false;
+            // At a paragraph's start it joins the paragraph before, as in Hangul.
+            return self.join_cell_paragraph_backward();
         }
         let TextPosition { paragraph, byte } = self.caret;
         if byte == 0 {
@@ -8533,7 +8572,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if self.exit_empty_block_selection() {
             return;
         }
-        if self.delete_body_selection() {
+        // In a cell a block across its paragraphs goes, and at a paragraph's end the next one joins.
+        if self.delete_body_selection() || self.delete_cell_span() || self.join_cell_paragraph_forward() {
             return;
         }
         let range = self.text_snapshot().and_then(|snapshot| {
@@ -8610,6 +8650,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     fn replace(&mut self, bytes: Range<usize>, replacement: &str) {
         if let Some(cell) = self.cell_focus {
+            if self.type_over_cell_span(replacement) {
+                return;
+            }
             if self.type_before_cell_ruby(&bytes, replacement) {
                 return;
             }
@@ -8656,6 +8699,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let page = document_page(&self.editor, version, page_index).or_else(|_| first_page(&self.editor, version));
         self.version = version;
         self.cell_focus = Some(CellFocus { caret, anchor: None });
+        self.cell_span = None;
         self.page = page.ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
     }
@@ -8669,9 +8713,22 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub fn restore_history(&mut self, redo: bool) {
         self.cancel_pending_input();
+        // Undoing Enter in a cell takes the caret's paragraph away; the caret goes back to where
+        // the paragraph was split, the end of the one before as it is now (12-16).
+        let split = self.cell_focus.filter(|focus| focus.caret.byte == 0).and_then(|focus| {
+            let previous = CellParagraph { paragraph: focus.caret.paragraph.paragraph.checked_sub(1)?, ..focus.caret.paragraph };
+            Some(CellTextPosition { paragraph: previous, byte: self.editor.cell_paragraph(self.version, previous).ok()?.len() })
+        });
         let result = if redo { self.editor.redo(self.version) } else { self.editor.undo(self.version) };
         match result {
             Ok(version) => {
+                if let Some(split) = split.filter(|split| {
+                    let focus = self.cell_focus.map(|focus| focus.caret.paragraph);
+                    focus.is_some_and(|paragraph| self.editor.cell_paragraph(version, paragraph).is_err())
+                        && self.editor.cell_paragraph(version, split.paragraph).is_ok()
+                }) {
+                    self.cell_focus = Some(CellFocus { caret: split, anchor: None });
+                }
                 if self.restore_cell_focus(version).is_some() {
                     return;
                 }
@@ -9836,10 +9893,14 @@ mod tests {
             replacement: "한글".into(), caret: 9, restored_anchor: None,
         });
         assert_eq!(preview.text_snapshot().unwrap().text, "셀한글끝");
+        // Enter splits the cell's paragraph at the caret, as in Hangul (12-16); one undo joins it.
         assert!(preview.committed_unit(13));
-        assert_eq!(preview.text_snapshot().unwrap().text, "셀한글끝");
+        assert_eq!(preview.text_snapshot().unwrap().text, "끝");
+        assert_eq!(preview.editor.cell_paragraph(preview.version, target).unwrap(), "셀한글");
         assert_eq!(preview.editor.cell_paragraph(preview.version, neighbor).unwrap(), "");
         assert_eq!(preview.editor.paragraph(preview.version, START.paragraph).unwrap(), "");
+        preview.restore_history(false);
+        assert_eq!(preview.editor.cell_paragraph(preview.version, target).unwrap(), "셀한글끝");
         preview.restore_history(false);
         assert_eq!(preview.text_snapshot().unwrap().text, "셀😀끝");
         preview.restore_history(true);

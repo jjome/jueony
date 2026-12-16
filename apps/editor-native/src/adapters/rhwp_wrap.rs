@@ -795,8 +795,10 @@ fn page_border_setting_from_wrap(setting: &rhwp_wrap::PageBorderSetting) -> crat
                 start: g.start, end: g.end, kind: g.kind, angle: g.angle, center_x: g.center_x, center_y: g.center_y,
                 blur: g.blur, blur_center: g.blur_center,
             }),
-            rhwp_wrap::PageFill::Picture { mode, bytes } => crate::PageFill::Picture { mode: *mode, bytes: bytes.clone() },
         },
+        picture: entry.picture.as_ref().map(|p| crate::PageFillPicture {
+            mode: p.mode, bytes: p.bytes.clone(), effect: p.effect, bright: p.bright, contrast: p.contrast,
+        }),
         fill_area: entry.fill_area,
     };
     crate::PageBorderSetting {
@@ -820,8 +822,10 @@ fn page_border_setting_to_wrap(setting: &crate::PageBorderSetting) -> rhwp_wrap:
                 start: g.start, end: g.end, kind: g.kind, angle: g.angle, center_x: g.center_x, center_y: g.center_y,
                 blur: g.blur, blur_center: g.blur_center,
             }),
-            crate::PageFill::Picture { mode, bytes } => rhwp_wrap::PageFill::Picture { mode: *mode, bytes: bytes.clone() },
         },
+        picture: entry.picture.as_ref().map(|p| rhwp_wrap::PageFillPicture {
+            mode: p.mode, bytes: p.bytes.clone(), effect: p.effect, bright: p.bright, contrast: p.contrast,
+        }),
         fill_area: entry.fill_area,
     };
     rhwp_wrap::PageBorderSetting {
@@ -4961,6 +4965,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
             }),
             png_background: page.png_background.map(|image| crate::PagePngBackground {
                 bounds: page_rect(image.bounds), clip: page_rect(image.clip), png: image.png,
+                repeats: image.repeats.into_iter().map(page_rect).collect(),
             }),
             index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             cell_backgrounds: page.cell_backgrounds.into_iter().map(|(bounds, color)| (page_rect(bounds), color)).collect(),

@@ -32,33 +32,143 @@ fn is_rgb_png(bytes: &[u8]) -> bool {
         && validate_static_png(bytes).is_ok_and(|(w, h)| w <= MAX_SIDE && h <= MAX_SIDE)
 }
 
+/// The largest page picture the preview decodes, and the most tiles it repeats.
+const MAX_PICTURE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DECODED_BYTES: usize = 4096 * 4096 * 4;
+const MAX_TILES: usize = 128;
+
+/// One value of a picture through 밝기 `bright` and 대비 `contrast` (both -100..=100) as Hangul
+/// 2024 draws a page picture (measured 12-17 from its page images): 대비 scales around 128 by
+/// `(100 + c) / 100` when lowering and `100 / (100 - c)` when raising, and 밝기 adds `b`% of
+/// 255 times the mean of 1 and that scale — the halfway point of adding it before and after.
+pub(crate) fn tone_value(value: f64, bright: i8, contrast: i8) -> f64 {
+    let contrast = f64::from(contrast.clamp(-100, 100));
+    let scale = if contrast >= 0.0 { 100.0 / (100.0 - contrast).max(1.0) } else { (100.0 + contrast) / 100.0 };
+    let shift = f64::from(bright.clamp(-100, 100)) / 100.0 * 255.0 * (1.0 + scale) / 2.0;
+    ((value - 128.0) * scale + 128.0 + shift).clamp(0.0, 255.0)
+}
+
+/// `png` with 그림 효과 (`effect` 1 회색조, 2 흑백), 밝기 and 대비 as Hangul 2024 draws them: grey
+/// (0.299 R + 0.587 G + 0.114 B) first, then the tone, and 흑백 splits at 128. A plain picture
+/// comes back unchanged.
+pub(crate) fn toned_picture(png: Vec<u8>, effect: u8, bright: i8, contrast: i8) -> Option<Vec<u8>> {
+    use std::io::Cursor;
+    if effect == 0 && bright == 0 && contrast == 0 {
+        return Some(png);
+    }
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(&png), png::Limits { bytes: MAX_DECODED_BYTES });
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buffer = vec![0; reader.output_buffer_size().filter(|&size| size <= MAX_DECODED_BYTES)?];
+    let frame = reader.next_frame(&mut buffer).ok()?;
+    let pixels = &buffer[..frame.buffer_size()];
+    let rgba: Vec<u8> = match frame.color_type {
+        png::ColorType::Rgba => pixels.to_vec(),
+        png::ColorType::Rgb => pixels.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => pixels.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::Indexed => return None,
+    };
+    let mut toned = Vec::with_capacity(rgba.len());
+    for pixel in rgba.chunks_exact(4) {
+        let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(f64::from);
+        let rgb = if effect == 0 {
+            [r, g, b].map(|value| tone_value(value, bright, contrast))
+        } else {
+            let grey = tone_value(0.299 * r + 0.587 * g + 0.114 * b, bright, contrast);
+            [if effect == 2 { if grey < 128.0 { 0.0 } else { 255.0 } } else { grey }; 3]
+        };
+        toned.extend(rgb.map(|value| value.round() as u8));
+        toned.push(pixel[3]);
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, frame.width, frame.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().ok()?.write_image_data(&toned).ok()?;
+    Some(out)
+}
+
+/// Where a `width` x `height` picture goes in the fill area `clip` for its 채우기 유형, as Hangul
+/// 2024 places it: 크기에 맞추어 fills the area, the nine placements put it at its own size at
+/// that corner, edge or middle, and the 바둑판식 modes repeat it from the area's top left (or
+/// along one edge). At most `MAX_TILES` places.
+pub(crate) fn picture_places(mode: ImageFillMode, clip: crate::Rect, width: f64, height: f64) -> Vec<crate::Rect> {
+    use ImageFillMode as M;
+    if width <= 0.0 || height <= 0.0 || clip.width <= 0.0 || clip.height <= 0.0 {
+        return Vec::new();
+    }
+    let at = |x: f64, y: f64| crate::Rect { x, y, width, height };
+    let (left, top) = (clip.x, clip.y);
+    let (middle_x, middle_y) = (clip.x + (clip.width - width) / 2.0, clip.y + (clip.height - height) / 2.0);
+    let (right, bottom) = (clip.x + clip.width - width, clip.y + clip.height - height);
+    let columns = |y: f64| (0..).map(move |i| f64::from(i)).take_while(move |i| i * width < clip.width).map(move |i| at(left + i * width, y));
+    let rows = |x: f64| (0..).map(move |i| f64::from(i)).take_while(move |i| i * height < clip.height).map(move |i| at(x, top + i * height));
+    let places: Vec<crate::Rect> = match mode {
+        M::FitToSize | M::Total => vec![clip],
+        M::Zoom => {
+            let scale = (clip.width / width).min(clip.height / height);
+            let (w, h) = (width * scale, height * scale);
+            vec![crate::Rect { x: clip.x + (clip.width - w) / 2.0, y: clip.y + (clip.height - h) / 2.0, width: w, height: h }]
+        }
+        M::Center => vec![at(middle_x, middle_y)],
+        M::CenterTop => vec![at(middle_x, top)],
+        M::CenterBottom => vec![at(middle_x, bottom)],
+        M::LeftCenter => vec![at(left, middle_y)],
+        M::LeftTop => vec![at(left, top)],
+        M::LeftBottom => vec![at(left, bottom)],
+        M::RightCenter => vec![at(right, middle_y)],
+        M::RightTop => vec![at(right, top)],
+        M::RightBottom => vec![at(right, bottom)],
+        M::TileHorzTop => columns(top).take(MAX_TILES).collect(),
+        M::TileHorzBottom => columns(bottom).take(MAX_TILES).collect(),
+        M::TileVertLeft => rows(left).take(MAX_TILES).collect(),
+        M::TileVertRight => rows(right).take(MAX_TILES).collect(),
+        M::TileAll => rows(left).flat_map(|row| columns(row.y)).take(MAX_TILES).collect(),
+        M::None => Vec::new(),
+    };
+    places
+}
+
 impl EngineDocument {
+    /// The 쪽 테두리/배경 picture of a page as the native preview paints it: as PNG with its 그림
+    /// 효과, 밝기 and 대비 applied, placed by its 채우기 유형 in the fill area, over the colour or
+    /// gradation set beside it (the preview paints those first).
     pub(super) fn project_png_background(
-        &self, page: u32, root: &::rhwp::renderer::render_tree::RenderNode,
+        &self, _page: u32, root: &::rhwp::renderer::render_tree::RenderNode,
     ) -> Option<crate::PagePngBackground> {
         use ::rhwp::renderer::render_tree::RenderNodeType;
         let (node, image) = root.children.iter().find_map(|node| {
             let RenderNodeType::PageBackground(background) = &node.node_type else { return None };
             Some((node, background.image.as_ref()?))
         })?;
-        if image.data.len() > MAX_BYTES || image.fill_mode != ImageFillMode::Center {
+        if image.data.len() > MAX_PICTURE_BYTES {
             return None;
         }
-        let info: serde_json::Value = serde_json::from_str(&self.core.get_page_info_native(page).ok()?).ok()?;
-        let section = usize::try_from(info["sectionIndex"].as_u64()?).ok()?;
-        if self.section_png_background_sha256(section).ok().flatten()? != sha256(&image.data) {
-            return None;
-        }
-        let rgba = |slice: &[u8]| Some(f64::from(u32::from_be_bytes(slice.try_into().ok()?)));
-        let width = rgba(image.data.get(16..20)?)?;
-        let height = rgba(image.data.get(20..24)?)?;
-        let clip = super::page_rect(node.bbox);
-        let bounds = crate::Rect {
-            x: clip.x + (clip.width - width) / 2.0,
-            y: clip.y + (clip.height - height) / 2.0,
-            width, height,
+        let png = if image.data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            image.data.clone()
+        } else {
+            let extension = match image.data.get(..4)? {
+                [0xFF, 0xD8, 0xFF, _] => "jpg",
+                [b'B', b'M', _, _] => "bmp",
+                b"II*\x00" | b"MM\x00*" => "tif",
+                _ => return None,
+            };
+            super::pictures::preview_png(extension, &image.data)?
         };
-        Some(crate::PagePngBackground { bounds, clip, png: image.data.clone() })
+        let (bright, contrast) = image.display_brightness_contrast();
+        let effect = match image.effect {
+            ::rhwp::model::image::ImageEffect::GrayScale => 1,
+            ::rhwp::model::image::ImageEffect::BlackWhite => 2,
+            _ => 0,
+        };
+        let png = toned_picture(png, effect, bright, contrast)?;
+        let size = |offset: usize| Some(f64::from(u32::from_be_bytes(png.get(offset..offset + 4)?.try_into().ok()?)));
+        let (width, height) = (size(16)?, size(20)?);
+        let clip = super::page_rect(node.bbox);
+        let mut places = picture_places(image.fill_mode, clip, width, height).into_iter();
+        let bounds = places.next()?;
+        Some(crate::PagePngBackground { bounds, clip, png, repeats: places.collect() })
     }
     pub(crate) fn section_png_background_sha256(&self, index: usize) -> Result<Option<[u8; 32]>, PageSetupError> {
         let unsupported = PageSetupError::UnsupportedContent;

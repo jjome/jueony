@@ -86,7 +86,7 @@ mod document_insert;
 mod table_border;
 pub use table_border::TableBorder;
 pub use cell_fill::TableGradient;
-pub use page_border_fill::{PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill};
+pub use page_border_fill::{PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture};
 pub use table_flip::TableFlip;
 pub use table_placement_edit::{TablePlacementState, TablePosition};
 mod body_form_table;
@@ -1255,7 +1255,8 @@ impl EngineDocument {
             }),
             solid_background: tree.root.children.iter().find_map(|node| {
                 let RenderNodeType::PageBackground(background) = &node.node_type else { return None };
-                if background.gradient.is_some() || background.image.is_some() {
+                // A picture is painted over its colour (Hangul 2024, 12-17).
+                if background.gradient.is_some() {
                     return None;
                 }
                 let [r, g, b, _] = background.background_color?.to_le_bytes();

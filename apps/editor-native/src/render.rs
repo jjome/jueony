@@ -685,6 +685,10 @@ impl Surface {
                 if let Some((bounds, brush)) = gradient {
                     self.target.FillRectangle(&bounds, &brush);
                 }
+                // A 쪽 테두리/배경 picture lies over its colour or gradation and under everything else.
+                if let Some(background) = &background {
+                    background.draw(&self.target);
+                }
                 // A crisp one-pixel border just outside the paper, as Hangul draws it.
                 let pixel = dip_per_pixel;
                 let snap = |value: f32| (value / pixel).round() * pixel;
@@ -1030,9 +1034,6 @@ impl Surface {
                         }
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
-                }
-                if let Some(background) = background {
-                    background.draw(&self.target);
                 }
                 if let Some(document) = document_page {
                     for &(bounds, [r, g, b]) in document.cell_backgrounds.iter().chain(&document.paragraph_backgrounds) {

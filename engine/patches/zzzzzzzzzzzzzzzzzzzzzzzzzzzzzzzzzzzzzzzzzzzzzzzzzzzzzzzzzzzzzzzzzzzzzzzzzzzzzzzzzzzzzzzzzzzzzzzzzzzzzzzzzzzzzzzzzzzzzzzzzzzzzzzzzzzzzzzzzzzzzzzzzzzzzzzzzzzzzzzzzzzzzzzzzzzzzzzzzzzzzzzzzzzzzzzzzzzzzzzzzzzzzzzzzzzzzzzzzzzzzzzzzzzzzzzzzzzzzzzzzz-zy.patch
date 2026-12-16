@@ -1,0 +1,376 @@
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -1839,6 +1839,13 @@ fn parse_border_fill(
+                                             "ZOOM" => ImageFillMode::Zoom,
+                                             "TOTAL" => ImageFillMode::Total,
+                                             "TOP_LEFT_ALIGN" => ImageFillMode::LeftTop,
++                                            // [jueony -zy] Hangul 2024 writes these placements (12-17).
++                                            "LEFT_CENTER" => ImageFillMode::LeftCenter,
++                                            "LEFT_TOP" => ImageFillMode::LeftTop,
++                                            "LEFT_BOTTOM" => ImageFillMode::LeftBottom,
++                                            "RIGHT_CENTER" => ImageFillMode::RightCenter,
++                                            "RIGHT_TOP" => ImageFillMode::RightTop,
++                                            "RIGHT_BOTTOM" => ImageFillMode::RightBottom,
+                                             _ => ImageFillMode::TileAll,
+                                         };
+                                     }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -6347,7 +6347,9 @@ impl LayoutEngine {
+         // hide_fill: 커스텀 채우기(색/그라데이션/이미지)는 억제하되 흰 종이 바탕은 유지 (#2083).
+         // [Task #2102] 쪽 배경 이미지 채우기는 구역 첫 쪽에만 적용한다(한컴 실측 정합).
+         // 색/그라데이션 채우기는 이 조건과 무관하게 모든 쪽에 유지한다.
+-        let allow_bg_image = self.current_page_is_section_first.get();
++        // [jueony -zy] Hangul 2024 draws a 쪽 테두리/배경 picture on every page of the section
++        // (12-17: an odd-page picture on pages 1 and 3); 첫 쪽만 is bit 9, handled below.
++        let allow_bg_image = true;
+         // [#5717] 구역정의 bit9(첫 쪽에만 배경)가 켜진 구역에서는 첫 쪽이 아니면
+         // 커스텀 채우기 전체를 hide_fill 과 동일하게 억제한다(흰 종이 바탕 유지).
+         // 성북구 실측: 한글은 남색 배경을 1쪽에만 칠한다 — rhwp 는 172쪽 전부였다.
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -1402,8 +1402,10 @@ fn resolve_border_styles(doc_info: &DocInfo) -> Vec<ResolvedBorderStyle> {
+ 
+ /// 개별 BorderFill 해소
+ fn resolve_single_border_style(bf: &BorderFill) -> ResolvedBorderStyle {
++    // [jueony -zy] A picture fill keeps the colour or gradation set beside it; Hangul 2024 draws
++    // them under the picture (쪽 테두리/배경, 12-17).
+     let fill_color = match bf.fill.fill_type {
+-        FillType::Solid => bf.fill.solid.as_ref().and_then(|s| {
++        FillType::Solid | FillType::Image => bf.fill.solid.as_ref().and_then(|s| {
+             // pattern_type > 0: 패턴 채우기 → 단색 fill 아님 (background_color는 패턴 배경)
+             // ColorRef 상위 바이트가 0이 아니면 "채우기 없음" (투명)
+             // 0xFFFFFFFF = CLR_INVALID/CLR_DEFAULT (Windows COLORREF)
+@@ -1432,7 +1434,7 @@ fn resolve_single_border_style(bf: &BorderFill) -> ResolvedBorderStyle {
+     };
+ 
+     let gradient = match bf.fill.fill_type {
+-        FillType::Gradient => bf.fill.gradient.as_ref().and_then(|g| {
++        FillType::Gradient | FillType::Image => bf.fill.gradient.as_ref().and_then(|g| {
+             // 유효성 검사: 색상 2개 미만이거나 비정상적으로 많으면 무효
+             if g.colors.len() < 2 || g.colors.len() > 64 {
+                 return None;
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -534,7 +534,8 @@ fn image_fill_mode_to_u8(mode: ImageFillMode) -> u8 {
+         ImageFillMode::TileHorzBottom => 2,
+         ImageFillMode::TileVertLeft => 3,
+         ImageFillMode::TileVertRight => 4,
+-        ImageFillMode::Total => 0,
++        // [jueony -zy] HWPX TOTAL is 크기에 맞추어 (Hangul 2024, 12-17), stored as 5.
++        ImageFillMode::Total => 5,
+         ImageFillMode::FitToSize | ImageFillMode::Zoom => 5,
+         ImageFillMode::Center => 6,
+         ImageFillMode::CenterTop => 7,
+@@ -588,7 +589,60 @@ pub fn serialize_border_fill(bf: &BorderFill) -> Vec<u8> {
+     w.into_bytes()
+ }
+ 
++fn write_gradient_body(w: &mut ByteWriter, grad: &crate::model::style::GradientFill) {
++    w.write_u8(grad.gradient_type as u8).unwrap();
++    w.write_u32(grad.angle as u32).unwrap();
++    w.write_u32(grad.center_x as u32).unwrap();
++    w.write_u32(grad.center_y as u32).unwrap();
++    w.write_u32(grad.blur as u32).unwrap();
++    w.write_u32(grad.colors.len() as u32).unwrap();
++    if grad.colors.len() > 2 {
++        for &pos in &grad.positions {
++            w.write_i32(pos).unwrap();
++        }
++    }
++    for &color in &grad.colors {
++        w.write_color_ref(color).unwrap();
++    }
++}
++
+ fn serialize_fill(w: &mut ByteWriter, fill: &crate::model::style::Fill) {
++    // [jueony -zy] A picture keeps the colour or gradation set beside it (Hangul 2024's 쪽
++    // 테두리/배경 with 색 or 그러데이션 and 그림, 12-17): the type is a bit mask (1 colour,
++    // 2 picture, 4 gradation) and the parts follow in colour, gradation, picture order.
++    if fill.fill_type == FillType::Image {
++        let solid = fill.solid.filter(|solid| solid.pattern_type > 0 || (solid.background_color >> 24) == 0);
++        let gradient = fill.gradient.as_ref();
++        if solid.is_some() || gradient.is_some() {
++            let mask = u32::from(solid.is_some()) | 2 | (u32::from(gradient.is_some()) << 2);
++            w.write_u32(mask).unwrap();
++            if let Some(solid) = solid {
++                w.write_color_ref(solid.background_color).unwrap();
++                w.write_color_ref(solid.pattern_color).unwrap();
++                w.write_i32(solid.pattern_type).unwrap();
++            }
++            if let Some(grad) = gradient {
++                write_gradient_body(w, grad);
++            }
++            let img = fill.image.clone().unwrap_or_default();
++            w.write_u8(image_fill_mode_to_u8(img.fill_mode)).unwrap();
++            w.write_i8(img.brightness).unwrap();
++            w.write_i8(img.contrast).unwrap();
++            w.write_u8(img.effect).unwrap();
++            w.write_u16(img.bin_data_id).unwrap();
++            match gradient {
++                Some(grad) => {
++                    w.write_u32(1).unwrap();
++                    w.write_u8(grad.step_center).unwrap();
++                }
++                None => w.write_u32(0).unwrap(),
++            }
++            for _ in 0..mask.count_ones() {
++                w.write_u8(fill.alpha).unwrap();
++            }
++            return;
++        }
++    }
+     let fill_type_val: u32 = match fill.fill_type {
+         FillType::None => 0,
+         FillType::Solid => 1,
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -900,11 +900,22 @@ fn write_win_brush<W: Write>(
+     w: &mut Writer<W>,
+     solid: &SolidFill,
+     alpha: u8,
++) -> Result<(), SerializeError> {
++    start_tag(w, "hc:fillBrush")?;
++    write_win_brush_element(w, solid, alpha)?;
++    end_tag(w, "hc:fillBrush")
++}
++
++/// [jueony -zy] `<hc:winBrush>` alone: Hangul 2024 writes it before `<hc:imgBrush>` in one
++/// fillBrush when a 쪽 테두리/배경 has 색 and 그림 together (12-17).
++fn write_win_brush_element<W: Write>(
++    w: &mut Writer<W>,
++    solid: &SolidFill,
++    alpha: u8,
+ ) -> Result<(), SerializeError> {
+     let face = color_to_hex(solid.background_color);
+     let hatch = color_to_hex(solid.pattern_color);
+     let alpha = fill_alpha_str(alpha);
+-    start_tag(w, "hc:fillBrush")?;
+     if solid.pattern_type >= 1 {
+         empty_tag(
+             w,
+@@ -927,7 +938,7 @@ fn write_win_brush<W: Write>(
+             ],
+         )?;
+     }
+-    end_tag(w, "hc:fillBrush")
++    Ok(())
+ }
+ 
+ /// `<hc:fillBrush>` — `parse_shape_fill_brush` 의 역매핑.
+@@ -954,102 +965,125 @@ pub(crate) fn write_fill_brush<W: Write>(
+             write_win_brush(w, &solid, fill.alpha)
+         }
+         FillType::Gradient => {
+-            let grad = fill.gradient.clone().unwrap_or_default();
+-            let gtype = match grad.gradient_type {
+-                1 => "LINEAR".to_string(),
+-                2 => "RADIAL".to_string(),
+-                3 => "CONICAL".to_string(),
+-                4 => "SQUARE".to_string(),
+-                other => other.to_string(),
+-            };
+-            let angle = grad.angle.to_string();
+-            let cx = grad.center_x.to_string();
+-            let cy = grad.center_y.to_string();
+-            let step = grad.blur.to_string();
+-            let step_center = grad.step_center.to_string();
+-            let alpha = fill_alpha_str(fill.alpha);
+             start_tag(w, "hc:fillBrush")?;
+-            start_tag_attrs(
+-                w,
+-                "hc:gradation",
+-                &[
+-                    ("type", &gtype),
+-                    ("angle", &angle),
+-                    ("centerX", &cx),
+-                    ("centerY", &cy),
+-                    ("step", &step),
+-                    ("stepCenter", &step_center),
+-                    ("alpha", &alpha),
+-                ],
+-            )?;
+-            for c in &grad.colors {
+-                let v = color_to_hex(*c);
+-                empty_tag(w, "hc:color", &[("value", &v)])?;
+-            }
+-            end_tag(w, "hc:gradation")?;
++            write_gradation(w, fill)?;
+             end_tag(w, "hc:fillBrush")
+         }
++        // [jueony -zy] Hangul 2024 keeps 색 or 그러데이션 beside 그림 (쪽 테두리/배경, 12-17):
++        // `<hc:winBrush>` or `<hc:gradation>` first, then `<hc:imgBrush>`, in one fillBrush.
+         FillType::Image => {
+-            let img = fill.image.clone().unwrap_or_default();
+-            // [#2943] parse_shape_fill_brush(section.rs)는 12종 mode 를 모두 개별
+-            // ImageFillMode 로 적재하는데, 종전엔 여기서 3종만 구분하고 나머지 7종
+-            // (TileHorzTop/Bottom, TileVertLeft/Right, CenterTop/Bottom, LeftTop)이
+-            // 전부 "TILE"로 붕괴해 저장 시 실제 배치가 유실됐다.
+-            let mode = match img.fill_mode {
+-                ImageFillMode::TileHorzTop => "TILE_HORZ_TOP",
+-                ImageFillMode::TileHorzBottom => "TILE_HORZ_BOTTOM",
+-                ImageFillMode::TileVertLeft => "TILE_VERT_LEFT",
+-                ImageFillMode::TileVertRight => "TILE_VERT_RIGHT",
+-                ImageFillMode::FitToSize => "FIT",
+-                ImageFillMode::Zoom => "ZOOM",
+-                ImageFillMode::Total => "TOTAL",
+-                ImageFillMode::Center => "CENTER",
+-                ImageFillMode::CenterTop => "CENTER_TOP",
+-                ImageFillMode::CenterBottom => "CENTER_BOTTOM",
+-                ImageFillMode::LeftTop => "TOP_LEFT_ALIGN",
+-                _ => "TILE",
+-            };
+             start_tag(w, "hc:fillBrush")?;
+-            // bin_data_id 가 ctx 에 등록돼 있으면 <hc:img> 참조를 방출(셀/쪽 배경 이미지
+-            // 보존). 미등록(예: body shape 의 fill 파서가 bin_data_id 미캡처)이면 종전대로
+-            // 빈 imgBrush — 잘못된 image0 참조로 3-way 단언을 깨지 않는다.
+-            match ctx.resolve_bin_id(img.bin_data_id) {
+-                Some(manifest_id) => {
+-                    start_tag_attrs(w, "hc:imgBrush", &[("mode", mode)])?;
+-                    // [#6895] `ImageFill` 은 이진 HWP5 저장 순서를 담으므로 HWPX 속성명으로
+-                    // 나갈 때 되돌린다. 종전엔 그대로 써서 **HWPX 를 열어 저장할 때마다 두
+-                    // 값이 뒤바뀌었다**(두 번 저장하면 원상 복귀). 한/글은 같은 문서에서
+-                    // bright/contrast 를 보존한다.
+-                    let (display_bright, display_contrast) = img.display_brightness_contrast();
+-                    let bright = display_bright.to_string();
+-                    let contrast = display_contrast.to_string();
+-                    let effect = match img.effect {
+-                        1 => "GRAY_SCALE",
+-                        2 => "BLACK_WHITE",
+-                        _ => "REAL_PIC",
+-                    };
+-                    empty_tag(
+-                        w,
+-                        "hc:img",
+-                        &[
+-                            ("binaryItemIDRef", manifest_id),
+-                            ("bright", &bright),
+-                            ("contrast", &contrast),
+-                            ("effect", effect),
+-                            ("alpha", "0"),
+-                        ],
+-                    )?;
+-                    end_tag(w, "hc:imgBrush")?;
+-                }
+-                None => {
+-                    empty_tag(w, "hc:imgBrush", &[("mode", mode)])?;
+-                }
++            if let Some(solid) = &fill.solid {
++                write_win_brush_element(w, solid, fill.alpha)?;
++            }
++            if fill.gradient.is_some() {
++                write_gradation(w, fill)?;
+             }
++            write_img_brush(w, fill, ctx)?;
+             end_tag(w, "hc:fillBrush")
+         }
+     }
+ }
+ 
++/// [jueony -zy] `<hc:gradation>` alone.
++fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), SerializeError> {
++    let grad = fill.gradient.clone().unwrap_or_default();
++    let gtype = match grad.gradient_type {
++        1 => "LINEAR".to_string(),
++        2 => "RADIAL".to_string(),
++        3 => "CONICAL".to_string(),
++        4 => "SQUARE".to_string(),
++        other => other.to_string(),
++    };
++    let angle = grad.angle.to_string();
++    let cx = grad.center_x.to_string();
++    let cy = grad.center_y.to_string();
++    let step = grad.blur.to_string();
++    let step_center = grad.step_center.to_string();
++    let alpha = fill_alpha_str(fill.alpha);
++    start_tag_attrs(
++        w,
++        "hc:gradation",
++        &[
++            ("type", &gtype),
++            ("angle", &angle),
++            ("centerX", &cx),
++            ("centerY", &cy),
++            ("step", &step),
++            ("stepCenter", &step_center),
++            ("alpha", &alpha),
++        ],
++    )?;
++    for c in &grad.colors {
++        let v = color_to_hex(*c);
++        empty_tag(w, "hc:color", &[("value", &v)])?;
++    }
++    end_tag(w, "hc:gradation")
++}
++
++/// [jueony -zy] `<hc:imgBrush>` alone.
++fn write_img_brush<W: Write>(w: &mut Writer<W>, fill: &Fill, ctx: &SerializeContext) -> Result<(), SerializeError> {
++    let img = fill.image.clone().unwrap_or_default();
++    // [#2943] parse_shape_fill_brush(section.rs)는 12종 mode 를 모두 개별
++    // ImageFillMode 로 적재하는데, 종전엔 여기서 3종만 구분하고 나머지 7종
++    // (TileHorzTop/Bottom, TileVertLeft/Right, CenterTop/Bottom, LeftTop)이
++    // 전부 "TILE"로 붕괴해 저장 시 실제 배치가 유실됐다.
++    // [jueony -zy] Hangul 2024 reads "FIT" as 바둑판식으로 (12-17): 크기에 맞추어 is "TOTAL",
++    // and the left and right placements are LEFT_CENTER … RIGHT_BOTTOM.
++    let mode = match img.fill_mode {
++        ImageFillMode::TileHorzTop => "TILE_HORZ_TOP",
++        ImageFillMode::TileHorzBottom => "TILE_HORZ_BOTTOM",
++        ImageFillMode::TileVertLeft => "TILE_VERT_LEFT",
++        ImageFillMode::TileVertRight => "TILE_VERT_RIGHT",
++        ImageFillMode::FitToSize => "TOTAL",
++        ImageFillMode::Zoom => "ZOOM",
++        ImageFillMode::Total => "TOTAL",
++        ImageFillMode::Center => "CENTER",
++        ImageFillMode::CenterTop => "CENTER_TOP",
++        ImageFillMode::CenterBottom => "CENTER_BOTTOM",
++        ImageFillMode::LeftCenter => "LEFT_CENTER",
++        ImageFillMode::LeftTop => "LEFT_TOP",
++        ImageFillMode::LeftBottom => "LEFT_BOTTOM",
++        ImageFillMode::RightCenter => "RIGHT_CENTER",
++        ImageFillMode::RightTop => "RIGHT_TOP",
++        ImageFillMode::RightBottom => "RIGHT_BOTTOM",
++        _ => "TILE",
++    };
++    // bin_data_id 가 ctx 에 등록돼 있으면 <hc:img> 참조를 방출(셀/쪽 배경 이미지
++    // 보존). 미등록(예: body shape 의 fill 파서가 bin_data_id 미캡처)이면 종전대로
++    // 빈 imgBrush — 잘못된 image0 참조로 3-way 단언을 깨지 않는다.
++    match ctx.resolve_bin_id(img.bin_data_id) {
++        Some(manifest_id) => {
++            start_tag_attrs(w, "hc:imgBrush", &[("mode", mode)])?;
++            // [#6895] `ImageFill` 은 이진 HWP5 저장 순서를 담으므로 HWPX 속성명으로
++            // 나갈 때 되돌린다. 종전엔 그대로 써서 **HWPX 를 열어 저장할 때마다 두
++            // 값이 뒤바뀌었다**(두 번 저장하면 원상 복귀). 한/글은 같은 문서에서
++            // bright/contrast 를 보존한다.
++            let (display_bright, display_contrast) = img.display_brightness_contrast();
++            let bright = display_bright.to_string();
++            let contrast = display_contrast.to_string();
++            let effect = match img.effect {
++                1 => "GRAY_SCALE",
++                2 => "BLACK_WHITE",
++                _ => "REAL_PIC",
++            };
++            empty_tag(
++                w,
++                "hc:img",
++                &[
++                    ("binaryItemIDRef", manifest_id),
++                    ("bright", &bright),
++                    ("contrast", &contrast),
++                    ("effect", effect),
++                    ("alpha", "0"),
++                ],
++            )?;
++            end_tag(w, "hc:imgBrush")
++        }
++        None => empty_tag(w, "hc:imgBrush", &[("mode", mode)]),
++    }
++}
++
+ /// winBrush/gradation alpha — 파서가 `f.clamp(0,1)*255` 로 적재하므로 0~1 분수로 방출.
+ fn fill_alpha_str(alpha: u8) -> String {
+     if alpha == 0 {

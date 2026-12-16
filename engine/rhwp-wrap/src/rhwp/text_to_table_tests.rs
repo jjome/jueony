@@ -754,12 +754,48 @@ fn box_drawing_characters_are_as_wide_as_hanguls() {
     }
 }
 
+/// Hangul 2024 (12-16) writes the widths of columns of their own as HWPX `colSz` in the shares of
+/// 32768 its HWP files hold (9248/1748/21772, columns 12000 and 28252 wide on A4; the line in the
+/// narrow column is 12000 wide). Jueony reads them as shares, makes the table 문자열을 표로 makes
+/// in the HWP file (11434 wide), and writes the shares back to HWPX, also for the HWP file.
+#[test]
+fn hwpx_column_sizes_are_shares_like_hanguls() {
+    use ::rhwp::model::page::ColumnDef;
+    let hwpx = include_bytes!("../../tests/fixtures/hangul-unequal-columns-text.hwpx");
+    let hwp = include_bytes!("../../tests/fixtures/hangul-unequal-columns-text.hwp");
+    let columns = |doc: &crate::Document| -> ColumnDef {
+        doc.inner.core.document().sections[0].paragraphs[0].controls.iter().find_map(|control| match control {
+            Control::ColumnDef(columns) => Some(columns.clone()),
+            _ => None,
+        }).unwrap()
+    };
+    let widths = [(crate::PageLength(12_000), crate::PageLength(2_268)), (crate::PageLength(28_252), crate::PageLength(0))];
+    for (name, bytes) in [("hwpx", &hwpx[..]), ("hwp", &hwp[..])] {
+        let doc = open_document(bytes).unwrap();
+        assert_eq!(doc.section_column_widths(0).unwrap(), widths, "{name}");
+        for (format, again) in reopened(&doc) {
+            let saved = columns(&again);
+            assert_eq!((saved.widths.as_slice(), saved.gaps.as_slice(), saved.proportional_widths),
+                (&[9248, 21772][..], &[1748, 0][..], true), "{name} {format:?}");
+            assert_eq!(again.section_column_widths(0).unwrap(), widths, "{name} {format:?}");
+        }
+    }
+    let mut doc = open_document(hwpx).unwrap();
+    let start = TextPosition { paragraph: body(0), byte: 0 };
+    let end = TextPosition { paragraph: body(1), byte: "다\t라".len() };
+    doc.inner.apply(DocumentEdit::ConvertDelimitedText { start, end, delimiter: TableDelimiter::Tab, keep_delimiter: false }).unwrap();
+    let paragraph = &doc.inner.core.document().sections[0].paragraphs[0];
+    let made = paragraph.controls.iter().find_map(|control| match control { Control::Table(table) => Some(table), _ => None }).unwrap();
+    assert_eq!(made.common.width, 11_434);
+    let expected = describe(&open_document(include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-left.hwp")).unwrap());
+    assert_eq!(describe(&doc), expected);
+}
+
 /// 문자열을 표로 in two columns of their own widths (Hangul 2024, 12-16, private COM instance:
 /// shares 9248/1748/21772 of 32768, columns 12000 and 28252 wide on A4): the table is as wide as
 /// the column the block is in less the outer margins, its cells sharing it evenly (11434 = 2 ×
 /// 5717 in the narrow column, 27684 = 2 × 13842 in the wide one), whichever side that column is.
-/// The HWP files are used: Hangul writes the same shares as HWPX `colSz`, which the engine reads
-/// as HWPUNIT.
+/// Hangul writes the same shares as HWPX `colSz` (see `hwpx_column_sizes_are_shares_like_hanguls`).
 #[test]
 fn text_converts_in_unequal_columns_as_wide_as_its_column_as_hanguls() {
     type Case = (&'static str, &'static [u8], &'static [u8], usize, u32);

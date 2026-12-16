@@ -1,0 +1,110 @@
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -1975,9 +1975,24 @@ fn parse_col_pr_with_children(
+         }
+         buf.clear();
+     }
++    mark_hangul_column_shares(&mut cd);
+     Ok(cd)
+ }
+ 
++/// 한글 2024 는 너비가 다른 단의 `colSz` 를 HWP 와 같은 32768 중 몫으로 적는다(12-16·12-17,
++/// 9248/1748/21772 → A4 에서 12000·28252). 너비와 간격의 합이 32768 이면 몫으로 읽는다
++/// (`proportional_widths`). 다른 합(예전 Jueony 가 적은 본문 너비 HWPUNIT 등)은 절대값 그대로.
++fn mark_hangul_column_shares(cd: &mut ColumnDef) {
++    let count = cd.column_count as usize;
++    if cd.same_width || count < 2 || cd.widths.len() != count || cd.gaps.len() > count {
++        return;
++    }
++    let total: i64 = cd.widths.iter().chain(cd.gaps.iter()).map(|&value| value as i64).sum();
++    if total == 32_768 && cd.widths.iter().all(|&width| width > 0) {
++        cd.proportional_widths = true;
++    }
++}
++
+ fn parse_col_line(e: &quick_xml::events::BytesStart, cd: &mut ColumnDef) {
+     for attr in e.attributes().flatten() {
+         match attr.key.as_ref().as_bytes() {
+@@ -10836,6 +10851,31 @@ mod tests {
+         assert!(!cd.proportional_widths, "HWPX colSz 는 절대 HWPUNIT");
+     }
+ 
++    /// 한글 2024 (12-16) 가 적은 너비가 다른 두 단: 32768 중 몫 9248/1748/21772.
++    #[test]
++    fn hangul_col_sz_shares_of_32768_read_as_shares() {
++        let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
++<hs:sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"
++        xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section">
++  <hp:p paraPrIDRef="0" styleIDRef="0">
++    <hp:run charPrIDRef="0">
++      <hp:ctrl>
++        <hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="2" sameSz="0" sameGap="0"><hp:colSz width="9248" gap="1748"/><hp:colSz width="21772" gap="0"/></hp:colPr>
++      </hp:ctrl>
++      <hp:t>A</hp:t>
++    </hp:run>
++  </hp:p>
++</hs:sec>"##;
++        let section = parse_hwpx_section(xml).unwrap();
++        let Control::ColumnDef(cd) = &section.paragraphs[0].controls[0] else {
++            panic!("expected ColumnDef control");
++        };
++        assert_eq!((cd.widths.as_slice(), cd.gaps.as_slice()), (&[9248, 21772][..], &[1748, 0][..]));
++        assert!(cd.proportional_widths);
++        let sizes = cd.proportional_dimensions(42520.0).unwrap();
++        assert_eq!(sizes.iter().map(|(width, _)| width.round() as i32).collect::<Vec<_>>(), [12000, 28252]);
++    }
++
+     /// [#4387 후속] `colSz@width` 는 스키마상 `xs:positiveInteger`(상한 없음)인데
+     /// `ColumnDef.widths` 는 `Vec<i16>`(최대 32767). A3 등 큰 용지·비대칭 다단에서
+     /// 나올 수 있는 40000(≈141mm) 처럼 i16 범위를 넘는 값을 공용 `parse_i16` 로
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -2886,14 +2886,16 @@ fn render_col_pr_ctrl(cd: &ColumnDef, body_extent_hu: Option<i32>, ctx: &mut Ser
+         && cd.widths.len() == cd.column_count as usize && cd.gaps.len() <= cd.widths.len();
+     let total = cd.widths.iter().chain(cd.gaps.iter()).try_fold(0u64,
+         |sum,&word| sum.checked_add((word as u16) as u64));
+-    let absolute = if wants_proportional && valid_shape && total.is_some_and(|sum|sum>0) {
++    // 한글 2024 는 몫(합 32768)을 그대로 `colSz` 에 적는다(12-17); 읽을 때도 몫으로 읽는다.
++    let hangul_shares = wants_proportional && valid_shape && total == Some(32_768);
++    let absolute = if wants_proportional && valid_shape && !hangul_shares && total.is_some_and(|sum|sum>0) {
+         body_extent_hu.filter(|&extent| extent>0)
+             .and_then(|extent| cd.proportional_dimensions(extent as f64))
+     } else { None };
+     // A valid XML integer may still exceed this engine's current i16 reader.
+     // Emit its honest extent, but report the roundtrip limitation rather than
+     // silently wrapping/clamping it or claiming a preserved save.
+-    if wants_proportional && (absolute.is_none() || absolute.as_ref().is_some_and(|values|
++    if wants_proportional && !hangul_shares && (absolute.is_none() || absolute.as_ref().is_some_and(|values|
+         values.iter().any(|(w,g)| !w.is_finite() || !g.is_finite()
+             || *w<1.0 || *g<0.0 || *w>i16::MAX as f64 || *g>i16::MAX as f64))) {
+         use crate::serializer::content_loss::{ContentLoss,ContentLossCode,ContentLossSubject,ContentLossReason};
+@@ -2906,7 +2908,11 @@ fn render_col_pr_ctrl(cd: &ColumnDef, body_extent_hu: Option<i32>, ctx: &mut Ser
+             // Match renderer::px_to_hwpunit's truncation, without an i16 cast:
+             // XML positiveInteger can represent a body column above 32767HU.
+             let (width, gap) = absolute.as_ref().map(|v| (v[i].0 as i64, v[i].1 as i64))
+-                .unwrap_or((*w as i64, cd.gaps.get(i).copied().unwrap_or(0) as i64));
++                .unwrap_or(if hangul_shares {
++                    ((*w as u16) as i64, (cd.gaps.get(i).copied().unwrap_or(0) as u16) as i64)
++                } else {
++                    (*w as i64, cd.gaps.get(i).copied().unwrap_or(0) as i64)
++                });
+             col_sz_xml.push_str(&format!(r#"<hp:colSz width="{}" gap="{}"/>"#, width, gap));
+         }
+     }
+@@ -7040,6 +7046,14 @@ mod proportional_column_persistence_tests {
+         assert!(xml.contains(r#"<hp:colSz width="26150" gap="0"/>"#));
+         assert!(!xml.contains(r#"width="12000""#));
+     }
++    /// 한글 2024 (12-16·12-17) writes the HWP shares of 32768 to `colSz` as they are.
++    #[test]
++    fn hangul_shares_of_32768_are_written_as_shares() {
++        let mut columns = columns(); columns.widths = vec![9248, 21772]; columns.gaps = vec![1748, 0];
++        let xml = xml(&columns, Some(42520));
++        assert!(xml.contains(r#"<hp:colSz width="9248" gap="1748"/><hp:colSz width="21772" gap="0"/>"#), "{xml}");
++        assert_eq!(xml, render_col_pr_ctrl(&columns, None, &mut SerializeContext::default()));
++    }
+     #[test]
+     fn existing_absolute_columns_are_not_scaled_again() {
+         let mut columns = columns(); columns.proportional_widths = false;

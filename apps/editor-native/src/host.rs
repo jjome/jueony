@@ -1600,6 +1600,43 @@ impl Host {
         self.editing.change_story_char_overlap(doc, version, paragraph, at, change)
     }
 
+    pub(crate) fn story_paragraph_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.engine().story_paragraph_text(self.current_document(version)?.engine_document(), paragraph)
+    }
+
+    pub(crate) fn story_overlap_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.engine().story_overlap_text(self.current_document(version)?.engine_document(), paragraph)
+    }
+
+    pub(crate) fn replace_story_overlap_text(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, original: &str, edited: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_story_overlap_text(doc, version, paragraph, original, edited)
+    }
+
+    pub(crate) fn nested_cell_char_overlaps(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<Vec<(usize, crate::ModifyData)>, DocumentError> {
+        Ok(self.engine().nested_cell_char_overlaps(self.current_document(version)?.engine_document(), address))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_nested_cell_char_overlap(doc, version, address, bytes, chars, shape, size, inside)
+    }
+
+    pub(crate) fn change_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.change_nested_cell_char_overlap(doc, version, address, at, change)
+    }
+
     pub(crate) fn type_before_char_overlap(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.type_before_char_overlap(doc, version, at, text)

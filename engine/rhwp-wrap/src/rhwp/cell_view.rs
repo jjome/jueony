@@ -232,7 +232,10 @@ impl EngineDocument {
         for (index, &(_, cell, paragraph)) in path.iter().enumerate() {
             let cell = table.cells.get(cell)?;
             let Some(&(control, _, _)) = path.get(index + 1) else {
-                let text = cell.paragraphs.get(paragraph)?.text.as_str();
+                let leaf = cell.paragraphs.get(paragraph)?;
+                let text = leaf.text.as_str();
+                // Each 글자 겹치기 takes one caret position of the core's (12-17, nested cells).
+                let scalar = super::char_overlap::text_scalar(leaf, scalar);
                 let byte = text.char_indices().map(|(byte, _)| byte).chain([text.len()]).nth(scalar)?;
                 return Some((CellViewPosition { root, owners, row: cell.row, column: cell.col, paragraph, byte }, caret));
             };

@@ -964,8 +964,12 @@ pub struct CellParagraph {
     pub paragraph: usize,
 }
 
-/// A paragraph outside the body text that can hold a 글자 겹치기: a body table's cell, a text
-/// box, a 머리말/꼬리말 or a 각주/미주.
+/// What stands for each 글자 겹치기 in the text Jueony's 머리말/꼬리말 edit box shows
+/// ([`Document::story_overlap_text`]): the object replacement character.
+pub const OVERLAP_MARK: char = '\u{FFFC}';
+
+/// A paragraph outside the body text that can hold a 글자 겹치기: a body table's cell (a merged
+/// cell by its first row and column), a text box, a 머리말/꼬리말 or a 각주/미주.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoryParagraph {
     Cell(CellParagraph),
@@ -2987,6 +2991,50 @@ impl Document {
         self.inner.change_story_char_overlap(paragraph, at, change)
     }
 
+    /// The text of a story paragraph's own letters (a merged cell is named by its first row and
+    /// column), without its controls.
+    pub fn story_paragraph_text(&self, paragraph: StoryParagraph) -> Result<&str, EditDocumentError> {
+        self.inner.story_paragraph_text(paragraph)
+    }
+
+    /// The text of a story paragraph that holds 글자 겹치기 and no other control, with
+    /// [`OVERLAP_MARK`] where each one stands: what Jueony's 머리말/꼬리말 edit box shows. A
+    /// 머리말/꼬리말 must be one paragraph.
+    pub fn story_overlap_text(&self, paragraph: StoryParagraph) -> Result<String, EditDocumentError> {
+        self.inner.story_overlap_text(paragraph)
+    }
+
+    /// Applies the edit box's text for [`Document::story_overlap_text`] (`original`) as one edit:
+    /// typed text goes around the marks, a mark taken out takes its 글자 겹치기 away. A mark
+    /// cannot be typed or moved. False when nothing changed.
+    pub fn replace_story_overlap_text(
+        &mut self, paragraph: StoryParagraph, original: &str, edited: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_story_overlap_text(paragraph, original, edited)
+    }
+
+    /// Each 글자 겹치기 of a cell paragraph of a table inside a table cell, in control order: the
+    /// byte the caret stands at right after it and its [`ModifyData::CharOverlap`].
+    pub fn nested_cell_char_overlaps(&self, address: &NestedCellAddress) -> Vec<(usize, ModifyData)> {
+        self.inner.nested_cell_char_overlaps(address)
+    }
+
+    /// 글자 겹치기's 넣기 in a cell of a table inside a table cell, in place of `bytes`, as one
+    /// edit. Gives the caret byte, right after the control.
+    pub fn insert_nested_cell_char_overlap(
+        &mut self, address: &NestedCellAddress, bytes: Range<usize>, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.insert_nested_cell_char_overlap(address, bytes, chars, shape, size, inside)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before the caret byte `at` of a
+    /// nested cell paragraph, as one edit; the text stays.
+    pub fn change_nested_cell_char_overlap(
+        &mut self, address: &NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.change_nested_cell_char_overlap(address, at, change)
+    }
+
     /// Typing with the caret in front of the 글자 겹치기 at the body caret `at` (Hangul 2024 has a
     /// caret position on each side of one): `text` goes in front of it, as one edit. Typing right
     /// after it is a plain [`DocumentEdit::ReplaceText`] at `at`.
@@ -4914,7 +4962,9 @@ impl Document {
         self.inner.view_cell(root, owners, row, column)
             .filter(|cell| cell.row_span == 1 && cell.col_span == 1)
             .and_then(|cell| cell.paragraphs.get(paragraph))
-            .filter(|paragraph| paragraph.controls.is_empty())
+            // A paragraph with 글자 겹치기 only takes the caret too; its text is what is typed
+            // around them.
+            .filter(|paragraph| paragraph.controls.is_empty() || rhwp::paragraph_holds_only_overlaps(paragraph))
             .map(|paragraph| paragraph.text.as_str())
             .ok_or(ReadDocumentError::ParagraphNotFound)
     }

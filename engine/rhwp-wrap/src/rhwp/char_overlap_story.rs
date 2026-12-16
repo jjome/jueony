@@ -13,7 +13,7 @@ use ::rhwp::model::shape::ShapeObject;
 use ::rhwp::DocumentCore;
 
 use super::{body_paragraph, EngineDocument};
-use crate::{BodyNoteKind, EditDocumentError, HeaderFooterKind, ModifyData, StoryParagraph};
+use crate::{BodyNoteKind, BodyParagraph, EditDocumentError, HeaderFooterKind, ModifyData, NestedCellAddress, StoryParagraph};
 
 /// Where the engine finds a story paragraph: section, body paragraph, control, cell (0 for
 /// anything but a table) and paragraph.
@@ -52,7 +52,9 @@ fn resolve(core: &DocumentCore, target: StoryParagraph) -> Result<(Address, Stor
             if table.common.locked {
                 return Err(UnsupportedContent);
             }
-            let (index, owner) = super::unmerged_cell(table, cell.row, cell.column)?;
+            // A merged cell is named by its first row and column (12-17: Hangul puts a 글자 겹치기
+            // in a merged cell's paragraph as in any other cell).
+            let (index, owner) = origin_cell(table, cell.row, cell.column)?;
             if !super::sources::supports_cell_source(owner) {
                 return Err(UnsupportedContent);
             }
@@ -93,6 +95,117 @@ fn resolve(core: &DocumentCore, target: StoryParagraph) -> Result<(Address, Stor
             Ok((address, Story::Note, found))
         }
     }
+}
+
+/// The cell whose first row and column are `row` and `column`, merged or not.
+fn origin_cell(table: &::rhwp::model::table::Table, row: u16, column: u16) -> Result<(usize, &::rhwp::model::table::Cell), EditDocumentError> {
+    let missing = EditDocumentError::ParagraphNotFound;
+    if row >= table.row_count || column >= table.col_count {
+        return Err(missing);
+    }
+    let index = table.cell_index_at(row, column).ok_or(missing)?;
+    let cell = table.cells.get(index).ok_or(missing)?;
+    if (cell.row, cell.col) != (row, column) {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok((index, cell))
+}
+
+/// A paragraph whose only controls are 글자 겹치기 (one or more) and that holds nothing else the
+/// caret could not pass: text is typed around them.
+pub(super) fn overlap_only(paragraph: &Paragraph) -> bool {
+    !paragraph.controls.is_empty()
+        && paragraph.controls.iter().all(|control| matches!(control, Control::CharOverlap(_)))
+        && paragraph.field_ranges.is_empty()
+        && super::sources::supports_ruby_cell_paragraph(paragraph)
+}
+
+/// The text of `paragraph` with [`crate::OVERLAP_MARK`] where each 글자 겹치기 stands.
+fn marked_text(paragraph: &Paragraph) -> String {
+    let positions: Vec<usize> = overlaps(paragraph).into_iter().map(|(_, position, _)| position).collect();
+    let mut marked = String::with_capacity(paragraph.text.len() + positions.len() * 3);
+    let mut next = 0;
+    for (scalar, ch) in paragraph.text.chars().enumerate() {
+        while positions.get(next) == Some(&scalar) {
+            marked.push(crate::OVERLAP_MARK);
+            next += 1;
+        }
+        marked.push(ch);
+    }
+    marked.extend(std::iter::repeat_n(crate::OVERLAP_MARK, positions.len() - next));
+    marked
+}
+
+/// Takes `count` text scalars at `start` of a story paragraph away and puts `text` there.
+fn edit_story_text(
+    core: &mut DocumentCore, story: &Story, address: Address, start: usize, count: usize, text: &str,
+) -> Result<(), EditDocumentError> {
+    let Address { section, parent, control: owner, cell, paragraph: row } = address;
+    if count > 0 {
+        match *story {
+            Story::Cell => core.delete_text_in_cell_native(section, parent, owner, cell, row, start, count).map(drop),
+            Story::HeaderFooter(header, marker) => core.delete_text_in_header_footer_native(section, header, marker, row, start, count).map(drop),
+            Story::Note => core.delete_text_in_footnote_native(section, parent, owner, row, start, count).map(drop),
+        }.map_err(failed)?;
+    }
+    if !text.is_empty() {
+        match *story {
+            Story::Cell => core.insert_text_in_cell_native(section, parent, owner, cell, row, start, text).map(drop),
+            Story::HeaderFooter(header, marker) => core.insert_text_in_header_footer_native(section, header, marker, row, start, text).map(drop),
+            Story::Note => core.insert_text_in_footnote_native(section, parent, owner, row, start, text).map(drop),
+        }.map_err(failed)?;
+    }
+    Ok(())
+}
+
+/// The 글자 겹치기 a nested cell edit of `count` scalars at `offset` meets: `None` when the
+/// paragraph holds none, else how many stand at `offset` (before the caret). A selection that
+/// holds one is refused.
+pub(super) fn path_overlaps_around(paragraph: &Paragraph, offset: usize, count: usize) -> Result<Option<usize>, EditDocumentError> {
+    let positions: Vec<usize> = overlaps(paragraph).into_iter().map(|(_, position, _)| position).collect();
+    if positions.is_empty() {
+        return Ok(None);
+    }
+    if positions.iter().any(|&position| offset < position && position < offset + count) {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(Some(positions.iter().filter(|&&position| position == offset).count()))
+}
+
+/// After `typed` scalars went in at `offset` of a nested cell paragraph where `held` 글자 겹치기
+/// stood before the caret: those stay in front of the new text and any after the edit behind it,
+/// in their order, whichever side the core left them on.
+pub(super) fn settle_path_overlaps(
+    core: &mut DocumentCore, address: &NestedCellAddress, offset: usize, held: usize, typed: usize,
+) -> Result<(), EditDocumentError> {
+    if typed == 0 {
+        return Ok(());
+    }
+    let (paragraph, path) = super::nested_cell::resolve_with(core, address, true)?;
+    let around: Vec<(usize, usize, CharOverlap)> = overlaps(paragraph).into_iter()
+        .filter(|&(_, position, _)| position == offset || position == offset + typed)
+        .map(|(index, position, overlap)| (index, position, overlap.clone()))
+        .collect();
+    let wanted = |order: usize| if order < held { offset } else { offset + typed };
+    if around.iter().enumerate().all(|(order, &(_, position, _))| position == wanted(order)) {
+        return Ok(());
+    }
+    let BodyParagraph { section, paragraph: parent } = address.anchor;
+    for &(index, _, _) in around.iter().rev() {
+        core.delete_char_overlap_in_cell_by_path_native(section, parent, &path, index).map_err(failed)?;
+    }
+    for (order, (_, _, overlap)) in around.into_iter().enumerate() {
+        core.insert_char_overlap_in_cell_by_path_native(section, parent, &path, wanted(order), overlap).map_err(failed)?;
+    }
+    Ok(())
+}
+
+/// The 글자 겹치기 control 넣기 makes: its letters, shape, size and 모양 안에 글자 겹치기, with
+/// the letter shape of the text at `start`.
+fn new_overlap(paragraph: &Paragraph, start: usize, chars: &str, shape: u8, size: i8, inside: bool) -> CharOverlap {
+    let mut char_shape_ids = vec![u32::MAX; 10];
+    char_shape_ids[0] = paragraph.char_shape_id_at(start).unwrap_or(0);
+    CharOverlap { chars: chars.chars().collect(), border_type: shape, inner_char_size: size, expansion: u8::from(inside), char_shape_ids }
 }
 
 fn overlap_data(control: &CharOverlap) -> ModifyData {
@@ -284,6 +397,197 @@ impl EngineDocument {
             (paragraph.text == text && overlaps(paragraph).len() == expected).then_some(()).ok_or(EditFailed)
         })
     }
+
+    /// The text of a story paragraph's own letters, without its controls.
+    pub(crate) fn story_paragraph_text(&self, target: StoryParagraph) -> Result<&str, EditDocumentError> {
+        resolve(&self.core, target).map(|(_, _, paragraph)| paragraph.text.as_str())
+    }
+
+    /// The text of a story paragraph holding 글자 겹치기 and no other control, with
+    /// [`crate::OVERLAP_MARK`] where each one stands, for Jueony's edit box (Hangul 2024 edits
+    /// such a 머리말/꼬리말 on the page with the caret on each side of every overlap). A
+    /// 머리말/꼬리말 must be a single paragraph, as the box holds one.
+    pub(crate) fn story_overlap_text(&self, target: StoryParagraph) -> Result<String, EditDocumentError> {
+        let (_, _, paragraph) = resolve(&self.core, target)?;
+        if let StoryParagraph::HeaderFooter { owner, .. } = target {
+            if resolve(&self.core, StoryParagraph::HeaderFooter { owner, paragraph: 1 }).is_ok() {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+        }
+        if !overlap_only(paragraph) || paragraph.text.contains(crate::OVERLAP_MARK) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        Ok(marked_text(paragraph))
+    }
+
+    /// What the edit box gives back for [`Self::story_overlap_text`]: the text typed around the
+    /// marks goes in with the marks' 글자 겹치기 kept where they now stand, and each mark taken
+    /// out takes its 글자 겹치기 away, as one edit. Marks cannot be typed or moved. False when
+    /// nothing changed.
+    pub(crate) fn replace_story_overlap_text(
+        &mut self, target: StoryParagraph, original: &str, edited: &str,
+    ) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange};
+        if self.story_overlap_text(target)? != original {
+            return Err(InvalidRange);
+        }
+        if original == edited {
+            return Ok(false);
+        }
+        let mark = crate::OVERLAP_MARK;
+        if edited.chars().any(|ch| ch.is_control() && ch != '\t') {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let old: Vec<char> = original.chars().collect();
+        let new: Vec<char> = edited.chars().collect();
+        let plain = |chars: &[char]| chars.iter().filter(|&&ch| ch != mark).count();
+        let (address, story, paragraph) = resolve(&self.core, target)?;
+        let found = overlaps(paragraph);
+        // Text changes as (letters before them in the original, letters taken, text put in).
+        let mut edits: Vec<(usize, usize, String)> = Vec::new();
+        let mut kept = Vec::new();
+        let marks = |chars: &[char]| chars.iter().filter(|&&ch| ch == mark).count();
+        if marks(&old) == marks(&new) {
+            // Every 글자 겹치기 stays: the text between each two changes on its own, so typing on
+            // both sides of one keeps it between.
+            kept.extend(found.iter().map(|(_, _, overlap)| (*overlap).clone()));
+            let mut base = 0;
+            for (was, now) in old.split(|&ch| ch == mark).zip(new.split(|&ch| ch == mark)) {
+                let prefix = was.iter().zip(now).take_while(|(a, b)| a == b).count();
+                let suffix = was[prefix..].iter().rev().zip(now[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+                if prefix < was.len() || prefix < now.len() {
+                    edits.push((base + prefix, was.len() - prefix - suffix, now[prefix..now.len() - suffix].iter().collect()));
+                }
+                base += was.len();
+            }
+        } else {
+            // Marks were taken out: one changed stretch, whose marks take their 글자 겹치기 away.
+            let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+            let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+            let inserted: String = new[prefix..new.len() - suffix].iter().collect();
+            if inserted.contains(mark) {
+                return Err(InvalidRange);
+            }
+            let mut index = 0;
+            for (at, &ch) in old.iter().enumerate() {
+                if ch == mark {
+                    if at < prefix || at >= old.len() - suffix {
+                        kept.push(found[index].2.clone());
+                    }
+                    index += 1;
+                }
+            }
+            edits.push((plain(&old[..prefix]), plain(&old[prefix..old.len() - suffix]), inserted));
+        }
+        // Where each kept one stands in the edited text: the letters before its mark.
+        let places: Vec<usize> = new.iter().enumerate().filter(|&(_, &ch)| ch == mark).map(|(at, _)| plain(&new[..at])).collect();
+        if places.len() != kept.len() {
+            return Err(InvalidRange);
+        }
+        let Address { section, parent, control: owner, cell, paragraph: row } = address;
+        let indices: Vec<usize> = found.iter().map(|&(index, _, _)| index).collect();
+        let changed = self.atomic_edit(|core| {
+            for &index in indices.iter().rev() {
+                core.delete_char_overlap_in_story_native(section, parent, owner, cell, row, index).map_err(failed)?;
+            }
+            // From the last change back, so the earlier places still hold.
+            for (start, removed, inserted) in edits.iter().rev() {
+                edit_story_text(core, &story, address, *start, *removed, inserted)?;
+            }
+            for (overlap, place) in kept.into_iter().zip(places) {
+                core.insert_char_overlap_in_story_native(section, parent, owner, cell, row, place, overlap).map_err(failed)?;
+            }
+            let (_, _, paragraph) = resolve(core, target).map_err(failed)?;
+            (marked_text(paragraph) == edited).then_some(true).ok_or(EditFailed)
+        })?;
+        Ok(changed)
+    }
+
+    /// Each 글자 겹치기 of a cell paragraph of a table inside a table cell: the byte the caret
+    /// stands at right after it and what the dialog shows for it.
+    pub(crate) fn nested_cell_char_overlaps(&self, address: &NestedCellAddress) -> Vec<(usize, ModifyData)> {
+        let Ok((paragraph, _)) = super::nested_cell::resolve_with(&self.core, address, true) else { return Vec::new() };
+        overlaps(paragraph).into_iter().map(|(_, position, overlap)| (byte_at(&paragraph.text, position), overlap_data(overlap))).collect()
+    }
+
+    /// 글자 겹치기's 넣기 in a cell of a table inside a table cell, in place of `bytes`, as one
+    /// edit (12-17: it goes in as a control there too). Gives the caret byte right after it.
+    pub(crate) fn insert_nested_cell_char_overlap(
+        &mut self, address: &NestedCellAddress, bytes: std::ops::Range<usize>, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<usize, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        if !super::char_overlap::valid_overlap(chars, shape) || bytes.start > bytes.end {
+            return Err(InvalidRange);
+        }
+        let (paragraph, path) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        let start = paragraph.text.get(..bytes.start).ok_or(InvalidRange)?.chars().count();
+        let count = paragraph.text.get(bytes.clone()).ok_or(InvalidRange)?.chars().count();
+        if paragraph.control_text_positions().iter().any(|&slot| start < slot && slot < start + count) {
+            return Err(UnsupportedContent);
+        }
+        let expected = {
+            let mut text = paragraph.text.clone();
+            text.replace_range(bytes.clone(), "");
+            text
+        };
+        let control = new_overlap(paragraph, start, chars, shape, size, inside);
+        let before = overlaps(paragraph).len();
+        let BodyParagraph { section, paragraph: parent } = address.anchor;
+        self.atomic_edit(|core| {
+            if count > 0 {
+                core.delete_text_in_cell_by_path(section, parent, &path, start, count).map(drop).map_err(failed)?;
+            }
+            core.insert_char_overlap_in_cell_by_path_native(section, parent, &path, start, control).map_err(failed)?;
+            let (paragraph, _) = super::nested_cell::resolve_with(core, address, true).map_err(failed)?;
+            let placed = overlaps(paragraph);
+            (paragraph.text == expected && placed.len() == before + 1 && placed.iter().any(|&(_, position, _)| position == start))
+                .then_some(()).ok_or(EditFailed)
+        })?;
+        Ok(bytes.start)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`, Backspace right after it) of the 글자 겹치기 right before
+    /// the caret byte `at` of a nested cell paragraph, as one edit; the text stays.
+    pub(crate) fn change_nested_cell_char_overlap(
+        &mut self, address: &NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange};
+        let (paragraph, path) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        let scalar = paragraph.text.get(..at).ok_or(InvalidRange)?.chars().count();
+        let found = overlaps(paragraph);
+        let (index, _, old) = *found.iter().rev().find(|&&(_, position, _)| position == scalar).ok_or(InvalidRange)?;
+        let text = paragraph.text.clone();
+        let replacement = match change {
+            Some(change) => match changed_overlap(old, change)? {
+                Some(control) => Some(control),
+                None => return Ok(()),
+            },
+            None => None,
+        };
+        let expected = found.len() - usize::from(replacement.is_none());
+        let BodyParagraph { section, paragraph: parent } = address.anchor;
+        self.atomic_edit(|core| {
+            match replacement {
+                Some(control) => core.set_char_overlap_in_cell_by_path_native(section, parent, &path, index, control),
+                None => core.delete_char_overlap_in_cell_by_path_native(section, parent, &path, index),
+            }.map_err(failed)?;
+            let (paragraph, _) = super::nested_cell::resolve_with(core, address, true).map_err(failed)?;
+            (paragraph.text == text && overlaps(paragraph).len() == expected).then_some(()).ok_or(EditFailed)
+        })
+    }
+}
+
+/// `old` with the 고치기 values `change`, or `None` when they are its own.
+fn changed_overlap(old: &CharOverlap, (chars, shape, size, inside): (&str, u8, i8, bool)) -> Result<Option<CharOverlap>, EditDocumentError> {
+    if !super::char_overlap::valid_overlap(chars, shape) {
+        return Err(EditDocumentError::InvalidRange);
+    }
+    let mut control = old.clone();
+    control.chars = chars.chars().collect();
+    control.border_type = shape;
+    control.inner_char_size = size;
+    control.expansion = u8::from(inside);
+    Ok((overlap_data(&control) != overlap_data(old)).then_some(control))
 }
 
 #[cfg(test)]
@@ -471,5 +775,157 @@ mod tests {
                 assert_eq!(document.story_char_overlaps(story)[0].0, at + "가".len(), "{story:?}");
             }
         }
+    }
+
+    /// A 머리말 holding a 글자 겹치기 is edited in Jueony's box as its text with a mark where the
+    /// overlap stands (Hangul edits it on the page with the caret on each side): typing on both
+    /// sides keeps it between, 고치기 changes it, taking the mark out takes it away.
+    #[test]
+    fn a_header_with_an_overlap_is_edited_as_text_with_marks() {
+        let mark = crate::OVERLAP_MARK;
+        for bytes in [HWP, HWPX] {
+            let mut document = open_document(bytes).unwrap();
+            let story = header(&document);
+            let StoryParagraph::HeaderFooter { owner, .. } = story else { unreachable!() };
+            let circle = overlap("12", 1, -3, false);
+            let original = document.story_overlap_text(story).unwrap();
+            assert_eq!(original, format!("머리{mark}뒤"));
+            assert_eq!(document.replace_story_overlap_text(story, &original, &original), Ok(false));
+            // Text typed in front of it, right after it and at the end.
+            let edited = format!("앞머리{mark}X뒤끝");
+            assert_eq!(document.replace_story_overlap_text(story, &original, &edited), Ok(true));
+            assert_eq!(document.story_overlap_text(story).unwrap(), edited);
+            assert_eq!(text(&document, story), "앞머리X뒤끝");
+            assert_eq!(document.story_char_overlaps(story), vec![("앞머리".len(), circle.clone())]);
+            // Right in front of it the text stays in front.
+            let typed = format!("앞머리Y{mark}X뒤끝");
+            document.replace_story_overlap_text(story, &edited, &typed).unwrap();
+            assert_eq!(document.story_char_overlaps(story), vec![("앞머리Y".len(), circle.clone())]);
+            // A stale original or a typed mark is refused and changes nothing.
+            assert!(document.replace_story_overlap_text(story, &edited, &typed).is_err());
+            assert!(document.replace_story_overlap_text(story, &typed, &format!("{mark}{typed}")).is_err());
+            assert_eq!(document.story_overlap_text(story).unwrap(), typed);
+            // 고치기 and a second one, which both stay through saving in both formats.
+            let at = "앞머리Y".len();
+            document.change_story_char_overlap(story, at, Some(("가", 3, -3, false))).unwrap();
+            let end = "앞머리YX뒤끝".len();
+            document.insert_story_char_overlap(story, end..end, "3", 1, -3, false).unwrap();
+            let both = format!("앞머리Y{mark}X뒤끝{mark}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), both);
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.story_overlap_text(story).unwrap(), both, "{format:?}");
+                assert_eq!(reopened.story_char_overlaps(story), document.story_char_overlaps(story), "{format:?}");
+            }
+            // Taking a mark out (with a letter beside it) takes that one away; the other stays.
+            let fewer = format!("앞머리YX뒤끝{mark}");
+            assert_eq!(document.replace_story_overlap_text(story, &both, &fewer), Ok(true));
+            assert_eq!(document.story_char_overlaps(story), vec![(end, overlap("3", 1, -3, false))]);
+            assert_eq!(document.replace_story_overlap_text(story, &fewer, "앞머리YX뒤"), Ok(true));
+            assert!(document.story_char_overlaps(story).is_empty());
+            // With none left it is a plain 머리말 again.
+            assert_eq!(document.header_footer_text(owner), Ok("앞머리YX뒤"));
+            assert!(document.story_overlap_text(story).is_err());
+        }
+    }
+
+    /// Hangul 2024 saved these (12-17, a private COM instance): a 2×2 table whose first row is
+    /// merged and holds 합⑫끝 (원 안 12), and in the cell below 칸 and a 1×2 table whose first cell
+    /// holds 안, a 사각형 가 and 뒤. Both overlaps are read where Hangul put them, and stay through
+    /// Jueony's saving.
+    #[test]
+    fn overlaps_hangul_put_in_a_merged_cell_and_a_nested_table_read_back() {
+        const MERGED_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-char-overlap-merged-nested.hwp");
+        const MERGED_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-char-overlap-merged-nested.hwpx");
+        for (label, bytes) in [("hwp", MERGED_HWP), ("hwpx", MERGED_HWPX)] {
+            let document = open_document(bytes).unwrap();
+            let (anchor, control) = find(&document, |control| matches!(control, Control::Table(_)));
+            let merged = StoryParagraph::Cell(CellParagraph { table: TableAddress { anchor, control }, row: 0, column: 0, paragraph: 0 });
+            let nested = crate::NestedCellAddress { anchor, path: vec![
+                crate::CellPathStep { control, row: 1, column: 0, paragraph: 1 },
+                crate::CellPathStep { control: 0, row: 0, column: 0, paragraph: 0 },
+            ] };
+            for reopened in [open_document(bytes).unwrap(), open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap(),
+                open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap()] {
+                assert_eq!(reopened.story_paragraph_text(merged), Ok("합끝"), "{label}");
+                assert_eq!(reopened.story_char_overlaps(merged), vec![("합".len(), overlap("12", 1, -3, false))], "{label}");
+                assert_eq!(reopened.nested_cell_text(&nested), Ok("안뒤"), "{label}");
+                assert_eq!(reopened.nested_cell_char_overlaps(&nested), vec![("안".len(), overlap("가", 3, -3, false))], "{label}");
+            }
+        }
+    }
+
+    /// A merged cell is named by its first row and column; its paragraph takes, changes and loses
+    /// a 글자 겹치기 as any cell does, and keeps it through saving.
+    #[test]
+    fn overlaps_go_into_a_merged_cell() {
+        let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let table = document.insert_table_with_width(crate::TextPosition { paragraph: body, byte: 0 }, 2, 3, crate::PageLength(41954)).unwrap().table;
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        document.replace_cell_text(crate::CellTextRange { paragraph: cell, bytes: 0..0 }, "합친칸").unwrap();
+        document.merge_table_cells(table, (0, 0), (0, 1)).unwrap();
+        let story = StoryParagraph::Cell(cell);
+        assert_eq!(document.story_paragraph_text(story), Ok("합친칸"));
+        // The covered part of the merged cell is not a paragraph of its own.
+        assert!(document.insert_story_char_overlap(StoryParagraph::Cell(CellParagraph { column: 1, ..cell }), 0..0, "1", 1, -3, false).is_err());
+        let end = "합친칸".len();
+        assert_eq!(document.insert_story_char_overlap(story, end..end, "12", 1, -3, false), Ok(end));
+        document.change_story_char_overlap(story, end, Some(("가", 3, -3, false))).unwrap();
+        assert_eq!(document.story_char_overlaps(story), vec![(end, overlap("가", 3, -3, false))]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.story_char_overlaps(story), document.story_char_overlaps(story), "{format:?}");
+            assert_eq!(reopened.story_paragraph_text(story), Ok("합친칸"), "{format:?}");
+        }
+        let layout = document.layout(PageRange(0..1)).unwrap();
+        assert!(layout.pages[0].text.iter().any(|run| run.text == "가"), "the overlap's letter is drawn");
+        document.change_story_char_overlap(story, end, None).unwrap();
+        assert!(document.story_char_overlaps(story).is_empty());
+        assert_eq!(document.story_paragraph_text(story), Ok("합친칸"));
+    }
+
+    /// In a cell of a table inside a table cell: 넣기, typing on both sides, 고치기, saving and
+    /// removal, as in a direct cell.
+    #[test]
+    fn overlaps_go_into_a_nested_table_cell() {
+        let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let table = document.insert_table_with_width(crate::TextPosition { paragraph: body, byte: 0 }, 1, 2, crate::PageLength(41954)).unwrap().table;
+        document.insert_table_in_cell(crate::CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 }, 1, 2).unwrap();
+        let address = document.nested_cell_sources().map(|(address, _)| address).next().unwrap();
+        assert_eq!(address.path.len(), 2);
+        document.type_nested_cell_text(&address, 0..0, "앞뒤").unwrap();
+        let at = "앞".len();
+        assert_eq!(document.insert_nested_cell_char_overlap(&address, at..at, "12", 1, -3, false), Ok(at));
+        let circle = overlap("12", 1, -3, false);
+        assert_eq!(document.nested_cell_char_overlaps(&address), vec![(at, circle.clone())]);
+        assert_eq!(document.nested_cell_text(&address), Ok("앞뒤"));
+        // Typing right after it goes after it; at the start and end the text goes around it.
+        assert_eq!(document.type_nested_cell_text(&address, at..at, "x"), Ok(at + 1));
+        assert_eq!(document.type_nested_cell_text(&address, 0..0, "s"), Ok(1));
+        assert_eq!(document.nested_cell_text(&address), Ok("s앞x뒤"));
+        let at = "s앞".len();
+        assert_eq!(document.nested_cell_char_overlaps(&address), vec![(at, circle.clone())]);
+        // A selection holding it is refused.
+        assert!(document.type_nested_cell_text(&address, 1..at + 1, "z").is_err());
+        document.change_nested_cell_char_overlap(&address, at, Some(("가나", 0, -3, false))).unwrap();
+        let changed = vec![(at, overlap("가나", 0, -3, false))];
+        assert_eq!(document.nested_cell_char_overlaps(&address), changed);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.nested_cell_char_overlaps(&address), changed, "{format:?}");
+            assert_eq!(reopened.nested_cell_text(&address), Ok("s앞x뒤"), "{format:?}");
+        }
+        let layout = document.layout(PageRange(0..1)).unwrap();
+        assert!(layout.pages[0].text.iter().any(|run| run.text.contains('가')), "the overlap's letters are drawn");
+        // The view reads the paragraph and takes the caret there.
+        let (outer, inner) = (address.path[0], address.path[1]);
+        let owners = [crate::NestedTableOwner { row: outer.row, column: outer.column, paragraph: outer.paragraph, control: inner.control }];
+        assert_eq!(document.cell_paragraph_text_at(table, &owners, inner.row, inner.column, inner.paragraph), Ok("s앞x뒤"));
+        document.change_nested_cell_char_overlap(&address, at, None).unwrap();
+        assert!(document.nested_cell_char_overlaps(&address).is_empty());
+        assert_eq!(document.nested_cell_text(&address), Ok("s앞x뒤"));
+        assert!(document.change_nested_cell_char_overlap(&address, at, None).is_err());
     }
 }

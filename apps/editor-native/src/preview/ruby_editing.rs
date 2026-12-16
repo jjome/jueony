@@ -274,6 +274,9 @@ impl Preview {
     /// 글자 겹치기's 넣기 (Hangul 2024): a 글자 겹치기 control in place of the body selection, or at
     /// the body caret, as one undo step; the caret ends right after it.
     pub(crate) fn insert_char_overlap(&mut self, chars: &str, shape: u8, size: i8, inside: bool) -> Result<(), DocumentError> {
+        if let Some(result) = self.insert_table_char_overlap(chars, shape, size, inside) {
+            return result;
+        }
         if self.cell_focus.is_some() || self.text_box_focus.is_some() {
             return self.insert_story_char_overlap(chars, shape, size, inside);
         }
@@ -322,6 +325,148 @@ impl Preview {
             self.remember_draft_text_box(owner, (byte, byte));
         }
         Ok(())
+    }
+
+    /// The shown page's 머리말/꼬리말 of `kind` when it is one paragraph holding 글자 겹치기 and no
+    /// other control, as its edit box shows it: the text with [`jueony_editor_native::OVERLAP_MARK`]
+    /// where each one stands (Hangul 2024 edits such a header on the page, 12-17).
+    pub(crate) fn overlap_header_footer_for_edit(
+        &self, kind: HeaderFooterKind,
+    ) -> Option<(DocumentVersion, HeaderFooterAddress, String)> {
+        let page = self.page()?.index;
+        let owner = self.editor.page_header_footer(self.version, page, kind).ok().flatten()?;
+        let text = self.editor.story_overlap_text(self.version, StoryParagraph::HeaderFooter { owner, paragraph: 0 }).ok()?;
+        Some((self.version, owner, text))
+    }
+
+    /// Applies the box's text for [`Self::overlap_header_footer_for_edit`] as one undo step: the
+    /// text typed around the marks goes in and each mark taken out takes its 글자 겹치기 away.
+    /// False when nothing changed.
+    pub(crate) fn apply_overlap_header_footer_text(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress, original: &str, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?;
+        if self.version != version || self.editor.page_header_footer(version, page.index, address.kind)? != Some(address) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let story = StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
+        let updated = self.editor.replace_story_overlap_text(version, story, original, edited)?;
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_story_page(updated);
+        }
+        Ok(updated != version)
+    }
+
+    /// Each 글자 겹치기 of a story paragraph, in order: the byte right after it and its values.
+    pub(crate) fn story_overlaps(&self, story: StoryParagraph) -> Vec<(usize, jueony_editor_native::ModifyData)> {
+        self.editor.story_char_overlaps(self.version, story).unwrap_or_default()
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before byte `at` of a story
+    /// paragraph (a 머리말/꼬리말 edited in its box, or a merged cell), as one undo step.
+    pub(crate) fn change_char_overlap_in_story(
+        &mut self, story: StoryParagraph, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), DocumentError> {
+        let version = self.editor.change_story_char_overlap(self.version, story, at, change)?;
+        self.cancel_pending_input();
+        self.refresh_story_page(version);
+        Ok(())
+    }
+
+    /// The last paragraph of the selected merged cell (Jueony gives a merged cell no caret, so
+    /// 글자 겹치기 goes at its end, as in a text box) and that paragraph's text length.
+    fn merged_cell_end(&self) -> Option<(StoryParagraph, usize)> {
+        let first = self.selected_merged_cell()?;
+        let mut last = None;
+        for paragraph in 0.. {
+            let story = StoryParagraph::Cell(CellParagraph { paragraph, ..first });
+            match self.editor.story_paragraph_text(self.version, story) {
+                Ok(text) => last = Some((story, text.len())),
+                Err(_) => break,
+            }
+        }
+        last
+    }
+
+    /// The 글자 겹치기 at the end of the selected merged cell, which 고치기 and Backspace take
+    /// (12-17): its paragraph, the byte after it and its values.
+    pub(crate) fn merged_cell_char_overlap(&self) -> Option<(StoryParagraph, usize, jueony_editor_native::ModifyData)> {
+        let (story, end) = self.merged_cell_end()?;
+        let (at, data) = self.editor.story_char_overlaps(self.version, story).ok()?.into_iter().rev().find(|(at, _)| *at == end)?;
+        Some((story, at, data))
+    }
+
+    /// The nested table cell paragraph of the caret, with the caret byte, when nothing is selected.
+    fn nested_overlap_caret(&self) -> Option<(jueony_editor_native::NestedCellAddress, usize)> {
+        let focus = self.active_cell_view()?;
+        if focus.path.owners().is_empty() {
+            return None;
+        }
+        let (address, byte) = super::body_style_selection::nested_text_position(&focus.path, focus.location)?;
+        (!focus.text_anchor.is_some_and(|anchor| anchor as usize != byte)).then_some((address, byte))
+    }
+
+    /// The 글자 겹치기 right before the caret in a cell of a table inside a table cell, which
+    /// Backspace and 고치기 meet (12-17): the caret stands after one there, as in the body cells
+    /// before the two sides came.
+    pub(crate) fn nested_cell_char_overlap(&self) -> Option<(jueony_editor_native::NestedCellAddress, usize, jueony_editor_native::ModifyData)> {
+        let (address, byte) = self.nested_overlap_caret()?;
+        let (at, data) = self.editor.nested_cell_char_overlaps(self.version, &address).ok()?.into_iter().rev().find(|(at, _)| *at == byte)?;
+        Some((address, at, data))
+    }
+
+    /// 고치기 (`Some`) or removal (`None`, Backspace) of the 글자 겹치기 [`Self::nested_cell_char_overlap`]
+    /// or [`Self::merged_cell_char_overlap`] finds, as one undo step; the caret stays.
+    pub(crate) fn change_table_char_overlap(&mut self, change: Option<(&str, u8, i8, bool)>) -> Result<(), DocumentError> {
+        if let Some((address, at, _)) = self.nested_cell_char_overlap() {
+            let (path, location) = self.active_cell_view().map(|focus| (focus.path.clone(), focus.location)).ok_or(DocumentError::InvalidRange)?;
+            let version = self.editor.change_nested_cell_char_overlap(self.version, &address, at, change)?;
+            self.cancel_pending_input();
+            self.version = version;
+            self.cell_view = None;
+            if self.set_cell_view(path, location).is_none() {
+                self.refresh_story_page(version);
+            }
+            return Ok(());
+        }
+        let (story, at, _) = self.merged_cell_char_overlap().ok_or(DocumentError::InvalidRange)?;
+        let cell = self.selected_merged_cell();
+        self.change_char_overlap_in_story(story, at, change)?;
+        self.merged_cell = cell.map(|cell| (self.version, cell));
+        Ok(())
+    }
+
+    /// 글자 겹치기's 넣기 in a place of a table the cell caret does not reach (12-17): at the
+    /// caret or over the selection in a cell of a table inside a table cell, or at the end of the
+    /// selected merged cell. `None` when neither is chosen.
+    fn insert_table_char_overlap(&mut self, chars: &str, shape: u8, size: i8, inside: bool) -> Option<Result<(), DocumentError>> {
+        if let Some((path, location, text_anchor)) = self.active_cell_view().filter(|focus| !focus.path.owners().is_empty())
+            .map(|focus| (focus.path.clone(), focus.location, focus.text_anchor))
+        {
+            let Some((address, caret)) = super::body_style_selection::nested_text_position(&path, location) else {
+                return Some(Err(DocumentError::Unsupported));
+            };
+            let anchor = text_anchor.map_or(caret, |anchor| anchor as usize);
+            let bytes = anchor.min(caret)..anchor.max(caret);
+            let CellViewLocation::Caret { cell, paragraph, .. } = location else { return Some(Err(DocumentError::Unsupported)) };
+            return Some(self.editor.insert_nested_cell_char_overlap(self.version, &address, bytes, chars, shape, size, inside).map(|(version, byte)| {
+                self.cancel_pending_input();
+                self.version = version;
+                self.cell_view = None;
+                let location = CellViewLocation::Caret { cell, paragraph, byte: u32::try_from(byte).unwrap_or(u32::MAX) };
+                if self.set_cell_view(path, location).is_none() {
+                    self.refresh_story_page(version);
+                }
+            }));
+        }
+        let first = self.selected_merged_cell()?;
+        let Some((story, end)) = self.merged_cell_end() else { return Some(Err(DocumentError::Unsupported)) };
+        Some(self.editor.insert_story_char_overlap(self.version, story, end..end, chars, shape, size, inside).map(|(version, _)| {
+            self.cancel_pending_input();
+            self.refresh_story_page(version);
+            self.merged_cell = Some((version, first));
+        }))
     }
 
     /// 글자 겹치기's 넣기 in a 머리말/꼬리말 or 각주/미주 paragraph (asked for from its edit box) in

@@ -952,6 +952,90 @@ mod tests {
         }
     }
 
+    /// A Jueony-made A4 section in one column of one-line paragraphs `Line 1` .. `Line last`
+    /// with a footnote of the given paragraphs after each line listed in `notes`.
+    fn lines_with_long_notes(last: usize, notes: &[(usize, Vec<String>)]) -> crate::Document {
+        let mut document = lines_with_notes(1, last, &[]);
+        let core = &mut document.inner.core;
+        for (line, paragraphs) in notes {
+            let text = format!("Line {line}");
+            let made: serde_json::Value = serde_json::from_str(&core.insert_footnote_native(0, line - 1, text.chars().count()).unwrap()).unwrap();
+            let control = usize::try_from(made["controlIdx"].as_u64().unwrap()).unwrap();
+            for (index, paragraph) in paragraphs.iter().enumerate() {
+                let start = if index == 0 { 2 } else { 0 };
+                if index > 0 {
+                    let previous = paragraphs[index - 1].chars().count() + if index == 1 { 2 } else { 0 };
+                    core.split_paragraph_in_footnote_native(0, line - 1, control, index - 1, previous, None).unwrap();
+                }
+                core.insert_text_in_footnote_native(0, line - 1, control, index, start, paragraph).unwrap();
+            }
+        }
+        document
+    }
+
+    // Hangul 2024 (12-16, private COM instance): the same A4 page of one-line paragraphs with
+    // a long footnote on a line near the page bottom. Hangul keeps the line and as many of the
+    // note's lines as fit under it on its page, and continues the rest at the bottom of the next
+    // page under a separator of its own, before that page's own notes and without a number
+    // (page images by CreatePageImage at 96 dpi; the separator moves up 15.6 px per note line).
+    /// Ten one-line note paragraphs after line 34: nine on page 1, one on page 2.
+    const SPLIT_34: Pages = &[(&[(1, 34)], &[(113.4, 865.0, 189.0, 9)]), (&[(35, 60)], &[(113.4, 990.0, 189.0, 1)])];
+    /// After line 38: three and seven.
+    const SPLIT_38: Pages = &[(&[(1, 38)], &[(113.4, 958.0, 189.0, 3)]), (&[(39, 60)], &[(113.4, 896.0, 189.0, 7)])];
+    /// After line 40: one and nine.
+    const SPLIT_40: Pages = &[(&[(1, 40)], &[(113.4, 990.0, 189.0, 1)]), (&[(41, 60)], &[(113.4, 865.0, 189.0, 9)])];
+    /// Three paragraphs after line 39: two and one.
+    const SPLIT_THREE_39: Pages = &[(&[(1, 39)], &[(113.4, 974.0, 189.0, 2)]), (&[(40, 60)], &[(113.4, 990.0, 189.0, 1)])];
+    /// One paragraph of nine lines after line 38: its lines split three and six.
+    const SPLIT_WRAP: Pages = &[(&[(1, 38)], &[(113.4, 958.0, 189.0, 3)]), (&[(39, 60)], &[(113.4, 911.0, 189.0, 6)])];
+    /// A hundred lines, ten paragraphs after line 38 and a one-line note after line 45: page 2
+    /// holds the seven continued lines and then note 2, and 34 body lines.
+    const SPLIT_CONTINUED: Pages = &[
+        (&[(1, 38)], &[(113.4, 958.0, 189.0, 3)]),
+        (&[(39, 72)], &[(113.4, 880.0, 189.0, 8)]),
+        (&[(73, 100)], &[]),
+    ];
+
+    fn split_note_cases() -> Vec<(&'static str, usize, Vec<(usize, Vec<String>)>, Pages)> {
+        let ten = |line: usize, count: usize| (line, (1..=count).map(|k| format!("Note {line}-{k}")).collect::<Vec<_>>());
+        let wrap = vec![vec!["word"; 140].join(" ")];
+        vec![
+            ("ten after line 34", 60, vec![ten(34, 10)], SPLIT_34),
+            ("ten after line 38", 60, vec![ten(38, 10)], SPLIT_38),
+            ("ten after line 40", 60, vec![ten(40, 10)], SPLIT_40),
+            ("three after line 39", 60, vec![ten(39, 3)], SPLIT_THREE_39),
+            ("a nine-line paragraph after line 38", 60, vec![(38, wrap)], SPLIT_WRAP),
+            ("a continued note before note 2", 100, vec![ten(38, 10), ten(45, 1)], SPLIT_CONTINUED),
+        ]
+    }
+
+    /// Hangul's own files with a footnote split across two pages are drawn as Hangul draws them.
+    #[test]
+    fn hanguls_long_footnotes_continue_on_the_next_page() {
+        let files: [(&[u8], &str, Pages); 7] = [
+            (include_bytes!("../../tests/fixtures/hangul-note-split-34.hwpx"), "ten after line 34", SPLIT_34),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-38.hwpx"), "ten after line 38", SPLIT_38),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-38.hwp"), "ten after line 38 (HWP)", SPLIT_38),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-40.hwpx"), "ten after line 40", SPLIT_40),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-three-39.hwpx"), "three after line 39", SPLIT_THREE_39),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-wrap.hwpx"), "a nine-line paragraph", SPLIT_WRAP),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-continued.hwpx"), "a continued note", SPLIT_CONTINUED),
+        ];
+        for (bytes, what, pages) in files {
+            assert_column_pages(&open_document(bytes).unwrap(), pages, &format!("Hangul's {what}"), 2.0);
+        }
+    }
+
+    /// The same documents made in Jueony: a footnote that does not fit under its line is split
+    /// by lines like Hangul's, not moved whole to the next page (before 12-16 it was moved whole
+    /// when it lacked more than 4 px, and kept whole over the body bottom otherwise).
+    #[test]
+    fn long_footnotes_made_in_jueony_continue_on_the_next_page_like_hangul() {
+        for (what, last, notes, pages) in split_note_cases() {
+            assert_column_pages(&lines_with_long_notes(last, &notes), pages, &format!("Jueony's {what}"), 2.0);
+        }
+    }
+
     /// 구분선 위·구분선 아래·각주 사이 changed on Hangul's own file (its stored line positions
     /// break page 1 after line 39): Hangul breaks the pages again with the new reservation
     /// (12-16: 구분선 위 10 mm leaves 38 lines, 구분선 아래 10 mm 37, 구분선 위 1 mm with 각주

@@ -1,0 +1,238 @@
+diff --git a/src/document_core/table_calc/evaluator.rs b/src/document_core/table_calc/evaluator.rs
+--- a/src/document_core/table_calc/evaluator.rs
++++ b/src/document_core/table_calc/evaluator.rs
+@@ -63,11 +63,15 @@
+ pub fn evaluate_hangul_formula(formula: &str, ctx: &TableContext, owners: &[Option<usize>], get_cell: CellValueFn) -> Result<f64, String> {
+     // `=1.5+.5`는 "잘못된 계산식"이고 `=1.+2`는 3이었다: 소수점 앞에는 숫자가 있어야 한다.
+     // 지수 표기 `=1e3`도 "잘못된 계산식"이었다: 숫자 바로 뒤에 글자가 올 수 없다.
+-    let (mut before, mut in_number) = (' ', false);
++    // 띄어 쓴 값 뒤의 소수점은 앞 값에 이어진다: `=1 .5`는 1.5, A1이 5일 때 `=A1 .5`는 5.5 (12-16).
++    let (mut before, mut in_number, mut last_seen) = (' ', false, ' ');
+     for ch in formula.chars() {
+-        if ch == '.' && !before.is_ascii_digit() {
++        if ch == '.' && !before.is_ascii_digit() && !(before.is_whitespace() && last_seen.is_ascii_digit()) {
+             return Err("소수점 앞에 숫자가 없습니다.".into());
+         }
++        if !ch.is_whitespace() {
++            last_seen = ch;
++        }
+         if ch.is_ascii_alphabetic() && in_number {
+             return Err("숫자 바로 뒤에 글자가 있습니다.".into());
+         }
+@@ -90,10 +94,21 @@
+                 }
+                 pending.extend(args);
+             }
+-            FormulaNode::Range { start, end } | FormulaNode::BinOp { left: start, right: end, .. } => {
++            FormulaNode::Range { start, end } => {
++                // `=SUM(B1:A1)` is 잘못된 계산식 (12-16): a range runs from its first cell on.
++                if let (FormulaNode::CellRef { col: c1, row: r1 }, FormulaNode::CellRef { col: c2, row: r2 }) = (start.as_ref(), end.as_ref()) {
++                    let ((sc, sr), (ec, er)) = (resolve_cell_ref(c1, *r1, ctx)?, resolve_cell_ref(c2, *r2, ctx)?);
++                    if sc > ec || sr > er {
++                        return Err("범위는 앞 칸에서 뒤 칸으로 써야 합니다.".into());
++                    }
++                }
+                 pending.push(start);
+                 pending.push(end);
+             }
++            FormulaNode::BinOp { left, right, .. } => {
++                pending.push(left);
++                pending.push(right);
++            }
+             FormulaNode::Negate(inner) => pending.push(inner),
+             FormulaNode::Concat(parts) => pending.extend(parts),
+             _ => {}
+@@ -210,10 +225,23 @@
+         FormulaNode::FuncCall { name, args } => eval_function(name, args, ctx, get_cell),
+ 
+         // `=1 2`는 12, `=A1 B1`(5, 7)은 57, `=SUM(A1:B1)SUM(A1:B1)`은 1212 (한글 2024, 2026-12-16).
++        // The joined text must be a number: `=1 .5` is 1.5, `=2.5 3` 2.53, but `=1.5 2.5` and,
++        // with A1 -5 and B1 2, `=A1 B1` and `=B1 A1` are 잘못된 계산식; an empty cell is 0
++        // (`=B1 A1` is 70 beside 7) (12-16).
+         FormulaNode::Concat(parts) => {
+             let mut text = String::new();
+-            for part in parts {
+-                text.push_str(&eval_node(part, ctx, get_cell)?.to_string());
++            for (i, part) in parts.iter().enumerate() {
++                let value = eval_node(part, ctx, get_cell)?;
++                let shown = format!("{value:.6}");
++                let shown = shown.trim_end_matches('0');
++                let shown = shown.strip_suffix('.').unwrap_or(shown);
++                // A fraction written after a value (`.5`) keeps its own text.
++                let shown = if i > 0 && matches!(part, FormulaNode::Number(_)) && value > 0.0 && value < 1.0 { &shown[1..] } else { shown };
++                text.push_str(shown);
++            }
++            let digits = text.bytes().all(|b| b.is_ascii_digit() || b == b'.') && text.bytes().filter(|&b| b == b'.').count() <= 1;
++            if !digits || !text.starts_with(|c: char| c.is_ascii_digit()) {
++                return Err("이어 쓴 값을 숫자로 읽을 수 없습니다.".into());
+             }
+             leading_number(&text).ok_or_else(|| "이어 쓴 값을 숫자로 읽을 수 없습니다.".to_string())
+         }
+@@ -643,6 +671,10 @@
+         ("=2**3", Some(0.0)), ("=6//2", Some(0.0)), ("=A1+B1*2", Some(19.0)), ("=(A1+B1)/(B1-A1)", Some(6.0)),
+         ("=ABS(-3)+-2", Some(1.0)), ("=10-(3-2)", Some(9.0)), ("=1-2-3-4", Some(-8.0)), ("=64/4/4/2", Some(2.0)),
+         ("=-(2+3)", Some(-5.0)), ("=--5", Some(5.0)), ("=0-INT(2.5)", Some(-2.0)),
++        // A sign after `*`/`/` ends what is before it; what is left adds up (12-16).
++        ("=1-2*-3-4", Some(-9.0)), ("=-2*-3", Some(-3.0)), ("=10+10/-2", Some(-1.0)), ("=1+2*+3", Some(5.0)),
++        ("=4/2*-1+1", Some(0.0)), ("=2*--3", Some(3.0)), ("=1/-0", Some(0.0)), ("=1 .5", Some(1.5)), ("=A1 .5", Some(5.5)),
++        ("=1.5 2.5", None), ("=SUM(B1:A1)", None),
+         // A missing value, values written one after another.
+         ("=1+", Some(1.0)), ("=3-", Some(-3.0)), ("=3*", Some(0.0)), ("=3/", Some(0.0)), ("=*3", Some(0.0)),
+         ("=/3", Some(0.0)), ("=5+*3", Some(15.0)), ("=1 2", Some(12.0)), ("=A1 B1", Some(57.0)),
+diff --git a/src/document_core/table_calc/parser.rs b/src/document_core/table_calc/parser.rs
+--- a/src/document_core/table_calc/parser.rs
++++ b/src/document_core/table_calc/parser.rs
+@@ -73,8 +73,11 @@
+ /// `=--A1`은 5). 연산자 없이 이어 쓴 값은 글을 이어 붙인다(`=1 2`는 12, `=A1 B1`은 57,
+ /// `=SUM(A1:B1)SUM(A1:B1)`은 1212). 괄호와 이어 쓴 값(`=2(3)`, `=(2)(3)`), 빈 계산식(`=`, 빈 인수)과
+ /// 닫히지 않은 괄호는 읽지 못한다 — 한글은 "잘못된 계산식"이다.
++///
++/// 앞에 `=`가 없는 계산식(`SUM(LEFT)`, `@SUM(LEFT)`, `A1+B1`)도 한글은 쓴 그대로 저장하고 `=`가 있는
++/// 것처럼 계산한다 (12-16).
+ pub(super) fn parse_hangul_formula(input: &str) -> Option<FormulaNode> {
+-    if !input.starts_with('=') || input.len() > 512 {
++    if input.trim().is_empty() || input.len() > 512 {
+         return None;
+     }
+     let tokens = super::tokenizer::tokenize_checked(input)?;
+@@ -152,8 +155,11 @@
+         };
+         *pos += 1;
+         let unary = matches!(op, HangulOp::Neg | HangulOp::Pos);
++        // A sign right after `*` or `/` ends everything before it (12-16: `=1-2*-3-4` is -9 as
++        // 0-(1*2), then -3, then -4; `=10+10/-2` is -1 as 10/10, then -2).
++        let cut = unary && matches!(ops.last(), Some(HangulOp::Mul | HangulOp::Div));
+         while let Some(&top) = ops.last() {
+-            let pops = if unary { top.precedence() > op.precedence() } else { top.precedence() >= op.precedence() };
++            let pops = cut || if unary { top.precedence() > op.precedence() } else { top.precedence() >= op.precedence() };
+             if !pops {
+                 break;
+             }
+@@ -187,8 +193,11 @@
+         };
+         stack.push(node);
+     }
+-    // What is left under the last value (the 0 of a product cut short) is not part of the result.
+-    stack.pop()
++    // The values left when the operators run out add up: `=2*-3+10` is 0 (the product cut short)
++    // and -3+10, `=-2*-3` is -0 and -3 (12-16).
++    let mut values = stack.into_iter();
++    let first = values.next()?;
++    Some(values.fold(first, |left, right| FormulaNode::BinOp { op: BinOpKind::Add, left: Box::new(left), right: Box::new(right) }))
+ }
+ 
+ /// A value: a number, a cell, a range, a direction, a function call or a bracketed expression
+diff --git a/src/document_core/queries/table_formula_field.rs b/src/document_core/queries/table_formula_field.rs
+--- a/src/document_core/queries/table_formula_field.rs
++++ b/src/document_core/queries/table_formula_field.rs
+@@ -54,7 +54,7 @@
+     let (format, value) = tail
+         .split_once(";;")
+         .ok_or_else(|| err("계산식 표시 형식이 없습니다."))?;
+-    if !formula.starts_with('=') || value != p.text || !valid_format(format) {
++    if formula.is_empty() || value != p.text || !valid_format(format) {
+         return Err(err(
+             "저장된 계산식의 표시값 또는 형식을 확인할 수 없습니다.",
+         ));
+@@ -95,7 +95,7 @@
+         .ok_or_else(|| err("계산식 표시 형식이 없습니다."))?;
+     let shown: String = p.text.chars().skip(range.start_char_idx)
+         .take(range.end_char_idx - range.start_char_idx).collect();
+-    if !formula.starts_with('=') || value != shown || !valid_format(format) {
++    if formula.is_empty() || value != shown || !valid_format(format) {
+         return Err(err(
+             "저장된 계산식의 표시값 또는 형식을 확인할 수 없습니다.",
+         ));
+@@ -200,9 +200,10 @@
+         "%.4f" => fixed(n, 4),
+         _ => unreachable!(),
+     };
+-    // A SUM of no values is -0.0 (Iterator::sum starts at -0.0 since Rust 1.83) and a small
+-    // negative result rounds to zero. Neither is shown or stored with a minus sign.
+-    let signed_zero = text.strip_prefix('-').is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte == b'0' || byte == b'.'));
++    // A SUM of no values is -0.0 (Iterator::sum starts at -0.0 since Rust 1.83), shown as 0 like
++    // Hangul's `=-0`, `=-1*0` and `=1/-0`. A negative result that rounds to zero keeps its sign as
++    // in C: `=-0.4` 정수형 is -0, `=-0.0000001` -0 and -0.00 (Hangul 2024, 12-16).
++    let signed_zero = n == 0.0 && text.strip_prefix('-').is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte == b'0' || byte == b'.'));
+     let text = if signed_zero { text[1..].to_owned() } else { text };
+     if !grouped {
+         return Ok(text);
+@@ -320,6 +321,8 @@
+     table: &'a Table,
+     root: usize,
+     formula: &'a str,
++    /// The format the root cell's field is being given: what a formula reading it reads through.
++    root_format: &'a str,
+     /// Calculate as Hangul 2024's 계산식 window does: only its functions, a cell's text read for
+     /// the number it starts with, and a formula that cannot be calculated marked in `wrong`.
+     hangul: bool,
+@@ -334,7 +337,7 @@
+ 
+ impl<'a> Calculation<'a> {
+     fn new(table: &'a Table, root: usize, formula: &'a str, hangul: bool) -> Self {
+-        Self { table, root, formula, hangul, wrong: Cell::new(false), wrong_cells: RefCell::default(), memo: RefCell::default(), stack: RefCell::default() }
++        Self { table, root, formula, root_format: "%g", hangul, wrong: Cell::new(false), wrong_cells: RefCell::default(), memo: RefCell::default(), stack: RefCell::default() }
+     }
+ 
+     /// What the field of cell `index` shows with `format`: its value, or [`WRONG_FORMULA`] when
+@@ -395,7 +398,7 @@
+                 return None;
+             }
+             let owner = self.table.cell_grid[row * ctx.col_count + col]?;
+-            match self.value(owner) {
++            match self.read(owner) {
+                 Ok(v) => v,
+                 Err(error) => {
+                     *failure.borrow_mut() = Some(error);
+@@ -424,6 +427,29 @@
+         Ok(value)
+     }
+ 
++    /// What a formula reads from cell `index`. Hangul 2024 reads a formula cell through the text
++    /// it shows (12-16: beside `=1/3` shown as `0.33`, `=A1*3` is 0.99; beside `=2/3` shown as
++    /// `0.666667`, `=A6*3` is 2.000001; beside `-1,234.50`, `=A4*2` is -2469), the cell's other
++    /// text included, as it reads a plain cell's text.
++    fn read(&self, index: usize) -> Result<Option<f64>, HwpError> {
++        let value = self.value(index)?;
++        let cell = &self.table.cells[index];
++        if !self.hangul || self.wrong_cells.borrow().contains(&index) {
++            return Ok(value);
++        }
++        let [p] = cell.paragraphs.as_slice() else { return Ok(value) };
++        let (Some(number), Ok((field, _)), [range]) = (value, cell_formula(p), p.field_ranges.as_slice()) else {
++            return Ok(value);
++        };
++        let format = if index == self.root { self.root_format } else {
++            field.command.rsplit_once("??").and_then(|(_, tail)| tail.split_once(";;")).map_or("%g", |(format, _)| format)
++        };
++        let shown = display(number, format)?;
++        let text: String = p.text.chars().take(range.start_char_idx).chain(shown.chars())
++            .chain(p.text.chars().skip(range.end_char_idx)).collect();
++        Ok(leading_number(&text))
++    }
++
+     /// A formula cell that cannot be calculated shows 잘못된 계산식 itself, and a formula reading it
+     /// takes it as 0, as Hangul 2024 does (`=A1+1` beside it is 1, and COUNT counts it; 2026-12-16).
+     fn wrong_cell(&self) -> Result<Option<f64>, HwpError> {
+@@ -570,7 +596,8 @@
+         for entry in self.collect_all_fields() {
+             *id_counts.entry(entry.field.field_id).or_insert(0usize) += 1;
+         }
+-        let calc = Calculation::new(table, index, formula, hangul);
++        let mut calc = Calculation::new(table, index, formula, hangul);
++        calc.root_format = format;
+         let value = calc.shown(index, format)?;
+         // No number when the field shows 잘못된 계산식.
+         let result = calc.value(index).ok().flatten();
+diff --git a/src/document_core/queries/table_formula_insert.rs b/src/document_core/queries/table_formula_insert.rs
+--- a/src/document_core/queries/table_formula_insert.rs
++++ b/src/document_core/queries/table_formula_insert.rs
+@@ -110,7 +110,7 @@
+         cell: usize, offset: usize, expected: &str, command: &str) -> Result<String, HwpError> {
+         let (expression, tail) = command.rsplit_once("??").ok_or_else(|| err("계산식 필드의 원문을 확인할 수 없습니다."))?;
+         let (_, value) = tail.split_once(";;").ok_or_else(|| err("계산식 표시 형식이 없습니다."))?;
+-        if !expression.starts_with('=') || value.is_empty() || value.chars().count() > 64
++        if expression.is_empty() || value.is_empty() || value.chars().count() > 64
+             || command.chars().any(|c| c.is_control() || c == '\u{fffc}') {
+             return Err(err("저장된 계산식의 표시값 또는 형식을 확인할 수 없습니다."));
+         }

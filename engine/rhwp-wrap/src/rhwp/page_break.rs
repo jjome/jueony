@@ -53,7 +53,9 @@ impl EngineDocument {
         let setup = self.section_page_setup(section_index).map_err(|_| EditDocumentError::UnsupportedContent)?;
         if !super::page_setup::valid_geometry(setup) || section.section_def.text_direction != 0
             || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
-                matches!(control, Control::ColumnDef(columns) if columns.column_count > 1)
+                // 평행 다단은 한글 2024 처럼 다음 쪽의 같은 단에서 잇는다(12-16).
+                matches!(control, Control::ColumnDef(columns) if columns.column_count > 1
+                    && columns.column_type != ::rhwp::model::page::ColumnType::Parallel)
             })
         {
             return Err(EditDocumentError::UnsupportedContent);

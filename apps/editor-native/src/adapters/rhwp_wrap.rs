@@ -5438,6 +5438,33 @@ mod tests {
         assert!((run(16).baseline_y - run(10).baseline_y - gap).abs() < 1.0, "zone 3 under zone 2");
     }
 
+    /// 평행 단 like Hangul 2024 (12-16): Ctrl+Shift+Enter after line 3 starts line 4 at the top of
+    /// the same row in the second column; after line 8 in the last column it starts a new row
+    /// 1134 HWPUNIT under the lowest line of the row (line 8). The kind survives saving.
+    #[test]
+    fn parallel_columns_lay_out_rows_like_hangul() {
+        let mut editor = crate::open();
+        let lines = ["Line 1", "Line 2", "Line 3Line 4", "Line 5", "Line 6", "Line 7", "Line 8Line 9", "Line 10"];
+        let typed = typed_lines(&mut editor, &lines);
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        let two = editor.set_section_columns(typed, 0, 2, PageLength(0)).unwrap();
+        let parallel = editor.set_section_column_kind(two, 0, 2).unwrap();
+        let row = editor.insert_column_break(parallel, at(6, "Line 8".len())).unwrap().version;
+        let rows = editor.insert_column_break(row, at(2, "Line 3".len())).unwrap().version;
+        assert_eq!(editor.section_column_kind(rows, 0), Ok(2));
+        let page = &editor.page_layout(rows, 0..1).unwrap().pages[0];
+        let run = |line: u32| page.text.iter().find(|run| run.text.trim() == format!("Line {line}"))
+            .unwrap_or_else(|| panic!("Line {line}: {:?}", page.text.iter().map(|run| &run.text).collect::<Vec<_>>()));
+        assert!((run(4).bounds.y - run(1).bounds.y).abs() < 0.5 && run(4).bounds.x > run(1).bounds.x + 100.0, "line 4 tops the second column");
+        assert!((run(9).bounds.x - run(1).bounds.x).abs() < 0.5, "line 9 opens a new row in the first column");
+        assert!((run(9).baseline_y - run(8).baseline_y - 2134.0 / 75.0).abs() < 1.0, "the new row under line 8");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(rows, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.section_column_kind(reopened, 0), Ok(2), "{format:?}");
+        }
+    }
+
     /// 선 그리기 문자 over "앞", a box and "뒤" makes the table in "앞"'s place and leaves "뒤"
     /// (Hangul 2024, 12-16), and a table running over two pages converts both ways.
     #[test]

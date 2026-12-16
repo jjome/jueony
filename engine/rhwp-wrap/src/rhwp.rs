@@ -42,6 +42,8 @@ mod column_break;
 mod multi_column_break;
 #[cfg(test)]
 mod column_zones;
+#[cfg(test)]
+mod parallel_columns;
 mod plain_character_shape;
 mod notes;
 mod cell_endnote_view;

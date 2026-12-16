@@ -273,12 +273,11 @@ mod tests {
         BodyParagraph { section: 0, paragraph }
     }
 
-    /// The documents the changes are tried on: Hangul's HWPX, and the same saved by Jueony as
-    /// HWP. Hangul's own HWP is read below but not changed: the engine cannot write its section
-    /// again byte for byte, and the wrapper changes no such section.
+    /// The documents the changes are tried on: Hangul's HWPX and HWP, and the HWPX saved by
+    /// Jueony as HWP. In Hangul's HWP the comment's records are written as stored (12-16).
     fn sources() -> Vec<(&'static str, Vec<u8>)> {
         let saved = open_document(HWPX).unwrap().encode(DocumentFormat::Hwp).expect("Hangul's HWPX saved as HWP");
-        vec![("hwpx", HWPX.to_vec()), ("hwp", saved)]
+        vec![("hwpx", HWPX.to_vec()), ("hangul hwp", HWP.to_vec()), ("hwp", saved)]
     }
 
     /// The control index of the comment in body paragraph `paragraph`, found as 고치기 finds it.
@@ -468,11 +467,13 @@ mod tests {
         assert!(document.set_modify_data(body(0), comment, &text("더첫줄\u{1}굵게\n둘째줄", 0)).is_err());
         assert!(document.set_modify_data(body(0), comment, &text(&"가".repeat(4097), 0)).is_err());
         assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), before);
-        // Hangul's own HWP: the section cannot be written again as it was, so nothing changes.
+        // Hangul's own HWP refuses the same and its file stays byte for byte.
         let mut hangul = open_document(HWP).unwrap();
+        let saved = hangul.encode(DocumentFormat::Hwp).unwrap();
         let comment = found(&hangul, 0, "설명  뒤끝");
-        assert!(matches!(hangul.set_modify_data(body(0), comment, &text("고친 줄\n둘째줄", 0)), Err(crate::EditDocumentError::UnsupportedContent)));
+        assert!(hangul.set_modify_data(body(0), comment, &text("더첫줄\u{1}굵게\n둘째줄", 0)).is_err());
         assert_eq!(hangul.modify_data(body(0), comment), Some(text("더첫줄굵게\n둘째줄", 0)));
+        assert!(hangul.encode(DocumentFormat::Hwp).unwrap() == saved);
         let comment = found(&document, 0, "설명  뒤끝");
         // The count of objects is the document's own, whatever the caller held.
         assert!(!document.set_modify_data(body(0), comment, &text("더첫줄굵게\n둘째줄", 7)).unwrap());

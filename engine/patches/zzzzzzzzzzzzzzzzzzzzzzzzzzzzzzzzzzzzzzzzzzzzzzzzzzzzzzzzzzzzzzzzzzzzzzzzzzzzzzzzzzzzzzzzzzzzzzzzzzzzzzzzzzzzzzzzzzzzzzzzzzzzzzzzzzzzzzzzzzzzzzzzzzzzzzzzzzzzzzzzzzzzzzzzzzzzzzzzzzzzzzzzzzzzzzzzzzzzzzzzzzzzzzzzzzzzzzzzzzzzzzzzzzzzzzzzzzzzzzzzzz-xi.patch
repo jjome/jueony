@@ -1,0 +1,167 @@
+diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
+--- a/src/document_core/converters/hwpx_to_hwp.rs
++++ b/src/document_core/converters/hwpx_to_hwp.rs
+@@ -2830,6 +2830,7 @@ mod tests {
+             .controls
+             .push(Control::HiddenComment(Box::new(HiddenComment {
+                 paragraphs: vec![hidden_comment_para],
++                ..Default::default()
+             })));
+         let mut group_caption_para = Paragraph::default();
+         group_caption_para
+@@ -4973,6 +4974,7 @@ mod tests {
+             .push(Control::Picture(Box::new(inner_pic)));
+         let comment = crate::model::control::HiddenComment {
+             paragraphs: vec![inner_para],
++            ..Default::default()
+         };
+         let mut ctrl = Control::HiddenComment(Box::new(comment));
+ 
+@@ -5044,6 +5046,7 @@ mod tests {
+         comment_para.controls.push(Control::Picture(Box::new(pic)));
+         let ctrl = Control::HiddenComment(Box::new(HiddenComment {
+             paragraphs: vec![comment_para],
++            ..Default::default()
+         }));
+ 
+         let mut order = Vec::new();
+diff --git a/src/model/control.rs b/src/model/control.rs
+--- a/src/model/control.rs
++++ b/src/model/control.rs
+@@ -316,6 +316,9 @@ pub struct IndexMark {
+     pub first_key: String,
+     /// 둘째 키 (없으면 빈 문자열)
+     pub second_key: String,
++    /// 두 키 뒤의 바이트를 읽은 그대로 (한글 2024가 저장한 HWP 는 예약 4바이트가 0 이 아니다).
++    /// `None` 이면 0 네 바이트를 쓴다.
++    pub tail: Option<Vec<u8>>,
+ }
+ 
+ /// 하이퍼링크 ('%hlk' 필드)
+@@ -458,6 +461,12 @@ pub struct PageHide {
+ pub struct HiddenComment {
+     /// 문단 리스트
+     pub paragraphs: Vec<Paragraph>,
++    /// 문단 레코드가 LIST_HEADER 와 같은 수준에 있다 — 한글 2024 가 저장한 HWP 의 꼴이다.
++    /// 읽은 꼴대로 다시 쓴다(아니면 엔진의 꼴: LIST_HEADER 보다 한 수준 아래).
++    pub paragraphs_beside_header: bool,
++    /// 읽은 LIST_HEADER 페이로드 그대로 (문단 수만 다시 쓴다) — 한글 2024 는 16바이트로 쓴다.
++    /// `None` 이면 엔진의 6바이트 꼴.
++    pub list_header: Option<Vec<u8>>,
+ }
+ 
+ /// 초기 상태 누름틀에서 적재 정규화가 제거한 안내문 본문 run 의 원본 형상 (#3545).
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -628,6 +628,18 @@ fn find_list_header_property_for_footnote_endnote(child_records: &[Record]) -> u
+ fn parse_hidden_comment_control(child_records: &[Record]) -> Control {
+     let mut comment = HiddenComment::default();
+     comment.paragraphs = find_list_header_paragraphs(child_records);
++    // 한글 2024 가 저장한 HWP 는 문단을 LIST_HEADER 와 같은 수준에 둔다 — 읽은 꼴대로 둔다.
++    if let Some(index) = child_records.iter().position(|record| record.tag_id == tags::HWPTAG_LIST_HEADER) {
++        comment.paragraphs_beside_header = child_records.get(index + 1).is_some_and(|next| {
++            next.tag_id == tags::HWPTAG_PARA_HEADER && next.level == child_records[index].level
++        });
++        let header = &child_records[index].data;
++        let mut written = (comment.paragraphs.len() as u16).to_le_bytes().to_vec();
++        written.extend_from_slice(&[0; 4]);
++        if *header != written && header.len() >= 2 {
++            comment.list_header = Some(header.clone());
++        }
++    }
+     Control::HiddenComment(Box::new(comment))
+ }
+ 
+@@ -763,6 +775,11 @@ fn parse_index_mark(ctrl_data: &[u8]) -> Control {
+     }
+     if let Ok(second) = r.read_hwp_string() {
+         im.second_key = second;
++        // 한글 2024 가 저장한 HWP 는 예약 4바이트를 0 이 아닌 값으로 쓴다 — 읽은 그대로 둔다.
++        let tail = r.read_remaining().unwrap_or_default();
++        if tail != [0u8; 4] {
++            im.tail = Some(tail);
++        }
+     }
+     Control::IndexMark(im)
+ }
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -1687,6 +1687,7 @@ mod tests {
+             controls: vec![Control::IndexMark(IndexMark {
+                 first_key: "위로보상금과".to_string(),
+                 second_key: String::new(),
++                ..Default::default()
+             })],
+             ..Default::default()
+         };
+@@ -1728,6 +1729,7 @@ mod tests {
+             controls: vec![Control::IndexMark(IndexMark {
+                 first_key: "첫키".to_string(),
+                 second_key: "둘째키".to_string(),
++                ..Default::default()
+             })],
+             ..Default::default()
+         };
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -1020,7 +1020,31 @@ fn serialize_footnote_endnote_list_header(
+ 
+ fn serialize_hidden_comment(comment: &HiddenComment, level: u16, records: &mut Vec<Record>) {
+     records.push(make_ctrl_record(tags::CTRL_HIDDEN_COMMENT, level, &[]));
+-    serialize_list_header_with_paragraphs(&comment.paragraphs, level + 1, records);
++    if !comment.paragraphs_beside_header && comment.list_header.is_none() {
++        serialize_list_header_with_paragraphs(&comment.paragraphs, level + 1, records);
++        return;
++    }
++    records.push(Record { tag_id: tags::HWPTAG_LIST_HEADER, level: level + 1, size: 0, data: hidden_comment_list_header(comment) });
++    // 한글 2024 의 꼴은 문단이 LIST_HEADER 와 같은 수준, 엔진의 꼴은 그 아래.
++    let paragraph_level = if comment.paragraphs_beside_header { level + 1 } else { level + 2 };
++    serialize_paragraph_list(&comment.paragraphs, paragraph_level, records);
++}
++
++/// 숨은 설명의 LIST_HEADER: 읽은 꼴(한글 2024 는 16바이트)에 문단 수만 지금 것으로, 아니면 엔진의 6바이트 꼴.
++fn hidden_comment_list_header(comment: &HiddenComment) -> Vec<u8> {
++    let count = (comment.paragraphs.len() as u16).to_le_bytes();
++    match comment.list_header.as_deref().filter(|header| header.len() >= 2) {
++        Some(header) => {
++            let mut data = header.to_vec();
++            data[..2].copy_from_slice(&count);
++            data
++        }
++        None => {
++            let mut data = count.to_vec();
++            data.extend_from_slice(&[0; 4]); // list_attr
++            data
++        }
++    }
+ }
+ 
+ // ============================================================
+@@ -1121,9 +1145,10 @@ fn serialize_index_mark_payload(im: &IndexMark) -> Vec<u8> {
+             w.write_u16(ch).unwrap();
+         }
+     }
+-    // 예약 4바이트 — 실측 전부 0.
+-    w.write_u32(0).unwrap();
+-    w.into_bytes()
++    // 예약 4바이트 — 06926 실측은 전부 0, 한글 2024 가 저장한 HWP 는 읽은 그대로.
++    let mut bytes = w.into_bytes();
++    bytes.extend_from_slice(im.tail.as_deref().unwrap_or(&[0; 4]));
++    bytes
+ }
+ 
+ fn serialize_bookmark_ctrl_data(bm: &Bookmark) -> Option<Vec<u8>> {
+diff --git a/src/serializer/hwpx/context.rs b/src/serializer/hwpx/context.rs
+--- a/src/serializer/hwpx/context.rs
++++ b/src/serializer/hwpx/context.rs
+@@ -1063,6 +1063,7 @@ mod tests {
+         const ID: u16 = 29;
+         let hc = HiddenComment {
+             paragraphs: paragraphs_with_table(ID),
++            ..Default::default()
+         };
+         let doc = doc_with_top_control(Control::HiddenComment(Box::new(hc)));
+         let ctx = SerializeContext::collect_from_document(&doc);

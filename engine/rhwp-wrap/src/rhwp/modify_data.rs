@@ -525,6 +525,29 @@ impl EngineDocument {
         read(&self.core, target, control)
     }
 
+    /// A 색인 표시 or 숨은 설명 taken away, the text staying, as one edit.
+    pub(crate) fn delete_marked_control(&mut self, target: BodyParagraph, control: usize) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let paragraph = body_paragraph(&self.core, target).ok_or(InvalidRange)?;
+        if !matches!(paragraph.controls.get(control), Some(Control::IndexMark(_) | Control::HiddenComment(_))) {
+            return Err(InvalidRange);
+        }
+        let (text, count) = (paragraph.text.clone(), paragraph.controls.len());
+        let kept = stored_before(&self.core, target.section)?;
+        let links = super::control_codes::field_ids(&self.core, target);
+        self.atomic_edit(|core| {
+            core.delete_control_native(target.section, target.paragraph, control).map_err(|_| UnsupportedContent)?;
+            super::control_codes::repoint_field_ranges(core, target, &links)?;
+            if let Some(before) = &kept {
+                if !keep_stored(core, target.section, before, Some((target.paragraph, control))) {
+                    return Err(UnsupportedContent);
+                }
+            }
+            let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;
+            (paragraph.text == text && paragraph.controls.len() + 1 == count).then_some(()).ok_or(EditFailed)
+        })
+    }
+
     pub(crate) fn set_modify_data(&mut self, target: BodyParagraph, control: usize, data: &ModifyData) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let current = self.modify_data(target, control).ok_or(InvalidRange)?;
@@ -723,16 +746,10 @@ mod tests {
                 (3, mark, ModifyData::IndexMark { first: "고친낱말".into(), second: String::new() }),
                 (4, comment, ModifyData::HiddenComment { text: "첫 줄\n둘째 줄".into(), objects: 0 }),
             ];
-            // Hangul's HWP keeps a 색인 표시's last four bytes and a 숨은 설명's list header in a
-            // form the engine does not write; their records cannot be written as stored, so
-            // 고치기 leaves them (the other three change in the stored records).
-            let kept = |data: &ModifyData| label == "hwp" && matches!(data, ModifyData::IndexMark { .. } | ModifyData::HiddenComment { .. });
+            // In Hangul's HWP all five change in the stored records: the engine writes a 색인
+            // 표시's last four bytes and a 숨은 설명's list header as Hangul stored them (12-16).
             for (paragraph, control, data) in &wanted {
                 let before = document.paragraph_text(body(*paragraph)).unwrap().to_owned();
-                if kept(data) {
-                    assert_eq!(document.set_modify_data(body(*paragraph), *control, data), Err(crate::EditDocumentError::UnsupportedContent), "{label} {data:?}");
-                    continue;
-                }
                 assert!(document.set_modify_data(body(*paragraph), *control, data).unwrap(), "{label} {data:?}");
                 // The same values again change nothing.
                 assert!(!document.set_modify_data(body(*paragraph), *control, data).unwrap(), "{label} {data:?}");
@@ -746,7 +763,7 @@ mod tests {
                 let encoded = document.encode(format).unwrap_or_else(|error| panic!("{label} → {format:?}: {error:?}"));
                 let reopened = open_document(&encoded).unwrap();
                 for (paragraph, control, data) in &wanted {
-                    assert_eq!(reopened.modify_data(body(*paragraph), *control).as_ref() == Some(data), !kept(data), "{label} → {format:?}");
+                    assert_eq!(reopened.modify_data(body(*paragraph), *control).as_ref(), Some(data), "{label} → {format:?}");
                 }
             }
         }
@@ -1207,6 +1224,134 @@ mod tests {
             }
             document.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(document.modify_data(body(0), point), Some(named("갈피1", &["블록갈피"])), "{label}: undone");
+        }
+    }
+
+    /// What Hangul 2024 saved (12-16, a private COM instance, `IndexMark` and `Comment`):
+    /// 색인 [색인 표시 첫낱말/둘낱말] 뒤 | 설명 [숨은 설명 숨은 글/둘째 줄] 뒤 | 지울색인 [색인 표시
+    /// 지울낱말] 끝 | 지울설명 [숨은 설명 지울 글] 끝.
+    const MARKS_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-comment-index.hwp");
+    const MARKS_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-comment-index.hwpx");
+
+    fn mark(first: &str, second: &str) -> ModifyData {
+        ModifyData::IndexMark { first: first.into(), second: second.into() }
+    }
+
+    fn comment(text: &str) -> ModifyData {
+        ModifyData::HiddenComment { text: text.into(), objects: 0 }
+    }
+
+    /// The control 고치기 finds from the end of body paragraph `paragraph` (its one 색인 표시 or
+    /// 숨은 설명, `lead` the text before it), in that paragraph.
+    fn after(document: &crate::Document, paragraph: usize, lead: &str) -> usize {
+        let end = document.paragraph_text(body(paragraph)).unwrap().len();
+        assert!(document.paragraph_text(body(paragraph)).unwrap().starts_with(lead));
+        let found = document.modify_target(TextPosition { paragraph: body(paragraph), byte: end }).expect("a control");
+        assert_eq!(found.at.paragraph, body(paragraph), "the control of paragraph {paragraph}");
+        found.control
+    }
+
+    /// The engine writes the 색인 표시 and 숨은 설명 of Hangul's HWP as Hangul stored them: the
+    /// 색인 표시's last four bytes and the 숨은 설명's list header are kept as read.
+    #[test]
+    fn hangul_s_index_marks_and_hidden_comments_write_back_as_stored() {
+        use ::rhwp::parser::record::Record;
+        for bytes in [MARKS_HWP, HWP] {
+            let document = open_document(bytes).unwrap();
+            let section = &document.inner.core.document().sections[0];
+            let stored = Record::read_all(section.raw_stream.as_deref().unwrap()).unwrap();
+            let mut written = Vec::new();
+            ::rhwp::serializer::body_text::serialize_paragraph_list(&section.paragraphs, 0, &mut written);
+            let controls = |records: &[Record]| -> Vec<(u16, u16, Vec<u8>)> {
+                // A 색인 표시 header, and each 숨은 설명 header with the list header after it.
+                let mut found = Vec::new();
+                for (index, record) in records.iter().enumerate() {
+                    let id = record.data.get(..4).map(|id| u32::from_le_bytes(id.try_into().unwrap()));
+                    if record.tag_id == ::rhwp::parser::tags::HWPTAG_CTRL_HEADER
+                        && matches!(id, Some(::rhwp::parser::tags::CTRL_INDEX_MARK | ::rhwp::parser::tags::CTRL_HIDDEN_COMMENT))
+                    {
+                        found.push((record.tag_id, record.level, record.data.clone()));
+                        if id == Some(::rhwp::parser::tags::CTRL_HIDDEN_COMMENT) {
+                            let list = &records[index + 1];
+                            found.push((list.tag_id, list.level, list.data.clone()));
+                        }
+                    }
+                }
+                found
+            };
+            let (stored, written) = (controls(&stored), controls(&written));
+            assert!(!stored.is_empty());
+            assert_eq!(written, stored);
+        }
+    }
+
+    /// 고치기 of Hangul's own 색인 표시 and 숨은 설명: in HWP only that paragraph's records change,
+    /// and both formats keep the new values after saving.
+    #[test]
+    fn modify_changes_hangul_s_index_marks_and_hidden_comments_in_both_formats() {
+        for (label, bytes) in [("hwp", MARKS_HWP), ("hwpx", MARKS_HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            let index = after(&document, 0, "색인 ");
+            let hidden = after(&document, 1, "설명 ");
+            assert_eq!(document.modify_data(body(0), index), Some(mark("첫낱말", "둘낱말")), "{label}");
+            assert_eq!(document.modify_data(body(1), hidden), Some(comment("숨은 글\n둘째 줄")), "{label}");
+            let before = (label == "hwp").then(|| stored(&document));
+            let checkpoint = document.checkpoint().unwrap();
+            assert!(document.set_modify_data(body(0), index, &mark("고친낱말", "")).unwrap(), "{label}");
+            assert!(document.set_modify_data(body(1), hidden, &comment("고친 글\n둘째 줄\n셋째 줄")).unwrap(), "{label}");
+            if let Some(before) = &before {
+                let now = stored(&open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap());
+                assert_eq!(now.len(), before.len(), "{label}");
+                for (paragraph, (old, new)) in before.iter().zip(&now).enumerate() {
+                    assert_eq!(old == new, paragraph > 1, "{label}: paragraph {paragraph}");
+                }
+            }
+            for format in saved_formats(label) {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.modify_data(body(0), index), Some(mark("고친낱말", "")), "{label} → {format:?}");
+                assert_eq!(reopened.modify_data(body(1), hidden), Some(comment("고친 글\n둘째 줄\n셋째 줄")), "{label} → {format:?}");
+                assert_eq!(reopened.modify_data(body(2), after(&reopened, 2, "지울색인 ")), Some(mark("지울낱말", "")), "{label} → {format:?}");
+                assert_eq!(reopened.paragraph_text(body(1)).unwrap(), "설명  뒤", "{label} → {format:?}");
+            }
+            // One undo step each brings Hangul's file back byte for byte.
+            document.restore_checkpoint(&checkpoint).unwrap();
+            if label == "hwp" {
+                assert!(document.encode(DocumentFormat::Hwp).unwrap() == open_document(MARKS_HWP).unwrap().encode(DocumentFormat::Hwp).unwrap(), "undone");
+            }
+        }
+    }
+
+    /// Taking Hangul's own 색인 표시 and 숨은 설명 away: the text stays, the other paragraphs'
+    /// records stay as stored, and the saved file has neither.
+    #[test]
+    fn delete_takes_hangul_s_index_mark_and_hidden_comment_away_in_both_formats() {
+        for (label, bytes) in [("hwp", MARKS_HWP), ("hwpx", MARKS_HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            let before = (label == "hwp").then(|| stored(&document));
+            let index = after(&document, 2, "지울색인 ");
+            let hidden = after(&document, 3, "지울설명 ");
+            assert_eq!(document.modify_data(body(3), hidden), Some(comment("지울 글")), "{label}");
+            // Not one of the two kinds: refused.
+            assert_eq!(document.delete_marked_control(body(2), index + 1), Err(crate::EditDocumentError::InvalidRange), "{label}");
+            document.delete_marked_control(body(2), index).unwrap();
+            document.delete_marked_control(body(3), hidden).unwrap();
+            if let Some(before) = &before {
+                let now = stored(&open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap());
+                for (paragraph, (old, new)) in before.iter().zip(&now).enumerate() {
+                    assert_eq!(old == new, paragraph < 2, "{label}: paragraph {paragraph}");
+                }
+            }
+            for format in saved_formats(label) {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                for (paragraph, text) in [(2, "지울색인  끝"), (3, "지울설명  끝")] {
+                    assert_eq!(reopened.paragraph_text(body(paragraph)).unwrap(), text, "{label} → {format:?}");
+                    assert!(!reopened.inner.core.document().sections[0].paragraphs[paragraph].controls.iter()
+                        .any(|control| matches!(control, ::rhwp::model::control::Control::IndexMark(_) | ::rhwp::model::control::Control::HiddenComment(_))),
+                        "{label} → {format:?}: paragraph {paragraph}");
+                }
+                assert_eq!(reopened.modify_data(body(0), after(&reopened, 0, "색인 ")), Some(mark("첫낱말", "둘낱말")), "{label} → {format:?}");
+                assert_eq!(reopened.modify_data(body(1), after(&reopened, 1, "설명 ")), Some(comment("숨은 글\n둘째 줄")), "{label} → {format:?}");
+            }
         }
     }
 }

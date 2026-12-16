@@ -843,7 +843,7 @@ mod tests {
         contents.insert_text_at(0, "숨은 본문");
         let mut paragraph = Paragraph::default();
         paragraph.char_count = 9;
-        paragraph.controls.push(Control::HiddenComment(Box::new(HiddenComment { paragraphs: vec![contents] })));
+        paragraph.controls.push(Control::HiddenComment(Box::new(HiddenComment { paragraphs: vec![contents], ..Default::default() })));
         section.paragraphs.push(paragraph);
         seed.core.set_document(model);
         let hidden = open_document(&seed.encode(format).unwrap()).unwrap();

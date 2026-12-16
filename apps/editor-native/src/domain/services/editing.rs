@@ -3842,15 +3842,23 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(CellEditReceipt { version, caret })
     }
 
-    /// Enter in a cell of text paragraphs: one edit that splits the caret's paragraph.
+    /// Enter in a cell of text paragraphs: one edit that takes away the ordered block from `start`
+    /// to `end` (none when they are the same) and splits the paragraph there, one undo step as in
+    /// Hangul 2024 (12-17). Where the paragraph cannot split, the block still goes.
     pub(crate) fn split_cell_paragraph(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: CellTextPosition,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        start: CellTextPosition, end: CellTextPosition, after_ruby: bool,
     ) -> Result<CellEditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
         let (version, caret) = self.record_optional_change(document, |engine, document| {
-            engine.split_cell_paragraph(document, at).map(|caret| (caret, true))
+            if start == end {
+                return engine.split_cell_paragraph(document, start, after_ruby).map(|caret| (caret, true));
+            }
+            let at = engine.replace_cell_span(document, start, end, "")?;
+            let _ = engine.refresh_formulas_reading(document, start.paragraph);
+            Ok((engine.split_cell_paragraph(document, at, false).unwrap_or(at), true))
         })?;
         Ok(CellEditReceipt { version, caret })
     }

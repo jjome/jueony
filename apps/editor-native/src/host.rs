@@ -3436,9 +3436,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.type_cell_text(doc, request)
     }
 
-    pub(crate) fn split_cell_paragraph(&mut self, version: DocumentVersion, at: CellTextPosition) -> Result<CellEditReceipt, DocumentError> {
+    pub(crate) fn split_cell_paragraph(
+        &mut self, version: DocumentVersion, start: CellTextPosition, end: CellTextPosition, after_ruby: bool,
+    ) -> Result<CellEditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.split_cell_paragraph(doc, version, at)
+        self.editing.split_cell_paragraph(doc, version, start, end, after_ruby)
     }
 
     pub(crate) fn replace_cell_span(

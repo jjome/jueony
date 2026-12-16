@@ -135,7 +135,7 @@ fn rename_in_records(raw: &[u8], paragraph: usize, control: usize, old: &str, na
 
 /// Section `section` as it is before an edit, when its stored HWP records cannot be written
 /// again from the model (Hangul's own HWP): the edit then keeps them with `keep_stored`.
-fn stored_before(core: &DocumentCore, section: usize) -> Result<Option<Section>, EditDocumentError> {
+pub(super) fn stored_before(core: &DocumentCore, section: usize) -> Result<Option<Section>, EditDocumentError> {
     let original = core.document().sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
     Ok((!raw_section_can_rebuild(original, &copy_section_model(original))).then(|| original.clone()))
 }
@@ -144,7 +144,7 @@ fn stored_before(core: &DocumentCore, section: usize) -> Result<Option<Section>,
 /// changed written into them, so that saving writes everything else as Hangul did. `gone`
 /// names a control (paragraph, index) the edit took away. `false` when the changed records
 /// are not ones the engine writes exactly; the section then stays as the edit left it.
-fn keep_stored(core: &mut DocumentCore, section: usize, before: &Section, gone: Option<(usize, usize)>) -> bool {
+pub(super) fn keep_stored(core: &mut DocumentCore, section: usize, before: &Section, gone: Option<(usize, usize)>) -> bool {
     let Some(stored) = before.raw_stream.as_deref() else { return false };
     let Some(after) = core.document().sections.get(section) else { return false };
     if record_digest(&before.section_def) != record_digest(&after.section_def) {
@@ -169,7 +169,7 @@ fn other_bookmark_names(core: &DocumentCore, own: &str) -> Vec<String> {
 
 /// A reference's target, kind and content from its command `?대상;종류;내용;…`, for a target
 /// in this document.
-fn parse_reference(command: &str) -> Option<(String, u8, u8)> {
+pub(super) fn parse_reference(command: &str) -> Option<(String, u8, u8)> {
     let mut parts = command.strip_prefix('?')?.split(';');
     let target = parts.next()?.to_owned();
     let kind = parts.next()?.parse().ok()?;
@@ -178,7 +178,7 @@ fn parse_reference(command: &str) -> Option<(String, u8, u8)> {
 }
 
 /// The text a field shows: what lies between its two marks.
-fn field_text(paragraph: &Paragraph, control: usize) -> Option<String> {
+pub(super) fn field_text(paragraph: &Paragraph, control: usize) -> Option<String> {
     let range = paragraph.field_ranges.iter().find(|range| range.control_idx == control)?;
     Some(paragraph.text.chars().skip(range.start_char_idx).take(range.end_char_idx.checked_sub(range.start_char_idx)?).collect())
 }

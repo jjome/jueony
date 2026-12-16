@@ -3551,7 +3551,7 @@ impl DocumentEngine for RhwpWrap {
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {
         document.cross_reference_targets().into_iter().map(|item| crate::CrossReferenceTarget {
             kind: item.kind, target: item.target, label: item.label, number: item.number, text: item.text, at: app_position(item.at),
-            block: item.block,
+            block: item.block, page: item.page,
         }).collect()
     }
 
@@ -3563,6 +3563,12 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
     ) -> Result<TextPosition, DocumentError> {
         document.insert_cross_reference(engine_position(at), kind, content, target, shown).map(app_position).map_err(edit_error)
+    }
+
+    fn insert_story_cross_reference(
+        &self, document: &mut Document, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<usize, DocumentError> {
+        document.insert_story_cross_reference(engine_story_paragraph(paragraph), byte, kind, content, target, shown).map_err(edit_error)
     }
 
     fn contents_mark_at(&self, document: &Document, at: TextPosition) -> Option<bool> {

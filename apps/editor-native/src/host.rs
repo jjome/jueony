@@ -1703,6 +1703,14 @@ impl Host {
         self.editing.insert_cross_reference(doc, version, at, kind, content, target, shown)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_story_cross_reference(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_story_cross_reference(doc, version, paragraph, byte, kind, content, target, shown)
+    }
+
     pub(crate) fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
         Ok(self.engine().contents_mark_at(self.current_document(version)?.engine_document(), at))
     }

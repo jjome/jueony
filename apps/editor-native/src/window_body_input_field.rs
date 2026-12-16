@@ -293,7 +293,7 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 상호 참조를 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),
+            Err(_) => self.set_notice(hwnd, "이 위치에는 상호 참조를 넣을 수 없습니다. 본문 문단이나 표 칸, 글상자에 커서를 놓으세요."),
         }
     }
 

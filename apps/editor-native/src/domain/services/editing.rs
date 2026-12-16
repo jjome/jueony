@@ -1177,6 +1177,19 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    /// 상호 참조's 넣기 in a table cell's or 글상자's paragraph as one history entry; gives the
+    /// caret byte right after it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_story_cross_reference(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8,
+        content: u8, target: &str, shown: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_story_cross_reference(document, paragraph, byte, kind, content, target, shown))
+    }
+
     /// 한글 2024 (12-16): saving and printing make every 상호 참조 show what its target is now.
     /// The version stays when none changed; otherwise they change as one undo step.
     pub(crate) fn refresh_cross_references(

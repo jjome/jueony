@@ -1898,6 +1898,15 @@ impl Jueony {
         self.host.insert_cross_reference(version, at, kind, content, target, shown)
     }
 
+    /// 상호 참조's 넣기 at `byte` of a table cell's or 글상자's paragraph, as one undo step.
+    /// Gives the caret byte right after it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_story_cross_reference(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_story_cross_reference(version, paragraph, byte, kind, content, target, shown)
+    }
+
     /// The 차례 표식 right after the body caret inside its paragraph (`true`: 제목 차례 표시).
     pub fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
         self.host.contents_mark_at(version, at)

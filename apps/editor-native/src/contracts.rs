@@ -1314,6 +1314,15 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 상호 참조's 넣기 at `byte` of a table cell's or 글상자's paragraph; gives the caret byte after it.
+    #[allow(clippy::too_many_arguments)]
+    fn insert_story_cross_reference(
+        &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _byte: usize, _kind: u8, _content: u8, _target: &str,
+        _shown: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The 차례 표식 right after the body caret `at` inside its paragraph (`true` for 제목 차례 표시).
     fn contents_mark_at(&self, _document: &Self::Document, _at: TextPosition) -> Option<bool> {
         None

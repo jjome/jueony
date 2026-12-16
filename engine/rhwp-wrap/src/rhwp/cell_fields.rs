@@ -1,0 +1,379 @@
+//! Text around fields in a table cell's paragraph (상호 참조, 날짜 코드, 누름틀, 하이퍼링크 …),
+//! edited as Hangul 2024 edits it (12-17, a private Hangul with GetPos after each action in a
+//! 1×1 table holding 가[참조]나): the caret steps over a 상호 참조 or another code field in one
+//! step (positions 0, 1, after the field, end), text typed on its edge goes outside it, Enter
+//! splits the paragraph on either side of it, and Delete in front of it (BackSpace behind it)
+//! asks "[상호 참조] 를 지울까요?" and takes the whole field away. The caret goes into the text
+//! of a 누름틀, 하이퍼링크, memo or 블록 책갈피, and typing there changes the field's text. Hangul
+//! has two caret places on such a field's edge (outside and inside); here the edge is the outside
+//! one, as in the body: typing there goes outside, and Delete on the front edge or BackSpace on
+//! the back edge asks "[하이퍼링크] 를 지울까요?"·"[누름틀] 을 지울까요?" as Hangul does there.
+//!
+//! The core places new text on a field's edge by its own rules and the paragraph's text offsets
+//! carry the fields' marks, so an edit here checks the text and then sets the fields' spans and
+//! the offsets to what they must be.
+
+use ::rhwp::model::control::{Control, FieldType};
+use ::rhwp::model::paragraph::Paragraph;
+
+use super::*;
+
+/// The UTF-16 units a field's start or end mark takes in the paragraph's text stream.
+const MARK: u32 = 8;
+
+/// Whether the caret stands inside a field of this kind, and typing there changes its text.
+pub(super) fn caret_enters(kind: FieldType) -> bool {
+    matches!(kind, FieldType::ClickHere | FieldType::Hyperlink | FieldType::Memo | FieldType::Bookmark | FieldType::Unknown
+        | FieldType::PrivateInfoSecurity)
+}
+
+/// Hangul's name for a field the caret steps over, as its 지울까요? question shows it.
+pub(super) fn field_label(kind: FieldType) -> &'static str {
+    match kind {
+        FieldType::CrossRef => "상호 참조",
+        FieldType::Date | FieldType::DocDate => "날짜/시간",
+        FieldType::Path => "파일 이름",
+        FieldType::Summary => "문서 요약",
+        FieldType::UserInfo => "사용자 정보",
+        FieldType::MailMerge => "메일 머지",
+        FieldType::Formula => "계산식",
+        FieldType::TableOfContents => "차례",
+        FieldType::ClickHere => "누름틀",
+        FieldType::Hyperlink => "하이퍼링크",
+        FieldType::Memo => "메모",
+        FieldType::Bookmark => "책갈피",
+        FieldType::PrivateInfoSecurity | FieldType::Unknown => "필드",
+    }
+}
+
+/// One field of a paragraph: its text scalars, control index and kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Span {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) control: usize,
+    pub(super) kind: FieldType,
+}
+
+impl Span {
+    pub(super) fn whole(&self) -> bool {
+        !caret_enters(self.kind)
+    }
+}
+
+fn width(ch: char) -> u32 {
+    if ch == '\t' { MARK } else { ch.len_utf16() as u32 }
+}
+
+/// The text stream offset of each character with the fields' marks before it: those of fields
+/// ending there, then those starting there.
+fn stream_offsets(text: &str, spans: &[(usize, usize)]) -> (Vec<u32>, u32) {
+    let marks_at = |index: usize| spans.iter().map(|&(start, end)| u32::from(start == index) + u32::from(end == index)).sum::<u32>();
+    let mut unit = 0;
+    let mut offsets = Vec::new();
+    for (index, ch) in text.chars().enumerate() {
+        unit += marks_at(index) * MARK;
+        offsets.push(unit);
+        unit += width(ch);
+    }
+    (offsets, unit + marks_at(text.chars().count()) * MARK)
+}
+
+/// The fields of a paragraph whose only controls are fields, each over some of its text and
+/// apart from the others, with its text offsets as the marks put them; None for any other.
+pub(super) fn field_spans(paragraph: &Paragraph) -> Option<Vec<Span>> {
+    let count = paragraph.controls.len();
+    let length = paragraph.text.chars().count();
+    if count == 0 || paragraph.field_ranges.len() != count || has_unmapped_paragraph_metadata(paragraph)
+        || paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
+    {
+        return None;
+    }
+    let mut used = vec![false; count];
+    let mut spans = Vec::with_capacity(count);
+    for range in &paragraph.field_ranges {
+        let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { return None };
+        // A 계산식 keeps its own ways: a cell that is only its value is chosen, not typed in, and
+        // text around one types into it at its start ([`is_text_with_formula`]).
+        if field.field_type == FieldType::Formula {
+            return None;
+        }
+        if range.inner_slot_count != 0 || range.start_char_idx >= range.end_char_idx || range.end_char_idx > length
+            || std::mem::replace(&mut used[range.control_idx], true)
+        {
+            return None;
+        }
+        spans.push(Span { start: range.start_char_idx, end: range.end_char_idx, control: range.control_idx, kind: field.field_type });
+    }
+    spans.sort_by_key(|span| span.start);
+    if spans.windows(2).any(|pair| pair[0].end > pair[1].start) {
+        return None;
+    }
+    let pairs: Vec<(usize, usize)> = spans.iter().map(|span| (span.start, span.end)).collect();
+    (stream_offsets(&paragraph.text, &pairs).0 == paragraph.char_offsets).then_some(spans)
+}
+
+/// A cell paragraph [`field_spans`] takes, apart from the one calculation field Hangul's 쉬운
+/// 계산식 leaves with text around it, which types into the field at its start.
+pub(super) fn is_field_paragraph(paragraph: &Paragraph) -> bool {
+    !is_text_with_formula(paragraph) && field_spans(paragraph).is_some()
+}
+
+/// Where the fields go when `start..end` (scalars) becomes `added` characters, or None when the
+/// edit reaches into a field the caret steps over, or across a field's edge.
+pub(super) fn spans_after_edit(spans: &[Span], start: usize, end: usize, added: usize) -> Option<Vec<Span>> {
+    let removed = end - start;
+    let shift = |at: usize| at + added - removed;
+    spans.iter().map(|span| {
+        let moved = if end <= span.start {
+            // Before the field, also typed right at its start: the text stays outside it.
+            Span { start: shift(span.start), end: shift(span.end), ..*span }
+        } else if start >= span.end {
+            *span
+        } else if !span.whole() && span.start <= start && end <= span.end && !(start == end && (start == span.start || start == span.end)) {
+            Span { end: shift(span.end), ..*span }
+        } else {
+            return None;
+        };
+        (moved.start < moved.end).then_some(moved)
+    }).collect()
+}
+
+/// Sets a paragraph's field spans and text offsets after an edit left `text` with `spans` (by
+/// control index); its stream length follows the change.
+pub(super) fn settle(paragraph: &mut Paragraph, before_units: u32, spans: &[Span]) -> Result<(), EditDocumentError> {
+    let failed = EditDocumentError::EditFailed;
+    if paragraph.field_ranges.len() != spans.len() {
+        return Err(failed);
+    }
+    for range in &mut paragraph.field_ranges {
+        let span = spans.iter().find(|span| span.control == range.control_idx).ok_or(failed)?;
+        range.start_char_idx = span.start;
+        range.end_char_idx = span.end;
+    }
+    let pairs: Vec<(usize, usize)> = spans.iter().map(|span| (span.start, span.end)).collect();
+    let (offsets, units) = stream_offsets(&paragraph.text, &pairs);
+    paragraph.char_offsets = offsets;
+    paragraph.char_count = (paragraph.char_count + units).checked_sub(before_units).ok_or(failed)?;
+    Ok(())
+}
+
+/// After the core split a paragraph with fields or joined one onto another: it moves the fields'
+/// spans but leaves their marks out of the text offsets of the paragraph they went to, so the
+/// offsets and stream length are made again from the spans (a paragraph's length counts its end
+/// mark too).
+pub(super) fn resettle(paragraph: &mut Paragraph) {
+    let length = paragraph.text.chars().count();
+    if paragraph.field_ranges.is_empty() || paragraph.controls.len() != paragraph.field_ranges.len()
+        || !paragraph.controls.iter().all(|control| matches!(control, Control::Field(_)))
+    {
+        return;
+    }
+    let pairs: Vec<(usize, usize)> = paragraph.field_ranges.iter().map(|range| (range.start_char_idx, range.end_char_idx)).collect();
+    if pairs.iter().any(|&(start, end)| start >= end || end > length) {
+        return;
+    }
+    let (offsets, units) = stream_offsets(&paragraph.text, &pairs);
+    paragraph.char_offsets = offsets;
+    paragraph.char_count = units + 1;
+}
+
+/// The stream units of a paragraph's text and field marks.
+pub(super) fn stream_units(paragraph: &Paragraph, spans: &[Span]) -> u32 {
+    let pairs: Vec<(usize, usize)> = spans.iter().map(|span| (span.start, span.end)).collect();
+    stream_offsets(&paragraph.text, &pairs).1
+}
+
+/// A story paragraph the core edits as a cell's: a body table's cell (`cell` its index) or a
+/// 글상자 of a body shape (`cell` 0), with the paragraph's index in it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StoryAt {
+    pub(super) section: usize,
+    pub(super) host: usize,
+    pub(super) control: usize,
+    pub(super) cell: usize,
+    pub(super) paragraph: usize,
+    pub(super) text_box: bool,
+}
+
+impl StoryAt {
+    pub(super) fn cell(table: TableAddress, cell: usize, paragraph: usize) -> Self {
+        Self { section: table.anchor.section, host: table.anchor.paragraph, control: table.control, cell, paragraph, text_box: false }
+    }
+
+    pub(super) fn text_box(owner: crate::BodyObjectAddress, paragraph: usize) -> Self {
+        Self { section: owner.anchor.section, host: owner.anchor.paragraph, control: owner.control, cell: 0, paragraph, text_box: true }
+    }
+
+    pub(super) fn paragraph<'a>(&self, core: &'a DocumentCore) -> Option<&'a Paragraph> {
+        let host = core.document().sections.get(self.section)?.paragraphs.get(self.host)?;
+        match host.controls.get(self.control)? {
+            Control::Table(table) if !self.text_box => table.cells.get(self.cell)?.paragraphs.get(self.paragraph),
+            Control::Shape(shape) if self.text_box => shape.drawing()?.text_box.as_ref()?.paragraphs.get(self.paragraph),
+            _ => None,
+        }
+    }
+
+    pub(super) fn paragraph_mut<'a>(&self, core: &'a mut DocumentCore) -> Option<&'a mut Paragraph> {
+        let host = core.document_mut().sections.get_mut(self.section)?.paragraphs.get_mut(self.host)?;
+        match host.controls.get_mut(self.control)? {
+            Control::Table(table) if !self.text_box => table.cells.get_mut(self.cell)?.paragraphs.get_mut(self.paragraph),
+            Control::Shape(shape) if self.text_box => shape.drawing_mut()?.text_box.as_mut()?.paragraphs.get_mut(self.paragraph),
+            _ => None,
+        }
+    }
+}
+
+/// Replaces text around fields in a cell's or 글상자's paragraph: typed on a field's edge it goes
+/// outside, inside a 누름틀 or link it becomes the field's text; an edit into a field the caret
+/// steps over is refused. Gives whether anything changed.
+pub(super) fn replace_field_story_text(
+    core: &mut DocumentCore, at: StoryAt, bytes: Range<usize>, replacement: &str,
+) -> Result<bool, EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let failed = EditDocumentError::EditFailed;
+    let paragraph = at.paragraph(core).ok_or(EditDocumentError::ParagraphNotFound)?;
+    if !is_field_paragraph(paragraph) {
+        return Err(unsupported);
+    }
+    let spans = field_spans(paragraph).ok_or(unsupported)?;
+    let (before, selected) = replacement_source(&paragraph.text, &bytes, replacement)?;
+    if selected == replacement {
+        return Ok(false);
+    }
+    let start = before.chars().count();
+    let count = selected.chars().count();
+    let added = replacement.chars().count();
+    let after = spans_after_edit(&spans, start, start + count, added).ok_or(unsupported)?;
+    let before_units = stream_units(paragraph, &spans);
+    let mut expected = paragraph.text.clone();
+    expected.replace_range(bytes, replacement);
+    if count != 0 {
+        core.delete_text_in_cell_native(at.section, at.host, at.control, at.cell, at.paragraph, start, count).map_err(|_| failed)?;
+    }
+    if added != 0 {
+        core.insert_text_in_cell_native(at.section, at.host, at.control, at.cell, at.paragraph, start, replacement).map_err(|_| failed)?;
+    }
+    let paragraph = at.paragraph_mut(core).ok_or(failed)?;
+    if paragraph.text != expected {
+        return Err(failed);
+    }
+    settle(paragraph, before_units, &after)?;
+    if field_spans(paragraph) != Some(sorted(after)) {
+        return Err(failed);
+    }
+    Ok(true)
+}
+
+/// [`replace_field_story_text`] in a body table's cell.
+pub(super) fn replace_field_cell_text(
+    core: &mut DocumentCore, range: CellTextRange, replacement: &str,
+) -> Result<AppliedCellEdit, EditDocumentError> {
+    let target = range.paragraph;
+    let cell_index = resolve_typing_cell_paragraph(core, target)?.index;
+    let caret = CellTextPosition { paragraph: target, byte: range.bytes.start + replacement.len() };
+    let changed = replace_field_story_text(core, StoryAt::cell(target.table, cell_index, target.paragraph), range.bytes, replacement)?;
+    Ok(AppliedCellEdit { changed, caret })
+}
+
+fn sorted(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_by_key(|span| span.start);
+    spans
+}
+
+impl EngineDocument {
+    /// The fields of a table cell's paragraph: their bytes, whether the caret steps over them
+    /// whole, and Hangul's name for them. Empty for a paragraph without fields.
+    pub(crate) fn cell_fields(&self, target: CellParagraph) -> Result<Vec<crate::CellField>, ReadDocumentError> {
+        let resolved = resolve_typing_cell_paragraph(&self.core, target).map_err(|_| ReadDocumentError::ParagraphNotFound)?;
+        let paragraph = resolved.paragraph;
+        if !is_field_paragraph(paragraph) {
+            return Ok(Vec::new());
+        }
+        let spans = field_spans(paragraph).unwrap_or_default();
+        let bytes = |scalar: usize| paragraph.text.char_indices().map(|(byte, _)| byte).chain([paragraph.text.len()]).nth(scalar);
+        Ok(spans.iter().filter_map(|span| Some(crate::CellField {
+            bytes: bytes(span.start)?..bytes(span.end)?,
+            whole: span.whole(),
+            label: field_label(span.kind),
+        })).collect())
+    }
+
+    /// 지움 for the field the caret steps over right before (`back`) or after the cell caret: the
+    /// field and its text go, as one edit; the caret stays where the field started.
+    pub(crate) fn delete_cell_field(&mut self, at: CellTextPosition, back: bool) -> Result<CellTextPosition, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let target = at.paragraph;
+        let resolved = resolve_typing_cell_paragraph(&self.core, target)?;
+        let cell_index = resolved.index;
+        let paragraph = resolved.paragraph;
+        if !is_field_paragraph(paragraph) {
+            return Err(unsupported);
+        }
+        let spans = field_spans(paragraph).ok_or(unsupported)?;
+        let scalar = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        let span = *spans.iter().find(|span| if back { span.end == scalar } else { span.start == scalar }).ok_or(unsupported)?;
+        let field_id = match paragraph.controls.get(span.control) {
+            Some(Control::Field(field)) => field.field_id,
+            _ => return Err(failed),
+        };
+        let removed_bytes = {
+            let indices: Vec<usize> = paragraph.text.char_indices().map(|(byte, _)| byte).chain([paragraph.text.len()]).collect();
+            indices[span.start]..indices[span.end]
+        };
+        let mut expected = paragraph.text.clone();
+        expected.replace_range(removed_bytes.clone(), "");
+        let left: Vec<(u32, usize, usize)> = spans.iter().filter(|other| other.control != span.control).filter_map(|other| {
+            let Some(Control::Field(field)) = paragraph.controls.get(other.control) else { return None };
+            let length = span.end - span.start;
+            let shift = |at: usize| if at >= span.end { at - length } else { at };
+            Some((field.field_id, shift(other.start), shift(other.end)))
+        }).collect();
+        let story = StoryAt::cell(target.table, cell_index, target.paragraph);
+        self.atomic_edit(|core| {
+            // The core takes 누름틀 away whole; the field is one for that moment, and every other
+            // 누름틀 of the paragraph is not, so the core cannot take another one.
+            let kinds: Vec<(u32, FieldType)> = {
+                let paragraph = story.paragraph_mut(core).ok_or(failed)?;
+                let mut kinds = Vec::new();
+                for item in &mut paragraph.controls {
+                    if let Control::Field(field) = item {
+                        kinds.push((field.field_id, field.field_type));
+                        field.field_type = if field.field_id == field_id { FieldType::ClickHere } else { FieldType::Unknown };
+                    }
+                }
+                kinds
+            };
+            core.remove_field_at_in_cell(story.section, story.host, story.control, story.cell, story.paragraph, span.start + 1, story.text_box)
+                .map_err(|_| failed)?;
+            let paragraph = story.paragraph_mut(core).ok_or(failed)?;
+            for item in &mut paragraph.controls {
+                if let Control::Field(field) = item {
+                    field.field_type = kinds.iter().find(|(id, _)| *id == field.field_id).map(|(_, kind)| *kind).ok_or(failed)?;
+                }
+            }
+            if paragraph.text != expected {
+                return Err(failed);
+            }
+            let mut found: Vec<(u32, usize, usize)> = paragraph.field_ranges.iter().filter_map(|range| match paragraph.controls.get(range.control_idx) {
+                Some(Control::Field(field)) => Some((field.field_id, range.start_char_idx, range.end_char_idx)),
+                _ => None,
+            }).collect();
+            let mut wanted = left.clone();
+            found.sort_unstable();
+            wanted.sort_unstable();
+            if found != wanted || paragraph.controls.len() != left.len() {
+                return Err(failed);
+            }
+            if !left.is_empty() && field_spans(paragraph).is_none() {
+                return Err(failed);
+            }
+            Ok(CellTextPosition { paragraph: target, byte: removed_bytes.start })
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "cell_fields_tests.rs"]
+mod tests;

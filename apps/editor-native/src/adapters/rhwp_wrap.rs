@@ -781,6 +781,56 @@ fn table_row_dimensions(
     Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
 }
 
+fn page_border_setting_from_wrap(setting: &rhwp_wrap::PageBorderSetting) -> crate::PageBorderSetting {
+    let entry = |entry: &rhwp_wrap::PageBorderEntry| crate::PageBorderEntry {
+        lines: entry.lines.map(|line| crate::PageBorderLine { kind: line.kind, width: line.width, color: line.color }),
+        paper_based: entry.paper_based,
+        offsets: entry.offsets,
+        header_inside: entry.header_inside,
+        footer_inside: entry.footer_inside,
+        fill: match &entry.fill {
+            rhwp_wrap::PageFill::None => crate::PageFill::None,
+            rhwp_wrap::PageFill::Colour { face, pattern } => crate::PageFill::Colour { face: *face, pattern: *pattern },
+            rhwp_wrap::PageFill::Gradient(g) => crate::PageFill::Gradient(crate::TableGradient {
+                start: g.start, end: g.end, kind: g.kind, angle: g.angle, center_x: g.center_x, center_y: g.center_y,
+                blur: g.blur, blur_center: g.blur_center,
+            }),
+            rhwp_wrap::PageFill::Picture { mode, bytes } => crate::PageFill::Picture { mode: *mode, bytes: bytes.clone() },
+        },
+        fill_area: entry.fill_area,
+    };
+    crate::PageBorderSetting {
+        entries: [entry(&setting.entries[0]), entry(&setting.entries[1]), entry(&setting.entries[2])],
+        border_pages: setting.border_pages,
+        fill_pages: setting.fill_pages,
+    }
+}
+
+fn page_border_setting_to_wrap(setting: &crate::PageBorderSetting) -> rhwp_wrap::PageBorderSetting {
+    let entry = |entry: &crate::PageBorderEntry| rhwp_wrap::PageBorderEntry {
+        lines: entry.lines.map(|line| rhwp_wrap::PageBorderLine { kind: line.kind, width: line.width, color: line.color }),
+        paper_based: entry.paper_based,
+        offsets: entry.offsets,
+        header_inside: entry.header_inside,
+        footer_inside: entry.footer_inside,
+        fill: match &entry.fill {
+            crate::PageFill::None => rhwp_wrap::PageFill::None,
+            crate::PageFill::Colour { face, pattern } => rhwp_wrap::PageFill::Colour { face: *face, pattern: *pattern },
+            crate::PageFill::Gradient(g) => rhwp_wrap::PageFill::Gradient(rhwp_wrap::TableGradient {
+                start: g.start, end: g.end, kind: g.kind, angle: g.angle, center_x: g.center_x, center_y: g.center_y,
+                blur: g.blur, blur_center: g.blur_center,
+            }),
+            crate::PageFill::Picture { mode, bytes } => rhwp_wrap::PageFill::Picture { mode: *mode, bytes: bytes.clone() },
+        },
+        fill_area: entry.fill_area,
+    };
+    rhwp_wrap::PageBorderSetting {
+        entries: [entry(&setting.entries[0]), entry(&setting.entries[1]), entry(&setting.entries[2])],
+        border_pages: setting.border_pages,
+        fill_pages: setting.fill_pages,
+    }
+}
+
 fn engine_table_delimiter(delimiter: &crate::TableDelimiter) -> rhwp_wrap::TableDelimiter {
     match delimiter {
         crate::TableDelimiter::Auto => rhwp_wrap::TableDelimiter::Auto,
@@ -818,6 +868,43 @@ fn engine_character_conversion(conversion: crate::CharacterConversion) -> rhwp_w
         crate::CharacterConversion::Case(kind) => rhwp_wrap::CharacterConversion::Case(kind),
         crate::CharacterConversion::Width { full, targets } => rhwp_wrap::CharacterConversion::Width { full, targets },
         crate::CharacterConversion::Kana { katakana } => rhwp_wrap::CharacterConversion::Kana { katakana },
+    }
+}
+
+fn engine_conversion_span(span: &crate::CellConversionSpan) -> rhwp_wrap::CellConversionSpan {
+    match span {
+        crate::CellConversionSpan::Text(range) => rhwp_wrap::CellConversionSpan::Text(rhwp_wrap::CellTextRange {
+            paragraph: engine_cell(range.paragraph), bytes: range.bytes.clone(),
+        }),
+        crate::CellConversionSpan::Block { table, first, last } => rhwp_wrap::CellConversionSpan::Block {
+            table: engine_table(*table), first: *first, last: *last,
+        },
+        crate::CellConversionSpan::NestedText { address, bytes } => rhwp_wrap::CellConversionSpan::NestedText(
+            rhwp_wrap::NestedCellRange { address: engine_nested_cell(address), bytes: bytes.clone() },
+        ),
+        crate::CellConversionSpan::NestedBlock { cell, last } => rhwp_wrap::CellConversionSpan::NestedBlock {
+            cell: engine_nested_cell(cell), last: *last,
+        },
+    }
+}
+
+fn engine_conversion_place(place: &crate::ConversionPlace) -> rhwp_wrap::ConversionPlace {
+    match place {
+        crate::ConversionPlace::Body(paragraph) => rhwp_wrap::ConversionPlace::Body(body_paragraph(*paragraph)),
+        crate::ConversionPlace::Story { anchor, path } => rhwp_wrap::ConversionPlace::Story { anchor: body_paragraph(*anchor), path: path.clone() },
+        crate::ConversionPlace::Attached { anchor, control, paragraph } => rhwp_wrap::ConversionPlace::Attached {
+            anchor: body_paragraph(*anchor), control: *control, paragraph: *paragraph,
+        },
+    }
+}
+
+fn app_conversion_place(place: rhwp_wrap::ConversionPlace) -> crate::ConversionPlace {
+    match place {
+        rhwp_wrap::ConversionPlace::Body(paragraph) => crate::ConversionPlace::Body(app_paragraph(paragraph)),
+        rhwp_wrap::ConversionPlace::Story { anchor, path } => crate::ConversionPlace::Story { anchor: app_paragraph(anchor), path },
+        rhwp_wrap::ConversionPlace::Attached { anchor, control, paragraph } => crate::ConversionPlace::Attached {
+            anchor: app_paragraph(anchor), control, paragraph,
+        },
     }
 }
 
@@ -3414,6 +3501,42 @@ impl DocumentEngine for RhwpWrap {
         document.type_before_story_char_overlap(engine_story_paragraph(paragraph), at, text).map_err(edit_error)
     }
 
+    fn story_paragraph_text(&self, document: &Document, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        document.story_paragraph_text(engine_story_paragraph(paragraph)).map(str::to_owned).map_err(edit_error)
+    }
+
+    fn story_overlap_text(&self, document: &Document, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        document.story_overlap_text(engine_story_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn replace_story_overlap_text(
+        &self, document: &mut Document, paragraph: crate::StoryParagraph, original: &str, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        document.replace_story_overlap_text(engine_story_paragraph(paragraph), original, edited).map_err(edit_error)
+    }
+
+    fn nested_cell_char_overlaps(&self, document: &Document, address: &crate::NestedCellAddress) -> Vec<(usize, crate::ModifyData)> {
+        document.nested_cell_char_overlaps(&engine_nested_cell(address)).into_iter()
+            .filter_map(|(byte, data)| match data {
+                rhwp_wrap::ModifyData::CharOverlap { chars, shape, size, inside } => Some((byte, crate::ModifyData::CharOverlap { chars, shape, size, inside })),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn insert_nested_cell_char_overlap(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<usize, DocumentError> {
+        document.insert_nested_cell_char_overlap(&engine_nested_cell(address), bytes, chars, shape, size, inside).map_err(edit_error)
+    }
+
+    fn change_nested_cell_char_overlap(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), DocumentError> {
+        document.change_nested_cell_char_overlap(&engine_nested_cell(address), at, change).map_err(edit_error)
+    }
+
     fn char_overlap_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
         let engine = rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height };
         document.char_overlap_caret_sides(engine).map(|(before, after)| (app_caret(before), app_caret(after)))
@@ -3454,6 +3577,21 @@ impl DocumentEngine for RhwpWrap {
     ) -> Result<crate::CellTextPosition, DocumentError> {
         let engine_at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
         document.change_cell_ruby(engine_at, ruby.map(|ruby| (ruby.main.as_str(), ruby.ruby.as_str(), ruby.below, ruby.style)))
+            .map(|after| crate::CellTextPosition { paragraph: at.paragraph, byte: after.byte })
+            .map_err(edit_error)
+    }
+
+    fn cell_fields(&self, document: &Document, paragraph: crate::CellParagraph) -> Vec<(std::ops::Range<usize>, bool, &'static str)> {
+        document.cell_fields(engine_cell(paragraph)).unwrap_or_default().into_iter()
+            .map(|field| (field.bytes, field.whole, field.label))
+            .collect()
+    }
+
+    fn delete_cell_field(
+        &self, document: &mut Document, at: crate::CellTextPosition, back: bool,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        let engine_at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.delete_cell_field(engine_at, back)
             .map(|after| crate::CellTextPosition { paragraph: at.paragraph, byte: after.byte })
             .map_err(edit_error)
     }
@@ -3567,6 +3705,14 @@ impl DocumentEngine for RhwpWrap {
         document.delete_marked_control(body_paragraph(object.anchor), object.control).map_err(edit_error)
     }
 
+    fn hidden_comment_story(&self, document: &Document, object: crate::BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        document.hidden_comment_story(body_paragraph(object.anchor), object.control).map_err(edit_error)
+    }
+
+    fn set_hidden_comment_story(&self, document: &mut Document, object: crate::BodyObjectAddress, story: &[u8]) -> Result<(), DocumentError> {
+        document.set_hidden_comment_story(body_paragraph(object.anchor), object.control, story).map_err(edit_error)
+    }
+
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {
         document.cross_reference_targets().into_iter().map(|item| crate::CrossReferenceTarget {
             kind: item.kind, target: item.target, label: item.label, number: item.number, text: item.text, at: app_position(item.at),
@@ -3616,21 +3762,28 @@ impl DocumentEngine for RhwpWrap {
     fn convert_cell_characters(
         &self, document: &mut Document, span: &crate::CellConversionSpan, conversion: crate::CharacterConversion,
     ) -> Result<bool, DocumentError> {
-        let span = match span {
-            crate::CellConversionSpan::Text(range) => rhwp_wrap::CellConversionSpan::Text(rhwp_wrap::CellTextRange {
-                paragraph: engine_cell(range.paragraph), bytes: range.bytes.clone(),
-            }),
-            crate::CellConversionSpan::Block { table, first, last } => rhwp_wrap::CellConversionSpan::Block {
-                table: engine_table(*table), first: *first, last: *last,
-            },
-            crate::CellConversionSpan::NestedText { address, bytes } => rhwp_wrap::CellConversionSpan::NestedText(
-                rhwp_wrap::NestedCellRange { address: engine_nested_cell(address), bytes: bytes.clone() },
-            ),
-            crate::CellConversionSpan::NestedBlock { cell, last } => rhwp_wrap::CellConversionSpan::NestedBlock {
-                cell: engine_nested_cell(cell), last: *last,
-            },
-        };
+        let span = engine_conversion_span(span);
         document.apply(DocumentEdit::ConvertCellCharacters { span, conversion: engine_character_conversion(conversion) })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
+    fn conversion_paragraphs(&self, document: &Document, scope: &crate::ConversionScope) -> Result<Vec<crate::ConversionParagraph>, DocumentError> {
+        let scope = match scope {
+            crate::ConversionScope::Body { start, end } => rhwp_wrap::ConversionScope::Body { start: engine_position(*start), end: engine_position(*end) },
+            crate::ConversionScope::Cell(span) => rhwp_wrap::ConversionScope::Cell(engine_conversion_span(span)),
+        };
+        let paragraphs = document.conversion_paragraphs(&scope).map_err(edit_error)?;
+        Ok(paragraphs.into_iter().map(|paragraph| crate::ConversionParagraph {
+            place: app_conversion_place(paragraph.place), text: paragraph.text, bytes: paragraph.bytes, breaks: paragraph.breaks,
+        }).collect())
+    }
+
+    fn replace_story_characters(&self, document: &mut Document, replacements: &[crate::StoryCharacterReplacement]) -> Result<bool, DocumentError> {
+        let replacements: Vec<rhwp_wrap::StoryCharacterReplacement> = replacements.iter().map(|replacement| rhwp_wrap::StoryCharacterReplacement {
+            place: engine_conversion_place(&replacement.place), bytes: replacement.bytes.clone(), text: replacement.text.clone(),
+        }).collect();
+        document.apply(DocumentEdit::ReplaceStoryCharacters { replacements: &replacements })
             .map(|applied| applied.changed)
             .map_err(edit_error)
     }
@@ -3760,6 +3913,16 @@ impl DocumentEngine for RhwpWrap {
         let changes: Vec<(Option<usize>, bool, &rhwp_wrap::NoteShape)> =
             changes.iter().zip(&shapes).map(|((section, endnote, _), shape)| (*section, *endnote, shape)).collect();
         document.set_note_shapes(&changes).map(|applied| applied.changed).map_err(edit_error)
+    }
+
+    fn page_border_setting(&self, document: &Document, section: usize) -> Option<crate::PageBorderSetting> {
+        document.page_border_setting(section).ok().map(|setting| page_border_setting_from_wrap(&setting))
+    }
+
+    fn set_page_border_setting(
+        &self, document: &mut Document, section: Option<usize>, setting: &crate::PageBorderSetting,
+    ) -> Result<bool, DocumentError> {
+        document.set_page_border_setting(section, &page_border_setting_to_wrap(setting)).map(|applied| applied.changed).map_err(edit_error)
     }
 
     fn body_hyperlinks(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, String)>, DocumentError> {
@@ -5195,6 +5358,41 @@ mod tests {
         assert_eq!((pages[0], pages[1]), ((1, 3), (4, 10)), "after an edit: {pages:?}");
     }
 
+    /// A long footnote in three columns (Hangul 2024, 12-16: ten one-line paragraphs after
+    /// line 36 or 116 of `Line 1` .. `Line 150`): under 각 단 아래 Hangul keeps six of the note's
+    /// lines under column 1 and continues four under column 2; under 전단 the note on line 116
+    /// keeps two lines on page 1 and continues eight on page 2. Jueony draws Hangul's files so,
+    /// and still does after an edit makes the engine break the columns itself.
+    #[test]
+    fn a_long_footnote_continues_in_the_next_column_like_hangul() {
+        // Per page and column (x < 290, < 490, else), the note lines drawn there.
+        fn note_lines(editor: &crate::Jueony, version: crate::DocumentVersion, anchor: usize) -> Vec<[Vec<usize>; 3]> {
+            editor.page_layout(version, 0..2).unwrap().pages.iter().map(|page| {
+                let mut columns: [Vec<usize>; 3] = Default::default();
+                for run in &page.text {
+                    let Some(k) = run.text.trim().strip_prefix(&format!("Note {anchor}-")).and_then(|k| k.parse().ok()) else { continue };
+                    let column = if run.bounds.x < 290.0 { 0 } else if run.bounds.x < 490.0 { 1 } else { 2 };
+                    columns[column].push(k);
+                }
+                columns
+            }).collect()
+        }
+        let cases: [(&[u8], usize, [[std::ops::RangeInclusive<usize>; 3]; 2]); 2] = [
+            (include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-note-split-columns-36-each.hwpx"), 36, [[1..=6, 7..=10, 1..=0], [1..=0, 1..=0, 1..=0]]),
+            (include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-note-split-columns-116-merged.hwpx"), 116, [[1..=2, 1..=0, 1..=0], [3..=10, 1..=0, 1..=0]]),
+        ];
+        for (bytes, anchor, expected) in cases {
+            let expected: Vec<[Vec<usize>; 3]> = expected.iter().map(|page| page.clone().map(|range| range.collect())).collect();
+            let mut editor = crate::open();
+            let file = editor.open_document(bytes).unwrap();
+            assert_eq!(note_lines(&editor, file, anchor), expected, "Hangul's file, after line {anchor}");
+            let typed = editor.replace_text(crate::ReplaceText {
+                version: file, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 }, replacement: "x",
+            }).unwrap();
+            assert_eq!(note_lines(&editor, typed, anchor), expected, "after an edit, after line {anchor}");
+        }
+    }
+
     /// 주석 모양의 적용 범위 새 구역으로 (Hangul 2024, 12-14): the section splits at the caret
     /// among footnotes, only the new section takes the shapes, the numbers count on, and one undo
     /// takes back the split and the shapes together, as in Hangul.
@@ -5342,6 +5540,33 @@ mod tests {
         let gap = 2134.0 / 75.0;
         assert!((run(6).baseline_y - run(5).baseline_y - gap).abs() < 1.0, "zone 2 under zone 1");
         assert!((run(16).baseline_y - run(10).baseline_y - gap).abs() < 1.0, "zone 3 under zone 2");
+    }
+
+    /// 평행 단 like Hangul 2024 (12-16): Ctrl+Shift+Enter after line 3 starts line 4 at the top of
+    /// the same row in the second column; after line 8 in the last column it starts a new row
+    /// 1134 HWPUNIT under the lowest line of the row (line 8). The kind survives saving.
+    #[test]
+    fn parallel_columns_lay_out_rows_like_hangul() {
+        let mut editor = crate::open();
+        let lines = ["Line 1", "Line 2", "Line 3Line 4", "Line 5", "Line 6", "Line 7", "Line 8Line 9", "Line 10"];
+        let typed = typed_lines(&mut editor, &lines);
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        let two = editor.set_section_columns(typed, 0, 2, PageLength(0)).unwrap();
+        let parallel = editor.set_section_column_kind(two, 0, 2).unwrap();
+        let row = editor.insert_column_break(parallel, at(6, "Line 8".len())).unwrap().version;
+        let rows = editor.insert_column_break(row, at(2, "Line 3".len())).unwrap().version;
+        assert_eq!(editor.section_column_kind(rows, 0), Ok(2));
+        let page = &editor.page_layout(rows, 0..1).unwrap().pages[0];
+        let run = |line: u32| page.text.iter().find(|run| run.text.trim() == format!("Line {line}"))
+            .unwrap_or_else(|| panic!("Line {line}: {:?}", page.text.iter().map(|run| &run.text).collect::<Vec<_>>()));
+        assert!((run(4).bounds.y - run(1).bounds.y).abs() < 0.5 && run(4).bounds.x > run(1).bounds.x + 100.0, "line 4 tops the second column");
+        assert!((run(9).bounds.x - run(1).bounds.x).abs() < 0.5, "line 9 opens a new row in the first column");
+        assert!((run(9).baseline_y - run(8).baseline_y - 2134.0 / 75.0).abs() < 1.0, "the new row under line 8");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(rows, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.section_column_kind(reopened, 0), Ok(2), "{format:?}");
+        }
     }
 
     /// 선 그리기 문자 over "앞", a box and "뒤" makes the table in "앞"'s place and leaves "뒤"
@@ -5636,6 +5861,40 @@ mod tests {
             assert_eq!(counts, tables, "{line}");
             let first = layout.pages[line_page].text.iter().find(|run| ["before", "lead", "end", "after"].iter().any(|word| run.text.trim().starts_with(word)));
             assert_eq!(first.map(|run| run.text.trim()), Some(line), "{line}");
+            let bytes = editor.encode_document(opened, crate::DocumentFormat::Hwpx).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.page_layout(reopened, 0..total).unwrap().pages, layout.pages, "{line}");
+        }
+    }
+
+    /// Split tables taller than a column in two and three columns and the two-column unsplit
+    /// cases left from 12-17 (Hangul 2024, 12-17): Hangul's saved files show in Jueony with
+    /// Hangul's columns, also after a save. `tables` gives each page's table pieces, `line` a
+    /// line with the page and column it stands in.
+    #[test]
+    fn big_tables_in_columns_lay_out_like_hangul() {
+        let fixtures: [(&[u8], usize, &[usize], &str, usize, usize); 6] = [
+            (include_bytes!("../../tests/fixtures/long-table-split-2col.hwpx"), 2, &[2, 0], "end", 0, 1),
+            (include_bytes!("../../tests/fixtures/long-table-split-header-2col.hwpx"), 2, &[2, 0], "after 3", 1, 0),
+            (include_bytes!("../../tests/fixtures/long-table-split-3col.hwpx"), 3, &[2, 0], "after 4", 0, 2),
+            (include_bytes!("../../tests/fixtures/long-table-split-table-tall-2col.hwpx"), 2, &[2, 1], "after 31", 1, 1),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-twin-2col.hwpx"), 2, &[1, 1], "after 34", 1, 1),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-lead-2col.hwpx"), 2, &[1, 0], "after 40", 1, 0),
+        ];
+        for (bytes, count, tables, line, line_page, line_column) in fixtures {
+            let mut editor = crate::open();
+            let opened = editor.open_document(bytes).unwrap();
+            let total = editor.page_layout(opened, 0..1).unwrap().total_pages;
+            let layout = editor.page_layout(opened, 0..total).unwrap();
+            let counts: Vec<usize> = layout.pages.iter().map(|page| page.tables.len()).collect();
+            assert_eq!(counts, tables, "{line}");
+            let column_of = |width: f64, x: f64| {
+                let (left, right) = (113.0, width - 113.0);
+                (((x + 1.0 - left) / ((right - left) / count as f64)).floor().max(0.0) as usize).min(count - 1)
+            };
+            let page = &layout.pages[line_page];
+            let run = page.text.iter().find(|run| run.text.trim() == line).unwrap_or_else(|| panic!("{line}"));
+            assert_eq!(column_of(page.size.width, run.bounds.x), line_column, "{line}");
             let bytes = editor.encode_document(opened, crate::DocumentFormat::Hwpx).unwrap();
             let reopened = editor.open_document(&bytes).unwrap();
             assert_eq!(editor.page_layout(reopened, 0..total).unwrap().pages, layout.pages, "{line}");

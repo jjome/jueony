@@ -845,6 +845,9 @@ mod tests {
         assert!(layout.pages.last().unwrap().text.iter().any(|run| run.text == "end"), "{label}");
     }
 
+    #[path = "../../table_split_columns_tests.rs"]
+    mod split_columns;
+
     fn reopened(document: &Document) -> [(DocumentFormat, Document); 2] {
         FORMATS.map(|format| (format, open_document(&document.encode(format).unwrap()).unwrap()))
     }

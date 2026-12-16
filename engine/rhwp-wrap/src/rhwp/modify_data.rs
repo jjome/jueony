@@ -27,7 +27,7 @@ use ::rhwp::DocumentCore;
 
 use super::cross_reference::{give_id, Place};
 use super::field_input::{hangul_field, valid_field_input};
-use super::hidden_comment::{comment_objects, comment_text, set_comment_text};
+use super::hidden_comment::{comment_objects, comment_paragraphs, comment_text, info_grew, set_comment_text};
 use super::mail_merge::{merge_name, valid_merge_command};
 use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use super::{body_paragraph, EngineDocument};
@@ -545,6 +545,42 @@ impl EngineDocument {
             }
             let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;
             (paragraph.text == text && paragraph.controls.len() + 1 == count).then_some(()).ok_or(EditFailed)
+        })
+    }
+
+    /// Closing 숨은 설명's editing screen: the comment that is control `control` of `target`
+    /// takes the paragraphs of `story` (from `hidden_comment_story`, edited there), with their
+    /// 글자·문단 모양, tables and pictures, as one edit. In Hangul's own HWP only the records of
+    /// the comment's paragraph change.
+    pub(crate) fn set_hidden_comment_story(&mut self, target: BodyParagraph, control: usize, story: &[u8]) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        comment_paragraphs(&self.core, target, control)?;
+        let (paragraphs, merged) = self.story_paragraphs(target.section, story)?;
+        let original = self.core.document().sections.get(target.section).ok_or(InvalidRange)?;
+        let rebuilds = raw_section_can_rebuild(original, &copy_section_model(original));
+        let mut staged = self.core.document().clone();
+        // The document info changes only when the screen used a look the document lacked.
+        if info_grew(&staged.doc_info, &merged.doc_info) || staged.bin_data_content.len() != merged.bin_data_content.len() {
+            staged.doc_info = merged.doc_info;
+            staged.bin_data_content = merged.bin_data_content;
+        }
+        let section = staged.sections.get_mut(target.section).ok_or(InvalidRange)?;
+        let Some(Control::HiddenComment(comment)) = section.paragraphs.get_mut(target.paragraph).and_then(|paragraph| paragraph.controls.get_mut(control)) else {
+            return Err(InvalidRange);
+        };
+        comment.paragraphs = paragraphs;
+        section.raw_stream = if rebuilds {
+            None
+        } else {
+            let stored = original.raw_stream.as_deref().ok_or(UnsupportedContent)?;
+            Some(records::rewrite_changed(stored, &original.paragraphs, &section.paragraphs, None).ok_or(UnsupportedContent)?)
+        };
+        self.atomic_edit(|core| {
+            core.set_document(staged);
+            if !rebuilds {
+                core.document_mut().sections.get_mut(target.section).ok_or(EditFailed)?.seal_raw_provenance();
+            }
+            comment_paragraphs(core, target, control).map(|_| ())
         })
     }
 

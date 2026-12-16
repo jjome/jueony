@@ -1,9 +1,10 @@
 //! Hangul 2024's 한글로 바꾸기 dialogs (Alt+F9): the dialog with 바꿀 방법 (한자를 한글로 with its
 //! 표시 방식, 구결을 한글로), and 한글 선택하여 바꾸기, which asks for one Hanja with several
 //! readings. Positions follow Hangul's own (400 x 175 and 439 x 181 with their title bars), read
-//! through UI Automation on 12-14. Hangul lays the readings out as a row of tiles; Jueony lists
-//! them one per line in the same box. The choices stay while Jueony runs; the first time they are
-//! Hangul's defaults (both boxes ticked, 표시 방식 한글).
+//! through UI Automation on 12-14. Hangul lays the readings out as one row of 36 × 33 tiles in
+//! the box (a list whose items start 4 and 8 pixels in, measured 12-16), and so does Jueony, with
+//! a multi-column list box. The choices stay while Jueony runs; the first time they are Hangul's
+//! defaults (both boxes ticked, 표시 방식 한글).
 
 use std::cell::{Cell, RefCell};
 
@@ -52,7 +53,7 @@ static CHOICE_CONTROLS: [Control; 6] = [
     c(0, Kind::Label, [29, 24, 50, 24], "바꿀 한자(&C)"),
     field(TARGET, [82, 24, 237, 24], ""),
     c(0, Kind::Label, [29, 54, 50, 24], "한글 목록(&H)"),
-    c(LIST, Kind::List, [26, 81, 296, 49], ""),
+    c(LIST, Kind::TileList, [26, 81, 296, 49], ""),
 ];
 
 thread_local! {
@@ -241,5 +242,21 @@ mod tests {
         assert_eq!(LAST.get(), Options { hanja: true, bracket: false, gugyeol: true });
         let labels: Vec<_> = OPTION_CONTROLS.iter().map(|control| control.text).collect();
         assert_eq!(labels[3..], ["한자를 한글로(&C)", "표시 방식", "한글(&H)", "漢字(한글)(&J)", "구결을 한글로(&O)"]);
+    }
+
+    /// 한글 선택하여 바꾸기's 한글 목록 is one row of tiles, as Hangul's (12-16 UI Automation: the
+    /// list at 27,112 296×49 in the window, its items 36×33 at 31,120 and 67,120).
+    #[test]
+    fn the_readings_are_one_row_of_hangul_tiles() {
+        let list = CHOICE_CONTROLS.iter().find(|control| control.id == LIST).unwrap();
+        assert!(matches!(list.kind, Kind::TileList));
+        assert_eq!(list.rect[2..], [296, 49]);
+        assert_eq!((hd::TILE, hd::TILE_INSET), ((36, 33), (4, 8)));
+        // Every tile fits the box's height, and Hangul's longest list (率, six readings) one row.
+        assert!(hd::TILE_INSET.1 + hd::TILE.1 <= list.rect[3]);
+        assert!(6 * hd::TILE.0 <= list.rect[2] - 2 * hd::TILE_INSET.0);
+        // The first tile sits where Hangul's does: the window's list is 1 and 31 pixels from the
+        // layout's (its border and title bar), and Hangul's first item is 4 and 8 pixels in.
+        assert_eq!((list.rect[0] + 1 + hd::TILE_INSET.0, list.rect[1] + 31 + hd::TILE_INSET.1), (31, 120));
     }
 }

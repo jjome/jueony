@@ -89,6 +89,41 @@ pub struct CharacterReplacement {
     pub text: String,
 }
 
+/// A paragraph 한글로 바꾸기 reads and changes: a body paragraph; one of a table cell or text box
+/// under a body paragraph, reached by `(control, cell, paragraph)` steps (nested tables add
+/// steps); or one of a 머리말/꼬리말 or 각주/미주 whose control is in a body paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversionPlace {
+    Body(Paragraph),
+    Story { anchor: Paragraph, path: Vec<(usize, usize, usize)> },
+    Attached { anchor: Paragraph, control: usize, paragraph: usize },
+}
+
+/// The block 한글로 바꾸기 works on: a body block (which may cross sections) or one in a table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversionScope {
+    Body { start: TextPosition, end: TextPosition },
+    Cell(CellConversionSpan),
+}
+
+/// One paragraph a block reaches, in text order: its text, the bytes the block covers and the
+/// byte offsets of its controls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversionParagraph {
+    pub place: ConversionPlace,
+    pub text: String,
+    pub bytes: Range<usize>,
+    pub breaks: Vec<usize>,
+}
+
+/// One change of 한글로 바꾸기 in any [`ConversionPlace`], as [`CharacterReplacement`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoryCharacterReplacement {
+    pub place: ConversionPlace,
+    pub bytes: Range<usize>,
+    pub text: String,
+}
+
 /// Cell margins in HWP units, ordered left, right, top, bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellPadding {
@@ -1143,6 +1178,18 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 쪽 테두리/배경 of a section, as Hangul 2024's dialog shows it; `None` when it cannot be read.
+    fn page_border_setting(&self, _document: &Self::Document, _section: usize) -> Option<crate::PageBorderSetting> {
+        None
+    }
+
+    /// 쪽 테두리/배경's 설정 for one section or every section (`None`), as one edit; false when nothing changed.
+    fn set_page_border_setting(
+        &self, _document: &mut Self::Document, _section: Option<usize>, _setting: &crate::PageBorderSetting,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_hyperlinks(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -1223,6 +1270,44 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The letters of a story paragraph (a merged cell by its first row and column).
+    fn story_paragraph_text(&self, _document: &Self::Document, _paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A story paragraph holding 글자 겹치기 and no other control, as the edit box shows it: its
+    /// text with [`crate::OVERLAP_MARK`] where each one stands.
+    fn story_overlap_text(&self, _document: &Self::Document, _paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Applies the edit box's text for [`Self::story_overlap_text`]; false when nothing changed.
+    fn replace_story_overlap_text(
+        &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _original: &str, _edited: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Each 글자 겹치기 of a nested table's cell paragraph: the caret byte right after it and its values.
+    fn nested_cell_char_overlaps(&self, _document: &Self::Document, _address: &crate::NestedCellAddress) -> Vec<(usize, crate::ModifyData)> {
+        Vec::new()
+    }
+
+    /// 글자 겹치기's 넣기 in a nested table's cell in place of `bytes`; gives the caret byte after it.
+    fn insert_nested_cell_char_overlap(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _bytes: std::ops::Range<usize>,
+        _chars: &str, _shape: u8, _size: i8, _inside: bool,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before a nested cell caret byte `at`.
+    fn change_nested_cell_char_overlap(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize, _change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The caret drawn in front of and after the 글자 겹치기 right before `caret` (the caret drawn
     /// at its position), in the body or a story.
     fn char_overlap_caret_sides(&self, _document: &Self::Document, _caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
@@ -1262,6 +1347,20 @@ pub(crate) trait DocumentEngine {
     /// Each 덧말 in a cell paragraph: where it sits and its texts.
     fn cell_rubies(&self, _document: &Self::Document, _paragraph: crate::CellParagraph) -> Vec<(crate::CellTextPosition, crate::BodyRuby)> {
         Vec::new()
+    }
+
+    /// The fields of a cell paragraph (a 상호 참조, 누름틀, 하이퍼링크 …) in order: their bytes,
+    /// whether the caret steps over each one whole, and Hangul's name for it.
+    fn cell_fields(&self, _document: &Self::Document, _paragraph: crate::CellParagraph) -> Vec<(std::ops::Range<usize>, bool, &'static str)> {
+        Vec::new()
+    }
+
+    /// 지움 for the field right before (`back`, BackSpace) or after (Delete) a cell caret: it goes
+    /// with its text; returns the caret, where the field began.
+    fn delete_cell_field(
+        &self, _document: &mut Self::Document, _at: crate::CellTextPosition, _back: bool,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
     }
 
     /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` goes with its 본말.
@@ -1316,6 +1415,18 @@ pub(crate) trait DocumentEngine {
     /// Takes the 색인 표시 or 숨은 설명 at `object` away, the text around it staying (Hangul's
     /// Delete on it, or 숨은 설명 지우기).
     fn delete_marked_control(&self, _document: &mut Self::Document, _object: crate::BodyObjectAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 숨은 설명's editing screen: the paragraphs of the 숨은 설명 at `object` as a document of
+    /// their own (the document's looks, the paper of the comment's section), encoded.
+    fn hidden_comment_story(&self, _document: &Self::Document, _object: crate::BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Closing 숨은 설명's editing screen: the 숨은 설명 at `object` takes the paragraphs of
+    /// `story`, what [`Self::hidden_comment_story`] gave, edited there.
+    fn set_hidden_comment_story(&self, _document: &mut Self::Document, _object: crate::BodyObjectAddress, _story: &[u8]) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -1380,6 +1491,18 @@ pub(crate) trait DocumentEngine {
 
     /// 한글로 바꾸기: every replacement as one edit; true when something changed.
     fn replace_characters(&self, _document: &mut Self::Document, _replacements: &[CharacterReplacement]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The paragraphs a block reaches in text order, as 한글로 바꾸기 visits them: the block's own
+    /// text, then the cells, text boxes, 머리말/꼬리말 and 각주/미주 it holds.
+    fn conversion_paragraphs(&self, _document: &Self::Document, _scope: &ConversionScope) -> Result<Vec<ConversionParagraph>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 한글로 바꾸기 in any paragraph [`Self::conversion_paragraphs`] lists, as one edit; true when
+    /// something changed.
+    fn replace_story_characters(&self, _document: &mut Self::Document, _replacements: &[StoryCharacterReplacement]) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

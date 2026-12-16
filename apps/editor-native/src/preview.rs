@@ -50,6 +50,8 @@ mod object_group;
 pub(crate) mod drawn_text_box;
 #[path = "preview/column_block.rs"]
 pub(crate) mod column_block;
+#[path = "preview/page_border.rs"]
+mod page_border;
 #[path = "preview/table_properties.rs"]
 mod table_properties;
 pub(crate) use table_properties::TableProperties;
@@ -3984,6 +3986,10 @@ impl Preview {
                 return;
             }
             if !extend && self.step_across_ruby(direction) {
+                return;
+            }
+            // Over a 상호 참조 (or another field the caret does not go into) in one step.
+            if self.cell_span().is_none() && self.step_over_cell_field(direction, extend) {
                 return;
             }
             // At a paragraph's edge the caret goes on into the cell's next or previous paragraph
@@ -8505,6 +8511,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             Ok(None) => {}
         }
         if let Some(cell) = self.cell_focus {
+            // Right behind a field the window asks first and takes it away whole (Hangul 2024).
+            if self.cell_field_to_delete(true).is_some() {
+                return true;
+            }
             let byte = cell.caret.byte;
             let previous = self.editor.cell_paragraph(self.version, cell.caret.paragraph).ok()
                 .and_then(|text| text.get(..byte)).and_then(|prefix| prefix.char_indices().next_back());
@@ -8580,6 +8590,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
         // In a cell a block across its paragraphs goes, and at a paragraph's end the next one joins.
         if self.delete_body_selection() || self.delete_cell_span() || self.join_cell_paragraph_forward() {
+            return;
+        }
+        // Right in front of a field in a cell the window asks first and takes it away whole.
+        if self.cell_field_to_delete(false).is_some() {
             return;
         }
         let range = self.text_snapshot().and_then(|snapshot| {

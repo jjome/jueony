@@ -1585,6 +1585,46 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// The 머리말/꼬리말 edit box's text for a story paragraph holding 글자 겹치기, as one history
+    /// entry (none when nothing changed).
+    pub(crate) fn replace_story_overlap_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::StoryParagraph,
+        original: &str, edited: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_story_overlap_text(document, paragraph, original, edited).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 글자 겹치기's 넣기 in a nested table's cell as one history entry; gives the caret byte after it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_nested_cell_char_overlap(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress,
+        bytes: std::ops::Range<usize>, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| {
+            engine.insert_nested_cell_char_overlap(document, address, bytes.clone(), chars, shape, size, inside)
+        })
+    }
+
+    /// 고치기 or removal of a nested table cell's 글자 겹치기 as one history entry.
+    pub(crate) fn change_nested_cell_char_overlap(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize,
+        change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.change_nested_cell_char_overlap(document, address, at, change))
+            .map(|(version, ())| version)
+    }
+
     /// Typing with the body caret in front of the 글자 겹치기 at `at`, as one history entry.
     pub(crate) fn type_before_char_overlap(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, text: &str,
@@ -1655,6 +1695,17 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         self.record_change(document, |engine, document| engine.change_cell_ruby(document, at, ruby))
+    }
+
+    /// 지움 for the field beside a cell caret (BackSpace after it, Delete before it) as one
+    /// history entry; gives the caret.
+    pub(crate) fn delete_cell_field(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, back: bool,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_cell_field(document, at, back))
     }
 
     /// 덧말을 지움 (the 덧말 and its 본말) as one history entry.
@@ -1773,6 +1824,24 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.replace_characters(document, replacements)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn conversion_paragraphs(
+        &self, document: &EngineDocument<E>, scope: &crate::ConversionScope,
+    ) -> Result<Vec<crate::ConversionParagraph>, DocumentError> {
+        self.engine.conversion_paragraphs(&document.document, scope)
+    }
+
+    pub(crate) fn replace_story_characters(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, replacements: &[crate::StoryCharacterReplacement],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.replace_story_characters(document, replacements)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1919,6 +1988,38 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret: caret.expect("successful split records a caret") })
     }
 
+    /// 쪽 테두리/배경's 설정 as one history entry; the version stays when nothing changed.
+    pub(crate) fn set_page_border_setting(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: Option<usize>, setting: &crate::PageBorderSetting,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_page_border_setting(document, section, setting)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 쪽 테두리/배경's 적용 범위 새 구역으로, as one history entry: splits the section at `at` and
+    /// gives the new section `setting`. The receipt's caret is at the start of the new section.
+    pub(crate) fn insert_section_break_with_page_border(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, setting: &crate::PageBorderSetting,
+    ) -> Result<EditReceipt, DocumentError> {
+        let new_section = at.paragraph.section.checked_add(1).ok_or(DocumentError::InvalidRange)?;
+        let mut caret = None;
+        let version = self.publish_recorded_edit(document, version, |engine, document| {
+            let moved = engine.insert_section_break(document, at)?;
+            if moved.paragraph.section != new_section || moved.paragraph.index != 0 || moved.byte != 0 {
+                return Err(DocumentError::EngineFailure);
+            }
+            engine.set_page_border_setting(document, Some(new_section), setting)?;
+            caret = Some(moved);
+            Ok(true)
+        }, || Ok::<(), std::convert::Infallible>(()))?.unwrap_or_else(|never| match never {});
+        Ok(EditReceipt { version, caret: caret.expect("successful split records a caret") })
+    }
+
     /// 고치기 for a 하이퍼링크, 누름틀, 글자 겹치기, 색인 표시 or 숨은 설명 as one history entry; the
     /// version stays when nothing changed.
     pub(crate) fn set_modify_data(
@@ -1941,6 +2042,18 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         self.record_change(document, |engine, document| engine.delete_marked_control(document, object))
+            .map(|(version, ())| version)
+    }
+
+    /// The 숨은 설명 at `object` takes the paragraphs of its editing screen `story`, as one
+    /// history entry.
+    pub(crate) fn set_hidden_comment_story(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: crate::BodyObjectAddress, story: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.set_hidden_comment_story(document, object, story))
             .map(|(version, ())| version)
     }
 

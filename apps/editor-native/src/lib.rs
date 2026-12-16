@@ -3,7 +3,7 @@ pub mod mutation_lock_store;
 pub mod mutation_policy;
 pub mod memo_editing;
 pub use model::{ParagraphStyleBasics, ParagraphStyleDetails, ParagraphStyleOwners, ParagraphTabStop, ParagraphTabs};
-pub use model::{BodyRuby, CellFormula, FieldInputSpec, ModifyData, ModifyKind, ModifyTarget, NoteShape, PageNumberLocation, PageNumberPlacement};
+pub use model::{BodyRuby, CellFormula, FieldInputSpec, ModifyData, ModifyKind, ModifyTarget, NoteShape, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageNumberLocation, PageNumberPlacement};
 pub use model::CrossReferenceTarget;
 pub use model::{BodyOleObject, OleFrame, PageOleObject};
 pub use model::{DeepGroupTextHit, DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit, NestedGroupTextHit};
@@ -161,7 +161,7 @@ pub use recovery::{DraftDiscardApproval, DraftRestoreClaim};
 pub use model::{
     CellTextBoxAddress, PageBasicRectangle, PageCellTextBox, PageRotatedTextBox, PageRule, PageSimpleShape, ParagraphFrame, CharacterFrame, PageTextBox, RectangleAxis, RectangleSelection, TextBoxStoryRuns,
     PageEquation,
-    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText, StoryParagraph,
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText, StoryParagraph, OVERLAP_MARK,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyScript, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CharacterStyleSelection,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
@@ -232,4 +232,4 @@ pub use model::{BulletChoice, NumberingChoice, ParagraphListChange, ParagraphLis
 pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use model::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
-pub use contracts::{CellConversionSpan, CellPadding, CharacterConversion, CharacterReplacement, CompatibleProgram, TableDelimiter, TablePageBreak, TablePagination};
+pub use contracts::{CellConversionSpan, CellPadding, CharacterConversion, CharacterReplacement, CompatibleProgram, ConversionParagraph, ConversionPlace, ConversionScope, StoryCharacterReplacement, TableDelimiter, TablePageBreak, TablePagination};

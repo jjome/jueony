@@ -299,9 +299,9 @@ impl WindowState {
             // Hangul's 자릿점 넣기·빼기 do nothing without an F5 cell block.
             MenuCommand::InsertThousandsSeparators | MenuCommand::RemoveThousandsSeparators => preview.thousands_separator_target().is_some(),
             // Hangul runs 글자 바꾸기 only on a block (한자로 바꾸기 works at the caret too).
-            // 대문자/소문자·전각/반각·일어 바꾸기 also work on a block in a table, as in Hangul.
+            // They also work on a block in a table (an F5 cell block too), as in Hangul.
             MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana => preview.has_character_conversion_block(),
-            MenuCommand::ConvertToHangul | MenuCommand::ConvertChinese => preview.character_conversion_span().is_some()
+            MenuCommand::ConvertToHangul | MenuCommand::ConvertChinese => preview.has_character_conversion_block()
                 || preview.story_conversion_block().is_some(),
             MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
@@ -1125,7 +1125,7 @@ impl WindowState {
         ];
         const PAGE: &[FileEntry] = &[
             Item("편집 용지(&J)...", M::PageSetup), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
-            Item("쪽 테두리/배경(&B)...", M::SectionSolidBackground), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
+            Item("쪽 테두리/배경(&B)...", M::PageBorderDialog), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
             Item("머리말/꼬리말(&H)...", M::HeaderFooterDialog), Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
             Item("새 번호로 시작(&W)...", M::InsertNewNumber), Item("현재 쪽만 감추기(&I)...", M::HideBodyPage),
             Sub("줄 번호(&M)", &[M::SectionLineNumbers]), Separator,
@@ -1680,6 +1680,7 @@ fn file_menu_icon(command: MenuCommand) -> Option<crate::hangul_chrome::icons::I
         MenuCommand::ParagraphStyle => Icon::Style,
         MenuCommand::PreviewStyleGallery => Icon::StyleAdd,
         MenuCommand::SectionSolidBackground => Icon::PageBorder,
+        MenuCommand::PageBorderDialog => Icon::PageBorder,
         MenuCommand::CreateHeader | MenuCommand::HeaderFooterDialog => Icon::Header,
         MenuCommand::PageNumberPlacement => Icon::PageNumber,
         MenuCommand::InsertColumnBreak => Icon::ColumnBreak,

@@ -953,6 +953,27 @@ impl WindowState {
         if let Some(command) = self.object_properties_command(hwnd) {
             return self.run_file_command(hwnd, command);
         }
+        // Right after a 글자 겹치기 in a cell of a table inside a table cell, or with a merged
+        // cell chosen whose text ends with one, 고치기 opens that one (12-17).
+        let table_overlap = self.preview.try_borrow().ok().and_then(|preview| {
+            preview.nested_cell_char_overlap().map(|(_, _, data)| data).or_else(|| preview.merged_cell_char_overlap().map(|(_, _, data)| data))
+        });
+        if let Some(jueony_editor_native::ModifyData::CharOverlap { chars, shape, size, inside }) = table_overlap {
+            self.file_prompt.set(true);
+            let chosen = crate::overlap_dialog::edit_overlap(hwnd, &chars, shape, size, inside);
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            let Some(choice) = chosen else { return };
+            let result = self.preview.borrow_mut().change_table_char_overlap(Some((choice.chars.as_str(), choice.shape, choice.size, choice.inside)));
+            match result {
+                Ok(()) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Err(_) => self.set_notice(hwnd, "이 글자 겹치기는 고칠 수 없습니다."),
+            }
+            return;
+        }
         let in_table = self.preview.try_borrow().is_ok_and(|preview| {
             preview.boxed_table().is_some() || preview.cell_has_focus() || preview.cell_view_active()
         });
@@ -1037,6 +1058,11 @@ impl WindowState {
         let Some(data) = data else {
             return self.set_notice(hwnd, format!("이 {}은(는) Jueony에서 고칠 수 없습니다.", target.kind.label()));
         };
+        // 숨은 설명 opens its own editing screen, as in Hangul 2024 (12-17); the text window below
+        // is left for a comment whose screen cannot be made.
+        if matches!(data, Data::HiddenComment { .. }) && self.open_hidden_comment_screen(hwnd, target) {
+            return;
+        }
         self.file_prompt.set(true);
         let changed = match &data {
             Data::Hyperlink { text, uri } => {
@@ -1136,7 +1162,7 @@ impl WindowState {
     }
 
     /// Takes the 색인 표시 or 숨은 설명 `target` away as one undo step, the text staying.
-    fn delete_marked_control(&self, hwnd: HWND, target: jueony_editor_native::ModifyTarget) {
+    pub(super) fn delete_marked_control(&self, hwnd: HWND, target: jueony_editor_native::ModifyTarget) {
         let result = self.preview.borrow_mut().delete_marked_control(target);
         match result {
             Ok(()) => {
@@ -1178,6 +1204,50 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                 }
                 Err(_) => self.set_notice(hwnd, "이 글자 겹치기는 지울 수 없습니다."),
+            }
+            return true;
+        }
+        // The same question for Backspace right after one in a cell of a table inside a table
+        // cell, and with a merged cell chosen whose text ends with one (12-17).
+        if back && self.preview.try_borrow().is_ok_and(|preview| {
+            preview.nested_cell_char_overlap().is_some() || preview.merged_cell_char_overlap().is_some()
+        }) {
+            self.file_prompt.set(true);
+            let yes = ask_delete(hwnd, "글자 겹치기를 지울까요?");
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if !yes {
+                return true;
+            }
+            let result = self.preview.borrow_mut().change_table_char_overlap(None);
+            match result {
+                Ok(()) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Err(_) => self.set_notice(hwnd, "이 글자 겹치기는 지울 수 없습니다."),
+            }
+            return true;
+        }
+        // Delete right before a field in a table cell, or Backspace right after it: Hangul 2024 asks
+        // "[(A1): 상호 참조] 를 지울까요?" (also 하이퍼링크, 누름틀; 지움/취소) and 지움 takes the field
+        // and its text away (12-17).
+        let field = self.preview.try_borrow().ok().and_then(|preview| preview.cell_field_to_delete(back));
+        if let Some(label) = field {
+            self.file_prompt.set(true);
+            let yes = ask_delete(hwnd, &cell_field_question(label));
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if !yes {
+                return true;
+            }
+            let result = self.preview.borrow_mut().delete_cell_field_at_caret(back);
+            match result {
+                Ok(()) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Err(_) => self.set_notice(hwnd, format!("이 {label}은(는) 지울 수 없습니다.")),
             }
             return true;
         }
@@ -1346,9 +1416,10 @@ impl WindowState {
 
     /// Hangul's 입력 도우미 > 글자 겹치기 (12-15): the letters go in as a 글자 겹치기 control with
     /// the chosen 겹치기 종류, 글자 크기 조절 and 모양 안에 글자 겹치기, in place of the selection.
-    /// In a table cell or the selected text box it goes in as a control too (12-16). Where a
-    /// control still cannot go (a merged or nested cell), a circle or square around one number or
-    /// letter goes in as its enclosed character.
+    /// In a table cell or the selected text box it goes in as a control too (12-16), and in a cell
+    /// of a table inside a table cell and at the end of a chosen merged cell (12-17). Where a
+    /// control still cannot go, a circle or square around one number or letter goes in as its
+    /// enclosed character.
     pub(super) fn overlap_body_characters(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -1396,6 +1467,42 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "이 위치에는 글자 겹치기를 넣을 수 없습니다."),
+        }
+    }
+
+    /// 글자 겹치기 asked for from the box of a 머리말/꼬리말 that already holds some (`marked` is the
+    /// box's text, [`jueony_editor_native::OVERLAP_MARK`] for each, `units` its block in UTF-16):
+    /// over a mark, or right after one with nothing selected, the 글자 겹치기 고치기 window opens
+    /// for that one (12-17); elsewhere a new one goes in as from a plain header's box.
+    pub(super) fn overlap_marked_story(
+        &self, hwnd: HWND, story: jueony_editor_native::StoryParagraph, marked: &str, units: (usize, usize),
+    ) {
+        match crate::edit_box_conversion::marked_overlap_target(marked, units) {
+            Some(crate::edit_box_conversion::MarkedTarget::Mark(index)) => {
+                let found = self.preview.borrow().story_overlaps(story).into_iter().nth(index);
+                let Some((at, jueony_editor_native::ModifyData::CharOverlap { chars, shape, size, inside })) = found else {
+                    return self.set_notice(hwnd, "이 글자 겹치기는 고칠 수 없습니다.");
+                };
+                self.file_prompt.set(true);
+                let chosen = crate::overlap_dialog::edit_overlap(hwnd, &chars, shape, size, inside);
+                self.file_prompt.set(false);
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                let Some(choice) = chosen else { return };
+                let result = self.preview.borrow_mut().change_char_overlap_in_story(story, at, Some((choice.chars.as_str(), choice.shape, choice.size, choice.inside)));
+                match result {
+                    Ok(()) => {
+                        self.sync_active_tsf(&mut self.preview.borrow_mut());
+                        self.refresh_file_view(hwnd);
+                    }
+                    Err(_) => self.set_notice(hwnd, "이 글자 겹치기는 고칠 수 없습니다."),
+                }
+            }
+            Some(crate::edit_box_conversion::MarkedTarget::Text(plain, start, end)) => {
+                // UTF-16 offsets in the letters without the marks.
+                let units = (plain[..start].encode_utf16().count(), plain[..end].encode_utf16().count());
+                self.overlap_story_characters(hwnd, story, &plain, units);
+            }
+            None => self.set_notice(hwnd, "글자 겹치기 표시(￼)가 든 블록에는 글자 겹치기를 넣을 수 없습니다."),
         }
     }
 
@@ -1748,9 +1855,9 @@ impl WindowState {
         }
         // With no body block, the block a 머리말/꼬리말, 각주/미주 or 글상자 box left (Hangul runs it
         // on a block in the story being edited).
-        let story = self.preview.borrow().character_conversion_span().is_none()
+        let story = !self.preview.borrow().has_character_conversion_block()
             && self.preview.borrow().story_conversion_block().is_some();
-        if !story && self.preview.borrow().character_conversion_span().is_none() {
+        if !story && !self.preview.borrow().has_character_conversion_block() {
             return self.set_notice(hwnd, "바꿀 한자를 본문에서 블록으로 먼저 설정하세요.");
         }
         self.file_prompt.set(true);
@@ -1997,6 +2104,13 @@ fn marked_control_question(kind: jueony_editor_native::ModifyKind) -> String {
     format!("{what}{ending} 지울까요?")
 }
 
+/// The question before Backspace or Delete takes a cell's field, with the particle its name
+/// takes: "상호 참조를 지울까요?", "누름틀을 지울까요?".
+fn cell_field_question(label: &str) -> String {
+    let closed = label.chars().last().is_some_and(|last| matches!(u32::from(last), 0xAC00..=0xD7A3) && (u32::from(last) - 0xAC00) % 28 != 0);
+    format!("{label}{} 지울까요?", if closed { "을" } else { "를" })
+}
+
 /// Jueony's question before Backspace or Delete takes a 덧말 or a 차례 표식: 예 removes it.
 #[cfg(not(test))]
 fn ask_delete(owner: HWND, question: &str) -> bool {
@@ -2021,5 +2135,13 @@ mod marked_control_tests {
     fn delete_asks_about_the_index_mark_or_the_hidden_comment_by_name() {
         assert_eq!(super::marked_control_question(ModifyKind::IndexMark), "색인 표시를 지울까요?");
         assert_eq!(super::marked_control_question(ModifyKind::HiddenComment), "숨은 설명과 그 내용을 지울까요?");
+    }
+
+    /// Hangul 2024 asks "[상호 참조] 를"·"[누름틀] 을 지울까요?" before a cell's field goes (12-17).
+    #[test]
+    fn delete_asks_about_a_cell_field_by_name() {
+        assert_eq!(super::cell_field_question("상호 참조"), "상호 참조를 지울까요?");
+        assert_eq!(super::cell_field_question("누름틀"), "누름틀을 지울까요?");
+        assert_eq!(super::cell_field_question("하이퍼링크"), "하이퍼링크를 지울까요?");
     }
 }

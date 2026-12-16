@@ -1609,6 +1609,21 @@ impl Jueony {
         self.host.replace_characters(version, replacements)
     }
 
+    /// The paragraphs a block reaches in text order, as 한글로 바꾸기 visits them (Hangul 2024
+    /// goes through the block's text and the cells, text boxes, 머리말/꼬리말 and 각주/미주 it holds).
+    pub fn conversion_paragraphs(
+        &self, version: DocumentVersion, scope: &crate::ConversionScope,
+    ) -> Result<Vec<crate::ConversionParagraph>, DocumentError> {
+        self.host.conversion_paragraphs(version, scope)
+    }
+
+    /// 한글로 바꾸기 in any paragraph [`Self::conversion_paragraphs`] lists, as one undo step.
+    pub fn replace_story_characters(
+        &mut self, version: DocumentVersion, replacements: &[crate::StoryCharacterReplacement],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_story_characters(version, replacements)
+    }
+
     /// 개체 선택's 지우기: removes the body objects at `objects` (pictures, drawings, text boxes,
     /// tables, equations) as one undo step.
     pub fn delete_body_objects(&mut self, version: DocumentVersion, objects: &[BodyObjectAddress]) -> Result<DocumentVersion, DocumentError> {
@@ -1720,6 +1735,27 @@ impl Jueony {
         self.host.set_note_shapes(version, changes)
     }
 
+    /// 쪽 테두리/배경 of a section as Hangul 2024's dialog shows it; `None` when it cannot be read.
+    pub fn page_border_setting(&self, version: DocumentVersion, section: usize) -> Result<Option<crate::PageBorderSetting>, DocumentError> {
+        self.host.page_border_setting(version, section)
+    }
+
+    /// 쪽 테두리/배경's 설정 for one section or every section (`None`, 문서 전체) as one undo step.
+    /// The version stays when nothing changed.
+    pub fn set_page_border_setting(
+        &mut self, version: DocumentVersion, section: Option<usize>, setting: &crate::PageBorderSetting,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_page_border_setting(version, section, setting)
+    }
+
+    /// 쪽 테두리/배경's 적용 범위 새 구역으로: splits the section at `at` and gives the new section
+    /// `setting`, as one undo step. The receipt's caret is at the start of the new section.
+    pub fn insert_section_break_with_page_border(
+        &mut self, version: DocumentVersion, at: TextPosition, setting: &crate::PageBorderSetting,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_section_break_with_page_border(version, at, setting)
+    }
+
     /// 주석 모양의 적용 범위 새 구역으로: splits the section at `at` and gives the new section
     /// `footnote` and `endnote` as its shapes, as one undo step (Hangul 2024 does both at once).
     /// The receipt's caret is at the start of the new section.
@@ -1773,6 +1809,53 @@ impl Jueony {
         &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize, change: Option<(&str, u8, i8, bool)>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.change_story_char_overlap(version, paragraph, at, change)
+    }
+
+    /// The letters of a story paragraph (a merged cell by its first row and column), without its
+    /// controls.
+    pub fn story_paragraph_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.host.story_paragraph_text(version, paragraph)
+    }
+
+    /// A story paragraph holding 글자 겹치기 and no other control as the 머리말/꼬리말 edit box
+    /// shows it: its text with [`crate::OVERLAP_MARK`] where each one stands (Hangul 2024 edits
+    /// such a header on the page, with the caret on each side of every overlap).
+    pub fn story_overlap_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.host.story_overlap_text(version, paragraph)
+    }
+
+    /// The edit box's text for [`Self::story_overlap_text`] (`original`), as one undo step: typed
+    /// text goes around the marks, a mark taken out takes its 글자 겹치기 away; a mark cannot be
+    /// typed. The version stays when nothing changed.
+    pub fn replace_story_overlap_text(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, original: &str, edited: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_story_overlap_text(version, paragraph, original, edited)
+    }
+
+    /// Each 글자 겹치기 of a nested table's cell paragraph: the caret byte right after it and its values.
+    pub fn nested_cell_char_overlaps(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<Vec<(usize, crate::ModifyData)>, DocumentError> {
+        self.host.nested_cell_char_overlaps(version, address)
+    }
+
+    /// 글자 겹치기's 넣기 in a cell of a table inside a table cell, in place of `bytes`, as one
+    /// undo step. Gives the caret byte right after it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_nested_cell_char_overlap(version, address, bytes, chars, shape, size, inside)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before the nested cell caret
+    /// byte `at`, as one undo step.
+    pub fn change_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.change_nested_cell_char_overlap(version, address, at, change)
     }
 
     /// Typing with the body caret in front of the 글자 겹치기 at `at` (Hangul 2024 has a caret
@@ -1838,6 +1921,22 @@ impl Jueony {
         self.host.cell_rubies(version, paragraph)
     }
 
+    /// The fields of a cell paragraph (a 상호 참조, 누름틀, 하이퍼링크 …) in order: their bytes,
+    /// whether the caret steps over each one whole (Hangul 2024, 12-17), and Hangul's name for it.
+    pub fn cell_fields(
+        &self, version: DocumentVersion, paragraph: crate::CellParagraph,
+    ) -> Result<Vec<(std::ops::Range<usize>, bool, &'static str)>, DocumentError> {
+        self.host.cell_fields(version, paragraph)
+    }
+
+    /// 지움 for the field right before (`back`, BackSpace) or after (Delete) a cell caret: it goes
+    /// with its text as one undo step; returns the new version and the caret, where it began.
+    pub fn delete_cell_field(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, back: bool,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        self.host.delete_cell_field(version, at, back)
+    }
+
     /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` and its 본말 go, as one
     /// undo step.
     pub fn delete_ruby(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
@@ -1900,6 +1999,22 @@ impl Jueony {
     /// (Hangul's Delete on it, or 숨은 설명 지우기).
     pub fn delete_marked_control(&mut self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Result<DocumentVersion, DocumentError> {
         self.host.delete_marked_control(version, object)
+    }
+
+    /// 숨은 설명's editing screen (Hangul 2024 opens one from 고치기): the paragraphs of the 숨은
+    /// 설명 at `object` as a document of their own, with this document's looks and the paper of
+    /// the comment's section, encoded in the format the document was opened from.
+    pub fn hidden_comment_story(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        self.host.hidden_comment_story(version, object)
+    }
+
+    /// Closing 숨은 설명's editing screen: the 숨은 설명 at `object` takes the paragraphs of `story`
+    /// (what [`Self::hidden_comment_story`] gave, edited there) with their looks, tables and
+    /// pictures, as one undo step.
+    pub fn set_hidden_comment_story(
+        &mut self, version: DocumentVersion, object: crate::BodyObjectAddress, story: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_hidden_comment_story(version, object, story)
     }
 
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피, by kind

@@ -150,6 +150,10 @@ fn extract(source: &Document, address: TableAddress) -> Result<Grid, EditDocumen
     let mut cells = Vec::with_capacity(4);
     for slot in SLOTS {
         let target = cell(address, slot);
+        // A cell whose text holds a field (a 상호 참조 put in it) is not plain text to copy.
+        if !source.cell_fields(target).is_ok_and(|fields| fields.is_empty()) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
         cells.push(PlainCell {
             text: source.cell_paragraph_text(target).map_err(unsupported)?.into(),
             size: source.table_cell_size(address, slot).map_err(unsupported)?,

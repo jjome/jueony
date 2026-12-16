@@ -9,10 +9,18 @@
 //! away joins two, as Enter and Backspace do. Tables and other objects in the comment are not
 //! shown, and no change of the text takes them away: when their paragraph's line goes they move
 //! to the paragraph before it.
+//!
+//! Jueony's editing screen (12-17): the comment's paragraphs open as a document of their own,
+//! where they are edited as the body is (글자·문단 모양, tables, pictures); closing it puts what
+//! is there back into the comment as one edit (`set_hidden_comment_story`).
 
+use ::rhwp::model::control::Control;
+use ::rhwp::model::document::{DocInfo, Document as Model, Section};
 use ::rhwp::model::paragraph::{CharShapeRef, LineSeg, Paragraph};
+use ::rhwp::DocumentCore;
 
-use crate::EditDocumentError;
+use super::{body_paragraph, EngineDocument};
+use crate::{BodyParagraph, DocumentFormat, EditDocumentError, NewDocument};
 
 /// A 강제 줄 나눔 inside a paragraph as the text window shows it (a line there is a paragraph).
 const LINE_BREAK: char = '↵';
@@ -255,6 +263,157 @@ pub(super) fn set_comment_text(paragraphs: &mut Vec<Paragraph>, text: &str) -> R
     (comment_text(paragraphs) == text).then_some(()).ok_or(EditDocumentError::EditFailed)
 }
 
+/// The paragraphs of the 숨은 설명 that is control `control` of body paragraph `target`.
+pub(super) fn comment_paragraphs(core: &DocumentCore, target: BodyParagraph, control: usize) -> Result<&[Paragraph], EditDocumentError> {
+    match body_paragraph(core, target).and_then(|paragraph| paragraph.controls.get(control)) {
+        Some(Control::HiddenComment(comment)) => Ok(&comment.paragraphs),
+        _ => Err(EditDocumentError::InvalidRange),
+    }
+}
+
+/// `document` without its sections: its 글자·문단 모양, styles, pictures and the rest.
+fn without_sections(document: &Model) -> Model {
+    Model {
+        header: document.header.clone(),
+        doc_properties: document.doc_properties.clone(),
+        doc_info: document.doc_info.clone(),
+        sections: Vec::new(),
+        preview: None,
+        bin_data_content: document.bin_data_content.clone(),
+        extra_streams: document.extra_streams.clone(),
+        hwpx_aux_entries: document.hwpx_aux_entries.clone(),
+        is_hwp3_variant: document.is_hwp3_variant,
+        is_hwpx_variant: document.is_hwpx_variant,
+        provenance: document.provenance.clone(),
+    }
+}
+
+/// The section of the comment's editing screen: the paper and margins of `around`, the section
+/// the comment is in, in one column, without its 바탕쪽 or line numbers; its first paragraph
+/// holds the 구역·단 정의 alone, as a blank document's does, and `more` follow it.
+fn screen_section(around: &Section, more: Vec<Paragraph>) -> Result<Section, EditDocumentError> {
+    let blank = EngineDocument::create(NewDocument::A4Portrait).map_err(|_| EditDocumentError::EditFailed)?;
+    let mut first = blank.core.document().sections.first().and_then(|section| section.paragraphs.first()).cloned()
+        .ok_or(EditDocumentError::EditFailed)?;
+    let mut section_def = around.section_def.clone();
+    section_def.master_pages.clear();
+    section_def.line_numbers = Default::default();
+    for control in &mut first.controls {
+        if let Control::SectionDef(definition) = control {
+            **definition = section_def.clone();
+        }
+    }
+    Ok(Section {
+        section_def,
+        paragraphs: std::iter::once(first).chain(more).collect(),
+        raw_stream: None,
+        raw_provenance: None,
+    })
+}
+
+/// `foreign`'s paragraphs put in at the start of paragraph `paragraph` (an empty one) of section
+/// `section`, with the 글자·문단 모양, styles and pictures they use found in or added to `core`'s
+/// document; the empty paragraph takes the first one's look.
+fn put_in(core: &mut DocumentCore, section: usize, paragraph: usize, foreign: Model) -> Result<(), EditDocumentError> {
+    let reply = core.paste_foreign_document_content_native(section, paragraph, 0, foreign, false)
+        .map_err(|_| EditDocumentError::UnsupportedContent)?;
+    if reply.contains("\"ok\":false") {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(())
+}
+
+/// The editing screen began with the document's own lists of looks, in their order, and only
+/// adds to their ends; saving and reading it again may change how an entry compares. Its first
+/// entries become the document's own again, so that what the screen did not add is found in the
+/// document as it is and only what it added is new.
+fn align_info(screen: &mut DocInfo, document: &DocInfo) {
+    fn align<T: Clone>(screen: &mut [T], document: &[T]) {
+        for (own, kept) in screen.iter_mut().zip(document) {
+            *own = kept.clone();
+        }
+    }
+    align(&mut screen.char_shapes, &document.char_shapes);
+    align(&mut screen.para_shapes, &document.para_shapes);
+    align(&mut screen.styles, &document.styles);
+    align(&mut screen.border_fills, &document.border_fills);
+    align(&mut screen.tab_defs, &document.tab_defs);
+    align(&mut screen.numberings, &document.numberings);
+    align(&mut screen.bullets, &document.bullets);
+    for (fonts, kept) in screen.font_faces.iter_mut().zip(&document.font_faces) {
+        align(fonts, kept);
+    }
+}
+
+/// Whether `after` holds 글자·문단 모양, styles, fonts, borders, numbering or pictures `before`
+/// does not.
+pub(super) fn info_grew(before: &DocInfo, after: &DocInfo) -> bool {
+    before.char_shapes.len() != after.char_shapes.len()
+        || before.para_shapes.len() != after.para_shapes.len()
+        || before.styles.len() != after.styles.len()
+        || before.border_fills.len() != after.border_fills.len()
+        || before.tab_defs.len() != after.tab_defs.len()
+        || before.numberings.len() != after.numberings.len()
+        || before.bullets.len() != after.bullets.len()
+        || before.bin_data_list.len() != after.bin_data_list.len()
+        || before.font_faces.len() != after.font_faces.len()
+        || before.font_faces.iter().zip(&after.font_faces).any(|(a, b)| a.len() != b.len())
+}
+
+impl EngineDocument {
+    /// 숨은 설명's editing screen (Hangul 2024 opens one with a 숨은 설명 tab): the comment's
+    /// paragraphs as a document of their own, with this document's 글자·문단 모양, styles and
+    /// pictures and the paper of the section the comment is in, saved in the format this
+    /// document was opened from. What is edited there comes back with
+    /// [`Self::set_hidden_comment_story`].
+    pub(crate) fn hidden_comment_story(&self, target: BodyParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {
+        let paragraphs = comment_paragraphs(&self.core, target, control)?.to_vec();
+        let document = self.core.document();
+        let around = document.sections.get(target.section).ok_or(EditDocumentError::InvalidRange)?;
+        let mut screen = without_sections(document);
+        screen.sections.push(screen_section(around, Vec::new())?);
+        let mut story = EngineDocument::create(NewDocument::A4Portrait).map_err(|_| EditDocumentError::EditFailed)?;
+        story.core.set_document(screen);
+        story.opened_format = self.opened_format;
+        if !paragraphs.is_empty() {
+            let mut foreign = without_sections(document);
+            foreign.sections.push(Section { paragraphs, raw_stream: None, raw_provenance: None, section_def: around.section_def.clone() });
+            put_in(&mut story.core, 0, 0, foreign)?;
+        }
+        story.encode(self.opened_format.unwrap_or(DocumentFormat::Hwpx)).map_err(|_| EditDocumentError::UnsupportedContent)
+    }
+
+    /// The paragraphs of the editing screen `story` (from [`Self::hidden_comment_story`], edited)
+    /// made this document's, for a comment in section `section`: what they use is found in this
+    /// document's 글자·문단 모양, styles and pictures or added to them. Also the document info
+    /// and pictures with what was added.
+    pub(super) fn story_paragraphs(&self, section: usize, story: &[u8]) -> Result<(Vec<Paragraph>, Model), EditDocumentError> {
+        let foreign = DocumentCore::from_bytes(story).map_err(|_| EditDocumentError::InvalidRange)?;
+        if foreign.document().sections.len() != 1 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let document = self.core.document();
+        let around = document.sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
+        // The whole document goes with it, so that a field the comment holds gets an ID no other
+        // field has.
+        let mut scratch = document.clone();
+        scratch.sections.push(screen_section(around, vec![Paragraph::new_empty()])?);
+        let last = scratch.sections.len() - 1;
+        let mut core = EngineDocument::create(NewDocument::A4Portrait).map_err(|_| EditDocumentError::EditFailed)?.core;
+        core.set_document(scratch);
+        let mut foreign = foreign.document().clone();
+        align_info(&mut foreign.doc_info, &core.document().doc_info);
+        put_in(&mut core, last, 1, foreign)?;
+        let mut merged = std::mem::take(core.document_mut());
+        let mut section = merged.sections.pop().ok_or(EditDocumentError::EditFailed)?;
+        if section.paragraphs.len() < 2 {
+            return Err(EditDocumentError::EditFailed);
+        }
+        let paragraphs = section.paragraphs.split_off(1);
+        Ok((paragraphs, merged))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ::rhwp::model::control::Control;
@@ -493,5 +652,126 @@ mod tests {
         let mut none = Vec::new();
         set_comment_text(&mut none, "새 글\n둘").unwrap();
         assert_eq!(comment_text(&none), "새 글\n둘");
+    }
+
+    /// Runs of a paragraph of the editing screen, the 구역·단 정의 left out.
+    fn letter_runs(document: &Document, paragraph: &Paragraph) -> Vec<(String, bool)> {
+        let shapes = &document.inner.core.document().doc_info.char_shapes;
+        let mut runs: Vec<(String, u32)> = Vec::new();
+        for (index, letter) in paragraph.text.chars().enumerate().filter(|(_, letter)| !letter.is_control()) {
+            let shape = paragraph.char_shape_id_at(index).expect("a 글자 모양");
+            if let Some((letters, _)) = runs.last_mut().filter(|(_, last)| *last == shape) {
+                letters.push(letter);
+            } else {
+                runs.push((letter.to_string(), shape));
+            }
+        }
+        runs.into_iter().map(|(letters, shape)| (letters, shapes[shape as usize].bold)).collect()
+    }
+
+    fn screen_paragraphs(screen: &Document) -> &[Paragraph] {
+        let sections = &screen.inner.core.document().sections;
+        assert_eq!(sections.len(), 1, "one section");
+        &sections[0].paragraphs
+    }
+
+    fn format_of(bytes: &[u8]) -> DocumentFormat {
+        if bytes.starts_with(b"PK") { DocumentFormat::Hwpx } else { DocumentFormat::Hwp }
+    }
+
+    /// The editing screen (12-17): the comment's paragraphs open as a document of their own with
+    /// their 글자·문단 모양; letters typed, made bold and a paragraph divided there come back into
+    /// the comment as one edit, keeping the rest of the document, in both formats.
+    #[test]
+    fn the_editing_screen_holds_the_comment_and_puts_back_what_was_edited() {
+        use crate::{CharacterFormat, DocumentEdit, FontWeight, TextRange};
+        for (label, bytes) in sources() {
+            let mut document = open_document(&bytes).unwrap();
+            let comment = found(&document, 0, "설명  뒤끝");
+            let (left, centred) = {
+                let [one, two] = paragraphs(&document, 0, comment) else { panic!("{label}") };
+                (one.para_shape_id, two.para_shape_id)
+            };
+            let story = document.hidden_comment_story(body(0), comment).unwrap();
+            assert_eq!(format_of(&story), if label == "hwpx" { DocumentFormat::Hwpx } else { DocumentFormat::Hwp }, "{label}");
+            let mut screen = open_document(&story).unwrap();
+            {
+                let [one, two] = screen_paragraphs(&screen) else { panic!("{label}: two paragraphs") };
+                assert_eq!(letter_runs(&screen, one), [run("더첫줄", false), run("굵게", true)], "{label}");
+                assert_eq!(letter_runs(&screen, two), [run("둘째줄", true)], "{label}");
+                assert_ne!(one.para_shape_id, two.para_shape_id, "{label}: the second paragraph stays centred");
+            }
+            assert_eq!(screen.paragraph_text(body(0)).unwrap(), "더첫줄굵게", "{label}");
+            // Closing the screen unchanged leaves the comment as it was.
+            let mut same = open_document(&bytes).unwrap();
+            same.set_hidden_comment_story(body(0), comment, &story).unwrap();
+            assert_eq!(same.modify_data(body(0), comment), Some(text("더첫줄굵게\n둘째줄", 0)), "{label}");
+            {
+                let [one, two] = paragraphs(&same, 0, comment) else { panic!("{label}") };
+                assert_eq!(runs(&same, one), [run("더첫줄", false), run("굵게", true)], "{label}");
+                assert!(label == "hwp" || [one.para_shape_id, two.para_shape_id] == [left, centred], "{label}");
+                assert_ne!(one.para_shape_id, two.para_shape_id, "{label}");
+            }
+            // Hangul's own files hold no two equal looks: nothing is added to them. (A document
+            // that does may get copies once: the engine's merge picks the first of equal ones.)
+            if label != "hwp" {
+                assert_eq!(same.inner.core.document().doc_info.char_shapes.len(), document.inner.core.document().doc_info.char_shapes.len(), "{label}: no look added");
+            }
+            // Typed, made bold and divided on the screen.
+            screen.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "새 " }).unwrap();
+            screen.set_body_character_format(TextRange { paragraph: body(0), bytes: 0.."새".len() }, CharacterFormat { weight: Some(FontWeight::Bold), slant: None }).unwrap();
+            screen.apply(DocumentEdit::SplitParagraph { at: TextPosition { paragraph: body(1), byte: "둘째".len() } }).unwrap();
+            let edited = screen.encode(format_of(&story)).unwrap();
+            document.set_hidden_comment_story(body(0), comment, &edited).unwrap();
+            let check = |document: &Document, label: &str| {
+                let comment = found(document, 0, "설명  뒤끝");
+                assert_eq!(document.modify_data(body(0), comment), Some(text("새 더첫줄굵게\n둘째\n줄", 0)), "{label}");
+                let [one, two, three] = paragraphs(document, 0, comment) else { panic!("{label}") };
+                assert_eq!(runs(document, one), [run("새", true), run(" 더첫줄", false), run("굵게", true)], "{label}");
+                assert_eq!(runs(document, two), [run("둘째", true)], "{label}");
+                assert_eq!(runs(document, three), [run("줄", true)], "{label}");
+                let loose = label == "hwp" || label.starts_with("hwp →");
+                assert!(loose || [one.para_shape_id, two.para_shape_id, three.para_shape_id] == [left, centred, centred], "{label}");
+                assert_eq!(two.para_shape_id, three.para_shape_id, "{label}");
+                assert_ne!(one.para_shape_id, two.para_shape_id, "{label}");
+                assert_eq!(document.paragraph_text(body(0)).unwrap(), "설명  뒤끝", "{label}");
+                // The comment with the table is not touched.
+                let table = found(document, 2, "표설명 ");
+                assert_eq!(document.modify_data(body(2), table), Some(text("표 앞글\n\n", 1)), "{label}");
+            };
+            check(&document, label);
+            for (label, document) in reopened(&document, label) {
+                check(&document, &label);
+            }
+        }
+    }
+
+    /// A comment holding a table opens with the table on the screen and comes back with it.
+    #[test]
+    fn the_editing_screen_keeps_a_table_in_the_comment() {
+        use crate::{DocumentEdit, TextRange};
+        for (label, bytes) in sources() {
+            let mut document = open_document(&bytes).unwrap();
+            let comment = found(&document, 2, "표설명 ");
+            let story = document.hidden_comment_story(body(2), comment).unwrap();
+            let mut screen = open_document(&story).unwrap();
+            let tables = screen_paragraphs(&screen).iter().flat_map(|paragraph| &paragraph.controls)
+                .filter(|control| matches!(control, Control::Table(_))).count();
+            assert_eq!(tables, 1, "{label}: the table is on the screen");
+            screen.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "더 " }).unwrap();
+            document.set_hidden_comment_story(body(2), comment, &screen.encode(format_of(&story)).unwrap()).unwrap();
+            let check = |document: &Document, label: &str| {
+                let comment = found(document, 2, "표설명 ");
+                assert_eq!(document.modify_data(body(2), comment), Some(text("더 표 앞글\n\n", 1)), "{label}");
+                let cells: Vec<String> = paragraphs(document, 2, comment).iter().flat_map(|paragraph| &paragraph.controls)
+                    .filter_map(|control| match control { Control::Table(table) => Some(table), _ => None })
+                    .flat_map(|table| &table.cells).flat_map(|cell| &cell.paragraphs).map(|paragraph| paragraph.text.clone()).collect();
+                assert!(cells.iter().any(|text| text == "칸글"), "{label}: {cells:?}");
+            };
+            check(&document, label);
+            for (label, document) in reopened(&document, label) {
+                check(&document, &label);
+            }
+        }
     }
 }

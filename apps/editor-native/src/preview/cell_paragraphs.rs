@@ -243,7 +243,10 @@ impl Preview {
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
         let direction = if forward { Direction::Right } else { Direction::Left };
         let target = match super::word_delete::word_range(text, caret.byte, direction) {
-            Some(range) => CellTextPosition { byte: if forward { range.end } else { range.start }, ..caret },
+            Some(range) => {
+                let byte = self.out_of_cell_field(caret.paragraph, if forward { range.end } else { range.start }, forward);
+                CellTextPosition { byte, ..caret }
+            }
             None => match self.neighbouring_cell_paragraph(caret.paragraph, forward) {
                 Some((paragraph, length)) => CellTextPosition { paragraph, byte: if forward { 0 } else { length } },
                 None => caret,
@@ -343,6 +346,69 @@ impl Preview {
             text.push_str(source.get(from..to)?);
         }
         Some(text)
+    }
+
+    /// The fields of the cell caret's paragraph: bytes, whether the caret steps over it whole,
+    /// and Hangul's name for it.
+    fn caret_cell_fields(&self) -> Vec<(std::ops::Range<usize>, bool, &'static str)> {
+        let Some(focus) = self.cell_focus else { return Vec::new() };
+        self.editor.cell_fields(self.version, focus.caret.paragraph).unwrap_or_default()
+    }
+
+    /// ←/→ (and with Shift) on the edge of a 상호 참조 or another field the caret steps over:
+    /// the caret goes to its other edge in one step, as in Hangul 2024 (12-17: GetPos 1 → 20 over
+    /// 가[갈피1]나). False when no such field is there.
+    pub(super) fn step_over_cell_field(&mut self, direction: Direction, extend: bool) -> bool {
+        let Some(focus) = self.cell_focus else { return false };
+        if !extend && focus.anchor.is_some_and(|anchor| anchor != focus.caret.byte) {
+            return false;
+        }
+        let caret = focus.caret;
+        let target = self.caret_cell_fields().into_iter().filter(|(_, whole, _)| *whole).find_map(|(bytes, _, _)| match direction {
+            Direction::Right if bytes.start == caret.byte => Some(bytes.end),
+            Direction::Left if bytes.end == caret.byte => Some(bytes.start),
+            _ => None,
+        });
+        let Some(byte) = target else { return false };
+        let anchor = extend.then(|| focus.anchor.unwrap_or(caret.byte));
+        self.cell_focus = Some(CellFocus { caret: CellTextPosition { byte, ..caret }, anchor });
+        self.notice = None;
+        true
+    }
+
+    /// `byte` of the cell caret's paragraph, out of a field the caret steps over: to its end going
+    /// forward, to its start going back.
+    pub(super) fn out_of_cell_field(&self, paragraph: CellParagraph, byte: usize, forward: bool) -> usize {
+        self.editor.cell_fields(self.version, paragraph).unwrap_or_default().into_iter()
+            .find(|(bytes, whole, _)| *whole && bytes.start < byte && byte < bytes.end)
+            .map_or(byte, |(bytes, _, _)| if forward { bytes.end } else { bytes.start })
+    }
+
+    /// The field BackSpace (`back`) or Delete would meet at the plain cell caret, by Hangul's name
+    /// for it: Hangul 2024 asks "[상호 참조] 를 지울까요?" there and 지움 takes the field away
+    /// (12-17; also "[하이퍼링크] 를"·"[누름틀] 을" on a link's or 누름틀's outer edge).
+    pub(crate) fn cell_field_to_delete(&self, back: bool) -> Option<&'static str> {
+        let focus = self.cell_focus.filter(|focus| focus.anchor.is_none_or(|anchor| anchor == focus.caret.byte))?;
+        if self.cell_span().is_some() || self.cell_view_active() || self.merged_cell.is_some() {
+            return None;
+        }
+        let byte = focus.caret.byte;
+        self.caret_cell_fields().into_iter()
+            .find(|(bytes, _, _)| if back { bytes.end == byte } else { bytes.start == byte })
+            .map(|(_, _, label)| label)
+    }
+
+    /// 지움 for the field [`Self::cell_field_to_delete`] finds: it goes with its text as one undo
+    /// step and the caret stays where it began.
+    pub(crate) fn delete_cell_field_at_caret(&mut self, back: bool) -> Result<(), DocumentError> {
+        if self.cell_field_to_delete(back).is_none() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let caret = self.cell_focus.ok_or(DocumentError::InvalidRange)?.caret;
+        let (version, at) = self.editor.delete_cell_field(self.version, caret, back)?;
+        self.cancel_pending_input();
+        self.publish_cell_caret(version, at);
+        Ok(())
     }
 
     /// The marks that show a block across the cell's paragraphs.
@@ -543,6 +609,127 @@ mod tests {
         put(&mut preview, 1, 0);
         preview.delete_word(Direction::Left);
         assert_eq!(texts(&preview), ["가나다라마바사아자"]);
+    }
+
+    /// The table's own 상호 참조 (its number), shown as `shown`, at the cell caret.
+    fn insert_table_reference(preview: &mut Preview, shown: &str) {
+        let table = preview.reference_targets()[0].first().expect("the table is listed").clone();
+        let reference = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target, shown: shown.into() };
+        preview.insert_cross_reference(&reference).unwrap();
+    }
+
+    /// A 1×2 table after a body paragraph whose first cell holds 가[12]나: a 상호 참조 put in with
+    /// the caret after 가, as Ctrl+K,R does there.
+    fn referenced_cell() -> Preview {
+        let mut preview = Preview::new().unwrap();
+        assert!(preview.insert_character('앞'));
+        assert!(preview.committed_unit(13));
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+        for character in "가나".chars() {
+            assert!(preview.insert_character(character));
+        }
+        put(&mut preview, 0, KA);
+        insert_table_reference(&mut preview, "12");
+        assert_eq!(at(&preview), (0, 0, 0, KA + 2), "the caret follows the reference");
+        preview
+    }
+
+    /// Batch 17 left a cell that took no typing once a 상호 참조 was in it. Hangul 2024 (12-17,
+    /// GetPos after each action in 가[갈피1]나): the caret goes on typing after the reference,
+    /// steps over it in one step each way, and text typed on its edges goes outside it.
+    #[test]
+    fn a_cell_with_a_cross_reference_takes_typing_and_the_caret_steps_over_it_like_hangul() {
+        let mut preview = referenced_cell();
+        assert!(preview.insert_character('다'), "typing right after the reference");
+        assert_eq!(texts(&preview), ["가12다나"]);
+        assert_eq!(at(&preview), (0, 0, 0, 2 * KA + 2));
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), ["가12나"]);
+        // → from in front of it goes behind it, ← comes back; Shift+→ selects it whole.
+        put(&mut preview, 0, KA);
+        preview.move_horizontal(Direction::Right, false);
+        assert_eq!(at(&preview), (0, 0, 0, KA + 2));
+        preview.move_horizontal(Direction::Right, false);
+        assert_eq!(at(&preview), (0, 0, 0, 2 * KA + 2));
+        preview.move_horizontal(Direction::Left, false);
+        preview.move_horizontal(Direction::Left, false);
+        assert_eq!(at(&preview), (0, 0, 0, KA));
+        preview.move_horizontal(Direction::Right, true);
+        assert_eq!(preview.cell_focus.unwrap().anchor, Some(KA));
+        assert_eq!(at(&preview), (0, 0, 0, KA + 2));
+        // Ctrl+→ never stops inside it.
+        put(&mut preview, 0, 0);
+        assert!(preview.move_cell_word(true, false).is_some());
+        assert!(at(&preview).3 == KA || at(&preview).3 >= KA + 2, "{:?}", at(&preview));
+        // Typed in front of it the text stays outside it.
+        put(&mut preview, 0, KA);
+        assert!(preview.insert_character('X'));
+        assert_eq!(texts(&preview), ["가X12나"]);
+        let table = preview.cell_focus.unwrap().caret.paragraph;
+        assert_eq!(preview.editor.cell_fields(preview.version, table).unwrap()[0].0, KA + 1..KA + 3);
+    }
+
+    /// Hangul 2024 (12-17): BackSpace right after a 상호 참조 and Delete right in front of it ask
+    /// "[상호 참조] 를 지울까요?"; 지움 takes it and its text away as one undo step. The keys alone
+    /// leave it (the window asks first).
+    #[test]
+    fn backspace_and_delete_beside_a_cross_reference_in_a_cell_take_it_away_whole() {
+        let mut preview = referenced_cell();
+        assert_eq!(preview.cell_field_to_delete(true), Some("상호 참조"));
+        assert_eq!(preview.cell_field_to_delete(false), None);
+        assert!(preview.committed_unit(8));
+        assert_eq!(texts(&preview), ["가12나"], "BackSpace alone leaves it");
+        preview.delete_cell_field_at_caret(true).unwrap();
+        assert_eq!(texts(&preview), ["가나"]);
+        assert_eq!(at(&preview), (0, 0, 0, KA));
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), ["가12나"], "one undo brings it back");
+        put(&mut preview, 0, KA);
+        assert_eq!(preview.cell_field_to_delete(false), Some("상호 참조"));
+        preview.delete();
+        assert_eq!(texts(&preview), ["가12나"], "Delete alone leaves it");
+        preview.delete_cell_field_at_caret(false).unwrap();
+        assert_eq!(texts(&preview), ["가나"]);
+        // BackSpace on the character in front of it is plain.
+        let mut preview = referenced_cell();
+        put(&mut preview, 0, KA);
+        assert!(preview.committed_unit(8));
+        assert_eq!(texts(&preview), ["12나"]);
+    }
+
+    /// Hangul 2024 (12-17): Enter in front of a 상호 참조 takes it to the new paragraph, behind it
+    /// leaves it; in a cell of several paragraphs a reference goes into any of them and the caret
+    /// and typing go on there.
+    #[test]
+    fn enter_beside_a_cross_reference_and_references_in_a_cell_of_several_paragraphs() {
+        let mut preview = referenced_cell();
+        assert!(preview.committed_unit(13));
+        assert_eq!(texts(&preview), ["가12", "나"]);
+        assert_eq!(at(&preview), (0, 0, 1, 0));
+        preview.restore_history(false);
+        put(&mut preview, 0, KA);
+        assert!(preview.committed_unit(13));
+        assert_eq!(texts(&preview), ["가", "12나"]);
+        // → at 가's end goes to the next paragraph's start, then over the reference.
+        put(&mut preview, 0, KA);
+        preview.move_horizontal(Direction::Right, false);
+        assert_eq!(at(&preview), (0, 0, 1, 0));
+        preview.move_horizontal(Direction::Right, false);
+        assert_eq!(at(&preview), (0, 0, 1, 2));
+        // A second reference at the end of the second paragraph; typing goes on after it.
+        put(&mut preview, 1, 2 + KA);
+        insert_table_reference(&mut preview, "1");
+        assert!(preview.insert_character('끝'));
+        assert_eq!(texts(&preview), ["가", "12나1끝"]);
+        // ↑ goes to the first paragraph; BackSpace at the second's start joins them with both.
+        assert!(preview.move_vertical_through_table(false).is_some());
+        assert_eq!(at(&preview).2, 0);
+        put(&mut preview, 1, 0);
+        assert!(preview.committed_unit(8));
+        assert_eq!(texts(&preview), ["가12나1끝"]);
+        let paragraph = preview.cell_focus.unwrap().caret.paragraph;
+        assert_eq!(preview.editor.cell_fields(preview.version, paragraph).unwrap().len(), 2);
     }
 
     #[test]

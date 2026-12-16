@@ -14,6 +14,7 @@ mod character_replacement;
 mod bookmarks;
 mod cell_geometry;
 mod cell_paragraphs;
+mod cell_fields;
 mod cell_view;
 mod body_paste;
 mod cell_find;
@@ -42,6 +43,8 @@ mod column_break;
 mod multi_column_break;
 #[cfg(test)]
 mod column_zones;
+#[cfg(test)]
+mod parallel_columns;
 mod plain_character_shape;
 mod notes;
 mod cell_endnote_view;
@@ -83,6 +86,7 @@ mod document_insert;
 mod table_border;
 pub use table_border::TableBorder;
 pub use cell_fill::TableGradient;
+pub use page_border_fill::{PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill};
 pub use table_flip::TableFlip;
 pub use table_placement_edit::{TablePlacementState, TablePosition};
 mod body_form_table;
@@ -100,6 +104,7 @@ mod table_cell_padding;
 mod cell_bold;
 mod cell_fill;
 mod table_picture_fill;
+mod page_border_fill;
 mod mail_merge;
 mod table_formula_at;
 pub(crate) mod cell_formula;
@@ -136,6 +141,11 @@ mod modify_data;
 mod hidden_comment;
 mod char_overlap;
 mod char_overlap_story;
+
+/// A paragraph whose only controls are 글자 겹치기: the caret and typing work around them.
+pub(crate) fn paragraph_holds_only_overlaps(paragraph: &Paragraph) -> bool {
+    char_overlap_story::overlap_only(paragraph)
+}
 pub(crate) mod cross_reference;
 mod note_shape;
 mod object_group;
@@ -318,11 +328,13 @@ impl EngineDocument {
     ) -> Result<AppliedCellEdit, EditDocumentError> {
         let target = range.paragraph;
         let resolved = resolve_typing_cell_paragraph(core, target)?;
-        if resolved.cell.cell_protect()
-            || resolved.cell.field_name.is_some()
-            || resolved.cell.text_direction != 0
-            || (has_unmapped_annotations(resolved.paragraph) && !is_text_with_formula(resolved.paragraph))
-        {
+        if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() || resolved.cell.text_direction != 0 {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if cell_fields::is_field_paragraph(resolved.paragraph) {
+            return cell_fields::replace_field_cell_text(core, range, replacement);
+        }
+        if has_unmapped_annotations(resolved.paragraph) && !is_text_with_formula(resolved.paragraph) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let original = resolved.paragraph.text.as_str();
@@ -438,6 +450,7 @@ impl EngineDocument {
             DocumentEdit::ConvertCharacters { start, end, conversion } => self.convert_characters(start, end, conversion),
             DocumentEdit::ConvertCellCharacters { span, conversion } => self.convert_cell_characters(span, conversion),
             DocumentEdit::ReplaceCharacters { replacements } => self.replace_characters(replacements),
+            DocumentEdit::ReplaceStoryCharacters { replacements } => self.replace_story_characters(replacements),
             DocumentEdit::SetObjectLock { object, locked } => self.set_object_lock(object, locked),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, &crate::TableDelimiter::Tab, false),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, &crate::TableDelimiter::Tab),
@@ -2095,7 +2108,11 @@ fn resolve_typing_cell_paragraph(
     let table = body_table(core, target.table).ok_or(missing)?;
     let (index, cell) = unmerged_cell(table, target.row, target.column)?;
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
-    if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) && !only_rubies(paragraph) {
+    // A paragraph whose only controls are fields (a 상호 참조 put in a cell, 12-17) is typed
+    // around them too (`cell_fields`).
+    if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) && !only_rubies(paragraph)
+        && cell_fields::field_spans(paragraph).is_none()
+    {
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok(ResolvedCellParagraph { cell, paragraph, index })

@@ -196,18 +196,11 @@ pub fn convert_characters(chars: &[char], conversion: CharacterConversion) -> Ve
     }
 }
 
-/// A paragraph 글자 바꾸기 changes: a body paragraph; one in a story under a body paragraph
-/// reached by `(control, cell, paragraph)` steps (a table's cell, or cell 0 of a text box), at any
-/// depth; or one of a 머리말/꼬리말 or 각주/미주 whose control is in a body paragraph.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Place {
-    Body(BodyParagraph),
-    Story { anchor: BodyParagraph, path: Vec<(usize, usize, usize)> },
-    Attached { anchor: BodyParagraph, control: usize, paragraph: usize },
-}
+/// A paragraph 글자 바꾸기 changes (see [`crate::ConversionPlace`]).
+pub(super) type Place = crate::ConversionPlace;
 
-impl Place {
-    fn anchor(&self) -> BodyParagraph {
+impl crate::ConversionPlace {
+    pub(super) fn anchor(&self) -> BodyParagraph {
         match self {
             Place::Body(target) => *target,
             Place::Story { anchor, .. } | Place::Attached { anchor, .. } => *anchor,
@@ -267,7 +260,7 @@ fn attached_paragraphs_mut(control: &mut Control) -> Option<&mut Vec<Paragraph>>
     }
 }
 
-fn place_paragraph<'a>(core: &'a DocumentCore, place: &Place) -> Option<&'a Paragraph> {
+pub(super) fn place_paragraph<'a>(core: &'a DocumentCore, place: &Place) -> Option<&'a Paragraph> {
     let mut paragraph = body_paragraph(core, place.anchor())?;
     match place {
         Place::Body(_) => {}
@@ -283,7 +276,7 @@ fn place_paragraph<'a>(core: &'a DocumentCore, place: &Place) -> Option<&'a Para
     Some(paragraph)
 }
 
-fn place_paragraph_mut<'a>(core: &'a mut DocumentCore, place: &Place) -> Option<&'a mut Paragraph> {
+pub(super) fn place_paragraph_mut<'a>(core: &'a mut DocumentCore, place: &Place) -> Option<&'a mut Paragraph> {
     let anchor = place.anchor();
     let mut paragraph = core.document_mut().sections.get_mut(anchor.section)?.paragraphs.get_mut(anchor.paragraph)?;
     match place {
@@ -308,13 +301,17 @@ struct Planned {
     shapes: Vec<u32>,
 }
 
-/// Plans `bytes` of the paragraph at `place` (all of it when None), then every paragraph of the
+/// Lists `bytes` of the paragraph at `place` (all of it when None), then every paragraph of the
 /// tables, text boxes, 머리말/꼬리말 and 각주/미주 the block holds, as Hangul converts them with the
-/// block (12-15). A control sits before the character at its position; `past_end` says the block
-/// goes on past the paragraph, so a control at its end is inside the block too.
-fn plan_story(
-    core: &DocumentCore, place: Place, bytes: Option<Range<usize>>, past_end: bool, conversion: CharacterConversion,
-    planned: &mut Vec<Planned>,
+/// block (12-15) and asks for their Hanja (12-16). A control sits before the character at its
+/// position; `past_end` says the block goes on past the paragraph, so a control at its end is
+/// inside the block too. With `inline`, the paragraph is listed in pieces cut at those controls
+/// and each control's paragraphs come where it stands, the order Hangul asks in (12-16: 李[각주
+/// 老國]樂 asks 李, 老, 樂); a piece may be empty. `block_start` says the block starts in this
+/// paragraph.
+fn walk_story(
+    core: &DocumentCore, place: Place, bytes: Option<Range<usize>>, past_end: bool, block_start: bool, inline: bool,
+    out: &mut Vec<(Place, Range<usize>)>,
 ) -> Result<(), EditDocumentError> {
     let paragraph = place_paragraph(core, &place).ok_or(EditDocumentError::ParagraphNotFound)?;
     let past_end = past_end || bytes.is_none();
@@ -327,25 +324,66 @@ fn plan_story(
     // A block that takes the paragraph's text to its end holds the controls there too (a file can
     // keep every control of a paragraph after its text).
     let to_end = first < last && bytes.end == paragraph.text.len();
-    let mut inner = Vec::new();
-    for (control, (owner, at)) in paragraph.controls.iter().zip(paragraph.control_text_positions()).enumerate() {
+    // Each control's byte offset and the story paragraphs it holds.
+    let mut inner: Vec<(usize, Vec<Place>)> = Vec::new();
+    let offsets = control_bytes(paragraph);
+    for (control, ((owner, at), byte)) in paragraph.controls.iter().zip(paragraph.control_text_positions()).zip(offsets).enumerate() {
         if at < first || (at >= last && !past_end && !(to_end && at == last)) || matches!(place, Place::Attached { .. }) {
             continue;
         }
-        if let (Place::Body(anchor), Some(paragraphs)) = (&place, attached_paragraphs(owner)) {
-            let anchor = *anchor;
-            inner.extend((0..paragraphs.len()).map(|paragraph| Place::Attached { anchor, control, paragraph }));
+        // A 머리말/꼬리말 where the block starts stays outside it: Hangul's block from the start of
+        // the document left one there, and took one at the start of a later paragraph (12-16).
+        if block_start && at == first && matches!(owner, Control::Header(_) | Control::Footer(_)) {
             continue;
         }
-        let cells = match owner {
-            Control::Table(table) => table.cells.len(),
-            _ => usize::from(story_paragraphs(owner, 0).is_some()),
-        };
-        for cell in 0..cells {
-            let count = story_paragraphs(owner, cell).map_or(0, Vec::len);
-            inner.extend((0..count).map(|index| place.child((control, cell, index))));
+        let mut stories = Vec::new();
+        if let (Place::Body(anchor), Some(paragraphs)) = (&place, attached_paragraphs(owner)) {
+            let anchor = *anchor;
+            stories.extend((0..paragraphs.len()).map(|paragraph| Place::Attached { anchor, control, paragraph }));
+        } else {
+            let cells = match owner {
+                Control::Table(table) => table.cells.len(),
+                _ => usize::from(story_paragraphs(owner, 0).is_some()),
+            };
+            for cell in 0..cells {
+                let count = story_paragraphs(owner, cell).map_or(0, Vec::len);
+                stories.extend((0..count).map(|index| place.child((control, cell, index))));
+            }
+        }
+        if !stories.is_empty() {
+            inner.push((byte, stories));
         }
     }
+    let mut from = bytes.start;
+    if !inline {
+        out.push((place.clone(), bytes.clone()));
+        from = bytes.end;
+    }
+    for (byte, stories) in inner {
+        let cut = byte.clamp(from, bytes.end);
+        if cut > from {
+            out.push((place.clone(), from..cut));
+            from = cut;
+        }
+        for story in stories {
+            walk_story(core, story, None, true, false, inline, out)?;
+        }
+    }
+    if inline {
+        out.push((place, from..bytes.end));
+    }
+    Ok(())
+}
+
+/// Plans `bytes` of the one paragraph at `place`.
+fn plan_paragraph(
+    core: &DocumentCore, place: Place, bytes: Range<usize>, conversion: CharacterConversion, planned: &mut Vec<Planned>,
+) -> Result<(), EditDocumentError> {
+    let paragraph = place_paragraph(core, &place).ok_or(EditDocumentError::ParagraphNotFound)?;
+    let (Some(before), Some(selected)) = (paragraph.text.get(..bytes.start), paragraph.text.get(bytes.clone())) else {
+        return Err(EditDocumentError::InvalidRange);
+    };
+    let offset = before.chars().count();
     let old: Vec<char> = selected.chars().collect();
     let new = convert_characters(&old, conversion);
     if new != old {
@@ -361,26 +399,30 @@ fn plan_story(
         let first = offset + new.iter().zip(&old).position(|(a, b)| a != b).unwrap_or(0);
         planned.push(Planned { place, text, first, shapes });
     }
-    for story in inner {
-        plan_story(core, story, None, true, conversion, planned)?;
-    }
     Ok(())
 }
 
 /// Every paragraph of `cells` (indices) of the table `control` under the paragraph at `holder`.
-fn plan_cells(
-    core: &DocumentCore, holder: &Place, control: usize, cells: impl Iterator<Item = usize>, conversion: CharacterConversion,
-    planned: &mut Vec<Planned>,
+fn walk_cells(
+    core: &DocumentCore, holder: &Place, control: usize, cells: impl Iterator<Item = usize>, inline: bool, out: &mut Vec<(Place, Range<usize>)>,
 ) -> Result<(), EditDocumentError> {
     let host = place_paragraph(core, holder).ok_or(EditDocumentError::ParagraphNotFound)?;
     let Some(Control::Table(table)) = host.controls.get(control) else { return Err(EditDocumentError::ParagraphNotFound) };
     for cell in cells {
         let count = table.cells.get(cell).ok_or(EditDocumentError::ParagraphNotFound)?.paragraphs.len();
         for paragraph in 0..count {
-            plan_story(core, holder.child((control, cell, paragraph)), None, true, conversion, planned)?;
+            walk_story(core, holder.child((control, cell, paragraph)), None, true, false, inline, out)?;
         }
     }
     Ok(())
+}
+
+/// The byte offsets of a paragraph's controls.
+fn control_bytes(paragraph: &Paragraph) -> Vec<usize> {
+    paragraph.control_text_positions().into_iter().map(|position| {
+        paragraph.text.char_indices().map(|(byte, _)| byte).chain(std::iter::once(paragraph.text.len()))
+            .nth(position).unwrap_or(paragraph.text.len())
+    }).collect()
 }
 
 /// The cells of `table` an F5 block between two (row, column) corners touches, merged ones
@@ -417,7 +459,7 @@ fn nested_place(core: &DocumentCore, address: &crate::NestedCellAddress) -> Resu
 
 /// Lays a 머리말/꼬리말 or 각주/미주 paragraph out again after its text changed in place: an
 /// empty insertion at `at` makes the engine reflow it.
-fn relayout_attached(
+pub(super) fn relayout_attached(
     core: &mut DocumentCore, anchor: BodyParagraph, control: usize, paragraph: usize, at: usize,
 ) -> Result<String, ::rhwp::error::HwpError> {
     let story = body_paragraph(core, anchor).and_then(|host| host.controls.get(control)).map(|owner| match owner {
@@ -439,27 +481,58 @@ fn relayout_attached(
 }
 
 impl EngineDocument {
-    /// 글자 바꾸기 between `start` and `end` in one section's body. Each character keeps its
-    /// shape; controls and fields stay where they are since the text keeps its length. As in
-    /// Hangul, the tables (nested ones too) and text boxes inside the block are converted whole.
+    /// 글자 바꾸기 between `start` and `end` in the body (Hangul 2024 converts a block across
+    /// sections too, 12-16). Each character keeps its shape; controls and fields stay where they
+    /// are since the text keeps its length. As in Hangul, the tables (nested ones too) and text
+    /// boxes inside the block are converted whole.
     pub(super) fn convert_characters(
         &mut self, start: TextPosition, end: TextPosition, conversion: CharacterConversion,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        let section = start.paragraph.section;
-        if end.paragraph.section != section
-            || (start.paragraph.paragraph, start.byte) >= (end.paragraph.paragraph, end.byte)
-        {
-            return Err(EditDocumentError::InvalidRange);
-        }
+        let (anchor, places) = self.scope_places(&crate::ConversionScope::Body { start, end }, false)?;
         let mut planned = Vec::new();
-        for index in start.paragraph.paragraph..=end.paragraph.paragraph {
-            let target = BodyParagraph { section, paragraph: index };
-            let paragraph = body_paragraph(&self.core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
-            let from = if target == start.paragraph { start.byte } else { 0 };
-            let to = if target == end.paragraph { end.byte } else { paragraph.text.len() };
-            plan_story(&self.core, Place::Body(target), Some(from..to), target != end.paragraph, conversion, &mut planned)?;
+        for (place, bytes) in places {
+            plan_paragraph(&self.core, place, bytes, conversion, &mut planned)?;
         }
-        self.apply_conversion(start.paragraph, planned)
+        self.apply_conversion(anchor, planned)
+    }
+
+    /// The paragraphs a block reaches in text order, with the body paragraph an unchanged edit
+    /// reports.
+    fn scope_places(&self, scope: &crate::ConversionScope, inline: bool) -> Result<(BodyParagraph, Vec<(Place, Range<usize>)>), EditDocumentError> {
+        let mut out = Vec::new();
+        let anchor = match scope {
+            crate::ConversionScope::Body { start, end } => {
+                let (start, end) = (*start, *end);
+                if (start.paragraph.section, start.paragraph.paragraph, start.byte) >= (end.paragraph.section, end.paragraph.paragraph, end.byte) {
+                    return Err(EditDocumentError::InvalidRange);
+                }
+                let sections = &self.core.document().sections;
+                for section in start.paragraph.section..=end.paragraph.section {
+                    let count = sections.get(section).ok_or(EditDocumentError::ParagraphNotFound)?.paragraphs.len();
+                    let first = if section == start.paragraph.section { start.paragraph.paragraph } else { 0 };
+                    let last = if section == end.paragraph.section { end.paragraph.paragraph } else { count.saturating_sub(1) };
+                    for index in first..=last {
+                        let target = BodyParagraph { section, paragraph: index };
+                        let paragraph = body_paragraph(&self.core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
+                        let from = if target == start.paragraph { start.byte } else { 0 };
+                        let to = if target == end.paragraph { end.byte } else { paragraph.text.len() };
+                        walk_story(&self.core, Place::Body(target), Some(from..to), target != end.paragraph, target == start.paragraph, inline, &mut out)?;
+                    }
+                }
+                start.paragraph
+            }
+            crate::ConversionScope::Cell(span) => self.cell_places(span.clone(), inline, &mut out)?,
+        };
+        Ok((anchor, out))
+    }
+
+    /// [`crate::Document::conversion_paragraphs`].
+    pub(crate) fn conversion_paragraphs(&self, scope: &crate::ConversionScope) -> Result<Vec<crate::ConversionParagraph>, EditDocumentError> {
+        let (_, places) = self.scope_places(scope, true)?;
+        places.into_iter().map(|(place, bytes)| {
+            let paragraph = place_paragraph(&self.core, &place).ok_or(EditDocumentError::ParagraphNotFound)?;
+            Ok(crate::ConversionParagraph { text: paragraph.text.clone(), breaks: control_bytes(paragraph), place, bytes })
+        }).collect()
     }
 
     /// 글자 바꾸기 in a table: a block in one cell paragraph, or an F5 cell block, whose cells
@@ -467,7 +540,16 @@ impl EngineDocument {
     pub(super) fn convert_cell_characters(
         &mut self, span: crate::CellConversionSpan, conversion: CharacterConversion,
     ) -> Result<AppliedEdit, EditDocumentError> {
+        let (anchor, places) = self.scope_places(&crate::ConversionScope::Cell(span), false)?;
         let mut planned = Vec::new();
+        for (place, bytes) in places {
+            plan_paragraph(&self.core, place, bytes, conversion, &mut planned)?;
+        }
+        self.apply_conversion(anchor, planned)
+    }
+
+    /// The paragraphs a block in a table reaches, in text order; returns the table's anchor.
+    fn cell_places(&self, span: crate::CellConversionSpan, inline: bool, out: &mut Vec<(Place, Range<usize>)>) -> Result<BodyParagraph, EditDocumentError> {
         let missing = EditDocumentError::ParagraphNotFound;
         let anchor = match span {
             crate::CellConversionSpan::Text(range) => {
@@ -479,13 +561,13 @@ impl EngineDocument {
                 cell_origin(source, target.row, target.column).ok_or(missing)?;
                 let cell = source.cell_index_at(target.row, target.column).ok_or(missing)?;
                 let place = Place::Body(target.table.anchor).child((target.table.control, cell, target.paragraph));
-                plan_story(&self.core, place, Some(range.bytes), false, conversion, &mut planned)?;
+                walk_story(&self.core, place, Some(range.bytes), false, false, inline, out)?;
                 target.table.anchor
             }
             crate::CellConversionSpan::Block { table, first, last } => {
                 let source = body_table(&self.core, table).ok_or(missing)?;
                 let cells = block_cells(source, first, last)?;
-                plan_cells(&self.core, &Place::Body(table.anchor), table.control, cells.into_iter(), conversion, &mut planned)?;
+                walk_cells(&self.core, &Place::Body(table.anchor), table.control, cells.into_iter(), inline, out)?;
                 table.anchor
             }
             crate::CellConversionSpan::NestedText(range) => {
@@ -493,7 +575,7 @@ impl EngineDocument {
                     return Err(EditDocumentError::InvalidRange);
                 }
                 let place = nested_place(&self.core, &range.address)?;
-                plan_story(&self.core, place, Some(range.bytes), false, conversion, &mut planned)?;
+                walk_story(&self.core, place, Some(range.bytes), false, false, inline, out)?;
                 range.address.anchor
             }
             crate::CellConversionSpan::NestedBlock { cell, last } => {
@@ -505,11 +587,11 @@ impl EngineDocument {
                 let host = place_paragraph(&self.core, &holder).ok_or(missing)?;
                 let Some(Control::Table(source)) = host.controls.get(step.control) else { return Err(missing) };
                 let cells = block_cells(source, (step.row, step.column), last)?;
-                plan_cells(&self.core, &holder, step.control, cells.into_iter(), conversion, &mut planned)?;
+                walk_cells(&self.core, &holder, step.control, cells.into_iter(), inline, out)?;
                 cell.anchor
             }
         };
-        self.apply_conversion(anchor, planned)
+        Ok(anchor)
     }
 
     /// Writes every planned paragraph (in document order) as one edit and checks the texts and
@@ -1050,5 +1132,118 @@ mod tests {
         assert!(document.replace_body_note_characters(address, &wide).is_err());
         let endnote = crate::BodyNoteAddress { kind: crate::BodyNoteKind::Endnote, ..address };
         assert_eq!(document.replace_body_note_characters(endnote, &converted), Err(crate::BodyNoteError::NoteNotFound));
+    }
+
+    /// 한글로 바꾸기 (measured in Hangul 2024 on 12-16) asks for the Hanja of a whole-document
+    /// block in text order — the body's text, then the cells (nested tables too), text boxes and
+    /// 머리말 its paragraphs hold — and changes all of them, readings in brackets included, in one
+    /// undo step. The listed paragraphs come in that order, and one edit changes them all.
+    #[test]
+    fn a_block_lists_its_stories_in_text_order_and_changes_them_in_one_edit() {
+        let source = open_document(STORIES_SOURCE).unwrap();
+        let count = source.inner.core.document().sections[0].paragraphs.len();
+        let last = BodyParagraph { section: 0, paragraph: count - 1 };
+        let whole = crate::ConversionScope::Body {
+            start: TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 },
+            end: TextPosition { paragraph: last, byte: source.paragraph_text(last).unwrap().len() },
+        };
+        let listed = source.conversion_paragraphs(&whole).unwrap();
+        // Each paragraph comes in pieces cut at its controls; in the order they first come, the
+        // paragraphs are the document's.
+        let mut seen: Vec<&crate::ConversionPlace> = Vec::new();
+        for paragraph in &listed {
+            if !seen.contains(&&paragraph.place) {
+                seen.push(&paragraph.place);
+            }
+        }
+        let text_of = |place: &crate::ConversionPlace| listed.iter().find(|paragraph| &paragraph.place == place).unwrap().text.as_str();
+        let listed_texts: Vec<&str> = seen.iter().map(|place| text_of(place)).filter(|text| !text.is_empty()).collect();
+        assert_eq!(listed_texts, texts(&stories(&source)));
+        let pieces: Vec<&str> = listed.iter().map(|paragraph| &paragraph.text[paragraph.bytes.clone()]).filter(|text| !text.is_empty()).collect();
+        let at = |piece: &str| pieces.iter().position(|text| *text == piece).unwrap_or_else(|| panic!("{piece:?} in {pieces:?}"));
+        assert!(at("box  back abc") < at("in box abc") && at("in box abc") < at("head abc"), "{pieces:?}");
+        assert!(at("front abc") < at("abc one") && at("abc one") < at("nest one"), "{pieces:?}");
+        // Hangul keeps the text box and header after the last paragraph's text: both offsets are breaks there.
+        let box_line = listed.iter().find(|paragraph| paragraph.text == "box  back abc").unwrap();
+        assert_eq!(box_line.breaks, [13, 13]);
+        // Every "abc" gets a reading in brackets after it and "nest" becomes "NEST", everywhere.
+        let mut replacements = Vec::new();
+        for paragraph in &listed {
+            let inside = |at: usize, len: usize| paragraph.bytes.start <= at && at + len <= paragraph.bytes.end;
+            for (at, _) in paragraph.text.match_indices("abc").filter(|(at, _)| inside(*at, 3)) {
+                replacements.push(crate::StoryCharacterReplacement { place: paragraph.place.clone(), bytes: at + 3..at + 3, text: "(에이)".into() });
+            }
+            for (at, _) in paragraph.text.match_indices("nest").filter(|(at, _)| inside(*at, 4)) {
+                replacements.push(crate::StoryCharacterReplacement { place: paragraph.place.clone(), bytes: at..at + 4, text: "NEST".into() });
+            }
+        }
+        let mut document = open_document(STORIES_SOURCE).unwrap();
+        let before = stories(&document);
+        assert!(document.apply(DocumentEdit::ReplaceStoryCharacters { replacements: &replacements }).unwrap().changed);
+        let after = stories(&document);
+        let want: Vec<String> = texts(&before).iter().map(|text| text.replace("abc", "abc(에이)").replace("nest", "NEST")).collect();
+        assert_eq!(texts(&after), want);
+        // The brackets take the shape of the character before them; the others keep theirs.
+        for ((old_text, old_shapes), (new_text, new_shapes)) in before.iter().zip(&after) {
+            let mut expected = Vec::new();
+            for (index, ch) in old_text.chars().enumerate() {
+                expected.push(old_shapes[index]);
+                let end = old_text.char_indices().nth(index).map(|(byte, _)| byte + ch.len_utf8()).unwrap();
+                if old_text[..end].ends_with("abc") {
+                    expected.extend(std::iter::repeat_n(old_shapes[index], 4));
+                }
+            }
+            assert_eq!(new_shapes, &expected, "{old_text} -> {new_text}");
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            assert_eq!(stories(&open_document(&document.encode(format).unwrap()).unwrap()), after, "{format:?}");
+        }
+        // An F5 block on the outer A1 lists the cell and the table nested in it.
+        let (outer, _) = nested_a1(&source);
+        let block = crate::ConversionScope::Cell(crate::CellConversionSpan::Block { table: outer, first: (0, 0), last: (0, 0) });
+        let cell_texts: Vec<String> = source.conversion_paragraphs(&block).unwrap().into_iter()
+            .map(|paragraph| paragraph.text[paragraph.bytes].to_owned()).filter(|text| !text.is_empty()).collect();
+        assert_eq!(cell_texts, ["abc one", "nest one", "nest two", "nest three", "nest four"]);
+        // Overlapping changes in one paragraph have no single meaning.
+        let first = listed.iter().find(|paragraph| paragraph.text == "nest one").unwrap();
+        let overlapping = [
+            crate::StoryCharacterReplacement { place: first.place.clone(), bytes: 0..4, text: "NEST".into() },
+            crate::StoryCharacterReplacement { place: first.place.clone(), bytes: 2..6, text: "x".into() },
+        ];
+        assert!(document.apply(DocumentEdit::ReplaceStoryCharacters { replacements: &overlapping }).is_err());
+    }
+
+    /// Hangul 2024 converts a block that crosses a section break (12-16: 李韓 | 老國 in two
+    /// sections became 리한 | 노국 in one undo step); Jueony lists and converts both sections.
+    #[test]
+    fn a_block_across_sections_converts_both() {
+        let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: "李韓 ab老國 cd" }).unwrap();
+        document.insert_section_break(TextPosition { paragraph: first, byte: "李韓 ab".len() }).unwrap();
+        let second = BodyParagraph { section: 1, paragraph: 0 };
+        assert_eq!(document.paragraph_text(second).unwrap(), "老國 cd");
+        let scope = crate::ConversionScope::Body {
+            start: TextPosition { paragraph: first, byte: 0 }, end: TextPosition { paragraph: second, byte: "老國 cd".len() },
+        };
+        let listed = document.conversion_paragraphs(&scope).unwrap();
+        let places: Vec<(crate::ConversionPlace, &str)> = listed.iter().map(|paragraph| (paragraph.place.clone(), paragraph.text.as_str())).collect();
+        assert_eq!(places, [(crate::ConversionPlace::Body(first), "李韓 ab"), (crate::ConversionPlace::Body(second), "老國 cd")]);
+        let replacements: Vec<crate::StoryCharacterReplacement> = listed.iter().flat_map(|paragraph| {
+            paragraph.text.char_indices().filter_map(|(at, ch)| {
+                let reading = match ch { '李' => "리", '韓' => "한", '老' => "노", '國' => "국", _ => return None };
+                Some(crate::StoryCharacterReplacement { place: paragraph.place.clone(), bytes: at..at + ch.len_utf8(), text: reading.into() })
+            }).collect::<Vec<_>>()
+        }).collect();
+        assert!(document.apply(DocumentEdit::ReplaceStoryCharacters { replacements: &replacements }).unwrap().changed);
+        assert_eq!((document.paragraph_text(first).unwrap(), document.paragraph_text(second).unwrap()), ("리한 ab", "노국 cd"));
+        // 글자 바꾸기 crosses the break the same way.
+        document.apply(DocumentEdit::ConvertCharacters { start: TextPosition { paragraph: first, byte: 0 }, end: scope_end(&scope), conversion: CharacterConversion::Case(0) }).unwrap();
+        assert_eq!((document.paragraph_text(first).unwrap(), document.paragraph_text(second).unwrap()), ("리한 AB", "노국 CD"));
+    }
+
+    fn scope_end(scope: &crate::ConversionScope) -> TextPosition {
+        let crate::ConversionScope::Body { end, .. } = scope else { unreachable!() };
+        *end
     }
 }

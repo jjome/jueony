@@ -26,12 +26,12 @@ pub struct TableGradient {
 }
 
 impl TableGradient {
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         (1..=4).contains(&self.kind) && (0..360).contains(&self.angle) && (0..=100).contains(&self.center_x)
             && (0..=100).contains(&self.center_y) && (0..=255).contains(&self.blur) && self.blur_center <= 100
     }
 
-    fn model(&self) -> GradientFill {
+    pub(super) fn model(&self) -> GradientFill {
         let colour = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
         GradientFill {
             gradient_type: i16::from(self.kind),
@@ -45,7 +45,7 @@ impl TableGradient {
         }
     }
 
-    fn from_model(model: &GradientFill) -> Option<Self> {
+    pub(super) fn from_model(model: &GradientFill) -> Option<Self> {
         let [start, end] = model.colors.as_slice() else { return None };
         let rgb = |colour: u32| { let [r, g, b, _] = colour.to_le_bytes(); [r, g, b] };
         let gradient = Self {

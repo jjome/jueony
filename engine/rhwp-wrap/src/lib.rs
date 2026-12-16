@@ -25,7 +25,7 @@ pub use rhwp::presentation::{
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::DocumentSummary;
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
@@ -964,8 +964,12 @@ pub struct CellParagraph {
     pub paragraph: usize,
 }
 
-/// A paragraph outside the body text that can hold a 글자 겹치기: a body table's cell, a text
-/// box, a 머리말/꼬리말 or a 각주/미주.
+/// What stands for each 글자 겹치기 in the text Jueony's 머리말/꼬리말 edit box shows
+/// ([`Document::story_overlap_text`]): the object replacement character.
+pub const OVERLAP_MARK: char = '\u{FFFC}';
+
+/// A paragraph outside the body text that can hold a 글자 겹치기: a body table's cell (a merged
+/// cell by its first row and column), a text box, a 머리말/꼬리말 or a 각주/미주.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoryParagraph {
     Cell(CellParagraph),
@@ -1000,6 +1004,20 @@ pub struct CellTextRange {
     pub paragraph: CellParagraph,
     /// A half-open range of cell paragraph-relative UTF-8 bytes.
     pub bytes: Range<usize>,
+}
+
+/// A field in a table cell's paragraph (a 상호 참조, 날짜 코드, 누름틀, 하이퍼링크 …), as the
+/// caret meets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellField {
+    /// Its text, in paragraph-relative UTF-8 bytes.
+    pub bytes: Range<usize>,
+    /// The caret steps over it in one step and Delete or BackSpace beside it takes it away whole
+    /// (Hangul 2024 asks "[상호 참조] 를 지울까요?" first); false for a 누름틀, link, memo or
+    /// 블록 책갈피, whose text the caret goes through.
+    pub whole: bool,
+    /// Hangul's name for it, as its 지울까요? question shows it.
+    pub label: &'static str,
 }
 
 pub enum ClipboardTextRange {
@@ -1139,6 +1157,48 @@ pub enum DocumentEdit<'a> {
     /// 한글로 바꾸기 and other edits that change characters in place: each replacement's text
     /// takes the place of its range (an empty range inserts), all as one edit.
     ReplaceCharacters { replacements: &'a [CharacterReplacement] },
+    /// [`Self::ReplaceCharacters`] in any paragraph [`Document::conversion_paragraphs`] lists:
+    /// body paragraphs, cells (nested ones too), text boxes, 머리말/꼬리말 and 각주/미주, as one
+    /// edit (Hangul 2024's 한글로 바꾸기 is one undo step wherever the block reaches, 12-16).
+    ReplaceStoryCharacters { replacements: &'a [StoryCharacterReplacement] },
+}
+
+/// A paragraph 글자 바꾸기 and 한글로 바꾸기 read and change: a body paragraph; one in a story
+/// under a body paragraph reached by `(control, cell, paragraph)` steps (a table's cell, or cell 0
+/// of a text box), at any depth; or one of a 머리말/꼬리말 or 각주/미주 whose control is in a body
+/// paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversionPlace {
+    Body(BodyParagraph),
+    Story { anchor: BodyParagraph, path: Vec<(usize, usize, usize)> },
+    Attached { anchor: BodyParagraph, control: usize, paragraph: usize },
+}
+
+/// Where a block 한글로 바꾸기 reads lies: a body block (it may cross sections) or a block in a
+/// table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversionScope {
+    Body { start: TextPosition, end: TextPosition },
+    Cell(CellConversionSpan),
+}
+
+/// One paragraph a block reaches, in text order: its text, the bytes the block covers and the
+/// byte offsets of its controls (a control sits before the character at its offset).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversionParagraph {
+    pub place: ConversionPlace,
+    pub text: String,
+    pub bytes: Range<usize>,
+    pub breaks: Vec<usize>,
+}
+
+/// One change of [`DocumentEdit::ReplaceStoryCharacters`], as [`CharacterReplacement`] but in any
+/// [`ConversionPlace`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoryCharacterReplacement {
+    pub place: ConversionPlace,
+    pub bytes: Range<usize>,
+    pub text: String,
 }
 
 /// One change of [`DocumentEdit::ReplaceCharacters`]. `range` is in a body paragraph's text
@@ -2944,6 +3004,20 @@ impl Document {
         self.inner.delete_marked_control(paragraph, control)
     }
 
+    /// 숨은 설명's editing screen: the paragraphs of the 숨은 설명 that is body control `control` of
+    /// `paragraph`, as a document of their own (this document's 글자·문단 모양, styles and pictures,
+    /// the paper of the comment's section), encoded in the format this document was opened from.
+    pub fn hidden_comment_story(&self, paragraph: BodyParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.hidden_comment_story(paragraph, control)
+    }
+
+    /// Closing 숨은 설명's editing screen: that 숨은 설명 takes the paragraphs of `story` (what
+    /// [`Self::hidden_comment_story`] gave, edited), with their 글자·문단 모양, tables and
+    /// pictures, as one edit.
+    pub fn set_hidden_comment_story(&mut self, paragraph: BodyParagraph, control: usize, story: &[u8]) -> Result<(), EditDocumentError> {
+        self.inner.set_hidden_comment_story(paragraph, control, story)
+    }
+
     /// 글자 겹치기's 넣기 (Hangul 2024's `ComposeChars`): a 글자 겹치기 control takes the place of
     /// `range` (the caret or the selected text), holding `chars` (one to nine letters, no blanks),
     /// `shape` (0 … 13), `size` and `inside` as [`ModifyData::CharOverlap`] has them. One edit;
@@ -2985,6 +3059,50 @@ impl Document {
         &mut self, paragraph: StoryParagraph, at: usize, change: Option<(&str, u8, i8, bool)>,
     ) -> Result<(), EditDocumentError> {
         self.inner.change_story_char_overlap(paragraph, at, change)
+    }
+
+    /// The text of a story paragraph's own letters (a merged cell is named by its first row and
+    /// column), without its controls.
+    pub fn story_paragraph_text(&self, paragraph: StoryParagraph) -> Result<&str, EditDocumentError> {
+        self.inner.story_paragraph_text(paragraph)
+    }
+
+    /// The text of a story paragraph that holds 글자 겹치기 and no other control, with
+    /// [`OVERLAP_MARK`] where each one stands: what Jueony's 머리말/꼬리말 edit box shows. A
+    /// 머리말/꼬리말 must be one paragraph.
+    pub fn story_overlap_text(&self, paragraph: StoryParagraph) -> Result<String, EditDocumentError> {
+        self.inner.story_overlap_text(paragraph)
+    }
+
+    /// Applies the edit box's text for [`Document::story_overlap_text`] (`original`) as one edit:
+    /// typed text goes around the marks, a mark taken out takes its 글자 겹치기 away. A mark
+    /// cannot be typed or moved. False when nothing changed.
+    pub fn replace_story_overlap_text(
+        &mut self, paragraph: StoryParagraph, original: &str, edited: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_story_overlap_text(paragraph, original, edited)
+    }
+
+    /// Each 글자 겹치기 of a cell paragraph of a table inside a table cell, in control order: the
+    /// byte the caret stands at right after it and its [`ModifyData::CharOverlap`].
+    pub fn nested_cell_char_overlaps(&self, address: &NestedCellAddress) -> Vec<(usize, ModifyData)> {
+        self.inner.nested_cell_char_overlaps(address)
+    }
+
+    /// 글자 겹치기's 넣기 in a cell of a table inside a table cell, in place of `bytes`, as one
+    /// edit. Gives the caret byte, right after the control.
+    pub fn insert_nested_cell_char_overlap(
+        &mut self, address: &NestedCellAddress, bytes: Range<usize>, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.insert_nested_cell_char_overlap(address, bytes, chars, shape, size, inside)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before the caret byte `at` of a
+    /// nested cell paragraph, as one edit; the text stays.
+    pub fn change_nested_cell_char_overlap(
+        &mut self, address: &NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.change_nested_cell_char_overlap(address, at, change)
     }
 
     /// Typing with the caret in front of the 글자 겹치기 at the body caret `at` (Hangul 2024 has a
@@ -3080,6 +3198,17 @@ impl Document {
     /// edit, as the dialog's 설정 applies both tabs.
     pub fn set_note_shapes(&mut self, changes: &[(Option<usize>, bool, &NoteShape)]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_note_shapes(changes)
+    }
+
+    /// 쪽 테두리/배경 of a section as Hangul 2024's dialog shows it: 양쪽, 홀수 쪽 and 짝수 쪽 entries
+    /// and 적용 쪽 for the border and the fill.
+    pub fn page_border_setting(&self, section: usize) -> Result<PageBorderSetting, EditDocumentError> {
+        self.inner.page_border_setting(section)
+    }
+
+    /// 쪽 테두리/배경's 설정 for one section, or every section (`None`, 문서 전체), as one edit.
+    pub fn set_page_border_setting(&mut self, section: Option<usize>, setting: &PageBorderSetting) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_page_border_setting(section, setting)
     }
 
     /// The number a body note at `control` of a body paragraph shows (`1)`, `(가]`, `**`).
@@ -3837,6 +3966,13 @@ impl Document {
     /// Body control codes (section definitions, tables, fields and so on) with Hangul's names.
     pub fn control_marks(&self) -> Vec<(TextPosition, &'static str)> {
         self.inner.control_marks()
+    }
+
+    /// Every paragraph a block reaches, in text order, as Hangul 2024's 한글로 바꾸기 visits
+    /// them: each paragraph's covered text, then the cells (nested ones too), text boxes,
+    /// 머리말/꼬리말 and 각주/미주 whose controls the block holds, whole (measured 12-16).
+    pub fn conversion_paragraphs(&self, scope: &ConversionScope) -> Result<Vec<ConversionParagraph>, EditDocumentError> {
+        self.inner.conversion_paragraphs(scope)
     }
 
     /// Each cell's (row, column, [left, right, top, bottom] has a border line) of a body table.
@@ -4896,6 +5032,19 @@ impl Document {
         self.inner.cell_paragraph_text(paragraph)
     }
 
+    /// The fields of a table cell's paragraph in order (empty when it holds none). Typing,
+    /// Enter, BackSpace and Delete work around them as Hangul 2024 does (12-17).
+    pub fn cell_fields(&self, paragraph: CellParagraph) -> Result<Vec<CellField>, ReadDocumentError> {
+        self.inner.cell_fields(paragraph)
+    }
+
+    /// 지움 for the field the caret steps over right before (`back`, BackSpace) or after
+    /// (Delete) the cell caret: the field goes with its text as one edit, and the caret stands
+    /// where it began.
+    pub fn delete_cell_field(&mut self, at: CellTextPosition, back: bool) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.delete_cell_field(at, back)
+    }
+
     /// Tests for a cell origin in the exact table ownership path.
     pub fn contains_cell_at(&self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16) -> bool {
         self.inner.view_cell(root, owners, row, column).is_some()
@@ -4914,7 +5063,9 @@ impl Document {
         self.inner.view_cell(root, owners, row, column)
             .filter(|cell| cell.row_span == 1 && cell.col_span == 1)
             .and_then(|cell| cell.paragraphs.get(paragraph))
-            .filter(|paragraph| paragraph.controls.is_empty())
+            // A paragraph with 글자 겹치기 only takes the caret too; its text is what is typed
+            // around them.
+            .filter(|paragraph| paragraph.controls.is_empty() || rhwp::paragraph_holds_only_overlaps(paragraph))
             .map(|paragraph| paragraph.text.as_str())
             .ok_or(ReadDocumentError::ParagraphNotFound)
     }

@@ -1030,6 +1030,38 @@ mod tests {
         assert_eq!(preview.editor.cell_paragraph(undone, cell), Ok("합계: 잘못된 계산식원"), "one step");
     }
 
+    /// Hangul 2024 (12-16) puts a 계산식 in any paragraph of a cell of several (`x` and then
+    /// `=B1*2` showing 20) and reads such a cell for the first number of its text (`abc¶5` is 5).
+    #[test]
+    fn the_formula_window_works_in_a_cell_of_several_paragraphs() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 3 }, None).unwrap();
+        for character in "abc".chars() {
+            assert!(preview.insert_character(character));
+        }
+        preview.split_focused_cell_paragraph();
+        assert!(preview.insert_character('5'));
+        preview.move_table_cell(false);
+        assert!(preview.insert_character('x'));
+        preview.split_focused_cell_paragraph();
+        assert_eq!(preview.caret_cell_formula(), Some(None), "the second paragraph takes a new 계산식");
+        assert_eq!(preview.set_caret_cell_formula("=A1*2", "%g"), Ok(()));
+        let cell = preview.cell_focus.unwrap().caret.paragraph;
+        assert_eq!(cell.paragraph, 1);
+        let found = preview.caret_cell_formula().flatten().expect("the paragraph's 계산식");
+        assert_eq!((found.formula.as_str(), found.value.as_str()), ("=A1*2", "10"));
+        preview.move_table_cell(false);
+        assert_eq!(preview.set_caret_cell_formula("=A1+B1", "%g"), Ok(()));
+        let sum = preview.cell_focus.unwrap().caret.paragraph;
+        let value = |preview: &Preview, version, at| preview.editor.cell_formula(version, at).ok().flatten().map(|found| found.value);
+        assert_eq!(value(&preview, preview.version, sum).as_deref(), Some("15"));
+        assert!(saved_section(&preview).contains(">=A1*2??%g;;10<"));
+        let undone = preview.editor.undo(preview.version).unwrap();
+        assert_eq!(value(&preview, undone, sum), None, "one step");
+        assert_eq!(value(&preview, undone, cell).as_deref(), Some("10"));
+    }
+
     /// The paragraphs of the first table's first cell as the Hangul comparison reads them: runs
     /// split at field markers with '/', a nested table as `[TBL rows x columns: its texts]`.
     fn first_cell_paragraphs(xml: &str) -> Vec<String> {

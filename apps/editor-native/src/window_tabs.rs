@@ -273,6 +273,9 @@ impl WindowState {
     }
 
     pub(super) fn publish_document_tab(&self, hwnd: HWND, mut preview: Preview) -> bool {
+        if !self.finish_hidden_comment_screen(hwnd) {
+            return false;
+        }
         let (document_view, view) = self.open_document_view(hwnd, &mut preview, true, None)
             .map_or((None, self.startup_view.get()), |(binding, view)| (Some(binding), view));
         let result = (|| {
@@ -330,7 +333,7 @@ impl WindowState {
     }
 
     pub(super) fn request_tab(&self, hwnd: HWND, id: DocumentTabId) {
-        if self.file_prompt.get() || self.tab_change_blocked(hwnd) {
+        if self.file_prompt.get() || self.tab_change_blocked(hwnd) || !self.finish_hidden_comment_screen(hwnd) {
             return;
         }
         self.file_prompt.set(true);
@@ -355,6 +358,9 @@ impl WindowState {
     pub(super) fn activate_document_tab(&self, hwnd: HWND, id: DocumentTabId) -> Result<(), DocumentTabsError> {
         if self.active_document_tab() == Some(id) {
             return Ok(());
+        }
+        if !self.finish_hidden_comment_screen(hwnd) {
+            return Err(DocumentTabsError::Unavailable);
         }
         self.persist_document_view_before_transition(hwnd);
         {
@@ -471,7 +477,7 @@ impl WindowState {
         busy
     }
 
-    fn exchange_tab(&self, mut document: TabDocument) -> TabDocument {
+    pub(super) fn exchange_tab(&self, mut document: TabDocument) -> TabDocument {
         self.approved_local_summary.take();
         self.cell_endnote_read.borrow_mut().take();
         self.clear_rectangle_caret();

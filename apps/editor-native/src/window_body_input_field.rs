@@ -1058,6 +1058,11 @@ impl WindowState {
         let Some(data) = data else {
             return self.set_notice(hwnd, format!("이 {}은(는) Jueony에서 고칠 수 없습니다.", target.kind.label()));
         };
+        // 숨은 설명 opens its own editing screen, as in Hangul 2024 (12-17); the text window below
+        // is left for a comment whose screen cannot be made.
+        if matches!(data, Data::HiddenComment { .. }) && self.open_hidden_comment_screen(hwnd, target) {
+            return;
+        }
         self.file_prompt.set(true);
         let changed = match &data {
             Data::Hyperlink { text, uri } => {
@@ -1157,7 +1162,7 @@ impl WindowState {
     }
 
     /// Takes the 색인 표시 or 숨은 설명 `target` away as one undo step, the text staying.
-    fn delete_marked_control(&self, hwnd: HWND, target: jueony_editor_native::ModifyTarget) {
+    pub(super) fn delete_marked_control(&self, hwnd: HWND, target: jueony_editor_native::ModifyTarget) {
         let result = self.preview.borrow_mut().delete_marked_control(target);
         match result {
             Ok(()) => {

@@ -317,6 +317,12 @@ impl WindowState {
             MenuCommand::RemoveControlCodes => self.remove_body_control_codes(hwnd),
             MenuCommand::EditRuby => self.change_ruby_beside_caret(hwnd, true),
             MenuCommand::RemoveRuby => self.change_ruby_beside_caret(hwnd, false),
+            MenuCommand::CloseHiddenComment => {
+                if !self.close_hidden_comment_screen(hwnd) {
+                    self.set_notice(hwnd, "숨은 설명 편집 화면이 열려 있지 않습니다.");
+                }
+            }
+            MenuCommand::DeleteHiddenComment => self.delete_hidden_comment_from_screen(hwnd),
             MenuCommand::ConvertCase => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Case),
             MenuCommand::ConvertWidth => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Width),
             MenuCommand::ConvertKana => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Kana),

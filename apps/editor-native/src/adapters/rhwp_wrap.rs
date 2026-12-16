@@ -3603,6 +3603,14 @@ impl DocumentEngine for RhwpWrap {
         document.delete_marked_control(body_paragraph(object.anchor), object.control).map_err(edit_error)
     }
 
+    fn hidden_comment_story(&self, document: &Document, object: crate::BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        document.hidden_comment_story(body_paragraph(object.anchor), object.control).map_err(edit_error)
+    }
+
+    fn set_hidden_comment_story(&self, document: &mut Document, object: crate::BodyObjectAddress, story: &[u8]) -> Result<(), DocumentError> {
+        document.set_hidden_comment_story(body_paragraph(object.anchor), object.control, story).map_err(edit_error)
+    }
+
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {
         document.cross_reference_targets().into_iter().map(|item| crate::CrossReferenceTarget {
             kind: item.kind, target: item.target, label: item.label, number: item.number, text: item.text, at: app_position(item.at),

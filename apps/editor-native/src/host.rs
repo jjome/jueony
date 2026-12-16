@@ -1745,6 +1745,17 @@ impl Host {
         self.editing.delete_marked_control(doc, version, object)
     }
 
+    pub(crate) fn hidden_comment_story(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        self.engine().hidden_comment_story(self.current_document(version)?.engine_document(), object)
+    }
+
+    pub(crate) fn set_hidden_comment_story(
+        &mut self, version: DocumentVersion, object: crate::BodyObjectAddress, story: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_hidden_comment_story(doc, version, object, story)
+    }
+
     pub(crate) fn cross_reference_targets(&self, version: DocumentVersion) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {
         Ok(self.engine().cross_reference_targets(self.current_document(version)?.engine_document()))
     }

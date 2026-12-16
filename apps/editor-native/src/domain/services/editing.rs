@@ -1984,6 +1984,18 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// The 숨은 설명 at `object` takes the paragraphs of its editing screen `story`, as one
+    /// history entry.
+    pub(crate) fn set_hidden_comment_story(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: crate::BodyObjectAddress, story: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.set_hidden_comment_story(document, object, story))
+            .map(|(version, ())| version)
+    }
+
     /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
     pub(crate) fn restyle_hyperlinks(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook,

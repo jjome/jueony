@@ -2,6 +2,11 @@ use super::*;
 
 impl WindowState {
     pub(super) fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
+        // A 숨은 설명 editing screen closes, as 닫기 does, before the document is saved, printed or
+        // closed or another is shown.
+        if super::window_hidden_comment::leaves_screen(&command) && !self.finish_hidden_comment_screen(hwnd) {
+            return;
+        }
         if command == FileCommand::EditTextBox && self.group_text_highlight.borrow().is_some() {
             return self.edit_selected_group_text_line(hwnd);
         }

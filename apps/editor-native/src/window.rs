@@ -537,6 +537,9 @@ mod window_header_footer_agent;
 #[path = "window_body_input_field.rs"]
 mod window_body_input_field;
 
+#[path = "window_hidden_comment.rs"]
+mod window_hidden_comment;
+
 #[path = "window_print_output.rs"]
 mod window_print_output;
 
@@ -702,6 +705,8 @@ struct WindowState {
     paint_error: Cell<Option<HRESULT>>,
     user_style_shortcuts: RefCell<Option<jueony_editor_native::user_style_shortcuts::UserStyleShortcuts>>,
     file_prompt: Cell<bool>,
+    /// 숨은 설명's editing screen, while it is open: the document waiting aside and the comment.
+    hidden_comment_screen: RefCell<Option<window_hidden_comment::HiddenCommentScreen>>,
     page_number_prefix: RefCell<Option<window_page_number_position::PageNumberPrefix>>,
     page_number_prefix_key_held: Cell<bool>,
     calendar_prefix: Cell<Option<window_calendar_stamp::CalendarPrefix>>,
@@ -988,6 +993,7 @@ impl Window {
             paint_error: Cell::new(None),
             user_style_shortcuts: RefCell::new(None),
             file_prompt: Cell::new(false),
+            hidden_comment_screen: RefCell::new(None),
             page_number_prefix: RefCell::new(None),
             page_number_prefix_key_held: Cell::new(false),
             calendar_prefix: Cell::new(None),

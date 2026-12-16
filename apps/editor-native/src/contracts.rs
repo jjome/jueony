@@ -1357,6 +1357,18 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 숨은 설명's editing screen: the paragraphs of the 숨은 설명 at `object` as a document of
+    /// their own (the document's looks, the paper of the comment's section), encoded.
+    fn hidden_comment_story(&self, _document: &Self::Document, _object: crate::BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Closing 숨은 설명's editing screen: the 숨은 설명 at `object` takes the paragraphs of
+    /// `story`, what [`Self::hidden_comment_story`] gave, edited there.
+    fn set_hidden_comment_story(&self, _document: &mut Self::Document, _object: crate::BodyObjectAddress, _story: &[u8]) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피.
     fn cross_reference_targets(&self, _document: &Self::Document) -> Vec<crate::CrossReferenceTarget> {
         Vec::new()

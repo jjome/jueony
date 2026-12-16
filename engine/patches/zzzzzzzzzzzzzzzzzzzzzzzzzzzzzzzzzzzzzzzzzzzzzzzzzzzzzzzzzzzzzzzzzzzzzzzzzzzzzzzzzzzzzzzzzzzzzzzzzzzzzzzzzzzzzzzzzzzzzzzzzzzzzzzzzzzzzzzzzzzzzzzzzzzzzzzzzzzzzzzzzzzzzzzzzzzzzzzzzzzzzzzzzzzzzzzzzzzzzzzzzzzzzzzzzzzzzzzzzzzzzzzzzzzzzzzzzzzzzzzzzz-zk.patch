@@ -1,0 +1,443 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2119,6 +2119,14 @@ impl DocumentCore {
+             para.line_segs.clear();
+             reflow_line_segs(para, paragraph_box, &styles, dpi);
+         }
++        // [Jueony] 호환 문서 (MS 워드): a bordered block's offsets and line widths push its
++        // first and last lines apart from the paragraphs around it (Hangul 2024, 12-16).
++        let rooms: Vec<(i32, i32)> = (0..section.paragraphs.len())
++            .map(|index| crate::renderer::compat_line_metrics::border_block_room(&section.paragraphs, index, &styles, dpi))
++            .collect();
++        for (para, room) in section.paragraphs.iter_mut().zip(rooms) {
++            crate::renderer::compat_line_metrics::widen_for_border_block(para, room);
++        }
+     }
+ 
+     /// [Jueony] 호환 문서 switches changed: the styles are resolved again and every body
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -133,6 +133,22 @@ pub struct LayoutSwitches {
+     /// paragraph may reach down to the bottom margin (over the footer) before it moves to the
+     /// next page; without it the body's bottom is the limit (Hangul 2024, 12-17).
+     pub objects_reach_page_margins: bool,
++    /// `adjustBaselineOfObjectToBottom` (word 3 bit 8; MS Word): an object placed like a
++    /// character stands on the baseline. The baseline comes down to the object's height and the
++    /// line grows by the text under the baseline only when the object is taller than the text
++    /// (Hangul 2024, 12-16: 10pt 1692/1266 + 3000 → 3426/3000, + 1500 → 1692/1500; 20pt
++    /// 3383/2531 + 3000 → 3383/3000, + 4000 → 4852/4000).
++    pub object_on_baseline: bool,
++    /// `extendLineheightToParaBorderOffset` (word 1 bit 14; MS Word): a paragraph border's
++    /// offsets above and below (간격) push the text of its paragraphs apart from the paragraphs
++    /// around them (Hangul 2024, 12-16: offsets 1000 → 1000 more before and after).
++    pub border_offset_spaces_lines: bool,
++    /// `adjustParaBorderOffsetWithBorder` (word 1 bit 13; MS Word): the border's line widths
++    /// count as well (0.4 mm → 113, 0.12 mm → 33, 0.1 mm → 28).
++    pub border_width_spaces_lines: bool,
++    /// `connectParaBorderfillOfEqualBorder` (word 1 bit 12; MS Word): following paragraphs with
++    /// the same border and offsets are one bordered block, whatever their 연결 flag.
++    pub equal_borders_connect: bool,
+ }
+ 
+ impl CompatibleDocument {
+@@ -162,6 +178,10 @@ impl CompatibleDocument {
+             last_period_hangs: self.layout[1] & (1 << 21) != 0,
+             empty_anchor_line_kept: self.layout[3] & (1 << 2) != 0,
+             objects_reach_page_margins: self.layout[3] & (1 << 5) != 0,
++            object_on_baseline: self.layout[3] & (1 << 8) != 0,
++            border_offset_spaces_lines: self.layout[1] & (1 << 14) != 0,
++            border_width_spaces_lines: self.layout[1] & (1 << 13) != 0,
++            equal_borders_connect: self.layout[1] & (1 << 12) != 0,
+         }
+     }
+ 
+@@ -382,4 +402,16 @@ mod tests {
+         let alone = CompatibleDocument { target: 2, layout: [1 << 6, 0, 0, 0, 0] }.switches();
+         assert!(alone.line_extends_to_offset && !alone.line_height_to_font);
+     }
++
++    #[test]
++    fn objects_and_paragraph_borders_follow_the_word_set() {
++        let word = CompatibleDocument::of_target(2).switches();
++        assert!(word.object_on_baseline && word.objects_reach_page_margins);
++        assert!(word.border_offset_spaces_lines && word.border_width_spaces_lines && word.equal_borders_connect);
++        let hunmin = CompatibleDocument::of_target(3).switches();
++        assert!(!hunmin.object_on_baseline && !hunmin.border_offset_spaces_lines && !hunmin.equal_borders_connect);
++        assert!(CompatibleDocument::of_target(1).switches() == LayoutSwitches::default());
++        let alone = CompatibleDocument { target: 2, layout: [0, 0, 0, 1 << 8, 0] }.switches();
++        assert!(alone.object_on_baseline && !alone.objects_reach_page_margins && !alone.border_offset_spaces_lines);
++    }
+ }
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -395,6 +395,114 @@ pub(crate) fn apply_to_line_seg(
+     }
+ }
+ 
++/// `adjustBaselineOfObjectToBottom` (MS 워드 호환): an object `object_height` tall placed like a
++/// character stands on the baseline of a line `line_height` tall with `baseline`. The baseline
++/// comes down to the object's height; the line grows by the text under the baseline only when
++/// the object is taller than the line. Measured in Hangul 2024 on 12-16 (함초롬바탕 10pt
++/// 1692/1266: 500 → 1692/1266, 1500 → 1692/1500, 2500 → 2926/2500, 5000 → 5426/5000; 20pt
++/// 3383/2531: 2000 → 3383/2531, 3000 → 3383/3000, 4000 → 4852/4000). The spacing stays the
++/// text's.
++pub(crate) fn stand_object_on_baseline(line_height: &mut i32, text_height: &mut i32, baseline: &mut i32, object_height: i32) {
++    let below = (*line_height - *baseline).max(0);
++    if object_height > *line_height {
++        *line_height = object_height + below;
++        *text_height = *line_height;
++    }
++    *baseline = (*baseline).max(object_height);
++}
++
++/// How far in HWPUNIT text of `style` starting with `text` is drawn below its baseline by its
++/// 글자 위치 (negative: above): the offset percent of the base size of the language of its
++/// first character that is not a blank. Measured in Hangul 2024 on 12-16 (page images at
++/// 200 dpi): 함초롬바탕 10pt raised 50 % is drawn 500 higher, lowered 50 % 500 lower, raised
++/// 100 % 1000 higher, in a 한글 문서 and an MS 워드 호환 문서 alike.
++pub(crate) fn char_offset_shift(style: &ResolvedCharStyle, text: &str) -> i32 {
++    let Some(ch) = text.chars().find(|ch| !ch.is_whitespace() && !ch.is_control()).or_else(|| text.chars().next()) else {
++        return 0;
++    };
++    let offset = i64::from(style.char_position_offsets.get(line_slot(ch)).copied().unwrap_or(0));
++    if offset == 0 {
++        return 0;
++    }
++    let size = i64::from(style.base_size_hwp);
++    ((size * offset * 2 + offset.signum() * 100) / 200) as i32
++}
++
++/// The bordered block a paragraph belongs to under `connectParaBorderfillOfEqualBorder`: its
++/// border fill and the border's four offsets (None without a border fill).
++fn border_key(para: &Paragraph, styles: &ResolvedStyleSet) -> Option<(u16, [i64; 4])> {
++    let style = styles.para_styles.get(para.para_shape_id as usize)?;
++    if style.border_fill_id == 0 {
++        return None;
++    }
++    Some((style.border_fill_id, style.border_spacing.map(|value| (value * 1000.0).round() as i64)))
++}
++
++/// The HWPUNIT width Hangul 2024 gives a border line of `width` (a 선 굵기 index): the
++/// millimetres times 283, truncated (0.1 mm → 28, 0.12 mm → 33, 0.4 mm → 113; 12-16).
++fn border_line_hwp(line: &crate::model::style::BorderLine) -> i32 {
++    if matches!(line.line_type, crate::model::style::BorderLineType::None) {
++        return 0;
++    }
++    let mm = crate::model::style::BORDER_WIDTHS.get(line.width as usize).map(|(mm, _)| *mm).unwrap_or(0.1);
++    (mm * 283.0 + 1e-6) as i32
++}
++
++/// MS 워드 호환 `extendLineheightToParaBorderOffset` with `adjustParaBorderOffsetWithBorder` and
++/// `connectParaBorderfillOfEqualBorder`: the room (above, below) in HWPUNIT a bordered block
++/// adds before the first line of `paragraphs[index]` and after its last line. Following
++/// paragraphs with the same border fill and offsets are one block (the 연결 flag aside); the
++/// block takes its top offset and top line width before its first paragraph and its bottom
++/// offset and bottom line width after its last. Measured in Hangul 2024 on 12-16 (line records
++/// of an MS 워드 호환 문서 against a 한글 문서, which adds nothing): offsets 0 with 0.4 mm lines
++/// → 113 before and after, offsets 1000 → 1113, offsets 300/700 with 0.12/0.1 mm lines →
++/// 333/728, a fill without lines → 0, two paragraphs with the same border → nothing between
++/// them, the same border with other offsets → both rooms between them. (0, 0) outside the set.
++pub(crate) fn border_block_room(paragraphs: &[Paragraph], index: usize, styles: &ResolvedStyleSet, dpi: f64) -> (i32, i32) {
++    let switches = styles.layout_switches;
++    if !switches.border_offset_spaces_lines && !switches.border_width_spaces_lines {
++        return (0, 0);
++    }
++    let Some(para) = paragraphs.get(index) else { return (0, 0) };
++    let Some(key) = border_key(para, styles) else { return (0, 0) };
++    let joins = |other: Option<&Paragraph>| {
++        switches.equal_borders_connect && other.is_some_and(|other| border_key(other, styles) == Some(key))
++    };
++    let Some(style) = styles.para_styles.get(para.para_shape_id as usize) else { return (0, 0) };
++    let lines = styles.border_styles.get((key.0 as usize).saturating_sub(1)).map(|border| border.borders);
++    let room = |offset: f64, line: usize| {
++        let mut room = 0;
++        if switches.border_offset_spaces_lines {
++            room += (offset * 7200.0 / dpi).round() as i32;
++        }
++        if switches.border_width_spaces_lines {
++            room += lines.map(|lines| border_line_hwp(&lines[line])).unwrap_or(0);
++        }
++        room
++    };
++    let above = if index > 0 && joins(paragraphs.get(index - 1)) { 0 } else { room(style.border_spacing[2], 2) };
++    let below = if joins(paragraphs.get(index + 1)) { 0 } else { room(style.border_spacing[3], 3) };
++    (above, below)
++}
++
++/// Widens the first line of `para` by `above` and its last line by `below` (the room of
++/// [`border_block_room`]), as the engine folds every such room into the rows.
++pub(crate) fn widen_for_border_block(para: &mut Paragraph, (above, below): (i32, i32)) {
++    if above > 0 {
++        if let Some(first) = para.line_segs.first_mut() {
++            first.line_height += above;
++            first.text_height += above;
++            first.baseline_distance += above;
++        }
++    }
++    if below > 0 {
++        if let Some(last) = para.line_segs.last_mut() {
++            last.line_height += below;
++            last.text_height += below;
++        }
++    }
++}
++
+ /// How far (above, below) in HWPUNIT the characters `chars` of `para`, raised or lowered by
+ /// their 글자 위치, reach past a line with `baseline` from its top and `depth` under it.
+ fn offset_reach(
+@@ -501,4 +609,47 @@ mod tests {
+         assert!(!narrow("a 가", 1) && !narrow("가 a", 1) && !narrow("a \u{25A1}", 1) && !narrow("a \u{00D7}", 1));
+         assert!(!narrow(" a", 0) && !narrow("a ", 1) && !narrow("ab", 1));
+     }
++
++    #[test]
++    fn an_object_stands_on_the_baseline_as_hangul_measured() {
++        // 12-16, MS 워드 호환: (object height, line, baseline) → (line, baseline).
++        for (object, line, baseline, expected) in [
++            (500, 1692, 1266, (1692, 1266)),
++            (1500, 1692, 1266, (1692, 1500)),
++            (2500, 1692, 1266, (2926, 2500)),
++            (3000, 1692, 1266, (3426, 3000)),
++            (5000, 1692, 1266, (5426, 5000)),
++            (2000, 3383, 2531, (3383, 2531)),
++            (3000, 3383, 2531, (3383, 3000)),
++            (4000, 3383, 2531, (4852, 4000)),
++        ] {
++            let (mut height, mut text, mut base) = (line, line, baseline);
++            stand_object_on_baseline(&mut height, &mut text, &mut base, object);
++            assert_eq!((height, base), expected, "{object} in {line}/{baseline}");
++            assert_eq!(text, height);
++        }
++    }
++
++    #[test]
++    fn raised_and_lowered_text_moves_by_its_offset_of_the_base_size() {
++        let mut style = ResolvedCharStyle { base_size_hwp: 1000, ..Default::default() };
++        assert_eq!(char_offset_shift(&style, "가a"), 0);
++        style.char_position_offsets = [-50, 20, 0, 0, 0, 0, 0];
++        assert_eq!(char_offset_shift(&style, "가a"), -500);
++        assert_eq!(char_offset_shift(&style, " ab"), 200, "the first character not a blank");
++        style.base_size_hwp = 2000;
++        style.char_position_offsets = [-25; 7];
++        assert_eq!(char_offset_shift(&style, "큰"), -500);
++        assert_eq!(char_offset_shift(&style, ""), 0);
++    }
++
++    #[test]
++    fn border_lines_count_as_hangul_rounds_them() {
++        use crate::model::style::{BorderLine, BorderLineType};
++        let line = |line_type, width| BorderLine { line_type, width, color: 0 };
++        assert_eq!(border_line_hwp(&line(BorderLineType::Solid, 0)), 28);
++        assert_eq!(border_line_hwp(&line(BorderLineType::Solid, 1)), 33);
++        assert_eq!(border_line_hwp(&line(BorderLineType::Solid, 6)), 113);
++        assert_eq!(border_line_hwp(&line(BorderLineType::None, 6)), 0);
++    }
+ }
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3575,7 +3575,17 @@ fn baseline_distance_hwp(line_height_hwp: i32) -> i32 {
+     (line_height_hwp as f64 * 0.85).round() as i32
+ }
+ 
+-fn apply_inline_control_line_height(seg: &mut LineSeg, height_hwp: i32) {
++fn apply_inline_control_line_height(seg: &mut LineSeg, height_hwp: i32, on_baseline: bool) {
++    // [Jueony] 호환 문서 `adjustBaselineOfObjectToBottom`: the object stands on the baseline.
++    if on_baseline {
++        crate::renderer::compat_line_metrics::stand_object_on_baseline(
++            &mut seg.line_height,
++            &mut seg.text_height,
++            &mut seg.baseline_distance,
++            height_hwp,
++        );
++        return;
++    }
+     if height_hwp > seg.line_height {
+         seg.line_height = height_hwp;
+         seg.text_height = height_hwp;
+@@ -3583,7 +3593,16 @@ fn apply_inline_control_line_height(seg: &mut LineSeg, height_hwp: i32) {
+     }
+ }
+ 
+-fn apply_inline_control_frame_height(metrics: &mut FrameRowMetrics, height_hwp: i32) {
++fn apply_inline_control_frame_height(metrics: &mut FrameRowMetrics, height_hwp: i32, on_baseline: bool) {
++    if on_baseline {
++        crate::renderer::compat_line_metrics::stand_object_on_baseline(
++            &mut metrics.line_height,
++            &mut metrics.text_height,
++            &mut metrics.baseline_distance,
++            height_hwp,
++        );
++        return;
++    }
+     if height_hwp > metrics.line_height {
+         metrics.line_height = height_hwp;
+         metrics.text_height = height_hwp;
+@@ -4101,8 +4120,8 @@ fn layout_paragraph_in_frame_impl(
+                 );
+                 if let Some((height_hwp, baseline_distance_hwp)) = inline_metrics {
+                     let inline_owns_row_height = height_hwp > metrics.line_height;
+-                    apply_inline_control_frame_height(&mut metrics, height_hwp);
+-                    if inline_owns_row_height {
++                    apply_inline_control_frame_height(&mut metrics, height_hwp, styles.layout_switches.object_on_baseline);
++                    if inline_owns_row_height && !styles.layout_switches.object_on_baseline {
+                         if let Some(baseline_distance_hwp) = baseline_distance_hwp {
+                             metrics.baseline_distance = baseline_distance_hwp;
+                         }
+@@ -4994,7 +5013,7 @@ fn reflow_line_segs_impl(
+                         seg.tag
+                     };
+                 }
+-                apply_inline_control_line_height(&mut seg, height_hwp);
++                apply_inline_control_line_height(&mut seg, height_hwp, styles.layout_switches.object_on_baseline);
+                 new_line_segs.push(seg);
+             }
+ 
+@@ -5026,7 +5045,7 @@ fn reflow_line_segs_impl(
+                 }
+             }
+             if let Some(height_hwp) = inline_control_line_height_hwp(para) {
+-                apply_inline_control_line_height(&mut seg, height_hwp);
++                apply_inline_control_line_height(&mut seg, height_hwp, styles.layout_switches.object_on_baseline);
+             }
+             apply_ruby_line_metrics(para, styles, dpi, &mut seg, 0..0, true, (ls_type, ls_value));
+             mark_indented_lines(
+@@ -5307,7 +5326,7 @@ fn reflow_line_segs_impl(
+         );
+         if forced_inline_line.is_some_and(|(position, _)| position == lb.start_idx) {
+             let (_, height_hwp) = forced_inline_line.expect("checked inline control");
+-            apply_inline_control_line_height(&mut text_seg, height_hwp);
++            apply_inline_control_line_height(&mut text_seg, height_hwp, styles.layout_switches.object_on_baseline);
+         }
+         if let Some(height_hwp) = inline_controls
+             .iter()
+@@ -5318,7 +5337,7 @@ fn reflow_line_segs_impl(
+             .map(|control| control.height_hwp)
+             .max()
+         {
+-            apply_inline_control_line_height(&mut text_seg, height_hwp);
++            apply_inline_control_line_height(&mut text_seg, height_hwp, styles.layout_switches.object_on_baseline);
+         }
+         apply_ruby_line_metrics(
+             para,
+@@ -5342,7 +5361,7 @@ fn reflow_line_segs_impl(
+         if control_after_text {
+             let (position, height_hwp) = forced_inline_line.expect("checked inline control");
+             let mut control_seg = make_line_seg(char_index_to_utf16_offset(para, position), fs);
+-            apply_inline_control_line_height(&mut control_seg, height_hwp);
++            apply_inline_control_line_height(&mut control_seg, height_hwp, styles.layout_switches.object_on_baseline);
+             new_line_segs.push(control_seg);
+         }
+     }
+@@ -5363,7 +5382,7 @@ fn reflow_line_segs_impl(
+                 .rposition(|line| line.start_idx <= position)
+                 .unwrap_or(0);
+             if let Some(seg) = new_line_segs.get_mut(preserved_prefix_len + line_index) {
+-                apply_inline_control_line_height(seg, height_hwp);
++                apply_inline_control_line_height(seg, height_hwp, styles.layout_switches.object_on_baseline);
+             }
+         }
+     }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4185,6 +4185,10 @@ pub struct LayoutEngine {
+     /// HWPX visibility SHOW_FIRST). (border, fill) 순. 기본 (false, false) =
+     /// 제한 없음 — 전 쪽 적용(한글 실측: 156494214 테두리 3/3쪽).
+     page_border_fill_first_page_only: std::cell::Cell<(bool, bool)>,
++    /// [Jueony] 호환 문서 `extendVertLimitToPageMargins`: the lowest y (px) an object placed from
++    /// its paragraph may reach on this page (the bottom margin's edge, past the footer), or None
++    /// for the column's bottom (Hangul 2024, 12-17).
++    pub(crate) object_bottom_limit: std::cell::Cell<Option<f64>>,
+     /// 파일 이름 (머리말/꼬리말 필드 치환용)
+     file_name: std::cell::RefCell<String>,
+     /// 문단 테두리/배경 범위 수집
+@@ -4421,6 +4425,7 @@ impl LayoutEngine {
+             current_page_number: std::cell::Cell::new(0),
+             current_page_is_section_first: std::cell::Cell::new(true),
+             page_border_fill_first_page_only: std::cell::Cell::new((false, false)),
++            object_bottom_limit: std::cell::Cell::new(None),
+             file_name: std::cell::RefCell::new(String::new()),
+             para_border_ranges: std::cell::RefCell::new(Vec::new()),
+             collect_cell_para_borders: std::cell::Cell::new(false),
+@@ -5207,6 +5212,12 @@ impl LayoutEngine {
+         accepted:Option<super::current_accepted_composition::CurrentAcceptedCompositionView>,
+     ) -> PageRenderTree {
+         let layout = &page_content.layout;
++        self.object_bottom_limit.set(
++            styles
++                .layout_switches
++                .objects_reach_page_margins
++                .then(|| layout.footer_area.y + layout.footer_area.height),
++        );
+         // [#6175] 본문 저장 행 admission의 외부-기하 증거 - 조판이 구역당 한 번
+         // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
+         *self.body_float_carve_evidence.borrow_mut() =
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -727,6 +727,19 @@ pub(crate) fn numbering_head_text(
+     ))
+ }
+ 
++/// [Jueony] 글자 위치: text raised or lowered by its character shape's offset is drawn that far
++/// above or below the baseline of its line, in every document (Hangul 2024, 12-16).
++pub(crate) fn shift_text_by_char_offsets(line_node: &mut RenderNode, styles: &ResolvedStyleSet, dpi: f64) {
++    for child in &mut line_node.children {
++        let RenderNodeType::TextRun(run) = &child.node_type else { continue };
++        let Some(style) = run.char_shape_id.and_then(|id| styles.char_styles.get(id as usize)) else { continue };
++        let shift = crate::renderer::compat_line_metrics::char_offset_shift(style, &run.text);
++        if shift != 0 {
++            child.bbox.y += crate::renderer::hwpunit_to_px(shift, dpi);
++        }
++    }
++}
++
+ /// 개체가 품은 글상자 문단 목록과 그 이야기 순번. 순번은 개체의 이야기(묶음이면 자식들의
+ /// 글상자·캡션을 차례로, 그 뒤 묶음 캡션; 그림은 캡션; 그리기 개체는 글상자 뒤 캡션)를 센 자리다.
+ pub(crate) fn shape_text_boxes(
+@@ -7279,6 +7292,7 @@ impl LayoutEngine {
+                     })
+                 });
+             if !unused_frame_lane {
++                shift_text_by_char_offsets(&mut line_node, styles, self.dpi);
+                 col_node.children.push(line_node);
+             }
+             // 줄간격 적용:
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -804,7 +804,12 @@ impl LayoutEngine {
+             && !vpos_accounts_for_height
+             && matches!(picture.common.vert_rel_to, VertRelTo::Para)
+         {
+-            let body_bottom = col_area.y + col_area.height - box_height;
++            // [Jueony] 호환 문서 `extendVertLimitToPageMargins`: down to the bottom margin.
++            let limit = self
++                .object_bottom_limit
++                .get()
++                .map_or(col_area.y + col_area.height, |limit| limit.max(col_area.y + col_area.height));
++            let body_bottom = limit - box_height;
+             base_y.min(body_bottom.max(col_area.y))
+         } else {
+             base_y
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -970,7 +970,12 @@ impl LayoutEngine {
+                 } else {
+                     0.0
+                 };
+-            let body_bottom = col_area.y + col_area.height - total_h;
++            // [Jueony] 호환 문서 `extendVertLimitToPageMargins`: down to the bottom margin.
++            let limit = self
++                .object_bottom_limit
++                .get()
++                .map_or(col_area.y + col_area.height, |limit| limit.max(col_area.y + col_area.height));
++            let body_bottom = limit - total_h;
+             shape_y.min(body_bottom.max(col_area.y))
+         } else {
+             shape_y

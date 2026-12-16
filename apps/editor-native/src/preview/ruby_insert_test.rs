@@ -598,6 +598,37 @@ fn modify_changes_a_hidden_comment_in_its_own_paragraphs_as_one_undo_step() {
     assert!(!crate::story_dialog::hidden_comment_label(0).contains("개체"));
 }
 
+/// 고치기 of the 색인 표시 and 숨은 설명 in an HWP Hangul 2024 saved (12-16): both change as one
+/// undo step each, where Jueony used to say the change could not be applied.
+#[test]
+fn modify_changes_an_index_mark_and_a_hidden_comment_of_an_hwp_hangul_saved() {
+    use jueony_editor_native::{ModifyData, ModifyKind, Paragraph, TextPosition};
+    let mut preview = Preview::new().unwrap();
+    preview.version = preview.editor.open_document(
+        include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-comment-index.hwp"),
+    ).unwrap();
+    let mark = |first: &str, second: &str| ModifyData::IndexMark { first: first.into(), second: second.into() };
+    let first = Paragraph { section: 0, index: 0 };
+    assert!(preview.place_body_caret(TextPosition { paragraph: first, byte: "색인 ".len() }));
+    let target = preview.modify_target().unwrap();
+    assert_eq!(target.kind, ModifyKind::IndexMark);
+    assert_eq!(preview.modify_data(target), Some(mark("첫낱말", "둘낱말")));
+    assert!(preview.set_modify_data(target, &mark("고친낱말", "")).unwrap());
+    assert_eq!(preview.modify_data(target), Some(mark("고친낱말", "")));
+    let second = Paragraph { section: 0, index: 1 };
+    assert!(preview.place_body_caret(TextPosition { paragraph: second, byte: "설명 ".len() }));
+    let comment = preview.modify_target().unwrap();
+    assert_eq!(comment.kind, ModifyKind::HiddenComment);
+    let changed = ModifyData::HiddenComment { text: "고친 글\n둘째 줄".into(), objects: 0 };
+    assert!(preview.set_modify_data(comment, &changed).unwrap());
+    assert_eq!(preview.modify_data(comment), Some(changed));
+    assert_eq!(preview.editor.paragraph(preview.version, second), Ok("설명  뒤"));
+    preview.restore_history(false);
+    assert_eq!(preview.modify_data(comment), Some(ModifyData::HiddenComment { text: "숨은 글\n둘째 줄".into(), objects: 0 }), "one undo step");
+    preview.restore_history(false);
+    assert_eq!(preview.modify_data(target), Some(mark("첫낱말", "둘낱말")), "one undo step");
+}
+
 /// 글자 겹치기's 넣기 (Hangul 2024, 12-15): a real control goes in at the body caret as one undo
 /// step, typing goes on after it, 고치기 finds it with its values, and Backspace right after it
 /// takes it away.

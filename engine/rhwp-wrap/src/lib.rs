@@ -2934,6 +2934,13 @@ impl Document {
         self.inner.set_modify_data(paragraph, control, data)
     }
 
+    /// Takes the 색인 표시 or 숨은 설명 that is body control `control` of `paragraph` away, its
+    /// text around it staying, as one edit (Hangul's 숨은 설명 지우기, or Delete on the mark). In
+    /// Hangul's own HWP the section's other stored records stay as Hangul wrote them.
+    pub fn delete_marked_control(&mut self, paragraph: BodyParagraph, control: usize) -> Result<(), EditDocumentError> {
+        self.inner.delete_marked_control(paragraph, control)
+    }
+
     /// 글자 겹치기's 넣기 (Hangul 2024's `ComposeChars`): a 글자 겹치기 control takes the place of
     /// `range` (the caret or the selected text), holding `chars` (one to nine letters, no blanks),
     /// `shape` (0 … 13), `size` and `inside` as [`ModifyData::CharOverlap`] has them. One edit;

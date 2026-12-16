@@ -17,7 +17,7 @@ fn referenced_cell() -> (Document, CellParagraph) {
     let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
     document.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "가나").unwrap();
     let target = document.cross_reference_targets().into_iter().find(|item| item.kind == 0).expect("the table").target;
-    assert_eq!(document.insert_story_cross_reference(StoryParagraph::Cell(cell), KA, 0, 1, &target, "12"), Ok(KA + 2));
+    assert_eq!(document.insert_story_cross_reference(StoryParagraph::Cell(cell), KA, 0, 1, &target, "12", false), Ok(KA + 2));
     (document, cell)
 }
 
@@ -183,7 +183,7 @@ fn a_text_box_with_a_reference_takes_typing_around_it() {
     let before = document.body_text_box_text(owner, last).unwrap().to_owned();
     let end = before.len();
     let target = document.cross_reference_targets().into_iter().find(|item| item.label == "1.첫 제목").expect("the heading").target;
-    assert_eq!(document.insert_story_cross_reference(StoryParagraph::TextBox { owner, paragraph: last }, end, 5, 2, &target, "첫 제목"),
+    assert_eq!(document.insert_story_cross_reference(StoryParagraph::TextBox { owner, paragraph: last }, end, 5, 2, &target, "첫 제목", false),
         Ok(end + "첫 제목".len()));
     let after = end + "첫 제목".len();
     assert_eq!(document.replace_body_text_box_text(owner, last, after..after, "끝"), Ok(true));

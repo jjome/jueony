@@ -255,3 +255,33 @@ fn a_block_over_a_page_break_selects_both_pages_to_print() {
     }
     assert_eq!(preview.selected_pages(), Some(0..2), "a block over the break");
 }
+
+/// Hangul 2024 (12-15): a place's name chosen on the 한글 문서 tab while text was selected goes
+/// in as a new link in front of the selected text, which stays unlinked; other text replaces the
+/// selection, as Hangul's `InsertHyperlink` does with it (12-17).
+#[test]
+fn a_place_name_goes_in_front_of_the_selection_and_other_text_replaces_it() {
+    use jueony_editor_native::TextRange;
+    for (ahead, display, text, link) in [(true, "갈피1", "가갈피1나다라", 3..10), (false, "다른글", "가다른글라", 3..12)] {
+        let mut preview = Preview::new().unwrap();
+        for unit in "가나다라".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let paragraph = preview.caret.paragraph;
+        preview.select_found_range(&TextRange { paragraph, bytes: 3..9 });
+        let made = if ahead { preview.insert_hyperlink_ahead(display, "https://example.com/") } else { preview.insert_hyperlink(display, "https://example.com/") };
+        made.unwrap();
+        assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok(text), "{display}");
+        let links: Vec<_> = preview.editor.body_hyperlinks(preview.version, paragraph).unwrap().into_iter().map(|(bytes, _)| bytes).collect();
+        assert_eq!(links, [link.clone()], "{display}");
+        assert_eq!(preview.caret.byte, link.end, "{display}");
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, paragraph), Ok("가나다라"), "{display}: one undo step");
+    }
+    let goes = crate::hyperlink_dialog::goes_ahead_of_selection;
+    assert!(goes(1, "나다", "1.첫 개요", "1.첫 개요"));
+    assert!(!goes(1, "나다", "나다", "나다"), "the selected text itself is linked");
+    assert!(!goes(1, "", "1.첫 개요", "1.첫 개요"), "nothing selected");
+    assert!(!goes(1, "나다", "고친 글", "1.첫 개요"), "text typed over the name");
+    assert!(!goes(0, "나다", "1.첫 개요", "1.첫 개요"), "a web address");
+}

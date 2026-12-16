@@ -180,6 +180,9 @@ pub(crate) struct HyperlinkChoice {
     pub(crate) address: String,
     pub(crate) label: String,
     pub(crate) new_document: Option<(PathBuf, bool)>,
+    /// The text goes in front of the selected text, which stays unlinked
+    /// ([`goes_ahead_of_selection`]).
+    pub(crate) ahead: bool,
 }
 
 /// What 하이퍼링크 고치기 returns: the link's new text and address, or 링크 지우기.
@@ -759,18 +762,27 @@ fn chosen_row(state: &State) -> Option<Row> {
     state.rows.borrow().get(info.lParam.0 as usize).cloned()
 }
 
-/// A place chosen in the tree goes in 표시할 문자열 as Hangul 2024 puts it there, unless the
-/// box holds text of the user's own.
+/// A place chosen in the tree goes in 표시할 문자열 as Hangul 2024 puts it there, even over the
+/// selected text the box opened with (12-15). 하이퍼링크 고치기 keeps the link's own text.
 fn take_label(window: HWND, state: &State) {
     if state.tab.get() != 1 {
         return;
     }
     let Some(Row::Place { label, .. }) = chosen_row(state) else { return };
     let shown = text(window, DISPLAY);
-    if shown.trim().is_empty() || shown == *state.shown_label.borrow() {
-        set_text(window, DISPLAY, &label);
-        *state.shown_label.borrow_mut() = label;
+    if state.address.is_some() && !shown.trim().is_empty() && shown != *state.shown_label.borrow() {
+        return;
     }
+    set_text(window, DISPLAY, &label);
+    *state.shown_label.borrow_mut() = label;
+}
+
+/// Whether 넣기 puts `display` in as new text in front of the selected text, which stays as it
+/// was: Hangul 2024 (12-15) did so with the name of the place chosen on the 한글 문서 tab
+/// (`placed`) when text was selected. Other text replaces the selection, as Hangul's
+/// `InsertHyperlink` does with its own (12-17).
+pub(crate) fn goes_ahead_of_selection(tab: usize, selected: &str, display: &str, placed: &str) -> bool {
+    tab == 1 && !selected.is_empty() && !placed.is_empty() && display == placed && display != selected
 }
 
 fn typed(window: HWND, state: &State) -> Typed {
@@ -829,7 +841,8 @@ fn accept(window: HWND, state: &State) {
                 }
                 _ => link.label(),
             };
-            *state.result.borrow_mut() = Some(HyperlinkChoice { display, address: link.address(), label, new_document });
+            let ahead = goes_ahead_of_selection(typed.tab, &state.display, &display, &state.shown_label.borrow());
+            *state.result.borrow_mut() = Some(HyperlinkChoice { display, address: link.address(), label, new_document, ahead });
             let _ = unsafe { EndDialog(window, INSERT as isize) };
         }
         Err(message) => set_text(window, STATUS, message),

@@ -31,6 +31,7 @@ const KIND: u16 = 2501;
 const CONTENT: u16 = 2502;
 const LIST: u16 = 2503;
 const STATUS: u16 = 2504;
+const LINK: u16 = 4900;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
 /// Hangul's kinds in its order.
@@ -53,7 +54,7 @@ static CONTROLS: [Control; 18] = [
     c(0, Kind::Label, [30, 146, 120, 20], "참조 대상 선택"),
     // A tree view takes this list's place when the dialog opens.
     c(LIST, Kind::List, [28, 172, 398, 248], ""),
-    off(0, Kind::Check, [30, 423, 150, 20], "하이퍼링크로 연결(&H)"),
+    c(LINK, Kind::Check, [30, 423, 150, 20], "하이퍼링크로 연결(&H)"),
     c(0, Kind::Section, [32, 448, 393, 16], "연결 문서 열기"),
     off(0, Kind::Radio, [42, 469, 90, 20], "현재 탭으로"),
     off(0, Kind::Radio, [133, 469, 78, 20], "새 탭으로"),
@@ -133,14 +134,16 @@ pub(crate) struct Reference {
     pub(crate) content: u8,
     pub(crate) target: String,
     pub(crate) shown: String,
+    /// 하이퍼링크로 연결: Ctrl+클릭 on the reference goes to its target.
+    pub(crate) link: bool,
 }
 
 /// The reference to `target` for the `content`th entry of the kind's list. 책갈피 내용 of a
 /// plain 책갈피 is its 책갈피 이름 (Hangul 2024's help).
-fn reference(kind: usize, content: usize, target: &Target, blocks: bool) -> Option<Reference> {
+fn reference(kind: usize, content: usize, target: &Target, blocks: bool, link: bool) -> Option<Reference> {
     let (_, code, shows) = contents(kind, blocks).into_iter().nth(content)?;
     let (code, shows) = if kind == 6 && code == 2 && !target.block { (1, Shows::Number) } else { (code, shows) };
-    Some(Reference { kind: kind as u8, content: code, target: target.target.clone(), shown: reference_text(target, shows) })
+    Some(Reference { kind: kind as u8, content: code, target: target.target.clone(), shown: reference_text(target, shows), link })
 }
 
 struct State {
@@ -151,6 +154,9 @@ struct State {
     /// Whether 참조 내용 lists 책갈피 내용 now.
     blocks: Cell<bool>,
     tree: Cell<HWND>,
+    /// 하이퍼링크로 연결 at the start: off for a new reference (Hangul 2024's help), the
+    /// reference's own for 고치기.
+    link: bool,
     result: RefCell<Option<Reference>>,
 }
 
@@ -168,12 +174,12 @@ fn run(owner: HWND, title: &str, state: &State) {
 /// 상호 참조 고치기 (Hangul 2024: the same window, the reference's kind, content and target
 /// chosen, 넣기). `targets[kind]` lists what each kind can refer to; the reference has `kind`
 /// and `content` (Hangul's codes) and names `target`.
-pub(crate) fn edit_reference(owner: HWND, targets: Vec<Vec<Target>>, kind: u8, content: u8, target: &str) -> Option<Reference> {
+pub(crate) fn edit_reference(owner: HWND, targets: Vec<Vec<Target>>, kind: u8, content: u8, target: &str, link: bool) -> Option<Reference> {
     let kind = usize::from(kind).min(KINDS.len() - 1);
     let blocks = targets.get(kind).is_some_and(|list| list.iter().any(|item| item.block && item.target == target));
     let entry = contents(kind, blocks).iter().position(|(_, code, _)| *code == content).unwrap_or(0);
     let state = State {
-        targets, kind: Cell::new(kind), edit: Some((entry, target.to_owned())), blocks: Cell::new(blocks), tree: Cell::new(HWND::default()),
+        targets, kind: Cell::new(kind), edit: Some((entry, target.to_owned())), blocks: Cell::new(blocks), tree: Cell::new(HWND::default()), link,
         result: RefCell::new(None),
     };
     run(owner, "상호 참조 고치기", &state);
@@ -187,7 +193,7 @@ pub(crate) fn choose_reference(owner: HWND, targets: Vec<Vec<Target>>) -> Option
     let kind = targets.iter().position(|list| !list.is_empty()).unwrap_or(0);
     let blocks = has_blocks(&targets);
     let state = State {
-        targets, kind: Cell::new(kind), edit: None, blocks: Cell::new(blocks), tree: Cell::new(HWND::default()), result: RefCell::new(None),
+        targets, kind: Cell::new(kind), edit: None, blocks: Cell::new(blocks), tree: Cell::new(HWND::default()), link: false, result: RefCell::new(None),
     };
     run(owner, "상호 참조", &state);
     state.result.into_inner()
@@ -298,13 +304,18 @@ fn make_tree(window: HWND) -> HWND {
     tree
 }
 
+fn control_checked(window: HWND, id: u16) -> bool {
+    unsafe { GetDlgItem(Some(window), i32::from(id)) }.is_ok_and(|check| send(check, 0x00F0, 0, 0) == 1) // BM_GETCHECK
+}
+
 fn choose(window: HWND, state: &State) {
     let Some(target) = selected_target(state) else {
         set_status(window, "참조할 대상을 목록에서 고르세요.");
         return;
     };
     let content = hd::combo_selection(window, CONTENT).unwrap_or(0);
-    let Some(chosen) = reference(state.kind.get(), content, &target, state.blocks.get()) else { return };
+    let link = control_checked(window, LINK);
+    let Some(chosen) = reference(state.kind.get(), content, &target, state.blocks.get(), link) else { return };
     *state.result.borrow_mut() = Some(chosen);
     let _ = unsafe { EndDialog(window, INSERT as isize) };
 }
@@ -324,6 +335,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             };
             fill_contents(window, state.kind.get(), state.blocks.get(), entry);
             fill_tree(window, state, chosen);
+            if state.link {
+                if let Ok(check) = unsafe { GetDlgItem(Some(window), i32::from(LINK)) } {
+                    send(check, 0x00F1, 1, 0); // BM_SETCHECK
+                }
+            }
         }
         return 1;
     }
@@ -386,22 +402,22 @@ mod tests {
     #[test]
     fn each_kind_writes_hangul_s_codes_and_shows_its_text() {
         let table = target("#1273530408");
-        let made = |kind: usize, content: usize| reference(kind, content, &table, false);
-        assert_eq!(made(0, 0), Some(Reference { kind: 0, content: 0, target: "#1273530408".into(), shown: "3".into() }));
+        let made = |kind: usize, content: usize| reference(kind, content, &table, false, false);
+        assert_eq!(made(0, 0), Some(Reference { kind: 0, content: 0, target: "#1273530408".into(), shown: "3".into(), link: false }));
         assert_eq!(made(0, 1).map(|made| made.shown), Some("1".into()));
         assert_eq!(made(0, 2).map(|made| (made.content, made.shown)), Some((2, "표 1 표글".into())));
         assert_eq!(made(0, 3).map(|made| (made.content, made.shown)), Some((3, "위".into())));
         assert_eq!(made(3, 2).map(|made| (made.content, made.shown)), Some((2, "위".into())), "a 각주's 위/아래");
         assert_eq!(made(4, 2), None, "a 미주 has no third entry");
         let bookmark = Target { target: "갈피1".into(), label: "갈피1".into(), page: 2, number: "갈피1".into(), text: "갈피1".into(), above: false, block: false };
-        let marks: Vec<_> = (0..3).filter_map(|content| reference(6, content, &bookmark, false)).map(|made| (made.content, made.shown)).collect();
+        let marks: Vec<_> = (0..3).filter_map(|content| reference(6, content, &bookmark, false, false)).map(|made| (made.content, made.shown)).collect();
         assert_eq!(marks, [(0, "2".to_owned()), (1, "갈피1".to_owned()), (3, "아래".to_owned())]);
         // With a 블록 책갈피 chosen the list is 쪽 번호, 책갈피 내용, 책갈피 이름, 위/아래 (12-16):
         // the 블록 책갈피 shows the text it spans, a plain 책갈피 its name instead.
         let block = Target { target: "덩이".into(), label: "덩이".into(), page: 1, number: "덩이".into(), text: "블록".into(), above: true, block: true };
-        let marks: Vec<_> = (0..5).filter_map(|content| reference(6, content, &block, true)).map(|made| (made.content, made.shown)).collect();
+        let marks: Vec<_> = (0..5).filter_map(|content| reference(6, content, &block, true, false)).map(|made| (made.content, made.shown)).collect();
         assert_eq!(marks, [(0, "1".to_owned()), (2, "블록".to_owned()), (1, "덩이".to_owned()), (3, "위".to_owned())]);
-        let marks: Vec<_> = (0..5).filter_map(|content| reference(6, content, &bookmark, true)).map(|made| (made.content, made.shown)).collect();
+        let marks: Vec<_> = (0..5).filter_map(|content| reference(6, content, &bookmark, true, false)).map(|made| (made.content, made.shown)).collect();
         assert_eq!(marks, [(0, "2".to_owned()), (1, "갈피1".to_owned()), (1, "갈피1".to_owned()), (3, "아래".to_owned())]);
     }
 

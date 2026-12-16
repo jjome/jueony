@@ -3678,7 +3678,7 @@ impl DocumentEngine for RhwpWrap {
             Engine::Field { field, editable } => App::Field { field: app_field_input(field), editable },
             Engine::MailMerge { name } => App::MailMerge { name },
             Engine::DateText { text } => App::DateText { text },
-            Engine::CrossReference { kind, content, target, shown } => App::CrossReference { kind, content, target, shown },
+            Engine::CrossReference { kind, content, target, shown, link } => App::CrossReference { kind, content, target, shown, link },
             Engine::Bookmark { name, others } => App::Bookmark { name, others },
         })
     }
@@ -3695,7 +3695,7 @@ impl DocumentEngine for RhwpWrap {
             App::Field { field, editable } => Engine::Field { field: engine_field_input(field), editable },
             App::MailMerge { name } => Engine::MailMerge { name },
             App::DateText { text } => Engine::DateText { text },
-            App::CrossReference { kind, content, target, shown } => Engine::CrossReference { kind, content, target, shown },
+            App::CrossReference { kind, content, target, shown, link } => Engine::CrossReference { kind, content, target, shown, link },
             App::Bookmark { name, others } => Engine::Bookmark { name, others },
         };
         document.set_modify_data(body_paragraph(object.anchor), object.control, &data).map_err(edit_error)
@@ -3725,15 +3725,19 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn insert_cross_reference(
-        &self, document: &mut Document, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
+        &self, document: &mut Document, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<TextPosition, DocumentError> {
-        document.insert_cross_reference(engine_position(at), kind, content, target, shown).map(app_position).map_err(edit_error)
+        document.insert_cross_reference(engine_position(at), kind, content, target, shown, link).map(app_position).map_err(edit_error)
     }
 
     fn insert_story_cross_reference(
-        &self, document: &mut Document, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+        &self, document: &mut Document, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<usize, DocumentError> {
-        document.insert_story_cross_reference(engine_story_paragraph(paragraph), byte, kind, content, target, shown).map_err(edit_error)
+        document.insert_story_cross_reference(engine_story_paragraph(paragraph), byte, kind, content, target, shown, link).map_err(edit_error)
+    }
+
+    fn linked_cross_reference_at_point(&self, document: &Document, page_index: u32, x: f64, y: f64) -> Option<(TextPosition, Option<TextPosition>)> {
+        document.linked_cross_reference_at_point(page_index, x, y).map(|(start, place)| (app_position(start), place.map(app_position)))
     }
 
     fn contents_mark_at(&self, document: &Document, at: TextPosition) -> Option<bool> {

@@ -1811,19 +1811,20 @@ impl Host {
         self.editing.refresh_cross_references(doc, version)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_cross_reference(
-        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_cross_reference(doc, version, at, kind, content, target, shown)
+        self.editing.insert_cross_reference(doc, version, at, kind, content, target, shown, link)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_story_cross_reference(
-        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<(DocumentVersion, usize), DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_story_cross_reference(doc, version, paragraph, byte, kind, content, target, shown)
+        self.editing.insert_story_cross_reference(doc, version, paragraph, byte, kind, content, target, shown, link)
     }
 
     pub(crate) fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
@@ -1853,6 +1854,12 @@ impl Host {
 
     pub(crate) fn link_place_position(&self, version: DocumentVersion, target_type: u32, mark: &str) -> Result<Option<TextPosition>, DocumentError> {
         self.engine().link_place_position(self.current_document(version)?.engine_document(), target_type, mark)
+    }
+
+    pub(crate) fn linked_cross_reference_at_point(
+        &self, version: DocumentVersion, page_index: u32, x: f64, y: f64,
+    ) -> Result<Option<(TextPosition, Option<TextPosition>)>, DocumentError> {
+        Ok(self.engine().linked_cross_reference_at_point(self.current_document(version)?.engine_document(), page_index, x, y))
     }
 
     pub(crate) fn restyle_hyperlinks(&mut self, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook) -> Result<DocumentVersion, DocumentError> {

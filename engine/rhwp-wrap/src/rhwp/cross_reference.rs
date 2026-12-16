@@ -117,14 +117,14 @@ pub(crate) fn named_values(kind: u8, content: u8, target: &str, command: &str) -
 }
 
 /// The eight parameters Hangul 2024 writes for a new reference, in its order.
-fn parameters(kind: u8, content: u8, target: &str, command: &str) -> ParameterList {
+fn parameters(kind: u8, content: u8, target: &str, command: &str, link: bool) -> ParameterList {
     let string = |name: &str, value: String| Parameter::String { name: Some(name.to_owned()), value, preserve_space: false };
     let mut items = vec![
         Parameter::Boolean { name: Some("Fiexde".to_owned()), value: true, lexical: Some("1".to_owned()) },
         Parameter::Integer { name: Some("Prop".to_owned()), value: 0 },
     ];
     items.extend(named_values(kind, content, target, command).into_iter().map(|(name, value)| string(name, value)));
-    items.push(Parameter::Boolean { name: Some("RefHyperLink".to_owned()), value: false, lexical: Some("false".to_owned()) });
+    items.push(Parameter::Boolean { name: Some("RefHyperLink".to_owned()), value: link, lexical: Some(link.to_string()) });
     items.push(string("RefOpenType", "HWPHYPERLINK_JUMP_CURRENTTAB".to_owned()));
     ParameterList { name: Some(String::new()), items }
 }
@@ -657,6 +657,25 @@ impl EngineDocument {
         contents(kind).contains(&content).then(|| self.shown_text(&self.listed(), &from, kind, content, target)).flatten()
     }
 
+    /// The 하이퍼링크로 연결 reference whose text holds byte `at` of a body paragraph: its bytes
+    /// and where its target stands in the body (None when the target is gone).
+    pub(crate) fn linked_cross_reference_at(&self, at: TextPosition) -> Option<(std::ops::Range<usize>, Option<TextPosition>)> {
+        let paragraph = super::body_paragraph(&self.core, at.paragraph)?;
+        paragraph.field_ranges.iter().find_map(|range| {
+            let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { return None };
+            if field.field_type != FieldType::CrossRef || !super::modify_data::reference_linked(&field.command) {
+                return None;
+            }
+            let bytes = scalar_byte(&paragraph.text, range.start_char_idx)..scalar_byte(&paragraph.text, range.end_char_idx);
+            if !bytes.contains(&at.byte) {
+                return None;
+            }
+            let (target, kind, _) = super::modify_data::parse_reference(&field.command)?;
+            let place = self.listed().into_iter().find(|entry| entry.target.kind == kind && entry.target.target == target).map(|entry| entry.target.at);
+            Some((bytes, place))
+        })
+    }
+
     /// Every reference of the document, in the body and in table cells, 글상자, captions and
     /// notes, in the order [`walk`] meets them.
     fn references(&self) -> Vec<FoundReference> {
@@ -684,7 +703,7 @@ impl EngineDocument {
                     };
                     found.push(FoundReference {
                         section, path: path.to_vec(), paragraph: index, control: range.control_idx, field_id: field.field_id, start, spot, anchor,
-                        data: ModifyData::CrossReference { kind, content, target, shown },
+                        data: ModifyData::CrossReference { kind, content, target, shown, link: super::modify_data::reference_linked(&field.command) },
                     });
                 }
             });
@@ -701,7 +720,7 @@ impl EngineDocument {
         }
         let targets = self.listed();
         found.into_iter().filter_map(|reference| {
-            let ModifyData::CrossReference { kind, content, target, shown } = &reference.data else { return None };
+            let ModifyData::CrossReference { kind, content, target, shown, .. } = &reference.data else { return None };
             // A reference to something that is not listed keeps what it shows.
             let now = self.shown_text(&targets, &reference.spot, *kind, *content, target)?;
             (now != *shown && valid(*kind, *content, target, &now)).then_some((reference, now))
@@ -723,11 +742,11 @@ impl EngineDocument {
         let mut changes = Vec::new();
         // A reference in front of another in its paragraph moves it, but not its control.
         for (reference, now) in self.stale_references() {
-            let ModifyData::CrossReference { kind, content, target, shown } = reference.data.clone() else { continue };
+            let ModifyData::CrossReference { kind, content, target, shown, link } = reference.data.clone() else { continue };
             if reference.path.is_empty() {
                 let at = BodyParagraph { section: reference.section, paragraph: reference.paragraph };
                 let lengths = (shown.len(), now.len());
-                let wanted = ModifyData::CrossReference { kind, content, target, shown: now };
+                let wanted = ModifyData::CrossReference { kind, content, target, shown: now, link };
                 if self.set_modify_data(at, reference.control, &wanted) == Ok(true) {
                     changes.push((TextPosition { paragraph: at, byte: reference.start }, lengths.0, lengths.1));
                 }
@@ -791,7 +810,7 @@ impl EngineDocument {
     }
 
     pub(crate) fn insert_cross_reference(
-        &mut self, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
+        &mut self, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<TextPosition, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
         if !valid(kind, content, target, shown) || !self.reference_content_fits(kind, content, target) {
@@ -808,8 +827,8 @@ impl EngineDocument {
         }
         let text = &self.core.document().sections.get(section).ok_or(InvalidRange)?.paragraphs.get(paragraph).ok_or(InvalidRange)?.text;
         let char_offset = text.get(..at.byte).ok_or(InvalidRange)?.chars().count();
-        let wanted = ModifyData::CrossReference { kind, content, target: target.to_owned(), shown: shown.to_owned() };
-        let command = command(kind, content, target, "0;0;");
+        let wanted = ModifyData::CrossReference { kind, content, target: target.to_owned(), shown: shown.to_owned(), link };
+        let command = command(kind, content, target, if link { "1;0;" } else { "0;0;" });
         // The reference must survive every format the document could be saved in before it.
         let savable: Vec<DocumentFormat> = [DocumentFormat::Hwp, DocumentFormat::Hwpx].into_iter()
             .filter(|format| self.encode(*format).is_ok()).collect();
@@ -849,7 +868,7 @@ impl EngineDocument {
                 properties: 0x2,
                 field_id: field.field_id,
                 instance_id: field.instance_id,
-                parameters: parameters(kind, content, target, &command),
+                parameters: parameters(kind, content, target, &command, link),
                 ..Default::default()
             };
             body.raw_stream = None;
@@ -888,7 +907,7 @@ impl EngineDocument {
     /// `byte` of that paragraph as in the body, as one edit, and must come back from every
     /// format the document could be saved in. Gives the caret byte right after it.
     pub(crate) fn insert_story_cross_reference(
-        &mut self, story: StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+        &mut self, story: StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<usize, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, ParagraphNotFound, RecoveryFailed, UnsupportedContent};
         if !valid(kind, content, target, shown) || !self.reference_content_fits(kind, content, target) {
@@ -930,8 +949,8 @@ impl EngineDocument {
                 return Err(UnsupportedContent);
             }
         }
-        let wanted = ModifyData::CrossReference { kind, content, target: target.to_owned(), shown: shown.to_owned() };
-        let command = command(kind, content, target, "0;0;");
+        let wanted = ModifyData::CrossReference { kind, content, target: target.to_owned(), shown: shown.to_owned(), link };
+        let command = command(kind, content, target, if link { "1;0;" } else { "0;0;" });
         let savable: Vec<DocumentFormat> = [DocumentFormat::Hwp, DocumentFormat::Hwpx].into_iter()
             .filter(|format| self.encode(*format).is_ok()).collect();
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
@@ -967,7 +986,7 @@ impl EngineDocument {
                 properties: 0x2,
                 field_id: field.field_id,
                 instance_id: field.instance_id,
-                parameters: parameters(kind, content, target, &command),
+                parameters: parameters(kind, content, target, &command, link),
                 ..Default::default()
             };
             body.raw_stream = None;
@@ -976,11 +995,13 @@ impl EngineDocument {
                 let holder = read(candidate).ok_or(EditFailed)?;
                 let found = holder.field_ranges.iter().filter(|range| range.start_char_idx == char_offset).any(|range| {
                     let read = match holder.controls.get(range.control_idx) {
-                        Some(Control::Field(field)) if field.field_type == FieldType::CrossRef => super::modify_data::parse_reference(&field.command),
+                        Some(Control::Field(field)) if field.field_type == FieldType::CrossRef => super::modify_data::parse_reference(&field.command)
+                            .map(|read| (read, super::modify_data::reference_linked(&field.command))),
                         _ => None,
                     };
                     let text = super::modify_data::field_text(&holder, range.control_idx);
-                    read.zip(text).map(|((target, kind, content), shown)| ModifyData::CrossReference { kind, content, target, shown }).as_ref() == Some(&wanted)
+                    read.zip(text).map(|(((target, kind, content), link), shown)| ModifyData::CrossReference { kind, content, target, shown, link })
+                        .as_ref() == Some(&wanted)
                 });
                 let listed = kind == BOOKMARK || candidate.cross_reference_targets().iter().any(|item| item.kind == kind && item.target == target);
                 let mut fields = paragraph_fields(&holder);
@@ -1081,7 +1102,7 @@ mod tests {
             ];
             for (start, kind, content, shown) in wanted {
                 let (_, _, data) = reference(&document, start);
-                let Some(ModifyData::CrossReference { kind: got, content: code, target, shown: seen }) = data else { panic!("{label} {start}") };
+                let Some(ModifyData::CrossReference { kind: got, content: code, target, shown: seen, .. }) = data else { panic!("{label} {start}") };
                 assert_eq!((got, code, seen.as_str()), (kind, content, shown), "{label} {start}");
                 // The reference names the target as the list does: Hangul's own IDs.
                 let named = targets.iter().find(|item| item.kind == kind && item.target == target);
@@ -1121,7 +1142,7 @@ mod tests {
             // the page, the number, the caption or text (`?` for a plain 책갈피's 내용) and 위.
             let mut checked = 0;
             for (name, from, data) in bracketed(&document) {
-                let ModifyData::CrossReference { kind, content, target, shown } = data else { unreachable!() };
+                let ModifyData::CrossReference { kind, content, target, shown, .. } = data else { unreachable!() };
                 assert!(targets.iter().any(|item| item.kind == kind && item.target == target), "{label} {name}: {target}");
                 assert_eq!(document.cross_reference_text(from, kind, content, &target), Some(shown), "{label} {name}");
                 checked += 1;
@@ -1158,7 +1179,7 @@ mod tests {
             ], "{label}");
             let mut checked = 0;
             for (name, from, data) in bracketed(&document) {
-                let ModifyData::CrossReference { kind, content, target, shown } = data else { unreachable!() };
+                let ModifyData::CrossReference { kind, content, target, shown, .. } = data else { unreachable!() };
                 assert!(targets.iter().any(|item| item.kind == kind && item.target == target), "{label} {name}: {target}");
                 // The body's last paragraph (its picture, equation and endnote) starts page 2,
                 // as Hangul lays it out: `P2-0 [2]`.
@@ -1208,15 +1229,15 @@ mod tests {
             let targets = document.cross_reference_targets();
             let named = |label: &str| targets.iter().find(|item| item.label == label).unwrap_or_else(|| panic!("{label}")).target.clone();
             let (first, after) = (named("1.첫 제목"), named("4.뒤 제목"));
-            assert_eq!(document.insert_story_cross_reference(cell, in_cell, 5, 1, &first, "1."), Ok(in_cell + 2), "{format:?}");
+            assert_eq!(document.insert_story_cross_reference(cell, in_cell, 5, 1, &first, "1.", false), Ok(in_cell + 2), "{format:?}");
             // Text that is not what the heading says: the next refresh writes the heading.
-            assert_eq!(document.insert_story_cross_reference(boxed, in_box, 5, 2, &after, "옛 글"), Ok(in_box + "옛 글".len()), "{format:?}");
+            assert_eq!(document.insert_story_cross_reference(boxed, in_box, 5, 2, &after, "옛 글", false), Ok(in_box + "옛 글".len()), "{format:?}");
             // A plain 책갈피 has no 책갈피 내용, nor does a 머리말 take one here.
-            assert_eq!(document.insert_story_cross_reference(cell, 0, 6, 2, "없음", "?"), Err(EditDocumentError::InvalidRange));
+            assert_eq!(document.insert_story_cross_reference(cell, 0, 6, 2, "없음", "?", false), Err(EditDocumentError::InvalidRange));
             let nested = |document: &Document| -> Vec<ModifyData> {
                 document.inner.references().into_iter().filter(|found| !found.path.is_empty()).map(|found| found.data).collect()
             };
-            let reference = |target: &str, content, shown: &str| ModifyData::CrossReference { kind: 5, content, target: target.into(), shown: shown.into() };
+            let reference = |target: &str, content, shown: &str| ModifyData::CrossReference { kind: 5, content, target: target.into(), shown: shown.into(), link: false };
             assert_eq!(nested(&document), [reference(&first, 1, "1."), reference(&after, 2, "옛 글")], "{format:?}");
             assert!(document.cross_references_are_stale(), "{format:?}");
             // Saved as it is, the file shows the old text until it is opened again.
@@ -1270,8 +1291,8 @@ mod tests {
             let (box_heading, second) = (named("3.상자제목"), named("가.상자둘째"));
             let at = TextPosition { paragraph: end, byte: start };
             assert_eq!(document.cross_reference_text(at, 5, 2, &second).as_deref(), Some("상자둘째"));
-            document.insert_cross_reference(at, 5, 2, &second, "상자둘째").unwrap();
-            document.insert_cross_reference(at, 5, 1, &box_heading, "3.").unwrap();
+            document.insert_cross_reference(at, 5, 2, &second, "상자둘째", false).unwrap();
+            document.insert_cross_reference(at, 5, 1, &box_heading, "3.", false).unwrap();
             let text = "끝 문단3.상자둘째";
             assert_eq!(document.paragraph_text(end).unwrap(), text);
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
@@ -1317,22 +1338,22 @@ mod tests {
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: end, bytes: start..start }, replacement: "abc" }).unwrap();
         // From the last letter back, so the places before it stay.
         let wanted = [
-            (3, ModifyData::CrossReference { kind: 6, content: 2, target: "덩이".into(), shown: "블록".into() }),
-            (2, ModifyData::CrossReference { kind: 5, content: 1, target: named("2.칸제목"), shown: "2.".into() }),
-            (1, ModifyData::CrossReference { kind: 0, content: 2, target: named("표 2 속표글"), shown: "표 2 속표글".into() }),
+            (3, ModifyData::CrossReference { kind: 6, content: 2, target: "덩이".into(), shown: "블록".into(), link: false }),
+            (2, ModifyData::CrossReference { kind: 5, content: 1, target: named("2.칸제목"), shown: "2.".into(), link: false }),
+            (1, ModifyData::CrossReference { kind: 0, content: 2, target: named("표 2 속표글"), shown: "표 2 속표글".into(), link: false }),
         ];
         for (offset, data) in &wanted {
-            let ModifyData::CrossReference { kind, content, target, shown } = data else { unreachable!() };
+            let ModifyData::CrossReference { kind, content, target, shown, .. } = data else { unreachable!() };
             let at = TextPosition { paragraph: end, byte: start + offset };
             assert_eq!(document.cross_reference_text(at, *kind, *content, target).as_ref(), Some(shown));
-            document.insert_cross_reference(at, *kind, *content, target, shown).unwrap();
+            document.insert_cross_reference(at, *kind, *content, target, shown, false).unwrap();
         }
         let text = "끝 문단a표 2 속표글b2.c블록";
         assert_eq!(document.paragraph_text(end).unwrap(), text);
         let at = TextPosition { paragraph: end, byte: start };
-        assert_eq!(document.insert_cross_reference(at, 6, 2, "갈피1", "?"), Err(EditDocumentError::InvalidRange));
+        assert_eq!(document.insert_cross_reference(at, 6, 2, "갈피1", "?", false), Err(EditDocumentError::InvalidRange));
         let first = document.modify_target(TextPosition { paragraph: end, byte: start + 1 }).unwrap();
-        let plain = ModifyData::CrossReference { kind: 6, content: 2, target: "갈피1".into(), shown: "?".into() };
+        let plain = ModifyData::CrossReference { kind: 6, content: 2, target: "갈피1".into(), shown: "?".into(), link: false };
         assert_eq!(document.set_modify_data(end, first.control, &plain), Err(EditDocumentError::InvalidRange));
         assert_eq!(document.paragraph_text(end).unwrap(), text);
         assert!(!document.cross_references_are_stale());
@@ -1405,8 +1426,8 @@ mod tests {
         }
         made.set_body_paragraph_outline(body(1), Some(0)).unwrap();
         let heading = made.cross_reference_targets().into_iter().find(|item| item.kind == 5).unwrap();
-        made.insert_cross_reference(TextPosition { paragraph: body(2), byte: 1 }, 5, 1, &heading.target, "1.").unwrap();
-        made.insert_cross_reference(TextPosition { paragraph: body(3), byte: 1 }, 5, 2, &heading.target, "제목").unwrap();
+        made.insert_cross_reference(TextPosition { paragraph: body(2), byte: 1 }, 5, 1, &heading.target, "1.", false).unwrap();
+        made.insert_cross_reference(TextPosition { paragraph: body(3), byte: 1 }, 5, 2, &heading.target, "제목", false).unwrap();
         assert!(!made.cross_references_are_stale());
         made.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(1), bytes: 0..0 }, replacement: "새 " }).unwrap();
         made.set_body_paragraph_outline(body(0), Some(0)).unwrap();
@@ -1465,13 +1486,13 @@ mod tests {
                 for byte in places {
                     let mut document = open_document(&saved).unwrap();
                     let put = TextPosition { paragraph: at, byte };
-                    let result = document.insert_cross_reference(put, 0, 1, &table.target, "N");
+                    let result = document.insert_cross_reference(put, 0, 1, &table.target, "N", false);
                     assert_eq!(result, Ok(TextPosition { paragraph: at, byte: byte + 1 }), "{label} {text:?} at {byte}");
                     let wanted = format!("{}N{}", &text[..byte], &text[byte..]);
                     let reopened = open_document(&document.encode(format).unwrap()).unwrap();
                     for read in [&document, &reopened] {
                         assert_eq!(read.paragraph_text(at).unwrap(), wanted, "{label} at {byte}");
-                        let new = ModifyData::CrossReference { kind: 0, content: 1, target: table.target.clone(), shown: "N".into() };
+                        let new = ModifyData::CrossReference { kind: 0, content: 1, target: table.target.clone(), shown: "N".into(), link: false };
                         assert!((0..32).any(|control| read.modify_data(at, control).as_ref() == Some(&new)), "{label} {text:?} at {byte}");
                         // The fields that were there hold what they held, one byte on when after it.
                         for (was, data) in &fields {
@@ -1495,7 +1516,7 @@ mod tests {
         let middle = TextPosition { paragraph: at, byte: "AD [표 1 표글".len() };
         let found = document.modify_target(middle).unwrap();
         let Some(ModifyData::CrossReference { kind, target, .. }) = document.modify_data(at, found.control) else { panic!() };
-        let longer = ModifyData::CrossReference { kind, content: 0, target, shown: "12".into() };
+        let longer = ModifyData::CrossReference { kind, content: 0, target, shown: "12".into(), link: false };
         assert!(document.set_modify_data(at, found.control, &longer).unwrap());
         assert_eq!(document.paragraph_text(at).unwrap(), "AD [표 1 표글123]");
         let reopened = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
@@ -1510,6 +1531,57 @@ mod tests {
         // What Hangul stored is what Jueony works out, so opening changes nothing.
         for bytes in [ADJACENT_HWP, ADJACENT_HWPX] {
             assert!(!open_document(bytes).unwrap().cross_references_are_stale());
+        }
+    }
+
+    fn section_xml(bytes: &[u8]) -> String {
+        ::rhwp::parser::hwpx::reader::HwpxReader::open(bytes).unwrap().read_file("Contents/section0.xml").unwrap()
+    }
+
+    /// 하이퍼링크로 연결 (Hangul 2024, 12-17: `InsertCrossReference` with `?갈피1;6;1;1;0;` saved
+    /// that command, `RefHyperLink` true and `RefOpenType` HWPHYPERLINK_JUMP_CURRENTTAB): the
+    /// reference keeps it through both formats and 고치기, and leads to its target.
+    #[test]
+    fn a_reference_linked_to_its_target_is_written_as_hangul_writes_it_and_leads_there() {
+        for (label, bytes) in [("hwp", HWP), ("hwpx", HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            let at = find(&document, "참조책갈피 ");
+            let put = TextPosition { paragraph: at, byte: 0 };
+            assert_eq!(document.insert_cross_reference(put, 6, 1, "갈피1", "갈피1", true), Ok(TextPosition { paragraph: at, byte: 7 }), "{label}");
+            let mark = document.cross_reference_targets().into_iter().find(|item| item.kind == 6 && item.target == "갈피1").unwrap().at;
+            assert_eq!(document.linked_cross_reference_at(TextPosition { paragraph: at, byte: 3 }), Some((0..7, Some(mark))), "{label}");
+            // Hangul's own reference in the paragraph has no link.
+            let plain = "갈피1참조책갈피 ".len();
+            assert_eq!(document.linked_cross_reference_at(TextPosition { paragraph: at, byte: plain }), None, "{label}");
+            let found = document.modify_target(TextPosition { paragraph: at, byte: 0 }).unwrap();
+            let linked = ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into(), link: true };
+            // Saved in every format the document can be saved in (Hangul's HWPX goes back to HWPX).
+            let formats: Vec<DocumentFormat> = [DocumentFormat::Hwp, DocumentFormat::Hwpx].into_iter().filter(|format| document.encode(*format).is_ok()).collect();
+            assert!(formats.contains(&DocumentFormat::Hwpx) || label == "hwp", "{label}");
+            for format in formats.iter().copied() {
+                let again = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(again.modify_data(at, found.control), Some(linked.clone()), "{label} {format:?}");
+            }
+            // HWP keeps the command alone; HWPX names it in its parameters as Hangul does.
+            if formats.contains(&DocumentFormat::Hwpx) {
+                let xml = section_xml(&document.encode(DocumentFormat::Hwpx).unwrap());
+                assert!(xml.contains(r#"<hp:stringParam name="Command">?갈피1;6;1;1;0;</hp:stringParam>"#), "{label}");
+                assert!(xml.contains(r#"<hp:booleanParam name="RefHyperLink">true</hp:booleanParam>"#), "{label}");
+            }
+            // 고치기 takes the link away and keeps the rest of the command.
+            let unlinked = ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into(), link: false };
+            assert_eq!(document.set_modify_data(at, found.control, &unlinked), Ok(true), "{label}");
+            assert_eq!(document.modify_data(at, found.control), Some(unlinked.clone()), "{label}");
+            assert_eq!(document.linked_cross_reference_at(TextPosition { paragraph: at, byte: 3 }), None, "{label}");
+            for format in formats.iter().copied() {
+                let again = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(again.modify_data(at, found.control), Some(unlinked.clone()), "{label} {format:?}");
+            }
+            if formats.contains(&DocumentFormat::Hwpx) {
+                let xml = section_xml(&document.encode(DocumentFormat::Hwpx).unwrap());
+                assert!(xml.contains(r#"<hp:stringParam name="Command">?갈피1;6;1;0;0;</hp:stringParam>"#), "{label}");
+                assert!(!xml.contains(r#"<hp:booleanParam name="RefHyperLink">true</hp:booleanParam>"#), "{label}");
+            }
         }
     }
 }

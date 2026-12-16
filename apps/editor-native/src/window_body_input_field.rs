@@ -1129,10 +1129,10 @@ impl WindowState {
                 let existing = self.preview.borrow().mail_merge_fields();
                 crate::mail_merge_dialog::edit_field_name(hwnd, existing, name).map(|name| Data::MailMerge { name: name.trim().to_owned() })
             }
-            Data::CrossReference { kind, content, target, .. } => {
+            Data::CrossReference { kind, content, target, link, .. } => {
                 let targets = self.preview.borrow().reference_targets();
-                crate::cross_reference_dialog::edit_reference(hwnd, targets, *kind, *content, target)
-                    .map(|edit| Data::CrossReference { kind: edit.kind, content: edit.content, target: edit.target, shown: edit.shown })
+                crate::cross_reference_dialog::edit_reference(hwnd, targets, *kind, *content, target, *link)
+                    .map(|edit| Data::CrossReference { kind: edit.kind, content: edit.content, target: edit.target, shown: edit.shown, link: edit.link })
             }
             // 책갈피 이름 바꾸기 (Hangul 2024, 12-15), for a 책갈피 and a 블록 책갈피 alike.
             Data::Bookmark { name, others } => crate::bookmark_dialog::rename(hwnd, name, others.clone())
@@ -1987,7 +1987,11 @@ impl WindowState {
                 return self.set_notice(hwnd, message);
             }
         }
-        let result = self.preview.borrow_mut().insert_hyperlink(&choice.display, &choice.address);
+        let result = if choice.ahead {
+            self.preview.borrow_mut().insert_hyperlink_ahead(&choice.display, &choice.address)
+        } else {
+            self.preview.borrow_mut().insert_hyperlink(&choice.display, &choice.address)
+        };
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

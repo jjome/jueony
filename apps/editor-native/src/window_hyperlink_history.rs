@@ -238,7 +238,8 @@ impl WindowState {
 
     /// Ctrl+클릭 on a link at page point (`x`, `y`): web and mail addresses open outside; a
     /// bookmark here or in another HWP document is gone to and the visit kept for 하이퍼링크
-    /// 이전·다음. False when no link is there.
+    /// 이전·다음. A 상호 참조 made with 하이퍼링크로 연결 goes to its target the same way. False
+    /// when no link is there.
     pub(super) fn follow_hyperlink(&self, hwnd: HWND, x: f64, y: f64) -> bool {
         self.note_front_link_document();
         let visited = self.preview.try_borrow_mut().ok().and_then(|mut preview| {
@@ -246,7 +247,7 @@ impl WindowState {
             let path = preview.file_path().map(Path::to_path_buf);
             preview.visit_hyperlink_from_at(x, y).map(|(uri, position)| (uri, LinkPlace { document, path, position }))
         });
-        let Some((uri, from)) = visited else { return false };
+        let Some((uri, from)) = visited else { return self.follow_cross_reference(hwnd, x, y) };
         let target_type = self.preview.borrow().link_target_type_at(from.position);
         let folder = from.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
         match link_target(&uri, folder.as_deref()) {
@@ -259,6 +260,31 @@ impl WindowState {
             LinkTarget::Document { path, bookmark } => self.follow_into(hwnd, from, Some(path), bookmark, target_type),
             LinkTarget::Other => self.set_notice(hwnd, unfollowed_link_notice(&uri)),
         }
+        invalidate(hwnd);
+        true
+    }
+
+    /// Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조: the caret goes to its target, kept for 하이퍼링크
+    /// 이전·다음 like a link's visit. False when no such reference is there.
+    fn follow_cross_reference(&self, hwnd: HWND, x: f64, y: f64) -> bool {
+        let found = self.preview.try_borrow().ok().and_then(|preview| {
+            let document = preview.document_version().document;
+            let path = preview.file_path().map(Path::to_path_buf);
+            preview.linked_cross_reference_from_at(x, y).map(|(position, to)| (LinkPlace { document, path, position }, to))
+        });
+        let Some((from, to)) = found else { return false };
+        let Some(position) = to else {
+            self.set_notice(hwnd, "참조 대상을 찾을 수 없습니다.");
+            return true;
+        };
+        if !self.move_to_link_place(hwnd, position) {
+            self.set_notice(hwnd, "참조 대상으로 캐럿을 옮길 수 없습니다.");
+            return true;
+        }
+        self.note_front_link_document();
+        let to = LinkPlace { document: from.document, path: from.path.clone(), position };
+        LINK_HISTORY.with_borrow_mut(|history| history.record(from, to));
+        self.refresh_chrome();
         invalidate(hwnd);
         true
     }

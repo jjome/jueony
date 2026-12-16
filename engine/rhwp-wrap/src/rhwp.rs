@@ -1382,6 +1382,24 @@ impl EngineDocument {
         Ok(Some(position))
     }
 
+    /// The body text at page point (`x`, `y`), wherever the caret may stand or not: a
+    /// paragraph holding 상호 참조 takes no click caret, yet Ctrl+클릭 follows its links.
+    pub(super) fn body_text_at_point(&self, page_index: u32, x: f64, y: f64) -> Option<TextPosition> {
+        if page_index >= self.core.page_count() || !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 {
+            return None;
+        }
+        let layers = self.core.build_page_layer_tree(page_index).ok()?;
+        if x >= layers.page_width || y >= layers.page_height || exclude_nonbody_hit(&layers.root, x, y, false) {
+            return None;
+        }
+        let response = self.core.hit_test_native(page_index, x, y).ok()?;
+        let hit = parse_body_hit(&response, page_index).ok()??;
+        let paragraph = body_paragraph(&self.core, hit.paragraph)?;
+        let scalar = char_overlap::text_scalar(paragraph, hit.scalar).min(paragraph.text.chars().count());
+        let byte = paragraph.text.char_indices().map(|(byte, _)| byte).chain(std::iter::once(paragraph.text.len())).nth(scalar)?;
+        Some(TextPosition { paragraph: hit.paragraph, byte })
+    }
+
     pub(super) fn export_pdf(&self, range: PageRange) -> Result<Vec<u8>, PdfExportError> {
         if range.0.is_empty() || range.0.end > self.core.page_count() {
             return Err(PdfExportError::InvalidPageRange);

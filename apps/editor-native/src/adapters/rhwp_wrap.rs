@@ -5267,6 +5267,33 @@ mod tests {
         version
     }
 
+    /// 다단 설정 나누기 like Hangul 2024 (12-16): five lines in one column, ten in two columns,
+    /// then one column again. The two-column zone shares its lines 5+5 because another zone
+    /// follows on the page, and each zone starts 1134 HWPUNIT under the bottom of the lowest line
+    /// before it (the 10 pt line box is 1000 high, so baselines 2134 HWPUNIT = 28.45 px apart).
+    #[test]
+    fn column_zones_share_out_their_lines_and_start_under_the_zone_before_like_hangul() {
+        let mut editor = crate::open();
+        let mut lines: Vec<String> = (1..=16).map(|line| format!("Line {line}")).collect();
+        lines[4] = "Line 5Line 6".to_owned();
+        lines.remove(5);
+        lines[13] = "Line 15Line 16".to_owned();
+        lines.remove(14);
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let typed = typed_lines(&mut editor, &lines);
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        let one = editor.insert_multi_column_break(typed, at(13, "Line 15".len()), 1, PageLength(0)).unwrap().version;
+        let zones = editor.insert_multi_column_break(one, at(4, "Line 5".len()), 2, PageLength(0)).unwrap().version;
+        let page = &editor.page_layout(zones, 0..1).unwrap().pages[0];
+        let run = |line: u32| page.text.iter().find(|run| run.text.trim() == format!("Line {line}"))
+            .unwrap_or_else(|| panic!("Line {line}: {:?}", page.text.iter().map(|run| &run.text).collect::<Vec<_>>()));
+        assert!((run(6).bounds.y - run(11).bounds.y).abs() < 0.5 && run(11).bounds.x > run(6).bounds.x + 100.0, "5+5");
+        assert!((run(10).bounds.y - run(15).bounds.y).abs() < 0.5, "5+5");
+        let gap = 2134.0 / 75.0;
+        assert!((run(6).baseline_y - run(5).baseline_y - gap).abs() < 1.0, "zone 2 under zone 1");
+        assert!((run(16).baseline_y - run(10).baseline_y - gap).abs() < 1.0, "zone 3 under zone 2");
+    }
+
     /// 선 그리기 문자 over "앞", a box and "뒤" makes the table in "앞"'s place and leaves "뒤"
     /// (Hangul 2024, 12-16), and a table running over two pages converts both ways.
     #[test]

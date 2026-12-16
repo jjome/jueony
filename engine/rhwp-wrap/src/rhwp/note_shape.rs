@@ -1045,8 +1045,9 @@ mod tests {
         }
         // 오른쪽 단 아래 set on the 각 단 아래 file breaks the columns again: both notes go under
         // the right column where Hangul draws them and only that column is shortened (33 lines
-        // as in Hangul). The engine's own gap between the zones is wider than Hangul's 500
-        // HWPUNIT, so its left column holds 35 lines where Hangul's holds 36.
+        // as in Hangul). The zones now start 1134 HWPUNIT apart as in Hangul (12-16), but the fit on
+        // the file's stored lines keeps its 4 px drift margin, so the left column still holds 35
+        // lines where Hangul's holds 36 (3 px to spare).
         let mut document = open_document(files[0].0).unwrap();
         let mut shape = document.note_shape(0, false).unwrap();
         shape.placement = 2;

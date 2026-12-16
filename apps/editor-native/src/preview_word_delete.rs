@@ -64,7 +64,7 @@ impl Preview {
     }
 }
 
-fn word_range(text: &str, byte: usize, direction: Direction) -> Option<Range<usize>> {
+pub(super) fn word_range(text: &str, byte: usize, direction: Direction) -> Option<Range<usize>> {
     let range = match direction {
         Direction::Left => {
             let prefix = text.get(..byte)?;
@@ -211,7 +211,11 @@ impl Preview {
             }
             return;
         }
-        if self.delete_body_selection() {
+        if self.delete_body_selection() || self.delete_cell_span() {
+            return;
+        }
+        // Ctrl+BackSpace at a cell paragraph's start joins it to the one before (12-16).
+        if direction == Direction::Left && self.join_cell_paragraph_backward() {
             return;
         }
         let Ok(snapshot) = self.text_snapshot() else { return };

@@ -3371,6 +3371,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.type_cell_text(doc, request)
     }
 
+    pub(crate) fn split_cell_paragraph(&mut self, version: DocumentVersion, at: CellTextPosition) -> Result<CellEditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.split_cell_paragraph(doc, version, at)
+    }
+
+    pub(crate) fn replace_cell_span(
+        &mut self, version: DocumentVersion, start: CellTextPosition, end: CellTextPosition, replacement: &str,
+    ) -> Result<CellEditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_span(doc, version, start, end, replacement)
+    }
+
     pub(crate) fn replace_cell_text_with_recording<P>(
         &mut self, request: ReplaceCellText<'_>, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {

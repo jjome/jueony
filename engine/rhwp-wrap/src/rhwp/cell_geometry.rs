@@ -43,14 +43,22 @@ impl EngineDocument {
             return Ok(None);
         }
         let address = region_address(region);
-        let cell = match ordinary_cell_paragraph(&self.core, address) {
-            Ok(cell) => cell,
-            Err(CellGeometryError::UnsupportedContent) => return Ok(None),
-            Err(error) => return Err(error),
-        };
+        if let Err(error) = ordinary_cell_paragraph(&self.core, address) {
+            return match error {
+                CellGeometryError::UnsupportedContent => Ok(None),
+                error => Err(error),
+            };
+        }
         let unavailable = CellGeometryError::GeometryUnavailable;
         let encoded = self.core.hit_test_native(page_index, x, y).map_err(|_| unavailable)?;
         let Some(hit) = parse_direct_cell_hit(&encoded) else { return Ok(None) };
+        // The hit names the paragraph of the cell it landed in.
+        let address = CellParagraph { paragraph: hit.paragraph, ..address };
+        let cell = match ordinary_cell_paragraph(&self.core, address) {
+            Ok(cell) => cell,
+            Err(CellGeometryError::UnsupportedContent | CellGeometryError::ParagraphNotFound) => return Ok(None),
+            Err(error) => return Err(error),
+        };
         if hit.anchor != address.table.anchor || hit.control != address.table.control || hit.cell != cell.index
             || hit.paragraph != address.paragraph || hit.caret.page_index != page_index
             || !caret_in_region(hit.caret, region.bounds)
@@ -102,9 +110,10 @@ fn ordinary_cell_paragraph(core: &DocumentCore, target: CellParagraph) -> Result
         EditDocumentError::ParagraphNotFound => missing,
         _ => unsupported,
     })?;
-    if resolved.cell.paragraphs.len() != 1 || !supports_cell_source(resolved.cell)
-        || !(supports_cell_paragraph_source(resolved.paragraph) || supports_ruby_cell_paragraph(resolved.paragraph))
-    {
+    // A cell of several paragraphs takes the caret in each, as in Hangul (12-16), when every one
+    // of them is text; a cell that also holds a table or other object keeps its block selection.
+    let text_paragraph = |paragraph| supports_cell_paragraph_source(paragraph) || supports_ruby_cell_paragraph(paragraph);
+    if !supports_cell_source(resolved.cell) || !resolved.cell.paragraphs.iter().all(text_paragraph) {
         return Err(unsupported);
     }
     Ok(resolved)
@@ -189,7 +198,7 @@ mod tests {
     use crate::{new_document, open_document, DocumentFormat, NewDocument, PageRange};
 
     #[test]
-    fn merged_protected_and_multistory_cells_do_not_expose_text_geometry() {
+    fn merged_and_protected_cells_do_not_expose_text_geometry() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         document.inner.core.create_table_native(0, 0, 0, 3, 3).unwrap();
@@ -207,7 +216,12 @@ mod tests {
             let before = opened.encode(format).unwrap();
             let table = opened.tables_in_paragraph(anchor).unwrap()[0];
             let page = &opened.layout(PageRange(0..1)).unwrap().pages[0];
-            for (row, column) in [(0, 0), (0, 1), (0, 2), (1, 1)] {
+            // The cell of two text paragraphs takes the caret in each since 12-16, as in Hangul.
+            for paragraph in [0, 1] {
+                let two = CellParagraph { table, row: 1, column: 1, paragraph };
+                assert!(opened.cell_caret_rect(CellTextPosition { paragraph: two, byte: 0 }).is_ok(), "{format:?}");
+            }
+            for (row, column) in [(0, 0), (0, 1), (0, 2)] {
                 let paragraph = CellParagraph { table, row, column, paragraph: 0 };
                 assert_eq!(opened.cell_caret_rect(CellTextPosition { paragraph, byte: 0 }),
                     Err(CellGeometryError::UnsupportedContent));

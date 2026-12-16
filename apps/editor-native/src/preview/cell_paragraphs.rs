@@ -1,0 +1,491 @@
+//! The caret in a table cell that holds more than one paragraph, as Hangul 2024 moves and edits it
+//! (measured 12-16 in a private Hangul with GetPos after each action): → at a paragraph's end and
+//! Ctrl+→ go to the next paragraph's start, ← and Ctrl+← back to the previous one's end, and → at
+//! the cell's end goes on to the next cell; ↑/↓ go through the cell's lines, Shift+↑/↓ select
+//! across its paragraphs and stop at its first or last line; Enter splits the paragraph, BackSpace
+//! at its start, Delete at its end and a block across paragraphs join them.
+
+use super::*;
+
+/// A block across the paragraphs of the focused cell: where it began, and the caret it was made
+/// with. It ends as soon as the caret is put anywhere else.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct CellSpan {
+    version: DocumentVersion,
+    anchor: CellTextPosition,
+    caret: CellTextPosition,
+}
+
+fn ordered(left: CellTextPosition, right: CellTextPosition) -> (CellTextPosition, CellTextPosition) {
+    if (left.paragraph.paragraph, left.byte) <= (right.paragraph.paragraph, right.byte) { (left, right) } else { (right, left) }
+}
+
+fn same_cell(left: CellParagraph, right: CellParagraph) -> bool {
+    left.table == right.table && left.row == right.row && left.column == right.column
+}
+
+impl Preview {
+    fn cell_span_anchor(&self) -> Option<CellTextPosition> {
+        let span = self.cell_span?;
+        let focus = self.cell_focus?;
+        (span.version == self.version && focus.caret == span.caret && focus.anchor.is_none()).then_some(span.anchor)
+    }
+
+    /// The ordered ends of a block that crosses the paragraphs of the focused cell.
+    pub(crate) fn cell_span(&self) -> Option<(CellTextPosition, CellTextPosition)> {
+        let anchor = self.cell_span_anchor()?;
+        Some(ordered(anchor, self.cell_focus?.caret))
+    }
+
+    /// Puts the cell caret at `caret` with a block from `anchor` in the same cell.
+    pub(super) fn set_cell_span(&mut self, caret: CellTextPosition, anchor: CellTextPosition) -> Option<()> {
+        if anchor.paragraph == caret.paragraph || !same_cell(anchor.paragraph, caret.paragraph) {
+            self.set_cell_selection(caret, anchor.byte)?;
+            return Some(());
+        }
+        self.editor.cell_paragraph(self.version, anchor.paragraph).ok()
+            .filter(|text| text.is_char_boundary(anchor.byte))?;
+        self.set_cell_selection(caret, caret.byte)?;
+        self.cell_span = Some(CellSpan { version: self.version, anchor, caret });
+        Some(())
+    }
+
+    /// Where a block starts: the span's anchor, the same-paragraph anchor, or the caret.
+    fn cell_block_anchor(&self) -> Option<CellTextPosition> {
+        let focus = self.cell_focus?;
+        Some(self.cell_span_anchor().unwrap_or(CellTextPosition { byte: focus.anchor.unwrap_or(focus.caret.byte), ..focus.caret }))
+    }
+
+    /// The paragraph before or after `at` in its cell, when it takes the caret.
+    fn neighbouring_cell_paragraph(&self, at: CellParagraph, forward: bool) -> Option<(CellParagraph, usize)> {
+        let index = if forward { at.paragraph.checked_add(1)? } else { at.paragraph.checked_sub(1)? };
+        let paragraph = CellParagraph { paragraph: index, ..at };
+        let length = self.editor.cell_paragraph(self.version, paragraph).ok()?.len();
+        self.editor.cell_caret_rect(self.version, CellTextPosition { paragraph, byte: 0 }).ok()?;
+        Some((paragraph, length))
+    }
+
+    /// The first or last caret position of the next or previous cell on the page, for → at a
+    /// cell's end and ← at its start.
+    fn neighbouring_cell_edge(&self, from: CellParagraph, forward: bool) -> Option<CellTextPosition> {
+        let page = self.page.as_ref()?;
+        let current = (from.row, from.column);
+        let cells = page.table_cells.iter().filter(|cell| cell.table == from.table);
+        let target = if forward {
+            cells.filter(|cell| (cell.row, cell.column) > current).min_by_key(|cell| (cell.row, cell.column))
+        } else {
+            cells.filter(|cell| (cell.row, cell.column) < current).max_by_key(|cell| (cell.row, cell.column))
+        }?;
+        let first = CellParagraph { row: target.row, column: target.column, paragraph: 0, ..from };
+        let caret = if forward {
+            CellTextPosition { paragraph: first, byte: 0 }
+        } else {
+            let last = (0..4096).map(|paragraph| CellParagraph { paragraph, ..first })
+                .take_while(|paragraph| self.editor.cell_paragraph(self.version, *paragraph).is_ok()).last()?;
+            CellTextPosition { paragraph: last, byte: self.editor.cell_paragraph(self.version, last).ok()?.len() }
+        };
+        self.editor.cell_caret_rect(self.version, caret).is_ok_and(|rect| rect.page_index == page.index).then_some(caret)
+    }
+
+    /// ←/→ (and with Shift) where the cell's paragraphs matter: over a block across paragraphs, at a
+    /// paragraph's edge, and at the cell's edge. False leaves the key to the one-paragraph move.
+    pub(super) fn move_cell_across_paragraphs(&mut self, direction: Direction, extend: bool) -> bool {
+        let Some(focus) = self.cell_focus else { return false };
+        let forward = direction == Direction::Right;
+        let span = self.cell_span();
+        if let Some((start, end)) = span.filter(|_| !extend) {
+            let at = if forward { end } else { start };
+            return self.set_cell_selection(at, at.byte).is_some();
+        }
+        let caret = focus.caret;
+        let Ok(text) = self.editor.cell_paragraph(self.version, caret.paragraph) else { return false };
+        let at_edge = if forward { caret.byte == text.len() } else { caret.byte == 0 };
+        let Some(anchor) = self.cell_block_anchor() else { return false };
+        if !at_edge {
+            if span.is_none() {
+                return false;
+            }
+            // Shift+←/→ inside a paragraph keeps the block's anchor in the other paragraph.
+            let byte = if forward {
+                text[caret.byte..].chars().next().map_or(caret.byte, |next| caret.byte + next.len_utf8())
+            } else {
+                text[..caret.byte].char_indices().next_back().map_or(caret.byte, |(byte, _)| byte)
+            };
+            return self.set_cell_span(CellTextPosition { byte, ..caret }, anchor).is_some();
+        }
+        if !extend && focus.anchor.is_some() {
+            return false;
+        }
+        let target = match self.neighbouring_cell_paragraph(caret.paragraph, forward) {
+            Some((paragraph, length)) => CellTextPosition { paragraph, byte: if forward { 0 } else { length } },
+            // A block stops at the cell's edge; the caret goes on to the next or previous cell.
+            None if extend => return span.is_some(),
+            None => match self.neighbouring_cell_edge(caret.paragraph, forward) {
+                Some(target) => target,
+                None => return false,
+            },
+        };
+        let moved = if extend { self.set_cell_span(target, anchor) } else { self.set_cell_selection(target, target.byte).map(|_| ()) };
+        moved.is_some()
+    }
+
+    /// The caret position on the line above or below the cell caret, in the same cell.
+    pub(super) fn cell_line_neighbour(&self, from: CellTextPosition, down: bool) -> Option<CellTextPosition> {
+        let rect = self.editor.cell_caret_rect(self.version, from).ok()?;
+        let page = self.page.as_ref()?;
+        let bounds = page.table_cells.iter().find(|region| {
+            region.table == from.paragraph.table && region.row == from.paragraph.row && region.column == from.paragraph.column
+        })?.bounds;
+        let height = if rect.height.is_finite() && rect.height > 0.0 { rect.height } else { 10.0 };
+        // Half-line steps cross wider line and paragraph spacing too.
+        for step in 1..=8 {
+            let offset = height * (0.5 + f64::from(step) * 0.5);
+            let y = if down { rect.y + offset } else { rect.y + height - offset };
+            if y <= bounds.y || y >= bounds.y + bounds.height {
+                break;
+            }
+            let found = self.cell_hit(rect.x, y).filter(|next| {
+                same_cell(next.paragraph, from.paragraph)
+                    && self.editor.cell_caret_rect(self.version, *next).is_ok_and(|line| (line.y - rect.y).abs() > height / 2.0)
+            });
+            if let Some(found) = found {
+                // A probe in the gap between paragraphs finds the right line but not the right
+                // column; ask again through the middle of that line, as the body move does.
+                let line = self.editor.cell_caret_rect(self.version, found).ok()?;
+                let settled = self.cell_hit(rect.x, line.y + line.height / 2.0)
+                    .filter(|settled| settled.paragraph == found.paragraph);
+                return Some(settled.unwrap_or(found));
+            }
+        }
+        None
+    }
+
+    /// Shift+↑/↓ in a cell: the block runs on to the line above or below, across the cell's
+    /// paragraphs; at its first or last line the caret stays, as in Hangul.
+    pub(crate) fn extend_cell_vertical(&mut self, down: bool) -> Option<BodyCaretRect> {
+        let focus = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none())?;
+        let anchor = self.cell_block_anchor()?;
+        if let Some(next) = self.cell_line_neighbour(focus.caret, down) {
+            self.set_cell_span(next, anchor)?;
+        }
+        let caret = self.cell_focus?.caret;
+        let rect = self.editor.cell_caret_rect(self.version, caret).ok()?;
+        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+    }
+
+    /// Home/End (and with Shift) in a cell: the start or end of the caret's line.
+    pub(crate) fn move_cell_line_edge(&mut self, end: bool, extend: bool) -> bool {
+        let Some(focus) = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none()) else { return false };
+        let Some(anchor) = self.cell_block_anchor() else { return false };
+        let caret = focus.caret;
+        let target = (|| {
+            let rect = self.editor.cell_caret_rect(self.version, caret).ok()?;
+            let page = self.page.as_ref()?;
+            let bounds = page.table_cells.iter().find(|region| {
+                region.table == caret.paragraph.table && region.row == caret.paragraph.row && region.column == caret.paragraph.column
+            })?.bounds;
+            let x = if end { bounds.x + bounds.width - 0.5 } else { bounds.x + 0.5 };
+            self.cell_hit(x, rect.y + rect.height / 2.0).filter(|hit| hit.paragraph == caret.paragraph)
+        })().or_else(|| {
+            let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
+            Some(CellTextPosition { byte: if end { text.len() } else { 0 }, ..caret })
+        });
+        let Some(target) = target else { return false };
+        let moved = if extend { self.set_cell_span(target, anchor) } else { self.set_cell_selection(target, target.byte).map(|_| ()) };
+        moved.is_some()
+    }
+
+    /// Ctrl+←/→ (and with Shift) in a cell: a word left or right, and over a paragraph break to the
+    /// next paragraph's start or the previous one's end; at the cell's ends it stays.
+    pub(crate) fn move_cell_word(&mut self, forward: bool, extend: bool) -> Option<BodyCaretRect> {
+        let focus = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none())?;
+        let anchor = self.cell_block_anchor()?;
+        let caret = focus.caret;
+        let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
+        let direction = if forward { Direction::Right } else { Direction::Left };
+        let target = match super::word_delete::word_range(text, caret.byte, direction) {
+            Some(range) => CellTextPosition { byte: if forward { range.end } else { range.start }, ..caret },
+            None => match self.neighbouring_cell_paragraph(caret.paragraph, forward) {
+                Some((paragraph, length)) => CellTextPosition { paragraph, byte: if forward { 0 } else { length } },
+                None => caret,
+            },
+        };
+        if extend {
+            self.set_cell_span(target, anchor)?;
+        } else {
+            self.set_cell_selection(target, target.byte)?;
+        }
+        let rect = self.editor.cell_caret_rect(self.version, target).ok()?;
+        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+    }
+
+    /// Deletes a block across the cell's paragraphs; false when there is none.
+    pub(super) fn delete_cell_span(&mut self) -> bool {
+        let Some((start, end)) = self.cell_span() else { return false };
+        self.cancel_pending_input();
+        let result = self.editor.replace_cell_span(self.version, start, end, "");
+        self.apply_cell_edit(result, None);
+        true
+    }
+
+    /// BackSpace at a cell paragraph's start joins it to the one before; false at the first.
+    pub(super) fn join_cell_paragraph_backward(&mut self) -> bool {
+        let Some(focus) = self.cell_focus.filter(|focus| focus.caret.byte == 0 && focus.anchor.is_none()) else { return false };
+        let Some((previous, length)) = self.neighbouring_cell_paragraph(focus.caret.paragraph, false) else { return false };
+        let result = self.editor.replace_cell_span(self.version, CellTextPosition { paragraph: previous, byte: length }, focus.caret, "");
+        self.apply_cell_edit(result, None);
+        true
+    }
+
+    /// Delete at a cell paragraph's end joins the next one to it; false at the last.
+    pub(super) fn join_cell_paragraph_forward(&mut self) -> bool {
+        let Some(focus) = self.cell_focus.filter(|focus| focus.anchor.is_none() && self.cell_span().is_none()) else { return false };
+        let at_end = self.editor.cell_paragraph(self.version, focus.caret.paragraph).is_ok_and(|text| text.len() == focus.caret.byte);
+        let Some((next, _)) = self.neighbouring_cell_paragraph(focus.caret.paragraph, true).filter(|_| at_end) else { return false };
+        self.cancel_pending_input();
+        let result = self.editor.replace_cell_span(self.version, focus.caret, CellTextPosition { paragraph: next, byte: 0 }, "");
+        self.apply_cell_edit(result, None);
+        true
+    }
+
+    /// Enter in a cell: what is selected goes, then the paragraph splits at the caret and the caret
+    /// goes to the new paragraph's start.
+    pub(super) fn split_focused_cell_paragraph(&mut self) {
+        let Some(focus) = self.cell_focus else { return };
+        let mut version = self.version;
+        let mut caret = focus.caret;
+        let block = self.cell_span().or_else(|| focus.anchor.filter(|anchor| *anchor != caret.byte).map(|anchor| {
+            ordered(CellTextPosition { byte: anchor, ..caret }, caret)
+        }));
+        if let Some((start, end)) = block {
+            match self.editor.replace_cell_span(version, start, end, "") {
+                Ok(receipt) => (version, caret) = (receipt.version, receipt.caret),
+                Err(_) => return self.show_notice("현재 셀의 입력을 적용할 수 없습니다."),
+            }
+        }
+        match self.editor.split_cell_paragraph(version, caret) {
+            Ok(receipt) => self.publish_cell_caret(receipt.version, receipt.caret),
+            Err(_) if version != self.version => self.publish_cell_caret(version, caret),
+            Err(_) => self.show_notice("이 셀에서는 문단을 나눌 수 없습니다."),
+        }
+    }
+
+    /// Typing (or a committed composition) over a block across the cell's paragraphs replaces it.
+    pub(super) fn type_over_cell_span(&mut self, replacement: &str) -> bool {
+        let Some((start, end)) = self.cell_span() else { return false };
+        let result = self.editor.replace_cell_span(self.version, start, end, replacement);
+        self.apply_cell_edit(result, None);
+        true
+    }
+
+    /// The block's text with a line break between paragraphs, for 복사하기 and 오려 두기.
+    pub(super) fn cell_span_text(&self) -> Option<String> {
+        let (start, end) = self.cell_span()?;
+        let mut text = String::new();
+        for index in start.paragraph.paragraph..=end.paragraph.paragraph {
+            let paragraph = CellParagraph { paragraph: index, ..start.paragraph };
+            let source = self.editor.cell_paragraph(self.version, paragraph).ok()?;
+            let from = if index == start.paragraph.paragraph { start.byte } else { 0 };
+            let to = if index == end.paragraph.paragraph { end.byte } else { source.len() };
+            if index != start.paragraph.paragraph {
+                text.push_str("\r\n");
+            }
+            text.push_str(source.get(from..to)?);
+        }
+        Some(text)
+    }
+
+    /// The marks that show a block across the cell's paragraphs.
+    pub(crate) fn cell_span_fragments(&self) -> Vec<jueony_editor_native::CellSearchFragment> {
+        let Some((start, end)) = self.cell_span() else { return Vec::new() };
+        let mut fragments = Vec::new();
+        for index in start.paragraph.paragraph..=end.paragraph.paragraph {
+            let paragraph = CellParagraph { paragraph: index, ..start.paragraph };
+            let Ok(text) = self.editor.cell_paragraph(self.version, paragraph) else { break };
+            let from = if index == start.paragraph.paragraph { start.byte } else { 0 };
+            let to = if index == end.paragraph.paragraph { end.byte } else { text.len() };
+            if from < to {
+                if let Ok(found) = self.editor.cell_search_fragments(
+                    self.version, jueony_editor_native::CellSearchLocation::Direct(paragraph), from..to,
+                ) {
+                    fragments.extend(found);
+                }
+            }
+        }
+        fragments
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 2×2 table after a body paragraph, its first cell typed as in Hangul's measurement:
+    /// 가나다 Enter 라마바사 Enter 아자.
+    fn three_paragraph_cell() -> Preview {
+        let mut preview = Preview::new().unwrap();
+        assert!(preview.insert_character('앞'));
+        assert!(preview.committed_unit(13));
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        for (index, text) in ["가나다", "라마바사", "아자"].into_iter().enumerate() {
+            if index > 0 {
+                assert!(preview.committed_unit(13), "Enter splits the cell paragraph");
+            }
+            for character in text.chars() {
+                assert!(preview.insert_character(character));
+            }
+        }
+        preview
+    }
+
+    fn texts(preview: &Preview) -> Vec<String> {
+        let table = preview.cell_focus.unwrap().caret.paragraph.table;
+        (0..8).map_while(|paragraph| {
+            preview.editor.cell_paragraph(preview.version, CellParagraph { table, row: 0, column: 0, paragraph }).ok().map(str::to_owned)
+        }).collect()
+    }
+
+    fn at(preview: &Preview) -> (u16, u16, usize, usize) {
+        let caret = preview.cell_focus.unwrap().caret;
+        (caret.paragraph.row, caret.paragraph.column, caret.paragraph.paragraph, caret.byte)
+    }
+
+    fn put(preview: &mut Preview, paragraph: usize, byte: usize) {
+        let mut caret = preview.cell_focus.unwrap().caret;
+        caret.paragraph = CellParagraph { row: 0, column: 0, paragraph, ..caret.paragraph };
+        caret.byte = byte;
+        preview.set_cell_selection(caret, byte).unwrap();
+    }
+
+    const KA: usize = "가".len();
+
+    #[test]
+    fn enter_in_a_cell_splits_its_paragraph_and_the_caret_follows_like_hangul() {
+        let mut preview = three_paragraph_cell();
+        assert_eq!(texts(&preview), ["가나다", "라마바사", "아자"]);
+        assert_eq!(at(&preview), (0, 0, 2, 2 * KA));
+        // Enter in the middle of 라마|바사 leaves 라마 / 바사 with the caret at the new start.
+        put(&mut preview, 1, 2 * KA);
+        assert!(preview.committed_unit(13));
+        assert_eq!(texts(&preview), ["가나다", "라마", "바사", "아자"]);
+        assert_eq!(at(&preview), (0, 0, 2, 0));
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), ["가나다", "라마바사", "아자"], "one undo puts it back");
+    }
+
+    #[test]
+    fn arrows_cross_the_paragraphs_of_a_cell_like_hangul() {
+        let mut preview = three_paragraph_cell();
+        // → at 가나다's end goes to 라마바사's start, ← comes back.
+        put(&mut preview, 0, 3 * KA);
+        preview.move_horizontal(Direction::Right, false);
+        assert_eq!(at(&preview), (0, 0, 1, 0));
+        preview.move_horizontal(Direction::Left, false);
+        assert_eq!(at(&preview), (0, 0, 0, 3 * KA));
+        // ← at the cell's start stays; → at its end goes to the next cell's start.
+        put(&mut preview, 0, 0);
+        preview.move_horizontal(Direction::Left, false);
+        assert_eq!(at(&preview), (0, 0, 0, 0));
+        put(&mut preview, 2, 2 * KA);
+        preview.move_horizontal(Direction::Right, false);
+        assert_eq!(at(&preview), (0, 1, 0, 0));
+        // ↓ from 가|나다 goes to 라|마바사 and 아|자, then to the cell below; ↑ comes back.
+        put(&mut preview, 0, KA);
+        assert!(preview.move_vertical_through_table(true).is_some());
+        assert_eq!(at(&preview), (0, 0, 1, KA));
+        assert!(preview.move_vertical_through_table(true).is_some());
+        assert_eq!(at(&preview), (0, 0, 2, KA));
+        assert!(preview.move_vertical_through_table(true).is_some());
+        assert_eq!((at(&preview).0, at(&preview).2), (1, 0));
+        put(&mut preview, 1, KA);
+        assert!(preview.move_vertical_through_table(false).is_some());
+        assert_eq!(at(&preview), (0, 0, 0, KA));
+        // Ctrl+→ from 가|나다 goes to its end, then to 라마바사's start; Ctrl+← goes back.
+        put(&mut preview, 0, KA);
+        assert!(preview.move_cell_word(true, false).is_some());
+        assert_eq!(at(&preview), (0, 0, 0, 3 * KA));
+        assert!(preview.move_cell_word(true, false).is_some());
+        assert_eq!(at(&preview), (0, 0, 1, 0));
+        assert!(preview.move_cell_word(false, false).is_some());
+        assert_eq!(at(&preview), (0, 0, 0, 3 * KA));
+        // At the cell's last character Ctrl+→ stays.
+        put(&mut preview, 2, 2 * KA);
+        assert!(preview.move_cell_word(true, false).is_some());
+        assert_eq!(at(&preview), (0, 0, 2, 2 * KA));
+        // Home and End go to the line's ends.
+        put(&mut preview, 1, 2 * KA);
+        assert!(preview.move_cell_line_edge(false, false));
+        assert_eq!(at(&preview), (0, 0, 1, 0));
+        assert!(preview.move_cell_line_edge(true, false));
+        assert_eq!(at(&preview), (0, 0, 1, 4 * KA));
+    }
+
+    #[test]
+    fn backspace_and_delete_join_cell_paragraphs_like_hangul() {
+        let mut preview = three_paragraph_cell();
+        put(&mut preview, 1, 0);
+        assert!(preview.committed_unit(8), "BackSpace at 라마바사's start");
+        assert_eq!(texts(&preview), ["가나다라마바사", "아자"]);
+        assert_eq!(at(&preview), (0, 0, 0, 3 * KA));
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), ["가나다", "라마바사", "아자"]);
+        put(&mut preview, 0, 3 * KA);
+        preview.delete();
+        assert_eq!(texts(&preview), ["가나다라마바사", "아자"], "Delete at 가나다's end");
+        assert_eq!(at(&preview), (0, 0, 0, 3 * KA));
+        // Delete at the cell's last end and BackSpace at its start change nothing.
+        let version = preview.version;
+        put(&mut preview, 1, 2 * KA);
+        preview.delete();
+        put(&mut preview, 0, 0);
+        preview.committed_unit(8);
+        assert_eq!(preview.version, version);
+        // Ctrl+BackSpace at a paragraph's start joins too.
+        put(&mut preview, 1, 0);
+        preview.delete_word(Direction::Left);
+        assert_eq!(texts(&preview), ["가나다라마바사아자"]);
+    }
+
+    #[test]
+    fn a_block_across_cell_paragraphs_is_selected_deleted_and_typed_over_like_hangul() {
+        let mut preview = three_paragraph_cell();
+        // Shift+↓ from 가|나다 selects 나다 / 라, and Shift+→ one more character.
+        put(&mut preview, 0, KA);
+        assert!(preview.extend_cell_vertical(true).is_some());
+        assert_eq!(at(&preview), (0, 0, 1, KA));
+        let start = CellTextPosition { byte: KA, paragraph: CellParagraph { paragraph: 0, ..preview.cell_focus.unwrap().caret.paragraph } };
+        assert_eq!(preview.cell_span().map(|(from, _)| from), Some(start));
+        preview.move_horizontal(Direction::Right, true);
+        assert_eq!(at(&preview), (0, 0, 1, 2 * KA));
+        assert_eq!(preview.cell_span_text().as_deref(), Some("나다\r\n라마"));
+        assert!(!preview.cell_span_fragments().is_empty(), "the block is drawn");
+        // Shift+↓ twice more stops at the cell's last line.
+        assert!(preview.extend_cell_vertical(true).is_some());
+        assert!(preview.extend_cell_vertical(true).is_some());
+        assert_eq!(at(&preview).2, 2);
+        assert!(preview.cell_span().is_some());
+        // Typing over it replaces the whole block in one edit.
+        put(&mut preview, 0, KA);
+        assert!(preview.extend_cell_vertical(true).is_some());
+        assert!(preview.insert_character('X'));
+        assert_eq!(texts(&preview), ["가X마바사", "아자"]);
+        assert_eq!(at(&preview), (0, 0, 0, KA + 1));
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), ["가나다", "라마바사", "아자"]);
+        // Delete takes it away; ← over a block goes to its start.
+        put(&mut preview, 0, KA);
+        assert!(preview.extend_cell_vertical(true).is_some());
+        preview.delete();
+        assert_eq!(texts(&preview), ["가마바사", "아자"]);
+        assert_eq!(at(&preview), (0, 0, 0, KA));
+        put(&mut preview, 0, KA);
+        assert!(preview.move_cell_word(true, true).is_some());
+        assert!(preview.move_cell_word(true, true).is_some());
+        assert_eq!(at(&preview), (0, 0, 1, 0));
+        preview.move_horizontal(Direction::Left, false);
+        assert_eq!(at(&preview), (0, 0, 0, KA));
+        assert!(preview.cell_span().is_none());
+    }
+}
+

@@ -13,6 +13,7 @@ pub use character_conversion::convert_characters;
 mod character_replacement;
 mod bookmarks;
 mod cell_geometry;
+mod cell_paragraphs;
 mod cell_view;
 mod body_paste;
 mod cell_find;

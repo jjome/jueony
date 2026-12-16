@@ -4392,6 +4392,20 @@ impl DocumentEngine for RhwpWrap {
         document.refresh_formulas_reading(engine_cell(input)).map_err(edit_error)
     }
 
+    fn split_cell_paragraph(&self, document: &mut Document, at: CellTextPosition) -> Result<CellTextPosition, DocumentError> {
+        let position = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        let caret = document.split_cell_paragraph(position).map_err(edit_error)?;
+        Ok(CellTextPosition { paragraph: app_cell(caret.paragraph), byte: caret.byte })
+    }
+
+    fn replace_cell_span(
+        &self, document: &mut Document, start: CellTextPosition, end: CellTextPosition, replacement: &str,
+    ) -> Result<CellTextPosition, DocumentError> {
+        let position = |at: CellTextPosition| rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        let edit = document.replace_cell_span(position(start), position(end), replacement).map_err(edit_error)?;
+        Ok(CellTextPosition { paragraph: app_cell(edit.caret.paragraph), byte: edit.caret.byte })
+    }
+
     fn encode(&self, document: &Document, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         let format = match format {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,

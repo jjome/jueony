@@ -3768,6 +3768,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.type_cell_text(request)
     }
 
+    /// Enter in a table cell: splits the caret's paragraph (Hangul 2024, 12-16).
+    pub fn split_cell_paragraph(&mut self, version: DocumentVersion, at: CellTextPosition) -> Result<CellEditReceipt, DocumentError> {
+        self.host.split_cell_paragraph(version, at)
+    }
+
+    /// Replaces a block that crosses the paragraphs of one table cell, joining them.
+    pub fn replace_cell_span(
+        &mut self, version: DocumentVersion, start: CellTextPosition, end: CellTextPosition, replacement: &str,
+    ) -> Result<CellEditReceipt, DocumentError> {
+        self.host.replace_cell_span(version, start, end, replacement)
+    }
+
     pub(crate) fn replace_cell_text_with_recording<P>(
         &mut self, request: ReplaceCellText<'_>, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {

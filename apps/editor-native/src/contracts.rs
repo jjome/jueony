@@ -2086,6 +2086,19 @@ pub(crate) trait DocumentEngine {
         Ok(false)
     }
 
+    /// Enter in a cell: splits the caret's paragraph and returns the new paragraph's start.
+    fn split_cell_paragraph(&self, _document: &mut Self::Document, _at: CellTextPosition) -> Result<CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Replaces the ordered text from `start` to `end` of one cell, joining its paragraphs between
+    /// them; returns the caret after the replacement.
+    fn replace_cell_span(
+        &self, _document: &mut Self::Document, _start: CellTextPosition, _end: CellTextPosition, _replacement: &str,
+    ) -> Result<CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn cell_caret_rect(
         &self,
         document: &Self::Document,

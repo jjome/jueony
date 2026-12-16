@@ -3760,6 +3760,39 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(CellEditReceipt { version, caret })
     }
 
+    /// Enter in a cell of text paragraphs: one edit that splits the caret's paragraph.
+    pub(crate) fn split_cell_paragraph(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: CellTextPosition,
+    ) -> Result<CellEditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_optional_change(document, |engine, document| {
+            engine.split_cell_paragraph(document, at).map(|caret| (caret, true))
+        })?;
+        Ok(CellEditReceipt { version, caret })
+    }
+
+    /// BackSpace, Delete or typing over a block that crosses the paragraphs of one cell: one edit
+    /// that joins them, as Hangul's does; the tables that read the cell recalculate in it.
+    pub(crate) fn replace_cell_span(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        start: CellTextPosition, end: CellTextPosition, replacement: &str,
+    ) -> Result<CellEditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if start == end && replacement.is_empty() {
+            return Ok(CellEditReceipt { version, caret: start });
+        }
+        let (version, caret) = self.record_optional_change(document, |engine, document| {
+            let caret = engine.replace_cell_span(document, start, end, replacement)?;
+            let _ = engine.refresh_formulas_reading(document, start.paragraph);
+            Ok((caret, true))
+        })?;
+        Ok(CellEditReceipt { version, caret })
+    }
+
     pub(crate) fn replace_cell_text_with_recording<P>(
         &self, doc: &mut EngineDocument<E>, request: ReplaceCellText<'_>, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {

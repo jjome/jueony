@@ -92,6 +92,7 @@ impl WindowState {
                     })
                 };
                 let body_span = preview.body_span_fragments();
+                let cell_span = preview.cell_span_fragments();
                 let protected_notice = self.document_protection.get().label().map(|label| match preview.notice() {
                     Some(notice) => format!("{label} · {notice}"),
                     None => label.to_owned(),
@@ -147,8 +148,11 @@ impl WindowState {
                     preedit: preedit.as_ref().filter(|_| group_bounds.is_none()),
                     search: if preview.has_body_span() {
                         body_span.as_ref()
-                    } else {
+                    } else if cell_span.is_empty() {
                         preview.cell_search_fragments()
+                    } else {
+                        // A block across the paragraphs of a cell (12-16).
+                        cell_span.as_slice()
                     },
                     cell_block: if picture.is_some() { picture.as_slice() } else if let Some(bounds) = group_bounds.as_ref() { std::slice::from_ref(bounds) } else { cell_block },
                     selected_picture_pair: picture_pair,

@@ -1889,6 +1889,17 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// Takes the 색인 표시 or 숨은 설명 at `object` away as one history entry.
+    pub(crate) fn delete_marked_control(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: crate::BodyObjectAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_marked_control(document, object))
+            .map(|(version, ())| version)
+    }
+
     /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
     pub(crate) fn restyle_hyperlinks(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook,

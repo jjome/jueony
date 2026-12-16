@@ -366,6 +366,26 @@ impl Preview {
         Ok(true)
     }
 
+    /// The 색인 표시 or 숨은 설명 Delete would meet right after the plain body caret (Hangul 2024
+    /// asks "[색인 표시] 를 지울까요?" or "[숨은 설명] 을 지울까요?" first, 12-17).
+    pub(crate) fn marked_control_to_delete(&self) -> Option<jueony_editor_native::ModifyTarget> {
+        use jueony_editor_native::ModifyKind as Kind;
+        if self.selected_bytes().ok().flatten().is_some_and(|bytes| !bytes.is_empty()) {
+            return None;
+        }
+        self.modify_target().filter(|target| target.at == self.caret && matches!(target.kind, Kind::IndexMark | Kind::HiddenComment))
+    }
+
+    /// Takes the 색인 표시 or 숨은 설명 `target` away, its text staying, as one undo step (Delete
+    /// on it, or 숨은 설명 지우기); the caret goes where the control was.
+    pub(crate) fn delete_marked_control(&mut self, target: jueony_editor_native::ModifyTarget) -> Result<(), DocumentError> {
+        let version = self.text_snapshot()?.version;
+        let updated = self.editor.delete_marked_control(version, target.object)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: target.at }));
+        Ok(())
+    }
+
     /// The 덧말 whose 본말 is drawn under the page point (x, y) of the shown page.
     pub(crate) fn ruby_at_point(&self, x: f64, y: f64) -> Option<TextPosition> {
         let page = self.page()?.index;

@@ -1294,6 +1294,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Takes the 색인 표시 or 숨은 설명 at `object` away, the text around it staying (Hangul's
+    /// Delete on it, or 숨은 설명 지우기).
+    fn delete_marked_control(&self, _document: &mut Self::Document, _object: crate::BodyObjectAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피.
     fn cross_reference_targets(&self, _document: &Self::Document) -> Vec<crate::CrossReferenceTarget> {
         Vec::new()

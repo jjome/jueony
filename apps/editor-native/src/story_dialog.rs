@@ -401,7 +401,12 @@ enum TextDialogAction<'a> {
     CellEndnoteSaveAs(&'a dyn Fn(HWND, (usize, usize)) -> String),
     /// 글자 바꾸기 on the box's block from its context menu (머리말/꼬리말 and 글상자 boxes).
     Convertible,
+    /// The 숨은 설명 window's 숨은 설명 지우기 button: it sets the cell and closes the window
+    /// without applying the text; Shift+Esc applies the text, as Hangul's 닫기 does.
+    RemoveComment(&'a Cell<bool>),
 }
+
+pub(crate) const REMOVE_ACTION: u16 = 615;
 
 pub(crate) fn edit_single_line_with_child(
     owner: HWND, title: &str, label: &str, original: &str, child_title: &str,
@@ -436,13 +441,34 @@ pub(crate) fn hidden_comment_label(objects: usize) -> String {
     format!("숨은 설명 내용 (줄마다 한 문단, ↵는 강제 줄 나눔). {kept}")
 }
 
+/// What the 숨은 설명 window ends with.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum HiddenCommentEdit {
+    /// 닫기 (or Shift+Esc): the comment takes this text, a line for each paragraph.
+    Change(String),
+    /// 숨은 설명 지우기: the comment goes, with all it holds.
+    Remove,
+}
+
+/// What the window's outcome means: removal wins over a text that was never applied.
+pub(crate) fn hidden_comment_outcome(text: Option<String>, removed: bool) -> Option<HiddenCommentEdit> {
+    if removed {
+        return Some(HiddenCommentEdit::Remove);
+    }
+    text.map(|text| HiddenCommentEdit::Change(text.replace("\r\n", "\n").replace('\r', "\n")))
+}
+
 /// 고치기 on a 숨은 설명: its text, a line for each of its paragraphs, with the caret before the
-/// first letter. Hangul 2024 opens the 숨은 설명 itself for editing, the caret at its start
-/// (12-14, 12-15); Jueony has no such screen and shows its text here. `objects` is how many
-/// tables and objects the comment holds besides the text.
-pub(crate) fn edit_hidden_comment(owner: HWND, text: &str, objects: usize) -> Result<Option<String>, StoryDialogError> {
-    show_native_text(owner, "숨은 설명 고치기", &hidden_comment_label(objects), &text.replace('\n', "\r\n"), false, Some((0, 0)),
-        SelectionCapture::Off, None, true).map(|(text, _)| text.map(|text| text.replace("\r\n", "\n").replace('\r', "\n")))
+/// first letter. Hangul 2024 opens the 숨은 설명 itself for editing, the caret at its start, with
+/// a 숨은 설명 tab holding 숨은 설명 지우기 and 닫기 (Shift+Esc) (12-14, 12-15, 12-17); Jueony has
+/// no such screen and shows its text here, with the same two commands (닫기 applies the text,
+/// as leaving Hangul's screen keeps what was typed; 취소 or Esc leaves it unchanged). `objects`
+/// is how many tables and objects the comment holds besides the text.
+pub(crate) fn edit_hidden_comment(owner: HWND, text: &str, objects: usize) -> Result<Option<HiddenCommentEdit>, StoryDialogError> {
+    let removed = Cell::new(false);
+    let (text, _) = show_native_text(owner, "숨은 설명", &hidden_comment_label(objects), &text.replace('\n', "\r\n"), false, Some((0, 0)),
+        SelectionCapture::Off, Some(TextDialogAction::RemoveComment(&removed)), true)?;
+    Ok(hidden_comment_outcome(text, removed.get()))
 }
 
 pub(crate) fn edit_body_insert_paragraphs(owner: HWND) -> Result<Option<String>, StoryDialogError> {
@@ -581,6 +607,22 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
         }
         return 1;
+    }
+    if let Some(TextDialogAction::RemoveComment(removed)) = state.and_then(|state| state.action.as_ref()) {
+        if message == WM_COMMAND && word.0 == usize::from(REMOVE_ACTION) {
+            removed.set(true);
+            let _ = unsafe { EndDialog(window, CANCEL as isize) };
+            return 1;
+        }
+        // Shift+Esc is Hangul's 닫기 for the 숨은 설명 screen: it keeps what was typed. Esc
+        // reaches the dialog as IDCANCEL with no control handle.
+        if message == WM_COMMAND && word.0 == usize::from(CANCEL) && data.0 == 0
+            && unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0
+            && let Some(state) = state
+        {
+            if let Err(error) = apply_text(window, state) { fail(window, state, error); }
+            return 1;
+        }
     }
     if message == WM_CLOSE || message == WM_COMMAND && word.0 == usize::from(CANCEL) {
         if let Some(state) = state { remember_selection(window, state); }
@@ -995,6 +1037,19 @@ fn native_template(
             75
         };
         fields.push((CHILD_ACTION, BUTTON, [10, y, 120, 16], WS_TABSTOP.0, title));
+    }
+    let mut height = height;
+    if let Some(TextDialogAction::RemoveComment(_)) = action {
+        // 숨은 설명 지우기 and 닫기 as on Hangul's 숨은 설명 tab, then 취소; the message goes below.
+        for field in fields.iter_mut() {
+            match field.0 {
+                APPLY => field.4 = "닫기",
+                MESSAGE => field.2 = [10, 135, 282, 14],
+                _ => {}
+            }
+        }
+        fields.push((REMOVE_ACTION, BUTTON, [10, 115, 100, 16], WS_TABSTOP.0, "숨은 설명 지우기"));
+        height += 18;
     }
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, height, 0, 0];

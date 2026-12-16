@@ -1874,6 +1874,12 @@ impl Jueony {
         self.host.set_modify_data(version, object, data)
     }
 
+    /// Takes the 색인 표시 or 숨은 설명 at `object` away, its text staying, as one undo step
+    /// (Hangul's Delete on it, or 숨은 설명 지우기).
+    pub fn delete_marked_control(&mut self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_marked_control(version, object)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피, by kind
     /// and then in document order.
     pub fn cross_reference_targets(&self, version: DocumentVersion) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {

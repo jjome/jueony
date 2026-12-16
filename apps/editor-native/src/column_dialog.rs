@@ -1,6 +1,6 @@
 //! Hangul 2024's 단 설정 dialog: the common shapes, 단 종류, 단 개수, 단 방향, 구분선 and
 //! 너비 및 간격, with a preview. 단별 너비 can be typed for two or three columns; the
-//! 적용 범위 and 대화 상자 설정 구성 rows stay greyed.
+//! 적용 범위 row stays greyed; 대화 상자 설정 keeps named sets of the rest (`dialog_presets`).
 
 use std::cell::{Cell, RefCell};
 
@@ -14,6 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use crate::dialog_presets as presets;
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 
 const SET: u16 = IDOK.0 as u16;
@@ -122,6 +123,18 @@ thread_local! {
 
 /// 너비 및 간격 rows: the width and following gap fields of columns 1 to 3.
 const ROWS: [(u16, u16); 3] = [(3351, GAP), (3352, 3353), (3354, 3355)];
+
+/// 대화 상자 설정: the sets are saved under this dialog name.
+const PRESETS: &str = "columns";
+/// What a set keeps, in the order the dialog fills itself: 단 개수 and 간격 before 단 너비 동일하게,
+/// which starts the widths again, and the widths last (적용 범위 belongs to this document).
+pub(crate) const KEPT: [presets::Kept; 18] = [
+    (KIND, "kind.normal"), (KIND + 1, "kind.distributed"), (KIND + 2, "kind.parallel"),
+    (COUNT, "count"), (GAP, "gap"), (SAME_WIDTH, "same_width"),
+    (3351, "width.1"), (3352, "width.2"), (3353, "gap.2"), (3354, "width.3"), (3355, "gap.3"),
+    (DIVIDER, "divider"), (3342, "divider.kind"), (3343, "divider.width"), (3344, "divider.colour"),
+    (DIRECTION, "direction.left"), (DIRECTION + 1, "direction.right"), (DIRECTION + 2, "direction.facing"),
+];
 
 /// Lets the next dialog offer 단별 너비 for the columns `current` measures.
 pub(crate) fn offer_widths(current: Option<Vec<(u32, u32)>>) {
@@ -556,7 +569,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
         }
         fill_rows(window, own.is_none());
-        hd::fill_settings_row(window);
+        presets::attach(window, PRESETS);
         let line = DIVIDER_OFFER.get().flatten();
         if let Some(on) = DIVIDER_OFFER.get().map(|line| line.is_some()) {
             if let Ok(check) = unsafe { GetDlgItem(Some(window), i32::from(DIVIDER)) } {
@@ -596,6 +609,17 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             (SET, 0) => {
                 accept(window, state);
+                1
+            }
+            (presets::COMBO, 1) => {
+                if let Some(values) = presets::chosen(window, PRESETS) {
+                    presets::restore(window, &values, &KEPT, &|_| false);
+                    refresh(window);
+                }
+                1
+            }
+            (presets::CONFIGURE, 0) => {
+                presets::configure(window, PRESETS, &presets::capture(window, &KEPT, &|_| false));
                 1
             }
             (DIVIDER, 0) => {
@@ -661,6 +685,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 #[cfg(test)]
 mod tests {
     use super::{parse_count, parse_gap};
+
+    /// Hangul 2024 offers 대화 상자 설정 구성 in 단 설정 (its help, 12-16).
+    #[test]
+    fn settings_set_the_count_before_the_widths() {
+        use super::{COUNT, CONTROLS, KEPT, SAME_WIDTH};
+        crate::dialog_presets::tests::assert_kept(&KEPT, &CONTROLS);
+        let at = |id: u16| KEPT.iter().position(|(kept, _)| *kept == id).unwrap();
+        assert!(at(COUNT) < at(SAME_WIDTH) && at(SAME_WIDTH) < at(3351), "단 개수, then 단 너비 동일하게 (which starts the widths again), then the widths");
+        assert!(at(super::DIVIDER) < at(3342), "구분선 넣기 opens its rows");
+    }
 
     #[test]
     fn counts_and_gaps_are_what_a_section_can_store() {

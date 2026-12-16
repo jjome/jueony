@@ -255,6 +255,177 @@ pub(crate) fn show_custom(dialog: HWND) {
     }
 }
 
+/// A control whose state a set keeps, and the key it is saved under. Dialogs that hold their
+/// values in their controls (편집 용지, 단 설정, 문단 첫 글자 장식, 표/셀 속성) list theirs in
+/// the order a person would set them, since setting one control can change the next ones.
+pub(crate) type Kept = (u16, &'static str);
+
+/// How a kept control holds its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holds {
+    /// A field: its text.
+    Text,
+    /// A dropdown or list box: the text of its chosen row.
+    Choice,
+    Check,
+    Radio,
+    /// A button the dialog draws as pressed or not (an icon or a 모양 button).
+    Press,
+}
+
+/// What restoring a kept control does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    SetText(String),
+    /// Chooses the row with this text, as a click on it would.
+    Choose(String),
+    /// Ticks or clears a check box or a radio; `notify` tells the dialog as a click would.
+    Tick { on: bool, notify: bool },
+    /// Clicks a button that is not pressed yet.
+    Press,
+}
+
+fn flag(on: bool) -> &'static str {
+    if on { "true" } else { "false" }
+}
+
+/// What a control holding `now` does to show `saved`; `None` when it already does, or when a
+/// hand-edited file holds something the control cannot take.
+pub(crate) fn step(holds: Holds, saved: &str, now: &str) -> Option<Step> {
+    if saved == now {
+        return None;
+    }
+    match holds {
+        Holds::Text => Some(Step::SetText(saved.to_owned())),
+        Holds::Choice => (!saved.is_empty()).then(|| Step::Choose(saved.to_owned())),
+        // A radio that is cleared only follows the one that is ticked in its group.
+        Holds::Check | Holds::Radio => {
+            let on = saved.parse::<bool>().ok()?;
+            Some(Step::Tick { on, notify: on || holds == Holds::Check })
+        }
+        // A pressed button is cleared by pressing another one.
+        Holds::Press => (saved.parse::<bool>().ok()? && now == flag(false)).then_some(Step::Press),
+    }
+}
+
+fn holds(control: HWND) -> Option<Holds> {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetClassNameW, GetWindowLongW};
+    let mut class = [0_u16; 32];
+    let length = unsafe { GetClassNameW(control, &mut class) }.max(0) as usize;
+    let class = String::from_utf16_lossy(&class[..length]).to_ascii_lowercase();
+    match class.as_str() {
+        "edit" => Some(Holds::Text),
+        "combobox" | "listbox" => Some(Holds::Choice),
+        "button" => match unsafe { GetWindowLongW(control, GWL_STYLE) } & 0xF {
+            // BS_CHECKBOX, BS_AUTOCHECKBOX, BS_3STATE, BS_AUTO3STATE
+            0x2 | 0x3 | 0x5 | 0x6 => Some(Holds::Check),
+            // BS_RADIOBUTTON, BS_AUTORADIOBUTTON
+            0x4 | 0x9 => Some(Holds::Radio),
+            // BS_OWNERDRAW, and push buttons the dialog marks pressed (hangul_dialog::set_pressed)
+            0x0 | 0x1 | 0xB => Some(Holds::Press),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_list(control: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    let mut class = [0_u16; 32];
+    let length = unsafe { GetClassNameW(control, &mut class) }.max(0) as usize;
+    String::from_utf16_lossy(&class[..length]).eq_ignore_ascii_case("listbox")
+}
+
+/// The text of a dropdown's or list box's chosen row; empty with none chosen.
+fn chosen_text(control: HWND) -> String {
+    // CB_GETCURSEL, CB_GETLBTEXTLEN, CB_GETLBTEXT; LB_GETCURSEL, LB_GETTEXTLEN, LB_GETTEXT.
+    let (current, length_of, text_of) = if is_list(control) { (0x0188, 0x018A, 0x0189) } else { (0x0147, 0x0149, 0x0148) };
+    let Ok(row) = usize::try_from(unsafe { SendMessageW(control, current, None, None) }.0) else { return String::new() };
+    let Ok(length) = usize::try_from(unsafe { SendMessageW(control, length_of, Some(WPARAM(row)), None) }.0) else { return String::new() };
+    let mut buffer = vec![0_u16; length + 1];
+    unsafe { SendMessageW(control, text_of, Some(WPARAM(row)), Some(LPARAM(buffer.as_mut_ptr() as isize))) };
+    String::from_utf16_lossy(&buffer[..length])
+}
+
+fn now_of(control: HWND, id: u16, holds: Holds, pressed: &dyn Fn(u16) -> bool) -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{BM_GETCHECK, GetWindowTextLengthW};
+    match holds {
+        Holds::Text => {
+            let length = unsafe { GetWindowTextLengthW(control) }.max(0) as usize;
+            let mut buffer = vec![0_u16; length + 1];
+            let read = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
+            String::from_utf16_lossy(&buffer[..read])
+        }
+        Holds::Choice => chosen_text(control),
+        Holds::Check | Holds::Radio => flag(unsafe { SendMessageW(control, BM_GETCHECK, None, None) }.0 == 1).to_owned(),
+        Holds::Press => flag(pressed(id)).to_owned(),
+    }
+}
+
+/// The values of the `kept` controls as the dialog shows them. `pressed` tells whether a button
+/// the dialog draws itself shows pressed.
+pub(crate) fn capture(dialog: HWND, kept: &[Kept], pressed: &dyn Fn(u16) -> bool) -> Values {
+    let mut values = Values::new();
+    for &(id, key) in kept {
+        let Some(control) = item(dialog, id) else { continue };
+        let Some(holds) = holds(control) else { continue };
+        let now = now_of(control, id, holds, pressed);
+        // A dropdown with nothing chosen keeps nothing.
+        if holds != Holds::Choice || !now.is_empty() {
+            put(&mut values, key, now);
+        }
+    }
+    values
+}
+
+/// Shows `values` in the `kept` controls, one at a time in their order, as if a person set each
+/// one: the dialog hears each change (EN_CHANGE, CBN_SELCHANGE, LBN_SELCHANGE, BN_CLICKED) and
+/// updates what depends on it. Greyed controls, and values the controls cannot take, stay as
+/// they are.
+pub(crate) fn restore(dialog: HWND, values: &Values, kept: &[Kept], pressed: &dyn Fn(u16) -> bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::UI::WindowsAndMessaging::BM_SETCHECK;
+    for &(id, key) in kept {
+        let Some(saved) = value(values, key) else { continue };
+        let Some(control) = item(dialog, id) else { continue };
+        let Some(holds) = holds(control) else { continue };
+        if !unsafe { IsWindowEnabled(control) }.as_bool() {
+            continue;
+        }
+        let Some(step) = step(holds, saved, &now_of(control, id, holds, pressed)) else { continue };
+        let notify = |code: u16| unsafe {
+            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(usize::from(id) | (usize::from(code) << 16))), Some(LPARAM(control.0 as isize)))
+        };
+        match step {
+            // SetWindowText sends EN_CHANGE itself.
+            Step::SetText(text) => {
+                let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+                let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
+            }
+            Step::Choose(text) => {
+                // CB_FINDSTRINGEXACT, CB_SETCURSEL; LB_FINDSTRINGEXACT, LB_SETCURSEL.
+                let (find, set) = if is_list(control) { (0x01A2, 0x0186) } else { (0x0158, 0x014E) };
+                let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+                let found = unsafe { SendMessageW(control, find, Some(WPARAM(usize::MAX)), Some(LPARAM(wide.as_ptr() as isize))) }.0;
+                if let Ok(row) = usize::try_from(found) {
+                    unsafe { SendMessageW(control, set, Some(WPARAM(row)), None) };
+                    // CBN_SELCHANGE and LBN_SELCHANGE are both 1.
+                    notify(1);
+                }
+            }
+            Step::Tick { on, notify: tell } => {
+                unsafe { SendMessageW(control, BM_SETCHECK, Some(WPARAM(usize::from(on))), None) };
+                if tell {
+                    notify(0);
+                }
+            }
+            Step::Press => {
+                notify(0);
+            }
+        }
+    }
+}
+
 // Positions follow Hangul 2024's 대화 상자 설정 구성 (543 x 332 with its title bar).
 static LAYOUT: Layout = Layout { width: 541, height: 301, controls: &CONTROLS, decor: &[Decor::Frame([16, 11, 425, 277])] };
 
@@ -543,7 +714,7 @@ unsafe extern "system" fn name_proc(window: HWND, message: u32, word: WPARAM, pa
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn preset(name: &str, values: &[(&str, &str)]) -> Preset {
@@ -614,6 +785,112 @@ mod tests {
         assert_eq!(move_row(&mut presets, 0, true), Some(1));
         assert_eq!(move_row(&mut presets, 2, false), Some(1));
         assert_eq!(presets.iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(), ["나", "다", "가"]);
+    }
+
+    #[test]
+    fn steps_only_change_what_differs() {
+        assert_eq!(step(Holds::Text, "12.5", "12.5"), None);
+        assert_eq!(step(Holds::Text, "", "3.0"), Some(Step::SetText(String::new())));
+        assert_eq!(step(Holds::Choice, "A4 (국배판) [210 x 297 mm]", "B5"), Some(Step::Choose("A4 (국배판) [210 x 297 mm]".into())));
+        assert_eq!(step(Holds::Choice, "", "B5"), None, "a dropdown with nothing chosen was not saved");
+        assert_eq!(step(Holds::Check, "false", "true"), Some(Step::Tick { on: false, notify: true }));
+        assert_eq!(step(Holds::Radio, "true", "false"), Some(Step::Tick { on: true, notify: true }));
+        assert_eq!(step(Holds::Radio, "false", "true"), Some(Step::Tick { on: false, notify: false }), "the ticked radio of the group tells");
+        assert_eq!(step(Holds::Check, "yes", "false"), None, "a hand-edited value is left alone");
+        assert_eq!(step(Holds::Press, "true", "false"), Some(Step::Press));
+        assert_eq!(step(Holds::Press, "false", "true"), None, "another button of the row is pressed instead");
+    }
+
+    pub(crate) fn assert_kept(kept: &[Kept], controls: &[Control]) {
+        for (index, &(id, key)) in kept.iter().enumerate() {
+            assert!(kept[..index].iter().all(|&(other, other_key)| other != id && other_key != key), "{key} is kept once");
+            assert!(!key.is_empty() && !key.contains(['=', '\t', '\n']), "{key}");
+            let control = controls.iter().find(|control| control.id == id).unwrap_or_else(|| panic!("{key}: no control {id}"));
+            assert!(
+                matches!(control.kind, Kind::Field | Kind::Combo | Kind::List | Kind::Check | Kind::Radio | Kind::SectionRadio
+                    | Kind::Button | Kind::IconButton(_) | Kind::OwnerButton),
+                "{key}: control {id} holds no value",
+            );
+        }
+    }
+
+    thread_local! {
+        static HEARD: RefCell<Vec<(u16, u16)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe extern "system" fn test_proc(window: HWND, message: u32, word: WPARAM, _parameter: LPARAM) -> isize {
+        match message {
+            WM_INITDIALOG => 1,
+            WM_COMMAND => {
+                let (id, code) = (word.0 as u16, (word.0 >> 16) as u16);
+                HEARD.with_borrow_mut(|heard| heard.push((id, code)));
+                if id == 106 && code == 0 {
+                    hd::set_pressed(window, 106, true);
+                }
+                1
+            }
+            _ => 0,
+        }
+    }
+
+    static TEST_LAYOUT: Layout = Layout { width: 300, height: 200, controls: &TEST_CONTROLS, decor: &[] };
+    static TEST_CONTROLS: [Control; 7] = [
+        field(101, [10, 10, 60, 18], "mm"),
+        c(102, Kind::Combo, [10, 40, 100, 23], ""),
+        c(103, Kind::Check, [10, 70, 100, 20], "확인"),
+        c(104, Kind::Radio, [10, 95, 100, 20], "가"),
+        c(105, Kind::Radio, [10, 120, 100, 20], "나"),
+        c(106, Kind::Button, [120, 10, 40, 40], "2줄"),
+        Control { enabled: false, ..field(107, [120, 70, 60, 18], "") },
+    ];
+
+    /// Restoring sets each control as a click or typing would and tells the dialog, so it can
+    /// update what depends on it; greyed controls and values a control cannot take stay.
+    #[test]
+    fn kept_controls_are_captured_and_restored_as_a_person_would_set_them() {
+        use windows::Win32::UI::Controls::IsDlgButtonChecked;
+        use windows::Win32::UI::WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow};
+        const KEPT_HERE: [Kept; 7] = [(101, "field"), (102, "choice"), (103, "check"), (104, "radio.a"), (105, "radio.b"), (106, "button"), (107, "greyed")];
+        assert_kept(&KEPT_HERE, &TEST_CONTROLS);
+        let template = hd::template("시험", &TEST_LAYOUT);
+        let instance = unsafe { GetModuleHandleW(None) }.unwrap();
+        let dialog = unsafe {
+            CreateDialogIndirectParamW(Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), None, Some(test_proc), LPARAM(0))
+        }.unwrap();
+        let set = |id: u16, text: &str| {
+            let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+            let _ = unsafe { SetWindowTextW(item(dialog, id).unwrap(), PCWSTR(wide.as_ptr())) };
+        };
+        hd::fill_combo(dialog, 102, &["가", "나", "다"], 0);
+        set(101, "1.0");
+        set(107, "4.0");
+        unsafe { SendMessageW(item(dialog, 104).unwrap(), windows::Win32::UI::WindowsAndMessaging::BM_SETCHECK, Some(WPARAM(1)), None) };
+        let pressed = |id: u16| hd::pressed(dialog, id);
+        let shown = capture(dialog, &KEPT_HERE, &pressed);
+        let expected: Values = [("field", "1.0"), ("choice", "가"), ("check", "false"), ("radio.a", "true"), ("radio.b", "false"), ("button", "false"), ("greyed", "4.0")]
+            .iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
+        assert_eq!(shown, expected);
+
+        let saved: Values = [("field", "2.5"), ("choice", "다"), ("check", "true"), ("radio.a", "false"), ("radio.b", "true"), ("button", "true"), ("greyed", "9.0")]
+            .iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
+        HEARD.with_borrow_mut(Vec::clear);
+        restore(dialog, &saved, &KEPT_HERE, &pressed);
+        let heard: Vec<(u16, u16)> = HEARD.with_borrow_mut(std::mem::take).into_iter().filter(|(_, code)| *code != 0x0400).collect();
+        assert_eq!(heard, [(101, 0x0300), (102, 1), (103, 0), (105, 0), (106, 0)], "EN_CHANGE, CBN_SELCHANGE and clicks, in order");
+        assert_eq!(text(dialog, 101), "2.5");
+        assert_eq!(hd::combo_selection(dialog, 102), Some(2));
+        assert_eq!([103, 104, 105].map(|id| unsafe { IsDlgButtonChecked(dialog, i32::from(id)) }), [1, 0, 1]);
+        assert!(hd::pressed(dialog, 106));
+        assert_eq!(text(dialog, 107), "4.0", "a greyed control keeps its value");
+        assert_eq!(capture(dialog, &KEPT_HERE[..6], &pressed), saved[..6].to_vec());
+
+        restore(dialog, &saved, &KEPT_HERE, &pressed);
+        assert!(HEARD.with_borrow(|heard| heard.iter().all(|(_, code)| *code == 0x0400)), "nothing differs, so nothing is set again");
+        let unknown: Values = vec![("choice".into(), "라".into()), ("check".into(), "maybe".into())];
+        restore(dialog, &unknown, &KEPT_HERE, &pressed);
+        assert!(HEARD.with_borrow(|heard| heard.iter().all(|(_, code)| *code == 0x0400)));
+        assert_eq!(hd::combo_selection(dialog, 102), Some(2), "a row the list does not have is not chosen");
+        let _ = unsafe { DestroyWindow(dialog) };
     }
 
     #[test]

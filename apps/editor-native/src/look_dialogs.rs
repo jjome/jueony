@@ -10,6 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use crate::dialog_presets as presets;
 use crate::phrases;
 use crate::hangul_dialog::{self as hd, Control, Kind, Layout, SPIN, c, field, off};
 
@@ -151,6 +152,10 @@ thread_local! {
     static DROP_SET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// 문단 첫 글자 장식's 대화 상자 설정: the sets keep the 모양 pressed (the other rows are greyed).
+const DROP_CAP_PRESETS: &str = "drop-cap";
+pub(crate) const DROP_CAP_KEPT: [presets::Kept; 3] = [(3980, "shape.none"), (3981, "shape.two_lines"), (3982, "shape.three_lines")];
+
 /// Shows 문단 첫 글자 장식; returns the lines (2 or 3) chosen with 설정.
 pub(crate) fn show_drop_cap(owner: HWND) -> Option<u8> {
     DROP_LINES.set(0);
@@ -193,6 +198,12 @@ pub(crate) fn memo_width_text(tenths: u16) -> String {
         return crate::phrases::format_length(mm * 7200.0 / 25.4, "mm");
     }
     format!("{mm:.1}")
+}
+
+/// Hangul 2024 offers 대화 상자 설정 구성 in 문단 첫 글자 장식 (its help, 12-16).
+#[test]
+fn drop_cap_settings_keep_the_shape() {
+    crate::dialog_presets::tests::assert_kept(&DROP_CAP_KEPT, &DROP_CAP_CONTROLS);
 }
 
 #[test]
@@ -312,7 +323,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             Which::Password => {}
             Which::DropCap => {
-                hd::fill_settings_row(window);
+                presets::attach(window, DROP_CAP_PRESETS);
                 for (index, entry) in ["함초롬바탕", "없음", "0.12 mm", "검정", "없음"].iter().enumerate() {
                     hd::fill_combo(window, 3985 + index as u16, &[entry], 0);
                 }
@@ -332,6 +343,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     if message == WM_CLOSE {
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        return 1;
+    }
+    if message == WM_COMMAND && matches!((word.0 as u16, (word.0 >> 16) as u16), (presets::COMBO, 1) | (presets::CONFIGURE, 0)) {
+        let pressed = |id: u16| hd::pressed(window, id);
+        if word.0 as u16 == presets::CONFIGURE {
+            presets::configure(window, DROP_CAP_PRESETS, &presets::capture(window, &DROP_CAP_KEPT, &pressed));
+        } else if let Some(values) = presets::chosen(window, DROP_CAP_PRESETS) {
+            presets::restore(window, &values, &DROP_CAP_KEPT, &pressed);
+        }
         return 1;
     }
     if message == WM_COMMAND && matches!(word.0 as u16, 3980..=3982) && (word.0 >> 16) as u16 == 0 {

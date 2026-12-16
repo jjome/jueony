@@ -425,6 +425,24 @@ const GRID_LAST: u16 = 609;
 const GRID_LINES_PITCH: u16 = 602;
 const GRID_CHARS_PITCH: u16 = 605;
 
+/// 대화 상자 설정: the sets are saved under this dialog name.
+const PRESETS: &str = "page-setup";
+/// What a set keeps: the paper, its direction and binding, the margins and the line grid (적용
+/// 범위 and 새 문서에 적용 belong to this document and this time). 종류 comes before 폭 and 길이,
+/// which it fills.
+pub(crate) const KEPT: [presets::Kept; 22] = [
+    (PAPER_KIND, "paper"), (PAPER_SHORT, "width"), (PAPER_LONG, "length"),
+    (PORTRAIT_ICON, "portrait"), (LANDSCAPE_ICON, "landscape"),
+    (BIND_ONE, "bind.one_side"), (BIND_TWO, "bind.facing"), (BIND_TOP, "bind.top"),
+    (TOP, "top"), (HEADER, "header"), (LEFT, "left"), (GUTTER, "gutter"), (RIGHT, "right"), (FOOTER, "footer"), (BOTTOM, "bottom"),
+    (GRID_LINES_OFF, "grid.none"), (601, "grid.lines"), (604, "grid.lines_and_chars"),
+    (606, "grid.line_count"), (GRID_LINES_PITCH, "grid.line_pitch"), (607, "grid.char_count"), (GRID_CHARS_PITCH, "grid.char_pitch"),
+];
+
+fn pressed(window: HWND) -> impl Fn(u16) -> bool {
+    move |id| hd::pressed(window, id)
+}
+
 fn grid_checked(window: HWND, id: u16) -> bool {
     let checked = |id: u16| control(window, id).is_ok_and(|radio| unsafe { SendMessageW(radio, BM_GETCHECK, None, None) }.0 == BST_CHECKED.0 as isize);
     // 줄 격자와 글자 격자 설정 (604) turns the line grid on as well as the character grid.
@@ -560,6 +578,7 @@ fn typed_paper(window: HWND) -> Option<(f64, f64)> {
     Some((read(PAPER_SHORT)?, read(PAPER_LONG)?))
 }
 
+use crate::dialog_presets as presets;
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 use crate::hangul_chrome::icons::Icon;
 
@@ -661,7 +680,7 @@ fn native_template(title: &str) -> Vec<u32> {
 fn initialize_hangul(window: HWND, setup: SectionPageSetup) {
     let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
     hd::place(window, owner, &LAYOUT);
-    hd::fill_settings_row(window);
+    presets::attach(window, PRESETS);
     hd::set_first_page_decor(window, 3);
     show_tab(window, 0);
     hd::fill_combo(window, SCOPE, &["문서 전체"], 0);
@@ -700,6 +719,17 @@ fn hangul_command(window: HWND, word: WPARAM) -> bool {
     let id = word.0 as u16;
     let code = (word.0 >> 16) as u16;
     match id {
+        // 대화 상자 설정: a chosen set fills the dialog; 구성 saves what it shows.
+        presets::COMBO if code == 1 => {
+            if let Some(values) = presets::chosen(window, PRESETS) {
+                presets::restore(window, &values, &KEPT, &pressed(window));
+            }
+            true
+        }
+        presets::CONFIGURE if code == 0 => {
+            presets::configure(window, PRESETS, &presets::capture(window, &KEPT, &pressed(window)));
+            true
+        }
         GRID_LINES_OFF | GRID_CHARS_OFF | 601 | 604 => {
             // One choice of three, as Hangul shows them: none, lines, or lines and characters.
             for radio in [GRID_LINES_OFF, 601, 604] {
@@ -795,6 +825,14 @@ mod tests {
             header: PageLength(1_221), footer: PageLength(1_198), gutter: PageLength(17),
         },
     };
+
+    /// Hangul 2024 offers 대화 상자 설정 구성 in 편집 용지 (its help, 12-16).
+    #[test]
+    fn settings_keep_the_paper_margins_and_grid() {
+        crate::dialog_presets::tests::assert_kept(&KEPT, &CONTROLS);
+        assert!(KEPT.iter().position(|(id, _)| *id == PAPER_KIND) < KEPT.iter().position(|(id, _)| *id == PAPER_SHORT), "종류 fills 폭 and 길이");
+        assert!(!KEPT.iter().any(|(id, _)| matches!(*id, SCOPE | NEW_DOCUMENT)), "적용 범위 belongs to the document");
+    }
 
     #[test]
     fn three_millimetre_decimals_round_trip_exact_units() {

@@ -774,6 +774,11 @@ fn draw_icon_button(dialog: HWND, item: &DRAWITEMSTRUCT) {
 
 const PRESSED: PCWSTR = windows::core::w!("JueonyPressed");
 
+/// Whether the icon button `id` shows pressed (see `set_pressed`).
+pub(crate) fn pressed(dialog: HWND, id: u16) -> bool {
+    unsafe { GetDlgItem(Some(dialog), i32::from(id)) }.is_ok_and(is_pressed)
+}
+
 fn is_pressed(button: HWND) -> bool {
     !unsafe { windows::Win32::UI::WindowsAndMessaging::GetPropW(button, PRESSED) }.0.is_null()
 }

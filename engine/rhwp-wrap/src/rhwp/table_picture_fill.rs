@@ -9,7 +9,7 @@ use crate::{DocumentFormat, EditDocumentError, TableAddress};
 const MAX_PICTURE_BYTES: usize = 10 * 1024 * 1024;
 
 /// Hangul's 채우기 유형 list, in its order.
-const MODES: [ImageFillMode; 15] = [
+pub(super) const MODES: [ImageFillMode; 15] = [
     ImageFillMode::TileAll, ImageFillMode::TileHorzTop, ImageFillMode::TileHorzBottom, ImageFillMode::TileVertLeft,
     ImageFillMode::TileVertRight, ImageFillMode::FitToSize, ImageFillMode::Center, ImageFillMode::CenterTop,
     ImageFillMode::CenterBottom, ImageFillMode::LeftCenter, ImageFillMode::LeftTop, ImageFillMode::LeftBottom,
@@ -17,7 +17,7 @@ const MODES: [ImageFillMode; 15] = [
 ];
 
 /// The file kind of a PNG or JPEG picture, as the engine names it.
-fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
         Some("png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {

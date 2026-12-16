@@ -1124,7 +1124,7 @@ impl WindowState {
         ];
         const PAGE: &[FileEntry] = &[
             Item("편집 용지(&J)...", M::PageSetup), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
-            Item("쪽 테두리/배경(&B)...", M::SectionSolidBackground), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
+            Item("쪽 테두리/배경(&B)...", M::PageBorderDialog), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
             Item("머리말/꼬리말(&H)...", M::HeaderFooterDialog), Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
             Item("새 번호로 시작(&W)...", M::InsertNewNumber), Item("현재 쪽만 감추기(&I)...", M::HideBodyPage),
             Sub("줄 번호(&M)", &[M::SectionLineNumbers]), Separator,
@@ -1679,6 +1679,7 @@ fn file_menu_icon(command: MenuCommand) -> Option<crate::hangul_chrome::icons::I
         MenuCommand::ParagraphStyle => Icon::Style,
         MenuCommand::PreviewStyleGallery => Icon::StyleAdd,
         MenuCommand::SectionSolidBackground => Icon::PageBorder,
+        MenuCommand::PageBorderDialog => Icon::PageBorder,
         MenuCommand::CreateHeader | MenuCommand::HeaderFooterDialog => Icon::Header,
         MenuCommand::PageNumberPlacement => Icon::PageNumber,
         MenuCommand::InsertColumnBreak => Icon::ColumnBreak,

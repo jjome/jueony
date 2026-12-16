@@ -106,7 +106,7 @@ const PICTURE_FILE: u16 = 4641;
 const PICTURE_PICK: u16 = 4642;
 const PICTURE_EMBED: u16 = 4643;
 const PICTURE_MODE: u16 = 4645;
-const PICTURE_MODES: [&str; 15] = ["바둑판식으로-모두", "바둑판식으로-가로/위", "바둑판식으로-가로/아래", "바둑판식으로-세로/왼쪽",
+pub(crate) const PICTURE_MODES: [&str; 15] = ["바둑판식으로-모두", "바둑판식으로-가로/위", "바둑판식으로-가로/아래", "바둑판식으로-세로/왼쪽",
     "바둑판식으로-세로/오른쪽", "크기에 맞추어", "가운데로", "가운데 위로", "가운데 아래로", "왼쪽 가운데로", "왼쪽 위로", "왼쪽 아래로",
     "오른쪽 가운데로", "오른쪽 위로", "오른쪽 아래로"];
 const GRAD_CENTER_X: u16 = 4631;
@@ -116,7 +116,7 @@ const GRAD_BLUR: u16 = 4637;
 const GRAD_BLUR_CENTER: u16 = 4639;
 /// One 유형 entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GradPreset {
+pub(crate) enum GradPreset {
     /// A direction: 줄무늬 with this 기울임, 가로 중심 and 세로 중심.
     Direction(i16, i16, i16),
     /// A named preset, shared with 프레젠테이션 설정.
@@ -131,7 +131,7 @@ const DIRECTIONS: [(&str, (i16, i16, i16)); 5] = [
 /// 유형, as Hangul 2024's 표/셀 속성 > 배경 lists it (12-13, read from a private Hangul's dialog and
 /// from what it saved for each entry): the five directions, the named presets 프레젠테이션 설정 also
 /// lists, then 사용자 정의.
-const GRAD_PRESETS: [(&str, GradPreset); 23] = {
+pub(crate) const GRAD_PRESETS: [(&str, GradPreset); 23] = {
     let mut list = [(CUSTOM, GradPreset::Custom); 23];
     let mut index = 0;
     while index < DIRECTIONS.len() {
@@ -147,13 +147,13 @@ const GRAD_PRESETS: [(&str, GradPreset); 23] = {
 };
 
 /// What Hangul's fields hold when 그러데이션 is first chosen for a table without one (12-13).
-const FIRST_GRADIENT: jueony_editor_native::TableGradient = jueony_editor_native::TableGradient {
+pub(crate) const FIRST_GRADIENT: jueony_editor_native::TableGradient = jueony_editor_native::TableGradient {
     start: [0xFF, 0xFF, 0xFF], end: [0x00, 0x00, 0x00], kind: 1, angle: 90, center_x: 0, center_y: 0, blur: 255, blur_center: 50,
 };
 
 /// The 유형 entry a gradient shows: a named preset when every value is its own, else a direction when
 /// its 줄무늬 geometry is, else 사용자 정의.
-fn preset_of(gradient: &jueony_editor_native::TableGradient) -> usize {
+pub(crate) fn preset_of(gradient: &jueony_editor_native::TableGradient) -> usize {
     let named = GRAD_PRESETS.iter().position(|(_, preset)| match *preset {
         GradPreset::Named((kind, angle, center_x, center_y, start, end)) => {
             (kind, i32::from(gradient.angle), i32::from(gradient.center_x), i32::from(gradient.center_y)) == (gradient.kind, angle, center_x, center_y)
@@ -171,7 +171,7 @@ fn preset_of(gradient: &jueony_editor_native::TableGradient) -> usize {
 /// What picking 유형 entry `index` makes of `gradient`: a direction sets 줄무늬, its 기울임 and centres
 /// and 번짐 255/50 and keeps the colours (Hangul kept #0000E1 from 클래식 and put a typed 번짐 정도 100
 /// back to 255), a named preset sets its colours too; `None` for 사용자 정의, which keeps the fields.
-fn apply_preset(index: usize, gradient: jueony_editor_native::TableGradient) -> Option<jueony_editor_native::TableGradient> {
+pub(crate) fn apply_preset(index: usize, gradient: jueony_editor_native::TableGradient) -> Option<jueony_editor_native::TableGradient> {
     match GRAD_PRESETS.get(index)?.1 {
         GradPreset::Direction(angle, center_x, center_y) => Some(jueony_editor_native::TableGradient { kind: 1, angle, center_x, center_y, blur: PRESET_STEP.0 as i16, blur_center: PRESET_STEP.1, ..gradient }),
         GradPreset::Named((kind, angle, center_x, center_y, start, end)) => Some(jueony_editor_native::TableGradient {

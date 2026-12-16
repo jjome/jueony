@@ -1720,6 +1720,27 @@ impl Jueony {
         self.host.set_note_shapes(version, changes)
     }
 
+    /// 쪽 테두리/배경 of a section as Hangul 2024's dialog shows it; `None` when it cannot be read.
+    pub fn page_border_setting(&self, version: DocumentVersion, section: usize) -> Result<Option<crate::PageBorderSetting>, DocumentError> {
+        self.host.page_border_setting(version, section)
+    }
+
+    /// 쪽 테두리/배경's 설정 for one section or every section (`None`, 문서 전체) as one undo step.
+    /// The version stays when nothing changed.
+    pub fn set_page_border_setting(
+        &mut self, version: DocumentVersion, section: Option<usize>, setting: &crate::PageBorderSetting,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_page_border_setting(version, section, setting)
+    }
+
+    /// 쪽 테두리/배경's 적용 범위 새 구역으로: splits the section at `at` and gives the new section
+    /// `setting`, as one undo step. The receipt's caret is at the start of the new section.
+    pub fn insert_section_break_with_page_border(
+        &mut self, version: DocumentVersion, at: TextPosition, setting: &crate::PageBorderSetting,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_section_break_with_page_border(version, at, setting)
+    }
+
     /// 주석 모양의 적용 범위 새 구역으로: splits the section at `at` and gives the new section
     /// `footnote` and `endnote` as its shapes, as one undo step (Hangul 2024 does both at once).
     /// The receipt's caret is at the start of the new section.

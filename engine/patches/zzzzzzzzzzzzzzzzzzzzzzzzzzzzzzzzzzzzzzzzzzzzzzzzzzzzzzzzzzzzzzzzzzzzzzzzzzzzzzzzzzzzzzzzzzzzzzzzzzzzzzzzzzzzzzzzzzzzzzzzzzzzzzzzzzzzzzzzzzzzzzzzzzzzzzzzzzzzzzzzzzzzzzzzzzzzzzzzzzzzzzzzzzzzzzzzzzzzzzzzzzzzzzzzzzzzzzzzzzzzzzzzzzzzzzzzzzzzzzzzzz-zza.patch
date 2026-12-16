@@ -1,0 +1,362 @@
+diff --git a/src/renderer/char_overlap_shapes.rs b/src/renderer/char_overlap_shapes.rs
+--- a/src/renderer/char_overlap_shapes.rs
++++ b/src/renderer/char_overlap_shapes.rs
+@@ -15,7 +15,10 @@
+ //!   가나 0.89, 가나다 1.01, 가나다라 1.08). 모양 안의 한 글자는 좁히지 않는다.
+ //! - 포개기(`OVERLAP`, 모양 안에 글자 겹치기): 글자마다 제 폭 그대로 칸 가운데에 포갠다.
+ //!
+-//! 모양은 한컴 글리프를 옮기지 않고 원·다각형으로 직접 만든다(해와 재활용 화살표 포함).
++//! 모양은 한컴 글리프를 옮기지 않고 원·다각형으로 직접 만든다. [jueony -zza] 해와 재활용 세
++//! 가지는 한/글처럼 글꼴의 기호 글리프로 그린다: 한/글이 HWP `tcps` 에 적는 모양 글자(해 U+263C,
++//! 재활용 U+2672·U+267A·U+267B)를 Windows 기본 글꼴 Segoe UI Symbol 로 쓰되, 잉크 상자를 실측한
++//! 크기(해 0.847, 재활용 0.83)와 중심(해 0.488, 재활용 0.46 높이)에 맞춘다.
+ 
+ use super::composer::{
+     char_overlap_display_text, char_overlap_size_ratio, decode_pua_overlap_number, CharOverlapInfo,
+@@ -78,14 +81,65 @@ pub struct OverlapLetter {
+     pub advance: f64,
+ }
+ 
++/// [jueony -zza] 글꼴 기호 글리프로 그리는 모양: `font_family` 의 `text` 를 `x`(글자 왼쪽 끝)와
++/// 기준선 `baseline` 에 `font_size` 로 글자색으로 쓴다. 글자보다 먼저(아래에) 그린다.
++#[derive(Debug, Clone, PartialEq)]
++pub struct OverlapSymbol {
++    pub text: String,
++    pub font_family: String,
++    pub x: f64,
++    pub baseline: f64,
++    pub font_size: f64,
++    /// 글리프의 잉크 상자 (x, y, 폭, 높이).
++    pub ink: (f64, f64, f64, f64),
++}
++
+ #[derive(Debug, Clone, PartialEq, Default)]
+ pub struct OverlapDrawing {
+     pub outlines: Vec<OverlapOutline>,
++    /// [jueony -zza] 해·재활용 모양의 기호 글리프.
++    pub symbol: Option<OverlapSymbol>,
+     pub letters: Vec<OverlapLetter>,
+     /// 반전된 모양: 글자를 흰색으로 쓴다.
+     pub white_letters: bool,
+ }
+ 
++/// [jueony -zza] 해·재활용 모양을 그리는 글꼴 (Windows 기본 글꼴).
++pub const OVERLAP_SYMBOL_FONT: &str = "Segoe UI Symbol";
++
++/// [jueony -zza] 모양 `border_type` 을 그리는 기호 글자와 그 글리프의 잉크 상자(글자 크기 = 1,
++/// 원점은 글자 왼쪽 끝의 기준선, y 는 아래로): (글자, 가운데 x, 가운데 y, 폭, 높이), 그리고
++/// 한/글 실측 크기와 글자 상자 안 중심 높이. 잉크 상자는 Segoe UI Symbol 을 WPF
++/// `FormattedText.BuildGeometry` 로 잰 값이다(12-17).
++fn overlap_symbol_glyph(border_type: u8) -> Option<(char, (f64, f64, f64, f64), f64, f64)> {
++    match border_type {
++        7 => Some(('\u{263C}', (0.4214, -0.3569, 0.8154, 0.8154), 0.847, SHAPE_CENTER)),
++        11 => Some(('\u{2672}', (0.4470, -0.3125, 0.8022, 0.7754), 0.83, 0.46)),
++        12 => Some(('\u{267A}', (0.4397, -0.3079, 0.7876, 0.8081), 0.83, 0.46)),
++        13 => Some(('\u{267B}', (0.4422, -0.3272, 0.7827, 0.8057), 0.83, 0.46)),
++        _ => None,
++    }
++}
++
++/// [jueony -zza] 모양 `border_type` 의 기호 글리프: 잉크 상자의 긴 변이 실측 크기가 되고 그
++/// 가운데가 칸 가운데·실측 중심 높이에 오게 놓는다.
++fn overlap_symbol(border_type: u8, center_x: f64, em_top: f64, size: f64) -> Option<OverlapSymbol> {
++    let (ch, (ink_cx, ink_cy, ink_w, ink_h), extent, center) = overlap_symbol_glyph(border_type)?;
++    let font_size = size * extent / ink_w.max(ink_h);
++    let cy = em_top + center * size;
++    let x = center_x - ink_cx * font_size;
++    let baseline = cy - ink_cy * font_size;
++    let (width, height) = (ink_w * font_size, ink_h * font_size);
++    Some(OverlapSymbol {
++        text: ch.to_string(),
++        font_family: OVERLAP_SYMBOL_FONT.to_string(),
++        x,
++        baseline,
++        font_size,
++        ink: (center_x - width / 2.0, cy - height / 2.0, width, height),
++    })
++}
++
+ /// 저장할 수 있는 마지막 겹치기 종류(반전된 재활용 글자).
+ pub const LAST_OVERLAP_SHAPE: u8 = 13;
+ 
+@@ -104,14 +158,6 @@ fn letter_anchor(border_type: u8) -> f64 {
+     }
+ }
+ 
+-fn polygon(points: Vec<(f64, f64)>, filled: bool, stroke_width: f64) -> OverlapOutline {
+-    OverlapOutline {
+-        kind: OverlapOutlineKind::Polygon(points),
+-        filled,
+-        stroke_width,
+-    }
+-}
+-
+ /// 가운데가 `(cx, cy)` 인 둥근 네모의 윤곽 (모서리마다 9점).
+ fn rounded_rect(cx: f64, cy: f64, half_w: f64, half_h: f64, radius: f64) -> Vec<(f64, f64)> {
+     let corners = [
+@@ -130,86 +176,8 @@ fn rounded_rect(cx: f64, cy: f64, half_w: f64, half_h: f64, radius: f64) -> Vec<
+     points
+ }
+ 
+-/// 재활용 화살표 셋. 둥근 정삼각형 길을 시계 방향으로 도는 화살표를 모서리마다 하나씩 둔다.
+-/// `half_width` 는 띠 굵기의 절반, `head` 는 (화살촉 길이, 화살촉 반폭). 단위는 글자 크기 = 1,
+-/// 원점은 삼각형 무게중심.
+-fn recycle_arrows(half_width: f64, head: (f64, f64)) -> Vec<Vec<(f64, f64)>> {
+-    const RADIUS: f64 = 0.50;
+-    const CORNER: f64 = 0.12;
+-    const GAP: f64 = 0.03;
+-    let vertex = |index: usize| {
+-        let angle = (-90.0 + 120.0 * index as f64).to_radians();
+-        (RADIUS * angle.cos(), RADIUS * angle.sin())
+-    };
+-    let unit = |from: (f64, f64), to: (f64, f64)| {
+-        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+-        let length = (dx * dx + dy * dy).sqrt();
+-        (dx / length, dy / length)
+-    };
+-    let tangent = CORNER / (30.0_f64).to_radians().tan();
+-    let (head_length, head_half) = head;
+-    (0..3)
+-        .map(|index| {
+-            let (previous, corner, next) = (
+-                vertex((index + 2) % 3),
+-                vertex(index),
+-                vertex((index + 1) % 3),
+-            );
+-            let (along_in, along_out) = (unit(previous, corner), unit(corner, next));
+-            // 시계 방향으로 돌 때 바깥은 진행 방향의 왼쪽이다 (y 가 아래로 자란다).
+-            let outward = |along: (f64, f64)| (along.1, -along.0);
+-            let (out_in, out_out) = (outward(along_in), outward(along_out));
+-            let middle = |a: (f64, f64), b: (f64, f64)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+-            let start = {
+-                let m = middle(previous, corner);
+-                (m.0 + along_in.0 * GAP, m.1 + along_in.1 * GAP)
+-            };
+-            let bend_in = (corner.0 - along_in.0 * tangent, corner.1 - along_in.1 * tangent);
+-            let bend_out = (corner.0 + along_out.0 * tangent, corner.1 + along_out.1 * tangent);
+-            let arc_center = (bend_in.0 - out_in.0 * CORNER, bend_in.1 - out_in.1 * CORNER);
+-            let shaft_end = {
+-                let m = middle(corner, next);
+-                let back = GAP + head_length;
+-                (m.0 - along_out.0 * back, m.1 - along_out.1 * back)
+-            };
+-            let tip = (
+-                shaft_end.0 + along_out.0 * head_length,
+-                shaft_end.1 + along_out.1 * head_length,
+-            );
+-            let shifted = |point: (f64, f64), normal: (f64, f64), by: f64| {
+-                (point.0 + normal.0 * by, point.1 + normal.1 * by)
+-            };
+-            let arc = |radius: f64| -> Vec<(f64, f64)> {
+-                let from = out_in.1.atan2(out_in.0);
+-                let mut to = out_out.1.atan2(out_out.0);
+-                if to < from {
+-                    to += std::f64::consts::TAU;
+-                }
+-                (0..=12)
+-                    .map(|step| {
+-                        let angle = from + (to - from) * f64::from(step) / 12.0;
+-                        (
+-                            arc_center.0 + radius * angle.cos(),
+-                            arc_center.1 + radius * angle.sin(),
+-                        )
+-                    })
+-                    .collect()
+-            };
+-            let mut points = vec![shifted(start, out_in, half_width)];
+-            points.extend(arc(CORNER + half_width));
+-            points.push(shifted(shaft_end, out_out, half_width));
+-            points.push(shifted(shaft_end, out_out, head_half));
+-            points.push(tip);
+-            points.push(shifted(shaft_end, out_out, -head_half));
+-            points.push(shifted(shaft_end, out_out, -half_width));
+-            points.extend(arc(CORNER - half_width).into_iter().rev());
+-            points.push(shifted(start, out_in, -half_width));
+-            points
+-        })
+-        .collect()
+-}
+-
+-/// 겹치기 종류 `border_type` 의 윤곽들. `center_x` 는 칸 가운데, `em_top` 은 글자 상자 꼭대기.
++/// 겹치기 종류 `border_type` 의 윤곽들. `center_x` 는 칸 가운데, `em_top` 은 글자 상자 꼭대기. 해·재활용은
++/// 윤곽 없이 [`overlap_symbol`] 의 글리프로 그린다.
+ fn shape_outlines(border_type: u8, center_x: f64, em_top: f64, size: f64) -> Vec<OverlapOutline> {
+     let cy = em_top + SHAPE_CENTER * size;
+     let at = |x: f64, y: f64| (center_x + x * size, cy + y * size);
+@@ -254,22 +222,6 @@ fn shape_outlines(border_type: u8, center_x: f64, em_top: f64, size: f64) -> Vec
+             at(0.395, 0.744 - SHAPE_CENTER),
+             at(-0.395, 0.744 - SHAPE_CENTER),
+         ]))],
+-        7 => {
+-            // 고리 하나와 여덟 방향의 햇살.
+-            let mut outlines = vec![stroked(ellipse(0.2575), 0.045)];
+-            for ray in 0..8 {
+-                let angle = f64::from(ray) * std::f64::consts::FRAC_PI_4;
+-                let (dx, dy) = (angle.cos(), angle.sin());
+-                let (nx, ny) = (-dy * 0.029, dx * 0.029);
+-                outlines.push(filled(OverlapOutlineKind::Polygon(vec![
+-                    at(dx * 0.27 + nx, dy * 0.27 + ny),
+-                    at(dx * 0.4235 + nx, dy * 0.4235 + ny),
+-                    at(dx * 0.4235 - nx, dy * 0.4235 - ny),
+-                    at(dx * 0.27 - nx, dy * 0.27 - ny),
+-                ])));
+-            }
+-            outlines
+-        }
+         8 => vec![stroked(
+             OverlapOutlineKind::Polygon(vec![
+                 at(0.0, -0.4288),
+@@ -295,29 +247,6 @@ fn shape_outlines(border_type: u8, center_x: f64, em_top: f64, size: f64) -> Vec
+             )),
+             0.03,
+         )],
+-        11..=13 => {
+-            let arrows = match border_type {
+-                12 => recycle_arrows(0.016, (0.11, 0.06)),
+-                _ => recycle_arrows(0.045, (0.13, 0.10)),
+-            };
+-            // 세 화살표의 테두리 상자 가운데를 글자 상자의 0.46 높이에 맞춘다.
+-            let all = arrows.iter().flatten();
+-            let (top, bottom) = all.fold((f64::MAX, f64::MIN), |(top, bottom), point| {
+-                (top.min(point.1), bottom.max(point.1))
+-            });
+-            let lift = (0.46 - SHAPE_CENTER) - (top + bottom) / 2.0;
+-            arrows
+-                .into_iter()
+-                .map(|arrow| {
+-                    let points = arrow.into_iter().map(|(x, y)| at(x, y + lift)).collect();
+-                    if border_type == 11 {
+-                        polygon(points, false, 0.011 * size)
+-                    } else {
+-                        polygon(points, true, 0.0)
+-                    }
+-                })
+-                .collect()
+-        }
+         _ => Vec::new(),
+     }
+ }
+@@ -347,6 +276,7 @@ pub fn char_overlap_drawing(
+     let center_x = slot_x + slot_width / 2.0;
+     let mut drawing = OverlapDrawing {
+         outlines: shape_outlines(border_type, center_x, em_top, font_size),
++        symbol: overlap_symbol(border_type, center_x, em_top, font_size),
+         letters: Vec::new(),
+         white_letters: matches!(border_type, 2 | 4 | 6 | 9),
+     };
+@@ -592,9 +522,9 @@ mod tests {
+         for border in [2, 4, 6, 9] {
+             assert_eq!(count(border), (1, true), "{border}");
+         }
+-        assert_eq!(count(7), (9, false));
+-        for border in 11..=13 {
+-            assert_eq!(count(border), (3, false), "{border}");
++        // [jueony -zza] 해·재활용은 윤곽 없이 글꼴의 기호 글리프로 그린다.
++        for border in [7, 11, 12, 13] {
++            assert_eq!(count(border), (0, false), "{border}");
+         }
+         // 없는 종류는 테두리 없음으로 그린다.
+         assert_eq!(count(14), (0, false));
+@@ -607,14 +537,39 @@ mod tests {
+                     assert!((-2.0..=42.0).contains(&x) && (-2.0..=42.0).contains(&y), "{border}: {x} {y}");
+                 }
+             }
++            assert_eq!(drawing.symbol.is_some(), matches!(border, 7 | 11..=13), "{border}");
+         }
+-        // 빈 재활용은 선, 나머지 둘은 칠.
+-        let filled = |border: u8| {
++    }
++
++    /// [jueony -zza] 해·재활용의 기호 글리프: 한/글이 HWP 에 적는 모양 글자를 Segoe UI Symbol 로,
++    /// 잉크 상자의 긴 변이 실측 크기(해 0.847, 재활용 0.83)이고 가운데가 칸 가운데와 실측 중심
++    /// 높이(해 0.488, 재활용 0.46)에 오게 쓴다.
++    #[test]
++    fn sun_and_recycle_shapes_are_symbol_glyphs_sized_like_hangul() {
++        let symbol = |border: u8| {
+             char_overlap_drawing(&letters("가"), border, -3, false, 0.0, 40.0, 34.0, 40.0, &half_em)
+-                .outlines
+-                .iter()
+-                .all(|outline| outline.filled)
++                .symbol
++                .unwrap()
+         };
+-        assert!(!filled(11) && filled(12) && filled(13));
++        // 글자 상자 꼭대기는 34 − 0.85·40 = 0.
++        for (border, ch, extent, center) in [
++            (7, '\u{263C}', 0.847, 0.488),
++            (11, '\u{2672}', 0.83, 0.46),
++            (12, '\u{267A}', 0.83, 0.46),
++            (13, '\u{267B}', 0.83, 0.46),
++        ] {
++            let glyph = symbol(border);
++            assert_eq!((glyph.text.as_str(), glyph.font_family.as_str()), (ch.to_string().as_str(), OVERLAP_SYMBOL_FONT));
++            let (x, y, width, height) = glyph.ink;
++            assert!((width.max(height) - extent * 40.0).abs() < 1e-9, "{border}");
++            assert!((x + width / 2.0 - 20.0).abs() < 1e-9 && (y + height / 2.0 - center * 40.0).abs() < 1e-9, "{border}");
++            // 잉크 상자는 글리프 자리(왼쪽 끝·기준선)에서 잰 값대로 놓인다.
++            let (_, (ink_cx, ink_cy, _, _), _, _) = overlap_symbol_glyph(border).unwrap();
++            assert!((glyph.x + ink_cx * glyph.font_size - 20.0).abs() < 1e-9, "{border}");
++            assert!((glyph.baseline + ink_cy * glyph.font_size - center * 40.0).abs() < 1e-9, "{border}");
++        }
++        // 글자는 종전처럼 모양 위에 놓인다 (재활용은 글자색 그대로).
++        let drawing = char_overlap_drawing(&letters("가"), 13, -3, false, 0.0, 40.0, 34.0, 40.0, &half_em);
++        assert_eq!((drawing.letters.len(), drawing.white_letters), (1, false));
+     }
+ }
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -2621,6 +2621,19 @@ impl SvgRenderer {
+             }
+         }
+ 
++        // [jueony -zza] 해·재활용 모양은 글꼴의 기호 글리프를 글자색으로 쓴다.
++        if let Some(symbol) = &drawing.symbol {
++            self.output.push_str(&format!(
++                "<text x=\"{:.2}\" y=\"{:.2}\" fill=\"{}\" font-family=\"{}\" font-size=\"{:.2}\">{}</text>\n",
++                symbol.x,
++                symbol.baseline,
++                glyph_color,
++                escape_xml(&symbol.font_family),
++                symbol.font_size,
++                escape_xml(&symbol.text),
++            ));
++        }
++
+         let Some(first) = drawing.letters.first() else {
+             return;
+         };
+diff --git a/src/renderer/svg/tests.rs b/src/renderer/svg/tests.rs
+--- a/src/renderer/svg/tests.rs
++++ b/src/renderer/svg/tests.rs
+@@ -1426,3 +1426,30 @@ fn char_overlap_with_border_keeps_charsz_reduction() {
+         "border_type=4 는 사각 테두리를 그린다: {output}"
+     );
+ }
++
++/// [jueony -zza] 해·재활용 모양은 다각형 대신 Segoe UI Symbol 의 기호 글리프를 글자색으로 쓴다.
++#[test]
++fn sun_and_recycle_char_overlaps_draw_symbol_glyphs() {
++    let style = TextStyle {
++        font_size: 40.0,
++        color: 0x0000FF,
++        ..Default::default()
++    };
++    for (border_type, symbol) in [(7, "\u{263C}"), (11, "\u{2672}"), (12, "\u{267A}"), (13, "\u{267B}")] {
++        let overlap = CharOverlapInfo {
++            border_type,
++            inner_char_size: -3,
++            stacked: false,
++        };
++        let mut renderer = SvgRenderer::new();
++        renderer.begin_page(800.0, 600.0);
++        renderer.draw_char_overlap("가", &style, &overlap, 10.0, 20.0, 40.0, 40.0);
++        let output = renderer.output();
++        assert!(
++            output.contains("font-family=\"Segoe UI Symbol\"") && output.contains(&format!(">{symbol}</text>")),
++            "{border_type}: {output}"
++        );
++        assert!(!output.contains("<polygon") && !output.contains("<ellipse"), "{border_type}: {output}");
++        assert!(output.contains(">가</text>"), "{border_type}: {output}");
++    }
++}

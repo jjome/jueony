@@ -1625,6 +1625,19 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// Typing in front of a nested table cell's 글자 겹치기 as one history entry; gives the caret byte.
+    pub(crate) fn type_before_nested_cell_char_overlap(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if text.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_change(document, |engine, document| engine.type_before_nested_cell_char_overlap(document, address, at, text))
+    }
+
     /// Typing with the body caret in front of the 글자 겹치기 at `at`, as one history entry.
     pub(crate) fn type_before_char_overlap(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, text: &str,

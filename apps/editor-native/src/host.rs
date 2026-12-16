@@ -1668,6 +1668,13 @@ impl Host {
         self.editing.change_nested_cell_char_overlap(doc, version, address, at, change)
     }
 
+    pub(crate) fn type_before_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_before_nested_cell_char_overlap(doc, version, address, at, text)
+    }
+
     pub(crate) fn type_before_char_overlap(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.type_before_char_overlap(doc, version, at, text)

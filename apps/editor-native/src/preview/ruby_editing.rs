@@ -416,17 +416,142 @@ impl Preview {
         Some((address, at, data))
     }
 
+    /// The caret drawn on each side of the 글자 겹치기 right before the caret in a cell of a table
+    /// inside a table cell: Hangul 2024 has a caret position on each side of one there as in the
+    /// body (12-17). `None` when none stands at the caret.
+    fn nested_overlap_sides(&self) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        let (address, byte) = self.nested_overlap_caret()?;
+        if !self.editor.nested_cell_char_overlaps(self.version, &address).ok()?.iter().any(|(at, _)| *at == byte) {
+            return None;
+        }
+        let focus = self.active_cell_view()?;
+        let drawn = self.editor.cell_view_resolver(self.version).ok()?.caret(&focus.path, focus.location)?;
+        self.editor.char_overlap_caret_sides(self.version, drawn).ok().flatten()
+    }
+
+    /// Whether the caret in a nested table's cell is right after (`true`) or in front of (`false`)
+    /// the 글자 겹치기 at its position: the side its drawn caret is on.
+    pub(crate) fn nested_overlap_side(&self) -> Option<bool> {
+        let (before, after) = self.nested_overlap_sides()?;
+        let drawn = self.active_cell_view()?.caret?;
+        Some((drawn.x - after.x).abs() <= (drawn.x - before.x).abs())
+    }
+
+    /// Puts the nested cell caret on one side of the 글자 겹치기 at its position; false when none
+    /// is there.
+    pub(super) fn set_nested_overlap_side(&mut self, after: bool) -> bool {
+        let Some((before, behind)) = self.nested_overlap_sides() else { return false };
+        let version = self.version;
+        let Some(focus) = self.cell_view.as_mut().filter(|focus| focus.version == version) else { return false };
+        focus.caret = Some(if after { behind } else { before });
+        true
+    }
+
+    /// ← and → cross a 글자 겹치기 in a nested table's cell in two steps, as in the body: from
+    /// in front of it to after it at the same text position, then on. True when the key only
+    /// changed sides.
+    pub(super) fn step_across_nested_overlap(&mut self, right: bool) -> bool {
+        match (right, self.nested_overlap_side()) {
+            (true, Some(false)) => self.set_nested_overlap_side(true),
+            (false, Some(true)) => self.set_nested_overlap_side(false),
+            _ => false,
+        }
+    }
+
+    /// A click that put the nested cell caret where a 글자 겹치기 is leaves it on the side clicked:
+    /// left of the middle of its box in front of it, right of it after it.
+    pub(super) fn click_beside_nested_overlap(&mut self, x: f64) {
+        if let Some((before, after)) = self.nested_overlap_sides() {
+            self.set_nested_overlap_side(x >= (before.x + after.x) / 2.0);
+        }
+    }
+
+    /// Text typed with the nested cell caret in front of a 글자 겹치기 goes in front of it and the
+    /// caret stays there (12-17, as in the body: X typed in front of ⑫ in 앞⑫뒤 gives 앞X⑫뒤).
+    /// `None` when the caret is not there.
+    pub(super) fn type_before_nested_overlap(&mut self, text: &str) -> Option<Result<(), DocumentError>> {
+        if text.is_empty() || self.nested_overlap_side() != Some(false) {
+            return None;
+        }
+        let (address, byte) = self.nested_overlap_caret()?;
+        let focus = self.active_cell_view()?;
+        let CellViewLocation::Caret { cell, paragraph, .. } = focus.location else { return None };
+        let path = focus.path.clone();
+        Some(self.editor.type_before_nested_cell_char_overlap(self.version, &address, byte, text).and_then(|(version, byte)| {
+            self.cancel_pending_input();
+            self.version = version;
+            self.cell_view = None;
+            let location = CellViewLocation::Caret { cell, paragraph, byte: u32::try_from(byte).map_err(|_| DocumentError::InvalidRange)? };
+            if self.set_cell_view(path, location).is_none() {
+                self.refresh_story_page(version);
+                return Ok(());
+            }
+            self.set_nested_overlap_side(false);
+            Ok(())
+        }))
+    }
+
+    /// Whether Backspace (`back`) or Delete meets a 글자 겹치기 in a nested table's cell, where
+    /// Hangul asks "[글자 겹치기] 를 지울까요?": the caret right after one for Backspace, right in
+    /// front of it for Delete.
+    pub(crate) fn nested_char_overlap_to_delete(&self, back: bool) -> bool {
+        self.nested_cell_char_overlap().is_some() && self.nested_overlap_side() == Some(back)
+    }
+
+    /// Backspace (`back`) or Delete of the character before or after the nested cell caret, or of
+    /// the text selected there, as one undo step. `None` when the caret is not in a nested
+    /// table's cell. The caret stays on its side of a 글자 겹치기 it was beside.
+    pub(super) fn erase_in_nested_cell(&mut self, back: bool) -> Option<bool> {
+        let (address, caret) = {
+            let focus = self.active_cell_view()?;
+            if focus.path.owners().is_empty() {
+                return None;
+            }
+            super::body_style_selection::nested_text_position(&focus.path, focus.location)?
+        };
+        let focus = self.active_cell_view()?;
+        let CellViewLocation::Caret { cell, paragraph, .. } = focus.location else { return None };
+        let (path, anchor) = (focus.path.clone(), focus.text_anchor.map(|anchor| anchor as usize));
+        let side = self.nested_overlap_side();
+        let text = self.editor.nested_cell_text(self.version, &address).ok()?;
+        let bytes = match anchor.filter(|&anchor| anchor != caret) {
+            Some(anchor) => anchor.min(caret)..anchor.max(caret),
+            None if back => text.get(..caret)?.char_indices().next_back().map(|(at, _)| at..caret)?,
+            None => text.get(caret..)?.chars().next().map(|next| caret..caret + next.len_utf8())?,
+        };
+        let start = bytes.start;
+        match self.editor.type_nested_cell_text(self.version, &address, bytes, "") {
+            Ok((version, _)) => {
+                self.cancel_pending_input();
+                self.version = version;
+                self.cell_view = None;
+                let location = CellViewLocation::Caret { cell, paragraph, byte: u32::try_from(start).ok()? };
+                if self.set_cell_view(path, location).is_none() {
+                    self.show_notice("지웠지만 캐럿 위치를 갱신하지 못했습니다.");
+                } else if let Some(after) = side {
+                    // The caret stays on its side of the 글자 겹치기 it was beside.
+                    self.set_nested_overlap_side(after);
+                }
+            }
+            Err(_) => self.show_notice("현재 셀의 내용을 지울 수 없습니다."),
+        }
+        Some(true)
+    }
+
     /// 고치기 (`Some`) or removal (`None`, Backspace) of the 글자 겹치기 [`Self::nested_cell_char_overlap`]
     /// or [`Self::merged_cell_char_overlap`] finds, as one undo step; the caret stays.
     pub(crate) fn change_table_char_overlap(&mut self, change: Option<(&str, u8, i8, bool)>) -> Result<(), DocumentError> {
         if let Some((address, at, _)) = self.nested_cell_char_overlap() {
             let (path, location) = self.active_cell_view().map(|focus| (focus.path.clone(), focus.location)).ok_or(DocumentError::InvalidRange)?;
+            let side = self.nested_overlap_side();
             let version = self.editor.change_nested_cell_char_overlap(self.version, &address, at, change)?;
             self.cancel_pending_input();
             self.version = version;
             self.cell_view = None;
             if self.set_cell_view(path, location).is_none() {
                 self.refresh_story_page(version);
+            } else if let Some(after) = side {
+                self.set_nested_overlap_side(after);
             }
             return Ok(());
         }
@@ -457,6 +582,9 @@ impl Preview {
                 let location = CellViewLocation::Caret { cell, paragraph, byte: u32::try_from(byte).unwrap_or(u32::MAX) };
                 if self.set_cell_view(path, location).is_none() {
                     self.refresh_story_page(version);
+                } else {
+                    // The caret ends right after it.
+                    self.set_nested_overlap_side(true);
                 }
             }));
         }

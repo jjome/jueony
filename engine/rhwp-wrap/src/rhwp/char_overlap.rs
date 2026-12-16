@@ -79,6 +79,28 @@ pub(super) fn collect_page_items(node: &RenderNode, run: &TextRunNode, overlap: 
         });
         page.simple_shape_owners.push(None);
     }
+    // 해·재활용 are a symbol font's glyph in the text colour, under the letters (-zza).
+    if let Some(symbol) = &drawing.symbol {
+        // The run starts at the glyph's origin; it reaches the ink's right edge.
+        let (ink_x, _, ink_width, _) = symbol.ink;
+        page.text.push(PageTextRun {
+            text: symbol.text.clone(),
+            bounds: Rect {
+                x: symbol.x, y: symbol.baseline - 0.85 * symbol.font_size,
+                width: (ink_x + ink_width - symbol.x).max(0.0), height: symbol.font_size,
+            },
+            baseline_y: symbol.baseline,
+            font_family: symbol.font_family.clone(),
+            font_size: symbol.font_size,
+            font_weight: crate::FontWeight::Regular,
+            font_slant: crate::FontSlant::Upright,
+            underline: BodyUnderline::Off,
+            color: ink,
+            highlight: None,
+            letter_spacing: 0.0,
+            width_ratio: 1.0,
+        });
+    }
     let format = super::character_format_from_flags(run.style.bold, run.style.italic);
     for letter in &drawing.letters {
         page.text.push(PageTextRun {
@@ -182,19 +204,24 @@ impl EngineDocument {
     }
 
     /// Where the caret is drawn on each side of a 글자 겹치기 drawn right before `caret` (which the
-    /// engine draws after it): the left and right edges of its box on the caret's line.
+    /// engine draws after it): the left and right edges of its box on the caret's line. In a cell
+    /// of a table inside a table cell the engine draws the caret at a 글자 겹치기's position in
+    /// front of it instead; with none ending at `caret`, one starting there is taken.
     pub(crate) fn char_overlap_caret_sides(&self, caret: crate::CaretRect) -> Option<(crate::CaretRect, crate::CaretRect)> {
         use ::rhwp::renderer::render_tree::RenderNodeType;
 
-        fn find(node: &RenderNode, caret: &crate::CaretRect, best: &mut Option<(f64, f64)>) {
+        /// The nearest overlap box ending (`[0]`) and starting (`[1]`) at the caret.
+        fn find(node: &RenderNode, caret: &crate::CaretRect, best: &mut [Option<(f64, f64, f64)>; 2]) {
             if let RenderNodeType::TextRun(run) = &node.node_type {
                 let (top, bottom) = (node.bbox.y, node.bbox.y + node.bbox.height);
-                let right = node.bbox.x + node.bbox.width;
-                let distance = (right - caret.x).abs();
-                if run.char_overlap.is_some() && bottom >= caret.y && top <= caret.y + caret.height && distance <= 1.5
-                    && best.is_none_or(|(_, nearest)| distance < nearest)
-                {
-                    *best = Some((node.bbox.x, distance));
+                let (left, right) = (node.bbox.x, node.bbox.x + node.bbox.width);
+                if run.char_overlap.is_some() && bottom >= caret.y && top <= caret.y + caret.height {
+                    for (slot, edge) in best.iter_mut().zip([right, left]) {
+                        let distance = (edge - caret.x).abs();
+                        if distance <= 1.5 && slot.is_none_or(|(_, _, nearest)| distance < nearest) {
+                            *slot = Some((left, right, distance));
+                        }
+                    }
                 }
             }
             for child in &node.children {
@@ -203,10 +230,13 @@ impl EngineDocument {
         }
 
         let tree = self.core.build_page_render_tree(caret.page_index).ok()?;
-        let mut best = None;
+        let mut best = [None, None];
         find(&tree.root, &caret, &mut best);
-        let (left, _) = best?;
-        Some((crate::CaretRect { x: left, ..caret }, caret))
+        match best {
+            [Some((left, _, _)), _] => Some((crate::CaretRect { x: left, ..caret }, caret)),
+            [None, Some((_, right, _))] => Some((caret, crate::CaretRect { x: right, ..caret })),
+            [None, None] => None,
+        }
     }
 
     pub(crate) fn body_char_overlaps(&self, target: BodyParagraph) -> Vec<TextPosition> {
@@ -324,15 +354,23 @@ mod tests {
                 }
                 _ => None,
             }).collect();
-            // Each row of fourteen kinds has 1×9 single outlines, 9 for 해모양 and 3×3 arrows.
-            assert!(marks.len() >= 6 * 27, "{label}: {}", marks.len());
+            // Each row of fourteen kinds has nine single outlines; 해 and the three 재활용 are a
+            // symbol font's glyphs instead (-zza), in the text colour.
+            assert!(marks.len() >= 5 * 9, "{label}: {}", marks.len());
+            for symbol in ["\u{263C}", "\u{2672}", "\u{267A}", "\u{267B}"] {
+                let glyphs: Vec<_> = page.text.iter().filter(|run| run.text == symbol).collect();
+                assert!(glyphs.len() >= 5 && glyphs.iter().all(|run| run.font_family == "Segoe UI Symbol" && run.color != [255, 255, 255]),
+                    "{label}: {symbol} {}", glyphs.len());
+            }
             assert!(marks.iter().any(|filled| *filled) && marks.iter().any(|filled| !*filled), "{label}");
             // Reversed shapes write their letters in white.
             assert!(page.text.iter().any(|run| run.color == [255, 255, 255] && run.text == "가"), "{label}");
             // Side by side letters are narrowed; stacked ones are not.
             assert!(page.text.iter().any(|run| run.text == "나" && run.width_ratio < 0.5), "{label}");
             assert!(page.text.iter().any(|run| run.text == "나" && run.width_ratio == 1.0), "{label}");
-            assert_eq!(document.inner.core.render_page_svg_native(0).unwrap().matches("<polygon").count() >= 100, true, "{label}");
+            let svg = document.inner.core.render_page_svg_native(0).unwrap();
+            let (polygons, symbols) = (svg.matches("<polygon").count(), svg.matches("font-family=\"Segoe UI Symbol\"").count());
+            assert!(polygons >= 10 && symbols >= 5 * 4, "{label}: {polygons} polygons, {symbols} symbols");
         }
     }
 

@@ -4,9 +4,11 @@
 //! below are the cells Hangul made from the same text. On 12-14 it converted blocks inside
 //! paragraphs, cells with several character shapes, tables whose cells differ and Hangul 97 line
 //! drawing boxes (fixtures `hangul-text-to-table-inside…`, `hangul-table-to-text-mixed…`,
-//! `hangul-line-drawing-*`).
+//! `hangul-line-drawing-*`). On 12-16 it converted boxes with other text in the block, and both
+//! ways in a second section, on a second page and in two columns (`…-second-section`,
+//! `…-second-page`, `…-columns`, `…-right-column`).
 use ::rhwp::model::control::Control;
-use ::rhwp::model::paragraph::{CharShapeRef, Paragraph};
+use ::rhwp::model::paragraph::{CharShapeRef, ColumnBreakType, Paragraph};
 use ::rhwp::model::style::CharShapeMods;
 use ::rhwp::model::table::Table;
 
@@ -98,7 +100,11 @@ fn describe_paragraph(doc: &crate::Document, paragraph: &Paragraph) -> String {
     let mut chars = chars;
     chars.dedup();
     let first = chars.first().cloned().unwrap_or_default();
-    format!("{:?} style={} {} first={first} runs={:?}", text_with_objects(paragraph), paragraph.style_id,
+    let broken = match paragraph.column_type {
+        ColumnBreakType::None | ColumnBreakType::Section | ColumnBreakType::MultiColumn => String::new(),
+        kind => format!(" break={kind:?}"),
+    };
+    format!("{:?} style={} {} first={first} runs={:?}{broken}", text_with_objects(paragraph), paragraph.style_id,
         para_class(doc, paragraph.para_shape_id), char_runs(doc, paragraph))
 }
 
@@ -120,7 +126,18 @@ fn describe_table(table: &Table) -> String {
 /// padding, paragraph).
 fn describe(doc: &crate::Document) -> Vec<String> {
     let mut found = Vec::new();
-    for paragraph in &doc.inner.core.document().sections[0].paragraphs {
+    for (index, section) in doc.inner.core.document().sections.iter().enumerate() {
+        if index > 0 {
+            found.push(format!("section {index}"));
+        }
+        found.extend(describe_section(doc, section));
+    }
+    found
+}
+
+fn describe_section(doc: &crate::Document, section: &::rhwp::model::document::Section) -> Vec<String> {
+    let mut found = Vec::new();
+    for paragraph in &section.paragraphs {
         found.push(describe_paragraph(doc, paragraph));
         for control in &paragraph.controls {
             let Control::Table(table) = control else { continue };
@@ -533,8 +550,9 @@ fn a_line_drawing_box_becomes_hanguls_table() {
     assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-line-drawing-styled.hwpx"))]);
 }
 
-/// Hangul refused a box with a merged cell; Jueony also keeps a box whose block does not cover
-/// it whole as text.
+/// Hangul refused a box with a merged cell and a block holding no whole box (12-16: "앞" and a
+/// box without its bottom line, or "앞" and "뒤"); Jueony also keeps a box whose own lines the
+/// block cuts as text.
 #[test]
 fn line_drawing_refuses_merged_or_partial_boxes() {
     let refused = |lines: &[&str], start: (usize, usize), end: (usize, usize)| {
@@ -551,5 +569,134 @@ fn line_drawing_refuses_merged_or_partial_boxes() {
     refused(&merged, (0, 0), (4, merged[4].len()));
     refused(&BOX, (0, 0), (4, BOX[4].len()));
     refused(&BOX, (1, 0), (5, BOX[5].len()));
-    refused(&["앞", BOX[0], BOX[1], BOX[5]], (0, 0), (3, BOX[5].len()));
+    refused(&["앞", BOX[0], BOX[1]], (0, 0), (2, BOX[1].len()));
+    refused(&["앞", "뒤"], (0, 0), (1, "뒤".len()));
+    refused(&BOX, (0, "┌".len()), (5, BOX[5].len()));
+    refused(&BOX, (0, 0), (5, "└".len()));
+}
+
+const SMALL_BOX: [&str; 3] = ["┌─┬─┐", "│가│나│", "└─┴─┘"];
+
+/// 선 그리기 문자 with other text in the block (Hangul 12-16, the whole document chosen unless
+/// said): the paragraphs before the box lose their text and the first holds the table, the
+/// paragraphs after it stay as they are, and from each later line up to the box's bottom the
+/// characters at or right of the block's start go.
+#[test]
+fn line_drawing_converts_the_first_box_of_the_block_as_hanguls() {
+    // "앞1", "앞2" and the box: the table in "앞1"'s place, four empty lines.
+    let mut doc = document_with(&["앞1", "앞2", SMALL_BOX[0], SMALL_BOX[1], SMALL_BOX[2]]);
+    let applied = convert(&mut doc, 0, 4, TableDelimiter::LineDrawing, false);
+    assert_eq!(applied.insertion_end, Some(TextPosition { paragraph: body(0), byte: 0 }));
+    assert_eq!(texts(&doc), ["", "", "", "", ""]);
+    assert_like_hangul(&doc, &[
+        ("HWP", include_bytes!("../../tests/fixtures/hangul-line-drawing-text-before.hwp")),
+        ("HWPX", include_bytes!("../../tests/fixtures/hangul-line-drawing-text-before.hwpx")),
+    ]);
+
+    // A block ending inside "뒤zw" after the box leaves that paragraph whole.
+    let mut doc = document_with(&[SMALL_BOX[0], SMALL_BOX[1], SMALL_BOX[2], "뒤zw"]);
+    convert_block(&mut doc, (0, 0), (3, "뒤z".len()), TableDelimiter::LineDrawing);
+    assert_eq!(texts(&doc), ["", "", "", "뒤zw"]);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-line-drawing-text-after.hwpx"))]);
+
+    // Of two boxes around "중간" only the first becomes a table.
+    let mut doc = document_with(&[SMALL_BOX[0], SMALL_BOX[1], SMALL_BOX[2], "중간", SMALL_BOX[0], SMALL_BOX[1], SMALL_BOX[2]]);
+    convert(&mut doc, 0, 6, TableDelimiter::LineDrawing, false);
+    assert_eq!(texts(&doc), ["", "", "", "중간", SMALL_BOX[0], SMALL_BOX[1], SMALL_BOX[2]]);
+    assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-line-drawing-two-boxes.hwpx"))]);
+
+    // A block from after "xy" in "xy앞": "xy" holds the table, and each box line keeps the
+    // characters left of where the block starts. Hangul kept one ("┌", "│", "└"); Jueony lays
+    // box drawing characters out narrower than Hangul, so it keeps more, but the table and "xy" are Hangul's.
+    let mut doc = document_with(&["xy앞", SMALL_BOX[0], SMALL_BOX[1], SMALL_BOX[2], "뒤"]);
+    let applied = convert_block(&mut doc, (0, 2), (3, SMALL_BOX[2].len()), TableDelimiter::LineDrawing);
+    assert_eq!(applied.insertion_end, Some(TextPosition { paragraph: body(0), byte: 2 }));
+    let found = texts(&doc);
+    assert_eq!((found[0].as_str(), found[4].as_str()), ("xy", "뒤"));
+    for (line, source) in found[1..4].iter().zip(SMALL_BOX) {
+        assert!(!line.is_empty() && line.len() < source.len() && source.starts_with(line.as_str()), "{found:?}");
+    }
+    let hangul = describe(&open_document(include_bytes!("../../tests/fixtures/hangul-line-drawing-inside.hwpx")).unwrap());
+    assert_eq!(describe(&doc)[..4], hangul[..4]);
+    for (format, again) in reopened(&doc) {
+        assert_eq!(describe(&again), describe(&doc), "{format:?}");
+    }
+
+    // A bold "앞" in the indented 본문: the box lines keep the characters left of its start.
+    // Hangul kept two ("┌─", "│가", "└─"); Jueony lays box drawing characters out half as wide as
+    // Hangul, so it keeps three ("┌─┬", "│가│", "└─┴"), and the table is Hangul's.
+    let mut doc = document_with(&["앞", SMALL_BOX[0], SMALL_BOX[1], SMALL_BOX[2], "뒤"]);
+    restyle(&mut doc, &[1, 0, 0, 0, 0], |paragraph, _| if paragraph == 0 { Look::Bold } else { Look::Plain });
+    convert(&mut doc, 0, 4, TableDelimiter::LineDrawing, false);
+    assert_eq!(texts(&doc), ["", "┌─┬", "│가│", "└─┴", "뒤"]);
+    let hangul = describe(&open_document(include_bytes!("../../tests/fixtures/hangul-line-drawing-indented.hwpx")).unwrap());
+    assert_eq!(describe(&doc)[..4], hangul[..4]);
+}
+
+/// Both ways in a second section, on a second page (after a page break) and in a body of two
+/// columns, left and right (Hangul 12-16): Hangul's tables of "가\t나" / "다\t라" there are those of
+/// one page, but as wide as the column less the outer margins (19560 in 2 columns, gap 2268),
+/// and their text comes back in the same place.
+#[test]
+fn text_and_tables_convert_in_any_section_page_and_column_as_hanguls() {
+    type Case = (&'static str, &'static [u8], &'static [u8], BodyParagraph);
+    let cases: [Case; 4] = [
+        ("second section", include_bytes!("../../tests/fixtures/hangul-table-to-text-second-section.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-second-section.hwpx"), BodyParagraph { section: 1, paragraph: 0 }),
+        ("second page", include_bytes!("../../tests/fixtures/hangul-table-to-text-second-page.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-second-page.hwpx"), body(1)),
+        ("columns", include_bytes!("../../tests/fixtures/hangul-table-to-text-columns.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-columns.hwpx"), body(1)),
+        ("right column", include_bytes!("../../tests/fixtures/hangul-table-to-text-right-column.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-right-column.hwpx"), body(1)),
+    ];
+    for (name, text, table, first) in cases {
+        let mut doc = open_document(text).unwrap();
+        assert_eq!(doc.inner.core.page_count(), if name == "columns" || name == "right column" { 1 } else { 2 }, "{name}");
+        let last = BodyParagraph { paragraph: first.paragraph + 1, ..first };
+        let start = TextPosition { paragraph: first, byte: 0 };
+        let end = TextPosition { paragraph: last, byte: "다\t라".len() };
+        let applied = doc.inner.apply(DocumentEdit::ConvertDelimitedText { start, end, delimiter: TableDelimiter::Tab, keep_delimiter: false })
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        assert_eq!(applied.insertion_end, Some(start), "{name}");
+        let expected = describe(&open_document(table).unwrap());
+        assert_eq!(describe(&doc), expected, "{name}: Hangul's table");
+        for (format, again) in reopened(&doc) {
+            assert_eq!(describe(&again), expected, "{name} {format:?}");
+        }
+        if name == "columns" {
+            let hwp = describe(&open_document(include_bytes!("../../tests/fixtures/hangul-text-to-table-columns.hwp")).unwrap());
+            assert_eq!(hwp, expected, "Hangul's HWP");
+        }
+
+        let host = &doc.inner.core.document().sections[first.section].paragraphs[first.paragraph];
+        let control = host.controls.iter().position(|control| matches!(control, Control::Table(_))).unwrap();
+        let table = TableAddress { anchor: first, control };
+        let applied = doc.inner.apply(DocumentEdit::ConvertTableToDelimitedText { table, delimiter: TableDelimiter::Tab })
+            .unwrap_or_else(|error| panic!("{name} back: {error:?}"));
+        assert_eq!(applied.insertion_end, Some(TextPosition { paragraph: last, byte: "다\t라".len() }), "{name}");
+        let expected = describe(&open_document(text).unwrap());
+        assert_eq!(describe(&doc), expected, "{name}: Hangul's text");
+        for (format, again) in reopened(&doc) {
+            assert_eq!(describe(&again), expected, "{name} back {format:?}");
+        }
+    }
+}
+
+/// Sixty rows that Hangul's text made into a table running over two pages (12-16) convert, and
+/// the table comes back as the same text.
+#[test]
+fn a_table_over_two_pages_converts_both_ways() {
+    let mut doc = open_document(include_bytes!("../../tests/fixtures/hangul-table-to-text-two-pages.hwpx")).unwrap();
+    let lines = texts(&doc);
+    assert_eq!((lines.len(), lines[59].as_str()), (60, "a59\tb59"));
+    convert(&mut doc, 0, 59, TableDelimiter::Tab, false);
+    assert_eq!(doc.inner.core.page_count(), 2);
+    let paragraph = &doc.inner.core.document().sections[0].paragraphs[0];
+    let control = paragraph.controls.iter().position(|control| matches!(control, Control::Table(_))).unwrap();
+    let Some(Control::Table(made)) = paragraph.controls.get(control) else { panic!() };
+    assert_eq!((made.row_count, made.col_count), (60, 2));
+    let table = TableAddress { anchor: body(0), control };
+    doc.inner.apply(DocumentEdit::ConvertTableToDelimitedText { table, delimiter: TableDelimiter::Tab }).unwrap();
+    assert_eq!(texts(&doc), lines);
 }

@@ -5209,6 +5209,50 @@ mod tests {
         assert_eq!(editor.paragraph(converted.version, last).unwrap(), "");
     }
 
+    /// Paragraphs typed into a new document, split at each line.
+    fn typed_lines(editor: &mut crate::Jueony, lines: &[&str]) -> crate::DocumentVersion {
+        let first = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let joined = lines.concat();
+        let mut version = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: &joined,
+        }).unwrap();
+        let mut byte = joined.len();
+        for line in lines[1..].iter().rev() {
+            byte -= line.len();
+            version = editor.split_paragraph(version, TextPosition { paragraph: first, byte }).unwrap().version;
+        }
+        version
+    }
+
+    /// 선 그리기 문자 over "앞", a box and "뒤" makes the table in "앞"'s place and leaves "뒤"
+    /// (Hangul 2024, 12-16), and a table running over two pages converts both ways.
+    #[test]
+    fn a_line_drawing_block_with_text_around_and_a_two_page_table_convert() {
+        let mut editor = crate::open();
+        let first = Paragraph { section: 0, index: 0 };
+        let version = typed_lines(&mut editor, &["앞", "┌─┬─┐", "│가│나│", "└─┴─┘", "뒤"]);
+        let last = Paragraph { section: 0, index: 4 };
+        let converted = editor.convert_text_to_table(version, TextPosition { paragraph: first, byte: 0 },
+            TextPosition { paragraph: last, byte: "뒤".len() }, &crate::TableDelimiter::LineDrawing, false).unwrap();
+        let table = editor.tables(converted.version, first).unwrap()[0];
+        let cell = |column| editor.cell_paragraph(converted.version, crate::CellParagraph { table, row: 0, column, paragraph: 0 }).unwrap().to_owned();
+        assert_eq!([cell(0), cell(1)], ["가", "나"]);
+        let texts: Vec<String> = (1..5).map(|index| editor.paragraph(converted.version, Paragraph { section: 0, index }).unwrap().to_owned()).collect();
+        assert_eq!(texts, ["", "", "", "뒤"]);
+
+        let rows: Vec<String> = (0..60).map(|row| format!("a{row}\tb{row}")).collect();
+        let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let version = typed_lines(&mut editor, &refs);
+        let last = Paragraph { section: 0, index: 59 };
+        let converted = editor.convert_text_to_table(version, TextPosition { paragraph: first, byte: 0 },
+            TextPosition { paragraph: last, byte: rows[59].len() }, &crate::TableDelimiter::Tab, false).unwrap();
+        let table = editor.tables(converted.version, first).unwrap()[0];
+        let text = editor.convert_table_to_delimited_text(converted.version, table, crate::TableDelimiter::Tab).unwrap();
+        assert_eq!(text.caret, TextPosition { paragraph: last, byte: rows[59].len() });
+        assert_eq!(editor.paragraph(text.version, last).unwrap(), rows[59]);
+    }
+
     /// 글자 바꾸기 through the editor: the fixture's paragraphs 1..=6 hold the same line, which
     /// Hangul 2024 converted with 대문자/소문자 바꾸기's six ways in order (12-14), paragraph 16
     /// with 전각/반각 바꾸기's defaults and paragraph 24 with 히라가나를 가타카나로. Jueony gives the same

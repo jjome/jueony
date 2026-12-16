@@ -14,13 +14,13 @@
 //! where they are edited as the body is (글자·문단 모양, tables, pictures); closing it puts what
 //! is there back into the comment as one edit (`set_hidden_comment_story`).
 
-use ::rhwp::model::control::Control;
+use ::rhwp::model::control::{Control, HiddenComment};
 use ::rhwp::model::document::{DocInfo, Document as Model, Section};
 use ::rhwp::model::paragraph::{CharShapeRef, LineSeg, Paragraph};
 use ::rhwp::DocumentCore;
 
-use super::{body_paragraph, EngineDocument};
-use crate::{BodyParagraph, DocumentFormat, EditDocumentError, NewDocument};
+use super::{body_paragraph, typable_paragraph, EngineDocument};
+use crate::{AppliedEdit, BodyParagraph, DocumentFormat, EditDocumentError, NewDocument, TextPosition, TextRange};
 
 /// A 강제 줄 나눔 inside a paragraph as the text window shows it (a line there is a paragraph).
 const LINE_BREAK: char = '↵';
@@ -360,7 +360,104 @@ pub(super) fn info_grew(before: &DocInfo, after: &DocInfo) -> bool {
         || before.font_faces.iter().zip(&after.font_faces).any(|(a, b)| a.len() != b.len())
 }
 
+/// The LIST_HEADER Hangul 2024 writes in HWP for a 숨은 설명 it made (12-16, fixture
+/// `hangul-comment-index.hwp`): 16 bytes, the paragraph count first (written anew on saving).
+const HANGUL_LIST_HEADER: [u8; 16] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// Each 숨은 설명 of a paragraph: its control index and text scalar.
+fn comment_scalars(paragraph: &Paragraph) -> Vec<(usize, usize)> {
+    paragraph.controls.iter().zip(paragraph.control_text_positions()).enumerate()
+        .filter(|(_, (control, _))| matches!(control, Control::HiddenComment(_)))
+        .map(|(index, (_, position))| (index, position))
+        .collect()
+}
+
+/// A new 숨은 설명 as Hangul 2024 makes it (입력 > 주석 > 숨은 설명, 12-17): one empty paragraph
+/// in the 글자·문단 모양 of style 0 (바탕글), whatever the caret's look is, and in HWP the list
+/// header and paragraph records Hangul writes.
+fn new_comment(document: &Model) -> HiddenComment {
+    let style = document.doc_info.styles.first();
+    let mut paragraph = Paragraph::new_empty();
+    paragraph.style_id = 0;
+    paragraph.para_shape_id = style.map_or(0, |style| style.para_shape_id);
+    paragraph.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: style.map_or(0, |style| u32::from(style.char_shape_id)) }];
+    HiddenComment { paragraphs: vec![paragraph], paragraphs_beside_header: true, list_header: Some(HANGUL_LIST_HEADER.to_vec()) }
+}
+
 impl EngineDocument {
+    /// 입력 > 주석 > 숨은 설명: a new, empty 숨은 설명 at the body caret `at`, as one edit. Gives
+    /// its control index in the caret's paragraph. In Hangul's own HWP only the records of that
+    /// paragraph change.
+    pub(crate) fn insert_hidden_comment(&mut self, at: TextPosition) -> Result<usize, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let target = at.paragraph;
+        let paragraph = typable_paragraph(&self.core, target, &(at.byte..at.byte))?;
+        let offset = paragraph.text.get(..at.byte).ok_or(InvalidRange)?.chars().count();
+        let (text, count) = (paragraph.text.clone(), paragraph.controls.len());
+        let comment = new_comment(self.core.document());
+        let kept = super::modify_data::stored_before(&self.core, target.section)?;
+        let links = super::control_codes::field_ids(&self.core, target);
+        self.atomic_edit(|core| {
+            let control = core.insert_hidden_comment_native(target.section, target.paragraph, offset, comment).map_err(|_| EditFailed)?;
+            super::control_codes::repoint_field_ranges(core, target, &links)?;
+            if let Some(before) = &kept {
+                if !super::modify_data::keep_stored_added(core, target.section, before, (target.paragraph, control)) {
+                    return Err(UnsupportedContent);
+                }
+            }
+            let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;
+            let placed = paragraph.text == text && paragraph.controls.len() == count + 1
+                && matches!(paragraph.controls.get(control), Some(Control::HiddenComment(_)));
+            placed.then_some(control).ok_or(EditFailed)
+        })
+    }
+
+    /// How many 숨은 설명 sit right at the start of `range`.
+    pub(super) fn hidden_comments_at(&self, range: &TextRange) -> usize {
+        let Some(paragraph) = body_paragraph(&self.core, range.paragraph) else { return 0 };
+        let Some(start) = paragraph.text.get(..range.bytes.start).map(|prefix| prefix.chars().count()) else { return 0 };
+        comment_scalars(paragraph).into_iter().filter(|&(_, position)| position == start).count()
+    }
+
+    /// Text typed where a 숨은 설명 sits goes after it, as in Hangul 2024, whose caret after
+    /// 닫기 stands right after the comment (at a paragraph's end the core would leave the comment
+    /// behind the text). One edit.
+    pub(super) fn replace_text_after_hidden_comments(&mut self, range: TextRange, replacement: &str, given: Option<u32>) -> Result<AppliedEdit, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange};
+        let target = range.paragraph;
+        let held = self.hidden_comments_at(&range);
+        let start = body_paragraph(&self.core, target).and_then(|paragraph| paragraph.text.get(..range.bytes.start))
+            .map(|prefix| prefix.chars().count()).ok_or(InvalidRange)?;
+        let links = super::control_codes::field_ids(&self.core, target);
+        let snapshot = given.unwrap_or_else(|| {
+            self.prune_checkpoints();
+            self.core.save_snapshot_native()
+        });
+        let result = self.replace_plain_text_with_rollback(range, replacement, Some(snapshot)).and_then(|edit| {
+            Self::apply_with_rollback(&mut self.core, snapshot, |core| {
+                for _ in 0..held {
+                    let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;
+                    let placed = comment_scalars(paragraph);
+                    if placed.iter().filter(|&&(_, position)| position == start).count() >= held {
+                        break;
+                    }
+                    // The first one carried behind the new text goes back in front of it.
+                    let &(index, _) = placed.iter().find(|&&(_, position)| position > start).ok_or(EditFailed)?;
+                    let Some(Control::HiddenComment(comment)) = paragraph.controls.get(index).cloned() else { return Err(EditFailed) };
+                    core.delete_control_native(target.section, target.paragraph, index).map_err(|_| EditFailed)?;
+                    core.insert_hidden_comment_native(target.section, target.paragraph, start, *comment).map_err(|_| EditFailed)?;
+                }
+                super::control_codes::repoint_field_ranges(core, target, &links)?;
+                let kept = body_paragraph(core, target).map(comment_scalars).unwrap_or_default();
+                (kept.iter().filter(|&&(_, position)| position == start).count() >= held).then_some(edit).ok_or(EditFailed)
+            })
+        });
+        if given.is_none() {
+            self.core.discard_snapshot_native(snapshot);
+        }
+        result
+    }
+
     /// 숨은 설명's editing screen (Hangul 2024 opens one with a 숨은 설명 tab): the comment's
     /// paragraphs as a document of their own, with this document's 글자·문단 모양, styles and
     /// pictures and the paper of the section the comment is in, saved in the format this
@@ -773,5 +870,94 @@ mod tests {
                 check(&document, &label);
             }
         }
+    }
+
+    fn text_of(lines: &str, objects: usize) -> ModifyData {
+        text(lines, objects)
+    }
+
+    /// The 숨은 설명 of a body paragraph that is control `control`.
+    fn comment_of(document: &Document, paragraph: usize, control: usize) -> &::rhwp::model::control::HiddenComment {
+        let Control::HiddenComment(comment) = &document.inner.core.document().sections[0].paragraphs[paragraph].controls[control] else {
+            panic!("not a 숨은 설명");
+        };
+        comment
+    }
+
+    /// The list header a new comment gets is the one Hangul 2024 wrote for the comments it made
+    /// (fixture `hangul-comment-index.hwp`, 12-16), the paragraph count aside.
+    #[test]
+    fn a_new_comment_takes_the_list_header_hangul_writes() {
+        let hangul = open_document(include_bytes!("../../tests/fixtures/hangul-comment-index.hwp")).unwrap();
+        let control = found(&hangul, 1, "설명 ");
+        let stored = comment_of(&hangul, 1, control);
+        assert!(stored.paragraphs_beside_header);
+        let header = stored.list_header.clone().expect("Hangul's list header");
+        assert_eq!(header.len(), super::HANGUL_LIST_HEADER.len(), "{header:?}");
+        assert_eq!(header[2..], super::HANGUL_LIST_HEADER[2..], "{header:?}");
+    }
+
+    /// 입력 > 주석 > 숨은 설명 (Hangul 2024, 12-17): a new comment holds one empty paragraph in
+    /// style 0's 글자·문단 모양 whatever the caret's look, sits at the caret, leaves the text
+    /// as it was, and stays through saving in both formats; HWP writes Hangul's list header with
+    /// the paragraphs beside it. Text typed at the comment goes after it.
+    #[test]
+    fn insert_puts_an_empty_comment_at_the_caret_as_hangul_stores_one() {
+        use crate::{DocumentEdit, TextRange};
+        let blank = {
+            let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+            document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "본문 " }).unwrap();
+            ("blank", document.encode(DocumentFormat::Hwpx).unwrap())
+        };
+        for (label, bytes) in sources().into_iter().chain([blank]) {
+            let mut document = open_document(&bytes).unwrap();
+            let paragraph = if label == "blank" { 0 } else { 1 };
+            let text = document.paragraph_text(body(paragraph)).unwrap().to_owned();
+            let at = TextPosition { paragraph: body(paragraph), byte: text.len() };
+            let target = document.insert_hidden_comment(at).unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            assert_eq!((target.kind, target.at), (ModifyKind::HiddenComment, at), "{label}");
+            assert_eq!(document.modify_data(body(paragraph), target.control), Some(text_of("", 0)), "{label}");
+            assert_eq!(document.paragraph_text(body(paragraph)).unwrap(), text, "{label}");
+            let style = document.inner.core.document().doc_info.styles[0].clone();
+            {
+                let [only] = paragraphs(&document, paragraph, target.control) else { panic!("{label}") };
+                assert_eq!((only.style_id, only.para_shape_id, only.char_shape_id_at(0)), (0, style.para_shape_id, Some(u32::from(style.char_shape_id))), "{label}");
+            }
+            // 고치기 finds it from the caret, and its editing screen opens.
+            assert_eq!(document.modify_target(at).map(|found| (found.kind, found.control)), Some((ModifyKind::HiddenComment, target.control)), "{label}");
+            assert!(document.hidden_comment_story(body(paragraph), target.control).is_ok(), "{label}");
+            // Typing at the caret goes after the comment.
+            document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(paragraph), bytes: at.byte..at.byte }, replacement: "끝" })
+                .unwrap_or_else(|error| panic!("{label}: typing beside the comment: {error:?}"));
+            assert_eq!(document.paragraph_text(body(paragraph)).unwrap(), format!("{text}끝"), "{label}");
+            assert_eq!(document.modify_target(at).map(|found| (found.kind, found.at)), Some((ModifyKind::HiddenComment, at)), "{label}: still before 끝");
+            for (label, reopened) in reopened(&document, label) {
+                assert_eq!(reopened.paragraph_text(body(paragraph)).unwrap(), format!("{text}끝"), "{label}");
+                let found = reopened.modify_target(at).unwrap_or_else(|| panic!("{label}: the comment"));
+                assert_eq!((found.kind, found.at), (ModifyKind::HiddenComment, at), "{label}");
+                assert_eq!(reopened.modify_data(body(paragraph), found.control), Some(text_of("", 0)), "{label}");
+                if label.ends_with("Hwp") {
+                    let comment = comment_of(&reopened, paragraph, found.control);
+                    assert!(comment.paragraphs_beside_header, "{label}");
+                    assert_eq!(comment.list_header.as_deref(), Some(&super::HANGUL_LIST_HEADER[..]), "{label}");
+                }
+            }
+        }
+    }
+
+    /// In Hangul's own HWP a new comment rewrites only the records of its paragraph: the rest of
+    /// the section is saved as Hangul wrote it.
+    #[test]
+    fn insert_in_hangul_s_hwp_keeps_the_other_records() {
+        let mut document = open_document(HWP).unwrap();
+        let before = document.encode(DocumentFormat::Hwp).unwrap();
+        let at = TextPosition { paragraph: body(1), byte: document.paragraph_text(body(1)).unwrap().len() };
+        let target = document.insert_hidden_comment(at).unwrap();
+        let reopened = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let comment = found(&reopened, 0, "설명  뒤끝");
+        assert_eq!(reopened.modify_data(body(0), comment), Some(text_of("더첫줄굵게\n둘째줄", 0)));
+        assert_eq!(reopened.modify_target(at).map(|found| (found.kind, found.at, found.control)), Some((ModifyKind::HiddenComment, at, target.control)));
+        assert_eq!(reopened.modify_data(body(1), target.control), Some(text_of("", 0)));
+        assert_ne!(document.encode(DocumentFormat::Hwp).unwrap(), before);
     }
 }

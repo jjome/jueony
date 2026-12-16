@@ -704,6 +704,9 @@ pub(crate) enum MenuCommand {
     DeleteHiddenComment = 4785,
     /// 쪽 테두리/배경 (쪽 > 쪽 테두리/배경): Hangul 2024's dialog for the caret section.
     PageBorderDialog = 4700,
+    /// 숨은 설명 (입력 > 주석 > 숨은 설명): a new 숨은 설명 at the caret, opened on its editing
+    /// screen (Hangul 2024's `Comment`).
+    InsertHiddenComment = 4870,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -1009,6 +1012,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::RemoveControlCodes, w!("조판 부호 지우기...")),
         (MenuCommand::EditRuby, w!("덧말 고치기(&E)...")),
         (MenuCommand::RemoveRuby, w!("덧말 지우기(&J)")),
+        (MenuCommand::InsertHiddenComment, w!("숨은 설명")),
         (MenuCommand::CloseHiddenComment, w!("숨은 설명 닫기")),
         (MenuCommand::DeleteHiddenComment, w!("숨은 설명 지우기")),
         (MenuCommand::ConvertCase, w!("대문자/소문자 바꾸기(&L)...")),

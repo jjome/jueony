@@ -3736,6 +3736,14 @@ impl DocumentEngine for RhwpWrap {
         document.set_hidden_comment_story(body_paragraph(object.anchor), object.control, story).map_err(edit_error)
     }
 
+    fn insert_hidden_comment(&self, document: &mut Document, at: TextPosition) -> Result<crate::ModifyTarget, DocumentError> {
+        let placed = document.insert_hidden_comment(engine_position(at)).map_err(edit_error)?;
+        let at = app_position(placed.at);
+        Ok(crate::ModifyTarget {
+            kind: crate::ModifyKind::HiddenComment, at, object: crate::BodyObjectAddress { anchor: at.paragraph, control: placed.control },
+        })
+    }
+
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {
         document.cross_reference_targets().into_iter().map(|item| crate::CrossReferenceTarget {
             kind: item.kind, target: item.target, label: item.label, number: item.number, text: item.text, at: app_position(item.at),

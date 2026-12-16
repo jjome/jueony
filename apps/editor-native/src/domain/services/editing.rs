@@ -2093,6 +2093,16 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// A new, empty 숨은 설명 at the body caret `at`, as one history entry; gives it too.
+    pub(crate) fn insert_hidden_comment(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<(DocumentVersion, crate::ModifyTarget), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_hidden_comment(document, at))
+    }
+
     /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
     pub(crate) fn restyle_hyperlinks(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook,

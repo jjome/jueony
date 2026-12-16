@@ -707,6 +707,8 @@ struct WindowState {
     file_prompt: Cell<bool>,
     /// 숨은 설명's editing screen, while it is open: the document waiting aside and the comment.
     hidden_comment_screen: RefCell<Option<window_hidden_comment::HiddenCommentScreen>>,
+    /// The last 숨은 설명 screen closed with a change, opened again when that change is undone.
+    hidden_comment_closed: RefCell<Option<window_hidden_comment::ClosedHiddenCommentScreen>>,
     page_number_prefix: RefCell<Option<window_page_number_position::PageNumberPrefix>>,
     page_number_prefix_key_held: Cell<bool>,
     calendar_prefix: Cell<Option<window_calendar_stamp::CalendarPrefix>>,
@@ -994,6 +996,7 @@ impl Window {
             user_style_shortcuts: RefCell::new(None),
             file_prompt: Cell::new(false),
             hidden_comment_screen: RefCell::new(None),
+            hidden_comment_closed: RefCell::new(None),
             page_number_prefix: RefCell::new(None),
             page_number_prefix_key_held: Cell::new(false),
             calendar_prefix: Cell::new(None),

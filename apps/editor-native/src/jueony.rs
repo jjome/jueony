@@ -2035,6 +2035,13 @@ impl Jueony {
         self.host.set_hidden_comment_story(version, object, story)
     }
 
+    /// 입력 > 주석 > 숨은 설명 (Hangul 2024's `Comment`): a new, empty 숨은 설명 at the body caret
+    /// `at`, stored in HWP and HWPX as Hangul stores one, as one undo step. Gives the new version
+    /// and the comment, for its editing screen.
+    pub fn insert_hidden_comment(&mut self, version: DocumentVersion, at: TextPosition) -> Result<(DocumentVersion, crate::ModifyTarget), DocumentError> {
+        self.host.insert_hidden_comment(version, at)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피, by kind
     /// and then in document order.
     pub fn cross_reference_targets(&self, version: DocumentVersion) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {

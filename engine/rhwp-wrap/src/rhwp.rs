@@ -729,6 +729,10 @@ impl EngineDocument {
         if !replacement.is_empty() && self.char_overlaps_before(&range) > 0 {
             return self.replace_text_after_overlaps(range, replacement, snapshot);
         }
+        // So does text typed where a 숨은 설명 sits (Hangul 2024 types after it, 12-17).
+        if !replacement.is_empty() && self.hidden_comments_at(&range) > 0 {
+            return self.replace_text_after_hidden_comments(range, replacement, snapshot);
+        }
         self.replace_plain_text_with_rollback(range, replacement, snapshot)
     }
 
@@ -2255,7 +2259,9 @@ fn typable_paragraph<'a>(
         return Ok(paragraph);
     }
     let only_fields = paragraph.controls.iter().all(|control| {
-        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
+        // A 숨은 설명 takes no room on the line: text is typed beside it as beside a 글자 겹치기.
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)
+            | Control::HiddenComment(_))
     });
     let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
     let (Some(start), Some(end)) = (scalar(bytes.start), scalar(bytes.end)) else {

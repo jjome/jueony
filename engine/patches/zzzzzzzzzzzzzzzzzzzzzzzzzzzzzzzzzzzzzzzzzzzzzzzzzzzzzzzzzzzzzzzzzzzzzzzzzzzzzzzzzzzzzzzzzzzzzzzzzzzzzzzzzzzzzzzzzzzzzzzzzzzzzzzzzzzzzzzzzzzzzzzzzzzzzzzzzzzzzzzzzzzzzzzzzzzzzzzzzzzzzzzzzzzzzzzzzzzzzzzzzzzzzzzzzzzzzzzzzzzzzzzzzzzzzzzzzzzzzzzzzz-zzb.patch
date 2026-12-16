@@ -1,0 +1,75 @@
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -601,4 +601,57 @@ impl crate::document_core::DocumentCore {
+             insert_idx
+         )))
+     }
++
++    /// [jueony -zzb] 숨은 설명(`tcmt`)을 본문 문단의 `char_offset` 자리에 넣고 컨트롤 번호를
++    /// 돌려준다. 숨은 설명은 너비가 없어 줄이 바뀌지 않는다 (한/글 2024 `Comment`, 입력 > 주석 >
++    /// 숨은 설명).
++    pub fn insert_hidden_comment_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        char_offset: usize,
++        comment: crate::model::control::HiddenComment,
++    ) -> Result<usize, crate::error::HwpError> {
++        use crate::error::HwpError;
++        use crate::model::control::Control;
++
++        let paragraph = self
++            .document
++            .sections
++            .get(section_idx)
++            .and_then(|section| section.paragraphs.get(para_idx))
++            .ok_or_else(|| HwpError::RenderError("숨은 설명을 넣을 문단이 없음".to_string()))?;
++        if char_offset > paragraph.text.chars().count() {
++            return Err(HwpError::RenderError(format!(
++                "글자 위치 {} 범위 초과",
++                char_offset
++            )));
++        }
++
++        self.document.sections[section_idx].raw_stream = None;
++        let paragraph = &mut self.document.sections[section_idx].paragraphs[para_idx];
++        let insert_idx = {
++            let positions = crate::document_core::helpers::find_control_text_positions(paragraph);
++            positions
++                .iter()
++                .position(|&pos| pos > char_offset)
++                .unwrap_or(paragraph.controls.len())
++        };
++        paragraph.align_ctrl_data_records();
++        paragraph
++            .controls
++            .insert(insert_idx, Control::HiddenComment(Box::new(comment)));
++        paragraph.ctrl_data_records.insert(insert_idx, None);
++        paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++        paragraph.char_count += 8;
++        paragraph.control_mask |= 1u32 << 0x000F;
++        paragraph.has_para_text = true;
++        self.shift_active_field_for_control_insert(section_idx, para_idx, insert_idx);
++
++        self.reflow_paragraph(section_idx, para_idx);
++        self.recompose_section(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(insert_idx)
++    }
+ }
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -5206,6 +5206,10 @@ fn parse_ctrl(
+                     b"hiddenComment" => {
+                         let ctrl = parse_ctrl_hidden_comment(reader)?;
+                         controls.push(ctrl);
++                        // [jueony -zzb] 숨은 설명도 HWP 처럼 8 유닛 자리를 차지한다. 자리가
++                        // 없으면 컨트롤 위치가 문단 끝으로 밀려, 다시 저장할 때 숨은 설명이
++                        // 글 뒤로 옮겨진다(한/글 2024 는 친 자리에 둔다).
++                        text_parts.push("\u{0002}".to_string());
+                     }
+                     // 찾아보기 표식 — 책갈피와 같이 8 유닛 자리를 차지한다. 한컴 산출물
+                     // 실측(06926 section3 문단 347): 텍스트 342자에 표식 3개인데 lineseg

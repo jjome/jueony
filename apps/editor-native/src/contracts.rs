@@ -1449,6 +1449,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 입력 > 주석 > 숨은 설명: a new, empty 숨은 설명 at the body caret `at`, stored as Hangul
+    /// stores one; gives it, for its editing screen.
+    fn insert_hidden_comment(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<crate::ModifyTarget, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피.
     fn cross_reference_targets(&self, _document: &Self::Document) -> Vec<crate::CrossReferenceTarget> {
         Vec::new()

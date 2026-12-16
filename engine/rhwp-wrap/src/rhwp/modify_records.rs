@@ -68,6 +68,16 @@ fn written(paragraph: &Paragraph, last: bool) -> Option<Parts> {
 /// record is one the engine cannot write as stored, or when the result does not read back as
 /// `after`.
 pub(super) fn rewrite_changed(stored: &[u8], before: &[Paragraph], after: &[Paragraph], gone: Option<(usize, usize)>) -> Option<Vec<u8>> {
+    rewrite(stored, before, after, gone, None)
+}
+
+/// As [`rewrite_changed`] after an edit that put a new control in: `added` names it (paragraph,
+/// index in `after`), and its records are written from the model.
+pub(super) fn rewrite_added(stored: &[u8], before: &[Paragraph], after: &[Paragraph], added: (usize, usize)) -> Option<Vec<u8>> {
+    rewrite(stored, before, after, None, Some(added))
+}
+
+fn rewrite(stored: &[u8], before: &[Paragraph], after: &[Paragraph], gone: Option<(usize, usize)>, added: Option<(usize, usize)>) -> Option<Vec<u8>> {
     let records = Record::read_all(stored).ok()?;
     if write_records(&records) != stored || before.len() != after.len() {
         return None;
@@ -83,14 +93,17 @@ pub(super) fn rewrite_changed(stored: &[u8], before: &[Paragraph], after: &[Para
         let end = starts.get(index + 1).copied().unwrap_or(records.len());
         let stored = &records[start..end];
         let removed = gone.filter(|(paragraph, _)| *paragraph == index).map(|(_, control)| control);
-        if removed.is_none() && record_digest(&before[index]) == record_digest(&after[index]) {
+        let put = added.filter(|(paragraph, _)| *paragraph == index).map(|(_, control)| control);
+        if removed.is_none() && put.is_none() && record_digest(&before[index]) == record_digest(&after[index]) {
             out.extend_from_slice(stored);
             continue;
         }
         let stored = parts(stored)?;
         let last = marked_last(&stored.own[0])?;
         let (old, new) = (written(&before[index], last)?, written(&after[index], last)?);
-        if stored.controls.len() != old.controls.len() || old.controls.len() != new.controls.len() + usize::from(removed.is_some()) {
+        if stored.controls.len() != old.controls.len()
+            || old.controls.len() + usize::from(put.is_some()) != new.controls.len() + usize::from(removed.is_some())
+        {
             return None;
         }
         // The control that goes must be one the engine held whole.
@@ -106,7 +119,14 @@ pub(super) fn rewrite_changed(stored: &[u8], before: &[Paragraph], after: &[Para
         out.extend_from_slice(if own { &new.own } else { &stored.own });
         let mut changed = Vec::new();
         for (control, records) in new.controls.iter().enumerate() {
-            let from = control + usize::from(removed.is_some_and(|removed| control >= removed));
+            // The new control has no stored records: it is written as the model has it.
+            if put == Some(control) {
+                out.extend_from_slice(records);
+                changed.push(control);
+                continue;
+            }
+            let from = control + usize::from(removed.is_some_and(|removed| control >= removed))
+                - usize::from(put.is_some_and(|put| control > put));
             if same(records, &old.controls[from]) {
                 out.extend_from_slice(&stored.controls[from]);
             } else if same(&old.controls[from], &stored.controls[from]) {
@@ -116,7 +136,7 @@ pub(super) fn rewrite_changed(stored: &[u8], before: &[Paragraph], after: &[Para
                 return None;
             }
         }
-        if own || !changed.is_empty() || removed.is_some() {
+        if own || !changed.is_empty() || removed.is_some() || put.is_some() {
             rewritten.push((index, own, changed));
         }
     }

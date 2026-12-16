@@ -2944,6 +2944,20 @@ impl Document {
         self.inner.delete_marked_control(paragraph, control)
     }
 
+    /// 숨은 설명's editing screen: the paragraphs of the 숨은 설명 that is body control `control` of
+    /// `paragraph`, as a document of their own (this document's 글자·문단 모양, styles and pictures,
+    /// the paper of the comment's section), encoded in the format this document was opened from.
+    pub fn hidden_comment_story(&self, paragraph: BodyParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.hidden_comment_story(paragraph, control)
+    }
+
+    /// Closing 숨은 설명's editing screen: that 숨은 설명 takes the paragraphs of `story` (what
+    /// [`Self::hidden_comment_story`] gave, edited), with their 글자·문단 모양, tables and
+    /// pictures, as one edit.
+    pub fn set_hidden_comment_story(&mut self, paragraph: BodyParagraph, control: usize, story: &[u8]) -> Result<(), EditDocumentError> {
+        self.inner.set_hidden_comment_story(paragraph, control, story)
+    }
+
     /// 글자 겹치기's 넣기 (Hangul 2024's `ComposeChars`): a 글자 겹치기 control takes the place of
     /// `range` (the caret or the selected text), holding `chars` (one to nine letters, no blanks),
     /// `shape` (0 … 13), `size` and `inside` as [`ModifyData::CharOverlap`] has them. One edit;

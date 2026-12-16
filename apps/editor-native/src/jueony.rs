@@ -1902,6 +1902,22 @@ impl Jueony {
         self.host.delete_marked_control(version, object)
     }
 
+    /// 숨은 설명's editing screen (Hangul 2024 opens one from 고치기): the paragraphs of the 숨은
+    /// 설명 at `object` as a document of their own, with this document's looks and the paper of
+    /// the comment's section, encoded in the format the document was opened from.
+    pub fn hidden_comment_story(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        self.host.hidden_comment_story(version, object)
+    }
+
+    /// Closing 숨은 설명's editing screen: the 숨은 설명 at `object` takes the paragraphs of `story`
+    /// (what [`Self::hidden_comment_story`] gave, edited there) with their looks, tables and
+    /// pictures, as one undo step.
+    pub fn set_hidden_comment_story(
+        &mut self, version: DocumentVersion, object: crate::BodyObjectAddress, story: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_hidden_comment_story(version, object, story)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피, by kind
     /// and then in document order.
     pub fn cross_reference_targets(&self, version: DocumentVersion) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {

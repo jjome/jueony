@@ -598,6 +598,59 @@ fn modify_changes_a_hidden_comment_in_its_own_paragraphs_as_one_undo_step() {
     assert!(!crate::story_dialog::hidden_comment_label(0).contains("개체"));
 }
 
+/// 숨은 설명's editing screen (Hangul 2024, 12-15 and 12-17): 고치기 opens the comment's paragraphs
+/// as a document of their own with the caret before the first letter; letters typed and made
+/// bold and a paragraph divided there go back into the comment on 닫기 as one undo step of the
+/// document, in Hangul's HWPX and HWP. A screen left unchanged has nothing to put back.
+#[test]
+fn the_hidden_comment_screen_edits_its_paragraphs_and_closes_as_one_undo_step() {
+    use jueony_editor_native::{FontWeight, ModifyData, ModifyKind, Paragraph, TextPosition};
+    let comment = |text: &str, objects: usize| ModifyData::HiddenComment { text: text.into(), objects };
+    let sources: [&[u8]; 2] = [
+        include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-hidden-comment.hwpx"),
+        include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-hidden-comment.hwp"),
+    ];
+    let first = Paragraph { section: 0, index: 0 };
+    let second = Paragraph { section: 0, index: 1 };
+    let at = |paragraph: Paragraph, byte: usize| TextPosition { paragraph, byte };
+    for (index, bytes) in sources.into_iter().enumerate() {
+        let mut preview = Preview::new().unwrap();
+        preview.version = preview.editor.open_document(bytes).unwrap();
+        assert!(preview.place_body_caret(at(first, "설명  뒤끝".len())));
+        let target = preview.modify_target().unwrap();
+        assert_eq!(target.kind, ModifyKind::HiddenComment);
+        let mut screen = Preview::new_hidden_comment_screen(&preview.hidden_comment_story(target).unwrap()).unwrap();
+        assert_eq!(screen.caret, at(first, 0), "{index}: the caret before the first letter");
+        assert_eq!(screen.editor.paragraph(screen.version, first), Ok("더첫줄굵게"), "{index}");
+        assert_eq!(screen.editor.paragraph(screen.version, second), Ok("둘째줄"), "{index}");
+        assert_eq!(screen.hidden_comment_screen_story(), Ok(None), "{index}: nothing to put back yet");
+        for unit in "새 ".encode_utf16() {
+            assert!(screen.committed_unit(unit), "{index}");
+        }
+        assert!(screen.set_body_selection(at(first, "새".len()), at(first, 0), true).is_some(), "{index}");
+        screen.toggle_character_format(super::CharacterCommand::Bold);
+        assert_eq!(screen.editor.body_character_format_at(screen.version, at(first, 0)).unwrap().weight, FontWeight::Bold, "{index}");
+        assert!(screen.place_body_caret(at(second, "둘째".len())), "{index}");
+        assert!(screen.committed_unit(13), "{index}: Enter divides the paragraph");
+        let edited = screen.hidden_comment_screen_story().unwrap().expect("what was edited");
+        let before = preview.version;
+        preview.set_hidden_comment_story(target, &edited).unwrap();
+        assert_ne!(preview.version, before, "{index}");
+        assert_eq!(preview.modify_data(target), Some(comment("새 더첫줄굵게\n둘째\n줄", 0)), "{index}");
+        assert_eq!(preview.caret, target.at, "{index}: the caret at the comment");
+        assert_eq!(preview.editor.paragraph(preview.version, first), Ok("설명  뒤끝"), "{index}");
+        preview.restore_history(false);
+        assert_eq!(preview.modify_data(target), Some(comment("더첫줄굵게\n둘째줄", 0)), "{index}: one undo step");
+        // The comment holding a table opens on the screen too, the table with it.
+        let third = Paragraph { section: 0, index: 2 };
+        assert!(preview.place_body_caret(at(third, "표설명 ".len())));
+        let table = preview.modify_target().unwrap();
+        let screen = Preview::new_hidden_comment_screen(&preview.hidden_comment_story(table).unwrap()).unwrap();
+        assert_eq!(screen.editor.paragraph(screen.version, first), Ok("표 앞글"), "{index}");
+        assert_eq!(screen.hidden_comment_screen_story(), Ok(None), "{index}");
+    }
+}
+
 /// 고치기 of the 색인 표시 and 숨은 설명 in an HWP Hangul 2024 saved (12-16): both change as one
 /// undo step each, where Jueony used to say the change could not be applied.
 #[test]

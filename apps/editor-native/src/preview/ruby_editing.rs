@@ -456,6 +456,49 @@ impl Preview {
         Ok(())
     }
 
+    /// 숨은 설명's editing screen for `target`: its paragraphs as a document of their own, encoded.
+    pub(crate) fn hidden_comment_story(&self, target: jueony_editor_native::ModifyTarget) -> Result<Vec<u8>, DocumentError> {
+        if target.kind != jueony_editor_native::ModifyKind::HiddenComment {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.editor.hidden_comment_story(self.version, target.object)
+    }
+
+    /// The editing screen of a 숨은 설명: `story` (from [`Self::hidden_comment_story`]) shown as a
+    /// document with nothing to save yet, the caret before its first letter, as Hangul 2024
+    /// opens it.
+    pub(crate) fn new_hidden_comment_screen(story: &[u8]) -> Result<Self, DocumentError> {
+        let format = if story.starts_with(b"PK") { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+        let mut preview = Self::new_with_defaults(Default::default())?;
+        let version = preview.editor.open_document(story)?;
+        preview.activate_document(version)?;
+        preview.saved_version = Some(version);
+        preview.recovered_format = Some(format);
+        Ok(preview)
+    }
+
+    /// What the editing screen of a 숨은 설명 holds now, to put back into the comment; none when
+    /// nothing was changed there.
+    pub(crate) fn hidden_comment_screen_story(&self) -> Result<Option<Vec<u8>>, DocumentError> {
+        if !self.has_unsaved_changes() {
+            return Ok(None);
+        }
+        let format = self.recovered_format.ok_or(DocumentError::Unsupported)?;
+        self.editor.encode_document(self.version, format).map(Some)
+    }
+
+    /// Closing 숨은 설명's editing screen: the comment `target` takes the paragraphs of `story`, as
+    /// one undo step; the caret stands where the comment is.
+    pub(crate) fn set_hidden_comment_story(&mut self, target: jueony_editor_native::ModifyTarget, story: &[u8]) -> Result<(), DocumentError> {
+        if self.modify_data(target).is_none_or(|data| !matches!(data, jueony_editor_native::ModifyData::HiddenComment { .. })) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let updated = self.editor.set_hidden_comment_story(self.version, target.object, story)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: target.at }));
+        Ok(())
+    }
+
     /// The 덧말 whose 본말 is drawn under the page point (x, y) of the shown page.
     pub(crate) fn ruby_at_point(&self, x: f64, y: f64) -> Option<TextPosition> {
         let page = self.page()?.index;

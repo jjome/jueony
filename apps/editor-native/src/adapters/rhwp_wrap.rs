@@ -5294,6 +5294,8 @@ mod tests {
         let converted = editor.convert_text_to_table(version, TextPosition { paragraph: first, byte: 0 },
             TextPosition { paragraph: last, byte: rows[59].len() }, &crate::TableDelimiter::Tab, false).unwrap();
         let table = editor.tables(converted.version, first).unwrap()[0];
+        // Hangul saves the height of the 50 rows on the first page (12-16): 50 × 1282.
+        assert_eq!(editor.table_size(converted.version, table).unwrap().1, crate::PageLength(64100));
         let text = editor.convert_table_to_delimited_text(converted.version, table, crate::TableDelimiter::Tab).unwrap();
         assert_eq!(text.caret, TextPosition { paragraph: last, byte: rows[59].len() });
         assert_eq!(editor.paragraph(text.version, last).unwrap(), rows[59]);

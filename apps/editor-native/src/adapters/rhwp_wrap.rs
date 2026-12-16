@@ -4975,6 +4975,28 @@ mod tests {
         assert_eq!(engine.rectangle_size(&document, 0, owner), Err(DocumentError::Unsupported));
     }
 
+    /// 글자에 따라 줄 간격 (12-16): a 10.5pt paragraph at 160% steps 1050 + 628 HWPUNIT a line,
+    /// as Hangul 2024 stores it (4 × round(⌊1050/4⌋ × 0.6)), not 1050 + 632 (0.053 DIP a line, so
+    /// ten lines tell them apart through the caret's 0.1 DIP rounding).
+    #[test]
+    fn percent_line_spacing_steps_lines_like_hangul() {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let text = "가나다라마바사아자차카타파하 ABCDEFG abcdefg 0123456789 ".repeat(14);
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: &text,
+        }).unwrap();
+        let sized = editor.set_body_font_size(typed, crate::TextRange { paragraph: first, bytes: 0..text.len() }, 1050).unwrap();
+        let spaced = editor.set_body_percent_line_spacing(sized, first, 160).unwrap();
+        let top = editor.caret_rect(spaced, TextPosition { paragraph: first, byte: 0 }).unwrap();
+        let end = editor.caret_rect(spaced, TextPosition { paragraph: first, byte: text.len() }).unwrap();
+        let step = f64::from(1050 + 628) / 75.0;
+        let lines = ((end.y - top.y) / step).round();
+        assert!(lines >= 8.0, "{} {}", top.y, end.y);
+        assert!((end.y - top.y - lines * step).abs() < 0.15, "{} lines: {} {}", lines, top.y, end.y);
+    }
+
     /// 표 만들기 (Ctrl+N,T) makes a body table as Hangul 2024 does: it splits at a page edge
     /// (HWPX "CELL", the engine's row break) with 제목 줄 자동 반복 and no title row, saved too.
     #[test]

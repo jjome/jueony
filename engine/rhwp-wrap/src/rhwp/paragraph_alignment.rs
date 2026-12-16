@@ -5944,3 +5944,60 @@ mod breaking_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod percent_spacing_tests {
+    use crate::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextRange};
+
+    const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+
+    /// (vertpos, vertsize, textheight, baseline, spacing) of every line of the first paragraph.
+    fn segs(document: &crate::Document) -> Vec<(i32, i32, i32, i32, i32)> {
+        document.inner.core.document().sections[0].paragraphs[0].line_segs.iter()
+            .map(|seg| (seg.vertical_pos, seg.line_height, seg.text_height, seg.baseline_distance, seg.line_spacing))
+            .collect()
+    }
+
+    fn typed(size: i32, percent: i32) -> (crate::Document, usize) {
+        let mut document = crate::new_document(NewDocument::default()).unwrap();
+        let text = "가나다라마바사아자차카타파하 ABCDEFG abcdefg 0123456789 ".repeat(4);
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: &text }).unwrap();
+        document.set_body_font_size(TextRange { paragraph: FIRST, bytes: 0..text.len() }, size).unwrap();
+        document.set_body_percent_line_spacing(FIRST, percent).unwrap();
+        (document, text.len())
+    }
+
+    /// Hangul 2024 (12-16, private COM instance, 여러 줄 문단을 HWPX 로 저장): a 10.5pt
+    /// paragraph at 160% stores 1050/1050/893/628 on every line and the next line 1678 lower —
+    /// the spacing is 4 × round(⌊1050/4⌋ × 0.6), not the nearest multiple of 4 to 630 (632).
+    /// 200% stores 1048 and 250% 1572. Jueony's own lines are those, and saving as HWP keeps them.
+    #[test]
+    fn percent_spacing_lines_are_hangul_2024s() {
+        for (size, percent, spacing) in [(1050, 160, 628), (1050, 200, 1048), (1050, 250, 1572), (1030, 160, 616), (1450, 160, 868), (900, 150, 452)] {
+            let (document, _) = typed(size, percent);
+            let lines = segs(&document);
+            assert!(lines.len() >= 2, "{size} {percent}%: {lines:?}");
+            let baseline = (f64::from(size) * 0.85).round() as i32;
+            for (index, line) in lines.iter().enumerate() {
+                assert_eq!((line.1, line.4), (size, spacing), "{size} {percent}% line {index}: {lines:?}");
+                assert_eq!((line.2, line.3), (size, baseline), "{size} {percent}% line {index}: {lines:?}");
+                assert_eq!(line.0, lines[0].0 + index as i32 * (size + spacing), "{size} {percent}% line {index}: {lines:?}");
+            }
+            // HWP keeps the lines as stored (a new HWPX document is read back without them).
+            let reopened = crate::open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+            assert_eq!(segs(&reopened), lines, "{size} {percent}% HWP");
+        }
+    }
+
+    /// A line holding a larger size spaces by its tallest text (Hangul 2024 12-16: 10.3pt with
+    /// 14.5pt words at 160% → that line 1450/868, the others 1030/616).
+    #[test]
+    fn a_mixed_size_line_spaces_by_its_tallest_text() {
+        let (mut document, _) = typed(1030, 160);
+        document.set_body_font_size(TextRange { paragraph: FIRST, bytes: 0.."가나".len() }, 1450).unwrap();
+        let lines = segs(&document);
+        assert_eq!((lines[0].1, lines[0].4), (1450, 868), "{lines:?}");
+        assert_eq!((lines[1].1, lines[1].4), (1030, 616), "{lines:?}");
+        assert_eq!(lines[1].0 - lines[0].0, 1450 + 868, "{lines:?}");
+    }
+}

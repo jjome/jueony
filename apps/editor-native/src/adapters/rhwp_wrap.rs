@@ -681,13 +681,13 @@ fn engine_note(address: BodyNoteAddress) -> rhwp_wrap::BodyNoteAddress {
     }
 }
 
-fn engine_story_paragraph(paragraph: crate::StoryParagraph) -> rhwp_wrap::ConversionPlace {
+fn engine_story_paragraph(paragraph: crate::StoryParagraph) -> rhwp_wrap::StoryParagraph {
     use crate::StoryParagraph as App;
     match paragraph {
-        App::Cell(cell) => rhwp_wrap::ConversionPlace::Cell(engine_cell(cell)),
-        App::TextBox { owner, paragraph } => rhwp_wrap::ConversionPlace::TextBox { owner: engine_body_object(owner), paragraph },
-        App::HeaderFooter { owner, paragraph } => rhwp_wrap::ConversionPlace::HeaderFooter { owner: engine_footer(owner), paragraph },
-        App::Note(note) => rhwp_wrap::ConversionPlace::Note(engine_note(note)),
+        App::Cell(cell) => rhwp_wrap::StoryParagraph::Cell(engine_cell(cell)),
+        App::TextBox { owner, paragraph } => rhwp_wrap::StoryParagraph::TextBox { owner: engine_body_object(owner), paragraph },
+        App::HeaderFooter { owner, paragraph } => rhwp_wrap::StoryParagraph::HeaderFooter { owner: engine_footer(owner), paragraph },
+        App::Note(note) => rhwp_wrap::StoryParagraph::Note(engine_note(note)),
     }
 }
 
@@ -838,7 +838,7 @@ fn engine_conversion_span(span: &crate::CellConversionSpan) -> rhwp_wrap::CellCo
     }
 }
 
-fn engine_story_paragraph(place: &crate::ConversionPlace) -> rhwp_wrap::ConversionPlace {
+fn engine_conversion_place(place: &crate::ConversionPlace) -> rhwp_wrap::ConversionPlace {
     match place {
         crate::ConversionPlace::Body(paragraph) => rhwp_wrap::ConversionPlace::Body(body_paragraph(*paragraph)),
         crate::ConversionPlace::Story { anchor, path } => rhwp_wrap::ConversionPlace::Story { anchor: body_paragraph(*anchor), path: path.clone() },
@@ -848,7 +848,7 @@ fn engine_story_paragraph(place: &crate::ConversionPlace) -> rhwp_wrap::Conversi
     }
 }
 
-fn app_story_paragraph(place: rhwp_wrap::ConversionPlace) -> crate::ConversionPlace {
+fn app_conversion_place(place: rhwp_wrap::ConversionPlace) -> crate::ConversionPlace {
     match place {
         rhwp_wrap::ConversionPlace::Body(paragraph) => crate::ConversionPlace::Body(app_paragraph(paragraph)),
         rhwp_wrap::ConversionPlace::Story { anchor, path } => crate::ConversionPlace::Story { anchor: app_paragraph(anchor), path },
@@ -3702,13 +3702,13 @@ impl DocumentEngine for RhwpWrap {
         };
         let paragraphs = document.conversion_paragraphs(&scope).map_err(edit_error)?;
         Ok(paragraphs.into_iter().map(|paragraph| crate::ConversionParagraph {
-            place: app_story_paragraph(paragraph.place), text: paragraph.text, bytes: paragraph.bytes, breaks: paragraph.breaks,
+            place: app_conversion_place(paragraph.place), text: paragraph.text, bytes: paragraph.bytes, breaks: paragraph.breaks,
         }).collect())
     }
 
     fn replace_story_characters(&self, document: &mut Document, replacements: &[crate::StoryCharacterReplacement]) -> Result<bool, DocumentError> {
         let replacements: Vec<rhwp_wrap::StoryCharacterReplacement> = replacements.iter().map(|replacement| rhwp_wrap::StoryCharacterReplacement {
-            place: engine_story_paragraph(&replacement.place), bytes: replacement.bytes.clone(), text: replacement.text.clone(),
+            place: engine_conversion_place(&replacement.place), bytes: replacement.bytes.clone(), text: replacement.text.clone(),
         }).collect();
         document.apply(DocumentEdit::ReplaceStoryCharacters { replacements: &replacements })
             .map(|applied| applied.changed)

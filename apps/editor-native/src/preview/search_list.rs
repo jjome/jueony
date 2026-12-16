@@ -2038,7 +2038,9 @@ mod hangul_conversion_tests {
         preview.selection = BodySelection::between_paragraphs(
             TextPosition { paragraph: last, byte: "更".len() }, "更", TextPosition { paragraph: first, byte: 0 }, &first_text,
         ).unwrap();
+        preview.caret = TextPosition { paragraph: last, byte: "更".len() };
         assert!(preview.cell_conversion_span().is_none());
+        assert!(preview.character_conversion_span().is_some());
         let mut asked = Vec::new();
         let version = preview.version;
         assert_eq!(preview.convert_selected_to_hangul(Options::DEFAULT, &mut |hanja, readings| { asked.push(hanja); Some(readings[0]) }), Ok(true));

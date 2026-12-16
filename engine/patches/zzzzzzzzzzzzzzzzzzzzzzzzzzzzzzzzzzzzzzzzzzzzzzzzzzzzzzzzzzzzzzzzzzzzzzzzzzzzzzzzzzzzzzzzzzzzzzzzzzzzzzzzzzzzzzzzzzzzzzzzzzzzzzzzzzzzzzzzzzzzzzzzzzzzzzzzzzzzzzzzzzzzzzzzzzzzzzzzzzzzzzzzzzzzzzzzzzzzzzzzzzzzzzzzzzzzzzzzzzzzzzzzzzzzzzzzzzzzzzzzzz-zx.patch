@@ -1,0 +1,441 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2119,6 +2119,10 @@ impl DocumentCore {
+             para.line_segs.clear();
+             reflow_line_segs(para, paragraph_box, &styles, dpi);
+         }
++        // [Jueony] 줄 격자: the lines stand on the section's line grid (Hangul 2024, 12-17).
++        for index in 0..section.paragraphs.len() {
++            crate::renderer::compat_line_metrics::snap_paragraph_to_grid(&mut section.paragraphs, index, &styles, dpi);
++        }
+         // [Jueony] 호환 문서 (MS 워드): a bordered block's offsets and line widths push its
+         // first and last lines apart from the paragraphs around it (Hangul 2024, 12-16).
+         let rooms: Vec<(i32, i32)> = (0..section.paragraphs.len())
+@@ -2132,6 +2136,19 @@ impl DocumentCore {
+     /// [Jueony] 호환 문서 switches changed: the styles are resolved again and every body
+     /// paragraph and table cell is laid out again, as Hangul lays the whole document out again
+     /// when the target program changes (12-14).
++    /// [Jueony] 줄 격자 changed (편집 용지): the body paragraphs of the section are laid out
++    /// again on the new grid, as Hangul 2024 moves every line when the grid changes (12-17).
++    pub fn relayout_section_body_native(&mut self, section_idx: usize) {
++        if section_idx >= self.document.sections.len() {
++            return;
++        }
++        self.reflow_body_paragraphs_in_section(section_idx);
++        self.document.sections[section_idx].raw_stream = None;
++        self.recompose_all_with_horizontal_shaping();
++        self.mark_all_sections_dirty();
++        self.paginate();
++    }
++
+     pub fn relayout_for_compatible_document(&mut self) {
+         self.rebuild_resolved_styles();
+         for section_idx in 0..self.document.sections.len() {
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1851,6 +1851,21 @@ impl DocumentCore {
+             &default_tab_styles,
+             self.dpi,
+         );
++        // [Jueony] 줄 격자 and 호환 문서 (MS 워드): the paragraph laid out again stands on the
++        // section's line grid and keeps the room of its bordered block, as laying the whole
++        // section out again gives them (12-17).
++        crate::renderer::compat_line_metrics::snap_paragraph_to_grid(
++            &mut self.document.sections[section_idx].paragraphs,
++            para_idx,
++            &default_tab_styles,
++            self.dpi,
++        );
++        let paragraphs = &self.document.sections[section_idx].paragraphs;
++        let room = crate::renderer::compat_line_metrics::border_block_room(paragraphs, para_idx, &default_tab_styles, self.dpi);
++        crate::renderer::compat_line_metrics::widen_for_border_block(
++            &mut self.document.sections[section_idx].paragraphs[para_idx],
++            room,
++        );
+     }
+ 
+     /// 개체에 캡션을 붙인 뒤: 캡션 문단의 줄을 캡션 폭(위·아래 캡션은 개체 폭)으로 다시
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -149,6 +149,14 @@ pub struct LayoutSwitches {
+     /// `connectParaBorderfillOfEqualBorder` (word 1 bit 12; MS Word): following paragraphs with
+     /// the same border and offsets are one bordered block, whatever their 연결 flag.
+     pub equal_borders_connect: bool,
++    /// `baseLineSpacingOnLineGrid` (word 2 bit 0; MS Word): under a 줄 격자 a percent line takes
++    /// that percent of the grid pitch, or whole pitches when the line is taller, and paragraph
++    /// spacing stays off the grid. Without it (한글 문서) every line starts on the grid (Hangul
++    /// 2024, 12-17: 10pt 160 % lines on a 2000 grid 3200 apart in MS Word, 2000 in a 한글 문서).
++    pub line_spacing_on_grid: bool,
++    /// `doNotApplyLinegridAtNoLinespacing` (word 2 bit 6; MS Word): a fixed line keeps its pitch
++    /// under a 줄 격자 (12-17: a 12pt pitch stays 1200 apart on 1500, 2000 and 3000 grids).
++    pub fixed_lines_off_grid: bool,
+ }
+ 
+ impl CompatibleDocument {
+@@ -182,6 +190,8 @@ impl CompatibleDocument {
+             border_offset_spaces_lines: self.layout[1] & (1 << 14) != 0,
+             border_width_spaces_lines: self.layout[1] & (1 << 13) != 0,
+             equal_borders_connect: self.layout[1] & (1 << 12) != 0,
++            line_spacing_on_grid: self.layout[2] & 1 != 0,
++            fixed_lines_off_grid: self.layout[2] & (1 << 6) != 0,
+         }
+     }
+ 
+@@ -414,4 +424,14 @@ mod tests {
+         let alone = CompatibleDocument { target: 2, layout: [0, 0, 0, 1 << 8, 0] }.switches();
+         assert!(alone.object_on_baseline && !alone.objects_reach_page_margins && !alone.border_offset_spaces_lines);
+     }
++
++    #[test]
++    fn line_grid_switches_follow_the_word_set() {
++        let word = CompatibleDocument::of_target(2).switches();
++        assert!(word.line_spacing_on_grid && word.fixed_lines_off_grid);
++        let hunmin = CompatibleDocument::of_target(3).switches();
++        assert!(!hunmin.line_spacing_on_grid && !hunmin.fixed_lines_off_grid);
++        let alone = CompatibleDocument { target: 2, layout: [0, 0, 1 << 6, 0, 0] }.switches();
++        assert!(alone.fixed_lines_off_grid && !alone.line_spacing_on_grid);
++    }
+ }
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -503,6 +503,142 @@ pub(crate) fn widen_for_border_block(para: &mut Paragraph, (above, below): (i32,
+     }
+ }
+ 
++/// The height a line advances by before its spacing, as the engine's vertical positions count
++/// it (`recalculate_section_vpos`).
++fn line_advance_height(seg: &LineSeg) -> i32 {
++    if seg.line_height > seg.text_height && seg.text_height > 0 {
++        seg.text_height
++    } else {
++        seg.line_height.max(seg.text_height)
++    }
++}
++
++/// 줄 격자 (편집 용지 → 줄 격자, `lineGrid` pitch `grid` in HWPUNIT): the line `seg` of a
++/// paragraph with 편집 용지의 줄 격자 사용, followed by `gap` HWPUNIT of paragraph spacing when it
++/// ends its paragraph. Returns (room above the line, the HWPUNIT from its top to the next
++/// line's top less `gap`). Measured in Hangul 2024 on 12-17 (함초롬바탕 10pt paragraphs saved
++/// as HWPX, page images at 150 dpi):
++/// - 한글 문서: every line starts on the grid. A line and its spacing take whole pitches, a last
++///   line with the paragraph spacing after it as well (1000 + 600 on 1500 → 3000, on 2000 →
++///   2000; 1000 + 0 then 500 spacing → 1500, + 1000 → 3000), and the line with its spacing is
++///   drawn in the middle of its pitches ((3000 − 1600) / 2 = 700 lower).
++/// - MS 워드 호환 (`baseLineSpacingOnLineGrid`): a percent line advances by that percent of the
++///   pitch, or by whole pitches when the line itself is taller (1692 at 160 %: 1500 → 3000,
++///   2000 → 3200, 3000 → 4800; 20pt 3383: 1500 → 4500, 2000 → 4000, 3000 → 6000); other lines
++///   advance by whole pitches unless their own height and spacing are more (1692 + 250 on 2000
++///   → 2000); paragraph spacing is added off the grid; a fixed line keeps its pitch
++///   (`doNotApplyLinegridAtNoLinespacing`). The line is drawn in the middle of its advance
++///   ((3200 − 1692) / 2 = 754 lower).
++fn grid_line(seg: &LineSeg, style: Option<&crate::renderer::style_resolver::ResolvedParaStyle>, styles: &ResolvedStyleSet, grid: i32, gap: Option<i32>) -> Option<(i32, i32)> {
++    if grid <= 0 {
++        return None;
++    }
++    let pitches = |height: i32| -> i32 { (height.max(0) + grid - 1) / grid * grid };
++    let height = line_advance_height(seg);
++    let spacing_type = style.map(|style| style.line_spacing_type).unwrap_or(LineSpacingType::Percent);
++    let switches = styles.layout_switches;
++    if switches.line_spacing_on_grid {
++        if switches.fixed_lines_off_grid && matches!(spacing_type, LineSpacingType::Fixed) {
++            return None;
++        }
++        let advance = match spacing_type {
++            LineSpacingType::Percent => {
++                let percent = style.map(|style| style.line_spacing).unwrap_or(160.0);
++                ((f64::from(grid) * percent / 100.0).round() as i32).max(pitches(height))
++            }
++            _ => (height + seg.line_spacing).max(pitches(height)),
++        };
++        return Some(((advance - height) / 2, advance));
++    }
++    let own = pitches(height + seg.line_spacing);
++    let room = (own - height - seg.line_spacing) / 2;
++    let advance = match gap {
++        Some(gap) => pitches(height + seg.line_spacing + gap) - gap,
++        None => own,
++    };
++    Some((room, advance))
++}
++
++/// Folds the grid's (room above, advance) into a line: the room goes into its height, text
++/// height and baseline, the rest of the advance into its spacing.
++fn fold_grid_line(seg: &mut LineSeg, (room, advance): (i32, i32)) {
++    let height = line_advance_height(seg);
++    seg.line_height += room;
++    seg.text_height += room;
++    seg.baseline_distance += room;
++    seg.line_spacing = advance - height - room;
++}
++
++/// The paragraph style of `para` when it uses the section's 줄 격자 (편집 용지의 줄 격자
++/// 사용) and the section has one.
++fn grid_style<'a>(para: &Paragraph, styles: &'a ResolvedStyleSet) -> Option<&'a crate::renderer::style_resolver::ResolvedParaStyle> {
++    if styles.line_grid <= 0 {
++        return None;
++    }
++    let style = styles.para_styles.get(para.para_shape_id as usize);
++    style.map_or(true, |style| style.snap_to_grid).then_some(style).flatten()
++}
++
++/// A row the frame lays out in an MS 워드 호환 문서 with a 줄 격자: each line advances on its
++/// own (see [`grid_line`]), so the frame, which computes every row's metrics afresh for
++/// drawing and for page breaks, lays it on the grid; the line records keep the plain line.
++pub(crate) fn grid_frame_row(para: &Paragraph, styles: &ResolvedStyleSet, metrics: &mut FrameRowMetrics) {
++    if !styles.layout_switches.line_spacing_on_grid {
++        return;
++    }
++    let Some(style) = grid_style(para, styles) else { return };
++    let mut seg = LineSeg {
++        line_height: metrics.line_height,
++        text_height: metrics.text_height,
++        baseline_distance: metrics.baseline_distance,
++        line_spacing: metrics.line_spacing,
++        ..Default::default()
++    };
++    let Some(line) = grid_line(&seg, Some(style), styles, styles.line_grid, None) else { return };
++    fold_grid_line(&mut seg, line);
++    metrics.line_height = seg.line_height;
++    metrics.text_height = seg.text_height;
++    metrics.baseline_distance = seg.baseline_distance;
++    metrics.line_spacing = seg.line_spacing;
++}
++
++/// Lays the lines of `paragraphs[index]` on the section's 줄 격자 (`styles.line_grid`, see
++/// [`grid_line`]), folding the room above each line into its height and baseline and the rest
++/// of its advance into its spacing, as the engine folds every such room into the rows: the
++/// text and the next line stand where Hangul puts them while the line records differ from
++/// Hangul's (Hangul keeps its records and moves the lines). Only paragraphs with 편집 용지의
++/// 줄 격자 사용 take the grid.
++pub(crate) fn snap_paragraph_to_grid(
++    paragraphs: &mut [Paragraph],
++    index: usize,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) {
++    let grid = styles.line_grid;
++    // An MS 워드 호환 line advances on its own: the frame lays it on the grid
++    // ([`grid_frame_row`]), and folding it into the records as well would count it twice.
++    if styles.layout_switches.line_spacing_on_grid {
++        return;
++    }
++    if !paragraphs.get(index).is_some_and(|para| grid_style(para, styles).is_some()) {
++        return;
++    }
++    let spacing = |para: &Paragraph, after: bool| -> i32 {
++        styles.para_styles.get(para.para_shape_id as usize)
++            .map(|style| if after { style.spacing_after } else { style.spacing_before })
++            .map(|px| (px * 7200.0 / dpi).round() as i32)
++            .unwrap_or(0)
++    };
++    let gap = spacing(&paragraphs[index], true) + paragraphs.get(index + 1).map(|next| spacing(next, false)).unwrap_or(0);
++    let para = &mut paragraphs[index];
++    let style = styles.para_styles.get(para.para_shape_id as usize);
++    let last = para.line_segs.len().saturating_sub(1);
++    for (line, seg) in para.line_segs.iter_mut().enumerate() {
++        let Some(line) = grid_line(seg, style, styles, grid, (line == last).then_some(gap)) else { continue };
++        fold_grid_line(seg, line);
++    }
++}
++
+ /// How far (above, below) in HWPUNIT the characters `chars` of `para`, raised or lowered by
+ /// their 글자 위치, reach past a line with `baseline` from its top and `depth` under it.
+ fn offset_reach(
+@@ -643,6 +779,32 @@ mod tests {
+         assert_eq!(char_offset_shift(&style, ""), 0);
+     }
+ 
++    #[test]
++    fn lines_take_the_grid_as_hangul_measured() {
++        // 12-17: (line height, spacing, grid, paragraph gap) → (room above, advance).
++        let seg = |height, spacing| LineSeg { line_height: height, text_height: height, baseline_distance: height * 85 / 100, line_spacing: spacing, ..Default::default() };
++        let mut styles = ResolvedStyleSet::default();
++        let percent = crate::renderer::style_resolver::ResolvedParaStyle::default();
++        for (height, spacing, grid, gap, expected) in [
++            (1000, 600, 1500, None, (700, 3000)),
++            (1000, 600, 2000, None, (200, 2000)),
++            (1000, 0, 1500, Some(500), (250, 1000)),
++            (1000, 600, 2000, Some(1000), (200, 3000)),
++        ] {
++            assert_eq!(grid_line(&seg(height, spacing), Some(&percent), &styles, grid, gap), Some(expected));
++        }
++        styles.layout_switches.line_spacing_on_grid = true;
++        styles.layout_switches.fixed_lines_off_grid = true;
++        for (height, grid, expected) in [(1692, 1500, (654, 3000)), (1692, 2000, (754, 3200)), (1692, 3000, (1554, 4800)), (3383, 1500, (558, 4500))] {
++            assert_eq!(grid_line(&seg(height, 1016), Some(&percent), &styles, grid, Some(500)), Some(expected));
++        }
++        let fixed = crate::renderer::style_resolver::ResolvedParaStyle { line_spacing_type: LineSpacingType::Fixed, ..Default::default() };
++        assert_eq!(grid_line(&seg(1692, -492), Some(&fixed), &styles, 2000, None), None);
++        let between = crate::renderer::style_resolver::ResolvedParaStyle { line_spacing_type: LineSpacingType::SpaceOnly, ..Default::default() };
++        assert_eq!(grid_line(&seg(1692, 250), Some(&between), &styles, 2000, None).map(|line| line.1), Some(2000));
++        assert_eq!(grid_line(&seg(1692, 250), Some(&between), &styles, 0, None), None);
++    }
++
+     #[test]
+     fn border_lines_count_as_hangul_rounds_them() {
+         use crate::model::style::{BorderLine, BorderLineType};
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3593,6 +3593,31 @@ fn apply_inline_control_line_height(seg: &mut LineSeg, height_hwp: i32, on_basel
+     }
+ }
+ 
++/// [Jueony] 호환 문서 `adjustBaselineOfObjectToBottom` on a line holding objects placed like
++/// characters and no text: the objects stand on the baseline of the paragraph's text line, and
++/// Hangul 2024 writes the line as tall as the tallest object while its text height keeps the
++/// text under the baseline (12-16, MS 워드 호환, 함초롬바탕 10pt 1692/1266 with spacing 1016 and
++/// a 3000 tall rectangle alone: line 3000, text 3426, baseline 3000, the next paragraph 3426 +
++/// 1016 lower). An object lower than the text line leaves the text line as it is.
++fn stand_objects_alone_on_baseline(
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++    seg: &mut LineSeg,
++    height_hwp: i32,
++) {
++    let spacing = seg.line_spacing;
++    crate::renderer::compat_line_metrics::apply_to_line_seg(para, styles, 0..0, dpi, seg);
++    if !styles.layout_switches.line_height_to_font {
++        seg.line_spacing = spacing;
++    }
++    let text_line = seg.line_height;
++    apply_inline_control_line_height(seg, height_hwp, true);
++    if height_hwp > text_line {
++        seg.line_height = height_hwp;
++    }
++}
++
+ fn apply_inline_control_frame_height(metrics: &mut FrameRowMetrics, height_hwp: i32, on_baseline: bool) {
+     if on_baseline {
+         crate::renderer::compat_line_metrics::stand_object_on_baseline(
+@@ -4146,6 +4171,8 @@ fn layout_paragraph_in_frame_impl(
+                     }
+                 }
+ 
++                // [Jueony] 줄 격자 in an MS 워드 호환 문서: the row advances on the grid.
++                crate::renderer::compat_line_metrics::grid_frame_row(para, styles, &mut metrics);
+                 frame.commit_carved_row(metrics, segments)?;
+                 break;
+             }
+@@ -4252,6 +4279,8 @@ pub(crate) fn stored_row_metrics(
+     });
+     // [Jueony] 호환 문서 `extendLineheightToOffset`: raised or lowered text widens the row.
+     crate::renderer::compat_line_metrics::extend_to_offsets(para, styles, start..end, &mut metrics);
++    // [Jueony] 줄 격자 in an MS 워드 호환 문서: the row advances on the grid.
++    crate::renderer::compat_line_metrics::grid_frame_row(para, styles, &mut metrics);
+     Some(metrics)
+ }
+ 
+@@ -5013,14 +5042,20 @@ fn reflow_line_segs_impl(
+                         seg.tag
+                     };
+                 }
+-                apply_inline_control_line_height(&mut seg, height_hwp, styles.layout_switches.object_on_baseline);
++                if styles.layout_switches.object_on_baseline {
++                    stand_objects_alone_on_baseline(para, styles, dpi, &mut seg, height_hwp);
++                } else {
++                    apply_inline_control_line_height(&mut seg, height_hwp, false);
++                }
+                 new_line_segs.push(seg);
+             }
+ 
+             let mut vpos = orig.as_ref().map(|ls| ls.vertical_pos).unwrap_or(0);
+             for seg in &mut new_line_segs {
+                 seg.vertical_pos = vpos;
+-                vpos += seg.line_height.saturating_add(seg.line_spacing);
++                // [Jueony] a line of objects alone in an MS 워드 호환 문서 keeps the text under
++                // its baseline in `text_height` only; the next line starts below that.
++                vpos += seg.line_height.max(seg.text_height).saturating_add(seg.line_spacing);
+             }
+             para.replace_line_segs(new_line_segs);
+         } else {
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -346,6 +346,8 @@ pub struct ResolvedParaStyle {
+     pub keep_lines: bool,
+     /// 문단 앞에서 항상 쪽 나눔 — attr1 bit 19
+     pub page_break_before: bool,
++    /// [Jueony] 편집 용지의 줄 격자 사용 (`snapToGrid`) — attr1 bit 8
++    pub snap_to_grid: bool,
+ }
+ 
+ impl Default for ResolvedParaStyle {
+@@ -376,6 +378,7 @@ impl Default for ResolvedParaStyle {
+             keep_with_next: false,
+             keep_lines: false,
+             page_break_before: false,
++            snap_to_grid: true,
+         }
+     }
+ }
+@@ -456,6 +459,10 @@ pub struct ResolvedStyleSet {
+     pub para_styles: Vec<ResolvedParaStyle>,
+     /// SectionDef tabStop uses twice the effective HWPUNIT distance.
+     pub(crate) section_tab_widths: Vec<f64>,
++    /// [Jueony] Each section's 줄 격자 pitch in HWPUNIT (0: none).
++    pub(crate) section_line_grids: Vec<i32>,
++    /// [Jueony] The 줄 격자 pitch of the section of [`Self::for_section`] (0: none).
++    pub(crate) line_grid: i32,
+     /// Current read-only reset inputs; never grant row/raw cache permissions.
+     pub(crate) reset_flow_contexts: Vec<Option<[u8; 32]>>,
+     pub(crate) reset_flow_context: Option<[u8; 32]>,
+@@ -494,6 +501,7 @@ impl ResolvedStyleSet {
+     pub(crate) fn for_section(&self, section_index: usize) -> Self {
+         let mut styles = self.clone();
+         styles.reset_flow_context = self.reset_flow_contexts.get(section_index).copied().flatten();
++        styles.line_grid = self.section_line_grids.get(section_index).copied().unwrap_or(0);
+         let width = self
+             .section_tab_widths
+             .get(section_index)
+@@ -542,6 +550,7 @@ pub(crate) fn resolve_styles_for_document(document: &Document, dpi: f64) -> Reso
+         .iter()
+         .map(|section| section_default_tab_width(section.section_def.default_tab_spacing, dpi))
+         .collect();
++    styles.section_line_grids = document.sections.iter().map(|section| i32::from(section.section_def.line_grid).max(0)).collect();
+     // [#7051] 계보 신호가 없는 저장본의 HFT ASCII 반각 판정은 로드 시 한 번 내려 출처에 둔다.
+     styles.hft_ascii_halfwidth |= document.provenance.hft_ascii_halfwidth_witnessed;
+     if profile.hwpx_stored_layout() {
+@@ -690,6 +699,8 @@ pub fn resolve_styles_with_variant(
+         char_styles,
+         para_styles,
+         section_tab_widths: Vec::new(),
++        section_line_grids: Vec::new(),
++        line_grid: 0,
+         reset_flow_contexts: Vec::new(),
+         reset_flow_context: None,
+         native_endnote_color_paint_host: None,
+@@ -1388,6 +1399,7 @@ fn resolve_single_para_style(
+         keep_with_next: (ps.attr1 >> 17) & 1 != 0,
+         keep_lines: (ps.attr1 >> 18) & 1 != 0,
+         page_break_before: (ps.attr1 >> 19) & 1 != 0,
++        snap_to_grid: (ps.attr1 >> 8) & 1 != 0,
+     }
+ }
+ 
+@@ -1402,10 +1414,8 @@ fn resolve_border_styles(doc_info: &DocInfo) -> Vec<ResolvedBorderStyle> {
+ 
+ /// 개별 BorderFill 해소
+ fn resolve_single_border_style(bf: &BorderFill) -> ResolvedBorderStyle {
+-    // [jueony -zy] A picture fill keeps the colour or gradation set beside it; Hangul 2024 draws
+-    // them under the picture (쪽 테두리/배경, 12-17).
+     let fill_color = match bf.fill.fill_type {
+-        FillType::Solid | FillType::Image => bf.fill.solid.as_ref().and_then(|s| {
++        FillType::Solid => bf.fill.solid.as_ref().and_then(|s| {
+             // pattern_type > 0: 패턴 채우기 → 단색 fill 아님 (background_color는 패턴 배경)
+             // ColorRef 상위 바이트가 0이 아니면 "채우기 없음" (투명)
+             // 0xFFFFFFFF = CLR_INVALID/CLR_DEFAULT (Windows COLORREF)
+@@ -1434,7 +1444,7 @@ fn resolve_single_border_style(bf: &BorderFill) -> ResolvedBorderStyle {
+     };
+ 
+     let gradient = match bf.fill.fill_type {
+-        FillType::Gradient | FillType::Image => bf.fill.gradient.as_ref().and_then(|g| {
++        FillType::Gradient => bf.fill.gradient.as_ref().and_then(|g| {
+             // 유효성 검사: 색상 2개 미만이거나 비정상적으로 많으면 무효
+             if g.colors.len() < 2 || g.colors.len() > 64 {
+                 return None;

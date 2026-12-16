@@ -1065,7 +1065,14 @@ impl WindowState {
             // The comment's own paragraphs take the change: their 글자 모양, 문단 모양 and the
             // tables and objects in them stay (12-15).
             Data::HiddenComment { text, objects } => match crate::story_dialog::edit_hidden_comment(hwnd, text, *objects) {
-                Ok(text) => text.map(|text| Data::HiddenComment { text, objects: *objects }),
+                Ok(Some(crate::story_dialog::HiddenCommentEdit::Change(text))) => Some(Data::HiddenComment { text, objects: *objects }),
+                Ok(None) => None,
+                // 숨은 설명 지우기 (12-17): the comment goes with all it holds, as one undo step.
+                Ok(Some(crate::story_dialog::HiddenCommentEdit::Remove)) => {
+                    self.file_prompt.set(false);
+                    let _ = unsafe { SetFocus(Some(hwnd)) };
+                    return self.delete_marked_control(hwnd, target);
+                }
                 Err(error) => {
                     self.file_prompt.set(false);
                     return self.set_notice(hwnd, match error {
@@ -1128,6 +1135,18 @@ impl WindowState {
         }
     }
 
+    /// Takes the 색인 표시 or 숨은 설명 `target` away as one undo step, the text staying.
+    fn delete_marked_control(&self, hwnd: HWND, target: jueony_editor_native::ModifyTarget) {
+        let result = self.preview.borrow_mut().delete_marked_control(target);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, format!("이 {}은(는) 지울 수 없습니다.", target.kind.label())),
+        }
+    }
+
     /// Whether 고치기 has something to open (편집 > 고치기 is greyed otherwise).
     pub(super) fn can_modify_control(&self, hwnd: HWND) -> bool {
         self.object_properties_command(hwnd).is_some() || self.preview.try_borrow().is_ok_and(|preview| {
@@ -1152,6 +1171,20 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                 }
                 Err(_) => self.set_notice(hwnd, "이 글자 겹치기는 지울 수 없습니다."),
+            }
+            return true;
+        }
+        // Delete right before a 색인 표시 or 숨은 설명: Hangul 2024 asks "[색인 표시] 를 지울까요?"
+        // or "[숨은 설명] 을 지울까요?" (지움/취소) and 지움 takes the control, with what a 숨은
+        // 설명 holds, away (12-17).
+        let marked = (!back).then(|| self.preview.try_borrow().ok().and_then(|preview| preview.marked_control_to_delete())).flatten();
+        if let Some(target) = marked {
+            self.file_prompt.set(true);
+            let yes = ask_delete(hwnd, &marked_control_question(target.kind));
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if yes {
+                self.delete_marked_control(hwnd, target);
             }
             return true;
         }
@@ -1880,6 +1913,14 @@ fn remember_contents(choice: crate::contents_dialog::Choice, entries: &[(u8, Str
     LAST_CONTENTS.with(|last| *last.borrow_mut() = Some((choice, lines)));
 }
 
+/// Jueony's question before Delete takes a 색인 표시 or a 숨은 설명 (Hangul 2024: "[색인 표시] 를
+/// 지울까요?", "[숨은 설명] 을 지울까요?").
+fn marked_control_question(kind: jueony_editor_native::ModifyKind) -> String {
+    let what = kind.label();
+    let ending = if kind == jueony_editor_native::ModifyKind::HiddenComment { "과 그 내용을" } else { "를" };
+    format!("{what}{ending} 지울까요?")
+}
+
 /// Jueony's question before Backspace or Delete takes a 덧말 or a 차례 표식: 예 removes it.
 #[cfg(not(test))]
 fn ask_delete(owner: HWND, question: &str) -> bool {
@@ -1892,4 +1933,17 @@ fn ask_delete(owner: HWND, question: &str) -> bool {
 fn ask_delete(_owner: HWND, _question: &str) -> bool {
     // Tests never show a message box; the answer is 아니요.
     false
+}
+
+#[cfg(test)]
+mod marked_control_tests {
+    use jueony_editor_native::ModifyKind;
+
+    /// The question before Delete takes a 색인 표시 or a 숨은 설명 names it; the 숨은 설명's says its
+    /// content goes too, as Hangul's 지움 takes it (12-17).
+    #[test]
+    fn delete_asks_about_the_index_mark_or_the_hidden_comment_by_name() {
+        assert_eq!(super::marked_control_question(ModifyKind::IndexMark), "색인 표시를 지울까요?");
+        assert_eq!(super::marked_control_question(ModifyKind::HiddenComment), "숨은 설명과 그 내용을 지울까요?");
+    }
 }

@@ -3548,6 +3548,10 @@ impl DocumentEngine for RhwpWrap {
         document.set_modify_data(body_paragraph(object.anchor), object.control, &data).map_err(edit_error)
     }
 
+    fn delete_marked_control(&self, document: &mut Document, object: crate::BodyObjectAddress) -> Result<(), DocumentError> {
+        document.delete_marked_control(body_paragraph(object.anchor), object.control).map_err(edit_error)
+    }
+
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {
         document.cross_reference_targets().into_iter().map(|item| crate::CrossReferenceTarget {
             kind: item.kind, target: item.target, label: item.label, number: item.number, text: item.text, at: app_position(item.at),

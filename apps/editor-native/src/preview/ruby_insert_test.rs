@@ -629,6 +629,49 @@ fn modify_changes_an_index_mark_and_a_hidden_comment_of_an_hwp_hangul_saved() {
     assert_eq!(preview.modify_data(target), Some(mark("첫낱말", "둘낱말")), "one undo step");
 }
 
+/// Delete right before a 색인 표시 or 숨은 설명 (Hangul 2024, 12-17: "[색인 표시] 를 지울까요?",
+/// "[숨은 설명] 을 지울까요?", 지움 takes it away) and the 숨은 설명 window's 숨은 설명 지우기: the
+/// control goes, the text around it stays, and each is one undo step, in an HWP Hangul saved.
+#[test]
+fn delete_takes_an_index_mark_and_a_hidden_comment_away_as_one_undo_step_each() {
+    use jueony_editor_native::{ModifyData, ModifyKind, Paragraph, TextPosition};
+    use crate::story_dialog::{HiddenCommentEdit, hidden_comment_outcome};
+    let mut preview = Preview::new().unwrap();
+    preview.version = preview.editor.open_document(
+        include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-comment-index.hwp"),
+    ).unwrap();
+    let first = Paragraph { section: 0, index: 0 };
+    let at = |paragraph: Paragraph, byte: usize| TextPosition { paragraph, byte };
+    // Only right before the mark: not a letter earlier, not after the blank behind it.
+    for byte in ["색인".len(), "색인  ".len()] {
+        assert!(preview.place_body_caret(at(first, byte)));
+        assert_eq!(preview.marked_control_to_delete(), None, "{byte}");
+    }
+    assert!(preview.place_body_caret(at(first, "색인 ".len())));
+    let mark = preview.marked_control_to_delete().expect("the 색인 표시 right after the caret");
+    assert_eq!((mark.kind, mark.at), (ModifyKind::IndexMark, at(first, "색인 ".len())));
+    preview.delete_marked_control(mark).unwrap();
+    assert_eq!(preview.editor.paragraph(preview.version, first), Ok("색인  뒤"));
+    assert_eq!(preview.caret, mark.at);
+    assert_eq!(preview.marked_control_to_delete(), None);
+    assert_eq!(preview.modify_target(), None, "no control is left before the caret");
+    let second = Paragraph { section: 0, index: 1 };
+    assert!(preview.place_body_caret(at(second, "설명 ".len())));
+    let comment = preview.marked_control_to_delete().expect("the 숨은 설명 right after the caret");
+    assert_eq!(comment.kind, ModifyKind::HiddenComment);
+    preview.delete_marked_control(comment).unwrap();
+    assert_eq!(preview.editor.paragraph(preview.version, second), Ok("설명  뒤"));
+    assert_ne!(preview.modify_target().map(|target| target.kind), Some(ModifyKind::HiddenComment));
+    preview.restore_history(false);
+    assert_eq!(preview.modify_data(comment), Some(ModifyData::HiddenComment { text: "숨은 글\n둘째 줄".into(), objects: 0 }), "one undo step");
+    preview.restore_history(false);
+    assert_eq!(preview.modify_data(mark), Some(ModifyData::IndexMark { first: "첫낱말".into(), second: "둘낱말".into() }), "one undo step");
+    // The 숨은 설명 window: 숨은 설명 지우기 wins over the text; 닫기 gives the text, a line a paragraph.
+    assert_eq!(hidden_comment_outcome(Some("글".into()), true), Some(HiddenCommentEdit::Remove));
+    assert_eq!(hidden_comment_outcome(Some("첫\r\n둘".into()), false), Some(HiddenCommentEdit::Change("첫\n둘".into())));
+    assert_eq!(hidden_comment_outcome(None, false), None);
+}
+
 /// 글자 겹치기's 넣기 (Hangul 2024, 12-15): a real control goes in at the body caret as one undo
 /// step, typing goes on after it, 고치기 finds it with its values, and Backspace right after it
 /// takes it away.

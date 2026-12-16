@@ -57,6 +57,8 @@ impl EngineDocument {
         self.atomic_edit(|core| {
             core.set_document_metadata_native(&fingerprint, &request).map(|_| ()).map_err(|_| EditDocumentError::InvalidRange)
         })?;
+        // Hangul 2024's 문서 요약 fields show the new strings at once (12-15), in the same step.
+        self.refresh_summary_fields(values);
         Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: None })
     }
 }

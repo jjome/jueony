@@ -256,6 +256,21 @@ impl EngineDocument {
     /// code in each of the first six when it opened a file). The field keeps its properties.
     /// Returns how many fields changed; a field that cannot be rewritten keeps its stored text.
     pub(crate) fn refresh_date_codes(&mut self, now: LocalMoment) -> usize {
+        self.refresh_fields(FieldType::Date, &|command| date_code_text(command, now), 256)
+    }
+
+    /// What Hangul 2024 does to 문서 요약 fields when the summary changes (12-15: 제목 changed to
+    /// "새제목" and the 제목 field already in the document showed "새제목" at once): each field shows
+    /// its item of `values` (제목, 주제, 지은이, 키워드, 설명 = 한글's 기타) on one line, wherever it
+    /// stands. 날짜 (`$date`) is a summary string Jueony does not keep; such a field keeps its text.
+    /// Returns how many fields changed.
+    pub(crate) fn refresh_summary_fields(&mut self, values: &[String; 5]) -> usize {
+        self.refresh_fields(FieldType::Summary, &|command| summary_field_text(command, values), 1024)
+    }
+
+    /// Gives every field of `kind` the text `due` has for its command (None leaves it), at most
+    /// `limit` characters on one line, wherever it stands. The field keeps its properties.
+    fn refresh_fields(&mut self, kind: FieldType, due: &dyn Fn(&str) -> Option<String>, limit: usize) -> usize {
         // The core rewrites and lays out the fields it finds itself: the body and its cells and
         // text boxes. A field whose ID another field shares is left to the walk below.
         let found = self.core.collect_all_fields();
@@ -264,9 +279,9 @@ impl EngineDocument {
             *seen.entry(info.field.field_id).or_default() += 1;
         }
         let reached: HashMap<u32, (u32, Option<String>)> = found.iter()
-            .filter(|info| info.field.field_type == FieldType::Date && info.field.ctrl_id != 0 && seen[&info.field.field_id] == 1)
+            .filter(|info| info.field.field_type == kind && info.field.ctrl_id != 0 && seen[&info.field.field_id] == 1)
             .map(|info| {
-                let shown = date_code_text(&info.field.command, now).filter(|shown| *shown != info.value && plain(shown, 256));
+                let shown = due(&info.field.command).filter(|shown| *shown != info.value && plain(shown, limit));
                 (info.field.field_id, (info.field.properties, shown))
             })
             .collect();
@@ -282,7 +297,7 @@ impl EngineDocument {
         // hold. Filling a field also marks it filled (bit 15); Hangul's refresh changes only the
         // text, so the core's fields get their properties back here.
         let mut staged = self.core.document().clone();
-        let mut walk = DateWalk { now, reached: &reached, refreshed: &refreshed, changed: 0, touched: false };
+        let mut walk = FieldWalk { kind, due, limit, reached: &reached, refreshed: &refreshed, changed: 0, touched: false };
         let mut changed = refreshed.len();
         let mut touched = false;
         for (section, original) in staged.sections.iter_mut().zip(&self.core.document().sections) {
@@ -311,10 +326,23 @@ impl EngineDocument {
     }
 }
 
-/// The walk over every paragraph list for [`EngineDocument::refresh_date_codes`].
-struct DateWalk<'a> {
-    now: LocalMoment,
-    /// The DATE fields the core reached: their stored properties and the text due, if any.
+/// 문서 요약's commands and the summary string (제목, 주제, 지은이, 키워드, 설명) each shows.
+const SUMMARY_VALUES: [(&str, usize); 5] = [("$title", 0), ("$subject", 1), ("$author", 2), ("$keyword", 3), ("$etc", 4)];
+
+/// The text a 문서 요약 field with `command` shows for the summary `values`: its string on one
+/// line (a line break or tab becomes a space) of at most 1024 characters, as 필드 입력 puts it
+/// in; None for a command without a kept string (`$date`).
+pub(crate) fn summary_field_text(command: &str, values: &[String; 5]) -> Option<String> {
+    let index = SUMMARY_VALUES.iter().find(|entry| entry.0 == command)?.1;
+    Some(values[index].trim().chars().map(|unit| if unit.is_control() { ' ' } else { unit }).take(1024).collect())
+}
+
+/// The walk over every paragraph list for [`EngineDocument::refresh_fields`].
+struct FieldWalk<'a> {
+    kind: FieldType,
+    due: &'a dyn Fn(&str) -> Option<String>,
+    limit: usize,
+    /// The fields the core reached: their stored properties and the text due, if any.
     reached: &'a HashMap<u32, (u32, Option<String>)>,
     /// The fields the core rewrote, with the properties they had.
     refreshed: &'a HashMap<u32, u32>,
@@ -322,7 +350,7 @@ struct DateWalk<'a> {
     touched: bool,
 }
 
-impl DateWalk<'_> {
+impl FieldWalk<'_> {
     /// `core` is whether the core's own field search reaches these paragraphs.
     fn paragraphs(&mut self, paragraphs: &mut [Paragraph], core: bool) {
         for paragraph in paragraphs {
@@ -375,7 +403,7 @@ impl DateWalk<'_> {
         for index in 0..paragraph.field_ranges.len() {
             let range = paragraph.field_ranges[index].clone();
             let Some(Control::Field(field)) = paragraph.controls.get_mut(range.control_idx) else { continue };
-            if field.field_type != FieldType::Date {
+            if field.field_type != self.kind {
                 continue;
             }
             if core && self.reached.contains_key(&field.field_id) {
@@ -387,11 +415,12 @@ impl DateWalk<'_> {
                 }
                 continue;
             }
-            let Some(shown) = date_code_text(&field.command, self.now) else { continue };
+            let Some(shown) = (self.due)(&field.command) else { continue };
             let start = range.start_char_idx;
             let count = range.end_char_idx.saturating_sub(start);
             let stored: String = paragraph.text.chars().skip(start).take(count).collect();
-            if stored == shown || !plain(&shown, 256) || stored.chars().count() != count {
+            // Emptying a field here would leave its markers side by side; it keeps its text.
+            if stored == shown || shown.is_empty() || !plain(&shown, self.limit) || stored.chars().count() != count {
                 continue;
             }
             // The new text goes in after the old text's first character, between two characters
@@ -524,6 +553,57 @@ mod tests {
             let hwpx = String::from_utf8_lossy(&document.encode(DocumentFormat::Hwpx).unwrap()).into_owned();
             assert!(!hwpx.is_empty());
         }
+    }
+
+    #[test]
+    fn changing_the_summary_refreshes_its_fields_as_hangul_does() {
+        // Hangul 2024 (12-15): after 제목 became "새제목" the 제목 field showed "새제목" at once.
+        // 가[$title 옛제목]나 / 다[$date 날짜글]라 / 마[$author (empty)]바.
+        let mut document = document_with("가나");
+        let paragraph = |index| BodyParagraph { section: 0, paragraph: index };
+        let end = document.paragraph_text(paragraph(0)).unwrap().len();
+        document.apply(crate::DocumentEdit::SplitParagraph { at: TextPosition { paragraph: paragraph(0), byte: end } }).unwrap();
+        document.apply(crate::DocumentEdit::SplitParagraph { at: TextPosition { paragraph: paragraph(1), byte: 0 } }).unwrap();
+        for (index, text) in [(1, "다라"), (2, "마바")] {
+            let range = crate::TextRange { paragraph: paragraph(index), bytes: 0..0 };
+            document.apply(crate::DocumentEdit::ReplaceText { range, replacement: text }).unwrap();
+        }
+        let summary = |command: &str, shown: &str| FieldInput::Summary { command: command.into(), shown: shown.into() };
+        for (index, input) in [summary("$title", "옛제목"), summary("$date", "날짜글"), summary("$author", "")].iter().enumerate() {
+            let at = TextPosition { paragraph: paragraph(index), byte: "가".len() };
+            document.inner.insert_field_input(at, input, false).unwrap();
+        }
+        let texts = |document: &crate::Document| -> Vec<String> {
+            (0..3).map(|index| document.paragraph_text(paragraph(index)).unwrap().to_owned()).collect()
+        };
+        let values = |title: &str| -> [String; 5] {
+            [title.to_owned(), "주제".to_owned(), "지은이".to_owned(), "키워드".to_owned(), "설명".to_owned()]
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut opened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(texts(&opened), ["가옛제목나", "다날짜글라", "마바"], "{format:?}");
+            let checkpoint = opened.checkpoint().unwrap();
+            assert!(opened.set_document_summary(&values(" 새 제목\r\n둘째\t줄 ")).unwrap().changed, "{format:?}");
+            // One line, as 필드 입력 puts it in; 날짜 is not kept, so its field keeps its text.
+            assert_eq!(texts(&opened), ["가새 제목  둘째 줄나", "다날짜글라", "마지은이바"], "{format:?}");
+            let kinds: Vec<(FieldType, String, String)> = (0..3).flat_map(|index| opened.inner.paragraph_fields(paragraph(index))).collect();
+            assert_eq!(kinds[0], (FieldType::Summary, "$title".to_owned(), "새 제목  둘째 줄".to_owned()), "{format:?}");
+            assert_eq!(kinds[2], (FieldType::Summary, "$author".to_owned(), "지은이".to_owned()), "{format:?}");
+            for again in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                if format == DocumentFormat::Hwpx && again == DocumentFormat::Hwp {
+                    continue; // A file opened as HWPX keeps field parameters HWP cannot hold.
+                }
+                let saved = crate::open_document(&opened.encode(again).unwrap()).unwrap();
+                assert_eq!(texts(&saved), texts(&opened), "{format:?} then {again:?}");
+            }
+            // The fields come back with the summary in one undo step.
+            opened.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(texts(&opened), ["가옛제목나", "다날짜글라", "마바"], "{format:?}");
+            assert_ne!(opened.document_summary().unwrap().values, values(" 새 제목\r\n둘째\t줄 "));
+        }
+        assert_eq!(summary_field_text("$etc", &values("")).as_deref(), Some("설명"));
+        assert_eq!(summary_field_text("$keyword", &values("")).as_deref(), Some("키워드"));
+        assert_eq!(summary_field_text("$date", &values("")), None);
     }
 
     #[test]

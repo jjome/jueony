@@ -52,6 +52,8 @@ pub(super) struct Chrome {
     painter: RefCell<Option<ChromePainter>>,
     windows: Cell<Option<[HWND; 5]>>,
     active_tab: Cell<usize>,
+    /// The tab shown before the 숨은 설명 tab took its place.
+    tab_before_hidden_comment: Cell<usize>,
     /// 글꼴 언어: 0 for 대표, otherwise the language slot plus one.
     font_language: Cell<usize>,
     collapsed: Cell<bool>,
@@ -289,6 +291,21 @@ impl WindowState {
         }
     }
 
+    /// Shows the 숨은 설명 tab first in the tab row and selects it, as Hangul 2024 does while 숨은
+    /// 설명's editing screen is open (12-15), or takes it away again, going back to the tab shown
+    /// before it.
+    pub(super) fn show_hidden_comment_tab(&self, shown: bool) {
+        let tab = ribbon::HIDDEN_COMMENT_TAB;
+        if shown {
+            if self.chrome.active_tab.get() != tab {
+                self.chrome.tab_before_hidden_comment.set(self.chrome.active_tab.replace(tab));
+            }
+        } else if self.chrome.active_tab.get() == tab {
+            self.chrome.active_tab.set(self.chrome.tab_before_hidden_comment.get());
+        }
+        self.refresh_chrome();
+    }
+
     pub(super) fn chrome_available(&self, command: MenuCommand) -> bool {
         let Ok(preview) = self.preview.try_borrow() else { return true };
         match command {
@@ -517,6 +534,7 @@ impl WindowState {
                         available: &available,
                         marks: format_marks,
                         alignment: format_alignment,
+                        hidden_comment: self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.is_some()),
                         landscape: self.preview.try_borrow().ok().and_then(|preview| preview.current_page_setup().ok())
                             .is_some_and(|(_, _, setup)| setup.orientation == jueony_editor_native::PageOrientation::Landscape),
                     })
@@ -1107,7 +1125,7 @@ impl WindowState {
             Sub("캡션 넣기(&M)", &[M::EditObjectCaption, M::EditFirstTableCaption]), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
-            Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape]),
+            Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape, M::InsertHiddenComment]),
             Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStampNow, M::InsertCalendarCode, M::InsertCalendarStamp]), List("덧말 넣기(&A)...", LIST_RUBY),
             List("문서 끼워 넣기(&F)...", LIST_INSERT_DOCUMENT), Separator,
             Item("문자표(&C)...", M::InsertSymbol), Sub("한자 입력(&H)", &[M::ConvertHanja, M::RegisterHanjaWord, M::InputHanjaByRadical, M::InputHanjaByMeaning]), Separator,

@@ -264,7 +264,7 @@ impl WindowState {
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
             MenuCommand::Undo => {
-                if !self.undo_rectangle_caret_edit(hwnd) {
+                if !self.undo_through_hidden_comment(hwnd) && !self.undo_rectangle_caret_edit(hwnd) {
                     self.run_edit_key(hwnd, |preview| preview.restore_history(false));
                 }
             }
@@ -324,6 +324,7 @@ impl WindowState {
                 }
             }
             MenuCommand::DeleteHiddenComment => self.delete_hidden_comment_from_screen(hwnd),
+            MenuCommand::InsertHiddenComment => self.insert_hidden_comment(hwnd),
             MenuCommand::ConvertCase => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Case),
             MenuCommand::ConvertWidth => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Width),
             MenuCommand::ConvertKana => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Kana),

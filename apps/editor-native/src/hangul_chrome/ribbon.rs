@@ -407,8 +407,19 @@ const TOOLS: &[Item] = &[
     la(Icon::Assistant, "AI\n도우미", Menu(ASSISTANT)),
 ];
 
+/// The 숨은 설명 tab, shown first in the tab row while 숨은 설명's editing screen is open (Hangul
+/// 2024, 12-15): 숨은 설명 지우기 and 닫기.
+pub(crate) const HIDDEN_COMMENT_TAB: usize = 100;
+pub(crate) const HIDDEN_COMMENT_TAB_NAME: &str = "숨은 설명";
+
+const HIDDEN_COMMENT: &[Item] = &[
+    l(Icon::ClearMarks, "숨은 설명\n지우기", Cmd(M::DeleteHiddenComment)),
+    l(Icon::Original, "닫기", Cmd(M::CloseHiddenComment)),
+];
+
 pub(crate) fn tab_items(tab: usize) -> &'static [Item] {
     match tab {
+        HIDDEN_COMMENT_TAB => HIDDEN_COMMENT,
         0 => EDIT,
         1 => VIEW,
         2 => INSERT,
@@ -445,6 +456,8 @@ pub(crate) struct TopState<'a> {
     pub(crate) marks: [bool; 4],
     /// The caret paragraph's alignment button.
     pub(crate) alignment: Option<MenuCommand>,
+    /// 숨은 설명's editing screen is open: the 숨은 설명 tab leads the tab row.
+    pub(crate) hidden_comment: bool,
 }
 
 /// Height of the ribbon band for the collapse state.
@@ -611,6 +624,18 @@ fn paint_menu_row(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mu
     push(hits, file, Action::FileMenu);
     canvas.vline(70.0, center - 8.0, center + 8.0, custom_part(custom_skin::SEPARATOR).unwrap_or(PRESSED_EDGE));
     let mut x = 91.0;
+    // The 숨은 설명 tab comes first while its editing screen is open; it has no dropdown.
+    if state.hidden_comment {
+        let text_width = canvas.text_width(HIDDEN_COMMENT_TAB_NAME, Font::Menu);
+        let active = state.active_tab == HIDDEN_COMMENT_TAB;
+        canvas.text(HIDDEN_COMMENT_TAB_NAME, Rect::new(x, text_top, x + text_width + 2.0, text_bottom), Font::Menu, Align::Left,
+            if active { ACCENT } else { menu_text });
+        if active && !file_open {
+            canvas.fill(Rect::new(x - 10.0, underline, x + text_width + 10.0, underline + 3.0), ACCENT);
+        }
+        push(hits, Rect::new(x - 10.0, text_top, x + text_width + 10.0, underline), Action::Tab(HIDDEN_COMMENT_TAB));
+        x += text_width + 32.0;
+    }
     for (index, name) in TABS.iter().enumerate() {
         let text_width = canvas.text_width(name, Font::Menu);
         let chevron_x = x + text_width + 12.0;
@@ -1377,5 +1402,14 @@ mod tests {
             if list == [M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana, M::ConvertChinese]));
         assert!(matches!(large(edit, "찾기").act, Act::Split(M::Find, list) if list.contains(&M::Replace)));
         assert!(matches!(large(insert, "OLE\n개체").act, Act::Cmd(M::InsertOleObject)));
+    }
+
+    /// 숨은 설명's editing screen has its own tab (Hangul 2024, 12-15): 숨은 설명 지우기 and 닫기.
+    #[test]
+    fn hidden_comment_tab_holds_delete_and_close() {
+        assert!(matches!(large(HIDDEN_COMMENT_TAB, "숨은 설명\n지우기").act, Act::Cmd(M::DeleteHiddenComment)));
+        assert!(matches!(large(HIDDEN_COMMENT_TAB, "닫기").act, Act::Cmd(M::CloseHiddenComment)));
+        assert_eq!(tab_items(HIDDEN_COMMENT_TAB).len(), 2);
+        assert!(HIDDEN_COMMENT_TAB >= TABS.len());
     }
 }

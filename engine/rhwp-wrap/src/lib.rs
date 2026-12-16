@@ -3018,6 +3018,14 @@ impl Document {
         self.inner.set_hidden_comment_story(paragraph, control, story)
     }
 
+    /// 입력 > 주석 > 숨은 설명 (Hangul 2024's `Comment`): a new, empty 숨은 설명 at the body caret
+    /// `at` (one paragraph in style 0's 글자·문단 모양, stored in HWP and HWPX as Hangul stores
+    /// one), as one edit. Gives the comment, for [`Self::hidden_comment_story`].
+    pub fn insert_hidden_comment(&mut self, at: TextPosition) -> Result<ModifyTarget, EditDocumentError> {
+        let control = self.inner.insert_hidden_comment(at)?;
+        Ok(ModifyTarget { kind: ModifyKind::HiddenComment, at, control })
+    }
+
     /// 글자 겹치기's 넣기 (Hangul 2024's `ComposeChars`): a 글자 겹치기 control takes the place of
     /// `range` (the caret or the selected text), holding `chars` (one to nine letters, no blanks),
     /// `shape` (0 … 13), `size` and `inside` as [`ModifyData::CharOverlap`] has them. One edit;

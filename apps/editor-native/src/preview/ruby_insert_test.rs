@@ -651,6 +651,67 @@ fn the_hidden_comment_screen_edits_its_paragraphs_and_closes_as_one_undo_step() 
     }
 }
 
+/// 입력 > 주석 > 숨은 설명 (Hangul 2024 `Comment`, 12-17): a new, empty comment goes in at the
+/// body caret as one undo step and opens on the editing screen with the caret on its empty
+/// paragraph; what is typed there goes into the comment on 닫기, and the screen's own steps undo
+/// one by one (a run of typing is one), as Hangul undoes them on the screen; undoing the
+/// insertion takes the comment away. In a table cell it is refused.
+#[test]
+fn a_new_hidden_comment_opens_on_its_screen_and_undoes_step_by_step() {
+    use jueony_editor_native::{ModifyData, ModifyKind, Paragraph, TextPosition};
+    let comment = |text: &str| ModifyData::HiddenComment { text: text.into(), objects: 0 };
+    let sources: [&[u8]; 2] = [
+        include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-hidden-comment.hwpx"),
+        include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-hidden-comment.hwp"),
+    ];
+    let first = Paragraph { section: 0, index: 0 };
+    let second = Paragraph { section: 0, index: 1 };
+    let at = |paragraph: Paragraph, byte: usize| TextPosition { paragraph, byte };
+    for (index, bytes) in sources.into_iter().enumerate() {
+        let mut preview = Preview::new().unwrap();
+        preview.version = preview.editor.open_document(bytes).unwrap();
+        let text = preview.editor.paragraph(preview.version, second).unwrap().to_owned();
+        assert!(preview.place_body_caret(at(second, text.len())), "{index}");
+        let target = preview.insert_hidden_comment().unwrap_or_else(|error| panic!("{index}: {error:?}"));
+        assert_eq!((target.kind, target.at), (ModifyKind::HiddenComment, at(second, text.len())), "{index}");
+        assert_eq!(preview.modify_data(target), Some(comment("")), "{index}");
+        assert_eq!(preview.caret, target.at, "{index}: the caret stays at the comment");
+        assert_eq!(preview.editor.paragraph(preview.version, second), Ok(text.as_str()), "{index}");
+        // Its screen: one empty paragraph, the caret on it.
+        let mut screen = Preview::new_hidden_comment_screen(&preview.hidden_comment_story(target).unwrap()).unwrap();
+        assert_eq!(screen.caret, at(first, 0), "{index}");
+        assert_eq!(screen.editor.paragraph(screen.version, first), Ok(""), "{index}");
+        for unit in "가나".encode_utf16() {
+            assert!(screen.committed_unit(unit), "{index}");
+        }
+        assert!(screen.committed_unit(13), "{index}: Enter");
+        for unit in "다".encode_utf16() {
+            assert!(screen.committed_unit(unit), "{index}");
+        }
+        let edited = screen.hidden_comment_screen_story().unwrap().expect("what was typed");
+        preview.set_hidden_comment_story(target, &edited).unwrap();
+        assert_eq!(preview.modify_data(target), Some(comment("가나\n다")), "{index}");
+        // Undoing 닫기 gives the comment back as it was; the screen undoes its own steps.
+        let closed = preview.version;
+        preview.restore_history(false);
+        assert_ne!(preview.version, closed, "{index}");
+        assert_eq!(preview.modify_data(target), Some(comment("")), "{index}");
+        let mut steps = Vec::new();
+        while screen.history_menu_availability().0 {
+            screen.restore_history(false);
+            steps.push(screen.editor.paragraph(screen.version, first).unwrap().to_owned());
+            assert!(steps.len() < 10, "{index}: {steps:?}");
+        }
+        assert_eq!(steps.last().map(String::as_str), Some(""), "{index}: {steps:?}");
+        assert!(steps.len() >= 2, "{index}: Enter and the typing are steps of their own: {steps:?}");
+        assert_eq!(screen.hidden_comment_screen_story(), Ok(None), "{index}: nothing is left to put back");
+        // Then the document's undo takes the new comment away.
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, second), Ok(text.as_str()), "{index}");
+        assert_ne!(preview.modify_target().map(|found| (found.kind, found.at)), Some((ModifyKind::HiddenComment, target.at)), "{index}");
+    }
+}
+
 /// 고치기 of the 색인 표시 and 숨은 설명 in an HWP Hangul 2024 saved (12-16): both change as one
 /// undo step each, where Jueony used to say the change could not be applied.
 #[test]

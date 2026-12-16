@@ -623,9 +623,9 @@ impl Preview {
     }
 
     /// What the editing screen of a 숨은 설명 holds now, to put back into the comment; none when
-    /// nothing was changed there.
+    /// nothing was changed there, or every change was undone (the screen opens with no history).
     pub(crate) fn hidden_comment_screen_story(&self) -> Result<Option<Vec<u8>>, DocumentError> {
-        if !self.has_unsaved_changes() {
+        if !self.has_unsaved_changes() || !self.editor.history_availability(self.version).0 {
             return Ok(None);
         }
         let format = self.recovered_format.ok_or(DocumentError::Unsupported)?;
@@ -642,6 +642,20 @@ impl Preview {
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: target.at }));
         Ok(())
+    }
+
+    /// 입력 > 주석 > 숨은 설명 (Hangul 2024's `Comment`): a new, empty 숨은 설명 at the plain body
+    /// caret, as one undo step; the caret stays where the comment is. Gives the comment, for its
+    /// editing screen.
+    pub(crate) fn insert_hidden_comment(&mut self) -> Result<jueony_editor_native::ModifyTarget, DocumentError> {
+        if !self.body_caret_beside_controls() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let version = self.text_snapshot()?.version;
+        let (updated, target) = self.editor.insert_hidden_comment(version, self.caret)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: target.at }));
+        Ok(target)
     }
 
     /// The 덧말 whose 본말 is drawn under the page point (x, y) of the shown page.

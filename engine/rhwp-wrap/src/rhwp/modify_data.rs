@@ -145,12 +145,24 @@ pub(super) fn stored_before(core: &DocumentCore, section: usize) -> Result<Optio
 /// names a control (paragraph, index) the edit took away. `false` when the changed records
 /// are not ones the engine writes exactly; the section then stays as the edit left it.
 pub(super) fn keep_stored(core: &mut DocumentCore, section: usize, before: &Section, gone: Option<(usize, usize)>) -> bool {
+    keep_stored_records(core, section, before, |stored, before, after| records::rewrite_changed(stored, before, after, gone))
+}
+
+/// As [`keep_stored`] after an edit that put control (paragraph, index) `added` in.
+pub(super) fn keep_stored_added(core: &mut DocumentCore, section: usize, before: &Section, added: (usize, usize)) -> bool {
+    keep_stored_records(core, section, before, |stored, before, after| records::rewrite_added(stored, before, after, added))
+}
+
+fn keep_stored_records(
+    core: &mut DocumentCore, section: usize, before: &Section,
+    rewrite: impl FnOnce(&[u8], &[Paragraph], &[Paragraph]) -> Option<Vec<u8>>,
+) -> bool {
     let Some(stored) = before.raw_stream.as_deref() else { return false };
     let Some(after) = core.document().sections.get(section) else { return false };
     if record_digest(&before.section_def) != record_digest(&after.section_def) {
         return false;
     }
-    let Some(raw) = records::rewrite_changed(stored, &before.paragraphs, &after.paragraphs, gone) else { return false };
+    let Some(raw) = rewrite(stored, &before.paragraphs, &after.paragraphs) else { return false };
     let Some(section) = core.document_mut().sections.get_mut(section) else { return false };
     section.raw_stream = Some(raw);
     // The records and the model now say the same: saving writes the records.

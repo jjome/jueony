@@ -83,8 +83,10 @@ impl PictureCache {
         &mut self, target: &ID2D1RenderTarget, page: &Page, viewport: D2D_RECT_F,
         image: Option<&PagePngBackground>,
     ) -> Result<Option<DrawPageBackground>> {
-        let pictures = self.prepare_sources(target, page, viewport,
-            image.map(|image| (image.bounds, image.png.as_slice(), None)))?;
+        // A 바둑판식 picture repeats in `repeats`; every place draws the one cached bitmap.
+        let pictures = self.prepare_sources(target, page, viewport, image.into_iter().flat_map(|image| {
+            std::iter::once(image.bounds).chain(image.repeats.iter().copied()).map(|bounds| (bounds, image.png.as_slice(), None))
+        }))?;
         Ok(image.filter(|_| !pictures.is_empty()).map(|image| DrawPageBackground {
             clip: document_rect(image.clip, page), pictures,
         }))

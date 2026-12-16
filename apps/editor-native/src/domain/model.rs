@@ -68,8 +68,20 @@ pub enum PageFill {
     /// 면 색 and an optional 무늬 (모양 1 가로줄 … 6 격자, 무늬 색).
     Colour { face: [u8; 3], pattern: Option<(u8, [u8; 3])> },
     Gradient(TableGradient),
-    /// 그림: 채우기 유형 index and the PNG or JPEG bytes.
-    Picture { mode: u8, bytes: Vec<u8> },
+}
+
+/// 그림 of a 쪽 테두리/배경 entry, drawn over its 색 or 그러데이션.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageFillPicture {
+    /// 채우기 유형 index (5 크기에 맞추어).
+    pub mode: u8,
+    /// The PNG or JPEG bytes.
+    pub bytes: Vec<u8>,
+    /// 그림 효과: 0 효과 없음, 1 회색조, 2 흑백.
+    pub effect: u8,
+    /// 밝기 and 대비, -100..=100 (워터마크 효과 is 70 and -50).
+    pub bright: i8,
+    pub contrast: i8,
 }
 
 /// One 쪽 테두리/배경 entry (양쪽, 홀수 쪽 or 짝수 쪽).
@@ -84,6 +96,8 @@ pub struct PageBorderEntry {
     pub header_inside: bool,
     pub footer_inside: bool,
     pub fill: PageFill,
+    /// 그림, over `fill`.
+    pub picture: Option<PageFillPicture>,
     /// 채울 영역: 0 종이, 1 쪽, 2 테두리.
     pub fill_area: u8,
 }
@@ -93,7 +107,7 @@ impl Default for PageBorderEntry {
     fn default() -> Self {
         Self {
             lines: [PageBorderLine::default(); 4], paper_based: false, offsets: [1417; 4], header_inside: false,
-            footer_inside: false, fill: PageFill::None, fill_area: 0,
+            footer_inside: false, fill: PageFill::None, picture: None, fill_area: 0,
         }
     }
 }
@@ -1371,6 +1385,8 @@ pub struct PagePngBackground {
     pub bounds: PageRect,
     pub clip: PageRect,
     pub png: Vec<u8>,
+    /// Further places the same picture is painted (바둑판식 채우기), after `bounds`.
+    pub repeats: Vec<PageRect>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

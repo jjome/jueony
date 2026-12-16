@@ -9,7 +9,7 @@
 //! 8 and 9, `SHOW_FIRST`.
 use ::rhwp::model::control::Control;
 use ::rhwp::model::page::{PageBorderBasis, PageBorderFill, PageBorderUiBasis};
-use ::rhwp::model::style::{BorderFill, BorderLine, Fill, FillType, ImageFill, SolidFill};
+use ::rhwp::model::style::{BorderFill, BorderLine, Fill, FillType, ImageFill, ImageFillMode, SolidFill};
 use ::rhwp::serializer::doc_info::serialize_border_fill;
 
 use super::paragraph_alignment::{frame_line_code, frame_line_kind};
@@ -39,8 +39,22 @@ pub enum PageFill {
     Colour { face: [u8; 3], pattern: Option<(u8, [u8; 3])> },
     /// 그러데이션.
     Gradient(TableGradient),
-    /// 그림: 채우기 유형 index (Hangul's list) and the PNG or JPEG bytes, kept in the document.
-    Picture { mode: u8, bytes: Vec<u8> },
+}
+
+/// 그림 of a 쪽 테두리/배경 entry, drawn over its 색 or 그러데이션: Hangul 2024 lets both be set and
+/// stores them in one fill (HWP type bits 1|2 or 4|2, HWPX `winBrush` or `gradation` before
+/// `imgBrush`, 12-17).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageFillPicture {
+    /// 채우기 유형 index (Hangul's list; 5 크기에 맞추어, HWPX `TOTAL`).
+    pub mode: u8,
+    /// The PNG or JPEG bytes, kept in the document.
+    pub bytes: Vec<u8>,
+    /// 그림 효과: 0 효과 없음, 1 회색조, 2 흑백.
+    pub effect: u8,
+    /// 밝기 and 대비 as the dialog shows them, -100..=100; 워터마크 효과 is 70 and -50.
+    pub bright: i8,
+    pub contrast: i8,
 }
 
 /// One of the three 쪽 테두리/배경 entries of a section.
@@ -55,6 +69,8 @@ pub struct PageBorderEntry {
     pub header_inside: bool,
     pub footer_inside: bool,
     pub fill: PageFill,
+    /// 그림, over `fill`.
+    pub picture: Option<PageFillPicture>,
     /// 채울 영역: 0 종이, 1 쪽, 2 테두리.
     pub fill_area: u8,
 }
@@ -69,15 +85,16 @@ impl Default for PageBorderEntry {
             header_inside: false,
             footer_inside: false,
             fill: PageFill::None,
+            picture: None,
             fill_area: 0,
         }
     }
 }
 
 impl PageBorderEntry {
-    /// Whether the entry draws a line or a fill.
+    /// Whether the entry draws a line, a fill or a picture.
     pub fn draws(&self) -> bool {
-        self.lines.iter().any(|line| line.kind != 0) || self.fill != PageFill::None
+        self.lines.iter().any(|line| line.kind != 0) || self.fill != PageFill::None || self.picture.is_some()
     }
 }
 
@@ -110,40 +127,49 @@ fn slot(definition: &::rhwp::model::document::SectionDef, slot: usize) -> Option
 }
 
 impl EngineDocument {
-    fn read_page_fill(&self, fill: &Fill) -> Result<PageFill, EditDocumentError> {
+    /// A fill as the dialog's 채우기 and 그림: a picture keeps the colour or gradation stored with it.
+    fn read_page_fill(&self, fill: &Fill) -> Result<(PageFill, Option<PageFillPicture>), EditDocumentError> {
         use EditDocumentError::UnsupportedContent;
         if fill.alpha != 0 {
             return Err(UnsupportedContent);
         }
+        let solid = |solid: SolidFill| -> Result<PageFill, EditDocumentError> {
+            let pattern = (solid.pattern_type >= 1).then_some((solid.pattern_type as u8, rgb(solid.pattern_color)));
+            if !(-1..=6).contains(&solid.pattern_type) {
+                return Err(UnsupportedContent);
+            }
+            match ::rhwp::model::color::opaque_rgb(solid.background_color) {
+                Some(face) => Ok(PageFill::Colour { face: rgb(face), pattern }),
+                None if pattern.is_none() => Ok(PageFill::None),
+                None => Err(UnsupportedContent),
+            }
+        };
+        let gradient = |gradient: &::rhwp::model::style::GradientFill| {
+            TableGradient::from_model(gradient).map(PageFill::Gradient).ok_or(UnsupportedContent)
+        };
         match fill.fill_type {
-            FillType::None => Ok(PageFill::None),
-            FillType::Solid => {
-                let solid = fill.solid.ok_or(UnsupportedContent)?;
-                let pattern = (solid.pattern_type >= 1).then_some((solid.pattern_type as u8, rgb(solid.pattern_color)));
-                if !(-1..=6).contains(&solid.pattern_type) {
-                    return Err(UnsupportedContent);
-                }
-                match ::rhwp::model::color::opaque_rgb(solid.background_color) {
-                    Some(face) => Ok(PageFill::Colour { face: rgb(face), pattern }),
-                    None if pattern.is_none() => Ok(PageFill::None),
-                    None => Err(UnsupportedContent),
-                }
-            }
-            FillType::Gradient => {
-                let gradient = fill.gradient.as_ref().ok_or(UnsupportedContent)?;
-                TableGradient::from_model(gradient).map(PageFill::Gradient).ok_or(UnsupportedContent)
-            }
+            FillType::None => Ok((PageFill::None, None)),
+            FillType::Solid => Ok((solid(fill.solid.ok_or(UnsupportedContent)?)?, None)),
+            FillType::Gradient => Ok((gradient(fill.gradient.as_ref().ok_or(UnsupportedContent)?)?, None)),
             FillType::Image => {
                 let image = fill.image.as_ref().ok_or(UnsupportedContent)?;
-                if image.brightness != 0 || image.contrast != 0 || image.effect != 0 {
+                let (bright, contrast) = image.display_brightness_contrast();
+                if image.effect > 2 || !(-100..=100).contains(&bright) || !(-100..=100).contains(&contrast) {
                     return Err(UnsupportedContent);
                 }
-                let mode = MODES.iter().position(|mode| *mode == image.fill_mode).ok_or(UnsupportedContent)?;
+                // HWPX TOTAL is 크기에 맞추어, as HWP's 5.
+                let mode = MODES.iter().position(|mode| *mode == image.fill_mode)
+                    .or((image.fill_mode == ImageFillMode::Total).then_some(5)).ok_or(UnsupportedContent)?;
                 let asset = self.core.document().bin_data_content
                     .get(usize::from(image.bin_data_id.checked_sub(1).ok_or(UnsupportedContent)?)).ok_or(UnsupportedContent)?;
                 let bytes = asset.data.load_limited(MAX_PICTURE_BYTES).ok_or(UnsupportedContent)?;
                 picture_extension(&bytes).ok_or(UnsupportedContent)?;
-                Ok(PageFill::Picture { mode: mode as u8, bytes })
+                let under = match (&fill.gradient, fill.solid) {
+                    (Some(stored), _) => gradient(stored)?,
+                    (None, Some(stored)) => solid(stored)?,
+                    (None, None) => PageFill::None,
+                };
+                Ok((under, Some(PageFillPicture { mode: mode as u8, bytes, effect: image.effect, bright, contrast })))
             }
         }
     }
@@ -165,7 +191,7 @@ impl EngineDocument {
         if entry.border_fill_id == 0 {
             lines = [PageBorderLine::default(); 4];
         }
-        let fill = if entry.border_fill_id == 0 { PageFill::None } else { self.read_page_fill(&border.fill)? };
+        let (fill, picture) = if entry.border_fill_id == 0 { (PageFill::None, None) } else { self.read_page_fill(&border.fill)? };
         Ok(PageBorderEntry {
             lines,
             paper_based: entry.attr & 1 == 0,
@@ -173,6 +199,7 @@ impl EngineDocument {
             header_inside: entry.attr & 2 != 0,
             footer_inside: entry.attr & 4 != 0,
             fill,
+            picture,
             fill_area: ((entry.attr >> 3) & 3).min(2) as u8,
         })
     }
@@ -221,10 +248,11 @@ impl EngineDocument {
                 PageFill::None => true,
                 PageFill::Colour { pattern, .. } => pattern.is_none_or(|(kind, _)| (1..=6).contains(&kind)),
                 PageFill::Gradient(gradient) => gradient.valid(),
-                PageFill::Picture { mode, bytes } => {
-                    usize::from(*mode) < MODES.len() && bytes.len() <= MAX_PICTURE_BYTES && picture_extension(bytes).is_some()
-                }
-            };
+            } && entry.picture.as_ref().is_none_or(|picture| {
+                usize::from(picture.mode) < MODES.len() && picture.bytes.len() <= MAX_PICTURE_BYTES
+                    && picture_extension(&picture.bytes).is_some() && picture.effect <= 2
+                    && (-100..=100).contains(&picture.bright) && (-100..=100).contains(&picture.contrast)
+            });
             if !lines_valid || !fill_valid || entry.fill_area > 2 || entry.offsets.iter().any(|offset| *offset < 0) {
                 return Err(InvalidRange);
             }
@@ -250,7 +278,7 @@ impl EngineDocument {
             // Pictures first: each new one becomes a BinData item of the document.
             let mut pictures = Vec::new();
             for entry in &setting.entries {
-                if let PageFill::Picture { bytes, .. } = &entry.fill {
+                if let Some(PageFillPicture { bytes, .. }) = &entry.picture {
                     if !pictures.iter().any(|(known, _): &(Vec<u8>, u16)| known == bytes) {
                         let registered = core.register_page_background_image_native(bytes, picture_extension(bytes).ok_or(InvalidRange)?)
                             .map_err(|_| UnsupportedContent)?;
@@ -296,7 +324,8 @@ fn wanted_border_fill(base: &BorderFill, entry: &PageBorderEntry, pictures: &[(V
     wanted.fill = match &entry.fill {
         PageFill::None => Fill::default(),
         PageFill::Colour { face, pattern } => {
-            let (pattern_type, pattern_colour) = pattern.map_or((-1, [0, 0, 0]), |(kind, colour)| (i32::from(kind), colour));
+            // Without a 무늬 Hangul 2024 keeps its default 무늬 색 #999999 (12-16, 12-17 files).
+            let (pattern_type, pattern_colour) = pattern.map_or((-1, [0x99, 0x99, 0x99]), |(kind, colour)| (i32::from(kind), colour));
             Fill {
                 fill_type: FillType::Solid,
                 solid: Some(SolidFill { background_color: colour_ref(*face), pattern_color: colour_ref(pattern_colour), pattern_type }),
@@ -304,15 +333,17 @@ fn wanted_border_fill(base: &BorderFill, entry: &PageBorderEntry, pictures: &[(V
             }
         }
         PageFill::Gradient(gradient) => Fill { fill_type: FillType::Gradient, gradient: Some(gradient.model()), ..Fill::default() },
-        PageFill::Picture { mode, bytes } => {
-            let id = pictures.iter().find(|(known, _)| known == bytes).map(|(_, id)| *id).ok_or(EditDocumentError::EditFailed)?;
-            Fill {
-                fill_type: FillType::Image,
-                image: Some(ImageFill { bin_data_id: id, fill_mode: MODES[usize::from(*mode)], brightness: 0, contrast: 0, effect: 0 }),
-                ..Fill::default()
-            }
-        }
     };
+    if let Some(picture) = &entry.picture {
+        let id = pictures.iter().find(|(known, _)| *known == picture.bytes).map(|(_, id)| *id).ok_or(EditDocumentError::EditFailed)?;
+        wanted.fill.fill_type = FillType::Image;
+        // `ImageFill` keeps HWP's byte order: its `brightness` is the dialog's 대비 (see
+        // `ImageFill::display_brightness_contrast`).
+        wanted.fill.image = Some(ImageFill {
+            bin_data_id: id, fill_mode: MODES[usize::from(picture.mode)], brightness: picture.contrast, contrast: picture.bright,
+            effect: picture.effect,
+        });
+    }
     Ok(wanted)
 }
 
@@ -432,7 +463,7 @@ mod tests {
         let mut setting = PageBorderSetting::default();
         setting.entries[0] = PageBorderEntry {
             lines: [solid; 4], paper_based: true, offsets: [2834, 1417, 1417, 1417], header_inside: false, footer_inside: false,
-            fill: PageFill::Gradient(FIRST_GRADIENT), fill_area: 1,
+            fill: PageFill::Gradient(FIRST_GRADIENT), picture: None, fill_area: 1,
         };
         setting.border_pages = 1;
         setting
@@ -552,7 +583,7 @@ mod tests {
         let mut document = EngineDocument::open(BEFORE[0]).unwrap();
         let mut setting = PageBorderSetting::default();
         setting.entries[0].fill = PageFill::Colour { face: [255, 255, 0], pattern: Some((3, [0, 0, 255])) };
-        setting.entries[2].fill = PageFill::Picture { mode: 5, bytes: PNG.to_vec() };
+        setting.entries[2].picture = Some(PageFillPicture { mode: 5, bytes: PNG.to_vec(), effect: 0, bright: 0, contrast: 0 });
         setting.entries[2].header_inside = true;
         setting.fill_pages = 2;
         assert_eq!(document.set_page_border_setting(Some(1), &setting).map(|_| ()), Err(EditDocumentError::InvalidRange));
@@ -561,5 +592,149 @@ mod tests {
             let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.page_border_setting(0).unwrap(), setting, "{format:?}");
         }
+    }
+
+    /// Hangul 2024 resaved on 12-17 (from a 홀수 쪽 entry it was given): `grey` is 그러데이션 with a
+    /// 가운데로 picture in 회색조 at 워터마크 효과's 밝기 70 and 대비 -50, `colour` is yellow 색 with a
+    /// 흑백 picture at 밝기 -20 and 대비 30, and `total` a picture alone, 크기에 맞추어 (HWPX TOTAL).
+    const PICTURE_GREY: [&[u8]; 2] = [
+        include_bytes!("../../tests/fixtures/hangul-page-border-picture-grey.hwpx"),
+        include_bytes!("../../tests/fixtures/hangul-page-border-picture-grey.hwp"),
+    ];
+    const PICTURE_COLOUR: [&[u8]; 2] = [
+        include_bytes!("../../tests/fixtures/hangul-page-border-picture-colour.hwpx"),
+        include_bytes!("../../tests/fixtures/hangul-page-border-picture-colour.hwp"),
+    ];
+    const PICTURE_TOTAL: [&[u8]; 2] = [
+        include_bytes!("../../tests/fixtures/hangul-page-border-picture-total.hwpx"),
+        include_bytes!("../../tests/fixtures/hangul-page-border-picture-total.hwp"),
+    ];
+
+    fn odd_picture(bytes: &[u8]) -> (PageFill, PageFillPicture) {
+        let setting = EngineDocument::open(bytes).unwrap().page_border_setting(0).unwrap();
+        (setting.entries[1].fill.clone(), setting.entries[1].picture.clone().expect("홀수 쪽 has a picture"))
+    }
+
+    #[test]
+    fn hanguls_picture_fills_read_with_their_colour_and_effects() {
+        for bytes in PICTURE_GREY {
+            let (fill, picture) = odd_picture(bytes);
+            assert_eq!(fill, PageFill::Gradient(FIRST_GRADIENT));
+            assert_eq!((picture.mode, picture.effect, picture.bright, picture.contrast), (6, 1, 70, -50));
+        }
+        for bytes in PICTURE_COLOUR {
+            let (fill, picture) = odd_picture(bytes);
+            assert_eq!(fill, PageFill::Colour { face: [255, 255, 0], pattern: None });
+            assert_eq!((picture.mode, picture.effect, picture.bright, picture.contrast), (6, 2, -20, 30));
+        }
+        for bytes in PICTURE_TOTAL {
+            let (fill, picture) = odd_picture(bytes);
+            assert_eq!(fill, PageFill::None);
+            assert_eq!((picture.mode, picture.effect, picture.bright, picture.contrast), (5, 0, 0, 0), "TOTAL is 크기에 맞추어");
+        }
+    }
+
+    /// Giving Hangul's 홀수 쪽 setting to the file it started from writes the fill as Hangul wrote it:
+    /// the same HWP record and, in HWPX, `winBrush` or `gradation` before `imgBrush` in one fillBrush.
+    #[test]
+    fn picture_fills_write_what_hangul_writes() {
+        for hangul in [PICTURE_GREY, PICTURE_COLOUR, PICTURE_TOTAL] {
+            let theirs = EngineDocument::open(hangul[1]).unwrap();
+            let wanted = theirs.page_border_setting(0).unwrap();
+            let odd_fill = |document: &EngineDocument| {
+                let id = document.core.document().sections[0].section_def.extra_page_border_fills[1].border_fill_id;
+                document.core.document().doc_info.border_fills[usize::from(id) - 1].clone()
+            };
+            let hangul_record = odd_fill(&theirs).raw_data.expect("Hangul's record");
+            for start in ODD {
+                let mut document = EngineDocument::open(start).unwrap();
+                document.set_page_border_setting(Some(0), &wanted).unwrap();
+                let mut ours = odd_fill(&document);
+                ours.raw_data = None;
+                assert_eq!(serialize_border_fill(&ours), hangul_record, "HWP record");
+                let brush = |xml: &str| -> Vec<String> {
+                    elements(&xml.replace(" colorNum=\"2\"", ""), "hc:fillBrush", "</hc:fillBrush>").into_iter()
+                        // The picture item's name is the writer's own.
+                        .map(|brush| match brush.split_once("binaryItemIDRef=\"") {
+                            Some((head, tail)) => format!("{head}{}", &tail[tail.find('"').unwrap()..]),
+                            None => brush,
+                        })
+                        .filter(|brush| brush.contains("imgBrush")).collect()
+                };
+                let ours_xml = part(&document.encode(DocumentFormat::Hwpx).unwrap(), "Contents/header.xml");
+                assert_eq!(brush(&ours_xml), brush(&part(hangul[0], "Contents/header.xml")), "HWPX fillBrush");
+                for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                    let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+                    assert_eq!(reopened.page_border_setting(0).unwrap(), wanted, "{format:?}");
+                }
+            }
+        }
+    }
+
+    fn pixel(png: &[u8], x: u32, y: u32) -> [u8; 3] {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+        decoder.set_transformations(png::Transformations::EXPAND);
+        let mut reader = decoder.read_info().unwrap();
+        let mut buffer = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut buffer).unwrap();
+        let channels = frame.color_type.samples();
+        let at = (y * frame.width + x) as usize * channels;
+        [buffer[at], buffer[at + 1], buffer[at + 2]]
+    }
+
+    /// Hangul 2024 drew the 홀수 쪽 picture on pages 1 and 3 (not only the section's first page),
+    /// at its own size in the middle, toned as it drew it (12-17 page images: red 235, blue 212 grey).
+    #[test]
+    fn page_pictures_draw_on_every_page_toned_as_hangul_draws_them() {
+        for bytes in PICTURE_GREY {
+            let document = EngineDocument::open(bytes).unwrap();
+            let picture = |page: u32| {
+                let tree = document.core.build_page_render_tree(page).unwrap();
+                document.project_png_background(page, &tree.root)
+            };
+            let (first, third) = (picture(0).expect("page 1"), picture(2).expect("page 3"));
+            assert!(picture(1).is_none(), "page 2 is 양쪽's gradation");
+            assert_eq!(first, third);
+            assert_eq!((first.bounds.width, first.bounds.height), (240.0, 160.0));
+            assert!((first.bounds.x - (first.clip.width - 240.0) / 2.0).abs() < 0.01);
+            assert!(first.repeats.is_empty());
+            for ((x, y), grey) in [((60, 40), 235), ((60, 120), 212), ((180, 40), 255), ((180, 120), 255)] {
+                let [r, g, b] = pixel(&first.png, x, y);
+                assert!(r == g && g == b && (i32::from(r) - grey).abs() <= 2, "({x}, {y}): {r} {g} {b}, Hangul {grey}");
+            }
+        }
+    }
+
+    /// 밝기 and 대비 as Hangul 2024 drew them on 12-17 (grey or channel value in, value out).
+    #[test]
+    fn tone_follows_hanguls_page_images() {
+        use super::super::page_background_png::tone_value;
+        let cases: [((i8, i8), f64, f64); 14] = [
+            ((0, -50), 76.2, 102.0), ((0, -50), 29.1, 78.0),
+            ((70, 0), 29.1, 207.0), ((70, 0), 76.2, 254.0),
+            ((-30, 0), 149.7, 72.0), ((-30, 0), 128.0, 51.0),
+            ((0, 40), 76.2, 41.0), ((0, 40), 149.7, 162.0),
+            ((30, 30), 0.0, 38.0), ((30, 30), 128.0, 220.0),
+            ((-40, -20), 255.0, 137.0), ((-40, -20), 128.0, 36.0),
+            ((70, -50), 76.2, 235.0), ((70, -50), 29.1, 212.0),
+        ];
+        for ((bright, contrast), input, hangul) in cases {
+            let ours = tone_value(input, bright, contrast);
+            assert!((ours - hangul).abs() <= 3.0, "밝기 {bright} 대비 {contrast}: {input} -> {ours}, Hangul {hangul}");
+        }
+    }
+
+    /// 채우기 유형 places: 크기에 맞추어 fills the area, 왼쪽 아래로 sits in its corner at its own size
+    /// (as Hangul drew LEFT_BOTTOM), and 바둑판식으로-모두 repeats from the top left.
+    #[test]
+    fn picture_places_follow_the_fill_mode() {
+        use super::super::page_background_png::picture_places;
+        let clip = crate::Rect { x: 10.0, y: 20.0, width: 100.0, height: 50.0 };
+        assert_eq!(picture_places(ImageFillMode::FitToSize, clip, 30.0, 20.0), vec![clip]);
+        assert_eq!(picture_places(ImageFillMode::LeftBottom, clip, 30.0, 20.0), vec![crate::Rect { x: 10.0, y: 50.0, width: 30.0, height: 20.0 }]);
+        let tiles = picture_places(ImageFillMode::TileAll, clip, 30.0, 20.0);
+        assert_eq!(tiles.len(), 4 * 3);
+        assert_eq!((tiles[0].x, tiles[0].y, tiles[11].x, tiles[11].y), (10.0, 20.0, 100.0, 60.0));
+        assert_eq!(picture_places(ImageFillMode::TileHorzBottom, clip, 30.0, 20.0).len(), 4);
     }
 }

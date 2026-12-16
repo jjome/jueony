@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use jueony_editor_native::{PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, TableGradient};
+use jueony_editor_native::{PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TableGradient};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, FrameRect, HGDIOBJ, InvalidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -86,6 +86,10 @@ const PICTURE_ON: u16 = 4634;
 const PICTURE_FILE: u16 = 4636;
 const PICTURE_PICK: u16 = 4637;
 const PICTURE_MODE: u16 = 4640;
+const PICTURE_BRIGHT: u16 = 4642;
+const PICTURE_EFFECT: u16 = 4644;
+const PICTURE_CONTRAST: u16 = 4646;
+const WATERMARK: u16 = 4647;
 const F_PAGES: u16 = 4649;
 const F_SCOPE: u16 = 4654;
 const AREA: u16 = 4656;
@@ -100,6 +104,11 @@ pub(crate) const LINE_WIDTHS: [&str; 16] = [
     "5mm",
 ];
 const PATTERNS: [&str; 7] = ["없음", "가로줄", "세로줄", "역대각선", "대각선", "십자", "격자"];
+/// 그림 효과, in stored order (HWPX REAL_PIC, GRAY_SCALE, BLACK_WHITE).
+pub(crate) const PICTURE_EFFECTS: [&str; 3] = ["효과 없음", "회색조", "흑백"];
+/// What 워터마크 효과 sets 밝기 and 대비 to; Hangul 2024 drew a picture stored with these exactly
+/// as its watermark (12-17).
+pub(crate) const WATERMARK_LOOK: (i8, i8) = (70, -50);
 /// 채울 영역, by its stored number.
 pub(crate) const AREAS: [&str; 3] = ["종이", "쪽", "테두리"];
 
@@ -231,12 +240,12 @@ static CONTROLS: [Control; 112] = [
     c(4639, Kind::Label, [64, 491, 60, 24], "채우기 유형"),
     c(PICTURE_MODE, Kind::Combo, [128, 491, 166, 24], ""),
     c(4641, Kind::Label, [300, 491, 26, 24], "밝기"),
-    Control { enabled: false, ..field(4642, [332, 494, 50, 18], "%") },
+    field(PICTURE_BRIGHT, [332, 494, 50, 18], "%"),
     c(4643, Kind::Label, [64, 521, 50, 24], "그림 효과"),
-    off(4644, Kind::Combo, [128, 521, 166, 24], ""),
+    c(PICTURE_EFFECT, Kind::Combo, [128, 521, 166, 24], ""),
     c(4645, Kind::Label, [300, 521, 26, 24], "대비"),
-    Control { enabled: false, ..field(4646, [332, 524, 50, 18], "%") },
-    off(4647, Kind::Check, [128, 551, 110, 18], "워터마크 효과(&M)"),
+    field(PICTURE_CONTRAST, [332, 524, 50, 18], "%"),
+    c(WATERMARK, Kind::Check, [128, 551, 110, 18], "워터마크 효과(&M)"),
     c(4648, Kind::Section, [29, 578, 407, 16], "적용 쪽"),
     c(F_PAGES, Kind::Radio, [44, 603, 60, 18], "모두(&8)"),
     c(F_PAGES + 1, Kind::Radio, [113, 603, 90, 18], "첫 쪽 제외(&9)"),
@@ -465,19 +474,19 @@ fn show_entry(window: HWND, state: &State) {
     tick(window, HEADER, entry.header_inside);
     tick(window, FOOTER, entry.footer_inside);
     enable_inclusion(window);
-    // 배경
-    let (radio, picture) = match &entry.fill {
-        PageFill::None => (FILL_NONE, None),
+    // 배경: 색 or 그러데이션, and 그림 over it.
+    let radio = match &entry.fill {
+        PageFill::None => FILL_NONE,
         PageFill::Colour { face, pattern } => {
             state.face.set(*face);
             if let Some((_, colour)) = pattern {
                 state.pattern.set(*colour);
             }
-            (FILL_COLOUR, None)
+            FILL_COLOUR
         }
-        PageFill::Gradient(_) => (FILL_GRADIENT, None),
-        PageFill::Picture { mode, bytes } => (FILL_NONE, Some((*mode, bytes.clone()))),
+        PageFill::Gradient(_) => FILL_GRADIENT,
     };
+    let picture = entry.picture.clone();
     let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT), i32::from(radio)) };
     let pattern = match &entry.fill {
         PageFill::Colour { pattern: Some((kind, _)), .. } => usize::from((*kind).min(6)),
@@ -497,10 +506,17 @@ fn show_entry(window: HWND, state: &State) {
     show_gradient_fields(window, &gradient);
     tick(window, PICTURE_ON, picture.is_some());
     if let Some(combo) = item(window, PICTURE_MODE) {
-        unsafe { SendMessageW(combo, 0x014E, Some(WPARAM(picture.as_ref().map_or(5, |(mode, _)| usize::from(*mode)))), None) };
+        unsafe { SendMessageW(combo, 0x014E, Some(WPARAM(picture.as_ref().map_or(5, |picture| usize::from(picture.mode)))), None) };
     }
+    let (effect, bright, contrast) = picture.as_ref().map_or((0, 0, 0), |picture| (picture.effect, picture.bright, picture.contrast));
+    if let Some(combo) = item(window, PICTURE_EFFECT) {
+        unsafe { SendMessageW(combo, 0x014E, Some(WPARAM(usize::from(effect.min(2)))), None) };
+    }
+    set_text(window, PICTURE_BRIGHT, &bright.to_string());
+    set_text(window, PICTURE_CONTRAST, &contrast.to_string());
+    tick(window, WATERMARK, (bright, contrast) == WATERMARK_LOOK);
     set_text(window, PICTURE_FILE, if picture.is_some() { "(문서에 포함된 그림)" } else { "" });
-    *state.picture.borrow_mut() = picture.map(|(_, bytes)| bytes);
+    *state.picture.borrow_mut() = picture.map(|picture| picture.bytes);
     if let Some(combo) = item(window, AREA) {
         unsafe { SendMessageW(combo, 0x014E, Some(WPARAM(usize::from(entry.fill_area.min(2)))), None) };
     }
@@ -531,8 +547,13 @@ fn enable_fill(window: HWND) {
         enable(window, id + SPIN, gradient);
     }
     let picture = checked(window, PICTURE_ON);
-    for id in [4635, PICTURE_FILE, PICTURE_PICK, 4639, PICTURE_MODE] {
+    for id in [4635, PICTURE_FILE, PICTURE_PICK, 4639, PICTURE_MODE, 4643, PICTURE_EFFECT, WATERMARK] {
         enable(window, id, picture);
+    }
+    // 워터마크 효과 holds 밝기 and 대비 at its own values.
+    let free = picture && !checked(window, WATERMARK);
+    for id in [4641, PICTURE_BRIGHT, 4645, PICTURE_CONTRAST] {
+        enable(window, id, free);
     }
 }
 
@@ -580,10 +601,23 @@ fn store_entry(window: HWND, state: &State) -> Result<(), &'static str> {
     for (value, id) in offsets.iter_mut().zip(OFFSETS) {
         *value = parse_mm(&text(window, id)).ok_or("여백에 0~100 mm 사이의 수를 입력하세요.")?;
     }
-    let fill = if checked(window, PICTURE_ON) {
+    let picture = if checked(window, PICTURE_ON) {
         let bytes = state.picture.borrow().clone().ok_or("그림 파일을 고르세요.")?;
-        PageFill::Picture { mode: hd::combo_selection(window, PICTURE_MODE).map_or(5, |mode| mode.min(14) as u8), bytes }
-    } else if checked(window, FILL_COLOUR) {
+        let (bright, contrast) = if checked(window, WATERMARK) {
+            WATERMARK_LOOK
+        } else {
+            let read = |id| number(window, id, -100..=100).map(|value| value as i8).ok_or("밝기와 대비에 -100~100 사이의 수를 입력하세요.");
+            (read(PICTURE_BRIGHT)?, read(PICTURE_CONTRAST)?)
+        };
+        Some(PageFillPicture {
+            mode: hd::combo_selection(window, PICTURE_MODE).map_or(5, |mode| mode.min(14) as u8), bytes,
+            effect: hd::combo_selection(window, PICTURE_EFFECT).map_or(0, |effect| effect.min(2) as u8), bright, contrast,
+        })
+    } else {
+        None
+    };
+    // 색 or 그러데이션 stays under a picture, as Hangul keeps both.
+    let fill = if checked(window, FILL_COLOUR) {
         let kind = hd::combo_selection(window, PATTERN_KIND).map_or(0, |kind| kind.min(6) as u8);
         PageFill::Colour { face: state.face.get(), pattern: (kind != 0).then(|| (kind, state.pattern.get())) }
     } else if checked(window, FILL_GRADIENT) {
@@ -600,6 +634,7 @@ fn store_entry(window: HWND, state: &State) -> Result<(), &'static str> {
         entry.header_inside = header;
         entry.footer_inside = footer;
         entry.fill = fill;
+        entry.picture = picture;
         entry.fill_area = area;
     });
     Ok(())
@@ -770,7 +805,7 @@ pub(crate) fn preset_values(setting: &PageBorderSetting) -> presets::Values {
         presets::put(&mut values, &format!("{prefix}.header"), entry.header_inside);
         presets::put(&mut values, &format!("{prefix}.footer"), entry.footer_inside);
         let fill = match &entry.fill {
-            PageFill::None | PageFill::Picture { .. } => "none".to_owned(),
+            PageFill::None => "none".to_owned(),
             PageFill::Colour { face, pattern } => match pattern {
                 Some((kind, colour)) => format!("colour,{},{kind},{}", colour_text(*face), colour_text(*colour)),
                 None => format!("colour,{}", colour_text(*face)),
@@ -780,9 +815,7 @@ pub(crate) fn preset_values(setting: &PageBorderSetting) -> presets::Values {
                 g.blur, g.blur_center,
             ),
         };
-        if !matches!(entry.fill, PageFill::Picture { .. }) {
-            presets::put(&mut values, &format!("{prefix}.fill"), fill);
-        }
+        presets::put(&mut values, &format!("{prefix}.fill"), fill);
         presets::put(&mut values, &format!("{prefix}.area"), entry.fill_area);
     }
     presets::put(&mut values, "border_pages", setting.border_pages);
@@ -870,6 +903,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         hd::fill_combo(window, WIDTH, &LINE_WIDTHS, 0);
         hd::fill_combo(window, PATTERN_KIND, &PATTERNS, 0);
         hd::fill_combo(window, PICTURE_MODE, &PICTURE_MODES, 5);
+        hd::fill_combo(window, PICTURE_EFFECT, &PICTURE_EFFECTS, 0);
         hd::fill_combo(window, AREA, &AREAS, 0);
         let names: Vec<&str> = scopes(state.sections).iter().map(|(name, _)| *name).collect();
         let document = names.iter().position(|name| *name == "문서 전체").unwrap_or(0);
@@ -977,6 +1011,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (SIDE_ALL, 0) => toggle_sides(window, state, &[0, 1, 2, 3]),
         (PAPER | PAGE, 0) => enable_inclusion(window),
         (FILL_NONE | FILL_COLOUR | FILL_GRADIENT | PICTURE_ON, 0) => enable_fill(window),
+        (WATERMARK, 0) => {
+            // 워터마크 효과 shows its 밝기 and 대비 and holds them.
+            if checked(window, WATERMARK) {
+                set_text(window, PICTURE_BRIGHT, &WATERMARK_LOOK.0.to_string());
+                set_text(window, PICTURE_CONTRAST, &WATERMARK_LOOK.1.to_string());
+            }
+            enable_fill(window);
+        }
         (FACE | PATTERN, 0) => {
             if let Some(colour) = pick_under(window, id) {
                 if id == FACE { state.face.set(colour) } else { state.pattern.set(colour) }
@@ -1074,6 +1116,19 @@ mod tests {
         assert_eq!(names(3), ["현재 구역", "문서 전체", "새 구역으로"]);
     }
 
+    /// 그림 효과, 밝기, 대비 and 워터마크 효과 work beside 그림: 효과 없음·회색조·흑백 in stored order,
+    /// and 워터마크 효과 is 밝기 70 and 대비 -50 (Hangul 2024 drew a picture stored so as its
+    /// watermark on 12-17).
+    #[test]
+    fn picture_effects_are_live() {
+        for id in [PICTURE_BRIGHT, PICTURE_EFFECT, PICTURE_CONTRAST, WATERMARK] {
+            assert!(control(id).enabled, "{id} is greyed");
+            assert_eq!(tab_of(id), Some(1));
+        }
+        assert_eq!(PICTURE_EFFECTS, ["효과 없음", "회색조", "흑백"]);
+        assert_eq!(WATERMARK_LOOK, (70, -50));
+    }
+
     /// 여백 shows 5.00 mm for Hangul's 1417 and keeps what Hangul stores for a typed 10 mm (2834).
     #[test]
     fn offsets_read_and_show_as_hanguls() {
@@ -1097,7 +1152,8 @@ mod tests {
         setting.entries[0].fill_area = 2;
         setting.entries[1].fill = PageFill::Colour { face: [255, 255, 0], pattern: Some((3, [0, 0, 255])) };
         setting.entries[1].header_inside = true;
-        setting.entries[2].fill = PageFill::Picture { mode: 5, bytes: vec![1, 2, 3] };
+        setting.entries[2].fill = PageFill::Colour { face: [0, 128, 0], pattern: None };
+        setting.entries[2].picture = Some(PageFillPicture { mode: 5, bytes: vec![1, 2, 3], effect: 1, bright: 70, contrast: -50 });
         setting.border_pages = 1;
         setting.fill_pages = 2;
         let file = presets::format(&[(PRESETS.to_owned(), presets::Preset { name: "보고서".into(), values: preset_values(&setting) })]);
@@ -1105,8 +1161,8 @@ mod tests {
         let start = PageBorderSetting::default();
         let restored = apply_preset_values(&start, saved);
         let mut wanted = setting.clone();
-        wanted.entries[2].fill = PageFill::None;
-        assert_eq!(restored, wanted, "the picture stays the document's");
+        wanted.entries[2].picture = None;
+        assert_eq!(restored, wanted, "the picture stays the document's; the colour under it is kept");
         let mut broken = saved.clone();
         broken.retain(|(key, _)| !matches!(key.as_str(), "both.line.left" | "both.fill" | "border_pages"));
         presets::put(&mut broken, "both.line.left", "99,0,000000");

@@ -34,6 +34,7 @@ mod formats;
 #[path = "picture_bullet.rs"]
 mod bullet;
 pub(super) use bullet::preview_bullet_picture;
+pub(super) use formats::preview_png;
 
 impl EngineDocument {
     pub(crate) fn inspect_single_png_body_page(

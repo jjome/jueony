@@ -77,7 +77,7 @@ impl PictureImageFormat {
 /// NR-23 4차: the PNG the native preview layer paints for an embedded JPEG, BMP or TIFF.
 /// It is the engine's own conversion, and its pixel size must match the picture header.
 /// A PNG is not converted here; the caller shows its bytes as they are.
-pub(super) fn preview_png(extension: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+pub(in crate::rhwp) fn preview_png(extension: &str, bytes: &[u8]) -> Option<Vec<u8>> {
     use ::rhwp::renderer::image_resolver::{bmp_bytes_to_png_bytes, cmyk_jpeg_bytes_to_png_bytes, tiff_bytes_to_png_bytes};
     let format = PictureImageFormat::of_bytes(bytes)
         .filter(|format| PictureImageFormat::of_extension(extension) == Some(*format))?;

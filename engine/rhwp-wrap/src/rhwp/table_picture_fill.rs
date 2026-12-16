@@ -53,7 +53,9 @@ impl EngineDocument {
             shared = picture;
         }
         let Some((id, mode)) = shared else { return Ok(None) };
-        let mode = MODES.iter().position(|candidate| *candidate == mode).ok_or(UnsupportedContent)?;
+        // HWPX TOTAL is 크기에 맞추어, as HWP's 5.
+        let mode = MODES.iter().position(|candidate| *candidate == mode)
+            .or((mode == ImageFillMode::Total).then_some(5)).ok_or(UnsupportedContent)?;
         let asset = document.bin_data_content.get(usize::from(id.checked_sub(1).ok_or(UnsupportedContent)?)).ok_or(UnsupportedContent)?;
         let bytes = asset.data.load_limited(MAX_PICTURE_BYTES).ok_or(UnsupportedContent)?;
         picture_extension(&bytes).ok_or(UnsupportedContent)?;

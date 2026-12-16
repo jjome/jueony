@@ -5512,6 +5512,34 @@ mod tests {
         }
     }
 
+    /// 나누지 않음 tables taller than a page with another object in the anchor paragraph, two such
+    /// tables, and anchor text with a cell footnote (Hangul 2024, 12-15 and 12-17): Hangul's saved
+    /// files show in Jueony with Hangul's pages, also after a save. `tables` gives each page's
+    /// table count, `line` the first line of the page after the table (`line_page`).
+    #[test]
+    fn unsplit_tables_with_companions_lay_out_like_hangul() {
+        let fixtures: [(&[u8], &[usize], &str, usize); 5] = [
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-90rows-small.hwpx"), &[1, 1, 0], "after 34", 2),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-small.hwpx"), &[2, 0, 0], "after 40", 2),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-90rows-float-picture.hwpx"), &[0, 1, 0], "after 29", 2),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-lead-footnote.hwpx"), &[1, 0, 0], "after 39", 2),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-twin.hwpx"), &[0, 1, 1, 0], "after 34", 3),
+        ];
+        for (bytes, tables, line, line_page) in fixtures {
+            let mut editor = crate::open();
+            let opened = editor.open_document(bytes).unwrap();
+            let total = editor.page_layout(opened, 0..1).unwrap().total_pages;
+            let layout = editor.page_layout(opened, 0..total).unwrap();
+            let counts: Vec<usize> = layout.pages.iter().map(|page| page.tables.len()).collect();
+            assert_eq!(counts, tables, "{line}");
+            let first = layout.pages[line_page].text.iter().find(|run| ["before", "lead", "end", "after"].iter().any(|word| run.text.trim().starts_with(word)));
+            assert_eq!(first.map(|run| run.text.trim()), Some(line), "{line}");
+            let bytes = editor.encode_document(opened, crate::DocumentFormat::Hwpx).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.page_layout(reopened, 0..total).unwrap().pages, layout.pages, "{line}");
+        }
+    }
+
     /// 그림 글머리표: the page paints the bullet's stored picture as an owner-less picture (a
     /// paragraph head, never selected), in both of Hangul's files; check and plain bullets add none.
     #[test]

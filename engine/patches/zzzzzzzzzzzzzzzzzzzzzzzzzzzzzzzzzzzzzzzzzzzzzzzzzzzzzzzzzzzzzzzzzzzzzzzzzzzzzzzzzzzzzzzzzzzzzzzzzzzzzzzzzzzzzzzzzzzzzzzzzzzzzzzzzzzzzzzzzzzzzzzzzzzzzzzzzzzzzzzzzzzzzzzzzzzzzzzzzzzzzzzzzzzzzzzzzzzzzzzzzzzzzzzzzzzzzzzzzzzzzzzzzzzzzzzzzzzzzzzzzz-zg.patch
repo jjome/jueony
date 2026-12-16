@@ -1,0 +1,598 @@
+diff --git a/src/document_core/table_calc/evaluator.rs b/src/document_core/table_calc/evaluator.rs
+--- a/src/document_core/table_calc/evaluator.rs
++++ b/src/document_core/table_calc/evaluator.rs
+@@ -10,6 +10,19 @@
+ struct CellLookup<'a> {
+     value: CellValueFn<'a>,
+     owners: Option<&'a [Option<usize>]>,
++    /// Hangul 2024 (12-16): a range or direction takes a merged cell only where it starts, and a
++    /// cell address another cell covers is 잘못된 계산식. With A1:B1 merged (10), B2 3 and B3 6,
++    /// `=SUM(B1:B3)` and B4's `=SUM(ABOVE)` are 9, `=AVG(A1:B1)` 10 and `=B1+100` wrong; with A1:A2
++    /// merged, B2's `=SUM(LEFT)` has no cell to take and is wrong.
++    origins_only: bool,
++}
++
++/// Whether slot (`col`, `row`) is where its cell starts: neither the slot to its left nor the
++/// one above belongs to the same cell.
++fn origin_slot(owners: &[Option<usize>], col_count: usize, col: usize, row: usize) -> bool {
++    let owner = owners.get(row * col_count + col).copied().flatten();
++    (col == 0 || owners.get(row * col_count + col - 1).copied().flatten() != owner)
++        && (row == 0 || owners.get((row - 1) * col_count + col).copied().flatten() != owner)
+ }
+ 
+ /// 표 정보
+@@ -35,13 +48,13 @@
+     get_cell: CellValueFn,
+ ) -> Result<f64, String> {
+     let ast = parse_formula(formula).ok_or_else(|| "수식 파싱 실패".to_string())?;
+-    eval_node(&ast, ctx, &CellLookup { value: get_cell, owners: None })
++    eval_node(&ast, ctx, &CellLookup { value: get_cell, owners: None, origins_only: false })
+ }
+ 
+ /// Validate every reference before enumerating a range from untrusted input.
+ pub fn evaluate_stored_formula(formula: &str, ctx: &TableContext, owners: &[Option<usize>], get_cell: CellValueFn) -> Result<f64, String> {
+     let ast = checked_stored_expression(formula, ctx)?;
+-    let result = eval_node(&ast, ctx, &CellLookup { value: get_cell, owners: Some(owners) })?;
++    let result = eval_node(&ast, ctx, &CellLookup { value: get_cell, owners: Some(owners), origins_only: false })?;
+     if result.is_finite() { Ok(result) } else { Err("계산 결과가 유한한 숫자가 아닙니다.".into()) }
+ }
+ 
+@@ -88,7 +101,7 @@
+                     return Err("한글이 계산하지 않는 함수이거나 인수 개수가 다릅니다.".into());
+                 }
+                 for arg in args {
+-                    if matches!(arg, FormulaNode::Direction(_)) && (args.len() != 1 || collect_coordinates(arg, ctx)?.is_empty()) {
++                    if matches!(arg, FormulaNode::Direction(_)) && (args.len() != 1 || collect_cells(arg, ctx, Some(owners), true)?.is_empty()) {
+                         return Err("방향은 칸이 있는 쪽을 혼자 가리켜야 합니다.".into());
+                     }
+                 }
+@@ -114,7 +127,7 @@
+             _ => {}
+         }
+     }
+-    let result = eval_node(&ast, ctx, &CellLookup { value: get_cell, owners: Some(owners) })?;
++    let result = eval_node(&ast, ctx, &CellLookup { value: get_cell, owners: Some(owners), origins_only: true })?;
+     if result.is_finite() { Ok(result) } else { Err("계산 결과가 유한한 숫자가 아닙니다.".into()) }
+ }
+ 
+@@ -176,7 +189,7 @@
+     while let Some(node) = nodes.pop() {
+         match node {
+             FormulaNode::Range { .. } | FormulaNode::Direction(_) | FormulaNode::CellRef { .. } => {
+-                for (col, row) in collect_cells(node, ctx, Some(owners))? {
++                for (col, row) in collect_cells(node, ctx, Some(owners), false)? {
+                     refs.insert(owners[row * ctx.col_count + col].ok_or("주 셀이 없는 계산식 주소입니다.")?);
+                 }
+             }
+@@ -195,7 +208,7 @@
+         FormulaNode::Number(n) => Ok(*n),
+ 
+         FormulaNode::CellRef { col, row } => {
+-            let (c, r) = resolve_cell_ref(col, *row, ctx)?;
++            let (c, r) = covered_checked(col, *row, ctx, get_cell)?;
+             Ok((get_cell.value)(c, r).unwrap_or(0.0))
+         }
+ 
+@@ -289,8 +302,20 @@
+     Ok((c, r))
+ }
+ 
++/// A cell address as [`resolve_cell_ref`] reads it; in Hangul's calculation a slot that a merged
++/// cell covers without starting there is an error (`=B1+100` beside A1:B1 merged is 잘못된 계산식).
++fn covered_checked(col: &str, row: u32, ctx: &TableContext, get_cell: &CellLookup) -> Result<(usize, usize), String> {
++    let (c, r) = resolve_cell_ref(col, row, ctx)?;
++    if let (true, Some(owners)) = (get_cell.origins_only, get_cell.owners) {
++        if c < ctx.col_count && r < ctx.row_count && !origin_slot(owners, ctx.col_count, c, r) {
++            return Err("합쳐진 칸이 덮은 칸의 주소입니다.".into());
++        }
++    }
++    Ok((c, r))
++}
++
+ /// 범위/방향에서 셀 좌표 목록을 수집
+-fn collect_cells(arg: &FormulaNode, ctx: &TableContext, owners: Option<&[Option<usize>]>) -> Result<Vec<(usize, usize)>, String> {
++fn collect_cells(arg: &FormulaNode, ctx: &TableContext, owners: Option<&[Option<usize>]>, origins_only: bool) -> Result<Vec<(usize, usize)>, String> {
+     let mut cells = collect_coordinates(arg, ctx)?;
+     if let Some(grid) = owners {
+         let mut seen = std::collections::BTreeSet::new();
+@@ -298,7 +323,7 @@
+             // LEFT/RIGHT/ABOVE/BELOW exclude the complete formula cell.
+             seen.insert(grid[ctx.current_row * ctx.col_count + ctx.current_col]);
+         }
+-        cells.retain(|&(col, row)| seen.insert(grid[row * ctx.col_count + col]));
++        cells.retain(|&(col, row)| (!origins_only || origin_slot(grid, ctx.col_count, col, row)) && seen.insert(grid[row * ctx.col_count + col]));
+     }
+     Ok(cells)
+ }
+@@ -370,7 +395,7 @@
+     for arg in args {
+         match arg {
+             FormulaNode::Range { .. } | FormulaNode::Direction(_) => {
+-                let cells = collect_cells(arg, ctx, get_cell.owners)?;
++                let cells = collect_cells(arg, ctx, get_cell.owners, get_cell.origins_only)?;
+                 for (c, r) in cells {
+                     if let Some(v) = (get_cell.value)(c, r) {
+                         values.push(v);
+@@ -378,7 +403,7 @@
+                 }
+             }
+             FormulaNode::CellRef { col, row } => {
+-                let (c, r) = resolve_cell_ref(col, *row, ctx)?;
++                let (c, r) = covered_checked(col, *row, ctx, get_cell)?;
+                 if let Some(v) = (get_cell.value)(c, r) {
+                     values.push(v);
+                 }
+@@ -401,7 +426,12 @@
+     match name {
+         "SUM" => {
+             let vals = collect_values(args, ctx, get_cell)?;
+-            Ok(vals.iter().sum())
++            let sum: f64 = vals.iter().sum();
++            // Hangul 2024 (12-16): beside -0.1, -0.2 and 0.3, in either order, `=SUM(A1:A3)` is 0.00
++            // (`%.2f`) and 0 (`%g`, `%.0f`), while `=A1+A2+A3` is -0.00 and -0: what is left of
++            // values that cancel out is no number, nor is the -0.0 of a sum of nothing.
++            let scale = vals.iter().fold(0f64, |largest, value| largest.max(value.abs()));
++            Ok(if sum.abs() <= scale * 1e-12 { 0.0 } else { sum })
+         }
+         "AVERAGE" | "AVG" => {
+             let vals = collect_values(args, ctx, get_cell)?;
+diff --git a/src/document_core/queries/table_formula_field.rs b/src/document_core/queries/table_formula_field.rs
+--- a/src/document_core/queries/table_formula_field.rs
++++ b/src/document_core/queries/table_formula_field.rs
+@@ -116,10 +116,51 @@
+         && f.command.rsplit_once("??").and_then(|(_, tail)| tail.split_once(";;")).is_some_and(|(_, value)| value != shown)
+ }
+ 
++/// The one calculation field of a paragraph holding nothing else, whatever text it shows: the
++/// field of [`cell_formula`], and also of a result the user typed over.
++fn any_formula(p: &Paragraph) -> Option<&Field> {
++    match (p.controls.as_slice(), p.field_ranges.as_slice()) {
++        ([Control::Field(f)], [range]) if f.field_type == FieldType::Formula && range.control_idx == 0 => Some(f),
++        _ => None,
++    }
++}
++
++/// The text a calculation field shows in its paragraph.
++fn field_shown(p: &Paragraph) -> String {
++    p.field_ranges.first().map_or_else(String::new, |range| {
++        p.text.chars().skip(range.start_char_idx).take(range.end_char_idx.saturating_sub(range.start_char_idx)).collect()
++    })
++}
++
++/// Whether a paragraph has a calculation field among its controls.
++fn has_formula(p: &Paragraph) -> bool {
++    p.controls.iter().any(|c| matches!(c, Control::Field(f) if f.field_type == FieldType::Formula))
++}
++
++/// The paragraph of a cell that holds its calculation field. Hangul 2024 puts a 계산식 in any
++/// paragraph of a cell of several (12-16: `x` and then `=B1*2` showing 20 in the second). Two or
++/// more calculation fields in one cell are not calculated here.
++fn formula_paragraph(cell: &crate::model::table::Cell) -> Result<Option<usize>, HwpError> {
++    let mut found = cell.paragraphs.iter().enumerate().filter(|(_, p)| has_formula(p)).map(|(index, _)| index);
++    let first = found.next();
++    if found.next().is_some() || first.is_some_and(|index| cell.paragraphs[index].controls.len() != 1) {
++        return Err(err("복합 셀 계산식 필드는 지원하지 않습니다."));
++    }
++    Ok(first)
++}
++
++/// A cell's text as Hangul 2024's 계산식 reads it for a number (12-16): its paragraphs one after
++/// another, a paragraph or line break ending a number. `5¶7` and `5↵7` are 5, `¶5`, `abc¶5` and
++/// `↵5` 5, `1¶2¶3` 1; a nested table's text is not read (a cell holding only a table is 0).
++fn cell_text(cell: &crate::model::table::Cell) -> String {
++    cell.paragraphs.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n")
++}
++
+ /// A field's typed parameters, when it has them, must say what its command says.
+ fn check_formula_parameters(f: &Field, formula: &str, format: &str, value: &str) -> Result<(), HwpError> {
+     if !f.parameters.is_empty() || f.raw_parameters_xml.is_some() {
+-        if f.parameters.items.len() != 5
++        // Hangul 2024 leaves LastResult out of a field showing nothing (`cnt="4"`, 12-16).
++        if f.parameters.items.len() != (if value.is_empty() { 4 } else { 5 })
+             || f.parameters.name.as_deref() != Some("")
+             || f.raw_parameters_xml
+                 .as_ref()
+@@ -329,6 +370,14 @@
+     /// Set when the last failure was a formula Hangul shows as [`WRONG_FORMULA`], not something
+     /// in the table this calculator does not read.
+     wrong: Cell<bool>,
++    /// Set when the last failure was a formula reading back to itself through another formula cell.
++    cycle: Cell<bool>,
++    /// The formula cell found reading its own cell, until its calculation ends.
++    self_reading: Cell<Option<usize>>,
++    /// Set when a calculation read a formula cell that cannot be calculated (or one whose value did).
++    read_wrong: Cell<bool>,
++    /// The cells whose value came from reading such a cell.
++    tainted: RefCell<BTreeSet<usize>>,
+     /// The formula cells found wrong so far. Another formula reads such a cell as 0.
+     wrong_cells: RefCell<BTreeSet<usize>>,
+     memo: RefCell<BTreeMap<usize, Option<f64>>>,
+@@ -337,15 +386,21 @@
+ 
+ impl<'a> Calculation<'a> {
+     fn new(table: &'a Table, root: usize, formula: &'a str, hangul: bool) -> Self {
+-        Self { table, root, formula, root_format: "%g", hangul, wrong: Cell::new(false), wrong_cells: RefCell::default(), memo: RefCell::default(), stack: RefCell::default() }
++        Self { table, root, formula, root_format: "%g", hangul, wrong: Cell::new(false), cycle: Cell::new(false), self_reading: Cell::new(None), read_wrong: Cell::new(false), tainted: RefCell::default(), wrong_cells: RefCell::default(), memo: RefCell::default(), stack: RefCell::default() }
+     }
+ 
+-    /// What the field of cell `index` shows with `format`: its value, or [`WRONG_FORMULA`] when
+-    /// Hangul could not calculate its formula either.
++    /// What the field of cell `index` shows with `format`: its value, [`WRONG_FORMULA`] when
++    /// Hangul could not calculate its formula either, or nothing when it reads back to itself
++    /// through other formula cells.
+     fn shown(&self, index: usize, format: &str) -> Result<String, HwpError> {
+         self.wrong.set(false);
++        self.read_wrong.set(false);
++        self.cycle.set(false);
+         match self.value(index) {
+             Ok(value) => display(value.ok_or_else(|| err("계산값이 없습니다."))?, format),
++            // Hangul 2024 (12-16): with A1 `=D1`, D1 `=A1+C1+B1` stores `=A1+C1+B1??%g;;` and shows
++            // nothing; so do B1 `=A1+1` beside A1 `=B1+1` and the last of a ring of three.
++            Err(_) if self.hangul && self.cycle.get() => Ok(String::new()),
+             Err(_) if self.hangul && self.wrong.get() => Ok(WRONG_FORMULA.to_owned()),
+             Err(error) => Err(error),
+         }
+@@ -353,39 +408,58 @@
+ 
+     fn value(&self, index: usize) -> Result<Option<f64>, HwpError> {
+         if let Some(value) = self.memo.borrow().get(&index) {
++            if self.tainted.borrow().contains(&index) {
++                self.read_wrong.set(true);
++            }
+             return Ok(*value);
+         }
+         if self.wrong_cells.borrow().contains(&index) {
+             return self.wrong_cell();
+         }
+         if self.stack.borrow().contains(&index) {
+-            // Hangul 2024: `=B4+1` in B4 shows 잘못된 계산식 (2026-12-16).
+-            self.wrong.set(true);
++            if self.stack.borrow().last() == Some(&index) {
++                // Hangul 2024: `=B4+1` in B4 and `=SUM(A1:C1)` in C1 show 잘못된 계산식 (12-16).
++                self.self_reading.set(Some(index));
++                self.wrong.set(true);
++            } else {
++                self.cycle.set(true);
++            }
+             return Err(err("표 계산식에 순환 참조가 있습니다."));
+         }
+         if self.stack.borrow().len() >= 16 {
+             return Err(err("계산식 참조 깊이가 16단계를 넘습니다."));
+         }
+         let cell = &self.table.cells[index];
+-        let [p] = cell.paragraphs.as_slice() else {
+-            return Err(err("여러 문단의 셀을 참조할 수 없습니다."));
+-        };
+         let expr = if index == self.root {
+             self.formula
+-        } else if p.controls.is_empty() && p.field_ranges.is_empty() {
+-            return if self.hangul { Ok(leading_number(&p.text)) } else { numeric(&p.text) };
+-        } else {
++        } else if self.hangul {
++            let Some(at) = formula_paragraph(cell)? else {
++                return Ok(leading_number(&cell_text(cell)));
++            };
++            let p = &cell.paragraphs[at];
+             match cell_formula(p) {
+                 Ok((field, _)) => field.command.rsplit_once("??").unwrap().0,
++                // Hangul reads a result the user typed over as the text it shows and leaves it
++                // until its formula is changed (12-16: `=A1*1` beside `=2+3` typed over to 95 is 95).
++                Err(_) if hand_edited_formula(p) => return Ok(leading_number(&field_shown(p))),
+                 // A field already showing 잘못된 계산식 that cannot be read at all.
+-                Err(_) if self.hangul && wrong_field(p) => {
++                Err(_) if wrong_field(p) => {
+                     self.wrong_cells.borrow_mut().insert(index);
+                     return self.wrong_cell();
+                 }
+                 Err(error) => return Err(error),
+             }
++        } else {
++            let [p] = cell.paragraphs.as_slice() else {
++                return Err(err("여러 문단의 셀을 참조할 수 없습니다."));
++            };
++            if p.controls.is_empty() && p.field_ranges.is_empty() {
++                return numeric(&p.text);
++            }
++            cell_formula(p)?.0.command.rsplit_once("??").unwrap().0
+         };
+         self.stack.borrow_mut().push(index);
++        let outer_read_wrong = self.read_wrong.replace(false);
+         let failure = RefCell::new(None);
+         let ctx = TableContext {
+             row_count: self.table.row_count as usize,
+@@ -412,7 +486,19 @@
+             evaluate_stored_formula(expr, &ctx, &self.table.cell_grid, &read)
+         };
+         self.stack.borrow_mut().pop();
++        let read_wrong = self.read_wrong.get();
++        self.read_wrong.set(outer_read_wrong || read_wrong);
++        if read_wrong {
++            self.tainted.borrow_mut().insert(index);
++        }
+         if let Some(error) = failure.into_inner() {
++            // A formula reading its own cell is wrong itself, and read as 0 by the others.
++            if self.hangul && self.self_reading.get() == Some(index) {
++                self.self_reading.set(None);
++                self.wrong.set(false);
++                self.wrong_cells.borrow_mut().insert(index);
++                return self.wrong_cell();
++            }
+             return Err(error);
+         }
+         let value = match result {
+@@ -428,26 +514,23 @@
+     }
+ 
+     /// What a formula reads from cell `index`. Hangul 2024 reads a formula cell through the text
+-    /// it shows (12-16: beside `=1/3` shown as `0.33`, `=A1*3` is 0.99; beside `=2/3` shown as
+-    /// `0.666667`, `=A6*3` is 2.000001; beside `-1,234.50`, `=A4*2` is -2469), the cell's other
+-    /// text included, as it reads a plain cell's text.
++    /// its field shows (12-16: beside `=1/3` shown as `0.33`, `=A1*3` is 0.99; beside `=2/3` shown
++    /// as `0.666667`, `=A6*3` is 2.000001; beside `-1,234.50`, `=A4*2` is -2469), and only that:
++    /// a cell showing `=SUM(LEFT)`'s 5 followed by the text 4 is read as 5, not 54 (12-16).
+     fn read(&self, index: usize) -> Result<Option<f64>, HwpError> {
+         let value = self.value(index)?;
+         let cell = &self.table.cells[index];
+         if !self.hangul || self.wrong_cells.borrow().contains(&index) {
+             return Ok(value);
+         }
+-        let [p] = cell.paragraphs.as_slice() else { return Ok(value) };
+-        let (Some(number), Ok((field, _)), [range]) = (value, cell_formula(p), p.field_ranges.as_slice()) else {
++        let Ok(Some(at)) = formula_paragraph(cell) else { return Ok(value) };
++        let (Some(number), Ok((field, _))) = (value, cell_formula(&cell.paragraphs[at])) else {
+             return Ok(value);
+         };
+         let format = if index == self.root { self.root_format } else {
+             field.command.rsplit_once("??").and_then(|(_, tail)| tail.split_once(";;")).map_or("%g", |(format, _)| format)
+         };
+-        let shown = display(number, format)?;
+-        let text: String = p.text.chars().take(range.start_char_idx).chain(shown.chars())
+-            .chain(p.text.chars().skip(range.end_char_idx)).collect();
+-        Ok(leading_number(&text))
++        Ok(leading_number(&display(number, format)?))
+     }
+ 
+     /// A formula cell that cannot be calculated shows 잘못된 계산식 itself, and a formula reading it
+@@ -457,22 +540,38 @@
+             self.wrong.set(true);
+             Err(err("계산할 수 없는 계산식입니다."))
+         } else {
++            self.read_wrong.set(true);
+             Ok(Some(0.0))
+         }
+     }
+ }
+ 
++/// Every calculation field of a table that is calculated again when a 계산식 of it is set: all
++/// but results the user typed over and fields showing 잘못된 계산식 whose command cannot be read.
++fn table_formula_cells(table: &Table) -> Result<BTreeSet<usize>, HwpError> {
++    let mut cells = BTreeSet::new();
++    for (index, cell) in table.cells.iter().enumerate() {
++        let Some(at) = formula_paragraph(cell)? else { continue };
++        let p = &cell.paragraphs[at];
++        match cell_formula(p) {
++            Ok(_) => { cells.insert(index); }
++            Err(_) if hand_edited_formula(p) || wrong_field(p) => {}
++            Err(error) => return Err(error),
++        }
++    }
++    Ok(cells)
++}
++
+ // Only fields reachable from the edited cell get new stored values. Check every
+ // formula first: a reference in an opaque expression could otherwise go stale.
+ fn affected_formula_cells(table: &Table, target: usize) -> Result<BTreeSet<usize>, HwpError> {
+     let mut users = vec![Vec::new(); table.cells.len()];
+     for (index, cell) in table.cells.iter().enumerate() {
+         if index == target { continue; }
+-        for p in &cell.paragraphs {
+-            if p.controls.is_empty() && p.field_ranges.is_empty() { continue; }
+-            if cell.paragraphs.len() != 1 {
+-                return Err(err("복합 셀의 역참조를 확인할 수 없습니다."));
+-            }
++        // A cell without a calculation field (text, pictures, a nested table, several
++        // paragraphs) reads nothing.
++        if let Some(at) = formula_paragraph(cell)? {
++            let p = &cell.paragraphs[at];
+             let field = match cell_formula(p) {
+                 Ok((field, _)) => field,
+                 // Hangul leaves a result the user changed as it is until its formula is edited.
+@@ -524,13 +623,13 @@
+ 
+ type FormulaPath = [(usize, usize, usize)];
+ 
+-fn formula_location(section: usize, paragraph: usize, path: &FormulaPath, cell: usize) -> FieldLocation {
++fn formula_location(section: usize, paragraph: usize, path: &FormulaPath, cell: usize, cell_paragraph: usize) -> FieldLocation {
+     let mut nested_path: Vec<_> = path.iter().map(|&(control_index, cell_index, para_index)| {
+         NestedEntry::TableCell { control_index, cell_index, para_index }
+     }).collect();
+     if let Some(NestedEntry::TableCell { cell_index, para_index, .. }) = nested_path.last_mut() {
+         *cell_index = cell;
+-        *para_index = 0;
++        *para_index = cell_paragraph;
+     }
+     FieldLocation { section_index: section, para_index: paragraph, nested_path }
+ }
+@@ -584,11 +683,18 @@
+             .cells
+             .get(index)
+             .ok_or_else(|| err("셀 위치가 변경되었습니다."))?;
+-        if cell.cell_protect() || cell.paragraphs.len() != 1 {
++        if cell.cell_protect() {
+             return Err(err("보호·복합 셀에 계산식을 쓸 수 없습니다."));
+         }
+-        // 계산식 고치기 also changes a field among the cell's text (Hangul 2024, 2026-12-15).
+-        let (f, _) = cell_formula(&cell.paragraphs[0])?;
++        // 계산식 고치기 also changes a field among the cell's text (Hangul 2024, 2026-12-15), in any
++        // paragraph of the cell (12-16), and one whose result the user typed over: Hangul
++        // calculates it again then.
++        let at = formula_paragraph(cell)?.ok_or_else(|| err("셀 전체를 차지하는 계산식 필드 하나를 선택하세요."))?;
++        let f = match cell_formula(&cell.paragraphs[at]) {
++            Ok((f, _)) => f,
++            Err(_) if hand_edited_formula(&cell.paragraphs[at]) => any_formula(&cell.paragraphs[at]).ok_or_else(|| err("계산식 필드를 확인할 수 없습니다."))?,
++            Err(error) => return Err(error),
++        };
+         if f.field_id != field_id || f.command != expected {
+             return Err(err("계산식 원문 또는 필드 ID가 변경되었습니다."));
+         }
+@@ -599,16 +705,33 @@
+         let mut calc = Calculation::new(table, index, formula, hangul);
+         calc.root_format = format;
+         let value = calc.shown(index, format)?;
++        // A formula reading back to itself through others shows nothing, and Hangul leaves the
++        // other fields as they were (12-16: B1 `=A1+1` beside A1 `=B1+1` showing 1 keeps A1's 1).
++        let ring = calc.cycle.get();
+         // No number when the field shows 잘못된 계산식.
+         let result = calc.value(index).ok().flatten();
+         let command = format!("{formula}??{format};;{value}");
+         let mut response = serde_json::json!({"ok":true,"fieldId":field_id,"formula":formula,"command":command,"value":value,"result":result});
+         let mut dependents = Vec::new();
+         let mut changes = Vec::new();
+-        for i in affected_formula_cells(table, index)? {
++        // Hangul 2024 calculates every 계산식 of the table again when one is set (12-16: putting
++        // `=NOPE(1)` in D2 turned A1-reading `=SUM(LEFT)` 12 into 11 after A1 was typed over), but a
++        // field reading a cell it cannot calculate keeps its value (with A1 showing 잘못된 계산식 and
++        // the text 4, `=SUM(LEFT)` beside it stayed 9).
++        let affected = if ring {
++            BTreeSet::from([index])
++        } else if hangul {
++            let mut all = table_formula_cells(table)?;
++            all.insert(index);
++            all
++        } else {
++            affected_formula_cells(table, index)?
++        };
++        for i in affected {
+             let candidate = &table.cells[i];
+-            let p = &candidate.paragraphs[0];
+-            let (field, _) = cell_formula(p)?;
++            let at = formula_paragraph(candidate)?.ok_or_else(|| err("계산식 필드를 확인할 수 없습니다."))?;
++            let p = &candidate.paragraphs[at];
++            let field = if i == index { f } else { cell_formula(p)?.0 };
+             if id_counts.get(&field.field_id) != Some(&1) {
+                 return Err(err("중복된 계산식 필드 ID가 있습니다."));
+             }
+@@ -616,16 +739,24 @@
+                 let (expr, tail) = field.command.rsplit_once("??").unwrap();
+                 (expr, tail.split_once(";;").unwrap().0)
+             };
+-            let next = calc.shown(i, fmt)?;
++            let next = match (i == index, calc.shown(i, fmt)) {
++                (true, _) => value.clone(),
++                (false, Ok(next)) => next,
++                // A field the planner cannot calculate at all keeps its value too.
++                (false, Err(_)) if hangul => continue,
++                (false, Err(error)) => return Err(error),
++            };
++            // A field reading a ring of formulas, or a cell that cannot be calculated, stays as it was.
++            if i != index && hangul && (calc.cycle.get() || calc.read_wrong.get()) { continue; }
+             let next_command = format!("{expr}??{fmt};;{next}");
+-            if next_command == field.command { continue; }
++            if next_command == field.command && field_shown(p) == next { continue; }
+             if candidate.cell_protect() { return Err(err("연쇄 갱신 대상에 보호된 셀이 있습니다.")); }
+             if i != index {
+                 dependents.push(serde_json::json!({"cellIndex":i,"fieldId":field.field_id,
+                     "previousCommand":field.command,"previousValue":p.text,"command":next_command,"value":next}));
+             }
+             changes.push(FieldChange {
+-                location: formula_location(section, paragraph, path, i),
++                location: formula_location(section, paragraph, path, i, at),
+                 previous_command:field.command.clone(), command:next_command, formula:expr.to_owned(), format:fmt.to_owned(), value:next,
+             });
+         }
+@@ -692,7 +823,7 @@
+             for change in &plan.changes {
+                 let stored_end = self.field_body_flow_end(&change.location);
+                 let para = self.get_para_mut_at_location(&change.location)?;
+-                let (original, _) = cell_formula(para)?;
++                let original = any_formula(para).ok_or_else(|| err("계산식 필드가 변경되었습니다."))?;
+                 if original.command != change.previous_command { return Err(err("계산식 원문이 변경되었습니다.")); }
+                 let original_props = original.properties;
+                 Self::replace_field_text_model(para, 0, &change.value)?;
+@@ -711,6 +842,15 @@
+                         }
+                     }
+                 }
++                // As Hangul 2024 writes them (12-16): no LastResult for a field showing nothing.
++                if !f.parameters.items.is_empty() {
++                    let last = |item: &Parameter| matches!(item, Parameter::String { name, .. } if name.as_deref() == Some("LastResult"));
++                    if change.value.is_empty() {
++                        f.parameters.items.retain(|item| !last(item));
++                    } else if !f.parameters.items.iter().any(last) {
++                        f.parameters.items.push(Parameter::String { name: Some("LastResult".into()), value: change.value.clone(), preserve_space: false });
++                    }
++                }
+                 f.raw_parameters_xml = None;
+                 f.command = change.command.clone();
+                 self.reflow_field_location_after_edit(&change.location, stored_end)?;
+diff --git a/src/document_core/queries/table_formula_insert.rs b/src/document_core/queries/table_formula_insert.rs
+--- a/src/document_core/queries/table_formula_insert.rs
++++ b/src/document_core/queries/table_formula_insert.rs
+@@ -108,6 +108,14 @@
+     #[allow(clippy::too_many_arguments)]
+     pub fn insert_table_formula_value_at(&mut self, section: usize, paragraph: usize, control: usize,
+         cell: usize, offset: usize, expected: &str, command: &str) -> Result<String, HwpError> {
++        self.insert_table_formula_value_in(section, paragraph, control, cell, 0, offset, expected, command)
++    }
++
++    /// [`Self::insert_table_formula_value_at`] in paragraph `cell_paragraph` of the cell: Hangul 2024
++    /// puts a 계산식 in any paragraph of a cell of several (12-16).
++    #[allow(clippy::too_many_arguments)]
++    pub fn insert_table_formula_value_in(&mut self, section: usize, paragraph: usize, control: usize,
++        cell: usize, cell_paragraph: usize, offset: usize, expected: &str, command: &str) -> Result<String, HwpError> {
+         let (expression, tail) = command.rsplit_once("??").ok_or_else(|| err("계산식 필드의 원문을 확인할 수 없습니다."))?;
+         let (_, value) = tail.split_once(";;").ok_or_else(|| err("계산식 표시 형식이 없습니다."))?;
+         if expression.is_empty() || value.is_empty() || value.chars().count() > 64
+@@ -117,7 +125,7 @@
+         let path: &FormulaPath = &[(control, cell, 0)];
+         let (_, cell, writable) = self.formula_table_at_path(section, paragraph, path)?;
+         if !writable { return Err(err("보호된 표에는 계산식을 넣을 수 없습니다.")); }
+-        let location = formula_location(section, paragraph, path, cell);
++        let location = formula_location(section, paragraph, path, cell, cell_paragraph);
+         self.validate_field_reflow_location(&location)?;
+         let mut max_id = FIELD_FORMULA;
+         for sec in &self.document.sections {
+@@ -142,7 +150,7 @@
+         expected: &str, formula: &str, format: &str) -> Result<String, HwpError> {
+         let (_, cell, writable) = self.formula_table_at_path(section, paragraph, path)?;
+         if !writable { return Err(err("보호된 표에는 계산식을 넣을 수 없습니다.")); }
+-        let location = formula_location(section, paragraph, path, cell);
++        let location = formula_location(section, paragraph, path, cell, 0);
+         self.validate_field_reflow_location(&location)?;
+         // Reserve IDs over the entire document, including captions and master
+         // pages. Overflow must never silently reuse an existing field ID.
+diff --git a/src/document_core/queries/table_formula_input.rs b/src/document_core/queries/table_formula_input.rs
+--- a/src/document_core/queries/table_formula_input.rs
++++ b/src/document_core/queries/table_formula_input.rs
+@@ -20,10 +20,6 @@
+                 || self.document.header.encrypted || self.document.provenance.hwp3_lineage {
+                 return Err(err("보호된 계산식 참조 셀을 변경할 수 없습니다."));
+             }
+-            let [plain] = cell.paragraphs.as_slice() else { return Err(err("계산식 참조 셀은 한 문단이어야 합니다.")); };
+-            if !plain.controls.is_empty() || !plain.field_ranges.is_empty() {
+-                return Err(err("복합 내용을 가진 계산식 참조 셀은 변경할 수 없습니다."));
+-            }
+         }
+         Ok((table, affected))
+     }
+@@ -52,15 +48,18 @@
+         }
+         for index in affected {
+             let cell = &table.cells[index];
+-            let (field, _) = cell_formula(&cell.paragraphs[0])?;
++            let at = formula_paragraph(cell)?.ok_or_else(|| err("계산식 필드를 확인할 수 없습니다."))?;
++            let (field, _) = cell_formula(&cell.paragraphs[at])?;
+             if counts.get(&field.field_id) != Some(&1) { return Err(err("중복된 계산식 필드 ID가 있습니다.")); }
+             let (expr, tail) = field.command.rsplit_once("??").unwrap();
+             let (fmt, _) = tail.split_once(";;").unwrap();
+             let value = calc.shown(index, fmt)?;
++            // A field in a ring of formulas that read one another stays as it was.
++            if calc.cycle.get() { continue; }
+             let command = format!("{expr}??{fmt};;{value}");
+             if command == field.command { continue; }
+             if cell.cell_protect() { return Err(err("연쇄 갱신 대상에 보호된 셀이 있습니다.")); }
+-            changes.push(FieldChange { location: formula_location(s, p, path, index),
++            changes.push(FieldChange { location: formula_location(s, p, path, index, at),
+                 previous_command:field.command.clone(), command, formula:expr.to_owned(), format:fmt.to_owned(), value });
+         }
+         let response = serde_json::json!({"ok":true,"changed":changes.len()}).to_string();

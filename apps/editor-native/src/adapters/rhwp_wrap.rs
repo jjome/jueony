@@ -5935,12 +5935,14 @@ mod tests {
     /// table count, `line` the first line of the page after the table (`line_page`).
     #[test]
     fn unsplit_tables_with_companions_lay_out_like_hangul() {
-        let fixtures: [(&[u8], &[usize], &str, usize); 5] = [
+        let fixtures: [(&[u8], &[usize], &str, usize); 7] = [
             (include_bytes!("../../tests/fixtures/long-table-unsplit-90rows-small.hwpx"), &[1, 1, 0], "after 34", 2),
             (include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-small.hwpx"), &[2, 0, 0], "after 40", 2),
             (include_bytes!("../../tests/fixtures/long-table-unsplit-90rows-float-picture.hwpx"), &[0, 1, 0], "after 29", 2),
             (include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-lead-footnote.hwpx"), &[1, 0, 0], "after 39", 2),
             (include_bytes!("../../tests/fixtures/long-table-unsplit-twin.hwpx"), &[0, 1, 1, 0], "after 34", 3),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-90rows-tac-picture.hwpx"), &[0, 1, 0], "after 30", 2),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-tac-picture.hwpx"), &[1, 0, 0], "end", 1),
         ];
         for (bytes, tables, line, line_page) in fixtures {
             let mut editor = crate::open();
@@ -5963,13 +5965,16 @@ mod tests {
     /// line with the page and column it stands in.
     #[test]
     fn big_tables_in_columns_lay_out_like_hangul() {
-        let fixtures: [(&[u8], usize, &[usize], &str, usize, usize); 6] = [
+        let fixtures: [(&[u8], usize, &[usize], &str, usize, usize); 9] = [
             (include_bytes!("../../tests/fixtures/long-table-split-2col.hwpx"), 2, &[2, 0], "end", 0, 1),
             (include_bytes!("../../tests/fixtures/long-table-split-header-2col.hwpx"), 2, &[2, 0], "after 3", 1, 0),
             (include_bytes!("../../tests/fixtures/long-table-split-3col.hwpx"), 3, &[2, 0], "after 4", 0, 2),
             (include_bytes!("../../tests/fixtures/long-table-split-table-tall-2col.hwpx"), 2, &[2, 1], "after 31", 1, 1),
             (include_bytes!("../../tests/fixtures/long-table-unsplit-twin-2col.hwpx"), 2, &[1, 1], "after 34", 1, 1),
             (include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-lead-2col.hwpx"), 2, &[1, 0], "after 40", 1, 0),
+            (include_bytes!("../../tests/fixtures/long-table-split-flow0-2col.hwpx"), 2, &[1, 1], "after 41", 1, 0),
+            (include_bytes!("../../tests/fixtures/long-table-split-flow0-3col.hwpx"), 3, &[1, 1], "after 41", 0, 2),
+            (include_bytes!("../../tests/fixtures/long-table-split-flow0-2col-last.hwpx"), 2, &[1, 1, 0], "after 41", 1, 1),
         ];
         for (bytes, count, tables, line, line_page, line_column) in fixtures {
             let mut editor = crate::open();

@@ -1,0 +1,393 @@
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -10301,7 +10301,13 @@ impl LayoutEngine {
+                                 // 차단한다.
+                                 if self.profile.get().session_edited() {
+                                     0.0
+-                                } else if raw > 40.0 && vars.y >= raw - 4.0 {
++                                // 큰 나누지 않음 표의 앵커 줄처럼 예약을 더하면 단 하단을
++                                // 넘는 경우도 줄 경로와 같이 더하지 않는다(한글 2024 대조
++                                // 12-17: 그림 줄은 표와 다른 쪽에 앵커 글처럼 선다).
++                                } else if raw > 40.0
++                                    && (vars.y >= raw - 4.0
++                                        || vars.y + raw > col_area.y + col_area.height + 3.8)
++                                {
+                                     0.0
+                                 } else {
+                                     raw
+diff --git a/src/renderer/typeset/controls/flow_table.rs b/src/renderer/typeset/controls/flow_table.rs
+--- a/src/renderer/typeset/controls/flow_table.rs
++++ b/src/renderer/typeset/controls/flow_table.rs
+@@ -274,6 +274,28 @@ pub(in crate::renderer::typeset) fn place(
+         // Empty host para-float table placed by horizontal lane reservation.
+     } else {
+         let pages_before_block_table = st.flow_table_page_count();
++        // 한글 2024 대조(12-17): 다단에서 제한을 끈 나눔 표는 첫 조각만 앵커 단에 서고 둘째
++        // 조각부터는 앵커 다음 쪽부터 쪽마다 마지막 단 맨 위에 선다(`begin_flow_off_split_divert`).
++        // 빈 앵커에 표 하나만 있는 형상만 쟀다.
++        let flow_off_split_in_columns = st.col_count > 1
++            && !st.in_parallel_columns()
++            && !table.common.flow_with_text
++            && !table.common.treat_as_char
++            && table.page_break != crate::model::table::TablePageBreak::None
++            && crate::renderer::float_placement::padding_stub_split_frame(table)
++            && !super::super::para_has_visible_text(para)
++            && para.controls.iter().enumerate().all(|(index, control)| {
++                index == ctrl_idx
++                    || matches!(
++                        control,
++                        crate::model::control::Control::SectionDef(_)
++                            | crate::model::control::Control::ColumnDef(_)
++                            | crate::model::control::Control::Bookmark(_)
++                    )
++            });
++        if flow_off_split_in_columns {
++            st.begin_flow_off_split_divert(para_idx, ctrl_idx);
++        }
+         engine.typeset_block_table(
+             st,
+             para_idx,
+@@ -292,6 +314,9 @@ pub(in crate::renderer::typeset) fn place(
+             paragraphs_all,
+             composed_all,
+         );
++        if flow_off_split_in_columns {
++            st.end_flow_off_split_divert();
++        }
+         let deferred_query =
+             super::deferred::CoanchoredTableQuery::new(para, fmt, engine.tac_flow_query());
+         let (page_count, current_items) = st.coanchored_table_page();
+diff --git a/src/renderer/typeset/controls/paragraph_flow.rs b/src/renderer/typeset/controls/paragraph_flow.rs
+--- a/src/renderer/typeset/controls/paragraph_flow.rs
++++ b/src/renderer/typeset/controls/paragraph_flow.rs
+@@ -296,6 +296,12 @@ pub(in crate::renderer::typeset) fn place(
+         && !para.line_segs.is_empty()
+         && controls::current_synthetic_tac145::measured_band(para_idx,para,&fmt,measured_tables,styles,engine.dpi).is_none()
+         && st.flow_table_page_count() == page_count_before
++        // 큰 나누지 않음 표의 앵커 줄과 함께 둔 글자처럼 취급한 그림(12-17)은 그 줄 높이에 이미
++        // 들었다.
++        && !para.controls.iter().enumerate().any(|(index, control)| {
++            matches!(control, Control::Picture(picture) if picture.common.treat_as_char)
++                && st.unsplit_anchor_companions.contains(&(para_idx, index))
++        })
+     {
+         controls::reconcile_tac_height(
+             st,
+diff --git a/src/renderer/typeset/section.rs b/src/renderer/typeset/section.rs
+--- a/src/renderer/typeset/section.rs
++++ b/src/renderer/typeset/section.rs
+@@ -469,6 +469,19 @@ impl TypesetEngine {
+             }
+             st.advance_column_or_new_page();
+         }
++        // 다단의 제한 끈 나눔 표에서 남은 조각은 뒤 글이 끝나도 앵커 다음 쪽부터 쪽마다 마지막
++        // 단 맨 위에 둔다(한글 2024 대조 12-17: 세 단에서 뒤 글이 첫 쪽 둘째 단에서 끝나도 둘째
++        // 조각은 다음 쪽 셋째 단에 선다).
++        for _ in 0..256 {
++            let Some(target) = st.pending_last_column_table_pieces.first().map(|piece| piece.target_page) else {
++                break;
++            };
++            if target < st.pages.len() && st.current_column + 1 < st.col_count {
++                st.place_unreached_last_column_table_piece();
++            } else {
++                st.force_new_page();
++            }
++        }
+ 
+         // [미주 배치 — Hancom EndnoteEndOfSection/EndnoteEndOfDocument]
+         let issue2424_endnote_started = issue2424_ts_enabled.then(std::time::Instant::now);
+diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
+--- a/src/renderer/typeset/state/commands.rs
++++ b/src/renderer/typeset/state/commands.rs
+@@ -49,8 +49,119 @@ impl TypesetState {
+         super::finalize::finalize_pages(&mut self.data.pages, entries, number, paragraphs);
+     }
+     pub(in crate::renderer::typeset) fn append_item(&mut self, item: PageItem) {
++        // 다단의 제한 끈 나눔 표: 첫 조각 뒤의 조각은 흐름에 넣지 않고 마지막 단 대기열로 보낸다.
++        if let Some(divert) = self.data.flow_off_split_divert.as_mut() {
++            if divert.column_start.is_some() {
++                if let PageItem::PartialTable { para_index, control_index, .. } = &item {
++                    if (*para_index, *control_index) == (divert.para_index, divert.control_index) {
++                        divert.pieces += 1;
++                        let target_page = divert.anchor_page + divert.pieces;
++                        self.data.pending_last_column_table_pieces.push(
++                            crate::renderer::typeset::state::data::LastColumnTablePiece {
++                                target_page,
++                                item,
++                                height: 0.0,
++                                placement: None,
++                            },
++                        );
++                        return;
++                    }
++                }
++            }
++        }
+         self.data.current_items.push(item);
+     }
++    /// 한글 2024 대조(12-17): 다단에서 "쪽 영역 안으로 제한"을 끈 나눔 표는 첫 조각만 앵커
++    /// 자리에 서고 뒤 글은 다음 단 맨 위에서 잇는다. 둘째 조각부터는 앵커 다음 쪽부터 쪽마다
++    /// 하나씩 마지막 단 맨 위(바깥 위 여백 아래)에 서고, 그 단의 글은 조각 아래에서 잇는다.
++    /// 이 함수와 `end_flow_off_split_divert` 사이에 놓인 그 표의 조각을 그렇게 모은다.
++    pub(in crate::renderer::typeset) fn begin_flow_off_split_divert(
++        &mut self,
++        para_index: usize,
++        control_index: usize,
++    ) {
++        self.data.flow_off_split_divert = Some(crate::renderer::typeset::state::data::FlowOffSplitDivert {
++            para_index,
++            control_index,
++            anchor_page: self.data.pages.len().saturating_sub(1),
++            column_start: None,
++            pieces: 0,
++        });
++    }
++    /// 모으기를 끝낸다. 마지막 조각의 높이를 재고 흐름을 첫 조각 뒤 단의 맨 위로 되돌린다.
++    pub(in crate::renderer::typeset) fn end_flow_off_split_divert(&mut self) {
++        let Some(divert) = self.data.flow_off_split_divert.take() else {
++            return;
++        };
++        if let Some(start) = divert.column_start {
++            if divert.pieces > 0 {
++                self.close_diverted_table_piece(start, (divert.para_index, divert.control_index));
++            }
++        }
++    }
++    /// 모으던 조각 하나를 닫는다: 그 조각이 쓴 흐름 높이를 기록하고 흐름을 되돌린다.
++    pub(super) fn close_diverted_table_piece(&mut self, start: f64, key: (usize, usize)) {
++        // 조각이 남긴 배치 원점은 이 단이 아니라 조각이 설 마지막 단의 것이다.
++        let placement = self.data.paragraph_float_placements.remove(&key);
++        if let Some(piece) = self.data.pending_last_column_table_pieces.last_mut() {
++            piece.height = (self.data.current_height - start).max(0.0);
++            piece.placement = placement;
++        }
++        self.data.current_height = start;
++        // 조각을 재며 남긴 이 단의 개체 배제·띠 바닥과 줄 위치 사다리도 단 맨 위로 되돌린다.
++        self.data.visible_float_exclusions.clear();
++        self.data.ladder_band_floor = 0.0;
++        self.data.inline_box_flow_bottom = 0.0;
++        self.reset_vpos_cursor();
++    }
++    /// 지금 쪽의 마지막 단을 열었으면 기다리던 제한 끈 나눔 표 조각을 그 단의 첫 항목으로 둔다.
++    pub(super) fn place_last_column_table_piece(&mut self) {
++        if self.data.col_count < 2
++            || self.data.current_column + 1 != self.data.col_count
++            || self.data.flow_off_split_divert.is_some()
++        {
++            return;
++        }
++        let page = self.data.pages.len().saturating_sub(1);
++        if !self
++            .data
++            .pending_last_column_table_pieces
++            .first()
++            .is_some_and(|piece| piece.target_page <= page)
++        {
++            return;
++        }
++        let piece = self.data.pending_last_column_table_pieces.remove(0);
++        if let (Some(placement), PageItem::PartialTable { para_index, control_index, .. }) = (piece.placement, &piece.item) {
++            self.data.paragraph_float_placements.insert((*para_index, *control_index), placement);
++        }
++        self.data.current_items.push(piece.item);
++        self.data.current_height = self.data.current_height.max(piece.height);
++    }
++    /// 글이 지금 쪽의 마지막 단에 닿지 않고 쪽을 떠나거나 구역이 끝나면, 그 쪽을 기다리던 조각을
++    /// 위해 마지막 단을 연다.
++    pub(in crate::renderer::typeset) fn place_unreached_last_column_table_piece(&mut self) {
++        if self.data.col_count < 2
++            || self.data.current_column + 1 >= self.data.col_count
++            || self.data.flow_off_split_divert.is_some()
++        {
++            return;
++        }
++        let page = self.data.pages.len().saturating_sub(1);
++        if !self
++            .data
++            .pending_last_column_table_pieces
++            .first()
++            .is_some_and(|piece| piece.target_page <= page)
++        {
++            return;
++        }
++        self.flush_column();
++        self.data.current_column = self.data.col_count - 1;
++        self.data.current_height = 0.0;
++        self.data.current_start_height = 0.0;
++        self.place_last_column_table_piece();
++    }
+     pub(in crate::renderer::typeset) fn remove_last_item(&mut self) -> Option<PageItem> {
+         self.data.current_items.pop()
+     }
+diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/data.rs
+--- a/src/renderer/typeset/state/data.rs
++++ b/src/renderer/typeset/state/data.rs
+@@ -217,6 +217,13 @@ pub(in crate::renderer::typeset) struct StateView {
+     /// (12-17: 둘째 앵커 바로 뒤 "after 3"을 단 맨 위로), 그 뒤에 연 단이 줄 위치 0인 문단으로
+     /// 시작할 때까지 저장 되감김을 따르지 않는다.
+     pub(in crate::renderer::typeset) stale_column_ladder_after_twin_tables: Option<(usize, u16)>,
++    /// 다단에서 "쪽 영역 안으로 제한"을 끈 나눔 표(셀 단위로 나눔·나눔)의 둘째 조각부터를 따로
++    /// 모으는 중이다(`FlowOffSplitDivert`, 한글 2024 대조 12-17).
++    pub(in crate::renderer::typeset) flow_off_split_divert: Option<FlowOffSplitDivert>,
++    /// 다단에서 제한을 끈 나눔 표의 둘째 조각부터: 앵커 다음 쪽부터 쪽마다 하나씩 마지막 단 맨
++    /// 위에 선다(한글 2024 대조 12-17). 그 단을 열 때(글이 그 단에 닿지 않으면 쪽을 넘기기 전에)
++    /// 단의 첫 항목으로 둔다.
++    pub(in crate::renderer::typeset) pending_last_column_table_pieces: Vec<LastColumnTablePiece>,
+ 
+     /// [#2015] pre-emit 한 host 텍스트의 실제 높이(px). vert_offset(para_start 기준)를
+     /// current_height(=para_start+host_h) 기준으로 환산할 때 감액분으로 쓴다. typeset 예산과
+@@ -389,3 +396,25 @@ pub(in crate::renderer::typeset) struct StateView {
+     /// lazy 기준 역산이 그 트림분을 기준점에 싣지 않도록 `HeightCursor` 로 넘긴다.
+     pub(in crate::renderer::typeset) vpos_prev_trimmed_sb_px: f64,
+ }
++
++/// 다단에서 제한을 끈 나눔 표의 조각을 모으는 상태. 첫 조각은 앵커 단에 그대로 두고, 그 뒤
++/// 조각은 흐름에 넣지 않고 `pending_last_column_table_pieces`로 보낸다.
++pub(in crate::renderer::typeset) struct FlowOffSplitDivert {
++    pub(in crate::renderer::typeset) para_index: usize,
++    pub(in crate::renderer::typeset) control_index: usize,
++    /// 첫 조각이 선 쪽(0부터).
++    pub(in crate::renderer::typeset) anchor_page: usize,
++    /// 첫 조각 뒤 단을 연 흐름 높이. 그 뒤 조각은 모두 이 높이에서 잰다.
++    pub(in crate::renderer::typeset) column_start: Option<f64>,
++    /// 모은 조각 수(첫 조각 제외).
++    pub(in crate::renderer::typeset) pieces: usize,
++}
++
++/// 마지막 단 맨 위에 둘 표 조각: (쪽 0부터, 항목, 흐름 높이 px).
++pub(in crate::renderer::typeset) struct LastColumnTablePiece {
++    pub(in crate::renderer::typeset) target_page: usize,
++    pub(in crate::renderer::typeset) item: PageItem,
++    pub(in crate::renderer::typeset) height: f64,
++    /// 조각을 잴 때 남은 배치 원점(있으면 마지막 단에 둘 때 다시 건다).
++    pub(in crate::renderer::typeset) placement: Option<crate::renderer::float_placement::ParagraphFloatPlacement>,
++}
+diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
+--- a/src/renderer/typeset/state/transition.rs
++++ b/src/renderer/typeset/state/transition.rs
+@@ -85,6 +85,8 @@ impl TypesetState {
+                 anchor_table_host_text_frame: None,
+                 stale_column_ladder_shift: None,
+                 stale_column_ladder_after_twin_tables: None,
++                flow_off_split_divert: None,
++                pending_last_column_table_pieces: Vec::new(),
+                 pre_emitted_host_heights: std::collections::HashMap::new(),
+                 pre_emitted_host_content_heights: std::collections::HashMap::new(),
+                 skip_safety_margin_once: false,
+@@ -525,6 +527,21 @@ impl TypesetState {
+     }
+ 
+     pub(in crate::renderer::typeset) fn advance_column_or_new_page(&mut self) {
++        // 다단의 제한 끈 나눔 표(12-17): 첫 조각 뒤 단을 연 뒤의 조각은 단을 넘기지 않고 그
++        // 높이만 재어 마지막 단 대기열에 둔다(`append_item`).
++        if let Some((start, key)) = self.data.flow_off_split_divert.as_ref().and_then(|divert| divert.column_start.map(|start| (start, (divert.para_index, divert.control_index)))) {
++            self.close_diverted_table_piece(start, key);
++            return;
++        }
++        self.advance_column_or_new_page_inner();
++        if let Some(divert) = self.data.flow_off_split_divert.as_mut() {
++            if divert.column_start.is_none() {
++                divert.column_start = Some(self.data.current_height);
++            }
++        }
++    }
++
++    fn advance_column_or_new_page_inner(&mut self) {
+         // 평행 다단의 단은 쪽을 넘으면 다음 쪽의 같은 단에서 잇는다(한글 2024, 12-16).
+         if self.in_parallel_columns() {
+             self.continue_parallel_column_on_next_page();
+@@ -556,6 +573,7 @@ impl TypesetState {
+             self.data.column_had_compact_endnote_rewind = false;
+             self.reset_vpos_cursor();
+             self.place_deferred_next_column_tables();
++            self.place_last_column_table_piece();
+         } else {
+             self.push_new_page();
+ 
+@@ -597,6 +615,7 @@ impl TypesetState {
+ 
+     /// 강제 새 페이지
+     pub(in crate::renderer::typeset) fn force_new_page(&mut self) {
++        self.place_unreached_last_column_table_piece();
+         self.flush_column();
+         self.push_new_page();
+     }
+diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
+--- a/src/renderer/typeset/state.rs
++++ b/src/renderer/typeset/state.rs
+@@ -778,6 +778,7 @@ impl TypesetState {
+             self.enter_next_column_footnotes();
+             self.place_pending_column_footnotes();
+             self.data.current_height = 0.0;
++            self.place_last_column_table_piece();
+         } else {
+             self.advance_column_or_new_page();
+         }
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -664,6 +664,25 @@ fn para_has_visible_text(para: &Paragraph) -> bool {
+     para.text.chars().any(|c| c > '\u{001F}' && c != '\u{FFFC}')
+ }
+ 
++/// 앵커 문단에 글자처럼 취급한 그림이 있는지. 큰 나누지 않음 표의 앵커에서 그 그림은 앵커 글처럼
++/// 앵커 줄과 함께 간다(한글 2024 대조 12-17).
++fn para_has_inline_picture(para: &Paragraph) -> bool {
++    para.controls
++        .iter()
++        .any(|control| matches!(control, Control::Picture(picture) if picture.common.treat_as_char))
++}
++
++/// 큰 나누지 않음 표의 앵커 줄과 함께 간 글자처럼 취급한 그림(한글 2024 대조 12-17)은 그 줄(앵커
++/// 문단의 부분 항목)이 줄 안에 그린다. 문단의 개체 순회가 표 문단의 개체 항목으로 다시 놓으면
++/// 배치가 그림을 줄 아래에 한 번 더 내려 그리므로 놓지 않게 표시한다.
++fn mark_anchor_inline_pictures(st: &mut TypesetState, para_idx: usize, para: &Paragraph) {
++    for (index, control) in para.controls.iter().enumerate() {
++        if matches!(control, Control::Picture(picture) if picture.common.treat_as_char) {
++            st.mark_unsplit_anchor_companion(para_idx, index);
++        }
++    }
++}
++
+ fn para_has_non_whitespace_text(para: &Paragraph) -> bool {
+     para.text
+         .chars()
+@@ -5651,8 +5670,10 @@ impl TypesetEngine {
+                     }
+                     UnsplitAnchorCompanion::Table { top, height, bottom }
+                 }
+-                // 글자처럼 취급한 그림은 한글에서 앵커 글처럼 앵커 줄과 함께 가지만(12-17), 배치가
+-                // 그 그림을 같은 문단의 표 아래에 그리므로 기존 경로에 둔다.
++                // 글자처럼 취급한 그림은 한글 2024에서 앵커 글처럼 앵커 줄과 함께 간다(12-17): 제한을
++                // 켜면 그림 줄이 앵커 자리에 남고, 끄면 다음 쪽 맨 위로 간다. 개체가 아니라 앵커
++                // 글로 센다(`para_has_inline_picture`).
++                Control::Picture(picture) if picture.common.treat_as_char => continue,
+                 Control::Picture(picture)
+                     if crate::renderer::float_placement::is_para_topbottom_float(&picture.common)
+                         && crate::renderer::float_placement::signed_hwpunit(
+@@ -5846,6 +5867,7 @@ impl TypesetEngine {
+                 end_line: host_lines,
+             });
+             st.advance_flow_by(host_h);
++            mark_anchor_inline_pictures(st, para_idx, para);
+             st.mark_pre_emitted_host(para_idx);
+         }
+         let top = hwpunit_to_px(i32::from(table.outer_margin_top), self.dpi);
+@@ -5918,7 +5940,7 @@ impl TypesetEngine {
+         let float_picture = companions
+             .iter()
+             .any(|(_, companion)| matches!(companion, UnsplitAnchorCompanion::FloatPicture { .. }));
+-        let has_text = para_has_visible_text(para) || has_companions;
++        let has_text = para_has_visible_text(para) || has_companions || para_has_inline_picture(para);
+         // 표 칸의 각주는 표가 선 쪽 아래(표 위에 겹쳐)에 놓인다(12-15, 빈 앵커). 앵커에 글이
+         // 있으면 각주는 그 글 줄을 따라 다음 쪽 아래에 놓인다(12-17, "lead"): 호출자가 이 함수
+         // 뒤에 지금 쪽(글 줄의 쪽)에 각주를 등록하므로 그대로 맞는다.
+@@ -6041,6 +6063,7 @@ impl TypesetEngine {
+                 end_line: host_lines,
+             });
+             st.advance_flow_by(host_fmt.line_advances_sum(0..host_lines));
++            mark_anchor_inline_pictures(st, para_idx, para);
+         }
+         true
+     }

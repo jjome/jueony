@@ -1867,6 +1867,51 @@ mod tests {
         }
     }
 
+    /// The same picture as a character (글자처럼 취급) in the anchor of the 90-row unsplit table
+    /// (Hangul 2024, 12-17, the file above with the picture set as a character, and the table's
+    /// 쪽 영역 안으로 제한 off as well): it goes with the anchor line like anchor text. With the
+    /// limit on, the picture line stays at the anchor below "before 5", "end" follows it, page 1
+    /// ends at "after 29" and only the table moves to page 2. With it off the table stands at the
+    /// anchor on page 1 and the picture line opens page 2, which ends at "after 34".
+    #[test]
+    fn unsplit_table_with_a_character_picture_in_its_anchor_lays_out_like_hangul() {
+        let (line, margin, picture_height) = (1600.0 / 75.0, 283.0 / 75.0, 9000.0 / 75.0);
+        let document = open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-tac-picture.hwpx")).unwrap();
+        for (label, document) in with_reopened(document, "character picture") {
+            let (body_top, _) = body_edges(&document);
+            let pages = assert_page_spans(&document, &label,
+                &[(Some("before 1"), Some("after 29")), (None, None), (Some("after 30"), Some("after 60"))], &[0, 1, 0]);
+            let boxes: Vec<Vec<crate::Rect>> = (0..pages.len() as u32).map(|index| picture_boxes(&document, index)).collect();
+            assert_eq!(boxes.iter().map(Vec::len).collect::<Vec<_>>(), [1, 0, 0], "{label}: {boxes:?}");
+            let picture = boxes[0][0];
+            assert!((picture.height - picture_height).abs() < 0.5, "{label}: {picture:?}");
+            assert!((picture.y - (word_y(&pages[0], "before 5", &label) + line)).abs() < 1.5, "{label}: {picture:?}");
+            let end = word_y(&pages[0], "end", &label) - (picture.y + picture.height);
+            assert!(end > 0.0 && end < line, "{label}: end {end} below the picture");
+            let table = pages[1].tables[0];
+            assert!((table.y - (body_top + margin)).abs() < 0.5, "{label}: {table:?}");
+        }
+        let fixtures: [(&str, &[u8]); 2] = [
+            ("flow off", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-tac-picture.hwpx")),
+            ("flow off hwp", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-tac-picture.hwp")),
+        ];
+        for (name, bytes) in fixtures {
+            for (label, document) in with_reopened(open_document(bytes).unwrap(), name) {
+                let (body_top, _) = body_edges(&document);
+                let pages = assert_page_spans(&document, &label,
+                    &[(Some("before 1"), Some("before 5")), (Some("end"), Some("after 34")), (Some("after 35"), Some("after 60"))], &[1, 0, 0]);
+                let boxes: Vec<Vec<crate::Rect>> = (0..pages.len() as u32).map(|index| picture_boxes(&document, index)).collect();
+                assert_eq!(boxes.iter().map(Vec::len).collect::<Vec<_>>(), [0, 1, 0], "{label}: {boxes:?}");
+                let picture = boxes[1][0];
+                assert!((picture.y - body_top).abs() < 1.5, "{label}: {picture:?}");
+                let end = word_y(&pages[1], "end", &label) - (picture.y + picture.height);
+                assert!(end > 0.0 && end < line, "{label}: end {end} below the picture");
+                let table = pages[0].tables[0];
+                assert!((table.y - (word_y(&pages[0], "before 5", &label) + line + margin)).abs() < 1.0, "{label}: {table:?}");
+            }
+        }
+    }
+
     /// Text and a cell footnote together in the anchor of a 90-row unsplit table with 쪽 영역
     /// 안으로 제한 off (Hangul 2024, 12-17, "lead" before the table): the table stays at its anchor
     /// on page 1, and the footnote follows the "lead" line to the foot of page 2, which so ends at

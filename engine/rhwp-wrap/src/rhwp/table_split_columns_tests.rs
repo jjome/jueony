@@ -124,6 +124,54 @@ fn split_table_taller_than_a_column_goes_on_in_the_next_column_like_hangul() {
     }
 }
 
+/// The same 90-row split tables with 쪽 영역 안으로 제한 off (Hangul 2024, 12-17, the files
+/// above with the limit turned off in 표 속성 and saved again): the first piece stands at the
+/// anchor as before and "end" opens the next column, but the rest of the table goes on at the
+/// top of the LAST column of the next page, one piece per page (a 150-row table takes the last
+/// column of three pages), whichever column the text ends in. Text reaching that column goes
+/// on below the piece. In one column the limit changes nothing.
+#[test]
+fn flow_off_split_table_goes_on_in_the_last_column_of_the_next_page_like_hangul() {
+    let two: Vec<Vec<SplitColumn>> = vec![
+        vec![(piece(1, 44, AFTER_FIVE, 44), Some(("before 1", "before 5"))), (None, Some(("end", "after 40")))],
+        vec![(None, Some(("after 41", "after 60"))), (piece(45, 90, COLUMN_TOP, 46), None)],
+    ];
+    let cases: Vec<(&str, Document, usize, Vec<Vec<SplitColumn>>)> = vec![
+        ("2 columns", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-2col.hwpx")), 2, two.clone()),
+        ("2 columns hwp", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-2col.hwp")), 2, two.clone()),
+        ("2 columns at rows", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-table-2col.hwpx")), 2, two.clone()),
+        ("2 columns header", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-header-2col.hwpx")), 2,
+            vec![vec![(piece(1, 44, AFTER_FIVE, 44), Some(("before 1", "before 5"))), (None, Some(("end", "after 40")))],
+              vec![(None, Some(("after 41", "after 60"))), (piece(1, 90, COLUMN_TOP, 47), None)]]),
+        ("3 columns", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-3col.hwpx")), 3,
+            vec![vec![(piece(1, 44, AFTER_FIVE, 44), Some(("before 1", "before 5"))), (None, Some(("end", "after 40"))),
+                (None, Some(("after 41", "after 60")))],
+              vec![(None, None), (None, None), (piece(45, 90, COLUMN_TOP, 46), None)]]),
+        ("3 columns short", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-3col-short.hwpx")), 3,
+            vec![vec![(piece(1, 44, AFTER_FIVE, 44), Some(("before 1", "before 5"))), (None, Some(("end", "after 20"))), (None, None)],
+              vec![(None, None), (None, None), (piece(45, 90, COLUMN_TOP, 46), None)]]),
+        ("2 columns last", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-2col-last.hwpx")), 2,
+            vec![vec![(None, Some(("before 1", "before 41"))), (piece(1, 44, AFTER_FIVE, 44), Some(("before 42", "before 46")))],
+              vec![(None, Some(("end", "after 40"))), (piece(45, 90, COLUMN_TOP, 46), Some(("after 41", "after 44")))],
+              vec![(None, Some(("after 45", "after 60"))), (None, None)]]),
+        ("150 rows header", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-header-150rows-2col.hwpx")), 2,
+            vec![vec![(piece(1, 44, AFTER_FIVE, 44), Some(("before 1", "before 5"))), (None, Some(("end", "after 40")))],
+              vec![(None, Some(("after 41", "after 60"))), (piece(1, 93, COLUMN_TOP, 50), None)],
+              vec![(None, None), (piece(1, 142, COLUMN_TOP, 50), None)],
+              vec![(None, None), (piece(1, 150, COLUMN_TOP, 9), None)]]),
+        ("rows one column", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-table.hwpx")), 1,
+            vec![vec![(piece(1, 44, AFTER_FIVE, 44), Some(("before 1", "before 5")))],
+              vec![(piece(45, 90, COLUMN_TOP, 46), Some(("end", "after 3")))],
+              vec![(None, Some(("after 4", "after 44")))],
+              vec![(None, Some(("after 45", "after 60")))]]),
+    ];
+    for (name, document, count, pages) in cases {
+        for (label, document) in with_reopened(document, name) {
+            assert_hangul_split_columns(&document, &label, count, &pages);
+        }
+    }
+}
+
 /// A ten-line row at the end of a column (Hangul 2024, 12-17, row 40 of the 90-row table in two
 /// columns): split at cells (셀 단위로 나눔) its first four lines stay in the first column and
 /// the other six open the next column; split at rows (나눔) the row moves whole to the next

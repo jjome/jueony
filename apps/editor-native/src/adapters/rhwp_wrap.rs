@@ -681,6 +681,16 @@ fn engine_note(address: BodyNoteAddress) -> rhwp_wrap::BodyNoteAddress {
     }
 }
 
+fn engine_story_paragraph(paragraph: crate::StoryParagraph) -> rhwp_wrap::StoryParagraph {
+    use crate::StoryParagraph as App;
+    match paragraph {
+        App::Cell(cell) => rhwp_wrap::StoryParagraph::Cell(engine_cell(cell)),
+        App::TextBox { owner, paragraph } => rhwp_wrap::StoryParagraph::TextBox { owner: engine_body_object(owner), paragraph },
+        App::HeaderFooter { owner, paragraph } => rhwp_wrap::StoryParagraph::HeaderFooter { owner: engine_footer(owner), paragraph },
+        App::Note(note) => rhwp_wrap::StoryParagraph::Note(engine_note(note)),
+    }
+}
+
 fn engine_note_kind(kind: BodyNoteKind) -> rhwp_wrap::BodyNoteKind {
     match kind {
         BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
@@ -3370,6 +3380,28 @@ impl DocumentEngine for RhwpWrap {
 
     fn delete_char_overlap(&self, document: &mut Document, at: TextPosition) -> Result<(), DocumentError> {
         document.delete_char_overlap(engine_position(at)).map(|_| ()).map_err(edit_error)
+    }
+
+    fn story_char_overlaps(&self, document: &Document, paragraph: crate::StoryParagraph) -> Vec<(usize, crate::ModifyData)> {
+        document.story_char_overlaps(engine_story_paragraph(paragraph)).into_iter()
+            .filter_map(|(byte, data)| match data {
+                rhwp_wrap::ModifyData::CharOverlap { chars, shape, size, inside } => Some((byte, crate::ModifyData::CharOverlap { chars, shape, size, inside })),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn insert_story_char_overlap(
+        &self, document: &mut Document, paragraph: crate::StoryParagraph, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<usize, DocumentError> {
+        document.insert_story_char_overlap(engine_story_paragraph(paragraph), bytes, chars, shape, size, inside).map_err(edit_error)
+    }
+
+    fn change_story_char_overlap(
+        &self, document: &mut Document, paragraph: crate::StoryParagraph, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), DocumentError> {
+        document.change_story_char_overlap(engine_story_paragraph(paragraph), at, change).map_err(edit_error)
     }
 
     fn insert_ruby(&self, document: &mut Document, range: TextRange, ruby: &crate::BodyRuby) -> Result<(), DocumentError> {

@@ -1545,6 +1545,33 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// 글자 겹치기's 넣기 in a cell, text box, 머리말/꼬리말 or 각주/미주 paragraph as one history
+    /// entry; gives the caret byte right after it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_story_char_overlap(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::StoryParagraph,
+        bytes: std::ops::Range<usize>, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| {
+            engine.insert_story_char_overlap(document, paragraph, bytes.clone(), chars, shape, size, inside)
+        })
+    }
+
+    /// 고치기 or removal of a story paragraph's 글자 겹치기 as one history entry.
+    pub(crate) fn change_story_char_overlap(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize,
+        change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.change_story_char_overlap(document, paragraph, at, change))
+            .map(|(version, ())| version)
+    }
+
     /// 덧말 넣기 as one history entry: the selection (if any) becomes the 덧말.
     pub(crate) fn insert_ruby(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby,

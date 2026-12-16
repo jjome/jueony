@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::selection::Direction;
+use jueony_editor_native::StoryParagraph;
 
 /// The caret a 덧말 side was chosen for: the body caret or a table cell's caret (12-15: the
 /// cell caret keeps its side of a 덧말 as the body caret does).
@@ -220,6 +221,9 @@ impl Preview {
     /// 글자 겹치기's 넣기 (Hangul 2024): a 글자 겹치기 control in place of the body selection, or at
     /// the body caret, as one undo step; the caret ends right after it.
     pub(crate) fn insert_char_overlap(&mut self, chars: &str, shape: u8, size: i8, inside: bool) -> Result<(), DocumentError> {
+        if self.cell_focus.is_some() || self.text_box_focus.is_some() {
+            return self.insert_story_char_overlap(chars, shape, size, inside);
+        }
         if !self.body_caret_beside_controls() {
             return Err(DocumentError::Unsupported);
         }
@@ -230,6 +234,52 @@ impl Preview {
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph, byte: bytes.start } }));
         Ok(())
+    }
+
+    /// 글자 겹치기's 넣기 in a table cell or the selected text box (Hangul 2024, 12-16: it goes
+    /// into a cell's or text box's paragraph as a control, stored and drawn as in the body). In a
+    /// cell it takes the selection's place and the caret ends right after it; in a text box it goes
+    /// at the caret left by the last edit there, or else at the end of its last paragraph.
+    fn insert_story_char_overlap(&mut self, chars: &str, shape: u8, size: i8, inside: bool) -> Result<(), DocumentError> {
+        if let Some(cell) = self.cell_focus {
+            if self.active_cell_view().is_some() || self.merged_cell.is_some() || self.has_ordered_object_selection() {
+                return Err(DocumentError::Unsupported);
+            }
+            let anchor = cell.anchor.unwrap_or(cell.caret.byte);
+            let bytes = anchor.min(cell.caret.byte)..anchor.max(cell.caret.byte);
+            let paragraph = cell.caret.paragraph;
+            let (version, byte) = self.editor.insert_story_char_overlap(
+                self.version, StoryParagraph::Cell(paragraph), bytes, chars, shape, size, inside,
+            )?;
+            self.cancel_pending_input();
+            self.publish_cell_caret(version, CellTextPosition { paragraph, byte });
+            return Ok(());
+        }
+        let owner = self.visible_selected_text_box().ok_or(DocumentError::Unsupported)?;
+        let capture = self.selected_text_box_for_edit()?;
+        let at = self.draft_text_box_range(&capture).filter(|(anchor, focus)| anchor == focus && capture.paragraph == 0)
+            .map_or(capture.original.len(), |(_, focus)| focus);
+        let story = StoryParagraph::TextBox { owner, paragraph: capture.paragraph };
+        let (version, byte) = self.editor.insert_story_char_overlap(capture.version, story, at..at, chars, shape, size, inside)?;
+        self.cancel_pending_input();
+        self.refresh_story_page(version);
+        self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == owner))
+            .map(|page| (version, page.index, owner));
+        if capture.paragraph == 0 {
+            self.remember_draft_text_box(owner, (byte, byte));
+        }
+        Ok(())
+    }
+
+    /// Where Backspace would remove a 글자 겹치기 in a table cell: the cell caret, with nothing
+    /// selected, right after one.
+    pub(crate) fn cell_char_overlap_to_delete(&self) -> Option<CellTextPosition> {
+        let cell = self.cell_focus?;
+        let beside = cell.anchor.is_none_or(|anchor| anchor == cell.caret.byte)
+            && self.active_cell_view().is_none() && self.merged_cell.is_none()
+            && self.editor.story_char_overlaps(self.version, StoryParagraph::Cell(cell.caret.paragraph))
+                .is_ok_and(|overlaps| overlaps.iter().any(|(byte, _)| *byte == cell.caret.byte));
+        beside.then_some(cell.caret)
     }
 
     /// Where Backspace would remove a 글자 겹치기: the plain body caret, with nothing selected,
@@ -243,6 +293,12 @@ impl Preview {
 
     /// Backspace right after a 글자 겹치기: it goes as one undo step; the text and caret stay.
     pub(crate) fn delete_char_overlap_at_caret(&mut self) -> Result<(), DocumentError> {
+        if let Some(caret) = self.cell_char_overlap_to_delete() {
+            let version = self.editor.change_story_char_overlap(self.version, StoryParagraph::Cell(caret.paragraph), caret.byte, None)?;
+            self.cancel_pending_input();
+            self.publish_cell_caret(version, caret);
+            return Ok(());
+        }
         let caret = self.char_overlap_to_delete().ok_or(DocumentError::InvalidRange)?;
         let version = self.text_snapshot()?.version;
         let updated = self.editor.delete_char_overlap(version, caret)?;

@@ -1740,6 +1740,32 @@ impl Jueony {
         self.host.delete_char_overlap(version, at)
     }
 
+    /// 글자 겹치기's 넣기 in a table cell, text box, 머리말/꼬리말 or 각주/미주 paragraph, in place of
+    /// `bytes`, as one undo step (Hangul 2024 stores and draws it there as in the body). Gives the
+    /// caret byte right after it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_story_char_overlap(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_story_char_overlap(version, paragraph, bytes, chars, shape, size, inside)
+    }
+
+    /// Each 글자 겹치기 of a story paragraph: the caret byte right after it and its values.
+    pub fn story_char_overlaps(
+        &self, version: DocumentVersion, paragraph: crate::StoryParagraph,
+    ) -> Result<Vec<(usize, crate::ModifyData)>, DocumentError> {
+        self.host.story_char_overlaps(version, paragraph)
+    }
+
+    /// 고치기 (`Some((chars, shape, size, inside))`) or removal (`None`, Backspace right after it)
+    /// of the 글자 겹치기 right before the story caret byte `at`, as one undo step.
+    pub fn change_story_char_overlap(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.change_story_char_overlap(version, paragraph, at, change)
+    }
+
     /// 덧말 넣기: `ruby` in place of `range` (an empty range puts it at the caret), as one undo step.
     pub fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_ruby(version, range, ruby)
@@ -4686,6 +4712,52 @@ mod object_caption_tests {
             assert_eq!(words(&editor, bare), bare_words, "{format:?}: and one more the picture's");
             let redone = editor.redo(bare).unwrap();
             assert_eq!(words(&editor, redone), pictured_words, "{format:?}: one redo puts it again");
+        }
+    }
+}
+
+#[cfg(test)]
+mod story_char_overlap_tests {
+    use crate::{DocumentFormat, HeaderFooterKind, ModifyData, StoryParagraph};
+
+    /// Hangul 2024 (12-16, COM): a 글자 겹치기 goes into a 머리말 as in the body (fixture
+    /// `hangul-char-overlap-story` holds 머리⑫뒤). Each 넣기, 고치기 and removal there is one
+    /// undo step, and the control stays through saving in both formats.
+    #[test]
+    fn a_header_takes_a_char_overlap_with_one_undo_each() {
+        let hwp: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/rhwp-wrap/tests/fixtures/hangul-char-overlap-story.hwp"));
+        let hwpx: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/rhwp-wrap/tests/fixtures/hangul-char-overlap-story.hwpx"));
+        let circle = |chars: &str, shape| ModifyData::CharOverlap { chars: chars.into(), shape, size: -3, inside: false };
+        for fixture in [hwp, hwpx] {
+            let mut editor = crate::open();
+            let version = editor.open_document(fixture).unwrap();
+            let owner = editor.header_footers(version, 0).unwrap().into_iter().find(|owner| owner.kind == HeaderFooterKind::Header).unwrap();
+            let story = StoryParagraph::HeaderFooter { owner, paragraph: 0 };
+            let hangul = vec![("머리".len(), circle("12", 1))];
+            assert_eq!(editor.story_char_overlaps(version, story).unwrap(), hangul);
+            let (inserted, caret) = editor.insert_story_char_overlap(version, story, 0..0, "가", 3, -3, false).unwrap();
+            assert_eq!(caret, 0);
+            let both = vec![(0, circle("가", 3)), ("머리".len(), circle("12", 1))];
+            assert_eq!(editor.story_char_overlaps(inserted, story).unwrap(), both);
+            let changed = editor.change_story_char_overlap(inserted, story, 0, Some(("나", 4, -3, false))).unwrap();
+            assert_eq!(editor.story_char_overlaps(changed, story).unwrap()[0], (0, circle("나", 4)));
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let mut reopened = crate::open();
+                let saved = reopened.open_document(&editor.encode_document(changed, format).unwrap()).unwrap();
+                let owner = reopened.header_footers(saved, 0).unwrap().into_iter().find(|owner| owner.kind == HeaderFooterKind::Header).unwrap();
+                let story = StoryParagraph::HeaderFooter { owner, paragraph: 0 };
+                assert_eq!(reopened.story_char_overlaps(saved, story).unwrap(), editor.story_char_overlaps(changed, story).unwrap(), "{format:?}");
+            }
+            let removed = editor.change_story_char_overlap(changed, story, 0, None).unwrap();
+            assert_eq!(editor.story_char_overlaps(removed, story).unwrap(), hangul);
+            let back = editor.undo(removed).unwrap();
+            assert_eq!(editor.story_char_overlaps(back, story).unwrap()[0], (0, circle("나", 4)));
+            let back = editor.undo(back).unwrap();
+            assert_eq!(editor.story_char_overlaps(back, story).unwrap(), both);
+            let back = editor.undo(back).unwrap();
+            assert_eq!(editor.story_char_overlaps(back, story).unwrap(), hangul);
+            // What cannot be stored is refused.
+            assert!(editor.insert_story_char_overlap(back, story, 0..0, "가 나", 1, -3, false).is_err());
         }
     }
 }

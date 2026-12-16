@@ -589,6 +589,16 @@ pub struct BodyObjectAddress {
     pub control: usize,
 }
 
+/// A paragraph outside the body text that can hold a 글자 겹치기 (Hangul 2024 puts one in a table
+/// cell, a text box, a 머리말/꼬리말 and a 각주/미주 the same way as in the body).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StoryParagraph {
+    Cell(CellParagraph),
+    TextBox { owner: BodyObjectAddress, paragraph: usize },
+    HeaderFooter { owner: HeaderFooterAddress, paragraph: usize },
+    Note(crate::note_editing::BodyNoteAddress),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BodyObjectStory {
     TextBox,

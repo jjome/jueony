@@ -1181,6 +1181,27 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Each 글자 겹치기 of a cell, text box, 머리말/꼬리말 or 각주/미주 paragraph: the byte the caret
+    /// stands at right after it and its `ModifyData::CharOverlap`.
+    fn story_char_overlaps(&self, _document: &Self::Document, _paragraph: crate::StoryParagraph) -> Vec<(usize, crate::ModifyData)> {
+        Vec::new()
+    }
+
+    /// 글자 겹치기's 넣기 in a story paragraph in place of `bytes`; gives the caret byte after it.
+    fn insert_story_char_overlap(
+        &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _bytes: std::ops::Range<usize>,
+        _chars: &str, _shape: u8, _size: i8, _inside: bool,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before the story caret byte `at`.
+    fn change_story_char_overlap(
+        &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _at: usize, _change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 덧말 넣기: `ruby.main` with `ruby.ruby` over (or under) it in place of `range`.
     fn insert_ruby(&self, _document: &mut Self::Document, _range: TextRange, _ruby: &crate::BodyRuby) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

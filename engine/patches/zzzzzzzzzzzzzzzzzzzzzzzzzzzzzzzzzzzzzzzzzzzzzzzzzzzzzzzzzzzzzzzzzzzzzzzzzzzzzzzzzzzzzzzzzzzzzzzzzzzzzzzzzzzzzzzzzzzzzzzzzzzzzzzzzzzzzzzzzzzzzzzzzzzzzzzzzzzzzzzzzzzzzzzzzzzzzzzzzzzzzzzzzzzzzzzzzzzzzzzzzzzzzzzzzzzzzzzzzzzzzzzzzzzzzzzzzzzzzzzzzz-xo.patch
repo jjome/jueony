@@ -1,0 +1,270 @@
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+new file mode 100644
+--- /dev/null
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -0,0 +1,253 @@
++//! [jueony -xo] 본문 밖 문단의 글자 겹치기(`tcps` / `hp:compose`): 표 칸·글상자·머리말/꼬리말·
++//! 각주/미주.
++//!
++//! 한/글 2024 실측(12-16, 개인 COM 인스턴스에서 표 칸·각주·머리말 안에서 `ComposeChars`):
++//! 글자 겹치기는 본문 문단처럼 그 문단에도 조판 부호로 들어가고(8 유닛 확장 제어문자 0x17,
++//! 글자는 컨트롤 안에만), 겹침 한 칸의 자리와 모양도 본문과 같다. 본문 경로
++//! `insert_char_overlap_native` 와 같은 일을 그 문단에 하고, 문단이 속한 이야기 방식대로 다시
++//! 짠다.
++
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++use crate::model::control::{CharOverlap, Control};
++use crate::model::header_footer::HeaderFooterApply;
++use crate::model::paragraph::Paragraph;
++
++/// 확장 컨트롤 하나가 문단 글 흐름에서 차지하는 UTF-16 칸.
++const SLOT: u32 = 8;
++
++/// 글자 겹치기 문단을 품은 컨트롤의 종류.
++enum Host {
++    /// 표 칸 또는 글상자(칸 0): 칸 문단 경로로 다시 짠다.
++    Cell,
++    /// 머리말(true)/꼬리말(false)과 그 적용 쪽 표시.
++    HeaderFooter(bool, u8),
++    /// 각주/미주.
++    Note,
++}
++
++fn missing(what: &str) -> HwpError {
++    HwpError::RenderError(format!("글자 겹치기를 넣을 {what}이 없음"))
++}
++
++/// 문단의 컨트롤 `index` 를 빼고 그 여덟 칸을 닫는다 (`delete_control_native` 와 같은 규칙에
++/// 글자 모양·줄 시작·영역 태그·형광펜 자리와 필드 범위의 컨트롤 번호까지 함께 당긴다).
++fn remove_control_slot(para: &mut Paragraph, index: usize) -> Option<Control> {
++    if index >= para.controls.len() {
++        return None;
++    }
++    let gap = para.control_utf16_positions().get(index).copied()?;
++    let after = gap + SLOT;
++    for offset in &mut para.char_offsets {
++        if *offset >= after {
++            *offset -= SLOT;
++        }
++    }
++    for shape in &mut para.char_shapes {
++        if shape.start_pos >= after {
++            shape.start_pos -= SLOT;
++        }
++    }
++    for seg in &mut para.line_segs {
++        if seg.text_start >= after {
++            seg.text_start -= SLOT;
++        }
++    }
++    for tag in &mut para.range_tags {
++        if tag.start >= after {
++            tag.start -= SLOT;
++        }
++        if tag.end >= after {
++            tag.end -= SLOT;
++        }
++    }
++    for mark in &mut para.markpen_marks {
++        if let Some(position) = &mut mark.utf16_pos {
++            if *position >= after {
++                *position -= SLOT;
++            }
++        }
++    }
++    for range in &mut para.field_ranges {
++        if range.control_idx > index {
++            range.control_idx -= 1;
++        }
++    }
++    para.align_ctrl_data_records();
++    let removed = para.controls.remove(index);
++    if index < para.ctrl_data_records.len() {
++        para.ctrl_data_records.remove(index);
++    }
++    para.char_count = para.char_count.saturating_sub(SLOT);
++    Some(removed)
++}
++
++impl DocumentCore {
++    /// 본문 문단 `parent` 의 컨트롤 `control` 안 문단: 표면 칸 `cell`, 글상자면 칸 0,
++    /// 머리말/꼬리말·각주/미주면 칸 0의 문단 `para`.
++    fn char_overlap_story_paragraph_mut(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++    ) -> Result<(Host, &mut Paragraph), HwpError> {
++        let owner = self
++            .document
++            .sections
++            .get(section)
++            .and_then(|section| section.paragraphs.get(parent))
++            .and_then(|paragraph| paragraph.controls.get(control))
++            .ok_or_else(|| missing("컨트롤"))?;
++        let host = match owner {
++            Control::Table(_) | Control::Shape(_) => Host::Cell,
++            Control::Header(story) => Host::HeaderFooter(true, apply_marker(story.apply_to)),
++            Control::Footer(story) => Host::HeaderFooter(false, apply_marker(story.apply_to)),
++            Control::Footnote(_) | Control::Endnote(_) => Host::Note,
++            _ => return Err(missing("이야기")),
++        };
++        if let Host::Cell = host {
++            let paragraph = self.get_cell_paragraph_mut(section, parent, control, cell, para)?;
++            return Ok((host, paragraph));
++        }
++        if cell != 0 {
++            return Err(missing("칸"));
++        }
++        let paragraphs = match &mut self.document.sections[section].paragraphs[parent].controls[control] {
++            Control::Header(story) => &mut story.paragraphs,
++            Control::Footer(story) => &mut story.paragraphs,
++            Control::Footnote(note) => &mut note.paragraphs,
++            Control::Endnote(note) => &mut note.paragraphs,
++            _ => return Err(missing("이야기")),
++        };
++        let paragraph = paragraphs.get_mut(para).ok_or_else(|| missing("문단"))?;
++        Ok((host, paragraph))
++    }
++
++    /// 고친 문단을 그 이야기 방식대로 다시 짜고 쪽을 다시 나눈다.
++    fn finish_char_overlap_story_edit(
++        &mut self,
++        host: Host,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++    ) -> Result<(), HwpError> {
++        match host {
++            Host::Cell => {
++                self.mark_cell_control_dirty(section, parent, control);
++                self.reflow_cell_paragraph(section, parent, control, cell, para);
++                self.recalculate_cell_paragraph_vpos_native(section, parent, control, cell, para, None);
++                if let Some(section_ref) = self.document.sections.get_mut(section) {
++                    section_ref.raw_stream = None;
++                }
++                self.mark_section_dirty(section);
++                self.paginate_if_needed();
++                self.invalidate_page_tree_cache();
++                self.event_log.push(crate::model::event::DocumentEvent::CellTextChanged {
++                    section,
++                    para: parent,
++                    ctrl: control,
++                    cell,
++                });
++            }
++            Host::HeaderFooter(is_header, apply_to) => {
++                self.reflow_hf_paragraph(section, is_header, apply_to, para);
++                self.document.sections[section].raw_stream = None;
++                self.mark_section_dirty(section);
++                self.paginate_if_needed();
++                self.invalidate_page_tree_cache();
++            }
++            // 빈 글 넣기가 각주/미주 문단을 다시 짜고 각주 영역과 쪽을 다시 셈한다.
++            Host::Note => {
++                self.document.sections[section].raw_stream = None;
++                self.insert_text_in_footnote_native(section, parent, control, para, 0, "")?;
++            }
++        }
++        Ok(())
++    }
++
++    /// [jueony -xo] 글자 겹치기를 표 칸·글상자·머리말/꼬리말·각주/미주 문단의 `char_offset`
++    /// 자리에 넣는다. 본문 문단 `parent` 의 컨트롤 `control` 이 그 이야기를 품고, `cell` 은 표의
++    /// 칸 번호(그 밖에는 0)다. 넣은 컨트롤 번호를 돌려준다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn insert_char_overlap_in_story_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++        char_offset: usize,
++        overlap: CharOverlap,
++    ) -> Result<usize, HwpError> {
++        let (host, paragraph) = self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
++        if char_offset > paragraph.text.chars().count() {
++            return Err(HwpError::RenderError(format!("글자 위치 {} 범위 초과", char_offset)));
++        }
++        let insert_idx = crate::document_core::helpers::find_control_text_positions(paragraph)
++            .iter()
++            .position(|&position| position > char_offset)
++            .unwrap_or(paragraph.controls.len());
++        paragraph.align_ctrl_data_records();
++        paragraph.controls.insert(insert_idx, Control::CharOverlap(overlap));
++        paragraph.ctrl_data_records.insert(insert_idx, None);
++        paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++        paragraph.char_count += SLOT;
++        paragraph.control_mask |= 1u32 << 0x0017;
++        paragraph.has_para_text = true;
++        self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)?;
++        Ok(insert_idx)
++    }
++
++    /// [jueony -xo] 그 문단의 글자 겹치기 컨트롤 `control_idx` 를 `overlap` 으로 바꾼다 (고치기).
++    #[allow(clippy::too_many_arguments)]
++    pub fn set_char_overlap_in_story_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++        control_idx: usize,
++        overlap: CharOverlap,
++    ) -> Result<(), HwpError> {
++        let (host, paragraph) = self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
++        match paragraph.controls.get_mut(control_idx) {
++            Some(Control::CharOverlap(old)) => *old = overlap,
++            _ => return Err(HwpError::RenderError("글자 겹치기 컨트롤이 아님".to_string())),
++        }
++        self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)
++    }
++
++    /// [jueony -xo] 그 문단의 글자 겹치기 컨트롤 `control_idx` 를 지운다. 글자는 컨트롤 안에만
++    /// 있으므로 함께 사라지고 문단 글은 그대로다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn delete_char_overlap_in_story_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++        control_idx: usize,
++    ) -> Result<(), HwpError> {
++        let (host, paragraph) = self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
++        if !matches!(paragraph.controls.get(control_idx), Some(Control::CharOverlap(_))) {
++            return Err(HwpError::RenderError("글자 겹치기 컨트롤이 아님".to_string()));
++        }
++        remove_control_slot(paragraph, control_idx);
++        self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)
++    }
++}
++
++/// 머리말/꼬리말 적용 쪽의 엔진 표시(0 양 쪽, 1 짝수 쪽, 2 홀수 쪽).
++fn apply_marker(apply: HeaderFooterApply) -> u8 {
++    match apply {
++        HeaderFooterApply::Both => 0,
++        HeaderFooterApply::Even => 1,
++        HeaderFooterApply::Odd => 2,
++    }
++}
+diff --git a/src/document_core/commands/object_ops/mod.rs b/src/document_core/commands/object_ops/mod.rs
+--- a/src/document_core/commands/object_ops/mod.rs
++++ b/src/document_core/commands/object_ops/mod.rs
+@@ -8,6 +8,8 @@ mod chart;
+ mod common;
+ /// [Jueony] 표 셀 문단의 덧말 넣기·고치기·지우기.
+ mod ruby_cell;
++/// [jueony -xo] 표 칸·글상자·머리말/꼬리말·각주/미주 문단의 글자 겹치기.
++mod char_overlap_story;
+ mod connector;
+ mod equation;
+ mod note;

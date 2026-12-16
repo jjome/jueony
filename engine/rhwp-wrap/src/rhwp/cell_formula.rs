@@ -257,7 +257,7 @@ mod tests {
             "=", "=SUM(", "=NOPE(1)", "=SUM()", "=abc", "=SUM(LEFT", "=5%", "=2^3", "=Z1", "=SUM(A1:Z99)", "=1/0", "=MOD(7,0)",
             "=MOD(1,0.5)", "=MOD(7)", "=SQRT(-1)", "=LOG(0)", "=LN(-1)", "=ACOS(2)", "=EXP(1000)", "=1e3", "=1.5+.5",
             "=ROUND(2.5)", "=ROUND(2.5,0,1)", "=TRUNC(2.5)", "=LOG10(100)", "=IF(1,2,3)", "=SUM(RIGHT)", "=COUNT(RIGHT)",
-            "=AVG(RIGHT)", "=SUM(BELOW)", "=SUM(ABOVE)", "=SUM(LEFT,3)", "=SUM(3,LEFT)", "=MIN()", "=2(3)", "=C1+1",
+            "=AVG(RIGHT)", "=SUM(BELOW)", "=SUM(ABOVE)", "=SUM(LEFT,3)", "=SUM(3,LEFT)", "=MIN()", "=2(3)", "=(2)(3)", "=C1+1",
         ] {
             let (mut doc, table) = table_document(&[["5", "7", ""]]);
             let cell = CellParagraph { table, row: 0, column: 2, paragraph: 0 };
@@ -339,6 +339,43 @@ mod tests {
             let at = |row: u16, column: u16| CellTextPosition { paragraph: CellParagraph { table, row, column, paragraph: 0 }, byte: 0 };
             assert_eq!(doc.set_cell_formula(at(0, 2), "=A?+B?", "%g").unwrap().value, sum, "{text:?}");
             assert_eq!(doc.set_cell_formula(at(1, 2), "=COUNT(A1:B1)", "%g").unwrap().value, count, "{text:?}");
+        }
+    }
+
+    /// Hangul 2024's order of operators (12-16, `TableFormula` beside 5 and 7): a sign after `*` or
+    /// `/` cuts the product short, a missing value is 0 on the left, values written one after
+    /// another run together. The field keeps following its cells.
+    #[test]
+    fn operators_take_hangul_s_order() {
+        for (formula, value) in [
+            ("=10-3-2", "5"), ("=8/4/2", "1"), ("=10-3+2", "9"), ("=2+3*4", "14"), ("=2*3+4", "10"), ("=100/10*2", "20"),
+            ("=2-3*4-5", "-15"), ("=A1*-1", "-1"), ("=2*(-3)", "-6"), ("=2*-3+10", "7"), ("=-2*3", "-6"), ("=10/-2", "-2"),
+            ("=1--1", "2"), ("=1+-1", "0"), ("=1-+1", "0"), ("=-A1", "-5"), ("=--A1", "5"), ("=2**3", "0"), ("=6//2", "0"),
+            ("=A1+B1*2", "19"), ("=(A1+B1)/(B1-A1)", "6"), ("=ABS(-3)+-2", "1"), ("=10-(3-2)", "9"), ("=1-2-3-4", "-8"),
+            ("=64/4/4/2", "2"), ("=-(2+3)", "-5"), ("=--5", "5"), ("=0-INT(2.5)", "-2"),
+            ("=1+", "1"), ("=3-", "-3"), ("=3*", "0"), ("=3/", "0"), ("=*3", "0"), ("=/3", "0"), ("=5+*3", "15"), ("=1 2", "12"),
+            ("=A1 B1", "57"), ("=SUM(A1:B1)SUM(A1:B1)", "1212"), ("=1.+2", "3"), ("=SUM(A1:B1,3)", "15"),
+        ] {
+            let (mut doc, table) = table_document(&[["5", "7", ""]]);
+            let cell = CellParagraph { table, row: 0, column: 2, paragraph: 0 };
+            let stored = doc.set_cell_formula(CellTextPosition { paragraph: cell, byte: 0 }, formula, "%g").unwrap();
+            assert_eq!(stored.value, value, "{formula}");
+        }
+        let (mut doc, table) = table_document(&[["5", "7", ""], ["", "", ""]]);
+        let cell = |row: u16, column: u16| CellParagraph { table, row, column, paragraph: 0 };
+        let at = |row: u16, column: u16| CellTextPosition { paragraph: cell(row, column), byte: 0 };
+        assert_eq!(doc.set_cell_formula(at(0, 2), "=A1 B1", "%g,").unwrap().value, "57");
+        assert_eq!(doc.set_cell_formula(at(1, 0), "=A1-", "%g").unwrap().value, "-5");
+        assert_eq!(doc.set_cell_formula(at(1, 1), "=B1*-A1", "%g").unwrap().value, "-5");
+        doc.replace_cell_text(CellTextRange { paragraph: cell(0, 0), bytes: 0..1 }, "123").unwrap();
+        assert_eq!(doc.refresh_formulas_reading(cell(0, 0)), Ok(true));
+        assert_eq!(shown(&doc, cell(0, 2)), "1,237");
+        assert_eq!(shown(&doc, cell(1, 0)), "-123");
+        assert_eq!(shown(&doc, cell(1, 1)), "-123");
+        for saved in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&doc.encode(saved).unwrap()).unwrap();
+            assert_eq!(reopened.cell_formula(cell(0, 2)).unwrap().value, "1,237", "{saved:?}");
+            assert_eq!(shown(&reopened, cell(1, 0)), "-123", "{saved:?}");
         }
     }
 

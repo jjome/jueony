@@ -1,0 +1,375 @@
+diff --git a/src/document_core/table_calc/evaluator.rs b/src/document_core/table_calc/evaluator.rs
+--- a/src/document_core/table_calc/evaluator.rs
++++ b/src/document_core/table_calc/evaluator.rs
+@@ -62,14 +62,20 @@
+ /// 돌려준다. 오류는 한글이 "잘못된 계산식"을 보이는 경우다 (2026-12-16 측정).
+ pub fn evaluate_hangul_formula(formula: &str, ctx: &TableContext, owners: &[Option<usize>], get_cell: CellValueFn) -> Result<f64, String> {
+     // `=1.5+.5`는 "잘못된 계산식"이고 `=1.+2`는 3이었다: 소수점 앞에는 숫자가 있어야 한다.
+-    let mut before = ' ';
++    // 지수 표기 `=1e3`도 "잘못된 계산식"이었다: 숫자 바로 뒤에 글자가 올 수 없다.
++    let (mut before, mut in_number) = (' ', false);
+     for ch in formula.chars() {
+         if ch == '.' && !before.is_ascii_digit() {
+             return Err("소수점 앞에 숫자가 없습니다.".into());
+         }
++        if ch.is_ascii_alphabetic() && in_number {
++            return Err("숫자 바로 뒤에 글자가 있습니다.".into());
++        }
++        // A number starts at a digit that is not part of a name such as `A1` or `LOG10`.
++        in_number = if ch.is_ascii_digit() || ch == '.' { in_number || !(before.is_ascii_alphanumeric() || before == '?') } else { false };
+         before = ch;
+     }
+-    let ast = checked_stored_expression(formula, ctx)?;
++    let ast = checked_hangul_expression(formula, ctx)?;
+     let mut pending = vec![&ast];
+     while let Some(node) = pending.pop() {
+         match node {
+@@ -89,6 +95,7 @@
+                 pending.push(end);
+             }
+             FormulaNode::Negate(inner) => pending.push(inner),
++            FormulaNode::Concat(parts) => pending.extend(parts),
+             _ => {}
+         }
+     }
+@@ -98,6 +105,17 @@
+ 
+ fn checked_stored_expression(formula: &str, ctx: &TableContext) -> Result<FormulaNode, String> {
+     let ast = super::parser::parse_checked_formula(formula).ok_or("계산식 구문을 확인하세요.")?;
++    check_expression(ast, ctx)
++}
++
++/// A formula read in Hangul 2024's order ([`super::parser::parse_hangul_formula`]), checked as
++/// [`checked_stored_expression`] checks its references and functions.
++fn checked_hangul_expression(formula: &str, ctx: &TableContext) -> Result<FormulaNode, String> {
++    let ast = super::parser::parse_hangul_formula(formula).ok_or("계산식 구문을 확인하세요.")?;
++    check_expression(ast, ctx)
++}
++
++fn check_expression(ast: FormulaNode, ctx: &TableContext) -> Result<FormulaNode, String> {
+     let mut pending = vec![&ast];
+     while let Some(node) = pending.pop() {
+         match node {
+@@ -109,6 +127,7 @@
+                 pending.push(start); pending.push(end);
+             }
+             FormulaNode::Negate(inner) => pending.push(inner),
++            FormulaNode::Concat(parts) => pending.extend(parts),
+             FormulaNode::FuncCall { name, args } => {
+                 let arity_ok = match name.as_str() {
+                     "SUM" | "AVG" | "AVERAGE" | "PRODUCT" | "COUNT" | "MIN" | "MAX" => !args.is_empty(),
+@@ -135,7 +154,8 @@
+ 
+ /// Extract addresses without evaluating with dummy values (a legal expression may divide by them).
+ pub(crate) fn stored_formula_references(formula: &str, ctx: &TableContext, owners: &[Option<usize>]) -> Result<std::collections::BTreeSet<usize>, String> {
+-    let ast = checked_stored_expression(formula, ctx)?;
++    // A formula only Hangul's order reads (`=3-`, `=A1 B1`) is read that way.
++    let ast = checked_stored_expression(formula, ctx).or_else(|error| checked_hangul_expression(formula, ctx).map_err(|_| error))?;
+     let mut nodes = vec![&ast];
+     let mut refs = std::collections::BTreeSet::new();
+     while let Some(node) = nodes.pop() {
+@@ -147,6 +167,7 @@
+             }
+             FormulaNode::BinOp { left, right, .. } => { nodes.push(left); nodes.push(right); }
+             FormulaNode::Negate(inner) => nodes.push(inner),
++            FormulaNode::Concat(parts) => nodes.extend(parts),
+             FormulaNode::FuncCall { args, .. } => nodes.extend(args),
+             FormulaNode::Number(_) => {}
+         }
+@@ -187,6 +208,15 @@
+         FormulaNode::Direction(_) => Err("방향 지정자는 함수 인수로만 사용 가능".into()),
+ 
+         FormulaNode::FuncCall { name, args } => eval_function(name, args, ctx, get_cell),
++
++        // `=1 2`는 12, `=A1 B1`(5, 7)은 57, `=SUM(A1:B1)SUM(A1:B1)`은 1212 (한글 2024, 2026-12-16).
++        FormulaNode::Concat(parts) => {
++            let mut text = String::new();
++            for part in parts {
++                text.push_str(&eval_node(part, ctx, get_cell)?.to_string());
++            }
++            leading_number(&text).ok_or_else(|| "이어 쓴 값을 숫자로 읽을 수 없습니다.".to_string())
++        }
+     }?;
+     if get_cell.owners.is_some() && !result.is_finite() {
+         return Err("계산 결과가 유한한 숫자가 아닙니다.".into());
+@@ -194,6 +224,17 @@
+     Ok(result)
+ }
+ 
++/// The number a run of value texts starts with: a sign, digits and decimals (`5-7` is 5).
++fn leading_number(text: &str) -> Option<f64> {
++    let mut end = usize::from(text.starts_with('-'));
++    let digits = |from: usize| text[from..].bytes().take_while(u8::is_ascii_digit).count();
++    end += digits(end);
++    if text[end..].starts_with('.') {
++        end += 1 + digits(end + 1);
++    }
++    text[..end].parse::<f64>().ok().filter(|n| n.is_finite())
++}
++
+ /// 셀 참조를 (col_index, row_index) 0-based로 변환
+ fn resolve_cell_ref(col: &str, row: u32, ctx: &TableContext) -> Result<(usize, usize), String> {
+     let c = if col == "?" {
+@@ -590,4 +631,59 @@
+             r
+         );
+     }
++
++    /// What Hangul 2024 stored for these 계산식 in C1 of a 1×3 table holding 5 and 7 (each set with
++    /// `TableFormula` in a private instance, 2026-12-16; `None` is 잘못된 계산식).
++    const HANGUL_MEASURED: &[(&str, Option<f64>)] = &[
++        // Order and signs.
++        ("=10-3-2", Some(5.0)), ("=8/4/2", Some(1.0)), ("=10-3+2", Some(9.0)), ("=2+3*4", Some(14.0)),
++        ("=2*3+4", Some(10.0)), ("=100/10*2", Some(20.0)), ("=2-3*4-5", Some(-15.0)), ("=A1*-1", Some(-1.0)),
++        ("=2*(-3)", Some(-6.0)), ("=2*-3+10", Some(7.0)), ("=-2*3", Some(-6.0)), ("=10/-2", Some(-2.0)),
++        ("=1--1", Some(2.0)), ("=1+-1", Some(0.0)), ("=1-+1", Some(0.0)), ("=-A1", Some(-5.0)), ("=--A1", Some(5.0)),
++        ("=2**3", Some(0.0)), ("=6//2", Some(0.0)), ("=A1+B1*2", Some(19.0)), ("=(A1+B1)/(B1-A1)", Some(6.0)),
++        ("=ABS(-3)+-2", Some(1.0)), ("=10-(3-2)", Some(9.0)), ("=1-2-3-4", Some(-8.0)), ("=64/4/4/2", Some(2.0)),
++        ("=-(2+3)", Some(-5.0)), ("=--5", Some(5.0)), ("=0-INT(2.5)", Some(-2.0)),
++        // A missing value, values written one after another.
++        ("=1+", Some(1.0)), ("=3-", Some(-3.0)), ("=3*", Some(0.0)), ("=3/", Some(0.0)), ("=*3", Some(0.0)),
++        ("=/3", Some(0.0)), ("=5+*3", Some(15.0)), ("=1 2", Some(12.0)), ("=A1 B1", Some(57.0)),
++        ("=SUM(A1:B1)SUM(A1:B1)", Some(1212.0)), ("=1.+2", Some(3.0)),
++        // Functions and ranges.
++        ("=SUM(A1:B1,3)", Some(15.0)), ("=SUM(A1,B1,10)", Some(22.0)), ("=A?+B?", Some(12.0)), ("=sum(left)", Some(12.0)),
++        ("= SUM( LEFT )", Some(12.0)), ("=AVERAGE(LEFT)", Some(6.0)), ("=INT(-2.5)", Some(-3.0)), ("=FLOOR(-2.5)", Some(-3.0)),
++        ("=CEILING(-2.5)", Some(-2.0)), ("=MOD(-7,3)", Some(-1.0)), ("=MOD(7.5,2)", Some(1.0)), ("=SIGN(-3)", Some(-1.0)),
++        ("=ROUND(-2.5,0)", Some(-3.0)), ("=LOG(100)", Some(2.0)),
++        // 잘못된 계산식.
++        ("=", None), ("=SUM(", None), ("=SUM()", None), ("=MIN()", None), ("=NOPE(1)", None), ("=abc", None),
++        ("=SUM(LEFT", None), ("=5%", None), ("=2^3", None), ("=2(3)", None), ("=(2)(3)", None), ("=Z1", None),
++        ("=1/0", None), ("=MOD(7,0)", None), ("=SQRT(-1)", None), ("=EXP(1000)", None), ("=1e3", None),
++        ("=1.5+.5", None), ("=ROUND(2.5)", None), ("=TRUNC(2.5)", None), ("=LOG10(100)", None), ("=IF(1,2,3)", None),
++        ("=SUM(RIGHT)", None), ("=SUM(LEFT,3)", None), ("=SUM(3,LEFT)", None),
++    ];
++
++    #[test]
++    fn hangul_formulas_calculate_as_hangul_2024_stored_them() {
++        let ctx = TableContext { row_count: 1, col_count: 3, current_row: 0, current_col: 2 };
++        let owners = [Some(0), Some(1), Some(2)];
++        let cells = |col: usize, _row: usize| [Some(5.0), Some(7.0), None][col];
++        for &(formula, wanted) in HANGUL_MEASURED {
++            let got = evaluate_hangul_formula(formula, &ctx, &owners, &cells);
++            match wanted {
++                Some(value) => assert!(got.as_ref().is_ok_and(|got| (got - value).abs() < 1e-9), "{formula}: {got:?}, Hangul {value}"),
++                None => assert!(got.is_err(), "{formula}: {got:?}, Hangul 잘못된 계산식"),
++            }
++        }
++    }
++
++    /// Formulas the plain calculator reads keep their order there; only the Hangul one changes.
++    #[test]
++    fn stored_formulas_keep_their_order_and_references_read_hangul_only_forms() {
++        let ctx = TableContext { row_count: 1, col_count: 3, current_row: 0, current_col: 2 };
++        let owners = [Some(0), Some(1), Some(2)];
++        let cells = |col: usize, _row: usize| [Some(5.0), Some(7.0), None][col];
++        assert_eq!(evaluate_stored_formula("=A1*-1", &ctx, &owners, &cells), Ok(-5.0));
++        assert!(evaluate_stored_formula("=3-", &ctx, &owners, &cells).is_err());
++        let refs = stored_formula_references("=A1 B1", &ctx, &owners).unwrap();
++        assert_eq!(refs.into_iter().collect::<Vec<_>>(), vec![0, 1]);
++        assert!(stored_formula_references("=SUM(", &ctx, &owners).is_err());
++    }
+ }
+diff --git a/src/document_core/table_calc/parser.rs b/src/document_core/table_calc/parser.rs
+--- a/src/document_core/table_calc/parser.rs
++++ b/src/document_core/table_calc/parser.rs
+@@ -29,6 +29,9 @@
+         name: String,
+         args: Vec<FormulaNode>,
+     },
++    /// 연산자 없이 이어 쓴 값들: 한글 2024는 값의 글을 이어 붙인 숫자로 계산한다
++    /// (`=1 2`가 12, A1이 5·B1이 7일 때 `=A1 B1`이 57, 2026-12-16 측정).
++    Concat(Vec<FormulaNode>),
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq)]
+@@ -60,6 +63,189 @@
+     (!parser.failed && parser.pos == parser.tokens.len()).then_some(node)
+ }
+ 
++/// 한글 2024의 계산식 창이 계산하는 순서로 읽는다 (2026-12-16 측정, A1=5·B1=7).
++///
++/// 연산자는 스택으로 차례를 정한다: `+`·`-`가 가장 낮고, 연산자 뒤나 처음에 온 부호(`-x`)가
++/// 그다음, `*`·`/`가 가장 높다. 그래서 `*`·`/` 뒤의 부호는 곱하기를 먼저 끝내 버려 그 곱하기에는
++/// 값이 하나만 남는다. 값이 모자란 연산은 빠진 왼쪽 값을 0으로 본다: `=3-`는 0-3=-3, `=1+`는 1,
++/// `=3*`·`=*3`·`=3/`·`=/3`·`=2**3`·`=6//2`는 0, `=5+*3`은 15, `=A1*-1`은 -1, `=2*-3+10`은 7,
++/// `=10/-2`는 -2다. `+`·`-` 뒤의 부호는 그 값의 부호다(`=1--1`은 2, `=1+-1`·`=1-+1`은 0,
++/// `=--A1`은 5). 연산자 없이 이어 쓴 값은 글을 이어 붙인다(`=1 2`는 12, `=A1 B1`은 57,
++/// `=SUM(A1:B1)SUM(A1:B1)`은 1212). 괄호와 이어 쓴 값(`=2(3)`, `=(2)(3)`), 빈 계산식(`=`, 빈 인수)과
++/// 닫히지 않은 괄호는 읽지 못한다 — 한글은 "잘못된 계산식"이다.
++pub(super) fn parse_hangul_formula(input: &str) -> Option<FormulaNode> {
++    if !input.starts_with('=') || input.len() > 512 {
++        return None;
++    }
++    let tokens = super::tokenizer::tokenize_checked(input)?;
++    if tokens.len() > 96 {
++        return None;
++    }
++    let mut pos = 0;
++    let node = hangul_expr(&tokens, &mut pos, 0)?;
++    (pos == tokens.len()).then_some(node)
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum HangulOp {
++    Add,
++    Sub,
++    Mul,
++    Div,
++    Neg,
++    Pos,
++}
++
++impl HangulOp {
++    fn precedence(self) -> u8 {
++        match self {
++            HangulOp::Add | HangulOp::Sub => 1,
++            HangulOp::Neg | HangulOp::Pos => 2,
++            HangulOp::Mul | HangulOp::Div => 3,
++        }
++    }
++}
++
++enum HangulItem {
++    Value(FormulaNode),
++    Op(HangulOp),
++}
++
++/// One expression up to `)`, `,` or the end, in Hangul's order (see [`parse_hangul_formula`]).
++fn hangul_expr(tokens: &[Token], pos: &mut usize, depth: usize) -> Option<FormulaNode> {
++    if depth > 32 {
++        return None;
++    }
++    let mut output = Vec::new();
++    let mut ops: Vec<HangulOp> = Vec::new();
++    let (mut after_value, mut last_grouped) = (false, false);
++    while let Some(token) = tokens.get(*pos) {
++        let op = match token {
++            Token::RParen | Token::Comma => break,
++            Token::Plus if after_value => HangulOp::Add,
++            Token::Minus if after_value => HangulOp::Sub,
++            Token::Plus => HangulOp::Pos,
++            Token::Minus => HangulOp::Neg,
++            Token::Star => HangulOp::Mul,
++            Token::Slash => HangulOp::Div,
++            _ => {
++                let (node, grouped) = hangul_operand(tokens, pos, depth)?;
++                if after_value {
++                    // Values written one after another: their texts run together.
++                    if grouped || last_grouped {
++                        return None;
++                    }
++                    let Some(HangulItem::Value(previous)) = output.pop() else { return None };
++                    let mut parts = match previous {
++                        FormulaNode::Concat(parts) => parts,
++                        other => vec![other],
++                    };
++                    parts.push(node);
++                    output.push(HangulItem::Value(FormulaNode::Concat(parts)));
++                } else {
++                    output.push(HangulItem::Value(node));
++                }
++                after_value = true;
++                last_grouped = grouped;
++                continue;
++            }
++        };
++        *pos += 1;
++        let unary = matches!(op, HangulOp::Neg | HangulOp::Pos);
++        while let Some(&top) = ops.last() {
++            let pops = if unary { top.precedence() > op.precedence() } else { top.precedence() >= op.precedence() };
++            if !pops {
++                break;
++            }
++            output.push(HangulItem::Op(top));
++            ops.pop();
++        }
++        ops.push(op);
++        after_value = false;
++    }
++    while let Some(op) = ops.pop() {
++        output.push(HangulItem::Op(op));
++    }
++    let mut stack = Vec::new();
++    for item in output {
++        let node = match item {
++            HangulItem::Value(node) => node,
++            HangulItem::Op(HangulOp::Pos) => stack.pop().unwrap_or(FormulaNode::Number(0.0)),
++            HangulItem::Op(HangulOp::Neg) => FormulaNode::Negate(Box::new(stack.pop().unwrap_or(FormulaNode::Number(0.0)))),
++            HangulItem::Op(binary) => {
++                // A missing value is 0 on the left: `=3-` is 0-3.
++                let right = stack.pop().unwrap_or(FormulaNode::Number(0.0));
++                let left = stack.pop().unwrap_or(FormulaNode::Number(0.0));
++                let op = match binary {
++                    HangulOp::Add => BinOpKind::Add,
++                    HangulOp::Sub => BinOpKind::Sub,
++                    HangulOp::Mul => BinOpKind::Mul,
++                    _ => BinOpKind::Div,
++                };
++                FormulaNode::BinOp { op, left: Box::new(left), right: Box::new(right) }
++            }
++        };
++        stack.push(node);
++    }
++    // What is left under the last value (the 0 of a product cut short) is not part of the result.
++    stack.pop()
++}
++
++/// A value: a number, a cell, a range, a direction, a function call or a bracketed expression
++/// (the `bool` says the latter).
++fn hangul_operand(tokens: &[Token], pos: &mut usize, depth: usize) -> Option<(FormulaNode, bool)> {
++    let token = tokens.get(*pos)?.clone();
++    *pos += 1;
++    let node = match token {
++        Token::Number(n) => FormulaNode::Number(n),
++        Token::Direction(direction) => FormulaNode::Direction(direction),
++        Token::CellRef(col, row) => {
++            let cell = FormulaNode::CellRef { col, row };
++            if tokens.get(*pos) != Some(&Token::Colon) {
++                cell
++            } else if let Some(Token::CellRef(col, row)) = tokens.get(*pos + 1).cloned() {
++                *pos += 2;
++                FormulaNode::Range { start: Box::new(cell), end: Box::new(FormulaNode::CellRef { col, row }) }
++            } else {
++                return None;
++            }
++        }
++        Token::Function(name) => {
++            if tokens.get(*pos) != Some(&Token::LParen) {
++                return None;
++            }
++            *pos += 1;
++            let mut args = Vec::new();
++            if tokens.get(*pos) == Some(&Token::RParen) {
++                *pos += 1;
++            } else {
++                loop {
++                    args.push(hangul_expr(tokens, pos, depth + 1)?);
++                    match tokens.get(*pos) {
++                        Some(Token::Comma) => *pos += 1,
++                        Some(Token::RParen) => {
++                            *pos += 1;
++                            break;
++                        }
++                        _ => return None,
++                    }
++                }
++            }
++            FormulaNode::FuncCall { name, args }
++        }
++        Token::LParen => {
++            let inner = hangul_expr(tokens, pos, depth + 1)?;
++            if tokens.get(*pos) != Some(&Token::RParen) {
++                return None;
++            }
++            *pos += 1;
++            return Some((inner, true));
++        }
++        _ => return None,
++    };
++    Some((node, false))
++}
++
+ struct Parser {
+     failed: bool,
+     tokens: Vec<Token>,

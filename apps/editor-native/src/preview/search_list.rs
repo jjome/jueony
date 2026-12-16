@@ -2088,6 +2088,34 @@ mod cross_reference_tests {
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단"));
     }
 
+    /// 한글 2024 (12-16): the dialog lists the headings, pictures, equations and endnotes of a
+    /// table cell and a 글상자 with the body's, numbered in document order (the 글상자's heading
+    /// `3.`, the body's after it `4.`), and a reference to the 글상자's heading goes in as one undo.
+    #[test]
+    fn the_dialog_lists_numbered_targets_in_cells_and_text_boxes_in_document_order() {
+        let mut preview = Preview::new().unwrap();
+        preview.version = preview.editor.open_document(
+            include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-cross-reference-boxes.hwpx"),
+        ).unwrap();
+        let last = (0..).map(|index| Paragraph { section: 0, index })
+            .take_while(|paragraph| preview.editor.paragraph(preview.version, *paragraph).is_ok()).last().unwrap();
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단"));
+        let end = TextPosition { paragraph: last, byte: "끝 문단".len() };
+        assert!(preview.place_body_caret(end));
+        let targets = preview.reference_targets();
+        let labels: Vec<Vec<&str>> = targets.iter().map(|list| list.iter().map(|item| item.label.as_str()).collect()).collect();
+        assert_eq!(labels[1], ["그림 1 칸그림글", "그림 2 상자그림글", "그림 3 본문그림글"]);
+        assert_eq!(labels[2], ["수식 1 칸수식글", "수식 2 상자수식글", "수식 3 본문수식글"]);
+        assert_eq!(labels[4], ["1) 칸미주글", "2) 상자미주글", "3) 본문미주"]);
+        assert_eq!(labels[5], ["1.첫 제목", "2.칸제목", "3.상자제목", "가.상자둘째", "4.뒤 제목"]);
+        let heading = &targets[5][2];
+        let reference = crate::cross_reference_dialog::Reference { kind: 5, content: 1, target: heading.target.clone(), shown: heading.number.clone() };
+        preview.insert_cross_reference(&reference).unwrap();
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단3."));
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단"));
+    }
+
     /// 한글 2024 (12-16): a file opens with its references showing what their targets are now
     /// (Hangul's own file, whose heading 첫 제목 was made 바꾼 첫 제목 outside Hangul); typing in
     /// the heading leaves the reference, and the refresh a save or a print does brings it along

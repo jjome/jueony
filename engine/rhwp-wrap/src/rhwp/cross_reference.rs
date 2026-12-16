@@ -26,6 +26,12 @@
 //! a 책갈피 and also has 책갈피 내용 (code 2, `OBJECT_TYPE_CONTENTS`), showing the text it
 //! spans; code 2 on a plain 책갈피 shows `?`.
 //!
+//! Numbered targets in cells and text boxes (12-16, a cell and a 글상자 each holding a heading,
+//! a captioned picture, a captioned equation and an endnote, then the same in the body): the
+//! pictures, equations and endnotes count 1 (cell), 2 (글상자), 3 (body); the 글상자's 개요 1
+//! heading reads `3.`, its 개요 2 heading `가.`, and the body's heading after it `4.` — the
+//! text box's headings count on with the body's, as drawn too.
+//!
 //! When the shown text follows its target (12-16): when the document opens and when it is
 //! saved (the help adds printing, 미리 보기 and following a reference's link), not while it is
 //! edited. A file whose heading was changed outside Hangul opened with the new heading in its
@@ -476,8 +482,9 @@ impl EngineDocument {
                 });
             });
         }
-        // 개요 headings in the body and in table cells, numbered as they are drawn.
-        let outline: serde_json::Value = self.core.get_outline_navigation_native().ok()
+        // 개요 headings in the body, in table cells and in text boxes, numbered as they are drawn
+        // (a 글상자's heading counts on with the body's, 12-16).
+        let outline: serde_json::Value = self.core.get_outline_targets_native().ok()
             .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
         for item in outline["outline"].as_array().map_or(&[][..], Vec::as_slice) {
             let (Some(section), Some(index)) = (item["section"].as_u64(), item["paragraph"].as_u64()) else { continue };
@@ -488,7 +495,8 @@ impl EngineDocument {
             if title.is_empty() {
                 continue;
             }
-            // In a cell: the engine names the way down from the body's table.
+            // In a cell or a text box: the engine names the way down from the body's control,
+            // a text box by the place of its story among the control's ([`stories`]).
             let (place, id, byte) = match item.get("cellPath").and_then(serde_json::Value::as_array) {
                 None if item.get("controlIndex").is_some() => continue,
                 None => (Place::Paragraph(anchor), paragraph_id(paragraph), 0),
@@ -741,6 +749,8 @@ mod tests {
     const ADJACENT_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-adjacent.hwp");
     const ADJACENT_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-adjacent.hwpx");
     const STALE_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-stale.hwpx");
+    const BOXES_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-boxes.hwp");
+    const BOXES_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-boxes.hwpx");
 
     fn body(paragraph: usize) -> BodyParagraph {
         BodyParagraph { section: 0, paragraph }
@@ -831,9 +841,10 @@ mod tests {
                 row("표 4 둘째표글", "4", "표 4 둘째표글"), row("표 7 셋째표글", "7", "표 7 셋째표글"),
             ], "{label}");
             assert_eq!(rows(&targets, 3), [row("1) 칸각주", "1", "칸각주"), row("2) 상자각주", "2", "상자각주"), row("5) 둘째각주", "5", "둘째각주")], "{label}");
-            // The engine numbers the headings of the body and of table cells; Hangul also lists
-            // the 글상자's as `3.상자제목`.
-            assert_eq!(rows(&targets, 5), [row("1.첫 제목", "1.", "첫 제목"), row("2.칸제목", "2.", "칸제목")], "{label}");
+            // The headings of the body, of table cells and of the 글상자, in document order.
+            assert_eq!(rows(&targets, 5), [
+                row("1.첫 제목", "1.", "첫 제목"), row("2.칸제목", "2.", "칸제목"), row("3.상자제목", "3.", "상자제목"),
+            ], "{label}");
             let marks: Vec<(&str, &str, bool)> = targets.iter().filter(|item| item.kind == 6)
                 .map(|item| (item.target.as_str(), item.text.as_str(), item.block)).collect();
             assert_eq!(marks, [("칸갈피", "칸갈피", false), ("상자갈피", "상자갈피", false), ("덩이", "블록", true), ("갈피1", "갈피1", false)], "{label}");
@@ -842,16 +853,105 @@ mod tests {
             let mut checked = 0;
             for (name, from, data) in bracketed(&document) {
                 let ModifyData::CrossReference { kind, content, target, shown } = data else { unreachable!() };
-                if name.starts_with("O2-") {
-                    continue;
-                }
                 assert!(targets.iter().any(|item| item.kind == kind && item.target == target), "{label} {name}: {target}");
                 assert_eq!(document.cross_reference_text(from, kind, content, &target), Some(shown), "{label} {name}");
                 checked += 1;
             }
-            assert_eq!(checked, 5 * 4 + 3 * 3 + 2 * 4 + 4 * 4, "{label}");
+            assert_eq!(checked, 5 * 4 + 3 * 3 + 3 * 4 + 4 * 4, "{label}");
             assert!(!document.cross_references_are_stale(), "{label}");
         }
+    }
+
+    /// Hangul 2024's own file (12-16): a 개요 1 heading 첫 제목; a table whose first cell holds a
+    /// heading 칸제목, a picture captioned 칸그림글, an equation captioned 칸수식글 and an endnote
+    /// 칸미주글; a 글상자 holding a heading 상자제목, a 개요 2 heading 상자둘째 and the same
+    /// (상자그림글, 상자수식글, 상자미주글); a heading 뒤 제목; and the same in the body
+    /// (본문그림글, 본문수식글, 본문미주). Hangul put in a reference with every 참조 내용 to each
+    /// (`P0-0 [1]` …): the headings read `1.`, `2.`, `3.`, `가.`, `4.` and the rest count on in
+    /// document order.
+    #[test]
+    fn numbered_targets_in_cells_and_text_boxes_read_as_hangul_numbers_them() {
+        for (label, bytes) in [("hwp", BOXES_HWP), ("hwpx", BOXES_HWPX)] {
+            let document = open_document(bytes).unwrap();
+            let targets = document.cross_reference_targets();
+            assert_eq!(rows(&targets, 1), [
+                row("그림 1 칸그림글", "1", "그림 1 칸그림글"), row("그림 2 상자그림글", "2", "그림 2 상자그림글"),
+                row("그림 3 본문그림글", "3", "그림 3 본문그림글"),
+            ], "{label}");
+            assert_eq!(rows(&targets, 2), [
+                row("수식 1 칸수식글", "1", "수식 1 칸수식글"), row("수식 2 상자수식글", "2", "수식 2 상자수식글"),
+                row("수식 3 본문수식글", "3", "수식 3 본문수식글"),
+            ], "{label}");
+            assert_eq!(rows(&targets, 4), [row("1) 칸미주글", "1", "칸미주글"), row("2) 상자미주글", "2", "상자미주글"), row("3) 본문미주", "3", "본문미주")], "{label}");
+            assert_eq!(rows(&targets, 5), [
+                row("1.첫 제목", "1.", "첫 제목"), row("2.칸제목", "2.", "칸제목"), row("3.상자제목", "3.", "상자제목"),
+                row("가.상자둘째", "가.", "상자둘째"), row("4.뒤 제목", "4.", "뒤 제목"),
+            ], "{label}");
+            let (mut checked, mut pages) = (0, Vec::new());
+            for (name, from, data) in bracketed(&document) {
+                let ModifyData::CrossReference { kind, content, target, shown } = data else { unreachable!() };
+                assert!(targets.iter().any(|item| item.kind == kind && item.target == target), "{label} {name}: {target}");
+                let worked_out = document.cross_reference_text(from, kind, content, &target);
+                // Hangul lays the body's last paragraph out on page 2; Jueony keeps it on page 1.
+                if content == 0 && shown == "2" {
+                    pages.push((name, worked_out));
+                    continue;
+                }
+                assert_eq!(worked_out, Some(shown), "{label} {name}");
+                checked += 1;
+            }
+            assert_eq!(checked, 3 * 4 + 3 * 4 + 3 * 2 + 5 * 4 - 3, "{label}");
+            let one = || Some("1".to_owned());
+            assert_eq!(pages, [("P2-0".to_owned(), one()), ("Q2-0".to_owned(), one()), ("E2-0".to_owned(), one())], "{label}");
+        }
+    }
+
+    /// A reference to a heading in a 글상자 goes in and survives saving; the heading takes the
+    /// ID it is given where the walk met it, inside the text box.
+    #[test]
+    fn a_reference_goes_in_to_a_heading_in_a_text_box() {
+        for (bytes, format) in [(BOXES_HWP, DocumentFormat::Hwp), (BOXES_HWPX, DocumentFormat::Hwpx)] {
+            let mut document = open_document(bytes).unwrap();
+            let end = find(&document, "끝 문단");
+            let start = "끝 문단".len();
+            let targets = document.cross_reference_targets();
+            let named = |label: &str| targets.iter().find(|item| item.label == label).unwrap_or_else(|| panic!("{label}")).target.clone();
+            let (box_heading, second) = (named("3.상자제목"), named("가.상자둘째"));
+            let at = TextPosition { paragraph: end, byte: start };
+            assert_eq!(document.cross_reference_text(at, 5, 2, &second).as_deref(), Some("상자둘째"));
+            document.insert_cross_reference(at, 5, 2, &second, "상자둘째").unwrap();
+            document.insert_cross_reference(at, 5, 1, &box_heading, "3.").unwrap();
+            let text = "끝 문단3.상자둘째";
+            assert_eq!(document.paragraph_text(end).unwrap(), text);
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph_text(end).unwrap(), text, "{format:?}");
+            let listed = reopened.cross_reference_targets();
+            // Inside each: after `3`, after `상`.
+            for (byte, target) in [(start + 1, &box_heading), (start + "3.상".len(), &second)] {
+                let found = reopened.modify_target(TextPosition { paragraph: end, byte }).unwrap();
+                let Some(ModifyData::CrossReference { target: named, .. }) = reopened.modify_data(end, found.control) else { panic!("{byte}") };
+                assert_eq!(&named, target, "{format:?}");
+                assert!(listed.iter().any(|item| item.kind == 5 && item.target == *target), "{format:?}");
+            }
+            let at = TextPosition { paragraph: end, byte: start };
+            assert_eq!(reopened.cross_reference_text(at, 5, 1, &box_heading).as_deref(), Some("3."), "{format:?}");
+        }
+        // Without an ID, the text box's heading takes the one it is given.
+        let document = open_document(BOXES_HWPX).unwrap();
+        let listed = document.inner.listed();
+        let place = listed.iter().find(|entry| entry.target.label == "3.상자제목").and_then(|entry| entry.place).unwrap();
+        assert!(matches!(place, super::Place::Nested { .. }), "{place:?}");
+        let mut model = document.inner.core.document().clone();
+        super::give_id(&mut model, place, 4243).unwrap();
+        let mut found = Vec::new();
+        for section in &model.sections {
+            super::walk(&section.paragraphs, &mut Vec::new(), &mut |_, _, paragraph, control| {
+                if control.is_none() && super::paragraph_id(paragraph) == 4243 {
+                    found.push(paragraph.text.clone());
+                }
+            });
+        }
+        assert_eq!(found, ["상자제목"]);
     }
 
     /// A reference to a table in a cell, to a heading in a cell and to a 블록 책갈피's text goes

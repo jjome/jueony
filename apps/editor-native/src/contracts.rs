@@ -1210,6 +1210,25 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Typing with the body caret in front of the 글자 겹치기 at `at`: `text` goes in front of it.
+    fn type_before_char_overlap(&self, _document: &mut Self::Document, _at: TextPosition, _text: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Typing in front of the 글자 겹치기 at caret byte `at` of a story paragraph; gives the caret
+    /// byte, still in front of it.
+    fn type_before_story_char_overlap(
+        &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _at: usize, _text: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The caret drawn in front of and after the 글자 겹치기 right before `caret` (the caret drawn
+    /// at its position), in the body or a story.
+    fn char_overlap_caret_sides(&self, _document: &Self::Document, _caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        None
+    }
+
     /// 덧말 넣기: `ruby.main` with `ruby.ruby` over (or under) it in place of `range`.
     fn insert_ruby(&self, _document: &mut Self::Document, _range: TextRange, _ruby: &crate::BodyRuby) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

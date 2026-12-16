@@ -1775,6 +1775,28 @@ impl Jueony {
         self.host.change_story_char_overlap(version, paragraph, at, change)
     }
 
+    /// Typing with the body caret in front of the 글자 겹치기 at `at` (Hangul 2024 has a caret
+    /// position on each side of one): `text` goes in front of it, as one undo step.
+    pub fn type_before_char_overlap(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {
+        self.host.type_before_char_overlap(version, at, text)
+    }
+
+    /// Typing in front of the 글자 겹치기 at caret byte `at` of a story paragraph, as one undo
+    /// step; gives the caret byte, still in front of it.
+    pub fn type_before_story_char_overlap(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.type_before_story_char_overlap(version, paragraph, at, text)
+    }
+
+    /// The caret drawn in front of and after the 글자 겹치기 right before `caret` (the caret drawn
+    /// at its position), in the body or a story.
+    pub fn char_overlap_caret_sides(
+        &self, version: DocumentVersion, caret: crate::BodyCaretRect,
+    ) -> Result<Option<(crate::BodyCaretRect, crate::BodyCaretRect)>, DocumentError> {
+        self.host.char_overlap_caret_sides(version, caret)
+    }
+
     /// 덧말 넣기: `ruby` in place of `range` (an empty range puts it at the caret), as one undo step.
     pub fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_ruby(version, range, ruby)

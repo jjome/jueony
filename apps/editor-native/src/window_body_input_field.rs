@@ -1142,9 +1142,16 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return false;
         }
-        // Backspace right after a 글자 겹치기 takes the control away (Hangul's question for it
-        // was not measured, so none is asked).
-        if back && self.preview.try_borrow().is_ok_and(|preview| preview.char_overlap_to_delete().is_some() || preview.cell_char_overlap_to_delete().is_some()) {
+        // Backspace right after a 글자 겹치기 or Delete right in front of it asks first, as in
+        // Hangul 2024 (12-16: "[글자 겹치기] 를 지울까요?", 지움/취소), and 지움 takes the control away.
+        if self.preview.try_borrow().is_ok_and(|preview| preview.char_overlap_to_delete(back).is_some() || preview.cell_char_overlap_to_delete(back).is_some()) {
+            self.file_prompt.set(true);
+            let yes = ask_delete(hwnd, "글자 겹치기를 지울까요?");
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if !yes {
+                return true;
+            }
             let result = self.preview.borrow_mut().delete_char_overlap_at_caret();
             match result {
                 Ok(()) => {
@@ -1329,6 +1336,33 @@ impl WindowState {
                 Some(text) => self.put_body_text(hwnd, &text),
                 None => self.set_notice(hwnd, "이 위치에는 글자 겹치기를 넣을 수 없습니다. 본문 문단에 커서를 놓고 다시 하세요."),
             },
+        }
+    }
+
+    /// 글자 겹치기 asked for from a 머리말/꼬리말 or 각주/미주 box's context menu (Hangul 2024 puts
+    /// one in a header or a note being edited, 12-16): after the box applied `text`, the dialog
+    /// opens for the box's block (`units`, UTF-16 offsets in `text`) and the control goes into the
+    /// story paragraph in place of it, as one undo step.
+    pub(super) fn overlap_story_characters(
+        &self, hwnd: HWND, story: jueony_editor_native::StoryParagraph, text: &str, units: (usize, usize),
+    ) {
+        let byte = |offset: usize| text.char_indices().map(|(index, _)| index).chain([text.len()])
+            .find(|&index| text[..index].encode_utf16().count() == offset);
+        let (Some(start), Some(end)) = (byte(units.0), byte(units.1)) else {
+            return self.set_notice(hwnd, "이 위치에는 글자 겹치기를 넣을 수 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let chosen = crate::overlap_dialog::choose_overlap(hwnd, text[start..end].trim());
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(choice) = chosen else { return };
+        let result = self.preview.borrow_mut().insert_char_overlap_in_story(story, start..end, &choice.chars, choice.shape, choice.size, choice.inside);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "이 위치에는 글자 겹치기를 넣을 수 없습니다."),
         }
     }
 

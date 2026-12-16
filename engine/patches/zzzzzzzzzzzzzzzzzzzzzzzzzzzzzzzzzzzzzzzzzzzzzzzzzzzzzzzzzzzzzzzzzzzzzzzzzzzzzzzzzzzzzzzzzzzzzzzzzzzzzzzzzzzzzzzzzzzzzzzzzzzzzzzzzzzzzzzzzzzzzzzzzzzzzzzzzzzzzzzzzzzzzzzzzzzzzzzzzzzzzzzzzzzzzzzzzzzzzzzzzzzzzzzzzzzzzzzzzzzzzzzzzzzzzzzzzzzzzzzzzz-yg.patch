@@ -1,0 +1,172 @@
+diff --git a/src/renderer/char_overlap_shapes.rs b/src/renderer/char_overlap_shapes.rs
+--- a/src/renderer/char_overlap_shapes.rs
++++ b/src/renderer/char_overlap_shapes.rs
+@@ -467,6 +467,47 @@ pub fn char_overlap_run_drawing(
+     )
+ }
+ 
++/// [jueony -yg] 글자 겹치기 한 칸의 폭(글자 크기 = 1). 한/글 2024 실측 (12-16, 20pt 300dpi,
++/// 겹침 열 개 뒤 `|` 의 자리): 원 안 12 열 개가 함초롬바탕에서 한글 열 자와 같은 자리에서
++/// 끝나고, 맑은 고딕·굴림체에서도 같은 0.97 칸이다(그 글꼴의 한글 폭과 무관하다).
++pub const OVERLAP_CELL_EM: f64 = 0.97;
++
++/// [jueony -yg] 글자 겹치기 하나가 줄에서 차지하는 폭(px). 테두리를 그리는 겹침과 나란히 놓는
++/// 겹침은 [`OVERLAP_CELL_EM`] 한 칸을 차지하고, 테두리 없음에 모양 안에 글자 겹치기(포개기)를
++/// 켠 겹침은 가장 넓은 글자의 제 폭만 차지한다(한/글 2024: 포갠 1 열 개가 1111111111 과 같은
++/// 자리에서, 포갠 가 열 개가 가 열 자와 같은 자리에서 끝난다).
++pub fn char_overlap_advance_px(text: &str, style: &TextStyle, overlap: &CharOverlapInfo) -> f64 {
++    let chars: Vec<char> = text.chars().collect();
++    if super::composer::char_overlap_advance_units(&chars) == 0 {
++        return 0.0;
++    }
++    let font_size = if style.font_size > 0.0 {
++        style.font_size
++    } else {
++        12.0
++    };
++    let border = boxed_pua_char_overlap_semantics(&chars, overlap.border_type)
++        .map_or(overlap.border_type, |(_, border)| border);
++    if border == 0 && overlap.stacked && decode_pua_overlap_number(&chars).is_none() {
++        let mut measured = style.clone();
++        measured.font_size = font_size;
++        measured.ratio = 1.0;
++        measured.letter_spacing = 0.0;
++        measured.extra_word_spacing = 0.0;
++        measured.extra_char_spacing = 0.0;
++        measured.tab_leaders.clear();
++        measured.inline_tabs.clear();
++        let widest = chars
++            .iter()
++            .map(|&ch| estimate_text_width_exact(&char_overlap_display_text(ch, false), &measured))
++            .fold(0.0f64, f64::max);
++        if widest > 0.0 {
++            return widest;
++        }
++    }
++    font_size * OVERLAP_CELL_EM
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -479,6 +520,22 @@ mod tests {
+         text.chars().map(String::from).collect()
+     }
+ 
++    /// [jueony -yg] 테두리를 그리거나 나란히 놓는 겹침은 0.97 칸, 테두리 없이 포갠 겹침은 가장
++    /// 넓은 글자의 제 폭.
++    #[test]
++    fn overlap_takes_one_cell_or_its_widest_stacked_letter() {
++        let style = TextStyle { font_family: "함초롬바탕".into(), font_size: 40.0, ratio: 1.0, ..Default::default() };
++        let info = |border_type, stacked| CharOverlapInfo { border_type, inner_char_size: -3, stacked };
++        let cell = 40.0 * OVERLAP_CELL_EM;
++        for (text, border, stacked) in [("12", 1, false), ("가", 3, true), ("1", 0, false), ("가나다", 0, false)] {
++            assert!((char_overlap_advance_px(text, &style, &info(border, stacked)) - cell).abs() < 1e-9, "{text}");
++        }
++        let one = char_overlap_advance_px("1", &style, &info(0, true));
++        assert!((one - estimate_text_width_exact("1", &style)).abs() < 1e-9 && one < cell * 0.7, "{one}");
++        assert!((char_overlap_advance_px("1가", &style, &info(0, true)) - estimate_text_width_exact("가", &style)).abs() < 1e-9);
++        assert_eq!(char_overlap_advance_px("", &style, &info(1, false)), 0.0);
++    }
++
+     /// 한/글 2024 가 잰 폭: 가 0.8 칸, 12 0.8 칸, 가나 0.9 칸, 가나다 1.0 칸, 모양 안 한 글자는 제 폭.
+     #[test]
+     fn spread_letters_narrow_into_the_slot_like_hangul() {
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -3751,14 +3751,8 @@ pub(crate) fn shrunk_cell_horizontal_padding(
+             let mut w = 0.0;
+             for run in &line.runs {
+                 let mut ts = run.text_style(styles);
+-                if run.char_overlap.is_some() {
+-                    let fs = if ts.font_size > 0.0 {
+-                        ts.font_size
+-                    } else {
+-                        12.0
+-                    };
+-                    let chars: Vec<char> = run.text.chars().collect();
+-                    w += fs * char_overlap_advance_units(&chars) as f64;
++                if let Some(overlap) = &run.char_overlap {
++                    w += crate::renderer::char_overlap_shapes::char_overlap_advance_px(&run.text, &ts, overlap);
+                     continue;
+                 }
+                 // 자연 폭 측정: 음수 자간을 제거하여 글리프가 서로 겹치지 않는 최소 폭을 얻음
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -2163,17 +2163,9 @@ pub(crate) fn right_tab_block_width(
+         if r.text.contains('\t') {
+             break;
+         }
+-        if let Some(_ov) = &r.char_overlap {
+-            let chars: Vec<char> = r.text.chars().collect();
+-            let fs = {
+-                let ts = r.text_style(styles);
+-                if ts.font_size > 0.0 {
+-                    ts.font_size
+-                } else {
+-                    12.0
+-                }
+-            };
+-            w += fs * crate::renderer::composer::char_overlap_advance_units(&chars) as f64;
++        if let Some(overlap) = &r.char_overlap {
++            // [jueony -yg] 겹침 한 칸의 폭 (한/글 2024 실측).
++            w += crate::renderer::char_overlap_shapes::char_overlap_advance_px(&r.text, &r.text_style(styles), overlap);
+             continue;
+         }
+         let mut ts = r.text_style(styles);
+@@ -6673,15 +6665,8 @@ impl LayoutEngine {
+                         ts.text_start_offset = effective_margin_left;
+                         ts.inline_tabs = composed.tab_extended.clone();
+                         ts.extra_char_spacing = extra_char_sp;
+-                        if r.char_overlap.is_some() {
+-                            let fs = if ts.font_size > 0.0 {
+-                                ts.font_size
+-                            } else {
+-                                12.0
+-                            };
+-                            let chars: Vec<char> = r.text.chars().collect();
+-                            fs * crate::renderer::composer::char_overlap_advance_units(&chars)
+-                                as f64
++                        if let Some(overlap) = &r.char_overlap {
++                            crate::renderer::char_overlap_shapes::char_overlap_advance_px(&r.text, &ts, overlap)
+                         } else {
+                             estimate_text_width(effective_text_for_metrics(r), &ts)
+                         }
+@@ -8042,15 +8027,9 @@ impl LayoutEngine {
+                 .get(run.char_style_id as usize)
+                 .map(|cs| cs.border_fill_id)
+                 .unwrap_or(0);
+-            let full_width = if run.char_overlap.is_some() {
+-                // 글자겹침: 한 컨트롤은 payload 글자 수와 무관하게 1글자 폭.
+-                let fs = if text_style.font_size > 0.0 {
+-                    text_style.font_size
+-                } else {
+-                    12.0
+-                };
+-                let chars: Vec<char> = run.text.chars().collect();
+-                fs * crate::renderer::composer::char_overlap_advance_units(&chars) as f64
++            let full_width = if let Some(overlap) = &run.char_overlap {
++                // 글자겹침: 한 컨트롤은 payload 글자 수와 무관하게 한 칸 폭 ([jueony -yg] 한/글 2024 실측).
++                crate::renderer::char_overlap_shapes::char_overlap_advance_px(&run.text, &text_style, overlap)
+             } else if run.display_text.is_some()
+                 && run.text.chars().count() == 1
+                 && matches!(
+@@ -9918,14 +9897,8 @@ impl LayoutEngine {
+                 }
+             }
+             // 글자겹침 run: PUA 다자리 숫자는 1글자 폭, 그 외는 font_size * char_count
+-            if run.char_overlap.is_some() {
+-                let fs = if ts.font_size > 0.0 {
+-                    ts.font_size
+-                } else {
+-                    12.0
+-                };
+-                let chars: Vec<char> = run.text.chars().collect();
+-                let w = fs * crate::renderer::composer::char_overlap_advance_units(&chars) as f64;
++            if let Some(overlap) = &run.char_overlap {
++                let w = crate::renderer::char_overlap_shapes::char_overlap_advance_px(&run.text, &ts, overlap);
+                 est_x += w;
+                 run_char_pos_est = run_char_end_est;
+                 inline_tab_cursor_est += run.text.chars().filter(|c| *c == '\t').count();

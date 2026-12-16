@@ -1,0 +1,563 @@
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -114,6 +114,22 @@ pub struct LayoutSwitches {
+     /// whose stop passes the right edge stays at the end of the line, as wide as its stop, and
+     /// the next line starts after it. Without it (한글 문서, MS Word) the tab starts the next line.
+     pub tabs_stay_past_right: bool,
++    /// `doNotApplyWhiteSpaceHeight` (word 1 bit 20; 훈민정음): blanks and tabs after the first
++    /// character of a line do not make the line taller (Hangul 2024, 12-17: 가 + a 30pt blank + 나
++    /// keeps a 10pt line, a line starting with the blank or made of blanks alone does not).
++    pub blank_height_ignored: bool,
++    /// `doNotAlignLastPeriod` (word 1 bit 21; 훈민정음): a period or comma ending a justified
++    /// line is left out of the justification and stands past the right edge (Hangul 2024, 12-17).
++    pub last_period_hangs: bool,
++    /// `doNotAdjustEmptyAnchorLine` (word 3 bit 2; 훈민정음): the empty paragraph holding a
++    /// 자리 차지 table keeps its own line below the table. Without it (한글 문서) the line is
++    /// taken into the table's band with no width (Hangul 2024, 12-17: the next paragraph at
++    /// 5048 in a 한글 문서, at 6648 = 5048 + 1600 in a 훈민정음 문서).
++    pub empty_anchor_line_kept: bool,
++    /// `extendVertLimitToPageMargins` (word 3 bit 5; 훈민정음): an object placed from its
++    /// paragraph may reach down to the bottom margin (over the footer) before it moves to the
++    /// next page; without it the body's bottom is the limit (Hangul 2024, 12-17).
++    pub objects_reach_page_margins: bool,
+ }
+ 
+ impl CompatibleDocument {
+@@ -138,6 +154,10 @@ impl CompatibleDocument {
+             latin_font_space: self.layout[0] & (1 << 7) != 0,
+             blanks_stay_past_right,
+             tabs_stay_past_right: blanks_stay_past_right && self.layout[1] & (1 << 18) == 0,
++            blank_height_ignored: self.layout[1] & (1 << 20) != 0,
++            last_period_hangs: self.layout[1] & (1 << 21) != 0,
++            empty_anchor_line_kept: self.layout[3] & (1 << 2) != 0,
++            objects_reach_page_margins: self.layout[3] & (1 << 5) != 0,
+         }
+     }
+ 
+@@ -337,4 +357,16 @@ mod tests {
+         let alone = CompatibleDocument { target: 2, layout: [0, 1, 0, 0, 0] }.switches();
+         assert!(alone.blanks_stay_past_right && alone.tabs_stay_past_right);
+     }
++
++    #[test]
++    fn blank_height_and_the_last_period_follow_hunmin_only() {
++        // 훈민정음 carries `doNotApplyWhiteSpaceHeight` and `doNotAlignLastPeriod`; MS Word not.
++        let hunmin = CompatibleDocument::of_target(3).switches();
++        assert!(hunmin.blank_height_ignored && hunmin.last_period_hangs);
++        assert!(hunmin.empty_anchor_line_kept && hunmin.objects_reach_page_margins);
++        let word = CompatibleDocument::of_target(2).switches();
++        assert!(!word.blank_height_ignored && !word.last_period_hangs);
++        let alone = CompatibleDocument { target: 2, layout: [0, 1 << 21, 0, 0, 0] }.switches();
++        assert!(!alone.blank_height_ignored && alone.last_period_hangs);
++    }
+ }
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -1595,10 +1595,138 @@ struct FillCursor {
+     integral_interval_hwp: Option<i32>,
+     /// [Jueony] 호환 문서 switches: where blanks and tabs past the right edge go.
+     layout_switches: crate::model::compatible_document::LayoutSwitches,
++    /// [Jueony] The paragraph's own tab stops and where its lines start in the column.
++    tabs: FillTabs,
+     finished: bool,
+     emitted_any: bool,
+ }
+ 
++/// [Jueony] The tab stops a paragraph's lines are filled with, in HWPUNIT from the column start.
++///
++/// Hangul 2024 (12-17, 한글 문서 and 훈민정음 alike) measures every stop, its own and the
++/// section's regular ones, from the column start: the paragraph's left margin and the indent of
++/// the line count ("가␉" with a 10000 left margin ends at 12000, not at 14000; a first line
++/// indented by 3000 ends at 4000). A right·center·decimal stop aligns the text up to the next
++/// tab; when that text would start before the pen or pass the line end, it is put against the
++/// line end instead, and when it is wider than that the tab takes no room (the text runs on and
++/// breaks as usual). A right·center·decimal stop past the line end is not used.
++#[derive(Debug, Clone, Default)]
++pub(crate) struct FillTabs {
++    /// (position, kind: 0 left, 1 right, 2 center, 3 decimal), in order.
++    stops: Vec<(i32, u8)>,
++    auto_right: bool,
++    margin_left: i32,
++    /// Without it the pen counts from the line start (the established scalar contract).
++    from_column: bool,
++}
++
++impl FillTabs {
++    pub(crate) fn of_style(style: Option<&crate::renderer::style_resolver::ResolvedParaStyle>) -> Self {
++        let Some(style) = style else {
++            return Self { from_column: true, ..Self::default() };
++        };
++        Self {
++            stops: style
++                .tab_stops
++                .iter()
++                .map(|stop| (to_hwp(stop.position), stop.tab_type))
++                .collect(),
++            auto_right: style.auto_tab_right,
++            margin_left: to_hwp(style.margin_left),
++            from_column: true,
++        }
++    }
++
++    /// Where the line starts in the column.
++    fn origin(&self, first: bool, indent_px: f64) -> i32 {
++        if !self.from_column {
++            return 0;
++        }
++        let indent = if first { indent_px.max(0.0) } else { (-indent_px).max(0.0) };
++        self.margin_left + to_hwp(indent)
++    }
++}
++
++/// The width of the text after the tab at `tokens[from - 1]` up to the next tab, and of its part
++/// before the first '.' (a decimal stop aligns the point).
++fn tab_segment_hwp(
++    tokens: &[BreakToken],
++    text_chars: &[char],
++    from: usize,
++    units: &dyn Fn(f64) -> i32,
++) -> (i32, Option<i32>) {
++    let mut width = 0;
++    let mut before_point = None;
++    for token in tokens.iter().skip(from) {
++        match token {
++            BreakToken::Text {
++                start_idx,
++                end_idx,
++                base_width,
++                base_char_widths,
++                ..
++            } => {
++                if before_point.is_none() {
++                    let chars = text_chars.get(*start_idx..*end_idx).unwrap_or(&[]);
++                    if let Some(point) = chars.iter().position(|c| *c == '.') {
++                        let part = if base_char_widths.len() == chars.len() {
++                            base_char_widths[..point].iter().sum()
++                        } else if point == 0 {
++                            0.0
++                        } else {
++                            *base_width
++                        };
++                        before_point = Some(width + units(part));
++                    }
++                }
++                width += units(*base_width);
++            }
++            BreakToken::Space { width: space, .. } => width += units(*space),
++            BreakToken::Tab { .. } | BreakToken::LineBreak { .. } => break,
++        }
++    }
++    (width, before_point)
++}
++
++/// Where a tab ends on its line (from the line start), with the pen at `lw`.
++#[allow(clippy::too_many_arguments)]
++fn tab_end_hwp(
++    tabs: &FillTabs,
++    lw: i32,
++    origin: i32,
++    line_width: i32,
++    tab_w_px: f64,
++    units: &dyn Fn(f64) -> i32,
++    segment: &dyn Fn() -> (i32, Option<i32>),
++) -> i32 {
++    let pen = lw + origin;
++    let line_end = line_width + origin;
++    let stop = tabs
++        .stops
++        .iter()
++        .copied()
++        .find(|(position, _)| *position > pen)
++        .filter(|(position, kind)| *kind == 0 || *position <= line_end)
++        .or_else(|| (tabs.auto_right && line_end > pen).then_some((line_end, 1)));
++    match stop {
++        None => {
++            let pen_px = pen as f64 / 75.0;
++            units(((pen_px / tab_w_px).floor() + 1.0) * tab_w_px) - origin
++        }
++        Some((position, 0)) => position - origin,
++        Some((position, kind)) => {
++            let (width, before_point) = segment();
++            let start = match kind {
++                1 => position - width,
++                2 => position - width / 2,
++                _ => position - before_point.unwrap_or(width),
++            };
++            let start = if start < pen || start + width > line_end { line_end - width } else { start };
++            start.max(pen) - origin
++        }
++    }
++}
++
+ impl FillCursor {
+     fn new(initial_start_idx: usize, initial_is_first_line: bool) -> Self {
+         Self {
+@@ -1620,6 +1748,7 @@ impl FillCursor {
+             integral_advances: false,
+             integral_interval_hwp: None,
+             layout_switches: Default::default(),
++            tabs: FillTabs::default(),
+             finished: false,
+             emitted_any: false,
+         }
+@@ -1756,9 +1885,11 @@ fn fill_lines(
+     integral_width_hwp: Option<i32>,
+     mut kerning: Option<&mut crate::renderer::kerning::KerningParagraphBreakSession<'_, '_, '_>>,
+     layout_switches: crate::model::compatible_document::LayoutSwitches,
++    tabs: FillTabs,
+ ) -> Vec<LineBreakResult> {
+     let mut cursor = FillCursor::new(initial_start_idx, initial_is_first_line);
+     cursor.layout_switches = layout_switches;
++    cursor.tabs = tabs;
+     cursor.integral_advances = integral_width_hwp.is_some();
+     cursor.integral_interval_hwp = integral_width_hwp;
+     cursor.allow_metric_tolerance = !cursor.integral_advances;
+@@ -1926,10 +2057,21 @@ fn fill_one_interval(
+             BreakToken::Tab { idx, max_font_size } => {
+                 cursor.word_gap_natural_hwp = None;
+                 // 탭 계산은 px로 수행 후 HWPUNIT 변환 (정밀도 유지)
+-                let lw_px = cursor.lw as f64 / 75.0;
+-                let next_tab_px = ((lw_px / tab_w_px).floor() + 1.0) * tab_w_px;
+-                let next_tab_hwp = to_fill_hwp(next_tab_px);
+-                if *max_font_size > cursor.line_max_fs {
++                // [Jueony] The paragraph's own stops, from the column start (Hangul 2024, 12-17).
++                let segment = || tab_segment_hwp(tokens, text_chars, ti + 1, &to_fill_hwp);
++                let next_tab_hwp = tab_end_hwp(
++                    &cursor.tabs,
++                    cursor.lw,
++                    cursor.tabs.origin(cursor.is_first_line, indent_px),
++                    eff_w(cursor.is_first_line),
++                    tab_w_px,
++                    &to_fill_hwp,
++                    &segment,
++                );
++                // [Jueony] `doNotApplyWhiteSpaceHeight`: only a tab starting the line counts.
++                if *max_font_size > cursor.line_max_fs
++                    && !(cursor.layout_switches.blank_height_ignored && cursor.line_start_idx < *idx)
++                {
+                     cursor.line_max_fs = *max_font_size;
+                 }
+ 
+@@ -1965,9 +2107,15 @@ fn fill_one_interval(
+                     cursor.line_max_fs = *max_font_size;
+                     cursor.is_first_line = false;
+                     cursor.last_break_token_idx = None;
+-                    let lw_px2 = cursor.lw as f64 / 75.0;
+-                    let next_tab2 = ((lw_px2 / tab_w_px).floor() + 1.0) * tab_w_px;
+-                    cursor.lw = to_fill_hwp(next_tab2);
++                    cursor.lw = tab_end_hwp(
++                        &cursor.tabs,
++                        0,
++                        cursor.tabs.origin(false, indent_px),
++                        eff_w(false),
++                        tab_w_px,
++                        &to_fill_hwp,
++                        &segment,
++                    );
+                     cursor.token_index += 1;
+                     cursor.emitted_any = true;
+                     return Some(FilledInterval {
+@@ -1977,7 +2125,9 @@ fn fill_one_interval(
+                 }
+ 
+                 cursor.last_break_token_idx = Some(ti);
+-                cursor.last_break_char_idx = *idx;
++                // [Jueony] A right·center·decimal tab that takes no room stays on the line and
++                // the text after it starts the next one (Hangul 2024, 12-17: 40가␉1234567).
++                cursor.last_break_char_idx = if next_tab_hwp == cursor.lw { *idx + 1 } else { *idx };
+                 cursor.width_at_last_break = cursor.lw;
+                 cursor.space_savings_at_last_break = cursor.line_space_savings;
+                 cursor.fs_at_last_break = cursor.line_max_fs;
+@@ -1992,7 +2142,11 @@ fn fill_one_interval(
+                 has_inline_control,
+             } => {
+                 let previous_line_max_fs = cursor.line_max_fs;
+-                if *max_font_size > cursor.line_max_fs {
++                // [Jueony] `doNotApplyWhiteSpaceHeight` (훈민정음, Hangul 2024 12-17): a blank
++                // after the first character of the line does not make the line taller.
++                if *max_font_size > cursor.line_max_fs
++                    && !(cursor.layout_switches.blank_height_ignored && cursor.line_start_idx < *idx)
++                {
+                     cursor.line_max_fs = *max_font_size;
+                 }
+                 let space_hwp = to_fill_hwp(*width);
+@@ -3721,6 +3875,7 @@ fn layout_paragraph_in_frame_impl(
+     let frame_checkpoint = frame.clone();
+     let mut cursor = FillCursor::replay_from_boundary(&tokens, start_char, start_char == 0);
+     cursor.layout_switches = styles.layout_switches;
++    cursor.tabs = FillTabs::of_style(para_style);
+     // 확정된 물리 구간은 원본 격자 폭 자체가 경계다. 추정 여유를 더하면
+     // 4 HU 격자로 내린 칸에도 26 HU 초과 글자가 들어가 격자 계약이 무효화된다.
+     cursor.allow_metric_tolerance = false;
+@@ -3837,6 +3992,7 @@ fn layout_paragraph_in_frame_impl(
+                         replay.integral_advances = cursor.integral_advances;
+                         replay.integral_interval_hwp = cursor.integral_interval_hwp;
+                         replay.layout_switches = cursor.layout_switches;
++                        replay.tabs = cursor.tabs.clone();
+                         let filled = fill_one_interval(
+                             terminal_tokens,
+                             &text_chars,
+@@ -4849,7 +5005,10 @@ fn reflow_line_segs_impl(
+                 // 폭0인 빈 floating table 호스트는 개체 앵커다. 본문 글줄의
+                 // 가용 폭으로 바꾸면 저장 후 바깥 여백의 소유가 사라진다.
+                 // TAC와 글자가 있는 호스트는 위의 실제 글줄 경로를 따른다.
++                // [Jueony] `doNotAdjustEmptyAnchorLine` (훈민정음, Hangul 2024 12-17): the
++                // line stays a line of its own below the table.
+                 if template.segment_width == 0
++                    && !styles.layout_switches.empty_anchor_line_kept
+                     && matches!(para.controls.as_slice(), [Control::Table(table)]
+                         if !table.common.treat_as_char)
+                 {
+@@ -5038,6 +5197,7 @@ fn reflow_line_segs_impl(
+             .then_some(seg_width_hwp.max(75)),
+         kerning_break_session.as_mut(),
+         styles.layout_switches,
++        FillTabs::of_style(para_style),
+     );
+     let kerning_failed = kerning_break_session
+         .as_ref()
+@@ -5061,6 +5221,7 @@ fn reflow_line_segs_impl(
+                 .then_some(seg_width_hwp.max(75)),
+             None,
+             styles.layout_switches,
++            FillTabs::of_style(para_style),
+         );
+     }
+     // TAC 표의 호스트를 편집하면 이전 줄 경계는 더 이상 권위가 없다.
+@@ -5686,6 +5847,7 @@ mod fill_cursor_tests {
+             None,
+             None,
+             Default::default(),
++            FillTabs::default(),
+         );
+         let resumed = collect_one_interval_at_a_time(
+             tokens,
+@@ -5804,7 +5966,7 @@ mod fill_cursor_tests {
+             letter(5),
+         ];
+         let lines = |switches: crate::model::compatible_document::LayoutSwitches| {
+-            fill_lines(&tokens, &text_chars, 72.0, 0.0, 48.0, 0, 0, &[], 0, true, None, None, switches)
++            fill_lines(&tokens, &text_chars, 72.0, 0.0, 48.0, 0, 0, &[], 0, true, None, None, switches, FillTabs::default())
+                 .iter()
+                 .map(|line| (line.start_idx, line.end_idx))
+                 .collect::<Vec<_>>()
+@@ -5816,6 +5978,50 @@ mod fill_cursor_tests {
+         assert_eq!(lines(hunmin)[1].0, 5);
+     }
+ 
++    #[test]
++    fn own_tab_stops_end_where_hangul_puts_them() {
++        // Hangul 2024 (12-17): a 42520 line, 가 972, digits 552, section stops every 4000.
++        let units = |px: f64| to_hwp(px);
++        let tabs = |stops: &[(i32, u8)], margin_left: i32| FillTabs {
++            stops: stops.to_vec(),
++            auto_right: false,
++            margin_left,
++            from_column: true,
++        };
++        let end = |tabs: &FillTabs, lw: i32, origin: i32, width: i32, segment: (i32, Option<i32>)| {
++            tab_end_hwp(tabs, lw, origin, width, 4000.0 / 75.0, &units, &|| segment)
++        };
++        let none = tabs(&[], 0);
++        // Section stops count from the column: "가␉" with a 10000 margin ends at 12000.
++        assert_eq!(end(&tabs(&[], 10000), 972, 10000, 32520, (0, None)), 2000);
++        assert_eq!(end(&none, 972, 3000, 42520, (0, None)), 1000, "first line indented 3000");
++        // Left 41000 with a 10000 margin: from the column.
++        assert_eq!(end(&tabs(&[(41000, 0)], 10000), 1944, 10000, 32520, (0, None)), 31000);
++        let right = tabs(&[(42000, 1)], 0);
++        assert_eq!(end(&right, 38880, 0, 42520, (1104, None)), 40896, "40가 ␉12");
++        // "1234567" (3864) does not fit before 42000 nor before the line end: no room.
++        assert_eq!(end(&right, 38880, 0, 42520, (3864, None)), 38880);
++        let center = tabs(&[(41000, 2)], 0);
++        assert_eq!(end(&center, 38880, 0, 42520, (1944, None)), 40028, "40가 ␉가나");
++        // 42가 ␉가: centered it would start before the pen; it goes against the line end.
++        assert_eq!(end(&center, 40824, 0, 42520, (972, None)), 41548);
++        // 30가 ␉ 14가: centered it would pass the line end; wider than the room, no room.
++        assert_eq!(end(&center, 29160, 0, 42520, (13608, None)), 29160);
++        let decimal = tabs(&[(41000, 3)], 0);
++        assert_eq!(end(&decimal, 36936, 0, 42520, (3080, Some(1656))), 39344, "38가 ␉123.45");
++        // 40가 ␉1.2345: the point at 41000 would carry the digits past the edge.
++        assert_eq!(end(&decimal, 38880, 0, 42520, (3080, Some(552))), 39440);
++        // A right stop past the line end is not used: the section's stop is.
++        let mixed = tabs(&[(20000, 0), (41500, 1), (83000, 1)], 0);
++        assert_eq!(end(&mixed, 41500, 0, 42520, (1104, None)), 44000);
++        assert_eq!(end(&mixed, 0, 0, 42520, (1104, None)), 20000);
++        // A left stop past the line end is (45000).
++        assert_eq!(end(&tabs(&[(45000, 0)], 0), 9720, 0, 42520, (972, None)), 45000);
++        // Automatic right tab at the line end.
++        let auto = FillTabs { auto_right: true, ..tabs(&[], 0) };
++        assert_eq!(end(&auto, 1944, 0, 42520, (1104, None)), 41416);
++    }
++
+     #[test]
+     fn cursor_preserves_scalar_space_tab_and_forced_break_results() {
+         // Exercise both ownership cases in the existing space-boundary contract:
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -2663,6 +2663,23 @@ fn is_hancom_company_pua_logo_line(comp_line: &ComposedLine, alignment: Alignmen
+     raw == format!("{company_pua} ")
+ }
+ 
++/// [Jueony] The width of the period or comma that ends a line (before its trailing blanks), or 0.
++fn last_period_width(
++    comp_line: &crate::renderer::composer::ComposedLine,
++    styles: &ResolvedStyleSet,
++) -> f64 {
++    for run in comp_line.runs.iter().rev() {
++        let Some(last) = run.text.chars().rev().find(|c| !c.is_whitespace()) else {
++            continue;
++        };
++        if last != '.' && last != ',' {
++            return 0.0;
++        }
++        return estimate_text_width(&last.to_string(), &run.text_style(styles));
++    }
++    0.0
++}
++
+ /// 문단 정렬이 현재 줄의 공백 폭을 끝까지 배분해야 하는지 판정한다.
+ ///
+ /// `Justify`는 마지막 줄과 강제 줄바꿈 줄을 제외하지만, HWP5 `Split`
+@@ -6614,6 +6631,14 @@ impl LayoutEngine {
+                 // authored content and retain the normal line-fit contract.
+                 (0.0, 0.0, 0.0)
+             } else {
++                // [Jueony] `doNotAlignLastPeriod` (훈민정음, Hangul 2024 12-17): a period or
++                // comma ending a justified line is not justified; the text before it fills
++                // the line and it stands past the right edge.
++                let justified_width = if needs_justify && styles.layout_switches.last_period_hangs {
++                    available_width + last_period_width(comp_line, styles)
++                } else {
++                    available_width
++                };
+                 compute_line_extra_spacing(
+                     comp_line,
+                     trailing_space_limit,
+@@ -6629,7 +6654,7 @@ impl LayoutEngine {
+                     converge_auto_shrink_cell,
+                     total_char_count,
+                     total_text_width,
+-                    available_width,
++                    justified_width,
+                     tab_width,
+                 )
+             };
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -160,6 +160,39 @@ fn measure_segment_from(
+     w
+ }
+ 
++/// The width of the text after a tab up to its first '.' (or the whole segment without one).
++fn measure_before_point(
++    chars: &[char],
++    cluster_len: &[u8],
++    start: usize,
++    char_width: &dyn Fn(usize) -> f64,
++) -> f64 {
++    let mut w = 0.0;
++    for i in start..chars.len() {
++        if chars[i] == '\t' || chars[i] == '.' {
++            break;
++        }
++        if cluster_len[i] == 0 {
++            continue;
++        }
++        w += char_width(i);
++    }
++    w
++}
++
++/// [Jueony] Where center·decimal aligned text starts (run-relative), as Hangul 2024 places it
++/// (12-17, the line breaking's `tab_end_hwp`): text that would start before the pen or pass the
++/// line end is put against the line end; wider than that, the tab takes no room.
++fn aligned_tab_start(ideal: f64, pen: f64, seg_w: f64, style: &TextStyle) -> f64 {
++    if style.available_width > 0.0 {
++        let line_end = style.text_start_offset + style.available_width - style.line_x_offset;
++        if ideal < pen || ideal + seg_w > line_end + 0.5 {
++            return (line_end - seg_w).max(pen);
++        }
++    }
++    ideal.max(pen)
++}
++
+ fn tab_suffix_is_ascii_page_number(chars: &[char], start: usize) -> bool {
+     let mut seen_digit = false;
+     for ch in chars.iter().skip(start) {
+@@ -437,10 +470,16 @@ fn compute_char_positions_walk(
+                     2 => {
+                         // 가운데
+                         let seg_w = measure_segment_from(&chars, &cluster_len, i + 1, &char_width);
+-                        x = (rel_tab - seg_w / 2.0).max(x);
++                        x = aligned_tab_start(rel_tab - seg_w / 2.0, x, seg_w, style);
++                    }
++                    3 => {
++                        // [Jueony] 소수점: the point at the stop (Hangul 2024, 12-17).
++                        let seg_w = measure_segment_from(&chars, &cluster_len, i + 1, &char_width);
++                        let before = measure_before_point(&chars, &cluster_len, i + 1, &char_width);
++                        x = aligned_tab_start(rel_tab - before, x, seg_w, style);
+                     }
+                     _ => {
+-                        // 왼쪽(0), 소수점(3)
++                        // 왼쪽(0)
+                         x = rel_tab.max(x);
+                     }
+                 }
+@@ -615,10 +654,18 @@ impl EmbeddedTextMeasurer {
+                             // 가운데
+                             let seg_w =
+                                 measure_segment_from(&chars, &cluster_len, i + 1, &char_width);
+-                            total = (rel_tab - seg_w / 2.0).max(total);
++                            total = aligned_tab_start(rel_tab - seg_w / 2.0, total, seg_w, style);
++                        }
++                        3 => {
++                            // [Jueony] 소수점: the point at the stop (Hangul 2024, 12-17).
++                            let seg_w =
++                                measure_segment_from(&chars, &cluster_len, i + 1, &char_width);
++                            let before =
++                                measure_before_point(&chars, &cluster_len, i + 1, &char_width);
++                            total = aligned_tab_start(rel_tab - before, total, seg_w, style);
+                         }
+                         _ => {
+-                            // 왼쪽(0), 소수점(3) → 왼쪽과 동일 처리
++                            // 왼쪽(0)
+                             total = rel_tab.max(total);
+                         }
+                     }
+@@ -3305,6 +3352,32 @@ mod jueony_tab_placeholder_tests {
+         assert!((estimate_text_width_exact("A\tB\tC", &style) - positions[5]).abs() < 1e-8);
+     }
+ 
++    #[test]
++    fn center_and_decimal_text_that_does_not_fit_goes_against_the_line_end() {
++        // Hangul 2024 (12-17): the point of a decimal stop sits at the stop; centered or
++        // decimal text that would pass the line end (or start before the pen) ends at it.
++        let style = |tab_type: u8| TextStyle {
++            default_tab_width: 40.0,
++            tab_stops: vec![TabStop { position: 100.0, tab_type, fill_type: 0 }],
++            available_width: 120.0,
++            font_size: 16.0,
++            ..Default::default()
++        };
++        let width = |text: &str, style: &TextStyle| estimate_text_width_exact(text, style);
++        assert!(width("1", &style(0)) > 5.0);
++        let at = |text: &str, style: &TextStyle, index: usize| compute_char_positions(text, style)[index];
++        // "A␉1.2": the point at 100.
++        assert!((at("A\t1.2", &style(3), 3) - 100.0).abs() < 1e-6);
++        // "A␉1.2222222…" passes 120: the text ends at the line end.
++        let long = "A\t1.22222222";
++        let end = at(long, &style(3), long.chars().count());
++        assert!((end - 120.0).abs() < 1e-6, "{end}");
++        assert!((width(long, &style(3)) - 120.0).abs() < 1e-6);
++        // Centered text wider than the room behind the stop goes against the line end.
++        let centered = "A\t11111111";
++        assert!((at(centered, &style(2), centered.chars().count()) - 120.0).abs() < 1e-6);
++    }
++
+     #[test]
+     fn saved_nonzero_or_unknown_zero_tab_is_not_reinterpreted() {
+         for ext in [[1500, 0, 0x0100, 0, 0, 0, 9], [0, 0, 0x0500, 0, 0, 0, 9]] {

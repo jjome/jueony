@@ -568,9 +568,15 @@ mod layout_tests {
             assert_eq!(engine[index], hangul[index], "paragraph {index}");
         }
         // The rectangle alone: Hangul writes the line 3000 tall with 3426 of text and the
-        // baseline at 3000; the engine lays such an empty line out on its own (not followed),
-        // with the baseline on the object as well.
-        assert_eq!(engine[11][0].2, 3000);
+        // baseline at 3000, and the next paragraph starts 3426 + 1016 lower (12-17: the engine
+        // follows it).
+        assert_eq!(engine[11], hangul[11]);
+        assert_eq!(hangul[11], [(0, 3000, 3000, 1016)]);
+        let mut document = open_document(BORDERS_WORD).unwrap();
+        let text_height = |document: &Document| document.inner.core.document().sections[0].paragraphs[11].line_segs[0].text_height;
+        assert_eq!(text_height(&document), 3426);
+        document.inner.core.relayout_for_compatible_document();
+        assert_eq!(text_height(&document), 3426, "the next paragraph starts under the text of the object's line");
         // A 한글 문서 keeps the object as tall as the line with the baseline at 85 %.
         let (hangul, engine) = hangul_and_engine(BORDERS_HANGUL);
         assert_eq!(hangul[6], [(0, 3000, 2550, 600)]);
@@ -620,6 +626,20 @@ mod layout_tests {
         // Only the first line of the three takes the room above, only the last the room below.
         let lines = &engine.inner.core.document().sections[0].paragraphs[22].line_segs;
         assert_eq!(lines.iter().map(|seg| seg.line_height).collect::<Vec<_>>(), [1692 + 1113, 1692, 1692 + 1113]);
+        // Typing in one paragraph lays it out again with its room (12-17), in a document laid
+        // out again and in one as Hangul saved it; the paragraphs of a block keep theirs.
+        for relaid in [true, false] {
+            let mut edited = open_document(BORDERS_WORD).unwrap();
+            if relaid {
+                edited.inner.core.relayout_for_compatible_document();
+            }
+            for index in [15, 17, 20, 22, 26, 27] {
+                edited.inner.core.insert_text_native(0, index, 0, "가").unwrap();
+            }
+            for (index, room) in [(15, (113, 113)), (17, (333, 728)), (20, (1113, 1113)), (22, (1113, 1113)), (26, (113, 0)), (27, (0, 113))] {
+                assert_eq!(rooms(&hangul, &edited, index), room, "paragraph {index} typed in (laid out again: {relaid})");
+            }
+        }
         // A 한글 문서 leaves no room for borders (Hangul's lines there are plain).
         let hangul_document = open_document(BORDERS_HANGUL).unwrap();
         let mut plain = open_document(BORDERS_HANGUL).unwrap();
@@ -657,6 +677,57 @@ mod layout_tests {
             let (page, big) = find("큰기준", None, 0.0);
             assert!((find("큰올림", Some(page), big).1 - (big - px(500.0))).abs() < 0.5);
         }
+    }
+
+    /// The first `count` lines of page 1 drawn by the engine: their baselines in HWPUNIT.
+    fn first_baselines(document: &Document, count: usize) -> (usize, Vec<i64>) {
+        let layout = document.layout(crate::PageRange(0..1)).unwrap();
+        let mut lines: Vec<i64> = layout.pages[0].text.iter().map(|run| (run.baseline_y * 7200.0 / 96.0).round() as i64).collect();
+        lines.dedup();
+        lines.truncate(count);
+        (layout.total_pages as usize, lines)
+    }
+
+    #[test]
+    fn lines_stand_on_the_line_grid_as_in_hangul() {
+        // 12-17: the 30 paragraphs of the MS Word fixture under 줄 격자 1500 and 2000, opened in
+        // Hangul 2024 as a 한글 문서 and as an MS 워드 호환 문서 and saved. A 한글 문서 starts every
+        // line on the grid (1000 + 600 on 1500 → 3000, on 2000 → 2000) and draws it in the middle
+        // of its pitches; an MS 워드 호환 문서 advances a 160 % line by 160 % of the pitch or by
+        // whole pitches (1692 on 1500 → 3000, on 2000 → 3200) and draws it in the middle of that
+        // (page images at 150 dpi: 700, 200, 654 and 754 lower than without the grid).
+        for (bytes, room, pages) in [
+            (&include_bytes!("../../tests/fixtures/hangul-line-grid-1500-hangul.hwpx")[..], 700, 5),
+            (&include_bytes!("../../tests/fixtures/hangul-line-grid-2000-hangul.hwpx")[..], 200, 4),
+            (&include_bytes!("../../tests/fixtures/hangul-line-grid-1500-word.hwpx")[..], 654, 5),
+            (&include_bytes!("../../tests/fixtures/hangul-line-grid-2000-word.hwpx")[..], 754, 5),
+        ] {
+            let saved = open_document(bytes).unwrap();
+            let paragraphs = &saved.inner.core.document().sections[0].paragraphs;
+            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.line_segs.iter().map(|seg| i64::from(seg.vertical_pos))).take(8).collect();
+            let (_, plain) = first_baselines(&saved, 1);
+            let mut engine = open_document(bytes).unwrap();
+            engine.inner.core.relayout_for_compatible_document();
+            let (total, lines) = first_baselines(&engine, 8);
+            assert_eq!(total, pages, "pages, room {room}");
+            assert!((lines[0] - plain[0] - room).abs() <= 1, "first line {} under {} for room {room}", lines[0], plain[0]);
+            for index in 1..8 {
+                assert!(((lines[index] - lines[0]) - (hangul[index] - hangul[0])).abs() <= 1, "line {index} for room {room}: {lines:?} against {hangul:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn setting_a_line_grid_lays_the_lines_on_it() {
+        // Jueony's 편집 용지 → 줄 격자 lays the section out again on the new grid at once.
+        let bytes = include_bytes!("../../tests/fixtures/hangul-line-grid-2000-hangul.hwpx");
+        let mut document = open_document(bytes).unwrap();
+        assert_eq!(document.set_section_range_page_grid(0..1, (0, 0)), Ok(true));
+        let (_, plain) = first_baselines(&document, 2);
+        assert_eq!(plain[1] - plain[0], 1600);
+        assert_eq!(document.set_section_range_page_grid(0..1, (2000, 0)), Ok(true));
+        let (_, grid) = first_baselines(&document, 2);
+        assert_eq!((grid[0] - plain[0], grid[1] - grid[0]), (200, 2000));
     }
 
     #[test]

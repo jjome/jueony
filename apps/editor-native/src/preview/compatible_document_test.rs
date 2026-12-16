@@ -57,3 +57,22 @@ fn an_ms_word_document_is_laid_out_with_taller_lines() {
     preview.restore_history(false);
     assert_eq!(rect(&preview), hangul, "undone, the lines are as before");
 }
+
+#[test]
+fn new_documents_start_with_the_program_kept_for_them() {
+    // 12-16: after 현재 설정 값을 새 문서에 적용, Hangul's 새 문서, new tab and first blank document
+    // are that program from the start, unchanged and with nothing to undo.
+    crate::phrases::save_new_document_program(CompatibleProgram::MsWord);
+    let made = std::panic::catch_unwind(|| {
+        let mut preview = Preview::new().unwrap();
+        let first = (preview.compatible_program().unwrap(), preview.has_unsaved_changes(), preview.editor.history_availability(preview.version));
+        preview.new_document().unwrap();
+        (first, (preview.compatible_program().unwrap(), preview.has_unsaved_changes(), preview.editor.history_availability(preview.version)))
+    });
+    crate::phrases::save_new_document_program(CompatibleProgram::Hangul);
+    let (first, next) = made.unwrap();
+    for made in [first, next] {
+        assert_eq!(made, (CompatibleProgram::MsWord, false, (false, false)));
+    }
+    assert_eq!(Preview::new().unwrap().compatible_program().unwrap(), CompatibleProgram::Hangul);
+}

@@ -617,6 +617,51 @@ pub(crate) fn new_document_binding() -> Option<jueony_editor_native::PageBinding
     }
 }
 
+thread_local! {
+    static NEW_DOCUMENT_PROGRAM: std::cell::Cell<Option<jueony_editor_native::CompatibleProgram>> = const { std::cell::Cell::new(None) };
+}
+
+/// 호환 문서's "현재 설정 값을 새 문서에 적용": the program new documents start with, kept in
+/// `compatible_document.txt` by its HWPX `targetProgram` name. Hangul keeps it in its 새 문서
+/// template (12-16), so it is a file of its own here, apart from 환경 설정's values that the 환경
+/// 설정 dialog writes over as a whole. Tests never read the user's file.
+pub(crate) fn new_document_program() -> jueony_editor_native::CompatibleProgram {
+    if let Some(program) = NEW_DOCUMENT_PROGRAM.get() {
+        return program;
+    }
+    let source = if cfg!(test) { None } else { named_file("compatible_document.txt").and_then(|path| std::fs::read_to_string(path).ok()) };
+    let program = parse_compatible_program(&source.unwrap_or_default());
+    NEW_DOCUMENT_PROGRAM.set(Some(program));
+    program
+}
+
+/// Keeps `program` for new documents; false when the file could not be written.
+pub(crate) fn save_new_document_program(program: jueony_editor_native::CompatibleProgram) -> bool {
+    NEW_DOCUMENT_PROGRAM.set(Some(program));
+    if cfg!(test) {
+        return true;
+    }
+    named_file("compatible_document.txt").is_some_and(|path| std::fs::write(path, format!("{}\n", compatible_program_name(program))).is_ok())
+}
+
+/// HWPX's `targetProgram` names, which Hangul writes for each program.
+pub(crate) fn compatible_program_name(program: jueony_editor_native::CompatibleProgram) -> &'static str {
+    use jueony_editor_native::CompatibleProgram::*;
+    match program {
+        Hangul => "HWP201X",
+        Hangul2007 => "HWP200X",
+        MsWord => "MS_WORD",
+        Hunmin => "Hunmin",
+    }
+}
+
+/// The program a `compatible_document.txt` names; 한글 문서 for anything else.
+pub(crate) fn parse_compatible_program(source: &str) -> jueony_editor_native::CompatibleProgram {
+    use jueony_editor_native::CompatibleProgram::*;
+    let name = source.trim_start_matches('\u{feff}').trim();
+    [Hangul2007, MsWord, Hunmin].into_iter().find(|program| compatible_program_name(*program) == name).unwrap_or(Hangul)
+}
+
 /// 최근 문서 and 불러오기: where a document opens, "1" 새 창으로 or "2" 현재 창에 새 탭으로.
 pub(crate) const RECENT_TARGET: u16 = 3001;
 pub(crate) const OPEN_TARGET: u16 = 3008;
@@ -1044,5 +1089,21 @@ mod tests {
         assert_eq!(super::table_position(), None);
         assert_eq!(super::new_document_binding(), None);
         assert!(!super::html_paste_as_text(), "HTML keeps its look until 텍스트만 is chosen");
+    }
+
+    #[test]
+    fn new_documents_keep_the_program_compatible_document_chose() {
+        use jueony_editor_native::CompatibleProgram::*;
+        assert_eq!(super::new_document_program(), Hangul, "new documents are 한글 문서 until 호환 문서 says otherwise");
+        for program in [Hangul, Hangul2007, MsWord, Hunmin] {
+            let line = format!("\u{feff}{}\r\n", super::compatible_program_name(program));
+            assert_eq!(super::parse_compatible_program(&line), program);
+            assert!(super::save_new_document_program(program));
+            assert_eq!(super::new_document_program(), program);
+        }
+        for unknown in ["", "MS WORD", "2", "hwp201x"] {
+            assert_eq!(super::parse_compatible_program(unknown), Hangul, "{unknown:?}");
+        }
+        super::save_new_document_program(Hangul);
     }
 }

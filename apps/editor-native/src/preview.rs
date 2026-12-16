@@ -575,7 +575,9 @@ impl Preview {
         defaults: jueony_editor_native::view_preferences::NewDocumentDefaults,
     ) -> Result<Self, DocumentError> {
         let mut editor = open();
-        let version = editor.create_document_with_page_defaults(defaults.paper, defaults.font_ids, crate::phrases::new_document_binding())?;
+        let version = editor.create_new_document(
+            defaults.paper, defaults.font_ids, crate::phrases::new_document_binding(), crate::phrases::new_document_program(),
+        )?;
         let page = first_page(&editor, version)?;
         Ok(Self {
             formatting_owner: Arc::new(()),
@@ -7952,8 +7954,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub(crate) fn new_document_with_defaults(
         &mut self, defaults: jueony_editor_native::view_preferences::NewDocumentDefaults,
     ) -> Result<(), DocumentError> {
-        let version = self.editor.create_document_with_page_defaults(
-            defaults.paper, defaults.font_ids, crate::phrases::new_document_binding(),
+        let version = self.editor.create_new_document(
+            defaults.paper, defaults.font_ids, crate::phrases::new_document_binding(), crate::phrases::new_document_program(),
         )?;
         self.activate_document(version)?;
         self.saved_version = Some(version);

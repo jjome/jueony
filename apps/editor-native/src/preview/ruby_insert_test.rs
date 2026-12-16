@@ -637,3 +637,43 @@ fn a_char_overlap_goes_in_as_a_control_and_is_modified_and_removed() {
     assert!(preview.insert_char_overlap("가 나", 1, -3, false).is_err());
     assert!(preview.insert_char_overlap("가", 14, -3, false).is_err());
 }
+
+/// 글자 겹치기's 넣기 in a table cell (Hangul 2024, 12-16: a control in the cell paragraph, stored
+/// and drawn as in the body): it goes in at the cell caret as one undo step, typing goes on after
+/// it and Backspace right after it takes it away; the header, note and text box ways are the
+/// engine's (`char_overlap_story` tests).
+#[test]
+fn a_char_overlap_goes_into_a_table_cell_and_out_again() {
+    use jueony_editor_native::{ModifyData, StoryParagraph};
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+    let cell = preview.cell_focus.expect("the caret is in the first cell").caret.paragraph;
+    for unit in "앞".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let story = StoryParagraph::Cell(cell);
+    preview.insert_char_overlap("12", 1, -3, false).unwrap();
+    let at = jueony_editor_native::CellTextPosition { paragraph: cell, byte: "앞".len() };
+    assert_eq!(preview.cell_focus.expect("the caret stays in the cell").caret, at);
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞"));
+    let circle = ModifyData::CharOverlap { chars: "12".into(), shape: 1, size: -3, inside: false };
+    assert_eq!(preview.editor.story_char_overlaps(preview.version, story).unwrap(), [("앞".len(), circle.clone())]);
+    assert_eq!(preview.cell_char_overlap_to_delete(), Some(at));
+    // Typing goes on after it.
+    preview.committed_unit(u16::from(b'X'));
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞X"));
+    assert_eq!(preview.editor.story_char_overlaps(preview.version, story).unwrap(), [("앞".len(), circle.clone())]);
+    assert_eq!(preview.cell_char_overlap_to_delete(), None);
+    preview.restore_history(false);
+    let version = preview.version;
+    preview.publish_cell_caret(version, at);
+    // Backspace right after it removes it; undo brings it back.
+    preview.delete_char_overlap_at_caret().unwrap();
+    assert!(preview.editor.story_char_overlaps(preview.version, story).unwrap().is_empty());
+    assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞"));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.story_char_overlaps(preview.version, story).unwrap(), [("앞".len(), circle)]);
+    // What cannot be stored is refused.
+    assert!(preview.insert_char_overlap("가 나", 1, -3, false).is_err());
+}

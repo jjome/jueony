@@ -132,6 +132,7 @@ mod modify_target;
 mod modify_data;
 mod hidden_comment;
 mod char_overlap;
+mod char_overlap_story;
 pub(crate) mod cross_reference;
 mod note_shape;
 mod object_group;
@@ -361,6 +362,8 @@ impl EngineDocument {
             if rubies.len() != moved.len() {
                 return Err(EditDocumentError::EditFailed);
             }
+            // 글자 겹치기 at the start stay before the typed text: the caret there is after them.
+            let held_overlaps = if replacement.is_empty() { 0 } else { char_overlap_story::overlaps_at(resolved.paragraph, start) };
 
             if count != 0 {
                 core.delete_text_in_cell_native(
@@ -382,6 +385,12 @@ impl EngineDocument {
             for (ruby, to) in rubies.iter().filter(|(_, to)| *to == start).chain(rubies.iter().filter(|(_, to)| *to != start)) {
                 core.insert_ruby_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, target.paragraph, *to, ruby.clone())
                     .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if held_overlaps > 0 {
+                char_overlap_story::hold_cell_overlaps(
+                    core, (anchor.section, anchor.paragraph, control, cell_index, target.paragraph), start, held_overlaps,
+                    target,
+                )?;
             }
             if !moved.is_empty() {
                 let paragraph = resolve_typing_cell_paragraph(core, target).map_err(|_| EditDocumentError::EditFailed)?.paragraph;
@@ -2053,9 +2062,11 @@ fn resolve_cell_paragraph(
 }
 
 /// A paragraph whose only controls are 덧말 (Hangul 2024 puts them in cells too, 12-14): its
-/// text edits as plain text around them, the core keeping each 덧말 at its place.
+/// text edits as plain text around them, the core keeping each 덧말 at its place. 글자 겹치기 are
+/// taken the same way (Hangul 2024 puts them in cells too, 12-16).
 fn only_rubies(paragraph: &Paragraph) -> bool {
-    !paragraph.controls.is_empty() && paragraph.controls.iter().all(|control| matches!(control, Control::Ruby(_)))
+    !paragraph.controls.is_empty()
+        && paragraph.controls.iter().all(|control| matches!(control, Control::Ruby(_) | Control::CharOverlap(_)))
 }
 
 /// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell

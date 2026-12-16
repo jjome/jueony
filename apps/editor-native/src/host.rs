@@ -1578,6 +1578,28 @@ impl Host {
         self.editing.delete_char_overlap(doc, version, at)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_story_char_overlap(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_story_char_overlap(doc, version, paragraph, bytes, chars, shape, size, inside)
+    }
+
+    pub(crate) fn story_char_overlaps(
+        &self, version: DocumentVersion, paragraph: crate::StoryParagraph,
+    ) -> Result<Vec<(usize, crate::ModifyData)>, DocumentError> {
+        Ok(self.engine().story_char_overlaps(self.current_document(version)?.engine_document(), paragraph))
+    }
+
+    pub(crate) fn change_story_char_overlap(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.change_story_char_overlap(doc, version, paragraph, at, change)
+    }
+
     pub(crate) fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_ruby(doc, version, range, ruby)

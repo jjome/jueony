@@ -12,6 +12,8 @@ impl EngineDocument {
         let cell = ordinary_cell_paragraph(&self.core, address)?;
         let offset = cell.paragraph.text.get(..position.byte)
             .ok_or(CellGeometryError::InvalidPosition)?.chars().count();
+        // A 글자 겹치기 takes one caret position of the core's, as in the body.
+        let offset = offset + super::char_overlap::overlaps_through(cell.paragraph, offset);
         let anchor = address.table.anchor;
         let unavailable = CellGeometryError::GeometryUnavailable;
         let encoded = self.core.get_cursor_rect_in_cell_native(
@@ -59,7 +61,7 @@ impl EngineDocument {
         }
         let text = &cell.paragraph.text;
         let byte = text.char_indices().map(|(byte, _)| byte).chain([text.len()])
-            .nth(hit.scalar).ok_or(unavailable)?;
+            .nth(super::char_overlap::text_scalar(cell.paragraph, hit.scalar).min(text.chars().count())).ok_or(unavailable)?;
         Ok(Some(CellTextPosition { paragraph: address, byte }))
     }
 

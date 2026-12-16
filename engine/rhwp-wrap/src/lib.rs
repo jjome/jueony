@@ -964,6 +964,16 @@ pub struct CellParagraph {
     pub paragraph: usize,
 }
 
+/// A paragraph outside the body text that can hold a 글자 겹치기: a body table's cell, a text
+/// box, a 머리말/꼬리말 or a 각주/미주.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoryParagraph {
+    Cell(CellParagraph),
+    TextBox { owner: BodyObjectAddress, paragraph: usize },
+    HeaderFooter { owner: HeaderFooterAddress, paragraph: usize },
+    Note(BodyNoteAddress),
+}
+
 /// A table directly inside a paragraph of an unmerged body-table cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NestedTableAddress {
@@ -2935,6 +2945,29 @@ impl Document {
     /// text and the caret stay.
     pub fn delete_char_overlap(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.delete_char_overlap(at)
+    }
+
+    /// Each 글자 겹치기 of a table cell, text box, 머리말/꼬리말 or 각주/미주 paragraph, in control
+    /// order: the byte the caret stands at right after it and its [`ModifyData::CharOverlap`].
+    pub fn story_char_overlaps(&self, paragraph: StoryParagraph) -> Vec<(usize, ModifyData)> {
+        self.inner.story_char_overlaps(paragraph)
+    }
+
+    /// 글자 겹치기's 넣기 in a table cell, text box, 머리말/꼬리말 or 각주/미주 paragraph, as in
+    /// the body (Hangul 2024 stores and draws it there the same way): in place of `bytes`, as one
+    /// edit. Gives the caret byte, right after the control.
+    pub fn insert_story_char_overlap(
+        &mut self, paragraph: StoryParagraph, bytes: Range<usize>, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.insert_story_char_overlap(paragraph, bytes, chars, shape, size, inside)
+    }
+
+    /// 고치기 (`Some((chars, shape, size, inside))`) or removal (`None`) of the 글자 겹치기 right
+    /// before the caret byte `at` of a story paragraph, as one edit; the text stays.
+    pub fn change_story_char_overlap(
+        &mut self, paragraph: StoryParagraph, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.change_story_char_overlap(paragraph, at, change)
     }
 
     /// What 상호 참조 can refer to, in Hangul's order of kinds and then document order: captioned

@@ -1144,7 +1144,7 @@ impl WindowState {
         }
         // Backspace right after a 글자 겹치기 takes the control away (Hangul's question for it
         // was not measured, so none is asked).
-        if back && self.preview.try_borrow().is_ok_and(|preview| preview.char_overlap_to_delete().is_some()) {
+        if back && self.preview.try_borrow().is_ok_and(|preview| preview.char_overlap_to_delete().is_some() || preview.cell_char_overlap_to_delete().is_some()) {
             let result = self.preview.borrow_mut().delete_char_overlap_at_caret();
             match result {
                 Ok(()) => {
@@ -1306,8 +1306,9 @@ impl WindowState {
 
     /// Hangul's 입력 도우미 > 글자 겹치기 (12-15): the letters go in as a 글자 겹치기 control with
     /// the chosen 겹치기 종류, 글자 크기 조절 and 모양 안에 글자 겹치기, in place of the selection.
-    /// Where a control cannot go (a cell, a text box), a circle or square around one number or
-    /// letter still goes in as its enclosed character.
+    /// In a table cell or the selected text box it goes in as a control too (12-16). Where a
+    /// control still cannot go (a merged or nested cell), a circle or square around one number or
+    /// letter goes in as its enclosed character.
     pub(super) fn overlap_body_characters(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

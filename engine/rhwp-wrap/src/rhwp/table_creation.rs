@@ -113,9 +113,12 @@ impl EngineDocument {
             {
                 return Err(EditFailed);
             }
-            if !fits_body(core, address, rows, &lengths, width)? && !fits_body_over_pages(core, address, rows, &lengths, width)? {
-                would_change_layout = true;
-                return Err(EditFailed);
+            if !fits_body(core, address, rows, &lengths, width)? {
+                if !fits_body_over_pages(core, address, rows, &lengths, width)? {
+                    would_change_layout = true;
+                    return Err(EditFailed);
+                }
+                store_first_page_height(core, address)?;
             }
             Ok(AppliedTableCreation { table: address, rows, columns, width })
         }).map_err(|error| match error {
@@ -478,6 +481,49 @@ fn table_pages(core: &DocumentCore, address: TableAddress) -> Result<u32, EditDo
         pages += u32::from(drawn(&tree.root, address));
     }
     Ok(pages)
+}
+
+/// Gives a body table drawn over several pages the height Hangul 2024 saves for it: that of its
+/// part on its first page (12-16: a 60-row table of 1282-high rows made at the top of a page
+/// saved 64100, its first 50 rows; a 90-row table after five lines saved its first 44 rows;
+/// 문자열을 표로 the same). A table on one page keeps its height.
+pub(super) fn store_first_page_height(core: &mut DocumentCore, address: TableAddress) -> Result<(), EditDocumentError> {
+    use ::rhwp::renderer::render_tree::RenderNode;
+    fn part(node: &RenderNode, address: TableAddress) -> Option<f64> {
+        if let RenderNodeType::Table(table) = &node.node_type {
+            if table.section_index == Some(address.anchor.section) && table.para_index == Some(address.anchor.paragraph)
+                && table.control_index == Some(address.control) && table.cell_context.is_none()
+            {
+                return Some(node.bbox.height);
+            }
+        }
+        node.children.iter().find_map(|child| part(child, address))
+    }
+    let mut first = None;
+    let mut pages = 0;
+    for page in 0..core.page_count() {
+        let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
+        if let Some(height) = part(&tree.root, address) {
+            pages += 1;
+            first = first.or(Some(height));
+        }
+    }
+    let Some(height) = first.filter(|_| pages > 1) else { return Ok(()) };
+    // One HWPUNIT at the native renderer's 96 DPI is 1/75 DIP.
+    let height = (height * 75.0).round();
+    if !(1.0..f64::from(u32::MAX)).contains(&height) {
+        return Err(EditDocumentError::EditFailed);
+    }
+    let height = height as u32;
+    let table = core.document_mut().sections.get_mut(address.anchor.section)
+        .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
+        .and_then(|paragraph| paragraph.controls.get_mut(address.control));
+    let Some(Control::Table(table)) = table else { return Err(EditDocumentError::EditFailed) };
+    table.common.height = height;
+    if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
+        raw.copy_from_slice(&height.to_le_bytes());
+    }
+    Ok(())
 }
 
 /// A new table taller than the body: Hangul 2024's 표 만들기 makes it and splits it over pages
@@ -980,6 +1026,63 @@ mod tests {
         for (format, reopened) in reopened(&document) {
             assert_eq!(reopened.layout(PageRange(0..2)).unwrap(), pages, "{format:?}");
         }
+    }
+
+    /// 표 만들기 taller than a page stores the height of the table's first-page part, as Hangul
+    /// 2024 saves it (12-16, private COM instance with its window shown): a 60×1 table at the top
+    /// of the page 64100 (rows 1-50 of 1282), a 90×3 table after five lines 56408 (rows 1-44).
+    /// The table is cut over pages as before, live and reopened.
+    #[test]
+    fn a_new_table_over_pages_stores_its_first_page_height_like_hangul() {
+        let hangul = |bytes: &[u8], paragraph: usize| {
+            let document = open_document(bytes).unwrap();
+            let host = &document.inner.core.document().sections[0].paragraphs[paragraph];
+            host.controls.iter().find_map(|control| match control { Control::Table(table) => Some(table.common.height), _ => None }).unwrap()
+        };
+        let cases: [(&[u8], usize, u16, u16, u32, u32); 2] = [
+            (include_bytes!("../../tests/fixtures/hangul-table-create-sixty-rows.hwpx"), 0, 60, 1, 41_954, 64_100),
+            (include_bytes!("../../tests/fixtures/hangul-table-create-ninety-rows-after-five.hwpx"), 5, 90, 3, 41_952, 56_408),
+        ];
+        assert_eq!(hangul(include_bytes!("../../tests/fixtures/hangul-table-create-sixty-rows.hwp"), 0), 64_100);
+        for (bytes, lines, rows, columns, width, height) in cases {
+            assert_eq!(hangul(bytes, lines), height);
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let core = &mut document.inner.core;
+            for line in 1..=lines {
+                core.insert_text_native(0, line - 1, 0, &format!("before {line}")).unwrap();
+                core.split_paragraph_native(0, line - 1, 8, None).unwrap();
+            }
+            let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: lines }, byte: 0 };
+            let created = document.insert_table_with_width(at, rows, columns, PageLength(width)).unwrap();
+            assert_eq!(document.inner.core.page_count(), 2);
+            let table = body_table(&document.inner.core, created.table).unwrap();
+            assert_eq!((table.row_count, table.common.height), (rows, height), "{rows} rows");
+            assert_eq!(table.raw_ctrl_data.get(16..20).map(|raw| u32::from_le_bytes(raw.try_into().unwrap())), Some(height));
+            let pages = document.layout(PageRange(0..2)).unwrap();
+            for (format, reopened) in reopened(&document) {
+                assert_eq!(body_table(&reopened.inner.core, created.table).unwrap().common.height, height, "{format:?}");
+                assert_eq!(reopened.layout(PageRange(0..2)).unwrap(), pages, "{format:?}");
+            }
+        }
+        // A row added to a full page's table: Hangul (12-16) stored 64100 again for 40 + 20 rows
+        // and for two 30-row tables joined (표 붙이기). Jueony adds rows and joins tables on one
+        // page only, so the table that would run over is left as it was.
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let created = document.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 50, 2, PageLength(41_954)).unwrap();
+        assert_eq!(document.inner.core.page_count(), 1);
+        let before = encodings(&document);
+        let inserted = document.insert_table_row(created.table, 50);
+        if inserted.is_ok() {
+            let table = body_table(&document.inner.core, created.table).unwrap();
+            assert_eq!((table.row_count, table.common.height), (51, 64_100), "{inserted:?}");
+        } else {
+            assert_eq!(encodings(&document), before);
+        }
+
+        // A table on one page keeps the height of all its rows.
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let created = document.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 40, 2, PageLength(41_954)).unwrap();
+        assert_eq!(body_table(&document.inner.core, created.table).unwrap().common.height, 40 * 1282);
     }
 
     /// 표 만들기 taller than a page: Hangul 2024 (COM, 12-13) made a 90×3 table after five lines

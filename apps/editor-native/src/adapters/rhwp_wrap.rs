@@ -5295,6 +5295,29 @@ mod tests {
         assert_eq!(editor.paragraph(text.version, last).unwrap(), rows[59]);
     }
 
+    /// Tables running over two pages keep the height Hangul 2024 saves (12-16): that of their
+    /// rows on the first page, 64100 for 60 rows of 1282 at the top of a page, whether 표 만들기
+    /// or 문자열을 표로 made them. A table on one page keeps all its rows' height.
+    #[test]
+    fn tables_over_two_pages_keep_hanguls_first_page_height() {
+        let mut editor = crate::open();
+        let first = Paragraph { section: 0, index: 0 };
+        let rows: Vec<String> = (0..60).map(|row| format!("a{row}\tb{row}")).collect();
+        let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let version = typed_lines(&mut editor, &refs);
+        let converted = editor.convert_text_to_table(version, TextPosition { paragraph: first, byte: 0 },
+            TextPosition { paragraph: Paragraph { section: 0, index: 59 }, byte: rows[59].len() }, &crate::TableDelimiter::Tab, false).unwrap();
+        let table = editor.tables(converted.version, first).unwrap()[0];
+        assert_eq!(editor.table_size(converted.version, table).unwrap().1, PageLength(64_100));
+
+        for (count, height) in [(60, 64_100), (40, 40 * 1282)] {
+            let blank = editor.create_document().unwrap();
+            let made = editor.insert_table(blank, TextPosition { paragraph: first, byte: 0 }, count, 1).unwrap();
+            let table = editor.tables(made, first).unwrap()[0];
+            assert_eq!(editor.table_size(made, table).unwrap().1, PageLength(height), "{count} rows");
+        }
+    }
+
     /// 글자 바꾸기 through the editor: the fixture's paragraphs 1..=6 hold the same line, which
     /// Hangul 2024 converted with 대문자/소문자 바꾸기's six ways in order (12-14), paragraph 16
     /// with 전각/반각 바꾸기's defaults and paragraph 24 with 히라가나를 가타카나로. Jueony gives the same

@@ -159,14 +159,26 @@ impl EngineDocument {
             let setup = self.section_page_setup(at.paragraph.section).map_err(|_| UnsupportedContent)?;
             let x = self.caret_rect(at).map_err(|_| UnsupportedContent)?.x * 75.0;
             let mut left = f64::from(setup.margins.left.0 + setup.margins.gutter.0);
-            let mut found = first;
-            for (width, gap) in &frames {
+            let mut found = 0;
+            for (index, (width, gap)) in frames.iter().enumerate() {
                 if x + 75.0 >= left {
-                    found = width.0;
+                    found = index;
                 }
                 left += f64::from(width.0 + gap.0);
             }
-            found
+            // Hangul 2024 (12-16) cut a column kept as a share of 32768 down to whole HWPUNITs
+            // for the table: shares 9248/1748/21772 of a 42520 body made tables of 12000 and
+            // 28251 (28251.97) less the outer margins.
+            if definition.proportional_widths {
+                let share = |value: i16| u64::from(value as u16);
+                let total: u64 = definition.widths.iter().take(frames.len()).map(|width| share(*width)).sum::<u64>()
+                    + definition.gaps.iter().take(frames.len()).map(|gap| share(*gap)).sum::<u64>();
+                let body = u64::from(self.column_body_width(at.paragraph.section).map_err(|_| UnsupportedContent)?);
+                let width = definition.widths.get(found).map(|width| share(*width)).ok_or(UnsupportedContent)?;
+                u32::try_from(width * body / total.max(1)).map_err(|_| UnsupportedContent)?
+            } else {
+                frames[found].0 .0
+            }
         };
         let width = width.checked_sub(OUTER_MARGINS).filter(|width| width / u32::from(columns) > 0).ok_or(InvalidTableSize)?;
         Ok(Some(vec![width / u32::from(columns); usize::from(columns)]))
@@ -314,6 +326,7 @@ impl EngineDocument {
                 }
             }
             fit_table_height(core, table)?;
+            let before = prefix_controls(core, first, prefix)?;
             // The text after the block follows the table; the text before it holds the table.
             if suffix {
                 core.merge_paragraph_native(section, host.paragraph + 1).map_err(|_| EditFailed)?;
@@ -324,7 +337,7 @@ impl EngineDocument {
             if core.document().sections[section].paragraphs.len() != paragraph_count + 1 - rows.len() {
                 return Err(UnsupportedContent);
             }
-            Ok(())
+            super::table_creation::store_first_page_height(core, TableAddress { anchor: first, control: before + table.control })
         })?;
         Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: Some(start) })
     }
@@ -419,6 +432,7 @@ impl EngineDocument {
                 }
             }
             fit_table_height(core, table)?;
+            let before = prefix_controls(core, first, prefix)?;
             // The text before the block holds the table.
             if prefix {
                 core.merge_paragraph_native(section, host.paragraph).map_err(|_| EditFailed)?;
@@ -426,7 +440,7 @@ impl EngineDocument {
             if core.document().sections[section].paragraphs.len() != paragraph_count {
                 return Err(UnsupportedContent);
             }
-            Ok(())
+            super::table_creation::store_first_page_height(core, TableAddress { anchor: first, control: before + table.control })
         })?;
         Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: Some(start) })
     }
@@ -469,6 +483,15 @@ fn box_rows(lines: &[&Paragraph]) -> Option<(Vec<Vec<Vec<CellText>>>, usize)> {
     }
     rows.push(row);
     Some((rows, columns))
+}
+
+/// The number of controls the paragraph before the block (`first`, split off when `prefix`)
+/// holds: the new table follows them once the block is joined to it.
+fn prefix_controls(core: &DocumentCore, first: BodyParagraph, prefix: bool) -> Result<usize, EditDocumentError> {
+    if !prefix {
+        return Ok(0);
+    }
+    body_paragraph(core, first).map(|paragraph| paragraph.controls.len()).ok_or(EditDocumentError::EditFailed)
 }
 
 /// Gives the new table at `table` the height its rows take, as Hangul saves it: each row is as

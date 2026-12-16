@@ -700,3 +700,79 @@ fn a_table_over_two_pages_converts_both_ways() {
     doc.inner.apply(DocumentEdit::ConvertTableToDelimitedText { table, delimiter: TableDelimiter::Tab }).unwrap();
     assert_eq!(texts(&doc), lines);
 }
+
+/// A table running over pages is saved as tall as its part on the first page, as Hangul 2024
+/// saves it (12-16, private COM instance, window shown so the table is laid out before saving):
+/// 60 rows of 1282 at the top of the page stored 64100 (rows 1-50), after five lines 56408
+/// (rows 1-44). The table is still laid out over two pages as before, also when reopened.
+#[test]
+fn a_table_over_pages_stores_its_first_page_height_as_hanguls() {
+    let sixty = open_document(include_bytes!("../../tests/fixtures/hangul-table-to-text-two-pages.hwpx")).unwrap();
+    let mut after_five: Vec<String> = (1..=5).map(|line| format!("before {line}")).collect();
+    after_five.extend((1..=60).map(|row| format!("r{row}\tx")));
+    let after_five = document_with(&after_five.iter().map(String::as_str).collect::<Vec<_>>());
+    type Case<'a> = (&'a str, crate::Document, usize, &'a [&'a [u8]], u32);
+    let cases: [Case; 2] = [
+        ("top", sixty, 0, &[
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-sixty-rows.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-sixty-rows.hwp"),
+        ], 64_100),
+        ("after five lines", after_five, 5, &[include_bytes!("../../tests/fixtures/hangul-text-to-table-sixty-rows-after-five.hwpx")], 56_408),
+    ];
+    let made = |doc: &crate::Document, paragraph: usize| -> Table {
+        let host = &doc.inner.core.document().sections[0].paragraphs[paragraph];
+        host.controls.iter().find_map(|control| match control { Control::Table(table) => Some((**table).clone()), _ => None }).unwrap()
+    };
+    for (name, mut doc, first, hangul, height) in cases {
+        convert(&mut doc, first, first + 59, TableDelimiter::Tab, false);
+        assert_eq!(doc.inner.core.page_count(), 2, "{name}");
+        let table = made(&doc, first);
+        assert_eq!((table.row_count, table.common.height), (60, height), "{name}");
+        for bytes in hangul {
+            let theirs = made(&open_document(bytes).unwrap(), first);
+            assert_eq!(describe_table(&theirs), describe_table(&table), "{name}: Hangul's table");
+        }
+        if first == 0 {
+            assert_eq!(describe(&open_document(hangul[0]).unwrap()), describe(&doc), "{name}: Hangul's document");
+        }
+        let pages = doc.layout(crate::PageRange(0..2)).unwrap();
+        for (format, again) in reopened(&doc) {
+            assert_eq!(made(&again, first).common.height, height, "{name} {format:?}");
+            assert_eq!(again.layout(crate::PageRange(0..2)).unwrap(), pages, "{name} {format:?}");
+        }
+    }
+}
+
+/// 문자열을 표로 in two columns of their own widths (Hangul 2024, 12-16, private COM instance:
+/// shares 9248/1748/21772 of 32768, columns 12000 and 28252 wide on A4): the table is as wide as
+/// the column the block is in less the outer margins, its cells sharing it evenly (11434 = 2 ×
+/// 5717 in the narrow column, 27684 = 2 × 13842 in the wide one), whichever side that column is.
+#[test]
+fn text_converts_in_unequal_columns_as_wide_as_its_column_as_hanguls() {
+    type Case = (&'static str, &'static [u8], &'static [u8], usize, u32);
+    let cases: [Case; 4] = [
+        ("narrow first, left", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-left-source.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-left.hwpx"), 0, 11_434),
+        ("narrow first, right", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-right-source.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-narrow-first-right.hwpx"), 1, 27_684),
+        ("wide first, left", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-left-source.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-left.hwpx"), 0, 27_684),
+        ("wide first, right", include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-right-source.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-text-to-table-unequal-wide-first-right.hwpx"), 1, 11_434),
+    ];
+    for (name, text, table, first, width) in cases {
+        let mut doc = open_document(text).unwrap();
+        let start = TextPosition { paragraph: body(first), byte: 0 };
+        let end = TextPosition { paragraph: body(first + 1), byte: "다\t라".len() };
+        doc.inner.apply(DocumentEdit::ConvertDelimitedText { start, end, delimiter: TableDelimiter::Tab, keep_delimiter: false })
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let paragraph = &doc.inner.core.document().sections[0].paragraphs[first];
+        let made = paragraph.controls.iter().find_map(|control| match control { Control::Table(table) => Some(table), _ => None }).unwrap();
+        assert_eq!(made.common.width, width, "{name}");
+        let expected = describe(&open_document(table).unwrap());
+        assert_eq!(describe(&doc), expected, "{name}: Hangul's table");
+        for (format, again) in reopened(&doc) {
+            assert_eq!(describe(&again), expected, "{name} {format:?}");
+        }
+    }
+}

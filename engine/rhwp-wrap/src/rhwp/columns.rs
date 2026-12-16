@@ -337,7 +337,7 @@ impl EngineDocument {
 
 impl EngineDocument {
     /// The body width the section's columns share, in HWPUNIT.
-    fn column_body_width(&self, index: usize) -> Result<u32, PageSetupError> {
+    pub(super) fn column_body_width(&self, index: usize) -> Result<u32, PageSetupError> {
         let setup = self.section_page_setup(index)?;
         let margins = setup.margins;
         Ok(setup.oriented_size().0.0.saturating_sub(margins.left.0 + margins.right.0 + margins.gutter.0))

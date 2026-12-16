@@ -1,0 +1,356 @@
+diff --git a/src/document_core/queries/navigation.rs b/src/document_core/queries/navigation.rs
+--- a/src/document_core/queries/navigation.rs
++++ b/src/document_core/queries/navigation.rs
+@@ -62,6 +62,11 @@
+     pub cell_para_index: usize,
+     /// 가장 바깥 표부터 개요 문단까지의 경로. 표 안 표면 둘 이상이다.
+     pub cell_path: Vec<OutlineCellPathEntry>,
++    /// 경로가 글상자를 지난다 — 그 단계의 `cell_index` 는 개체의 이야기 순번이다
++    /// ([`crate::renderer::layout::shape_text_boxes`]). 글상자 개요는
++    /// [`DocumentCore::get_outline_targets_native`] 만 돌려준다.
++    #[serde(skip_serializing_if = "std::ops::Not::not")]
++    pub in_text_box: bool,
+ }
+ 
+ /// 셀 경로의 한 단계(표 → 셀 → 문단).
+@@ -148,44 +153,55 @@
+ /// `Outline`/`Number` 문단도 문서 순서에 맞춰 카운터를 밀어낸다. 카운터를
+ /// 빼먹으면 표 뒤의 개요 번호가 화면과 어긋난다. 셀의 개요 문단은 한컴 개요
+ /// 탐색처럼 목록에도 넣는다 — `on_outline` 이 셀 경로와 함께 받는다.
+-fn advance_nested_table_numbers(
++///
++/// 글상자 문단도 같은 자리에서 센다(한글 2024, 12-16: 글상자의 개요가 문서 순서로 번호를
++/// 잇는다). `in_text_box` 는 지나온 길에 글상자가 있는지다.
++fn advance_nested_numbers(
+     document: &Document,
+     numbering_state: &mut NumberingState,
+     paragraph: &Paragraph,
+     outline_numbering_id: u16,
+     path: &mut Vec<OutlineCellPathEntry>,
+-    on_outline: &mut dyn FnMut(&[OutlineCellPathEntry], usize, String, &Paragraph),
++    in_text_box: bool,
++    on_outline: &mut dyn FnMut(&[OutlineCellPathEntry], bool, usize, String, &Paragraph),
+ ) {
+     if path.len() >= MAX_NEST_DEPTH {
+         return;
+     }
+ 
+     for (control_index, control) in paragraph.controls.iter().enumerate() {
+-        let Control::Table(table) = control else {
+-            continue;
+-        };
+         // `Table::cells`는 행 우선 순서 — 렌더러가 셀 본문을 배치하는 순서와 같다.
+-        for (cell_index, cell) in table.cells.iter().enumerate() {
+-            for (cell_para_index, cell_paragraph) in cell.paragraphs.iter().enumerate() {
++        let (stories, text_box): (Vec<(usize, &[Paragraph])>, bool) = match control {
++            Control::Table(table) => (
++                table.cells.iter().enumerate().map(|(index, cell)| (index, cell.paragraphs.as_slice())).collect(),
++                false,
++            ),
++            Control::Shape(shape) => (crate::renderer::layout::shape_text_boxes(shape), true),
++            _ => continue,
++        };
++        for (cell_index, paragraphs) in stories {
++            for (cell_para_index, cell_paragraph) in paragraphs.iter().enumerate() {
+                 path.push(OutlineCellPathEntry {
+                     control_index,
+                     cell_index,
+                     cell_para_index,
+                 });
++                let inside = in_text_box || text_box;
+                 if let Some((level_index, number)) = advance_paragraph_number(
+                     document,
+                     numbering_state,
+                     cell_paragraph,
+                     outline_numbering_id,
+                 ) {
+-                    on_outline(path, level_index, number, cell_paragraph);
++                    on_outline(path, inside, level_index, number, cell_paragraph);
+                 }
+-                advance_nested_table_numbers(
++                advance_nested_numbers(
+                     document,
+                     numbering_state,
+                     cell_paragraph,
+                     outline_numbering_id,
+                     path,
++                    inside,
+                     on_outline,
+                 );
+                 path.pop();
+@@ -207,6 +223,17 @@
+     paragraph_pages: &HashMap<(usize, usize), u32>,
+     table_row_pages: &HashMap<(usize, usize, usize), Vec<(usize, usize, u32)>>,
+ ) -> OutlineNavigation {
++    build_outline_items(document, paragraph_pages, table_row_pages, false)
++}
++
++/// [`build_outline_navigation`]; `include_text_boxes` 면 글상자의 개요 문단도 넣는다(셀 좌표에
++/// `in_text_box`). 번호는 어느 쪽이든 글상자 문단까지 세어 매긴다.
++fn build_outline_items(
++    document: &Document,
++    paragraph_pages: &HashMap<(usize, usize), u32>,
++    table_row_pages: &HashMap<(usize, usize, usize), Vec<(usize, usize, u32)>>,
++    include_text_boxes: bool,
++) -> OutlineNavigation {
+     let mut numbering_state = NumberingState::default();
+     let mut outline = Vec::new();
+ 
+@@ -234,13 +261,17 @@
+                 });
+             }
+ 
+-            advance_nested_table_numbers(
++            advance_nested_numbers(
+                 document,
+                 &mut numbering_state,
+                 paragraph,
+                 outline_numbering_id,
+                 &mut Vec::new(),
+-                &mut |path, level_index, number, cell_paragraph| {
++                false,
++                &mut |path, in_text_box, level_index, number, cell_paragraph| {
++                    if in_text_box && !include_text_boxes {
++                        return;
++                    }
+                     let outer = path[0];
+                     let row = match paragraph.controls.get(outer.control_index) {
+                         Some(Control::Table(table)) => table
+@@ -271,6 +302,7 @@
+                             cell_index: outer.cell_index,
+                             cell_para_index: outer.cell_para_index,
+                             cell_path: path.to_vec(),
++                            in_text_box,
+                         }),
+                     });
+                 },
+@@ -294,6 +326,18 @@
+             HwpError::RenderError(format!("개요 탐색 JSON 직렬화에 실패했습니다: {error}"))
+         })
+     }
++
++    /// [`Self::get_outline_navigation_native`] 에 글상자 안 개요 문단까지 더한 목록(상호 참조의
++    /// 개요 대상, 한글 2024 12-16: `3.상자제목`). 글상자 항목은 `inTextBox` 를 가진다.
++    pub fn get_outline_targets_native(&self) -> Result<String, HwpError> {
++        let paragraph_pages = self.build_paragraph_page_index();
++        let table_row_pages = self.build_table_row_page_index();
++        let navigation =
++            build_outline_items(&self.document, &paragraph_pages, &table_row_pages, true);
++        serde_json::to_string(&navigation).map_err(|error| {
++            HwpError::RenderError(format!("개요 탐색 JSON 직렬화에 실패했습니다: {error}"))
++        })
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -523,4 +567,43 @@
+             (1, 0, 0, 0, 1)
+         );
+     }
++
++    /// 한글 2024(12-16): 글상자의 개요는 문서 순서로 번호를 잇는다 — `1.` 본문, `2.` 글상자,
++    /// `3.` 뒤 본문. 탐색 목록은 글상자 개요를 빼고(번호는 센다), 대상 목록은 넣는다.
++    #[test]
++    fn text_box_outline_paragraph_counts_and_is_listed_as_a_target() {
++        use crate::model::shape::{RectangleShape, ShapeObject, TextBox};
++        let mut document = document_with_shapes(vec![outline_shape(0), ParaShape::default()]);
++        let mut rectangle = RectangleShape::default();
++        rectangle.drawing.text_box = Some(TextBox {
++            paragraphs: vec![paragraph("상자 본문", 1), paragraph("상자 개요", 0)],
++            ..TextBox::default()
++        });
++        let host = Paragraph {
++            para_shape_id: 1,
++            controls: vec![Control::Shape(Box::new(ShapeObject::Rectangle(rectangle)))],
++            ..Paragraph::default()
++        };
++        document.sections.push(section_with(vec![
++            paragraph("앞 개요", 0),
++            host,
++            paragraph("뒤 개요", 0),
++        ]));
++        let paragraph_pages = HashMap::from([((0, 0), 0), ((0, 1), 0), ((0, 2), 0)]);
++
++        let navigation = build_outline_navigation(&document, &paragraph_pages, &HashMap::new());
++        let numbers: Vec<_> = navigation.outline.iter().map(|item| (item.number.as_str(), item.title.as_str())).collect();
++        assert_eq!(numbers, vec![("1.", "앞 개요"), ("3.", "뒤 개요")]);
++
++        let targets = build_outline_items(&document, &paragraph_pages, &HashMap::new(), true);
++        let numbers: Vec<_> = targets.outline.iter().map(|item| (item.number.as_str(), item.title.as_str())).collect();
++        assert_eq!(numbers, vec![("1.", "앞 개요"), ("2.", "상자 개요"), ("3.", "뒤 개요")]);
++        let cell = targets.outline[1].cell.as_ref().expect("글상자 좌표");
++        assert!(cell.in_text_box);
++        assert_eq!((cell.parent_para_index, cell.control_index, cell.cell_index, cell.cell_para_index), (1, 0, 0, 1));
++        assert!(targets.outline[0].cell.is_none() && targets.outline[2].cell.is_none());
++        let json = serde_json::to_string(&targets).unwrap();
++        assert!(json.contains("\"inTextBox\":true"), "{json}");
++        assert!(!serde_json::to_string(&navigation).unwrap().contains("inTextBox"));
++    }
+ }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4364,7 +4364,7 @@
+ mod utils;
+ 
+ pub(crate) use paragraph_layout::ensure_min_baseline;
+-pub(crate) use paragraph_layout::{assign_numbering_markers, list_marker_geometry};
++pub(crate) use paragraph_layout::{assign_numbering_markers, list_marker_geometry, shape_text_boxes};
+ pub(crate) use table_layout::border_style_has_diagonal;
+ // [#4149] 셀 커서 fast path 프로브 (document_core::queries::cursor_rect 전용)
+ pub(crate) use table_partial::{PartialTableCellProbe, ProbeCutPlan};
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -727,6 +727,69 @@
+     ))
+ }
+ 
++/// 개체가 품은 글상자 문단 목록과 그 이야기 순번. 순번은 개체의 이야기(묶음이면 자식들의
++/// 글상자·캡션을 차례로, 그 뒤 묶음 캡션; 그림은 캡션; 그리기 개체는 글상자 뒤 캡션)를 센 자리다.
++pub(crate) fn shape_text_boxes(
++    shape: &crate::model::shape::ShapeObject,
++) -> Vec<(usize, &[Paragraph])> {
++    use crate::model::shape::ShapeObject;
++    fn visit<'a>(shape: &'a ShapeObject, next: &mut usize, out: &mut Vec<(usize, &'a [Paragraph])>) {
++        match shape {
++            ShapeObject::Group(group) => {
++                for child in &group.children {
++                    visit(child, next, out);
++                }
++                if group.caption.is_some() {
++                    *next += 1;
++                }
++            }
++            ShapeObject::Picture(picture) => {
++                if picture.caption.is_some() {
++                    *next += 1;
++                }
++            }
++            _ => {
++                let Some(drawing) = shape.drawing() else { return };
++                if let Some(text_box) = &drawing.text_box {
++                    out.push((*next, text_box.paragraphs.as_slice()));
++                    *next += 1;
++                }
++                if drawing.caption.is_some() {
++                    *next += 1;
++                }
++            }
++        }
++    }
++    let mut out = Vec::new();
++    visit(shape, &mut 0, &mut out);
++    out
++}
++
++/// [`shape_text_boxes`]의 문단 목록, 고치기용.
++pub(crate) fn shape_text_boxes_mut(
++    shape: &mut crate::model::shape::ShapeObject,
++) -> Vec<&mut Vec<Paragraph>> {
++    use crate::model::shape::ShapeObject;
++    fn visit<'a>(shape: &'a mut ShapeObject, out: &mut Vec<&'a mut Vec<Paragraph>>) {
++        match shape {
++            ShapeObject::Group(group) => {
++                for child in &mut group.children {
++                    visit(child, out);
++                }
++            }
++            ShapeObject::Picture(_) => {}
++            _ => {
++                if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
++                    out.push(&mut text_box.paragraphs);
++                }
++            }
++        }
++    }
++    let mut out = Vec::new();
++    visit(shape, &mut out);
++    out
++}
++
+ /// [#7436] 번호·개요 문단의 번호 문자열을 **문서 순서로 한 번** 계산해 문단에 둔다.
+ ///
+ /// 줄 나눔은 문단 하나만 보고 줄을 채우므로 계수기를 가질 수 없다. 쪽 나누기 전에 여기서
+@@ -758,12 +821,24 @@
+             _ => NumberingMarker::Absent,
+         };
+         for control in &mut para.controls {
+-            if let Control::Table(table) = control {
+-                for cell in &mut table.cells {
+-                    for cell_para in &mut cell.paragraphs {
+-                        visit(cell_para, styles, outline_numbering_id, state);
++            match control {
++                Control::Table(table) => {
++                    for cell in &mut table.cells {
++                        for cell_para in &mut cell.paragraphs {
++                            visit(cell_para, styles, outline_numbering_id, state);
++                        }
++                    }
++                }
++                // 한글 2024(12-16): 글상자 문단도 문서 순서로 번호를 잇는다 — 본문 `2.` 뒤
++                // 글상자의 개요가 `3.`, 그 뒤 본문 개요가 `4.`.
++                Control::Shape(shape) => {
++                    for paragraphs in shape_text_boxes_mut(shape) {
++                        for box_para in paragraphs {
++                            visit(box_para, styles, outline_numbering_id, state);
++                        }
+                     }
+                 }
++                _ => {}
+             }
+         }
+     }
+diff --git a/src/serializer/hwpx/context.rs b/src/serializer/hwpx/context.rs
+--- a/src/serializer/hwpx/context.rs
++++ b/src/serializer/hwpx/context.rs
+@@ -501,20 +501,27 @@
+             // 대상(`?#id;5;…`)은 칸 안 개요 문단도 이 값으로 가리킨다(12-16 실측). 순번은 본문과
+             // 같이 문단마다 하나씩 나아간다. 순번으로 매겨 둔 작은 값은 종전대로 다시 매긴다 —
+             // 한글과 Jueony 가 대상에 주는 ID 는 그보다 훨씬 크다.
+-            let counted = self.next_para_id();
+-            let stored = paragraph.raw_header_extra.get(6..10)
+-                .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+-                .map(u32::from_le_bytes)
+-                .filter(|id| *id >= 0x0100_0000);
+-            return Ok(match stored {
+-                Some(id) if self.stored_body_para_ids.insert(id) => id,
+-                _ => counted,
+-            });
++            return Ok(self.kept_para_id(paragraph));
+         };
+         ids.remove(&(std::ptr::from_ref(paragraph) as usize)).ok_or_else(||
+             crate::serializer::SerializeError::UnsupportedInput("BOUND_HWPX_CELL_OWNER".into()))
+     }
+ 
++    /// [Jueony] 저장된 instanceId(순번으로 매긴 작은 값이 아니고 앞에서 쓰지 않은 것)가 있으면
++    /// 그것을, 없으면 순번을 쓴다. 순번은 어느 쪽이든 하나 나아간다. 표 칸과 글상자 문단이
++    /// 쓴다 — 한글 2024 상호 참조는 글상자 안 개요(`3.상자제목`)도 이 값으로 가리킨다(12-16).
++    pub(crate) fn kept_para_id(&mut self, paragraph: &crate::model::paragraph::Paragraph) -> u32 {
++        let counted = self.next_para_id();
++        let stored = paragraph.raw_header_extra.get(6..10)
++            .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
++            .map(u32::from_le_bytes)
++            .filter(|id| *id >= 0x0100_0000);
++        match stored {
++            Some(id) if self.stored_body_para_ids.insert(id) => id,
++            _ => counted,
++        }
++    }
++
+     pub(crate) fn checked_cell_ids_complete(&self) -> bool {
+         self.checked_cell_para_ids.as_ref().is_none_or(|ids| {
+             ids.is_empty() && self.para_id_counter == 0
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -576,7 +576,8 @@
+ 
+         let (runs, linesegs, advance) = render_paragraph_parts(para, vert_cursor, ctx);
+         vert_cursor = advance;
+-        let pid = ctx.next_para_id();
++        // [Jueony] 글상자 문단도 저장된 ID 를 쓴다(글상자 안 개요를 가리키는 상호 참조, 12-16).
++        let pid = ctx.kept_para_id(para);
+         let mut p_xml = render_hp_p_open(para, pid, sid);
+         p_xml.push_str(&runs);
+         p_xml.push_str(&linesegs);

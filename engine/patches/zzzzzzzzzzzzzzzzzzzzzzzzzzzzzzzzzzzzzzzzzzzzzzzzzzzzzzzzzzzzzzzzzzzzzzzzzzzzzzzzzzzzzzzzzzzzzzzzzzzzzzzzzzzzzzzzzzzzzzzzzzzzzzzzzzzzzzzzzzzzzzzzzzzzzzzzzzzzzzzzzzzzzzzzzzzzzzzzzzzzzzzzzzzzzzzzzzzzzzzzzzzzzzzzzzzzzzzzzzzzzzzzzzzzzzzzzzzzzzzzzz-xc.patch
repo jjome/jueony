@@ -1,0 +1,443 @@
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -527,8 +527,8 @@ pub(crate) fn padding_stub_rowbreak_frame(table: &Table) -> bool {
+ /// 자리에 그대로 보이고(12-14 "lead" 뒤 표, 12-15 표 뒤 "trail"과 앞뒤 글), 아래 캡션은 표
+ /// 아래(종이 밖)에 붙어 표 자리는 같다. 위 캡션은 넘긴 쪽 맨 위(바깥 위 여백 아래)에 서고 표가
+ /// 캡션 높이와 간격만큼 아래에서 시작하며, 왼쪽·오른쪽 캡션은 표와 같은 위쪽에 선다(12-15).
+-/// 다단에서는 한글이 다음 쪽이 아니라 다음 단 맨 위로 넘긴다(12-15, 두 단; 호출자는 아직 한 단만
+-/// 이 경로로 보낸다). 제한을 끈 표는
++/// 다단에서는 한글이 다음 쪽이 아니라 다음 단 맨 위로 넘긴다(12-15 두 단, 12-16 마지막 단에서는
++/// 다음 쪽 첫 단, 세 단). 제한을 끈 표는
+ /// `oversized_unsplit_para_table_at_anchor`가 고른다.
+ pub(crate) fn oversized_unsplit_para_table(
+     table: &Table,
+@@ -547,7 +547,7 @@ pub(crate) fn oversized_unsplit_para_table(
+ /// 30개)든, 쪽 맨 아래(앞 줄 40개)든, 문서 맨 위든 같고, 본문보다 크고 종이보다 작은 53행 표도
+ /// 같다(90행 표, 뒤 줄 5개/60개로 잼). 표 뒤 글("trail")과 앞뒤 글도 한 줄로 다음 쪽 맨 위에
+ /// 가고, 위·왼쪽 캡션을 단 표도 앵커 자리에 서며, 다단에서는 뒤 문단이 다음 단 맨 위에서
+-/// 잇는다(12-15; 호출자는 아직 한 단만 이 경로로 보낸다).
++/// 잇는다(12-15 두 단, 12-16 마지막 단과 세 단).
+ 
+ pub(crate) fn oversized_unsplit_para_table_at_anchor(
+     table: &Table,
+@@ -559,15 +559,24 @@ pub(crate) fn oversized_unsplit_para_table_at_anchor(
+ }
+ 
+ fn oversized_unsplit_para_table_shape(table: &Table, table_height: f64, body_height: f64) -> bool {
++    unsplit_para_table_shape(table)
++        && table_height.is_finite()
++        && body_height.is_finite()
++        && body_height > 0.0
++        && table_height > body_height + 0.01
++}
++
++/// 위 두 판정이 공유하는 형상: 쪽 경계에서 나누지 않음(`NONE`), 문단 기준 자리차지, 세로
++/// 오프셋 0의 위쪽 정렬. 한글 2024 대조(12-16, 두 단·세 단): 이런 표가 단에 들어가도 지금 단의
++/// 남은 자리에 들지 않으면, 제한을 켠 표는 다음 단 맨 위(마지막 단이면 다음 쪽 첫 단)로 가고
++/// 빈 앵커 줄과 뒤 글은 지금 단에 계속 채운 뒤 표 아래에서 잇는다. 제한을 끈 표는 앵커 자리에
++/// 서서 본문 아래로 넘치고 뒤 글은 다음 단 맨 위에서 잇는다. 호출자가 단 수와 남은 자리를 본다.
++pub(crate) fn unsplit_para_table_shape(table: &Table) -> bool {
+     table.page_break == TablePageBreak::None
+         && is_para_topbottom_float(&table.common)
+         && table.common.vert_align == VertAlign::Top
+         && signed_hwpunit(table.common.vertical_offset) == 0
+         && table.row_count > 0
+-        && table_height.is_finite()
+-        && body_height.is_finite()
+-        && body_height > 0.0
+-        && table_height > body_height + 0.01
+ }
+ 
+ pub(crate) fn column_rowbreak_fragment_opens_outer_top(
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -2022,6 +2022,41 @@ fn is_synthetic_line_seg(ls: &LineSeg) -> bool {
+     ls.tag & 0x80000000 != 0
+ }
+ 
++/// 다단의 지금 단에서 바로 앞 문단(`para_idx - 1`)의 저장 줄 끝(줄 간격 포함)을, 배치가 단의
++/// 첫 항목 줄 위치를 기준으로 쌓는 것과 같게 단 흐름 좌표로 준다(한글 2024 대조 12-16, 앵커 자리에
++/// 두는 나누지 않음 표). 앞 문단이 지금 단의 마지막 항목이 아니거나, 저장 줄이 없거나, 값이 흐름
++/// 높이와 맞지 않으면(흐름 높이보다 작거나 두 배를 넘음) 고르지 않는다.
++fn multicolumn_stored_flow_end(
++    st: &TypesetState,
++    paragraphs: &[Paragraph],
++    para_idx: usize,
++    dpi: f64,
++) -> Option<f64> {
++    let previous = para_idx.checked_sub(1)?;
++    let base = match st.current_items.first()? {
++        PageItem::FullParagraph { para_index } => paragraphs.get(*para_index)?.line_segs.first()?,
++        PageItem::PartialParagraph { para_index, start_line, .. } => {
++            paragraphs.get(*para_index)?.line_segs.get(*start_line)?
++        }
++        _ => return None,
++    };
++    let last_is_previous = match st.current_items.last()? {
++        PageItem::FullParagraph { para_index } => *para_index == previous,
++        PageItem::PartialParagraph { para_index, end_line, .. } => {
++            *para_index == previous
++                && paragraphs.get(previous).is_some_and(|p| *end_line >= p.line_segs.len())
++        }
++        _ => false,
++    };
++    let end = paragraphs.get(previous)?.line_segs.last()?;
++    if !last_is_previous || is_synthetic_line_seg(base) || is_synthetic_line_seg(end) {
++        return None;
++    }
++    let bottom = end.vertical_pos + end.line_height + end.line_spacing - base.vertical_pos;
++    let y = st.current_start_height + hwpunit_to_px(bottom, dpi);
++    (y >= st.current_height - 0.5 && y <= st.current_height * 2.0 + 1.0).then_some(y)
++}
++
+ /// [#6409] HWPX 가 글자처럼 취급 표를 쪽높이급 **한 줄**로 저장했으면, leftover
+ /// 에 행 분할로 끼우지 않고 다음 쪽 상단에서 시작한다.
+ ///
+@@ -5507,12 +5542,43 @@ impl TypesetEngine {
+         self.tac_flow_query().uses_tac_table_flow(table)
+     }
+ 
++    /// 다단에서 나누지 않음 자리차지 표(`unsplit_para_table_shape`)가 단 높이에는 들지만 지금 단의
++    /// 남은 자리(표와 바깥 위·아래 여백)에 들지 않는지(한글 2024 대조 12-16). 단 맨 위이거나 이미
++    /// 넘겨 둔 표가 있으면 고르지 않는다.
++    fn unsplit_table_misses_column_rest(
++        &self,
++        st: &TypesetState,
++        table: &crate::model::table::Table,
++        ft: &FormattedTable,
++    ) -> bool {
++        if st.col_count < 2
++            || st.current_items.is_empty()
++            || !st.deferred_next_column_tables.is_empty()
++            || !st.deferred_next_page_stored_frames.is_empty()
++            || !crate::renderer::float_placement::unsplit_para_table_shape(table)
++        {
++            return false;
++        }
++        let height = ft.effective_height;
++        if !height.is_finite() || height > st.base_available_height() + 0.01 {
++            return false;
++        }
++        let margins = hwpunit_to_px(
++            i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom),
++            self.dpi,
++        );
++        st.current_height + height + margins > st.available_height() + 0.5
++    }
++
+     /// 한글 2024 대조(12-14, `oversized_unsplit_para_table`): 본문보다 큰 `NONE` 자리차지 표를
+     /// 나누지 않고 다음 쪽 맨 위로 넘긴다. 빈 앵커 줄은 지금 쪽에서 한 줄을 차지하고 뒤 문단은
+     /// 지금 쪽에 계속 채운다. 넘긴 표는 다음 쪽의 첫 항목이 되어 그 쪽 흐름을 표 하단까지
+     /// 소비하므로(본문 밖), 뒤 글은 그다음 쪽에서 잇는다. 글이 있는 앵커는 표 앞 글이든 표 뒤
+-    /// 글이든 빈 앵커 줄 자리에 보인다(12-14 "lead", 12-15 "trail"과 앞뒤 글). 다단에서는 한글이
+-    /// 표를 다음 단 맨 위로 넘기는데(12-15, 두 단) 아직 기존 경로에 둔다. 표 칸의
++    /// 글이든 빈 앵커 줄 자리에 보인다(12-14 "lead", 12-15 "trail"과 앞뒤 글). 다단에서는 다음
++    /// 쪽이 아니라 다음 단 맨 위(마지막 단이면 다음 쪽 첫 단)로 넘기고, 뒤 글은 지금 단을 채운 뒤
++    /// 표가 차지한 단을 건너 그다음 단에서 잇는다(12-15 두 단, 12-16 두 단 마지막 단·세 단). 단에
++    /// 들어가는 표도 지금 단의 남은 자리에 들지 않으면 같이 넘기고, 그 단에서는 뒤 글이 표 아래에서
++    /// 잇는다(12-16, `unsplit_table_misses_column_rest`). 표 칸의
+     /// 각주는 표를 넘긴 쪽이 아니라 앵커 줄이 있는 쪽 아래에 놓인다(12-15): 이 함수가 돌아간 뒤
+     /// 호출자가 지금 쪽에 각주를 등록하므로 그대로 맞는다. 같은 문단의 다른 개체(작은 표가
+     /// 앵커 자리에 남고 큰 표만 넘어가는 것을 12-15에 쟀다)는 아직 기존 경로에 둔다.
+@@ -5532,19 +5598,26 @@ impl TypesetEngine {
+         let other_objects = para.controls.iter().enumerate().any(|(index, control)| {
+             index != ctrl_idx && !matches!(control, Control::SectionDef(_) | Control::ColumnDef(_))
+         });
+-        if st.col_count != 1
+-            || other_objects
++        // 다단에서는 단에 들어가는 표도 지금 단의 남은 자리에 들지 않으면 다음 단 맨 위로 넘긴다
++        // (한글 2024 대조 12-16, 두 단 30행 표: 앵커 줄과 뒤 글은 첫 단을 채우고 둘째 단의 표 아래에서
++        // 잇는다).
++        let moves_to_next_column = table.common.flow_with_text
++            && self.unsplit_table_misses_column_rest(st, table, ft);
++        if other_objects
+             || st.pre_emitted_host_paras.contains(&para_idx)
+-            || !crate::renderer::float_placement::oversized_unsplit_para_table(
+-                table,
+-                ft.effective_height,
+-                st.base_available_height(),
+-            )
++            || !(moves_to_next_column
++                || crate::renderer::float_placement::oversized_unsplit_para_table(
++                    table,
++                    ft.effective_height,
++                    st.base_available_height(),
++                ))
+         {
+             return false;
+         }
+-        // 이미 넘겨 둔 표가 있으면 그 표의 쪽을 먼저 연다. 두 표가 한 쪽 맨 위에 겹치지 않는다.
+-        if !st.deferred_next_page_stored_frames.is_empty() {
++        // 이미 넘겨 둔 표가 있으면 그 표의 쪽(단)을 먼저 연다. 두 표가 한 쪽 맨 위에 겹치지 않는다.
++        if !st.deferred_next_page_stored_frames.is_empty()
++            || !st.deferred_next_column_tables.is_empty()
++        {
+             st.advance_column_or_new_page();
+         }
+         let col_w = st
+@@ -5560,6 +5633,10 @@ impl TypesetEngine {
+             let host_fit = host_fmt.height_for_fit.min(host_h);
+             if !st.current_items.is_empty() && st.current_height + host_fit > st.available_height()
+             {
++                // 단에 들어가는 표는 앵커 줄과 함께 다음 단에서 보통 흐름으로 놓는다(재지 않음).
++                if moves_to_next_column {
++                    return false;
++                }
+                 st.advance_column_or_new_page();
+             }
+             st.append_item(PageItem::PartialParagraph {
+@@ -5573,7 +5650,7 @@ impl TypesetEngine {
+         let top = hwpunit_to_px(i32::from(table.outer_margin_top), self.dpi);
+         let bottom =
+             top + ft.effective_height + hwpunit_to_px(i32::from(table.outer_margin_bottom), self.dpi);
+-        st.defer_stored_frame(DeferredStoredFrameControl {
++        let deferred = DeferredStoredFrameControl {
+             kind: DeferredStoredFrameKind::Table,
+             para_index: para_idx,
+             control_index: ctrl_idx,
+@@ -5586,7 +5663,13 @@ impl TypesetEngine {
+                 table_top: top,
+                 occupied_bottom: bottom,
+             },
+-        });
++        };
++        // 다단에서는 다음 쪽이 아니라 다음 단 맨 위로 넘긴다(마지막 단이면 다음 쪽 첫 단).
++        if st.col_count > 1 {
++            st.defer_table_to_next_column(deferred);
++        } else {
++            st.defer_stored_frame(deferred);
++        }
+         true
+     }
+ 
+@@ -5596,8 +5679,9 @@ impl TypesetEngine {
+     /// 줄은 다음 쪽에 줄을 남기지 않고, 표 앞에 글이 있는 앵커는 그 글 줄을 다음 쪽 맨 위에 두며,
+     /// 뒤 문단은 그 아래에서 보통 흐름으로 잇는다. 앵커의 첫 줄도 지금 쪽에 들지 않으면 (재지
+     /// 않음) 보통 줄처럼 다음 쪽에서 시작한다. 표 뒤 글과 앞뒤 글도 표 앞 글처럼 한 줄로 다음 쪽
+-    /// 맨 위에 간다(12-15). 다단(한글은 뒤 글을 다음 단 맨 위에서 잇는다, 12-15)과 같은 문단의
+-    /// 다른 개체는 기존 경로에 둔다.
++    /// 맨 위에 간다(12-15). 다단에서는 뒤 문단이 다음 단 맨 위에서 잇는다(12-15 두 단, 12-16 두
++    /// 단 마지막 단·세 단). 단에 들어가는 표도 빈 앵커에서 지금 단의 남은 자리에 들지 않으면 같다
++    /// (12-16). 같은 문단의 다른 개체는 기존 경로에 둔다.
+ 
+     #[allow(clippy::too_many_arguments)]
+     fn keep_oversized_unsplit_table_at_anchor(
+@@ -5606,6 +5690,7 @@ impl TypesetEngine {
+         para_idx: usize,
+         ctrl_idx: usize,
+         para: &Paragraph,
++        paragraphs: &[Paragraph],
+         table: &crate::model::table::Table,
+         ft: &FormattedTable,
+         composed: Option<&ComposedParagraph>,
+@@ -5618,20 +5703,28 @@ impl TypesetEngine {
+         // 표 칸의 각주는 표가 선 쪽 아래(표 위에 겹쳐)에 놓인다(12-15, 빈 앵커). 호출자가 이 함수
+         // 뒤에 지금 쪽에 각주를 등록하므로, 이 함수 안에서 쪽을 넘기는 글 있는 앵커는 (각주와
+         // 함께는 재지 않음) 기존 경로에 둔다.
+-        if st.col_count != 1
+-            || other_objects
++        // 다단에서는 단에 들어가는 표도 지금 단의 남은 자리에 들지 않으면 앵커 자리에 서서 본문
++        // 아래로 넘치고 뒤 글은 다음 단 맨 위에서 잇는다(한글 2024 대조 12-16, 두 단 30행 표, 빈
++        // 앵커). 글 있는 앵커는 재지 않았다.
++        let overflows_column = !table.common.flow_with_text
++            && !has_text
++            && self.unsplit_table_misses_column_rest(st, table, ft);
++        if other_objects
+             || (has_text && !ft.table_footnotes.is_empty())
+             || st.pre_emitted_host_paras.contains(&para_idx)
+-            || !crate::renderer::float_placement::oversized_unsplit_para_table_at_anchor(
+-                table,
+-                ft.effective_height,
+-                st.base_available_height(),
+-            )
++            || !(overflows_column
++                || crate::renderer::float_placement::oversized_unsplit_para_table_at_anchor(
++                    table,
++                    ft.effective_height,
++                    st.base_available_height(),
++                ))
+         {
+             return false;
+         }
+-        // 다음 쪽으로 넘겨 둔 표가 있으면 그 표의 쪽을 먼저 연다.
+-        if !st.deferred_next_page_stored_frames.is_empty() {
++        // 다음 쪽(단)으로 넘겨 둔 표가 있으면 그 표의 쪽(단)을 먼저 연다.
++        if !st.deferred_next_page_stored_frames.is_empty()
++            || !st.deferred_next_column_tables.is_empty()
++        {
+             st.advance_column_or_new_page();
+         }
+         let col_w = st
+@@ -5646,11 +5739,23 @@ impl TypesetEngine {
+             let first = host_fmt.line_advances_sum(0..1);
+             let first_fit = host_fmt.height_for_fit.min(first);
+             if st.current_height + first_fit > st.available_height() {
++                // 단에 들어가는 표는 다음 단에서 보통 흐름으로 놓는다(재지 않음).
++                if overflows_column {
++                    return false;
++                }
+                 st.advance_column_or_new_page();
+             }
+         }
+         // 앵커 줄이 흐름 항목에 없으므로, 표 자리는 지금 흐름 높이에서 바깥 위 여백 아래로 준다.
+-        let anchor_y = st.current_height;
++        // 다단에서는 단의 흐름 높이가 글줄의 마지막 줄 간격을 세지 않고(`flow_advance_height`)
++        // 배치가 글을 저장 줄 위치로 쌓으므로, 앞 문단의 저장 줄 끝을 단의 첫 줄 위치에서 잰 자리를
++        // 쓴다(한글 2024 대조 12-16: 표는 앞 글 바로 아래에 선다).
++        let anchor_y = if st.col_count > 1 {
++            multicolumn_stored_flow_end(st, paragraphs, para_idx, self.dpi)
++                .unwrap_or(st.current_height)
++        } else {
++            st.current_height
++        };
+         let top = anchor_y + hwpunit_to_px(i32::from(table.outer_margin_top), self.dpi);
+         let bottom =
+             top + ft.effective_height + hwpunit_to_px(i32::from(table.outer_margin_bottom), self.dpi);
+diff --git a/src/renderer/typeset/controls/flow_table.rs b/src/renderer/typeset/controls/flow_table.rs
+--- a/src/renderer/typeset/controls/flow_table.rs
++++ b/src/renderer/typeset/controls/flow_table.rs
+@@ -254,7 +254,7 @@ pub(in crate::renderer::typeset) fn place(
+     ) {
+         // 본문보다 큰 나누지 않는 표는 한글 2024처럼 통째로 다음 쪽으로 넘겼다(12-14).
+     } else if engine.keep_oversized_unsplit_table_at_anchor(
+-        st, para_idx, ctrl_idx, para, table, &ft, composed, styles,
++        st, para_idx, ctrl_idx, para, paragraphs_all, table, &ft, composed, styles,
+     ) {
+         // 쪽 영역 안으로 제한을 끈 큰 표는 한글 2024처럼 앵커 자리에 통째로 두었다(12-14).
+     } else if engine.try_typeset_empty_para_float_table(
+diff --git a/src/renderer/typeset/paragraph/flow.rs b/src/renderer/typeset/paragraph/flow.rs
+--- a/src/renderer/typeset/paragraph/flow.rs
++++ b/src/renderer/typeset/paragraph/flow.rs
+@@ -78,7 +78,7 @@ pub(in crate::renderer::typeset) fn place(
+                     section:st.section_index,page:st.pages.last().map_or(0,|p|p.page_index),column:st.current_column,rect:*rect,
+                     body_width:st.layout.body_area.width,flow:st.current_height,available:st.available_height(),items:&st.current_items,
+                     ordinary:st.pending_body_wide_top_reserve==0.0&&st.pending_overlay_continuations.is_empty()
+-                        &&st.deferred_next_page_stored_frames.is_empty()&&st.deferred_next_page_square_pictures.is_empty()
++                        &&st.deferred_next_page_stored_frames.is_empty()&&st.deferred_next_column_tables.is_empty()&&st.deferred_next_page_square_pictures.is_empty()
+                         &&st.deferred_table_controls.is_empty()&&st.page_start_stored_frames.is_empty()&&st.page_start_square_pictures.is_empty()
+                         &&st.fragment_queued_table_footnotes.is_empty()&&!st.reset_vpos_after_queued_table_footnote_page
+                         &&!st.deferred_hwpx_note_body&&st.behind_pending_absorbs.is_empty()
+diff --git a/src/renderer/typeset/section.rs b/src/renderer/typeset/section.rs
+--- a/src/renderer/typeset/section.rs
++++ b/src/renderer/typeset/section.rs
+@@ -453,6 +453,11 @@ impl TypesetEngine {
+         {
+             st.force_new_page();
+         }
++        // 다단에서 다음 단으로 넘긴 큰 표도 뒤 글이 지금 단에 다 들어가면 다음 단을 열어 둔다
++        // (한글 2024 대조 12-15: 뒤 글이 첫 단을 다 채우지 않아도 표는 둘째 단 맨 위에 선다).
++        if !st.deferred_next_column_tables.is_empty() {
++            st.advance_column_or_new_page();
++        }
+ 
+         // [미주 배치 — Hancom EndnoteEndOfSection/EndnoteEndOfDocument]
+         let issue2424_endnote_started = issue2424_ts_enabled.then(std::time::Instant::now);
+diff --git a/src/renderer/typeset/section/stored_reset.rs b/src/renderer/typeset/section/stored_reset.rs
+--- a/src/renderer/typeset/section/stored_reset.rs
++++ b/src/renderer/typeset/section/stored_reset.rs
+@@ -36,6 +36,8 @@ impl TypesetEngine {
+         // vpos-reset trigger 시 wrap_around 강제 종료 + advance_column_or_new_page.
+         // 본문보다 큰 나누지 않는 표를 다음 쪽으로 넘긴 동안에는 뒤 글이 지금 쪽에 계속
+         // 채워진다(한글 2024 대조 12-14). 표를 나눠 그렸던 때의 저장 되감김은 이 흐름을 끊지 않는다.
++        // 다단에서 다음 단으로 넘긴 표(`deferred_next_column_tables`, 12-16)는 여기서 세지 않는다:
++        // 한글이 저장한 뒤 글의 단 되감김이 표가 설 단을 연다.
+         let oversized_unsplit_table_pending =
+             st.deferred_next_page_stored_frames.iter().any(|frame| {
+                 matches!(frame.kind, crate::renderer::typeset::DeferredStoredFrameKind::Table)
+diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
+--- a/src/renderer/typeset/state/commands.rs
++++ b/src/renderer/typeset/state/commands.rs
+@@ -80,6 +80,13 @@ impl TypesetState {
+     ) {
+         self.data.deferred_next_page_stored_frames.push(picture);
+     }
++    /// 다단에서 단보다 큰 나누지 않음 표를 다음 단 맨 위로 넘긴다(한글 2024 대조 12-15·12-16).
++    pub(in crate::renderer::typeset) fn defer_table_to_next_column(
++        &mut self,
++        table: crate::renderer::typeset::DeferredStoredFrameControl,
++    ) {
++        self.data.deferred_next_column_tables.push(table);
++    }
+     pub(in crate::renderer::typeset) fn mark_pre_emitted_host(&mut self, index: usize) {
+         self.data.pre_emitted_host_paras.insert(index);
+     }
+@@ -367,6 +374,10 @@ impl TypesetState {
+         self.data.current_zone_y_offset = height;
+     }
+     pub(in crate::renderer::typeset) fn restart_zone_columns(&mut self) {
++        // 다음 단으로 넘긴 큰 표가 남은 채 새 존이 시작되면(재지 않음) 한 단처럼 다음 쪽 맨 위로
++        // 넘겨 표를 잃지 않는다.
++        let pending = std::mem::take(&mut self.data.deferred_next_column_tables);
++        self.data.deferred_next_page_stored_frames.extend(pending);
+         self.data.current_column = 0;
+         self.data.current_height = 0.0;
+         self.data.on_first_multicolumn_page = true;
+diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/data.rs
+--- a/src/renderer/typeset/state/data.rs
++++ b/src/renderer/typeset/state/data.rs
+@@ -155,6 +155,11 @@ pub(in crate::renderer::typeset) struct StateView {
+     /// 현재 호스트를 남기고 다음 쪽의 저장 상단 프레임만 이월한다.
+     pub(in crate::renderer::typeset) deferred_next_page_stored_frames:
+         Vec<crate::renderer::typeset::DeferredStoredFrameControl>,
++    /// 다단에서 단보다 큰 나누지 않음 표(쪽 영역 안으로 제한)를 다음 단 맨 위로 넘긴 큐(한글
++    /// 2024 대조 12-15·12-16). 다음 단(마지막 단이면 다음 쪽 첫 단)을 열 때 그 단의 첫 항목이 되어
++    /// 단을 혼자 차지한다.
++    pub(in crate::renderer::typeset) deferred_next_column_tables:
++        Vec<crate::renderer::typeset::DeferredStoredFrameControl>,
+     /// 저장 그림 상단 예약은 흐름에 반영하고 그림 항목은 단 확정 시 앞에 붙인다.
+     pub(in crate::renderer::typeset) page_start_stored_frames:
+         Vec<crate::renderer::typeset::DeferredStoredFrameControl>,
+diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
+--- a/src/renderer/typeset/state/transition.rs
++++ b/src/renderer/typeset/state/transition.rs
+@@ -69,6 +69,7 @@ impl TypesetState {
+                 deferred_next_page_square_pictures: Vec::new(),
+                 page_start_square_pictures: Vec::new(),
+                 deferred_next_page_stored_frames: Vec::new(),
++                deferred_next_column_tables: Vec::new(),
+                 page_start_stored_frames: Vec::new(),
+                 fragment_queued_table_footnotes: std::collections::HashSet::new(),
+                 reset_vpos_after_queued_table_footnote_page: false,
+@@ -537,12 +538,31 @@ impl TypesetState {
+             self.data.hangul2024_reclaimed = 0.0;
+             self.data.column_had_compact_endnote_rewind = false;
+             self.reset_vpos_cursor();
++            self.place_deferred_next_column_tables();
+         } else {
+             self.push_new_page();
+ 
+         }
+     }
+ 
++    /// 다음 단으로 넘긴 큰 나누지 않음 표(12-15·12-16)를 지금 연 단의 첫 항목으로 둔다. 표는
++    /// 단 맨 위(바깥 위 여백 아래)에 서서 본문 아래로 넘치고, 흐름을 표 아래끝까지 써서 뒤 글은
++    /// 그다음 단(마지막 단이면 다음 쪽)에서 잇는다.
++    fn place_deferred_next_column_tables(&mut self) {
++        for deferred in std::mem::take(&mut self.data.deferred_next_column_tables) {
++            self.data.current_height =
++                self.data.current_height.max(deferred.placement.occupied_bottom);
++            self.data.paragraph_float_placements.insert(
++                (deferred.para_index, deferred.control_index),
++                deferred.placement,
++            );
++            self.data.current_items.push(PageItem::Table {
++                para_index: deferred.para_index,
++                control_index: deferred.control_index,
++            });
++        }
++    }
++
+     /// 강제 새 페이지
+     pub(in crate::renderer::typeset) fn force_new_page(&mut self) {
+         self.flush_column();
+@@ -607,6 +627,8 @@ impl TypesetState {
+             }
+             self.data.page_start_stored_frames.push(deferred);
+         }
++        // 마지막 단에서 다음 단으로 넘긴 큰 표는 다음 쪽 첫 단을 차지한다.
++        self.place_deferred_next_column_tables();
+         // Task #321: 새 페이지에서는 body-wide top reserve 초기화
+         self.data.pending_body_wide_top_reserve = 0.0;
+         // [#4568] 앞 쪽에서 잘린 overlay 표의 잔여 행을 이 쪽 최상단에 이어 그린다.

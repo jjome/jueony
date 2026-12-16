@@ -5325,6 +5325,45 @@ mod tests {
         }
     }
 
+    /// 나누지 않음 tables in two and three columns (Hangul 2024, 12-15 and 12-16): with 쪽 영역 안으로
+    /// 제한 on, a table taller than a column, or one that misses the rest of its column, moves to
+    /// the top of the next column (the first column of the next page from the last column) and the
+    /// text after it fills the anchor's column first; with it off the table stands at its anchor
+    /// and the text after it starts the next column. Hangul's saved files show so in Jueony, also
+    /// after a save: `pages` gives, per page, the table's column (or none) and the column of the
+    /// named line.
+    #[test]
+    fn unsplit_tables_in_columns_lay_out_like_hangul() {
+        let fixtures: [(&[u8], usize, &[Option<usize>], &str, usize, usize); 6] = [
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-2col.hwpx"), 2, &[Some(1), None], "after 35", 1, 0),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-3col.hwpx"), 3, &[Some(1)], "after 35", 0, 2),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-2col-last.hwpx"), 2, &[None, Some(0)], "after 35", 1, 1),
+            (include_bytes!("../../tests/fixtures/long-table-unsplit-flow0-2col.hwpx"), 2, &[Some(0), None], "end", 0, 1),
+            (include_bytes!("../../tests/fixtures/table-unsplit-30rows-2col.hwpx"), 2, &[Some(1), None], "after 10", 0, 1),
+            (include_bytes!("../../tests/fixtures/table-unsplit-30rows-flow0-2col.hwpx"), 2, &[Some(0), None], "end", 0, 1),
+        ];
+        for (bytes, count, tables, line, line_page, line_column) in fixtures {
+            let mut editor = crate::open();
+            let opened = editor.open_document(bytes).unwrap();
+            let total = editor.page_layout(opened, 0..1).unwrap().total_pages;
+            let layout = editor.page_layout(opened, 0..total).unwrap();
+            assert_eq!(layout.pages.len(), tables.len(), "{line}");
+            let column_of = |width: f64, x: f64| {
+                let (left, right) = (113.0, width - 113.0);
+                (((x + 1.0 - left) / ((right - left) / count as f64)).floor().max(0.0) as usize).min(count - 1)
+            };
+            for (page, table) in layout.pages.iter().zip(tables) {
+                assert_eq!(page.tables.first().map(|rect| column_of(page.size.width, rect.x)), *table, "{line}");
+            }
+            let page = &layout.pages[line_page];
+            let run = page.text.iter().find(|run| run.text.trim() == line).unwrap_or_else(|| panic!("{line}"));
+            assert_eq!(column_of(page.size.width, run.bounds.x), line_column, "{line}");
+            let bytes = editor.encode_document(opened, crate::DocumentFormat::Hwpx).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.page_layout(reopened, 0..total).unwrap().pages, layout.pages, "{line}");
+        }
+    }
+
     /// 그림 글머리표: the page paints the bullet's stored picture as an owner-less picture (a
     /// paragraph head, never selected), in both of Hangul's files; check and plain bullets add none.
     #[test]

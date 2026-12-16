@@ -1454,8 +1454,10 @@ pub enum ModifyData {
     /// 6 책갈피), the 참조 내용 (0 쪽 번호, 1 번호 — a 책갈피's name, 2 내용, 3 위/아래; a 각주
     /// writes its 위/아래 as 2), the target (a 책갈피's name, or `#` and the instance ID of the
     /// 표, 그림, 수식, 각주, 미주 or 개요 문단, as [`CrossReferenceTarget::target`] names it) and the
-    /// text the reference shows. 고치기 can change it to any kind, content and target.
-    CrossReference { kind: u8, content: u8, target: String, shown: String },
+    /// text the reference shows. 고치기 can change it to any kind, content and target. `link` is
+    /// 하이퍼링크로 연결: Hangul 2024 (12-17) writes it as `1` in the command's fourth part and as
+    /// HWPX `RefHyperLink`, and Ctrl+클릭 on such a reference goes to its target.
+    CrossReference { kind: u8, content: u8, target: String, shown: String, link: bool },
     /// 책갈피 이름 바꾸기 for a 책갈피 or a 블록 책갈피: its name, and the names of the document's
     /// other bookmarks, which the new name may not take (Hangul 2024, 12-15: "같은 이름의 책갈피가
     /// 이미 등록되어 있습니다."). `others` is read only.
@@ -3177,19 +3179,37 @@ impl Document {
 
     /// 상호 참조's 넣기: a reference to `target` (one of [`Document::cross_reference_targets`])
     /// showing `content` as `shown`, written as Hangul 2024 writes it, at `at`. A target with
-    /// no ID yet gets the one it was listed with in the same edit. Returns the caret after it.
+    /// no ID yet gets the one it was listed with in the same edit. `link`: 하이퍼링크로 연결.
+    /// Returns the caret after it.
     pub fn insert_cross_reference(
-        &mut self, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
+        &mut self, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<TextPosition, EditDocumentError> {
-        self.inner.insert_cross_reference(at, kind, content, target, shown)
+        self.inner.insert_cross_reference(at, kind, content, target, shown, link)
     }
 
     /// 상호 참조's 넣기 with the caret at `byte` of a body table's cell or a 글상자 paragraph, as
     /// in the body (Hangul 2024 puts references there too). Returns the caret byte after it.
     pub fn insert_story_cross_reference(
-        &mut self, paragraph: StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+        &mut self, paragraph: StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<usize, EditDocumentError> {
-        self.inner.insert_story_cross_reference(paragraph, byte, kind, content, target, shown)
+        self.inner.insert_story_cross_reference(paragraph, byte, kind, content, target, shown, link)
+    }
+
+    /// The 하이퍼링크로 연결 상호 참조 whose text holds byte `at` of a body paragraph: the bytes it
+    /// spans and where its target stands in the body (a target in a table cell, 글상자, caption
+    /// or note stands where that control does). The place is None when the target is gone.
+    pub fn linked_cross_reference_at(&self, at: TextPosition) -> Option<(Range<usize>, Option<TextPosition>)> {
+        self.inner.linked_cross_reference_at(at)
+    }
+
+    /// Ctrl+클릭 at page point (`x`, `y`) of page `page_index`: the 하이퍼링크로 연결 상호 참조
+    /// there (where it starts) and where its target stands, as
+    /// [`Document::linked_cross_reference_at`]. A paragraph holding a reference takes no click
+    /// caret, so the point is read from the layout alone.
+    pub fn linked_cross_reference_at_point(&self, page_index: u32, x: f64, y: f64) -> Option<(TextPosition, Option<TextPosition>)> {
+        let at = self.inner.body_text_at_point(page_index, x, y)?;
+        let (bytes, place) = self.inner.linked_cross_reference_at(at)?;
+        Some((TextPosition { paragraph: at.paragraph, byte: bytes.start }, place))
     }
 
     /// The 차례 표식 right after the caret `at` inside its paragraph (not at its start, where the

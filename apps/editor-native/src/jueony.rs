@@ -2060,19 +2060,20 @@ impl Jueony {
 
     /// 상호 참조's 넣기: a reference to `target` of `kind` showing `content` (Hangul's codes) as
     /// `shown`, at `at`, as one undo step; the caret follows it.
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_cross_reference(
-        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str,
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<EditReceipt, DocumentError> {
-        self.host.insert_cross_reference(version, at, kind, content, target, shown)
+        self.host.insert_cross_reference(version, at, kind, content, target, shown, link)
     }
 
     /// 상호 참조's 넣기 at `byte` of a table cell's or 글상자's paragraph, as one undo step.
     /// Gives the caret byte right after it.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_story_cross_reference(
-        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str,
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool,
     ) -> Result<(DocumentVersion, usize), DocumentError> {
-        self.host.insert_story_cross_reference(version, paragraph, byte, kind, content, target, shown)
+        self.host.insert_story_cross_reference(version, paragraph, byte, kind, content, target, shown, link)
     }
 
     /// The 차례 표식 right after the body caret inside its paragraph (`true`: 제목 차례 표시).
@@ -2108,6 +2109,14 @@ impl Jueony {
     /// Where a link of 대상 종류 `target_type` to `mark` (after the `?`) leads in this document.
     pub fn link_place_position(&self, version: DocumentVersion, target_type: u32, mark: &str) -> Result<Option<TextPosition>, DocumentError> {
         self.host.link_place_position(version, target_type, mark)
+    }
+
+    /// Ctrl+클릭 at page point (`x`, `y`) of `page_index`: the 하이퍼링크로 연결 상호 참조 there (where it
+    /// starts) and where its target stands in the body (None when the target is gone).
+    pub fn linked_cross_reference_at_point(
+        &self, version: DocumentVersion, page_index: u32, x: f64, y: f64,
+    ) -> Result<Option<(TextPosition, Option<TextPosition>)>, DocumentError> {
+        self.host.linked_cross_reference_at_point(version, page_index, x, y)
     }
 
     /// As [`Self::insert_hyperlink`], with 환경 설정's 하이퍼링크 글자 모양, as one undo step.

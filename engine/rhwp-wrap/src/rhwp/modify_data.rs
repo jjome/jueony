@@ -53,7 +53,7 @@ fn valid(data: &ModifyData) -> bool {
         ModifyData::Field { field, .. } => !matches!(field, FieldInput::ClickHere { .. }) && valid_field_input(field),
         ModifyData::MailMerge { name } => valid_merge_command(name),
         ModifyData::DateText { text } => !text.is_empty() && plain(text, 256),
-        ModifyData::CrossReference { kind, content, target, shown } => super::cross_reference::valid(*kind, *content, target, shown),
+        ModifyData::CrossReference { kind, content, target, shown, .. } => super::cross_reference::valid(*kind, *content, target, shown),
         // Hangul keeps the name as typed, spaces included; 확인 is off while it is empty (12-15).
         ModifyData::Bookmark { name, others } => !name.trim().is_empty() && plain(name, MAX_BOOKMARK_NAME) && !others.contains(name),
     }
@@ -189,6 +189,12 @@ pub(super) fn parse_reference(command: &str) -> Option<(String, u8, u8)> {
     Some((target, kind, content))
 }
 
+/// Whether a reference's command `?대상;종류;내용;연결;열기;` asks for 하이퍼링크로 연결: Hangul
+/// 2024 writes `1` there when it is on (12-17).
+pub(super) fn reference_linked(command: &str) -> bool {
+    command.split(';').nth(3) == Some("1")
+}
+
 /// The text a field shows: what lies between its two marks.
 pub(super) fn field_text(paragraph: &Paragraph, control: usize) -> Option<String> {
     let range = paragraph.field_ranges.iter().find(|range| range.control_idx == control)?;
@@ -255,11 +261,27 @@ fn rewrite_field(field: &mut Field, data: &ModifyData) -> Result<(), EditDocumen
             field.command = name.clone();
             field.parameters = parameters;
         }
-        ModifyData::CrossReference { kind, content, target, .. } => {
-            // What follows the content in Hangul's command stays.
-            let tail: Vec<&str> = field.command.split(';').skip(3).collect();
-            let tail = if tail.len() >= 2 { tail.join(";") } else { "0;0;".to_owned() };
+        ModifyData::CrossReference { kind, content, target, link, .. } => {
+            // What follows the content in Hangul's command stays, but for 하이퍼링크로 연결 (its
+            // first part).
+            let mut tail: Vec<&str> = field.command.split(';').skip(3).collect();
+            if tail.len() < 2 {
+                tail = vec!["0", "0", ""];
+            }
+            let was_linked = tail[0] == "1";
+            tail[0] = if *link { "1" } else { "0" };
+            let tail = tail.join(";");
             field.command = super::cross_reference::command(*kind, *content, target, &tail);
+            if was_linked != *link {
+                for item in &mut field.parameters.items {
+                    if let Parameter::Boolean { name: Some(name), value, lexical } = item {
+                        if name == "RefHyperLink" {
+                            *value = *link;
+                            *lexical = Some(link.to_string());
+                        }
+                    }
+                }
+            }
             let values = super::cross_reference::named_values(*kind, *content, target, &field.command);
             // HWP keeps the command alone; HWPX's parameters name the same.
             if !field.parameters.items.is_empty() {
@@ -326,7 +348,7 @@ fn read(core: &DocumentCore, target: BodyParagraph, control: usize) -> Option<Mo
         }
         Control::Field(field) if field.field_type == FieldType::CrossRef => {
             let (target, kind, content) = parse_reference(&field.command)?;
-            ModifyData::CrossReference { kind, content, target, shown: field_text(paragraph, control)? }
+            ModifyData::CrossReference { kind, content, target, shown: field_text(paragraph, control)?, link: reference_linked(&field.command) }
         }
         Control::Field(field) => ModifyData::Field {
             field: field_input(field, field_text(paragraph, control)?)?,
@@ -888,7 +910,7 @@ mod tests {
             let (kind, reference) = target(&document, 4, "참조 ".len());
             assert_eq!(kind, ModifyKind::CrossReference, "{label}");
             assert_eq!(document.modify_data(body(4), reference),
-                Some(ModifyData::CrossReference { kind: 6, content: 0, target: "갈피1".into(), shown: "1".into() }), "{label}");
+                Some(ModifyData::CrossReference { kind: 6, content: 0, target: "갈피1".into(), shown: "1".into(), link: false }), "{label}");
             let (kind, merge) = target(&document, 5, "머지 ".len());
             assert_eq!(kind, ModifyKind::MailMerge, "{label}");
             let Some(ModifyData::MailMerge { name }) = document.modify_data(body(5), merge) else { panic!("{label}") };
@@ -918,7 +940,7 @@ mod tests {
                 }, "날짜 2026. 12. 14. 끝"),
                 (1, summary, ModifyData::Field { field: FieldInput::Summary { command: "$author".into(), shown: String::new() }, editable: true }, "요약  끝"),
                 (2, path, ModifyData::Field { field: FieldInput::Path { command: "$P$F".into(), shown: r"C:\문서\가.hwpx".into() }, editable: false }, r"경로 C:\문서\가.hwpx 끝"),
-                (4, reference, ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into() }, "참조 갈피1 끝"),
+                (4, reference, ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into(), link: false }, "참조 갈피1 끝"),
                 (5, merge, ModifyData::MailMerge { name: "성명".into() }, "머지 {{성명}} 끝"),
             ];
             for (paragraph, control, data, text) in &wanted {
@@ -1041,7 +1063,7 @@ mod tests {
             (0, "날짜 ", ModifyData::DateText { text: "2026. 12. 14.".into() }, "날짜 2026. 12. 14. 끝", 1),
             (1, "요약 ", ModifyData::Field { field: FieldInput::Summary { command: "$author".into(), shown: "지은이".into() }, editable: true }, "요약 지은이 끝", 0),
             (2, "경로 ", ModifyData::Field { field: FieldInput::Path { command: "$P$F".into(), shown: r"C:\문서\가.hwp".into() }, editable: false }, r"경로 C:\문서\가.hwp 끝", 0),
-            (4, "참조 ", ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into() }, "참조 갈피1 끝", 0),
+            (4, "참조 ", ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into(), link: false }, "참조 갈피1 끝", 0),
             (5, "머지 ", ModifyData::MailMerge { name: "성명".into() }, "머지 {{성명}} 끝", 0),
         ];
         for (paragraph, lead, data, text, gone) in cases {
@@ -1212,9 +1234,9 @@ mod tests {
             (1, summary, ModifyData::Field { field: FieldInput::UserInfo { command: "$UserName".into(), shown: String::new() }, editable: true }),
             (1, summary, ModifyData::Field { field: FieldInput::Summary { command: "title".into(), shown: String::new() }, editable: true }),
             (1, summary, ModifyData::DateText { text: "글".into() }),
-            (4, reference, ModifyData::CrossReference { kind: 5, content: 0, target: "갈피1".into(), shown: "1".into() }),
-            (4, reference, ModifyData::CrossReference { kind: 6, content: 2, target: "갈피1".into(), shown: "1".into() }),
-            (4, reference, ModifyData::CrossReference { kind: 6, content: 0, target: "갈;피".into(), shown: "1".into() }),
+            (4, reference, ModifyData::CrossReference { kind: 5, content: 0, target: "갈피1".into(), shown: "1".into(), link: false }),
+            (4, reference, ModifyData::CrossReference { kind: 6, content: 2, target: "갈피1".into(), shown: "1".into(), link: false }),
+            (4, reference, ModifyData::CrossReference { kind: 6, content: 0, target: "갈;피".into(), shown: "1".into(), link: false }),
             (5, merge, ModifyData::MailMerge { name: "{이름}".into() }),
         ] {
             assert!(document.set_modify_data(body(paragraph), control, &data).is_err(), "{data:?}");

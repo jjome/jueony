@@ -1467,10 +1467,11 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
-    /// 상호 참조's 넣기: a reference to `target` of `kind` showing `content` as `shown` at `at`;
-    /// returns the caret after it.
+    /// 상호 참조's 넣기: a reference to `target` of `kind` showing `content` as `shown` at `at`,
+    /// with 하이퍼링크로 연결 when `link`; returns the caret after it.
+    #[allow(clippy::too_many_arguments)]
     fn insert_cross_reference(
-        &self, _document: &mut Self::Document, _at: TextPosition, _kind: u8, _content: u8, _target: &str, _shown: &str,
+        &self, _document: &mut Self::Document, _at: TextPosition, _kind: u8, _content: u8, _target: &str, _shown: &str, _link: bool,
     ) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -1479,9 +1480,17 @@ pub(crate) trait DocumentEngine {
     #[allow(clippy::too_many_arguments)]
     fn insert_story_cross_reference(
         &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _byte: usize, _kind: u8, _content: u8, _target: &str,
-        _shown: &str,
+        _shown: &str, _link: bool,
     ) -> Result<usize, DocumentError> {
         Err(DocumentError::Unsupported)
+    }
+
+    /// Ctrl+클릭 at page point (`x`, `y`): the 하이퍼링크로 연결 상호 참조 there (where it starts)
+    /// and where its target stands in the body (None when the target is gone).
+    fn linked_cross_reference_at_point(
+        &self, _document: &Self::Document, _page_index: u32, _x: f64, _y: f64,
+    ) -> Option<(TextPosition, Option<TextPosition>)> {
+        None
     }
 
     /// The 차례 표식 right after the body caret `at` inside its paragraph (`true` for 제목 차례 표시).

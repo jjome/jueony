@@ -1321,6 +1321,174 @@ mod tests {
         }
     }
 
+    // Hangul 2024 (12-17, private COM instance): the same A4 sections in three (and two) columns
+    // with a footnote of 60 or 100 one-line paragraphs after line 36, two ten-line notes after
+    // lines 36 and 73, and a ten-line note in the middle of a wrapped paragraph. Page images by
+    // CreatePageImage at 96 dpi. A continued note that does not fit the next column fills it (55
+    // note lines, no body text) and goes on under the column after it; 54 lines leave room for
+    // one body line. 오른쪽 단 아래 fills the right column with the note met in column 1 and
+    // continues it under page 2's right column.
+    const LONG_EACH_60: Pages = &[
+        (&[(1, 36), (37, 37), (38, 78)], &[(113.4, 911.0, 168.8, 6), (312.0, 161.0, 168.8, 54)]),
+        (&[(79, 119), (120, 150)], &[]),
+    ];
+    const LONG_RIGHT_60: Pages = &[
+        (&[(1, 41), (42, 82)], &[(510.6, 146.0, 168.8, 55)]),
+        (&[(83, 123), (124, 150)], &[(510.6, 927.0, 168.8, 5)]),
+    ];
+    const LONG_EACH_100: Pages = &[
+        (&[(1, 36), (37, 48)], &[(113.4, 911.0, 168.8, 6), (312.0, 146.0, 168.8, 55), (510.6, 396.0, 168.8, 39)]),
+        (&[(49, 89), (90, 130), (131, 150)], &[]),
+    ];
+    const LONG_RIGHT_100: Pages = &[
+        (&[(1, 41), (42, 82)], &[(510.6, 146.0, 168.8, 55)]),
+        (&[(83, 123), (124, 150)], &[(510.6, 302.0, 168.8, 45)]),
+    ];
+    const LONG_TWO_EACH_60: Pages = &[
+        (&[(1, 36), (37, 37)], &[(113.4, 911.0, 189.0, 6), (411.6, 161.0, 189.0, 54)]),
+        (&[(38, 78), (79, 110)], &[]),
+    ];
+    const LONG_TWO_RIGHT_60: Pages = &[
+        (&[(1, 41)], &[(411.6, 146.0, 189.0, 55)]),
+        (&[(42, 82), (83, 110)], &[(411.6, 927.0, 189.0, 5)]),
+    ];
+    const LONG_TWO_EACH_100: Pages = &[
+        (&[(1, 36)], &[(113.4, 911.0, 189.0, 6), (411.6, 146.0, 189.0, 55)]),
+        (&[(37, 48), (49, 89)], &[(113.4, 396.0, 189.0, 39)]),
+        (&[(90, 110)], &[]),
+    ];
+    /// Two notes split on one page: the rest of note 1 (4 lines) and the first line of note 2
+    /// under column 2, the other 9 lines of note 2 under column 3.
+    const TWO_SPLITS_EACH: Pages = &[
+        (&[(1, 36), (37, 73), (74, 107)], &[(113.4, 911.0, 168.8, 6), (312.0, 927.0, 168.8, 5), (510.6, 865.0, 168.8, 9)]),
+        (&[(108, 148), (149, 150)], &[]),
+    ];
+    /// `Line 30` goes on with 60 words (twelve lines in a column) and carries the note after
+    /// word 25 (its fifth line) or 40 (its eighth): column 1 ends with that line and the rest of
+    /// the paragraph starts column 2, as if the line were a one-line paragraph.
+    const MIDDLE_LINE_EACH: Pages = &[
+        (&[(1, 29), (31, 63), (64, 104)], &[(113.4, 865.0, 168.8, 9), (312.0, 990.0, 168.8, 1)]),
+        (&[(105, 145), (146, 150)], &[]),
+    ];
+    const LATER_LINE_EACH: Pages = &[
+        (&[(1, 29), (31, 63), (64, 104)], &[(113.4, 927.0, 168.8, 5), (312.0, 927.0, 168.8, 5)]),
+        (&[(105, 145), (146, 150)], &[]),
+    ];
+    const MIDDLE_LINE_RIGHT: Pages = &[
+        (&[(1, 29), (31, 71), (72, 104)], &[(510.6, 849.0, 168.8, 10)]),
+        (&[(105, 145), (146, 150)], &[]),
+    ];
+
+    /// Hangul's own files of those notes continued past a whole column are drawn as Hangul draws
+    /// them: their note lines restart at 0 twice (100 lines), the right column's note is stored
+    /// whole after column 1, and the columns full of notes hold no body line.
+    #[test]
+    fn hanguls_longer_footnotes_in_columns_continue_like_hangul() {
+        let files: [(&[u8], &str, u8, Pages); 6] = [
+            (include_bytes!("../../tests/fixtures/hangul-note-split-columns-60-each.hwpx"), "three columns, each, 60 lines", 0, LONG_EACH_60),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-columns-60-right.hwpx"), "three columns, right, 60 lines", 2, LONG_RIGHT_60),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-columns-100-each.hwpx"), "three columns, each, 100 lines", 0, LONG_EACH_100),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-columns-100-right.hwpx"), "three columns, right, 100 lines", 2, LONG_RIGHT_100),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-two-columns-60-right.hwpx"), "two columns, right, 60 lines", 2, LONG_TWO_RIGHT_60),
+            (include_bytes!("../../tests/fixtures/hangul-note-split-two-columns-100-each.hwpx"), "two columns, each, 100 lines", 0, LONG_TWO_EACH_100),
+        ];
+        for (bytes, what, placement, pages) in files {
+            let document = open_document(bytes).unwrap();
+            assert_eq!(document.note_shape(0, false).unwrap().placement, placement, "{what}");
+            assert_column_pages(&document, pages, &format!("Hangul's {what}"), 2.0);
+        }
+    }
+
+    /// Long footnotes in several columns that Hangul 2024 continued past a whole column, split
+    /// twice on one page or anchored in the middle of a wrapped paragraph: Jueony-made documents
+    /// (no stored line positions) draw the pages Hangul draws, the first column's body lines
+    /// counted too (34 and 37 lines with the wrapped paragraph).
+    #[test]
+    fn longer_footnotes_in_columns_made_in_jueony_continue_like_hangul() {
+        let cases: [(&str, u8, u8, usize, Vec<(usize, usize)>, Vec<(usize, usize, usize)>, Pages); 11] = [
+            ("three columns, each, 60 lines", 3, 0, 150, vec![(36, 60)], vec![], LONG_EACH_60),
+            ("three columns, right, 60 lines", 3, 2, 150, vec![(36, 60)], vec![], LONG_RIGHT_60),
+            ("three columns, each, 100 lines", 3, 0, 150, vec![(36, 100)], vec![], LONG_EACH_100),
+            ("three columns, right, 100 lines", 3, 2, 150, vec![(36, 100)], vec![], LONG_RIGHT_100),
+            ("two columns, each, 60 lines", 2, 0, 110, vec![(36, 60)], vec![], LONG_TWO_EACH_60),
+            ("two columns, right, 60 lines", 2, 2, 110, vec![(36, 60)], vec![], LONG_TWO_RIGHT_60),
+            ("two columns, each, 100 lines", 2, 0, 110, vec![(36, 100)], vec![], LONG_TWO_EACH_100),
+            ("three columns, each, notes after lines 36 and 73", 3, 0, 150, vec![(36, 10), (73, 10)], vec![], TWO_SPLITS_EACH),
+            ("three columns, each, a note on the fifth line of a paragraph", 3, 0, 150, vec![(30, 10)], vec![(30, 60, 25)], MIDDLE_LINE_EACH),
+            ("three columns, each, a note on the eighth line of a paragraph", 3, 0, 150, vec![(30, 10)], vec![(30, 60, 40)], LATER_LINE_EACH),
+            ("three columns, right, a note on the fifth line of a paragraph", 3, 2, 150, vec![(30, 10)], vec![(30, 60, 25)], MIDDLE_LINE_RIGHT),
+        ];
+        for (what, columns, placement, last, notes, wraps, pages) in cases {
+            let mut document = columns_with_wrapped_notes(columns, last, &notes, &wraps);
+            if placement != 0 {
+                let mut shape = document.note_shape(0, false).unwrap();
+                shape.placement = placement;
+                document.set_note_shape(None, false, &shape).unwrap();
+            }
+            assert_column_pages(&document, pages, &format!("Jueony's {what}"), 2.0);
+            if !wraps.is_empty() && placement == 0 {
+                let first = column_line_counts(&document)[0][0];
+                assert_eq!(first, if wraps[0].2 == 25 { 34 } else { 37 }, "Jueony's {what}: column 1 lines");
+            }
+        }
+    }
+
+    /// A Jueony-made section like `columns_with_long_notes` whose listed lines go on with
+    /// `words` words `w1` .. and carry their note after word `at` (or at the paragraph end).
+    fn columns_with_wrapped_notes(columns: u8, last: usize, notes: &[(usize, usize)], wraps: &[(usize, usize, usize)]) -> crate::Document {
+        let mut document = lines_with_notes(columns, last, &[]);
+        let core = &mut document.inner.core;
+        for &(line, words, _) in wraps {
+            let tail: String = (1..=words).map(|k| format!(" w{k}")).collect();
+            core.insert_text_native(0, line - 1, format!("Line {line}").chars().count(), &tail).unwrap();
+        }
+        for &(line, count) in notes {
+            let mut at = format!("Line {line}").chars().count();
+            if let Some(&(_, words, after)) = wraps.iter().find(|wrap| wrap.0 == line) {
+                at += (1..=after.min(words)).map(|k| format!(" w{k}").chars().count()).sum::<usize>();
+            }
+            let made: serde_json::Value = serde_json::from_str(&core.insert_footnote_native(0, line - 1, at).unwrap()).unwrap();
+            let control = usize::try_from(made["controlIdx"].as_u64().unwrap()).unwrap();
+            let paragraphs: Vec<String> = (1..=count).map(|k| format!("Note {line}-{k}")).collect();
+            for (index, paragraph) in paragraphs.iter().enumerate() {
+                let start = if index == 0 { 2 } else { 0 };
+                if index > 0 {
+                    let previous = paragraphs[index - 1].chars().count() + if index == 1 { 2 } else { 0 };
+                    core.split_paragraph_in_footnote_native(0, line - 1, control, index - 1, previous, None).unwrap();
+                }
+                core.insert_text_in_footnote_native(0, line - 1, control, index, start, paragraph).unwrap();
+            }
+        }
+        document
+    }
+
+    /// Per page, per column (left to right): how many text lines the column draws.
+    fn column_line_counts(document: &crate::Document) -> Vec<Vec<usize>> {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        fn count(node: &RenderNode) -> usize {
+            if let RenderNodeType::TextLine(_) = &node.node_type {
+                return 1;
+            }
+            node.children.iter().map(count).sum()
+        }
+        fn columns(node: &RenderNode, out: &mut Vec<(f64, usize)>) {
+            if let RenderNodeType::Column(_) = &node.node_type {
+                out.push((node.bbox.x, count(node)));
+                return;
+            }
+            for child in &node.children {
+                columns(child, out);
+            }
+        }
+        (0..document.inner.core.page_count()).map(|page| {
+            let tree = document.inner.core.build_page_render_tree(page).unwrap();
+            let mut found = Vec::new();
+            columns(&tree.root, &mut found);
+            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            found.into_iter().map(|(_, lines)| lines).filter(|lines| *lines > 0).collect()
+        }).collect()
+    }
+
     #[test]
     #[ignore]
     fn probe_column_notes() {

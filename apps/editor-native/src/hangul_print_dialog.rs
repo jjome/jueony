@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::dialog_presets as presets;
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 use crate::n_up::NUpMode;
 use crate::print_dialog::{PrintDialogError, PrintSettings, installed_printers, printer_device_mode, printer_settings, set_copies};
@@ -54,7 +55,6 @@ const BASIC: u16 = 1410;
 const NUP: u16 = 1411;
 const NUP_COUNT: u16 = 1412;
 const REVERSE: u16 = 1413;
-const PRESET: u16 = 1414;
 const PAPER: u16 = 1415;
 const BASIC_KIND: u16 = 1416;
 const COLLATE: u16 = 1417;
@@ -156,7 +156,32 @@ static LAYOUT: Layout = Layout {
     ],
 };
 
-static CONTROLS: [Control; 111] = [
+/// 대화 상자 설정: the sets are saved under this dialog name.
+const PRESETS: &str = "print";
+/// What a set keeps: 인쇄 방식, 매수 and the other choices of 기본, all of 확장 and 워터마크 (the
+/// lines of 인쇄용 머리말/꼬리말 and the 그림 파일 are kept beside them, see `extra_values`). The
+/// printer and 인쇄 범위 belong to this computer and this document. Each radio comes before the
+/// controls it enables, and 가로 세로 같은 비율 유지 before 가로, which fills 세로.
+const KEPT: [presets::Kept; 53] = [
+    (BASIC, "method.basic"), (SPLIT, "method.split"), (NUP, "method.nup"), (BOOKLET, "method.booklet"),
+    (BASIC_KIND, "method.basic_kind"), (NUP_COUNT, "method.nup_count"), (SKIP_BLANK, "skip_blank"), (CHUNK, "chunk"),
+    (REVERSE, "reverse"), (SAVING, "saving"), (TO_FILE, "to_file"), (COPIES, "copies"), (COLLATE, "collate"), (PAPER, "paper"),
+    (SAME_RATIO, "scale.same_ratio"), (ACROSS, "scale.across"), (DOWN, "scale.down"),
+    (HEADER_ON, "header"), (FOOTER_ON, "footer"),
+    (1446, "drawings"), (1447, "pictures"), (1448, "forms"), (1449, "field_guides"), (1450, "highlights"),
+    (1451, "proofs"), (1452, "memos"), (1453, "memo_text"), (FRAME, "paper_frame"), (BINDER, "binder"), (PARITY, "parity"),
+    (WATERMARK_NONE, "watermark.none"), (PICTURE_ON, "watermark.picture"), (TEXT_ON, "watermark.text"),
+    (PICTURE_FILL, "picture.fill"), (1534, "picture.effect.none"), (1535, "picture.effect.grey"), (1536, "picture.effect.mono"),
+    (1537, "picture.effect.original"), (1510, "picture.brightness"), (1512, "picture.contrast"), (1514, "picture.transparency"),
+    (1515, "picture.washed"),
+    (1473, "text"), (1518, "text.font"), (1520, "text.size"), (1522, "text.colour"), (1524, "text.angle"), (1525, "text.washed"),
+    (1527, "text.transparency"),
+    (1529, "position.paper"), (1530, "position.page"), (1532, "placement.behind"), (1533, "placement.in_front"),
+];
+
+static CONTROLS: [Control; 112] = {
+    let [settings_label, settings_combo, settings_button] = hd::settings_row(729, 498);
+    [
     c(PRINT, Kind::DefaultButton, [504, 12, 82, 28], "인쇄(&D)"),
     c(CANCEL, Kind::Button, [504, 47, 82, 28], "취소"),
     c(PREVIEW, Kind::Button, [504, 95, 82, 28], "미리 보기(&V)"),
@@ -266,9 +291,12 @@ static CONTROLS: [Control; 111] = [
     c(1531, Kind::Section, [266, 509, 210, 16], "배치"),
     c(1532, Kind::Radio, [276, 531, 90, 20], "글 뒤로"),
     c(1533, Kind::Radio, [276, 555, 90, 20], "글 앞으로"),
-    c(0, Kind::Label, [16, 733, 80, 20], "대화 상자 설정"),
-    off(PRESET, Kind::Combo, [95, 729, 345, 23], ""),
-];
+    // Hangul 2024's row (12-08): the list at 94, 729 (346 x 24) and 구성 at 446, 729 (46 x 24).
+    settings_label,
+    settings_combo,
+    settings_button,
+    ]
+};
 
 /// Shows 인쇄. `current` is the zero-based page the editor shows.
 pub(crate) fn hangul_print(owner: HWND, page_count: u32, current: u32, section: Option<Range<u32>>) -> Result<Option<PrintChoice>, PrintDialogError> {
@@ -449,7 +477,7 @@ fn show_tab(window: HWND, tab: usize) {
         let id = unsafe { GetDlgCtrlID(control) } as u16;
         let mut buffer = [0_u16; 16];
         let length = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
-        let shared = matches!(id, PRINT | CANCEL | PREVIEW | PRESET)
+        let shared = matches!(id, PRINT | CANCEL | PREVIEW | presets::COMBO | presets::CONFIGURE)
             || String::from_utf16_lossy(&buffer[..length]) == "대화 상자 설정";
         if !shared {
             let page = match id {
@@ -494,7 +522,7 @@ fn initialize(window: HWND, state: &State) {
     let _ = unsafe { CheckRadioButton(window, i32::from(BASIC), i32::from(NUP), i32::from(BASIC)) };
     hd::fill_combo(window, BASIC_KIND, &["자동 인쇄", "공급 용지에 맞추어"], 0);
     hd::fill_combo(window, NUP_COUNT, &["2쪽씩", "4쪽씩"], 0);
-    hd::fill_combo(window, PRESET, &["사용자 지정"], 0);
+    presets::attach(window, PRESETS);
     set_text(window, COPIES, "1");
     let _ = unsafe { CheckDlgButton(window, i32::from(COLLATE), BST_CHECKED) };
     match state.selected.get() {
@@ -588,6 +616,63 @@ fn enable_watermark(window: HWND) {
     for id in [1529_u16, 1530, 1532, 1533] {
         enable(window, id, picture || text);
     }
+}
+
+/// Greys what the chosen 인쇄 방식, 가로 세로 같은 비율 유지 and 워터마크 leave unused.
+fn enable_dependants(window: HWND) {
+    enable(window, NUP_COUNT, checked(window, NUP));
+    enable(window, BASIC_KIND, checked(window, BASIC));
+    enable(window, DOWN, !checked(window, SAME_RATIO));
+    enable_watermark(window);
+}
+
+/// 효과 없음, 회색조, 흑백 and 원래 그림에서 show pressed while chosen.
+fn effect_pressed(state: &State) -> impl Fn(u16) -> bool + '_ {
+    move |id| (PICTURE_EFFECTS..PICTURE_EFFECTS + 4).contains(&id) && state.effect.get() == (id - PICTURE_EFFECTS) as u8
+}
+
+const SIDES: [&str; 3] = ["left", "centre", "right"];
+
+/// What a set keeps beside its controls: the 인쇄용 머리말/꼬리말 lines and the 그림 파일.
+fn extra_values(header: &[String; 3], footer: &[String; 3], picture: &str) -> presets::Values {
+    let mut values = presets::Values::new();
+    for (part, lines) in [("header", header), ("footer", footer)] {
+        for (side, line) in SIDES.iter().zip(lines) {
+            presets::put(&mut values, &format!("{part}.{side}"), line);
+        }
+    }
+    if !picture.is_empty() {
+        presets::put(&mut values, "picture.file", picture);
+    }
+    values
+}
+
+/// A set's 머리말 or 꼬리말 lines; `None` unless it has all three.
+fn saved_lines(values: &presets::Values, part: &str) -> Option<[String; 3]> {
+    let line = |side: &str| presets::value(values, &format!("{part}.{side}")).map(str::to_owned);
+    Some([line(SIDES[0])?, line(SIDES[1])?, line(SIDES[2])?])
+}
+
+/// The dialog's values for 구성's 추가하기.
+fn capture_values(window: HWND, state: &State) -> presets::Values {
+    let mut values = presets::capture(window, &KEPT, &effect_pressed(state));
+    values.extend(extra_values(&state.header.borrow(), &state.footer.borrow(), &get_text(window, PICTURE_PATH)));
+    values
+}
+
+/// Fills the dialog with a chosen set, as a person would set each control.
+fn restore_values(window: HWND, state: &State, values: &presets::Values) {
+    presets::restore(window, values, &KEPT, &effect_pressed(state));
+    for (part, cell, list) in [("header", &state.header, HEADER_LIST), ("footer", &state.footer, FOOTER_LIST)] {
+        if let Some(lines) = saved_lines(values, part) {
+            show_lines(window, list, &lines);
+            *cell.borrow_mut() = lines;
+        }
+    }
+    if let Some(path) = presets::value(values, "picture.file") {
+        set_text(window, PICTURE_PATH, path);
+    }
+    enable_dependants(window);
 }
 
 fn number(window: HWND, id: u16, range: std::ops::RangeInclusive<i32>) -> Option<i32> {
@@ -845,6 +930,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 (CANCEL, 0) => {
                     let _ = unsafe { EndDialog(window, CANCEL as isize) };
                 }
+                // 대화 상자 설정: a chosen set fills the dialog; 구성 saves what it shows.
+                (presets::COMBO, 1) => {
+                    if let Some(values) = presets::chosen(window, PRESETS) {
+                        restore_values(window, state, &values);
+                    }
+                }
+                (presets::CONFIGURE, 0) => presets::configure(window, PRESETS, &capture_values(window, state)),
                 (PRINT, 0) => accept(window, state),
                 (PREVIEW, 0) => {
                     *state.result.borrow_mut() = Some(Ok(PrintChoice::Preview));
@@ -958,6 +1050,49 @@ mod tests {
         for invalid in ["", "1,,2", "1,11", "0", "a,1"] {
             assert_eq!(parse_list(invalid, 10, false), None, "{invalid}");
         }
+    }
+
+    /// Hangul 2024's 인쇄 (12-08 accessibility dump): 대화 상자 설정 list at 94, 729 and 구성 at
+    /// 446, 729 (46 x 24) in client units, below the tabs' frame.
+    #[test]
+    fn settings_row_sits_where_hanguls_does() {
+        let find = |id: u16| CONTROLS.iter().find(|control| control.id == id).unwrap();
+        assert_eq!(find(presets::CONFIGURE).rect, [446, 729, 46, 23]);
+        let list = find(presets::COMBO).rect;
+        assert_eq!((list[0], list[1], list[0] + list[2]), (95, 729, 438));
+        assert!(!CONTROLS.iter().any(|control| control.id == 1414), "the old greyed list is gone");
+    }
+
+    #[test]
+    fn settings_keep_the_print_choices_in_the_order_a_person_sets_them() {
+        crate::dialog_presets::tests::assert_kept(&KEPT, &CONTROLS);
+        let at = |id: u16| KEPT.iter().position(|(kept, _)| *kept == id).unwrap_or_else(|| panic!("{id} kept"));
+        for range in [ALL, CURRENT, TO_CURRENT, FROM_CURRENT, SOME, RANGE, SECTION, SELECTED, LINKED, USER_ORDER, BY_NUMBER, PICTURE_PATH] {
+            assert!(!KEPT.iter().any(|(id, _)| *id == range), "{range} belongs to the document or is kept beside the controls");
+        }
+        assert!(at(NUP) < at(NUP_COUNT) && at(BASIC) < at(BASIC_KIND), "the method enables its list");
+        assert!(at(SAME_RATIO) < at(ACROSS) && at(ACROSS) < at(DOWN), "같은 비율 fills 세로 from 가로");
+        for id in [PICTURE_FILL, 1534, 1510, 1515, 1529, 1532] {
+            assert!(at(PICTURE_ON) < at(id), "{id} is enabled by 그림 워터마크");
+        }
+        for id in [1473_u16, 1518, 1520, 1527, 1530, 1533] {
+            assert!(at(TEXT_ON) < at(id), "{id} is enabled by 글자 워터마크");
+        }
+    }
+
+    #[test]
+    fn header_footer_lines_and_the_picture_are_kept_beside_the_controls() {
+        let header = ["&f".to_owned(), String::new(), "&d".to_owned()];
+        let footer = [String::new(), "- &p -".to_owned(), "a\tb".to_owned()];
+        let values = extra_values(&header, &footer, "C:\\그림\\로고.png");
+        let saved = presets::parse(&presets::format(&[("print".to_owned(), presets::Preset { name: "보고서".into(), values })]));
+        let values = &saved[0].1.values;
+        assert_eq!(saved_lines(values, "header"), Some(header));
+        assert_eq!(saved_lines(values, "footer"), Some(footer));
+        assert_eq!(presets::value(values, "picture.file"), Some("C:\\그림\\로고.png"));
+        assert!(presets::value(&extra_values(&Default::default(), &Default::default(), ""), "picture.file").is_none());
+        let partial: presets::Values = vec![("header.left".into(), "x".into())];
+        assert_eq!(saved_lines(&partial, "header"), None, "a hand-edited set missing a side leaves the lines alone");
     }
 
     #[test]

@@ -12,7 +12,8 @@
 //! A cell keeps every character shape run of its text. 선 그리기 문자 makes the table of a
 //! Hangul 97 box drawn with ─│┌┐└┘├┤┬┴┼, one cell paragraph per text line of a box row, and
 //! leaves the box's other lines as empty paragraphs.
-use ::rhwp::document_core::DocumentCore;
+use ::rhwp::document_core::{DocumentCore, TableColumnWidths, TableCreationOptions};
+use ::rhwp::model::page::ColumnDirection;
 use ::rhwp::model::paragraph::{CharShapeRef, Paragraph};
 use ::rhwp::model::shape::{HorzRelTo, ObjectNumberingType};
 use ::rhwp::model::table::Table;
@@ -25,6 +26,8 @@ use crate::{AppliedEdit, BodyParagraph, CellParagraph, CellTextRange, EditDocume
 
 /// The most columns a table has (the engine's 표 만들기 bound).
 const MAX_COLUMNS: usize = 256;
+/// A new table's left and right outer margins (283 each), in HWPUNIT.
+const OUTER_MARGINS: u32 = 283 * 2;
 
 /// One cell paragraph's text with its character shape runs (character index in the text, shape).
 struct CellText {
@@ -122,27 +125,69 @@ impl EngineDocument {
         Ok(())
     }
 
-    /// The checks every 문자열을 표로 makes of the document.
+    /// The checks every 문자열을 표로 makes of the document. Hangul 2024 (12-16) converted in any
+    /// section and page of a document and in a body of several columns.
     fn text_table_document_supported(&self, section: usize) -> bool {
         let document = self.core.document();
         let Some(body) = document.sections.get(section) else { return false };
-        self.core.page_count() == 1 && document.sections.len() == 1 && body.section_def.text_direction == 0
+        body.section_def.text_direction == 0
             && preservation::raw_section_can_rebuild(body, &preservation::copy_section_model(body))
             && preservation::doc_info_can_rebuild(document)
-            && !body.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
-                .any(|control| matches!(control, Control::ColumnDef(columns) if columns.column_count > 1))
+    }
+
+    /// The column widths of a 문자열을 표로 table at `at` in a body of several columns: Hangul 2024
+    /// (12-16) made the table of a 2-column body (gap 2268) as wide as its column less the table's
+    /// outer margins (20126 → 19560), its cells sharing that evenly, in either column. `None` in
+    /// one column, where 표 만들기's page-wide table is the one Hangul makes.
+    fn text_table_widths(&self, at: TextPosition, columns: u16) -> Result<Option<Vec<u32>>, EditDocumentError> {
+        use EditDocumentError::{InvalidTableSize, UnsupportedContent};
+        let section = &self.core.document().sections[at.paragraph.section];
+        let definition = section.paragraphs.iter().take(at.paragraph.paragraph + 1)
+            .flat_map(|paragraph| &paragraph.controls)
+            .filter_map(|control| match control { Control::ColumnDef(definition) => Some(definition), _ => None })
+            .last();
+        let Some(definition) = definition.filter(|definition| definition.column_count > 1) else { return Ok(None) };
+        let frames = self.column_widths_under(at.paragraph.section, definition).map_err(|_| UnsupportedContent)?;
+        let first = frames.first().ok_or(UnsupportedContent)?.0 .0;
+        let width = if frames.iter().all(|frame| frame.0 .0 == first) {
+            first
+        } else {
+            // Columns of their own widths: the one the block starts in (left to right only).
+            if definition.direction != ColumnDirection::LeftToRight {
+                return Err(UnsupportedContent);
+            }
+            let setup = self.section_page_setup(at.paragraph.section).map_err(|_| UnsupportedContent)?;
+            let x = self.caret_rect(at).map_err(|_| UnsupportedContent)?.x * 75.0;
+            let mut left = f64::from(setup.margins.left.0 + setup.margins.gutter.0);
+            let mut found = first;
+            for (width, gap) in &frames {
+                if x + 75.0 >= left {
+                    found = width.0;
+                }
+                left += f64::from(width.0 + gap.0);
+            }
+            found
+        };
+        let width = width.checked_sub(OUTER_MARGINS).filter(|width| width / u32::from(columns) > 0).ok_or(InvalidTableSize)?;
+        Ok(Some(vec![width / u32::from(columns); usize::from(columns)]))
     }
 
     /// Clears the whole paragraphs `rows` (holding `scalars` characters each) from `host` on,
-    /// makes a `row_count` × `column_count` table in `host` and gives it Hangul's 문자열을 표로
-    /// attributes and 바탕글 to its paragraph. With `join`, the rows are joined into the host
-    /// first; otherwise they stay as empty paragraphs. Returns the table's address.
+    /// makes a `row_count` × `column_count` table in `host` (of `widths`, or page wide) and gives
+    /// it Hangul's 문자열을 표로 attributes and 바탕글 to its paragraph. With `join`, the rows are
+    /// joined into the host first; otherwise they stay as empty paragraphs. Returns the table's
+    /// address.
     fn make_text_table(
         core: &mut DocumentCore, host: BodyParagraph, scalars: &[usize], join: bool, row_count: u16, column_count: u16,
+        widths: Option<&[u32]>,
     ) -> Result<TableAddress, EditDocumentError> {
+        // The host keeps its break (a section's first paragraph, a page break before it).
+        let broken = body_paragraph(core, host).ok_or(EditDocumentError::EditFailed)?.column_type;
         for (offset, count) in scalars.iter().enumerate() {
             let target = BodyParagraph { paragraph: host.paragraph + offset, ..host };
-            replace_body_scalars(core, target, 0..*count, "")?;
+            if *count > 0 {
+                replace_body_scalars(core, target, 0..*count, "")?;
+            }
             require_body_text(core, target, "")?;
         }
         if join {
@@ -151,7 +196,11 @@ impl EngineDocument {
             }
         }
         let paragraph_count = core.document().sections[host.section].paragraphs.len();
-        core.create_table_native(host.section, host.paragraph, 0, row_count, column_count)
+        let options = TableCreationOptions {
+            column_widths: widths.map(|widths| TableColumnWidths::Absolute(widths.to_vec())),
+            ..TableCreationOptions::default()
+        };
+        core.create_table_with_options_native(host.section, host.paragraph, 0, row_count, column_count, &options)
             .map_err(|_| EditDocumentError::EditFailed)?;
         let paragraph = body_paragraph(core, host).ok_or(EditDocumentError::EditFailed)?;
         let control = paragraph.controls.iter().position(|control| matches!(control, Control::Table(_)))
@@ -184,6 +233,7 @@ impl EngineDocument {
         core.merge_paragraph_native(host.section, host.paragraph + 1).map_err(|_| EditDocumentError::EditFailed)?;
         if let Some(paragraph) = core.document_mut().sections[host.section].paragraphs.get_mut(host.paragraph) {
             paragraph.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: normal_char }];
+            paragraph.column_type = broken;
         }
         Ok(table)
     }
@@ -213,10 +263,7 @@ impl EngineDocument {
         let prefix = start.byte > 0;
         let suffix = end.byte < last_source.text.len();
         if matches!(delimiter, TableDelimiter::LineDrawing) {
-            if prefix || suffix {
-                return Err(UnsupportedContent);
-            }
-            return self.convert_box_drawing(first, last);
+            return self.convert_box_drawing(start, end);
         }
         // Text before the block keeps the paragraph's objects; they must lie before the block.
         if !self.text_table_document_supported(first.section) || prefix && !only_definitions(first_source) {
@@ -244,6 +291,7 @@ impl EngineDocument {
             return Err(InvalidTableSize);
         }
         let (row_count, column_count) = (rows.len() as u16, column_count as u16);
+        let widths = self.text_table_widths(start, column_count)?;
         let paragraph_count = self.core.document().sections[first.section].paragraphs.len();
         self.atomic_edit(|core| {
             let section = first.section;
@@ -256,7 +304,7 @@ impl EngineDocument {
                 core.split_paragraph_native(section, first.paragraph, rows[0].from, None).map_err(|_| EditFailed)?;
             }
             let scalars: Vec<usize> = rows.iter().map(|row| row.scalars).collect();
-            let table = Self::make_text_table(core, host, &scalars, true, row_count, column_count)?;
+            let table = Self::make_text_table(core, host, &scalars, true, row_count, column_count, widths.as_deref())?;
             // 표 만들기 gives new cells 바탕글's shapes; 문자열을 표로 keeps each paragraph's own.
             for (row_index, row) in rows.iter().enumerate() {
                 for (column, cell) in row.cells.iter().enumerate() {
@@ -273,7 +321,7 @@ impl EngineDocument {
             if prefix {
                 core.merge_paragraph_native(section, host.paragraph).map_err(|_| EditFailed)?;
             }
-            if core.document().sections[section].paragraphs.len() != paragraph_count + 1 - rows.len() || core.page_count() != 1 {
+            if core.document().sections[section].paragraphs.len() != paragraph_count + 1 - rows.len() {
                 return Err(UnsupportedContent);
             }
             Ok(())
@@ -288,34 +336,81 @@ impl EngineDocument {
     /// other four lines as empty paragraphs with their own shapes. The text lines of one box row
     /// became the paragraphs of its cells, spaces kept, each with its line's style and shapes.
     /// It refused a box with merged cells.
-    fn convert_box_drawing(&mut self, first: BodyParagraph, last: BodyParagraph) -> Result<AppliedEdit, EditDocumentError> {
+    ///
+    /// The block may hold more than the box (12-16): Hangul converted the first whole box in it
+    /// and left the paragraphs after the box as they were, even those in the block ("앞", box,
+    /// "뒤" → table, empty lines, "뒤"; a second box after "중간" stayed text). The paragraphs before
+    /// the box lost their text, and the table went where the block starts: text before the block
+    /// stayed ("xy앞" from "앞" → "xy" and the table). From each later line up to the box's bottom
+    /// it deleted the characters lying at or right of the block's start (in x): with the block
+    /// starting after "xy" or in an indented 본문 line, each 5-character box line kept its first one
+    /// or two characters. A block without a whole box was refused.
+    fn convert_box_drawing(&mut self, start: TextPosition, end: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidTableSize, UnsupportedContent};
+        let (first, last) = (start.paragraph, end.paragraph);
         if !self.text_table_document_supported(first.section) {
             return Err(UnsupportedContent);
         }
-        let mut sources = Vec::new();
+        let mut lines = Vec::new();
         for paragraph in first.paragraph..=last.paragraph {
-            let source = editable_paragraph(&self.core, BodyParagraph { paragraph, ..first })?;
-            if !convertible(source, paragraph == first.paragraph) {
-                return Err(UnsupportedContent);
-            }
-            sources.push(source);
+            lines.push(editable_paragraph(&self.core, BodyParagraph { paragraph, ..first })?);
         }
-        let (rows, columns) = box_rows(&sources).ok_or(UnsupportedContent)?;
+        let top = lines.iter().position(|line| rule_junctions(&line.text, '┌', '┬', '┐').is_some()).ok_or(UnsupportedContent)?;
+        let bottom = top + lines[top..].iter().position(|line| rule_junctions(&line.text, '└', '┴', '┘').is_some())
+            .ok_or(UnsupportedContent)?;
+        // The box's own lines are whole in the block.
+        if top == 0 && start.byte > 0 || bottom == lines.len() - 1 && end.byte < lines[bottom].text.len() {
+            return Err(UnsupportedContent);
+        }
+        let prefix = start.byte > 0;
+        if prefix && !only_definitions(lines[0])
+            || lines[..=bottom].iter().enumerate().any(|(index, line)| !convertible(line, index == 0))
+        {
+            return Err(UnsupportedContent);
+        }
+        let (rows, columns) = box_rows(&lines[top..=bottom]).ok_or(UnsupportedContent)?;
         if columns > MAX_COLUMNS || rows.len() > usize::from(u16::MAX) {
             return Err(InvalidTableSize);
         }
-        let scalars: Vec<usize> = sources.iter().map(|source| source.text.chars().count()).collect();
+        // Where each later line up to the box's bottom loses its text: its first character at or
+        // right of the block's start.
+        let left = self.caret_rect(start).map_err(|_| UnsupportedContent)?.x - 0.01;
+        let mut cuts = Vec::new();
+        for (offset, line) in lines[1..=bottom].iter().enumerate() {
+            let paragraph = BodyParagraph { paragraph: first.paragraph + 1 + offset, ..first };
+            let count = line.text.chars().count();
+            let mut cut = count;
+            for (index, (byte, _)) in line.text.char_indices().enumerate() {
+                if self.caret_rect(TextPosition { paragraph, byte }).map_err(|_| UnsupportedContent)?.x >= left {
+                    cut = index;
+                    break;
+                }
+            }
+            cuts.push((cut, count));
+        }
+        let before = lines[0].text[..start.byte].chars().count();
+        let host_scalars = lines[0].text.chars().count() - before;
+        let widths = self.text_table_widths(start, columns as u16)?;
         let paragraph_count = self.core.document().sections[first.section].paragraphs.len();
         self.atomic_edit(|core| {
-            let table = Self::make_text_table(core, first, &scalars, false, rows.len() as u16, columns as u16)?;
+            let section = first.section;
+            for (offset, &(cut, count)) in cuts.iter().enumerate() {
+                if cut < count {
+                    replace_body_scalars(core, BodyParagraph { paragraph: first.paragraph + 1 + offset, ..first }, cut..count, "")?;
+                }
+            }
+            let host = BodyParagraph { paragraph: first.paragraph + usize::from(prefix), ..first };
+            if prefix {
+                core.split_paragraph_native(section, first.paragraph, before, None).map_err(|_| EditFailed)?;
+            }
+            let table = Self::make_text_table(core, host, &[host_scalars], false, rows.len() as u16, columns as u16, widths.as_deref())?;
             for (row_index, row) in rows.iter().enumerate() {
                 for column in 0..columns {
                     let index = row_index * columns + column;
                     for (line, cells) in row.iter().enumerate() {
                         if line > 0 {
                             let previous = row[line - 1][column].text.chars().count();
-                            core.split_paragraph_in_cell_native(first.section, first.paragraph, table.control, index, line - 1, previous, None)
+                            core.split_paragraph_in_cell_native(section, host.paragraph, table.control, index, line - 1, previous, None)
                                 .map_err(|_| EditFailed)?;
                         }
                         shape_cell_paragraph(cell_paragraph_mut(core, table, index, line).ok_or(EditFailed)?, &cells[column]);
@@ -324,12 +419,16 @@ impl EngineDocument {
                 }
             }
             fit_table_height(core, table)?;
-            if core.document().sections[first.section].paragraphs.len() != paragraph_count || core.page_count() != 1 {
+            // The text before the block holds the table.
+            if prefix {
+                core.merge_paragraph_native(section, host.paragraph).map_err(|_| EditFailed)?;
+            }
+            if core.document().sections[section].paragraphs.len() != paragraph_count {
                 return Err(UnsupportedContent);
             }
             Ok(())
         })?;
-        Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: Some(TextPosition { paragraph: first, byte: 0 }) })
+        Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: Some(start) })
     }
 }
 

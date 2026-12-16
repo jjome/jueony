@@ -3851,7 +3851,7 @@ impl Preview {
                 self.apply_edit(Ok(receipt));
                 self.show_notice("선택한 문자열을 표로 바꿨습니다.");
             }
-            Err(_) => self.show_notice("한 쪽 본문에서 개체와 필드가 없는 문자열을 선택하세요."),
+            Err(_) => self.show_notice("개체와 필드가 없는 본문 문자열을 선택하세요."),
         }
     }
 
@@ -3873,7 +3873,7 @@ impl Preview {
                 self.apply_edit(Ok(receipt));
                 self.show_notice("선택한 표를 문자열로 바꿨습니다.");
             }
-            Err(_) => self.show_notice("한 쪽에 있는 단순한 비병합 본문 표만 변환할 수 있습니다."),
+            Err(_) => self.show_notice("단순한 비병합 본문 표만 변환할 수 있습니다."),
         }
     }
 

@@ -351,6 +351,13 @@ impl EngineDocument {
         column_dimensions(definition, count, gap, self.column_body_width(index)?)
     }
 
+    /// Each column's width and the gap after it under `definition`, one of the section's column
+    /// definitions, in HWPUNIT.
+    pub(super) fn column_widths_under(&self, index: usize, definition: &ColumnDef) -> Result<Vec<(PageLength, PageLength)>, PageSetupError> {
+        let (count, gap) = read_any_direction(definition)?;
+        column_dimensions(definition, count, gap, self.column_body_width(index)?)
+    }
+
     /// Gives the section's two or more columns widths of their own (단 너비 동일하게 off): each
     /// column's width and the gap after it, in HWPUNIT, the last gap unused. They are kept as
     /// shares of the body width, as Hangul's HWP files keep them, so they always fill the body.

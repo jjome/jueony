@@ -8,8 +8,8 @@
 use ::rhwp::model::paragraph::CharShapeRef;
 
 use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild, resource_state};
-use super::table_rows::{complete_grid_on_one_page, simple_table_anchor, supports_simple_table};
-use super::{body_paragraph, body_table, require_body_text, ColumnBreakType, Control, EngineDocument};
+use super::table_rows::{simple_table_anchor, supports_simple_table};
+use super::{body_paragraph, body_table, require_body_text, ColumnBreakType, EngineDocument};
 use crate::{AppliedEdit, EditDocumentError, TableAddress, TableDelimiter, TextPosition};
 use ::rhwp::model::raw_provenance::{record_digest, section_model_digest};
 
@@ -55,22 +55,15 @@ impl EngineDocument {
         let document = self.core.document();
         let section = &document.sections[anchor.section];
         let owner = body_paragraph(&self.core, anchor).ok_or(InvalidRange)?;
-        if self.core.page_count() != 1 || document.sections.len() != 1 || section.section_def.text_direction != 0
+        if section.section_def.text_direction != 0
             || !simple_table_anchor(&self.core, address) || address.control + 1 != owner.controls.len()
             || owner.numbering_restart.is_some()
             || owner.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
-            || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
-                .any(|control| matches!(control, Control::ColumnDef(columns) if columns.column_count > 1))
             || !raw_section_can_rebuild(section, &copy_section_model(section))
             || table.row_count == 0 || table.col_count == 0
             || !supports_simple_table(table) || !table.common.description.is_empty() || !table.common.raw_extra.is_empty()
             || table.common.prevent_page_break != 0 || table.raw_table_record_extra.iter().any(|byte| *byte != 0)
         {
-            return Err(UnsupportedContent);
-        }
-        let coordinates: Vec<_> = (0..table.row_count)
-            .flat_map(|row| (0..table.col_count).map(move |column| (row, column))).collect();
-        if !complete_grid_on_one_page(&self.core, address, table.row_count, table.col_count, &coordinates)? {
             return Err(UnsupportedContent);
         }
         // Hangul (12-14) writes each row's cells one after another, a cell's later paragraphs as
@@ -151,7 +144,7 @@ impl EngineDocument {
             properties.caret_para_id = original_properties.caret_para_id;
             properties.caret_char_pos = original_properties.caret_char_pos;
             if document.sections[anchor.section].paragraphs.len() != paragraph_count + rows.len() - 1
-                || resource_state(document, &document.doc_info, &properties) != resources || core.page_count() != 1
+                || resource_state(document, &document.doc_info, &properties) != resources
             {
                 return Err(EditFailed);
             }

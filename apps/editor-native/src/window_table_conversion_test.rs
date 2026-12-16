@@ -218,7 +218,7 @@ fn assert_rejected(window: &Window, file: &std::path::Path, bytes: &[u8], second
     let before = state.preview.borrow().page_with_version().unwrap().0;
     script_text_to_table(0, "", "");
     command(window, MenuCommand::ConvertTabularText);
-    assert_eq!(state.preview.borrow().notice(), Some("한 쪽 본문에서 개체와 필드가 없는 문자열을 선택하세요."));
+    assert_eq!(state.preview.borrow().notice(), Some("개체와 필드가 없는 본문 문자열을 선택하세요."));
     command(window, MenuCommand::Undo);
     assert!(state.preview.borrow().is_current_version(before));
     assert_eq!(std::fs::read(file).unwrap(), bytes);

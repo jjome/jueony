@@ -842,6 +842,135 @@ fn a_char_overlap_goes_into_a_header_from_its_box() {
     assert!(preview.insert_char_overlap_in_story(story, at..at, "가 나", 1, -3, false).is_err());
 }
 
+/// 12-17: a 머리말 holding a 글자 겹치기 (Hangul saved 머리⑫뒤) opens in its box as its text with
+/// a mark where the overlap stands. Text typed around the mark goes around it, 고치기 from the box
+/// changes it and taking the mark out takes it away, each one undo step, and it stays through
+/// saving.
+#[test]
+fn a_header_holding_a_char_overlap_is_edited_in_its_box() {
+    use jueony_editor_native::{DocumentFormat, HeaderFooterKind, ModifyData, OVERLAP_MARK, StoryParagraph};
+    const HWP: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-char-overlap-story.hwp");
+    let mut preview = Preview::new().unwrap();
+    let version = preview.editor.open_document(HWP).unwrap();
+    preview.refresh_story_page(version);
+    let header = HeaderFooterKind::Header;
+    assert!(preview.header_footer_for_edit(header).is_err(), "the plain box refuses it");
+    let (version, address, original) = preview.overlap_header_footer_for_edit(header).unwrap();
+    assert_eq!(original, format!("머리{OVERLAP_MARK}뒤"));
+    let story = StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
+    let circle = ModifyData::CharOverlap { chars: "12".into(), shape: 1, size: -3, inside: false };
+    let edited = format!("새 머리{OVERLAP_MARK}X뒤");
+    assert!(preview.apply_overlap_header_footer_text(version, address, &original, &edited).unwrap());
+    assert_eq!(preview.story_overlaps(story), [("새 머리".len(), circle.clone())]);
+    let (version, _, shown) = preview.overlap_header_footer_for_edit(header).unwrap();
+    assert_eq!(shown, edited);
+    assert!(!preview.apply_overlap_header_footer_text(version, address, &shown, &shown).unwrap());
+    // A typed mark is refused and changes nothing.
+    assert!(preview.apply_overlap_header_footer_text(version, address, &shown, &format!("{OVERLAP_MARK}{shown}")).is_err());
+    assert_eq!(preview.version, version);
+    // 고치기 of the mark, from the box.
+    let at = "새 머리".len();
+    preview.change_char_overlap_in_story(story, at, Some(("가", 3, -3, false))).unwrap();
+    assert_eq!(preview.story_overlaps(story), [(at, ModifyData::CharOverlap { chars: "가".into(), shape: 3, size: -3, inside: false })]);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut reopened = Preview::new().unwrap();
+        let saved = reopened.editor.open_document(&preview.editor.encode_document(preview.version, format).unwrap()).unwrap();
+        reopened.refresh_story_page(saved);
+        assert_eq!(reopened.overlap_header_footer_for_edit(header).unwrap().2, edited, "{format:?}");
+    }
+    preview.restore_history(false);
+    assert_eq!(preview.story_overlaps(story), [(at, circle.clone())]);
+    // Taking the mark out takes it away; the header is a plain one again, and undo brings it back.
+    let (version, _, shown) = preview.overlap_header_footer_for_edit(header).unwrap();
+    assert!(preview.apply_overlap_header_footer_text(version, address, &shown, "새 머리X뒤").unwrap());
+    assert!(preview.story_overlaps(story).is_empty());
+    assert_eq!(preview.header_footer_for_edit(header).unwrap().unwrap().2, "새 머리X뒤");
+    preview.restore_history(false);
+    assert_eq!(preview.story_overlaps(story), [(at, circle)]);
+}
+
+/// 12-17: with a merged cell chosen (Jueony gives it no caret), 글자 겹치기 goes in at the end of
+/// its text as a control; 고치기 and Backspace take the one at its end, each one undo step.
+#[test]
+fn a_char_overlap_goes_into_a_chosen_merged_cell() {
+    use jueony_editor_native::{CellParagraph, DocumentFormat, ModifyData, StoryParagraph, TableSpanEdit};
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 3 }, None).unwrap();
+    let first = preview.cell_focus.expect("the caret is in the first cell").caret.paragraph;
+    for unit in "합친".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let version = preview.editor.edit_table_span(preview.version, first.table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
+    preview.refresh_story_page(version);
+    preview.cell_focus = None;
+    preview.merged_cell = Some((version, CellParagraph { paragraph: 0, ..first }));
+    let story = StoryParagraph::Cell(CellParagraph { paragraph: 0, ..first });
+    let end = "합친".len();
+    assert!(preview.merged_cell_char_overlap().is_none());
+    preview.insert_char_overlap("12", 1, -3, false).unwrap();
+    let circle = ModifyData::CharOverlap { chars: "12".into(), shape: 1, size: -3, inside: false };
+    assert_eq!(preview.story_overlaps(story), [(end, circle.clone())]);
+    assert_eq!(preview.selected_merged_cell(), Some(CellParagraph { paragraph: 0, ..first }), "the cell stays chosen");
+    assert_eq!(preview.merged_cell_char_overlap(), Some((story, end, circle.clone())));
+    preview.change_table_char_overlap(Some(("가", 3, -3, false))).unwrap();
+    let square = ModifyData::CharOverlap { chars: "가".into(), shape: 3, size: -3, inside: false };
+    assert_eq!(preview.story_overlaps(story), [(end, square.clone())]);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut reopened = jueony_editor_native::open();
+        let saved = reopened.open_document(&preview.editor.encode_document(preview.version, format).unwrap()).unwrap();
+        assert_eq!(reopened.story_char_overlaps(saved, story).unwrap(), [(end, square.clone())], "{format:?}");
+        assert_eq!(reopened.story_paragraph_text(saved, story).unwrap(), "합친", "{format:?}");
+    }
+    preview.change_table_char_overlap(None).unwrap();
+    assert!(preview.story_overlaps(story).is_empty());
+    assert_eq!(preview.editor.story_paragraph_text(preview.version, story).unwrap(), "합친");
+    preview.restore_history(false);
+    assert_eq!(preview.story_overlaps(story), [(end, square)]);
+}
+
+/// 12-17: in a cell of a table inside a table cell the overlap goes in at the caret as a control,
+/// typing goes on after it, and Backspace and 고치기 right after it take it.
+#[test]
+fn a_char_overlap_goes_into_a_nested_table_cell() {
+    use jueony_editor_native::{DocumentFormat, ModifyData};
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+    preview.insert_table_in_cell(1, 2).unwrap();
+    assert!(preview.cell_view_active());
+    assert_eq!(preview.type_in_nested_cell("앞"), Some(true));
+    preview.insert_char_overlap("12", 1, -3, false).unwrap();
+    let circle = ModifyData::CharOverlap { chars: "12".into(), shape: 1, size: -3, inside: false };
+    let (address, at, data) = preview.nested_cell_char_overlap().expect("the caret stands right after it");
+    assert_eq!((at, data), ("앞".len(), circle.clone()));
+    assert_eq!(preview.type_in_nested_cell("X"), Some(true));
+    assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞X"));
+    assert_eq!(preview.editor.nested_cell_char_overlaps(preview.version, &address).unwrap(), [(at, circle.clone())]);
+    assert!(preview.nested_cell_char_overlap().is_none(), "the caret is after X");
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut reopened = jueony_editor_native::open();
+        let saved = reopened.open_document(&preview.editor.encode_document(preview.version, format).unwrap()).unwrap();
+        assert_eq!(reopened.nested_cell_char_overlaps(saved, &address).unwrap(), [(at, circle.clone())], "{format:?}");
+        assert_eq!(reopened.nested_cell_text(saved, &address), Ok("앞X"), "{format:?}");
+    }
+    let path = preview.active_cell_view().map(|focus| focus.path.clone()).expect("the nested view");
+    preview.restore_history(false);
+    assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞"));
+    // The caret right after the overlap again.
+    use jueony_editor_native::view_preferences::{CellCoordinate, CellViewLocation};
+    let location = CellViewLocation::Caret { cell: CellCoordinate { row: 0, column: 0 }, paragraph: 0, byte: at as u32 };
+    preview.cell_view = None;
+    preview.set_cell_view(path, location).unwrap();
+    assert!(preview.nested_cell_char_overlap().is_some());
+    preview.change_table_char_overlap(Some(("가", 3, -3, false))).unwrap();
+    assert_eq!(preview.editor.nested_cell_char_overlaps(preview.version, &address).unwrap()[0].1,
+        ModifyData::CharOverlap { chars: "가".into(), shape: 3, size: -3, inside: false });
+    preview.change_table_char_overlap(None).unwrap();
+    assert!(preview.editor.nested_cell_char_overlaps(preview.version, &address).unwrap().is_empty());
+    assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞"));
+}
+
 /// Hangul 2024 (12-17, a private COM instance): in a cell of three paragraphs, 가나다 / 라마바사 /
 /// 아자, 마바 becomes a 덧말 of the middle paragraph and is edited there; Enter on the 덧말's
 /// front side takes it into the new paragraph (the caret before it), on its back side leaves it,

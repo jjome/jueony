@@ -52,6 +52,41 @@ pub(crate) fn with_overlap_entry<T>(show: impl FnOnce() -> T) -> (T, Option<(usi
     (shown, asked)
 }
 
+/// What 글자 겹치기 from the box of a 머리말/꼬리말 holding some means, its text showing
+/// [`jueony_editor_native::OVERLAP_MARK`] for each.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MarkedTarget {
+    /// 고치기 of the overlap with this index (in order) — its mark is the block, or the caret
+    /// stands right after it.
+    Mark(usize),
+    /// 넣기 over this block of the text without marks (its letters, and the block's bytes).
+    Text(String, usize, usize),
+}
+
+/// What the box's block `units` (UTF-16 offsets in `marked`) asks 글자 겹치기 for; `None` for a
+/// block that holds a mark among other text.
+pub(crate) fn marked_overlap_target(marked: &str, units: (usize, usize)) -> Option<MarkedTarget> {
+    let mark = jueony_editor_native::OVERLAP_MARK;
+    let byte = |unit: usize| marked.char_indices().map(|(index, _)| index).chain([marked.len()])
+        .find(|&index| marked[..index].encode_utf16().count() == unit);
+    let (first, second) = (byte(units.0)?, byte(units.1)?);
+    let (start, end) = (first.min(second), first.max(second));
+    let marks_before = |at: usize| marked[..at].matches(mark).count();
+    let block = &marked[start..end];
+    if block.chars().eq([mark]) {
+        return Some(MarkedTarget::Mark(marks_before(start)));
+    }
+    if block.is_empty() && marked[..start].ends_with(mark) {
+        return Some(MarkedTarget::Mark(marks_before(start) - 1));
+    }
+    if block.contains(mark) {
+        return None;
+    }
+    let plain: String = marked.chars().filter(|&ch| ch != mark).collect();
+    let shift = |at: usize| at - marks_before(at) * mark.len_utf8();
+    Some(MarkedTarget::Text(plain, shift(start), shift(end)))
+}
+
 /// The block's replacement after `conversion`, or None when no character in it changes. `start`
 /// and `end` are UTF-16 offsets into `text` (either order); a surrogate pair cut by them, or text
 /// that is not UTF-16, is left alone.
@@ -292,6 +327,23 @@ mod tests {
         });
         assert_eq!((inner, asked), ((7, None), Some((1, 3))));
         assert_eq!(OVERLAP_ENTRY.with(|entry| entry.get()), (false, None));
+    }
+
+    /// In the box of a 머리말 holding 글자 겹치기 (머리￼뒤￼, 12-17): a mark chosen, or the caret
+    /// right after one, asks for that one's 고치기; a block of letters for a new one over them in
+    /// the text without marks; a block holding a mark among letters for nothing.
+    #[test]
+    fn a_marked_header_box_asks_for_a_change_or_a_new_overlap() {
+        let mark = jueony_editor_native::OVERLAP_MARK;
+        let marked = format!("머리{mark}뒤{mark}");
+        assert_eq!(marked_overlap_target(&marked, (2, 3)), Some(MarkedTarget::Mark(0)));
+        assert_eq!(marked_overlap_target(&marked, (3, 3)), Some(MarkedTarget::Mark(0)));
+        assert_eq!(marked_overlap_target(&marked, (5, 4)), Some(MarkedTarget::Mark(1)));
+        assert_eq!(marked_overlap_target(&marked, (5, 5)), Some(MarkedTarget::Mark(1)));
+        assert_eq!(marked_overlap_target(&marked, (3, 4)), Some(MarkedTarget::Text("머리뒤".into(), "머리".len(), "머리뒤".len())));
+        assert_eq!(marked_overlap_target(&marked, (0, 0)), Some(MarkedTarget::Text("머리뒤".into(), 0, 0)));
+        assert_eq!(marked_overlap_target(&marked, (1, 4)), None);
+        assert_eq!(marked_overlap_target(&marked, (9, 9)), None);
     }
 
     #[test]

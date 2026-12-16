@@ -1,0 +1,108 @@
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -241,6 +241,104 @@ impl DocumentCore {
+         remove_control_slot(paragraph, control_idx);
+         self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)
+     }
++
++    /// [jueony -zo] 표 안의 표 칸 문단을 `path`([(컨트롤, 칸, 문단), ...], 본문 표에서 안쪽으로)
++    /// 대로 고친 뒤 가장 안쪽 칸 폭으로 다시 짜고 쪽을 다시 나눈다. 깊이 1은 칸 경로와 같다.
++    fn finish_char_overlap_path_edit(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++    ) -> Result<(), HwpError> {
++        let (outer, cell, _) = path[0];
++        let inner = path[path.len() - 1].2;
++        self.reflow_cell_paragraph_by_path(section, parent, path, inner);
++        self.recalculate_cell_paragraph_vpos_by_path(section, parent, path, inner, None);
++        self.mark_cell_control_dirty(section, parent, outer);
++        self.document.sections[section].raw_stream = None;
++        self.mark_section_dirty(section);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        self.event_log.push(crate::model::event::DocumentEvent::CellTextChanged {
++            section,
++            para: parent,
++            ctrl: outer,
++            cell,
++        });
++        Ok(())
++    }
++
++    /// [jueony -zo] 글자 겹치기를 표 안의 표 칸 문단(`path`, `insert_text_in_cell_by_path` 와 같은
++    /// 꼴)의 `char_offset` 자리에 넣는다. 한/글 2024는 표 안의 표 칸에도 본문 표 칸과 같은
++    /// 조판 부호로 넣는다. 넣은 컨트롤 번호를 돌려준다.
++    pub fn insert_char_overlap_in_cell_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        char_offset: usize,
++        overlap: CharOverlap,
++    ) -> Result<usize, HwpError> {
++        if let &[(control, cell, para)] = path {
++            return self.insert_char_overlap_in_story_native(section, parent, control, cell, para, char_offset, overlap);
++        }
++        let paragraph = self.get_cell_paragraph_mut_by_path(section, parent, path)?;
++        if char_offset > paragraph.text.chars().count() {
++            return Err(HwpError::RenderError(format!("글자 위치 {} 범위 초과", char_offset)));
++        }
++        let insert_idx = crate::document_core::helpers::find_control_text_positions(paragraph)
++            .iter()
++            .position(|&position| position > char_offset)
++            .unwrap_or(paragraph.controls.len());
++        paragraph.align_ctrl_data_records();
++        paragraph.controls.insert(insert_idx, Control::CharOverlap(overlap));
++        paragraph.ctrl_data_records.insert(insert_idx, None);
++        paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++        paragraph.char_count += SLOT;
++        paragraph.control_mask |= 1u32 << 0x0017;
++        paragraph.has_para_text = true;
++        self.finish_char_overlap_path_edit(section, parent, path)?;
++        Ok(insert_idx)
++    }
++
++    /// [jueony -zo] 표 안의 표 칸 문단의 글자 겹치기 `control_idx` 를 `overlap` 으로 바꾼다.
++    pub fn set_char_overlap_in_cell_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control_idx: usize,
++        overlap: CharOverlap,
++    ) -> Result<(), HwpError> {
++        if let &[(control, cell, para)] = path {
++            return self.set_char_overlap_in_story_native(section, parent, control, cell, para, control_idx, overlap);
++        }
++        let paragraph = self.get_cell_paragraph_mut_by_path(section, parent, path)?;
++        match paragraph.controls.get_mut(control_idx) {
++            Some(Control::CharOverlap(old)) => *old = overlap,
++            _ => return Err(HwpError::RenderError("글자 겹치기 컨트롤이 아님".to_string())),
++        }
++        self.finish_char_overlap_path_edit(section, parent, path)
++    }
++
++    /// [jueony -zo] 표 안의 표 칸 문단의 글자 겹치기 `control_idx` 를 지운다. 문단 글은 그대로다.
++    pub fn delete_char_overlap_in_cell_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control_idx: usize,
++    ) -> Result<(), HwpError> {
++        if let &[(control, cell, para)] = path {
++            return self.delete_char_overlap_in_story_native(section, parent, control, cell, para, control_idx);
++        }
++        let paragraph = self.get_cell_paragraph_mut_by_path(section, parent, path)?;
++        if !matches!(paragraph.controls.get(control_idx), Some(Control::CharOverlap(_))) {
++            return Err(HwpError::RenderError("글자 겹치기 컨트롤이 아님".to_string()));
++        }
++        remove_control_slot(paragraph, control_idx);
++        self.finish_char_overlap_path_edit(section, parent, path)
++    }
+ }
+ 
+ /// 머리말/꼬리말 적용 쪽의 엔진 표시(0 양 쪽, 1 짝수 쪽, 2 홀수 쪽).

@@ -1775,6 +1775,53 @@ impl Jueony {
         self.host.change_story_char_overlap(version, paragraph, at, change)
     }
 
+    /// The letters of a story paragraph (a merged cell by its first row and column), without its
+    /// controls.
+    pub fn story_paragraph_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.host.story_paragraph_text(version, paragraph)
+    }
+
+    /// A story paragraph holding 글자 겹치기 and no other control as the 머리말/꼬리말 edit box
+    /// shows it: its text with [`crate::OVERLAP_MARK`] where each one stands (Hangul 2024 edits
+    /// such a header on the page, with the caret on each side of every overlap).
+    pub fn story_overlap_text(&self, version: DocumentVersion, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        self.host.story_overlap_text(version, paragraph)
+    }
+
+    /// The edit box's text for [`Self::story_overlap_text`] (`original`), as one undo step: typed
+    /// text goes around the marks, a mark taken out takes its 글자 겹치기 away; a mark cannot be
+    /// typed. The version stays when nothing changed.
+    pub fn replace_story_overlap_text(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, original: &str, edited: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_story_overlap_text(version, paragraph, original, edited)
+    }
+
+    /// Each 글자 겹치기 of a nested table's cell paragraph: the caret byte right after it and its values.
+    pub fn nested_cell_char_overlaps(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<Vec<(usize, crate::ModifyData)>, DocumentError> {
+        self.host.nested_cell_char_overlaps(version, address)
+    }
+
+    /// 글자 겹치기's 넣기 in a cell of a table inside a table cell, in place of `bytes`, as one
+    /// undo step. Gives the caret byte right after it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_nested_cell_char_overlap(version, address, bytes, chars, shape, size, inside)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before the nested cell caret
+    /// byte `at`, as one undo step.
+    pub fn change_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.change_nested_cell_char_overlap(version, address, at, change)
+    }
+
     /// Typing with the body caret in front of the 글자 겹치기 at `at` (Hangul 2024 has a caret
     /// position on each side of one): `text` goes in front of it, as one undo step.
     pub fn type_before_char_overlap(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {

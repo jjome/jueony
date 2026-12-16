@@ -3414,6 +3414,42 @@ impl DocumentEngine for RhwpWrap {
         document.type_before_story_char_overlap(engine_story_paragraph(paragraph), at, text).map_err(edit_error)
     }
 
+    fn story_paragraph_text(&self, document: &Document, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        document.story_paragraph_text(engine_story_paragraph(paragraph)).map(str::to_owned).map_err(edit_error)
+    }
+
+    fn story_overlap_text(&self, document: &Document, paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        document.story_overlap_text(engine_story_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn replace_story_overlap_text(
+        &self, document: &mut Document, paragraph: crate::StoryParagraph, original: &str, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        document.replace_story_overlap_text(engine_story_paragraph(paragraph), original, edited).map_err(edit_error)
+    }
+
+    fn nested_cell_char_overlaps(&self, document: &Document, address: &crate::NestedCellAddress) -> Vec<(usize, crate::ModifyData)> {
+        document.nested_cell_char_overlaps(&engine_nested_cell(address)).into_iter()
+            .filter_map(|(byte, data)| match data {
+                rhwp_wrap::ModifyData::CharOverlap { chars, shape, size, inside } => Some((byte, crate::ModifyData::CharOverlap { chars, shape, size, inside })),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn insert_nested_cell_char_overlap(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+        chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<usize, DocumentError> {
+        document.insert_nested_cell_char_overlap(&engine_nested_cell(address), bytes, chars, shape, size, inside).map_err(edit_error)
+    }
+
+    fn change_nested_cell_char_overlap(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), DocumentError> {
+        document.change_nested_cell_char_overlap(&engine_nested_cell(address), at, change).map_err(edit_error)
+    }
+
     fn char_overlap_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
         let engine = rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height };
         document.char_overlap_caret_sides(engine).map(|(before, after)| (app_caret(before), app_caret(after)))

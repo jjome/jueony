@@ -136,6 +136,11 @@ mod modify_data;
 mod hidden_comment;
 mod char_overlap;
 mod char_overlap_story;
+
+/// A paragraph whose only controls are 글자 겹치기: the caret and typing work around them.
+pub(crate) fn paragraph_holds_only_overlaps(paragraph: &Paragraph) -> bool {
+    char_overlap_story::overlap_only(paragraph)
+}
 pub(crate) mod cross_reference;
 mod note_shape;
 mod object_group;

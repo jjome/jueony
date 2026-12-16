@@ -1223,6 +1223,44 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The letters of a story paragraph (a merged cell by its first row and column).
+    fn story_paragraph_text(&self, _document: &Self::Document, _paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A story paragraph holding 글자 겹치기 and no other control, as the edit box shows it: its
+    /// text with [`crate::OVERLAP_MARK`] where each one stands.
+    fn story_overlap_text(&self, _document: &Self::Document, _paragraph: crate::StoryParagraph) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Applies the edit box's text for [`Self::story_overlap_text`]; false when nothing changed.
+    fn replace_story_overlap_text(
+        &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _original: &str, _edited: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Each 글자 겹치기 of a nested table's cell paragraph: the caret byte right after it and its values.
+    fn nested_cell_char_overlaps(&self, _document: &Self::Document, _address: &crate::NestedCellAddress) -> Vec<(usize, crate::ModifyData)> {
+        Vec::new()
+    }
+
+    /// 글자 겹치기's 넣기 in a nested table's cell in place of `bytes`; gives the caret byte after it.
+    fn insert_nested_cell_char_overlap(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _bytes: std::ops::Range<usize>,
+        _chars: &str, _shape: u8, _size: i8, _inside: bool,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 고치기 (`Some`) or removal (`None`) of the 글자 겹치기 right before a nested cell caret byte `at`.
+    fn change_nested_cell_char_overlap(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize, _change: Option<(&str, u8, i8, bool)>,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The caret drawn in front of and after the 글자 겹치기 right before `caret` (the caret drawn
     /// at its position), in the body or a story.
     fn char_overlap_caret_sides(&self, _document: &Self::Document, _caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {

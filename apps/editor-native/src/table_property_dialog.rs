@@ -22,6 +22,7 @@ use windows::core::PCWSTR;
 
 use jueony_editor_native::{TablePageBreak, TablePagination};
 
+use crate::dialog_presets as presets;
 use crate::gradient_presets::{CUSTOM, GradientPreset, NAMED, PRESET_STEP};
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, SPIN, c, field, off};
 use crate::preview::TableProperties;
@@ -476,6 +477,69 @@ fn repaint(window: HWND, ids: &[u16]) {
     }
 }
 
+/// 대화 상자 설정: the sets are saved under this dialog name.
+const PRESETS: &str = "table-property";
+/// What a set keeps from the five tabs, in the order a person would set them (글자처럼 취급 before
+/// the placement it greys, a 유형 before the 형태 and fields it fills, 채우기 last since a 무늬 or a
+/// 유형 turns it on). The table's size, 개체 설명문 and picture belong to that table and are left out;
+/// the colours are kept by `preset_colours`.
+pub(crate) const KEPT: [presets::Kept; 56] = [
+    (SIZE_LOCK, "size_lock"), (TREAT, "treat_as_char"),
+    (WRAP_FIRST, "wrap.square"), (WRAP_FIRST + 1, "wrap.top_and_bottom"), (WRAP_FIRST + 2, "wrap.in_front"), (WRAP_FIRST + 3, "wrap.behind"),
+    (TEXT_FLOW, "text_flow"), (HORZ_RELATIVE, "horizontal.relative"), (HORZ_ALIGN, "horizontal.align"), (HORZ_OFFSET, "horizontal.offset"),
+    (VERT_RELATIVE, "vertical.relative"), (VERT_ALIGN, "vertical.align"), (VERT_OFFSET, "vertical.offset"),
+    (RESTRICT, "restrict_to_page"), (OVERLAP, "allow_overlap"), (KEEP, "keep_with_anchor"), (NUMBERING, "numbering"), (OBJECT_LOCK, "protect"),
+    (OUTER_LEFT, "outer.left"), (OUTER_RIGHT, "outer.right"), (OUTER_TOP, "outer.top"), (OUTER_BOTTOM, "outer.bottom"),
+    (CAPTION_NONE, "caption.none"), (CAPTION_BELOW, "caption.below"),
+    (SPACING_ON, "spacing_on"), (SPACING, "spacing"), (BORDER_KIND, "border.kind"), (BORDER_WIDTH, "border.width"),
+    (PATTERN_KIND, "pattern.kind"), (GRAD_PRESET, "gradient.type"),
+    (4626, "gradient.shape.stripe"), (4627, "gradient.shape.circle"), (4628, "gradient.shape.square"), (4629, "gradient.shape.cone"),
+    (GRAD_CENTER_X, "gradient.center_x"), (GRAD_CENTER_Y, "gradient.center_y"), (GRAD_ANGLE, "gradient.angle"),
+    (GRAD_BLUR, "gradient.blur"), (GRAD_BLUR_CENTER, "gradient.blur_center"), (PICTURE_MODE, "picture.mode"),
+    (FILL_NONE, "fill.none"), (FILL_COLOUR, "fill.colour"), (FILL_GRADIENT, "fill.gradient"),
+    (BREAK_ROW, "page_break.row"), (BREAK_CELL, "page_break.cell"), (BREAK_NONE, "page_break.none"), (REPEAT, "repeat_header"),
+    (PAD_LEFT, "inner.left"), (PAD_RIGHT, "inner.right"), (PAD_TOP, "inner.top"), (PAD_BOTTOM, "inner.bottom"),
+    (4241, "caption.size"), (4243, "caption.gap"), (4244, "caption.wide"), (4245, "caption.one_line"), (PICTURE_EMBED, "picture.embed"),
+];
+
+/// The colours a set keeps, as `RRGGBB`.
+fn colour_keys(choices: &Choices) -> [(&'static str, &Cell<[u8; 3]>); 5] {
+    [
+        ("border.colour", &choices.border_colour), ("fill.face", &choices.fill), ("pattern.colour", &choices.pattern_colour),
+        ("gradient.start", &choices.gradient_start), ("gradient.end", &choices.gradient_end),
+    ]
+}
+
+pub(crate) fn colour_text([r, g, b]: [u8; 3]) -> String {
+    format!("{r:02X}{g:02X}{b:02X}")
+}
+
+pub(crate) fn parse_colour(text: &str) -> Option<[u8; 3]> {
+    let value = u32::from_str_radix(text, 16).ok().filter(|_| text.len() == 6)?;
+    Some([(value >> 16) as u8, (value >> 8) as u8, value as u8])
+}
+
+/// The values 구성 saves: the kept controls and the colours.
+fn preset_values(window: HWND, choices: &Choices) -> presets::Values {
+    let mut values = presets::capture(window, &KEPT, &|id| selected(id, choices));
+    for (key, cell) in colour_keys(choices) {
+        presets::put(&mut values, key, colour_text(cell.get()));
+    }
+    values
+}
+
+/// Fills the dialog from a set: the colours first, then the controls, whose clicks (a 유형, a
+/// 무늬) may turn 채우기 on before the set's own 채우기 is shown.
+fn apply_preset_values(window: HWND, values: &presets::Values, choices: &Choices) {
+    for (key, cell) in colour_keys(choices) {
+        if let Some(colour) = presets::value(values, key).and_then(parse_colour) {
+            cell.set(colour);
+        }
+    }
+    repaint(window, &[BORDER_COLOUR, FACE, PATTERN, GRAD_START, GRAD_END]);
+    presets::restore(window, values, &KEPT, &|id| selected(id, choices));
+}
+
 fn selected(id: u16, choices: &Choices) -> bool {
     match id {
         CAPTION_NONE => !choices.caption.get(),
@@ -928,7 +992,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_INITDIALOG {
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &LAYOUT);
-        hd::fill_settings_row(window);
+        presets::attach(window, PRESETS);
         CURRENT.with_borrow(|current| {
             if let Some((current, choices)) = current {
                 fill_fields(window, current);
@@ -976,6 +1040,18 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 hd::set_active_tab(window, tab);
                 show_tab(window, tab);
             }
+            1
+        }
+        // 대화 상자 설정: a chosen set fills the dialog; 구성 saves what it shows.
+        WM_COMMAND if matches!((word.0 as u16, (word.0 >> 16) as u16), (presets::COMBO, 1) | (presets::CONFIGURE, 0)) => {
+            CURRENT.with_borrow(|current| {
+                let Some((_, choices)) = current else { return };
+                if word.0 as u16 == presets::CONFIGURE {
+                    presets::configure(window, PRESETS, &preset_values(window, choices));
+                } else if let Some(values) = presets::chosen(window, PRESETS) {
+                    apply_preset_values(window, &values, choices);
+                }
+            });
             1
         }
         // Picking a 무늬 모양 turns 색 채우기 on, as a 면 색 does.
@@ -1166,6 +1242,19 @@ mod tests {
         assert_eq!(mm_units("100"), Some(28_346));
         assert_eq!(mm_units("100.1"), None);
         assert_eq!(mm_units("-1"), None);
+    }
+
+    /// Hangul 2024 offers 대화 상자 설정 구성 in 표/셀 속성 (its help, 12-16).
+    #[test]
+    fn settings_keep_the_tabs_values_and_colours() {
+        crate::dialog_presets::tests::assert_kept(&KEPT, &CONTROLS);
+        assert!(!KEPT.iter().any(|(id, _)| matches!(*id, WIDTH | HEIGHT | DESCRIBE | PICTURE_FILE | PICTURE_ON)), "the table's own size, text and picture");
+        let at = |id: u16| KEPT.iter().position(|(kept, _)| *kept == id).unwrap();
+        assert!(at(TREAT) < at(HORZ_RELATIVE) && at(GRAD_PRESET) < at(GRAD_ANGLE) && at(PATTERN_KIND) < at(FILL_NONE) && at(GRAD_PRESET) < at(FILL_NONE));
+        for colour in [[0, 0, 0], [0x12, 0xAB, 0xFF], [255, 255, 255]] {
+            assert_eq!(parse_colour(&colour_text(colour)), Some(colour));
+        }
+        assert_eq!((parse_colour("12AB"), parse_colour("GG0000")), (None, None));
     }
 
     #[test]

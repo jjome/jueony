@@ -901,6 +901,8 @@ mod tests {
     // the note lines (900 each) and 각주 사이 283 between notes, with no other margin.
     const ONE_NOTE: Pages = &[(&[(1, 40)], &[(113.4, 990.0, 189.0, 1)]), (&[(41, 60)], &[])];
     const TWO_NOTES: Pages = &[(&[(1, 39)], &[(113.4, 974.0, 189.0, 2)]), (&[(40, 60)], &[])];
+    /// Three notes (measured 12-16 after the others): 38 lines, the separator at 958 px.
+    const THREE_NOTES: Pages = &[(&[(1, 38)], &[(113.4, 958.0, 189.0, 3)]), (&[(39, 60)], &[])];
     const FIVE_NOTES: Pages = &[(&[(1, 37)], &[(113.4, 926.0, 189.0, 5)]), (&[(38, 60)], &[])];
     /// A five-line note after line 3: its lines are 900 high and 272 apart.
     const LONG_NOTE: Pages = &[(&[(1, 37)], &[(113.4, 927.0, 189.0, 5)]), (&[(38, 60)], &[])];
@@ -916,6 +918,7 @@ mod tests {
         vec![
             ("one note", notes(&[3]), ONE_NOTE),
             ("two notes", notes(&[3, 6]), TWO_NOTES),
+            ("three notes", notes(&[3, 6, 9]), THREE_NOTES),
             ("five notes", notes(&[3, 6, 9, 12, 15]), FIVE_NOTES),
             ("a note on line 40", notes(&[40]), NOTE_ON_LINE_40),
             ("a note on line 41", notes(&[41]), NOTE_ON_LINE_41),
@@ -927,10 +930,11 @@ mod tests {
     /// draw the lines and separators of its page images.
     #[test]
     fn hanguls_single_column_footnote_pages_are_drawn_like_hangul() {
-        let files: [(&[u8], &str, Pages); 6] = [
+        let files: [(&[u8], &str, Pages); 7] = [
             (include_bytes!("../../tests/fixtures/hangul-note-single-one.hwpx"), "one note", ONE_NOTE),
             (include_bytes!("../../tests/fixtures/hangul-note-single-one.hwp"), "one note (HWP)", ONE_NOTE),
             (include_bytes!("../../tests/fixtures/hangul-note-single-two.hwpx"), "two notes", TWO_NOTES),
+            (include_bytes!("../../tests/fixtures/hangul-note-single-three.hwpx"), "three notes", THREE_NOTES),
             (include_bytes!("../../tests/fixtures/hangul-note-single-five.hwpx"), "five notes", FIVE_NOTES),
             (include_bytes!("../../tests/fixtures/hangul-note-single-last-line.hwpx"), "a note on line 41", NOTE_ON_LINE_41),
             (include_bytes!("../../tests/fixtures/hangul-note-single-long.hwpx"), "a five-line note", LONG_NOTE),
@@ -955,7 +959,12 @@ mod tests {
     /// A Jueony-made A4 section in one column of one-line paragraphs `Line 1` .. `Line last`
     /// with a footnote of the given paragraphs after each line listed in `notes`.
     fn lines_with_long_notes(last: usize, notes: &[(usize, Vec<String>)]) -> crate::Document {
-        let mut document = lines_with_notes(1, last, &[]);
+        columns_with_long_notes(1, last, notes)
+    }
+
+    /// `lines_with_long_notes` in a section of `columns` columns (8 mm apart when several).
+    fn columns_with_long_notes(columns: u8, last: usize, notes: &[(usize, Vec<String>)]) -> crate::Document {
+        let mut document = lines_with_notes(columns, last, &[]);
         let core = &mut document.inner.core;
         for (line, paragraphs) in notes {
             let text = format!("Line {line}");
@@ -1033,6 +1042,110 @@ mod tests {
     fn long_footnotes_made_in_jueony_continue_on_the_next_page_like_hangul() {
         for (what, last, notes, pages) in split_note_cases() {
             assert_column_pages(&lines_with_long_notes(last, &notes), pages, &format!("Jueony's {what}"), 2.0);
+        }
+    }
+
+    // Hangul 2024 (12-16, private COM instance): an A4 section in three columns (8 mm apart) of
+    // one-line paragraphs `Line 1` .. `Line 150` with a footnote of ten one-line paragraphs after
+    // line 36 (column 1), 78 (column 2) or 116 (column 3), under each 단 각주 위치 (set by
+    // replacing `Place` in the document's HWPML text). Page images by CreatePageImage at 96 dpi.
+    // 각 단 아래: the line stays at the foot of its column with as many note lines as fit under
+    // it, and the rest continue under the next column (the next page's first column after the
+    // last column) under a separator of their own; that column holds as many lines as its
+    // continued notes leave.
+    const SPLIT_EACH_36: Pages = &[
+        (&[(1, 36), (37, 73), (74, 114)], &[(113.4, 911.0, 168.8, 6), (312.0, 943.0, 168.8, 4)]),
+        (&[(115, 150)], &[]),
+    ];
+    const SPLIT_EACH_78: Pages = &[
+        (&[(1, 41), (42, 78), (79, 115)], &[(312.0, 927.0, 168.8, 5), (510.6, 927.0, 168.8, 5)]),
+        (&[(116, 150)], &[]),
+    ];
+    const SPLIT_EACH_116: Pages = &[
+        (&[(1, 41), (42, 82), (83, 116)], &[(510.6, 865.0, 168.8, 9)]),
+        (&[(117, 150)], &[(113.4, 990.0, 168.8, 1)]),
+    ];
+    /// 전단: the page's area spans all columns and shortens each of them. A note that fits on
+    /// the page stays whole; after line 116 only two of its lines fit with the line still on the
+    /// page (39 lines a column), and the other eight continue on page 2.
+    const SPLIT_MERGED_36: Pages = &[
+        (&[(1, 33), (34, 66), (67, 99)], &[(113.4, 849.0, 189.0, 10)]),
+        (&[(100, 140), (141, 150)], &[]),
+    ];
+    const SPLIT_MERGED_116: Pages = &[
+        (&[(1, 39), (40, 78), (79, 117)], &[(113.4, 974.0, 189.0, 2)]),
+        (&[(118, 150)], &[(113.4, 880.0, 189.0, 8)]),
+    ];
+    /// 오른쪽 단 아래: a note met in an earlier column goes whole under the right column, which
+    /// it shortens; after line 116 (in the right column) nine lines fit and the last one
+    /// continues under page 2's right column, although that page's text fills only column 1.
+    const SPLIT_RIGHT_36: Pages = &[
+        (&[(1, 41), (42, 82), (83, 115)], &[(510.6, 849.0, 168.8, 10)]),
+        (&[(116, 150)], &[]),
+    ];
+    const SPLIT_RIGHT_116: Pages = &[
+        (&[(1, 41), (42, 82), (83, 116)], &[(510.6, 865.0, 168.8, 9)]),
+        (&[(117, 150)], &[(510.6, 990.0, 168.8, 1)]),
+    ];
+    /// Two columns, `Line 1` .. `Line 110`, ten note lines after line 36.
+    const SPLIT_TWO_EACH: Pages = &[
+        (&[(1, 36), (37, 73)], &[(113.4, 911.0, 189.0, 6), (411.6, 943.0, 189.0, 4)]),
+        (&[(74, 110)], &[]),
+    ];
+    const SPLIT_TWO_RIGHT: Pages = &[
+        (&[(1, 41), (42, 74)], &[(411.6, 849.0, 189.0, 10)]),
+        (&[(75, 110)], &[]),
+    ];
+
+    /// (what, columns, placement, last line, anchor line, Hangul's pages).
+    fn column_split_cases() -> [(&'static str, u8, u8, usize, usize, Pages); 9] {
+        [
+            ("three columns, each, after line 36", 3, 0, 150, 36, SPLIT_EACH_36),
+            ("three columns, each, after line 78", 3, 0, 150, 78, SPLIT_EACH_78),
+            ("three columns, each, after line 116", 3, 0, 150, 116, SPLIT_EACH_116),
+            ("three columns, merged, after line 36", 3, 1, 150, 36, SPLIT_MERGED_36),
+            ("three columns, merged, after line 116", 3, 1, 150, 116, SPLIT_MERGED_116),
+            ("three columns, right, after line 36", 3, 2, 150, 36, SPLIT_RIGHT_36),
+            ("three columns, right, after line 116", 3, 2, 150, 116, SPLIT_RIGHT_116),
+            ("two columns, each, after line 36", 2, 0, 110, 36, SPLIT_TWO_EACH),
+            ("two columns, right, after line 36", 2, 2, 110, 36, SPLIT_TWO_RIGHT),
+        ]
+    }
+
+    /// Hangul's own files with a long footnote in several columns are drawn as Hangul draws them.
+    #[test]
+    fn hanguls_long_footnotes_in_columns_continue_like_hangul() {
+        let files: [&[u8]; 9] = [
+            include_bytes!("../../tests/fixtures/hangul-note-split-columns-36-each.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-note-split-columns-78-each.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-note-split-columns-116-each.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-note-split-columns-36-merged.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-note-split-columns-116-merged.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-note-split-columns-36-right.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-note-split-columns-116-right.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-note-split-two-columns-each.hwpx"),
+            include_bytes!("../../tests/fixtures/hangul-note-split-two-columns-right.hwpx"),
+        ];
+        for (bytes, (what, _, placement, _, _, pages)) in files.into_iter().zip(column_split_cases()) {
+            let document = open_document(bytes).unwrap();
+            assert_eq!(document.note_shape(0, false).unwrap().placement, placement, "{what}");
+            assert_column_pages(&document, pages, &format!("Hangul's {what}"), 2.0);
+        }
+    }
+
+    /// The same documents made in Jueony (no stored line positions): the long note is split and
+    /// continued where Hangul splits and continues it, for every 단 각주 위치.
+    #[test]
+    fn long_footnotes_in_columns_made_in_jueony_continue_like_hangul() {
+        for (what, columns, placement, last, anchor, pages) in column_split_cases() {
+            let note = (anchor, (1..=10).map(|k| format!("Note {anchor}-{k}")).collect::<Vec<_>>());
+            let mut document = columns_with_long_notes(columns, last, &[note]);
+            if placement != 0 {
+                let mut shape = document.note_shape(0, false).unwrap();
+                shape.placement = placement;
+                document.set_note_shape(None, false, &shape).unwrap();
+            }
+            assert_column_pages(&document, pages, &format!("Jueony's {what}"), 2.0);
         }
     }
 

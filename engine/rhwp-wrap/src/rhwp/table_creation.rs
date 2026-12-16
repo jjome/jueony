@@ -610,6 +610,40 @@ mod tests {
         }
     }
 
+    /// Measurement aid (12-16, multi-column unsplit tables): prints, for each file named in
+    /// JUEONY_XC_PROBE (separated by `;`), each page's tables and the first and last body line of
+    /// each text column (grouped by x), live and reopened as HWP and HWPX.
+    #[test]
+    #[ignore]
+    fn probe_multicolumn_unsplit_pages() {
+        let Ok(files) = std::env::var("JUEONY_XC_PROBE") else { return };
+        let report = |label: &str, document: &Document| {
+            let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+            for page in &layout.pages {
+                let mut columns: Vec<(f64, Vec<(String, f64)>)> = Vec::new();
+                for (text, x, y) in words(page) {
+                    match columns.iter_mut().find(|column| (column.0 - x).abs() < 40.0) {
+                        Some(column) => column.1.push((text, y)),
+                        None => columns.push((x, vec![(text, y)])),
+                    }
+                }
+                let rows: Vec<&str> = page.text.iter().map(|run| run.text.trim())
+                    .filter(|text| text.starts_with('r') && text[1..].starts_with(|c: char| c.is_ascii_digit())).collect();
+                println!("{label} page {}: tables {:?} rows {:?}..{:?}", page.index, page.tables, rows.first(), rows.last());
+                for (x, lines) in &columns {
+                    println!("    x {x:.1}: {} lines {:?} .. {:?}", lines.len(), lines.first(), lines.last());
+                }
+            }
+        };
+        for file in files.split(';').filter(|file| !file.is_empty()) {
+            let document = open_document(&std::fs::read(file).unwrap()).unwrap();
+            report(file, &document);
+            for (format, reopened) in reopened(&document) {
+                report(&format!("{file} {format:?}"), &reopened);
+            }
+        }
+    }
+
     /// Measurement aid for the body-table page split comparison with Hangul 2024 (12-13): prints,
     /// for each file named in JUEONY_UE_PROBE (separated by `;`), the rows of its body tables on
     /// each page as laid out, as saved and with the page split settings cleared (`NONE`). With
@@ -1481,6 +1515,175 @@ mod tests {
         check(&top, "Hangul caption top");
         for (format, reopened) in reopened(&top) {
             check(&reopened, &format!("Hangul caption top {format:?}"));
+        }
+    }
+
+    /// What one text column of a page holds in `assert_hangul_multicolumn_unsplit`: its first and
+    /// last body line (or none) and whether the table stands in it.
+    type ColumnFrame = (Option<(&'static str, &'static str)>, bool);
+
+    /// Checks an unsplit table in a document of `count` equal columns (gap 2268 HWPUNITs, A4)
+    /// against Hangul 2024 (12-15 and 12-16, private COM instances, `GetPageText` and
+    /// `CreatePageImage` at 96 DPI). `pages` gives every column of every page. A table in a column
+    /// with no line before it stands at the column top below its 283 HWPUNIT top outer margin; a
+    /// table after lines stands below the last of them (flow off, at its anchor) and, if it is
+    /// taller than the rest, runs past the body. Lines after a table in the same column follow it
+    /// below its bottom outer margin. No line's text runs past the body.
+    fn assert_hangul_multicolumn_unsplit(document: &Document, label: &str, count: usize, rows: u16, row_height: f64, pages: &[&[ColumnFrame]]) {
+        let section = &document.inner.core.document().sections[0];
+        let body = ::rhwp::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+        let (left, width) = (f64::from(body.left) / 75.0, f64::from(body.right - body.left) / 75.0);
+        let (body_top, body_bottom) = body_edges(document);
+        let gap = 2268.0 / 75.0;
+        let pitch = (width + gap) / count as f64;
+        let column_of = |x: f64| ((((x + 1.0) - left) / pitch).floor().max(0.0) as usize).min(count - 1);
+        let line = 1600.0 / 75.0;
+        let margin = 283.0 / 75.0;
+        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+        let summary: Vec<String> = layout.pages.iter().map(|page| {
+            let words = words(page);
+            let columns: Vec<_> = (0..count).map(|column| {
+                let lines: Vec<&(String, f64, f64)> = words.iter().filter(|word| column_of(word.1) == column).collect();
+                (lines.first().map(|word| (word.0.clone(), word.2)), lines.last().map(|word| (word.0.clone(), word.2)))
+            }).collect();
+            format!("tables {:?} columns {columns:?}", page.tables)
+        }).collect();
+        assert_eq!(layout.pages.len(), pages.len(), "{label}: {summary:#?}");
+        for (index, (page, expected)) in layout.pages.iter().zip(pages).enumerate() {
+            assert_eq!(expected.len(), count, "{label}");
+            let words = words(page);
+            for (column, (span, has_table)) in expected.iter().enumerate() {
+                let lines: Vec<&(String, f64, f64)> = words.iter().filter(|word| column_of(word.1) == column)
+                    .filter(|word| ["before", "lead", "trail", "end", "after"].iter().any(|text| word.0.starts_with(text))).collect();
+                assert_eq!((lines.first().map(|word| word.0.as_str()), lines.last().map(|word| word.0.as_str())),
+                    span.map_or((None, None), |(first, last)| (Some(first), Some(last))),
+                    "{label} page {index} column {column}: {summary:#?}");
+                for word in &lines {
+                    // A line's text (1000) ends inside the body; its spacing (600) may run past it.
+                    assert!(word.2 + 1000.0 / 75.0 <= body_bottom + 0.5, "{label} page {index} column {column}: {word:?}");
+                }
+                let tables: Vec<&crate::Rect> = page.tables.iter().filter(|table| column_of(table.x) == column).collect();
+                assert_eq!(tables.len(), usize::from(*has_table), "{label} page {index} column {column}: {summary:#?}");
+                let Some(table) = tables.first() else { continue };
+                assert!((table.height - f64::from(rows) * row_height).abs() < 0.5, "{label} page {index}: {table:?}");
+                assert!((table.x - (left + column as f64 * pitch)).abs() < 5.0, "{label} page {index}: {table:?}");
+                let before: Vec<&&(String, f64, f64)> = lines.iter().filter(|word| word.2 < table.y).collect();
+                let top = before.last().map_or(body_top, |word| word.2 + line) + margin;
+                assert!((table.y - top).abs() < 0.5, "{label} page {index} column {column}: {table:?} {summary:#?}");
+                if let Some(after) = lines.iter().find(|word| word.2 > table.y) {
+                    assert!((after.2 - (table.y + table.height + margin)).abs() < 0.5, "{label} page {index} column {column}: {after:?} {table:?}");
+                }
+            }
+        }
+    }
+
+    /// `document` and its HWP and HWPX copies.
+    fn with_reopened(document: Document, label: &str) -> Vec<(String, Document)> {
+        let copies = reopened(&document);
+        let mut all = vec![(label.to_owned(), document)];
+        all.extend(copies.into_iter().map(|(format, copy)| (format!("{label} {format:?}"), copy)));
+        all
+    }
+
+    /// `unsplit_long_table` or `flow_off_long_table` in `count` columns with Hangul's 2268 gap
+    /// (through the engine: 단 설정 takes plain body sections only).
+    fn in_columns(mut document: Document, count: u8) -> Document {
+        document.inner.core.set_column_def_native(0, u16::from(count), 0, true, 2268).unwrap();
+        assert_eq!(document.section_columns(0).unwrap(), (count, crate::PageLength(2268)));
+        document
+    }
+
+    /// An unsplit table taller than a column in two or three columns (Hangul 2024, 12-15 and
+    /// 12-16): with 쪽 영역 안으로 제한 on the table moves whole to the top of the next column — on
+    /// the same page, or the first column of the next page when its anchor is in the last column —
+    /// and runs past the body there. The empty anchor line and the text after it keep filling the
+    /// anchor's column, skip the table's column and go on in the column after it. With few lines
+    /// after the table the table still takes the next column.
+    #[test]
+    fn unsplit_table_taller_than_a_column_moves_to_the_next_column_like_hangul() {
+        let row = 1282.0 / 75.0;
+        let two: &[&[ColumnFrame]] = &[
+            &[(Some(("before 1", "after 34")), false), (None, true)],
+            &[(Some(("after 35", "after 60")), false), (None, false)],
+        ];
+        let three: &[&[ColumnFrame]] = &[&[(Some(("before 1", "after 34")), false), (None, true), (Some(("after 35", "after 60")), false)]];
+        let cases: Vec<(&str, Document, usize, &[&[ColumnFrame]])> = vec![
+            ("2 columns", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-2col.hwpx")).unwrap(), 2, two),
+            ("2 columns hwp", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-2col.hwp")).unwrap(), 2, two),
+            ("2 columns short", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-2col-short.hwpx")).unwrap(), 2,
+                &[&[(Some(("before 1", "after 5")), false), (None, true)]]),
+            ("2 columns last", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-2col-last.hwpx")).unwrap(), 2,
+                &[&[(Some(("before 1", "before 41")), false), (Some(("before 42", "after 34")), false)],
+                  &[(None, true), (Some(("after 35", "after 60")), false)]]),
+            ("3 columns", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-3col.hwpx")).unwrap(), 3, three),
+            ("3 columns mid", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-3col-mid.hwpx")).unwrap(), 3,
+                &[&[(Some(("before 1", "before 41")), false), (Some(("before 42", "after 34")), false), (None, true)],
+                  &[(Some(("after 35", "after 60")), false), (None, false), (None, false)]]),
+            ("own 2 columns", in_columns(unsplit_long_table(90, 60), 2), 2, two),
+            ("own 3 columns", in_columns(unsplit_long_table(90, 60), 3), 3, three),
+        ];
+        for (name, document, count, pages) in cases {
+            for (label, document) in with_reopened(document, name) {
+                assert_hangul_multicolumn_unsplit(&document, &label, count, 90, row, pages);
+            }
+        }
+    }
+
+    /// The same tables with 쪽 영역 안으로 제한 off (Hangul 2024, 12-15 and 12-16): the table stands
+    /// whole at its anchor below the lines before it and runs past the body; "end" starts at the
+    /// top of the next column (the first column of the next page after the last column).
+    #[test]
+    fn unsplit_flow_off_table_taller_than_a_column_stays_at_its_anchor_in_columns_like_hangul() {
+        let row = 1282.0 / 75.0;
+        let two: &[&[ColumnFrame]] = &[
+            &[(Some(("before 1", "before 5")), true), (Some(("end", "after 40")), false)],
+            &[(Some(("after 41", "after 60")), false), (None, false)],
+        ];
+        let three: &[&[ColumnFrame]] = &[&[(Some(("before 1", "before 5")), true), (Some(("end", "after 40")), false), (Some(("after 41", "after 60")), false)]];
+        let cases: Vec<(&str, Document, usize, &[&[ColumnFrame]])> = vec![
+            ("2 columns", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-2col.hwpx")).unwrap(), 2, two),
+            ("2 columns hwp", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-2col.hwp")).unwrap(), 2, two),
+            ("2 columns last", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-2col-last.hwpx")).unwrap(), 2,
+                &[&[(Some(("before 1", "before 41")), false), (Some(("before 42", "before 46")), true)],
+                  &[(Some(("end", "after 40")), false), (Some(("after 41", "after 60")), false)]]),
+            ("3 columns", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-flow0-3col.hwpx")).unwrap(), 3, three),
+            ("own 2 columns", in_columns(flow_off_long_table(90, 60), 2), 2, two),
+            ("own 3 columns", in_columns(flow_off_long_table(90, 60), 3), 3, three),
+        ];
+        for (name, document, count, pages) in cases {
+            for (label, document) in with_reopened(document, name) {
+                assert_hangul_multicolumn_unsplit(&document, &label, count, 90, row, pages);
+            }
+        }
+    }
+
+    /// An unsplit 30-row table that fits in a column but not in the rest of the anchor's column
+    /// (Hangul 2024, 12-16, two columns, 30 lines before it): with 쪽 영역 안으로 제한 on it moves to
+    /// the top of the next column (of the next page from the last column); the empty anchor line,
+    /// "end" and "after 1".."after 9" fill the anchor's column and "after 10" follows below the
+    /// table. With it off the table stands at its anchor below "before 30", runs past the body,
+    /// and "end" starts the next column.
+    #[test]
+    fn unsplit_table_missing_the_rest_of_a_column_moves_to_the_next_column_like_hangul() {
+        let row = 1282.0 / 75.0;
+        let flow_on: &[&[ColumnFrame]] = &[
+            &[(Some(("before 1", "after 9")), false), (Some(("after 10", "after 26")), true)],
+            &[(Some(("after 27", "after 60")), false), (None, false)],
+        ];
+        let cases: Vec<(&str, Document, &[&[ColumnFrame]])> = vec![
+            ("flow on", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/table-unsplit-30rows-2col.hwpx")).unwrap(), flow_on),
+            ("flow on hwp", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/table-unsplit-30rows-2col.hwp")).unwrap(), flow_on),
+            ("flow on last", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/table-unsplit-30rows-2col-last.hwpx")).unwrap(),
+                &[&[(Some(("before 1", "before 41")), false), (Some(("before 42", "after 9")), false)],
+                  &[(Some(("after 10", "after 26")), true), (Some(("after 27", "after 60")), false)]]),
+            ("flow off", open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/table-unsplit-30rows-flow0-2col.hwpx")).unwrap(),
+                &[&[(Some(("before 1", "before 30")), true), (Some(("end", "after 40")), false)],
+                  &[(Some(("after 41", "after 60")), false), (None, false)]]),
+        ];
+        for (name, document, pages) in cases {
+            for (label, document) in with_reopened(document, name) {
+                assert_hangul_multicolumn_unsplit(&document, &label, 2, 30, row, pages);
+            }
         }
     }
 

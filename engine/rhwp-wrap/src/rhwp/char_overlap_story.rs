@@ -575,6 +575,38 @@ impl EngineDocument {
             (paragraph.text == text && overlaps(paragraph).len() == expected).then_some(()).ok_or(EditFailed)
         })
     }
+
+    /// Typing with the caret in front of the 글자 겹치기 right before byte `at` of a nested cell
+    /// paragraph (12-16, Hangul 2024 has a caret on each side of one; 12-17 the same in a table
+    /// inside a table cell): `text` goes in front of it, as one edit. Gives the caret byte, still
+    /// in front of it.
+    pub(crate) fn type_before_nested_cell_char_overlap(
+        &mut self, address: &NestedCellAddress, at: usize, text: &str,
+    ) -> Result<usize, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        if text.is_empty() || text.chars().any(|ch| ch.is_control() && ch != '\t') {
+            return Err(UnsupportedContent);
+        }
+        let (paragraph, _) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        let offset = paragraph.text.get(..at).ok_or(InvalidRange)?.chars().count();
+        // The caret's side is in front of the last one there; any before it stay in front.
+        let here = overlaps(paragraph).iter().filter(|&&(_, position, _)| position == offset).count();
+        if here == 0 {
+            return Err(InvalidRange);
+        }
+        let mut expected = paragraph.text.clone();
+        expected.insert_str(at, text);
+        let typed = text.chars().count();
+        let BodyParagraph { section, paragraph: parent } = address.anchor;
+        self.atomic_edit(|core| {
+            let (_, path) = super::nested_cell::resolve_with(core, address, true)?;
+            core.insert_text_in_cell_by_path(section, parent, &path, offset, text).map_err(failed)?;
+            settle_path_overlaps(core, address, offset, here - 1, typed)?;
+            let (paragraph, _) = super::nested_cell::resolve_with(core, address, true).map_err(failed)?;
+            let behind = overlaps(paragraph).iter().filter(|&&(_, position, _)| position == offset + typed).count();
+            (paragraph.text == expected && behind >= 1).then_some(at + text.len()).ok_or(EditFailed)
+        })
+    }
 }
 
 /// `old` with the 고치기 values `change`, or `None` when they are its own.
@@ -927,5 +959,46 @@ mod tests {
         assert!(document.nested_cell_char_overlaps(&address).is_empty());
         assert_eq!(document.nested_cell_text(&address), Ok("s앞x뒤"));
         assert!(document.change_nested_cell_char_overlap(&address, at, None).is_err());
+    }
+
+    /// The caret in front of a 글자 겹치기 in a table inside a table cell (Hangul 2024 has a caret
+    /// on each side of one there as in the body, 12-17): text typed there goes in front of it and
+    /// the caret stays in front of it; after saving it is still behind the text.
+    #[test]
+    fn text_typed_in_front_of_a_nested_cell_overlap_stays_in_front_of_it() {
+        let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let table = document.insert_table_with_width(crate::TextPosition { paragraph: body, byte: 0 }, 1, 2, crate::PageLength(41954)).unwrap().table;
+        document.insert_table_in_cell(crate::CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 }, 1, 2).unwrap();
+        let address = document.nested_cell_sources().map(|(address, _)| address).next().unwrap();
+        document.type_nested_cell_text(&address, 0..0, "앞뒤").unwrap();
+        let at = "앞".len();
+        document.insert_nested_cell_char_overlap(&address, at..at, "12", 1, -3, false).unwrap();
+        let circle = overlap("12", 1, -3, false);
+        assert_eq!(document.type_before_nested_cell_char_overlap(&address, at, "X"), Ok(at + 1));
+        assert_eq!(document.nested_cell_text(&address), Ok("앞X뒤"));
+        assert_eq!(document.nested_cell_char_overlaps(&address), vec![(at + 1, circle.clone())]);
+        // Again from the caret it gave, which is still in front of it.
+        assert_eq!(document.type_before_nested_cell_char_overlap(&address, at + 1, "가"), Ok(at + 1 + "가".len()));
+        let behind = "앞X가".len();
+        assert_eq!(document.nested_cell_char_overlaps(&address), vec![(behind, circle.clone())]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.nested_cell_text(&address), Ok("앞X가뒤"), "{format:?}");
+            assert_eq!(reopened.nested_cell_char_overlaps(&address), vec![(behind, circle.clone())], "{format:?}");
+        }
+        // The view draws the caret at its position in front of it; the two sides are its box's edges.
+        let (outer, inner) = (address.path[0], address.path[1]);
+        let owners = vec![crate::NestedTableOwner { row: outer.row, column: outer.column, paragraph: outer.paragraph, control: inner.control }];
+        let drawn = document.view_cell_caret(&crate::CellViewPosition {
+            root: table, owners, row: inner.row, column: inner.column, paragraph: inner.paragraph, byte: behind,
+        }).unwrap();
+        let (before, after) = document.char_overlap_caret_sides(drawn).expect("the sides of the overlap");
+        assert!((before.x - drawn.x).abs() < 1e-6 && after.x > before.x + 5.0, "{before:?} {after:?}");
+        // Where no 글자 겹치기 stands, or with control text, it is refused and nothing changes.
+        assert!(document.type_before_nested_cell_char_overlap(&address, 0, "z").is_err());
+        assert!(document.type_before_nested_cell_char_overlap(&address, behind, "\n").is_err());
+        assert!(document.type_before_nested_cell_char_overlap(&address, behind, "").is_err());
+        assert_eq!(document.nested_cell_text(&address), Ok("앞X가뒤"));
     }
 }

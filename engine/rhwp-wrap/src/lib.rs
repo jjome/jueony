@@ -3105,6 +3105,15 @@ impl Document {
         self.inner.change_nested_cell_char_overlap(address, at, change)
     }
 
+    /// Typing with the caret in front of the 글자 겹치기 right before byte `at` of a nested cell
+    /// paragraph: `text` goes in front of it, as one edit. Gives the caret byte, still in front of
+    /// it; typing right after it is [`Self::type_nested_cell_text`].
+    pub fn type_before_nested_cell_char_overlap(
+        &mut self, address: &NestedCellAddress, at: usize, text: &str,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.type_before_nested_cell_char_overlap(address, at, text)
+    }
+
     /// Typing with the caret in front of the 글자 겹치기 at the body caret `at` (Hangul 2024 has a
     /// caret position on each side of one): `text` goes in front of it, as one edit. Typing right
     /// after it is a plain [`DocumentEdit::ReplaceText`] at `at`.

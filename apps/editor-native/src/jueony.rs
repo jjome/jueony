@@ -1858,6 +1858,14 @@ impl Jueony {
         self.host.change_nested_cell_char_overlap(version, address, at, change)
     }
 
+    /// Typing in front of the 글자 겹치기 right before the nested cell caret byte `at`, as one
+    /// undo step; gives the caret byte, still in front of it.
+    pub fn type_before_nested_cell_char_overlap(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.type_before_nested_cell_char_overlap(version, address, at, text)
+    }
+
     /// Typing with the body caret in front of the 글자 겹치기 at `at` (Hangul 2024 has a caret
     /// position on each side of one): `text` goes in front of it, as one undo step.
     pub fn type_before_char_overlap(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {

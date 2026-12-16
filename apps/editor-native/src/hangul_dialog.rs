@@ -74,6 +74,9 @@ pub(crate) enum Kind {
     /// Radio that holds state for an icon button; it is never shown.
     HiddenRadio,
     Combo,
+    /// A dropdown whose box also takes typed text (CBS_DROPDOWN | CBS_AUTOHSCROLL), as 글자
+    /// 겹치기's 글자 크기 조절.
+    EditCombo,
     /// Square icon toggle button drawn with a ribbon icon.
     IconButton(Icon),
     /// A status line for validation messages.
@@ -196,6 +199,7 @@ pub(crate) fn template(title: &str, layout: &Layout) -> Vec<u32> {
             Kind::Radio | Kind::SectionRadio => (Some(BUTTON), WS_TABSTOP | BS_AUTORADIOBUTTON),
             Kind::HiddenRadio => (Some(BUTTON), BS_AUTORADIOBUTTON),
             Kind::Combo => (Some(COMBO), WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST),
+            Kind::EditCombo => (Some(COMBO), WS_TABSTOP | WS_VSCROLL | 0x0002 | 0x0040),
             Kind::IconButton(_) | Kind::OwnerButton => (Some(BUTTON), WS_TABSTOP | BS_OWNERDRAW),
             Kind::OwnerStatic => (Some(STATIC), 0x000D | 0x0100),
             // LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT
@@ -345,7 +349,7 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
     for (index, control) in layout.controls.iter().enumerate() {
         let Ok(child) = (unsafe { GetDlgItem(Some(dialog), i32::from(control_id(index, control))) }) else { continue };
         let [x, y, w, h] = control.rect;
-        let h = if matches!(control.kind, Kind::Combo) { h + 200 } else { h };
+        let h = if matches!(control.kind, Kind::Combo | Kind::EditCombo) { h + 200 } else { h };
         // A section heading only covers its text so the painted rule after it stays visible.
         let w = match control.kind {
             Kind::Section => label_width(control.text) + 4,
@@ -384,7 +388,7 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
     // Hangul opens with the first enabled input focused and selected; the templates list the
     // buttons first, so the dialog manager would otherwise focus the default button.
     let first_input = layout.controls.iter().enumerate()
-        .find(|(_, control)| control.enabled && matches!(control.kind, Kind::Field | Kind::Combo));
+        .find(|(_, control)| control.enabled && matches!(control.kind, Kind::Field | Kind::Combo | Kind::EditCombo));
     if let Some((index, control)) = first_input {
         if let Ok(child) = unsafe { GetDlgItem(Some(dialog), i32::from(control_id(index, control))) } {
             const WM_NEXTDLGCTL: u32 = 0x0028;

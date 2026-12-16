@@ -4399,6 +4399,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                     version, path, location, text_anchor: None, page: caret.page_index, caret: Some(caret), block: Vec::new(),
                     input_field: None,
                 })?;
+                self.click_beside_nested_overlap(x);
             }
             PointerPosition::CellView
         } else if let Some(region) = self.page.as_ref()?.merged_cell_at(x, y).copied() {
@@ -5054,6 +5055,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 if dx == 0 { return; }
                 if extend {
                     text_anchor = Some(focus.text_anchor.unwrap_or(byte));
+                } else if self.step_across_nested_overlap(dx > 0) {
+                    // A 글자 겹치기 is crossed in two steps, as in the body (12-17).
+                    return;
                 }
                 let Some(resolver) = self.editor.cell_view_resolver(self.version).ok() else { return };
                 let Some(text) = resolver.cell_paragraph(&path, cell, paragraph) else { return };
@@ -5069,8 +5073,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         };
         if let Some(anchor) = text_anchor {
             self.set_nested_text_selection(path, next, anchor);
-        } else {
-            self.set_cell_view(path, next);
+        } else if self.set_cell_view(path, next).is_some() && matches!(next, CellViewLocation::Caret { .. }) {
+            // → arriving where a 글자 겹치기 is stops in front of it, ← after it.
+            self.set_nested_overlap_side(dx < 0);
         }
     }
 
@@ -8502,6 +8507,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if self.exit_empty_block_selection() {
             return true;
         }
+        // In a cell of a table inside a table cell the character before the caret goes (12-17).
+        if let Some(done) = self.erase_in_nested_cell(true) {
+            return done;
+        }
         if self.delete_body_selection() || self.delete_cell_span() {
             return true;
         }
@@ -8586,6 +8595,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
         self.cancel_pending_input();
         if self.exit_empty_block_selection() {
+            return;
+        }
+        if self.erase_in_nested_cell(false).is_some() {
             return;
         }
         // In a cell a block across its paragraphs goes, and at a paragraph's end the next one joins.

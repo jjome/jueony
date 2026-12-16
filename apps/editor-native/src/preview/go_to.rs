@@ -440,6 +440,14 @@ impl Preview {
             return None;
         }
         let CellViewLocation::Caret { cell, paragraph, .. } = focus.location else { return None };
+        // In front of a 글자 겹치기 the text goes in front of it (12-17).
+        if let Some(typed) = self.type_before_nested_overlap(text) {
+            if typed.is_err() {
+                self.show_notice("현재 셀의 입력을 적용할 수 없습니다.");
+            }
+            return Some(true);
+        }
+        let focus = self.active_cell_view()?;
         let (address, caret) = super::body_style_selection::nested_text_position(&focus.path, focus.location)?;
         let (path, version) = (focus.path.clone(), focus.version);
         let bytes = match focus.text_anchor.map(|anchor| anchor as usize) {

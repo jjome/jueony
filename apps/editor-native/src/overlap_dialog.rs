@@ -1,13 +1,15 @@
 //! Hangul 2024's 글자 겹치기 dialog: the letters to overlap, the fourteen 겹치기 종류, 글자 크기
 //! 조절, 모양 안에 글자 겹치기 and a preview (12-15: the 크기 list is 150 % … 50 % in steps of 10,
-//! stored as 2 … −8, and is greyed for 테두리 없음). The shapes are Jueony's own outlines.
+//! stored as 2 … −8, and is greyed for 테두리 없음; a percentage may also be typed into it). The
+//! shapes are Jueony's own outlines, and 해 and 재활용 the Segoe UI Symbol glyphs of the characters
+//! Hangul stores for them.
 
 use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
-    Ellipse, FillRect, FrameRect, GetStockObject, HBRUSH, HDC, HGDIOBJ, InvalidateRect, LOGFONTW, LineTo, MoveToEx, NULL_BRUSH, PS_SOLID,
+    Ellipse, FillRect, FrameRect, GetStockObject, HBRUSH, HDC, HGDIOBJ, InvalidateRect, LOGFONTW, NULL_BRUSH, PS_SOLID,
     Polygon, Rectangle, RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, WHITE_BRUSH,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -28,6 +30,11 @@ const SIZE: u16 = 2790;
 const INSIDE: u16 = 2791;
 const PREVIEW: u16 = 2792;
 const CBN_SELCHANGE: u16 = 1;
+const CBN_EDITCHANGE: u16 = 5;
+/// The percentages 글자 크기 조절 takes typed into its box: steps −10 (the letters vanish) to 10
+/// (twice the shape), the range Hangul was measured drawing (12-15). How Hangul reads typed text
+/// was not measured.
+const TYPED_PERCENT: std::ops::RangeInclusive<u32> = 30..=230;
 /// 글자 크기 조절's list, as Hangul shows it; entry `i` is stored as `2 - i`.
 const SIZES: [&str; 11] = ["150 %", "140 %", "130 %", "120 %", "110 %", "100 %", "90 %", "80 %", "70 %", "60 %", "50 %"];
 /// The stored size of the dialog's 100 %.
@@ -54,7 +61,7 @@ static CONTROLS: [Control; 23] = [
     shape(0), shape(1), shape(2), shape(3), shape(4), shape(5), shape(6), shape(7), shape(8), shape(9),
     shape(10), shape(11), shape(12), shape(13),
     c(0, Kind::Label, [42, 229, 130, 20], "글자 크기 조절(&I)"),
-    c(SIZE, Kind::Combo, [178, 227, 88, 23], ""),
+    c(SIZE, Kind::EditCombo, [178, 227, 88, 23], ""),
     c(INSIDE, Kind::Check, [42, 256, 224, 20], "모양 안에 글자 겹치기(&Y)"),
     c(PREVIEW, Kind::OwnerStatic, [286, 80, 183, 195], ""),
 ];
@@ -92,6 +99,42 @@ fn size_entry(size: i8) -> usize {
 /// The stored size after the list shows `entry`: the size it opened with when that still shows.
 fn stored_size(opened: i8, entry: usize) -> i8 {
     if entry == size_entry(opened) { opened } else { 2 - entry.min(SIZES.len() - 1) as i8 }
+}
+
+/// The stored size for a 글자 크기 조절 typed into the box instead of picked from the list: a
+/// percentage with or without its "%", 130 % being the shape's own size and each 10 % a step
+/// (the list's 100 % is −3). `None` for text that is no percentage in range.
+fn typed_size(text: &str) -> Option<i8> {
+    let digits = text.trim().trim_end_matches('%').trim_end();
+    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    let percent: u32 = digits.parse().ok()?;
+    (TYPED_PERCENT.contains(&percent)).then(|| ((i64::from(percent) - 130) as f64 / 10.0).round() as i8)
+}
+
+/// The size the dialog shows: the picked list entry, or else what was typed into the box.
+fn shown_size(opened: i8, entry: Option<usize>, text: &str) -> Option<i8> {
+    // The box may still name the picked entry, or the one the dialog opened on (which keeps the
+    // size it opened with); anything else typed there is read as a percentage.
+    let entry = entry.filter(|&entry| SIZES.get(entry).is_some_and(|shown| text.trim() == *shown))
+        .or_else(|| (text.trim() == SIZES[size_entry(opened)]).then(|| size_entry(opened)));
+    match entry {
+        Some(entry) => Some(stored_size(opened, entry)),
+        None => typed_size(text),
+    }
+}
+
+fn size_text(window: HWND) -> String {
+    let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(SIZE)) }) else { return String::new() };
+    let mut buffer = [0_u16; 32];
+    let read = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
+    String::from_utf16_lossy(&buffer[..read])
+}
+
+/// The stored size the 글자 크기 조절 box holds now, picked or typed.
+fn current_size(window: HWND, state: &State) -> Option<i8> {
+    shown_size(state.size, hd::combo_selection(window, SIZE), &size_text(window))
 }
 
 /// Shows 글자 겹치기 starting from `start` (the selected text), with Hangul's first choices: 원
@@ -180,7 +223,43 @@ fn refresh(window: HWND, state: &State) {
     }
 }
 
-/// Jueony's own outline for shape `index` inside `area`.
+/// The symbol character shape `index` is drawn with (the one Hangul stores in an HWP `tcps`) and
+/// its ink box in Segoe UI Symbol: centre below the line box's middle and longer side, per em.
+fn shape_symbol(index: u16) -> Option<(char, f64, f64)> {
+    match index {
+        7 => Some(('\u{263C}', 0.057, 0.8154)),
+        11 => Some(('\u{2672}', 0.101, 0.8022)),
+        12 => Some(('\u{267A}', 0.106, 0.8081)),
+        13 => Some(('\u{267B}', 0.087, 0.8057)),
+        _ => None,
+    }
+}
+
+/// Shape `index`'s symbol glyph filling `area`, in `ink`.
+fn draw_symbol(hdc: HDC, area: RECT, index: u16, ink: COLORREF) {
+    let Some((symbol, drop, extent)) = shape_symbol(index) else { return };
+    let side = f64::from((area.bottom - area.top).min(area.right - area.left));
+    let em = (side / extent).round().max(1.0);
+    let mut font = LOGFONTW { lfHeight: -(em as i32), lfCharSet: DEFAULT_CHARSET, ..Default::default() };
+    for (out, unit) in font.lfFaceName.iter_mut().zip("Segoe UI Symbol".encode_utf16()) {
+        *out = unit;
+    }
+    unsafe {
+        let handle = CreateFontIndirectW(&font);
+        let old = SelectObject(hdc, HGDIOBJ(handle.0));
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, ink);
+        // Centred on its line box, the ink sits `drop` em low; lift it to the area's middle.
+        let lift = (drop * em).round() as i32;
+        let mut rect = RECT { left: area.left - side as i32, top: area.top - side as i32 - lift, right: area.right + side as i32, bottom: area.bottom + side as i32 - lift };
+        let mut wide: Vec<u16> = symbol.to_string().encode_utf16().collect();
+        DrawTextW(hdc, &mut wide, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, old);
+        let _ = DeleteObject(HGDIOBJ(handle.0));
+    }
+}
+
+/// Jueony's own outline for shape `index` inside `area` (해 and 재활용: a symbol font's glyph).
 fn draw_shape(hdc: HDC, area: RECT, index: u16, enabled: bool) {
     let ink = COLORREF(if enabled { 0x0040_4040 } else { 0x00C0_C0C0 });
     let filled = matches!(index, 2 | 4 | 6 | 9);
@@ -196,41 +275,8 @@ fn draw_shape(hdc: HDC, area: RECT, index: u16, enabled: bool) {
             1 | 2 => { let _ = Ellipse(hdc, left, top, right, bottom); }
             3 | 4 => { let _ = Rectangle(hdc, left, top, right, bottom); }
             5 | 6 => { let _ = Polygon(hdc, &[POINT { x: middle_x, y: top + 2 }, POINT { x: right, y: bottom - 2 }, POINT { x: left, y: bottom - 2 }]); }
-            7 => {
-                // A ring with eight rays.
-                let (rx, ry) = ((right - left) / 2, (bottom - top) / 2);
-                let _ = Ellipse(hdc, middle_x - rx * 6 / 10, middle_y - ry * 6 / 10, middle_x + rx * 6 / 10, middle_y + ry * 6 / 10);
-                for ray in 0..8 {
-                    let angle = f64::from(ray) * std::f64::consts::FRAC_PI_4;
-                    let at = |reach: f64| POINT { x: middle_x + (f64::from(rx) * reach * angle.cos()).round() as i32, y: middle_y + (f64::from(ry) * reach * angle.sin()).round() as i32 };
-                    let (from, to) = (at(0.6), at(1.0));
-                    let _ = MoveToEx(hdc, from.x, from.y, None);
-                    let _ = LineTo(hdc, to.x, to.y);
-                }
-            }
-            11..=13 => {
-                // Three arrows chasing round a triangle; the pen grows from 빈 to 반전된.
-                let wide = CreatePen(PS_SOLID, i32::from(index) - 10, ink);
-                let before = SelectObject(hdc, HGDIOBJ(wide.0));
-                let (rx, ry) = (f64::from(right - left) / 2.0, f64::from(bottom - top) / 2.0);
-                let corner = |turn: f64| (f64::from(middle_x) + rx * turn.to_radians().cos(), f64::from(middle_y) + 2.0 + ry * turn.to_radians().sin());
-                let point = |(x, y): (f64, f64)| POINT { x: x.round() as i32, y: y.round() as i32 };
-                for arrow in 0..3 {
-                    let (from, to) = (corner(-90.0 + 120.0 * f64::from(arrow)), corner(30.0 + 120.0 * f64::from(arrow)));
-                    let along = |share: f64| (from.0 + (to.0 - from.0) * share, from.1 + (to.1 - from.1) * share);
-                    let (start, tip, back) = (along(0.12), along(0.8), along(0.55));
-                    let side = ((to.1 - from.1) * 0.12, (from.0 - to.0) * 0.12);
-                    let _ = MoveToEx(hdc, point(start).x, point(start).y, None);
-                    let _ = LineTo(hdc, point(tip).x, point(tip).y);
-                    for sign in [1.0, -1.0] {
-                        let barb = (back.0 + side.0 * sign, back.1 + side.1 * sign);
-                        let _ = MoveToEx(hdc, point(tip).x, point(tip).y, None);
-                        let _ = LineTo(hdc, point(barb).x, point(barb).y);
-                    }
-                }
-                SelectObject(hdc, before);
-                let _ = DeleteObject(HGDIOBJ(wide.0));
-            }
+            // 해 and the three 재활용 are the symbol font's glyphs, as on the page.
+            7 | 11..=13 => draw_symbol(hdc, area, index, ink),
             8 | 9 => { let _ = Polygon(hdc, &[POINT { x: middle_x, y: top }, POINT { x: right, y: middle_y }, POINT { x: middle_x, y: bottom }, POINT { x: left, y: middle_y }]); }
             _ => { let _ = RoundRect(hdc, left, top, right, bottom, 8, 8); }
         }
@@ -264,9 +310,9 @@ fn draw_item(window: HWND, state: &State, item: &DRAWITEMSTRUCT) -> bool {
         let letters = overlap_letters(&typed(window)).unwrap_or_default();
         let index = state.chosen.get();
         let inside = unsafe { IsDlgButtonChecked(window, i32::from(INSIDE)) } == BST_CHECKED.0;
-        let entry = hd::combo_selection(window, SIZE).unwrap_or(5);
+        let size = current_size(window, state).unwrap_or(DEFAULT_SIZE);
         // The letters' share of the shape's size: 100 % is seven tenths, each step a tenth.
-        let scale = if index == 0 { 10 } else { (10 + i32::from(stored_size(state.size, entry))).max(0) };
+        let scale = if index == 0 { 10 } else { (10 + i32::from(size)).max(0) };
         unsafe {
             FillRect(hdc, &area, HBRUSH(GetStockObject(WHITE_BRUSH).0));
             let edge = CreateSolidBrush(COLORREF(0x00D0_D0D0));
@@ -344,13 +390,21 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             state.chosen.set(id - SHAPE);
             refresh(window, state);
         }
-        (TEXT, EN_CHANGE) | (SIZE, CBN_SELCHANGE) | (INSIDE, 0) => refresh(window, state),
+        (TEXT, EN_CHANGE) | (SIZE, CBN_SELCHANGE | CBN_EDITCHANGE) | (INSIDE, 0) => refresh(window, state),
         (INSERT, 0) => {
             if let Some(chars) = overlap_letters(&typed(window)) {
                 let shape = state.chosen.get() as u8;
-                let entry = hd::combo_selection(window, SIZE).unwrap_or_else(|| size_entry(state.size));
+                // 테두리 없음 greys the box: whatever it holds is kept, an unreadable size as opened.
+                let size = if shape == 0 { current_size(window, state).or(Some(state.size)) } else { current_size(window, state) };
+                let Some(size) = size else {
+                    // A typed size that is no percentage in range: the box takes focus again.
+                    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(SIZE)) } {
+                        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(control)) };
+                    }
+                    return 1;
+                };
                 let inside = unsafe { IsDlgButtonChecked(window, i32::from(INSIDE)) } == BST_CHECKED.0;
-                *state.result.borrow_mut() = Some(OverlapChoice { chars, shape, size: stored_size(state.size, entry), inside });
+                *state.result.borrow_mut() = Some(OverlapChoice { chars, shape, size, inside });
                 let _ = unsafe { EndDialog(window, INSERT as isize) };
             }
         }
@@ -361,7 +415,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_SIZE, OverlapChoice, SIZES, enclosed_character, overlap_letters, overlapped, size_entry, stored_size};
+    use super::{
+        DEFAULT_SIZE, OverlapChoice, SIZES, enclosed_character, overlap_letters, overlapped, shape_symbol, shown_size, size_entry, stored_size,
+        typed_size,
+    };
 
     /// 겹쳐 쓸 글자 keeps the letters as typed: one to nine, with no blank among them.
     #[test]
@@ -405,5 +462,33 @@ mod tests {
         assert_eq!(overlapped("7", 3), None);
         assert_eq!(overlapped("가", 5), None);
         assert_eq!(overlapped("", 1), None);
+    }
+
+    /// 글자 크기 조절 also takes a typed percentage (12-17): 130 % is the shape's own size and each
+    /// 10 % a step, so typed 100 % is the list's −3; "%" and blanks may be left out, a size between
+    /// steps goes to the nearer one, and text that is no percentage from 30 % to 230 % is refused.
+    #[test]
+    fn a_typed_size_is_read_as_a_percentage_in_tenths() {
+        assert_eq!((typed_size("100"), typed_size("100 %"), typed_size(" 80% "), typed_size("130")), (Some(-3), Some(-3), Some(-5), Some(0)));
+        assert_eq!((typed_size("230 %"), typed_size("30"), typed_size("75"), typed_size("84")), (Some(10), Some(-10), Some(-6), Some(-5)));
+        for refused in ["", "%", "abc", "-50", "29", "231", "1e2", "80.5", "８０"] {
+            assert_eq!(typed_size(refused), None, "{refused:?}");
+        }
+        // The box naming a list entry reads as that entry; the entry the dialog opened on keeps
+        // the size it opened with, even one outside the list.
+        assert_eq!(shown_size(-3, Some(7), "80 %"), Some(-5));
+        assert_eq!(shown_size(20, Some(5), "100 %"), Some(20));
+        assert_eq!(shown_size(20, None, "100 %"), Some(20));
+        assert_eq!(shown_size(-3, Some(7), "200"), Some(7));
+        assert_eq!(shown_size(-3, None, "200 %"), Some(7));
+        assert_eq!(shown_size(-3, None, "크게"), None);
+    }
+
+    /// 해 and the three 재활용 shapes are drawn from Segoe UI Symbol's glyphs, the characters
+    /// Hangul stores for them; the other shapes are outlines.
+    #[test]
+    fn sun_and_recycle_buttons_use_the_stored_symbol_characters() {
+        let symbols: Vec<_> = (0..14).filter_map(|index| shape_symbol(index).map(|(symbol, _, _)| (index, symbol))).collect();
+        assert_eq!(symbols, [(7, '\u{263C}'), (11, '\u{2672}'), (12, '\u{267A}'), (13, '\u{267B}')]);
     }
 }

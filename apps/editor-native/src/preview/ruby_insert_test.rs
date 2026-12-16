@@ -1024,6 +1024,71 @@ fn a_char_overlap_goes_into_a_nested_table_cell() {
     assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞"));
 }
 
+/// 12-17: in a cell of a table inside a table cell the caret has a place on each side of a 글자
+/// 겹치기, as in the body (Hangul 2024 measured 12-16 in the body and the same caret positions in
+/// a nested cell 12-17): ← and → stop in front of it and after it, text typed in front goes in
+/// front and the caret stays there, Backspace there takes the letter before it, Delete there (and
+/// Backspace after it) meets the 글자 겹치기 itself, and each typing is one undo step.
+#[test]
+fn the_nested_cell_caret_stands_on_each_side_of_a_char_overlap() {
+    use jueony_editor_native::ModifyData;
+    use jueony_editor_native::view_preferences::CellViewLocation;
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+    preview.insert_table_in_cell(1, 2).unwrap();
+    assert_eq!(preview.type_in_nested_cell("앞"), Some(true));
+    preview.insert_char_overlap("12", 1, -3, false).unwrap();
+    assert_eq!(preview.type_in_nested_cell("뒤"), Some(true));
+    let circle = ModifyData::CharOverlap { chars: "12".into(), shape: 1, size: -3, inside: false };
+    let (address, _) = super::body_style_selection::nested_text_position(
+        &preview.active_cell_view().unwrap().path, preview.active_cell_view().unwrap().location).unwrap();
+    let at = "앞".len();
+    let byte = |preview: &Preview| match preview.active_cell_view().unwrap().location {
+        CellViewLocation::Caret { byte, .. } => byte as usize,
+        CellViewLocation::Block { .. } => panic!("a caret"),
+    };
+    // ← from after 뒤: to the overlap's back side, then its front side at the same byte, then on.
+    preview.move_cell_view(-1, 0);
+    assert_eq!((byte(&preview), preview.nested_overlap_side()), (at, Some(true)));
+    let after = preview.active_cell_view().unwrap().caret.unwrap();
+    preview.move_cell_view(-1, 0);
+    assert_eq!((byte(&preview), preview.nested_overlap_side()), (at, Some(false)));
+    let before = preview.active_cell_view().unwrap().caret.unwrap();
+    assert!(before.x < after.x - 5.0, "{before:?} {after:?}");
+    preview.move_cell_view(-1, 0);
+    assert_eq!((byte(&preview), preview.nested_overlap_side()), (0, None));
+    // → arrives in front of it, then steps to after it.
+    preview.move_cell_view(1, 0);
+    assert_eq!((byte(&preview), preview.nested_overlap_side()), (at, Some(false)));
+    assert!(!preview.nested_char_overlap_to_delete(true) && preview.nested_char_overlap_to_delete(false));
+    // Typed in front of it, the text goes in front and the caret stays in front.
+    assert_eq!(preview.type_in_nested_cell("X"), Some(true));
+    let behind = "앞X".len();
+    assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞X뒤"));
+    assert_eq!(preview.editor.nested_cell_char_overlaps(preview.version, &address).unwrap(), [(behind, circle.clone())]);
+    assert_eq!((byte(&preview), preview.nested_overlap_side()), (behind, Some(false)));
+    // Backspace in front of it takes X; the caret stays in front of it.
+    assert!(preview.backspace());
+    assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞뒤"));
+    assert_eq!((byte(&preview), preview.nested_overlap_side()), (at, Some(false)));
+    preview.move_cell_view(1, 0);
+    assert_eq!(preview.nested_overlap_side(), Some(true));
+    assert!(preview.nested_char_overlap_to_delete(true) && !preview.nested_char_overlap_to_delete(false));
+    // Delete after it takes 뒤 and the caret stays after it.
+    preview.delete();
+    assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞"));
+    assert_eq!((byte(&preview), preview.nested_overlap_side()), (at, Some(true)));
+    assert_eq!(preview.editor.nested_cell_char_overlaps(preview.version, &address).unwrap(), [(at, circle.clone())]);
+    // Undo brings back 뒤, then X (typed in front), one step each.
+    preview.restore_history(false);
+    assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞뒤"));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞X뒤"));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("앞뒤"));
+}
+
 /// Hangul 2024 (12-17, a private COM instance): in a cell of three paragraphs, 가나다 / 라마바사 /
 /// 아자, 마바 becomes a 덧말 of the middle paragraph and is edited there; Enter on the 덧말's
 /// front side takes it into the new paragraph (the caret before it), on its back side leaves it,

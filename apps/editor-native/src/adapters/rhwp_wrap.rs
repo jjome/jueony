@@ -3537,6 +3537,12 @@ impl DocumentEngine for RhwpWrap {
         document.change_nested_cell_char_overlap(&engine_nested_cell(address), at, change).map_err(edit_error)
     }
 
+    fn type_before_nested_cell_char_overlap(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, text: &str,
+    ) -> Result<usize, DocumentError> {
+        document.type_before_nested_cell_char_overlap(&engine_nested_cell(address), at, text).map_err(edit_error)
+    }
+
     fn char_overlap_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
         let engine = rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height };
         document.char_overlap_caret_sides(engine).map(|(before, after)| (app_caret(before), app_caret(after)))

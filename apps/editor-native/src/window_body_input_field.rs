@@ -1207,10 +1207,11 @@ impl WindowState {
             }
             return true;
         }
-        // The same question for Backspace right after one in a cell of a table inside a table
-        // cell, and with a merged cell chosen whose text ends with one (12-17).
-        if back && self.preview.try_borrow().is_ok_and(|preview| {
-            preview.nested_cell_char_overlap().is_some() || preview.merged_cell_char_overlap().is_some()
+        // The same question for Backspace right after one (or Delete right in front of one) in a
+        // cell of a table inside a table cell, and for Backspace with a merged cell chosen whose
+        // text ends with one (12-17).
+        if self.preview.try_borrow().is_ok_and(|preview| {
+            preview.nested_char_overlap_to_delete(back) || (back && preview.merged_cell_char_overlap().is_some())
         }) {
             self.file_prompt.set(true);
             let yes = ask_delete(hwnd, "글자 겹치기를 지울까요?");

@@ -534,13 +534,42 @@ impl Preview {
     /// Where 계산식 (표 > 계산식, Ctrl+N,F) works: the caret in a plain cell of a body table, not in
     /// a cell view or a merged cell. Gives the cell's own 계산식, if it has one, which 고치기 opens.
     pub(crate) fn caret_cell_formula(&self) -> Option<Option<jueony_editor_native::CellFormula>> {
+        // A selected merged cell takes one too, as in Hangul 2024 (12-16).
+        if self.selected_merged_cell().is_some() {
+            return self.merged_cell_formula_target().map(|(_, found)| found);
+        }
         let cell = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none())?;
         self.editor.cell_formula(self.version, cell.caret.paragraph).ok()
+    }
+
+    /// Where 계산식 works in the selected merged cell: the paragraph holding its 계산식 (with it),
+    /// or else the end of its last paragraph, where a new one goes.
+    fn merged_cell_formula_target(&self) -> Option<(CellTextPosition, Option<jueony_editor_native::CellFormula>)> {
+        let first = self.selected_merged_cell()?;
+        let mut last = None;
+        for paragraph in 0.. {
+            let at = CellParagraph { paragraph, ..first };
+            let Ok(text) = self.editor.story_paragraph_text(self.version, jueony_editor_native::StoryParagraph::Cell(at)) else { break };
+            let end = CellTextPosition { paragraph: at, byte: text.len() };
+            if let Ok(Some(found)) = self.editor.cell_formula(self.version, at) {
+                return Some((end, Some(found)));
+            }
+            last = Some(end);
+        }
+        last.map(|end| (end, None))
     }
 
     /// 계산식's 설정: the caret cell's own 계산식 takes `formula` and the stored `format`, or a new one
     /// goes in at the caret, keeping the cell's text, as one edit. The caret stays where it was.
     pub(crate) fn set_caret_cell_formula(&mut self, formula: &str, format: &str) -> Result<(), DocumentError> {
+        if let Some(first) = self.selected_merged_cell() {
+            let (at, _) = self.merged_cell_formula_target().ok_or(DocumentError::Unsupported)?;
+            let version = self.editor.set_cell_formula(self.version, at, formula, format)?;
+            self.cancel_pending_input();
+            self.refresh_story_page(version);
+            self.merged_cell = Some((version, first));
+            return Ok(());
+        }
         let cell = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none()).ok_or(DocumentError::Unsupported)?;
         let at = CellTextPosition { byte: self.active_byte(), ..cell.caret };
         let version = self.editor.set_cell_formula(self.version, at, formula, format)?;
@@ -773,6 +802,40 @@ mod mail_merge_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hangul 2024 puts a 계산식 in a merged cell too (12-16). With a merged cell chosen (Jueony
+    /// gives it no caret) the 계산식 window opens for it: 설정 puts the field at the end of its
+    /// text, and 고치기 changes that field.
+    #[test]
+    fn the_formula_window_works_in_a_chosen_merged_cell() {
+        use jueony_editor_native::{DocumentFormat, TableSpanEdit};
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 3 }, None).unwrap();
+        let first = preview.cell_focus.expect("the caret is in the first cell").caret.paragraph;
+        for unit in "합 ".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let version = preview.editor.edit_table_span(preview.version, first.table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
+        preview.refresh_story_page(version);
+        preview.cell_focus = None;
+        preview.merged_cell = Some((version, CellParagraph { paragraph: 0, ..first }));
+        assert_eq!(preview.caret_cell_formula(), Some(None), "no 계산식 yet");
+        preview.set_caret_cell_formula("=1+2", "%g").unwrap();
+        assert_eq!(preview.editor.story_paragraph_text(preview.version, jueony_editor_native::StoryParagraph::Cell(first)).as_deref(), Ok("합 3"));
+        assert_eq!(preview.selected_merged_cell(), Some(first), "the cell stays chosen");
+        let found = preview.caret_cell_formula().flatten().expect("its 계산식");
+        assert_eq!((found.formula.as_str(), found.format.as_str(), found.value.as_str()), ("=1+2", "%g", "3"));
+        preview.set_caret_cell_formula("=2*5", "%g").unwrap();
+        assert_eq!(preview.editor.story_paragraph_text(preview.version, jueony_editor_native::StoryParagraph::Cell(first)).as_deref(), Ok("합 10"));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut reopened = jueony_editor_native::open();
+            let saved = reopened.open_document(&preview.editor.encode_document(preview.version, format).unwrap()).unwrap();
+            assert_eq!(reopened.cell_formula(saved, first).unwrap().map(|found| found.value), Some("10".to_owned()), "{format:?}");
+        }
+        preview.restore_history(false);
+        assert_eq!(preview.editor.story_paragraph_text(preview.version, jueony_editor_native::StoryParagraph::Cell(first)).as_deref(), Ok("합 3"));
+    }
 
     #[test]
     fn go_to_finds_page_and_section_starts_in_a_blank_document() {

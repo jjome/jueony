@@ -256,7 +256,7 @@ impl EngineDocument {
     /// The text of a nested cell paragraph; one that holds 글자 겹치기 is read too (their letters
     /// are inside the controls, so the text is what is typed around them).
     pub(crate) fn nested_cell_text(&self, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {
-        resolve_with(&self.core, address, true).map(|(paragraph, _)| paragraph.text.as_str())
+        resolve_typing(&self.core, address).map(|(paragraph, _)| paragraph.text.as_str())
     }
 
     pub(crate) fn replace_nested_cell_ranges(
@@ -312,7 +312,11 @@ impl EngineDocument {
     ) -> Result<usize, EditDocumentError> {
         let caret = bytes.start + replacement.len();
         self.atomic_edit(|core| {
-            let (leaf, path) = resolve_with(core, address, true)?;
+            let (leaf, path) = resolve_typing(core, address)?;
+            if super::cell_fields::is_field_paragraph(leaf) {
+                // Fields in a nested cell (12-17): typed around as in a direct cell.
+                return super::cell_fields::type_nested_field_text(core, address, &path, bytes.clone(), replacement, None).map(|_| caret);
+            }
             let original = leaf.text.as_str();
             let (before, selected) = replacement_source(original, &bytes, replacement)?;
             if selected == replacement {
@@ -466,7 +470,18 @@ fn resolve_leaf<'a>(
 pub(super) fn resolve_leaf_model<'a>(
     core: &'a DocumentCore, address: &NestedCellAddress,
 ) -> Result<(&'a Paragraph, NativePath), EditDocumentError> {
-    resolve_leaf_model_with(core, address, false)
+    resolve_leaf_model_with(core, address, false, false)
+}
+
+/// [`resolve_with`] with overlaps, also taking a leaf paragraph whose only controls are fields
+/// apart from one another (`cell_fields`), for reading and typing around them (12-17).
+pub(super) fn resolve_typing<'a>(
+    core: &'a DocumentCore, address: &NestedCellAddress,
+) -> Result<(&'a Paragraph, NativePath), EditDocumentError> {
+    if address.path.len() < 2 {
+        return Err(EditDocumentError::InvalidRange);
+    }
+    resolve_leaf_model_with(core, address, true, true)
 }
 
 /// [`resolve`], also taking a leaf paragraph whose only controls are 글자 겹치기 when
@@ -477,11 +492,11 @@ pub(super) fn resolve_with<'a>(
     if address.path.len() < 2 {
         return Err(EditDocumentError::InvalidRange);
     }
-    resolve_leaf_model_with(core, address, overlaps)
+    resolve_leaf_model_with(core, address, overlaps, false)
 }
 
 fn resolve_leaf_model_with<'a>(
-    core: &'a DocumentCore, address: &NestedCellAddress, overlaps: bool,
+    core: &'a DocumentCore, address: &NestedCellAddress, overlaps: bool, fields: bool,
 ) -> Result<(&'a Paragraph, NativePath), EditDocumentError> {
     if address.path.is_empty() {
         return Err(EditDocumentError::InvalidRange);
@@ -502,7 +517,9 @@ fn resolve_leaf_model_with<'a>(
         host = cell.paragraphs.get(paragraph).ok_or(missing)?;
         path.push((control, index, paragraph));
     }
-    if !sources::supports_cell_paragraph_source(host) && !(overlaps && super::char_overlap_story::overlap_only(host)) {
+    if !sources::supports_cell_paragraph_source(host) && !(overlaps && super::char_overlap_story::overlap_only(host))
+        && !(fields && super::cell_fields::is_field_paragraph(host))
+    {
         return Err(unsupported);
     }
     Ok((host, path))

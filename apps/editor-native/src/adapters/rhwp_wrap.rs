@@ -3604,6 +3604,15 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn type_into_cell_field(
+        &self, document: &mut Document, at: crate::CellTextPosition, at_start: bool, text: &str,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        let engine_at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.type_into_cell_field(engine_at, at_start, text)
+            .map(|after| crate::CellTextPosition { paragraph: at.paragraph, byte: after.byte })
+            .map_err(edit_error)
+    }
+
     fn cell_rubies(&self, document: &Document, paragraph: crate::CellParagraph) -> Vec<(crate::CellTextPosition, crate::BodyRuby)> {
         document.cell_rubies(engine_cell(paragraph)).into_iter()
             .map(|found| (

@@ -1708,6 +1708,29 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.delete_cell_field(document, at, back))
     }
 
+    /// Typing inside the edge of a field in a cell, with the table's 계산식 calculated again, as
+    /// one history entry; gives the caret after the text.
+    pub(crate) fn type_into_cell_field(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, at_start: bool, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if text.is_empty() || !self.cell_paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let before = document.version();
+        let (version, caret) = self.record_change(document, |engine, document| {
+            let caret = engine.type_into_cell_field(document, at, at_start, text)?;
+            let _ = engine.refresh_formulas_reading(document, at.paragraph);
+            Ok(caret)
+        })?;
+        document.describe_edit(before, vec![crate::TextChange::in_paragraph(
+            DocumentSourceLocation::Cell(at.paragraph), at.byte..at.byte, text.len(),
+        )]);
+        Ok((version, caret))
+    }
+
     /// 덧말을 지움 (the 덧말 and its 본말) as one history entry.
     pub(crate) fn delete_ruby(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,

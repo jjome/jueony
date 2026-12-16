@@ -78,6 +78,8 @@ fn finish(window: HWND, apply: bool) {
     }
     if apply && state.result.borrow().is_none() {
         if let Ok(edit) = unsafe { GetDlgItem(Some(window), i32::from(EDIT)) } {
+            // Its block stays for 편집 > 글자 바꾸기 once the box is gone.
+            crate::edit_box_conversion::remember_block(edit);
             let length = unsafe { GetWindowTextLengthW(edit) }.max(0) as usize;
             let mut buffer = vec![0_u16; length + 1];
             let read = unsafe { GetWindowTextW(edit, &mut buffer) }.max(0) as usize;
@@ -118,6 +120,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     match message {
         WM_INITDIALOG => {
             unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, parameter.0) };
+            crate::edit_box_conversion::clear_block();
             let Some(state) = state(window) else { return 1 };
             let rect = state.rect;
             let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);

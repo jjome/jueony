@@ -282,6 +282,10 @@ impl WindowState {
         }
         let box_owner = capture.owner();
         let result = self.preview.borrow_mut().apply_selected_text_box_text(capture, &edited);
+        // The block the box held stays for 편집 > 글자 바꾸기, as Hangul converts in a text box.
+        if let (Ok(_), Some((text, units))) = (&result, crate::edit_box_conversion::take_block()) {
+            self.preview.borrow_mut().remember_story_block(crate::preview::StoryBlockOwner::TextBox(box_owner), &text, units);
+        }
         match result {
             Ok(true) => {
                 let mut preview = self.preview.borrow_mut();

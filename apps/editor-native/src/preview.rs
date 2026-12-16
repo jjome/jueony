@@ -13,6 +13,9 @@ pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 mod search_list;
 #[path = "preview/ruby_editing.rs"]
 mod ruby_editing;
+#[path = "preview/story_conversion.rs"]
+mod story_conversion;
+pub(crate) use story_conversion::StoryBlockOwner;
 #[path = "preview/cell_paragraphs.rs"]
 mod cell_paragraphs;
 #[path = "preview/go_to.rs"]
@@ -355,6 +358,8 @@ pub struct Preview {
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     draft_text_box: Option<(DocumentVersion, u32, DraftTextBoxSelection)>,
+    /// The block a 머리말/꼬리말, 각주/미주 or 글상자 box held when it applied, for 편집 > 글자 바꾸기.
+    story_block: Option<story_conversion::StoryBlock>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -623,6 +628,7 @@ impl Preview {
             rectangle_focus: None,
             text_box_focus: None,
             draft_text_box: None,
+            story_block: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,

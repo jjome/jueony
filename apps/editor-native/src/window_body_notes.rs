@@ -153,6 +153,13 @@ impl WindowState {
         }
         let edited = edited.unwrap_or_else(|| original.clone());
         let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);
+        // The block the box held stays for 편집 > 글자 바꾸기, as Hangul converts in a note.
+        if let (Ok(_), Some((text, units))) = (&result, crate::edit_box_conversion::take_block()) {
+            let current = self.preview.borrow().body_note_for_edit(kind).ok().flatten();
+            if let Some((_, address, _)) = current {
+                self.preview.borrow_mut().remember_story_block(crate::preview::StoryBlockOwner::Note(address), &text, units);
+            }
+        }
         if let (Some(units), true) = (overlap, result.is_ok()) {
             if matches!(result, Ok(true)) {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

@@ -1746,7 +1746,11 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if self.preview.borrow().character_conversion_span().is_none() {
+        // With no body block, the block a 머리말/꼬리말, 각주/미주 or 글상자 box left (Hangul runs it
+        // on a block in the story being edited).
+        let story = self.preview.borrow().character_conversion_span().is_none()
+            && self.preview.borrow().story_conversion_block().is_some();
+        if !story && self.preview.borrow().character_conversion_span().is_none() {
             return self.set_notice(hwnd, "바꿀 한자를 본문에서 블록으로 먼저 설정하세요.");
         }
         self.file_prompt.set(true);
@@ -1754,7 +1758,11 @@ impl WindowState {
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(traditional) = chosen else { return };
-        let result = self.preview.borrow_mut().convert_selected_chinese(traditional);
+        let result = if story {
+            self.preview.borrow_mut().convert_story_block(|text, start, end| crate::edit_box_conversion::chinese_selection(text, start, end, traditional))
+        } else {
+            self.preview.borrow_mut().convert_selected_chinese(traditional)
+        };
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
@@ -1774,6 +1782,10 @@ impl WindowState {
         }
         let source = self.preview.borrow().hangul_conversion_source();
         let Ok(source) = source else {
+            let story = self.preview.borrow().story_conversion_block();
+            if let Some((_, text, range)) = story {
+                return self.convert_story_to_hangul(hwnd, &text, range);
+            }
             return self.set_notice(hwnd, "한글로 바꿀 한자를 본문에서 블록으로 먼저 설정하세요.");
         };
         // The dialogs run with no borrow of the preview held.
@@ -1794,6 +1806,36 @@ impl WindowState {
             }
             Some(Ok(false)) => self.set_notice(hwnd, "블록에 한글로 바꿀 글자가 없습니다."),
             Some(Err(_)) => self.set_notice(hwnd, "이 블록의 한자는 바꿀 수 없습니다. 본문에서 다시 블록을 설정하세요."),
+        }
+    }
+
+    /// 한글로 바꾸기 on the block a 머리말/꼬리말, 각주/미주 or 글상자 box left: `text` is the story's
+    /// text and `range` the block's ends in it (UTF-8 bytes). One undo step, as in Hangul.
+    fn convert_story_to_hangul(&self, hwnd: HWND, text: &str, range: (usize, usize)) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let offset = |byte: usize| text.get(..byte).map(|prefix| prefix.encode_utf16().count());
+        let (Some(anchor), Some(focus)) = (offset(range.0), offset(range.1)) else { return };
+        let (start, end) = (anchor.min(focus), anchor.max(focus));
+        // The dialogs run with no borrow of the preview held.
+        self.file_prompt.set(true);
+        let planned = crate::hangul_conversion_dialog::choose_options(hwnd).map(|options| {
+            let mut choose = |hanja: char, readings: &[char]| crate::hangul_conversion_dialog::choose_reading(hwnd, hanja, readings);
+            crate::edit_box_conversion::hangul_selection(&units, start, end, options, &mut choose)
+        });
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(planned) = planned else { return };
+        let result = self.preview.borrow_mut().convert_story_block(|current, from, to| {
+            (current == units.as_slice() && (from, to) == (start, end)).then_some(planned).flatten()
+        });
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.set_notice(hwnd, "블록의 한자를 한글로 바꿨습니다.");
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, "블록에 한글로 바꿀 글자가 없습니다."),
+            Err(_) => self.set_notice(hwnd, "이 블록의 한자는 바꿀 수 없습니다. 다시 블록을 설정하세요."),
         }
     }
 

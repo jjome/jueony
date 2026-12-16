@@ -5045,6 +5045,14 @@ impl Document {
         self.inner.delete_cell_field(at, back)
     }
 
+    /// Typing with the cell caret inside the edge of a 누름틀 or 하이퍼링크 (Hangul 2024 has a
+    /// caret place inside and outside each edge, 12-17): inside the start of the field beginning
+    /// at the caret (`at_start`) or the end of the one ending there; the text becomes the
+    /// field's. Gives the caret after it.
+    pub fn type_into_cell_field(&mut self, at: CellTextPosition, at_start: bool, text: &str) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.type_into_cell_field(at, at_start, text)
+    }
+
     /// Tests for a cell origin in the exact table ownership path.
     pub fn contains_cell_at(&self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16) -> bool {
         self.inner.view_cell(root, owners, row, column).is_some()

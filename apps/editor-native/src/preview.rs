@@ -324,6 +324,10 @@ pub struct Preview {
     wrapped_line_end: Option<WrappedLineEnd>,
     /// Which side of a 덧말 at the caret the caret is on (a 덧말 has one text position for both).
     ruby_side: Option<ruby_editing::RubySide>,
+    /// The inside edge of a 누름틀 or link the cell caret stands at, for the version and caret it
+    /// was set at: `true` the start of the field beginning there, `false` the end of the one
+    /// ending there (Hangul 2024 has a caret place inside and outside each edge, 12-17).
+    cell_field_side: Option<(DocumentVersion, CellTextPosition, bool)>,
     cell_focus: Option<CellFocus>,
     /// A block that crosses the paragraphs of the focused cell (12-16): its anchor, while the
     /// caret stays where it was put.
@@ -606,6 +610,7 @@ impl Preview {
             column_block: None,
             wrapped_line_end: None,
             ruby_side: None,
+            cell_field_side: None,
             cell_focus: None,
             cell_span: None,
             picture_focus: None,
@@ -3988,6 +3993,10 @@ impl Preview {
             if !extend && self.step_across_ruby(direction) {
                 return;
             }
+            // Into or out of a 누름틀 or link on its edge without moving (12-17).
+            if !extend && self.cell_span().is_none() && self.step_through_cell_field_edge(direction) {
+                return;
+            }
             // Over a 상호 참조 (or another field the caret does not go into) in one step.
             if self.cell_span().is_none() && self.step_over_cell_field(direction, extend) {
                 return;
@@ -4004,10 +4013,12 @@ impl Preview {
             });
             match moved {
                 Ok((byte, anchor)) => {
+                    let was_inside = self.cell_caret_inside_field();
                     self.cell_focus = Some(CellFocus { caret: CellTextPosition { byte, ..cell.caret }, anchor });
                     self.notice = None;
                     if !extend {
                         self.arrive_beside_ruby(direction);
+                        self.arrive_at_cell_field_edge(direction, cell.caret.byte, was_inside);
                     }
                 }
                 Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
@@ -7404,7 +7415,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 return;
             }
             if self.cell_focus.is_some_and(|cell| cell.caret.paragraph == paragraph)
-                && self.type_before_cell_ruby(&edit.bytes, &edit.replacement)
+                && (self.type_before_cell_ruby(&edit.bytes, &edit.replacement)
+                    || self.type_into_cell_field_edge(&edit.bytes, &edit.replacement))
             {
                 self.restore_tsf_anchor(&edit);
                 return;
@@ -8519,7 +8531,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             let previous = self.editor.cell_paragraph(self.version, cell.caret.paragraph).ok()
                 .and_then(|text| text.get(..byte)).and_then(|prefix| prefix.char_indices().next_back());
             if let Some((last, _)) = previous {
+                let inside = self.cell_caret_in_field();
                 self.replace(last..byte, "");
+                self.keep_inside_cell_field(inside);
                 return true;
             }
             // At a paragraph's start it joins the paragraph before, as in Hangul.
@@ -8612,12 +8626,14 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if side == Some(false) || self.contents_mark_to_delete().is_some() {
             return;
         }
+        let inside = self.cell_caret_in_field();
         match range {
             Ok(Some(range)) => self.replace(range, ""),
             Ok(None) => {}
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
         self.keep_ruby_side(side);
+        self.keep_inside_cell_field(inside);
     }
 
     /// A character typed over a block that runs across paragraphs (Ctrl+A, Shift+↓) replaces the
@@ -8673,7 +8689,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             if self.type_over_cell_span(replacement) {
                 return;
             }
-            if self.type_before_cell_ruby(&bytes, replacement) {
+            if self.type_before_cell_ruby(&bytes, replacement) || self.type_into_cell_field_edge(&bytes, replacement) {
                 return;
             }
             let result = self.editor.type_cell_text(ReplaceCellText {

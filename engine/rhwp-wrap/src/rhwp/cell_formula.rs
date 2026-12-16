@@ -52,17 +52,27 @@ fn formula_field(paragraph: &Paragraph) -> Option<(usize, u32, CellFormula, Stri
     Some((control, field.field_id, read, field.command.clone()))
 }
 
+/// The cell at `row`, `column` for a 계산식: a plain cell or a merged cell where it starts (Hangul
+/// 2024 puts one in a merged cell too, 12-16).
+fn formula_cell(table: &::rhwp::model::table::Table, row: u16, column: u16) -> Option<(usize, &::rhwp::model::table::Cell)> {
+    if row >= table.row_count || column >= table.col_count {
+        return None;
+    }
+    let index = table.cell_index_at(row, column)?;
+    table.cells.get(index).filter(|cell| cell.row == row && cell.col == column).map(|cell| (index, cell))
+}
+
 impl EngineDocument {
     pub(crate) fn formula_cell_paragraph(&self, at: CellParagraph) -> Option<(usize, &Paragraph, usize)> {
         let table = super::body_table(&self.core, at.table)?;
-        let (index, cell) = super::unmerged_cell(table, at.row, at.column).ok()?;
+        let (index, cell) = formula_cell(table, at.row, at.column)?;
         Some((index, cell.paragraphs.get(at.paragraph)?, cell.paragraphs.len()))
     }
 
     /// Whether another paragraph of `at`'s cell than `at` holds a calculation field.
     fn cell_has_formula_elsewhere(&self, at: CellParagraph) -> bool {
         let Some(table) = super::body_table(&self.core, at.table) else { return false };
-        let Ok((_, cell)) = super::unmerged_cell(table, at.row, at.column) else { return false };
+        let Some((_, cell)) = formula_cell(table, at.row, at.column) else { return false };
         cell.paragraphs.iter().enumerate().any(|(index, paragraph)| index != at.paragraph && formula_field(paragraph).is_some())
     }
 

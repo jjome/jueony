@@ -5,9 +5,10 @@
 //! splits the paragraph on either side of it, and Delete in front of it (BackSpace behind it)
 //! asks "[상호 참조] 를 지울까요?" and takes the whole field away. The caret goes into the text
 //! of a 누름틀, 하이퍼링크, memo or 블록 책갈피, and typing there changes the field's text. Hangul
-//! has two caret places on such a field's edge (outside and inside); here the edge is the outside
-//! one, as in the body: typing there goes outside, and Delete on the front edge or BackSpace on
-//! the back edge asks "[하이퍼링크] 를 지울까요?"·"[누름틀] 을 지울까요?" as Hangul does there.
+//! has two caret places on such a field's edge, outside and inside (12-17: GetPos 0, 1, 9, 10,
+//! 11, 19, 20 over 가[링크]나): a plain edit on the edge is the outside one, and
+//! [`EngineDocument::type_into_cell_field`] types at the inside one, into the field. Fields in a
+//! nested table's cell take typing around them the same way.
 //!
 //! The core places new text on a field's edge by its own rules and the paragraph's text offsets
 //! carry the fields' marks, so an edit here checks the text and then sets the fields' spans and
@@ -224,15 +225,74 @@ impl StoryAt {
     }
 }
 
-/// Replaces text around fields in a cell's or 글상자's paragraph: typed on a field's edge it goes
-/// outside, inside a 누름틀 or link it becomes the field's text; an edit into a field the caret
-/// steps over is refused. Gives whether anything changed.
-pub(super) fn replace_field_story_text(
-    core: &mut DocumentCore, at: StoryAt, bytes: Range<usize>, replacement: &str,
+/// Where the fields go when `added` characters go in at `at` inside the 누름틀 or link the caret
+/// is in on its edge: Hangul 2024 has a caret place inside each edge of such a field as well as
+/// outside it (12-17: 0, 1, 9, 10, 11, 19, 20 in 가[링크]나), and text typed at an inside place
+/// becomes the field's. The field starting at `at` (`at_start`) or the one ending there grows.
+pub(super) fn spans_after_typing_inside(spans: &[Span], at: usize, added: usize, at_start: bool) -> Option<Vec<Span>> {
+    let target = spans.iter().position(|span| !span.whole() && if at_start { span.start == at } else { span.end == at })?;
+    Some(spans.iter().enumerate().map(|(index, span)| {
+        if index == target {
+            Span { end: span.end + added, ..*span }
+        } else if span.end <= at {
+            *span
+        } else {
+            Span { start: span.start + added, end: span.end + added, ..*span }
+        }
+    }).collect())
+}
+
+/// A paragraph of fields the core edits: a direct cell's or 글상자's, or a nested table cell's.
+enum FieldStory<'a> {
+    At(StoryAt),
+    Nested(&'a crate::NestedCellAddress, &'a [(usize, usize, usize)]),
+}
+
+impl FieldStory<'_> {
+    fn paragraph<'c>(&self, core: &'c DocumentCore) -> Option<&'c Paragraph> {
+        match self {
+            Self::At(at) => at.paragraph(core),
+            Self::Nested(address, _) => super::nested_cell::resolve_typing(core, address).ok().map(|(paragraph, _)| paragraph),
+        }
+    }
+
+    fn paragraph_mut<'c>(&self, core: &'c mut DocumentCore) -> Option<&'c mut Paragraph> {
+        match self {
+            Self::At(at) => at.paragraph_mut(core),
+            Self::Nested(address, path) => {
+                let host = core.document_mut().sections.get_mut(address.anchor.section)?.paragraphs.get_mut(address.anchor.paragraph)?;
+                super::nested_cell::style_leaf_mut(host, path)
+            }
+        }
+    }
+
+    fn delete(&self, core: &mut DocumentCore, start: usize, count: usize) -> Result<(), EditDocumentError> {
+        let done = match self {
+            Self::At(at) => core.delete_text_in_cell_native(at.section, at.host, at.control, at.cell, at.paragraph, start, count).map(drop),
+            Self::Nested(address, path) => core.delete_text_in_cell_by_path(address.anchor.section, address.anchor.paragraph, path, start, count).map(drop),
+        };
+        done.map_err(|_| EditDocumentError::EditFailed)
+    }
+
+    fn insert(&self, core: &mut DocumentCore, start: usize, text: &str) -> Result<(), EditDocumentError> {
+        let done = match self {
+            Self::At(at) => core.insert_text_in_cell_native(at.section, at.host, at.control, at.cell, at.paragraph, start, text).map(drop),
+            Self::Nested(address, path) => core.insert_text_in_cell_by_path(address.anchor.section, address.anchor.paragraph, path, start, text).map(drop),
+        };
+        done.map_err(|_| EditDocumentError::EditFailed)
+    }
+}
+
+/// Replaces `bytes` of a story paragraph of fields with `replacement`: typed on a field's edge it
+/// goes outside, unless `inside` names the edge the caret is inside of (`Some(true)` the start of
+/// the field there, `Some(false)` its end); inside a 누름틀 or link it becomes the field's text; an
+/// edit into a field the caret steps over is refused. Gives whether anything changed.
+fn edit_field_story(
+    core: &mut DocumentCore, story: FieldStory<'_>, bytes: Range<usize>, replacement: &str, inside: Option<bool>,
 ) -> Result<bool, EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let failed = EditDocumentError::EditFailed;
-    let paragraph = at.paragraph(core).ok_or(EditDocumentError::ParagraphNotFound)?;
+    let paragraph = story.paragraph(core).ok_or(EditDocumentError::ParagraphNotFound)?;
     if !is_field_paragraph(paragraph) {
         return Err(unsupported);
     }
@@ -244,17 +304,21 @@ pub(super) fn replace_field_story_text(
     let start = before.chars().count();
     let count = selected.chars().count();
     let added = replacement.chars().count();
-    let after = spans_after_edit(&spans, start, start + count, added).ok_or(unsupported)?;
+    let after = match inside {
+        Some(at_start) if count == 0 => spans_after_typing_inside(&spans, start, added, at_start),
+        Some(_) => None,
+        None => spans_after_edit(&spans, start, start + count, added),
+    }.ok_or(unsupported)?;
     let before_units = stream_units(paragraph, &spans);
     let mut expected = paragraph.text.clone();
     expected.replace_range(bytes, replacement);
     if count != 0 {
-        core.delete_text_in_cell_native(at.section, at.host, at.control, at.cell, at.paragraph, start, count).map_err(|_| failed)?;
+        story.delete(core, start, count)?;
     }
     if added != 0 {
-        core.insert_text_in_cell_native(at.section, at.host, at.control, at.cell, at.paragraph, start, replacement).map_err(|_| failed)?;
+        story.insert(core, start, replacement)?;
     }
-    let paragraph = at.paragraph_mut(core).ok_or(failed)?;
+    let paragraph = story.paragraph_mut(core).ok_or(failed)?;
     if paragraph.text != expected {
         return Err(failed);
     }
@@ -263,6 +327,24 @@ pub(super) fn replace_field_story_text(
         return Err(failed);
     }
     Ok(true)
+}
+
+/// Replaces text around fields in a cell's or 글상자's paragraph: typed on a field's edge it goes
+/// outside, inside a 누름틀 or link it becomes the field's text; an edit into a field the caret
+/// steps over is refused. Gives whether anything changed.
+pub(super) fn replace_field_story_text(
+    core: &mut DocumentCore, at: StoryAt, bytes: Range<usize>, replacement: &str,
+) -> Result<bool, EditDocumentError> {
+    edit_field_story(core, FieldStory::At(at), bytes, replacement, None)
+}
+
+/// [`replace_field_story_text`] in a nested table's cell paragraph at `address` (`path` its
+/// native path), or typing at the inside edge `inside` of a field there.
+pub(super) fn type_nested_field_text(
+    core: &mut DocumentCore, address: &crate::NestedCellAddress, path: &[(usize, usize, usize)], bytes: Range<usize>,
+    replacement: &str, inside: Option<bool>,
+) -> Result<bool, EditDocumentError> {
+    edit_field_story(core, FieldStory::Nested(address, path), bytes, replacement, inside)
 }
 
 /// [`replace_field_story_text`] in a body table's cell.
@@ -297,6 +379,23 @@ impl EngineDocument {
             whole: span.whole(),
             label: field_label(span.kind),
         })).collect())
+    }
+
+    /// Typing at the cell caret `at` standing inside the edge of a 누름틀 or link: the start of
+    /// the field beginning there (`at_start`) or the end of the one ending there. The text
+    /// becomes the field's, as in Hangul 2024; gives the caret after it.
+    pub(crate) fn type_into_cell_field(&mut self, at: CellTextPosition, at_start: bool, text: &str) -> Result<CellTextPosition, EditDocumentError> {
+        if text.is_empty() || text.chars().any(|ch| ch.is_control() && ch != '\t') {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let target = at.paragraph;
+        let resolved = resolve_typing_cell_paragraph(&self.core, target)?;
+        if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() || resolved.cell.text_direction != 0 {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let story = StoryAt::cell(target.table, resolved.index, target.paragraph);
+        self.atomic_edit(|core| edit_field_story(core, FieldStory::At(story), at.byte..at.byte, text, Some(at_start)))?;
+        Ok(CellTextPosition { paragraph: target, byte: at.byte + text.len() })
     }
 
     /// 지움 for the field the caret steps over right before (`back`) or after the cell caret: the

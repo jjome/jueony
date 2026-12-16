@@ -1363,6 +1363,15 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Typing with the cell caret inside the edge of a 누름틀 or 하이퍼링크: the start of the field
+    /// beginning at `at` (`at_start`) or the end of the one ending there; the text becomes the
+    /// field's. Returns the caret after it.
+    fn type_into_cell_field(
+        &self, _document: &mut Self::Document, _at: crate::CellTextPosition, _at_start: bool, _text: &str,
+    ) -> Result<crate::CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` goes with its 본말.
     fn delete_ruby(&self, _document: &mut Self::Document, _at: TextPosition) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

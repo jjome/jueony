@@ -26,8 +26,11 @@ impl EngineDocument {
     /// Hangul: "계산식에서 사용한 셀의 내용을 수정하면 그 결과가 자동으로 반영된다". After the text
     /// of `input` changed, every calculation field of its table that reads it, directly or
     /// through another field, shows its new value: fields filling a cell and fields among a
-    /// cell's text alike. Returns whether any field changed; a table the engine cannot calculate
-    /// is left as it is.
+    /// cell's text alike. Hangul 2024 calculates the table's other fields again then too (12-17:
+    /// typing into a cell no formula reads fixed a stale `=SUM(LEFT)`), so they follow their
+    /// cells as well; a ring, a field reading a cell that cannot be calculated and a result the
+    /// user typed over keep what they show. Returns whether any field changed; a table the engine
+    /// cannot calculate is left as it is.
     pub(crate) fn refresh_formulas_reading(&mut self, input: CellParagraph) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, ParagraphNotFound, UnsupportedContent};
         let table = super::body_table(&self.core, input.table).ok_or(ParagraphNotFound)?;
@@ -39,11 +42,11 @@ impl EngineDocument {
         let (index, _) = super::unmerged_cell(table, input.row, input.column)?;
         let anchor = input.table.anchor;
         let control = input.table.control;
-        if !self.core.table_formula_input_has_dependents(anchor.section, anchor.paragraph, control, index).unwrap_or(false) {
+        if !self.core.table_formulas_change_after_input(anchor.section, anchor.paragraph, control, index).unwrap_or(false) {
             return Ok(false);
         }
         let reply = self.atomic_edit(|core| {
-            core.refresh_table_formula_input(anchor.section, anchor.paragraph, control, index).map_err(|_| UnsupportedContent)
+            core.refresh_table_formulas_after_input(anchor.section, anchor.paragraph, control, index).map_err(|_| UnsupportedContent)
         })?;
         let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| EditFailed)?;
         Ok(reply["changed"].as_u64().ok_or(EditFailed)? > 0)
@@ -154,6 +157,37 @@ mod tests {
         assert!(direct.is_ok(), "{direct:?}");
         assert_eq!(doc.cell_paragraph_text(cell(0)), Ok("25311"));
         assert_eq!(super::cell_formulas(&doc.inner, cell(0)).unwrap().1, [("=SUM(RIGHT)".to_owned(), "253".to_owned())]);
+    }
+
+    /// Hangul 2024 (12-17, a private COM instance): a file opened keeps the values it was saved
+    /// with, but typing into any cell of the table, also one no formula reads, calculates all of
+    /// its formulas again (C1 `=SUM(LEFT)` left at 42 beside 120 and 30 became 150, and C3
+    /// `=SUM(ABOVE)` reading it 161).
+    #[test]
+    fn typing_anywhere_in_a_table_calculates_its_stale_formulas_again() {
+        let mut doc = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let table = doc.insert_table_with_width(TextPosition { paragraph: anchor, byte: 0 }, 3, 3, PageLength(30000)).unwrap().table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        for (row, column, text) in [(0, 0, "12"), (0, 1, "30"), (1, 0, "5"), (1, 1, "6")] {
+            doc.replace_cell_text(CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, text).unwrap();
+        }
+        let format = TableNumberFormat { precision: TablePrecision::General, group_thousands: false };
+        doc.fill_table_formulas(cell(0, 2), (1, 2), "=SUM(A1:B1)", format).unwrap();
+        doc.fill_table_formulas(cell(2, 2), (2, 2), "=SUM(C1:C2)", format).unwrap();
+        assert_eq!(doc.stored_formula_parts(cell(2, 2)).map(|parts| parts.2.to_owned()), Some("53".to_owned()));
+        // A1 changed with no recalculation, as an agent's edit or Hangul's automation leaves it.
+        doc.replace_cell_text(CellTextRange { paragraph: cell(0, 0), bytes: 2..2 }, "0").unwrap();
+        for format_kind in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut copy = open_document(&doc.encode(format_kind).unwrap()).unwrap();
+            assert_eq!(copy.stored_formula_parts(cell(0, 2)).map(|parts| parts.2.to_owned()), Some("42".to_owned()), "{format_kind:?}: opening keeps it");
+            copy.replace_cell_text(CellTextRange { paragraph: cell(2, 1), bytes: 0..0 }, "9").unwrap();
+            assert_eq!(copy.inner.refresh_formulas_reading(cell(2, 1)), Ok(true), "{format_kind:?}");
+            assert_eq!(copy.stored_formula_parts(cell(0, 2)).map(|parts| parts.2.to_owned()), Some("150".to_owned()), "{format_kind:?}");
+            assert_eq!(copy.stored_formula_parts(cell(1, 2)).map(|parts| parts.2.to_owned()), Some("11".to_owned()), "{format_kind:?}");
+            assert_eq!(copy.stored_formula_parts(cell(2, 2)).map(|parts| parts.2.to_owned()), Some("161".to_owned()), "{format_kind:?}");
+            assert_eq!(copy.inner.refresh_formulas_reading(cell(2, 1)), Ok(false), "{format_kind:?}: already current");
+        }
     }
 
     /// Hangul 2024 (measured through COM with its window shown): after 12 → 120 in A1 and leaving

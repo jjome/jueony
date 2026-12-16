@@ -1735,6 +1735,13 @@ impl Host {
         self.editing.delete_cell_field(doc, version, at, back)
     }
 
+    pub(crate) fn type_into_cell_field(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, at_start: bool, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_into_cell_field(doc, version, at, at_start, text)
+    }
+
     pub(crate) fn delete_ruby(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_ruby(doc, version, at)

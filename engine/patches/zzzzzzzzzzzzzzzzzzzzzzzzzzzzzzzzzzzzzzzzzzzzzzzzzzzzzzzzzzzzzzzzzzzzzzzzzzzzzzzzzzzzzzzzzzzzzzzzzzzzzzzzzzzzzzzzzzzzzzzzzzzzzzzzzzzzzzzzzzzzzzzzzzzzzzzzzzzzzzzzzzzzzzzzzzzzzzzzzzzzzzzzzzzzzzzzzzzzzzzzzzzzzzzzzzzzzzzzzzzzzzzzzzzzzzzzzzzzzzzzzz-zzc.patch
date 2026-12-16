@@ -1,0 +1,71 @@
+diff --git a/src/document_core/queries/table_formula_input.rs b/src/document_core/queries/table_formula_input.rs
+--- a/src/document_core/queries/table_formula_input.rs
++++ b/src/document_core/queries/table_formula_input.rs
+@@ -65,4 +65,67 @@ impl DocumentCore {
+         let response = serde_json::json!({"ok":true,"changed":changes.len()}).to_string();
+         self.commit_formula_plan(s, Plan { changes, response })
+     }
++
++    /// Hangul 2024 calculates every 계산식 of a table again as soon as text is typed in one of its
++    /// cells (12-17, a private COM instance: with C1 `=SUM(LEFT)` left at 42 after A1 became 120
++    /// through automation, typing 9 into B3, which no formula reads, made C1 150 and C3
++    /// `=SUM(ABOVE)` 161 at once). Fields reading the edited cell follow it as
++    /// [`Self::refresh_table_formula_input`] does; the others are calculated as when a 계산식 is
++    /// set: a field in a ring, one reading a cell that cannot be calculated and a result the user
++    /// typed over keep what they show.
++    pub fn refresh_table_formulas_after_input(&mut self, s: usize, p: usize, t: usize, i: usize) -> Result<String, HwpError> {
++        self.refresh_table_formulas_after_input_by_path(s, p, &[(t, i, 0)])
++    }
++
++    pub fn refresh_table_formulas_after_input_by_path(&mut self, s: usize, p: usize, path: &FormulaPath) -> Result<String, HwpError> {
++        let plan = self.plan_table_formulas_after_input(s, p, path)?;
++        self.commit_formula_plan(s, plan)
++    }
++
++    /// Whether [`Self::refresh_table_formulas_after_input`] would change any field.
++    pub fn table_formulas_change_after_input(&self, s: usize, p: usize, t: usize, i: usize) -> Result<bool, HwpError> {
++        Ok(!self.plan_table_formulas_after_input(s, p, &[(t, i, 0)])?.changes.is_empty())
++    }
++
++    fn plan_table_formulas_after_input(&self, s: usize, p: usize, path: &FormulaPath) -> Result<Plan, HwpError> {
++        let (table, i, writable) = self.formula_table_at_path(s, p, path)?;
++        let has_formula = table.cells.iter().flat_map(|cell| &cell.paragraphs).flat_map(|para| &para.controls)
++            .any(|ctrl| matches!(ctrl, Control::Field(field) if field.field_type == FieldType::Formula));
++        if !has_formula { return Ok(Plan { changes: Vec::new(), response: serde_json::json!({"ok":true,"changed":0}).to_string() }); }
++        validate_formula_grid(table)?;
++        let edited = table.cells.get(i).ok_or_else(|| err("참조할 셀 위치가 변경되었습니다."))?;
++        let edited_has_formula = edited.paragraphs.iter().flat_map(|p| &p.controls)
++            .any(|ctrl| matches!(ctrl, Control::Field(f) if f.field_type == FieldType::Formula));
++        let mut readers = if edited_has_formula { BTreeSet::new() } else { affected_formula_cells(table, i)? };
++        readers.remove(&i);
++        let all = table_formula_cells(table)?;
++        let calc = Calculation::new(table, usize::MAX, "", true);
++        let mut counts = BTreeMap::new();
++        for entry in self.collect_all_fields() { *counts.entry(entry.field.field_id).or_insert(0usize) += 1; }
++        let mut changes = Vec::new();
++        for index in all {
++            let cell = &table.cells[index];
++            let Some(at) = formula_paragraph(cell)? else { continue };
++            let (field, _) = cell_formula(&cell.paragraphs[at])?;
++            let (expr, tail) = field.command.rsplit_once("??").unwrap();
++            let (fmt, _) = tail.split_once(";;").unwrap();
++            let value = match calc.shown(index, fmt) {
++                Ok(value) => value,
++                Err(error) if readers.contains(&index) => return Err(error),
++                Err(_) => continue,
++            };
++            if calc.cycle.get() || (!readers.contains(&index) && calc.read_wrong.get()) { continue; }
++            let command = format!("{expr}??{fmt};;{value}");
++            if command == field.command && field_shown(&cell.paragraphs[at]) == value { continue; }
++            if counts.get(&field.field_id) != Some(&1) { return Err(err("중복된 계산식 필드 ID가 있습니다.")); }
++            if !writable || cell.cell_protect() || edited.cell_protect() || self.document.header.distribution
++                || self.document.header.encrypted || self.document.provenance.hwp3_lineage {
++                return Err(err("보호된 계산식 참조 셀을 변경할 수 없습니다."));
++            }
++            changes.push(FieldChange { location: formula_location(s, p, path, index, at),
++                previous_command:field.command.clone(), command, formula:expr.to_owned(), format:fmt.to_owned(), value });
++        }
++        let response = serde_json::json!({"ok":true,"changed":changes.len()}).to_string();
++        Ok(Plan { changes, response })
++    }
+ }

@@ -1937,6 +1937,16 @@ impl Jueony {
         self.host.delete_cell_field(version, at, back)
     }
 
+    /// Typing with the cell caret inside the edge of a 누름틀 or 하이퍼링크 (Hangul 2024 has a caret
+    /// place inside and outside each edge, 12-17): the text becomes the field's, and the table's
+    /// 계산식 are calculated again as for any typing in a cell, as one undo step. `at_start` is the
+    /// start of the field beginning at `at`, otherwise the end of the one ending there.
+    pub fn type_into_cell_field(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, at_start: bool, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        self.host.type_into_cell_field(version, at, at_start, text)
+    }
+
     /// 덧말을 지움 (Backspace after or Delete before it): the 덧말 at `at` and its 본말 go, as one
     /// undo step.
     pub fn delete_ruby(&mut self, version: DocumentVersion, at: TextPosition) -> Result<DocumentVersion, DocumentError> {

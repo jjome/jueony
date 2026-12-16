@@ -194,3 +194,128 @@ fn a_text_box_with_a_reference_takes_typing_around_it() {
     let opened = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
     assert_eq!(opened.body_text_box_text(owner, last).unwrap(), format!("{before}[첫 제목끝"));
 }
+
+/// The cell of [`referenced_cell`] with its field made a `kind` (Jueony cannot put a 누름틀 or a
+/// 하이퍼링크 in a cell yet; Hangul's files bring them).
+fn cell_with_field(kind: ::rhwp::model::control::FieldType) -> (Document, CellParagraph) {
+    use ::rhwp::model::control::Control;
+    let (mut document, cell) = referenced_cell();
+    let host = &mut document.inner.core.document_mut().sections[0].paragraphs[0];
+    let Control::Table(table) = &mut host.controls[cell.table.control] else { panic!("the table") };
+    for item in &mut table.cells[0].paragraphs[0].controls {
+        if let Control::Field(field) = item {
+            field.field_type = kind;
+        }
+    }
+    (document, cell)
+}
+
+/// Hangul 2024 (12-17): a 누름틀's or a link's edges each have a caret place outside and one
+/// inside (GetPos 0, 1, 9, 10, 11, 19, 20 over 가[링크]나); text typed at an inside place goes
+/// into the field, at an outside place outside it.
+#[test]
+fn typing_inside_the_edge_of_a_click_here_field_goes_into_it() {
+    use ::rhwp::model::control::FieldType;
+    for (kind, label) in [(FieldType::ClickHere, "누름틀"), (FieldType::Hyperlink, "하이퍼링크")] {
+        let (mut document, cell) = cell_with_field(kind);
+        let caret = |byte| CellTextPosition { paragraph: cell, byte };
+        let field = |bytes: std::ops::Range<usize>| CellField { bytes, whole: false, label };
+        assert_eq!(document.cell_fields(cell), Ok(vec![field(KA..KA + 2)]), "{label}");
+        assert_eq!(document.type_into_cell_field(caret(KA), true, "X"), Ok(caret(KA + 1)), "{label}");
+        assert_eq!(text(&document, cell), "가X12나", "{label}");
+        assert_eq!(document.cell_fields(cell), Ok(vec![field(KA..KA + 3)]), "{label}");
+        assert_eq!(document.type_into_cell_field(caret(KA + 3), false, "Y"), Ok(caret(KA + 4)), "{label}");
+        assert_eq!(document.cell_fields(cell), Ok(vec![field(KA..KA + 4)]), "{label}");
+        // The outside places, as before.
+        assert_eq!(type_at(&mut document, cell, KA..KA, "앞"), Ok(2 * KA), "{label}");
+        assert_eq!(type_at(&mut document, cell, 2 * KA + 4..2 * KA + 4, "뒤"), Ok(3 * KA + 4), "{label}");
+        assert_eq!(text(&document, cell), "가앞X12Y뒤나", "{label}");
+        assert_eq!(document.cell_fields(cell), Ok(vec![field(2 * KA..2 * KA + 4)]), "{label}");
+        // Only on an edge of such a field.
+        assert_eq!(document.type_into_cell_field(caret(2 * KA + 1), true, "Z"), Err(EditDocumentError::UnsupportedContent), "{label}");
+        assert_eq!(document.type_into_cell_field(caret(2 * KA), false, "Z"), Err(EditDocumentError::UnsupportedContent), "{label}");
+        assert_eq!(text(&document, cell), "가앞X12Y뒤나", "{label}");
+    }
+    // A 상호 참조 has no inside place.
+    let (mut document, cell) = referenced_cell();
+    let caret = |byte| CellTextPosition { paragraph: cell, byte };
+    assert_eq!(document.type_into_cell_field(caret(KA), true, "X"), Err(EditDocumentError::UnsupportedContent));
+    assert_eq!(document.type_into_cell_field(caret(KA + 2), false, "X"), Err(EditDocumentError::UnsupportedContent));
+    assert_eq!(text(&document, cell), "가12나");
+}
+
+/// A field in a cell of a table inside a table cell takes typing around it as in a direct cell
+/// (12-17): text on its edges goes outside, its inside is refused.
+#[test]
+fn a_nested_cell_with_a_reference_takes_typing_around_it() {
+    use crate::{CellPathStep, NestedCellAddress};
+    use ::rhwp::model::control::Control;
+    let (mut document, cell) = referenced_cell();
+    {
+        let host = &mut document.inner.core.document_mut().sections[0].paragraphs[0];
+        let Control::Table(table) = &mut host.controls[cell.table.control] else { panic!("the table") };
+        let inner = table.clone();
+        let index = table.cell_index_at(0, 1).unwrap();
+        let paragraph = &mut table.cells[index].paragraphs[0];
+        paragraph.controls.push(Control::Table(inner));
+        paragraph.align_ctrl_data_records();
+        paragraph.char_count += 8;
+    }
+    let address = NestedCellAddress {
+        anchor: cell.table.anchor,
+        path: vec![
+            CellPathStep { control: cell.table.control, row: 0, column: 1, paragraph: 0 },
+            CellPathStep { control: 0, row: 0, column: 0, paragraph: 0 },
+        ],
+    };
+    assert_eq!(document.nested_cell_text(&address), Ok("가12나"));
+    assert_eq!(document.type_nested_cell_text(&address, KA..KA, "X"), Ok(KA + 1));
+    assert_eq!(document.type_nested_cell_text(&address, KA + 3..KA + 3, "Y"), Ok(KA + 4));
+    assert_eq!(document.nested_cell_text(&address), Ok("가X12Y나"));
+    assert_eq!(document.type_nested_cell_text(&address, KA + 2..KA + 2, "Z"), Err(EditDocumentError::UnsupportedContent));
+    assert_eq!(document.type_nested_cell_text(&address, KA + 1..KA + 3, ""), Err(EditDocumentError::UnsupportedContent));
+    assert_eq!(document.type_nested_cell_text(&address, KA + 3..KA + 4, ""), Ok(KA + 3));
+    assert_eq!(document.nested_cell_text(&address), Ok("가X12나"));
+    // The direct cell is as it was.
+    assert_eq!(text(&document, cell), "가12나");
+}
+
+const CLICK_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-click-here-cell.hwp");
+const CLICK_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-click-here-cell.hwpx");
+
+/// Hangul 2024's own file (12-17, a private COM instance: `CreateField` after 가 in a 1×2 table,
+/// 링크 typed into it, 나 after it). Typing at its inside places goes into it (Hangul: X at 9 made
+/// the field X링크 and the caret 10; Y at its inside end X링크Y and the caret 13, still inside),
+/// and the field keeps its text through both formats.
+#[test]
+fn hangul_s_click_here_field_in_a_cell_takes_typing_inside_its_edges() {
+    for (bytes, label, own) in [(CLICK_HWP, "hwp", DocumentFormat::Hwp), (CLICK_HWPX, "hwpx", DocumentFormat::Hwpx)] {
+        let mut document = open_document(bytes).unwrap();
+        let table = (0..).map(|paragraph| BodyParagraph { section: 0, paragraph }).take_while(|anchor| document.paragraph_text(*anchor).is_ok())
+            .find_map(|anchor| document.tables_in_paragraph(anchor).ok()?.first().copied()).expect("the table");
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let caret = |byte| CellTextPosition { paragraph: cell, byte };
+        let field = |bytes: std::ops::Range<usize>| CellField { bytes, whole: false, label: "누름틀" };
+        assert_eq!(text(&document, cell), "가링크나", "{label}");
+        assert_eq!(document.cell_fields(cell), Ok(vec![field(KA..3 * KA)]), "{label}");
+        assert_eq!(document.type_into_cell_field(caret(KA), true, "X"), Ok(caret(KA + 1)), "{label}");
+        assert_eq!(document.type_into_cell_field(caret(3 * KA + 1), false, "Y"), Ok(caret(3 * KA + 2)), "{label}");
+        assert_eq!(text(&document, cell), "가X링크Y나", "{label}");
+        assert_eq!(document.cell_fields(cell), Ok(vec![field(KA..3 * KA + 2)]), "{label}");
+        // BackSpace at its inside end takes its last character (Hangul: X링크, caret 12).
+        assert_eq!(type_at(&mut document, cell, 3 * KA + 1..3 * KA + 2, ""), Ok(3 * KA + 1), "{label}");
+        assert_eq!(document.cell_fields(cell), Ok(vec![field(KA..3 * KA + 1)]), "{label}");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            // A file Hangul saved need not save in the other format (the engine refuses what it
+            // would lose); in its own it must.
+            let saved = match document.encode(format) {
+                Ok(saved) => saved,
+                Err(_) if format != own => continue,
+                Err(error) => panic!("{label} {format:?}: {error:?}"),
+            };
+            let opened = open_document(&saved).unwrap();
+            assert_eq!(text(&opened, cell), "가X링크나", "{label} {format:?}");
+            assert_eq!(opened.cell_fields(cell), Ok(vec![field(KA..3 * KA + 1)]), "{label} {format:?}");
+        }
+    }
+}

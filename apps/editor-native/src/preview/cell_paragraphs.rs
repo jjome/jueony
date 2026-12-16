@@ -393,8 +393,17 @@ impl Preview {
             return None;
         }
         let byte = focus.caret.byte;
+        // Inside a 누름틀's or link's edge Hangul asks for BackSpace at its start and Delete at its
+        // end (12-17); the other key there takes one of its characters.
+        let inside = self.cell_caret_inside_field();
         self.caret_cell_fields().into_iter()
-            .find(|(bytes, _, _)| if back { bytes.end == byte } else { bytes.start == byte })
+            .find(|(bytes, whole, _)| match (back, inside) {
+                (true, Some(true)) => !whole && bytes.start == byte,
+                (false, Some(false)) => !whole && bytes.end == byte,
+                (_, Some(_)) => false,
+                (true, None) => bytes.end == byte,
+                (false, None) => bytes.start == byte,
+            })
             .map(|(_, _, label)| label)
     }
 
@@ -405,10 +414,106 @@ impl Preview {
             return Err(DocumentError::InvalidRange);
         }
         let caret = self.cell_focus.ok_or(DocumentError::InvalidRange)?.caret;
-        let (version, at) = self.editor.delete_cell_field(self.version, caret, back)?;
+        // The engine finds the field by the edge it ends at (`back`) or starts at.
+        let ends_here = match self.cell_caret_inside_field() {
+            Some(at_start) => !at_start,
+            None => back,
+        };
+        let (version, at) = self.editor.delete_cell_field(self.version, caret, ends_here)?;
         self.cancel_pending_input();
         self.publish_cell_caret(version, at);
+        self.cell_field_side = None;
         Ok(())
+    }
+
+    /// The edge of a 누름틀 or link the plain cell caret stands inside of: `Some(true)` the start
+    /// of the field beginning there, `Some(false)` the end of the one ending there; `None` where
+    /// the caret is outside, as it is wherever it was put by other means.
+    pub(crate) fn cell_caret_inside_field(&self) -> Option<bool> {
+        let focus = self.cell_focus.filter(|focus| focus.anchor.is_none_or(|anchor| anchor == focus.caret.byte))?;
+        let (version, caret, at_start) = self.cell_field_side?;
+        (version == self.version && caret == focus.caret).then_some(at_start)
+    }
+
+    fn set_cell_field_side(&mut self, at_start: Option<bool>) {
+        self.cell_field_side = match (self.cell_focus, at_start) {
+            (Some(focus), Some(at_start)) => Some((self.version, focus.caret, at_start)),
+            _ => None,
+        };
+    }
+
+    /// ←/→ on the edge of a 누름틀 or link changes sides without moving: Hangul 2024 stops inside
+    /// each edge as well as outside it (12-17: GetPos 1 → 9 going into 가[링크]나 and 11 → 19
+    /// coming out). False when there is no such edge to cross.
+    pub(super) fn step_through_cell_field_edge(&mut self, direction: Direction) -> bool {
+        let Some(focus) = self.cell_focus else { return false };
+        if focus.anchor.is_some_and(|anchor| anchor != focus.caret.byte) {
+            return false;
+        }
+        let byte = focus.caret.byte;
+        let fields = self.caret_cell_fields();
+        let enterable = |start: bool| fields.iter().any(|(bytes, whole, _)| !whole && if start { bytes.start == byte } else { bytes.end == byte });
+        let side = match (direction, self.cell_caret_inside_field()) {
+            (Direction::Right, Some(false)) | (Direction::Left, Some(true)) => None,
+            (Direction::Right, None) if enterable(true) => Some(true),
+            (Direction::Left, None) if enterable(false) => Some(false),
+            _ => return false,
+        };
+        self.set_cell_field_side(side);
+        self.notice = None;
+        true
+    }
+
+    /// After ← or → took the cell caret from within a 누름틀 or link (`from`, inside the edge
+    /// `was_inside` there) onto its edge, it stands inside that edge.
+    pub(super) fn arrive_at_cell_field_edge(&mut self, direction: Direction, from: usize, was_inside: Option<bool>) {
+        let Some(focus) = self.cell_focus else { return };
+        let byte = focus.caret.byte;
+        let within = |bytes: &std::ops::Range<usize>| {
+            (bytes.start < from && from < bytes.end) || (from == bytes.start && was_inside == Some(true))
+                || (from == bytes.end && was_inside == Some(false))
+        };
+        let side = self.caret_cell_fields().into_iter().filter(|(bytes, whole, _)| !whole && within(bytes)).find_map(|(bytes, _, _)| match direction {
+            Direction::Right if bytes.end == byte => Some(false),
+            Direction::Left if bytes.start == byte => Some(true),
+            _ => None,
+        });
+        self.set_cell_field_side(side);
+    }
+
+    /// Whether the plain cell caret is within a 누름틀 or link: in its text or inside an edge.
+    pub(super) fn cell_caret_in_field(&self) -> bool {
+        let Some(focus) = self.cell_focus else { return false };
+        let byte = focus.caret.byte;
+        self.cell_caret_inside_field().is_some()
+            || self.caret_cell_fields().iter().any(|(bytes, whole, _)| !whole && bytes.start < byte && byte < bytes.end)
+    }
+
+    /// After BackSpace or Delete within such a field (`was_inside`), a caret left on its edge
+    /// stays inside it.
+    pub(super) fn keep_inside_cell_field(&mut self, was_inside: bool) {
+        let Some(focus) = self.cell_focus.filter(|_| was_inside) else { return };
+        let byte = focus.caret.byte;
+        let side = self.caret_cell_fields().into_iter().filter(|(_, whole, _)| !whole)
+            .find_map(|(bytes, _, _)| if bytes.start == byte { Some(true) } else if bytes.end == byte { Some(false) } else { None });
+        if side.is_some() {
+            self.set_cell_field_side(side);
+        }
+    }
+
+    /// Text typed with the cell caret inside the edge of a 누름틀 or link goes into the field, as
+    /// in Hangul 2024; false when the caret is not there or the edit cannot be made.
+    pub(super) fn type_into_cell_field_edge(&mut self, bytes: &std::ops::Range<usize>, text: &str) -> bool {
+        let Some(focus) = self.cell_focus else { return false };
+        let Some(at_start) = self.cell_caret_inside_field() else { return false };
+        if !bytes.is_empty() || bytes.start != focus.caret.byte || text.is_empty() {
+            return false;
+        }
+        let Ok((version, caret)) = self.editor.type_into_cell_field(self.version, focus.caret, at_start, text) else { return false };
+        self.publish_cell_caret(version, caret);
+        // Typed at its end the caret is still inside that edge; from its start it is in its text.
+        self.set_cell_field_side((!at_start).then_some(false));
+        true
     }
 
     /// The marks that show a block across the cell's paragraphs.
@@ -772,5 +877,77 @@ mod tests {
         assert_eq!(at(&preview), (0, 0, 0, KA));
         assert!(preview.cell_span().is_none());
     }
-}
 
+    /// Hangul 2024's own file (12-17: a 누름틀 holding 링크 between 가 and 나 in a cell). Its
+    /// edges each have a caret place outside and inside (GetPos 0, 1, 9, 10, 11, 19, 20 for →),
+    /// text typed at an inside place goes into it, BackSpace and Delete inside take its letters
+    /// and leave the caret inside, and only BackSpace inside its start or Delete inside its end
+    /// (or the outside places' keys toward it) ask to take it away.
+    #[test]
+    fn the_caret_stops_inside_and_outside_a_click_here_field_s_edges_like_hangul() {
+        let fixture: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-click-here-cell.hwpx");
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("click.hwpx");
+        std::fs::write(&source, fixture).unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(source).unwrap();
+        let table = preview.editor.source_locations(preview.version).unwrap().find_map(|location| match location {
+            DocumentSourceLocation::Cell(cell) => Some(cell.table),
+            _ => None,
+        }).expect("the table");
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        preview.set_cell_selection(CellTextPosition { paragraph: cell, byte: 0 }, 0).unwrap();
+        assert_eq!(texts(&preview), ["가링크나"]);
+        let stop = |preview: &Preview| (at(preview).3, preview.cell_caret_inside_field());
+        let mut stops = Vec::new();
+        for _ in 0..6 {
+            preview.move_horizontal(Direction::Right, false);
+            stops.push(stop(&preview));
+        }
+        assert_eq!(stops, [(KA, None), (KA, Some(true)), (2 * KA, None), (3 * KA, Some(false)), (3 * KA, None), (4 * KA, None)]);
+        let mut stops = Vec::new();
+        for _ in 0..6 {
+            preview.move_horizontal(Direction::Left, false);
+            stops.push(stop(&preview));
+        }
+        assert_eq!(stops, [(3 * KA, None), (3 * KA, Some(false)), (2 * KA, None), (KA, Some(true)), (KA, None), (0, None)]);
+        // Inside its start X goes into it (Hangul: X링크, caret 10).
+        preview.move_horizontal(Direction::Right, false);
+        preview.move_horizontal(Direction::Right, false);
+        assert!(preview.insert_character('X'));
+        assert_eq!(texts(&preview), ["가X링크나"]);
+        assert_eq!(stop(&preview), (KA + 1, None));
+        assert_eq!(preview.editor.cell_fields(preview.version, cell).unwrap()[0].0, KA..3 * KA + 1);
+        // Inside its end Y goes into it and the caret stays inside (Hangul: X링크Y, caret 13).
+        preview.move_horizontal(Direction::Right, false);
+        preview.move_horizontal(Direction::Right, false);
+        assert_eq!(stop(&preview), (3 * KA + 1, Some(false)));
+        assert!(preview.insert_character('Y'));
+        assert_eq!(texts(&preview), ["가X링크Y나"]);
+        assert_eq!(stop(&preview), (3 * KA + 2, Some(false)));
+        // BackSpace there takes Y and the caret stays inside (Hangul: X링크, caret 12).
+        assert_eq!(preview.cell_field_to_delete(true), None);
+        assert_eq!(preview.cell_field_to_delete(false), Some("누름틀"));
+        assert!(preview.committed_unit(8));
+        assert_eq!(texts(&preview), ["가X링크나"]);
+        assert_eq!(stop(&preview), (3 * KA + 1, Some(false)));
+        preview.delete();
+        assert_eq!(texts(&preview), ["가X링크나"], "Delete inside its end asks first");
+        // Typed at the outside places the text stays outside it.
+        preview.move_horizontal(Direction::Right, false);
+        assert!(preview.insert_character('Z'));
+        assert_eq!(texts(&preview), ["가X링크Z나"]);
+        assert_eq!(preview.editor.cell_fields(preview.version, cell).unwrap()[0].0, KA..3 * KA + 1);
+        put(&mut preview, 0, KA);
+        assert_eq!(preview.cell_field_to_delete(false), Some("누름틀"));
+        assert_eq!(preview.cell_field_to_delete(true), None);
+        // Inside its start BackSpace asks, and 지움 takes it away as one undo step.
+        preview.move_horizontal(Direction::Right, false);
+        assert_eq!(preview.cell_field_to_delete(true), Some("누름틀"));
+        preview.delete_cell_field_at_caret(true).unwrap();
+        assert_eq!(texts(&preview), ["가Z나"]);
+        assert_eq!(stop(&preview), (KA, None));
+        preview.restore_history(false);
+        assert_eq!(texts(&preview), ["가X링크Z나"]);
+    }
+}

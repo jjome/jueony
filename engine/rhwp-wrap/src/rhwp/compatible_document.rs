@@ -215,6 +215,12 @@ mod layout_tests {
             if index == 6 {
                 continue;
             }
+            // Text lowered and raised by half its size: Hangul moves the line down by 500 and the
+            // next one by 500 more; the engine folds both into the row.
+            if index == 20 {
+                assert_eq!(engine, &[(0, 2692, 1766, 1016)]);
+                continue;
+            }
             assert_eq!(engine, hangul, "paragraph {index}");
         }
     }
@@ -302,6 +308,81 @@ mod layout_tests {
         document.set_compatible_program(CompatibleProgram::MsWord).unwrap();
         document.restore_checkpoint(&checkpoint).unwrap();
         assert_eq!(lines(&document)[0], [(0, 1000, 850, 600)]);
+    }
+
+    /// Every body line in order: (vertical position, start, height, baseline, spacing).
+    fn placed_lines(document: &Document) -> Vec<(i32, u32, i32, i32, i32)> {
+        document.inner.core.document().sections[0].paragraphs.iter()
+            .flat_map(|para| para.line_segs.iter().map(|seg| (seg.vertical_pos, seg.text_start, seg.line_height, seg.baseline_distance, seg.line_spacing)))
+            .collect()
+    }
+
+    /// The room over each line of Hangul's: what its vertical position adds to the line before
+    /// (the position itself at the top of a page).
+    fn hangul_room_over(lines: &[(i32, u32, i32, i32, i32)]) -> Vec<i32> {
+        (0..lines.len()).map(|index| match index.checked_sub(1).map(|before| lines[before]) {
+            Some(before) if lines[index].0 >= before.0 => lines[index].0 - before.0 - before.2 - before.4,
+            _ => lines[index].0,
+        }).collect()
+    }
+
+    /// The room over each line of the engine's, which folds raised and lowered text into its rows:
+    /// the row's growth over Hangul's baseline plus the growth of the row before under it.
+    fn engine_room_over(hangul: &[(i32, u32, i32, i32, i32)], engine: &[(i32, u32, i32, i32, i32)]) -> Vec<i32> {
+        let over = |index: usize| engine[index].3 - hangul[index].3;
+        let under = |index: usize| engine[index].2 - hangul[index].2 - over(index);
+        (0..engine.len()).map(|index| match index.checked_sub(1) {
+            Some(before) if hangul[index].0 >= hangul[before].0 => over(index) + under(before),
+            _ => over(index),
+        }).collect()
+    }
+
+    #[test]
+    fn raised_and_lowered_text_widens_its_line_as_in_hangul() {
+        // 12-16: one-line paragraphs between plain lines in 함초롬바탕 10pt under MS 워드 호환:
+        // lowered 20 % → 200 under, raised 20 % → 200 over, ±100 % → 1000, 20pt lowered 30 % →
+        // 600, 50 % 상대 크기 raised 50 % → 500 (the base size counts), a 한글-only offset on
+        // Latin text → 0 and on 한글 → 500, lowered 20 % and 10 % and raised 20 % → 200 each
+        // side, raised 100 % on the second line of three → 1000 at the top of the next page.
+        // Then 10pt in a 20pt line: lowered 50 % → 74 (426 + 500 past 852), raised 50 % and
+        // lowered 20 % → 0; fixed spacing → 0; lowered 50 % on the first of three lines → 500.
+        for (bytes, lines) in [
+            (&include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets.hwpx")[..], 24),
+            (&include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets-mixed.hwpx")[..], 16),
+        ] {
+            let mut document = open_document(bytes).unwrap();
+            let hangul = placed_lines(&document);
+            document.inner.core.relayout_for_compatible_document();
+            let engine = placed_lines(&document);
+            assert_eq!(hangul.len(), lines);
+            assert_eq!(engine.len(), lines);
+            for (hangul, engine) in hangul.iter().zip(&engine) {
+                assert_eq!((engine.1, engine.4), (hangul.1, hangul.4), "start and spacing of {hangul:?}");
+            }
+            assert_eq!(engine_room_over(&hangul, &engine), hangul_room_over(&hangul));
+        }
+        let hangul = placed_lines(&open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets.hwpx")).unwrap());
+        assert_eq!(hangul_room_over(&hangul)[..10], [0, 0, 0, 200, 200, 0, 0, 1000, 1000, 0]);
+        assert_eq!(hangul_room_over(&hangul)[21], 1000, "the second line of three, on the next page");
+        let mixed = placed_lines(&open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets-mixed.hwpx")).unwrap());
+        assert_eq!(hangul_room_over(&mixed)[..10], [0, 0, 0, 74, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn offsets_widen_no_line_outside_the_word_set() {
+        let mut document = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-offsets.hwpx")).unwrap();
+        let plain = |document: &Document| placed_lines(document).iter().all(|line| (line.2, line.3) == (1000, 850) || (line.2, line.3) == (2000, 1700));
+        document.set_compatible_program(CompatibleProgram::Hangul).unwrap();
+        assert!(plain(&document));
+        // The switch alone widens the lines of the font size: 10pt lowered 20 % → 150 + 200 - 150.
+        document.inner.atomic_edit(|core| {
+            CompatibleDocument { target: 2, layout: [1 << 6, 0, 0, 0, 0] }.write_records(&mut core.document_mut().doc_info.extra_records);
+            core.relayout_for_compatible_document();
+            Ok(())
+        }).unwrap();
+        let lines = placed_lines(&document);
+        assert_eq!((lines[2].2, lines[2].3, lines[2].4), (1200, 850, 600));
+        assert_eq!((lines[4].2, lines[4].3), (1200, 1050));
     }
 
     /// The line starts of each paragraph: Hangul's and the engine's after laying it out again.

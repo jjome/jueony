@@ -214,6 +214,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 글자 바꾸기 in a 각주/미주 box: `text` replaces the note paragraph character for character,
+    /// each keeping its shape; true when something changed.
+    fn replace_body_note_characters(
+        &self, _document: &mut Self::Document, _address: BodyNoteAddress, _text: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn cell_input_field<'a>(&self, _document: &'a Self::Document, _address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'a>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

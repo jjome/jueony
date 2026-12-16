@@ -2847,6 +2847,14 @@ impl Preview {
         if original == edited {
             return Ok(false);
         }
+        // 글자 바꾸기 in the box changes characters one for one; each keeps its own shape then.
+        if one_for_one(original, edited) {
+            if let Ok(updated) = self.editor.replace_body_note_characters(version, address, edited) {
+                let return_to = self.editor.body_note_return_position(updated, address)?;
+                self.apply_edit(Ok(EditReceipt { version: updated, caret: return_to }));
+                return Ok(updated != version);
+            }
+        }
         let (bytes, replacement) = story_difference(original, edited);
         let receipt = self.editor.replace_body_note_text(jueony_editor_native::note_editing::ReplaceBodyNoteText {
             version, address, bytes, replacement,

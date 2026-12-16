@@ -2799,6 +2799,13 @@ impl Document {
         self.inner.replace_body_note_text(address, bytes, replacement)
     }
 
+    /// 글자 바꾸기 in a 각주/미주 box: `text` replaces the note paragraph character for character
+    /// (the same count, each of the same UTF-16 length), each keeping its shape, as one edit.
+    /// Ok(false) when nothing changes.
+    pub fn replace_body_note_characters(&mut self, address: BodyNoteAddress, text: &str) -> Result<bool, BodyNoteError> {
+        self.inner.replace_body_note_characters(address, text)
+    }
+
     pub fn body_fields(&self) -> Result<Vec<BodyField>, BodyFieldError> {
         self.inner.body_fields()
     }

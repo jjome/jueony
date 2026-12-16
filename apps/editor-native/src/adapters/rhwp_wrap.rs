@@ -4080,6 +4080,12 @@ impl DocumentEngine for RhwpWrap {
         Ok((applied.caret_byte, return_to, applied.changed))
     }
 
+    fn replace_body_note_characters(
+        &self, document: &mut Document, address: BodyNoteAddress, text: &str,
+    ) -> Result<bool, DocumentError> {
+        document.replace_body_note_characters(engine_note(address), text).map_err(note_error)
+    }
+
     fn cell_input_field<'a>(&self, document: &'a Document, address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'a>, DocumentError> {
         let field = document.cell_input_field(rhwp_wrap::CellInputFieldAddress {
             paragraph: engine_cell(address.paragraph),
@@ -5214,6 +5220,36 @@ mod tests {
         let again = editor.convert_characters(version, TextPosition { paragraph, byte: 0 },
             TextPosition { paragraph, byte: 3 }, crate::CharacterConversion::Kana { katakana: true }).unwrap();
         assert_eq!(again, version, "nothing left to change keeps the version");
+    }
+
+    /// 글자 바꾸기 in a 각주 box (Hangul 2024 converts a block in a note being edited, 12-16): the
+    /// box's text replaces the note's characters one for one as one edit that one 되돌리기 brings
+    /// back, Hangul's own width pairs included.
+    #[test]
+    fn note_character_conversion_is_one_undo_step() {
+        use crate::note_editing::{BodyNoteKind, ReplaceBodyNoteText};
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: blank, range: crate::TextRange { paragraph: first, bytes: 0..0 }, replacement: "body",
+        }).unwrap();
+        let created = editor.add_body_note(typed, TextPosition { paragraph: first, byte: 4 }, BodyNoteKind::Footnote).unwrap();
+        let address = created.address;
+        assert_eq!(editor.body_notes(created.version, first).unwrap(), [address]);
+        let prefix = editor.body_note_text(created.version, address).unwrap().to_owned();
+        let end = prefix.len();
+        let written = editor.replace_body_note_text(ReplaceBodyNoteText {
+            version: created.version, address, bytes: end..end, replacement: "note \u{2018}abc\u{2019} \u{300E}x\u{300F}",
+        }).unwrap().version;
+        let wide = format!("{prefix}ｎｏｔｅ　\u{A850}ａｂｃ\u{A851}　\u{300E}ｘ\u{300F}");
+        let converted = editor.replace_body_note_characters(written, address, &wide).unwrap();
+        assert_ne!(converted, written);
+        assert_eq!(editor.body_note_text(converted, address).unwrap(), wide);
+        assert_eq!(editor.replace_body_note_characters(converted, address, &wide).unwrap(), converted, "nothing to change");
+        assert!(editor.replace_body_note_characters(converted, address, "short").is_err());
+        let undone = editor.undo(converted).unwrap();
+        assert_eq!(editor.body_note_text(undone, address).unwrap(), format!("{prefix}note \u{2018}abc\u{2019} \u{300E}x\u{300F}"));
     }
 
     /// 글자 바꾸기 in a table (Hangul 2024, 12-14): a block in one cell paragraph, and every cell

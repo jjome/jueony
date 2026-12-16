@@ -98,6 +98,16 @@ pub(crate) fn edit_tracked_single_line(
     Ok((edited, utf16_selection(original, units)))
 }
 
+/// The 각주/미주 box: [`edit_tracked_single_line`] whose context menu (and Alt+F9, Alt+Shift+F9)
+/// runs 글자 바꾸기 on the box's block, as Hangul converts a block in a note being edited (12-16).
+pub(crate) fn edit_tracked_note_line(
+    owner: HWND, title: &str, label: &str, original: &str, view: Option<Option<(usize, usize)>>,
+) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
+    let (edited, units) = show_native_text(owner, title, label, original, false, view.flatten(),
+        if view.is_some() { SelectionCapture::Original } else { SelectionCapture::Off }, Some(TextDialogAction::Convertible), false)?;
+    Ok((edited, utf16_selection(original, units)))
+}
+
 /// G091·N014: a group line edit that opens with `initial` and returns the selection in the
 /// confirmed line, which is the original line when it was not changed.
 pub(crate) fn edit_tracked_group_line(
@@ -694,6 +704,12 @@ unsafe extern "system" fn conversion_edit_proc(
         && let Ok(dialog) = unsafe { GetParent(edit) }
     {
         crate::edit_box_conversion::context_menu(edit, dialog, data, &Cell::new(false));
+        return windows::Win32::Foundation::LRESULT(0);
+    }
+    if message == windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN
+        && let Ok(dialog) = unsafe { GetParent(edit) }
+        && crate::edit_box_conversion::shortcut(edit, dialog, word, &Cell::new(false))
+    {
         return windows::Win32::Foundation::LRESULT(0);
     }
     unsafe { DefSubclassProc(edit, message, word, data) }

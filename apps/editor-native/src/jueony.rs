@@ -2373,6 +2373,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.replace_body_note_text(request)
     }
 
+    /// 글자 바꾸기 in a 각주/미주 box: `text` replaces the note paragraph character for character
+    /// (the same count, each of the same UTF-16 length), each keeping its shape, as one undo step.
+    pub fn replace_body_note_characters(
+        &mut self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_body_note_characters(version, address, text)
+    }
+
     pub fn cell_input_field(&self, version: DocumentVersion, address: crate::field_editing::CellInputFieldAddress) -> Result<crate::field_editing::CellInputField<'_>, DocumentError> {
         self.host.cell_input_field(version, address)
     }

@@ -129,7 +129,7 @@ impl WindowState {
             return self.set_notice(hwnd, "보호된 문서에서는 본문 각주를 편집할 수 없습니다.");
         }
         let opened = self.open_body_note_view(version, address);
-        let edited = crate::story_dialog::edit_tracked_single_line(
+        let edited = crate::story_dialog::edit_tracked_note_line(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
             opened.as_ref().map(|view| view.range),
         );

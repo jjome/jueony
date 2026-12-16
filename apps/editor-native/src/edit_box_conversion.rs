@@ -1,8 +1,11 @@
-//! 글자 바꾸기 in the 머리말/꼬리말 and 글상자 edit boxes. Hangul 2024 converts a block while a
+//! 글자 바꾸기 in the 머리말/꼬리말, 글상자 and 각주/미주 edit boxes. Hangul 2024 converts a block while a
 //! header or a text box is being edited (measured 12-14 and 12-15); Jueony edits those in a box
 //! over the page, where the menus cannot be reached, so the box's own context menu (right button,
-//! Shift+F10 or the menu key) offers 대문자/소문자, 전각/반각 and 일어 바꾸기 on the box's block. The
-//! characters change one for one, so a header keeps each one's shape when the box applies.
+//! Shift+F10 or the menu key) offers 한글로, 대문자/소문자, 전각/반각, 일어 and 간체/번체 바꾸기 on the
+//! box's block, in the order of Hangul's 편집 > 글자 바꾸기, and Alt+F9 and Alt+Shift+F9 work in the
+//! box as in the body. Hangul 2024 runs all of them on a block in a 머리말 or a 각주 being edited
+//! (measured 12-16). Except for 한글로 바꾸기 with 漢字(한글), the characters change one for one,
+//! so a header or a note keeps each one's shape when the box applies.
 
 use jueony_editor_native::CharacterConversion;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -25,6 +28,8 @@ enum Item {
     Clear,
     SelectAll,
     Convert(Dialog),
+    Hangul,
+    Chinese,
 }
 
 /// The block's replacement after `conversion`, or None when no character in it changes. `start`
@@ -35,6 +40,43 @@ pub(crate) fn converted_selection(text: &[u16], start: usize, end: usize, conver
     let old: Vec<char> = selected.chars().collect();
     let new = jueony_editor_native::convert_characters(&old, conversion);
     (new != old).then(|| new.iter().collect::<String>().encode_utf16().collect())
+}
+
+/// The block's replacement after the changes `plan` makes in it (byte ranges of the block's
+/// text, in order), or None when nothing changes.
+fn planned_selection(
+    text: &[u16], start: usize, end: usize, plan: impl FnOnce(&str) -> Vec<(std::ops::Range<usize>, String)>,
+) -> Option<Vec<u16>> {
+    let selected = String::from_utf16(text.get(start.min(end)..start.max(end))?).ok()?;
+    let mut result = selected.clone();
+    for (range, new) in plan(&selected).into_iter().rev() {
+        result.replace_range(range, &new);
+    }
+    (result != selected).then(|| result.encode_utf16().collect())
+}
+
+/// 간체/번체 바꾸기 on the block: 간체를 번체로 (`traditional`) or 번체를 간체로.
+pub(crate) fn chinese_selection(text: &[u16], start: usize, end: usize, traditional: bool) -> Option<Vec<u16>> {
+    planned_selection(text, start, end, |block| crate::chinese_conversion::plan(block, 0..block.len(), traditional))
+}
+
+/// 한글로 바꾸기 on the block; `choose` answers 한글 선택하여 바꾸기 for each Hanja with several
+/// readings. The box holds plain text, so only a non-Hanja character ends a 漢字(한글) run.
+pub(crate) fn hangul_selection(
+    text: &[u16], start: usize, end: usize, options: crate::hangul_conversion::Options,
+    choose: &mut dyn FnMut(char, &[char]) -> Option<char>,
+) -> Option<Vec<u16>> {
+    planned_selection(text, start, end, |block| crate::hangul_conversion::plan(block, 0..block.len(), &[], options, choose))
+}
+
+/// Puts `replacement` in place of the block (one EDIT undo step) and selects it.
+fn replace_block(edit: HWND, start: usize, mut replacement: Vec<u16>) {
+    let length = replacement.len();
+    replacement.push(0);
+    unsafe {
+        SendMessageW(edit, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(replacement.as_ptr() as isize)));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM((start + length) as isize)));
+    }
 }
 
 fn selection(edit: HWND) -> (usize, usize) {
@@ -60,13 +102,62 @@ pub(crate) fn convert_block(edit: HWND, conversion: CharacterConversion) -> bool
     if start == end {
         return false;
     }
-    let Some(mut replacement) = converted_selection(&text(edit), start, end, conversion) else { return false };
-    let length = replacement.len();
-    replacement.push(0);
-    unsafe {
-        SendMessageW(edit, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(replacement.as_ptr() as isize)));
-        SendMessageW(edit, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM((start + length) as isize)));
+    let Some(replacement) = converted_selection(&text(edit), start, end, conversion) else { return false };
+    replace_block(edit, start.min(end), replacement);
+    true
+}
+
+/// 간체/번체 바꾸기 on the box's block after its dialog; nothing without a block, as in Hangul.
+fn convert_chinese(edit: HWND, owner: HWND) {
+    let (start, end) = selection(edit);
+    if start == end {
+        return;
     }
+    let Some(traditional) = crate::character_conversion_dialog::choose_chinese(owner) else { return };
+    if let Some(replacement) = chinese_selection(&text(edit), start, end, traditional) {
+        replace_block(edit, start.min(end), replacement);
+    }
+}
+
+/// 한글로 바꾸기 on the box's block after its dialog, asking for each Hanja with several readings.
+fn convert_to_hangul(edit: HWND, owner: HWND) {
+    let (start, end) = selection(edit);
+    if start == end {
+        return;
+    }
+    let Some(options) = crate::hangul_conversion_dialog::choose_options(owner) else { return };
+    let mut choose = |hanja: char, readings: &[char]| crate::hangul_conversion_dialog::choose_reading(owner, hanja, readings);
+    if let Some(replacement) = hangul_selection(&text(edit), start, end, options, &mut choose) {
+        replace_block(edit, start.min(end), replacement);
+    }
+}
+
+/// Runs a 글자 바꾸기 item on the box, then gives the box its focus back.
+fn run(edit: HWND, owner: HWND, item: Item) {
+    match item {
+        Item::Convert(dialog) => {
+            if let Some(conversion) = crate::character_conversion_dialog::choose(owner, dialog) {
+                convert_block(edit, conversion);
+            }
+        }
+        Item::Hangul => convert_to_hangul(edit, owner),
+        Item::Chinese => convert_chinese(edit, owner),
+        _ => return,
+    }
+    let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(edit)) };
+}
+
+/// WM_SYSKEYDOWN of a box's edit control: Alt+F9 runs 한글로 바꾸기 and Alt+Shift+F9 간체/번체
+/// 바꾸기 on the box, as those keys do in the body. True when the key was one of them.
+pub(crate) fn shortcut(edit: HWND, owner: HWND, key: WPARAM, busy: &std::cell::Cell<bool>) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_F9, VK_MENU, VK_SHIFT};
+    let down = |key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { GetKeyState(i32::from(key.0)) } < 0;
+    if key.0 != usize::from(VK_F9.0) || !down(VK_MENU) || down(VK_CONTROL) {
+        return false;
+    }
+    busy.set(true);
+    run(edit, owner, if down(VK_SHIFT) { Item::Chinese } else { Item::Hangul });
+    busy.set(false);
     true
 }
 
@@ -97,9 +188,12 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
     separator();
     add(Item::SelectAll, "모두 선택(&A)", true);
     separator();
+    add(Item::Hangul, "한글로 바꾸기(&K)...\tAlt+F9", block);
     add(Item::Convert(Dialog::Case), "대문자/소문자 바꾸기(&L)...", block);
     add(Item::Convert(Dialog::Width), "전각/반각 바꾸기(&W)...", block);
     add(Item::Convert(Dialog::Kana), "일어 바꾸기(&J)...", block);
+    // 복사하기 has C here, so 간체/번체 바꾸기 takes S.
+    add(Item::Chinese, "간체/번체 바꾸기(&S)...\tAlt+Shift+F9", block);
     // From the keyboard (-1, -1) the menu opens at the caret.
     let (mut x, mut y) = ((position.0 & 0xFFFF) as i16 as i32, ((position.0 >> 16) & 0xFFFF) as i16 as i32);
     if x == -1 && y == -1 {
@@ -119,12 +213,7 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
         Some(Item::Paste) => { unsafe { SendMessageW(edit, WM_PASTE, None, None) }; }
         Some(Item::Clear) => { unsafe { SendMessageW(edit, WM_CLEAR, None, None) }; }
         Some(Item::SelectAll) => { unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) }; }
-        Some(Item::Convert(dialog)) => {
-            if let Some(conversion) = crate::character_conversion_dialog::choose(owner, dialog) {
-                convert_block(edit, conversion);
-            }
-            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(edit)) };
-        }
+        Some(item @ (Item::Convert(_) | Item::Hangul | Item::Chinese)) => run(edit, owner, item),
         None => {}
     }
     busy.set(false);
@@ -155,6 +244,74 @@ mod tests {
         let emoji = units("a\u{1F600}b");
         assert_eq!(converted_selection(&emoji, 0, 2, CharacterConversion::Case(0)), None);
         assert_eq!(converted_selection(&emoji, 0, 4, CharacterConversion::Case(0)), Some(units("A\u{1F600}B")));
+    }
+
+    /// Measured in Hangul 2024 while editing a 머리말 and a 각주 (12-16): each 글자 바꾸기 of the
+    /// 편집 menu changes the block there, Hangul's own width pairs included.
+    #[test]
+    fn every_conversion_hangul_runs_in_a_header_or_note_changes_the_box_block() {
+        let full = CharacterConversion::Width { full: true, targets: 31 };
+        let half = CharacterConversion::Width { full: false, targets: 31 };
+        let line = units("x ‘x“ 『y』 汉语 韓國 ひら");
+        let range = |needle: &str| {
+            let text = String::from_utf16(&line).unwrap();
+            let start = text[..text.find(needle).unwrap()].encode_utf16().count();
+            (start, start + needle.encode_utf16().count())
+        };
+        let (start, end) = range("‘x“");
+        assert_eq!(converted_selection(&line, start, end, full), Some(units("\u{A850}ｘ\u{A852}")));
+        let (start, end) = range("『y』");
+        assert_eq!(converted_selection(&line, start, end, half), Some(units("\u{A854}y\u{A855}")));
+        let (start, end) = range("汉语");
+        assert_eq!(chinese_selection(&line, start, end, true), Some(units("漢語")));
+        assert_eq!(chinese_selection(&line, end, start, false), None);
+        let (start, end) = range("韓國");
+        let mut never = |_: char, _: &[char]| -> Option<char> { panic!("one reading each") };
+        let options = crate::hangul_conversion::Options::DEFAULT;
+        assert_eq!(hangul_selection(&line, start, end, options, &mut never), Some(units("한국")));
+        let bracket = crate::hangul_conversion::Options { bracket: true, ..options };
+        assert_eq!(hangul_selection(&line, start, end, bracket, &mut never), Some(units("韓國(한국)")));
+        let (start, end) = range("ひら");
+        assert_eq!(converted_selection(&line, start, end, CharacterConversion::Kana { katakana: true }), Some(units("ヒラ")));
+        // A Hanja with several readings asks; 취소 leaves it.
+        let lee = units("李金");
+        let mut asked = Vec::new();
+        let mut choose = |hanja: char, readings: &[char]| {
+            asked.push((hanja, readings.to_vec()));
+            (hanja == '金').then_some('김')
+        };
+        assert_eq!(hangul_selection(&lee, 0, 2, options, &mut choose), Some(units("李김")));
+        assert_eq!(asked, [('李', vec!['리', '이']), ('金', vec!['금', '김'])]);
+        assert_eq!(hangul_selection(&units("abc"), 0, 3, options, &mut never), None);
+    }
+
+    /// What the 각주 box gives back after 글자 바꾸기 replaces the note's characters one for one,
+    /// each keeping its shape, as one undo step.
+    #[test]
+    fn a_note_box_conversion_applies_as_one_undo_step() {
+        use jueony_editor_native::note_editing::BodyNoteKind;
+        let mut preview = crate::preview::Preview::new().unwrap();
+        for unit in "본문".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.add_note(BodyNoteKind::Footnote).unwrap();
+        // A new note's text starts after its number; typing goes after what it holds.
+        let (version, address, prefix) = preview.body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+        let typed = format!("{prefix}note ‘abc’");
+        assert_eq!(preview.apply_body_note_text(version, address, &prefix, &typed), Ok(true));
+        let (version, address, original) = preview.body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+        assert_eq!(original, typed);
+        let text = units(&original);
+        let start = prefix.encode_utf16().count();
+        let block = converted_selection(&text, start, text.len(), CharacterConversion::Width { full: true, targets: 31 }).unwrap();
+        assert_eq!(String::from_utf16(&block).unwrap(), "ｎｏｔｅ　\u{A850}ａｂｃ\u{A851}");
+        let edited = format!("{prefix}{}", String::from_utf16(&block).unwrap());
+        assert_eq!(preview.apply_body_note_text(version, address, &original, &edited), Ok(true));
+        let (converted, _, text) = preview.body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+        assert_eq!(text, edited);
+        assert_eq!(converted.revision, version.revision + 1);
+        preview.restore_history(false);
+        assert_eq!(preview.body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap().2, typed);
     }
 
     /// What the 머리말 box gives back after 글자 바꾸기 applies as one undo step (Hangul 2024

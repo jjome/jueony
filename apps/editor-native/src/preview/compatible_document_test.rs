@@ -76,3 +76,28 @@ fn new_documents_start_with_the_program_kept_for_them() {
     }
     assert_eq!(Preview::new().unwrap().compatible_program().unwrap(), CompatibleProgram::Hangul);
 }
+
+#[test]
+fn a_tab_past_the_right_edge_stays_on_the_line_in_a_hunmin_document() {
+    // Hangul 2024 saved this 훈민정음 호환 문서 (12-16); paragraph 3 is 42 "가", a tab and "끝".
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../engine/rhwp-wrap/tests/fixtures/hangul-compatible-layout-tabs-hunmin.hwpx");
+    let mut preview = Preview::new().unwrap();
+    preview.open_file(path).unwrap();
+    assert_eq!(preview.compatible_program().unwrap(), CompatibleProgram::Hunmin);
+    let end = jueony_editor_native::TextPosition {
+        paragraph: jueony_editor_native::Paragraph { section: 0, index: 3 },
+        byte: "가".len() * 42 + "\t끝".len(),
+    };
+    let start = jueony_editor_native::TextPosition { byte: 0, ..end };
+    let rect = |preview: &Preview, at| preview.editor.caret_rect(preview.version, at).unwrap();
+    preview.set_compatible_program(CompatibleProgram::Hangul).unwrap();
+    let hangul = rect(&preview, end);
+    preview.set_compatible_program(CompatibleProgram::Hunmin).unwrap();
+    let hunmin = rect(&preview, end);
+    // Both put "끝" on the second line; a 한글 문서 starts that line with the tab (4000 HWPUNIT),
+    // a 훈민정음 document leaves the tab at the end of the first line.
+    let first = rect(&preview, start);
+    assert!(hangul.y > first.y && (hunmin.y - hangul.y).abs() < 0.5, "{hangul:?} {hunmin:?}");
+    assert!(hangul.x - hunmin.x > 40.0, "the tab is not on the second line: {hangul:?} {hunmin:?}");
+}

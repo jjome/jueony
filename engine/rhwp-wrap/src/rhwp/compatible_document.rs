@@ -211,9 +211,8 @@ mod layout_tests {
         assert_eq!(hangul[15][0], (0, 1692, 1266, -492));
         assert_eq!(hangul[26], [(0, 3383, 2531, 2028)]);
         for (index, (hangul, engine)) in hangul.iter().zip(&engine).enumerate() {
-            // Not the switches: the engine fits one more "i" in a line and breaks a line of
-            // tabs earlier in a 한글 문서 too.
-            if index == 6 || index == 24 {
+            // Not the switches: the engine fits one more "i" in a line in a 한글 문서 too.
+            if index == 6 {
                 continue;
             }
             assert_eq!(engine, hangul, "paragraph {index}");
@@ -303,5 +302,62 @@ mod layout_tests {
         document.set_compatible_program(CompatibleProgram::MsWord).unwrap();
         document.restore_checkpoint(&checkpoint).unwrap();
         assert_eq!(lines(&document)[0], [(0, 1000, 850, 600)]);
+    }
+
+    /// The line starts of each paragraph: Hangul's and the engine's after laying it out again.
+    fn starts(bytes: &[u8]) -> (Vec<Vec<u32>>, Vec<Vec<u32>>) {
+        let (hangul, engine) = hangul_and_engine(bytes);
+        let starts = |lines: Vec<Vec<(u32, i32, i32, i32)>>| -> Vec<Vec<u32>> {
+            lines.into_iter().map(|para| para.into_iter().map(|line| line.0).collect()).collect()
+        };
+        (starts(hangul), starts(engine))
+    }
+
+    /// Paragraphs of the tab fixtures with the section's tab stops (every 4000 HWPUNIT), or with
+    /// their own stops where the section's give the same lines. The others (own left stop past
+    /// the edge, right·center·decimal stops near it) break differently in every target: the
+    /// engine's line breaking counts only the section's stops.
+    const SECTION_STOPS: [usize; 32] =
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 23, 25, 27, 31, 35, 37, 38, 40, 41, 43, 44, 46];
+
+    #[test]
+    fn a_tab_past_the_right_edge_goes_where_hangul_puts_it() {
+        // One document saved by Hangul 2024 as a 한글 문서 and as a 훈민정음 호환 문서 (12-16).
+        // 함초롬바탕 10pt "가" is 972 HWPUNIT, the line 42520, tab stops every 4000.
+        let (hangul, engine) = starts(include_bytes!("../../tests/fixtures/hangul-compatible-layout-tabs-hangul.hwpx"));
+        let (hunmin, hunmin_engine) = starts(include_bytes!("../../tests/fixtures/hangul-compatible-layout-tabs-hunmin.hwpx"));
+        assert_eq!((hangul.len(), hunmin.len()), (47, 47));
+        // "a␉b␉c␉" × 12: a 한글 문서 starts the next line with the tab (91 = ten letters and tabs
+        // and one letter, a tab being 8 units); 훈민정음 keeps it and starts with the letter.
+        assert_eq!(hangul[1], [0, 91, 181, 271]);
+        assert_eq!(hunmin[1], [0, 99, 198, 297]);
+        // 42 "가", a tab and "끝"; with three tabs every tab stays.
+        assert_eq!((&hangul[3][..], &hunmin[3][..]), (&[0, 42][..], &[0, 50][..]));
+        assert_eq!((&hangul[16][..], &hunmin[16][..]), (&[0, 42][..], &[0, 66][..]));
+        // 41 "가" and eight blanks: 훈민정음 keeps all eight on the line.
+        assert_eq!((&hangul[10][..], &hunmin[10][..]), (&[0, 47][..], &[0, 49][..]));
+        for index in SECTION_STOPS {
+            assert_eq!(engine[index], hangul[index], "한글 문서 paragraph {index}");
+            assert_eq!(hunmin_engine[index], hunmin[index], "훈민정음 paragraph {index}");
+        }
+    }
+
+    #[test]
+    fn choosing_hunmin_keeps_tabs_and_blanks_at_the_line_end() {
+        let mut document = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-tabs-hangul.hwpx")).unwrap();
+        let starts = |document: &Document| -> Vec<Vec<u32>> {
+            lines(document).into_iter().map(|para| para.into_iter().map(|line| line.0).collect()).collect()
+        };
+        document.set_compatible_program(CompatibleProgram::Hunmin).unwrap();
+        let hunmin = starts(&document);
+        assert_eq!((&hunmin[1][..], &hunmin[3][..], &hunmin[10][..]), (&[0, 99, 198, 297][..], &[0, 50][..], &[0, 49][..]));
+        // MS Word keeps the blanks (`doNotAlignWhitespaceOnRight`) but breaks before the tab
+        // (`breakTabOverLine`), as Hangul does.
+        document.set_compatible_program(CompatibleProgram::MsWord).unwrap();
+        let word = starts(&document);
+        assert_eq!((&word[1][..], &word[3][..], &word[10][..]), (&[0, 91, 181, 271][..], &[0, 42][..], &[0, 49][..]));
+        document.set_compatible_program(CompatibleProgram::Hangul).unwrap();
+        let hangul = starts(&document);
+        assert_eq!((&hangul[1][..], &hangul[3][..], &hangul[10][..]), (&[0, 91, 181, 271][..], &[0, 42][..], &[0, 47][..]));
     }
 }

@@ -89,6 +89,41 @@ pub struct CharacterReplacement {
     pub text: String,
 }
 
+/// A paragraph 한글로 바꾸기 reads and changes: a body paragraph; one of a table cell or text box
+/// under a body paragraph, reached by `(control, cell, paragraph)` steps (nested tables add
+/// steps); or one of a 머리말/꼬리말 or 각주/미주 whose control is in a body paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversionPlace {
+    Body(Paragraph),
+    Story { anchor: Paragraph, path: Vec<(usize, usize, usize)> },
+    Attached { anchor: Paragraph, control: usize, paragraph: usize },
+}
+
+/// The block 한글로 바꾸기 works on: a body block (which may cross sections) or one in a table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversionScope {
+    Body { start: TextPosition, end: TextPosition },
+    Cell(CellConversionSpan),
+}
+
+/// One paragraph a block reaches, in text order: its text, the bytes the block covers and the
+/// byte offsets of its controls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversionParagraph {
+    pub place: ConversionPlace,
+    pub text: String,
+    pub bytes: Range<usize>,
+    pub breaks: Vec<usize>,
+}
+
+/// One change of 한글로 바꾸기 in any [`ConversionPlace`], as [`CharacterReplacement`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoryCharacterReplacement {
+    pub place: ConversionPlace,
+    pub bytes: Range<usize>,
+    pub text: String,
+}
+
 /// Cell margins in HWP units, ordered left, right, top, bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellPadding {
@@ -1346,6 +1381,18 @@ pub(crate) trait DocumentEngine {
 
     /// 한글로 바꾸기: every replacement as one edit; true when something changed.
     fn replace_characters(&self, _document: &mut Self::Document, _replacements: &[CharacterReplacement]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The paragraphs a block reaches in text order, as 한글로 바꾸기 visits them: the block's own
+    /// text, then the cells, text boxes, 머리말/꼬리말 and 각주/미주 it holds.
+    fn conversion_paragraphs(&self, _document: &Self::Document, _scope: &ConversionScope) -> Result<Vec<ConversionParagraph>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 한글로 바꾸기 in any paragraph [`Self::conversion_paragraphs`] lists, as one edit; true when
+    /// something changed.
+    fn replace_story_characters(&self, _document: &mut Self::Document, _replacements: &[StoryCharacterReplacement]) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

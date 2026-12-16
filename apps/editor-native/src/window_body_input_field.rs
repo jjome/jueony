@@ -1679,7 +1679,7 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if self.preview.borrow().character_conversion_span().is_none() {
+        if !self.preview.borrow().has_character_conversion_block() {
             return self.set_notice(hwnd, "바꿀 한자를 본문에서 블록으로 먼저 설정하세요.");
         }
         self.file_prompt.set(true);

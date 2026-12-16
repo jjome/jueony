@@ -681,13 +681,13 @@ fn engine_note(address: BodyNoteAddress) -> rhwp_wrap::BodyNoteAddress {
     }
 }
 
-fn engine_story_paragraph(paragraph: crate::StoryParagraph) -> rhwp_wrap::StoryParagraph {
+fn engine_story_paragraph(paragraph: crate::StoryParagraph) -> rhwp_wrap::ConversionPlace {
     use crate::StoryParagraph as App;
     match paragraph {
-        App::Cell(cell) => rhwp_wrap::StoryParagraph::Cell(engine_cell(cell)),
-        App::TextBox { owner, paragraph } => rhwp_wrap::StoryParagraph::TextBox { owner: engine_body_object(owner), paragraph },
-        App::HeaderFooter { owner, paragraph } => rhwp_wrap::StoryParagraph::HeaderFooter { owner: engine_footer(owner), paragraph },
-        App::Note(note) => rhwp_wrap::StoryParagraph::Note(engine_note(note)),
+        App::Cell(cell) => rhwp_wrap::ConversionPlace::Cell(engine_cell(cell)),
+        App::TextBox { owner, paragraph } => rhwp_wrap::ConversionPlace::TextBox { owner: engine_body_object(owner), paragraph },
+        App::HeaderFooter { owner, paragraph } => rhwp_wrap::ConversionPlace::HeaderFooter { owner: engine_footer(owner), paragraph },
+        App::Note(note) => rhwp_wrap::ConversionPlace::Note(engine_note(note)),
     }
 }
 
@@ -818,6 +818,43 @@ fn engine_character_conversion(conversion: crate::CharacterConversion) -> rhwp_w
         crate::CharacterConversion::Case(kind) => rhwp_wrap::CharacterConversion::Case(kind),
         crate::CharacterConversion::Width { full, targets } => rhwp_wrap::CharacterConversion::Width { full, targets },
         crate::CharacterConversion::Kana { katakana } => rhwp_wrap::CharacterConversion::Kana { katakana },
+    }
+}
+
+fn engine_conversion_span(span: &crate::CellConversionSpan) -> rhwp_wrap::CellConversionSpan {
+    match span {
+        crate::CellConversionSpan::Text(range) => rhwp_wrap::CellConversionSpan::Text(rhwp_wrap::CellTextRange {
+            paragraph: engine_cell(range.paragraph), bytes: range.bytes.clone(),
+        }),
+        crate::CellConversionSpan::Block { table, first, last } => rhwp_wrap::CellConversionSpan::Block {
+            table: engine_table(*table), first: *first, last: *last,
+        },
+        crate::CellConversionSpan::NestedText { address, bytes } => rhwp_wrap::CellConversionSpan::NestedText(
+            rhwp_wrap::NestedCellRange { address: engine_nested_cell(address), bytes: bytes.clone() },
+        ),
+        crate::CellConversionSpan::NestedBlock { cell, last } => rhwp_wrap::CellConversionSpan::NestedBlock {
+            cell: engine_nested_cell(cell), last: *last,
+        },
+    }
+}
+
+fn engine_story_paragraph(place: &crate::ConversionPlace) -> rhwp_wrap::ConversionPlace {
+    match place {
+        crate::ConversionPlace::Body(paragraph) => rhwp_wrap::ConversionPlace::Body(body_paragraph(*paragraph)),
+        crate::ConversionPlace::Story { anchor, path } => rhwp_wrap::ConversionPlace::Story { anchor: body_paragraph(*anchor), path: path.clone() },
+        crate::ConversionPlace::Attached { anchor, control, paragraph } => rhwp_wrap::ConversionPlace::Attached {
+            anchor: body_paragraph(*anchor), control: *control, paragraph: *paragraph,
+        },
+    }
+}
+
+fn app_story_paragraph(place: rhwp_wrap::ConversionPlace) -> crate::ConversionPlace {
+    match place {
+        rhwp_wrap::ConversionPlace::Body(paragraph) => crate::ConversionPlace::Body(app_paragraph(paragraph)),
+        rhwp_wrap::ConversionPlace::Story { anchor, path } => crate::ConversionPlace::Story { anchor: app_paragraph(anchor), path },
+        rhwp_wrap::ConversionPlace::Attached { anchor, control, paragraph } => crate::ConversionPlace::Attached {
+            anchor: app_paragraph(anchor), control, paragraph,
+        },
     }
 }
 
@@ -3591,21 +3628,28 @@ impl DocumentEngine for RhwpWrap {
     fn convert_cell_characters(
         &self, document: &mut Document, span: &crate::CellConversionSpan, conversion: crate::CharacterConversion,
     ) -> Result<bool, DocumentError> {
-        let span = match span {
-            crate::CellConversionSpan::Text(range) => rhwp_wrap::CellConversionSpan::Text(rhwp_wrap::CellTextRange {
-                paragraph: engine_cell(range.paragraph), bytes: range.bytes.clone(),
-            }),
-            crate::CellConversionSpan::Block { table, first, last } => rhwp_wrap::CellConversionSpan::Block {
-                table: engine_table(*table), first: *first, last: *last,
-            },
-            crate::CellConversionSpan::NestedText { address, bytes } => rhwp_wrap::CellConversionSpan::NestedText(
-                rhwp_wrap::NestedCellRange { address: engine_nested_cell(address), bytes: bytes.clone() },
-            ),
-            crate::CellConversionSpan::NestedBlock { cell, last } => rhwp_wrap::CellConversionSpan::NestedBlock {
-                cell: engine_nested_cell(cell), last: *last,
-            },
-        };
+        let span = engine_conversion_span(span);
         document.apply(DocumentEdit::ConvertCellCharacters { span, conversion: engine_character_conversion(conversion) })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
+    fn conversion_paragraphs(&self, document: &Document, scope: &crate::ConversionScope) -> Result<Vec<crate::ConversionParagraph>, DocumentError> {
+        let scope = match scope {
+            crate::ConversionScope::Body { start, end } => rhwp_wrap::ConversionScope::Body { start: engine_position(*start), end: engine_position(*end) },
+            crate::ConversionScope::Cell(span) => rhwp_wrap::ConversionScope::Cell(engine_conversion_span(span)),
+        };
+        let paragraphs = document.conversion_paragraphs(&scope).map_err(edit_error)?;
+        Ok(paragraphs.into_iter().map(|paragraph| crate::ConversionParagraph {
+            place: app_story_paragraph(paragraph.place), text: paragraph.text, bytes: paragraph.bytes, breaks: paragraph.breaks,
+        }).collect())
+    }
+
+    fn replace_story_characters(&self, document: &mut Document, replacements: &[crate::StoryCharacterReplacement]) -> Result<bool, DocumentError> {
+        let replacements: Vec<rhwp_wrap::StoryCharacterReplacement> = replacements.iter().map(|replacement| rhwp_wrap::StoryCharacterReplacement {
+            place: engine_story_paragraph(&replacement.place), bytes: replacement.bytes.clone(), text: replacement.text.clone(),
+        }).collect();
+        document.apply(DocumentEdit::ReplaceStoryCharacters { replacements: &replacements })
             .map(|applied| applied.changed)
             .map_err(edit_error)
     }

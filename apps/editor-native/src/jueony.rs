@@ -1609,6 +1609,21 @@ impl Jueony {
         self.host.replace_characters(version, replacements)
     }
 
+    /// The paragraphs a block reaches in text order, as 한글로 바꾸기 visits them (Hangul 2024
+    /// goes through the block's text and the cells, text boxes, 머리말/꼬리말 and 각주/미주 it holds).
+    pub fn conversion_paragraphs(
+        &self, version: DocumentVersion, scope: &crate::ConversionScope,
+    ) -> Result<Vec<crate::ConversionParagraph>, DocumentError> {
+        self.host.conversion_paragraphs(version, scope)
+    }
+
+    /// 한글로 바꾸기 in any paragraph [`Self::conversion_paragraphs`] lists, as one undo step.
+    pub fn replace_story_characters(
+        &mut self, version: DocumentVersion, replacements: &[crate::StoryCharacterReplacement],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_story_characters(version, replacements)
+    }
+
     /// 개체 선택's 지우기: removes the body objects at `objects` (pictures, drawings, text boxes,
     /// tables, equations) as one undo step.
     pub fn delete_body_objects(&mut self, version: DocumentVersion, objects: &[BodyObjectAddress]) -> Result<DocumentVersion, DocumentError> {

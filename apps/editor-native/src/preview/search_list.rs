@@ -919,51 +919,98 @@ impl Preview {
         self.apply_hangul_conversion(&source, planned)
     }
 
-    /// The body block 한글로 바꾸기 (and 간체/번체 바꾸기) reads: each paragraph's text, the part
-    /// in the block and where controls sit. Taken before any dialog opens, so no borrow is held
-    /// while one runs.
+    /// The block 한글로 바꾸기 (and 간체/번체 바꾸기) reads: in the body (across sections too) or in
+    /// a table (a block in a cell, nested ones included, or an F5 cell block), with every
+    /// paragraph it reaches in text order, the cells, text boxes, 머리말/꼬리말 and 각주/미주 it holds
+    /// included, as Hangul 2024 converts and asks (12-16). Taken before any dialog opens, so no
+    /// borrow is held while one runs.
     pub(crate) fn hangul_conversion_source(&self) -> Result<HangulConversionSource, DocumentError> {
+        use jueony_editor_native::{CellConversionSpan, ConversionScope};
+        if let Some(span) = self.cell_conversion_span() {
+            let version = self.version;
+            let paragraphs = self.editor.conversion_paragraphs(version, &ConversionScope::Cell(span.clone()))?;
+            // A text block's ends, to put the block back over the converted text.
+            let ends = match (&span, self.cell_focus, self.cell_view_location(), self.active_cell_view().and_then(|view| view.text_anchor)) {
+                (CellConversionSpan::Text(_), Some(CellFocus { caret, anchor: Some(anchor) }), _, _) => Some((caret.byte, anchor)),
+                (CellConversionSpan::NestedText { .. }, _, Some((_, CellViewLocation::Caret { byte, .. })), Some(anchor)) => {
+                    Some((byte as usize, anchor as usize))
+                }
+                _ => None,
+            };
+            // A text block's paragraph comes first (in pieces when it holds a table or a note).
+            let end = match &span {
+                CellConversionSpan::Text(range) => paragraphs.first().map(|first| (first.place.clone(), range.bytes.end)),
+                CellConversionSpan::NestedText { bytes, .. } => paragraphs.first().map(|first| (first.place.clone(), bytes.end)),
+                _ => None,
+            };
+            let block = ConversionBlock::Cell { span, location: self.cell_view_location(), focus: self.cell_focus, ends, end };
+            return Ok(HangulConversionSource { version, block, paragraphs });
+        }
         let (start, end) = self.character_conversion_span().ok_or(DocumentError::InvalidRange)?;
-        if start.paragraph.section != end.paragraph.section {
-            return Err(DocumentError::InvalidRange);
-        }
         let version = self.text_snapshot()?.version;
-        let marks = self.editor.control_marks(version)?;
-        let mut paragraphs = Vec::new();
-        for index in start.paragraph.index..=end.paragraph.index {
-            let paragraph = Paragraph { section: start.paragraph.section, index };
-            let text = self.editor.paragraph(version, paragraph)?.to_owned();
-            let from = if paragraph == start.paragraph { start.byte } else { 0 };
-            let to = if paragraph == end.paragraph { end.byte } else { text.len() };
-            // A control (각주, 누름틀 and the like) before a character ends a Hanja word there.
-            let breaks = marks.iter().filter(|(at, _)| at.paragraph == paragraph).map(|(at, _)| at.byte).collect();
-            paragraphs.push((paragraph, text, from..to, breaks));
-        }
-        Ok(HangulConversionSource { version, start, end, backward: self.selection.anchor() == Some(end), paragraphs })
+        let paragraphs = self.editor.conversion_paragraphs(version, &ConversionScope::Body { start, end })?;
+        let block = ConversionBlock::Body { start, end, backward: self.selection.anchor() == Some(end) };
+        Ok(HangulConversionSource { version, block, paragraphs })
     }
 
     /// Applies what [`HangulConversionSource::plan`] chose, when the document is still that version.
     pub(crate) fn apply_hangul_conversion(
         &mut self, source: &HangulConversionSource,
-        (replacements, end_byte): (Vec<jueony_editor_native::CharacterReplacement>, usize),
+        (replacements, end_byte): (Vec<jueony_editor_native::StoryCharacterReplacement>, usize),
     ) -> Result<bool, DocumentError> {
         if replacements.is_empty() {
             return Ok(false);
         }
         let version = source.version;
-        let updated = self.editor.replace_characters(version, &replacements)?;
+        let updated = self.editor.replace_story_characters(version, &replacements)?;
         if updated == version {
             return Ok(false);
         }
-        let start = source.start;
-        let end = TextPosition { byte: end_byte, ..source.end };
-        let start_text = self.editor.paragraph(updated, start.paragraph)?.to_owned();
-        let end_text = self.editor.paragraph(updated, end.paragraph)?.to_owned();
         self.cancel_pending_input();
-        let (caret, anchor) = if source.backward { ((start, start_text), (end, end_text)) } else { ((end, end_text), (start, start_text)) };
-        self.apply_edit(Ok(EditReceipt { version: updated, caret: caret.0 }));
-        if let Ok(selection) = BodySelection::between_paragraphs(caret.0, &caret.1, anchor.0, &anchor.1) {
-            self.selection = selection;
+        match &source.block {
+            ConversionBlock::Body { start, end, backward } => {
+                let start = *start;
+                let end = TextPosition { byte: end_byte, ..*end };
+                let start_text = self.editor.paragraph(updated, start.paragraph)?.to_owned();
+                let end_text = self.editor.paragraph(updated, end.paragraph)?.to_owned();
+                let (caret, anchor) = if *backward { ((start, start_text), (end, end_text)) } else { ((end, end_text), (start, start_text)) };
+                self.apply_edit(Ok(EditReceipt { version: updated, caret: caret.0 }));
+                if let Ok(selection) = BodySelection::between_paragraphs(caret.0, &caret.1, anchor.0, &anchor.1) {
+                    self.selection = selection;
+                }
+            }
+            ConversionBlock::Cell { span, location, focus, ends, end } => {
+                use jueony_editor_native::CellConversionSpan;
+                // The block's start stays; its end moves with the text put in before it.
+                let moved = |byte: usize| if Some(byte) == end.as_ref().map(|(_, end)| *end) { end_byte } else { byte };
+                match (span, focus, location, ends) {
+                    (CellConversionSpan::Text(_), Some(CellFocus { caret, .. }), _, Some((caret_byte, anchor))) => {
+                        let caret = CellTextPosition { byte: moved(*caret_byte), ..*caret };
+                        self.publish_cell_caret(updated, caret);
+                        self.set_cell_selection(caret, moved(*anchor));
+                    }
+                    (CellConversionSpan::NestedText { address, .. }, _, Some((path, CellViewLocation::Caret { cell, paragraph, .. })), Some((caret, anchor))) => {
+                        self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph: address.anchor, byte: 0 } }));
+                        let (Ok(caret), Ok(anchor)) = (u32::try_from(moved(*caret)), u32::try_from(moved(*anchor))) else { return Ok(true) };
+                        let at = CellViewLocation::Caret { cell: *cell, paragraph: *paragraph, byte: caret };
+                        if self.set_nested_text_selection(path.clone(), at, anchor).is_none() {
+                            self.set_cell_view(path.clone(), at);
+                        }
+                    }
+                    _ => {
+                        let anchor = match span {
+                            CellConversionSpan::Text(range) => range.paragraph.table.anchor,
+                            CellConversionSpan::Block { table, .. } => table.anchor,
+                            CellConversionSpan::NestedText { address, .. } => address.anchor,
+                            CellConversionSpan::NestedBlock { cell, .. } => cell.anchor,
+                        };
+                        self.apply_edit(Ok(EditReceipt { version: updated, caret: TextPosition { paragraph: anchor, byte: 0 } }));
+                        if let Some((path, location)) = location {
+                            self.set_cell_view(path.clone(), *location);
+                        }
+                    }
+                }
+            }
         }
         Ok(true)
     }
@@ -1717,38 +1764,62 @@ mod proof_mark_tests {
 /// the byte offsets with a control just before them.
 pub(crate) struct HangulConversionSource {
     version: DocumentVersion,
-    start: TextPosition,
-    end: TextPosition,
-    backward: bool,
-    paragraphs: Vec<(Paragraph, String, std::ops::Range<usize>, Vec<usize>)>,
+    block: ConversionBlock,
+    /// Every paragraph the block reaches, in text order; for a block in a table the first is the
+    /// block's own paragraph.
+    paragraphs: Vec<jueony_editor_native::ConversionParagraph>,
+}
+
+/// Where a 한글로 바꾸기 block lies, to put it back over the converted text.
+enum ConversionBlock {
+    Body { start: TextPosition, end: TextPosition, backward: bool },
+    /// A block in a table, with the cell view it was made in and, for a text block, its caret
+    /// and anchor bytes.
+    Cell {
+        span: jueony_editor_native::CellConversionSpan,
+        location: Option<(CellTablePath, CellViewLocation)>,
+        focus: Option<CellFocus>,
+        ends: Option<(usize, usize)>,
+        /// A text block's paragraph and the byte its end is at.
+        end: Option<(jueony_editor_native::ConversionPlace, usize)>,
+    },
 }
 
 impl HangulConversionSource {
     /// The replacements and where the block's end moves, asking `choose` in text order.
     pub(crate) fn plan(
         &self, options: crate::hangul_conversion::Options, choose: &mut dyn FnMut(char, &[char]) -> Option<char>,
-    ) -> (Vec<jueony_editor_native::CharacterReplacement>, usize) {
+    ) -> (Vec<jueony_editor_native::StoryCharacterReplacement>, usize) {
         self.plan_with(&mut |text, range, breaks| crate::hangul_conversion::plan(text, range, breaks, options, choose))
     }
 
     /// 간체/번체 바꾸기's replacements and where the block's end moves.
-    pub(crate) fn plan_chinese(&self, traditional: bool) -> (Vec<jueony_editor_native::CharacterReplacement>, usize) {
+    pub(crate) fn plan_chinese(&self, traditional: bool) -> (Vec<jueony_editor_native::StoryCharacterReplacement>, usize) {
         self.plan_with(&mut |text, range, _| crate::chinese_conversion::plan(text, range, traditional))
     }
 
     /// Each paragraph's part of the block through `plan` (text, the block's bytes, the control
-    /// offsets), as replacements in text order.
+    /// offsets), as replacements in text order, and where the block's end goes in its paragraph
+    /// (the body block's last paragraph, or the cell paragraph of a block in a table).
     fn plan_with(
         &self, plan: &mut dyn FnMut(&str, std::ops::Range<usize>, &[usize]) -> Vec<(std::ops::Range<usize>, String)>,
-    ) -> (Vec<jueony_editor_native::CharacterReplacement>, usize) {
+    ) -> (Vec<jueony_editor_native::StoryCharacterReplacement>, usize) {
+        let (end_place, mut end_byte) = match &self.block {
+            ConversionBlock::Body { end, .. } => (Some(jueony_editor_native::ConversionPlace::Body(end.paragraph)), end.byte),
+            ConversionBlock::Cell { end, .. } => match end {
+                Some((place, byte)) => (Some(place.clone()), *byte),
+                None => (None, 0),
+            },
+        };
+        let block_end = end_byte;
         let mut replacements = Vec::new();
-        let mut end_byte = self.end.byte;
-        for (paragraph, text, range, breaks) in &self.paragraphs {
-            for (bytes, new) in plan(text, range.clone(), breaks) {
-                if *paragraph == self.end.paragraph {
+        for paragraph in &self.paragraphs {
+            let ends_block = end_place.as_ref() == Some(&paragraph.place);
+            for (bytes, new) in plan(&paragraph.text, paragraph.bytes.clone(), &paragraph.breaks) {
+                if ends_block && bytes.start <= block_end {
                     end_byte = end_byte + new.len() - bytes.len();
                 }
-                replacements.push(jueony_editor_native::CharacterReplacement { range: TextRange { paragraph: *paragraph, bytes }, text: new });
+                replacements.push(jueony_editor_native::StoryCharacterReplacement { place: paragraph.place.clone(), bytes, text: new });
             }
         }
         (replacements, end_byte)
@@ -1841,6 +1912,102 @@ mod hangul_conversion_tests {
         assert_eq!(preview.convert_selected_chinese(true), Ok(true));
         assert_eq!(line(&preview, first), "汉語");
         assert_eq!(preview.selected_body_text().as_deref(), Some("語"));
+    }
+
+    /// A 2×2 table (A1 老國, B1 樂, A2 jkl, B2 mno) and 更 in the paragraph after it.
+    fn table_preview() -> (Preview, jueony_editor_native::TableAddress, Paragraph) {
+        let mut preview = Preview::new().unwrap();
+        let insertion = preview.body_insertion().unwrap();
+        preview.insert_table(insertion, TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let table = preview.cell_focus.unwrap().caret.paragraph.table;
+        for ((row, column), replacement) in [((0, 0), "老國"), ((0, 1), "樂"), ((1, 0), "jkl"), ((1, 1), "mno")] {
+            let range = CellTextRange { paragraph: CellParagraph { table, row, column, paragraph: 0 }, bytes: 0..0 };
+            preview.version = preview.editor.replace_cell_text(ReplaceCellText { version: preview.version, range, replacement }).unwrap().version;
+        }
+        let last = (0..).map(|index| Paragraph { section: 0, index })
+            .take_while(|paragraph| preview.editor.paragraph(preview.version, *paragraph).is_ok()).last().unwrap();
+        let range = TextRange { paragraph: last, bytes: 0..0 };
+        preview.version = preview.editor.replace_text(ReplaceText { version: preview.version, range, replacement: "更" }).unwrap();
+        preview.apply_edit(Ok(EditReceipt { version: preview.version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        (preview, table, last)
+    }
+
+    fn cells(preview: &Preview, table: jueony_editor_native::TableAddress) -> [String; 2] {
+        [(0, 0), (0, 1)].map(|(row, column)| {
+            preview.editor.cell_paragraph(preview.version, CellParagraph { table, row, column, paragraph: 0 }).unwrap().to_owned()
+        })
+    }
+
+    /// Hangul 2024 (12-16) converts a block in a cell and every paragraph of an F5 cell block,
+    /// asking for each Hanja with several readings in text order, each as one undo step; the
+    /// block stays (over the brackets 漢字(한글) adds too).
+    #[test]
+    fn blocks_in_a_table_convert_to_hangul_in_one_undo_each() {
+        let (mut preview, table, _) = table_preview();
+        let a1 = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let caret = CellTextPosition { paragraph: a1, byte: 0 };
+        preview.publish_cell_caret(preview.version, caret);
+        preview.set_cell_selection(caret, "老國".len()).unwrap();
+        let mut asked = Vec::new();
+        let version = preview.version;
+        let converted = preview.convert_selected_to_hangul(Options::DEFAULT, &mut |hanja, readings| { asked.push(hanja); Some(readings[0]) });
+        assert_eq!(converted, Ok(true));
+        assert_eq!(asked, ['老']);
+        assert_eq!(cells(&preview, table), ["노국", "樂"]);
+        assert_eq!(preview.version.revision, version.revision + 1);
+        let block = |bytes| Some(jueony_editor_native::CellConversionSpan::Text(CellTextRange { paragraph: a1, bytes }));
+        assert_eq!(preview.cell_conversion_span(), block(0.."노국".len()), "the block stays");
+        preview.restore_history(false);
+        assert_eq!(cells(&preview, table), ["老國", "樂"]);
+        // 漢字(한글): the reading follows the Hanja and the block takes it in.
+        preview.publish_cell_caret(preview.version, caret);
+        preview.set_cell_selection(caret, "老國".len()).unwrap();
+        let bracket = Options { bracket: true, ..Options::DEFAULT };
+        assert_eq!(preview.convert_selected_to_hangul(bracket, &mut |_, readings| Some(readings[0])), Ok(true));
+        assert_eq!(cells(&preview, table), ["老國(노국)", "樂"]);
+        assert_eq!(preview.cell_conversion_span(), block(0.."老國(노국)".len()));
+        preview.restore_history(false);
+
+        // An F5 block over A1 and B1.
+        preview.apply_edit(Ok(EditReceipt { version: preview.version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+        let bounds = preview.page().unwrap().table_cells.iter().find(|cell| cell.row == 0 && cell.column == 0).unwrap().bounds;
+        preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
+        assert!(preview.toggle_cell_block());
+        preview.move_cell_view(1, 0);
+        assert!(preview.has_character_conversion_block());
+        let mut asked = Vec::new();
+        let version = preview.version;
+        assert_eq!(preview.convert_selected_to_hangul(Options::DEFAULT, &mut |hanja, readings| { asked.push(hanja); Some(readings[0]) }), Ok(true));
+        assert_eq!(asked, ['老', '樂']);
+        assert_eq!(cells(&preview, table), ["노국", "낙"]);
+        assert_eq!(preview.version.revision, version.revision + 1);
+        assert_eq!(preview.cell_conversion_span(), Some(jueony_editor_native::CellConversionSpan::Block { table, first: (0, 0), last: (0, 1) }));
+        preview.restore_history(false);
+        assert_eq!(cells(&preview, table), ["老國", "樂"]);
+    }
+
+    /// Hangul 2024 (12-16): a body block over a table asks for the body's Hanja and the cells' in
+    /// text order and converts all of them in one undo step.
+    #[test]
+    fn a_body_block_over_a_table_converts_its_cells_in_one_undo() {
+        let (mut preview, table, last) = table_preview();
+        let first = Paragraph { section: 0, index: 0 };
+        let first_text = preview.editor.paragraph(preview.version, first).unwrap().to_owned();
+        preview.selection = BodySelection::between_paragraphs(
+            TextPosition { paragraph: last, byte: "更".len() }, "更", TextPosition { paragraph: first, byte: 0 }, &first_text,
+        ).unwrap();
+        assert!(preview.cell_conversion_span().is_none());
+        let mut asked = Vec::new();
+        let version = preview.version;
+        assert_eq!(preview.convert_selected_to_hangul(Options::DEFAULT, &mut |hanja, readings| { asked.push(hanja); Some(readings[0]) }), Ok(true));
+        assert_eq!(asked, ['老', '樂', '更']);
+        assert_eq!(cells(&preview, table), ["노국", "낙"]);
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("갱"));
+        assert_eq!(preview.version.revision, version.revision + 1);
+        assert!(preview.character_conversion_span().is_some(), "the block stays");
+        preview.restore_history(false);
+        assert_eq!(cells(&preview, table), ["老國", "樂"]);
+        assert_eq!(preview.editor.paragraph(preview.version, last), Ok("更"));
     }
 }
 

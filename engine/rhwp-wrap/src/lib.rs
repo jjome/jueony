@@ -2984,6 +2984,26 @@ impl Document {
         self.inner.change_story_char_overlap(paragraph, at, change)
     }
 
+    /// Typing with the caret in front of the 글자 겹치기 at the body caret `at` (Hangul 2024 has a
+    /// caret position on each side of one): `text` goes in front of it, as one edit. Typing right
+    /// after it is a plain [`DocumentEdit::ReplaceText`] at `at`.
+    pub fn type_before_char_overlap(&mut self, at: TextPosition, text: &str) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.type_before_char_overlap(at, text)
+    }
+
+    /// [`Self::type_before_char_overlap`] in a table cell, text box, 머리말/꼬리말 or 각주/미주
+    /// paragraph, at caret byte `at`. Gives the caret byte, still in front of the 글자 겹치기.
+    pub fn type_before_story_char_overlap(&mut self, paragraph: StoryParagraph, at: usize, text: &str) -> Result<usize, EditDocumentError> {
+        self.inner.type_before_story_char_overlap(paragraph, at, text)
+    }
+
+    /// The caret drawn on each side of the 글자 겹치기 right before `caret` (the caret the engine
+    /// draws at a 글자 겹치기's position, after it), in the body or any story; `None` when no
+    /// 글자 겹치기 is drawn there.
+    pub fn char_overlap_caret_sides(&self, caret: CaretRect) -> Option<(CaretRect, CaretRect)> {
+        self.inner.char_overlap_caret_sides(caret)
+    }
+
     /// What 상호 참조 can refer to, in Hangul's order of kinds and then document order: captioned
     /// or not 표, 그림 and 수식, 각주, 미주, 개요 headings, 책갈피 and 블록 책갈피, in the body and
     /// in its table cells, text boxes, captions and notes. The numbers count on through them

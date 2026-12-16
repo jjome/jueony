@@ -277,7 +277,7 @@ impl WindowState {
         };
         let Some((context, version)) = capture() else { return false };
         // Beside a 덧말, in the body or a cell, Hangul's quick menu ends with its 고치기 and 지우기.
-        let ruby = self.preview.try_borrow().is_ok_and(|preview| preview.caret_ruby_side().is_some());
+        let ruby = self.preview.try_borrow().is_ok_and(|preview| preview.caret_beside_ruby());
         let items = quick_items_beside_ruby(context, ruby);
         let items = items.as_slice();
         let Ok(popup) = QuickPopup::build(items) else {

@@ -54,8 +54,29 @@ impl Preview {
         }
     }
 
-    /// A plain body or cell caret with nothing selected sitting where a 덧말 is.
+    /// A plain body or cell caret with nothing selected sitting where a 덧말 or a 글자 겹치기 is:
+    /// Hangul 2024 has a caret position on each side of either (12-16, a private COM instance:
+    /// in 앞⑫뒤 → stops in front of ⑫ and after it, and X typed in front of it gives 앞X⑫뒤
+    /// with the caret still in front of it).
     fn ruby_beside_caret(&self) -> bool {
+        self.ruby_here() || self.overlap_here()
+    }
+
+    /// A plain body or cell caret with nothing selected right where a 글자 겹치기 is.
+    fn overlap_here(&self) -> bool {
+        if let Some(cell) = self.cell_focus {
+            return cell.anchor.is_none_or(|anchor| anchor == cell.caret.byte)
+                && self.active_cell_view().is_none() && self.merged_cell.is_none() && !self.has_ordered_object_selection()
+                && self.editor.story_char_overlaps(self.version, StoryParagraph::Cell(cell.caret.paragraph))
+                    .is_ok_and(|overlaps| overlaps.iter().any(|(byte, _)| *byte == cell.caret.byte));
+        }
+        self.body_caret_beside_controls()
+            && self.selected_bytes().ok().flatten().is_none_or(|bytes| bytes.is_empty())
+            && self.editor.body_char_overlaps(self.version, self.caret.paragraph).is_ok_and(|overlaps| overlaps.contains(&self.caret))
+    }
+
+    /// A plain body or cell caret with nothing selected sitting where a 덧말 is.
+    fn ruby_here(&self) -> bool {
         if let Some(cell) = self.cell_focus {
             return cell.anchor.is_none_or(|anchor| anchor == cell.caret.byte)
                 && self.active_cell_view().is_none() && self.merged_cell.is_none() && !self.has_ordered_object_selection()
@@ -73,14 +94,27 @@ impl Preview {
 
     /// The caret drawn on each side of the 덧말 at the caret.
     fn ruby_sides(&self) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        if !self.ruby_here() {
+            // A 글자 겹치기: the engine draws the caret at its position after it.
+            let drawn = match self.cell_focus {
+                Some(cell) => self.editor.cell_caret_rect(self.version, cell.caret).ok()?,
+                None => self.editor.caret_rect(self.version, self.caret).ok()?,
+            };
+            return self.editor.char_overlap_caret_sides(self.version, drawn).ok().flatten();
+        }
         match self.cell_focus {
             Some(cell) => self.editor.cell_ruby_caret_sides(self.version, cell.caret).ok().flatten(),
             None => self.editor.ruby_caret_sides(self.version, self.caret).ok().flatten(),
         }
     }
 
-    /// Whether the caret is right after (`true`) or right before (`false`) the 덧말 at its
-    /// position; `None` when no 덧말 is there.
+    /// Whether the caret sits beside a 덧말 (where the quick menu offers its 고치기 and 지우기).
+    pub(crate) fn caret_beside_ruby(&self) -> bool {
+        self.ruby_here()
+    }
+
+    /// Whether the caret is right after (`true`) or right before (`false`) the 덧말 or 글자
+    /// 겹치기 at its position; `None` when neither is there.
     pub(crate) fn caret_ruby_side(&self) -> Option<bool> {
         if !self.ruby_beside_caret() {
             return None;
@@ -150,7 +184,15 @@ impl Preview {
         if !bytes.is_empty() || bytes.start != cell.caret.byte || text.is_empty() || self.caret_ruby_side() != Some(false) {
             return false;
         }
-        let Ok((version, caret)) = self.editor.type_before_cell_ruby(self.version, cell.caret, text) else { return false };
+        let typed = if self.ruby_here() {
+            self.editor.type_before_cell_ruby(self.version, cell.caret, text)
+        } else {
+            // In front of a 글자 겹치기, as in the body (12-16).
+            let paragraph = cell.caret.paragraph;
+            self.editor.type_before_story_char_overlap(self.version, StoryParagraph::Cell(paragraph), cell.caret.byte, text)
+                .map(|(version, byte)| (version, CellTextPosition { paragraph, byte }))
+        };
+        let Ok((version, caret)) = typed else { return false };
         self.publish_cell_caret(version, caret);
         self.set_ruby_side(false);
         true
@@ -165,7 +207,13 @@ impl Preview {
             return false;
         }
         let caret = self.caret;
-        let Ok(version) = self.editor.type_before_ruby(self.version, caret, text) else { return false };
+        // In front of a 글자 겹치기 the same (12-16: X typed there in 앞⑫뒤 gives 앞X⑫뒤).
+        let typed = if self.ruby_here() {
+            self.editor.type_before_ruby(self.version, caret, text)
+        } else {
+            self.editor.type_before_char_overlap(self.version, caret, text)
+        };
+        let Ok(version) = typed else { return false };
         self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: caret.paragraph, byte: caret.byte + text.len() } }));
         self.set_ruby_side(false);
         true
@@ -187,7 +235,7 @@ impl Preview {
     /// Where Backspace (`back`) or Delete would remove a 덧말 (Hangul asks first): the caret is
     /// right after it for Backspace, right before it for Delete.
     pub(crate) fn ruby_to_delete(&self, back: bool) -> Option<TextPosition> {
-        if self.cell_focus.is_some() {
+        if self.cell_focus.is_some() || !self.ruby_here() {
             return None;
         }
         (self.caret_ruby_side()? == back).then_some(self.caret)
@@ -196,6 +244,9 @@ impl Preview {
     /// [`Self::ruby_to_delete`] for the cell caret, which asks the same question (12-15).
     pub(crate) fn cell_ruby_to_delete(&self, back: bool) -> Option<CellTextPosition> {
         let cell = self.cell_focus?;
+        if !self.ruby_here() {
+            return None;
+        }
         (self.caret_ruby_side()? == back).then_some(cell.caret)
     }
 
@@ -271,35 +322,52 @@ impl Preview {
         Ok(())
     }
 
-    /// Where Backspace would remove a 글자 겹치기 in a table cell: the cell caret, with nothing
-    /// selected, right after one.
-    pub(crate) fn cell_char_overlap_to_delete(&self) -> Option<CellTextPosition> {
+    /// 글자 겹치기's 넣기 in a 머리말/꼬리말 or 각주/미주 paragraph (asked for from its edit box) in
+    /// place of `bytes`, as one undo step; the shown page follows.
+    pub(crate) fn insert_char_overlap_in_story(
+        &mut self, story: StoryParagraph, bytes: std::ops::Range<usize>, chars: &str, shape: u8, size: i8, inside: bool,
+    ) -> Result<(), DocumentError> {
+        let (version, _) = self.editor.insert_story_char_overlap(self.version, story, bytes, chars, shape, size, inside)?;
+        self.cancel_pending_input();
+        self.refresh_story_page(version);
+        Ok(())
+    }
+
+    /// Whether Backspace (`back`) or Delete meets a 글자 겹치기 (Hangul 2024, 12-16, a private COM
+    /// instance: both ask "[글자 겹치기] 를 지울까요?" (지움/취소)): the caret is on its back side
+    /// for Backspace, on its front side for Delete. Backspace on the front side takes the text
+    /// before it, Delete on the back side the text after it.
+    fn char_overlap_side_meets(&self, back: bool) -> bool {
+        self.overlap_here() && !self.ruby_here() && self.caret_ruby_side() == Some(back)
+    }
+
+    /// Where Backspace (`back`) or Delete would remove a 글자 겹치기 in a table cell: the cell
+    /// caret on the side of one the key goes toward.
+    pub(crate) fn cell_char_overlap_to_delete(&self, back: bool) -> Option<CellTextPosition> {
         let cell = self.cell_focus?;
-        let beside = cell.anchor.is_none_or(|anchor| anchor == cell.caret.byte)
-            && self.active_cell_view().is_none() && self.merged_cell.is_none()
-            && self.editor.story_char_overlaps(self.version, StoryParagraph::Cell(cell.caret.paragraph))
-                .is_ok_and(|overlaps| overlaps.iter().any(|(byte, _)| *byte == cell.caret.byte));
-        beside.then_some(cell.caret)
+        self.char_overlap_side_meets(back).then_some(cell.caret)
     }
 
-    /// Where Backspace would remove a 글자 겹치기: the plain body caret, with nothing selected,
-    /// right after one.
-    pub(crate) fn char_overlap_to_delete(&self) -> Option<TextPosition> {
-        let beside = self.body_caret_beside_controls()
-            && self.selected_bytes().ok().flatten().is_none_or(|bytes| bytes.is_empty())
-            && self.editor.body_char_overlaps(self.version, self.caret.paragraph).is_ok_and(|overlaps| overlaps.contains(&self.caret));
-        beside.then_some(self.caret)
+    /// Where Backspace (`back`) or Delete would remove a 글자 겹치기: the plain body caret, with
+    /// nothing selected, on the side of one the key goes toward.
+    pub(crate) fn char_overlap_to_delete(&self, back: bool) -> Option<TextPosition> {
+        (self.cell_focus.is_none() && self.char_overlap_side_meets(back)).then_some(self.caret)
     }
 
-    /// Backspace right after a 글자 겹치기: it goes as one undo step; the text and caret stay.
+    /// 지움 for the 글자 겹치기 beside the caret (Backspace after it or Delete in front of it): it
+    /// goes as one undo step; the text and caret stay.
     pub(crate) fn delete_char_overlap_at_caret(&mut self) -> Result<(), DocumentError> {
-        if let Some(caret) = self.cell_char_overlap_to_delete() {
+        if !self.overlap_here() {
+            return Err(DocumentError::InvalidRange);
+        }
+        if let Some(cell) = self.cell_focus {
+            let caret = cell.caret;
             let version = self.editor.change_story_char_overlap(self.version, StoryParagraph::Cell(caret.paragraph), caret.byte, None)?;
             self.cancel_pending_input();
             self.publish_cell_caret(version, caret);
             return Ok(());
         }
-        let caret = self.char_overlap_to_delete().ok_or(DocumentError::InvalidRange)?;
+        let caret = self.caret;
         let version = self.text_snapshot()?.version;
         let updated = self.editor.delete_char_overlap(version, caret)?;
         self.cancel_pending_input();

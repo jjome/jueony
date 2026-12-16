@@ -1600,6 +1600,24 @@ impl Host {
         self.editing.change_story_char_overlap(doc, version, paragraph, at, change)
     }
 
+    pub(crate) fn type_before_char_overlap(&mut self, version: DocumentVersion, at: TextPosition, text: &str) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_before_char_overlap(doc, version, at, text)
+    }
+
+    pub(crate) fn type_before_story_char_overlap(
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_before_story_char_overlap(doc, version, paragraph, at, text)
+    }
+
+    pub(crate) fn char_overlap_caret_sides(
+        &self, version: DocumentVersion, caret: BodyCaretRect,
+    ) -> Result<Option<(BodyCaretRect, BodyCaretRect)>, DocumentError> {
+        Ok(self.engine().char_overlap_caret_sides(self.current_document(version)?.engine_document(), caret))
+    }
+
     pub(crate) fn insert_ruby(&mut self, version: DocumentVersion, range: TextRange, ruby: &crate::BodyRuby) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_ruby(doc, version, range, ruby)

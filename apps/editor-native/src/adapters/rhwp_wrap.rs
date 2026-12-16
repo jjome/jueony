@@ -3404,6 +3404,21 @@ impl DocumentEngine for RhwpWrap {
         document.change_story_char_overlap(engine_story_paragraph(paragraph), at, change).map_err(edit_error)
     }
 
+    fn type_before_char_overlap(&self, document: &mut Document, at: TextPosition, text: &str) -> Result<(), DocumentError> {
+        document.type_before_char_overlap(engine_position(at), text).map(|_| ()).map_err(edit_error)
+    }
+
+    fn type_before_story_char_overlap(
+        &self, document: &mut Document, paragraph: crate::StoryParagraph, at: usize, text: &str,
+    ) -> Result<usize, DocumentError> {
+        document.type_before_story_char_overlap(engine_story_paragraph(paragraph), at, text).map_err(edit_error)
+    }
+
+    fn char_overlap_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        let engine = rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height };
+        document.char_overlap_caret_sides(engine).map(|(before, after)| (app_caret(before), app_caret(after)))
+    }
+
     fn insert_ruby(&self, document: &mut Document, range: TextRange, ruby: &crate::BodyRuby) -> Result<(), DocumentError> {
         let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
         document.apply(DocumentEdit::InsertRuby { range, main: &ruby.main, ruby: &ruby.ruby, below: ruby.below, style: ruby.style })

@@ -5145,6 +5145,31 @@ mod tests {
         assert_eq!(lines(&editor, undone), 39);
     }
 
+    /// A long footnote near the page bottom (Hangul 2024, 12-16: ten one-line paragraphs after
+    /// line 38 of an A4 page): Hangul keeps line 38 and the note's first three lines on page 1
+    /// and continues the other seven at the bottom of page 2. Jueony draws Hangul's file so,
+    /// and still does after an edit makes the engine break the pages itself.
+    #[test]
+    fn a_long_footnote_continues_on_the_next_page_like_hangul() {
+        let mut editor = crate::open();
+        let file = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-note-split-38.hwpx")).unwrap();
+        let notes = |editor: &crate::Jueony, version| -> Vec<(usize, usize)> {
+            editor.page_layout(version, 0..2).unwrap().pages.iter().map(|page| {
+                let text: String = page.text.iter().map(|run| format!("{}\n", run.text)).collect();
+                let first = (1..=10).find(|k| text.contains(&format!("38-{k}\n"))).unwrap_or(0);
+                let last = (1..=10).rev().find(|k| text.contains(&format!("38-{k}\n"))).unwrap_or(0);
+                (first, last)
+            }).collect()
+        };
+        let pages = notes(&editor, file);
+        assert_eq!((pages[0], pages[1]), ((1, 3), (4, 10)), "Hangul's file: {pages:?}");
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: file, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 }, replacement: "x",
+        }).unwrap();
+        let pages = notes(&editor, typed);
+        assert_eq!((pages[0], pages[1]), ((1, 3), (4, 10)), "after an edit: {pages:?}");
+    }
+
     /// 주석 모양의 적용 범위 새 구역으로 (Hangul 2024, 12-14): the section splits at the caret
     /// among footnotes, only the new section takes the shapes, the numbers count on, and one undo
     /// takes back the split and the shapes together, as in Hangul.

@@ -2,13 +2,16 @@
 //! or a reading in brackets follows a Hanja word. Every character keeps its shape, the new text
 //! takes the shape of what it replaces (or of the character before an insertion), and fields,
 //! notes and other controls stay beside the same characters. The whole change is one edit.
+//! Paragraphs of cells, text boxes, 머리말/꼬리말 and 각주/미주 change the same way, so a block
+//! that reaches them converts in one undo step as in Hangul 2024.
 
 use super::*;
-use crate::CharacterReplacement;
+use super::character_conversion::{place_paragraph, place_paragraph_mut, relayout_attached, Place};
+use crate::{CharacterReplacement, StoryCharacterReplacement};
 
 /// One paragraph's share of a [`CharacterReplacement`] list and what it must look like after.
 struct ParagraphPlan {
-    target: BodyParagraph,
+    place: Place,
     /// (first character, characters replaced, new text, its shape), last first.
     changes: Vec<(usize, usize, String, u32)>,
     text: String,
@@ -48,7 +51,7 @@ fn moved_edge(edge: usize, is_end: bool, field_start: usize, at: usize, count: u
 }
 
 impl ParagraphPlan {
-    fn prepare(paragraph: &Paragraph, target: BodyParagraph, group: &[&CharacterReplacement]) -> Result<Self, EditDocumentError> {
+    fn prepare(paragraph: &Paragraph, place: Place, group: &[(Range<usize>, &str)]) -> Result<Self, EditDocumentError> {
         let invalid = EditDocumentError::InvalidRange;
         let old_shapes = preservation::character_shapes(paragraph).ok_or(EditDocumentError::UnsupportedContent)?;
         let old_controls = control_units(paragraph).ok_or(EditDocumentError::UnsupportedContent)?;
@@ -61,16 +64,15 @@ impl ParagraphPlan {
         // Field edges move with each change, applied from the last change back so that the
         // positions of earlier changes still hold.
         let mut moves = Vec::new();
-        for replacement in group {
-            let range = &replacement.range.bytes;
-            if range.start < byte || replacement.text.chars().any(char::is_control) {
+        for &(ref range, new_text) in group {
+            if range.start < byte || new_text.chars().any(char::is_control) {
                 return Err(invalid);
             }
             let between = original.get(byte..range.start).ok_or(invalid)?;
             let removed = original.get(range.clone()).ok_or(invalid)?;
             let start = char_at + between.chars().count();
             let count = removed.chars().count();
-            let added = replacement.text.chars().count();
+            let added = new_text.chars().count();
             // An insertion follows a character: the one whose shape it takes.
             let shape = match count {
                 0 => *old_shapes.get(start.checked_sub(1).ok_or(invalid)?).ok_or(invalid)?,
@@ -87,10 +89,10 @@ impl ParagraphPlan {
             text.push_str(between);
             shapes.extend_from_slice(&old_shapes[char_at..start]);
             controls.extend_from_slice(&old_controls[char_at..start]);
-            text.push_str(&replacement.text);
+            text.push_str(new_text);
             shapes.extend(std::iter::repeat_n(shape, added));
             controls.extend(std::iter::repeat_n(units, added));
-            changes.push((start, count, replacement.text.clone(), shape));
+            changes.push((start, count, new_text.to_owned(), shape));
             moves.push((start, count, added));
             byte = range.end;
             char_at = start + count;
@@ -107,7 +109,7 @@ impl ParagraphPlan {
             }
         }
         changes.reverse();
-        Ok(Self { target, changes, text, shapes, controls, fields })
+        Ok(Self { place, changes, text, shapes, controls, fields })
     }
 
     fn matches(&self, paragraph: &Paragraph) -> bool {
@@ -170,33 +172,80 @@ fn apply_change(
     Ok(())
 }
 
+/// One change of a cell, text box, 머리말/꼬리말 or 각주/미주 paragraph, made on the paragraph
+/// itself (its layout follows in [`relayout`]).
+fn apply_story_change(
+    core: &mut DocumentCore, place: &Place, start: usize, count: usize, text: &str, shape: u32,
+) -> Result<(), EditDocumentError> {
+    let paragraph = place_paragraph_mut(core, place).ok_or(EditDocumentError::EditFailed)?;
+    let old: Vec<char> = paragraph.text.chars().skip(start).take(count).collect();
+    let new: Vec<char> = text.chars().collect();
+    if old.len() == new.len() && old.iter().zip(&new).all(|(a, b)| a.len_utf16() == b.len_utf16()) {
+        let from = paragraph.text.char_indices().nth(start).map_or(paragraph.text.len(), |(byte, _)| byte);
+        let to = from + old.iter().map(|ch| ch.len_utf8()).sum::<usize>();
+        paragraph.text.replace_range(from..to, text);
+        if count > 1 {
+            paragraph.apply_char_shape_range(start, start + count, shape);
+        }
+        return Ok(());
+    }
+    paragraph.insert_text_at(start + count, text);
+    if count > 0 {
+        paragraph.delete_text_at(start, count);
+    }
+    if !new.is_empty() {
+        paragraph.apply_char_shape_range(start, start + new.len(), shape);
+    }
+    Ok(())
+}
+
+/// Lays a changed paragraph out again: setting the shape of character `at` once more reflows a
+/// body or cell paragraph, and an empty insertion a 머리말/꼬리말 or 각주/미주 one.
+fn relayout(core: &mut DocumentCore, place: &Place, at: usize, shape: u32) -> Result<(), EditDocumentError> {
+    match place {
+        Place::Body(target) => core.set_char_shape_id_native(target.section, target.paragraph, at, at + 1, shape),
+        Place::Story { anchor, path } => core.set_char_shape_id_in_cell_by_path(anchor.section, anchor.paragraph, path, at, at + 1, shape),
+        Place::Attached { anchor, control, paragraph } => relayout_attached(core, *anchor, *control, *paragraph, at),
+    }.map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+}
+
 impl EngineDocument {
     /// [`DocumentEdit::ReplaceCharacters`]: every paragraph's replacements, as one edit.
     pub(super) fn replace_characters(&mut self, replacements: &[CharacterReplacement]) -> Result<AppliedEdit, EditDocumentError> {
-        let mut sorted: Vec<&CharacterReplacement> = replacements.iter()
-            .filter(|replacement| !(replacement.range.bytes.is_empty() && replacement.text.is_empty()))
-            .collect();
-        sorted.sort_by_key(|replacement| {
-            let range = &replacement.range;
-            (range.paragraph.section, range.paragraph.paragraph, range.bytes.start, range.bytes.end)
-        });
+        let story: Vec<StoryCharacterReplacement> = replacements.iter().map(|replacement| StoryCharacterReplacement {
+            place: Place::Body(replacement.range.paragraph), bytes: replacement.range.bytes.clone(), text: replacement.text.clone(),
+        }).collect();
+        self.replace_story_characters(&story)
+    }
+
+    /// [`DocumentEdit::ReplaceStoryCharacters`]: every paragraph's replacements, as one edit.
+    pub(super) fn replace_story_characters(&mut self, replacements: &[StoryCharacterReplacement]) -> Result<AppliedEdit, EditDocumentError> {
+        // The replacements grouped by paragraph, in the order the paragraphs first come.
+        let mut groups: Vec<(&Place, Vec<(Range<usize>, &str)>)> = Vec::new();
+        for replacement in replacements.iter().filter(|replacement| !(replacement.bytes.is_empty() && replacement.text.is_empty())) {
+            let change = (replacement.bytes.clone(), replacement.text.as_str());
+            match groups.iter_mut().find(|(place, _)| **place == replacement.place) {
+                Some((_, group)) => group.push(change),
+                None => groups.push((&replacement.place, vec![change])),
+            }
+        }
         let mut plans = Vec::new();
-        for group in sorted.chunk_by(|a, b| a.range.paragraph == b.range.paragraph) {
-            let target = group[0].range.paragraph;
-            let paragraph = body_paragraph(&self.core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
+        for (place, mut group) in groups {
+            group.sort_by_key(|(bytes, _)| (bytes.start, bytes.end));
+            let paragraph = place_paragraph(&self.core, place).ok_or(EditDocumentError::ParagraphNotFound)?;
             // Two insertions at one place, or overlapping ranges, have no single meaning.
-            if group.windows(2).any(|pair| pair[1].range.bytes.start < pair[0].range.bytes.end
-                || (pair[0].range.bytes.is_empty() && pair[0].range.bytes.start == pair[1].range.bytes.start))
+            if group.windows(2).any(|pair| pair[1].0.start < pair[0].0.end
+                || (pair[0].0.is_empty() && pair[0].0.start == pair[1].0.start))
             {
                 return Err(EditDocumentError::InvalidRange);
             }
-            let plan = ParagraphPlan::prepare(paragraph, target, group)?;
+            let plan = ParagraphPlan::prepare(paragraph, place.clone(), &group)?;
             if plan.text != paragraph.text {
                 plans.push(plan);
             }
         }
-        let Some(first) = plans.first().map(|plan| plan.target) else {
-            let from = replacements.first().map_or(BodyParagraph { section: 0, paragraph: 0 }, |first| first.range.paragraph);
+        let Some(first) = plans.iter().map(|plan| plan.place.anchor()).min_by_key(|anchor| (anchor.section, anchor.paragraph)) else {
+            let from = replacements.first().map_or(BodyParagraph { section: 0, paragraph: 0 }, |first| first.place.anchor());
             return Ok(AppliedEdit { changed: false, affected_from: from, insertion_end: None });
         };
         self.atomic_edit(|core| {
@@ -204,21 +253,23 @@ impl EngineDocument {
             let update = (|| {
                 for plan in &plans {
                     for (start, count, text, shape) in &plan.changes {
-                        apply_change(core, plan.target, *start, *count, text, *shape)?;
+                        match &plan.place {
+                            Place::Body(target) => apply_change(core, *target, *start, *count, text, *shape)?,
+                            place => apply_story_change(core, place, *start, *count, text, *shape)?,
+                        }
                     }
                     // Lay the paragraph out with its new text (text changed in place included).
                     let (start, ..) = plan.changes.last().ok_or(EditDocumentError::EditFailed)?;
                     let at = (*start).min(plan.shapes.len().saturating_sub(1));
                     let shape = plan.shapes.get(at).copied().ok_or(EditDocumentError::EditFailed)?;
-                    core.set_char_shape_id_native(plan.target.section, plan.target.paragraph, at, at + 1, shape)
-                        .map_err(|_| EditDocumentError::EditFailed)?;
+                    relayout(core, &plan.place, at, shape)?;
                 }
                 Ok(())
             })();
             let end = core.end_batch_native().map_err(|_| EditDocumentError::EditFailed);
             update.and(end.map(|_| ()))?;
             for plan in &plans {
-                let actual = body_paragraph(core, plan.target).ok_or(EditDocumentError::EditFailed)?;
+                let actual = place_paragraph(core, &plan.place).ok_or(EditDocumentError::EditFailed)?;
                 if !plan.matches(actual) {
                     return Err(EditDocumentError::UnsupportedContent);
                 }

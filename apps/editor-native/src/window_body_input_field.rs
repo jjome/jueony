@@ -1855,9 +1855,9 @@ impl WindowState {
         }
         // With no body block, the block a 머리말/꼬리말, 각주/미주 or 글상자 box left (Hangul runs it
         // on a block in the story being edited).
-        let story = self.preview.borrow().character_conversion_span().is_none()
+        let story = !self.preview.borrow().has_character_conversion_block()
             && self.preview.borrow().story_conversion_block().is_some();
-        if !story && self.preview.borrow().character_conversion_span().is_none() {
+        if !story && !self.preview.borrow().has_character_conversion_block() {
             return self.set_notice(hwnd, "바꿀 한자를 본문에서 블록으로 먼저 설정하세요.");
         }
         self.file_prompt.set(true);

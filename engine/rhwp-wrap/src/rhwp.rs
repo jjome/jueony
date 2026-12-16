@@ -448,6 +448,7 @@ impl EngineDocument {
             DocumentEdit::ConvertCharacters { start, end, conversion } => self.convert_characters(start, end, conversion),
             DocumentEdit::ConvertCellCharacters { span, conversion } => self.convert_cell_characters(span, conversion),
             DocumentEdit::ReplaceCharacters { replacements } => self.replace_characters(replacements),
+            DocumentEdit::ReplaceStoryCharacters { replacements } => self.replace_story_characters(replacements),
             DocumentEdit::SetObjectLock { object, locked } => self.set_object_lock(object, locked),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, &crate::TableDelimiter::Tab, false),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, &crate::TableDelimiter::Tab),

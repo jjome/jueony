@@ -1157,6 +1157,48 @@ pub enum DocumentEdit<'a> {
     /// 한글로 바꾸기 and other edits that change characters in place: each replacement's text
     /// takes the place of its range (an empty range inserts), all as one edit.
     ReplaceCharacters { replacements: &'a [CharacterReplacement] },
+    /// [`Self::ReplaceCharacters`] in any paragraph [`Document::conversion_paragraphs`] lists:
+    /// body paragraphs, cells (nested ones too), text boxes, 머리말/꼬리말 and 각주/미주, as one
+    /// edit (Hangul 2024's 한글로 바꾸기 is one undo step wherever the block reaches, 12-16).
+    ReplaceStoryCharacters { replacements: &'a [StoryCharacterReplacement] },
+}
+
+/// A paragraph 글자 바꾸기 and 한글로 바꾸기 read and change: a body paragraph; one in a story
+/// under a body paragraph reached by `(control, cell, paragraph)` steps (a table's cell, or cell 0
+/// of a text box), at any depth; or one of a 머리말/꼬리말 or 각주/미주 whose control is in a body
+/// paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversionPlace {
+    Body(BodyParagraph),
+    Story { anchor: BodyParagraph, path: Vec<(usize, usize, usize)> },
+    Attached { anchor: BodyParagraph, control: usize, paragraph: usize },
+}
+
+/// Where a block 한글로 바꾸기 reads lies: a body block (it may cross sections) or a block in a
+/// table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversionScope {
+    Body { start: TextPosition, end: TextPosition },
+    Cell(CellConversionSpan),
+}
+
+/// One paragraph a block reaches, in text order: its text, the bytes the block covers and the
+/// byte offsets of its controls (a control sits before the character at its offset).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversionParagraph {
+    pub place: ConversionPlace,
+    pub text: String,
+    pub bytes: Range<usize>,
+    pub breaks: Vec<usize>,
+}
+
+/// One change of [`DocumentEdit::ReplaceStoryCharacters`], as [`CharacterReplacement`] but in any
+/// [`ConversionPlace`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoryCharacterReplacement {
+    pub place: ConversionPlace,
+    pub bytes: Range<usize>,
+    pub text: String,
 }
 
 /// One change of [`DocumentEdit::ReplaceCharacters`]. `range` is in a body paragraph's text
@@ -3913,6 +3955,13 @@ impl Document {
     /// Body control codes (section definitions, tables, fields and so on) with Hangul's names.
     pub fn control_marks(&self) -> Vec<(TextPosition, &'static str)> {
         self.inner.control_marks()
+    }
+
+    /// Every paragraph a block reaches, in text order, as Hangul 2024's 한글로 바꾸기 visits
+    /// them: each paragraph's covered text, then the cells (nested ones too), text boxes,
+    /// 머리말/꼬리말 and 각주/미주 whose controls the block holds, whole (measured 12-16).
+    pub fn conversion_paragraphs(&self, scope: &ConversionScope) -> Result<Vec<ConversionParagraph>, EditDocumentError> {
+        self.inner.conversion_paragraphs(scope)
     }
 
     /// Each cell's (row, column, [left, right, top, bottom] has a border line) of a body table.

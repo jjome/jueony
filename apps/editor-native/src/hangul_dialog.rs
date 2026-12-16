@@ -9,7 +9,7 @@ use std::cell::RefCell;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
+    BeginPaint, CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
     DeleteObject, DrawTextW, EndPaint, FillRect, GetStockObject, HBRUSH, HDC, HFONT, HGDIOBJ, LOGFONTW, LineTo,
     MoveToEx, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, Rectangle, RoundRect, SelectObject, SetBkMode, SetTextColor,
     TRANSPARENT, WHITE_BRUSH,
@@ -87,7 +87,14 @@ pub(crate) enum Kind {
     /// A `List` where a click turns a row's selection on or off (LBS_MULTIPLESEL), as
     /// 프레젠테이션 범위's 구역 list.
     MultiList,
+    /// A `List` laid out as one row of 36 × 33 tiles (LBS_MULTICOLUMN) inset 4 and 8 pixels in
+    /// its frame, as 한글 선택하여 바꾸기's 한글 목록 (Hangul's ListImpl, measured 12-16).
+    TileList,
 }
+
+/// [`Kind::TileList`]'s tile size and inset in its frame.
+pub(crate) const TILE: (i32, i32) = (36, 33);
+pub(crate) const TILE_INSET: (i32, i32) = (4, 8);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Control {
@@ -195,6 +202,8 @@ pub(crate) fn template(title: &str, layout: &Layout) -> Vec<u32> {
             Kind::List => (Some(0x0083), WS_TABSTOP | WS_VSCROLL | 0x0001 | 0x0010 | 0x0040 | 0x0100),
             // The same with LBS_MULTIPLESEL.
             Kind::MultiList => (Some(0x0083), WS_TABSTOP | WS_VSCROLL | 0x0001 | 0x0008 | 0x0010 | 0x0040 | 0x0100),
+            // `List`'s styles with LBS_MULTICOLUMN and a horizontal scroll bar for a long row.
+            Kind::TileList => (Some(0x0083), WS_TABSTOP | 0x0010_0000 | 0x0001 | 0x0010 | 0x0040 | 0x0100 | 0x0200),
         };
         if !matches!(control.kind, Kind::HiddenRadio) {
             style |= WS_VISIBLE;
@@ -344,12 +353,22 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
             Kind::SectionRadio => label_width(control.text) + 8,
             _ => w,
         };
+        // The tiles start inside the painted frame.
+        let [x, y, w, h] = match control.kind {
+            Kind::TileList => [x + TILE_INSET.0, y + TILE_INSET.1, w - 2 * TILE_INSET.0, h - TILE_INSET.1],
+            _ => [x, y, w, h],
+        };
         let _ = unsafe { MoveWindow(child, scale(x, dpi), scale(y, dpi), scale(w, dpi), scale(h, dpi), false) };
         let chosen = if matches!(control.kind, Kind::Section | Kind::SectionRadio) { bold } else { font };
         unsafe { SendMessageW(child, WM_SETFONT, Some(WPARAM(chosen.0 as usize)), Some(LPARAM(0))) };
         if matches!(control.kind, Kind::List | Kind::MultiList) {
             // LB_SETITEMHEIGHT: Hangul's list rows are 24 pixels.
             unsafe { SendMessageW(child, 0x01A0, Some(WPARAM(0)), Some(LPARAM(scale(24, dpi) as isize))) };
+        }
+        if matches!(control.kind, Kind::TileList) {
+            // LB_SETITEMHEIGHT and LB_SETCOLUMNWIDTH: one row of Hangul's tiles.
+            unsafe { SendMessageW(child, 0x01A0, Some(WPARAM(0)), Some(LPARAM(scale(TILE.1, dpi) as isize))) };
+            unsafe { SendMessageW(child, 0x0195, Some(WPARAM(scale(TILE.0, dpi) as usize)), None) };
         }
         if matches!(control.kind, Kind::Spin) {
             // UDM_SETRANGE32 0..1000 so the up arrow reports a positive delta.
@@ -642,7 +661,7 @@ fn paint(dialog: HWND) {
                     let _ = MoveToEx(hdc, s(x + label_width(control.text) + 18), s(y + h / 2), None);
                     let _ = LineTo(hdc, s(x + w), s(y + h / 2));
                 },
-                Kind::List | Kind::MultiList => unsafe {
+                Kind::List | Kind::MultiList | Kind::TileList => unsafe {
                     SelectObject(hdc, HGDIOBJ(edge.0));
                     let _ = Rectangle(hdc, s(x - 1), s(y - 1), s(x + w + 1), s(y + h + 1));
                 },
@@ -718,6 +737,22 @@ fn draw_list_item(dialog: HWND, item: &DRAWITEMSTRUCT) {
     let font = with_resources(dialog, |resources| resources.font);
     // A disabled list (프레젠테이션 범위 under 문서 전체) greys its rows' text.
     let enabled = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(item.hwndItem) }.as_bool();
+    // A tile list (LBS_MULTICOLUMN) centres each tile's text.
+    let tiles = unsafe { GetWindowLongW(item.hwndItem, GWL_STYLE) } as u32 & 0x0200 != 0;
+    if tiles {
+        let mut text = text;
+        let mut area = rect;
+        unsafe {
+            let old = font.map(|font| SelectObject(hdc, HGDIOBJ(font.0)));
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, if enabled { rgb(34, 34, 34) } else { rgb(160, 160, 160) });
+            DrawTextW(hdc, &mut text, &mut area, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            if let Some(old) = old {
+                SelectObject(hdc, old);
+            }
+        }
+        return;
+    }
     unsafe {
         let old = font.map(|font| SelectObject(hdc, HGDIOBJ(font.0)));
         SetBkMode(hdc, TRANSPARENT);

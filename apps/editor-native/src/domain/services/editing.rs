@@ -1828,6 +1828,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn conversion_paragraphs(
+        &self, document: &EngineDocument<E>, scope: &crate::ConversionScope,
+    ) -> Result<Vec<crate::ConversionParagraph>, DocumentError> {
+        self.engine.conversion_paragraphs(&document.document, scope)
+    }
+
+    pub(crate) fn replace_story_characters(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, replacements: &[crate::StoryCharacterReplacement],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.replace_story_characters(document, replacements)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn delete_body_objects(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, objects: &[BodyObjectAddress],
     ) -> Result<DocumentVersion, DocumentError> {

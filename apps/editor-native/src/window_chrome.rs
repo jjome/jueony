@@ -299,9 +299,9 @@ impl WindowState {
             // Hangul's 자릿점 넣기·빼기 do nothing without an F5 cell block.
             MenuCommand::InsertThousandsSeparators | MenuCommand::RemoveThousandsSeparators => preview.thousands_separator_target().is_some(),
             // Hangul runs 글자 바꾸기 only on a block (한자로 바꾸기 works at the caret too).
-            // 대문자/소문자·전각/반각·일어 바꾸기 also work on a block in a table, as in Hangul.
+            // They also work on a block in a table (an F5 cell block too), as in Hangul.
             MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana => preview.has_character_conversion_block(),
-            MenuCommand::ConvertToHangul | MenuCommand::ConvertChinese => preview.character_conversion_span().is_some()
+            MenuCommand::ConvertToHangul | MenuCommand::ConvertChinese => preview.has_character_conversion_block()
                 || preview.story_conversion_block().is_some(),
             MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),

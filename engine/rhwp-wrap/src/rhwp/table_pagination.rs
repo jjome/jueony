@@ -195,7 +195,7 @@ impl EngineDocument {
     }
 }
 
-fn collect_direct_table_nodes<'a>(node: &'a RenderNode, address: TableAddress, matches: &mut Vec<&'a RenderNode>) {
+pub(super) fn collect_direct_table_nodes<'a>(node: &'a RenderNode, address: TableAddress, matches: &mut Vec<&'a RenderNode>) {
     if !node.visible || node.editor_only { return; }
     if let RenderNodeType::Table(table) = &node.node_type {
         if table.cell_context.is_none() && table.section_index == Some(address.anchor.section)

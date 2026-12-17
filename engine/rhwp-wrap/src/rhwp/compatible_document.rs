@@ -626,6 +626,8 @@ mod layout_tests {
         // Only the first line of the three takes the room above, only the last the room below.
         let lines = &engine.inner.core.document().sections[0].paragraphs[22].line_segs;
         assert_eq!(lines.iter().map(|seg| seg.line_height).collect::<Vec<_>>(), [1692 + 1113, 1692, 1692 + 1113]);
+        // The later lines stand below the widened first one (12-18).
+        assert_eq!([lines[1].vertical_pos - lines[0].vertical_pos, lines[2].vertical_pos - lines[1].vertical_pos], [2708 + 1113, 2708]);
         // Typing in one paragraph lays it out again with its room (12-17), in a document laid
         // out again and in one as Hangul saved it; the paragraphs of a block keep theirs.
         for relaid in [true, false] {
@@ -700,19 +702,15 @@ mod layout_tests {
             // The text stands where Hangul puts it: the room above the block is laid out.
             assert!((baseline - (2821 + 1266)).abs() <= 2, "{name}: baseline {baseline}");
             for (top, bottom, top_half, bottom_half) in blocks {
-                // Laid out again, the paragraph of three lines (22) loses the room below its last
-                // line in the flow, so it and everything after it stand 1113 high (as before;
-                // not followed).
-                let relaid = name == "laid out again";
-                let top = if relaid && top > 27516 - 1113 { top - 1113 } else { top };
-                let bottom = if relaid && bottom >= 36753 { bottom - 1113 } else { bottom };
+                // Laid out again, the paragraph of three lines (22) keeps the room below its
+                // last line too (12-18; its later lines used to stay where they were before the
+                // room above was added, 1113 high with everything after them).
                 for edge in [top + top_half, bottom - bottom_half] {
                     assert!(edges.iter().any(|drawn| (drawn - edge).abs() <= 2), "{name}: no edge at {edge} in {edges:?}");
                 }
             }
             // Nothing is drawn in the paragraph spacing around the filled paragraph 24.
-            let shift = if name == "laid out again" { 1113 } else { 0 };
-            assert!(!edges.iter().any(|edge| (41074 - 1000 - 613 - shift..41074 - 613 - 60 - shift).contains(edge)), "{name}: {edges:?}");
+            assert!(!edges.iter().any(|edge| (41074 - 1000 - 613..41074 - 613 - 60).contains(edge)), "{name}: {edges:?}");
         }
         // A 한글 문서 keeps the box around the paragraph spacing: paragraph 24 (line at 2600 on its
         // page) is filled from 1000 of spacing and 500 of offset above its line. (`box_edges`
@@ -732,6 +730,123 @@ mod layout_tests {
         let (_, sides, _) = box_edges(&document, "여백");
         let (left, right) = (8504 + 3000 - 1000 - 56, 8504 + 42520 + 1000 + 56);
         assert!(sides.iter().any(|(x0, x1)| (x0 - left).abs() <= 2 && (x1 - right).abs() <= 2), "{sides:?}");
+    }
+
+    #[test]
+    fn a_box_follows_the_margins_only_with_the_margin_flag_in_a_hangul_document() {
+        // Hangul 2024's page image (200 dpi, 12-18) of a 한글 문서: paragraphs with left margin
+        // 3000, offsets 1000 and a 0.4 mm line, with 문단 여백 무시 (`ignoreMargin` 1) and without.
+        // The box of the first has its left line 1000 left of the text (x 291..293 px), that of
+        // the second 1000 left of the column (207..209); both end 1000 right of the column.
+        let document = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-margins-hangul.hwpx")).unwrap();
+        let (_, sides, _) = box_edges(&document, "여백");
+        let right = 8504 + 42520 + 1000;
+        for left in [8504 + 3000 - 1000, 8504 - 1000] {
+            assert!(sides.iter().any(|(x0, x1)| (x0 - left).abs() <= 2 && (x1 - right).abs() <= 2), "{left}: {sides:?}");
+        }
+    }
+
+    #[test]
+    fn a_bordered_box_in_a_table_cell_follows_the_word_set() {
+        // Hangul 2024 (12-18) on an MS 워드 호환 문서 with a 30000 wide cell (inner margins 510 and
+        // 141) holding plain paragraphs and bordered ones (0.4 mm lines): offsets 0 with spacing
+        // 1000 around it, offsets 1000, offsets 1000 with left margin 3000 and two lines with
+        // offsets 1000. The lines in the cell part by the rooms as in the body (113 and 1113 on
+        // top of the spacing: 3821, 12463, 21105, 29747), and the page image shows each box from
+        // the room above its first line to the room below its last line's spacing, its lines
+        // inside the room and outside the paragraph's margins by offset and line.
+        let bytes = include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-cells-word.hwpx");
+        let hangul = open_document(bytes).unwrap();
+        let mut relaid = open_document(bytes).unwrap();
+        relaid.inner.core.relayout_for_compatible_document();
+        // In HWPUNIT from the cell's top left corner: the inner margins 141 and 510.
+        let content = 141;
+        let boxes = [(3821, 2708, 113), (12463, 2708, 1113), (21105, 2708, 1113), (29747, 2708 * 2, 1113)];
+        for (name, document) in [("as Hangul saved it", &hangul), ("laid out again", &relaid)] {
+            let cell = &document.inner.core.document().sections[0].paragraphs[2].controls;
+            let ::rhwp::model::control::Control::Table(table) = &cell[0] else { panic!("{name}: no table") };
+            let starts: Vec<i32> = table.cells[0].paragraphs.iter().map(|para| para.line_segs[0].vertical_pos).collect();
+            // Laid out again, the room above is folded into the first line (as in the body).
+            let folded = if name == "laid out again" { [113, 1113, 1113, 1113] } else { [0; 4] };
+            assert_eq!([starts[1], starts[3], starts[5], starts[7]], [3821 - folded[0], 12463 - folded[1], 21105 - folded[2], 29747 - folded[3]], "{name}");
+            let boxes_drawn = cell_boxes(document);
+            for (start, lines, room) in boxes {
+                for edge in [content + start - room + 56, content + start + lines + room - 56] {
+                    assert!(boxes_drawn.iter().any(|drawn| (drawn.1 - edge).abs() <= 2 || (drawn.3 - edge).abs() <= 2), "{name}: no edge at {edge} in {boxes_drawn:?}");
+                }
+            }
+            let (inner_left, inner_right) = (510, 30000 - 510);
+            for (left, right) in [(inner_left - 56, inner_right + 56), (inner_left + 3000 - 1000 - 56, inner_right + 1000 + 56)] {
+                assert!(boxes_drawn.iter().any(|drawn| (drawn.0 - left).abs() <= 2 && (drawn.2 - right).abs() <= 2), "{name}: {left}..{right} in {boxes_drawn:?}");
+            }
+            // The preview shows them cut at the cell's edges: the box of offsets 1000 from the
+            // cell's left to its right.
+            let (_, sides, _) = box_edges(document, "칸");
+            let (cell_left, cell_right) = (8504 + 283, 8504 + 283 + 30000);
+            assert!(sides.iter().any(|(x0, x1)| (x0 - cell_left).abs() <= 2 && (x1 - cell_right).abs() <= 2), "{name}: {sides:?}");
+            assert!(sides.iter().any(|(x0, _)| (x0 - (cell_left + 510 - 56)).abs() <= 2), "{name}: {sides:?}");
+        }
+    }
+
+    /// The stroked rectangles drawn in the first table cell of the first page, as (left, top,
+    /// right, bottom) in HWPUNIT from the cell's top left corner.
+    fn cell_boxes(document: &Document) -> Vec<(i64, i64, i64, i64)> {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        fn find_cell(node: &RenderNode) -> Option<&RenderNode> {
+            if matches!(node.node_type, RenderNodeType::TableCell(_)) {
+                return Some(node);
+            }
+            node.children.iter().find_map(find_cell)
+        }
+        fn collect(node: &RenderNode, out: &mut Vec<(f64, f64, f64, f64)>) {
+            if let RenderNodeType::Rectangle(rectangle) = &node.node_type {
+                if rectangle.style.stroke_width > 0.0 && rectangle.style.stroke_color.is_some() {
+                    out.push((node.bbox.x, node.bbox.y, node.bbox.x + node.bbox.width, node.bbox.y + node.bbox.height));
+                }
+            }
+            for child in &node.children {
+                collect(child, out);
+            }
+        }
+        let tree = document.inner.core.build_page_render_tree(0).unwrap();
+        let cell = find_cell(&tree.root).expect("a table cell");
+        let mut rectangles = Vec::new();
+        collect(cell, &mut rectangles);
+        let hu = |px: f64| (px * 75.0).round() as i64;
+        let (x, y) = (cell.bbox.x, cell.bbox.y);
+        rectangles.into_iter().map(|(x0, y0, x1, y1)| (hu(x0 - x), hu(y0 - y), hu(x1 - x), hu(y1 - y))).collect()
+    }
+
+    #[test]
+    fn page_breaks_count_the_room_of_bordered_blocks_in_ms_word() {
+        // Hangul 2024 (12-18) saving MS 워드 호환 문서 of 40 pairs of a plain paragraph and a
+        // bordered one (offsets 1000, 0.4 mm lines, spacing 1000 around it) and of 30 pairs whose
+        // bordered paragraph runs to two lines: six pages each, the pages starting where below.
+        let page_of = |document: &Document, text: &str| -> usize {
+            let total = document.layout(crate::PageRange(0..1)).unwrap().total_pages;
+            let layout = document.layout(crate::PageRange(0..total)).unwrap();
+            // The page's text without blanks holds `text` not followed by a digit.
+            let needle: String = text.chars().filter(|ch| !ch.is_whitespace()).collect();
+            let holds = |page: &crate::Page| {
+                let hay: String = page.text.iter().flat_map(|run| run.text.chars()).filter(|ch| !ch.is_whitespace()).collect();
+                hay.match_indices(&needle).any(|(at, _)| !hay[at + needle.len()..].starts_with(|ch: char| ch.is_ascii_digit()))
+            };
+            layout.pages.iter().position(holds).unwrap_or_else(|| {
+                let first: Vec<&str> = layout.pages[0].text.iter().take(12).map(|run| run.text.as_str()).collect();
+                panic!("no {text}; page 1 runs {first:?}")
+            })
+        };
+        let pages = |document: &Document| document.layout(crate::PageRange(0..1)).unwrap().total_pages;
+        let short = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-pages-word.hwpx")).unwrap();
+        assert_eq!(pages(&short), 6);
+        for (text, page) in [("테두리 문단 6", 0), ("테두리 문단 7", 1), ("보통 문단 13", 1), ("보통 문단 14", 2), ("테두리 문단 34", 4), ("보통 문단 35", 5)] {
+            assert_eq!(page_of(&short, text), page, "{text}");
+        }
+        let long = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-long-word.hwpx")).unwrap();
+        assert_eq!(pages(&long), 6);
+        for (text, page) in [("테두리 문단 5", 0), ("보통 문단 6", 1), ("테두리 문단 10", 1), ("테두리 문단 11", 2), ("보통 문단 22", 4), ("테두리 문단 27", 5)] {
+            assert_eq!(page_of(&long, text), page, "{text}");
+        }
     }
 
     /// The room a single 10pt line of the relaid MS 워드 fixture holds above and below its text.

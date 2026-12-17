@@ -521,6 +521,7 @@ impl WindowState {
 
     fn refresh_active_tab(&self, hwnd: HWND) {
         self.apply_line_break_rule_to_document(hwnd);
+        self.catch_up_user_info(hwnd);
         self.cancel_page_number_prefix(hwnd);
         self.cancel_calendar_prefix();
         self.publish_accessible_page(None);

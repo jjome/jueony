@@ -309,6 +309,9 @@ pub(crate) struct LinkedOriginalSource {
 
 pub struct Preview {
     formatting_owner: Arc<()>,
+    /// The 환경 설정 사용자 정보 change (`phrases::user_info_generation`) this document's 사용자 정보
+    /// fields last caught up with.
+    user_info_seen: u64,
     linked_original_name: Option<String>,
     linked_original_source: Option<LinkedOriginalSource>,
     format_copy_source: Option<(DocumentVersion, TextPosition)>,
@@ -594,9 +597,13 @@ impl Preview {
         let version = editor.create_new_document(
             defaults.paper, defaults.font_ids, crate::phrases::new_document_binding(), crate::phrases::new_document_program(),
         )?;
+        if let Some(stamp) = document_info::new_document_stamp() {
+            document_info::stamp_new_document(&mut editor, version, &stamp);
+        }
         let page = first_page(&editor, version)?;
         Ok(Self {
             formatting_owner: Arc::new(()),
+            user_info_seen: crate::phrases::user_info_generation(),
             linked_original_name: None,
             linked_original_source: None,
             format_copy_source: None,
@@ -8031,6 +8038,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let version = self.editor.create_new_document(
             defaults.paper, defaults.font_ids, crate::phrases::new_document_binding(), crate::phrases::new_document_program(),
         )?;
+        if let Some(stamp) = document_info::new_document_stamp() {
+            document_info::stamp_new_document(&mut self.editor, version, &stamp);
+        }
         self.activate_document(version)?;
         self.saved_version = Some(version);
         self.file = None;
@@ -8042,7 +8052,11 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     /// 바탕 문서: a new document starts as the content of `template`, untitled, so 저장 asks for
     /// a name and the template file itself is never written.
     pub(crate) fn new_document_from_template(&mut self, template: PathBuf) -> Result<(), FileError> {
-        let version = self.editor.open_file(template)?;
+        let mut version = self.editor.open_file(template)?;
+        if let Some(stamp) = document_info::new_document_stamp() {
+            let shown = crate::field_input_dialog::user_info_values(crate::phrases::preference_text);
+            version = document_info::start_from_template(&mut self.editor, version, &stamp, &shown);
+        }
         self.activate_document(version).map_err(FileError::Document)?;
         self.saved_version = Some(version);
         self.file = None;
@@ -8150,6 +8164,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 return Err(error);
             }
         };
+        // A document opened or made now is not refreshed for 사용자 정보 changed before it came.
+        self.user_info_seen = crate::phrases::user_info_generation();
         self.show_document(version, page);
         Ok(())
     }

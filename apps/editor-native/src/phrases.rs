@@ -566,6 +566,60 @@ pub(crate) fn backup_path(document: &std::path::Path) -> Option<std::path::PathB
 
 thread_local! {
     static TEXT_CACHE: std::cell::RefCell<Option<Vec<(u16, String)>>> = const { std::cell::RefCell::new(None) };
+    /// When `preference_texts.txt` was last looked at, and the time it was modified then.
+    static TEXT_STAMP: std::cell::Cell<Option<(std::time::Instant, Option<std::time::SystemTime>)>> = const { std::cell::Cell::new(None) };
+    /// How many times 사용자 정보 has changed since Jueony started (`user_info_generation`).
+    static USER_INFO_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts the changes of 환경 설정's 사용자 정보 seen by this process: saved here, or by another
+/// Jueony window (its file read anew). A document whose 사용자 정보 fields caught up with an older
+/// count shows the new values once it comes to the front.
+pub(crate) fn user_info_generation() -> u64 {
+    USER_INFO_GENERATION.get()
+}
+
+/// 지은이 for a new document: 환경 설정's 사용자 이름, else the Windows `login` name, as Hangul
+/// 2024 wrote it with an empty 사용자 정보 (12-17).
+pub(crate) fn summary_author(login: Option<String>) -> String {
+    let name = preference_text(USER_NAME);
+    let name = name.trim();
+    if name.is_empty() { login.map(|login| login.trim().to_owned()).unwrap_or_default() } else { name.to_owned() }
+}
+
+/// 사용자 정보's values in `values`, in `USER_INFO` order.
+fn user_info_of(values: &[(u16, String)]) -> [String; 12] {
+    USER_INFO.map(|id| values.iter().find(|(kept, _)| *kept == id).map(|(_, value)| value.clone()).unwrap_or_default())
+}
+
+/// Takes `values` as the typed 환경 설정 values, counting a 사용자 정보 change.
+fn replace_texts(cache: &mut Option<Vec<(u16, String)>>, values: Vec<(u16, String)>) {
+    let old = cache.get_or_insert_with(Vec::new);
+    if user_info_of(old) != user_info_of(&values) {
+        USER_INFO_GENERATION.set(USER_INFO_GENERATION.get() + 1);
+    }
+    *cache = Some(values);
+}
+
+/// Reads `preference_texts.txt` again when another Jueony window saved it (looked at once a second).
+fn reload_changed_texts() {
+    let now = std::time::Instant::now();
+    if TEXT_STAMP.get().is_some_and(|(at, _)| now.duration_since(at) < std::time::Duration::from_secs(1)) {
+        return;
+    }
+    let path = named_file("preference_texts.txt");
+    let modified = path.as_ref().and_then(|path| std::fs::metadata(path).ok()).and_then(|meta| meta.modified().ok());
+    let Some((_, before)) = TEXT_STAMP.replace(Some((now, modified))) else { return };
+    if before == modified {
+        return;
+    }
+    let source = path.and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+    let values = parse_preference_texts(&source);
+    TEXT_CACHE.with_borrow_mut(|cache| {
+        if cache.is_some() {
+            replace_texts(cache, values);
+        }
+    });
 }
 
 /// Reads `id=value` lines of typed 환경 설정 values; a line break in a value is kept as `\n`.
@@ -583,6 +637,9 @@ pub(crate) fn format_preference_texts(values: &[(u16, String)]) -> String {
 
 /// A typed 환경 설정 value, empty until the user saves one. Tests never read the user's file.
 pub(crate) fn preference_text(id: u16) -> String {
+    if !cfg!(test) {
+        reload_changed_texts();
+    }
     TEXT_CACHE.with_borrow_mut(|cache| {
         let values = cache.get_or_insert_with(|| {
             let source = if cfg!(test) { None } else { named_file("preference_texts.txt").and_then(|path| std::fs::read_to_string(path).ok()) };
@@ -593,7 +650,9 @@ pub(crate) fn preference_text(id: u16) -> String {
 }
 
 pub(crate) fn save_preference_texts(values: &[(u16, String)]) -> bool {
-    TEXT_CACHE.set(Some(values.to_vec()));
+    // The values saved over are read first, so that a changed 사용자 정보 counts.
+    let _ = preference_text(USER_NAME);
+    TEXT_CACHE.with_borrow_mut(|cache| replace_texts(cache, values.to_vec()));
     if cfg!(test) {
         return true;
     }
@@ -957,6 +1016,24 @@ mod tests {
         let saved = super::format_preference_texts(&[(super::FONT_USER_LIST, text.clone())]);
         assert_eq!(super::parse_preference_texts(&saved), vec![(super::FONT_USER_LIST, text)]);
         assert_eq!(super::user_font_list().unwrap().1.len(), 2);
+        super::save_preference_texts(&[]);
+    }
+
+    #[test]
+    fn the_author_and_changes_of_user_info_follow_the_preferences() {
+        // Hangul 2024 with an empty 사용자 정보 wrote the Windows login name as 지은이 (12-17).
+        assert_eq!(super::summary_author(Some(" 로그인 ".to_owned())), "로그인");
+        assert_eq!(super::summary_author(None), "");
+        let start = super::user_info_generation();
+        super::save_preference_texts(&[(super::RECENT_SHOWN, "5".to_owned())]);
+        assert_eq!(super::user_info_generation(), start, "another preference is no 사용자 정보 change");
+        super::save_preference_texts(&[(super::RECENT_SHOWN, "5".to_owned()), (super::USER_NAME, " 시험 사용자 ".to_owned())]);
+        assert_eq!(super::user_info_generation(), start + 1);
+        assert_eq!(super::summary_author(Some("로그인".to_owned())), "시험 사용자");
+        super::save_preference_texts(&[(super::USER_NAME, " 시험 사용자 ".to_owned())]);
+        assert_eq!(super::user_info_generation(), start + 1, "사용자 정보 kept");
+        super::save_preference_texts(&[(super::USER_NAME, " 시험 사용자 ".to_owned()), (super::USER_INFO[1], "시험 회사".to_owned())]);
+        assert_eq!(super::user_info_generation(), start + 2);
         super::save_preference_texts(&[]);
     }
 

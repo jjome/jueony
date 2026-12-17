@@ -301,9 +301,9 @@ pub(crate) fn edit_field(owner: HWND, field: &FieldInputSpec, editable: bool, no
 /// order: the list has 부서 이름 before 직책 이름, 환경 설정 the other way round.
 const USER_INFO_FIELDS: [u16; 12] = [3202, 3204, 3208, 3206, 3210, 3212, 3214, 3216, 3218, 3220, 3222, 3224];
 
-/// 문서 정보 › 문서 요약's value (제목, 주제, 지은이, 키워드, 설명) each 문서 요약 command shows.
-/// Hangul's 날짜 (`$date`) is a summary string Jueony does not keep.
-const SUMMARY_VALUES: [(&str, usize); 5] = [("$title", 0), ("$subject", 1), ("$author", 2), ("$keyword", 3), ("$etc", 4)];
+/// 문서 정보 › 문서 요약's value (제목, 주제, 지은이, 키워드, 설명, 날짜) each 문서 요약 command shows.
+const SUMMARY_VALUES: [(&str, usize); 6] =
+    [("$title", 0), ("$subject", 1), ("$author", 2), ("$keyword", 3), ("$etc", 4), ("$date", 5)];
 
 /// One line of at most 1024 characters, as a field's text must be: a line break or tab becomes
 /// a space.
@@ -315,7 +315,7 @@ fn one_line(value: &str) -> String {
 /// showed the document's 제목, 주제, 지은이, 날짜, 키워드 or 기타 at once, and a 사용자 정보 field
 /// 환경 설정's 사용자 정보 (nothing while that is empty). `user` reads a typed 사용자 정보 value by
 /// its 환경 설정 id; `summary` is the document's 문서 요약.
-pub(crate) fn with_item_value(field: FieldInputSpec, user: impl Fn(u16) -> String, summary: Option<&[String; 5]>) -> FieldInputSpec {
+pub(crate) fn with_item_value(field: FieldInputSpec, user: impl Fn(u16) -> String, summary: Option<&[String; 6]>) -> FieldInputSpec {
     match field {
         FieldInputSpec::UserInfo { command, .. } => {
             let id = USER_INFO.iter().position(|entry| entry.1 == command).map(|row| USER_INFO_FIELDS[row]);
@@ -329,6 +329,12 @@ pub(crate) fn with_item_value(field: FieldInputSpec, user: impl Fn(u16) -> Strin
         }
         other => other,
     }
+}
+
+/// Each 사용자 정보 command and the text its field shows for 환경 설정's 사용자 정보 (`user` reads a
+/// typed value by its 환경 설정 id), on one line as 넣기 puts it in.
+pub(crate) fn user_info_values(user: impl Fn(u16) -> String) -> Vec<(String, String)> {
+    USER_INFO.iter().zip(USER_INFO_FIELDS).map(|(entry, id)| (entry.1.to_owned(), one_line(&user(id)))).collect()
 }
 
 /// The field 고치기 writes: `chosen`, but with `old`'s text when the command stayed (Jueony has
@@ -587,7 +593,7 @@ mod tests {
         let changed = chosen_field(&entries, SATURDAY, &FileNames::default()).unwrap();
         assert_eq!(keep_shown(&summary, changed.clone()), FieldInputSpec::Summary { command: "$subject".into(), shown: String::new() });
         // Hangul 2024 (12-15): the changed field shows the new item's value.
-        let values = ["제목값".to_owned(), "주제값".to_owned(), "지은이값".to_owned(), "키워드값".to_owned(), "기타값".to_owned()];
+        let values = ["제목값", "주제값", "지은이값", "키워드값", "기타값", "날짜값"].map(str::to_owned);
         let filled = with_item_value(changed, |_| String::new(), Some(&values));
         assert_eq!(keep_shown(&summary, filled), FieldInputSpec::Summary { command: "$subject".into(), shown: "주제값".into() });
         let same = chosen_field(&Entries { tab: 2, summary: Some(2), ..Entries::default() }, SATURDAY, &FileNames::default()).unwrap();
@@ -601,12 +607,12 @@ mod tests {
     /// 사용자 정보 field 환경 설정's value.
     #[test]
     fn a_new_field_shows_its_item_s_value() {
-        let values = ["제목값".to_owned(), "주제값".to_owned(), "지은이값".to_owned(), "키워드값".to_owned(), "첫 줄\n둘째\t줄".to_owned()];
+        let values = ["제목값", "주제값", "지은이값", "키워드값", "첫 줄\n둘째\t줄", "날짜값"].map(str::to_owned);
         let summary = |command: &str| match with_item_value(FieldInputSpec::Summary { command: command.into(), shown: String::new() }, |_| String::new(), Some(&values)) {
             FieldInputSpec::Summary { shown, .. } => shown,
             other => panic!("{other:?}"),
         };
-        assert_eq!(SUMMARY.map(|entry| summary(entry.1)), ["제목값", "주제값", "지은이값", "", "키워드값", "첫 줄 둘째 줄"].map(str::to_owned));
+        assert_eq!(SUMMARY.map(|entry| summary(entry.1)), ["제목값", "주제값", "지은이값", "날짜값", "키워드값", "첫 줄 둘째 줄"].map(str::to_owned));
         assert_eq!(with_item_value(FieldInputSpec::Summary { command: "$title".into(), shown: "옛".into() }, |_| String::new(), None),
             FieldInputSpec::Summary { command: "$title".into(), shown: String::new() });
         // 환경 설정 keeps 직책 이름 (3206) before 부서 이름 (3208); the list has them the other way.
@@ -619,6 +625,11 @@ mod tests {
         assert_eq!(ids, crate::phrases::USER_INFO, "every 환경 설정 field once");
         assert_eq!((user("$UserName"), user("$Department"), user("$Position"), user("$Etc"), user("$Unknown")),
             ("값3202".to_owned(), "값3208".to_owned(), "값3206".to_owned(), "값3224".to_owned(), String::new()));
+        // 환경 설정 changed later: every 사용자 정보 command with its value, empty ones too.
+        let all = user_info_values(|id| if id == 3202 { " 시험\n사용자 ".to_owned() } else { String::new() });
+        assert_eq!(all.len(), 12);
+        assert_eq!(all[0], ("$UserName".to_owned(), "시험 사용자".to_owned()));
+        assert_eq!(all[2], ("$Department".to_owned(), String::new()));
         // The other kinds stay as they are.
         let path = FieldInputSpec::Path { command: "$F".into(), shown: "a.hwp".into() };
         assert_eq!(with_item_value(path.clone(), |_| "x".into(), Some(&values)), path);

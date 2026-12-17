@@ -376,6 +376,19 @@ impl WindowState {
         }
     }
 
+    /// 사용자 정보 fields of the document in front showing 환경 설정's 사용자 정보 after it changed
+    /// (in this window's 환경 설정 or another Jueony window's), as one undo step.
+    pub(super) fn catch_up_user_info(&self, hwnd: HWND) {
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+        let shown = || crate::field_input_dialog::user_info_values(crate::phrases::preference_text);
+        if matches!(preview.catch_up_user_info(shown), Ok(true)) {
+            self.sync_active_tsf(&mut preview);
+            drop(preview);
+            self.set_notice(hwnd, "사용자 정보 필드에 바뀐 사용자 정보를 보였습니다.");
+            super::invalidate(hwnd);
+        }
+    }
+
     /// `field` showing what Hangul 2024 shows in it: 환경 설정's 사용자 정보 or the document's 문서 요약.
     fn field_with_item_value(&self, field: jueony_editor_native::FieldInputSpec) -> jueony_editor_native::FieldInputSpec {
         let summary = self.preview.borrow().document_summary().map(|(values, _)| values);

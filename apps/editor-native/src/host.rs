@@ -1548,13 +1548,25 @@ impl Host {
         self.editing.set_compatible_program(doc, version, program)
     }
 
-    pub(crate) fn document_summary(&self, version: DocumentVersion) -> Result<([String; 5], bool), DocumentError> {
+    pub(crate) fn document_summary(&self, version: DocumentVersion) -> Result<([String; 6], bool), DocumentError> {
         self.engine().document_summary(self.current_document(version)?.engine_document())
     }
 
-    pub(crate) fn set_document_summary(&mut self, version: DocumentVersion, values: &[String; 5]) -> Result<DocumentVersion, DocumentError> {
+    pub(crate) fn set_document_summary(&mut self, version: DocumentVersion, values: &[String; 6]) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_document_summary(doc, version, values)
+    }
+
+    /// 문서 요약 a new document starts with; not an edit (see `EditingService::stamp_document_summary`).
+    pub(crate) fn stamp_document_summary(&mut self, version: DocumentVersion, values: &[String; 6]) -> Result<(), DocumentError> {
+        let document = self.documents.get_mut(&version.document).filter(|document| document.version() == version)
+            .ok_or(DocumentError::StaleVersion)?;
+        self.editing.stamp_document_summary(document, values)
+    }
+
+    pub(crate) fn refresh_user_info_fields(&mut self, version: DocumentVersion, shown: &[(String, String)]) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.refresh_user_info_fields(doc, version, shown)
     }
 
     pub(crate) fn note_shape(&self, version: DocumentVersion, section: usize, endnote: bool) -> Result<Option<crate::NoteShape>, DocumentError> {

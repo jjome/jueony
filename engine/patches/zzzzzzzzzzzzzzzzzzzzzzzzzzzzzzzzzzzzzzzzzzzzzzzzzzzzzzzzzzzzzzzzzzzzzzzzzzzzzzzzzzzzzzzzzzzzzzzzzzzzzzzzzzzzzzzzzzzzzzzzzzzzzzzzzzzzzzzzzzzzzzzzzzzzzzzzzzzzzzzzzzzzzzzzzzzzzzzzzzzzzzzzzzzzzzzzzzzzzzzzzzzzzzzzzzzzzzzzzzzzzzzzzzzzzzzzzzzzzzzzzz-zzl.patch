@@ -1,0 +1,92 @@
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -7417,7 +7417,11 @@
+         page_content: &'a PageContent,
+         layout: &'a PageLayoutInfo,
+     ) -> Option<&'a PageLayoutInfo> {
+-        let last = page_content.column_contents.last()?;
++        // 본문 없이 앞 쪽에서 이어진 각주만 든 쪽(평행 다단, 12-17 실측: 오른쪽 단 끝에서 나눈
++        // 각주의 나머지는 다음 쪽 오른쪽 단 아래)은 쪽의 단 모양을 쓴다.
++        let Some(last) = page_content.column_contents.last() else {
++            return Some(layout);
++        };
+         Some(last.zone_layout.as_ref().unwrap_or(layout))
+     }
+ 
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -5760,7 +5760,10 @@
+         // 다단에서는 단에 들어가는 표도 지금 단의 남은 자리에 들지 않으면 다음 단 맨 위로 넘긴다
+         // (한글 2024 대조 12-16, 두 단 30행 표: 앵커 줄과 뒤 글은 첫 단을 채우고 둘째 단의 표 아래에서
+         // 잇는다).
++        // 평행 다단은 단이 다음 쪽의 같은 단으로 이어지므로(12-17 실측: 30줄 뒤의 나눔 없는 20행
++        // 표는 2쪽 같은 단 맨 위, 새 행은 그 표 아래) 일반 경로가 단을 넘겨 표를 놓는다.
+         let moves_to_next_column = table.common.flow_with_text
++            && !st.in_parallel_columns()
+             && companions.is_empty()
+             && self.unsplit_table_misses_column_rest(st, table, ft);
+         if (!companions.is_empty() && st.col_count != 1)
+diff --git a/src/renderer/typeset/controls.rs b/src/renderer/typeset/controls.rs
+--- a/src/renderer/typeset/controls.rs
++++ b/src/renderer/typeset/controls.rs
+@@ -486,6 +486,8 @@
+             st.record_vpos_lazy_origin(lazy_origin);
+             st.mark_vpos_ladder_dirty();
+         }
++        // 평행 다단의 행 아래 끝은 글자처럼 취급한 표 줄의 줄 간격을 뺀다(12-17 실측).
++        st.note_parallel_trailing_spacing(fmt.line_spacings.last().copied().unwrap_or(0.0));
+         return true;
+     }
+     // A closed preceding object frame already owns its successor's leading
+@@ -524,6 +526,7 @@
+         st.record_vpos_origin_provenance(true);
+         st.record_vpos_lazy_origin(None);
+     }
++    st.note_parallel_trailing_spacing(fmt.line_spacings.last().copied().unwrap_or(0.0));
+     true
+ }
+ 
+diff --git a/src/renderer/typeset/table/block.rs b/src/renderer/typeset/table/block.rs
+--- a/src/renderer/typeset/table/block.rs
++++ b/src/renderer/typeset/table/block.rs
+@@ -104,6 +104,9 @@
+             composed_all,
+             false,
+         );
++        // 평행 다단의 행 아래 끝: 표(와 캡션)는 바깥 여백까지 흐름 높이에 들고, 앞 글 문단의 줄
++        // 간격은 더 빼지 않는다(12-17 실측: 새 행은 표 아래 여백 + 1134 아래).
++        st.note_parallel_trailing_spacing(0.0);
+ 
+         if let Some(started) = issue2424_started {
+             eprintln!(
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -3577,6 +3577,25 @@
+             }
+         }
+ 
++        // 글자처럼 취급을 바꾸면 앵커 문단의 줄(표 높이)도 다시 잰다. 저장 줄이 없는 Jueony 문서의
++        // 평행 다단은 이 줄 높이로 행 아래 끝을 센다(12-17).
++        if json_bool(json, "treatAsChar").is_some() {
++            let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
++                &self.document.sections[section_idx].paragraphs[parent_para_idx],
++            );
++            self.reflow_paragraph(section_idx, parent_para_idx);
++            let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
++            crate::renderer::composer::recalculate_section_vpos(
++                &mut self.document.sections[section_idx].paragraphs,
++                parent_para_idx,
++                Some(parent_para_idx..parent_para_idx + 1),
++                stored_end_for_reset,
++                &self.styles,
++                self.dpi,
++                doc_hwp3_layout,
++            );
++        }
++
+         self.document.sections[section_idx].raw_stream = None;
+         self.recompose_section(section_idx);
+         self.paginate_if_needed();

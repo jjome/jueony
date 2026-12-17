@@ -5691,6 +5691,55 @@ mod tests {
         }
     }
 
+    /// 평행 단 with a table like Hangul 2024 (12-17, private COM instance): lines 1-3, 표 만들기
+    /// (four rows) in the empty paragraph under them, Ctrl+Shift+Enter at the start of the empty
+    /// paragraph 표 만들기 leaves under the table (Hangul marks that paragraph and leaves no empty
+    /// line), lines 4-8 in the second column, Ctrl+Shift+Enter and lines 9-10. Line 4 tops the
+    /// second column and line 9 opens the new row 1134 HWPUNIT under the table's lower outer
+    /// margin: 243 px under line 1 in Hangul's 150 dpi page image. The same after saving.
+    #[test]
+    fn parallel_columns_open_the_next_row_under_a_table_like_hangul() {
+        let mut editor = crate::open();
+        let typed = typed_lines(&mut editor, &["Line 1", "Line 2", "Line 3", ""]);
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        let two = editor.set_section_columns(typed, 0, 2, PageLength(0)).unwrap();
+        let parallel = editor.set_section_column_kind(two, 0, 2).unwrap();
+        let table = editor.insert_table(parallel, at(3, 0), 4, 2).unwrap();
+        assert_eq!(editor.paragraph(table, Paragraph { section: 0, index: 4 }).unwrap(), "");
+        let marked = editor.insert_column_break(table, at(4, 0)).unwrap().version;
+        assert!(editor.paragraph(marked, Paragraph { section: 0, index: 5 }).is_err(), "no empty line is left");
+        let type_lines = |editor: &mut crate::Jueony, version, index, lines: &[&str]| {
+            let joined = lines.concat();
+            let mut version = editor.replace_text(crate::ReplaceText {
+                version, range: crate::TextRange { paragraph: Paragraph { section: 0, index }, bytes: 0..0 }, replacement: &joined,
+            }).unwrap();
+            let mut byte = joined.len();
+            for line in lines[1..].iter().rev() {
+                byte -= line.len();
+                version = editor.split_paragraph(version, at(index, byte)).unwrap().version;
+            }
+            version
+        };
+        let second = type_lines(&mut editor, marked, 4, &["Line 4", "Line 5", "Line 6", "Line 7", "Line 8"]);
+        let row = editor.insert_column_break(second, at(8, "Line 8".len())).unwrap().version;
+        let done = type_lines(&mut editor, row, 9, &["Line 9", "Line 10"]);
+        let check = |editor: &crate::Jueony, version, what: &str| {
+            let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
+            let run = |line: u32| page.text.iter().find(|run| run.text.trim() == format!("Line {line}"))
+                .unwrap_or_else(|| panic!("{what}: Line {line}: {:?}", page.text.iter().map(|run| &run.text).collect::<Vec<_>>()));
+            assert!((run(4).bounds.y - run(1).bounds.y).abs() < 0.5 && run(4).bounds.x > run(1).bounds.x + 100.0, "{what}: line 4 tops the second column");
+            assert!((run(9).bounds.x - run(1).bounds.x).abs() < 0.5, "{what}: line 9 opens a new row in the first column");
+            let below = run(9).bounds.y - run(1).bounds.y;
+            assert!((below - 243.0 * 96.0 / 150.0).abs() < 1.5, "{what}: the new row {below:.2} px under line 1");
+        };
+        check(&editor, done, "made");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(done, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            check(&editor, reopened, &format!("{format:?}"));
+        }
+    }
+
     /// 선 그리기 문자 over "앞", a box and "뒤" makes the table in "앞"'s place and leaves "뒤"
     /// (Hangul 2024, 12-16), and a table running over two pages converts both ways.
     #[test]

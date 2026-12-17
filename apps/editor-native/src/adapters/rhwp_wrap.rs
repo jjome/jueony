@@ -5867,6 +5867,45 @@ mod tests {
         }
     }
 
+    /// The same 평행 단 row with the table made 글자처럼 취급 in Jueony (표/셀 속성): Hangul 2024
+    /// (12-17, private COM instance, `TablePropertyDialog`) opens the new row 1134 HWPUNIT under
+    /// the table's line, 243 px under line 1 in its 150 dpi page image, as for the table not
+    /// treated as a character (Jueony opened it 4 px higher before engine patch `-zzv`).
+    #[test]
+    fn parallel_columns_open_the_next_row_under_a_table_made_a_character_like_hangul() {
+        let mut editor = crate::open();
+        let typed = typed_lines(&mut editor, &["Line 1", "Line 2", "Line 3", ""]);
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        let two = editor.set_section_columns(typed, 0, 2, PageLength(0)).unwrap();
+        let parallel = editor.set_section_column_kind(two, 0, 2).unwrap();
+        let table = editor.insert_table(parallel, at(3, 0), 4, 2).unwrap();
+        let address = editor.tables(table, Paragraph { section: 0, index: 3 }).unwrap()[0];
+        let placed = editor.set_table_placement(table, address, (true, 1)).unwrap();
+        let marked = editor.insert_column_break(placed, at(4, 0)).unwrap().version;
+        let mut version = editor.replace_text(crate::ReplaceText {
+            version: marked, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 4 }, bytes: 0..0 }, replacement: "Line 4",
+        }).unwrap();
+        version = editor.insert_column_break(version, at(4, "Line 4".len())).unwrap().version;
+        version = editor.replace_text(crate::ReplaceText {
+            version, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 5 }, bytes: 0..0 }, replacement: "Line 9",
+        }).unwrap();
+        let want = 243.0 * 96.0 / 150.0;
+        let check = |editor: &crate::Jueony, version, what: &str| {
+            let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
+            let run = |line: u32| page.text.iter().find(|run| run.text.trim() == format!("Line {line}"))
+                .unwrap_or_else(|| panic!("{what}: Line {line}: {:?}", page.text.iter().map(|run| &run.text).collect::<Vec<_>>()));
+            assert!((run(9).bounds.x - run(1).bounds.x).abs() < 0.5, "{what}: line 9 opens a new row in the first column");
+            let below = run(9).bounds.y - run(1).bounds.y;
+            assert!((below - want).abs() < 1.5, "{what}: the new row {below:.2} px under line 1, Hangul {want:.2}");
+        };
+        check(&editor, version, "made");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(version, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            check(&editor, reopened, &format!("{format:?}"));
+        }
+    }
+
     /// 선 그리기 문자 over "앞", a box and "뒤" makes the table in "앞"'s place and leaves "뒤"
     /// (Hangul 2024, 12-16), and a table running over two pages converts both ways.
     #[test]

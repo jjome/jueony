@@ -224,12 +224,56 @@ impl EngineDocument {
         // equation set like a character gets a taller line, as in Hangul, where the object, the
         // gap and the caption stand on the line together (a table's caption is laid out apart).
         let result = self.core.reflow_object_host_native(section, paragraph, owner.control).map_err(|_| EditFailed)
+            .and_then(|()| self.refit_split_table_for_caption(owner))
             .and_then(|()| verify(self));
         if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
             return Err(RecoveryFailed);
         }
         self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
         result
+    }
+
+    /// A table running over pages keeps the height of its rows on the first page (표 만들기 and
+    /// 줄 추가 store it so); with a caption under it Hangul 2024 keeps the caption's room free
+    /// there and stores the fewer rows' height (12-17, 평행 단 after 30 lines: 13 rows of a
+    /// 20-row table, 11 after 캡션 넣기; after 25 lines 19 and 18). Lays the table out whole
+    /// again and fits its height to the rows its first page now holds.
+    fn refit_split_table_for_caption(&mut self, owner: BodyObjectAddress) -> Result<(), EditDocumentError> {
+        use EditDocumentError::EditFailed;
+        let BodyParagraph { section, paragraph } = owner.anchor;
+        let address = TableAddress { anchor: owner.anchor, control: owner.control };
+        let Some(Control::Table(table)) = body_paragraph(&self.core, owner.anchor).and_then(|host| host.controls.get(owner.control)) else {
+            return Ok(());
+        };
+        if table.cells.iter().any(|cell| cell.row_span != 1) {
+            return Ok(());
+        }
+        let full: u32 = (0..table.row_count).map(|row| {
+            table.cells.iter().filter(|cell| cell.row == row).map(super::text_to_table::cell_laid_out_height).max().unwrap_or(0)
+        }).sum();
+        if table.common.height >= full {
+            return Ok(());
+        }
+        let set_height = |core: &mut DocumentCore, height: Option<u32>| -> Result<(), EditDocumentError> {
+            let host = core.document_mut().sections.get_mut(section)
+                .and_then(|body| body.paragraphs.get_mut(paragraph)).ok_or(EditFailed)?;
+            let Some(Control::Table(table)) = host.controls.get_mut(owner.control) else { return Err(EditFailed) };
+            if let Some(height) = height {
+                table.common.height = height;
+                if let Some(bytes) = table.raw_ctrl_data.get_mut(16..20) {
+                    bytes.copy_from_slice(&height.to_le_bytes());
+                }
+            }
+            if table.raw_ctrl_seal.is_some() {
+                table.raw_ctrl_seal = Some(record_digest(&table.common));
+            }
+            Ok(())
+        };
+        set_height(&mut self.core, Some(full))?;
+        self.core.reflow_object_host_native(section, paragraph, owner.control).map_err(|_| EditFailed)?;
+        super::text_to_table::fit_split_table_height(&mut self.core, address)?;
+        set_height(&mut self.core, None)?;
+        self.core.reflow_object_host_native(section, paragraph, owner.control).map_err(|_| EditFailed)
     }
 }
 

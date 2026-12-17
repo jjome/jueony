@@ -605,11 +605,8 @@ fn formula_dialog_puts_a_formula_in_the_caret_cell_and_modify_changes_it() {
             log.borrow_mut().push(format!("new: {:?}, 형식 {:?}", text(dialog, FORMULA)?, selection(dialog, FORMATS, true)?));
             log.borrow_mut().push(format!("{} 함수, {} 쉬운 범위, {} 형식", rows(dialog, FUNCTIONS, true)?.len(),
                 rows(dialog, RANGES, true)?.len(), rows(dialog, FORMATS, true)?.len()));
-            // Nothing after `=`: 설정 leaves the window open.
-            press_now(dialog, OK)?;
-            if !unsafe { IsWindowVisible(dialog) }.as_bool() {
-                return Err("설정 closed 계산식 on an empty formula".to_owned());
-            }
+            // `=` alone would be put in as Hangul 2024 does (잘못된 계산식, `finished_formula`'s
+            // tests), so the window is not pressed before a function is chosen.
             pick(dialog, FUNCTIONS, 0)?;
             log.borrow_mut().push(text(dialog, FORMULA)?);
             pick(dialog, RANGES, 0)?;
@@ -973,7 +970,7 @@ fn ruby_dialog_puts_a_ruby_at_a_cell_caret_and_edits_it() {
             press(dialog, OK)
         };
         let seen = drive(hwnd, vec![dialog("덧말 넣기", insert.clone())], || state.run_chrome_choice(hwnd, hwnd, POINT::default(), LIST_RUBY));
-        assert_eq!(*notes.borrow(), ["\"\" \"\" 넣기 false 스타일 Some(\"바탕글\")", "넣기 false", "넣기 true"]);
+        assert_eq!(*notes.borrow(), ["\"\" \"\" 넣기 false 스타일 Some(\"(없음)\")", "넣기 false", "넣기 true"]);
         assert!(seen[0].modal);
         assert_eq!(unsafe { GetFocus() }, hwnd);
         assert_eq!(stored(), (vec![ruby("한자", false)], String::new()), "notice {:?}", state.preview.borrow().notice());
@@ -1200,9 +1197,15 @@ fn conversion_steps(
 
 /// The edit boxes' context menu with a block chosen and nothing to undo.
 const MENU_WITH_BLOCK: &str = "[(\"되돌리기(&U)\", false), (\"오려 두기(&T)\", true), (\"복사하기(&C)\", true), (\"붙이기(&P)\", true), \
-    (\"지우기(&D)\", true), (\"모두 선택(&A)\", true), (\"한글로 바꾸기(&K)...\\tAlt+F9\", true), \
+    (\"지우기(&D)\", true), (\"모두 선택(&A)\", true), (\"한자로 바꾸기(&H)...\\tF9\", true), (\"한글로 바꾸기(&K)...\\tAlt+F9\", true), \
     (\"대문자/소문자 바꾸기(&L)...\", true), (\"전각/반각 바꾸기(&W)...\", true), \
     (\"일어 바꾸기(&J)...\", true), (\"간체/번체 바꾸기(&S)...\\tAlt+Shift+F9\", true)]";
+
+/// The 머리말 box's menu: the same, then 글자 겹치기 after a separator.
+const HEADER_MENU_WITH_BLOCK: &str = "[(\"되돌리기(&U)\", false), (\"오려 두기(&T)\", true), (\"복사하기(&C)\", true), (\"붙이기(&P)\", true), \
+    (\"지우기(&D)\", true), (\"모두 선택(&A)\", true), (\"한자로 바꾸기(&H)...\\tF9\", true), (\"한글로 바꾸기(&K)...\\tAlt+F9\", true), \
+    (\"대문자/소문자 바꾸기(&L)...\", true), (\"전각/반각 바꾸기(&W)...\", true), \
+    (\"일어 바꾸기(&J)...\", true), (\"간체/번체 바꾸기(&S)...\\tAlt+Shift+F9\", true), (\"글자 겹치기(&O)...\", true)]";
 
 /// The 머리말 box laid over the page: its context menu offers 글자 바꾸기 on the box's block, the
 /// box stays open behind the menu and the 바꾸기 window, and what it then applies is one undo step.
@@ -1236,7 +1239,7 @@ fn header_box_context_menu_converts_its_block_as_one_undo_step() {
         let notes: Rc<RefCell<Vec<String>>> = Rc::default();
         // The box has no title; its edit control is 100.
         let seen = drive(hwnd, conversion_steps("", 100, choose_block, 'l', "대문자/소문자 바꾸기", &notes), || command(hwnd, MenuCommand::EditHeader));
-        assert_eq!(*notes.borrow(), [MENU_WITH_BLOCK, "\"head ABC\" 5..8"]);
+        assert_eq!(*notes.borrow(), [HEADER_MENU_WITH_BLOCK, "\"head ABC\" 5..8"]);
         assert_eq!(seen.iter().map(|seen| seen.title.as_str()).collect::<Vec<_>>(), ["", "대문자/소문자 바꾸기", ""]);
         assert_eq!(header(), "head ABC", "notice {:?}", state.preview.borrow().notice());
         command(hwnd, MenuCommand::Undo);

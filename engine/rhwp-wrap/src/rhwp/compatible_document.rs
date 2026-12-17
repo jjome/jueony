@@ -850,4 +850,76 @@ mod layout_tests {
         let same = hangul.iter().zip(&line_starts(&document)).filter(|(a, b)| a == b).count();
         assert!(same >= 29, "{same}");
     }
+
+    #[test]
+    fn paragraphs_on_the_line_grid_start_where_hangul_puts_them() {
+        // 12-18: one-line paragraphs on lineGrid 2000 and 1500 (on the grid: 0, 1 (500 before,
+        // 350 after), 2 (200 before), 4 (200), 5 (500/350), 8 (500/350), 9 (1500 before), 10;
+        // off it: 3 (300 after), 6 (500 before), 7), saved by Hangul 2024. A paragraph on the
+        // grid starts on the first grid line under the paragraph before and takes whole pitches
+        // for its spacing before; the spacing after one takes whole pitches of its own. Laid out
+        // again, every line stands where Hangul's records and the room of its pitch put it.
+        let off_grid = [3, 6, 7];
+        for (bytes, grid) in [
+            (&include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx")[..], 2000),
+            (&include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwpx")[..], 1500),
+        ] {
+            let saved = open_document(bytes).unwrap();
+            let pitches = |height: i64| (height + grid - 1) / grid * grid;
+            let expected: Vec<i64> = saved.inner.core.document().sections[0].paragraphs.iter().enumerate().map(|(index, para)| {
+                let seg = &para.line_segs[0];
+                let plain = i64::from(seg.line_height + seg.line_spacing);
+                let room = if off_grid.contains(&index) { 0 } else { (pitches(plain) - plain) / 2 };
+                9920 + i64::from(seg.vertical_pos + seg.baseline_distance) + room
+            }).collect();
+            assert_eq!(expected.len(), 11);
+            let mut engine = open_document(bytes).unwrap();
+            engine.inner.core.relayout_for_compatible_document();
+            // The first paragraph holds the section's empty 20pt run: Hangul's line is 2000 + 1200,
+            // the engine's 1000 + 600, so the others are compared from paragraph 1 on.
+            let (_, lines) = first_baselines(&engine, 11);
+            assert_eq!(lines.len(), 11);
+            for index in 2..11 {
+                assert!(((lines[index] - lines[1]) - (expected[index] - expected[1])).abs() <= 1, "paragraph {index} on {grid}: {lines:?} against {expected:?}");
+            }
+            let (_, lines) = first_baselines(&saved, 11);
+            for (index, (ours, hangul)) in lines.iter().zip(&expected).enumerate() {
+                assert!((ours - hangul).abs() <= 1, "paragraph {index} on {grid} as saved: {lines:?} against {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn centred_and_right_aligned_lines_stand_in_whole_cells() {
+        // 12-18: 가나다라 centred, right aligned, left aligned and centred without the grid, then
+        // "가 a b 다" centred, on 글자 격자 1200 (35 cells of a 42520 line) and 800 (53), saved by
+        // Hangul 2024 (page images at 150 dpi): centred 15 and 22 cells in, right aligned 31 and
+        // 45, "가 a b 다" 14 and 22 (half a cell to the left); Hangul records lines of 42000 and
+        // 42400 on the grid and 42520 without it.
+        for (bytes, pitch, center, right, mixed, width) in [
+            (&include_bytes!("../../tests/fixtures/hangul-char-grid-align-1200-hangul.hwpx")[..], 1200.0, 15.0, 31.0, 14.0, 42000),
+            (&include_bytes!("../../tests/fixtures/hangul-char-grid-align-800-hangul.hwpx")[..], 800.0, 22.0, 45.0, 22.0, 42400),
+        ] {
+            let saved = open_document(bytes).unwrap();
+            let hangul: Vec<i32> = saved.inner.core.document().sections[0].paragraphs.iter().map(|para| para.line_segs[0].segment_width).collect();
+            let mut engine = open_document(bytes).unwrap();
+            engine.inner.core.relayout_for_compatible_document();
+            let ours: Vec<i32> = engine.inner.core.document().sections[0].paragraphs.iter().map(|para| para.line_segs[0].segment_width).collect();
+            assert_eq!(ours, hangul, "line widths on {pitch}");
+            assert_eq!((ours[0], ours[3]), (width, 42520));
+            // Set again in 편집 용지, the grid lays the section out the same way.
+            let mut set = open_document(bytes).unwrap();
+            assert_eq!(set.set_section_range_page_grid(0..1, (0, 0)), Ok(true));
+            assert_eq!(set.set_section_range_page_grid(0..1, (0, pitch as i16)), Ok(true));
+            for document in [&saved, &engine, &set] {
+                let layout = document.layout(crate::PageRange(0..1)).unwrap();
+                let x: Vec<f64> = layout.pages[0].text.iter().filter(|run| run.text.starts_with('가')).map(|run| run.bounds.x * 7200.0 / 96.0).collect();
+                assert!(x.len() >= 5, "{x:?}");
+                let cells = |at: f64| (at - x[2]) / pitch;
+                assert!((cells(x[0]) - center).abs() < 0.05, "centred on {pitch}: {x:?}");
+                assert!((cells(x[1]) - right).abs() < 0.05, "right aligned on {pitch}: {x:?}");
+                assert!((cells(x[4]) - mixed).abs() < 0.05, "가 a b 다 on {pitch}: {x:?}");
+            }
+        }
+    }
 }

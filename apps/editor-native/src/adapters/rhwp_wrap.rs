@@ -5369,6 +5369,32 @@ mod tests {
         }
     }
 
+    /// 편집 용지의 글자 격자 and 줄 격자 set again in Jueony lay the section out as Hangul 2024
+    /// does (12-18): centred and right aligned 가나다라 on 1200 stand 15 and 31 cells after the
+    /// left aligned one, and a paragraph on the 2000 line grid after one off it starts on the next
+    /// grid line plus whole pitches for its spacing before (Hangul's 18000, drawn 200 lower).
+    #[test]
+    fn grids_set_in_page_setup_place_lines_as_hangul() {
+        let mut editor = crate::open();
+        let file = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-char-grid-align-1200-hangul.hwpx")).unwrap();
+        let plain = editor.set_section_range_page_grid(file, 0..1, (0, 0)).unwrap();
+        let grid = editor.set_section_range_page_grid(plain, 0..1, (0, 1200)).unwrap();
+        let x: Vec<f64> = editor.page_layout(grid, 0..1).unwrap().pages[0].text.iter()
+            .filter(|run| run.text.starts_with('가')).map(|run| run.bounds.x * 75.0).collect();
+        assert!(((x[0] - x[2]) / 1200.0 - 15.0).abs() < 0.05 && ((x[1] - x[2]) / 1200.0 - 31.0).abs() < 0.05, "{x:?}");
+        let file = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx")).unwrap();
+        let plain = editor.set_section_range_page_grid(file, 0..1, (0, 0)).unwrap();
+        let grid = editor.set_section_range_page_grid(plain, 0..1, (2000, 0)).unwrap();
+        let mut baselines: Vec<i64> = editor.page_layout(grid, 0..1).unwrap().pages[0].text.iter()
+            .map(|run| (run.baseline_y * 75.0).round() as i64).collect();
+        baselines.dedup();
+        // Paragraph 4 (200 before) after paragraph 3 (off the grid at 14000, 300 after): Hangul
+        // 18000, drawn 200 into its pitch; paragraph 6 (off the grid, 500 before) after paragraph 5
+        // (22000, 350 after): 26500.
+        assert!((baselines[4] - baselines[3] - (18000 + 200 - 14000)).abs() <= 1, "{baselines:?}");
+        assert!((baselines[6] - baselines[5] - (26500 - 22000 - 200)).abs() <= 1, "{baselines:?}");
+    }
+
     /// 주석 모양의 단 각주 위치 in three columns (Hangul 2024's file, 각 단 아래): the third
     /// column's note is drawn under the third column; set to 전단 it joins the others across the
     /// page from its left edge, and 오른쪽 단 아래 takes the first column's notes to the right.

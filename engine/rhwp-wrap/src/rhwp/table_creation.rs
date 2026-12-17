@@ -120,11 +120,10 @@ impl EngineDocument {
                     would_change_layout = true;
                     return Err(EditFailed);
                 }
-                // Hangul saves a table over pages as tall as its rows on the first page. A table
-                // split over columns keeps the whole height, as 표 만들기 there always has.
-                if !columned {
-                    super::text_to_table::fit_split_table_height(core, address)?;
-                }
+                // Hangul saves a table over pages as tall as its rows on the first page, and in
+                // columns as tall as its rows in the first column it stands in (12-17: 20 rows
+                // after 30 lines in two 신문 or 평행 columns → 16666, 13 rows).
+                super::text_to_table::fit_split_table_height(core, address)?;
             }
             Ok(AppliedTableCreation { table: address, rows, columns, width })
         }).map_err(|error| match error {

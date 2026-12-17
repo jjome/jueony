@@ -1150,6 +1150,10 @@ impl EngineDocument {
                     table_creation::split_at_page_edge_like_hangul(table);
                     (table.attr, table.common.attr) = attrs;
                 }
+                // A table split over columns or pages stores the height of its first part, as
+                // Hangul 2024 does (12-17: 20 rows after 30 lines in two 신문 or 평행 columns → 16666).
+                let address = TableAddress { anchor: BodyParagraph { section: target.section, paragraph }, control };
+                text_to_table::fit_split_table_height(core, address)?;
             }
             Ok(())
         })?;

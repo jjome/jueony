@@ -217,9 +217,16 @@ fn tokens(spec: &str) -> Vec<(Option<char>, usize, Option<char>)> {
 /// Enter, 표 만들기 in an empty paragraph (then 글자처럼 취급, 나눔 없음 or 캡션 넣기 as Hangul's
 /// table had), 각주 at the end of its line, and Ctrl+Shift+Enter after each group.
 fn made(spec: &str) -> crate::Document {
+    made_in(spec, 2, 0)
+}
+
+/// [`made`] in two columns of `kind` (0 신문, 2 평행) `gap` HWPUNIT apart.
+fn made_in(spec: &str, kind: u8, gap: u32) -> crate::Document {
     let mut document = new_document(NewDocument::default()).unwrap();
-    assert_eq!(document.set_section_columns(0, 2, PageLength(0)), Ok(true));
-    assert_eq!(document.set_section_column_kind(0, 2), Ok(true));
+    assert_eq!(document.set_section_columns(0, 2, PageLength(gap)), Ok(true));
+    if kind != 0 {
+        assert_eq!(document.set_section_column_kind(0, kind), Ok(true));
+    }
     let mut paragraph = 0;
     let mut number = 0;
     let mut notes: Vec<(usize, usize, usize)> = Vec::new();
@@ -436,10 +443,10 @@ fn cases() -> Vec<Case> {
 /// patch `-zzzf` (12-17), which keeps a bottom caption's room under a split table's first part
 /// and the lower outer margin of a 나눔 없음 table moved to the next page.
 const HANGUL_FILES_DIFFER: [&str; 0] = [];
-/// Still otherwise in the same documents made in Jueony: a table made 글자처럼 취급 and then given
-/// a caption in Jueony opens the next row without the caption's height (its line does not hold
-/// the caption, as Hangul's 7544 for the 4-row table does).
-const MADE_DIFFER: [&str; 2] = ["a table as a character with a caption", "a table as a character with a caption past the page"];
+/// Still otherwise in the same documents made in Jueony: none since engine patch `-zzzi` (12-17),
+/// which stands the caption of a table treated as a character on its line, as Hangul does (the
+/// 4-row table's line 5694, with a caption 7544).
+const MADE_DIFFER: [&str; 0] = [];
 
 /// Hangul's own files are drawn where Hangul draws them, also after Jueony saves them again.
 #[test]
@@ -495,8 +502,8 @@ fn separator_y(node: &RenderNode) -> Option<f64> {
 /// Hangul counts line positions from 0 again in each parallel column (12-17: the right column's
 /// first line is stored at 0). A document made in Jueony stores them so too, so a table at the
 /// right column's end splits there as in Hangul (13 rows, then 7 at the top of the same column on
-/// the next page) instead of moving whole. The row after it is still counted on from the last
-/// column, as before.
+/// the next page) instead of moving whole. Since engine patch `-zzzi` the row
+/// after it starts from 0 too, as in Hangul's files (the new row's first line is stored at 0).
 #[test]
 fn jueony_restarts_line_positions_in_each_parallel_column_like_hangul() {
     let document = made("3/30#F20/2");
@@ -511,9 +518,74 @@ fn jueony_restarts_line_positions_in_each_parallel_column_like_hangul() {
         assert_eq!(first_vpos(document, "Line 3"), Some(3200), "{label}");
         assert_eq!(first_vpos(document, "Line 4"), Some(0), "{label}: the right column");
         assert_eq!(first_vpos(document, "Line 5"), Some(1600), "{label}");
+        assert_eq!(first_vpos(document, "Line 34"), Some(0), "{label}: the new row");
+        assert_eq!(first_vpos(document, "Line 35"), Some(1600), "{label}");
     }
+    // Hangul's own file stores the new row so too.
+    let hangul = open_document(include_bytes!("../../tests/fixtures/hangul-parallel-table-split-right.hwpx")).unwrap();
+    assert_eq!(first_vpos(&hangul, "Line 34"), Some(0), "Hangul's new row");
+    // Rows after rows: each starts from 0, and they lay out as before.
+    let rows = made("2/2/3/1/2/2");
+    for text in ["Line 3", "Line 5", "Line 8", "Line 9", "Line 11"] {
+        assert_eq!(first_vpos(&rows, text), Some(0), "{text}");
+    }
+    let drawn = pages(&rows);
+    let y = |number: u32| drawn[0].lines.iter().find(|line| line.0 == number).map(|line| line.2).unwrap();
+    // Each row starts 1134 under the lowest line of the row before it (two rows of 3 and 2 lines).
+    let line = 1600.0 * 96.0 / 7200.0;
+    let gap = 1134.0 * 96.0 / 7200.0;
+    let box_height = 1000.0 * 96.0 / 7200.0;
+    assert!((y(5) - (y(1) + line + box_height + gap)).abs() < TOLERANCE, "{drawn:?}");
+    assert!((y(9) - (y(5) + 2.0 * line + box_height + gap)).abs() < TOLERANCE, "{drawn:?}");
     for (label, document) in [("made", &document), ("hwp", &hwp), ("hwpx", &hwpx)] {
         let parts: Vec<usize> = pages(document).iter().map(|page| page.tables.len()).collect();
         assert_eq!(parts[..2], [1, 1], "{label}: the table splits over two pages");
+    }
+}
+
+/// The stored height of the first top-level table of section 0.
+fn stored_table_height(document: &crate::Document) -> u32 {
+    document.inner.core.document().sections[0].paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
+        .find_map(|control| match control {
+            ::rhwp::model::control::Control::Table(table) => Some(table.common.height),
+            _ => None,
+        })
+        .expect("a table")
+}
+
+/// 표 만들기 in columns stores the height of the table's first part, as Hangul 2024 does
+/// (12-17, private COM instance: a 20-row `TableCreate` after 30 lines in two 신문 columns 2268
+/// apart or two 평행 columns stores 16666, the 13 rows in the first column; before, Jueony stored
+/// all 20 rows). The made documents lay out as Hangul's, also after saving.
+#[test]
+fn table_creation_in_columns_stores_the_first_part_like_hangul() {
+    let hanguls = [
+        (0u8, 2268u32, "30#F20#2", &include_bytes!("../../tests/fixtures/hangul-newspaper-table-split.hwpx")[..]),
+        (2, 0, "30#F20/5/2", &include_bytes!("../../tests/fixtures/hangul-parallel-table-split.hwpx")[..]),
+        (2, 0, "3/30#F20/2", &include_bytes!("../../tests/fixtures/hangul-parallel-table-split-right.hwpx")[..]),
+    ];
+    for (kind, gap, spec, file) in hanguls {
+        let hangul = open_document(file).unwrap();
+        assert_eq!(stored_table_height(&hangul), 16_666, "Hangul's {spec}");
+        let made = made_in(spec, kind, gap);
+        let parts = |document: &crate::Document| -> Vec<(usize, f64, f64, f64)> {
+            pages(document).iter().enumerate()
+                .flat_map(|(page, drawn)| drawn.tables.iter().map(move |&(x, top, bottom)| (page, x, top, bottom)))
+                .collect()
+        };
+        let want = parts(&hangul);
+        assert_eq!(want.len(), 2, "Hangul's {spec}: {want:?}");
+        let hwp = open_document(&made.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let hwpx = open_document(&made.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        for (label, document) in [("made", &made), ("hwp", &hwp), ("hwpx", &hwpx)] {
+            assert_eq!(stored_table_height(document), 16_666, "{spec} {label}");
+            let got = parts(document);
+            assert_eq!(got.len(), want.len(), "{spec} {label}: {got:?} vs {want:?}");
+            for (got, want) in got.iter().zip(&want) {
+                assert_eq!(got.0, want.0, "{spec} {label}: {got:?} vs {want:?}");
+                assert!((got.1 - want.1).abs() < TOLERANCE && (got.2 - want.2).abs() < TOLERANCE && (got.3 - want.3).abs() < TOLERANCE,
+                    "{spec} {label}: {got:?} vs {want:?}");
+            }
+        }
     }
 }

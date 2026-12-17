@@ -96,6 +96,47 @@ pub(crate) fn box_comment_target(marked: &str, units: (usize, usize)) -> Option<
     Some(BoxComment::Insert(start - marks))
 }
 
+/// The line of a box's text `marked` (paragraphs joined by `\n`, shown joined by CRLF) that the
+/// block `units` (UTF-16 offsets in the shown text) lies in: its index (the story paragraph),
+/// its text and the block within it. `None` when the block spans lines.
+pub(crate) fn box_line(marked: &str, units: (usize, usize)) -> Option<(usize, &str, (usize, usize))> {
+    let mut start = 0;
+    for (index, line) in marked.split('\n').enumerate() {
+        let end = start + line.encode_utf16().count();
+        let inside = |unit: usize| (start..=end).contains(&unit);
+        if inside(units.0) && inside(units.1) {
+            return Some((index, line, (units.0 - start, units.1 - start)));
+        }
+        // The CRLF between two lines.
+        start = end + 2;
+    }
+    None
+}
+
+/// Where a box's caret comes back after a 숨은 설명's editing screen closes (Hangul 2024's caret
+/// stands right after the comment in the header or note being edited, 12-18): a byte of `marked`
+/// (paragraphs joined by `\n`). Right after the comment's mark when it is the `comment`th of the
+/// `line`th paragraph, else (a comment taken away) at byte `plain` of that paragraph's letters.
+pub(crate) fn box_caret_after_comment(marked: &str, line: usize, comment: Option<usize>, plain: usize) -> Option<usize> {
+    use jueony_editor_native::{HIDDEN_COMMENT_MARK as COMMENT, OVERLAP_MARK as OVERLAP};
+    let start: usize = marked.split('\n').take(line).map(|text| text.len() + 1).sum();
+    let text = marked.split('\n').nth(line)?;
+    if let Some(comment) = comment {
+        let (at, mark) = text.char_indices().filter(|&(_, ch)| ch == COMMENT).nth(comment)?;
+        return Some(start + at + mark.len_utf8());
+    }
+    let mut letters = 0;
+    for (at, ch) in text.char_indices() {
+        if letters == plain {
+            return Some(start + at);
+        }
+        if ch != COMMENT && ch != OVERLAP {
+            letters += ch.len_utf8();
+        }
+    }
+    (letters == plain).then_some(start + text.len())
+}
+
 /// What 글자 겹치기 from the box of a 머리말/꼬리말 holding some means, its text showing
 /// [`jueony_editor_native::OVERLAP_MARK`] for each.
 #[derive(Debug, PartialEq, Eq)]
@@ -460,6 +501,38 @@ mod tests {
 
     fn units(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
+    }
+
+    /// A box of a line a paragraph (12-18) shows them joined by CRLF: a block within one line names
+    /// that paragraph and its place there; one over the CRLF names none.
+    #[test]
+    fn a_block_in_a_box_of_lines_names_its_paragraph() {
+        let mark = jueony_editor_native::HIDDEN_COMMENT_MARK;
+        let marked = format!("첫째\n둘{mark}끝\n🙂셋");
+        assert_eq!(box_line(&marked, (1, 2)), Some((0, "첫째", (1, 2))));
+        assert_eq!(box_line(&marked, (2, 2)), Some((0, "첫째", (2, 2))));
+        assert_eq!(box_line(&marked, (4, 4)), Some((1, format!("둘{mark}끝").as_str(), (0, 0))));
+        assert_eq!(box_line(&marked, (6, 5)), Some((1, format!("둘{mark}끝").as_str(), (2, 1))));
+        assert_eq!(box_line(&marked, (9, 11)), Some((2, "🙂셋", (0, 2))));
+        assert_eq!(box_line(&marked, (2, 4)), None);
+        assert_eq!(box_line(&marked, (3, 3)), None, "between CR and LF");
+        assert_eq!(box_line("한 줄", (0, 3)), Some((0, "한 줄", (0, 3))));
+    }
+
+    /// After a comment's screen closes the box's caret stands right after the comment's mark
+    /// (Hangul 2024's caret after `CloseEx`, 12-18), or where its letters put it.
+    #[test]
+    fn the_box_caret_comes_back_right_after_the_comment() {
+        use jueony_editor_native::{HIDDEN_COMMENT_MARK as COMMENT, OVERLAP_MARK as OVERLAP};
+        let marked = format!("첫째\n{COMMENT}둘{OVERLAP}{COMMENT}끝");
+        let line_two = "첫째\n".len();
+        assert_eq!(box_caret_after_comment(&marked, 1, Some(0), 0), Some(line_two + COMMENT.len_utf8()));
+        assert_eq!(box_caret_after_comment(&marked, 1, Some(1), 0), Some(format!("첫째\n{COMMENT}둘{OVERLAP}{COMMENT}").len()));
+        assert_eq!(box_caret_after_comment(&marked, 1, Some(2), 0), None);
+        assert_eq!(box_caret_after_comment(&marked, 0, None, "첫".len()), Some("첫".len()));
+        assert_eq!(box_caret_after_comment(&marked, 1, None, "둘끝".len()), Some(marked.len()));
+        assert_eq!(box_caret_after_comment(&marked, 1, None, 99), None);
+        assert_eq!(box_caret_after_comment("머리", 0, None, "머리".len()), Some("머리".len()));
     }
 
     /// F9 in a box finds what the body's F9 finds (12-17: Hangul 2024 opens 한자로 바꾸기 for the

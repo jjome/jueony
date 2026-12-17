@@ -116,6 +116,15 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
+        // A note holding 글자 겹치기 or 숨은 설명 opens its box with marks, of several paragraphs
+        // too (12-18), before the read-only views of plain ones.
+        let marked = self.preview.borrow().marked_note_for_edit(kind);
+        if let Some(marked) = marked {
+            if kind == BodyNoteKind::Footnote && !self.active_document_allows_cell_edit() {
+                return self.set_notice(hwnd, "보호된 문서에서는 본문 각주를 편집할 수 없습니다.");
+            }
+            return self.edit_marked_body_note(hwnd, kind, marked, None);
+        }
         use crate::preview::ReadOnlyFootnoteDialog;
         let view = self.preview.borrow().read_only_footnote_dialog_text(version, address);
         match view {
@@ -127,10 +136,6 @@ impl WindowState {
         }
         if kind == BodyNoteKind::Footnote && !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "보호된 문서에서는 본문 각주를 편집할 수 없습니다.");
-        }
-        let marked = self.preview.borrow().marked_note_for_edit(kind);
-        if let Some(marked) = marked {
-            return self.edit_marked_body_note(hwnd, kind, marked);
         }
         let opened = self.open_body_note_view(version, address);
         // The box's context menu also offers 글자 겹치기 and 숨은 설명, as Hangul does in a note
@@ -190,16 +195,27 @@ impl WindowState {
     /// caret on each side of every one, 12-17): the note box opens with a mark where each stands
     /// (￼ for 글자 겹치기, ⓘ for 숨은 설명). Text typed around the marks goes in around them, a mark
     /// taken out takes its control away, and the box's 글자 겹치기 and 숨은 설명 items work on it as
-    /// in a 머리말 holding them.
-    fn edit_marked_body_note(
+    /// in a 머리말 holding them. A note of several paragraphs holding them opens a box of a line a
+    /// paragraph, whose paragraphs stay as many as they are (12-18). `caret` (a byte of the box's
+    /// text) is where the caret starts, as after a 숨은 설명's screen closes.
+    pub(super) fn edit_marked_body_note(
         &self, hwnd: HWND, kind: BodyNoteKind,
         (version, address, original): (jueony_editor_native::DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String),
+        caret: Option<usize>,
     ) {
         let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
         let tab = self.active_document_tab();
-        let (edited, overlap) = crate::edit_box_conversion::with_overlap_entry(|| crate::story_dialog::edit_tracked_note_line(
-            hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original, None,
-        ));
+        let lines = original.contains('\n');
+        let (edited, overlap) = crate::edit_box_conversion::with_overlap_entry(|| if lines {
+            crate::story_dialog::edit_story_lines(
+                hwnd, &format!("{name} 편집"), "문단마다 한 줄입니다. 문단 수는 바꿀 수 없습니다.", &original, caret,
+            ).map(|edited| (edited, None))
+        } else {
+            crate::story_dialog::edit_tracked_note_line(
+                hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
+                caret.map(|byte| Some((byte, byte))),
+            )
+        });
         let comment = crate::edit_box_conversion::take_comment_request();
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Ok((edited, _)) = edited else {
@@ -220,19 +236,29 @@ impl WindowState {
                 }
                 Ok(false) => {}
                 Err(_) => {
+                    let lines = if lines { " 문단 수는 바꿀 수 없습니다." } else { "" };
                     return self.set_notice(hwnd, format!(
-                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, {name} 번호 앞에는 글을 넣을 수 없습니다."
+                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, {name} 번호 앞에는 글을 넣을 수 없습니다.{lines}"
                     ));
                 }
             }
         }
+        // The box's block names its line, the paragraph asked about.
         let text = edited.as_deref().unwrap_or(&original);
-        let story = jueony_editor_native::StoryParagraph::Note(address);
+        let line = |units| crate::edit_box_conversion::box_line(text, units).map(|(paragraph, line, units)| {
+            (jueony_editor_native::StoryParagraph::Note(jueony_editor_native::note_editing::BodyNoteAddress { paragraph, ..address }), line, units)
+        });
         if let Some(units) = overlap {
-            self.overlap_marked_story(hwnd, story, text, units);
+            match line(units) {
+                Some((story, line, units)) => self.overlap_marked_story(hwnd, story, line, units),
+                None => self.set_notice(hwnd, "여러 문단에 걸친 블록에는 글자 겹치기를 넣을 수 없습니다."),
+            }
         }
         if let Some(units) = comment {
-            self.hidden_comment_from_box(hwnd, story, text, units);
+            match line(units) {
+                Some((story, line, units)) => self.hidden_comment_from_box(hwnd, story, line, units),
+                None => self.set_notice(hwnd, "블록을 잡은 동안에는 숨은 설명을 넣을 수 없습니다."),
+            }
         }
     }
 }

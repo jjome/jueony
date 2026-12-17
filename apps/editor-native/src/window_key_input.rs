@@ -408,7 +408,7 @@ impl WindowState {
         // Shift+Esc outside a table closes 숨은 설명's editing screen (Hangul's 닫기).
         if key == VK_ESCAPE.0 && !control && shift && self.hidden_comment_screen_open() {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.close_hidden_comment_screen(hwnd);
+                self.close_hidden_comment_screen_asked(hwnd);
             }
             return true;
         }

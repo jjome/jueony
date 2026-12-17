@@ -3171,7 +3171,8 @@ impl Document {
     /// The text of a story paragraph that holds 글자 겹치기 or 숨은 설명 and no other control (a
     /// 각주/미주 keeps its number), with [`OVERLAP_MARK`] or [`HIDDEN_COMMENT_MARK`] where each
     /// one stands: what Jueony's 머리말/꼬리말 and 각주/미주 edit boxes show. A 머리말/꼬리말 or
-    /// 각주/미주 must be one paragraph.
+    /// 각주/미주 of several paragraphs, named by its first, shows them all, a line each joined by
+    /// `\n`; [`Document::replace_story_overlap_text`] then keeps their count.
     pub fn story_overlap_text(&self, paragraph: StoryParagraph) -> Result<String, EditDocumentError> {
         self.inner.story_overlap_text(paragraph)
     }

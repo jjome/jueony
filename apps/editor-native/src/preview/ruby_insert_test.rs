@@ -1308,7 +1308,11 @@ fn a_hidden_comment_goes_into_a_nested_cell_and_a_merged_cell() {
     let merged = preview.insert_hidden_comment_here().unwrap();
     assert_eq!((merged.paragraph.clone(), merged.byte), (CommentParagraph::Story(StoryParagraph::Cell(CellParagraph { paragraph: 0, ..first })), "합친".len()));
     assert_eq!(preview.selected_merged_cell(), Some(CellParagraph { paragraph: 0, ..first }), "the cell stays chosen");
-    assert_eq!(preview.hidden_comment_at_caret(), Some(merged));
+    assert_eq!(preview.hidden_comment_at_caret(), Some(merged.clone()));
+    // Backspace on the chosen cell meets it, as it meets a 글자 겹치기 at its end (12-18).
+    assert_eq!(preview.merged_cell_hidden_comment(), Some(merged));
+    preview.merged_cell = None;
+    assert_eq!(preview.merged_cell_hidden_comment(), None, "only a chosen merged cell");
 }
 
 /// 12-17 (Hangul 2024 runs `Comment` in a 머리말, 꼬리말, 각주 and 미주 being edited and in a 숨은
@@ -1392,4 +1396,59 @@ fn hidden_comments_go_into_header_and_note_boxes_and_into_a_comment_screen() {
     let [(at, control)] = reread.hidden_comments_of(&inner.paragraph)[..] else { panic!("the comment inside the comment") };
     let nested = jueony_editor_native::HiddenCommentAddress { paragraph: inner.paragraph.clone(), control, byte: at };
     assert_eq!(screen_text(&Preview::new_hidden_comment_screen(&reread.hidden_comment_story_of(&nested).unwrap()).unwrap()), "안");
+}
+
+/// 12-18: a 머리말 of two paragraphs holding a 숨은 설명 (Hangul saved `첫째` and `둘` + 설명 + `끝`)
+/// opens in its box a line a paragraph with the comment's mark. The mark chosen on the second
+/// line opens that comment, its screen's text goes back in, and the box's caret comes back right
+/// after the mark (Hangul's caret after `CloseEx`: para 1, pos 9). Text typed on both lines is one
+/// undo step; another count of lines is refused.
+#[test]
+fn a_header_of_two_paragraphs_opens_its_hidden_comment_from_its_box() {
+    use crate::edit_box_conversion::{box_caret_after_comment, box_comment_target, box_line, BoxComment};
+    use jueony_editor_native::{CommentParagraph, DocumentFormat, HeaderFooterKind, StoryParagraph, HIDDEN_COMMENT_MARK as COMMENT};
+    const HWPX: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-hidden-comment-header2.hwpx");
+    const HWP: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-hidden-comment-header2.hwp");
+    for bytes in [HWPX, HWP] {
+        let mut preview = Preview::new().unwrap();
+        let version = preview.editor.open_document(bytes).unwrap();
+        preview.refresh_story_page(version);
+        let header = HeaderFooterKind::Header;
+        let (version, owner, marked) = preview.overlap_header_footer_for_edit(header).expect("the box opens with the mark");
+        assert_eq!(marked, format!("첫째\n둘{COMMENT}끝"));
+        // In the box the lines are joined by CRLF: the mark is the second unit of line two.
+        let mark = "첫째".encode_utf16().count() + 2 + 1;
+        let (line, text, units) = box_line(&marked, (mark, mark + 1)).expect("one line");
+        assert_eq!((line, text, units), (1, format!("둘{COMMENT}끝").as_str(), (1, 2)));
+        assert_eq!(box_comment_target(text, units), Some(BoxComment::Open(0)));
+        assert_eq!(box_line(&marked, (1, mark)), None, "a block over two lines");
+        let paragraph = CommentParagraph::Story(StoryParagraph::HeaderFooter { owner, paragraph: line });
+        let [(byte, control)] = preview.hidden_comments_of(&paragraph)[..] else { panic!("one comment in line two") };
+        let comment = jueony_editor_native::HiddenCommentAddress { paragraph, control, byte };
+        let mut screen = Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&comment).unwrap()).unwrap();
+        assert_eq!(screen_text(&screen), "설명");
+        for unit in "새".encode_utf16() {
+            assert!(screen.committed_unit(unit));
+        }
+        preview.set_hidden_comment_story_of(&comment, &screen.hidden_comment_screen_story().unwrap().unwrap()).unwrap();
+        let (_, _, shown) = preview.overlap_header_footer_for_edit(header).unwrap();
+        assert_eq!(shown, marked, "the box shows the same lines");
+        assert_eq!(box_caret_after_comment(&shown, line, Some(0), byte), Some(format!("첫째\n둘{COMMENT}").len()));
+        let reread = Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&comment).unwrap()).unwrap();
+        assert_eq!(screen_text(&reread), "새설명");
+        // Typing on both lines is one step; a line more is refused.
+        let (version_now, _, _) = preview.overlap_header_footer_for_edit(header).unwrap();
+        assert_ne!(version_now, version);
+        let edited = format!("첫째A\nB둘{COMMENT}끝");
+        assert!(preview.apply_overlap_header_footer_text(version_now, owner, &marked, &format!("{marked}\n셋")).is_err());
+        assert_eq!(preview.apply_overlap_header_footer_text(version_now, owner, &marked, &edited), Ok(true));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut reopened = Preview::new().unwrap();
+            let saved = reopened.editor.open_document(&preview.editor.encode_document(preview.version, format).unwrap()).unwrap();
+            reopened.refresh_story_page(saved);
+            assert_eq!(reopened.overlap_header_footer_for_edit(header).unwrap().2, edited, "{format:?}");
+        }
+        preview.restore_history(false);
+        assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(marked.clone()), "one undo step");
+    }
 }

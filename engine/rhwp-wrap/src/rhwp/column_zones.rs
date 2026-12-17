@@ -271,6 +271,17 @@ const OBJECT_ZONES: &[(&[u8], &str, &[Place])] = &[
     (include_bytes!("../../tests/fixtures/hangul-zone-obj-two-spacing-below.hwpx"), "spacing below two columns", &[(5, 0, 2, 0, 0, 684), (6, 0, 2, 0, 1, 418), (11, 0, 1, 0, 0, 773), (13, 0, 1, 0, 0, 907)]),
 ];
 
+/// Five lines in one column and six in two, with the spacing below `Line 5` and above `Line 6`
+/// (model units of 1/14400 inch). The wrapper's 문단 모양 edit shifts stored lines for a changed
+/// spacing below only in one plain column, so the spacings go straight to the engine here.
+fn spaced_zones(before: i32, after: i32) -> crate::Document {
+    let mut document = zones(0, &[zone(1, 0, 5), zone(2, 0, 6)]);
+    let core = &mut document.inner.core;
+    core.apply_para_format_native(0, 4, &format!(r#"{{"spacingAfter":{after}}}"#)).unwrap();
+    core.apply_para_format_native(0, 5, &format!(r#"{{"spacingBefore":{before}}}"#)).unwrap();
+    document
+}
+
 /// Hangul's files with objects or paragraph spacing at a zone boundary are drawn where Hangul
 /// draws them. Before 12-17 such zones were joined with the older estimates (1200 HWPUNIT after
 /// a one-column zone, the table band's remaining height) and kept their lines in one column.
@@ -291,21 +302,87 @@ fn hanguls_zones_with_objects_and_spacing_start_like_hangul() {
 /// Before 12-17 Jueony dropped the spacing above at the zone's top and counted the one below.
 #[test]
 fn zones_with_paragraph_spacing_made_in_jueony_lay_out_like_hangul() {
-    // The wrapper's 문단 모양 edit shifts stored lines for a changed spacing below only in one plain
-    // column, so the spacings go straight to the engine here.
-    let spaced = |before: i32, after: i32| {
-        let mut document = zones(0, &[zone(1, 0, 5), zone(2, 0, 6)]);
-        let core = &mut document.inner.core;
-        core.apply_para_format_native(0, 4, &format!(r#"{{"spacingAfter":{after}}}"#)).unwrap();
-        core.apply_para_format_native(0, 5, &format!(r#"{{"spacingBefore":{before}}}"#)).unwrap();
-        document
-    };
+    let spaced = spaced_zones;
     // The model keeps paragraph spacing in 1/14400 inch: 2000 is Hangul's 1000 HWPUNIT.
     assert_places(&spaced(2000, 0), &[(6, 0, 2, 0, 0, 815), (11, 0, 2, 0, 0, 1148)], "Jueony's spacing above the new zone");
     assert_places(&spaced(0, 2000), &[(6, 0, 2, 0, 0, 773), (11, 0, 2, 0, 0, 1107)], "Jueony's spacing below the zone");
-    // Only the zone's first line: with both spacings Jueony still draws the lines after it 500
-    // HWPUNIT higher than Hangul (left over, see the comparison doc).
-    assert_places(&spaced(1000, 2000), &[(6, 0, 2, 0, 0, 794)], "Jueony's spacing below and above");
+    // Before 12-17 (batch 20) the lines after the zone's first one were drawn 500 HWPUNIT (the
+    // spacing above) higher: the stored line positions there do not hold the spacing above.
+    assert_places(&spaced(1000, 2000), &[(6, 0, 2, 0, 0, 794), (7, 0, 2, 0, 0, 861), (11, 0, 2, 0, 0, 1128)], "Jueony's spacing below and above");
+}
+
+/// Hangul 2024 (12-17, same instance and drawing; batch 20): the spacing of a paragraph split by
+/// 다단 설정 나누기, footnotes under the 전단 (통단) and 오른쪽 단 placements, and floating pictures
+/// at a zone boundary.
+///
+/// - `split-*`: lines 1-4, "Line 5Line 6", 7-11 typed, 위 간격 1000 HWPUNIT (and 아래 1000) on the
+///   fifth paragraph, then the break after "Line 5" (two columns). Both halves keep the shape: line
+///   5 moves down by its spacing above, line 6 starts 1134 HWPUNIT under line 5 plus its own
+///   spacing above, line 7 follows line 6's spacing below.
+/// - `note-*`: under 전단 a page holding footnotes still takes the next zones, which start as if
+///   there were no notes (the zone with the note shares out 5+5); a long note fills the page bottom
+///   and the zone goes on on the next page (9+9 there) with the next zone under it. Under 오른쪽 단
+///   (as under 각 단, 12-16) the next zone starts on the next page. Long notes under 각 단 split into
+///   the right column.
+/// - `obj-*-picture-end`: a top-and-bottom picture (40 × 30 mm) after the zone's lines starts the
+///   next zone 1134 HWPUNIT under the picture; a square-wrapped one does not count: the next zone
+///   starts under the empty anchor line (its lines wrap beside the picture), also when the picture
+///   stands in the second column of a two-column zone.
+const NOTE_AND_SPLIT_ZONES: &[(&[u8], &str, &[Place])] = &[
+    (include_bytes!("../../tests/fixtures/hangul-zone-split-spacing-above.hwpx"), "a split paragraph with spacing above",
+        &[(4, 0, 1, 0, 0, 618), (5, 0, 1, 0, 0, 727), (6, 0, 2, 0, 0, 857), (7, 0, 2, 0, 0, 924), (11, 0, 2, 0, 0, 1190)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-split-spacing-both.hwpx"), "a split paragraph with spacing above and below",
+        &[(5, 0, 1, 0, 0, 727), (6, 0, 2, 0, 0, 857), (7, 0, 2, 0, 0, 966), (11, 0, 2, 0, 0, 1232)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-note-merged.hwpx"), "a note under 전단",
+        &[(6, 0, 2, 0, 0, 773), (10, 0, 2, 0, 0, 1040), (11, 0, 2, 0, 1, 773), (15, 0, 2, 0, 1, 1040), (16, 0, 1, 0, 0, 1129), (20, 0, 1, 0, 0, 1396)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-note-merged-one-column.hwpx"), "a note in one column under 전단",
+        &[(5, 0, 1, 0, 0, 685), (6, 0, 2, 0, 0, 773), (11, 0, 2, 0, 0, 1107)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-note-merged-four-zones.hwpx"), "four zones and a note under 전단",
+        &[(10, 0, 2, 0, 0, 1040), (11, 0, 2, 0, 1, 773), (16, 0, 3, 0, 0, 1129), (18, 0, 3, 0, 0, 1262), (19, 0, 3, 0, 1, 1129), (22, 0, 3, 0, 2, 1129), (25, 0, 1, 0, 0, 1351), (27, 0, 1, 0, 0, 1485)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-long-note-merged.hwpx"), "a long note under 전단",
+        &[(6, 0, 2, 0, 0, 773), (11, 0, 2, 0, 0, 1107), (12, 0, 2, 0, 1, 773), (17, 0, 2, 0, 1, 1107), (18, 1, 2, 0, 0, 418), (26, 1, 2, 0, 0, 951), (27, 1, 2, 0, 1, 418), (35, 1, 2, 0, 1, 951), (36, 1, 1, 0, 0, 1040), (40, 1, 1, 0, 0, 1307)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-note-right.hwpx"), "a note under 오른쪽 단",
+        &[(6, 0, 2, 0, 0, 773), (15, 0, 2, 0, 0, 1373), (16, 1, 1, 0, 0, 418), (20, 1, 1, 0, 0, 684)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-long-note-each.hwpx"), "a long note under 각 단",
+        &[(6, 0, 2, 0, 0, 773), (12, 0, 2, 0, 0, 1173), (14, 0, 2, 0, 1, 773), (35, 0, 2, 0, 1, 2173), (36, 1, 1, 0, 0, 418), (40, 1, 1, 0, 0, 684)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-float-picture-end.hwpx"), "a top-and-bottom picture ending a zone",
+        &[(5, 0, 1, 0, 0, 685), (6, 0, 2, 0, 0, 1153), (11, 0, 2, 0, 0, 1486)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-square-picture-end.hwpx"), "a square picture ending a zone",
+        &[(5, 0, 1, 0, 0, 685), (10, 0, 2, 0, 0, 1107), (11, 0, 2, 0, 0, 1173)]),
+    (include_bytes!("../../tests/fixtures/hangul-zone-obj-two-square-picture-end.hwpx"), "a square picture ending two columns",
+        &[(6, 0, 2, 0, 0, 751), (7, 0, 2, 0, 1, 418), (10, 0, 2, 0, 1, 618), (11, 0, 1, 0, 0, 840), (13, 0, 1, 0, 0, 973)]),
+];
+
+/// Hangul's files with a split paragraph's spacing, notes under 전단 or 오른쪽 단 and floating
+/// pictures at a zone boundary are drawn where Hangul draws them. Before 12-17 (batch 20) a page
+/// holding footnotes under 전단 took no further zone.
+#[test]
+fn hanguls_split_spacing_merged_notes_and_floating_pictures_lay_out_like_hangul() {
+    let mut failures = Vec::new();
+    for (bytes, what, places) in NOTE_AND_SPLIT_ZONES {
+        let document = open_document(bytes).unwrap();
+        if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| assert_places(&document, places, &format!("Hangul's {what}")))) {
+            failures.push(error.downcast_ref::<String>().cloned().unwrap_or_default());
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The same 전단 notes in documents made in Jueony: the zone with the note shares out its lines
+/// and the next zones follow on the same page. Before 12-17 (batch 20) they went to page 2.
+#[test]
+fn zones_after_merged_notes_made_in_jueony_stay_on_the_page_like_hangul() {
+    let merged = |spec: &[Zone]| {
+        let mut document = zones(0, spec);
+        let mut shape = document.note_shape(0, false).unwrap();
+        shape.placement = 1;
+        document.set_note_shape(None, false, &shape).unwrap();
+        document
+    };
+    let note = merged(&[zone(1, 0, 5), Zone { notes: &[3], ..zone(2, 0, 10) }, zone(1, 0, 5)]);
+    assert_places(&note, NOTE_AND_SPLIT_ZONES[2].2, "Jueony's note under 전단");
+    let one = merged(&[Zone { notes: &[3], ..zone(1, 0, 5) }, zone(2, 0, 6)]);
+    assert_places(&one, NOTE_AND_SPLIT_ZONES[3].2, "Jueony's note in one column under 전단");
 }
 
 /// Writes the engine's line boxes of the files in `JUEONY_YE_PROBE` (`;`-separated) and of the
@@ -342,7 +419,9 @@ fn probe_zone_lines() {
     for path in list.split(';').filter(|path| !path.is_empty()) {
         dump(path, &open_document(&std::fs::read(path).unwrap()).unwrap());
     }
-    dump("made one-two",&zones(0, &[zone(1, 0, 5), zone(2, 2268, 80)]));
+    dump("made spacing both", &spaced_zones(1000, 2000));
+    dump("made spacing above", &spaced_zones(2000, 0));
+    dump("made one-two", &zones(0, &[zone(1, 0, 5), zone(2, 2268, 80)]));
     dump("made seven", &zones(0, &[zone(1, 0, 5), zone(2, 0, 10), zone(1, 0, 5), zone(3, 1000, 9), zone(2, 4000, 6), zone(1, 0, 6)]));
     dump("made two-three", &zones(0, &[zone(2, 0, 10), zone(3, 0, 9)]));
     dump("made note two columns", &zones(0, &[zone(1, 0, 5), Zone { notes: &[3], ..zone(2, 0, 10) }, zone(1, 0, 5)]));

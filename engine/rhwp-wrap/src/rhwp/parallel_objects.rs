@@ -428,11 +428,10 @@ fn cases() -> Vec<Case> {
 const HANGUL_FILES_DIFFER: [&str; 2] = ["a split table with a caption", "a table that does not split"];
 /// Also still otherwise in the same documents made in Jueony: after a table made 글자처럼 취급 in
 /// Jueony the row starts 4.5 px high (with a caption, without the caption's height; moved to the
-/// next page, 7.5 px low), and a table in the right column moves whole to the next page instead
-/// of splitting.
-const MADE_DIFFER: [&str; 5] = [
+/// next page, 7.5 px low).
+const MADE_DIFFER: [&str; 4] = [
     "a table as a character", "a table as a character past the page", "a table as a character with a caption",
-    "a table as a character with a caption past the page", "a table split over pages in the right column",
+    "a table as a character with a caption past the page",
 ];
 
 /// Hangul's own files are drawn where Hangul draws them, also after Jueony saves them again.
@@ -484,4 +483,30 @@ fn separator_y(node: &RenderNode) -> Option<f64> {
         return Some(node.bbox.y);
     }
     node.children.iter().find_map(separator_y)
+}
+
+/// Hangul counts line positions from 0 again in each parallel column (12-17: the right column's
+/// first line is stored at 0). A document made in Jueony stores them so too, so a table at the
+/// right column's end splits there as in Hangul (13 rows, then 7 at the top of the same column on
+/// the next page) instead of moving whole. The row after it is still counted on from the last
+/// column, as before.
+#[test]
+fn jueony_restarts_line_positions_in_each_parallel_column_like_hangul() {
+    let document = made("3/30#F20/2");
+    let first_vpos = |document: &crate::Document, text: &str| {
+        document.inner.core.document().sections[0].paragraphs.iter()
+            .find(|paragraph| paragraph.text == text).and_then(|paragraph| paragraph.line_segs.first())
+            .map(|seg| seg.vertical_pos)
+    };
+    let hwp = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+    let hwpx = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+    for (label, document) in [("made", &document), ("hwp", &hwp)] {
+        assert_eq!(first_vpos(document, "Line 3"), Some(3200), "{label}");
+        assert_eq!(first_vpos(document, "Line 4"), Some(0), "{label}: the right column");
+        assert_eq!(first_vpos(document, "Line 5"), Some(1600), "{label}");
+    }
+    for (label, document) in [("made", &document), ("hwp", &hwp), ("hwpx", &hwpx)] {
+        let parts: Vec<usize> = pages(document).iter().map(|page| page.tables.len()).collect();
+        assert_eq!(parts[..2], [1, 1], "{label}: the table splits over two pages");
+    }
 }

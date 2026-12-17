@@ -3354,6 +3354,10 @@ impl DocumentEngine for RhwpWrap {
         document.region_columns_at(body_paragraph(at)).map(|(count, gap)| (count, crate::PageLength(gap.0))).map_err(edit_error)
     }
 
+    fn table_column_width_at(&self, document: &Document, at: Paragraph) -> Result<crate::PageLength, DocumentError> {
+        document.table_column_width_at(body_paragraph(at)).map(|width| crate::PageLength(width.0)).map_err(edit_error)
+    }
+
     fn can_insert_multi_column_break(&self, document: &Document, at: TextPosition) -> bool {
         document.can_insert_multi_column_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
     }
@@ -5997,6 +6001,34 @@ mod tests {
         assert_eq!(read(&editor, version), ["abc one", "ghi", "jkl", "mno"]);
         let unchanged = editor.convert_cell_characters(version, &block, crate::CharacterConversion::Kana { katakana: true }).unwrap();
         assert_eq!(unchanged, version, "nothing to change keeps the version");
+    }
+
+    /// 표 만들기 with 높이 and 글자처럼 취급 in two columns (newspaper and parallel): Hangul 2024
+    /// takes the dialog's choices there, and so does Jueony, 단에 맞춤 filling the column.
+    #[test]
+    fn table_creation_with_layout_is_made_in_columns() {
+        for kind in [0u8, 2] {
+            let mut editor = crate::open();
+            let blank = editor.create_document().unwrap();
+            let first = Paragraph { section: 0, index: 0 };
+            let at = TextPosition { paragraph: first, byte: 0 };
+            assert_eq!(editor.table_column_width_at(blank, first), Ok(PageLength(42_520)));
+            let two = editor.set_section_columns(blank, 0, 2, PageLength(2268)).unwrap();
+            let columns = if kind == 0 { two } else { editor.set_section_column_kind(two, 0, kind).unwrap() };
+            let column = editor.table_column_width_at(columns, first).unwrap();
+            assert_eq!(column, PageLength((42_520 - 2268) / 2), "kind {kind}");
+            let placement = crate::TablePlacement { treat_as_char: true, ..crate::TablePlacement::default() };
+            assert_eq!(editor.insert_table_with_layout(columns, at, 2, 2, column, Some(PageLength(4_000)), placement).err(),
+                Some(DocumentError::InvalidTableWidth), "kind {kind}");
+            let created = editor.insert_table_with_layout(
+                columns, at, 3, 2, PageLength(column.0 - 566), Some(PageLength(6_000)), placement,
+            ).unwrap_or_else(|error| panic!("kind {kind}: {error:?}"));
+            assert_eq!(created.width, PageLength(column.0 - 566), "kind {kind}");
+            let page = &editor.page_layout(created.version, 0..1).unwrap().pages[0];
+            let cells: Vec<_> = page.table_cells.iter().filter(|cell| cell.table == created.table).collect();
+            assert_eq!(cells.len(), 6, "kind {kind}");
+            assert!(cells.iter().all(|cell| (cell.bounds.height - 2_000.0 / 75.0).abs() < 0.1), "kind {kind}");
+        }
     }
 
     /// 표 만들기 taller than a page: Hangul 2024 makes it at once over pages (a 90-row table filled

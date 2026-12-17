@@ -49,14 +49,16 @@ impl EngineDocument {
         let document = self.core.document();
         let section = &document.sections[section_index];
         let settings = self.section_page_setup(section_index).map_err(|_| UnsupportedContent)?;
-        if !super::page_setup::valid_geometry(settings) || section.section_def.text_direction != 0
-            || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
-                matches!(control, Control::ColumnDef(columns) if columns.column_count > 1)
-            })
-        {
+        if !super::page_setup::valid_geometry(settings) || section.section_def.text_direction != 0 {
             return Err(UnsupportedContent.into());
         }
-        let available = PageAreas::from_page_def(&section.section_def.page_def).body_area.width() as u32;
+        // 여러 단 구역에서도 한글 2024 는 표 만들기 창의 너비·높이·글자처럼 취급을 받는다(12-17).
+        // 표는 단 안에 놓이므로 너비는 문단이 든 단 정의의 단 너비 안이어야 한다.
+        let columned = multi_column_section(section);
+        let available = match self.column_widths_at(at.paragraph)? {
+            Some(widths) => widths.iter().copied().max().unwrap_or(0),
+            None => PageAreas::from_page_def(&section.section_def.page_def).body_area.width() as u32,
+        };
         let lengths = distribute_width(width.0, columns, available).ok_or(InvalidWidth)?;
         let mut expected = copy_section_model(section);
         if !raw_section_can_rebuild(section, &expected) {
@@ -114,12 +116,15 @@ impl EngineDocument {
                 return Err(EditFailed);
             }
             if !fits_body(core, address, rows, &lengths, width)? {
-                if !fits_body_over_pages(core, address, rows, &lengths, width)? {
+                if !fits_body_over_pages(core, address, rows, &lengths, width, columned)? {
                     would_change_layout = true;
                     return Err(EditFailed);
                 }
-                // Hangul saves a table over pages as tall as its rows on the first page.
-                super::text_to_table::fit_split_table_height(core, address)?;
+                // Hangul saves a table over pages as tall as its rows on the first page. A table
+                // split over columns keeps the whole height, as 표 만들기 there always has.
+                if !columned {
+                    super::text_to_table::fit_split_table_height(core, address)?;
+                }
             }
             Ok(AppliedTableCreation { table: address, rows, columns, width })
         }).map_err(|error| match error {
@@ -127,6 +132,30 @@ impl EngineDocument {
             _ if would_change_layout => WouldChangeLayout,
             error => error.into(),
         })
+    }
+
+    /// The widths of the columns a body paragraph lies in, in HWPUNIT, under its section's last
+    /// column definition at or before it; `None` in one column.
+    fn column_widths_at(&self, at: crate::BodyParagraph) -> Result<Option<Vec<u32>>, EditDocumentError> {
+        let section = self.core.document().sections.get(at.section).ok_or(EditDocumentError::ParagraphNotFound)?;
+        match super::multi_column_break::governing_columns(section, at.paragraph) {
+            Some(definition) if definition.column_count > 1 => self.column_widths_under(at.section, definition)
+                .map(|widths| Some(widths.into_iter().map(|(width, _)| width.0).collect()))
+                .map_err(|_| EditDocumentError::UnsupportedContent),
+            _ => Ok(None),
+        }
+    }
+
+    /// 표 만들기's 단에 맞춤 width at a body paragraph before the table's 1 mm outer margins: the
+    /// narrowest column the paragraph's columns have, or the body width in one column.
+    pub(crate) fn table_column_width_at(&self, at: crate::BodyParagraph) -> Result<PageLength, EditDocumentError> {
+        let section = self.core.document().sections.get(at.section).ok_or(EditDocumentError::ParagraphNotFound)?;
+        if at.paragraph >= section.paragraphs.len() {
+            return Err(EditDocumentError::ParagraphNotFound);
+        }
+        let body = PageAreas::from_page_def(&section.section_def.page_def).body_area.width() as u32;
+        let width = self.column_widths_at(at)?.and_then(|widths| widths.into_iter().min()).unwrap_or(body);
+        Ok(PageLength(width))
     }
 
     /// Creates a table as [`Self::insert_table_with_width`] does, then applies 표 만들기's 높이 and
@@ -234,6 +263,12 @@ fn placed_as(common: &CommonObjAttr, [wrap, across, down]: [u8; 3]) -> bool {
         (0, VertRelTo::Para, VertAlign::Top) | (1, VertRelTo::Page, VertAlign::Center) | (2, VertRelTo::Page, VertAlign::Bottom)
     );
     wrap_matches && across_matches && down_matches && !common.treat_as_char
+}
+
+/// Whether any of a section's column definitions has two or more columns.
+fn multi_column_section(section: &Section) -> bool {
+    section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
+        .any(|control| matches!(control, Control::ColumnDef(columns) if columns.column_count > 1))
 }
 
 fn distribute_width(width: u32, columns: u16, available: u32) -> Option<Vec<u32>> {
@@ -488,9 +523,10 @@ fn table_pages(core: &DocumentCore, address: TableAddress) -> Result<u32, EditDo
 /// (12-13, a 90-row table after five lines filled two pages as soon as it was made). The new
 /// table splits at the page edge like Hangul's (patch `-ug`), so it is made when every page's
 /// part lies inside the body, with the table's and each cell's width as requested, and every
-/// cell is drawn on some page.
+/// cell is drawn on some page. In a section with columns (`columned`) the table may go on in the
+/// next column, so a page may hold several parts.
 fn fits_body_over_pages(
-    core: &DocumentCore, address: TableAddress, rows: u16, lengths: &[u32], width: PageLength,
+    core: &DocumentCore, address: TableAddress, rows: u16, lengths: &[u32], width: PageLength, columned: bool,
 ) -> Result<bool, EditDocumentError> {
     use super::{intersect_rects, page_rect};
     use ::rhwp::renderer::render_tree::RenderNode;
@@ -536,27 +572,28 @@ fn fits_body_over_pages(
         let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
         let mut found = Vec::new();
         parts(&tree.root, address, page_rect(tree.root.bbox), &mut found);
-        let (node, clip) = match found.as_slice() {
-            [] => continue,
-            [part] => *part,
-            _ => return Ok(false),
-        };
-        pages += 1;
-        if !close(node.bbox.width, width.0) || !inside(page_rect(node.bbox), clip) {
+        if found.len() > 1 && !columned {
             return Ok(false);
         }
-        for child in &node.children {
-            let RenderNodeType::TableCell(cell) = &child.node_type else { continue };
-            let slot = usize::from(cell.row) * columns + usize::from(cell.col);
-            if !child.visible || child.editor_only || (cell.row_span, cell.col_span) != (1, 1)
-                || usize::from(cell.col) >= columns || slot >= drawn.len()
-                || !close(child.bbox.width, lengths[usize::from(cell.col)]) || !inside(page_rect(child.bbox), clip)
-            {
+        for &(node, clip) in &found {
+            pages += 1;
+            if !close(node.bbox.width, width.0) || !inside(page_rect(node.bbox), clip) {
                 return Ok(false);
             }
-            drawn[slot] = true;
+            for child in &node.children {
+                let RenderNodeType::TableCell(cell) = &child.node_type else { continue };
+                let slot = usize::from(cell.row) * columns + usize::from(cell.col);
+                if !child.visible || child.editor_only || (cell.row_span, cell.col_span) != (1, 1)
+                    || usize::from(cell.col) >= columns || slot >= drawn.len()
+                    || !close(child.bbox.width, lengths[usize::from(cell.col)]) || !inside(page_rect(child.bbox), clip)
+                {
+                    return Ok(false);
+                }
+                drawn[slot] = true;
+            }
         }
     }
+    // `pages` counts the parts drawn.
     Ok(pages > 1 && drawn.iter().all(|&cell| cell))
 }
 
@@ -2128,6 +2165,49 @@ mod tests {
         assert_eq!(receipt.rows, 3);
         for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
             check(&open_document(&bytes).unwrap(), &format!("{format:?}"));
+        }
+    }
+
+    /// 표 만들기 with 너비·높이·글자처럼 취급 in a section of columns (newspaper and parallel),
+    /// which Hangul 2024 takes: the table is made in the column, as wide as asked up to the column,
+    /// and a long table goes on over columns and pages.
+    #[test]
+    fn creation_layout_is_made_in_columns() {
+        for kind in [0u8, 2] {
+            let mut document = in_columns(new_document(NewDocument::default()).unwrap(), 2);
+            if kind != 0 { assert_eq!(document.set_section_column_kind(0, kind), Ok(true)); }
+            let column = document.table_column_width_at(FIRST).unwrap();
+            assert_eq!(column, PageLength((42_520 - 2268) / 2), "kind {kind}");
+            let at = TextPosition { paragraph: FIRST, byte: 0 };
+            let wide = crate::TableCreationLayout { height: Some(PageLength(4_000)), ..crate::TableCreationLayout::default() };
+            assert_eq!(document.insert_table_with_layout(at, 2, 2, PageLength(column.0), wide), Err(TableCreationError::InvalidWidth));
+            let fitted = PageLength(column.0 - 566);
+            let layout = crate::TableCreationLayout { height: Some(PageLength(3 * 2_000)), treat_as_char: true, position: None, text_flow: None };
+            let receipt = document.insert_table_with_layout(at, 3, 2, fitted, layout)
+                .unwrap_or_else(|error| panic!("kind {kind}: {error:?}"));
+            assert_eq!(receipt.width, fitted);
+            let check = |document: &Document, label: &str| {
+                let table = body_table(&document.inner.core, receipt.table).unwrap();
+                assert!(table.common.treat_as_char, "{label}");
+                assert!(table.cells.iter().all(|cell| cell.height == 2_000), "{label}");
+                assert_eq!(table.common.width, fitted.0, "{label}");
+            };
+            check(&document, &format!("kind {kind}"));
+            for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
+                check(&open_document(&bytes).unwrap(), &format!("kind {kind} {format:?}"));
+            }
+
+            // A long table with only 높이 goes on in the next column (newspaper) or the same column
+            // of the next page (parallel), and every row is drawn.
+            let mut long = in_columns(new_document(NewDocument::default()).unwrap(), 2);
+            if kind != 0 { assert_eq!(long.set_section_column_kind(0, kind), Ok(true)); }
+            let tall = crate::TableCreationLayout { height: Some(PageLength(60 * 1_500)), ..crate::TableCreationLayout::default() };
+            let made = long.insert_table_with_layout(at, 60, 2, PageLength(12_000), tall)
+                .unwrap_or_else(|error| panic!("kind {kind} long: {error:?}"));
+            assert!(table_pages(&long.inner.core, made.table).unwrap() >= u32::from(kind == 2) + 1, "kind {kind}");
+            let table = body_table(&long.inner.core, made.table).unwrap();
+            assert!(table.cells.iter().all(|cell| cell.height == 1_500), "kind {kind} long");
+            assert_eq!(table.page_break, ::rhwp::model::table::TablePageBreak::RowBreak, "kind {kind} long");
         }
     }
 

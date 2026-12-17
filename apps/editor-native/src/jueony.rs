@@ -1118,6 +1118,12 @@ impl Jueony {
         self.host.region_columns_at(version, at)
     }
 
+    /// The column width 표 만들기's 단에 맞춤 fills at a body paragraph (HWPUNIT, before the table's
+    /// outer margins): the narrowest column of its columns, or the body width in one column.
+    pub fn table_column_width_at(&self, version: DocumentVersion, at: Paragraph) -> Result<PageLength, DocumentError> {
+        self.host.table_column_width_at(version, at)
+    }
+
     pub fn can_insert_multi_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.host.can_insert_multi_column_break(version, at)
     }

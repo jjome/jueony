@@ -1,0 +1,80 @@
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -5625,8 +5625,64 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+     // 직전 문단이 이번 편집의 변조 대상이었는가 + 직전 문단에 적용된 delta.
+     let mut prev_modified = false;
+     let mut prev_delta: i32 = 0;
++    // [Jueony] 평행 다단: 한글 2024 는 단(행)마다 줄 위치를 0 부터 다시 센다(12-17, 평행 두 단
++    // 문서의 저장 줄 위치: 오른쪽 단 첫 줄과 새 행 첫 줄이 0). 단 나누기 문단을 0 에서 다시
++    // 시작하지 않으면 오른쪽 단의 줄 위치가 왼쪽 단 높이만큼 앞서, 단 끝에서 나눌 표가 통째로
++    // 다음 쪽으로 갔다.
++    // 새 행을 여는 마지막 단의 단 나누기는 전처럼 이어 센다(행 아래 끝은 흐름 높이가 정한다).
++    // 존의 단 수(평행 다단이 아니면 0)와 그 존에서 지난 단 나누기 수로 다음 단인지 가린다.
++    let parallel_columns = |paragraph: &Paragraph| {
++        paragraph.controls.iter().rev().find_map(|control| match control {
++            Control::ColumnDef(columns) => Some(
++                if columns.column_type == crate::model::page::ColumnType::Parallel {
++                    columns.column_count
++                } else {
++                    0
++                },
++            ),
++            _ => None,
++        })
++    };
++    // 앞 단이 쪽을 넘어(쪽보다 큰 글자처럼 취급 표 등) 줄 위치가 본문 높이를 넘었으면 전처럼
++    // 이어 센다: 그 흐름은 이어 센 줄 위치로 맞춰져 있다.
++    let body_height_hu = paragraphs
++        .first()
++        .and_then(|first| {
++            first.controls.iter().find_map(|control| match control {
++                Control::SectionDef(definition) => Some(definition),
++                _ => None,
++            })
++        })
++        .map(|definition| {
++            crate::model::page::PageAreas::from_page_def(&definition.page_def)
++                .body_area
++                .height()
++        });
++    let zone_start = paragraphs[..start_para]
++        .iter()
++        .rposition(|paragraph| parallel_columns(paragraph).is_some());
++    let mut parallel_count: u16 = zone_start
++        .and_then(|start| parallel_columns(&paragraphs[start]))
++        .unwrap_or(0);
++    let mut parallel_breaks: u32 = zone_start.map_or(0, |start| {
++        paragraphs[start + 1..start_para]
++            .iter()
++            .filter(|paragraph| paragraph.column_type == ColumnBreakType::Column)
++            .count() as u32
++    });
+ 
+     for pi in start_para..paragraphs.len() {
++        if let Some(count) = parallel_columns(&paragraphs[pi]) {
++            parallel_count = count;
++            parallel_breaks = 0;
++        } else if paragraphs[pi].column_type == ColumnBreakType::Column {
++            parallel_breaks += 1;
++        }
++        let parallel_column_start = parallel_count > 1
++            && pi > 0
++            && paragraphs[pi].column_type == ColumnBreakType::Column
++            && parallel_breaks % u32::from(parallel_count) != 0
++            && body_height_hu.is_some_and(|body| next_vpos <= body);
+         if paragraphs[pi].line_segs.is_empty() {
+             continue;
+         }
+@@ -5654,7 +5710,10 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+             && !is_ignored(pi)
+             && prev_stored_bound.is_some_and(|bound| current_start < bound);
+ 
+-        let delta = if is_reset {
++        let delta = if parallel_column_start {
++            // [Jueony] 평행 다단의 단 나누기 — 줄 위치 0 에서 다시 센다.
++            -current_start
++        } else if is_reset {
+             // 단/쪽 리셋 경계 — 저장 좌표 유지.
+             0
+         } else if para_modified || prev_modified {

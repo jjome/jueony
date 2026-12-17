@@ -284,7 +284,8 @@ impl WindowState {
         let targets = self.preview.borrow().reference_targets();
         self.file_prompt.set(true);
         let load = |path: &std::path::Path| self.reference_targets_in_file(path);
-        let chosen = crate::cross_reference_dialog::choose_reference(hwnd, targets, &load);
+        let folder = self.preview.borrow().file_path().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
+        let chosen = crate::cross_reference_dialog::choose_reference(hwnd, targets, folder.as_deref(), &load);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(reference) = chosen else { return };
@@ -1158,10 +1159,14 @@ impl WindowState {
                 let existing = self.preview.borrow().mail_merge_fields();
                 crate::mail_merge_dialog::edit_field_name(hwnd, existing, name).map(|name| Data::MailMerge { name: name.trim().to_owned() })
             }
-            Data::CrossReference { kind, content, target, link, .. } => {
+            Data::CrossReference { kind, content, target, link, open, .. } => {
                 let targets = self.preview.borrow().reference_targets();
-                crate::cross_reference_dialog::edit_reference(hwnd, targets, *kind, *content, target, *link, &|path| self.reference_targets_in_file(path))
-                    .map(|edit| Data::CrossReference { kind: edit.kind, content: edit.content, target: edit.target, shown: edit.shown, link: edit.link })
+                // A path from the document's folder is read from there, here and when it is set.
+                self.preview.borrow().sync_reference_folder();
+                let folder = self.preview.borrow().file_path().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
+                crate::cross_reference_dialog::edit_reference(
+                    hwnd, targets, *kind, *content, target, *link, *open, folder.as_deref(), &|path| self.reference_targets_in_file(path),
+                ).map(|edit| Data::CrossReference { kind: edit.kind, content: edit.content, target: edit.target, shown: edit.shown, link: edit.link, open: edit.open })
             }
             // 책갈피 이름 바꾸기 (Hangul 2024, 12-15), for a 책갈피 and a 블록 책갈피 alike.
             Data::Bookmark { name, others } => crate::bookmark_dialog::rename(hwnd, name, others.clone())

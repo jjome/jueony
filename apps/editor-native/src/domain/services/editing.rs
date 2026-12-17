@@ -1168,12 +1168,12 @@ impl<E: DocumentEngine> Editing<E> {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_cross_reference(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool, open: u8,
     ) -> Result<EditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, caret) = self.record_change(document, |engine, document| engine.insert_cross_reference(document, at, kind, content, target, shown, link))?;
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_cross_reference(document, at, kind, content, target, shown, link, open))?;
         Ok(EditReceipt { version, caret })
     }
 
@@ -1182,12 +1182,12 @@ impl<E: DocumentEngine> Editing<E> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_story_cross_reference(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8,
-        content: u8, target: &str, shown: &str, link: bool,
+        content: u8, target: &str, shown: &str, link: bool, open: u8,
     ) -> Result<(DocumentVersion, usize), DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_change(document, |engine, document| engine.insert_story_cross_reference(document, paragraph, byte, kind, content, target, shown, link))
+        self.record_change(document, |engine, document| engine.insert_story_cross_reference(document, paragraph, byte, kind, content, target, shown, link, open))
     }
 
     /// 한글 2024 (12-16): saving and printing make every 상호 참조 show what its target is now.

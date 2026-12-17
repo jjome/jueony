@@ -324,7 +324,7 @@ mod tests {
         document.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "가나").unwrap();
         let ka = "가".len();
         let target = document.cross_reference_targets().into_iter().find(|item| item.kind == 0).expect("the table").target;
-        assert_eq!(document.insert_story_cross_reference(StoryParagraph::Cell(cell), ka, 0, 1, &target, "12", false), Ok(ka + 2));
+        assert_eq!(document.insert_story_cross_reference(StoryParagraph::Cell(cell), ka, 0, 1, &target, "12", false, 0), Ok(ka + 2));
         assert_eq!(document.cell_paragraph_text(cell), Ok("가12나"));
         assert_eq!(document.cell_fields(cell).unwrap().len(), 1);
         for byte in [0, ka, ka + 2, ka + 2 + ka] {

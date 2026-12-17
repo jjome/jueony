@@ -779,7 +779,7 @@ fn cross_reference_dialog_lists_targets_in_its_tree_and_modify_changes_the_refer
         let target = modify_target_at(state, last, LAST.len()).expect("the 상호 참조 at the caret");
         assert_eq!(target.kind, ModifyKind::CrossReference);
         assert_eq!(state.preview.borrow().modify_data(target),
-            Some(ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into(), link: false }));
+            Some(ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into(), link: false, open: 0 }));
         let notes: Rc<RefCell<Vec<String>>> = Rc::default();
         let log = notes.clone();
         drive(hwnd, vec![dialog("상호 참조 고치기", move |dialog| {

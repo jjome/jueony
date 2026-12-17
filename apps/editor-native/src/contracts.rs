@@ -1553,7 +1553,7 @@ pub(crate) trait DocumentEngine {
     /// with 하이퍼링크로 연결 when `link`; returns the caret after it.
     #[allow(clippy::too_many_arguments)]
     fn insert_cross_reference(
-        &self, _document: &mut Self::Document, _at: TextPosition, _kind: u8, _content: u8, _target: &str, _shown: &str, _link: bool,
+        &self, _document: &mut Self::Document, _at: TextPosition, _kind: u8, _content: u8, _target: &str, _shown: &str, _link: bool, _open: u8,
     ) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -1562,10 +1562,13 @@ pub(crate) trait DocumentEngine {
     #[allow(clippy::too_many_arguments)]
     fn insert_story_cross_reference(
         &self, _document: &mut Self::Document, _paragraph: crate::StoryParagraph, _byte: usize, _kind: u8, _content: u8, _target: &str,
-        _shown: &str, _link: bool,
+        _shown: &str, _link: bool, _open: u8,
     ) -> Result<usize, DocumentError> {
         Err(DocumentError::Unsupported)
     }
+
+    /// The folder of the document's file: a 상호 참조 path starting with `.` is read from there.
+    fn set_reference_folder(&self, _document: &Self::Document, _folder: Option<&std::path::Path>) {}
 
     /// Ctrl+클릭 at page point (`x`, `y`): the 하이퍼링크로 연결 상호 참조 there (where it starts)
     /// and where its target stands: here, gone, or in the other document it names.

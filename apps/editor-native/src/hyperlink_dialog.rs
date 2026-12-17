@@ -501,7 +501,7 @@ pub(crate) fn resolved_path(text: &str, folder: Option<&Path>) -> Option<PathBuf
 
 /// 절대 경로↔상대 경로: an absolute path becomes relative to this document's folder the way Hangul
 /// 2024 writes it (`.\sub\a.hwp`, 12-15), and a relative one absolute.
-fn switched_path(text: &str, folder: Option<&Path>) -> Result<String, &'static str> {
+pub(crate) fn switched_path(text: &str, folder: Option<&Path>) -> Result<String, &'static str> {
     let Some(folder) = folder else { return Err("현재 문서를 저장한 뒤에 상대 경로를 쓸 수 있습니다.") };
     let path = Path::new(text.trim());
     if !path.is_absolute() {

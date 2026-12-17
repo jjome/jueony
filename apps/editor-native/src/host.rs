@@ -1901,18 +1901,18 @@ impl Host {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_cross_reference(
-        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool,
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool, open: u8,
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_cross_reference(doc, version, at, kind, content, target, shown, link)
+        self.editing.insert_cross_reference(doc, version, at, kind, content, target, shown, link, open)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn insert_story_cross_reference(
-        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool,
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool, open: u8,
     ) -> Result<(DocumentVersion, usize), DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_story_cross_reference(doc, version, paragraph, byte, kind, content, target, shown, link)
+        self.editing.insert_story_cross_reference(doc, version, paragraph, byte, kind, content, target, shown, link, open)
     }
 
     pub(crate) fn contents_mark_at(&self, version: DocumentVersion, at: TextPosition) -> Result<Option<bool>, DocumentError> {
@@ -1942,6 +1942,11 @@ impl Host {
 
     pub(crate) fn link_place_position(&self, version: DocumentVersion, target_type: u32, mark: &str) -> Result<Option<TextPosition>, DocumentError> {
         self.engine().link_place_position(self.current_document(version)?.engine_document(), target_type, mark)
+    }
+
+    pub(crate) fn set_reference_folder(&self, version: DocumentVersion, folder: Option<&std::path::Path>) -> Result<(), DocumentError> {
+        self.engine().set_reference_folder(self.current_document(version)?.engine_document(), folder);
+        Ok(())
     }
 
     pub(crate) fn linked_cross_reference_at_point(

@@ -25,7 +25,7 @@ pub(crate) enum ReferenceLead {
     Gone,
     /// A target in the document at `path`, where it stands there (None when the file or the
     /// target is not there).
-    OtherDocument { path: PathBuf, at: Option<jueony_editor_native::StoryPosition> },
+    OtherDocument { path: PathBuf, at: Option<jueony_editor_native::StoryPosition>, open: u8 },
 }
 
 /// 문단 띠's height in HWPUNIT (1.06 mm), as Hangul 2024 makes it.
@@ -244,11 +244,19 @@ impl Preview {
         all
     }
 
+    /// Tells the document the folder of its file, which a 상호 참조 path starting with `.`
+    /// (`.\sub\other.hwpx`) is read from, as Hangul 2024 read it (12-18). A document without a
+    /// file has none, and such a reference shows `?`.
+    pub(crate) fn sync_reference_folder(&self) {
+        let _ = self.editor.set_reference_folder(self.version, self.file_path().and_then(Path::parent));
+    }
+
     /// Makes every 상호 참조 show what its target is now, as Hangul 2024 does when it saves or
     /// prints (12-16), as one undo step; the caret stays with its text, in the body or in a
     /// table cell. False when none changed, or while a selection or another story holds the
     /// caret (they wait for the next time).
     pub(crate) fn refresh_cross_references(&mut self) -> bool {
+        self.sync_reference_folder();
         if let Some(cell) = self.cell_focus.filter(|focus| focus.anchor.is_none()) {
             if self.active_cell_view().is_some() || self.merged_cell.is_some() {
                 return false;
@@ -279,7 +287,8 @@ impl Preview {
     /// 상호 참조's 넣기 at the caret, which then follows the reference's text.
     pub(crate) fn insert_cross_reference(&mut self, reference: &crate::cross_reference_dialog::Reference) -> Result<(), DocumentError> {
         use jueony_editor_native::StoryParagraph;
-        let crate::cross_reference_dialog::Reference { kind, content, ref target, ref shown, link } = *reference;
+        let crate::cross_reference_dialog::Reference { kind, content, ref target, ref shown, link, open } = *reference;
+        self.sync_reference_folder();
         // In a table cell it goes in at the cell's caret, with nothing selected.
         if let Some(cell) = self.cell_focus {
             if self.active_cell_view().is_some() || self.merged_cell.is_some() || !self.active_selection().is_ok_and(|range| range.is_none()) {
@@ -287,7 +296,7 @@ impl Preview {
             }
             let at = CellTextPosition { byte: self.active_byte(), ..cell.caret };
             let (version, byte) = self.editor.insert_story_cross_reference(
-                self.version, StoryParagraph::Cell(at.paragraph), at.byte, kind, content, target, shown, link,
+                self.version, StoryParagraph::Cell(at.paragraph), at.byte, kind, content, target, shown, link, open,
             )?;
             self.cancel_pending_input();
             self.publish_cell_caret(version, CellTextPosition { byte, ..at });
@@ -300,7 +309,7 @@ impl Preview {
             let at = self.draft_text_box_range(&capture).filter(|(anchor, focus)| anchor == focus && capture.paragraph == 0)
                 .map_or(capture.original.len(), |(_, focus)| focus);
             let story = StoryParagraph::TextBox { owner, paragraph: capture.paragraph };
-            let (version, byte) = self.editor.insert_story_cross_reference(capture.version, story, at, kind, content, target, shown, link)?;
+            let (version, byte) = self.editor.insert_story_cross_reference(capture.version, story, at, kind, content, target, shown, link, open)?;
             self.cancel_pending_input();
             self.refresh_story_page(version);
             self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == owner))
@@ -314,7 +323,7 @@ impl Preview {
             return Err(DocumentError::Unsupported);
         }
         let receipt = self.editor.insert_cross_reference(
-            self.version, self.caret, reference.kind, reference.content, &reference.target, &reference.shown, reference.link,
+            self.version, self.caret, reference.kind, reference.content, &reference.target, &reference.shown, reference.link, reference.open,
         )?;
         self.cancel_pending_input();
         self.apply_edit(Ok(receipt));
@@ -1255,6 +1264,7 @@ impl Preview {
     /// it keeps the look of the text around it (Hangul 2024's help).
     pub(crate) fn linked_cross_reference_from_at(&self, x: f64, y: f64) -> Option<(jueony_editor_native::StoryPosition, ReferenceLead)> {
         let page = self.page()?.index;
+        self.sync_reference_folder();
         let (start, place) = self.editor.linked_cross_reference_at_point(self.version, page, x, y).ok()??;
         let story = |at: TextPosition| jueony_editor_native::StoryPosition {
             paragraph: jueony_editor_native::DocumentSourceLocation::Body(at.paragraph), byte: at.byte,
@@ -1262,7 +1272,7 @@ impl Preview {
         let lead = match place {
             jueony_editor_native::ReferencePlace::Here(at) => ReferenceLead::Here(story(at)),
             jueony_editor_native::ReferencePlace::Gone => ReferenceLead::Gone,
-            jueony_editor_native::ReferencePlace::OtherDocument { path, at } => ReferenceLead::OtherDocument { path: PathBuf::from(path), at: at.map(story) },
+            jueony_editor_native::ReferencePlace::OtherDocument { path, at, open } => ReferenceLead::OtherDocument { path: PathBuf::from(path), at: at.map(story), open },
         };
         Some((story(start), lead))
     }
@@ -2421,7 +2431,7 @@ mod cross_reference_tests {
         assert!(targets.iter().flatten().all(|item| item.above && item.page == 1), "all on page 1, above the caret");
         // 넣기: the heading's 개요 번호.
         let heading = &targets[5][0];
-        let reference = crate::cross_reference_dialog::Reference { kind: 5, content: 1, target: heading.target.clone(), shown: heading.number.clone(), link: false };
+        let reference = crate::cross_reference_dialog::Reference { kind: 5, content: 1, target: heading.target.clone(), shown: heading.number.clone(), link: false, open: 0 };
         preview.insert_cross_reference(&reference).unwrap();
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단1."));
         assert_eq!(preview.caret, TextPosition { paragraph: last, byte: "끝 문단1.".len() });
@@ -2429,10 +2439,10 @@ mod cross_reference_tests {
         let found = preview.modify_target().unwrap();
         assert_eq!(found.kind, ModifyKind::CrossReference);
         assert_eq!(preview.modify_data(found),
-            Some(ModifyData::CrossReference { kind: 5, content: 1, target: heading.target.clone(), shown: "1.".into(), link: false }));
+            Some(ModifyData::CrossReference { kind: 5, content: 1, target: heading.target.clone(), shown: "1.".into(), link: false, open: 0 }));
         // 고치기: to the table's caption.
         let table = &targets[0][0];
-        let changed = ModifyData::CrossReference { kind: 0, content: 2, target: table.target.clone(), shown: table.text.clone(), link: false };
+        let changed = ModifyData::CrossReference { kind: 0, content: 2, target: table.target.clone(), shown: table.text.clone(), link: false, open: 0 };
         assert!(preview.set_modify_data(found, &changed).unwrap());
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단표 1 표글"));
         assert_eq!(preview.modify_data(found), Some(changed));
@@ -2466,7 +2476,7 @@ mod cross_reference_tests {
         let pages: Vec<Vec<u32>> = [1, 2, 4].iter().map(|kind| targets[*kind].iter().map(|item| item.page).collect()).collect();
         assert_eq!(pages, [[1, 1, 2], [1, 1, 2], [1, 1, 2]]);
         let heading = &targets[5][2];
-        let reference = crate::cross_reference_dialog::Reference { kind: 5, content: 1, target: heading.target.clone(), shown: heading.number.clone(), link: false };
+        let reference = crate::cross_reference_dialog::Reference { kind: 5, content: 1, target: heading.target.clone(), shown: heading.number.clone(), link: false, open: 0 };
         preview.insert_cross_reference(&reference).unwrap();
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단3."));
         preview.restore_history(false);
@@ -2489,7 +2499,7 @@ mod cross_reference_tests {
         let targets = preview.reference_targets();
         let table = targets[0].first().expect("the table is listed").clone();
         assert_eq!((table.label.as_str(), table.number.as_str()), ("표 1", "1"));
-        let reference = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target.clone(), shown: "1".into(), link: false };
+        let reference = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target.clone(), shown: "1".into(), link: false, open: 0 };
         preview.insert_cross_reference(&reference).unwrap();
         assert_eq!(preview.cell_focus.expect("the caret stays in the cell").caret, CellTextPosition { paragraph: cell, byte: "앞1".len() });
         // What it shows is what its target is: nothing to refresh.
@@ -2555,7 +2565,7 @@ mod cross_reference_tests {
         }
         let table = preview.reference_targets()[0][0].clone();
         preview.cell_focus = Some(CellFocus { caret: CellTextPosition { paragraph: cell, byte: "앞".len() }, anchor: None });
-        let stale = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target, shown: "99".into(), link: false };
+        let stale = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target, shown: "99".into(), link: false, open: 0 };
         preview.insert_cross_reference(&stale).unwrap();
         assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("앞99뒤"));
         for (caret, after) in [("앞99뒤".len(), "앞1뒤".len()), ("앞99".len(), "앞1".len()), (0, 0)] {
@@ -2586,14 +2596,14 @@ mod cross_reference_tests {
         let end = TextPosition { paragraph: last, byte: "끝 문단".len() };
         assert!(preview.place_body_caret(end));
         let mark = preview.reference_targets()[6][0].clone();
-        let reference = crate::cross_reference_dialog::Reference { kind: 6, content: 1, target: mark.target.clone(), shown: "갈피1".into(), link: true };
+        let reference = crate::cross_reference_dialog::Reference { kind: 6, content: 1, target: mark.target.clone(), shown: "갈피1".into(), link: true, open: 0 };
         preview.insert_cross_reference(&reference).unwrap();
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단갈피1"));
         assert!(preview.place_body_caret(end));
         let found = preview.modify_target().unwrap();
-        let linked = ModifyData::CrossReference { kind: 6, content: 1, target: mark.target.clone(), shown: "갈피1".into(), link: true };
+        let linked = ModifyData::CrossReference { kind: 6, content: 1, target: mark.target.clone(), shown: "갈피1".into(), link: true, open: 0 };
         assert_eq!(preview.modify_data(found), Some(linked.clone()));
-        let plain = ModifyData::CrossReference { kind: 6, content: 1, target: mark.target.clone(), shown: "갈피1".into(), link: false };
+        let plain = ModifyData::CrossReference { kind: 6, content: 1, target: mark.target.clone(), shown: "갈피1".into(), link: false, open: 0 };
         assert!(preview.set_modify_data(found, &plain).unwrap());
         preview.restore_history(false);
         assert_eq!(preview.modify_data(found).map(|data| matches!(data, ModifyData::CrossReference { link: true, .. })), Some(true));
@@ -2626,14 +2636,14 @@ mod cross_reference_tests {
         let second = targets[6].iter().find(|item| item.label == "갈피2").unwrap().clone();
         assert_eq!((second.page, second.above), (2, false));
         assert!(preview.reference_targets_in_file(&folder.join("없음.hwpx")).is_err());
-        let reference = crate::cross_reference_dialog::Reference { kind: 6, content: 0, target: second.target.clone(), shown: "2".into(), link: true };
+        let reference = crate::cross_reference_dialog::Reference { kind: 6, content: 0, target: second.target.clone(), shown: "2".into(), link: true, open: 0 };
         let rect = preview.editor.caret_rect(preview.version, end).unwrap();
         let put = preview.insert_cross_reference(&reference);
         assert_eq!(put, Ok(()));
         assert_eq!(preview.editor.paragraph(preview.version, first), Ok("앞 문단 2"));
         let y = rect.y + rect.height / 2.0;
         let lead = (0..60).find_map(|step| preview.linked_cross_reference_from_at(rect.x + f64::from(step), y)).map(|(_, lead)| lead);
-        assert!(matches!(&lead, Some(ReferenceLead::OtherDocument { path: led, at: Some(_) }) if *led == file), "{lead:?}");
+        assert!(matches!(&lead, Some(ReferenceLead::OtherDocument { path: led, at: Some(_), open: 0 }) if *led == file), "{lead:?}");
         assert!(!preview.refresh_cross_references(), "it shows what the file holds");
         std::fs::remove_file(&file).unwrap();
         assert!(preview.refresh_cross_references());
@@ -2642,6 +2652,39 @@ mod cross_reference_tests {
         preview.restore_history(false);
         assert_eq!(preview.editor.paragraph(preview.version, first), Ok("앞 문단 "));
         let _ = std::fs::remove_dir(&folder);
+    }
+
+    /// A reference naming the other document from this one's folder (`.\sub\other.hwpx`, as
+    /// Hangul 2024's 절대 경로↔상대 경로 writes it, 12-18) is read from the folder of the file the
+    /// document was opened from, keeps 새 창으로 and leads to the whole path.
+    #[test]
+    fn a_reference_from_the_document_s_folder_reads_there_and_keeps_how_it_opens() {
+        let folder = std::env::temp_dir().join(format!("jueony-app-relative-reference-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        let other = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-cross-reference-other.hwpx");
+        std::fs::write(folder.join("sub").join("other.hwpx"), other).unwrap();
+        let mut preview = Preview::new().unwrap();
+        for unit in "앞 문단 ".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        assert!(preview.committed_unit(13));
+        // Saved beside `sub`, the document has the folder such a path is read from.
+        preview.save_new_file(folder.join("main.hwpx")).unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let start = TextPosition { paragraph: first, byte: "앞 문단 ".len() };
+        assert!(preview.place_body_caret(start));
+        let reference = crate::cross_reference_dialog::Reference {
+            kind: 6, content: 0, target: ".\\sub\\other.hwpx?갈피2".into(), shown: "2".into(), link: true, open: 2,
+        };
+        let rect = preview.editor.caret_rect(preview.version, start).unwrap();
+        assert_eq!(preview.insert_cross_reference(&reference), Ok(()));
+        assert_eq!(preview.editor.paragraph(preview.version, first), Ok("앞 문단 2"));
+        assert!(!preview.refresh_cross_references(), "it shows the page the file in sub holds");
+        let y = rect.y + rect.height / 2.0;
+        let lead = (0..30).find_map(|step| preview.linked_cross_reference_from_at(rect.x + f64::from(step), y)).map(|(_, lead)| lead);
+        let whole = folder.join("sub").join("other.hwpx");
+        assert!(matches!(&lead, Some(ReferenceLead::OtherDocument { path, at: Some(_), open: 2 }) if *path == whole), "{lead:?}");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Ctrl+클릭 on a 하이퍼링크로 연결 reference finds where it starts and its target; on the
@@ -2661,7 +2704,7 @@ mod cross_reference_tests {
         let rect = preview.editor.caret_rect(preview.version, TextPosition { paragraph: first, byte: 0 }).unwrap();
         assert!(preview.place_body_caret(at));
         let table = preview.reference_targets()[0][0].clone();
-        let reference = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target, shown: "1".into(), link: true };
+        let reference = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target, shown: "1".into(), link: true, open: 0 };
         preview.insert_cross_reference(&reference).unwrap();
         assert_eq!(preview.editor.paragraph(preview.version, first), Ok("참조 1"));
         let story = |at: TextPosition| StoryPosition { paragraph: DocumentSourceLocation::Body(at.paragraph), byte: at.byte };

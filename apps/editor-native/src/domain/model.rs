@@ -256,8 +256,8 @@ pub enum ModifyData {
     DateText { text: String },
     /// 상호 참조 고치기: 참조 대상 종류 (0 표 … 5 개요, 6 책갈피), 참조 내용 (0 쪽 번호, 1 번호,
     /// 2 내용 — a 각주's 위/아래 —, 3 위/아래), the target (a 책갈피's name or `#` and an ID, as
-    /// [`CrossReferenceTarget::target`]) and the text shown, in Hangul's codes. `link`: 하이퍼링크로 연결.
-    CrossReference { kind: u8, content: u8, target: String, shown: String, link: bool },
+    /// [`CrossReferenceTarget::target`]) and the text shown, in Hangul's codes. `link`: 하이퍼링크로 연결; `open`: 연결 문서 열기 (0 현재 탭, 1 새 탭, 2 새 창).
+    CrossReference { kind: u8, content: u8, target: String, shown: String, link: bool, open: u8 },
     /// 책갈피 이름 바꾸기 (책갈피 or 블록 책갈피): the new name, and the document's other bookmark
     /// names, which it may not take (read only).
     Bookmark { name: String, others: Vec<String> },
@@ -272,7 +272,7 @@ pub enum ReferencePlace {
     Gone,
     /// A target in the document at `path`: where it stands there (None when the file or the
     /// target is not there).
-    OtherDocument { path: String, at: Option<TextPosition> },
+    OtherDocument { path: String, at: Option<TextPosition>, open: u8 },
 }
 
 /// One thing 상호 참조 can refer to, as Hangul 2024's 참조 대상 선택 lists it.

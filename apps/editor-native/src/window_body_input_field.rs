@@ -1215,6 +1215,28 @@ impl WindowState {
         })
     }
 
+    /// Backspace or Delete with the caret of a chosen text box (F2) right at a 숨은 설명: Hangul 2024
+    /// asks before taking one (12-17 in cells; 12-18 a comment in a text box keeps the caret in
+    /// the box right after it), and Jueony's caret has one place for both sides, so both keys ask
+    /// as in a cell. Yes takes it away with what it holds as one undo step and the caret stays.
+    /// True when a comment was there.
+    pub(super) fn confirm_text_box_comment_delete(&self, hwnd: HWND, owner: jueony_editor_native::BodyObjectAddress, acp: u32) -> bool {
+        let comment = self.preview.try_borrow().ok().and_then(|preview| preview.text_box_comment_at(owner, acp));
+        let Some(comment) = comment else { return false };
+        self.file_prompt.set(true);
+        let yes = ask_delete(hwnd, &marked_control_question(jueony_editor_native::ModifyKind::HiddenComment));
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if yes {
+            self.clear_rectangle_caret();
+            self.delete_hidden_comment(hwnd, &comment);
+            if let Some(target) = self.rectangle_caret_target(hwnd).filter(|target| target.owner == owner) {
+                self.enter_rectangle_caret(hwnd, target, acp);
+            }
+        }
+        true
+    }
+
     /// Hangul asks before Backspace right after or Delete right before a 덧말, and before Delete
     /// right before a 차례 표식 inside a paragraph (12-14: "[덧말] 을 지울까요?" and
     /// "[제목 차례] 를 지울까요?", 지움/취소). True when the key was taken here.

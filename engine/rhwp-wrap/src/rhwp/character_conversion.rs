@@ -425,6 +425,18 @@ fn control_bytes(paragraph: &Paragraph) -> Vec<usize> {
     }).collect()
 }
 
+/// Where a run of Hanja ends for 漢字(한글): before each control and at each field's end. Hangul
+/// 2024 (12-18) gave 大韓[民國]人 with the 누름틀 as 大韓(대한)[民國(민국)]人(인): the 누름틀's end
+/// cuts the word as its start does.
+fn conversion_breaks(paragraph: &Paragraph) -> Vec<usize> {
+    let mut breaks = control_bytes(paragraph);
+    let starts: Vec<usize> = paragraph.text.char_indices().map(|(byte, _)| byte).chain(std::iter::once(paragraph.text.len())).collect();
+    for range in &paragraph.field_ranges {
+        breaks.push(starts.get(range.end_char_idx).copied().unwrap_or(paragraph.text.len()));
+    }
+    breaks
+}
+
 /// The cells of `table` an F5 block between two (row, column) corners touches, merged ones
 /// included.
 fn block_cells(table: &Table, first: (u16, u16), last: (u16, u16)) -> Result<Vec<usize>, EditDocumentError> {
@@ -531,7 +543,7 @@ impl EngineDocument {
         let (_, places) = self.scope_places(scope, true)?;
         places.into_iter().map(|(place, bytes)| {
             let paragraph = place_paragraph(&self.core, &place).ok_or(EditDocumentError::ParagraphNotFound)?;
-            Ok(crate::ConversionParagraph { text: paragraph.text.clone(), breaks: control_bytes(paragraph), place, bytes })
+            Ok(crate::ConversionParagraph { text: paragraph.text.clone(), breaks: conversion_breaks(paragraph), place, bytes })
         }).collect()
     }
 
@@ -1259,6 +1271,37 @@ mod tests {
         // 글자 바꾸기 crosses the break the same way.
         document.apply(DocumentEdit::ConvertCharacters { start: TextPosition { paragraph: first, byte: 0 }, end: scope_end(&scope), conversion: CharacterConversion::Case(0) }).unwrap();
         assert_eq!((document.paragraph_text(first).unwrap(), document.paragraph_text(second).unwrap()), ("리한 AB", "노국 CD"));
+    }
+
+    /// Hangul 2024 (12-18) gave 앞 大韓[民國]人 뒤, with 民國 in a 누름틀, as
+    /// 앞 大韓(대한)[民國(민국)]人(인) 뒤 in 漢字(한글): the 누름틀's end cuts the Hanja word as its
+    /// start does. The listed paragraph breaks at both ends, and brackets put there land where
+    /// Hangul's did, the middle one inside the 누름틀.
+    #[test]
+    fn a_field_end_breaks_a_hanja_word_like_hangul() {
+        const FIELD_SOURCE: &[u8] = include_bytes!("../../../../apps/editor-native/tests/fixtures/hanja-hangul-field-end-source.hwpx");
+        const FIELD_HANGUL: &[u8] = include_bytes!("../../../../apps/editor-native/tests/fixtures/hanja-hangul-field-end-hangul.hwpx");
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        let state = |document: &crate::Document| {
+            let paragraph = body_paragraph(&document.inner.core, first).unwrap();
+            let fields: Vec<(usize, usize)> = paragraph.field_ranges.iter().map(|field| (field.start_char_idx, field.end_char_idx)).collect();
+            (paragraph.text.clone(), fields)
+        };
+        let mut document = open_document(FIELD_SOURCE).unwrap();
+        let text = document.paragraph_text(first).unwrap();
+        assert_eq!(text, "앞 大韓民國人 뒤");
+        let scope = crate::ConversionScope::Body {
+            start: TextPosition { paragraph: first, byte: 0 }, end: TextPosition { paragraph: first, byte: text.len() },
+        };
+        let listed = document.conversion_paragraphs(&scope).unwrap();
+        let (start, end) = (text.find('民').unwrap(), text.find('人').unwrap());
+        assert!(listed.iter().all(|paragraph| paragraph.breaks.contains(&start) && paragraph.breaks.contains(&end)), "{listed:?}");
+        let place = crate::ConversionPlace::Body(first);
+        let bracket = |at: usize, text: &str| crate::StoryCharacterReplacement { place: place.clone(), bytes: at..at, text: text.into() };
+        let replacements = [bracket(start, "(대한)"), bracket(end, "(민국)"), bracket(text.find(" 뒤").unwrap(), "(인)")];
+        assert!(document.apply(DocumentEdit::ReplaceStoryCharacters { replacements: &replacements }).unwrap().changed);
+        assert_eq!(state(&document), state(&open_document(FIELD_HANGUL).unwrap()));
+        assert_eq!(document.paragraph_text(first).unwrap(), "앞 大韓(대한)民國(민국)人(인) 뒤");
     }
 
     /// Hangul 2024 converts a block across the paragraphs of one cell (12-14) in one undo step

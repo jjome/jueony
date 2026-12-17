@@ -277,6 +277,14 @@ mod tests {
             assert_eq!(reopened.editor.document_last_saved_by(reopened.version).unwrap(), "시험 사용자", "{extension}");
             assert_eq!(reopened.document_summary().unwrap().0[0], "요약 첫 문단 글", "{extension}");
         }
+        // Hangul 2024 names itself in HWPX version.xml on saving (12-18); Jueony names itself,
+        // keeping the OWPML version Hangul lays the file out by.
+        let file = std::fs::File::open(scratch.path().join("summary.hwpx")).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let mut version = String::new();
+        std::io::Read::read_to_string(&mut archive.by_name("version.xml").unwrap(), &mut version).unwrap();
+        assert!(version.contains(r#"application="Jueony""#) && version.contains(r#"xmlVersion="1.5""#), "{version}");
+        assert!(!version.contains("Hancom"), "{version}");
     }
 
     #[test]

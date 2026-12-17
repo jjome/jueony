@@ -1322,6 +1322,39 @@ mod tests {
         }
     }
 
+    /// Ctrl+N,A in the third row of a 4×2 table in a cell of a 3×2 table in a cell (Hangul's own
+    /// file, 12-18): Hangul 2024 splits it into the next paragraph of the middle cell and leaves
+    /// the caret in the second table's first cell. Jueony used to take one level only.
+    #[test]
+    fn a_table_two_levels_deep_splits_like_hanguls() {
+        use jueony_editor_native::view_preferences::{CellTablePath, NestedTableOwner};
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("deep.hwp");
+        std::fs::write(&source, include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-table-split-deep-at-three-before.hwp")).unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(source).unwrap();
+        let table = preview.editor.source_locations(preview.version).unwrap().find_map(|location| match location {
+            DocumentSourceLocation::Cell(cell) => Some(cell.table),
+            _ => None,
+        }).expect("the table");
+        let owner = NestedTableOwner { cell: CellCoordinate { row: 1, column: 0 }, paragraph: 0, control: 0 };
+        let path = CellTablePath::new(table, &[owner, owner]).unwrap();
+        let (holder, control) = super::super::table_cell_size::nested_split_holder(&path);
+        assert_eq!((holder.path.len(), control), (2, 0));
+        let third = CellViewLocation::Caret { cell: CellCoordinate { row: 2, column: 0 }, paragraph: 0, byte: 0 };
+        assert!(preview.set_cell_view(path, third).is_some());
+        let target = preview.manual_table_row_split_target().unwrap();
+        assert!(matches!(target, super::super::table_cell_size::ManualRowSplitTarget::Nested { row: 2, .. }));
+        assert_eq!(preview.split_manually_selected_table_at_row(target), Ok(()));
+        assert!(preview.insert_character('◆'));
+        let xml = saved_section(&preview);
+        assert!(xml.contains("◆n3"), "the caret in the second table's first cell: {xml}");
+        assert_eq!(xml.matches(r#"rowCnt="2" colCnt="2""#).count(), 2, "{xml}");
+        preview.restore_history(false);
+        preview.restore_history(false);
+        assert_eq!(saved_section(&preview).matches(r#"rowCnt="4" colCnt="2""#).count(), 2, "one undo step each");
+    }
+
     /// Ctrl+N,T in the body: Hangul 2024 stores each new cell's line as wide as the cell less its
     /// inner margins, rounded down to 4 (13984 → 12964 in a 3-column table, measured 12-13).
     #[test]

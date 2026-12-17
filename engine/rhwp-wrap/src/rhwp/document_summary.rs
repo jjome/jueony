@@ -79,6 +79,57 @@ fn body_title(paragraphs: &[&Paragraph]) -> String {
 /// Jueony's version.
 pub(crate) const SAVING_PROGRAM: &str = concat!("Jueony ", env!("CARGO_PKG_VERSION"));
 
+/// The program an HWPX package's `version.xml` names as the one that saved it last
+/// (`application`, `appVersion`), where Hangul 2024 writes "Hancom Office Hangul" and
+/// "13, 0, 0, 711 WIN32LEWindows_10".
+pub(crate) const SAVING_APPLICATION: &str = "Jueony";
+pub(crate) const SAVING_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const VERSION_PART: &str = "version.xml";
+
+/// The `version.xml` of a document that has none (a new document, or one read from HWP): Hangul
+/// 2024's own format values — the target, the format version 5.1.1.0, Windows and OWPML 1.5,
+/// which decides how Hangul lays the file out (12-18: `xmlVersion` 1.2 and 1.3 moved paragraph
+/// margins and lines) — with Jueony as the program.
+fn fresh_version_xml() -> String {
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>"#,
+            r#"<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" tagetApplication="WORDPROCESSOR" "#,
+            r#"major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.5" application="{}" appVersion="{}"/>"#,
+        ),
+        SAVING_APPLICATION, SAVING_APP_VERSION,
+    )
+}
+
+/// `xml` with the `HCFVersion` element's `application` and `appVersion` naming `application` and
+/// `version`, every other byte kept; `None` when it holds no such element.
+fn version_xml_naming(xml: &str, application: &str, version: &str) -> Option<String> {
+    let name = xml.find("HCFVersion").filter(|at| xml[..*at].trim_end_matches(|unit: char| unit.is_alphanumeric() || unit == ':').ends_with('<'))?;
+    let end = name + xml[name..].find('>')?;
+    let closing = if xml[..end].ends_with('/') { end - 1 } else { end };
+    let mut tag = xml[name..closing].to_owned();
+    for (attribute, value) in [("application", application), ("appVersion", version)] {
+        let value = escape_attribute(value);
+        let found = tag.match_indices(&format!("{attribute}=")).map(|(at, _)| at)
+            .find(|at| tag[..*at].ends_with(char::is_whitespace));
+        match found {
+            Some(at) => {
+                let open = at + attribute.len() + 1;
+                let quote = tag[open..].chars().next().filter(|unit| *unit == '"' || *unit == '\'')?;
+                let close = open + 1 + tag[open + 1..].find(quote)?;
+                tag.replace_range(open + 1..close, &value);
+            }
+            None => tag.push_str(&format!(" {attribute}=\"{value}\"")),
+        }
+    }
+    Some(format!("{}{}{}", &xml[..name], tag, &xml[closing..]))
+}
+
+fn escape_attribute(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
+}
+
 /// The paragraph count Hangul 2024 stores on saving (summary property 0x15, 12-17): every
 /// paragraph of every paragraph list — body, table cells, captions, headers and footers, notes
 /// (body "본문" with a 2x2 table of five cell paragraphs and "표 뒤" gave 7, a footnote 2, a
@@ -187,10 +238,11 @@ impl EngineDocument {
     pub(crate) fn stamp_save(&mut self, user: &str, now: u64) -> Result<bool, EditDocumentError> {
         let (current, fingerprint) = parse(&self.core.get_document_metadata_native())
             .ok_or(EditDocumentError::UnsupportedContent)?;
+        let program_changed = self.stamp_saving_program();
         if !current.editable {
-            return Ok(false);
+            return Ok(program_changed);
         }
-        let mut changed = false;
+        let mut changed = program_changed;
         let user = user.trim();
         if !user.is_empty() && current.last_saved_by != user {
             let fingerprint = fingerprint.ok_or(EditDocumentError::UnsupportedContent)?;
@@ -227,6 +279,36 @@ impl EngineDocument {
         self.atomic_edit(|core| {
             core.set_document_save_statistics_native(SAVING_PROGRAM, pages, paragraphs).map_err(|_| EditDocumentError::InvalidRange)
         })
+    }
+
+    /// Names Jueony in the HWPX `version.xml` the next HWPX save writes, as Hangul 2024 names
+    /// itself there on each save (12-18: a file another program named was saved back with
+    /// "Hancom Office Hangul" and Hangul's version). A document without one (new, or read from
+    /// HWP) takes Hangul 2024's format values with Jueony as the program, not the engine
+    /// template's "Hancom Office Hangul" `11, 0, 0, 3524`; a file read as HWPX keeps every other
+    /// attribute, `xmlVersion` above all, which decides its layout. True when it changed.
+    fn stamp_saving_program(&mut self) -> bool {
+        let current = self.core.document().hwpx_aux_entry(VERSION_PART);
+        let next = match current {
+            None => fresh_version_xml(),
+            Some(bytes) => {
+                let named = std::str::from_utf8(bytes).ok()
+                    .and_then(|xml| version_xml_naming(xml, SAVING_APPLICATION, SAVING_APP_VERSION));
+                match named {
+                    Some(named) => named,
+                    None => return false,
+                }
+            }
+        };
+        if current == Some(next.as_bytes()) {
+            return false;
+        }
+        let entries = &mut self.core.document_mut().hwpx_aux_entries;
+        match entries.iter_mut().find(|entry| entry.0 == VERSION_PART) {
+            Some(entry) => entry.1 = next.into_bytes(),
+            None => entries.push((VERSION_PART.to_owned(), next.into_bytes())),
+        }
+        true
     }
 
     /// The created time of a document just made: Hangul 2024 gave a new document the moment it
@@ -560,5 +642,73 @@ mod tests {
         assert!(!summary.editable);
         assert_eq!(fingerprint.as_deref(), Some("f"));
         assert!(super::parse(r#"{"editable":false,"reason":"x"}"#).is_none());
+    }
+
+    /// The `version.xml` a document's next HWPX save writes, read back from that save.
+    fn saved_version_xml(document: &crate::Document) -> String {
+        let saved = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let xml = saved.inner.core.document().hwpx_aux_entry("version.xml").unwrap().to_vec();
+        String::from_utf8(xml).unwrap()
+    }
+
+    const HANGUL_PROGRAM: &str = r#"application="Hancom Office Hangul" appVersion="13, 0, 0, 711 WIN32LEWindows_10""#;
+
+    fn jueony_program() -> String {
+        format!(r#"application="Jueony" appVersion="{}""#, super::SAVING_APP_VERSION)
+    }
+
+    #[test]
+    fn version_xml_names_the_program_and_keeps_every_other_byte() {
+        let hangul = String::from_utf8(
+            open_document(FIELDS_HWPX).unwrap().inner.core.document().hwpx_aux_entry("version.xml").unwrap().to_vec(),
+        ).unwrap();
+        assert!(hangul.contains(HANGUL_PROGRAM), "{hangul}");
+        let named = super::version_xml_naming(&hangul, "Jueony", "0.1.0").unwrap();
+        assert_eq!(named, hangul.replace(HANGUL_PROGRAM, r#"application="Jueony" appVersion="0.1.0""#));
+        // Missing attributes are added, single quotes kept, values escaped; no element, no change.
+        assert_eq!(
+            super::version_xml_naming("<v:HCFVersion xmlVersion='1.4' application='A'>", "J&\"", "1").unwrap(),
+            r#"<v:HCFVersion xmlVersion='1.4' application='J&amp;&quot;' appVersion="1">"#,
+        );
+        assert_eq!(
+            super::version_xml_naming(r#"<HCFVersion tagetApplication="WORDPROCESSOR"/>"#, "J", "1").unwrap(),
+            r#"<HCFVersion tagetApplication="WORDPROCESSOR" application="J" appVersion="1"/>"#,
+        );
+        assert!(super::version_xml_naming("<custom-version/>", "J", "1").is_none());
+        // A new document's version.xml is Hangul 2024's but for the program.
+        assert_eq!(super::fresh_version_xml(), hangul.replace(HANGUL_PROGRAM, &jueony_program()));
+    }
+
+    #[test]
+    fn saving_names_jueony_in_hwpx_version_xml_as_hangul_names_itself() {
+        // Hangul 2024 (12-18) saved a file whose version.xml named another program with its own
+        // name and version, every other attribute as it writes them; xmlVersion decides layout.
+        let user = "시험 사용자";
+        let now = ticks("2026-12-17T07:50:00Z");
+        let mut new = new_document(NewDocument::default()).unwrap();
+        assert!(!saved_version_xml(&new).contains("Jueony"), "the engine template before a save stamp");
+        assert!(new.stamp_save(user, now).unwrap());
+        let fresh = saved_version_xml(&new);
+        assert!(fresh.contains(&jueony_program()) && fresh.contains(r#"xmlVersion="1.5""#), "{fresh}");
+        assert!(!fresh.contains("Hancom"), "{fresh}");
+        assert!(!new.stamp_save(user, now).unwrap(), "the same stamp changes nothing");
+
+        // A file Hangul saved: unchanged until the save stamp, then only the program changes.
+        let mut hangul = open_document(FIELDS_HWPX).unwrap();
+        let read = saved_version_xml(&hangul);
+        assert!(read.contains(HANGUL_PROGRAM), "{read}");
+        assert!(hangul.stamp_save(user, now).unwrap());
+        let stamped = saved_version_xml(&hangul);
+        assert_eq!(stamped, read.replace(HANGUL_PROGRAM, &jueony_program()));
+        let reopened = open_document(&hangul.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        assert_eq!(saved_version_xml(&reopened), stamped, "kept through a save that changes nothing");
+
+        // A file read from HWP saved as HWPX takes the new document's version.xml.
+        let mut hwp = open_document(FIELDS_HWP).unwrap();
+        hwp.stamp_save(user, now).unwrap();
+        assert_eq!(saved_version_xml(&hwp), super::fresh_version_xml());
+        // The program in HWP's summary stays as it was (property 9).
+        let summary = stored(&open_document(&hwp.encode(DocumentFormat::Hwp).unwrap()).unwrap()).0.unwrap();
+        assert!(holds_string(&summary, 9, super::SAVING_PROGRAM));
     }
 }

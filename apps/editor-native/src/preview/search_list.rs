@@ -2063,6 +2063,27 @@ mod hangul_conversion_tests {
         assert_eq!(preview.convert_selected_to_hangul(Options::DEFAULT, &mut |_, _| None), Ok(false));
     }
 
+    /// 漢字(한글) on 앞 大韓[民國]人 뒤 with 民國 in a 누름틀, as Hangul 2024 did on 12-18: the
+    /// 누름틀's end cuts the Hanja word too, so 人 gets its own bracket.
+    #[test]
+    fn a_field_end_cuts_the_bracketed_word_as_in_hangul() {
+        let scratch = tempfile::tempdir().unwrap();
+        let file = scratch.path().join("field.hwpx");
+        std::fs::write(&file, include_bytes!("../../tests/fixtures/hanja-hangul-field-end-source.hwpx")).unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(file).unwrap();
+        let mut hangul = jueony_editor_native::open();
+        let theirs = hangul.open_document(include_bytes!("../../tests/fixtures/hanja-hangul-field-end-hangul.hwpx")).unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let before = preview.editor.paragraph(preview.version, paragraph).unwrap().to_owned();
+        preview.select_found_range(&TextRange { paragraph, bytes: 0..before.len() });
+        let converted = preview.convert_selected_to_hangul(Options { bracket: true, ..Options::DEFAULT }, &mut |_, _| None);
+        assert_eq!(converted, Ok(true));
+        let want = hangul.paragraph(theirs, paragraph).unwrap();
+        assert_eq!(want, "앞 大韓(대한)民國(민국)人(인) 뒤");
+        assert_eq!(preview.editor.paragraph(preview.version, paragraph).unwrap(), want);
+    }
+
     /// 간체/번체 바꾸기 through the preview, as Hangul 2024 did on 12-14: two paragraphs in one
     /// block change at once (汉语 | 发后 → 漢語 | 發後) and one 되돌리기 brings both back; only the
     /// block's part changes (汉[语汉]语 → 汉語漢语), and a block with no ideograph to change is left.

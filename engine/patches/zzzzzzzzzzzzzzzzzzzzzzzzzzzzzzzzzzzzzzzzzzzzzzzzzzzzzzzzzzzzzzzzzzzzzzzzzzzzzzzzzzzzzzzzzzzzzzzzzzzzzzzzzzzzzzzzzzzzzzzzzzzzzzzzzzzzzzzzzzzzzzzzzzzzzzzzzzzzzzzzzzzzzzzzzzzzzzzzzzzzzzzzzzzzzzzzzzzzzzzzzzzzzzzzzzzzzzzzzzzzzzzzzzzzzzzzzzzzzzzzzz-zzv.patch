@@ -1,0 +1,260 @@
+diff --git a/src/renderer/typeset/table/continuation/fragment/budget.rs b/src/renderer/typeset/table/continuation/fragment/budget.rs
+--- a/src/renderer/typeset/table/continuation/fragment/budget.rs
++++ b/src/renderer/typeset/table/continuation/fragment/budget.rs
+@@ -809,6 +809,20 @@
+         } else {
+             page_avail
+         };
++        // 평행 다단에서 아래 캡션이 달린 표가 나뉘면 첫 조각에도 캡션 자리를 남긴다(한글 2024
++        // 12-17 실측: 30줄 뒤의 캡션 단 20행 표는 1쪽 11행, 2쪽 9행과 캡션. 캡션이 없으면 13+7).
++        let page_avail = if st.in_parallel_columns()
++            && !caption_is_top
++            && caption_overhead > 0.0
++            && !is_continuation
++            && cursor_row == 0
++            && start_cut.is_empty()
++            && total_rows_h + caption_overhead > page_avail
++        {
++            (page_avail - caption_overhead).max(0.0)
++        } else {
++            page_avail
++        };
+ 
+         // RowBreak 표의 common.height가 전체 표가 아니라 첫 physical fragment를
+         // 저장할 수 있다. 저장 anchor가 현재 flow와 같고 declared bottom이 이
+diff --git a/src/renderer/typeset/table/block.rs b/src/renderer/typeset/table/block.rs
+--- a/src/renderer/typeset/table/block.rs
++++ b/src/renderer/typeset/table/block.rs
+@@ -85,6 +85,7 @@
+         let issue2424_profile_enabled = false;
+         let issue2424_started = issue2424_profile_enabled.then(std::time::Instant::now);
+         let issue2424_pages_before = st.pages.len();
++        let parallel_frame_before = st.parallel_flow_frame();
+ 
+         self.typeset_block_table_inner(
+             st,
+@@ -107,6 +108,13 @@
+         // 평행 다단의 행 아래 끝: 표(와 캡션)는 바깥 여백까지 흐름 높이에 들고, 앞 글 문단의 줄
+         // 간격은 더 빼지 않는다(12-17 실측: 새 행은 표 아래 여백 + 1134 아래).
+         st.note_parallel_trailing_spacing(0.0);
++        st.note_parallel_object_bottom();
++        // 다음 쪽의 같은 단 맨 위로 통째로 넘긴 표도 아래 바깥 여백까지 흐름에 든다(12-17 실측:
++        // 30줄 뒤의 나눔 없음 20행 표 뒤 새 행은 2쪽 표 아래 여백 + 1134 아래, 넘기면 여백이 빠져
++        // 3.8px 위였다).
++        if parallel_frame_before.is_some() && st.parallel_flow_frame() != parallel_frame_before {
++            st.hold_parallel_table_flow(para_idx, ctrl_idx, table, ft, None, self.dpi);
++        }
+ 
+         if let Some(started) = issue2424_started {
+             eprintln!(
+diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
+--- a/src/renderer/typeset/table/block/entry.rs
++++ b/src/renderer/typeset/table/block/entry.rs
+@@ -1297,6 +1297,14 @@
+                         table.page_break,
+                         crate::model::table::TablePageBreak::RowBreak
+                     ))
++                // 평행 다단의 나눔 표는 단 끝에서 행 단위로 나뉘어 다음 쪽 같은 단에 잇는다(한글
++                // 2024, 12-17 실측: 25·30·34줄 뒤, 오른쪽 단도 같다). 저장 줄이 있어도 통째로 넘기지
++                // 않는다(Jueony가 만든 표는 첫 쪽 행 높이를 저장하기 전 온 높이로 놓인다).
++                && !(st.in_parallel_columns()
++                    && matches!(
++                        table.page_break,
++                        crate::model::table::TablePageBreak::RowBreak
++                    ))
+             {
+                 if std::env::var("RHWP_DIAG_SPLITSCAN").is_ok() {
+                     eprintln!(
+diff --git a/src/renderer/typeset/controls.rs b/src/renderer/typeset/controls.rs
+--- a/src/renderer/typeset/controls.rs
++++ b/src/renderer/typeset/controls.rs
+@@ -472,6 +472,11 @@
+         // 합성 표 줄의 간격은 확정 끝에 이미 포함된다. 같은 끝점에서 좌표축을
+         // 연결해 다음 문단의 lazy 역산이 그 간격을 다시 더하지 않게 한다.
+         let rebase_line_origin = placement.rebase_line_origin;
++        // 평행 다단의 행 아래 끝은 표 줄 상자의 아래(줄 간격 제외)다. 줄 간격을 반만 띄운 줄도
++        // 같다(Jueony가 글자처럼 취급으로 바꾼 표, 12-17 실측: 한글은 표 줄 아래 + 1134).
++        let line_trailing = para.line_segs.first().map(|seg| {
++            (placement.end - placement.inline.y - crate::renderer::hwpunit_to_px(seg.line_height, dpi)).max(0.0)
++        });
+         let lazy_origin = para.line_segs.first().map(|seg| {
+             seg.vertical_pos
+                 .saturating_add(seg.line_height)
+@@ -487,7 +492,9 @@
+             st.mark_vpos_ladder_dirty();
+         }
+         // 평행 다단의 행 아래 끝은 글자처럼 취급한 표 줄의 줄 간격을 뺀다(12-17 실측).
+-        st.note_parallel_trailing_spacing(fmt.line_spacings.last().copied().unwrap_or(0.0));
++        st.note_parallel_trailing_spacing(
++            line_trailing.unwrap_or_else(|| fmt.line_spacings.last().copied().unwrap_or(0.0)),
++        );
+         return true;
+     }
+     // A closed preceding object frame already owns its successor's leading
+@@ -526,7 +533,15 @@
+         st.record_vpos_origin_provenance(true);
+         st.record_vpos_lazy_origin(None);
+     }
+-    st.note_parallel_trailing_spacing(fmt.line_spacings.last().copied().unwrap_or(0.0));
++    // 평행 다단의 행 아래 끝은 마지막 표 줄 상자의 아래(그 뒤에 띄운 간격 제외)다. 다음 줄
++    // 위치가 없는 표 줄은 줄 간격을 반만 띄우므로 띄운 만큼만 뺀다(12-17 실측: Jueony가 글자처럼
++    // 취급으로 바꾼 표도 한글처럼 표 줄 아래 + 1134에서 새 행을 연다).
++    let line_trailing = plan.lines.last().map(|line| {
++        crate::renderer::hwpunit_to_px(line.end.saturating_sub(line.occupied_end).max(0), dpi)
++    });
++    st.note_parallel_trailing_spacing(
++        line_trailing.unwrap_or_else(|| fmt.line_spacings.last().copied().unwrap_or(0.0)),
++    );
+     true
+ }
+ 
+diff --git a/src/renderer/typeset/controls/flow_table.rs b/src/renderer/typeset/controls/flow_table.rs
+--- a/src/renderer/typeset/controls/flow_table.rs
++++ b/src/renderer/typeset/controls/flow_table.rs
+@@ -234,6 +234,9 @@
+             }
+         }
+         let current_synthetic_band=super::current_synthetic_tac145::measured_band(para_idx,para,fmt,measured_tables,styles,engine.dpi).is_some_and(|h| h==ft.effective_height);
++        let parallel_frame_before = st.parallel_flow_frame()
++            .filter(|_| tac_count == 1 && !super::super::para_has_visible_text(para));
++        let parallel_top = st.current_height + fmt.spacing_before;
+         engine.typeset_tac_table(
+             st,
+             para_idx,
+@@ -249,6 +252,13 @@
+             current_synthetic_band,
+             preceding_stored_vpos(paragraphs_all, para_idx),
+         );
++        // 평행 다단에서 글자처럼 취급 표만 든 문단의 행 아래 끝은 표 줄 상자(바깥 여백과 캡션
++        // 포함)의 아래다(12-17 실측: 4행 표와 캡션, 30줄 뒤 다음 쪽으로 넘어간 20행 표, 새 행은
++        // 표 줄 아래 + 1134). 다음 쪽으로 넘어갔으면 단 맨 위에서 잰다.
++        if parallel_frame_before.is_some() {
++            let top = (st.parallel_flow_frame() == parallel_frame_before).then_some(parallel_top);
++            st.hold_parallel_table_flow(para_idx, ctrl_idx, table, &ft, top, engine.dpi);
++        }
+     } else if engine.defer_oversized_unsplit_table(
+         st, para_idx, ctrl_idx, para, table, &ft, composed, styles, measured_tables,
+     ) {
+diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/data.rs
+--- a/src/renderer/typeset/state/data.rs
++++ b/src/renderer/typeset/state/data.rs
+@@ -375,6 +375,9 @@
+     pub(in crate::renderer::typeset) parallel_target_page: Option<usize>,
+     /// 평행 다단의 지금 단에 마지막으로 놓은 글 문단의 마지막 줄 간격(px).
+     pub(in crate::renderer::typeset) parallel_trailing_spacing: f64,
++    /// 평행 다단의 지금 단에 마지막으로 놓은 표의 아래 끝(흐름 높이, px). 표 뒤 빈 문단의
++    /// 줄 간격 셈이 행 아래 끝을 표 위로 올리지 않게 한다.
++    pub(in crate::renderer::typeset) parallel_object_bottom: f64,
+     /// [Task #853] 현재 zone 의 "디자인 spacing"(px) — 1단 ColumnDef 의 `간격` 값.
+     /// 한컴은 1단 ColumnDef 의 `간격`(가로 단 간격이지만 1단이라 무의미)을 zone 진입
+     /// 세로 간격으로 쓴다(shortcut.hwp 1쪽 헤더 띠 = 10mm). zone 전환 시
+diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
+--- a/src/renderer/typeset/state/transition.rs
++++ b/src/renderer/typeset/state/transition.rs
+@@ -132,6 +132,7 @@
+                 parallel_row_bottom: None,
+                 parallel_target_page: None,
+                 parallel_trailing_spacing: 0.0,
++                parallel_object_bottom: 0.0,
+                 current_zone_design_spacing_px: 0.0,
+                 vpos_page_base: None,
+                 vpos_lazy_base: None,
+diff --git a/src/renderer/typeset/state/parallel.rs b/src/renderer/typeset/state/parallel.rs
+--- a/src/renderer/typeset/state/parallel.rs
++++ b/src/renderer/typeset/state/parallel.rs
+@@ -39,6 +39,7 @@
+         self.data.column_had_compact_endnote_rewind = false;
+         self.data.visible_float_exclusions.clear();
+         self.data.parallel_trailing_spacing = 0.0;
++        self.data.parallel_object_bottom = 0.0;
+         self.reset_vpos_cursor();
+     }
+ 
+@@ -113,13 +114,85 @@
+         self.begin_parallel_row();
+     }
+     /// 지금 단에 놓인 줄의 아래 끝(존 위 끝에서, px): 흐름 높이에서 마지막으로 놓은 글 문단의
+-    /// 마지막 줄 간격을 뺀다. 저장 줄 위치가 없는 문단(다시 연 문서)도 같다.
++    /// 마지막 줄 간격을 뺀다. 저장 줄 위치가 없는 문단(다시 연 문서)도 같다. 단에 놓은 표의
++    /// 아래 끝보다 위로는 올라가지 않는다(Jueony가 글자처럼 취급으로 바꾼 표 뒤의 빈 문단).
+     fn parallel_column_line_bottom(&self) -> f64 {
+-        (self.data.current_height - self.data.parallel_trailing_spacing).max(0.0)
++        (self.data.current_height - self.data.parallel_trailing_spacing)
++            .max(self.data.parallel_object_bottom)
++            .max(0.0)
++    }
++
++    /// 평행 다단의 단에 표를 놓은 뒤 그 아래 끝(지금 흐름 높이)을 적어 둔다.
++    pub(in crate::renderer::typeset) fn note_parallel_object_bottom(&mut self) {
++        if self.in_parallel_columns() {
++            self.data.parallel_object_bottom = self.data.current_height;
++        }
+     }
+ 
+     /// 평행 다단의 단에 글 문단을 놓을 때 그 마지막 줄 간격(px)을 적어 둔다.
+     pub(in crate::renderer::typeset) fn note_parallel_trailing_spacing(&mut self, spacing: f64) {
+         self.data.parallel_trailing_spacing = spacing;
+     }
++
++    /// 평행 다단이면 지금 단이 놓이는 (쪽, 단).
++    pub(in crate::renderer::typeset) fn parallel_flow_frame(&self) -> Option<(usize, u16)> {
++        self.in_parallel_columns()
++            .then(|| (self.parallel_current_page(), self.data.current_column))
++    }
++
++    /// 평행 다단의 단에 놓은 표의 행 아래 끝을 위·아래 바깥 여백(글자처럼 취급한 표는 캡션까지)
++    /// 으로 맞춘다. 한글 2024 는 표 뒤의 새 행을 표 아래 여백(캡션이 있으면 캡션) + 1134 HWPUNIT
++    /// 아래에서 연다(12-17 실측). `top` 이 없으면 다음 쪽의 같은 단으로 통째로 넘긴 표(단에 그
++    /// 표만 있다)로 단 맨 위에서 잰다. 여백·캡션이 빠진 흐름은 늘리고, 글자처럼 취급한 표 줄의
++    /// 줄 간격까지 센 흐름은 그 간격을 행 아래 끝에서 뺀다.
++    pub(in crate::renderer::typeset) fn hold_parallel_table_flow(
++        &mut self,
++        para_idx: usize,
++        ctrl_idx: usize,
++        table: &crate::model::table::Table,
++        ft: &crate::renderer::typeset::FormattedTable,
++        top: Option<f64>,
++        dpi: f64,
++    ) {
++        if !self.in_parallel_columns() {
++            return;
++        }
++        let top = match top {
++            Some(top) => top,
++            None => {
++                let [crate::renderer::typeset::PageItem::Table { para_index, control_index }] =
++                    self.data.current_items.as_slice()
++                else {
++                    return;
++                };
++                if (*para_index, *control_index) != (para_idx, ctrl_idx) {
++                    return;
++                }
++                0.0
++            }
++        };
++        // 글자처럼 취급하지 않은 표의 높이에는 캡션이 이미 들어 있다.
++        let caption = table
++            .caption
++            .as_ref()
++            .filter(|_| table.common.treat_as_char && ft.caption_height > 0.0)
++            .map_or(0.0, |caption| {
++                ft.caption_height + hwpunit_to_px(i32::from(caption.spacing), dpi)
++            });
++        let bottom = top
++            + hwpunit_to_px(i32::from(table.outer_margin_top), dpi)
++            + ft.effective_height
++            + caption
++            + hwpunit_to_px(i32::from(table.outer_margin_bottom), dpi);
++        let current = self.data.current_height;
++        if current + 0.5 < bottom && bottom <= current + 12.0 + caption {
++            self.data.current_height = bottom;
++            self.data.parallel_trailing_spacing = 0.0;
++            self.data.parallel_object_bottom = bottom;
++        } else if table.common.treat_as_char && bottom + 0.5 < current && current <= bottom + 12.0 {
++            // 글자처럼 취급한 표 줄의 줄 간격은 행 아래 끝에 들지 않는다.
++            self.data.parallel_trailing_spacing = current - bottom;
++            self.data.parallel_object_bottom = bottom;
++        }
++    }
+ }

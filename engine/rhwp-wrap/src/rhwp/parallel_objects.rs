@@ -359,6 +359,8 @@ fn cases() -> Vec<Case> {
             "table-unsplit" => include_bytes!("../../tests/fixtures/hangul-parallel-table-unsplit.hwpx"),
             "table-caption" => include_bytes!("../../tests/fixtures/hangul-parallel-table-caption.hwpx"),
             "table-caption-split" => include_bytes!("../../tests/fixtures/hangul-parallel-table-caption-split.hwpx"),
+            "table-caption-split-25" => include_bytes!("../../tests/fixtures/hangul-parallel-table-caption-split-25.hwpx"),
+            "table-caption-split-34" => include_bytes!("../../tests/fixtures/hangul-parallel-table-caption-split-34.hwpx"),
             "table-char" => include_bytes!("../../tests/fixtures/hangul-parallel-table-char.hwpx"),
             "table-char-moved" => include_bytes!("../../tests/fixtures/hangul-parallel-table-char-moved.hwpx"),
             "table-char-long" => include_bytes!("../../tests/fixtures/hangul-parallel-table-char-long.hwpx"),
@@ -395,6 +397,14 @@ fn cases() -> Vec<Case> {
             tables: &[(0, 0, 313.0, 419.0)], captions: &[(0, 0, 440.0)], notes: &[] },
         Case { file: fixture("table-caption-split"), what: "a split table with a caption", spec: "30#K20/5/2", lines: rows(30, (31, 35), (36, 1, 524.0)),
             tables: &[(0, 0, 1213.0, 1506.0), (1, 0, 213.0, 453.0)], captions: &[(1, 0, 473.0)], notes: &[] },
+        // 12-17 (batch 21): the caption's room stays free under the first part wherever the
+        // table starts (25 lines: 18 rows and 2, without a caption 19 and 1; 34 lines: 6 and 14).
+        Case { file: fixture("table-caption-split-25"), what: "a split table with a caption after 25 lines", spec: "25#K20/5/2",
+            lines: rows(25, (26, 30), (31, 1, 337.0)),
+            tables: &[(0, 0, 1046.0, 1527.0), (1, 0, 213.0, 266.0)], captions: &[(1, 0, 286.0)], notes: &[] },
+        Case { file: fixture("table-caption-split-34"), what: "a split table with a caption after 34 lines", spec: "34#K20/5/2",
+            lines: rows(34, (35, 39), (40, 1, 657.0)),
+            tables: &[(0, 0, 1346.0, 1506.0), (1, 0, 213.0, 586.0)], captions: &[(1, 0, 607.0)], notes: &[] },
         Case { file: fixture("table-char"), what: "a table as a character", spec: "3#T4/5/2", lines: rows(3, (4, 8), (9, 0, 452.0)),
             tables: &[(0, 0, 313.0, 419.0)], captions: &[], notes: &[] },
         Case { file: fixture("table-char-moved"), what: "a table as a character past the page", spec: "30#T20/5/2", lines: rows(30, (31, 35), (36, 1, 779.0)),
@@ -422,18 +432,14 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-/// Still drawn otherwise than Hangul (the comparison doc's 남은 차이): Hangul splits a captioned
-/// table to keep its caption with the last part (11 and 9 of 20 rows, Jueony 13 and 7), and the
-/// row after a 나눔 없음 table moved to the next page starts its lower outer margin (3.8 px) high.
-const HANGUL_FILES_DIFFER: [&str; 2] = ["a split table with a caption", "a table that does not split"];
-/// Also still otherwise in the same documents made in Jueony: after a table made 글자처럼 취급 in
-/// Jueony the row starts 4.5 px high (with a caption, without the caption's height; moved to the
-/// next page, 7.5 px low), and a table in the right column moves whole to the next page instead
-/// of splitting.
-const MADE_DIFFER: [&str; 5] = [
-    "a table as a character", "a table as a character past the page", "a table as a character with a caption",
-    "a table as a character with a caption past the page", "a table split over pages in the right column",
-];
+/// Hangul's files drawn otherwise than Hangul (the comparison doc's 남은 차이): none since engine
+/// patch `-zzv` (12-17), which keeps a bottom caption's room under a split table's first part
+/// and the lower outer margin of a 나눔 없음 table moved to the next page.
+const HANGUL_FILES_DIFFER: [&str; 0] = [];
+/// Still otherwise in the same documents made in Jueony: a table made 글자처럼 취급 and then given
+/// a caption in Jueony opens the next row without the caption's height (its line does not hold
+/// the caption, as Hangul's 7544 for the 4-row table does).
+const MADE_DIFFER: [&str; 2] = ["a table as a character with a caption", "a table as a character with a caption past the page"];
 
 /// Hangul's own files are drawn where Hangul draws them, also after Jueony saves them again.
 #[test]

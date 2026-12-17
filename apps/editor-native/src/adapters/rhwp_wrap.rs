@@ -5875,8 +5875,9 @@ mod tests {
     /// 표 나누기 (Ctrl+N,A) of Hangul's own 60×2 table over two pages (12-17): Hangul splits above
     /// any row but the first, puts the second table in the very next paragraph and stores the
     /// first table as tall as its rows (31 rows → 30 rows, 38460) and the second one as tall as its
-    /// part on page 1 (Hangul 20 rows, 25640; Jueony 19 rows, 24358, as it lays them out). One
-    /// 되돌리기 brings the table back. Both tables are read back the same from HWP and HWPX.
+    /// part on page 1 (20 rows, 25640; since 12-17 the second table starts right below the first
+    /// one as in Hangul, -zzt). One 되돌리기 brings the table back. Both tables are read back the
+    /// same from HWP and HWPX, and the tables stand where Hangul's own split file draws them.
     #[test]
     fn a_table_over_two_pages_splits_like_hangul_in_one_step() {
         let mut editor = crate::open();
@@ -5888,7 +5889,17 @@ mod tests {
         assert_eq!(split.revision, opened.revision + 1);
         assert_eq!(rear.anchor, Paragraph { section: 0, index: 1 });
         assert_eq!(editor.table_size(split, front).unwrap().1, PageLength(38_460));
-        assert_eq!(editor.table_size(split, rear).unwrap().1, PageLength(24_358));
+        assert_eq!(editor.table_size(split, rear).unwrap().1, PageLength(25_640));
+        let hangul = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-table-split-sixty-at-thirty-one.hwp")).unwrap();
+        let boxes = |editor: &crate::Jueony, version: crate::DocumentVersion| editor.page_layout(version, 0..2).unwrap().pages.iter()
+            .map(|page| page.tables.iter().map(|rect| (rect.x, rect.y, rect.height)).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let (ours, theirs) = (boxes(&editor, split), boxes(&editor, hangul));
+        assert_eq!(ours.len(), theirs.len());
+        for (page, (a, b)) in ours.iter().zip(&theirs).enumerate() {
+            assert_eq!(a.len(), b.len(), "page {page}");
+            assert!(a.iter().zip(b).all(|(a, b)| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01 && (a.2 - b.2).abs() < 0.01),
+                "page {page}: {a:?} vs Hangul {b:?}");
+        }
         for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
             let mut reader = crate::open();
             let saved = reader.open_document(&editor.encode_document(split, format).unwrap()).unwrap();

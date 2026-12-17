@@ -2938,15 +2938,19 @@ mod tests {
 
     /// 표 나누기 of a two-column table with a horizontally merged row, in Hangul 2024's Ctrl+N,T
     /// table (splits at a page edge, 제목 줄 자동 반복, no title cell; 12-13), splits as the same
-    /// table set not to split and both halves keep both settings, in both formats. The engine
-    /// opens the rear half's top outer margin (283) for a table that splits at a page edge and
-    /// not for one that does not, as it already did for the plain split (row 9 here), so the
-    /// rear half stands 283 lower; everything else is the same. (Jueony's own new tables store
+    /// table set not to split and both halves keep both settings, in both formats. Since 12-17
+    /// (-zzt) the rear half of the table that splits at a page edge stands right below the first
+    /// one as in Hangul; the one set not to split keeps the first line's spacing less the top
+    /// outer margin (600 - 283) above its rear half, as for the plain split (row 9 here);
+    /// everything else is the same. (Jueony's own new tables store
     /// only cell padding as row heights, which 표 나누기 refuses either way.)
     #[test]
     fn horizontal_merge_split_takes_a_table_split_like_hanguls() {
         let bytes = include_bytes!("../../../../apps/editor-native/tests/fixtures/a048-exact-split.hwpx");
-        let margin = 283.0 / 75.0;
+        // The rear half of the table that splits at a page edge stands right below the first one
+        // (-zzt, as Hangul places it); the one that does not keeps the first line's spacing (600)
+        // less its top outer margin (283) above it.
+        let shift = -(600.0 - 283.0) / 75.0;
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             for row in [0, 1, 9] {
                 let run = |hangul: bool| {
@@ -2980,8 +2984,8 @@ mod tests {
                 let (plain_page, plain_settings) = run(false);
                 let [front, back] = page.tables.as_slice() else { panic!("{label}: {:?}", page.tables) };
                 assert_eq!(*front, plain_page.tables[0], "{label}");
-                assert!((back.y - plain_page.tables[1].y - margin).abs() < 0.01, "{label}: {back:?} {:?}", plain_page.tables[1]);
-                assert_eq!(rounded_debug(&raised(&page, back.y - 0.01, margin)), rounded_debug(&plain_page), "{label}");
+                assert!((back.y - plain_page.tables[1].y - shift).abs() < 0.01, "{label}: {back:?} {:?}", plain_page.tables[1]);
+                assert_eq!(rounded_debug(&raised(&page, back.y - 0.01, shift)), rounded_debug(&plain_page), "{label}");
                 assert_eq!(settings.iter().map(|setting| (setting.0, setting.1)).collect::<Vec<_>>(),
                     [(TablePageBreak::RowBreak, true); 2], "{label}");
                 assert_eq!(plain_settings.iter().map(|setting| (setting.0, setting.1)).collect::<Vec<_>>(),

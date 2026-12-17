@@ -390,11 +390,10 @@ mod tests {
     /// 38460 tall on page 1, the second one starting right below it (its line at 39026) and going
     /// on from page 1 (20 rows) to page 2. Jueony splits Hangul's joined 60×2 table (the same
     /// session's file) into the next paragraph too, live and saved alike, and one undo step brings
-    /// the table back; the engine opens the first line's spacing (600) below the first table, so
-    /// the second one starts 8 px lower and page 1 holds 19 of its rows. Hangul stored the second
-    /// table as tall as its 20 rows on page 1 (25640); Jueony stores its 19 rows on page 1 (24358)
-    /// the same way (-zzi). Above row 56 Hangul kept 70510 and 6410; Jueony refuses that split
-    /// (the second table would read back 283 lower than it is shown).
+    /// the table back. Since 12-17 (-zzt) the second table starts right below the first one's
+    /// bottom margin as in Hangul (no line spacing, its line at 39026), page 1 holds 20 of its rows
+    /// and it stores them as Hangul does (25640, -zzi). Above row 56 Hangul kept 70510 and 6410;
+    /// Jueony refuses that split (the second table would read back 283 lower than it is shown).
     #[test]
     fn a_table_over_two_pages_splits_into_the_next_paragraph_like_hanguls() {
         let hangul = open_document(include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-thirty-one.hwp")).unwrap();
@@ -408,10 +407,9 @@ mod tests {
         for opened in FORMATS {
             let bytes = open_document(joined).unwrap().encode(opened).unwrap();
             for (row, heights, pages) in [
-                // The engine opens the first table paragraph's line spacing (600) below it, so the second
-                // table starts 8 px lower than in Hangul and page 1 holds 19 of its rows, not 20.
-                // Like Hangul it stores the second table as tall as its part on page 1 (19 rows, 24358).
-                (30, (38_460, 24_358), (vec![(0, 0, 29)], vec![(0, 0, 18), (1, 19, 29)])),
+                // Like Hangul the second table starts right below the first one and stores its part on
+                // page 1 (20 rows, 25640).
+                (30, (38_460, 25_640), (vec![(0, 0, 29)], vec![(0, 0, 19), (1, 20, 29)])),
                 (55, (70_510, 6_410), (vec![(0, 0, 49), (1, 50, 54)], vec![(1, 0, 4)])),
             ] {
                 let label = format!("{opened:?} row {row}");
@@ -446,7 +444,9 @@ mod tests {
                     if row == 30 {
                         let rects = document.layout(crate::PageRange(0..2)).unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
                         assert_eq!(rects[0][0], hangul_rects[0][0], "{label}");
-                        assert!((rects[0][1].y - hangul_rects[0][1].y - 600.0 / 75.0).abs() < 0.5, "{label}: {rects:?} {hangul_rects:?}");
+                        assert!((rects[0][1].y - hangul_rects[0][1].y).abs() < 0.01, "{label}: {rects:?} {hangul_rects:?}");
+                        let host = &document.inner.core.document().sections[0].paragraphs[rear.anchor.paragraph];
+                        assert_eq!(host.line_segs[0].vertical_pos, 39_026, "{label}");
                     }
                 };
                 check(&label, &document);
@@ -456,6 +456,84 @@ mod tests {
                 document.inner.restore_checkpoint(&undo).unwrap();
                 assert_eq!(document.encode(opened).unwrap(), original, "{label}");
             }
+        }
+    }
+
+    /// Hangul 2024 (12-17, private COM instance, `TableSplitTable`) split an 8×3 table between
+    /// "before 1" and "after" above row 4, with 쪽 나눔 `CELL` (saved as HWP and HWPX) and with
+    /// 나누지 않음 (HWP), and a 60×2 table after five lines above row 21 (HWP): in every file the
+    /// second table is in the very next paragraph (no empty paragraph, also in HWP and for a table
+    /// that does not split), its line right below the first table's frame (1600 + 283 + 3846 + 283
+    /// = 6012; 8000 + 283 + 25640 + 283 = 34206) and drawn there. Jueony joins Hangul's two tables and
+    /// splits them again: the same paragraphs, heights, lines and table boxes, live and saved (a
+    /// table that does not split at a page edge stores its line at 6329, drawn at the same place).
+    #[test]
+    fn split_tables_stand_where_hanguls_do_without_an_empty_paragraph() {
+        let fixtures: [(&str, &[u8], DocumentFormat, u32, u32); 4] = [
+            ("cell", include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four.hwp"), DocumentFormat::Hwp, 6_012, 6_012),
+            ("cell hwpx", include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four.hwpx"), DocumentFormat::Hwpx, 6_012, 6_012),
+            ("no break", include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four-nobreak.hwp"), DocumentFormat::Hwp, 6_012, 6_329),
+            ("after five", include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-twenty-one-after-five.hwp"), DocumentFormat::Hwp, 34_206, 34_206),
+        ];
+        let boxes = |document: &Document| document.layout(crate::PageRange(0..document.inner.core.page_count()))
+            .unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
+        let close = |label: &str, actual: &[Vec<crate::Rect>], expected: &[Vec<crate::Rect>]| {
+            assert_eq!(actual.len(), expected.len(), "{label}");
+            for (page, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+                assert_eq!(actual.len(), expected.len(), "{label} page {page}");
+                for (a, e) in actual.iter().zip(expected) {
+                    assert!((a.x - e.x).abs() < 0.01 && (a.y - e.y).abs() < 0.01 && (a.height - e.height).abs() < 0.01,
+                        "{label} page {page}: {actual:?} vs Hangul {expected:?}");
+                }
+            }
+        };
+        for (label, bytes, format, line, ours) in fixtures {
+            let hangul = open_document(bytes).unwrap();
+            let section = &hangul.inner.core.document().sections[0];
+            let anchor = section.paragraphs.iter().position(|paragraph| paragraph.controls.iter().any(|control| matches!(control, Control::Table(_)))).unwrap();
+            let (front, rear) = (table_in(&hangul, anchor), table_in(&hangul, anchor + 1));
+            let row = table(&hangul, front).row_count;
+            let heights = (table(&hangul, front).common.height, table(&hangul, rear).common.height);
+            assert_eq!(section.paragraphs[anchor + 1].line_segs[0].vertical_pos as u32, line, "{label}");
+            let (count, hangul_boxes) = (paragraphs(&hangul), boxes(&hangul));
+
+            let mut document = open_document(bytes).unwrap();
+            document.join_table_with_next(front, rear).unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            assert_eq!(paragraphs(&document), count - 1, "{label}");
+            let split = document.split_table_at_row(front, row).unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            assert_eq!(split, rear, "{label}: the second table in the very next paragraph");
+            let check = |label: &str, document: &Document| {
+                assert_eq!(paragraphs(document), count, "{label}");
+                assert_eq!((table(document, front).common.height, table(document, rear).common.height), heights, "{label}");
+                let host = &document.inner.core.document().sections[0].paragraphs[rear.anchor.paragraph];
+                assert_eq!(host.line_segs[0].vertical_pos as u32, ours, "{label}");
+                close(label, &boxes(document), &hangul_boxes);
+            };
+            check(label, &document);
+            check(&format!("{label} saved"), &open_document(&document.encode(format).unwrap()).unwrap());
+        }
+    }
+
+    /// Typing in a document holding Hangul's two split tables keeps the second table right below
+    /// the first one, where Hangul draws it (an edited HWP used to open the first table
+    /// paragraph's line spacing, 8 px, between them).
+    #[test]
+    fn an_edited_document_keeps_hanguls_split_tables_together() {
+        for bytes in [&include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four.hwp")[..],
+            &include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-thirty-one.hwp")[..]]
+        {
+            let mut document = open_document(bytes).unwrap();
+            let tops = |document: &Document| document.layout(crate::PageRange(0..1)).unwrap().pages[0].tables.iter().map(|rect| rect.y).collect::<Vec<_>>();
+            let before = tops(&document);
+            let last = paragraphs(&document) - 1;
+            document.apply(crate::DocumentEdit::ReplaceText {
+                range: crate::TextRange { paragraph: BodyParagraph { section: 0, paragraph: last }, bytes: 0..0 },
+                replacement: "x",
+            }).unwrap();
+            assert!(document.inner.core.document().layout_profile().session_edited());
+            let after = tops(&document);
+            assert_eq!(after.len(), before.len());
+            assert!(after.iter().zip(&before).all(|(a, b)| (a - b).abs() < 0.01), "{after:?} vs {before:?}");
         }
     }
 

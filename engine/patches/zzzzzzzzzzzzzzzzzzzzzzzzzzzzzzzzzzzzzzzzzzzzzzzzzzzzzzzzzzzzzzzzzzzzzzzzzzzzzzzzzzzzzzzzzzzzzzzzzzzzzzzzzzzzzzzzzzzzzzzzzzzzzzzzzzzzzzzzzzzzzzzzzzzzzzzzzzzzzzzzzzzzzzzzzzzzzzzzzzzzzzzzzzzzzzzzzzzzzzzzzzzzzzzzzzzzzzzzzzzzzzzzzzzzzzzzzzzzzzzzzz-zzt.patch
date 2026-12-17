@@ -1,0 +1,88 @@
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -461,13 +461,16 @@
+             self.document.sections[section_idx].paragraphs[parent_para_idx + 1]
+                 .invalidate_layout_inputs();
+         }
+-        // The second table's paragraph line records where the layout starts it: below the first
+-        // table, its outer margins and the first line's spacing (Hangul 2024 writes the first
+-        // table's end, 12-17: 39026 for 30 rows from the top of a page). The recalculation above
++        // The second table's paragraph line records where the layout starts it: right below the
++        // first table and its outer margins, without the line's spacing (Hangul 2024 writes the
++        // first table's end, 12-17: 39026 for 30 rows from the top of a page, 6012 for 3 rows at
++        // 1600, also for tables that do not split at a page edge; the layout reads such a closed
++        // stack without a gap, `host_spacing::closed_frame_stack`). The recalculation above
+         // counts the table paragraph as one text line, which, saved, put the second table on the
+         // next page when read back. A table that does not split at a page edge is read back
+-        // below its top outer margin, which the layout does not open for it after a table.
+-        // Only a first table that ends on the page it starts on is placed so.
++        // below its top outer margin after a table and keeps the line's spacing in the layout,
++        // so its line stays one spacing less its top outer margin further down (6329 where
++        // Hangul writes 6012; drawn at the same place). Only a first table that ends on the page it starts on is placed so.
+         if !gap {
+             let section = &mut self.document.sections[section_idx];
+             let body = crate::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+@@ -480,9 +483,8 @@
+                         + i64::from(table.common.height)
+                         + i64::from(table.outer_margin_top)
+                         + i64::from(table.outer_margin_bottom)
+-                        + i64::from(line.line_spacing)
+-                        - if table.page_break == crate::model::table::TablePageBreak::None {
+-                            i64::from(table.outer_margin_top)
++                        + if table.page_break == crate::model::table::TablePageBreak::None {
++                            i64::from(line.line_spacing) - i64::from(table.outer_margin_top)
+                         } else {
+                             0
+                         }
+diff --git a/src/renderer/typeset/table/host_spacing.rs b/src/renderer/typeset/table/host_spacing.rs
+--- a/src/renderer/typeset/table/host_spacing.rs
++++ b/src/renderer/typeset/table/host_spacing.rs
+@@ -219,9 +219,45 @@
+             is_table_anchor && !source_frame_reset
+         })
+         .unwrap_or(false);
+-    let suppress_empty_anchor_spacing = is_topbottom_empty_anchor && !next_is_empty_table_anchor;
++    // [Jueony] A table stack whose stored ladder closes at the table's frame: the next empty
++    // table anchor starts exactly at this one's line + outer top + height + outer bottom. Hangul
++    // 2024 writes 표 나누기 so (12-17: 1600 + 283 + 3846 + 283 = 6012; 30 rows from the top of a
++    // page, 39026) and lays the second table right below the first one's bottom margin; the
++    // host's line spacing is no gap there. The stored layout already places such a stack by its
++    // ladder; this keeps an edited document (or a split just made) on the same frame.
++    let closed_frame_stack = !is_tac
++        && is_topbottom_empty_anchor
++        && signed_hwpunit(table.common.vertical_offset) == 0
++        && table.common.vert_rel_to == crate::model::shape::VertRelTo::Para
++        && para
++            .controls
++            .iter()
++            .filter(|control| matches!(control, crate::model::control::Control::Table(_)))
++            .count()
++            == 1
++        && next_para.is_some_and(|p| {
++            para_is_empty_topbottom_table_anchor(p)
++                && match (para.line_segs.as_slice(), p.line_segs.first()) {
++                    ([host], Some(next)) => {
++                        let stored = |line: &crate::model::paragraph::LineSeg| {
++                            line.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++                                && line.vertical_pos >= 0
++                        };
++                        stored(host)
++                            && stored(next)
++                            && i64::from(next.vertical_pos)
++                                == i64::from(host.vertical_pos)
++                                    + i64::from(table.common.height)
++                                    + i64::from(table.outer_margin_top)
++                                    + i64::from(table.outer_margin_bottom)
++                    }
++                    _ => false,
++                }
++        });
++    let suppress_empty_anchor_spacing =
++        is_topbottom_empty_anchor && !next_is_empty_table_anchor;
+ 
+-    let host_line_spacing = if suppress_empty_anchor_spacing || absolute_table_with_post_text {
++    let host_line_spacing = if suppress_empty_anchor_spacing || closed_frame_stack || absolute_table_with_post_text {
+         0.0
+     } else if !is_tac && !is_single_cell_placeholder {
+         para.line_segs

@@ -541,36 +541,43 @@ pub(super) fn cell_laid_out_height(cell: &::rhwp::model::table::Cell) -> u32 {
     u32::try_from(height).unwrap_or(0).max(cell.height)
 }
 
-/// How many whole rows of the table at `table` the page it starts on holds, as laid out now, or
-/// `None` when it cannot be told. A row that goes on to the next page is not whole.
+/// How many whole rows of the table at `table` its first part holds (the page it starts on, or
+/// in columns the column it starts in), as laid out now, or `None` when it cannot be told. A row
+/// that goes on in the next part is not whole. Hangul 2024 stores the first part's height in
+/// columns too (12-17: 20 rows after 30 lines in two 신문 or 평행 columns → 16666, 13 rows).
 fn first_page_rows(core: &mut DocumentCore, table: TableAddress) -> Option<u16> {
     let row_count = match body_table(core, table) { Some(made) => made.row_count, None => return None };
     let pages = core.pages_covering_paragraphs(&[(table.anchor.section, table.anchor.paragraph)])?;
-    let rows_on = |core: &DocumentCore, page: u32| -> Option<Vec<u16>> {
+    // The rows of each drawn part on a page, in drawing order (column by column).
+    let parts_on = |core: &DocumentCore, page: u32| -> Option<Vec<Vec<u16>>> {
         let tree = core.build_page_render_tree(page).ok()?;
         let mut fragments = Vec::new();
         super::table_pagination::collect_direct_table_nodes(&tree.root, table, &mut fragments);
         // A cell spanning rows over the cut shows on both pages: only cells of one row tell it.
-        let mut rows = Vec::new();
-        for fragment in fragments {
+        Some(fragments.into_iter().map(|fragment| {
+            let mut rows = Vec::new();
             collect_single_row_cells(fragment, &mut rows);
-        }
-        Some(rows)
+            rows
+        }).filter(|rows| !rows.is_empty()).collect())
     };
     let mut pages = pages.into_iter();
-    let (first, page) = loop {
+    let (parts, page) = loop {
         let page = pages.next()?;
-        let rows = rows_on(core, page)?;
-        if !rows.is_empty() {
-            break (rows, page);
+        let parts = parts_on(core, page)?;
+        if !parts.is_empty() {
+            break (parts, page);
         }
     };
-    let last = *first.iter().max()?;
+    let last = *parts[0].iter().max()?;
     if last + 1 >= row_count {
         return Some(row_count);
     }
-    // A row cut at the page's bottom shows again on the next page.
-    let next = if page + 1 < core.page_count() { rows_on(core, page + 1)? } else { Vec::new() };
+    // A row cut at the part's end shows again in the next part.
+    let next = match parts.get(1) {
+        Some(rows) => rows.clone(),
+        None if page + 1 < core.page_count() => parts_on(core, page + 1)?.into_iter().next().unwrap_or_default(),
+        None => Vec::new(),
+    };
     Some(if next.contains(&last) { last } else { last + 1 })
 }
 

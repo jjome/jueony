@@ -5922,6 +5922,70 @@ mod tests {
         }
     }
 
+    /// The same row with the table made 글자처럼 취급 and then given a caption (캡션 넣기) in Jueony:
+    /// Hangul 2024 stands the caption on the table's line (12-17: the line 5694, with the caption
+    /// 7544) and opens the new row under it, 281 px under line 1 in its 150 dpi page image (Jueony
+    /// opened it the caption's height higher before engine patch `-zzzr`).
+    #[test]
+    fn parallel_columns_open_the_next_row_under_a_captioned_character_table_like_hangul() {
+        let mut editor = crate::open();
+        let typed = typed_lines(&mut editor, &["Line 1", "Line 2", "Line 3", ""]);
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        let two = editor.set_section_columns(typed, 0, 2, PageLength(0)).unwrap();
+        let parallel = editor.set_section_column_kind(two, 0, 2).unwrap();
+        let table = editor.insert_table(parallel, at(3, 0), 4, 2).unwrap();
+        let address = editor.tables(table, Paragraph { section: 0, index: 3 }).unwrap()[0];
+        let placed = editor.set_table_placement(table, address, (true, 1)).unwrap();
+        let captioned = editor.create_table_caption(placed, address, "Caption").unwrap();
+        let marked = editor.insert_column_break(captioned, at(4, 0)).unwrap().version;
+        let mut version = editor.replace_text(crate::ReplaceText {
+            version: marked, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 4 }, bytes: 0..0 }, replacement: "Line 4",
+        }).unwrap();
+        version = editor.insert_column_break(version, at(4, "Line 4".len())).unwrap().version;
+        version = editor.replace_text(crate::ReplaceText {
+            version, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 5 }, bytes: 0..0 }, replacement: "Line 9",
+        }).unwrap();
+        let want = 281.0 * 96.0 / 150.0;
+        let check = |editor: &crate::Jueony, version, what: &str| {
+            let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
+            let run = |line: u32| page.text.iter().find(|run| run.text.trim() == format!("Line {line}"))
+                .unwrap_or_else(|| panic!("{what}: Line {line}: {:?}", page.text.iter().map(|run| &run.text).collect::<Vec<_>>()));
+            assert!((run(9).bounds.x - run(1).bounds.x).abs() < 0.5, "{what}: line 9 opens a new row in the first column");
+            let below = run(9).bounds.y - run(1).bounds.y;
+            assert!((below - want).abs() < 1.5, "{what}: the new row {below:.2} px under line 1, Hangul {want:.2}");
+        };
+        check(&editor, version, "made");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(version, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            check(&editor, reopened, &format!("{format:?}"));
+        }
+    }
+
+    /// 표 만들기 in columns after 30 lines: Hangul 2024 (12-17, private COM instance) stores the
+    /// height of the 13 rows in the first column, 16666, for a 20-row table in two 평행 columns
+    /// (and in two 신문 columns 2268 apart, which the wrapper's `parallel_objects` checks with the
+    /// columns set before typing; typed before 다단 설정, Jueony still moves the table whole to
+    /// the next 신문 column).
+    #[test]
+    fn table_creation_in_columns_stores_hanguls_first_part_height() {
+        for (kind, gap) in [(2u8, 0u32)] {
+            let mut editor = crate::open();
+            let mut lines: Vec<String> = (1..=30).map(|line| format!("Line {line}")).collect();
+            lines.push(String::new());
+            let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let typed = typed_lines(&mut editor, &refs);
+            let mut version = editor.set_section_columns(typed, 0, 2, PageLength(gap)).unwrap();
+            if kind != 0 {
+                version = editor.set_section_column_kind(version, 0, kind).unwrap();
+            }
+            let anchor = Paragraph { section: 0, index: 30 };
+            let made = editor.insert_table(version, TextPosition { paragraph: anchor, byte: 0 }, 20, 2).unwrap();
+            let table = editor.tables(made, anchor).unwrap()[0];
+            assert_eq!(editor.table_size(made, table).unwrap().1, PageLength(16_666), "kind {kind}");
+        }
+    }
+
     /// 선 그리기 문자 over "앞", a box and "뒤" makes the table in "앞"'s place and leaves "뒤"
     /// (Hangul 2024, 12-16), and a table running over two pages converts both ways.
     #[test]

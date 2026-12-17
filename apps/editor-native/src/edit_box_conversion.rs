@@ -34,23 +34,66 @@ enum Item {
     Hangul,
     Chinese,
     Overlap,
+    HiddenComment,
 }
 
 thread_local! {
     /// Whether the box being shown may offer 글자 겹치기 (a 머리말/꼬리말 or 각주/미주 box), and the
     /// block (UTF-16 offsets) it was asked for.
     static OVERLAP_ENTRY: std::cell::Cell<(bool, Option<(usize, usize)>)> = const { std::cell::Cell::new((false, None)) };
+    /// The block (UTF-16 offsets, start first) 숨은 설명 was asked for from such a box.
+    static COMMENT_REQUEST: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
 }
 
-/// Runs `show` (a 머리말/꼬리말 or 각주/미주 box) with 글자 겹치기 in the box's context menu. Hangul 2024
-/// puts 글자 겹치기 in a header or a note being edited (12-16); Jueony's box holds plain text, so
-/// choosing it closes the box with what was typed, and the caller then opens the 글자 겹치기
-/// dialog for the returned block (UTF-16 offsets in the box's text, start before end).
+/// Runs `show` (a 머리말/꼬리말 or 각주/미주 box) with 글자 겹치기 and 숨은 설명 in the box's context
+/// menu. Hangul 2024 puts 글자 겹치기 (12-16) and 숨은 설명 (12-17) in a header or a note being
+/// edited; Jueony's box holds plain text, so choosing one closes the box with what was typed, and
+/// the caller then opens the 글자 겹치기 dialog for the returned block (UTF-16 offsets in the box's
+/// text, start before end) or, for 숨은 설명, takes [`take_comment_request`].
 pub(crate) fn with_overlap_entry<T>(show: impl FnOnce() -> T) -> (T, Option<(usize, usize)>) {
+    COMMENT_REQUEST.with(|request| request.set(None));
     let outer = OVERLAP_ENTRY.with(|entry| entry.replace((true, None)));
     let shown = show();
     let (_, asked) = OVERLAP_ENTRY.with(|entry| entry.replace(outer));
     (shown, asked)
+}
+
+/// The block (UTF-16 offsets in the box's text, start first; the caret when they are equal) the
+/// last box shown through [`with_overlap_entry`] asked 숨은 설명 for, taken once.
+pub(crate) fn take_comment_request() -> Option<(usize, usize)> {
+    COMMENT_REQUEST.with(|request| request.take())
+}
+
+/// What 숨은 설명 from a 머리말/꼬리말 or 각주/미주 box means, its text showing
+/// [`jueony_editor_native::HIDDEN_COMMENT_MARK`] for each comment (and
+/// [`jueony_editor_native::OVERLAP_MARK`] for each 글자 겹치기).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum BoxComment {
+    /// A new 숨은 설명 at this byte of the paragraph's text (the box's text without marks), as
+    /// Hangul 2024's 입력 > 주석 > 숨은 설명 puts one at the caret.
+    Insert(usize),
+    /// The comment with this index (in order) is the block: its editing screen opens, as 고치기 on
+    /// it does.
+    Open(usize),
+}
+
+/// What the box's block `units` (UTF-16 offsets in `marked`) asks 숨은 설명 for; `None` for any
+/// other block (the body takes no new comment over a block either).
+pub(crate) fn box_comment_target(marked: &str, units: (usize, usize)) -> Option<BoxComment> {
+    use jueony_editor_native::{HIDDEN_COMMENT_MARK as COMMENT, OVERLAP_MARK as OVERLAP};
+    let byte = |unit: usize| marked.char_indices().map(|(index, _)| index).chain([marked.len()])
+        .find(|&index| marked[..index].encode_utf16().count() == unit);
+    let (first, second) = (byte(units.0)?, byte(units.1)?);
+    let (start, end) = (first.min(second), first.max(second));
+    let block = &marked[start..end];
+    if block.chars().eq([COMMENT]) {
+        return Some(BoxComment::Open(marked[..start].matches(COMMENT).count()));
+    }
+    if !block.is_empty() {
+        return None;
+    }
+    let marks = marked[..start].chars().filter(|&ch| ch == COMMENT || ch == OVERLAP).map(char::len_utf8).sum::<usize>();
+    Some(BoxComment::Insert(start - marks))
 }
 
 /// What 글자 겹치기 from the box of a 머리말/꼬리말 holding some means, its text showing
@@ -80,11 +123,13 @@ pub(crate) fn marked_overlap_target(marked: &str, units: (usize, usize)) -> Opti
     if block.is_empty() && marked[..start].ends_with(mark) {
         return Some(MarkedTarget::Mark(marks_before(start) - 1));
     }
-    if block.contains(mark) {
+    let comment = jueony_editor_native::HIDDEN_COMMENT_MARK;
+    if block.contains([mark, comment]) {
         return None;
     }
-    let plain: String = marked.chars().filter(|&ch| ch != mark).collect();
-    let shift = |at: usize| at - marks_before(at) * mark.len_utf8();
+    // A 숨은 설명's mark is no letter either.
+    let plain: String = marked.chars().filter(|&ch| ch != mark && ch != comment).collect();
+    let shift = |at: usize| at - marks_before(at) * mark.len_utf8() - marked[..at].matches(comment).count() * comment.len_utf8();
     Some(MarkedTarget::Text(plain, shift(start), shift(end)))
 }
 
@@ -371,6 +416,8 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
     if OVERLAP_ENTRY.with(|entry| entry.get().0) {
         separator();
         add(Item::Overlap, "글자 겹치기(&O)...", true);
+        // 입력 > 주석 > 숨은 설명, which Hangul 2024 runs in a header or a note being edited (12-17).
+        add(Item::HiddenComment, "숨은 설명(&M)", true);
     }
     // From the keyboard (-1, -1) the menu opens at the caret.
     let (mut x, mut y) = ((position.0 & 0xFFFF) as i16 as i32, ((position.0 >> 16) & 0xFFFF) as i16 as i32);
@@ -395,6 +442,11 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
         Some(Item::Overlap) => {
             // The box applies what was typed; the 글자 겹치기 goes in at its block after it closed.
             OVERLAP_ENTRY.with(|entry| entry.set((true, Some((start.min(end), start.max(end))))));
+            let _ = unsafe { PostMessageW(Some(owner), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0)) };
+        }
+        Some(Item::HiddenComment) => {
+            // The box applies what was typed; the comment goes in at its caret after it closed.
+            COMMENT_REQUEST.with(|request| request.set(Some((start.min(end), start.max(end)))));
             let _ = unsafe { PostMessageW(Some(owner), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0)) };
         }
         None => {}
@@ -472,6 +524,34 @@ mod tests {
         assert_eq!(marked_overlap_target(&marked, (0, 0)), Some(MarkedTarget::Text("머리뒤".into(), 0, 0)));
         assert_eq!(marked_overlap_target(&marked, (1, 4)), None);
         assert_eq!(marked_overlap_target(&marked, (9, 9)), None);
+    }
+
+    /// 숨은 설명 from a 머리말 or 각주 box (12-17: Hangul 2024 puts one at the caret in a header or
+    /// a note being edited): at the caret a new one goes in at that byte of the text without
+    /// marks; a comment's mark chosen opens that comment; any other block asks for nothing. The
+    /// box asks it only through `with_overlap_entry`, once.
+    #[test]
+    fn a_box_asks_for_a_new_comment_at_its_caret_or_opens_a_chosen_one() {
+        let (comment, overlap) = (jueony_editor_native::HIDDEN_COMMENT_MARK, jueony_editor_native::OVERLAP_MARK);
+        assert_eq!(box_comment_target("머리말", (2, 2)), Some(BoxComment::Insert("머리".len())));
+        assert_eq!(box_comment_target("머리말", (0, 0)), Some(BoxComment::Insert(0)));
+        assert_eq!(box_comment_target("머리말", (3, 3)), Some(BoxComment::Insert("머리말".len())));
+        assert_eq!(box_comment_target("머리말", (1, 2)), None);
+        let marked = format!("머{comment}리{overlap}말{comment}");
+        assert_eq!(box_comment_target(&marked, (5, 5)), Some(BoxComment::Insert("머리말".len())));
+        assert_eq!(box_comment_target(&marked, (4, 4)), Some(BoxComment::Insert("머리".len())));
+        assert_eq!(box_comment_target(&marked, (1, 2)), Some(BoxComment::Open(0)));
+        assert_eq!(box_comment_target(&marked, (6, 5)), Some(BoxComment::Open(1)));
+        assert_eq!(box_comment_target(&marked, (3, 4)), None, "a 글자 겹치기 mark is no comment");
+        assert_eq!(box_comment_target(&marked, (9, 9)), None);
+        // 글자 겹치기 over a box holding a comment's mark counts only its own marks.
+        assert_eq!(marked_overlap_target(&marked, (3, 4)), Some(MarkedTarget::Mark(0)));
+        assert_eq!(marked_overlap_target(&marked, (4, 5)), Some(MarkedTarget::Text("머리말".into(), "머리".len(), "머리말".len())));
+        assert_eq!(marked_overlap_target(&marked, (1, 2)), None);
+        COMMENT_REQUEST.with(|request| request.set(Some((1, 1))));
+        let ((), _) = with_overlap_entry(|| COMMENT_REQUEST.with(|request| request.set(Some((2, 2)))));
+        assert_eq!(take_comment_request(), Some((2, 2)));
+        assert_eq!(take_comment_request(), None);
     }
 
     #[test]

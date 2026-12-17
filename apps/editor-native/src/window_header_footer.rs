@@ -26,6 +26,7 @@ impl WindowState {
             None => edit_story_text(hwnd, kind, address.pages, &original,
                 restored.map(|selection| (selection.anchor, selection.focus))),
         });
+        let comment = crate::edit_box_conversion::take_comment_request();
         let (edited, range) = match shown {
             Ok(result) => result,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -50,6 +51,7 @@ impl WindowState {
         }).unwrap_or(Ok(false));
         let story_text = edited.clone().unwrap_or_else(|| original.clone());
         let overlap = overlap.filter(|_| result.is_ok());
+        let comment = comment.filter(|_| result.is_ok());
         if let Some(selection) = restored {
             if result.is_ok() {
                 self.preview.borrow_mut().return_from_story(selection.body_return);
@@ -76,13 +78,18 @@ impl WindowState {
             let story = jueony_editor_native::StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
             self.overlap_story_characters(hwnd, story, &story_text, units);
         }
+        if let Some(units) = comment {
+            let story = jueony_editor_native::StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
+            self.hidden_comment_from_box(hwnd, story, &story_text, units);
+        }
     }
 
     /// A one-paragraph 머리말/꼬리말 holding 글자 겹치기 (Hangul 2024 edits it on the page, the
     /// caret standing on each side of every overlap, 12-17): the same box opens with a mark (￼)
     /// where each one stands. Text typed around the marks goes in around them, a mark taken out
     /// takes its 글자 겹치기 away, and the box's 글자 겹치기 item over a mark (or right after one)
-    /// opens its 고치기. True when the header was one of these.
+    /// opens its 고치기. A 숨은 설명 there shows as ⓘ the same way (12-17); the box's 숨은 설명 item
+    /// over that mark opens its editing screen. True when the header was one of these.
     fn edit_overlap_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) -> bool {
         let Some((version, address, original)) = self.preview.borrow().overlap_header_footer_for_edit(kind) else { return false };
         let band = self.header_band_screen_rect(hwnd, kind == HeaderFooterKind::Footer);
@@ -93,6 +100,7 @@ impl WindowState {
             }
             None => edit_story_text(hwnd, kind, address.pages, &original, None).map(|(edited, _)| edited),
         });
+        let comment = crate::edit_box_conversion::take_comment_request();
         let edited = match shown {
             Ok(edited) => edited,
             Err(error) => {
@@ -113,7 +121,7 @@ impl WindowState {
                 }
                 Ok(false) => {}
                 Err(_) => {
-                    self.set_notice(hwnd, "글자 겹치기 표시(￼)는 새로 칠 수 없습니다. 표시를 지우면 그 글자 겹치기가 지워집니다.");
+                    self.set_notice(hwnd, "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없습니다. 표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다.");
                     return true;
                 }
             }
@@ -121,6 +129,10 @@ impl WindowState {
         if let Some(units) = overlap {
             let story = jueony_editor_native::StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
             self.overlap_marked_story(hwnd, story, edited.as_deref().unwrap_or(&original), units);
+        }
+        if let Some(units) = comment {
+            let story = jueony_editor_native::StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
+            self.hidden_comment_from_box(hwnd, story, edited.as_deref().unwrap_or(&original), units);
         }
         true
     }

@@ -329,7 +329,8 @@ impl Preview {
 
     /// The shown page's 머리말/꼬리말 of `kind` when it is one paragraph holding 글자 겹치기 and no
     /// other control, as its edit box shows it: the text with [`jueony_editor_native::OVERLAP_MARK`]
-    /// where each one stands (Hangul 2024 edits such a header on the page, 12-17).
+    /// where each one stands (Hangul 2024 edits such a header on the page, 12-17); a 숨은 설명 there
+    /// shows as [`jueony_editor_native::HIDDEN_COMMENT_MARK`] the same way.
     pub(crate) fn overlap_header_footer_for_edit(
         &self, kind: HeaderFooterKind,
     ) -> Option<(DocumentVersion, HeaderFooterAddress, String)> {
@@ -356,6 +357,43 @@ impl Preview {
             self.refresh_story_page(updated);
         }
         Ok(updated != version)
+    }
+
+    /// The 각주/미주 of `kind` at the body caret when its one paragraph holds 글자 겹치기 or 숨은
+    /// 설명 past its number, as its edit box shows it: the text with
+    /// [`jueony_editor_native::OVERLAP_MARK`] and [`jueony_editor_native::HIDDEN_COMMENT_MARK`]
+    /// where each one stands (Hangul 2024 edits such a note with the caret beside each, 12-17).
+    pub(crate) fn marked_note_for_edit(
+        &self, kind: jueony_editor_native::note_editing::BodyNoteKind,
+    ) -> Option<(DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String)> {
+        let (version, address, _) = self.body_note_for_edit(kind).ok().flatten()?;
+        let text = self.editor.story_overlap_text(version, StoryParagraph::Note(address)).ok()?;
+        Some((version, address, text))
+    }
+
+    /// Applies the box's text for [`Self::marked_note_for_edit`] as one undo step: the text typed
+    /// around the marks goes in and each mark taken out takes its control away; the caret goes
+    /// back to the note's place in the body. False when nothing changed.
+    pub(crate) fn apply_marked_note_text(
+        &mut self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress, original: &str, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        if self.marked_note_for_edit(address.kind) != Some((version, address, original.to_owned())) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.replace_story_overlap_text(version, StoryParagraph::Note(address), original, edited)?;
+        if updated == version {
+            return Ok(false);
+        }
+        let caret = self.editor.body_note_return_position(updated, address)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(true)
+    }
+
+    /// Each 숨은 설명 of the paragraph `paragraph`, in order: the byte right after it and its
+    /// control index.
+    pub(crate) fn hidden_comments_of(&self, paragraph: &jueony_editor_native::CommentParagraph) -> Vec<(usize, usize)> {
+        self.editor.hidden_comments_in(self.version, paragraph).unwrap_or_default()
     }
 
     /// Each 글자 겹치기 of a story paragraph, in order: the byte right after it and its values.

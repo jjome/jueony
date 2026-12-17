@@ -679,6 +679,10 @@ pub struct BodyObjectAddress {
 /// replacement character); it cannot be typed, and taking it out takes its 글자 겹치기 away.
 pub const OVERLAP_MARK: char = '\u{FFFC}';
 
+/// What stands for each 숨은 설명 in the text a 머리말/꼬리말 or 각주/미주 edit box shows (a circled
+/// i); it cannot be typed, and taking it out takes the 숨은 설명 away with what it holds.
+pub const HIDDEN_COMMENT_MARK: char = '\u{24D8}';
+
 /// A paragraph outside the body text that can hold a 글자 겹치기 (Hangul 2024 puts one in a table
 /// cell, a text box, a 머리말/꼬리말 and a 각주/미주 the same way as in the body). A merged cell is
 /// named by its first row and column.

@@ -2112,18 +2112,18 @@ impl Jueony {
     /// `shown`, at `at`, as one undo step; the caret follows it.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_cross_reference(
-        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool,
+        &mut self, version: DocumentVersion, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool, open: u8,
     ) -> Result<EditReceipt, DocumentError> {
-        self.host.insert_cross_reference(version, at, kind, content, target, shown, link)
+        self.host.insert_cross_reference(version, at, kind, content, target, shown, link, open)
     }
 
     /// 상호 참조's 넣기 at `byte` of a table cell's or 글상자's paragraph, as one undo step.
     /// Gives the caret byte right after it.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_story_cross_reference(
-        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool,
+        &mut self, version: DocumentVersion, paragraph: crate::StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool, open: u8,
     ) -> Result<(DocumentVersion, usize), DocumentError> {
-        self.host.insert_story_cross_reference(version, paragraph, byte, kind, content, target, shown, link)
+        self.host.insert_story_cross_reference(version, paragraph, byte, kind, content, target, shown, link, open)
     }
 
     /// The 차례 표식 right after the body caret inside its paragraph (`true`: 제목 차례 표시).
@@ -2159,6 +2159,12 @@ impl Jueony {
     /// Where a link of 대상 종류 `target_type` to `mark` (after the `?`) leads in this document.
     pub fn link_place_position(&self, version: DocumentVersion, target_type: u32, mark: &str) -> Result<Option<TextPosition>, DocumentError> {
         self.host.link_place_position(version, target_type, mark)
+    }
+
+    /// The folder of the document's file, which a 상호 참조 to another document whose path starts
+    /// with `.` is read from (Hangul 2024, 12-18). Not an edit: the version stays.
+    pub fn set_reference_folder(&self, version: DocumentVersion, folder: Option<&std::path::Path>) -> Result<(), DocumentError> {
+        self.host.set_reference_folder(version, folder)
     }
 
     /// Ctrl+클릭 at page point (`x`, `y`) of `page_index`: the 하이퍼링크로 연결 상호 참조 there (where it

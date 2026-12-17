@@ -1468,8 +1468,12 @@ pub enum ModifyData {
     /// 하이퍼링크로 연결: Hangul 2024 (12-17) writes it as `1` in the command's fourth part and as
     /// HWPX `RefHyperLink`, and Ctrl+클릭 on such a reference goes to its target. A target in
     /// another document is the file's path, `?` and the target there (Hangul's `경로?대상;…`,
-    /// its `:` written `\:`).
-    CrossReference { kind: u8, content: u8, target: String, shown: String, link: bool },
+    /// its `:` written `\:`; a path starting with `.` is taken from the document's folder,
+    /// [`Document::set_reference_folder`]). `open` is 연결 문서 열기, the command's fifth part and
+    /// HWPX `RefOpenType` (0 현재 탭으로 `HWPHYPERLINK_JUMP_CURRENTTAB`, 1 새 탭으로 `…_NEWTAB`,
+    /// 2 새 창으로 `…_NEWWINDOW`); Hangul 2024 (12-18) keeps it whether the reference is linked
+    /// or not.
+    CrossReference { kind: u8, content: u8, target: String, shown: String, link: bool, open: u8 },
     /// 책갈피 이름 바꾸기 for a 책갈피 or a 블록 책갈피: its name, and the names of the document's
     /// other bookmarks, which the new name may not take (Hangul 2024, 12-15: "같은 이름의 책갈피가
     /// 이미 등록되어 있습니다."). `others` is read only.
@@ -1486,9 +1490,10 @@ pub enum ReferencePlace {
     Here(TextPosition),
     /// Its target is gone.
     Gone,
-    /// A target in the document at `path`: where it stands there, None when the file or the
-    /// target is not there.
-    OtherDocument { path: String, at: Option<TextPosition> },
+    /// A target in the document at `path` (made whole when the reference names it from the
+    /// document's folder): where it stands there, None when the file or the target is not
+    /// there; and 연결 문서 열기 (`open`: 0 현재 탭, 1 새 탭, 2 새 창).
+    OtherDocument { path: String, at: Option<TextPosition>, open: u8 },
 }
 
 /// One thing 상호 참조 can refer to, as Hangul 2024's 참조 대상 선택 lists it (12-15).
@@ -3246,20 +3251,29 @@ impl Document {
 
     /// 상호 참조's 넣기: a reference to `target` (one of [`Document::cross_reference_targets`])
     /// showing `content` as `shown`, written as Hangul 2024 writes it, at `at`. A target with
-    /// no ID yet gets the one it was listed with in the same edit. `link`: 하이퍼링크로 연결.
-    /// Returns the caret after it.
+    /// no ID yet gets the one it was listed with in the same edit. `link`: 하이퍼링크로 연결;
+    /// `open`: 연결 문서 열기 (0 현재 탭, 1 새 탭, 2 새 창). Returns the caret after it.
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_cross_reference(
-        &mut self, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool,
+        &mut self, at: TextPosition, kind: u8, content: u8, target: &str, shown: &str, link: bool, open: u8,
     ) -> Result<TextPosition, EditDocumentError> {
-        self.inner.insert_cross_reference(at, kind, content, target, shown, link)
+        self.inner.insert_cross_reference(at, kind, content, target, shown, link, open)
     }
 
     /// 상호 참조's 넣기 with the caret at `byte` of a body table's cell or a 글상자 paragraph, as
     /// in the body (Hangul 2024 puts references there too). Returns the caret byte after it.
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_story_cross_reference(
-        &mut self, paragraph: StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool,
+        &mut self, paragraph: StoryParagraph, byte: usize, kind: u8, content: u8, target: &str, shown: &str, link: bool, open: u8,
     ) -> Result<usize, EditDocumentError> {
-        self.inner.insert_story_cross_reference(paragraph, byte, kind, content, target, shown, link)
+        self.inner.insert_story_cross_reference(paragraph, byte, kind, content, target, shown, link, open)
+    }
+
+    /// The folder of the file this document was opened from or saved to: a 상호 참조 to another
+    /// document whose path starts with `.` (`.\other.hwpx`, `..\x\other.hwpx`) is read from
+    /// there, as Hangul 2024 read it (12-18); without a folder such a reference shows `?`.
+    pub fn set_reference_folder(&self, folder: Option<&std::path::Path>) {
+        self.inner.set_reference_folder(folder)
     }
 
     /// The 하이퍼링크로 연결 상호 참조 whose text holds byte `at` of a body paragraph: the bytes it

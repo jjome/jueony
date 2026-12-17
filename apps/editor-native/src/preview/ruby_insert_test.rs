@@ -508,7 +508,7 @@ fn modify_changes_fields_of_an_hwp_hangul_saved_as_one_undo_each() {
         (1, "요약 ", ModifyKind::FieldInput,
             ModifyData::Field { field: FieldInputSpec::Summary { command: "$author".into(), shown: "지은이".into() }, editable: true }, "요약 지은이 끝"),
         (4, "참조 ", ModifyKind::CrossReference,
-            ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into(), link: false }, "참조 갈피1 끝"),
+            ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into(), link: false, open: 0 }, "참조 갈피1 끝"),
         (5, "머지 ", ModifyKind::MailMerge, ModifyData::MailMerge { name: "성명".into() }, "머지 {{성명}} 끝"),
         (0, "날짜 ", ModifyKind::FieldInput, ModifyData::DateText { text: "2026. 12. 14.".into() }, "날짜 2026. 12. 14. 끝"),
     ];

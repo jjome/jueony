@@ -186,6 +186,8 @@ pub(super) struct EngineDocument {
     page_hide_identity: Arc<()>,
     bound_hwpx_body_ids: Option<Vec<u32>>,
     bound_hwpx_column_ids: Option<Arc<table_columns::HwpxColumnIds>>,
+    /// The folder 상호 참조 paths starting with `.` are read from (`Document::set_reference_folder`).
+    reference_folder: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 
 pub(super) struct EngineCheckpoint(Arc<()>);
@@ -204,7 +206,7 @@ impl EngineDocument {
                 .create_blank_document_native()
                 .map_err(|_| CreateDocumentError)?,
         };
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default() })
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
@@ -223,7 +225,7 @@ impl EngineDocument {
         ole_edit::normalize_ole_aspects(&mut core);
         // 금칙 문자 사용자 설정 reaches the lines the file stored, as in Hangul.
         core.reflow_custom_line_break_violations();
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default() })
     }
 
     pub(super) fn breaks_line_break_rule(&self) -> bool {
@@ -1580,7 +1582,7 @@ pub(super) fn authenticated_document(
     let core = reopen_password_protected_copy(bytes, format, password)?;
     Ok(EngineDocument {
         core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
-        bound_hwpx_body_ids: None, bound_hwpx_column_ids: None,
+        bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(),
     })
 }
 
@@ -1858,7 +1860,7 @@ fn authenticated_body_edit_reencodes_same_format_with_password() {
             checkpoints: Vec::new(),
             page_hide_identity: Arc::new(()),
             opened_format: Some(format),
-            bound_hwpx_body_ids: None, bound_hwpx_column_ids: None,
+            bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(),
         };
         authenticated.apply(crate::DocumentEdit::ReplaceText {
             range: crate::TextRange { paragraph, bytes: 0..0 },

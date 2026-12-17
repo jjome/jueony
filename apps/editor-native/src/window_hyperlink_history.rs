@@ -144,6 +144,24 @@ fn same_file(left: &Path, right: &Path) -> bool {
     left == right || key(left) == key(right)
 }
 
+/// 연결 문서 열기's 새 창으로: another Jueony window on the document at `path`.
+#[cfg(not(test))]
+fn launch_window_on(path: &Path) -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?).arg(path).spawn().map(drop)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The files tests asked another window for; a test run never starts another process.
+    pub(super) static WINDOWS_ON: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn launch_window_on(path: &Path) -> std::io::Result<()> {
+    WINDOWS_ON.with_borrow_mut(|asked| asked.push(path.to_path_buf()));
+    Ok(())
+}
+
 /// Where a link's address leads, as Hangul stores it: `?name` is a bookmark in the same
 /// document, `file.hwp?name` a bookmark in another document (the file alone: its start).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -281,7 +299,20 @@ impl WindowState {
             }
             // A target in another document: that document comes to the front (its tab, or its
             // file opened in a new one, as a link to it does) and the caret goes to the target.
-            crate::preview::ReferenceLead::OtherDocument { path, at } => {
+            crate::preview::ReferenceLead::OtherDocument { path, at, open } => {
+                // 새 창으로: a document not open here opens in another Jueony window (at its
+                // start: the caret of another window cannot be moved from here).
+                let here = self.preview.borrow().file_path().is_some_and(|held| same_file(held, &path));
+                if open == 2 && !here && self.link_tab(None, Some(&path)).is_none() {
+                    if !path.is_file() {
+                        self.set_notice(hwnd, format!("연결된 문서 {}을(를) 찾을 수 없습니다.", path.display()));
+                    } else if launch_window_on(&path).is_ok() {
+                        self.set_notice(hwnd, "연결된 문서를 새 창에서 엽니다.");
+                    } else {
+                        self.set_notice(hwnd, "새 창을 열 수 없습니다.");
+                    }
+                    return true;
+                }
                 self.follow_into_place(hwnd, from, &path, at);
                 invalidate(hwnd);
                 return true;

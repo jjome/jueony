@@ -254,6 +254,17 @@ pub(crate) fn open_linked_document(owner: HWND) -> Result<Option<PathBuf>, FileD
     selected_filesystem_path(&dialog, owner)
 }
 
+/// 상호 참조's 파일 선택 ("..."). Hangul 2024 (12-18) titles it 참조할 한글 문서.
+pub(crate) const REFERENCED_DOCUMENT_TITLE: &str = "참조할 한글 문서";
+
+/// 상호 참조's 파일 선택: a Hangul document whose targets the reference may name.
+pub(crate) fn open_referenced_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 파일 (*.hwp;*.hwpx)"), pszSpec: w!("*.hwp;*.hwpx") }];
+    let dialog = configured_input_dialog(REFERENCED_DOCUMENT_TITLE, &filters)?;
+    selected_filesystem_path(&dialog, owner)
+}
+
 /// 하이퍼링크's 찾아보기 for 기존 파일. Hangul 2024 (12-15) titles it 찾아보기 and gives it no
 /// 파일 형식 list: every file shows.
 pub(crate) const LINKED_FILE_TITLE: &str = "찾아보기";

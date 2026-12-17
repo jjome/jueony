@@ -724,7 +724,7 @@ mod tests {
     /// The table's own 상호 참조 (its number), shown as `shown`, at the cell caret.
     fn insert_table_reference(preview: &mut Preview, shown: &str) {
         let table = preview.reference_targets()[0].first().expect("the table is listed").clone();
-        let reference = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target, shown: shown.into(), link: false };
+        let reference = crate::cross_reference_dialog::Reference { kind: 0, content: 1, target: table.target, shown: shown.into(), link: false, open: 0 };
         preview.insert_cross_reference(&reference).unwrap();
     }
 

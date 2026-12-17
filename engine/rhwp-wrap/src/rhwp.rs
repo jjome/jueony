@@ -146,9 +146,10 @@ mod cell_notes;
 mod char_overlap;
 mod char_overlap_story;
 
-/// A paragraph whose only controls are 글자 겹치기: the caret and typing work around them.
+/// A paragraph whose only controls are 글자 겹치기 and 숨은 설명: the caret and typing work
+/// around them.
 pub(crate) fn paragraph_holds_only_overlaps(paragraph: &Paragraph) -> bool {
-    char_overlap_story::overlap_only(paragraph)
+    char_overlap_story::marks_only(paragraph)
 }
 pub(crate) mod cross_reference;
 mod note_shape;
@@ -417,7 +418,7 @@ impl EngineDocument {
             }
             if held_comments > 0 {
                 story_hidden_comment::hold_cell_comments(
-                    core, (anchor.section, anchor.paragraph, control, cell_index, target.paragraph), start, held_comments, target,
+                    core, (anchor.section, anchor.paragraph, control, cell_index, target.paragraph), start, held_comments, crate::StoryParagraph::Cell(target),
                 )?;
             }
             if !moved.is_empty() {

@@ -27,7 +27,9 @@
 //! the outer one, which waits as the document does and comes back on 닫기; its undo and redo go
 //! through the inner screen the same way. A 머리말/꼬리말 or 각주/미주 box offers 숨은 설명 in its
 //! context menu (the menus cannot be reached while it is open): the box applies, the comment goes
-//! in at its caret and its screen opens.
+//! in at its caret and its screen opens. Hangul's caret comes back into the header or note after
+//! `CloseEx` (12-18), so 닫기 of a screen opened from such a box opens the box again with its caret
+//! right after the comment's mark.
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -52,6 +54,9 @@ pub(super) struct HiddenCommentScreen {
     /// The screen of the comment this one is in, waiting under it (Hangul 2024 puts a 숨은 설명
     /// inside the one being edited, 12-17); `body` is then that screen's document.
     outer: Option<Box<HiddenCommentScreen>>,
+    /// Opened from a 머리말/꼬리말 or 각주/미주 box: 닫기 opens that box again with the caret right
+    /// after the comment, as Hangul's caret goes back into the header or note (12-18).
+    from_box: bool,
 }
 
 impl HiddenCommentScreen {
@@ -99,6 +104,13 @@ pub(super) fn screen_undo_leaves(can_undo: bool) -> bool {
 /// document's redo when what it holds is what that step puts in (`now` against `redo`).
 pub(super) fn screen_redo_leaves(can_redo: bool, now: Option<&[u8]>, redo: Option<&[u8]>) -> bool {
     !can_redo && now.is_some() && now == redo
+}
+
+/// Whether a comment in `paragraph` is edited in a box Jueony opens for it (a 머리말/꼬리말 or a
+/// 각주/미주, which Hangul edits on the page): its screen's 닫기 goes back into that box.
+pub(super) fn box_story(paragraph: &jueony_editor_native::CommentParagraph) -> bool {
+    use jueony_editor_native::{CommentParagraph, StoryParagraph};
+    matches!(paragraph, CommentParagraph::Story(StoryParagraph::HeaderFooter { .. } | StoryParagraph::Note(_)))
 }
 
 /// File commands that leave the screen first: they save, print or close the document, or show
@@ -162,6 +174,53 @@ impl WindowState {
             }
             None => self.set_notice(hwnd, "블록을 잡은 동안에는 숨은 설명을 넣을 수 없습니다."),
         }
+        // Its 닫기 goes back into the box.
+        if let Ok(mut screen) = self.hidden_comment_screen.try_borrow_mut() {
+            if let Some(screen) = screen.as_mut().filter(|screen| screen.outer.is_none() && box_story(&screen.target.paragraph)) {
+                screen.from_box = true;
+            }
+        }
+    }
+
+    /// 닫기 asked for (숨은 설명 탭's 닫기, Shift+Esc): [`Self::close_hidden_comment_screen`], and a
+    /// screen opened from a 머리말/꼬리말 or 각주/미주 box opens that box again with the caret right
+    /// after the comment (Hangul 2024, 12-18: after `CloseEx` the caret stands right after it in
+    /// the header or note, list 2, para 1, pos 9 for one in a second paragraph). False when no
+    /// screen is open or it cannot close now.
+    pub(super) fn close_hidden_comment_screen_asked(&self, hwnd: HWND) -> bool {
+        let back = self.hidden_comment_screen.try_borrow().ok()
+            .and_then(|screen| screen.as_ref().filter(|screen| screen.from_box && screen.outer.is_none()).map(|screen| screen.target.clone()));
+        if !self.close_hidden_comment_screen(hwnd) {
+            return false;
+        }
+        if let Some(target) = back {
+            if !self.hidden_comment_screen_open() && self.preview.borrow().hidden_comment_exists(&target) {
+                self.return_to_comment_box(hwnd, &target);
+            }
+        }
+        true
+    }
+
+    /// The 머리말/꼬리말 or 각주/미주 box holding `comment`, opened again with the caret right after
+    /// its mark. Nothing when the shown page or the caret no longer reaches that story.
+    fn return_to_comment_box(&self, hwnd: HWND, comment: &HiddenCommentAddress) {
+        use jueony_editor_native::{CommentParagraph, StoryParagraph};
+        let order = self.preview.borrow().hidden_comments_of(&comment.paragraph).iter().position(|&(_, control)| control == comment.control);
+        match comment.paragraph {
+            CommentParagraph::Story(StoryParagraph::HeaderFooter { owner, paragraph }) => {
+                let marked = self.preview.borrow().overlap_header_footer_for_edit(owner.kind);
+                let Some((_, found, text)) = marked.filter(|(_, found, _)| *found == owner) else { return };
+                let caret = crate::edit_box_conversion::box_caret_after_comment(&text, paragraph, order, comment.byte);
+                self.edit_overlap_header_footer(hwnd, owner.kind, caret);
+            }
+            CommentParagraph::Story(StoryParagraph::Note(note)) => {
+                let marked = self.preview.borrow().marked_note_for_edit(note.kind);
+                let Some(marked) = marked.filter(|(_, found, _)| found.anchor == note.anchor && found.control == note.control) else { return };
+                let caret = crate::edit_box_conversion::box_caret_after_comment(&marked.2, note.paragraph, order, comment.byte);
+                self.edit_marked_body_note(hwnd, note.kind, marked, caret);
+            }
+            _ => {}
+        }
     }
 
     /// The screen of a comment just put in (or the notice that it could not go in).
@@ -207,7 +266,7 @@ impl WindowState {
         self.persist_document_view_before_transition(hwnd);
         let body = self.exchange_tab(screen);
         let outer = self.hidden_comment_screen.borrow_mut().take().map(Box::new);
-        *self.hidden_comment_screen.borrow_mut() = Some(HiddenCommentScreen { body, target, redo, outer });
+        *self.hidden_comment_screen.borrow_mut() = Some(HiddenCommentScreen { body, target, redo, outer, from_box: false });
         self.show_hidden_comment_tab(true);
     }
 
@@ -441,7 +500,7 @@ impl WindowState {
         if !self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.is_some()) || !self.drain_tsf(hwnd, true) {
             return None;
         }
-        let HiddenCommentScreen { body, target, redo, outer } = self.hidden_comment_screen.borrow_mut().take()?;
+        let HiddenCommentScreen { body, target, redo, outer, .. } = self.hidden_comment_screen.borrow_mut().take()?;
         let story = self.preview.borrow().hidden_comment_screen_story();
         let screen = self.exchange_tab(body);
         let nested = outer.is_some();
@@ -484,6 +543,24 @@ mod tests {
         assert!(!super::screen_redo_leaves(false, Some(story), Some(b"PK other")));
         assert!(!super::screen_redo_leaves(false, Some(story), None));
         assert!(!super::screen_redo_leaves(false, None, None));
+    }
+
+    /// Only a 머리말/꼬리말 or 각주/미주 comment's screen goes back into a box on 닫기 (12-18); a
+    /// cell's or the body's caret comes back by itself.
+    #[test]
+    fn only_header_and_note_comments_go_back_into_a_box() {
+        use jueony_editor_native::{
+            CellParagraph, CommentParagraph, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, Paragraph,
+            StoryParagraph, TableAddress, note_editing::{BodyNoteAddress, BodyNoteKind},
+        };
+        let anchor = Paragraph { section: 0, index: 0 };
+        let owner = HeaderFooterAddress { anchor, control: 0, kind: HeaderFooterKind::Header, pages: HeaderFooterPages::All };
+        assert!(super::box_story(&CommentParagraph::Story(StoryParagraph::HeaderFooter { owner, paragraph: 1 })));
+        let note = BodyNoteAddress { anchor, control: 0, paragraph: 0, kind: BodyNoteKind::Footnote };
+        assert!(super::box_story(&CommentParagraph::Story(StoryParagraph::Note(note))));
+        let table = TableAddress { anchor, control: 0 };
+        assert!(!super::box_story(&CommentParagraph::Story(StoryParagraph::Cell(CellParagraph { table, row: 0, column: 0, paragraph: 0 }))));
+        assert!(!super::box_story(&CommentParagraph::Body(anchor)));
     }
 
     /// 입력 > 주석 > 숨은 설명 has its own command id (4870) and reaches the window.

@@ -6,7 +6,7 @@ impl WindowState {
         let (version, address, original) = match captured {
             Ok(Some(captured)) => captured,
             Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
-            Err(DocumentError::Unsupported) if self.edit_overlap_header_footer(hwnd, kind) => return,
+            Err(DocumentError::Unsupported) if self.edit_overlap_header_footer(hwnd, kind, None) => return,
             Err(DocumentError::Unsupported) if self.view_two_paragraph_header_footer(hwnd, kind) => return,
             Err(DocumentError::Unsupported) if self.view_paragraph_header_footer(hwnd, kind) => return,
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
@@ -21,7 +21,7 @@ impl WindowState {
         let (shown, overlap) = crate::edit_box_conversion::with_overlap_entry(|| match band {
             Some((rect, zoom)) => {
                 let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
-                Ok((crate::inplace_editor::edit_in_place(hwnd, rect, &original, font), None))
+                Ok((crate::inplace_editor::edit_in_place(hwnd, rect, &original, font, None), None))
             }
             None => edit_story_text(hwnd, kind, address.pages, &original,
                 restored.map(|selection| (selection.anchor, selection.focus))),
@@ -90,15 +90,28 @@ impl WindowState {
     /// takes its 글자 겹치기 away, and the box's 글자 겹치기 item over a mark (or right after one)
     /// opens its 고치기. A 숨은 설명 there shows as ⓘ the same way (12-17); the box's 숨은 설명 item
     /// over that mark opens its editing screen. True when the header was one of these.
-    fn edit_overlap_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) -> bool {
+    ///
+    /// A header of several paragraphs holding them (Hangul 2024 edits it on the page too, 12-18)
+    /// opens a box of a line a paragraph; the paragraphs stay as many as they are. `caret` (a
+    /// byte of the box's text) is where the caret starts, as after a 숨은 설명's screen closes.
+    pub(super) fn edit_overlap_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind, caret: Option<usize>) -> bool {
         let Some((version, address, original)) = self.preview.borrow().overlap_header_footer_for_edit(kind) else { return false };
-        let band = self.header_band_screen_rect(hwnd, kind == HeaderFooterKind::Footer);
+        let lines = original.contains('\n');
+        let band = (!lines).then(|| self.header_band_screen_rect(hwnd, kind == HeaderFooterKind::Footer)).flatten();
+        let units = caret.and_then(|byte| original.get(..byte)).map(|before| before.encode_utf16().count());
         let (shown, overlap) = crate::edit_box_conversion::with_overlap_entry(|| match band {
             Some((rect, zoom)) => {
                 let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
-                Ok(crate::inplace_editor::edit_in_place(hwnd, rect, &original, font))
+                Ok(crate::inplace_editor::edit_in_place(hwnd, rect, &original, font, units))
             }
-            None => edit_story_text(hwnd, kind, address.pages, &original, None).map(|(edited, _)| edited),
+            None if lines => {
+                let (title, label) = match kind {
+                    HeaderFooterKind::Header => ("머리말 편집", "문단마다 한 줄입니다. 문단 수는 바꿀 수 없습니다."),
+                    HeaderFooterKind::Footer => ("꼬리말 편집", "문단마다 한 줄입니다. 문단 수는 바꿀 수 없습니다."),
+                };
+                crate::story_dialog::edit_story_lines(hwnd, title, label, &original, caret)
+            }
+            None => edit_story_text(hwnd, kind, address.pages, &original, caret.map(|byte| (byte, byte))).map(|(edited, _)| edited),
         });
         let comment = crate::edit_box_conversion::take_comment_request();
         let edited = match shown {
@@ -121,18 +134,31 @@ impl WindowState {
                 }
                 Ok(false) => {}
                 Err(_) => {
-                    self.set_notice(hwnd, "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없습니다. 표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다.");
+                    self.set_notice(hwnd, if lines {
+                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, 문단 수는 바꿀 수 없습니다. 표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다."
+                    } else {
+                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없습니다. 표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다."
+                    });
                     return true;
                 }
             }
         }
+        // The box's block names its line, the paragraph asked about.
+        let text = edited.as_deref().unwrap_or(&original);
+        let line = |units| crate::edit_box_conversion::box_line(text, units).map(|(paragraph, line, units)| {
+            (jueony_editor_native::StoryParagraph::HeaderFooter { owner: address, paragraph }, line, units)
+        });
         if let Some(units) = overlap {
-            let story = jueony_editor_native::StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
-            self.overlap_marked_story(hwnd, story, edited.as_deref().unwrap_or(&original), units);
+            match line(units) {
+                Some((story, line, units)) => self.overlap_marked_story(hwnd, story, line, units),
+                None => self.set_notice(hwnd, "여러 문단에 걸친 블록에는 글자 겹치기를 넣을 수 없습니다."),
+            }
         }
         if let Some(units) = comment {
-            let story = jueony_editor_native::StoryParagraph::HeaderFooter { owner: address, paragraph: 0 };
-            self.hidden_comment_from_box(hwnd, story, edited.as_deref().unwrap_or(&original), units);
+            match line(units) {
+                Some((story, line, units)) => self.hidden_comment_from_box(hwnd, story, line, units),
+                None => self.set_notice(hwnd, "블록을 잡은 동안에는 숨은 설명을 넣을 수 없습니다."),
+            }
         }
         true
     }

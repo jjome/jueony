@@ -323,7 +323,7 @@ impl WindowState {
             MenuCommand::EditRuby => self.change_ruby_beside_caret(hwnd, true),
             MenuCommand::RemoveRuby => self.change_ruby_beside_caret(hwnd, false),
             MenuCommand::CloseHiddenComment => {
-                if !self.close_hidden_comment_screen(hwnd) {
+                if !self.close_hidden_comment_screen_asked(hwnd) {
                     self.set_notice(hwnd, "숨은 설명 편집 화면이 열려 있지 않습니다.");
                 }
             }

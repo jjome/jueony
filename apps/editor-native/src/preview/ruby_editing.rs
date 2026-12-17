@@ -887,6 +887,13 @@ impl Preview {
         Some(jueony_editor_native::HiddenCommentAddress { paragraph, control, byte })
     }
 
+    /// The 숨은 설명 at the end of the chosen merged cell, which Backspace meets as it meets a 글자
+    /// 겹치기 there (Hangul 2024 asks before Backspace right after a comment, 12-17).
+    pub(crate) fn merged_cell_hidden_comment(&self) -> Option<jueony_editor_native::HiddenCommentAddress> {
+        self.selected_merged_cell()?;
+        self.hidden_comment_at_caret()
+    }
+
     /// Whether the 숨은 설명 `comment` is there.
     pub(crate) fn hidden_comment_exists(&self, comment: &jueony_editor_native::HiddenCommentAddress) -> bool {
         self.editor.hidden_comments_in(self.version, &comment.paragraph).is_ok_and(|found| found.iter().any(|(_, control)| *control == comment.control))

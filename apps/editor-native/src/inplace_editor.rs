@@ -20,6 +20,8 @@ const EDIT: u16 = 100;
 struct State {
     rect: RECT,
     initial: String,
+    /// Where the caret starts (UTF-16 offset); the whole text is selected without one.
+    caret: Option<usize>,
     font_pixels: i32,
     result: RefCell<Option<String>>,
     font: RefCell<Option<HFONT>>,
@@ -30,10 +32,11 @@ struct State {
 }
 
 /// Edits `initial` in a borderless box over `rect` (screen pixels). Returns the new text, or
-/// None when cancelled.
-pub(crate) fn edit_in_place(owner: HWND, rect: RECT, initial: &str, font_pixels: i32) -> Option<String> {
+/// None when cancelled. With `caret` (a UTF-16 offset) the caret starts there, as Hangul's caret comes back
+/// into a header after a 숨은 설명's screen closes (12-17).
+pub(crate) fn edit_in_place(owner: HWND, rect: RECT, initial: &str, font_pixels: i32, caret: Option<usize>) -> Option<String> {
     let state = State {
-        rect, initial: initial.to_owned(), font_pixels, result: RefCell::new(None), font: RefCell::new(None),
+        rect, initial: initial.to_owned(), caret, font_pixels, result: RefCell::new(None), font: RefCell::new(None),
         done: std::cell::Cell::new(false), busy: std::cell::Cell::new(false),
     };
     let template = template();
@@ -137,7 +140,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 let wide: Vec<u16> = state.initial.encode_utf16().chain([0]).collect();
                 let _ = unsafe { SetWindowTextW(edit, PCWSTR(wide.as_ptr())) };
                 let _ = unsafe { SetFocus(Some(edit)) };
-                unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) };
+                let (start, end) = state.caret.map_or((0, -1), |caret| (caret, caret as isize));
+                unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(end))) };
                 // Its context menu offers 글자 바꾸기 on the block, as Hangul converts in a header.
                 let _ = unsafe { windows::Win32::UI::Shell::SetWindowSubclass(edit, Some(conversion_edit_proc), 1, window.0 as usize) };
             }

@@ -1,0 +1,295 @@
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -502,14 +502,28 @@ pub(crate) fn word_border_rooms(paragraphs: &[Paragraph], styles: &ResolvedStyle
+         return Vec::new();
+     }
+     (0..paragraphs.len())
+-        .filter(|index| border_key(&paragraphs[*index], styles).is_some())
+         .filter_map(|index| {
+-            let (above, below) = border_room_outside_lines(paragraphs, index, styles, dpi);
++            let (above, below) = stored_border_room(paragraphs, index, styles, dpi);
+             (above > 0 || below > 0).then(|| (index, &paragraphs[index] as *const Paragraph as usize, above, below))
+         })
+         .collect()
+ }
+ 
++/// [Jueony] The room (above, below) in HWPUNIT of the bordered block of `paragraphs[index]` its
++/// lines do not hold (lines as Hangul saved them), which the layout leaves around them
++/// ([`word_border_rooms`]) and page breaking counts with them (12-18). (0, 0) outside the MS
++/// 워드 set and for a paragraph without a border.
++pub(crate) fn stored_border_room(paragraphs: &[Paragraph], index: usize, styles: &ResolvedStyleSet, dpi: f64) -> (i32, i32) {
++    let switches = styles.layout_switches;
++    if !switches.border_offset_spaces_lines && !switches.border_width_spaces_lines {
++        return (0, 0);
++    }
++    match paragraphs.get(index) {
++        Some(para) if border_key(para, styles).is_some() => border_room_outside_lines(paragraphs, index, styles, dpi),
++        _ => (0, 0),
++    }
++}
++
+ /// MS 워드 호환 `adjustParaBorderfillToSpacing`: how far in px the edges of the drawn box of the
+ /// bordered block from `paragraphs[first]` to `paragraphs[last]` stand inside the top of its
+ /// room above and the bottom of its room below: half of each line width, as Hangul 2024 draws
+@@ -592,7 +606,9 @@ pub(crate) fn border_block_room(paragraphs: &[Paragraph], index: usize, styles:
+ }
+ 
+ /// Widens the first line of `para` by `above` and its last line by `below` (the room of
+-/// [`border_block_room`]), as the engine folds every such room into the rows.
++/// [`border_block_room`]), as the engine folds every such room into the rows. The lines after
++/// the first move down by `above` (else the last line and the paragraph after it stood that
++/// much too high, 12-18).
+ pub(crate) fn widen_for_border_block(para: &mut Paragraph, (above, below): (i32, i32)) {
+     if above > 0 {
+         if let Some(first) = para.line_segs.first_mut() {
+@@ -600,6 +616,14 @@ pub(crate) fn widen_for_border_block(para: &mut Paragraph, (above, below): (i32,
+             first.text_height += above;
+             first.baseline_distance += above;
+         }
++        let first_pos = para.line_segs.first().map(|first| first.vertical_pos);
++        for seg in para.line_segs.iter_mut().skip(1) {
++            // A line that starts a page or column again (its position back at or before the
++            // first line's) keeps its position.
++            if first_pos.is_some_and(|first| seg.vertical_pos > first) {
++                seg.vertical_pos += above;
++            }
++        }
+     }
+     if below > 0 {
+         if let Some(last) = para.line_segs.last_mut() {
+@@ -1206,4 +1230,16 @@ mod tests {
+         assert_eq!(border_line_hwp(&line(BorderLineType::Solid, 6)), 113);
+         assert_eq!(border_line_hwp(&line(BorderLineType::None, 6)), 0);
+     }
++
++    #[test]
++    fn the_lines_after_a_widened_first_line_move_down() {
++        // Three lines 2708 apart in a bordered block with 1113 above and below (12-18).
++        let mut para = Paragraph::default();
++        para.line_segs = (0..3)
++            .map(|line| LineSeg { vertical_pos: 5000 + line * 2708, line_height: 1692, text_height: 1692, baseline_distance: 1266, line_spacing: 1016, ..Default::default() })
++            .collect();
++        widen_for_border_block(&mut para, (1113, 1113));
++        let lines: Vec<(i32, i32)> = para.line_segs.iter().map(|seg| (seg.vertical_pos, seg.line_height)).collect();
++        assert_eq!(lines, [(5000, 1692 + 1113), (5000 + 2708 + 1113, 1692), (5000 + 2708 * 2 + 1113, 1692 + 1113)]);
++    }
+ }
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -322,6 +322,8 @@ pub struct ResolvedParaStyle {
+     pub border_spacing: [f64; 4],
+     /// 같은 테두리를 가진 이웃 문단과 연결 (ParaShape attr1 bit 28).
+     pub border_connect: bool,
++    /// [Jueony] 문단 여백 무시 (ParaShape attr1 bit 29, HWPX `ignoreMargin`).
++    pub border_ignore_margin: bool,
+     /// 기본 탭 간격 (px)
+     pub default_tab_width: f64,
+     /// 커스텀 탭 정지 목록 (position 오름차순)
+@@ -367,6 +369,7 @@ impl Default for ResolvedParaStyle {
+             border_fill_id: 0,
+             border_spacing: [0.0; 4],
+             border_connect: false,
++            border_ignore_margin: false,
+             default_tab_width: 0.0,
+             tab_stops: Vec::new(),
+             auto_tab_right: false,
+@@ -1404,6 +1407,7 @@ fn resolve_single_para_style(
+             hwpunit_to_px(ps.border_spacing[3] as i32, dpi),
+         ],
+         border_connect: ps.attr1 & (1 << 28) != 0,
++        border_ignore_margin: ps.attr1 & (1 << 29) != 0,
+         default_tab_width,
+         tab_stops,
+         auto_tab_right,
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -5515,7 +5515,8 @@ impl LayoutEngine {
+         // (`adjustParaBorderfillToSpacing`), after the spacing before it. Lines as Hangul saved
+         // them leave the room of the bordered block (offsets and line widths) out of their rows:
+         // it is laid out above the first line and below the last as Hangul places the lines.
+-        let word_room = para.filter(|_| cell_ctx.is_none()).and_then(|p| {
++        // Table cells hold their own rooms while their paragraphs are laid out (12-18).
++        let word_room = para.and_then(|p| {
+             let address = p as *const Paragraph as usize;
+             self.word_border_rooms
+                 .borrow()
+@@ -7599,9 +7600,17 @@ impl LayoutEngine {
+             // [Jueony] 호환 문서 (MS 워드, `adjustParaBorderfillToSpacing`): the box holds the
+             // lines and their line spacing, not the paragraph spacing around them; the room above
+             // and below is added where the block's ranges are drawn (`render_para_border_groups`).
+-            let word_box = cell_ctx.is_none() && styles.layout_switches.border_box_off_spacing;
++            // In a table cell too (Hangul 2024, 12-18); a cell's last line keeps its spacing
++            // in the box though the flow leaves it out.
++            let word_box = styles.layout_switches.border_box_off_spacing;
++            let lines_end = match last_line_border_bottom {
++                Some(bottom) if cell_ctx.is_some() => {
++                    bottom + word_room.filter(|_| end == composed.lines.len()).map_or(0.0, |room| room.1)
++                }
++                _ => y,
++            };
+             let (bg_y_start, border_bottom) = if word_box {
+-                (if start_line == 0 { lines_top } else { bg_y_start }, y.max(lines_top))
++                (if start_line == 0 { lines_top } else { bg_y_start }, lines_end.max(lines_top))
+             } else {
+                 (bg_y_start, border_bottom)
+             };
+@@ -7628,15 +7637,23 @@ impl LayoutEngine {
+                 // 테두리 간격 왼쪽/오른쪽: 위·아래 간격처럼 본문은 그대로 두고 상자를 바깥으로 넓힌다.
+                 let left_gap = para_style.map(|s| s.border_spacing[0]).unwrap_or(0.0).max(0.0);
+                 let right_gap = para_style.map(|s| s.border_spacing[1]).unwrap_or(0.0).max(0.0);
+-                let outside_margins = cell_ctx.is_none() && styles.layout_switches.border_box_off_spacing;
++                let outside_margins = styles.layout_switches.border_box_off_spacing;
+                 let (box_x, box_w) = if let Some((ox, ow)) = self.border_box_override.get() {
+                     (ox, ow)
+                 } else if let Some(style) = para_style.filter(|_| outside_margins) {
+                     // [Jueony] 호환 문서 (MS 워드, `adjustParaBorderfillToSpacing`): the box stands
+-                    // outside the paragraph's own margins by its offsets (and lines).
++                    // outside the paragraph's own margins by its offsets (and lines), in a table
++                    // cell too (12-18).
+                     let (left, right) = crate::renderer::compat_line_metrics::border_box_side_reach(style, styles, self.dpi);
+                     let x = col_area.x + style.margin_left - left;
+                     (x, (col_area.x + col_area.width - style.margin_right + right - x).max(0.0))
++                } else if let Some(style) = para_style.filter(|style| style.border_ignore_margin) {
++                    // [Jueony] 문단 여백 무시 (`ignoreMargin` 1): Hangul 2024 draws the box at the
++                    // paragraph's margins widened by the offsets, the others' at the column
++                    // (12-18 page image at 200 dpi: left margin 3000, offset 1000 → the line
++                    // 2000 right of the column, 1000 left of it without the flag).
++                    let x = col_area.x + style.margin_left - left_gap;
++                    (x, (col_area.x + col_area.width - style.margin_right + right_gap - x).max(0.0))
+                 } else {
+                     (col_area.x - left_gap, col_area.width + left_gap + right_gap)
+                 };
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -5795,6 +5795,11 @@ impl LayoutEngine {
+         // 부모 셀/본문 문단의 외곽선 병합에 섞이지 않는다.
+         let parent_border_ranges = std::mem::take(&mut *self.para_border_ranges.borrow_mut());
+         let parent_border_scope = self.collect_cell_para_borders.replace(true);
++        // [Jueony] 호환 문서 (MS 워드): the cell's paragraphs hold the rooms of their own
++        // bordered blocks (12-18).
++        let parent_word_rooms = self.word_border_rooms.replace(
++            crate::renderer::compat_line_metrics::word_border_rooms(&cell.paragraphs, styles, self.dpi),
++        );
+         let parent_border_override = self.border_box_override.replace(None);
+         let HorizontalCellVars {
+             cell_idx,
+@@ -8383,7 +8388,8 @@ impl LayoutEngine {
+                 }
+             }
+         }
+-        self.render_para_border_groups(tree, composed_paras, cell_node, styles, &inner_area, None);
++        self.render_para_border_groups(tree, composed_paras, cell_node, styles, &inner_area, Some(&cell.paragraphs));
++        self.word_border_rooms.replace(parent_word_rooms);
+         *self.para_border_ranges.borrow_mut() = parent_border_ranges;
+         self.collect_cell_para_borders.set(parent_border_scope);
+         self.border_box_override.set(parent_border_override);
+diff --git a/src/renderer/typeset/section/flow.rs b/src/renderer/typeset/section/flow.rs
+--- a/src/renderer/typeset/section/flow.rs
++++ b/src/renderer/typeset/section/flow.rs
+@@ -190,6 +190,10 @@ impl TypesetEngine {
+                 formatted.spacing_before,
+                 &formatted,
+             );
++            // [Jueony] 호환 문서 (MS 워드): the room of a bordered block that lines as Hangul
++            // saved them leave out is laid out around them (`word_border_rooms`); the page
++            // break counts it as the layout places it (12-18).
++            let formatted = self.with_stored_border_room(st, para_idx, paragraphs, styles, formatted);
+             if let Some(crate::model::control::Control::Table(prev_table)) =
+                 st.current_items.last().and_then(|item| match item {
+                     PageItem::Table {
+@@ -327,4 +331,39 @@ impl TypesetEngine {
+ 
+         native_hwp5_footnote_break
+     }
++
++    /// [Jueony] `formatted` with the room of [`crate::renderer::compat_line_metrics::stored_border_room`]
++    /// above its first line and below its last, as the layout places it: the room above goes no
++    /// lower than the line's saved position (`paragraph_layout`, `word_room`).
++    fn with_stored_border_room(
++        &self,
++        st: &TypesetState,
++        para_idx: usize,
++        paragraphs: &[Paragraph],
++        styles: &ResolvedStyleSet,
++        mut formatted: crate::renderer::typeset::paragraph::metrics::FormattedParagraph,
++    ) -> crate::renderer::typeset::paragraph::metrics::FormattedParagraph {
++        let (above, below) =
++            crate::renderer::compat_line_metrics::stored_border_room(paragraphs, para_idx, styles, self.dpi);
++        if (above <= 0 && below <= 0) || formatted.line_heights.is_empty() {
++            return formatted;
++        }
++        let line_top = st.current_height + formatted.spacing_before;
++        let above = hwpunit_to_px(above, self.dpi);
++        let above = match paragraphs[para_idx].line_segs.first() {
++            Some(seg) => {
++                let saved_top = hwpunit_to_px(seg.vertical_pos, self.dpi);
++                if saved_top >= line_top - 0.5 { above.min((saved_top - line_top).max(0.0)) } else { 0.0 }
++            }
++            None => above,
++        };
++        let below = hwpunit_to_px(below, self.dpi);
++        formatted.line_heights[0] += above;
++        if let Some(last) = formatted.line_heights.last_mut() {
++            *last += below;
++        }
++        formatted.total_height += above + below;
++        formatted.height_for_fit += above + below;
++        formatted
++    }
+ }
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2172,6 +2172,7 @@ impl DocumentCore {
+                         _ => continue,
+                     };
+                     self.reflow_table_cell_paragraphs(section_idx, para_idx, control_idx, &cells);
++                    self.widen_cell_border_blocks(section_idx, para_idx, control_idx);
+                 }
+             }
+             self.document.sections[section_idx].raw_stream = None;
+@@ -2181,6 +2182,40 @@ impl DocumentCore {
+         self.paginate();
+     }
+ 
++    /// [Jueony] 호환 문서 (MS 워드): after the cells of the table at `control_idx` of body
++    /// paragraph `para_idx` were laid out again, a bordered block in a cell pushes its first and
++    /// last lines apart from the paragraphs around it as in the body (Hangul 2024, 12-18: 113
++    /// and 1113 between the lines of a cell as in the body), and the cell's lines follow.
++    fn widen_cell_border_blocks(&mut self, section_idx: usize, para_idx: usize, control_idx: usize) {
++        let switches = self.styles.layout_switches;
++        if !switches.border_offset_spaces_lines && !switches.border_width_spaces_lines {
++            return;
++        }
++        let styles = self.resolve_render_styles_for_section(section_idx);
++        let dpi = self.dpi;
++        let Some(crate::model::control::Control::Table(table)) =
++            self.document.sections[section_idx].paragraphs[para_idx].controls.get_mut(control_idx)
++        else {
++            return;
++        };
++        let mut widened = Vec::new();
++        for (cell_idx, cell) in table.cells.iter_mut().enumerate() {
++            let rooms: Vec<(i32, i32)> = (0..cell.paragraphs.len())
++                .map(|index| crate::renderer::compat_line_metrics::border_block_room(&cell.paragraphs, index, &styles, dpi))
++                .collect();
++            if rooms.iter().all(|room| *room == (0, 0)) {
++                continue;
++            }
++            for (para, room) in cell.paragraphs.iter_mut().zip(rooms) {
++                crate::renderer::compat_line_metrics::widen_for_border_block(para, room);
++            }
++            widened.push(cell_idx);
++        }
++        for cell_idx in widened {
++            self.recalculate_cell_paragraph_vpos_native(section_idx, para_idx, control_idx, cell_idx, 0, None);
++        }
++    }
++
+     /// 이 구역의 본문 문단이 접히는 폭 (px) — 단이 나뉘어 있으면 첫 단 폭, 아니면 본문 상자 폭.
+     ///
+     /// "줄 나눔을 정하는 폭"의 정의는 하나여야 한다. 저장 분할을 버릴지 판단하는 곳(쪽 설정·단

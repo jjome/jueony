@@ -2877,13 +2877,31 @@ fn collect_preview(
                 }
             }
         }
+        RenderNodeType::TableCell(_) => {
+            // The boxes of bordered paragraphs in a cell (the engine puts them straight in the
+            // cell), cut at the cell's edges as Hangul 2024 cuts them (12-18, MS 워드 호환).
+            if include_content {
+                let cell = page_rect(node.bbox);
+                for child in &node.children {
+                    let RenderNodeType::Rectangle(rectangle) = &child.node_type else { continue };
+                    if !child.visible || child.editor_only || child.layer.is_some()
+                        || rectangle.style.stroke_width <= 0.0 || rectangle.corner_radius != 0.0
+                    {
+                        continue;
+                    }
+                    if let (Some(color), Some(bounds)) = (rectangle.style.stroke_color, intersect_rects(cell, page_rect(child.bbox))) {
+                        page.paragraph_borders.push((bounds, page_background::rgb(color), rectangle.style.stroke_width));
+                    }
+                }
+            }
+            hit_clip = None;
+        }
         RenderNodeType::MasterPage
         | RenderNodeType::Header
         | RenderNodeType::Footer
         | RenderNodeType::FootnoteArea
         | RenderNodeType::TextBox
-        | RenderNodeType::Group(_)
-        | RenderNodeType::TableCell(_) => hit_clip = None,
+        | RenderNodeType::Group(_) => hit_clip = None,
         _ => {}
     }
     // A line holding an inline OLE object is moved down to the object's foot, but the engine

@@ -2668,6 +2668,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.delete_cell_note(document, at)).map(|(version, ())| version)
     }
 
+    pub(crate) fn cell_note_text(
+        &self, document: &EngineDocument<E>, at: crate::CellTextPosition,
+    ) -> Result<String, DocumentError> {
+        self.engine.cell_note_text(&document.document, at)
+    }
+
+    /// The text of the 각주/미주 at a table cell caret replaced, as one history entry.
+    pub(crate) fn replace_cell_note_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.replace_cell_note_text(document, at, bytes, replacement))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn cell_notes(
         &self, document: &EngineDocument<E>, paragraph: crate::CellParagraph,
     ) -> Vec<(usize, BodyNoteKind)> {

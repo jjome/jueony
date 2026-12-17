@@ -113,3 +113,70 @@ fn enter_at_a_cell_note_mark_splits_on_the_caret_side() {
         assert_eq!(preview.caret_ruby_side(), (!after).then_some(false), "{after}");
     }
 }
+
+/// Hangul 2024 (12-18): BackSpace at the start of the paragraph Enter made at a cell's note mark
+/// joins the paragraphs with the mark kept, the caret in front of a mark that started the second
+/// paragraph and after one that ended the first.
+#[test]
+fn backspace_after_enter_at_a_cell_note_mark_joins_with_the_caret_on_its_side() {
+    for after in [false, true] {
+        let (mut preview, cell) = cell_with_caret((0, 0));
+        preview.move_horizontal(Direction::Left, false);
+        preview.add_note(BodyNoteKind::Footnote).unwrap();
+        if after {
+            preview.move_horizontal(Direction::Right, false);
+        }
+        assert!(preview.committed_unit(13));
+        assert!(preview.committed_unit(8));
+        let ka = "가".len();
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가나"), "{after}");
+        assert_eq!(preview.editor.cell_notes(preview.version, cell).unwrap(), [(ka, BodyNoteKind::Footnote)], "{after}");
+        assert_eq!(preview.cell_focus.unwrap().caret, CellTextPosition { paragraph: cell, byte: ka }, "{after}");
+        assert_eq!(preview.caret_ruby_side(), Some(after), "{after}");
+    }
+}
+
+/// Hangul 2024 (12-18): BackSpace or typing over a block of a cell holding a note mark takes the
+/// note away with the text and asks nothing; one undo brings both back.
+#[test]
+fn a_block_over_a_cell_note_mark_takes_the_note_away_in_one_undo_step() {
+    for typed in [8u16, u16::from(b'X')] {
+        let (mut preview, cell) = cell_with_caret((0, 0));
+        preview.move_horizontal(Direction::Left, false);
+        preview.add_note(BodyNoteKind::Footnote).unwrap();
+        let notes = |preview: &Preview| preview.editor.cell_notes(preview.version, cell).unwrap();
+        assert!(preview.move_cell_line_edge(false, false));
+        assert!(preview.move_cell_line_edge(true, true));
+        assert!(preview.committed_unit(typed));
+        let left = if typed == 8 { "" } else { "X" };
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok(left), "{typed}");
+        assert!(notes(&preview).is_empty(), "{typed}");
+        preview.restore_history(false);
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가나"), "{typed}");
+        assert_eq!(notes(&preview), [("가".len(), BodyNoteKind::Footnote)], "{typed}");
+    }
+}
+
+/// Hangul 2024 takes the caret into a note it puts in a cell (12-17/12-18) and `CloseEx` leaves
+/// it right after the mark: the new note's text goes in through its box as one undo step and the
+/// caret then stands after the mark.
+#[test]
+fn a_note_put_in_a_cell_takes_its_text_and_the_caret_ends_after_the_mark() {
+    for kind in [BodyNoteKind::Footnote, BodyNoteKind::Endnote] {
+        let (mut preview, cell) = cell_with_caret((0, 1));
+        preview.move_horizontal(Direction::Left, false);
+        preview.add_note(kind).unwrap();
+        let (version, found, at, original) = preview.cell_note_for_edit().expect("the new note is at the caret");
+        assert_eq!((found, at), (kind, CellTextPosition { paragraph: cell, byte: "가".len() }), "{kind:?}");
+        let edited = format!("{original}주석");
+        assert_eq!(preview.apply_cell_note_text(version, at, &original, &edited), Ok(true), "{kind:?}");
+        assert_eq!(preview.editor.cell_note_text(preview.version, at).unwrap(), edited, "{kind:?}");
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가나"), "{kind:?}");
+        assert_eq!((preview.cell_focus.unwrap().caret, preview.caret_ruby_side()), (at, Some(true)), "{kind:?}");
+        // The box from before the edit is stale now.
+        assert!(preview.apply_cell_note_text(version, at, &original, "x").is_err(), "{kind:?}");
+        preview.restore_history(false);
+        assert_eq!(preview.editor.cell_note_text(preview.version, at).unwrap(), original, "{kind:?}");
+        assert_eq!(preview.editor.cell_notes(preview.version, cell).unwrap(), [("가".len(), kind)], "{kind:?}");
+    }
+}

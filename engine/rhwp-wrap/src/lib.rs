@@ -3121,6 +3121,19 @@ impl Document {
         self.inner.delete_cell_note(at)
     }
 
+    /// The first paragraph's text of the 각주/미주 whose mark stands at a table cell caret.
+    pub fn cell_note_text(&self, at: CellTextPosition) -> Result<String, EditDocumentError> {
+        self.inner.cell_note_text(at)
+    }
+
+    /// Replaces `bytes` of the first paragraph's text of the 각주/미주 whose mark stands at a
+    /// table cell caret, as one edit (Hangul 2024 takes the caret into a note put in a cell).
+    pub fn replace_cell_note_text(
+        &mut self, at: CellTextPosition, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.replace_cell_note_text(at, bytes, replacement)
+    }
+
     /// [`Self::hidden_comment_story`] for the 숨은 설명 that is control `control` of a body, story
     /// or nested cell paragraph.
     pub fn hidden_comment_story_in(&self, paragraph: &CommentParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {

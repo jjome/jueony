@@ -4397,6 +4397,18 @@ impl DocumentEngine for RhwpWrap {
         document.delete_cell_note(at).map_err(edit_error)
     }
 
+    fn cell_note_text(&self, document: &Document, at: crate::CellTextPosition) -> Result<String, DocumentError> {
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.cell_note_text(at).map_err(edit_error)
+    }
+
+    fn replace_cell_note_text(
+        &self, document: &mut Document, at: crate::CellTextPosition, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<(), DocumentError> {
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.replace_cell_note_text(at, bytes, replacement).map_err(edit_error)
+    }
+
     fn adjacent_body_note(&self, document: &Document, from: BodyNoteAddress, forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {
         Ok(document.adjacent_body_note(engine_note(from), forward).map_err(note_error)?.map(|address| BodyNoteAddress {
             anchor: Paragraph { section: address.anchor.section, index: address.anchor.paragraph },

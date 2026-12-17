@@ -345,8 +345,20 @@ impl EngineDocument {
         }
         let original = resolved.paragraph.text.as_str();
         let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
-        // An edit over a 덧말 itself is refused, as in the body; next to it, it is not.
         let (first, last) = (before.chars().count(), before.chars().count() + selected.chars().count());
+        // A block holding 각주/미주 marks takes them away with its text, without asking (Hangul
+        // 2024, 12-18: Delete, BackSpace or typing over such a block in a cell).
+        let held_notes = cell_notes::marks_in_block(resolved.paragraph, first, last);
+        if !held_notes.is_empty() {
+            let cell_index = resolved.index;
+            let TableAddress { anchor, control } = target.table;
+            for index in held_notes.into_iter().rev() {
+                core.delete_note_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, target.paragraph, index)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            return Self::replace_cell_text_beside(core, range, replacement, after_rubies);
+        }
+        // An edit over a 덧말 itself is refused, as in the body; next to it, it is not.
         if resolved.paragraph.control_text_positions().iter().any(|&slot| first < slot && slot < last) {
             return Err(EditDocumentError::UnsupportedContent);
         }

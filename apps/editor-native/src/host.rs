@@ -2393,6 +2393,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.delete_cell_note(document, version, at)
     }
 
+    pub(crate) fn cell_note_text(&self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<String, DocumentError> {
+        self.editing.cell_note_text(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn replace_cell_note_text(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_note_text(document, version, at, bytes, replacement)
+    }
+
     pub(crate) fn cell_notes(&self, version: DocumentVersion, paragraph: crate::CellParagraph) -> Result<Vec<(usize, BodyNoteKind)>, DocumentError> {
         Ok(self.editing.cell_notes(self.current_document(version)?, paragraph))
     }

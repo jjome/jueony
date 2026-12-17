@@ -69,6 +69,43 @@ impl Preview {
         Ok(())
     }
 
+    /// The 각주/미주 standing at the plain cell caret, for its box: the version, the caret and the
+    /// text of its first paragraph. Hangul 2024 takes the caret into a note it puts in a cell
+    /// (12-17/12-18), and Jueony opens the note's box right after putting it there.
+    pub(crate) fn cell_note_for_edit(&self) -> Option<(DocumentVersion, BodyNoteKind, CellTextPosition, String)> {
+        let kind = self.cell_note_at_caret()?;
+        let caret = self.plain_cell_caret()?;
+        let text = self.editor.cell_note_text(self.version, caret).ok()?;
+        Some((self.version, kind, caret, text))
+    }
+
+    /// What the note box gave back for the note at the cell caret, as one undo step; the caret
+    /// goes after the mark, as Hangul leaves it. False when nothing changed.
+    pub(crate) fn apply_cell_note_text(
+        &mut self, version: DocumentVersion, at: CellTextPosition, original: &str, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        if !self.cell_note_for_edit().is_some_and(|(current, _, caret, text)| current == version && caret == at && text == original) {
+            return Err(DocumentError::StaleVersion);
+        }
+        if original == edited {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(original, edited);
+        let updated = self.editor.replace_cell_note_text(version, at, bytes, replacement)?;
+        self.cancel_pending_input();
+        self.publish_cell_caret(updated, at);
+        self.leave_cell_note();
+        Ok(true)
+    }
+
+    /// The caret after the note box closes: right after the mark, where Hangul's `CloseEx` leaves
+    /// it (12-17: position 9 after `가[각주]`).
+    pub(crate) fn leave_cell_note(&mut self) {
+        if self.note_here() {
+            self.keep_ruby_side(Some(true));
+        }
+    }
+
     /// Text typed at the cell caret on the back side of a mark goes after it (Hangul 2024, 12-17:
     /// Y typed there in `가[각주]나` gives `가[각주]Y나`); false when the caret is not there.
     pub(super) fn type_after_cell_note(&mut self, bytes: &std::ops::Range<usize>, text: &str) -> bool {

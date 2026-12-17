@@ -1,0 +1,442 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -788,6 +788,18 @@ impl DocumentCore {
+                 }
+             }
+ 
++            // [Jueony] 줄 격자 (한글 문서): lines laid out here because the file holds none (the
++            // engine saves none for the lines it laid out, and Hangul lays them out again) stand
++            // on the grid as an edit lays them (12-18).
++            if section.section_def.line_grid > 0 && !reflowed_paras.is_empty() {
++                let mut grid_styles = styles.clone();
++                grid_styles.line_grid = i32::from(section.section_def.line_grid);
++                let mut reflowed: Vec<usize> = reflowed_paras.iter().copied().collect();
++                reflowed.sort_unstable();
++                for pi in reflowed {
++                    crate::renderer::compat_line_metrics::snap_paragraph_to_grid(&mut section.paragraphs, pi, &grid_styles, dpi);
++                }
++            }
+             // 한글 2024 대조(12-17): 큰 나누지 않음 표의 앵커에 작은 표를 더한 문서를 한글이 저장하면
+             // 앵커 문단에 줄 배열이 없고 뒤 문단의 줄 위치가 작은 표를 세지 않은 옛 배치의 것으로
+             // 남는다. 한글이 그 문서를 만든 대로 보이는 배치의 줄 위치로 되돌리면 합성한 줄이 저장
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -1712,6 +1712,8 @@ impl DocumentCore {
+             }
+             // [Jueony] 호환 문서 (MS 워드): the blocks' rooms follow the restored shape (12-18).
+             self.refresh_border_rooms_after_shape_change(sec_idx, para_idx, &rooms_before, publish_rows);
++            // [Jueony] 줄 격자: joining or leaving the grid moves the next paragraph on it.
++            self.refresh_line_grid_after_shape_change(sec_idx, para_idx, old_id, publish_rows);
+         }
+ 
+         self.document.sections[sec_idx].raw_stream = None;
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1946,6 +1946,56 @@ impl DocumentCore {
+         }
+     }
+ 
++    /// [Jueony] 줄 격자 (한글 문서): after body paragraph `para_idx` changed its shape from
++    /// `old_shape` (its lines laid out again with the new shape when `reflowed`), a paragraph
++    /// that joined or left 편집 용지의 줄 격자 사용 stands on the grid or off it, and the first
++    /// paragraph on the grid after it starts on the grid line under it (`grid_start_room`) at
++    /// once, then the lines after them move, as Hangul 2024 moves them (12-18).
++    pub(crate) fn refresh_line_grid_after_shape_change(&mut self, section_idx: usize, para_idx: usize, old_shape: u16, reflowed: bool) {
++        let Some(section) = self.document.sections.get(section_idx) else { return };
++        let Some(para) = section.paragraphs.get(para_idx) else { return };
++        if section.section_def.line_grid <= 0 {
++            return;
++        }
++        let snaps = |id: u16| {
++            self.document.doc_info.para_shapes.get(id as usize).map_or(true, |shape| (shape.attr1 >> 8) & 1 != 0)
++        };
++        if snaps(old_shape) == snaps(para.para_shape_id) {
++            return;
++        }
++        self.rebuild_resolved_styles();
++        let styles = self.styles.for_section(section_idx);
++        if styles.layout_switches.line_spacing_on_grid {
++            return;
++        }
++        if reflowed {
++            crate::renderer::compat_line_metrics::snap_paragraph_to_grid(
++                &mut self.document.sections[section_idx].paragraphs,
++                para_idx,
++                &styles,
++                self.dpi,
++            );
++        }
++        let next = crate::renderer::compat_line_metrics::following_grid_paragraph(
++            &self.document.sections[section_idx].paragraphs,
++            para_idx,
++            &styles,
++        );
++        if let Some(next) = next {
++            self.reflow_paragraph_lines(section_idx, next);
++        }
++        let hwp3_layout = self.document.layout_profile().hwp3_layout();
++        crate::renderer::composer::recalculate_section_vpos(
++            &mut self.document.sections[section_idx].paragraphs,
++            para_idx,
++            None,
++            None,
++            &self.styles,
++            self.dpi,
++            hwp3_layout,
++        );
++    }
++
+     /// 개체에 캡션을 붙인 뒤: 캡션 문단의 줄을 캡션 폭(위·아래 캡션은 개체 폭)으로 다시
+     /// 나누고, 글자처럼 취급한 개체면 그 개체를 품은 본문 문단의 줄을 다시 계산해 뒤 문단의
+     /// 세로 위치를 잇는다. 한컴은 개체·간격·캡션을 한 상자로 줄에 세운다(12-14 실측: 그림
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -8120,6 +8120,9 @@ impl DocumentCore {
+             );
+             self.layout_engine
+                 .set_endnote_para_sources(paragraphs.len(), &pr.endnote_para_sources);
++            // [Jueony] 줄 격자: the endnote paragraphs start on the grid of their note.
++            self.layout_engine
++                .set_endnote_grid_tops(&pr.endnote_paragraphs, &default_tab_styles);
+             // 섹션 미주 모양의 정규화 여백 전달 → HeightCursor min-gap 및 renderer overflow 판정.
+             self.layout_engine.set_endnote_shape_margins_hu(
+                 pr.endnote_separator_above_hu,
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -856,6 +856,46 @@ pub(crate) fn snap_paragraph_to_grid(
+     }
+ }
+ 
++/// 줄 격자 (한글 문서) in a story laid out on its own from its top: a header or footer, or one
++/// note. Each paragraph's first line top in HWPUNIT from the story top, and the end of the
++/// story (its last line without the spacing after it). Hangul 2024 lays them out like the body
++/// (12-18, a header of seven paragraphs and a footnote and an endnote of five, saved as HWPX,
++/// page images at 150 dpi): a paragraph on the grid starts on the first grid line at or below
++/// the end of the one before and takes whole pitches for the spacing before it, each line and
++/// the spacing after it; a paragraph without the grid adds its spacing and lines off the grid.
++/// Header lines on 2000 at 0, 2000 / 6000 (before 500, after 350) / 10000, 11600 (off the grid)
++/// / 16000 (before 200) / 18000 / 20500 (off the grid, before 500) / 24000; on 1500 at 0, 3000 /
++/// 7500 / 12000, 13600 / 18000 / 21000 / 24500 / 27000. A note ends one whole pitch per its
++/// last line's height (2000 on 2000, 1500 on 1500), so the next note starts the space between
++/// notes under that. None without a 줄 격자, in an MS 워드 호환 문서, when no paragraph takes the
++/// grid or a paragraph has no line records.
++pub(crate) fn grid_story_tops(paragraphs: &[Paragraph], styles: &ResolvedStyleSet, dpi: f64) -> Option<(Vec<i32>, i32)> {
++    let grid = styles.line_grid;
++    if grid <= 0 || styles.layout_switches.line_spacing_on_grid {
++        return None;
++    }
++    if paragraphs.iter().all(|para| grid_style(para, styles).is_none()) || paragraphs.iter().any(|para| para.line_segs.is_empty()) {
++        return None;
++    }
++    let pitches = |height: i32| -> i32 { (height.max(0) + grid - 1) / grid * grid };
++    let mut tops = Vec::with_capacity(paragraphs.len());
++    let mut position = 0i32;
++    let mut end = 0i32;
++    for para in paragraphs {
++        let on_grid = grid_style(para, styles).is_some();
++        let (before, after) = (paragraph_spacing(para, styles, dpi, false), paragraph_spacing(para, styles, dpi, true));
++        position = if on_grid { pitches(position) + pitches(before) } else { position + before.max(0) };
++        tops.push(position);
++        for seg in &para.line_segs {
++            let height = line_advance_height(seg);
++            end = position + if on_grid { pitches(height) } else { height };
++            position += if on_grid { pitches(height + seg.line_spacing) } else { height + seg.line_spacing };
++        }
++        position += if on_grid { pitches(after) } else { after.max(0) };
++    }
++    Some((tops, end))
++}
++
+ /// The spacing before (or `after`) `para` in HWPUNIT.
+ fn paragraph_spacing(para: &Paragraph, styles: &ResolvedStyleSet, dpi: f64, after: bool) -> i32 {
+     styles.para_styles.get(para.para_shape_id as usize)
+@@ -910,6 +950,16 @@ pub(crate) fn next_grid_paragraph(paragraphs: &[Paragraph], index: usize, styles
+     (grid_style(para, styles).is_none() || next > index + 1).then_some(next)
+ }
+ 
++/// 줄 격자 (한글 문서): the first paragraph on the grid after `paragraphs[index]`, whose start
++/// ([`grid_start_room`]) changes when `paragraphs[index]` joins or leaves the grid. None
++/// without a 줄 격자 or in an MS 워드 호환 문서.
++pub(crate) fn following_grid_paragraph(paragraphs: &[Paragraph], index: usize, styles: &ResolvedStyleSet) -> Option<usize> {
++    if styles.line_grid <= 0 || styles.layout_switches.line_spacing_on_grid {
++        return None;
++    }
++    (index + 1..paragraphs.len()).find(|&next| grid_style(&paragraphs[next], styles).is_some())
++}
++
+ /// 글자 격자 (한글 문서): the width of a line of `width` HWPUNIT as Hangul 2024 records it,
+ /// whole pitches of the grid (12-17: 42520 → 42000 on 1200, 42400 on 800; a cell of 5100 →
+ /// 4800). None without a 글자 격자 or in an MS 워드 호환 문서 (the extra after each character).
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4259,6 +4259,13 @@ pub struct LayoutEngine {
+     /// [Jueony] Laying out header or footer paragraphs: their lines flow, not the stored
+     /// ladder of notes (a first multi-line paragraph kept its last line spacing out).
+     header_footer_flow: std::cell::Cell<bool>,
++    /// [Jueony] 줄 격자 (한글 문서): per virtual endnote paragraph, (first of its note, last of
++    /// its note, top in the note, end of the note) in HWPUNIT (`grid_story_tops`), and the top
++    /// of the note being laid out with the page it stands on.
++    endnote_grid_tops: std::cell::RefCell<Vec<Option<(bool, bool, i32, i32)>>>,
++    endnote_grid_note_top: std::cell::Cell<Option<f64>>,
++    /// [Jueony] The top and end (px) of the last endnote laid out on the grid.
++    endnote_grid_last_note: std::cell::Cell<Option<(f64, f64)>>,
+     /// 렌더용 가상 미주 문단 시작 인덱스
+     endnote_para_base: std::cell::Cell<usize>,
+     /// 가상 미주 문단별 원본 위치
+@@ -4467,6 +4474,9 @@ impl LayoutEngine {
+             ),
+             uniform_filler_ladder: std::cell::Cell::new(false),
+             header_footer_flow: std::cell::Cell::new(false),
++            endnote_grid_tops: std::cell::RefCell::new(Vec::new()),
++            endnote_grid_note_top: std::cell::Cell::new(None),
++            endnote_grid_last_note: std::cell::Cell::new(None),
+             endnote_para_base: std::cell::Cell::new(usize::MAX),
+             endnote_para_sources: std::cell::RefCell::new(Vec::new()),
+             endnote_between_notes_hu: std::cell::Cell::new(0),
+@@ -4950,6 +4960,42 @@ impl LayoutEngine {
+     pub fn set_endnote_para_sources(&self, base: usize, sources: &[EndnoteParaSource]) {
+         self.endnote_para_base.set(base);
+         *self.endnote_para_sources.borrow_mut() = sources.to_vec();
++        self.endnote_grid_tops.borrow_mut().clear();
++        self.endnote_grid_note_top.set(None);
++        self.endnote_grid_last_note.set(None);
++    }
++
++    /// [Jueony] 줄 격자 (한글 문서): the start of each virtual endnote paragraph `paragraphs`
++    /// (in the order of [`Self::set_endnote_para_sources`]) in its note, as Hangul 2024 lays
++    /// a note out on the grid from its top (12-18, see `grid_story_tops`).
++    pub fn set_endnote_grid_tops(&self, paragraphs: &[Paragraph], styles: &ResolvedStyleSet) {
++        let sources = self.endnote_para_sources.borrow();
++        let mut tops = vec![None; paragraphs.len()];
++        if styles.line_grid > 0 && paragraphs.len() == sources.len() {
++            let mut start = 0;
++            while start < sources.len() {
++                let mut end = start + 1;
++                while end < sources.len() && same_endnote_control(&sources[start], &sources[end]) {
++                    end += 1;
++                }
++                if let Some((note_tops, note_end)) =
++                    crate::renderer::compat_line_metrics::grid_story_tops(&paragraphs[start..end], styles, self.dpi)
++                {
++                    for (offset, top) in note_tops.into_iter().enumerate() {
++                        tops[start + offset] = Some((offset == 0, start + offset + 1 == end, top, note_end));
++                    }
++                }
++                start = end;
++            }
++        }
++        *self.endnote_grid_tops.borrow_mut() = tops;
++    }
++
++    /// [Jueony] The entry of [`Self::set_endnote_grid_tops`] for the virtual paragraph
++    /// `para_index`.
++    pub(crate) fn endnote_grid_top(&self, para_index: usize) -> Option<(bool, bool, i32, i32)> {
++        let local = para_index.checked_sub(self.endnote_para_base.get())?;
++        self.endnote_grid_tops.borrow().get(local).copied().flatten()
+     }
+ 
+     /// [Task #1236] 이 미주 문단의 다음 렌더 문단이 **같은 미주(문제)** 내 연속 문단인지.
+@@ -5652,6 +5698,13 @@ impl LayoutEngine {
+                 _ => 0.0,
+             }
+             + stored_mixed_footer_leading;
++        // [Jueony] 줄 격자 (한글 문서): each text paragraph starts where Hangul 2024 starts it
++        // on the grid, its spacing before and after taking whole pitches (12-18).
++        let story_top = y_offset;
++        let grid_tops = text_only_footer
++            .then(|| crate::renderer::compat_line_metrics::grid_story_tops(hf_paragraphs, styles, self.dpi))
++            .flatten()
++            .map(|(tops, _)| tops);
+         for (i, para) in hf_paragraphs.iter().enumerate() {
+             // 테이블 컨트롤이 있으면 테이블 렌더링
+             let has_table = para.controls.iter().any(|c| matches!(c, Control::Table(_)));
+@@ -5912,6 +5965,14 @@ impl LayoutEngine {
+             } else {
+                 // 일반 텍스트 문단 레이아웃 (필드 마커 치환 포함)
+                 let comp = self.compose_header_footer_paragraph(para, page_number, styles);
++                if let Some(top) = grid_tops.as_ref().and_then(|tops| tops.get(i)) {
++                    let before = styles
++                        .para_styles
++                        .get(para.para_shape_id as usize)
++                        .map_or(0.0, |style| style.spacing_before.max(0.0));
++                    // The paragraph adds its spacing before itself.
++                    y_offset = story_top + hwpunit_to_px(*top, self.dpi) - before;
++                }
+                 y_offset = self.layout_paragraph(
+                     tree,
+                     area_node,
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -5099,6 +5099,29 @@ impl LayoutEngine {
+             para_border_fill_id,
+         );
+ 
++        // [Jueony] 줄 격자 (한글 문서): an endnote paragraph starts where Hangul 2024 starts it in
++        // its note (`set_endnote_grid_tops`): the note's top is taken at its first paragraph, and
++        // a later paragraph on the same page stands its top under it (less the spacing before,
++        // which follows below).
++        let endnote_grid = if cell_ctx.is_none() && start_line == 0 && vertical_spacing.is_none() {
++            self.endnote_grid_top(para_index)
++        } else {
++            None
++        };
++        if let Some((first, _, top, _)) = endnote_grid {
++            if first {
++                // A note on the same page as the one before stands the space between notes
++                // under that note's end on the grid.
++                if let Some((_, last_end)) = self.endnote_grid_last_note.get().filter(|(last_top, _)| y > *last_top) {
++                    y = last_end + hwpunit_to_px(self.endnote_between_notes_hu.get(), self.dpi);
++                }
++                self.endnote_grid_note_top.set(Some(y));
++            }
++            if let Some(note_top) = self.endnote_grid_note_top.get().filter(|note_top| y >= *note_top - 0.5) {
++                let start = note_top + hwpunit_to_px(top, self.dpi);
++                y = start - spacing_before;
++            }
++        }
+         // 문단 앞 간격 (첫 줄일 때만)
+         // 단/페이지의 맨 처음 문단(column-top)은 spacing_before 를 통째 적용하면 한컴보다
+         // 아래로 밀리므로 종전엔 0 으로 버렸다. 다만 섹션의 첫 문단(para_index==0, 예: 제목)은
+@@ -7785,6 +7808,15 @@ impl LayoutEngine {
+             y += default_height + default_spacing;
+         }
+ 
++        // [Jueony] 줄 격자 (한글 문서): a note ends one pitch per its last line's height under
++        // that line (`grid_story_tops`), before the space between notes.
++        if let Some((_, true, _, note_end)) = endnote_grid.filter(|_| end == composed.lines.len()) {
++            if let Some(note_top) = self.endnote_grid_note_top.get().filter(|note_top| y >= *note_top) {
++                let note_end = note_top + hwpunit_to_px(note_end, self.dpi);
++                self.endnote_grid_last_note.set(Some((note_top, note_end)));
++                y = note_end - spacing_after.max(0.0);
++            }
++        }
+         // 문단 뒤 간격 (spacing_after). 빈 composed 문단도 실제 한 줄 advance 뒤에
+         // 적용해야 일반 composed 문단과 동일한 순서를 따른다.
+         if let Some(spacing) = vertical_spacing {
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -1303,12 +1303,13 @@ impl LayoutEngine {
+         // layout 경로에서도 trailing spacing을 붙이지 않는다.
+         for (i, fn_ref) in footnotes.iter().enumerate() {
+             let fn_paras = get_footnote_paragraphs(fn_ref, paragraphs);
+-            let (start_line, end_line) = fragment_line_bounds(
+-                fn_ref.fragment,
+-                footnote_composed_line_count(fn_paras, area_width, styles, self.dpi),
+-            );
++            let line_total = footnote_composed_line_count(fn_paras, area_width, styles, self.dpi);
++            let (start_line, end_line) = fragment_line_bounds(fn_ref.fragment, line_total);
+             let mut flat_line = 0usize;
+             let mut number_drawn = false;
++            // [Jueony] 줄 격자: a whole note is as tall as on the grid (see the layout).
++            let note_top = total;
++            let grid_end = footnote_grid_story(fn_paras, styles, self.dpi, start_line, end_line, line_total).map(|(_, end)| end);
+             for para in fn_paras {
+                 let composed = compose_footnote_paragraph(para, area_width, styles, self.dpi);
+                 let line_count = composed.lines.len().max(1);
+@@ -1350,6 +1351,9 @@ impl LayoutEngine {
+                 total += placement.spacing.after;
+                 number_drawn |= placement.route == FootnoteParagraphRoute::Numbered;
+             }
++            if let Some(end) = grid_end {
++                total = note_top + hwpunit_to_px(end, self.dpi);
++            }
+             // 각주 간 간격
+             if i + 1 < footnotes.len() {
+                 total += between_notes;
+@@ -1436,14 +1440,19 @@ impl LayoutEngine {
+         for (i, fn_ref) in footnotes.iter().enumerate() {
+             let fn_paras = get_footnote_paragraphs(fn_ref, paragraphs);
+             let number_text = format_footnote_number(fn_ref.number, shape);
+-            let (fragment_start, fragment_end) = fragment_line_bounds(
+-                fn_ref.fragment,
+-                footnote_composed_line_count(fn_paras, fn_area.width, styles, self.dpi),
+-            );
++            let line_total = footnote_composed_line_count(fn_paras, fn_area.width, styles, self.dpi);
++            let (fragment_start, fragment_end) = fragment_line_bounds(fn_ref.fragment, line_total);
+             let mut flat_line = 0usize;
+             let mut number_drawn = false;
++            // [Jueony] 줄 격자 (한글 문서): a whole note stands on the grid from its top
++            // (`grid_story_tops`, Hangul 2024 12-18).
++            let note_top = y;
++            let grid_story = footnote_grid_story(fn_paras, styles, self.dpi, fragment_start, fragment_end, line_total);
+ 
+             for (p_idx, para) in fn_paras.iter().enumerate() {
++                if let Some(top) = grid_story.as_ref().and_then(|(tops, _)| tops.get(p_idx)) {
++                    y = note_top + hwpunit_to_px(*top, self.dpi);
++                }
+                 let composed = compose_footnote_paragraph(para, fn_area.width, styles, self.dpi);
+                 let marker_section = marker_indices
+                     .and_then(|indices| indices.get(i).copied())
+@@ -1525,6 +1534,13 @@ impl LayoutEngine {
+                     );
+                 } else {
+                     let composed = numbered.as_ref().unwrap_or(&composed);
++                    // On the grid the paragraph's start already holds its spacing before, and
++                    // its lines take the grid as stored (`stored_grid_line`).
++                    let (spacing, grid_para) = if grid_story.is_some() {
++                        (ParagraphVerticalSpacing { before: 0.0, ..placement.spacing }, Some(para))
++                    } else {
++                        (placement.spacing, None)
++                    };
+                     let returned_y = self.layout_composed_paragraph_in_frame(
+                         tree,
+                         fn_node,
+@@ -1541,11 +1557,11 @@ impl LayoutEngine {
+                         false,
+                         0.0,
+                         None,
+-                        None,
++                        grid_para,
+                         None,
+                         None, // 각주 컨텍스트 — wrap zone 무관
+                         false,
+-                        Some(placement.spacing),
++                        Some(spacing),
+                         None,
+                     );
+                     if is_last_selected_line {
+@@ -1561,6 +1577,9 @@ impl LayoutEngine {
+                     }
+                 }
+             }
++            if let Some((_, end)) = grid_story.as_ref() {
++                y = note_top + hwpunit_to_px(*end, self.dpi);
++            }
+ 
+             // 각주 간 간격
+             if i + 1 < footnotes.len() {
+@@ -1955,6 +1974,26 @@ impl LayoutEngine {
+     }
+ }
+ 
++/// [Jueony] 줄 격자 (한글 문서): the paragraph tops and end of a footnote laid out whole on the
++/// grid (`compat_line_metrics::grid_story_tops`); None for a fragment of a split note.
++fn footnote_grid_story(
++    paragraphs: &[Paragraph],
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++    fragment_start: usize,
++    fragment_end: usize,
++    line_total: usize,
++) -> Option<(Vec<i32>, i32)> {
++    if fragment_start != 0 || fragment_end < line_total {
++        return None;
++    }
++    let line_records: usize = paragraphs.iter().map(|para| para.line_segs.len()).sum();
++    if line_records != line_total {
++        return None;
++    }
++    crate::renderer::compat_line_metrics::grid_story_tops(paragraphs, styles, dpi)
++}
++
+ fn get_footnote_paragraphs<'a>(
+     fn_ref: &FootnoteRef,
+     paragraphs: &'a [Paragraph],

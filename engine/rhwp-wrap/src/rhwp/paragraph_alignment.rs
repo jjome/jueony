@@ -2571,6 +2571,9 @@ impl EngineDocument {
         if !raw_section_can_rebuild(original, &expected) {
             return Err(EditDocumentError::UnsupportedContent);
         }
+        // 편집 용지의 줄 격자 사용 changed in a section with a 줄 격자: the engine lays the next
+        // paragraph on the grid out again at once and moves the lines after it (Hangul 2024).
+        let grid_toggled = original.section_def.line_grid > 0 && (desired.attr1 ^ current_shape.attr1) & (1 << 8) != 0;
         let mut without_after = desired.clone();
         without_after.spacing_after = current_shape.spacing_after;
         let next = target.paragraph + 1;
@@ -2641,8 +2644,8 @@ impl EngineDocument {
             if (shift_following && core.page_count() != 1)
                 || !same_target_shape(shape, &desired)
                 || (single_page && core.page_count() != 1)
-                || !matches_section(&mut expected, &document.sections[target.section], target.paragraph,
-                    reflows)
+                || !matches_section_from(&mut expected, &document.sections[target.section], target.paragraph,
+                    reflows, grid_toggled)
                 || other_section_state(document, target.section) != other_sections
                 || document_resource_state(document) != expected_resources
                 || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw_doc_info
@@ -3357,13 +3360,23 @@ fn remap_basic_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool)
 }
 
 fn matches_section(expected: &mut Section, actual: &Section, paragraph: usize, allows_reflow: bool) -> bool {
+    matches_section_from(expected, actual, paragraph, allows_reflow, false)
+}
+
+/// [`matches_section`]; with `later_lines`, the line records of the paragraphs after the target
+/// may change too (a paragraph joining or leaving the 줄 격자 moves the next one on the grid
+/// and the lines after it at once).
+fn matches_section_from(expected: &mut Section, actual: &Section, paragraph: usize, allows_reflow: bool, later_lines: bool) -> bool {
     if allows_reflow {
-        let Some(after) = actual.paragraphs.get(paragraph) else { return false };
-        let before = &mut expected.paragraphs[paragraph];
-        // The engine may regenerate the target's cached line layout.
-        before.line_segs.clone_from(&after.line_segs);
-        before.layout_only_fill_lines = after.layout_only_fill_lines;
-        before.hwpx_axis_shift = after.hwpx_axis_shift;
+        let last = if later_lines { actual.paragraphs.len().min(expected.paragraphs.len()) } else { paragraph + 1 };
+        for index in paragraph..last.max(paragraph + 1) {
+            let Some(after) = actual.paragraphs.get(index) else { return false };
+            let Some(before) = expected.paragraphs.get_mut(index) else { return false };
+            // The engine may regenerate the target's cached line layout.
+            before.line_segs.clone_from(&after.line_segs);
+            before.layout_only_fill_lines = after.layout_only_fill_lines;
+            before.hwpx_axis_shift = after.hwpx_axis_shift;
+        }
     }
     section_model_digest(expected) == section_model_digest(actual)
 }

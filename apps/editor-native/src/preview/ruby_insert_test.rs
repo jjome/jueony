@@ -1310,3 +1310,86 @@ fn a_hidden_comment_goes_into_a_nested_cell_and_a_merged_cell() {
     assert_eq!(preview.selected_merged_cell(), Some(CellParagraph { paragraph: 0, ..first }), "the cell stays chosen");
     assert_eq!(preview.hidden_comment_at_caret(), Some(merged));
 }
+
+/// 12-17 (Hangul 2024 runs `Comment` in a 머리말, 꼬리말, 각주 and 미주 being edited and in a 숨은
+/// 설명's own screen): 숨은 설명 from a header box goes in at the box's caret; the box then shows
+/// it as ⓘ and keeps it while text is typed around it; a 각주 box does the same past its number;
+/// and on a comment's screen a new comment goes into that comment, its own screen putting what was
+/// typed into it.
+#[test]
+fn hidden_comments_go_into_header_and_note_boxes_and_into_a_comment_screen() {
+    use crate::edit_box_conversion::{box_comment_target, BoxComment};
+    use jueony_editor_native::note_editing::BodyNoteKind;
+    use jueony_editor_native::{CommentParagraph, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate, StoryParagraph, HIDDEN_COMMENT_MARK};
+    let mut preview = Preview::new().unwrap();
+    let target = preview.header_footer_target();
+    preview.create_header_footer(target, HeaderFooterKind::Header, HeaderFooterPages::All, HeaderFooterTemplate::Empty).unwrap();
+    let (version, owner, original) = preview.header_footer_for_edit(HeaderFooterKind::Header).unwrap().unwrap();
+    assert_eq!(preview.apply_header_footer_text(version, owner, &original, "머리"), Ok(true));
+    // The box's caret after `머리` asks for a new comment there.
+    let Some(BoxComment::Insert(byte)) = box_comment_target("머리", (2, 2)) else { panic!("a new comment at the caret") };
+    let story = StoryParagraph::HeaderFooter { owner, paragraph: 0 };
+    let comment = preview.insert_hidden_comment_in_story(CommentParagraph::Story(story), byte).unwrap();
+    let mut screen = Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&comment).unwrap()).unwrap();
+    for unit in "설명".encode_utf16() {
+        assert!(screen.committed_unit(unit));
+    }
+    preview.set_hidden_comment_story_of(&comment, &screen.hidden_comment_screen_story().unwrap().unwrap()).unwrap();
+    // The header box now shows the comment as its mark; typing around it keeps it.
+    let (version, address, marked) = preview.overlap_header_footer_for_edit(HeaderFooterKind::Header).expect("the box opens with the mark");
+    assert_eq!(marked, format!("머리{HIDDEN_COMMENT_MARK}"));
+    assert_eq!(box_comment_target(&marked, (2, 3)), Some(BoxComment::Open(0)), "its mark chosen opens it");
+    let edited = format!("앞머리{HIDDEN_COMMENT_MARK}뒤");
+    assert_eq!(preview.apply_overlap_header_footer_text(version, address, &marked, &edited), Ok(true));
+    let [(_, control)] = preview.hidden_comments_of(&comment.paragraph)[..] else { panic!("one comment in the header") };
+    let kept = jueony_editor_native::HiddenCommentAddress { control, ..comment.clone() };
+    assert_eq!(screen_text(&Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&kept).unwrap()).unwrap()), "설명");
+    preview.restore_history(false);
+    assert_eq!(preview.overlap_header_footer_for_edit(HeaderFooterKind::Header).map(|(_, _, text)| text), Some(marked), "one undo step");
+
+    // A 각주 box: its number stays first and the comment's mark comes after its text.
+    let mut preview = Preview::new().unwrap();
+    for unit in "본문".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    preview.add_note(BodyNoteKind::Footnote).unwrap();
+    let (version, address, prefix) = preview.body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+    let typed = format!("{prefix}주");
+    assert_eq!(preview.apply_body_note_text(version, address, &prefix, &typed), Ok(true));
+    assert!(preview.marked_note_for_edit(BodyNoteKind::Footnote).is_none(), "a plain note keeps the plain box");
+    let (_, address, text) = preview.body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+    let units = text.encode_utf16().count();
+    let Some(BoxComment::Insert(byte)) = box_comment_target(&text, (units, units)) else { panic!("a new comment at the end") };
+    preview.insert_hidden_comment_in_story(CommentParagraph::Story(StoryParagraph::Note(address)), byte).unwrap();
+    let (version, address, marked) = preview.marked_note_for_edit(BodyNoteKind::Footnote).expect("the note box opens with the mark");
+    assert_eq!(marked, format!("{typed}{HIDDEN_COMMENT_MARK}"));
+    assert!(preview.apply_marked_note_text(version, address, &marked, &format!("X{marked}")).is_err(), "nothing before the number");
+    let edited = format!("{marked}끝");
+    assert_eq!(preview.apply_marked_note_text(version, address, &marked, &edited), Ok(true));
+    assert_eq!(preview.marked_note_for_edit(BodyNoteKind::Footnote).map(|(_, _, text)| text), Some(edited));
+
+    // On a comment's screen, a new comment goes into that comment.
+    let mut preview = Preview::new().unwrap();
+    for unit in "본문".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let outer = preview.insert_hidden_comment_here().unwrap();
+    let mut screen = Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&outer).unwrap()).unwrap();
+    for unit in "바깥".encode_utf16() {
+        assert!(screen.committed_unit(unit));
+    }
+    let inner = screen.insert_hidden_comment_here().unwrap();
+    assert!(matches!(inner.paragraph, CommentParagraph::Body(_)), "{inner:?}");
+    assert_eq!(inner.byte, "바깥".len());
+    let mut inner_screen = Preview::new_hidden_comment_screen(&screen.hidden_comment_story_of(&inner).unwrap()).unwrap();
+    for unit in "안".encode_utf16() {
+        assert!(inner_screen.committed_unit(unit));
+    }
+    screen.set_hidden_comment_story_of(&inner, &inner_screen.hidden_comment_screen_story().unwrap().unwrap()).unwrap();
+    preview.set_hidden_comment_story_of(&outer, &screen.hidden_comment_screen_story().unwrap().unwrap()).unwrap();
+    let reread = Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&outer).unwrap()).unwrap();
+    assert_eq!(screen_text(&reread), "바깥");
+    let [(at, control)] = reread.hidden_comments_of(&inner.paragraph)[..] else { panic!("the comment inside the comment") };
+    let nested = jueony_editor_native::HiddenCommentAddress { paragraph: inner.paragraph.clone(), control, byte: at };
+    assert_eq!(screen_text(&Preview::new_hidden_comment_screen(&reread.hidden_comment_story_of(&nested).unwrap()).unwrap()), "안");
+}

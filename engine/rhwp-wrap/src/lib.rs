@@ -968,6 +968,10 @@ pub struct CellParagraph {
 /// ([`Document::story_overlap_text`]): the object replacement character.
 pub const OVERLAP_MARK: char = '\u{FFFC}';
 
+/// What stands for each 숨은 설명 in the text Jueony's 머리말/꼬리말 and 각주/미주 edit boxes show
+/// ([`Document::story_overlap_text`]): a circled i, apart from [`OVERLAP_MARK`].
+pub const HIDDEN_COMMENT_MARK: char = '\u{24D8}';
+
 /// A paragraph outside the body text that can hold a 글자 겹치기: a body table's cell (a merged
 /// cell by its first row and column), a text box, a 머리말/꼬리말 or a 각주/미주.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3140,15 +3144,17 @@ impl Document {
         self.inner.story_paragraph_text(paragraph)
     }
 
-    /// The text of a story paragraph that holds 글자 겹치기 and no other control, with
-    /// [`OVERLAP_MARK`] where each one stands: what Jueony's 머리말/꼬리말 edit box shows. A
-    /// 머리말/꼬리말 must be one paragraph.
+    /// The text of a story paragraph that holds 글자 겹치기 or 숨은 설명 and no other control (a
+    /// 각주/미주 keeps its number), with [`OVERLAP_MARK`] or [`HIDDEN_COMMENT_MARK`] where each
+    /// one stands: what Jueony's 머리말/꼬리말 and 각주/미주 edit boxes show. A 머리말/꼬리말 or
+    /// 각주/미주 must be one paragraph.
     pub fn story_overlap_text(&self, paragraph: StoryParagraph) -> Result<String, EditDocumentError> {
         self.inner.story_overlap_text(paragraph)
     }
 
     /// Applies the edit box's text for [`Document::story_overlap_text`] (`original`) as one edit:
-    /// typed text goes around the marks, a mark taken out takes its 글자 겹치기 away. A mark
+    /// typed text goes around the marks, a mark taken out takes its 글자 겹치기 or 숨은 설명 (with
+    /// what it holds) away. A mark
     /// cannot be typed or moved. False when nothing changed.
     pub fn replace_story_overlap_text(
         &mut self, paragraph: StoryParagraph, original: &str, edited: &str,

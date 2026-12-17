@@ -128,12 +128,18 @@ impl WindowState {
         if kind == BodyNoteKind::Footnote && !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "보호된 문서에서는 본문 각주를 편집할 수 없습니다.");
         }
+        let marked = self.preview.borrow().marked_note_for_edit(kind);
+        if let Some(marked) = marked {
+            return self.edit_marked_body_note(hwnd, kind, marked);
+        }
         let opened = self.open_body_note_view(version, address);
-        // The box's context menu also offers 글자 겹치기, as Hangul does in a note being edited.
+        // The box's context menu also offers 글자 겹치기 and 숨은 설명, as Hangul does in a note
+        // being edited.
         let (edited, overlap) = crate::edit_box_conversion::with_overlap_entry(|| crate::story_dialog::edit_tracked_note_line(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
             opened.as_ref().map(|view| view.range),
         ));
+        let comment = crate::edit_box_conversion::take_comment_request();
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let (edited, range) = match edited {
             Ok(result) => result,
@@ -145,7 +151,7 @@ impl WindowState {
         if let (Some(opened), Some(range)) = (opened, range) {
             self.persist_body_note_view(opened, version, address, range);
         }
-        if edited.is_none() && overlap.is_none() {
+        if edited.is_none() && overlap.is_none() && comment.is_none() {
             return;
         }
         if !self.active_document_allows_cell_edit() {
@@ -173,7 +179,60 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
+            Err(_) => return self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
+        }
+        if let Some(units) = comment {
+            self.hidden_comment_from_box(hwnd, jueony_editor_native::StoryParagraph::Note(address), &edited, units);
+        }
+    }
+
+    /// A 각주/미주 whose paragraph holds 글자 겹치기 or 숨은 설명 (Hangul 2024 edits it with the
+    /// caret on each side of every one, 12-17): the note box opens with a mark where each stands
+    /// (￼ for 글자 겹치기, ⓘ for 숨은 설명). Text typed around the marks goes in around them, a mark
+    /// taken out takes its control away, and the box's 글자 겹치기 and 숨은 설명 items work on it as
+    /// in a 머리말 holding them.
+    fn edit_marked_body_note(
+        &self, hwnd: HWND, kind: BodyNoteKind,
+        (version, address, original): (jueony_editor_native::DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String),
+    ) {
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let tab = self.active_document_tab();
+        let (edited, overlap) = crate::edit_box_conversion::with_overlap_entry(|| crate::story_dialog::edit_tracked_note_line(
+            hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original, None,
+        ));
+        let comment = crate::edit_box_conversion::take_comment_request();
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Ok((edited, _)) = edited else {
+            return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다."));
+        };
+        if self.active_document_tab() != tab || self.preview.borrow().marked_note_for_edit(kind) != Some((version, address, original.clone())) {
+            return self.set_notice(hwnd, format!("본문 {name}를 열었을 때의 문서 탭이 변경되었습니다."));
+        }
+        if let Some(edited) = &edited {
+            if !self.active_document_allows_cell_edit() {
+                return self.set_notice(hwnd, format!("보호된 문서에서는 본문 {name}를 편집할 수 없습니다."));
+            }
+            let result = self.preview.borrow_mut().apply_marked_note_text(version, address, &original, edited);
+            match result {
+                Ok(true) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    return self.set_notice(hwnd, format!(
+                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, {name} 번호 앞에는 글을 넣을 수 없습니다."
+                    ));
+                }
+            }
+        }
+        let text = edited.as_deref().unwrap_or(&original);
+        let story = jueony_editor_native::StoryParagraph::Note(address);
+        if let Some(units) = overlap {
+            self.overlap_marked_story(hwnd, story, text, units);
+        }
+        if let Some(units) = comment {
+            self.hidden_comment_from_box(hwnd, story, text, units);
         }
     }
 }

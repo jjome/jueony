@@ -427,6 +427,78 @@ mod tests {
         }
     }
 
+    /// Jueony's 머리말/꼬리말 and 각주/미주 edit boxes show a 숨은 설명 as [`crate::HIDDEN_COMMENT_MARK`]
+    /// (12-17: Hangul 2024 edits such a header or note on the page with the caret on each side of
+    /// the comment): text typed around the mark goes around the comment, which keeps what it
+    /// holds; a 글자 겹치기 beside it keeps its own mark and order; taking the mark out takes the
+    /// comment away; and a note's text before its number stays.
+    #[test]
+    fn header_and_note_boxes_edit_around_a_comment_mark() {
+        use crate::{HIDDEN_COMMENT_MARK as COMMENT, OVERLAP_MARK as OVERLAP};
+        // Hangul's 머리말 `머리` with a 숨은 설명 `설명`, and one put in by Jueony.
+        let mut new_header = crate::new_document(crate::NewDocument::default()).unwrap();
+        let owner = new_header.create_header_footer(0, HeaderFooterKind::Header, crate::HeaderFooterPages::All).unwrap();
+        let story = StoryParagraph::HeaderFooter { owner, paragraph: 0 };
+        new_header.replace_header_footer_text(owner, 0..0, "머리").unwrap();
+        new_header.insert_hidden_comment_in(&CommentParagraph::Story(story), "머리".len()).unwrap();
+        for (label, mut document) in [("hangul", open_document(HEADER_HWPX).unwrap()), ("new", new_header)] {
+            let place = header(&document);
+            let CommentParagraph::Story(story) = place.clone() else { unreachable!() };
+            let plain = document.story_paragraph_text(story).unwrap().to_owned();
+            let marked = document.story_overlap_text(story).unwrap();
+            assert_eq!(marked.matches(COMMENT).count(), 1, "{label}: {marked:?}");
+            let [(_, first)] = document.hidden_comments_in(&place)[..] else { panic!("{label}: one comment") };
+            let held = comment_text(&document, &place, first);
+            assert_eq!(marked.replace(COMMENT, ""), plain, "{label}");
+            // Typed on both sides of the mark: the comment stays between and keeps its text.
+            let edited = format!("앞{}뒤", marked.replace(COMMENT, &format!("{COMMENT}가")));
+            assert_eq!(document.replace_story_overlap_text(story, &marked, &edited), Ok(true), "{label}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{label}");
+            let [(_, control)] = document.hidden_comments_in(&place)[..] else { panic!("{label}: one comment") };
+            assert_eq!(comment_text(&document, &place, control), held, "{label}");
+            // A 글자 겹치기 after it keeps its own mark, in order.
+            let end = document.story_paragraph_text(story).unwrap().len();
+            document.insert_story_char_overlap(story, end..end, "12", 1, -3, false).unwrap();
+            let both = document.story_overlap_text(story).unwrap();
+            assert_eq!(both, format!("{edited}{OVERLAP}"), "{label}");
+            let typed = format!("{both}끝");
+            assert_eq!(document.replace_story_overlap_text(story, &both, &typed), Ok(true), "{label}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = reopen(&document, format);
+                assert_eq!(reopened.story_overlap_text(story).unwrap(), typed, "{label} {format:?}");
+                let [(_, control)] = reopened.hidden_comments_in(&place)[..] else { panic!("{label} {format:?}") };
+                assert_eq!(comment_text(&reopened, &place, control), held, "{label} {format:?}");
+            }
+            // A mark cannot be typed; taking the comment's mark out takes the comment away only.
+            assert!(document.replace_story_overlap_text(story, &typed, &format!("{typed}{COMMENT}")).is_err(), "{label}");
+            let without = typed.replace(COMMENT, "");
+            assert_eq!(document.replace_story_overlap_text(story, &typed, &without), Ok(true), "{label}");
+            assert!(document.hidden_comments_in(&place).is_empty(), "{label}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), without, "{label}");
+            assert_eq!(document.story_char_overlaps(story).len(), 1, "{label}");
+        }
+        // Hangul's 각주 ` 주` and 미주 ` 미`, each with a 숨은 설명: the number is no mark.
+        for (label, bytes) in [("hwp", NOTES_HWP), ("hwpx", NOTES_HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            for kind in [BodyNoteKind::Footnote, BodyNoteKind::Endnote] {
+                let place = note(&document, kind);
+                let CommentParagraph::Story(story) = place.clone() else { unreachable!() };
+                let marked = document.story_overlap_text(story).unwrap();
+                assert_eq!(marked.replace(COMMENT, ""), document.story_paragraph_text(story).unwrap(), "{label} {kind:?}");
+                assert_eq!(marked.matches(COMMENT).count(), 1, "{label} {kind:?}");
+                assert!(document.replace_story_overlap_text(story, &marked, &format!("X{marked}")).is_err(), "{label} {kind:?}: not before the number");
+                let edited = format!("{marked}끝");
+                assert_eq!(document.replace_story_overlap_text(story, &marked, &edited), Ok(true), "{label} {kind:?}");
+                for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                    let reopened = reopen(&document, format);
+                    assert_eq!(reopened.story_overlap_text(story).unwrap(), edited, "{label} {kind:?} {format:?}");
+                    let [(_, control)] = reopened.hidden_comments_in(&place)[..] else { panic!("{label} {kind:?} {format:?}") };
+                    assert_eq!(comment_text(&reopened, &place, control), "설명", "{label} {kind:?} {format:?}");
+                }
+            }
+        }
+    }
+
     /// A new comment in a merged cell (named by its first row and column) and after the text of a
     /// cell paragraph: it goes where the caret is.
     #[test]

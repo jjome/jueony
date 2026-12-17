@@ -120,19 +120,48 @@ pub(super) fn overlap_only(paragraph: &Paragraph) -> bool {
         && super::sources::supports_ruby_cell_paragraph(paragraph)
 }
 
-/// The text of `paragraph` with [`crate::OVERLAP_MARK`] where each 글자 겹치기 stands.
+/// The mark the edit box shows for a control the caret steps over there: [`crate::OVERLAP_MARK`]
+/// for a 글자 겹치기 and [`crate::HIDDEN_COMMENT_MARK`] for a 숨은 설명.
+fn mark_of(control: &Control) -> Option<char> {
+    match control {
+        Control::CharOverlap(_) => Some(crate::OVERLAP_MARK),
+        Control::HiddenComment(_) => Some(crate::HIDDEN_COMMENT_MARK),
+        _ => None,
+    }
+}
+
+/// Whether `paragraph` starts with a 각주/미주 number (control 0 at text position 0).
+fn leading_note_number(paragraph: &Paragraph) -> bool {
+    matches!(paragraph.controls.first(), Some(Control::AutoNumber(_))) && paragraph.control_text_positions().first() == Some(&0)
+}
+
+/// A paragraph the edit box shows with marks: its controls are 글자 겹치기 and 숨은 설명 (one or
+/// more) past a 각주/미주's number when `note`, and it holds nothing else the caret could not pass.
+fn marked_only(paragraph: &Paragraph, note: bool) -> bool {
+    let skip = usize::from(note && leading_note_number(paragraph));
+    let marks = &paragraph.controls[skip..];
+    !marks.is_empty()
+        && marks.iter().all(|control| mark_of(control).is_some())
+        && !super::has_unmapped_annotations(paragraph)
+        && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t' && ch != '\n')
+}
+
+/// The text of `paragraph` with [`crate::OVERLAP_MARK`] where each 글자 겹치기 stands and
+/// [`crate::HIDDEN_COMMENT_MARK`] where each 숨은 설명 does, in control order.
 fn marked_text(paragraph: &Paragraph) -> String {
-    let positions: Vec<usize> = overlaps(paragraph).into_iter().map(|(_, position, _)| position).collect();
-    let mut marked = String::with_capacity(paragraph.text.len() + positions.len() * 3);
+    let marks: Vec<(usize, char)> = paragraph.controls.iter().zip(paragraph.control_text_positions())
+        .filter_map(|(control, position)| mark_of(control).map(|mark| (position, mark)))
+        .collect();
+    let mut marked = String::with_capacity(paragraph.text.len() + marks.len() * 3);
     let mut next = 0;
     for (scalar, ch) in paragraph.text.chars().enumerate() {
-        while positions.get(next) == Some(&scalar) {
-            marked.push(crate::OVERLAP_MARK);
+        while let Some(&(_, mark)) = marks.get(next).filter(|(position, _)| *position == scalar) {
+            marked.push(mark);
             next += 1;
         }
         marked.push(ch);
     }
-    marked.extend(std::iter::repeat_n(crate::OVERLAP_MARK, positions.len() - next));
+    marked.extend(marks[next..].iter().map(|&(_, mark)| mark));
     marked
 }
 
@@ -403,56 +432,67 @@ impl EngineDocument {
         resolve(&self.core, target).map(|(_, _, paragraph)| paragraph.text.as_str())
     }
 
-    /// The text of a story paragraph holding 글자 겹치기 and no other control, with
-    /// [`crate::OVERLAP_MARK`] where each one stands, for Jueony's edit box (Hangul 2024 edits
-    /// such a 머리말/꼬리말 on the page with the caret on each side of every overlap). A
-    /// 머리말/꼬리말 must be a single paragraph, as the box holds one.
+    /// The text of a story paragraph holding 글자 겹치기 or 숨은 설명 and no other control (a
+    /// 각주/미주 keeps its number in front), with [`crate::OVERLAP_MARK`] where each 글자 겹치기
+    /// stands and [`crate::HIDDEN_COMMENT_MARK`] where each 숨은 설명 does, for Jueony's edit box
+    /// (Hangul 2024 edits such a 머리말/꼬리말 or note on the page with the caret on each side of
+    /// every one, 12-17). A 머리말/꼬리말 or note must be a single paragraph, as the box holds one.
     pub(crate) fn story_overlap_text(&self, target: StoryParagraph) -> Result<String, EditDocumentError> {
         let (_, _, paragraph) = resolve(&self.core, target)?;
-        if let StoryParagraph::HeaderFooter { owner, .. } = target {
-            if resolve(&self.core, StoryParagraph::HeaderFooter { owner, paragraph: 1 }).is_ok() {
-                return Err(EditDocumentError::UnsupportedContent);
-            }
+        let second = match target {
+            StoryParagraph::HeaderFooter { owner, .. } => Some(StoryParagraph::HeaderFooter { owner, paragraph: 1 }),
+            StoryParagraph::Note(note) => Some(StoryParagraph::Note(crate::BodyNoteAddress { paragraph: 1, ..note })),
+            _ => None,
+        };
+        if second.is_some_and(|second| resolve(&self.core, second).is_ok()) {
+            return Err(EditDocumentError::UnsupportedContent);
         }
-        if !overlap_only(paragraph) || paragraph.text.contains(crate::OVERLAP_MARK) {
+        let note = matches!(target, StoryParagraph::Note(_));
+        if !marked_only(paragraph, note) || paragraph.text.contains([crate::OVERLAP_MARK, crate::HIDDEN_COMMENT_MARK]) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         Ok(marked_text(paragraph))
     }
 
     /// What the edit box gives back for [`Self::story_overlap_text`]: the text typed around the
-    /// marks goes in with the marks' 글자 겹치기 kept where they now stand, and each mark taken
-    /// out takes its 글자 겹치기 away, as one edit. Marks cannot be typed or moved. False when
+    /// marks goes in with the marks' 글자 겹치기 and 숨은 설명 kept where they now stand, and each
+    /// mark taken out takes its control away (a 숨은 설명 with what it holds), as one edit. Marks
+    /// cannot be typed or moved, and a note's text before its number cannot change. False when
     /// nothing changed.
     pub(crate) fn replace_story_overlap_text(
         &mut self, target: StoryParagraph, original: &str, edited: &str,
     ) -> Result<bool, EditDocumentError> {
-        use EditDocumentError::{EditFailed, InvalidRange};
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         if self.story_overlap_text(target)? != original {
             return Err(InvalidRange);
         }
         if original == edited {
             return Ok(false);
         }
-        let mark = crate::OVERLAP_MARK;
         if edited.chars().any(|ch| ch.is_control() && ch != '\t') {
-            return Err(EditDocumentError::UnsupportedContent);
+            return Err(UnsupportedContent);
         }
+        let is_mark = |ch: &char| *ch == crate::OVERLAP_MARK || *ch == crate::HIDDEN_COMMENT_MARK;
         let old: Vec<char> = original.chars().collect();
         let new: Vec<char> = edited.chars().collect();
-        let plain = |chars: &[char]| chars.iter().filter(|&&ch| ch != mark).count();
+        let plain = |chars: &[char]| chars.iter().filter(|&ch| !is_mark(ch)).count();
         let (address, story, paragraph) = resolve(&self.core, target)?;
-        let found = overlaps(paragraph);
+        let numbered = matches!(target, StoryParagraph::Note(_)) && leading_note_number(paragraph);
+        // The marked controls in order: their index and the control itself.
+        let found: Vec<(usize, Control)> = paragraph.controls.iter().enumerate()
+            .filter(|(_, control)| mark_of(control).is_some())
+            .map(|(index, control)| (index, control.clone()))
+            .collect();
         // Text changes as (letters before them in the original, letters taken, text put in).
         let mut edits: Vec<(usize, usize, String)> = Vec::new();
-        let mut kept = Vec::new();
-        let marks = |chars: &[char]| chars.iter().filter(|&&ch| ch == mark).count();
+        let mut kept: Vec<Control> = Vec::new();
+        let marks = |chars: &[char]| chars.iter().copied().filter(is_mark).collect::<Vec<char>>();
         if marks(&old) == marks(&new) {
-            // Every 글자 겹치기 stays: the text between each two changes on its own, so typing on
+            // Every control stays: the text between each two changes on its own, so typing on
             // both sides of one keeps it between.
-            kept.extend(found.iter().map(|(_, _, overlap)| (*overlap).clone()));
+            kept.extend(found.iter().map(|(_, control)| control.clone()));
             let mut base = 0;
-            for (was, now) in old.split(|&ch| ch == mark).zip(new.split(|&ch| ch == mark)) {
+            for (was, now) in old.split(is_mark).zip(new.split(is_mark)) {
                 let prefix = was.iter().zip(now).take_while(|(a, b)| a == b).count();
                 let suffix = was[prefix..].iter().rev().zip(now[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
                 if prefix < was.len() || prefix < now.len() {
@@ -461,44 +501,56 @@ impl EngineDocument {
                 base += was.len();
             }
         } else {
-            // Marks were taken out: one changed stretch, whose marks take their 글자 겹치기 away.
+            // Marks were taken out: one changed stretch, whose marks take their controls away.
             let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
             let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
             let inserted: String = new[prefix..new.len() - suffix].iter().collect();
-            if inserted.contains(mark) {
+            if inserted.chars().any(|ch| is_mark(&ch)) {
                 return Err(InvalidRange);
             }
             let mut index = 0;
-            for (at, &ch) in old.iter().enumerate() {
-                if ch == mark {
+            for (at, ch) in old.iter().enumerate() {
+                if is_mark(ch) {
                     if at < prefix || at >= old.len() - suffix {
-                        kept.push(found[index].2.clone());
+                        kept.push(found[index].1.clone());
                     }
                     index += 1;
                 }
             }
             edits.push((plain(&old[..prefix]), plain(&old[prefix..old.len() - suffix]), inserted));
         }
+        // A note's number stands before its first letter: text goes in only after it, as the
+        // note box's own edits do.
+        if numbered && edits.iter().any(|&(start, _, _)| start == 0) {
+            return Err(UnsupportedContent);
+        }
         // Where each kept one stands in the edited text: the letters before its mark.
-        let places: Vec<usize> = new.iter().enumerate().filter(|&(_, &ch)| ch == mark).map(|(at, _)| plain(&new[..at])).collect();
-        if places.len() != kept.len() {
+        let places: Vec<usize> = new.iter().enumerate().filter(|&(_, ch)| is_mark(ch)).map(|(at, _)| plain(&new[..at])).collect();
+        if places.len() != kept.len() || !kept.iter().map(mark_of).eq(marks(&new).into_iter().map(Some)) {
             return Err(InvalidRange);
         }
         let Address { section, parent, control: owner, cell, paragraph: row } = address;
-        let indices: Vec<usize> = found.iter().map(|&(index, _, _)| index).collect();
         let changed = self.atomic_edit(|core| {
-            for &index in indices.iter().rev() {
-                core.delete_char_overlap_in_story_native(section, parent, owner, cell, row, index).map_err(failed)?;
+            for (index, control) in found.iter().rev() {
+                match control {
+                    Control::HiddenComment(_) => core.delete_hidden_comment_in_story_native(section, parent, owner, cell, row, *index),
+                    _ => core.delete_char_overlap_in_story_native(section, parent, owner, cell, row, *index),
+                }.map_err(failed)?;
             }
             // From the last change back, so the earlier places still hold.
             for (start, removed, inserted) in edits.iter().rev() {
                 edit_story_text(core, &story, address, *start, *removed, inserted)?;
             }
-            for (overlap, place) in kept.into_iter().zip(places) {
-                core.insert_char_overlap_in_story_native(section, parent, owner, cell, row, place, overlap).map_err(failed)?;
+            for (control, place) in kept.into_iter().zip(places) {
+                match control {
+                    Control::HiddenComment(comment) => core.insert_hidden_comment_in_story_native(section, parent, owner, cell, row, place, *comment).map(drop),
+                    Control::CharOverlap(overlap) => core.insert_char_overlap_in_story_native(section, parent, owner, cell, row, place, overlap).map(drop),
+                    _ => return Err(EditFailed),
+                }.map_err(failed)?;
             }
             let (_, _, paragraph) = resolve(core, target).map_err(failed)?;
-            (marked_text(paragraph) == edited).then_some(true).ok_or(EditFailed)
+            let number_kept = !numbered || leading_note_number(paragraph);
+            (number_kept && marked_text(paragraph) == edited).then_some(true).ok_or(EditFailed)
         })?;
         Ok(changed)
     }

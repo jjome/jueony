@@ -21,6 +21,13 @@
 //! Redo there redoes the document's step, then opens the kept screen and redoes its steps; on a
 //! screen with nothing left to redo whose content is what the document's next step puts in, the
 //! screen closes and the document's redo goes on.
+//!
+//! Inside the screen Hangul's `Comment` puts a 숨은 설명 into the comment being edited (12-17), and
+//! 머리말/꼬리말 and 각주/미주 being edited take one too. Jueony opens the inner comment's screen over
+//! the outer one, which waits as the document does and comes back on 닫기; its undo and redo go
+//! through the inner screen the same way. A 머리말/꼬리말 or 각주/미주 box offers 숨은 설명 in its
+//! context menu (the menus cannot be reached while it is open): the box applies, the comment goes
+//! in at its caret and its screen opens.
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -42,6 +49,16 @@ pub(super) struct HiddenCommentScreen {
     /// What the document's next redo step puts into the comment, when the screen was opened
     /// again by undoing a 닫기: redoing every step there brings it back to this.
     redo: Option<Vec<u8>>,
+    /// The screen of the comment this one is in, waiting under it (Hangul 2024 puts a 숨은 설명
+    /// inside the one being edited, 12-17); `body` is then that screen's document.
+    outer: Option<Box<HiddenCommentScreen>>,
+}
+
+impl HiddenCommentScreen {
+    /// How many screens are open: this one and those it is in.
+    fn depth(&self) -> usize {
+        1 + self.outer.as_ref().map_or(0, |outer| outer.depth())
+    }
 }
 
 /// A screen that was closed with what was edited there put into the comment: undoing that step
@@ -53,6 +70,8 @@ pub(super) struct ClosedHiddenCommentScreen {
     tab: Option<DocumentTabId>,
     version: DocumentVersion,
     story: Vec<u8>,
+    /// How many screens stayed open under it (0: the document itself).
+    depth: usize,
 }
 
 /// A screen that undo left with nothing left to undo there, keeping its redo steps: redo goes
@@ -66,6 +85,8 @@ pub(super) struct LeftHiddenCommentScreen {
     version: DocumentVersion,
     /// Whether the document's undone step is still to be redone before the screen opens.
     document_step: bool,
+    /// How many screens stayed open under it (0: the document itself).
+    depth: usize,
 }
 
 /// Whether undo on a screen goes on in the document: nothing is left to undo there, so the
@@ -98,18 +119,49 @@ impl WindowState {
         self.hidden_comment_screen.try_borrow().map_or(true, |screen| screen.is_some())
     }
 
+    /// How many 숨은 설명 screens are open, one in another (0: the document is shown).
+    fn hidden_comment_depth(&self) -> usize {
+        self.hidden_comment_screen.try_borrow().map_or(0, |screen| screen.as_ref().map_or(0, HiddenCommentScreen::depth))
+    }
+
     /// 입력 > 주석 > 숨은 설명 (Hangul 2024's `Comment`): a new, empty 숨은 설명 at the caret (the
     /// body, a table cell, a nested cell, the end of a chosen merged cell or a chosen text box) as
-    /// one undo step, opened on its editing screen.
+    /// one undo step, opened on its editing screen. On a screen it goes into the comment being
+    /// edited, as Hangul puts one there (12-17), and its screen opens over that one.
     pub(super) fn insert_hidden_comment(&self, hwnd: HWND) {
-        if self.hidden_comment_screen_open() {
-            return self.set_notice(hwnd, "숨은 설명 편집 화면에서는 숨은 설명을 넣을 수 없습니다. 먼저 숨은 설명을 닫으세요.");
-        }
         if !self.drain_tsf(hwnd, true) {
             return;
         }
         let placed = self.preview.borrow_mut().insert_hidden_comment_here();
         self.open_new_hidden_comment(hwnd, placed);
+    }
+
+    /// 숨은 설명 asked for from a 머리말/꼬리말 or 각주/미주 box after it applied (Hangul 2024 puts one
+    /// at the caret in a header or a note being edited, 12-17): `text` is what the box held (a mark
+    /// for each 글자 겹치기 and 숨은 설명 there) and `units` its block in UTF-16. At the caret a new
+    /// comment goes into the story paragraph and its screen opens; a comment's mark chosen opens
+    /// that comment's screen.
+    pub(super) fn hidden_comment_from_box(
+        &self, hwnd: HWND, story: jueony_editor_native::StoryParagraph, text: &str, units: (usize, usize),
+    ) {
+        use crate::edit_box_conversion::BoxComment;
+        let paragraph = jueony_editor_native::CommentParagraph::Story(story);
+        match crate::edit_box_conversion::box_comment_target(text, units) {
+            Some(BoxComment::Insert(byte)) => {
+                let placed = self.preview.borrow_mut().insert_hidden_comment_in_story(paragraph, byte);
+                self.open_new_hidden_comment(hwnd, placed);
+            }
+            Some(BoxComment::Open(index)) => {
+                let found = self.preview.borrow().hidden_comments_of(&paragraph).into_iter().nth(index);
+                let Some((byte, control)) = found else {
+                    return self.set_notice(hwnd, "이 숨은 설명은 열 수 없습니다.");
+                };
+                if !self.open_hidden_comment_screen_at(hwnd, HiddenCommentAddress { paragraph, control, byte }) {
+                    self.set_notice(hwnd, "이 숨은 설명의 편집 화면을 열 수 없습니다.");
+                }
+            }
+            None => self.set_notice(hwnd, "블록을 잡은 동안에는 숨은 설명을 넣을 수 없습니다."),
+        }
     }
 
     /// The screen of a comment just put in (or the notice that it could not go in).
@@ -133,13 +185,10 @@ impl WindowState {
         self.open_hidden_comment_screen_at(hwnd, HiddenCommentAddress::of_body(&target))
     }
 
-    /// 고치기 on a 숨은 설명 anywhere: its editing screen takes the document's place. False when
-    /// it could not open.
+    /// 고치기 on a 숨은 설명 anywhere: its editing screen takes the document's place (on a screen,
+    /// that screen's place: the comment is inside the one edited there). False when it could not
+    /// open.
     pub(super) fn open_hidden_comment_screen_at(&self, hwnd: HWND, target: HiddenCommentAddress) -> bool {
-        if self.hidden_comment_screen_open() {
-            self.set_notice(hwnd, "숨은 설명 편집 화면에서는 다른 숨은 설명을 고칠 수 없습니다. 먼저 숨은 설명을 닫으세요.");
-            return true;
-        }
         let story = self.preview.borrow().hidden_comment_story_of(&target);
         let Ok(screen) = story.and_then(|story| Preview::new_hidden_comment_screen(&story)) else {
             return false;
@@ -157,7 +206,8 @@ impl WindowState {
         screen.preview.show_notice(SCREEN_NOTICE);
         self.persist_document_view_before_transition(hwnd);
         let body = self.exchange_tab(screen);
-        *self.hidden_comment_screen.borrow_mut() = Some(HiddenCommentScreen { body, target, redo });
+        let outer = self.hidden_comment_screen.borrow_mut().take().map(Box::new);
+        *self.hidden_comment_screen.borrow_mut() = Some(HiddenCommentScreen { body, target, redo, outer });
         self.show_hidden_comment_tab(true);
     }
 
@@ -172,8 +222,8 @@ impl WindowState {
     }
 
     /// 닫기 (Shift+Esc): what the screen holds goes into the comment as one undo step and the
-    /// document comes back with the caret at the comment. False when no screen is open or it
-    /// cannot close now.
+    /// document (or the screen it is in) comes back with the caret at the comment. False when no
+    /// screen is open or it cannot close now.
     pub(super) fn close_hidden_comment_screen(&self, hwnd: HWND) -> bool {
         let Some((target, story, screen, _)) = self.leave_hidden_comment_screen(hwnd) else { return false };
         let result = match story {
@@ -188,7 +238,8 @@ impl WindowState {
         match result {
             Ok(Some(story)) => {
                 let version = self.preview.borrow().document_version();
-                *self.hidden_comment_closed.borrow_mut() = Some(ClosedHiddenCommentScreen { screen, target, tab: self.active_document_tab(), version, story });
+                let depth = self.hidden_comment_depth();
+                *self.hidden_comment_closed.borrow_mut() = Some(ClosedHiddenCommentScreen { screen, target, tab: self.active_document_tab(), version, story, depth });
             }
             Ok(None) => {}
             Err(_) => {
@@ -225,46 +276,34 @@ impl WindowState {
         }
     }
 
-    /// Before the document is saved, printed or closed or another is shown, an open screen
-    /// closes as 닫기 does. False when it is still open.
+    /// Before the document is saved, printed or closed or another is shown, every open screen
+    /// closes as 닫기 does, the innermost first. False when one is still open.
     pub(super) fn finish_hidden_comment_screen(&self, hwnd: HWND) -> bool {
-        !self.hidden_comment_screen_open() || self.close_hidden_comment_screen(hwnd)
-    }
-
-    /// 되돌리기 where 숨은 설명's editing screen has a part (Hangul 2024, 12-17): on a screen with
-    /// nothing left to undo it closes, keeping its redo steps, and the document's undo goes on;
-    /// right after a 닫기 that changed the comment, the screen opens again and its last step is
-    /// undone there. True when the undo was done here.
-    pub(super) fn undo_through_hidden_comment(&self, hwnd: HWND) -> bool {
-        if self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.is_some()) {
-            let leaves = self.preview.try_borrow().is_ok_and(|screen| screen_undo_leaves(screen.history_menu_availability().0));
-            if !leaves {
+        while self.hidden_comment_screen_open() {
+            if !self.close_hidden_comment_screen(hwnd) {
                 return false;
             }
-            // The screen's own undo is used up: it closes as it is and the document's undo goes
-            // on; a screen that cannot close now takes the undo with nothing done.
-            let Some((target, story, screen, redo)) = self.leave_hidden_comment_screen(hwnd) else { return true };
-            if let Ok(Some(story)) = story {
-                // Something was changed there after all: it goes in as 닫기 would.
-                let _ = self.preview.borrow_mut().set_hidden_comment_story_of(&target, &story);
-            }
-            let keeps = screen.preview.history_menu_availability().1;
-            self.run_edit_key(hwnd, |preview| preview.restore_history(false));
-            if keeps {
-                let version = self.preview.borrow().document_version();
-                *self.hidden_comment_left.borrow_mut() = Some(LeftHiddenCommentScreen {
-                    screen, target, redo, tab: self.active_document_tab(), version, document_step: true,
-                });
-            }
-            self.show_screen_change(hwnd);
-            return true;
         }
-        let reopens = self.hidden_comment_closed.try_borrow().is_ok_and(|closed| closed.as_ref().is_some_and(|closed| {
-            closed.tab == self.active_document_tab()
+        true
+    }
+
+    /// Whether the screen kept by the last 닫기 opens again on undo: it was closed at this depth
+    /// in this tab and nothing was done since.
+    fn closed_screen_reopens(&self) -> bool {
+        let depth = self.hidden_comment_depth();
+        self.hidden_comment_closed.try_borrow().is_ok_and(|closed| closed.as_ref().is_some_and(|closed| {
+            closed.depth == depth && closed.tab == self.active_document_tab()
                 && self.preview.try_borrow().is_ok_and(|preview| preview.document_version() == closed.version)
-        }));
-        if !reopens {
-            return false;
+        }))
+    }
+
+    /// 되돌리기 where 숨은 설명's editing screen has a part (Hangul 2024, 12-17): right after a 닫기
+    /// that changed the comment, the screen opens again and its last step is undone there; on a
+    /// screen with nothing left to undo it closes, keeping its redo steps, and the document's (or
+    /// the outer screen's) undo goes on. True when the undo was done here.
+    pub(super) fn undo_through_hidden_comment(&self, hwnd: HWND) -> bool {
+        if !self.closed_screen_reopens() {
+            return self.undo_leaving_hidden_comment(hwnd);
         }
         if self.tab_change_blocked(hwnd) || !self.drain_tsf(hwnd, true) {
             return true;
@@ -290,38 +329,47 @@ impl WindowState {
         true
     }
 
+    /// Undo on a screen with nothing left to undo there: it closes as it is and the undo goes on
+    /// under it. True when the undo was done here.
+    fn undo_leaving_hidden_comment(&self, hwnd: HWND) -> bool {
+        if !self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.is_some()) {
+            return false;
+        }
+        let leaves = self.preview.try_borrow().is_ok_and(|screen| screen_undo_leaves(screen.history_menu_availability().0));
+        if !leaves {
+            return false;
+        }
+        // The screen's own undo is used up: it closes as it is and the document's undo goes
+        // on; a screen that cannot close now takes the undo with nothing done.
+        let Some((target, story, screen, redo)) = self.leave_hidden_comment_screen(hwnd) else { return true };
+        if let Ok(Some(story)) = story {
+            // Something was changed there after all: it goes in as 닫기 would.
+            let _ = self.preview.borrow_mut().set_hidden_comment_story_of(&target, &story);
+        }
+        let keeps = screen.preview.history_menu_availability().1;
+        self.run_edit_key(hwnd, |preview| preview.restore_history(false));
+        if keeps {
+            let version = self.preview.borrow().document_version();
+            let depth = self.hidden_comment_depth();
+            *self.hidden_comment_left.borrow_mut() = Some(LeftHiddenCommentScreen {
+                screen, target, redo, tab: self.active_document_tab(), version, document_step: true, depth,
+            });
+        }
+        self.show_screen_change(hwnd);
+        true
+    }
+
     /// 다시 실행 where 숨은 설명's editing screen has a part (Hangul 2024, 12-17: redo puts the
     /// comment back with the caret after it, then redoes each step on the screen, then what
     /// followed in the document). True when the redo was done here.
     pub(super) fn redo_through_hidden_comment(&self, hwnd: HWND) -> bool {
-        if self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.is_some()) {
-            let (can_redo, now) = self.preview.try_borrow().map_or((true, None), |screen| {
-                (screen.history_menu_availability().1, screen.hidden_comment_screen_story().ok().flatten())
-            });
-            let leaves = self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.as_ref().is_some_and(|screen| {
-                screen_redo_leaves(can_redo, now.as_deref(), screen.redo.as_deref())
-            }));
-            if !leaves {
-                return false;
-            }
-            // The screen is where the document's next step leaves the comment: that step is
-            // redone in the document instead, so the steps after it can follow.
-            let Some((target, _, screen, _)) = self.leave_hidden_comment_screen(hwnd) else { return true };
-            self.run_edit_key(hwnd, |preview| preview.restore_history(true));
-            let version = self.preview.borrow().document_version();
-            self.preview.borrow_mut().return_to_hidden_comment(&target, version);
-            if let Some(story) = now {
-                *self.hidden_comment_closed.borrow_mut() = Some(ClosedHiddenCommentScreen { screen, target, tab: self.active_document_tab(), version, story });
-            }
-            self.show_screen_change(hwnd);
-            return true;
-        }
+        let depth = self.hidden_comment_depth();
         let matches = self.hidden_comment_left.try_borrow().is_ok_and(|left| left.as_ref().is_some_and(|left| {
-            left.tab == self.active_document_tab()
+            left.depth == depth && left.tab == self.active_document_tab()
                 && self.preview.try_borrow().is_ok_and(|preview| preview.document_version() == left.version)
         }));
         if !matches {
-            return false;
+            return self.redo_leaving_hidden_comment(hwnd);
         }
         let document_step = self.hidden_comment_left.borrow().as_ref().is_some_and(|left| left.document_step);
         if document_step {
@@ -355,8 +403,37 @@ impl WindowState {
         true
     }
 
-    /// The document back in the window, with the comment, what the screen holds now (none when
-    /// nothing changed there), the screen itself and what the document's next redo puts in.
+    /// Redo on a screen with nothing left to redo there whose content is what the next step under
+    /// it puts in: the screen closes and that step is redone under it, so the steps after it can
+    /// follow. True when the redo was done here.
+    fn redo_leaving_hidden_comment(&self, hwnd: HWND) -> bool {
+        if !self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.is_some()) {
+            return false;
+        }
+        let (can_redo, now) = self.preview.try_borrow().map_or((true, None), |screen| {
+            (screen.history_menu_availability().1, screen.hidden_comment_screen_story().ok().flatten())
+        });
+        let leaves = self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.as_ref().is_some_and(|screen| {
+            screen_redo_leaves(can_redo, now.as_deref(), screen.redo.as_deref())
+        }));
+        if !leaves {
+            return false;
+        }
+        let Some((target, _, screen, _)) = self.leave_hidden_comment_screen(hwnd) else { return true };
+        self.run_edit_key(hwnd, |preview| preview.restore_history(true));
+        let version = self.preview.borrow().document_version();
+        self.preview.borrow_mut().return_to_hidden_comment(&target, version);
+        if let Some(story) = now {
+            let depth = self.hidden_comment_depth();
+            *self.hidden_comment_closed.borrow_mut() = Some(ClosedHiddenCommentScreen { screen, target, tab: self.active_document_tab(), version, story, depth });
+        }
+        self.show_screen_change(hwnd);
+        true
+    }
+
+    /// The document (or the screen this one is in) back in the window, with the comment, what the
+    /// screen holds now (none when nothing changed there), the screen itself and what the next
+    /// redo under it puts in.
     #[allow(clippy::type_complexity)]
     fn leave_hidden_comment_screen(
         &self, hwnd: HWND,
@@ -364,10 +441,17 @@ impl WindowState {
         if !self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.is_some()) || !self.drain_tsf(hwnd, true) {
             return None;
         }
-        let HiddenCommentScreen { body, target, redo } = self.hidden_comment_screen.borrow_mut().take()?;
+        let HiddenCommentScreen { body, target, redo, outer } = self.hidden_comment_screen.borrow_mut().take()?;
         let story = self.preview.borrow().hidden_comment_screen_story();
         let screen = self.exchange_tab(body);
-        self.show_hidden_comment_tab(false);
+        let nested = outer.is_some();
+        *self.hidden_comment_screen.borrow_mut() = outer.map(|outer| *outer);
+        if nested {
+            // The outer comment's screen is back: it keeps its notice and tab.
+            self.preview.borrow_mut().show_notice(SCREEN_NOTICE);
+        } else {
+            self.show_hidden_comment_tab(false);
+        }
         Some((target, story, screen, redo))
     }
 

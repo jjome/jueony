@@ -92,7 +92,7 @@ impl WindowState {
     /// over that mark opens its editing screen. True when the header was one of these.
     ///
     /// A header of several paragraphs holding them (Hangul 2024 edits it on the page too, 12-18)
-    /// opens a box of a line a paragraph; the paragraphs stay as many as they are. `caret` (a
+    /// opens a box of a line a paragraph; Enter there splits a paragraph and a line break taken out joins two (12-18). `caret` (a
     /// byte of the box's text) is where the caret starts, as after a 숨은 설명's screen closes.
     pub(super) fn edit_overlap_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind, caret: Option<usize>) -> bool {
         let Some((version, address, original)) = self.preview.borrow().overlap_header_footer_for_edit(kind) else { return false };
@@ -106,8 +106,8 @@ impl WindowState {
             }
             None if lines => {
                 let (title, label) = match kind {
-                    HeaderFooterKind::Header => ("머리말 편집", "문단마다 한 줄입니다. 문단 수는 바꿀 수 없습니다."),
-                    HeaderFooterKind::Footer => ("꼬리말 편집", "문단마다 한 줄입니다. 문단 수는 바꿀 수 없습니다."),
+                    HeaderFooterKind::Header => ("머리말 편집", "문단마다 한 줄입니다. Enter로 문단을 나눕니다."),
+                    HeaderFooterKind::Footer => ("꼬리말 편집", "문단마다 한 줄입니다. Enter로 문단을 나눕니다."),
                 };
                 crate::story_dialog::edit_story_lines(hwnd, title, label, &original, caret)
             }
@@ -135,7 +135,7 @@ impl WindowState {
                 Ok(false) => {}
                 Err(_) => {
                     self.set_notice(hwnd, if lines {
-                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, 문단 수는 바꿀 수 없습니다. 표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다."
+                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, 문단을 나누거나 이으면서 표시를 지울 수는 없습니다. 표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다."
                     } else {
                         "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없습니다. 표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다."
                     });

@@ -1,0 +1,222 @@
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -184,6 +184,12 @@ pub struct LayoutSwitches {
+     /// (Hangul 2024, 12-17: 10pt text on a 1200 grid, 가 1170 and i 390 apart in MS Word, 1200 each
+     /// in a 한글 문서; on an 800 grid 770 and 189, and 1600 and 800).
+     pub char_spacing_on_grid: bool,
++    /// `overlapBothAllowOverlap` (word 3 bit 3; MS Word): two floating objects may overlap only
++    /// when both allow overlap (겹침 허용); otherwise the later one moves down below the earlier.
++    /// Without it (한글 문서) they overlap when either allows it (Hangul 2024, 12-18: red and blue
++    /// rectangles 4000 apart, allow 1/0 and 0/1 overlap in a 한글 문서 and in the MS Word set less
++    /// this switch, the blue one goes below the red in the MS Word set; 0/0 goes below in both).
++    pub overlap_needs_both: bool,
+     /// [Jueony] Not a file switch: the section has a 글자 격자 and the document lays characters in
+     /// whole cells (no `char_spacing_on_grid`), so a line may break after any character (set by
+     /// `ResolvedStyleSet::for_section`).
+@@ -227,6 +233,7 @@ impl CompatibleDocument {
+             fixed_lines_off_grid: self.layout[2] & (1 << 6) != 0,
+             grid_off_in_header_footer: self.layout[2] & (1 << 2) != 0,
+             char_spacing_on_grid: self.layout[2] & (1 << 1) != 0,
++            overlap_needs_both: self.layout[3] & (1 << 3) != 0,
+             char_cells: false,
+         }
+     }
+@@ -479,4 +486,14 @@ mod tests {
+         assert!(word.grid_off_in_header_footer && !hunmin.grid_off_in_header_footer);
+         assert!(!CompatibleDocument::of_target(0).switches().grid_off_in_header_footer);
+     }
++
++    #[test]
++    fn only_the_word_set_needs_both_objects_to_allow_overlap() {
++        assert!(CompatibleDocument::of_target(2).switches().overlap_needs_both);
++        assert!(!CompatibleDocument::of_target(3).switches().overlap_needs_both);
++        assert!(!CompatibleDocument { target: 0, layout: HANGUL_LAYOUT[2] }.switches().overlap_needs_both);
++        let word = HANGUL_LAYOUT[2];
++        let less = CompatibleDocument { target: 2, layout: [word[0], word[1], word[2], word[3] & !(1 << 3), word[4]] };
++        assert!(!less.switches().overlap_needs_both && less.switches().objects_reach_page_margins);
++    }
+ }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4191,6 +4191,13 @@ pub struct LayoutEngine {
+     /// its paragraph may reach on this page (the bottom margin's edge, past the footer), or None
+     /// for the column's bottom (Hangul 2024, 12-17).
+     pub(crate) object_bottom_limit: std::cell::Cell<Option<f64>>,
++    /// [Jueony] Floating drawing objects already placed on this page, for 겹침 허용 (Hangul 2024,
++    /// 12-18): `shape_layout::FloatOverlap`.
++    pub(crate) placed_floats: std::cell::RefCell<Vec<shape_layout::PlacedFloat>>,
++    /// [Jueony] 호환 문서 `overlapBothAllowOverlap` of the document being laid out.
++    pub(crate) overlap_needs_both: std::cell::Cell<bool>,
++    /// [Jueony] Set while the body shapes of a column are laid out: only they take part in 겹침 허용.
++    pub(crate) float_overlap_pass: std::cell::Cell<bool>,
+     /// 파일 이름 (머리말/꼬리말 필드 치환용)
+     file_name: std::cell::RefCell<String>,
+     /// 문단 테두리/배경 범위 수집
+@@ -4437,6 +4444,9 @@ impl LayoutEngine {
+             page_border_fill_first_page_only: std::cell::Cell::new((false, false)),
+             page_border_fill_hidden_on_first_page: std::cell::Cell::new((false, false)),
+             object_bottom_limit: std::cell::Cell::new(None),
++            placed_floats: std::cell::RefCell::new(Vec::new()),
++            overlap_needs_both: std::cell::Cell::new(false),
++            float_overlap_pass: std::cell::Cell::new(false),
+             file_name: std::cell::RefCell::new(String::new()),
+             para_border_ranges: std::cell::RefCell::new(Vec::new()),
+             word_border_rooms: std::cell::RefCell::new(Vec::new()),
+@@ -5237,6 +5247,8 @@ impl LayoutEngine {
+                 .objects_reach_page_margins
+                 .then(|| layout.footer_area.y + layout.footer_area.height),
+         );
++        self.placed_floats.borrow_mut().clear();
++        self.overlap_needs_both.set(styles.layout_switches.overlap_needs_both);
+         // [#6175] 본문 저장 행 admission의 외부-기하 증거 - 조판이 구역당 한 번
+         // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
+         *self.body_float_carve_evidence.borrow_mut() =
+@@ -17858,6 +17870,7 @@ impl LayoutEngine {
+                     paper_images.append(&mut temp_parent.children);
+                 }
+             } else {
++                self.float_overlap_pass.set(true);
+                 self.layout_shape(
+                     tree,
+                     col_node,
+@@ -17875,6 +17888,7 @@ impl LayoutEngine {
+                     &overflow_map,
+                     false,
+                 );
++                self.float_overlap_pass.set(false);
+             }
+             // [Task #525] 비-TAC Picture/Shape Square wrap 의 어울림 문단 렌더링은
+             // layout_shape_item:3106 (PageItem::Shape 처리 시) 에서 수행. 본 패스에서
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -980,6 +980,24 @@ impl LayoutEngine {
+         } else {
+             shape_y
+         };
++        // [Jueony] 겹침 허용: a floating object that may not overlap one placed before it on the
++        // page goes down below it (Hangul 2024, 12-18).
++        let shape_y = if self.float_overlap_pass.get() && FloatOverlap::takes_part(common) {
++            let height = shape_h + if caption_height > 0.0 { caption_height + caption_spacing } else { 0.0 };
++            let placed = PlacedFloat {
++                key: (para_index, control_index),
++                left: shape_x,
++                right: shape_x + shape_w + caption_left_offset,
++                top: shape_y,
++                bottom: shape_y + height,
++                allow_overlap: common.allow_overlap,
++            };
++            let rule = FloatOverlap { needs_both: self.overlap_needs_both.get() };
++            let placed = rule.place(&mut self.placed_floats.borrow_mut(), placed);
++            placed.top
++        } else {
++            shape_y
++        };
+         let adjusted_shape_x = shape_x + caption_left_offset;
+         let adjusted_shape_y = shape_y + caption_top_offset;
+ 
+@@ -4817,3 +4835,102 @@ mod tests {
+         assert_eq!(para.line_segs[0].segment_width, px_to_hwpunit(80.0, 96.0));
+     }
+ }
++
++/// [Jueony] A floating object placed on the page (px), for 겹침 허용.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct PlacedFloat {
++    /// (paragraph, control) of the object.
++    pub key: (usize, usize),
++    pub left: f64,
++    pub right: f64,
++    pub top: f64,
++    pub bottom: f64,
++    pub allow_overlap: bool,
++}
++
++/// [Jueony] 겹침 허용 between floating objects (Hangul 2024, 12-18, page images at 100 dpi of
++/// rectangles 8504 square, the second 4000 right and 2000 below the first, 어울림 and 자리 차지):
++/// in a 한글 문서 two objects overlap when either allows it, and two that both refuse put the later
++/// one right below the earlier (its top on the earlier's bottom, the same left). In an MS 워드
++/// 호환 문서 (`overlapBothAllowOverlap`) they overlap only when both allow it. Objects in front of
++/// or behind the text and objects placed like characters take no part.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct FloatOverlap {
++    pub needs_both: bool,
++}
++
++impl FloatOverlap {
++    pub(crate) fn takes_part(common: &CommonObjAttr) -> bool {
++        use crate::model::shape::TextWrap;
++        !common.treat_as_char && matches!(common.text_wrap, TextWrap::Square | TextWrap::TopAndBottom)
++    }
++
++    fn may_overlap(self, a: bool, b: bool) -> bool {
++        if self.needs_both { a && b } else { a || b }
++    }
++
++    /// Places `object` below every earlier object it may not overlap and records it.
++    pub(crate) fn place(self, placed: &mut Vec<PlacedFloat>, mut object: PlacedFloat) -> PlacedFloat {
++        placed.retain(|other| other.key != object.key);
++        let height = object.bottom - object.top;
++        for _ in 0..=placed.len() {
++            let below = placed
++                .iter()
++                .filter(|other| !self.may_overlap(other.allow_overlap, object.allow_overlap))
++                .filter(|other| other.left < object.right - 0.5 && object.left < other.right - 0.5)
++                .filter(|other| other.top < object.bottom - 0.5 && object.top < other.bottom - 0.5)
++                .map(|other| other.bottom)
++                .fold(object.top, f64::max);
++            if below <= object.top {
++                break;
++            }
++            object.top = below;
++            object.bottom = below + height;
++        }
++        placed.push(object);
++        object
++    }
++}
++
++#[cfg(test)]
++mod float_overlap_tests {
++    use super::{FloatOverlap, PlacedFloat};
++
++    fn square(index: usize, left: f64, top: f64, allow_overlap: bool) -> PlacedFloat {
++        PlacedFloat { key: (index, 0), left, right: left + 118.0, top, bottom: top + 118.0, allow_overlap }
++    }
++
++    /// Where the second of two rectangles (55 px right, 28 px below the first) ends up.
++    fn second_top(needs_both: bool, first: bool, second: bool) -> f64 {
++        let rule = FloatOverlap { needs_both };
++        let mut placed = Vec::new();
++        rule.place(&mut placed, square(0, 0.0, 0.0, first));
++        rule.place(&mut placed, square(1, 55.0, 28.0, second)).top
++    }
++
++    #[test]
++    fn a_hangul_document_overlaps_when_either_allows_it() {
++        assert_eq!([second_top(false, true, false), second_top(false, false, true), second_top(false, true, true)], [28.0; 3]);
++        assert_eq!(second_top(false, false, false), 118.0);
++    }
++
++    #[test]
++    fn an_ms_word_document_overlaps_only_when_both_allow_it() {
++        assert_eq!([second_top(true, true, false), second_top(true, false, true), second_top(true, false, false)], [118.0; 3]);
++        assert_eq!(second_top(true, true, true), 28.0);
++    }
++
++    #[test]
++    fn objects_apart_or_laid_out_again_stay() {
++        let rule = FloatOverlap { needs_both: true };
++        let mut placed = Vec::new();
++        rule.place(&mut placed, square(0, 0.0, 0.0, false));
++        assert_eq!(rule.place(&mut placed, square(1, 200.0, 28.0, false)).top, 28.0);
++        // The same object laid out again does not move below itself.
++        assert_eq!(rule.place(&mut placed, square(1, 200.0, 28.0, false)).top, 28.0);
++        assert_eq!(placed.len(), 2);
++        // A third goes below both when it meets the second after leaving the first.
++        let third = rule.place(&mut placed, PlacedFloat { key: (2, 0), left: 100.0, right: 250.0, top: 10.0, bottom: 50.0, allow_overlap: false });
++        assert_eq!(third.top, 146.0);
++    }
++}

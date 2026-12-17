@@ -1402,7 +1402,7 @@ fn hidden_comments_go_into_header_and_note_boxes_and_into_a_comment_screen() {
 /// opens in its box a line a paragraph with the comment's mark. The mark chosen on the second
 /// line opens that comment, its screen's text goes back in, and the box's caret comes back right
 /// after the mark (Hangul's caret after `CloseEx`: para 1, pos 9). Text typed on both lines is one
-/// undo step; another count of lines is refused.
+/// undo step; Enter splits a paragraph as Hangul does (12-18).
 #[test]
 fn a_header_of_two_paragraphs_opens_its_hidden_comment_from_its_box() {
     use crate::edit_box_conversion::{box_caret_after_comment, box_comment_target, box_line, BoxComment};
@@ -1436,11 +1436,17 @@ fn a_header_of_two_paragraphs_opens_its_hidden_comment_from_its_box() {
         assert_eq!(box_caret_after_comment(&shown, line, Some(0), byte), Some(format!("첫째\n둘{COMMENT}").len()));
         let reread = Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&comment).unwrap()).unwrap();
         assert_eq!(screen_text(&reread), "새설명");
-        // Typing on both lines is one step; a line more is refused.
+        // Typing on both lines is one step; Enter makes a line more, as Hangul splits a
+        // paragraph there (12-18), and its undo is one step too.
         let (version_now, _, _) = preview.overlap_header_footer_for_edit(header).unwrap();
         assert_ne!(version_now, version);
         let edited = format!("첫째A\nB둘{COMMENT}끝");
-        assert!(preview.apply_overlap_header_footer_text(version_now, owner, &marked, &format!("{marked}\n셋")).is_err());
+        let split = format!("첫째\n둘{COMMENT}\n끝");
+        assert_eq!(preview.apply_overlap_header_footer_text(version_now, owner, &marked, &split), Ok(true));
+        assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(split));
+        preview.restore_history(false);
+        let (version_now, _, shown) = preview.overlap_header_footer_for_edit(header).unwrap();
+        assert_eq!(shown, marked, "one undo step");
         assert_eq!(preview.apply_overlap_header_footer_text(version_now, owner, &marked, &edited), Ok(true));
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let mut reopened = Preview::new().unwrap();
@@ -1451,4 +1457,46 @@ fn a_header_of_two_paragraphs_opens_its_hidden_comment_from_its_box() {
         preview.restore_history(false);
         assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(marked.clone()), "one undo step");
     }
+}
+
+/// 12-18 (Hangul 2024 puts a 숨은 설명 in a text box and `CloseEx` leaves the caret in the box
+/// right after it, where `끝` then goes): a comment in a chosen box keeps the box chosen with its
+/// caret right after the comment; typing there goes after it; Backspace and Delete at it find it
+/// to ask about, and yes takes it away as one undo step.
+#[test]
+fn a_hidden_comment_in_a_text_box_takes_typing_and_asks_before_delete() {
+    use jueony_editor_native::{BodyObjectStory, CommentParagraph, StoryParagraph};
+    let mut preview = Preview::new().unwrap();
+    preview.insert_drawn_text_box((120.0, 160.0), (320.0, 240.0)).unwrap();
+    let owner = preview.visible_selected_text_box().expect("the new box is chosen");
+    for (acp, letter) in [(0, '상'), (1, '자')] {
+        assert!(preview.insert_at_selected_text_box_caret(owner, acp, letter).unwrap());
+    }
+    let comment = preview.insert_hidden_comment_here().unwrap();
+    assert_eq!((comment.paragraph.clone(), comment.byte), (CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph: 0 }), "상자".len()));
+    let mut screen = Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&comment).unwrap()).unwrap();
+    for unit in "설명".encode_utf16() {
+        assert!(screen.committed_unit(unit));
+    }
+    preview.set_hidden_comment_story_of(&comment, &screen.hidden_comment_screen_story().unwrap().unwrap()).unwrap();
+    // Closed: the box is still chosen, its caret right after the comment.
+    assert_eq!(preview.visible_selected_text_box(), Some(owner), "the box stays chosen");
+    assert_eq!(preview.text_box_caret_acp_for(owner), Some(2), "the caret right after the comment");
+    let item = preview.page().unwrap().text_boxes.iter().find(|item| item.owner == owner).copied().unwrap();
+    assert!(item.restorable_selection && item.story_runs.is_some(), "{item:?}");
+    assert_eq!(preview.text_box_comment_at(owner, 2), Some(comment.clone()));
+    assert_eq!(preview.text_box_comment_at(owner, 1), None);
+    // `끝` typed there goes after it.
+    assert!(preview.insert_at_selected_text_box_caret(owner, 2, '끝').unwrap());
+    assert_eq!(preview.editor.body_object_text(preview.version, owner, BodyObjectStory::TextBox, 0).unwrap(), "상자끝");
+    assert_eq!(preview.editor.hidden_comments_in(preview.version, &comment.paragraph).unwrap(), [(comment.byte, comment.control)]);
+    assert_eq!(preview.text_box_comment_at(owner, 3), None);
+    // Yes to the question takes it away with what it holds, the box staying chosen.
+    let found = preview.text_box_comment_at(owner, 2).expect("Backspace and Delete at it ask");
+    preview.delete_hidden_comment_of(&found).unwrap();
+    assert!(preview.editor.hidden_comments_in(preview.version, &comment.paragraph).unwrap().is_empty());
+    assert_eq!(preview.editor.body_object_text(preview.version, owner, BodyObjectStory::TextBox, 0).unwrap(), "상자끝");
+    assert_eq!(preview.visible_selected_text_box(), Some(owner));
+    preview.restore_history(false);
+    assert_eq!(preview.editor.hidden_comments_in(preview.version, &comment.paragraph).unwrap().len(), 1, "one undo step");
 }

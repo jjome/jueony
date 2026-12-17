@@ -13,6 +13,17 @@
 //! - 漢字(한글) adds one bracket after each run of convertible Hanja inside the block; a control
 //!   (각주 and the like) or any other character ends a run, and a cancelled Hanja adds nothing.
 //! - 구결 (Hangul's private characters U+F67E..U+F77C) become Hangul only with 표시 방식 한글.
+//!
+//! Measured again on 12-18: a 누름틀's end cuts a run as its start does (大韓[民國]人 →
+//! 大韓(대한)[民國(민국)]人(인); the wrapper lists field ends among the breaks), and a lone cancelled
+//! Hanja gets no bracket. Hangul's lists hold readings from Hancom's own dictionary for 56 KS X
+//! 1001 Hanja (理 뢰, 年 녕, 率 렬·수·술); no 두음 rule or open data in the repository yields them
+//! (they come without their 두음 forms, and libhangul's meanings would add 168 wrong readings for 4
+//! right ones), so the lists stay Unihan's. Outside KS X 1001 Hangul picks one reading without
+//! asking, by no rule found (of 63 Hanja with several Unihan readings, 24 took the KS X 1002 one,
+//! 14 another, 19 the first or second of two, 6 stayed), so Jueony still asks for those. In
+//! 표시 방식 한글 Hangul breaks an Extension B character's surrogate pair (U+20000 became U+A000)
+//! and reads U+2F800 as 호; Jueony leaves both.
 
 use std::ops::Range;
 

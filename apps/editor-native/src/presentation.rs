@@ -29,7 +29,7 @@ use windows::Win32::Graphics::Gdi::{
     CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
     DrawTextW, Ellipse, EndPaint, FillRect, GetDC, GetMonitorInfoW, HALFTONE, HBITMAP, HDC, HGDIOBJ, IntersectClipRect,
     InvalidateRect, LOGFONTW, MERGEPAINT, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, NULL_PEN, PAINTSTRUCT,
-    PS_SOLID, Polygon, Polyline, ROP_CODE, ReleaseDC, RestoreDC, RoundRect, SRCAND, SRCCOPY, SaveDC, SelectObject, SetBkMode,
+    PS_SOLID, Polygon, Polyline, ROP_CODE, ReleaseDC, RestoreDC, SRCAND, SRCCOPY, SaveDC, SelectObject, SetBkMode,
     SetBrushOrgEx, SetStretchBltMode, SetTextColor, StretchDIBits, TRANSPARENT, GetStockObject, MonitorFromPoint,
     MONITOR_DEFAULTTONULL,
 };
@@ -312,17 +312,21 @@ pub(crate) fn strip_layout(aspects: &[f64], dpi: u32, scroll: i32, wide: i32, he
     layout_thumbs(aspects, dpi, scroll, wide, thumb_size(aspects, dpi, wide, height))
 }
 
-/// The thumbnails' measures: Hangul's strip made them smaller when they ran past the screen (a
-/// forty-page 구역 on a 1440-pixel screen, 12-15; three pages kept the full size, 12-13). 축소판 배치
-/// kept the full size for forty pages that fitted its rows (12-15).
-pub(crate) fn thumb_size(aspects: &[f64], dpi: u32, wide: i32, height: i32) -> ThumbSize {
-    if wide > 0 || height <= 0 {
-        return FULL_THUMBS;
-    }
-    let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    let bottom = layout_thumbs(aspects, dpi, 0, wide, FULL_THUMBS).iter().map(|rect| rect.bottom).max().unwrap_or(0);
-    if bottom + s(hundredths(FULL_THUMBS.gap)) > height { SMALL_THUMBS } else { FULL_THUMBS }
+/// The thumbnails' measures: Hangul's strip kept the full size for three pages (12-13) and for six,
+/// which ran past a 1440-pixel screen and scrolled (12-18), and made them smaller for forty (12-15).
+/// Where between seven and forty it changes was not measured; Jueony takes two-digit page counts
+/// (`SMALL_FROM`), whose wider numbers would want the room. 축소판 배치 kept the full size for forty
+/// pages (12-15).
+pub(crate) fn thumb_size(aspects: &[f64], _dpi: u32, wide: i32, _height: i32) -> ThumbSize {
+    if wide > 0 || aspects.len() < SMALL_FROM { FULL_THUMBS } else { SMALL_THUMBS }
 }
+
+/// The page count from which the strip shows `SMALL_THUMBS` (an estimate: six measured full, forty small).
+const SMALL_FROM: usize = 10;
+
+/// Room the strip leaves below its last thumbnail scrolled into view: Hangul's six-page strip,
+/// opened on the last page, ended that thumbnail 6 pixels above the screen's bottom (12-18).
+const STRIP_END: i32 = 6;
 
 /// A length in hundredths of a pixel, rounded to a pixel.
 fn hundredths(value: i32) -> i32 {
@@ -368,10 +372,15 @@ fn strip_width(dpi: u32, wide: i32) -> i32 {
 
 /// How far the strip can scroll: its thumbnails' height past a `height`-pixel screen.
 pub(crate) fn strip_scroll_limit(aspects: &[f64], dpi: u32, height: i32, wide: i32) -> i32 {
-    let s = |value: i32| value * dpi.max(96) as i32 / 96;
     let size = thumb_size(aspects, dpi, wide, height);
     layout_thumbs(aspects, dpi, 0, wide, size).iter().map(|rect| rect.bottom).max()
-        .map_or(0, |bottom| (bottom + s(hundredths(size.gap)) - height).max(0))
+        .map_or(0, |bottom| (bottom + end_room(size, dpi, wide) - height).max(0))
+}
+
+/// The room kept below the last thumbnail: `STRIP_END` in the strip, a row gap in 축소판 배치.
+fn end_room(size: ThumbSize, dpi: u32, wide: i32) -> i32 {
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    if wide > 0 { s(hundredths(size.gap)) } else { s(STRIP_END) }
 }
 
 /// The scroll that brings thumbnail `index` fully on screen, changing `scroll` as little as possible.
@@ -379,11 +388,11 @@ pub(crate) fn strip_scroll_to(aspects: &[f64], dpi: u32, height: i32, scroll: i3
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
     let size = thumb_size(aspects, dpi, wide, height);
     let Some(rect) = layout_thumbs(aspects, dpi, 0, wide, size).get(index).copied() else { return scroll };
-    let (top, gap) = (s(hundredths(size.top)), s(hundredths(size.gap)));
+    let (top, end) = (s(hundredths(size.top)), end_room(size, dpi, wide));
     let wanted = if rect.top - top < scroll {
         rect.top - top
-    } else if rect.bottom + gap > scroll + height {
-        rect.bottom + gap - height
+    } else if rect.bottom + end > scroll + height {
+        rect.bottom + end - height
     } else {
         scroll
     };
@@ -526,24 +535,78 @@ struct Stroke {
     points: Vec<POINT>,
 }
 
-/// The buttons of the 숨은 메뉴, right to left from the bottom-right corner.
-const HIDDEN_BUTTONS: [HiddenButton; 5] = [HiddenButton::End, HiddenButton::Menu, HiddenButton::Pen, HiddenButton::Next, HiddenButton::Previous];
+/// The buttons of the 숨은 메뉴, right to left from the bottom-right corner. Hangul's (12-13 and 12-18
+/// captures, 2560 x 1440): six faint outline pictures about 20 pixels square with no button face,
+/// left to right 이전 쪽, 다음 쪽, 펜, 쪽 맞춤/폭 맞춤, 크게 보기 and 표시 모니터 변경 (the tooltips
+/// that follow 빠른 메뉴's names in its strings), centred at x 2281, 2328, 2374, 2419, 2466 and 2511
+/// and y 1421.
+const HIDDEN_BUTTONS: [HiddenButton; 6] =
+    [HiddenButton::Monitor, HiddenButton::Double, HiddenButton::Fit, HiddenButton::Pen, HiddenButton::Next, HiddenButton::Previous];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HiddenButton {
     Previous,
     Next,
     Pen,
-    Menu,
-    End,
+    /// 쪽 맞춤/폭 맞춤: switches between the two.
+    Fit,
+    /// 크게 보기.
+    Double,
+    /// 표시 모니터 변경.
+    Monitor,
 }
+
+/// The 숨은 메뉴 button's centre is 49 pixels before the right edge for the first and 46 further
+/// left for each next one, 19 above the bottom; each takes 24 pixels square.
+const HIDDEN_RIGHT: i32 = 49;
+const HIDDEN_PITCH: i32 = 46;
+const HIDDEN_BOTTOM: i32 = 19;
+const HIDDEN_SIZE: i32 = 24;
 
 /// Where the 숨은 메뉴 button `index` sits in `area`, at `dpi`.
 fn hidden_button_rect(area: RECT, index: usize, dpi: u32) -> RECT {
-    let size = (40 * dpi / 96) as i32;
-    let gap = (8 * dpi / 96) as i32;
-    let right = area.right - gap - (size + gap / 2) * index as i32;
-    RECT { left: right - size, top: area.bottom - gap - size, right, bottom: area.bottom - gap }
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    let (x, y) = (area.right - s(HIDDEN_RIGHT + HIDDEN_PITCH * index as i32), area.bottom - s(HIDDEN_BOTTOM));
+    let half = s(HIDDEN_SIZE) / 2;
+    RECT { left: x - half, top: y - half, right: x + half, bottom: y + half }
+}
+
+/// Whether a 숨은 메뉴 button can be used: Hangul greys 이전 쪽 on the first page and 다음 쪽 on the
+/// last; 표시 모니터 변경 wants a second monitor, as in 빠른 메뉴.
+fn hidden_button_enabled(button: HiddenButton, position: usize, count: usize, monitors: i32) -> bool {
+    match button {
+        HiddenButton::Previous => position > 0,
+        HiddenButton::Next => position + 1 < count,
+        HiddenButton::Monitor => monitors > 1,
+        _ => true,
+    }
+}
+
+/// What a 숨은 메뉴 button does, as the 빠른 메뉴 entry of the same name; 쪽 맞춤/폭 맞춤 goes to
+/// 폭 맞춤 from 쪽 맞춤 and to 쪽 맞춤 otherwise, and 크게 보기 goes back to 쪽 맞춤 when on.
+fn hidden_button_item(button: HiddenButton, zoom: Zoom) -> MenuItem {
+    match button {
+        HiddenButton::Previous => MenuItem::Step(Step::Previous),
+        HiddenButton::Next => MenuItem::Step(Step::Next),
+        HiddenButton::Pen => MenuItem::Pen,
+        HiddenButton::Fit => MenuItem::Zoom(if zoom == Zoom::Page { Zoom::Width } else { Zoom::Page }),
+        HiddenButton::Double => MenuItem::Zoom(if zoom == Zoom::Double { Zoom::Page } else { Zoom::Double }),
+        HiddenButton::Monitor => MenuItem::Monitor,
+    }
+}
+
+/// `top` laid over `back` with `percent` opacity.
+fn blend(top: [u8; 3], percent: u32, back: [u8; 3]) -> [u8; 3] {
+    let percent = percent.min(100);
+    std::array::from_fn(|i| ((u32::from(top[i]) * percent + u32::from(back[i]) * (100 - percent) + 50) / 100) as u8)
+}
+
+/// The 숨은 메뉴 pictures' outline and face over `back`: Hangul's were #2E2E2E at 41 % over white at
+/// 60 %, and greyed #2E2E2E at 14 % over white at 20 % (#A9A9A9 / #E2E2E2 on a white page, #A98B6E
+/// over #FFEBD6 / #E2B68A over #FFD6AD on #FFCC99).
+fn hidden_button_colours(enabled: bool, back: [u8; 3]) -> ([u8; 3], [u8; 3]) {
+    let (ink, face) = if enabled { (41, 60) } else { (14, 20) };
+    (blend([0x2E; 3], ink, back), blend([0xFF; 3], face, back))
 }
 
 struct Show {
@@ -1148,38 +1211,80 @@ fn draw_strokes(dc: HDC, strokes: &[Stroke], width: i32) {
     }
 }
 
-/// The 숨은 메뉴 buttons: dark rounded squares with white marks.
-fn draw_hidden_menu(dc: HDC, area: RECT, dpi: u32, pen: PenMode) {
+/// A part of a 숨은 메뉴 picture, in pixels at 96 DPI from the button's centre.
+#[derive(Clone, Debug, PartialEq)]
+enum HiddenShape {
+    /// A closed outline with a face.
+    Face(Vec<(i32, i32)>),
+    /// A circle with a face: centre and radius.
+    Ring((i32, i32), i32),
+    /// An open line.
+    Stroke(Vec<(i32, i32)>),
+}
+
+/// Jueony's own simple pictures for the 숨은 메뉴 buttons (not Hancom's icons), about 20 pixels
+/// square like Hangul's: block arrows, a pencil, a framed page, a magnifier and two screens.
+fn hidden_button_shapes(button: HiddenButton) -> Vec<HiddenShape> {
+    let arrow = |sign: i32| HiddenShape::Face(
+        [(-11, 0), (-2, -8), (-2, -4), (11, -4), (11, 4), (-2, 4), (-2, 8)].iter().map(|&(x, y)| (x * sign, y)).collect(),
+    );
+    match button {
+        HiddenButton::Previous => vec![arrow(1)],
+        HiddenButton::Next => vec![arrow(-1)],
+        HiddenButton::Pen => vec![HiddenShape::Face(vec![(-9, 9), (-8, 4), (5, -9), (9, -5), (-4, 8)]), HiddenShape::Stroke(vec![(-8, 4), (-4, 8)])],
+        HiddenButton::Fit => vec![HiddenShape::Face(vec![(-9, -9), (9, -9), (9, 9), (-9, 9)]), HiddenShape::Face(vec![(-5, -5), (5, -5), (5, 5), (-5, 5)])],
+        HiddenButton::Double => vec![HiddenShape::Ring((-2, -2), 7), HiddenShape::Stroke(vec![(3, 3), (9, 9)])],
+        HiddenButton::Monitor => vec![
+            HiddenShape::Face(vec![(-10, -9), (2, -9), (2, 1), (-10, 1)]),
+            HiddenShape::Face(vec![(-2, -1), (10, -1), (10, 9), (-2, 9)]),
+        ],
+    }
+}
+
+/// The 숨은 메뉴: Hangul's faint pictures without button faces at the bottom right; 이전 쪽 and
+/// 다음 쪽 grey out at the ends of the show.
+fn draw_hidden_menu(dc: HDC, area: RECT, dpi: u32, show: &Show) {
+    use windows::Win32::Graphics::Gdi::GetPixel;
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    let monitors = unsafe { GetSystemMetrics(SM_CMONITORS) };
     for (index, button) in HIDDEN_BUTTONS.iter().enumerate() {
         let rect = hidden_button_rect(area, index, dpi);
-        let on = *button == HiddenButton::Pen && pen == PenMode::Pen;
-        unsafe {
-            let brush = CreateSolidBrush(if on { COLORREF(0x00B0_7030) } else { COLORREF(0x0050_5050) });
-            let old_brush = SelectObject(dc, HGDIOBJ(brush.0));
-            let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
-            let round = (8 * dpi / 96) as i32;
-            let _ = RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, round, round);
-            SelectObject(dc, old_pen);
-            SelectObject(dc, old_brush);
-            let _ = DeleteObject(HGDIOBJ(brush.0));
+        let enabled = hidden_button_enabled(*button, show.position.get(), show.pages.len(), monitors);
+        // The page under the button, read at its corner (outside the picture).
+        let back = unsafe { GetPixel(dc, rect.left, rect.top) }.0;
+        let back = [(back & 0xFF) as u8, ((back >> 8) & 0xFF) as u8, ((back >> 16) & 0xFF) as u8];
+        let (ink, mut face) = hidden_button_colours(enabled, back);
+        // 펜 switched on shows in the strip's band colour (not measured in Hangul).
+        if *button == HiddenButton::Pen && show.pen.get() == PenMode::Pen {
+            face = [0xD9, 0xE2, 0xF6];
         }
         let (cx, cy) = ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
-        let k = (rect.right - rect.left) / 5;
-        let mark: Vec<Vec<POINT>> = match button {
-            HiddenButton::Previous => vec![vec![POINT { x: cx + k / 2, y: cy - k }, POINT { x: cx - k / 2, y: cy }, POINT { x: cx + k / 2, y: cy + k }]],
-            HiddenButton::Next => vec![vec![POINT { x: cx - k / 2, y: cy - k }, POINT { x: cx + k / 2, y: cy }, POINT { x: cx - k / 2, y: cy + k }]],
-            HiddenButton::Pen => vec![vec![POINT { x: cx - k, y: cy + k }, POINT { x: cx + k, y: cy - k }], vec![POINT { x: cx - k, y: cy + k }, POINT { x: cx - k + k / 2, y: cy + k }]],
-            HiddenButton::Menu => (-1..=1).map(|row| vec![POINT { x: cx - k, y: cy + row * k * 2 / 3 }, POINT { x: cx + k, y: cy + row * k * 2 / 3 }]).collect(),
-            HiddenButton::End => vec![vec![POINT { x: cx - k, y: cy - k }, POINT { x: cx + k, y: cy + k }], vec![POINT { x: cx + k, y: cy - k }, POINT { x: cx - k, y: cy + k }]],
-        };
+        let at = |&(x, y): &(i32, i32)| POINT { x: cx + s(x), y: cy + s(y) };
         unsafe {
-            let ink = CreatePen(PS_SOLID, (2 * dpi / 96) as i32, COLORREF(0x00FF_FFFF));
-            let old = SelectObject(dc, HGDIOBJ(ink.0));
-            for line in &mark {
-                let _ = Polyline(dc, line);
+            let pen = CreatePen(PS_SOLID, s(1), colour_ref(ink));
+            let brush = CreateSolidBrush(colour_ref(face));
+            let old_pen = SelectObject(dc, HGDIOBJ(pen.0));
+            let old_brush = SelectObject(dc, HGDIOBJ(brush.0));
+            for shape in hidden_button_shapes(*button) {
+                match shape {
+                    HiddenShape::Face(points) => {
+                        let points: Vec<POINT> = points.iter().map(at).collect();
+                        let _ = Polygon(dc, &points);
+                    }
+                    HiddenShape::Ring(centre, radius) => {
+                        let centre = at(&centre);
+                        let _ = Ellipse(dc, centre.x - s(radius), centre.y - s(radius), centre.x + s(radius) + 1, centre.y + s(radius) + 1);
+                    }
+                    HiddenShape::Stroke(points) => {
+                        let points: Vec<POINT> = points.iter().map(at).collect();
+                        let _ = Polyline(dc, &points);
+                    }
+                }
             }
-            SelectObject(dc, old);
-            let _ = DeleteObject(HGDIOBJ(ink.0));
+            SelectObject(dc, old_brush);
+            SelectObject(dc, old_pen);
+            let _ = DeleteObject(HGDIOBJ(brush.0));
+            let _ = DeleteObject(HGDIOBJ(pen.0));
         }
     }
 }
@@ -1439,7 +1544,7 @@ fn paint(window: HWND, show: &Show) {
                 }
             }
             if show.hidden_menu_shown() {
-                draw_hidden_menu(back.dc, area, dpi, show.pen.get());
+                draw_hidden_menu(back.dc, area, dpi, show);
             }
             if show.strip.get() {
                 paint_strip(back.dc, area, dpi, show);
@@ -1768,16 +1873,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
                 show.strokes.borrow_mut().entry(show.position.get()).or_default().push(stroke);
                 let _ = unsafe { InvalidateRect(Some(window), None, false) };
             } else if let Some(button) = hidden_button_at(window, show, point) {
-                match button {
-                    HiddenButton::Previous => show.take(window, Step::Previous),
-                    HiddenButton::Next => show.take(window, Step::Next),
-                    HiddenButton::Pen => choose(window, show, MenuItem::Pen),
-                    HiddenButton::Menu => {
-                        if let Some(item) = quick_menu(window, show) {
-                            choose(window, show, item);
-                        }
-                    }
-                    HiddenButton::End => show.take(window, Step::End),
+                let monitors = unsafe { GetSystemMetrics(SM_CMONITORS) };
+                if hidden_button_enabled(button, show.position.get(), show.pages.len(), monitors) {
+                    choose(window, show, hidden_button_item(button, show.zoom.get()));
                 }
             } else if show.pen.get() == PenMode::Off {
                 // A left click moves on, except while 펜 or 지우개 is on (Hangul's help).
@@ -1980,14 +2078,16 @@ mod tests {
         assert_eq!(tops, [48, 281, 513, 746]);
         assert_eq!(rects[0].left - SMALL_THUMBS.band_left, 37);
         assert_eq!(strip_pitch(&pages, 96, 0, 1440), 233);
-        // Five pages fit the screen at full size; six do not.
-        assert_eq!(thumb_size(&[a4; 5], 96, 0, 1440), FULL_THUMBS);
-        assert_eq!(thumb_size(&[a4; 6], 96, 0, 1440), SMALL_THUMBS);
+        // Six pages kept the full size though they ran past the screen (12-18); Jueony shrinks
+        // them from ten.
+        assert_eq!(thumb_size(&[a4; 6], 96, 0, 1440), FULL_THUMBS);
+        assert_eq!(thumb_size(&[a4; 9], 96, 0, 1440), FULL_THUMBS);
+        assert_eq!(thumb_size(&[a4; 10], 96, 0, 1440), SMALL_THUMBS);
         assert_eq!(strip_pitch(&[a4; 3], 96, 0, 1440), 260);
         // The scroll still reaches the last thumbnail with the smaller ones.
         let last = strip_scroll_to(&pages, 96, 1440, 0, 39, 0);
         let rect = strip_layout(&pages, 96, last, 0, 1440)[39];
-        assert_eq!(rect.bottom + 32, 1440);
+        assert_eq!(rect.bottom + 6, 1440);
         // 축소판 배치 kept the full size, also where its rows scroll.
         assert_eq!(thumb_size(&pages, 96, 2560, 600), FULL_THUMBS);
     }
@@ -2057,13 +2157,62 @@ mod tests {
         assert_eq!(strokes[0].points[0].y, 50);
     }
 
+    /// 12-18 capture of Hangul's six-page strip opened on the last page: full-size thumbnails, the
+    /// second's top at 169 and the sixth's at 1210, ending 6 pixels above the bottom.
+    #[test]
+    fn a_six_page_strip_scrolls_its_full_size_thumbnails_as_hangul_s() {
+        let a4 = A4_HEIGHT_DIPS / 793.7;
+        let pages = [a4; 6];
+        let scroll = strip_scroll_to(&pages, 96, 1440, 0, 5, 0);
+        assert_eq!(scroll, 142);
+        assert_eq!(strip_scroll_limit(&pages, 96, 1440, 0), 142);
+        let rects = strip_layout(&pages, 96, scroll, 0, 1440);
+        let tops: Vec<i32> = rects[1..].iter().map(|rect| rect.top).collect();
+        assert_eq!(tops, [169, 429, 690, 950, 1210]);
+        assert_eq!((rects[5].left, rects[5].right, rects[5].bottom), (59, 218, 1434));
+    }
+
+    /// 12-13 and 12-18 captures of Hangul's 숨은 메뉴 on a 2560 x 1440 screen: six faint pictures
+    /// centred at x 2281 … 2511 and y 1421, 이전 쪽 greyed on the first page and 다음 쪽 on the last.
     #[test]
     fn hidden_menu_buttons_sit_at_the_bottom_right() {
-        let area = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
-        let end = hidden_button_rect(area, 0, 96);
-        assert_eq!((end.right, end.bottom), (1912, 1072));
-        let previous = hidden_button_rect(area, HIDDEN_BUTTONS.len() - 1, 96);
-        assert!(previous.right < end.left);
+        let area = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
+        let centres: Vec<(i32, i32)> = (0..HIDDEN_BUTTONS.len())
+            .map(|index| hidden_button_rect(area, index, 96))
+            .map(|rect| ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
+            .collect();
+        assert_eq!(centres, [(2511, 1421), (2465, 1421), (2419, 1421), (2373, 1421), (2327, 1421), (2281, 1421)]);
+        assert_eq!(HIDDEN_BUTTONS[5], HiddenButton::Previous);
+        assert_eq!(HIDDEN_BUTTONS[0], HiddenButton::Monitor);
+        let rect = hidden_button_rect(area, 0, 96);
+        assert_eq!(rect.right - rect.left, 24);
+        assert!(!hidden_button_enabled(HiddenButton::Previous, 0, 6, 2));
+        assert!(hidden_button_enabled(HiddenButton::Next, 0, 6, 2));
+        assert!(!hidden_button_enabled(HiddenButton::Next, 5, 6, 2));
+        assert!(!hidden_button_enabled(HiddenButton::Monitor, 0, 6, 1));
+        assert!(hidden_button_enabled(HiddenButton::Monitor, 0, 6, 2));
+        // The pictures' colours over a white page and over Hangul's #FFCC99 배경 화면.
+        assert_eq!(hidden_button_colours(true, [0xFF; 3]), ([0xA9; 3], [0xFF; 3]));
+        assert_eq!(hidden_button_colours(true, [0xFF, 0xCC, 0x99]), ([0xA9, 0x8B, 0x6D], [0xFF, 0xEB, 0xD6]));
+        assert_eq!(hidden_button_colours(false, [0xFF; 3]).0, [0xE2; 3]);
+        assert_eq!(hidden_button_colours(false, [0xFF, 0xCC, 0x99]), ([0xE2, 0xB6, 0x8A], [0xFF, 0xD6, 0xAD]));
+        // Each picture stays within its 24-pixel button.
+        for button in HIDDEN_BUTTONS {
+            for shape in hidden_button_shapes(button) {
+                let points = match shape {
+                    HiddenShape::Face(points) | HiddenShape::Stroke(points) => points,
+                    HiddenShape::Ring((x, y), r) => vec![(x - r, y - r), (x + r, y + r)],
+                };
+                assert!(points.iter().all(|&(x, y)| x.abs() <= 12 && y.abs() <= 12), "{button:?}");
+            }
+        }
+        // What they do: the 빠른 메뉴 entries of the same names.
+        assert_eq!(hidden_button_item(HiddenButton::Fit, Zoom::Page), MenuItem::Zoom(Zoom::Width));
+        assert_eq!(hidden_button_item(HiddenButton::Fit, Zoom::Width), MenuItem::Zoom(Zoom::Page));
+        assert_eq!(hidden_button_item(HiddenButton::Double, Zoom::Page), MenuItem::Zoom(Zoom::Double));
+        assert_eq!(hidden_button_item(HiddenButton::Double, Zoom::Double), MenuItem::Zoom(Zoom::Page));
+        assert_eq!(hidden_button_item(HiddenButton::Monitor, Zoom::Page), MenuItem::Monitor);
+        assert_eq!(hidden_button_item(HiddenButton::Previous, Zoom::Page), MenuItem::Step(Step::Previous));
     }
 
     #[test]

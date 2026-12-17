@@ -111,11 +111,12 @@ pub(super) fn origin_cell(table: &::rhwp::model::table::Table, row: u16, column:
     Ok((index, cell))
 }
 
-/// A paragraph whose only controls are 글자 겹치기 (one or more) and that holds nothing else the
-/// caret could not pass: text is typed around them.
-pub(super) fn overlap_only(paragraph: &Paragraph) -> bool {
+/// A paragraph whose only controls are 글자 겹치기 and 숨은 설명 and that holds nothing else the
+/// caret could not pass: text is typed around them (12-18: Hangul 2024 types beside a comment in
+/// a cell of a table inside a table cell as in any cell, the caret after 닫기 right after it).
+pub(super) fn marks_only(paragraph: &Paragraph) -> bool {
     !paragraph.controls.is_empty()
-        && paragraph.controls.iter().all(|control| matches!(control, Control::CharOverlap(_)))
+        && paragraph.controls.iter().all(|control| mark_of(control).is_some())
         && paragraph.field_ranges.is_empty()
         && super::sources::supports_ruby_cell_paragraph(paragraph)
 }
@@ -328,11 +329,11 @@ fn edit_story_text(
     Ok(())
 }
 
-/// The 글자 겹치기 a nested cell edit of `count` scalars at `offset` meets: `None` when the
-/// paragraph holds none, else how many stand at `offset` (before the caret). A selection that
-/// holds one is refused.
+/// The 글자 겹치기 and 숨은 설명 a nested cell edit of `count` scalars at `offset` meets: `None`
+/// when the paragraph holds none, else how many stand at `offset` (before the caret). A
+/// selection that holds one is refused.
 pub(super) fn path_overlaps_around(paragraph: &Paragraph, offset: usize, count: usize) -> Result<Option<usize>, EditDocumentError> {
-    let positions: Vec<usize> = overlaps(paragraph).into_iter().map(|(_, position, _)| position).collect();
+    let positions: Vec<usize> = marks(paragraph).into_iter().map(|(_, position, _)| position).collect();
     if positions.is_empty() {
         return Ok(None);
     }
@@ -343,8 +344,8 @@ pub(super) fn path_overlaps_around(paragraph: &Paragraph, offset: usize, count: 
 }
 
 /// After `typed` scalars went in at `offset` of a nested cell paragraph where `held` 글자 겹치기
-/// stood before the caret: those stay in front of the new text and any after the edit behind it,
-/// in their order, whichever side the core left them on.
+/// or 숨은 설명 stood before the caret: those stay in front of the new text and any after the edit
+/// behind it, in their order, whichever side the core left them on.
 pub(super) fn settle_path_overlaps(
     core: &mut DocumentCore, address: &NestedCellAddress, offset: usize, held: usize, typed: usize,
 ) -> Result<(), EditDocumentError> {
@@ -352,22 +353,38 @@ pub(super) fn settle_path_overlaps(
         return Ok(());
     }
     let (paragraph, path) = super::nested_cell::resolve_with(core, address, true)?;
-    let around: Vec<(usize, usize, CharOverlap)> = overlaps(paragraph).into_iter()
+    let around: Vec<(usize, usize, Control)> = marks(paragraph).into_iter()
         .filter(|&(_, position, _)| position == offset || position == offset + typed)
-        .map(|(index, position, overlap)| (index, position, overlap.clone()))
+        .map(|(index, position, control)| (index, position, control.clone()))
         .collect();
     let wanted = |order: usize| if order < held { offset } else { offset + typed };
     if around.iter().enumerate().all(|(order, &(_, position, _))| position == wanted(order)) {
         return Ok(());
     }
     let BodyParagraph { section, paragraph: parent } = address.anchor;
-    for &(index, _, _) in around.iter().rev() {
-        core.delete_char_overlap_in_cell_by_path_native(section, parent, &path, index).map_err(failed)?;
+    for (index, _, control) in around.iter().rev() {
+        match control {
+            Control::HiddenComment(_) => core.delete_hidden_comment_in_cell_by_path_native(section, parent, &path, *index),
+            _ => core.delete_char_overlap_in_cell_by_path_native(section, parent, &path, *index),
+        }.map_err(failed)?;
     }
-    for (order, (_, _, overlap)) in around.into_iter().enumerate() {
-        core.insert_char_overlap_in_cell_by_path_native(section, parent, &path, wanted(order), overlap).map_err(failed)?;
+    for (order, (_, _, control)) in around.into_iter().enumerate() {
+        match control {
+            Control::HiddenComment(comment) => core.insert_hidden_comment_in_cell_by_path_native(section, parent, &path, wanted(order), *comment).map(drop),
+            Control::CharOverlap(overlap) => core.insert_char_overlap_in_cell_by_path_native(section, parent, &path, wanted(order), overlap).map(drop),
+            _ => return Err(EditDocumentError::EditFailed),
+        }.map_err(failed)?;
     }
     Ok(())
+}
+
+/// Each 글자 겹치기 and 숨은 설명 of `paragraph`, in control order: its control index, text scalar
+/// and control.
+fn marks(paragraph: &Paragraph) -> Vec<(usize, usize, &Control)> {
+    paragraph.controls.iter().zip(paragraph.control_text_positions()).enumerate()
+        .filter(|(_, (control, _))| mark_of(control).is_some())
+        .map(|(index, (control, position))| (index, position, control))
+        .collect()
 }
 
 /// The 글자 겹치기 control 넣기 makes: its letters, shape, size and 모양 안에 글자 겹치기, with
@@ -432,6 +449,70 @@ pub(super) fn hold_cell_overlaps(
     }
     let paragraph = read(core, target).ok_or(EditDocumentError::EditFailed)?;
     (overlaps_at(paragraph, start) >= held).then_some(()).ok_or(EditDocumentError::EditFailed)
+}
+
+/// The box text of [`EngineDocument::story_overlap_text`] read from `core`.
+fn story_marked_text(core: &DocumentCore, target: StoryParagraph) -> Result<String, EditDocumentError> {
+    let lines = story_lines(core, target)?;
+    let mut marked = Vec::with_capacity(lines.len());
+    let mut any = false;
+    for (index, line) in lines.iter().enumerate() {
+        let (_, _, paragraph) = resolve(core, *line)?;
+        let note = matches!(target, StoryParagraph::Note(_)) && index == 0;
+        if paragraph.text.contains([crate::OVERLAP_MARK, crate::HIDDEN_COMMENT_MARK])
+            || lines.len() > 1 && paragraph.text.contains('\n')
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if marked_only(paragraph, note) {
+            any = true;
+        } else if lines.len() == 1 || !plain_line(paragraph, note) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        marked.push(marked_text(paragraph));
+    }
+    if !any {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(marked.join("\n"))
+}
+
+/// Takes `count` letters at `start` of the story paragraph `story` away.
+fn cut(core: &mut DocumentCore, story: StoryParagraph, start: usize, count: usize) -> Result<(), EditDocumentError> {
+    if count == 0 {
+        return Ok(());
+    }
+    let (address, kind, _) = resolve(core, story).map_err(failed)?;
+    edit_story_text(core, &kind, address, start, count, "")
+}
+
+/// Puts `text` in at letter `at` of the story paragraph `story`.
+fn cut_in(core: &mut DocumentCore, story: StoryParagraph, at: usize, text: &str) -> Result<(), EditDocumentError> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    let (address, kind, _) = resolve(core, story).map_err(failed)?;
+    edit_story_text(core, &kind, address, at, 0, text)
+}
+
+/// Splits the 머리말/꼬리말 or note paragraph `story` at letter `at` (Enter).
+fn split(core: &mut DocumentCore, story: StoryParagraph, at: usize) -> Result<(), EditDocumentError> {
+    let (Address { section, parent, control, paragraph: row, .. }, kind, _) = resolve(core, story).map_err(failed)?;
+    match kind {
+        Story::HeaderFooter(header, marker) => core.split_paragraph_in_header_footer_native(section, header, marker, row, at, None),
+        Story::Note => core.split_paragraph_in_footnote_native(section, parent, control, row, at, None),
+        Story::Cell => return Err(EditDocumentError::UnsupportedContent),
+    }.map(drop).map_err(failed)
+}
+
+/// Joins the 머리말/꼬리말 or note paragraph `story` onto the one before it.
+fn join_next(core: &mut DocumentCore, story: StoryParagraph) -> Result<(), EditDocumentError> {
+    let (Address { section, parent, control, paragraph: row, .. }, kind, _) = resolve(core, story).map_err(failed)?;
+    match kind {
+        Story::HeaderFooter(header, marker) => core.merge_paragraph_in_header_footer_native(section, header, marker, row),
+        Story::Note => core.merge_paragraph_in_footnote_native(section, parent, control, row),
+        Story::Cell => return Err(EditDocumentError::UnsupportedContent),
+    }.map(drop).map_err(failed)
 }
 
 impl EngineDocument {
@@ -583,28 +664,133 @@ impl EngineDocument {
     /// line each (joined by `\n`), when any holds a mark and each holds only marks or plain text
     /// (Hangul 2024 edits such a header with the caret on each side of every comment, 12-18).
     pub(crate) fn story_overlap_text(&self, target: StoryParagraph) -> Result<String, EditDocumentError> {
-        let lines = story_lines(&self.core, target)?;
-        let mut marked = Vec::with_capacity(lines.len());
-        let mut any = false;
-        for (index, line) in lines.iter().enumerate() {
+        story_marked_text(&self.core, target)
+    }
+
+    /// [`Self::replace_story_overlap_text`] when the box gives back another number of lines: the
+    /// marks stay as they are, and between each two the changed stretch's line breaks taken out
+    /// join paragraphs and its line breaks typed split one (Hangul 2024, 12-18: Enter right after
+    /// a 머리말's 숨은 설명 splits the paragraph there and the comment stays at the end of the
+    /// first). The marks keep their order and the letters around them, as one edit.
+    fn replace_story_line_count(
+        &mut self, target: StoryParagraph, lines: &[StoryParagraph], original: &str, edited: &str,
+    ) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let is_mark = |ch: &char| *ch == crate::OVERLAP_MARK || *ch == crate::HIDDEN_COMMENT_MARK;
+        let old: Vec<char> = original.chars().collect();
+        let new: Vec<char> = edited.chars().collect();
+        let marks = |chars: &[char]| chars.iter().copied().filter(is_mark).collect::<Vec<char>>();
+        if marks(&new).len() > marks(&old).len() {
+            return Err(InvalidRange);
+        }
+        if marks(&old) != marks(&new) || new.iter().any(|ch| ch.is_control() && *ch != '\t' && *ch != '\n') {
+            return Err(UnsupportedContent);
+        }
+        let first_story = *lines.first().ok_or(InvalidRange)?;
+        if !matches!(first_story, StoryParagraph::HeaderFooter { .. } | StoryParagraph::Note(_)) {
+            return Err(UnsupportedContent);
+        }
+        let line_story = move |index: usize| -> StoryParagraph {
+            match first_story {
+                StoryParagraph::HeaderFooter { owner, .. } => StoryParagraph::HeaderFooter { owner, paragraph: index },
+                StoryParagraph::Note(note) => StoryParagraph::Note(crate::BodyNoteAddress { paragraph: index, ..note }),
+                other => other,
+            }
+        };
+        // A place of the box's text as (line, letters before it in that line, marks not counted).
+        let place = |chars: &[char], at: usize| {
+            let line = chars[..at].iter().filter(|&&ch| ch == '\n').count();
+            let start = chars[..at].iter().rposition(|&ch| ch == '\n').map_or(0, |index| index + 1);
+            (line, chars[start..at].iter().filter(|&ch| !is_mark(ch)).count())
+        };
+        // Between each two marks one changed stretch: (start, end) in the original and the text
+        // put in, line breaks and all.
+        let mut stretches: Vec<((usize, usize), (usize, usize), String)> = Vec::new();
+        let mut base = 0;
+        for (was, now) in old.split(is_mark).zip(new.split(is_mark)) {
+            let prefix = was.iter().zip(now).take_while(|(a, b)| a == b).count();
+            let suffix = was[prefix..].iter().rev().zip(now[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+            if prefix < was.len() - suffix || prefix < now.len() - suffix {
+                let (start, end) = (base + prefix, base + was.len() - suffix);
+                stretches.push((place(&old, start), place(&old, end), now[prefix..now.len() - suffix].iter().collect()));
+            }
+            base += was.len() + 1;
+        }
+        // Nothing goes in or out before a note's number.
+        let note = matches!(target, StoryParagraph::Note(_));
+        let had_number = note && resolve(&self.core, line_story(0)).is_ok_and(|(_, _, paragraph)| leading_note_number(paragraph));
+        if had_number && stretches.iter().any(|&((line, from), _, _)| line == 0 && from == 0) {
+            return Err(UnsupportedContent);
+        }
+        // Every line's marked controls, in order, and where the box puts them now.
+        let mut held: Vec<Vec<(usize, Control)>> = Vec::with_capacity(lines.len());
+        for line in lines {
             let (_, _, paragraph) = resolve(&self.core, *line)?;
-            let note = matches!(target, StoryParagraph::Note(_)) && index == 0;
-            if paragraph.text.contains([crate::OVERLAP_MARK, crate::HIDDEN_COMMENT_MARK])
-                || lines.len() > 1 && paragraph.text.contains('\n')
-            {
-                return Err(EditDocumentError::UnsupportedContent);
-            }
-            if marked_only(paragraph, note) {
-                any = true;
-            } else if lines.len() == 1 || !plain_line(paragraph, note) {
-                return Err(EditDocumentError::UnsupportedContent);
-            }
-            marked.push(marked_text(paragraph));
+            held.push(paragraph.controls.iter().enumerate()
+                .filter(|(_, control)| mark_of(control).is_some())
+                .map(|(at, control)| (at, control.clone()))
+                .collect());
         }
-        if !any {
-            return Err(EditDocumentError::UnsupportedContent);
+        let wanted: Vec<(usize, usize)> = new.iter().enumerate().filter(|&(_, ch)| is_mark(ch)).map(|(at, _)| place(&new, at)).collect();
+        let kept: Vec<Control> = held.iter().flatten().map(|(_, control)| control.clone()).collect();
+        if kept.len() != wanted.len() || !kept.iter().map(mark_of).eq(marks(&new).into_iter().map(Some)) {
+            return Err(InvalidRange);
         }
-        Ok(marked.join("\n"))
+        self.atomic_edit(|core| {
+            // The marks out first, so the letters move on their own.
+            for (index, found) in held.iter().enumerate() {
+                let (Address { section, parent, control: owner, cell, paragraph: row }, _, _) = resolve(core, line_story(index)).map_err(failed)?;
+                for (at, control) in found.iter().rev() {
+                    match control {
+                        Control::HiddenComment(_) => core.delete_hidden_comment_in_story_native(section, parent, owner, cell, row, *at),
+                        _ => core.delete_char_overlap_in_story_native(section, parent, owner, cell, row, *at),
+                    }.map_err(failed)?;
+                }
+            }
+            let length = |core: &DocumentCore, index: usize| resolve(core, line_story(index)).map(|(_, _, paragraph)| paragraph.text.chars().count());
+            // From the last stretch back, so the places before it still hold.
+            for ((first, from), (last, to), inserted) in stretches.iter().rev() {
+                let (first, from, last, to) = (*first, *from, *last, *to);
+                // Taken out: the end of the first line, whole lines between, the start of the
+                // last; then the lines it spanned join the first.
+                if first == last {
+                    cut(core, line_story(first), from, to - from)?;
+                } else {
+                    cut(core, line_story(last), 0, to)?;
+                    for index in first + 1..last {
+                        let all = length(core, index)?;
+                        cut(core, line_story(index), 0, all)?;
+                    }
+                    let all = length(core, first)?;
+                    cut(core, line_story(first), from, all - from)?;
+                    for _ in first..last {
+                        join_next(core, line_story(first + 1))?;
+                    }
+                }
+                // Put in, a line break splitting the paragraph where it stands.
+                let mut at = from;
+                for (order, piece) in inserted.split('\n').enumerate() {
+                    let index = first + order;
+                    if order > 0 {
+                        split(core, line_story(index - 1), at)?;
+                        at = 0;
+                    }
+                    cut_in(core, line_story(index), at, piece)?;
+                    at += piece.chars().count();
+                }
+            }
+            // The marks back where the box shows them.
+            for (control, (index, letters)) in kept.into_iter().zip(wanted) {
+                let (Address { section, parent, control: owner, cell, paragraph: row }, _, _) = resolve(core, line_story(index)).map_err(failed)?;
+                match control {
+                    Control::HiddenComment(comment) => core.insert_hidden_comment_in_story_native(section, parent, owner, cell, row, letters, *comment).map(drop),
+                    Control::CharOverlap(overlap) => core.insert_char_overlap_in_story_native(section, parent, owner, cell, row, letters, overlap).map(drop),
+                    _ => return Err(EditFailed),
+                }.map_err(failed)?;
+            }
+            let numbered = !had_number || resolve(core, line_story(0)).is_ok_and(|(_, _, paragraph)| leading_note_number(paragraph));
+            (numbered && story_marked_text(core, target).as_deref() == Ok(edited)).then_some(true).ok_or(EditFailed)
+        })
     }
 
     /// What the edit box gives back for [`Self::story_overlap_text`]: the text typed around the
@@ -622,11 +808,15 @@ impl EngineDocument {
         if original == edited {
             return Ok(false);
         }
-        // One line a paragraph: the box keeps how many there are (Enter makes no paragraph).
+        // One line a paragraph: Enter in the box splits a paragraph and taking a line break out
+        // joins two, as Hangul 2024 does on the page (12-18).
         let lines = story_lines(&self.core, target)?;
         let (old, new): (Vec<&str>, Vec<&str>) = (original.split('\n').collect(), edited.split('\n').collect());
-        if old.len() != lines.len() || new.len() != lines.len() {
+        if old.len() != lines.len() {
             return Err(UnsupportedContent);
+        }
+        if new.len() != lines.len() {
+            return self.replace_story_line_count(target, &lines, original, edited);
         }
         let note = matches!(target, StoryParagraph::Note(_));
         let mut changes = Vec::new();
@@ -739,10 +929,12 @@ impl EngineDocument {
         let (paragraph, _) = super::nested_cell::resolve_with(&self.core, address, true)?;
         let offset = paragraph.text.get(..at).ok_or(InvalidRange)?.chars().count();
         // The caret's side is in front of the last one there; any before it stay in front.
-        let here = overlaps(paragraph).iter().filter(|&&(_, position, _)| position == offset).count();
-        if here == 0 {
+        // A 숨은 설명 there before it stays in front too.
+        let here: Vec<&Control> = marks(paragraph).into_iter().filter(|&(_, position, _)| position == offset).map(|(_, _, control)| control).collect();
+        if !matches!(here.last(), Some(Control::CharOverlap(_))) {
             return Err(InvalidRange);
         }
+        let here = here.len();
         let mut expected = paragraph.text.clone();
         expected.insert_str(at, text);
         let typed = text.chars().count();

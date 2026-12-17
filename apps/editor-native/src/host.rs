@@ -2855,6 +2855,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.split_nested_table_at_row(doc, version, holder, control, row)
     }
 
+    pub(crate) fn split_table_in_nested_cell(
+        &mut self, version: DocumentVersion, holder: &crate::NestedCellAddress, control: usize, row: u16,
+    ) -> Result<(DocumentVersion, crate::NestedCellAddress), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.split_table_in_nested_cell(doc, version, holder, control, row)
+    }
+
     pub(crate) fn insert_table_row(
         &mut self,
         version: DocumentVersion,

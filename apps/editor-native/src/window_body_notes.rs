@@ -235,7 +235,7 @@ impl WindowState {
     /// (￼ for 글자 겹치기, ⓘ for 숨은 설명). Text typed around the marks goes in around them, a mark
     /// taken out takes its control away, and the box's 글자 겹치기 and 숨은 설명 items work on it as
     /// in a 머리말 holding them. A note of several paragraphs holding them opens a box of a line a
-    /// paragraph, whose paragraphs stay as many as they are (12-18). `caret` (a byte of the box's
+    /// paragraph, where Enter splits a paragraph and a line break taken out joins two (12-18). `caret` (a byte of the box's
     /// text) is where the caret starts, as after a 숨은 설명's screen closes.
     pub(super) fn edit_marked_body_note(
         &self, hwnd: HWND, kind: BodyNoteKind,
@@ -247,7 +247,7 @@ impl WindowState {
         let lines = original.contains('\n');
         let (edited, overlap) = crate::edit_box_conversion::with_overlap_entry(|| if lines {
             crate::story_dialog::edit_story_lines(
-                hwnd, &format!("{name} 편집"), "문단마다 한 줄입니다. 문단 수는 바꿀 수 없습니다.", &original, caret,
+                hwnd, &format!("{name} 편집"), "문단마다 한 줄입니다. Enter로 문단을 나눕니다.", &original, caret,
             ).map(|edited| (edited, None))
         } else {
             crate::story_dialog::edit_tracked_note_line(
@@ -275,7 +275,7 @@ impl WindowState {
                 }
                 Ok(false) => {}
                 Err(_) => {
-                    let lines = if lines { " 문단 수는 바꿀 수 없습니다." } else { "" };
+                    let lines = if lines { " 문단을 나누거나 이으면서 표시를 지울 수는 없습니다." } else { "" };
                     return self.set_notice(hwnd, format!(
                         "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, {name} 번호 앞에는 글을 넣을 수 없습니다.{lines}"
                     ));

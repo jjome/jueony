@@ -974,7 +974,7 @@ pub(super) fn preview_text_box(
         && component.render_sx == 1.0 && component.render_sy == 1.0
         && [component.render_tx, component.render_ty, component.render_b, component.render_c] == [0.0; 4];
     let restorable_selection = plain_rectangle
-        && matches!(text_box.paragraphs.as_slice(), [paragraph] if plain_text_box_paragraph(paragraph));
+        && matches!(text_box.paragraphs.as_slice(), [paragraph] if plain_text_box_paragraph(paragraph) || commented_text_box_paragraph(paragraph));
     let restorable_second_paragraph = plain_rectangle
         && matches!(text_box.paragraphs.as_slice(), [first, last]
             if !first.text.is_empty()
@@ -1093,6 +1093,14 @@ pub(crate) const MAX_TEXT_BOX_STORY_PARAGRAPHS: usize = 16;
 
 pub(super) fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
     text_box_paragraph_has_plain_content(paragraph)
+        && character_shapes(paragraph).is_some_and(|styles| styles.windows(2).all(|pair| pair[0] == pair[1]))
+}
+
+/// A one-paragraph text box story holding 숨은 설명 and otherwise plain, in one character shape:
+/// the box stays chosen with its caret and takes typing beside them (Hangul 2024, 12-18: after
+/// 닫기 the caret stands in the box right after the comment). The comments take no room.
+fn commented_text_box_paragraph(paragraph: &Paragraph) -> bool {
+    super::story_hidden_comment::comments_only(paragraph)
         && character_shapes(paragraph).is_some_and(|styles| styles.windows(2).all(|pair| pair[0] == pair[1]))
 }
 
@@ -1284,6 +1292,16 @@ impl EngineDocument {
             }
             let at = super::cell_fields::StoryAt::text_box(owner, paragraph);
             return self.atomic_edit(|core| super::cell_fields::replace_field_story_text(core, at, bytes, replacement));
+        }
+        // A 글상자 paragraph holding 숨은 설명 takes typing beside them as a table cell's does
+        // (Hangul 2024, 12-18: the caret after 닫기 stands right after the comment in the box).
+        if matches!(story, ObjectStory::TextBox) && !locked && super::story_hidden_comment::comments_only(source) {
+            let original = &self.core.document().sections[section];
+            if !raw_section_can_rebuild(original, &copy_section_model(original)) {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let target = crate::StoryParagraph::TextBox { owner, paragraph };
+            return self.atomic_edit(|core| super::story_hidden_comment::type_beside_comments(core, target, bytes, replacement));
         }
         if locked || !source.controls.is_empty()
             || has_unmapped_annotations(source) || source.text.chars().any(char::is_control)

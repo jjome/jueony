@@ -4605,6 +4605,14 @@ impl Document {
         self.inner.split_nested_table_at_row(table, row)
     }
 
+    /// 표 나누기 of the table that is control `control` of the cell paragraph `holder`, any number
+    /// of tables deep (Hangul 2024, 12-18): the rows from `row` on go to a new table in a new cell
+    /// paragraph right after the table's, and each table on the way grows to its cell. Returns that
+    /// paragraph; its only control is the new table.
+    pub fn split_table_in_nested_cell(&mut self, holder: &NestedCellAddress, control: usize, row: u16) -> Result<NestedCellAddress, EditDocumentError> {
+        self.inner.split_table_in_nested_cell(holder, control, row)
+    }
+
     /// Insert a blank row at a zero-based position in an ordinary direct table.
     /// The current row count is the append position. Existing content and the
     /// table address are preserved, and rows at or after the position shift down.

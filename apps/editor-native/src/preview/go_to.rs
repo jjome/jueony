@@ -1287,6 +1287,41 @@ mod tests {
         assert_eq!(first_cell_paragraphs(&saved_section(&preview)), ["[TBL 4x2:]", ""], "one undo step each");
     }
 
+    /// Ctrl+N,A in the third row of a table in a cell that has a caption or holds a table in its
+    /// last row (Hangul's own files, 12-18): Hangul 2024 splits both, the caption staying with the
+    /// first table and the inner table going with its row, and leaves the caret in the second
+    /// table's first cell. Jueony used to refuse both.
+    #[test]
+    fn tables_in_cells_with_a_caption_or_a_table_split_like_hanguls() {
+        use jueony_editor_native::view_preferences::{CellTablePath, NestedTableOwner};
+        let fixtures: [(&str, &[u8]); 2] = [
+            ("caption", include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-table-split-nested-caption-at-three-before.hwp")),
+            ("table", include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-table-split-nested-holding-a-table-at-three-before.hwp")),
+        ];
+        for (label, fixture) in fixtures {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join("nested.hwp");
+            std::fs::write(&source, fixture).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source).unwrap();
+            let table = preview.editor.source_locations(preview.version).unwrap().find_map(|location| match location {
+                DocumentSourceLocation::Cell(cell) => Some(cell.table),
+                _ => None,
+            }).expect("the table");
+            let owner = NestedTableOwner { cell: CellCoordinate { row: 1, column: 0 }, paragraph: 0, control: 0 };
+            let path = CellTablePath::new(table, &[owner]).unwrap();
+            let third = CellViewLocation::Caret { cell: CellCoordinate { row: 2, column: 0 }, paragraph: 0, byte: 0 };
+            assert!(preview.set_cell_view(path, third).is_some(), "{label}");
+            let target = preview.manual_table_row_split_target().unwrap();
+            assert_eq!(preview.split_manually_selected_table_at_row(target), Ok(()), "{label}");
+            assert!(preview.insert_character('◆'), "{label}");
+            let xml = saved_section(&preview);
+            assert!(xml.contains("◆n3"), "{label}: the caret in the second table's first cell: {xml}");
+            assert_eq!(xml.matches("<hp:caption").count(), usize::from(label == "caption"), "{label}");
+            assert_eq!(xml.matches(r#"rowCnt="2" colCnt="2""#).count(), if label == "table" { 3 } else { 2 }, "{label}");
+        }
+    }
+
     /// Ctrl+N,T in the body: Hangul 2024 stores each new cell's line as wide as the cell less its
     /// inner margins, rounded down to 4 (13984 → 12964 in a 3-column table, measured 12-13).
     #[test]

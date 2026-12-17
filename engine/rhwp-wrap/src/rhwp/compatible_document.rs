@@ -183,7 +183,7 @@ mod tests {
 mod layout_tests {
     use ::rhwp::model::compatible_document::CompatibleDocument;
 
-    use crate::{open_document, CompatibleProgram, Document};
+    use crate::{open_document, BodyParagraph, CompatibleProgram, Document, ParagraphBreaking};
 
     /// Each line of each body paragraph: (start, height, baseline, spacing).
     fn lines(document: &Document) -> Vec<Vec<(u32, i32, i32, i32)>> {
@@ -1170,6 +1170,167 @@ mod layout_tests {
             assert_ne!(typed_lines[9], before[8] + 1600, "paragraph 8 moved only by the new line");
             for index in 1..12 {
                 assert!((typed_lines[index] - typed_lines[0] - (relaid_lines[index] - relaid_lines[0])).abs() <= 1, "line {index}: {typed_lines:?} against {relaid_lines:?}");
+            }
+        }
+    }
+
+    const GRID_NOTES_2000: &[u8] = include_bytes!("../../tests/fixtures/hangul-grid-header-notes-2000-hangul.hwpx");
+    const GRID_NOTES_1500: &[u8] = include_bytes!("../../tests/fixtures/hangul-grid-header-notes-1500-hangul.hwpx");
+
+    /// The distinct baselines (HWPUNIT) on page `page` of the runs from the first one whose text
+    /// starts with `first` on, or all of them before `below`.
+    fn page_baselines(document: &Document, page: usize, first: Option<&str>, below: i64) -> Vec<i64> {
+        let layout = document.layout(crate::PageRange(page as u32..page as u32 + 1)).unwrap();
+        let runs: Vec<(i64, &str)> = layout.pages[0].text.iter()
+            .map(|run| ((run.baseline_y * 7200.0 / 96.0).round() as i64, run.text.as_str()))
+            .collect();
+        let from = first.map_or(i64::MIN, |first| {
+            runs.iter().filter(|(_, text)| text.starts_with(first)).map(|(y, _)| *y).min().unwrap_or_else(|| panic!("no run {first}: {runs:?}"))
+        });
+        let mut lines: Vec<i64> = runs.iter().map(|(y, _)| *y).filter(|y| *y >= from - 2 && *y < below).collect();
+        lines.sort();
+        lines.dedup_by(|a, b| (*a - *b).abs() <= 2);
+        lines
+    }
+
+    #[test]
+    fn headers_with_spacing_and_paragraphs_off_the_grid_stand_as_in_hangul() {
+        // 12-18: a header of seven paragraphs (two lines; 500 before and 350 after; two lines off
+        // the grid; 200 before; plain; off the grid with 500 before; plain) under top margin 2000,
+        // saved by Hangul 2024. Its line records and page images put the lines like the body's:
+        // on 2000 at 0, 2000, 6000, 10000, 11600, 16000, 18000, 20500, 24000, the lines on the
+        // grid drawn 200 lower; on 1500 at 0, 3000, 7500, 12000, 13600, 18000, 21000, 24500,
+        // 27000, 700 lower.
+        for (bytes, tops, room) in [
+            (GRID_NOTES_2000, [0, 2000, 6000, 10000, 11600, 16000, 18000, 20500, 24000], 200),
+            (GRID_NOTES_1500, [0, 3000, 7500, 12000, 13600, 18000, 21000, 24500, 27000], 700),
+        ] {
+            let off_grid = [3, 4, 7];
+            let expected: Vec<i64> = tops.iter().enumerate()
+                .map(|(line, top)| 2000 + top + if off_grid.contains(&line) { 0 } else { room } + 850)
+                .collect();
+            let document = open_document(bytes).unwrap();
+            // The header overflows its 16000 into the body, as in Hangul; the body paragraphs are
+            // two characters (가영, 가일 …) with their note numbers.
+            let layout = document.layout(crate::PageRange(0..1)).unwrap();
+            let mut lines: Vec<i64> = layout.pages[0].text.iter()
+                .filter(|run| run.text.chars().count() > 2 || ["머리", "격자", "끔"].iter().any(|start| run.text.starts_with(start)))
+                .map(|run| (run.baseline_y * 7200.0 / 96.0).round() as i64)
+                .filter(|y| *y < 30000)
+                .collect();
+            lines.sort();
+            lines.dedup_by(|a, b| (*a - *b).abs() <= 2);
+            // Hangul draws the header past its 16000 into the body; the engine stops at the end
+            // of the header area, after the sixth line (top 16000).
+            assert_eq!(lines.len(), 6, "{lines:?}");
+            for (ours, hangul) in lines.iter().zip(&expected) {
+                assert!((ours - hangul).abs() <= 2, "header lines: {lines:?} against {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn footnotes_stand_on_the_line_grid_as_in_hangul() {
+        // 12-18: a footnote of five paragraphs (plain; 500 before and 350 after, two lines; two
+        // lines off the grid; 200 before; plain) and a second footnote of one line, saved by
+        // Hangul 2024 (page images at 150 dpi). The note lays its paragraphs out like the body
+        // from its own top: on 2000 at 0, 4000, 6000, 10000, 11600, 16000, 18000, the lines on
+        // the grid 200 lower; the note ends one pitch under its last line (20000), and the next
+        // note stands the space between notes (283) under that. On 1500 at 0, 4500, 7500, 12000,
+        // 13600, 18000, 21000, 700 lower, the next note at 22500 + 283.
+        for (bytes, tops, room, end) in [
+            (GRID_NOTES_2000, [0, 4000, 6000, 10000, 11600, 16000, 18000], 200, 20000),
+            (GRID_NOTES_1500, [0, 4500, 7500, 12000, 13600, 18000, 21000], 700, 22500),
+        ] {
+            let off_grid = [3, 4];
+            let mut expected: Vec<i64> = tops.iter().enumerate()
+                .map(|(line, top)| top + if off_grid.contains(&line) { 0 } else { room })
+                .collect();
+            expected.push(end + 283 + room);
+            let document = open_document(bytes).unwrap();
+            let lines = page_baselines(&document, 0, Some("주 보통"), i64::MAX);
+            assert_eq!(lines.len(), expected.len(), "{lines:?}");
+            for (ours, hangul) in lines.iter().zip(&expected) {
+                assert!(((ours - lines[0]) - (hangul - expected[0])).abs() <= 2, "footnote lines: {lines:?} against {expected:?}");
+            }
+            // The footnotes end above the bottom margin (84188 − 4252), as Hangul draws them.
+            assert!(*lines.last().unwrap() <= 84188 - 4252, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn endnotes_stand_on_the_line_grid_as_in_hangul() {
+        // 12-18: the same five paragraphs as an endnote and a second endnote of one line, no
+        // space between notes, at the end of the document (page 2), saved by Hangul 2024: on
+        // 2000 at 0, 4000, 6000, 10000, 11600, 16000, 18000 and 20000, the lines on the grid 200
+        // lower; on 1500 at 0, 4500, 7500, 12000, 13600, 18000, 21000 and 22500, 700 lower.
+        for (bytes, tops, room) in [
+            (GRID_NOTES_2000, [0, 4000, 6000, 10000, 11600, 16000, 18000, 20000], 200),
+            (GRID_NOTES_1500, [0, 4500, 7500, 12000, 13600, 18000, 21000, 22500], 700),
+        ] {
+            let off_grid = [3, 4];
+            let expected: Vec<i64> = tops.iter().enumerate()
+                .map(|(line, top)| top + if off_grid.contains(&line) { 0 } else { room })
+                .collect();
+            let document = open_document(bytes).unwrap();
+            let lines = page_baselines(&document, 1, Some("주 보통"), i64::MAX);
+            assert_eq!(lines.len(), expected.len(), "{lines:?}");
+            for (ours, hangul) in lines.iter().zip(&expected) {
+                assert!(((ours - lines[0]) - (hangul - expected[0])).abs() <= 2, "endnote lines: {lines:?} against {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn grid_documents_saved_and_read_again_stand_on_the_grid() {
+        // A document read from HWPX keeps no records for the lines the engine laid out (Hangul
+        // lays them out again, #1380). Read again, those lines are laid out on the 줄 격자 as an
+        // edit lays them, so the lines stand where they stood before saving (before, the
+        // paragraphs started off the grid: 10770, 13070 … for 10970, 14970 …).
+        let mut problems = Vec::new();
+        for (source, bytes) in [
+            ("2000", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx")[..]),
+            ("1500", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwpx")[..]),
+        ] {
+            let mut engine = open_document(bytes).unwrap();
+            engine.inner.core.relayout_for_compatible_document();
+            let (_, relaid) = first_baselines(&engine, 11);
+            for (format, saved) in [
+                ("hwp", engine.inner.core.export_hwp_with_adapter().unwrap()),
+                ("hwpx", engine.inner.core.export_hwpx_native().unwrap()),
+            ] {
+                let reopened = open_document(&saved).unwrap();
+                let (_, lines) = first_baselines(&reopened, 11);
+                if lines.len() < 11 || (1..11).any(|index| ((lines[index] - lines[1]) - (relaid[index] - relaid[1])).abs() > 1) {
+                    problems.push(format!("{source} → {format} lines: {lines:?} against {relaid:?}"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    #[test]
+    fn a_paragraph_joining_or_leaving_the_grid_moves_the_next_one_at_once() {
+        // Paragraph 7 of the spacing fixture is off the grid, 8 on it (500 before); 4 on it (200
+        // before), 5 on it. Joining or leaving the grid in 문단 모양 lays the next paragraph on
+        // the grid out again at once, as laying the section out again does (Hangul 2024 moves it
+        // at once).
+        let bytes = include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx");
+        for (index, grid) in [(7usize, true), (4, false)] {
+            let target = BodyParagraph { section: 0, paragraph: index };
+            let mut changed = open_document(bytes).unwrap();
+            changed.inner.core.relayout_for_compatible_document();
+            let (_, before) = first_baselines(&changed, 11);
+            let breaking = changed.body_paragraph_breaking(target).unwrap();
+            assert_eq!(breaking.grid, !grid);
+            assert_eq!(changed.set_body_paragraph_breaking(target, ParagraphBreaking { grid, ..breaking }).map(|edit| edit.changed), Ok(true));
+            let mut relaid = open_document(bytes).unwrap();
+            relaid.set_body_paragraph_breaking(target, ParagraphBreaking { grid, ..breaking }).unwrap();
+            relaid.inner.core.relayout_for_compatible_document();
+            let (ours, theirs) = (first_baselines(&changed, 11).1, first_baselines(&relaid, 11).1);
+            assert_ne!(ours[index + 1] - ours[0], before[index + 1] - before[0], "paragraph {} did not move", index + 1);
+            for line in 1..11 {
+                assert!(((ours[line] - ours[0]) - (theirs[line] - theirs[0])).abs() <= 1, "line {line} ({index} grid {grid}): {ours:?} against {theirs:?}");
             }
         }
     }

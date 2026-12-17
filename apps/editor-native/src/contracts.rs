@@ -1455,6 +1455,33 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Each 숨은 설명 of a body, table cell, text box, 머리말/꼬리말, note or nested cell paragraph:
+    /// the byte the caret stands at right after it and its control index.
+    fn hidden_comments_in(&self, _document: &Self::Document, _paragraph: &crate::CommentParagraph) -> Vec<(usize, usize)> {
+        Vec::new()
+    }
+
+    /// 입력 > 주석 > 숨은 설명 at `byte` of `paragraph`: a new, empty 숨은 설명 stored as Hangul
+    /// stores one; gives its control index.
+    fn insert_hidden_comment_in(&self, _document: &mut Self::Document, _paragraph: &crate::CommentParagraph, _byte: usize) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// [`Self::hidden_comment_story`] for a 숨은 설명 anywhere.
+    fn hidden_comment_story_in(&self, _document: &Self::Document, _comment: &crate::HiddenCommentAddress) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// [`Self::set_hidden_comment_story`] for a 숨은 설명 anywhere.
+    fn set_hidden_comment_story_in(&self, _document: &mut Self::Document, _comment: &crate::HiddenCommentAddress, _story: &[u8]) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A 숨은 설명 anywhere taken away with what it holds; the text stays.
+    fn delete_hidden_comment_in(&self, _document: &mut Self::Document, _comment: &crate::HiddenCommentAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피.
     fn cross_reference_targets(&self, _document: &Self::Document) -> Vec<crate::CrossReferenceTarget> {
         Vec::new()

@@ -365,7 +365,7 @@ pub(super) fn info_grew(before: &DocInfo, after: &DocInfo) -> bool {
 const HANGUL_LIST_HEADER: [u8; 16] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// Each 숨은 설명 of a paragraph: its control index and text scalar.
-fn comment_scalars(paragraph: &Paragraph) -> Vec<(usize, usize)> {
+pub(super) fn comment_scalars(paragraph: &Paragraph) -> Vec<(usize, usize)> {
     paragraph.controls.iter().zip(paragraph.control_text_positions()).enumerate()
         .filter(|(_, (control, _))| matches!(control, Control::HiddenComment(_)))
         .map(|(index, (_, position))| (index, position))
@@ -375,7 +375,7 @@ fn comment_scalars(paragraph: &Paragraph) -> Vec<(usize, usize)> {
 /// A new 숨은 설명 as Hangul 2024 makes it (입력 > 주석 > 숨은 설명, 12-17): one empty paragraph
 /// in the 글자·문단 모양 of style 0 (바탕글), whatever the caret's look is, and in HWP the list
 /// header and paragraph records Hangul writes.
-fn new_comment(document: &Model) -> HiddenComment {
+pub(super) fn new_comment(document: &Model) -> HiddenComment {
     let style = document.doc_info.styles.first();
     let mut paragraph = Paragraph::new_empty();
     paragraph.style_id = 0;
@@ -465,8 +465,14 @@ impl EngineDocument {
     /// [`Self::set_hidden_comment_story`].
     pub(crate) fn hidden_comment_story(&self, target: BodyParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {
         let paragraphs = comment_paragraphs(&self.core, target, control)?.to_vec();
+        self.comment_screen(paragraphs, target.section)
+    }
+
+    /// The editing screen of a 숨은 설명 holding `paragraphs` in section `section` (in the body or
+    /// in a cell, text box, 머리말/꼬리말 or note of that section).
+    pub(super) fn comment_screen(&self, paragraphs: Vec<Paragraph>, section: usize) -> Result<Vec<u8>, EditDocumentError> {
         let document = self.core.document();
-        let around = document.sections.get(target.section).ok_or(EditDocumentError::InvalidRange)?;
+        let around = document.sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
         let mut screen = without_sections(document);
         screen.sections.push(screen_section(around, Vec::new())?);
         let mut story = EngineDocument::create(NewDocument::A4Portrait).map_err(|_| EditDocumentError::EditFailed)?;

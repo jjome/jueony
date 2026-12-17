@@ -691,6 +691,14 @@ fn engine_story_paragraph(paragraph: crate::StoryParagraph) -> rhwp_wrap::StoryP
     }
 }
 
+fn engine_comment_paragraph(paragraph: &crate::CommentParagraph) -> rhwp_wrap::CommentParagraph {
+    match paragraph {
+        crate::CommentParagraph::Body(anchor) => rhwp_wrap::CommentParagraph::Body(body_paragraph(*anchor)),
+        crate::CommentParagraph::Story(story) => rhwp_wrap::CommentParagraph::Story(engine_story_paragraph(*story)),
+        crate::CommentParagraph::NestedCell(address) => rhwp_wrap::CommentParagraph::NestedCell(engine_nested_cell(address)),
+    }
+}
+
 fn engine_note_kind(kind: BodyNoteKind) -> rhwp_wrap::BodyNoteKind {
     match kind {
         BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
@@ -3742,6 +3750,26 @@ impl DocumentEngine for RhwpWrap {
         Ok(crate::ModifyTarget {
             kind: crate::ModifyKind::HiddenComment, at, object: crate::BodyObjectAddress { anchor: at.paragraph, control: placed.control },
         })
+    }
+
+    fn hidden_comments_in(&self, document: &Document, paragraph: &crate::CommentParagraph) -> Vec<(usize, usize)> {
+        document.hidden_comments_in(&engine_comment_paragraph(paragraph))
+    }
+
+    fn insert_hidden_comment_in(&self, document: &mut Document, paragraph: &crate::CommentParagraph, byte: usize) -> Result<usize, DocumentError> {
+        document.insert_hidden_comment_in(&engine_comment_paragraph(paragraph), byte).map_err(edit_error)
+    }
+
+    fn hidden_comment_story_in(&self, document: &Document, comment: &crate::HiddenCommentAddress) -> Result<Vec<u8>, DocumentError> {
+        document.hidden_comment_story_in(&engine_comment_paragraph(&comment.paragraph), comment.control).map_err(edit_error)
+    }
+
+    fn set_hidden_comment_story_in(&self, document: &mut Document, comment: &crate::HiddenCommentAddress, story: &[u8]) -> Result<(), DocumentError> {
+        document.set_hidden_comment_story_in(&engine_comment_paragraph(&comment.paragraph), comment.control, story).map_err(edit_error)
+    }
+
+    fn delete_hidden_comment_in(&self, document: &mut Document, comment: &crate::HiddenCommentAddress) -> Result<(), DocumentError> {
+        document.delete_hidden_comment_in(&engine_comment_paragraph(&comment.paragraph), comment.control).map_err(edit_error)
     }
 
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {

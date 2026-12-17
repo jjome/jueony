@@ -1,0 +1,118 @@
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -341,6 +341,114 @@ impl DocumentCore {
+     }
+ }
+ 
++/// [jueony -zzo] 문단의 `char_offset` 자리에 숨은 설명 컨트롤을 넣고 그 번호를 돌려준다 (본문의
++/// `insert_hidden_comment_native` 와 같은 규칙: 8 유닛 자리, 컨트롤 마스크 0x000F).
++fn put_hidden_comment(
++    paragraph: &mut Paragraph,
++    char_offset: usize,
++    comment: crate::model::control::HiddenComment,
++) -> Result<usize, HwpError> {
++    if char_offset > paragraph.text.chars().count() {
++        return Err(HwpError::RenderError(format!("글자 위치 {} 범위 초과", char_offset)));
++    }
++    let insert_idx = crate::document_core::helpers::find_control_text_positions(paragraph)
++        .iter()
++        .position(|&position| position > char_offset)
++        .unwrap_or(paragraph.controls.len());
++    paragraph.align_ctrl_data_records();
++    paragraph
++        .controls
++        .insert(insert_idx, Control::HiddenComment(Box::new(comment)));
++    paragraph.ctrl_data_records.insert(insert_idx, None);
++    paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++    paragraph.char_count += SLOT;
++    paragraph.control_mask |= 1u32 << 0x000F;
++    paragraph.has_para_text = true;
++    Ok(insert_idx)
++}
++
++/// [jueony -zzo] 문단의 숨은 설명 컨트롤 `index` 를 그 자리와 함께 뺀다.
++fn take_hidden_comment(paragraph: &mut Paragraph, index: usize) -> Result<(), HwpError> {
++    if !matches!(paragraph.controls.get(index), Some(Control::HiddenComment(_))) {
++        return Err(HwpError::RenderError("숨은 설명 컨트롤이 아님".to_string()));
++    }
++    remove_control_slot(paragraph, index);
++    Ok(())
++}
++
++impl DocumentCore {
++    /// [jueony -zzo] 숨은 설명을 표 칸·글상자·머리말/꼬리말·각주/미주 문단의 `char_offset` 자리에
++    /// 넣는다 (한/글 2024 `Comment` 는 표 칸·글상자·각주/미주에서도 그 문단에 숨은 설명을 넣는다).
++    /// 넣은 컨트롤 번호를 돌려준다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn insert_hidden_comment_in_story_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++        char_offset: usize,
++        comment: crate::model::control::HiddenComment,
++    ) -> Result<usize, HwpError> {
++        let (host, paragraph) = self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
++        let insert_idx = put_hidden_comment(paragraph, char_offset, comment)?;
++        self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)?;
++        Ok(insert_idx)
++    }
++
++    /// [jueony -zzo] 그 문단의 숨은 설명 컨트롤 `control_idx` 를 그 내용과 함께 지운다. 문단 글은
++    /// 그대로다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn delete_hidden_comment_in_story_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++        control_idx: usize,
++    ) -> Result<(), HwpError> {
++        let (host, paragraph) = self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
++        take_hidden_comment(paragraph, control_idx)?;
++        self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)
++    }
++
++    /// [jueony -zzo] 숨은 설명을 표 안의 표 칸 문단(`path`)의 `char_offset` 자리에 넣는다.
++    pub fn insert_hidden_comment_in_cell_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        char_offset: usize,
++        comment: crate::model::control::HiddenComment,
++    ) -> Result<usize, HwpError> {
++        if let &[(control, cell, para)] = path {
++            return self.insert_hidden_comment_in_story_native(section, parent, control, cell, para, char_offset, comment);
++        }
++        let paragraph = self.get_cell_paragraph_mut_by_path(section, parent, path)?;
++        let insert_idx = put_hidden_comment(paragraph, char_offset, comment)?;
++        self.finish_char_overlap_path_edit(section, parent, path)?;
++        Ok(insert_idx)
++    }
++
++    /// [jueony -zzo] 표 안의 표 칸 문단의 숨은 설명 `control_idx` 를 지운다.
++    pub fn delete_hidden_comment_in_cell_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control_idx: usize,
++    ) -> Result<(), HwpError> {
++        if let &[(control, cell, para)] = path {
++            return self.delete_hidden_comment_in_story_native(section, parent, control, cell, para, control_idx);
++        }
++        let paragraph = self.get_cell_paragraph_mut_by_path(section, parent, path)?;
++        take_hidden_comment(paragraph, control_idx)?;
++        self.finish_char_overlap_path_edit(section, parent, path)
++    }
++}
++
+ /// 머리말/꼬리말 적용 쪽의 엔진 표시(0 양 쪽, 1 짝수 쪽, 2 홀수 쪽).
+ fn apply_marker(apply: HeaderFooterApply) -> u8 {
+     match apply {

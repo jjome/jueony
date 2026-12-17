@@ -677,6 +677,32 @@ pub enum StoryParagraph {
     Note(crate::note_editing::BodyNoteAddress),
 }
 
+/// A paragraph that can hold a 숨은 설명: Hangul 2024 puts one in the body, a table cell (a merged
+/// one too, and a cell of a table inside a table cell), a text box, a 머리말/꼬리말 and a 각주/미주
+/// (12-17).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CommentParagraph {
+    Body(Paragraph),
+    Story(StoryParagraph),
+    NestedCell(crate::NestedCellAddress),
+}
+
+/// A 숨은 설명: the paragraph holding it, its control index there and the byte the caret stands
+/// at right after it in that paragraph.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HiddenCommentAddress {
+    pub paragraph: CommentParagraph,
+    pub control: usize,
+    pub byte: usize,
+}
+
+impl HiddenCommentAddress {
+    /// The 숨은 설명 a body 고치기 target names.
+    pub fn of_body(target: &ModifyTarget) -> Self {
+        Self { paragraph: CommentParagraph::Body(target.object.anchor), control: target.object.control, byte: target.at.byte }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BodyObjectStory {
     TextBox,

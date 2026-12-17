@@ -1819,6 +1819,33 @@ impl Host {
         self.editing.insert_hidden_comment(doc, version, at)
     }
 
+    pub(crate) fn hidden_comments_in(&self, version: DocumentVersion, paragraph: &crate::CommentParagraph) -> Result<Vec<(usize, usize)>, DocumentError> {
+        Ok(self.engine().hidden_comments_in(self.current_document(version)?.engine_document(), paragraph))
+    }
+
+    pub(crate) fn insert_hidden_comment_in(
+        &mut self, version: DocumentVersion, paragraph: &crate::CommentParagraph, byte: usize,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_hidden_comment_in(doc, version, paragraph, byte)
+    }
+
+    pub(crate) fn hidden_comment_story_in(&self, version: DocumentVersion, comment: &crate::HiddenCommentAddress) -> Result<Vec<u8>, DocumentError> {
+        self.engine().hidden_comment_story_in(self.current_document(version)?.engine_document(), comment)
+    }
+
+    pub(crate) fn set_hidden_comment_story_in(
+        &mut self, version: DocumentVersion, comment: &crate::HiddenCommentAddress, story: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_hidden_comment_story_in(doc, version, comment, story)
+    }
+
+    pub(crate) fn delete_hidden_comment_in(&mut self, version: DocumentVersion, comment: &crate::HiddenCommentAddress) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_hidden_comment_in(doc, version, comment)
+    }
+
     pub(crate) fn cross_reference_targets(&self, version: DocumentVersion) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {
         Ok(self.engine().cross_reference_targets(self.current_document(version)?.engine_document()))
     }

@@ -950,6 +950,16 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        // A 숨은 설명 right at the caret in a table cell or a cell of a table inside one, at the end
+        // of a chosen merged cell or at the caret of a chosen text box opens its editing screen, as
+        // in the body (12-17: Hangul puts comments in all of these).
+        let comment = self.preview.try_borrow().ok().and_then(|preview| preview.hidden_comment_at_caret());
+        if let Some(comment) = comment {
+            if !self.open_hidden_comment_screen_at(hwnd, comment) {
+                self.set_notice(hwnd, "이 숨은 설명의 편집 화면을 열 수 없습니다.");
+            }
+            return;
+        }
         if let Some(command) = self.object_properties_command(hwnd) {
             return self.run_file_command(hwnd, command);
         }
@@ -1177,6 +1187,7 @@ impl WindowState {
     pub(super) fn can_modify_control(&self, hwnd: HWND) -> bool {
         self.object_properties_command(hwnd).is_some() || self.preview.try_borrow().is_ok_and(|preview| {
             preview.boxed_table().is_some() || preview.cell_has_focus() || preview.cell_view_active() || preview.modify_target().is_some()
+                || preview.hidden_comment_at_caret().is_some()
         })
     }
 
@@ -1249,6 +1260,20 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                 }
                 Err(_) => self.set_notice(hwnd, format!("이 {label}은(는) 지울 수 없습니다.")),
+            }
+            return true;
+        }
+        // Delete with the cell caret (or the caret in a cell of a table inside a cell) right at a 숨은
+        // 설명: Hangul 2024 puts comments in cells too and asks before taking one (12-17).
+        let comment = (!back).then(|| self.preview.try_borrow().ok().filter(|preview| preview.cell_has_focus() || preview.cell_view_active())
+            .and_then(|preview| preview.hidden_comment_at_caret())).flatten();
+        if let Some(comment) = comment {
+            self.file_prompt.set(true);
+            let yes = ask_delete(hwnd, &marked_control_question(jueony_editor_native::ModifyKind::HiddenComment));
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if yes {
+                self.delete_hidden_comment(hwnd, &comment);
             }
             return true;
         }

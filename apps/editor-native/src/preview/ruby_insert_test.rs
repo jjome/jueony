@@ -1212,3 +1212,101 @@ fn a_ruby_in_a_cell_of_several_paragraphs_is_put_edited_and_carried_like_hangul(
     assert_eq!((texts(&preview), rubies(&preview)), (vec!["가나다".to_owned(), "라사".into(), "아자".into()], vec![vec![], vec![ka], vec![]]));
     assert_eq!((preview.cell_focus.unwrap().caret, preview.caret_ruby_side()), (here, Some(false)));
 }
+
+/// The text of each paragraph of a 숨은 설명 screen, a line each.
+fn screen_text(screen: &Preview) -> String {
+    let mut lines = Vec::new();
+    for index in 0.. {
+        match screen.editor.paragraph(screen.version, jueony_editor_native::Paragraph { section: 0, index }) {
+            Ok(text) => lines.push(text.to_owned()),
+            Err(_) => break,
+        }
+    }
+    lines.join("\n")
+}
+
+/// 12-17 (Hangul 2024 puts a 숨은 설명 in a table cell, the caret going into it, and `CloseEx`
+/// puts the caret back in the cell right after it): 입력 > 주석 > 숨은 설명 with the cell caret
+/// puts one there as one undo step; its screen edits it and closing puts what was typed into it
+/// as another; the cell keeps taking typing after it; 고치기 finds it at the caret and Delete
+/// takes it away.
+#[test]
+fn a_hidden_comment_goes_into_a_table_cell_and_closes_back_there() {
+    use jueony_editor_native::{CellTextPosition, CommentParagraph, DocumentFormat, StoryParagraph};
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+    let cell = preview.cell_focus.expect("the caret is in the first cell").caret.paragraph;
+    for unit in "칸".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let at = "칸".len();
+    let comment = preview.insert_hidden_comment_here().unwrap();
+    assert_eq!((comment.paragraph.clone(), comment.byte), (CommentParagraph::Story(StoryParagraph::Cell(cell)), at));
+    assert_eq!(preview.cell_focus.map(|focus| focus.caret), Some(CellTextPosition { paragraph: cell, byte: at }), "the caret stays in the cell");
+    assert_eq!(preview.hidden_comment_at_caret(), Some(comment.clone()));
+    let mut screen = Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&comment).unwrap()).unwrap();
+    assert_eq!(screen_text(&screen), "");
+    for unit in "설명".encode_utf16() {
+        assert!(screen.committed_unit(unit));
+    }
+    let edited = screen.hidden_comment_screen_story().unwrap().expect("what was typed");
+    preview.set_hidden_comment_story_of(&comment, &edited).unwrap();
+    assert_eq!(preview.cell_focus.map(|focus| focus.caret), Some(CellTextPosition { paragraph: cell, byte: at }), "back right after it");
+    let reread = Preview::new_hidden_comment_screen(&preview.hidden_comment_story_of(&comment).unwrap()).unwrap();
+    assert_eq!(screen_text(&reread), "설명");
+    // Typing goes on after the comment.
+    for unit in "뒤".encode_utf16() {
+        assert!(preview.committed_unit(unit));
+    }
+    let story = StoryParagraph::Cell(cell);
+    assert_eq!(preview.editor.story_paragraph_text(preview.version, story).unwrap(), "칸뒤");
+    assert_eq!(preview.editor.hidden_comments_in(preview.version, &comment.paragraph).unwrap(), [(at, comment.control)]);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut reopened = jueony_editor_native::open();
+        let saved = reopened.open_document(&preview.editor.encode_document(preview.version, format).unwrap()).unwrap();
+        assert_eq!(reopened.hidden_comments_in(saved, &comment.paragraph).unwrap(), [(at, comment.control)], "{format:?}");
+        assert_eq!(reopened.story_paragraph_text(saved, story).unwrap(), "칸뒤", "{format:?}");
+    }
+    // Delete takes it away with what it holds, as one undo step.
+    assert!(preview.set_cell_selection(CellTextPosition { paragraph: cell, byte: at }, at).is_some());
+    let found = preview.hidden_comment_at_caret().expect("고치기 and Delete find it at the caret");
+    preview.delete_hidden_comment_of(&found).unwrap();
+    assert!(preview.editor.hidden_comments_in(preview.version, &comment.paragraph).unwrap().is_empty());
+    assert_eq!(preview.editor.story_paragraph_text(preview.version, story).unwrap(), "칸뒤");
+    preview.restore_history(false);
+    assert_eq!(preview.editor.hidden_comments_in(preview.version, &comment.paragraph).unwrap().len(), 1);
+}
+
+/// 12-17: a 숨은 설명 also goes in at the caret of a cell of a table inside a table cell and at
+/// the end of a chosen merged cell, each found again for 고치기 there.
+#[test]
+fn a_hidden_comment_goes_into_a_nested_cell_and_a_merged_cell() {
+    use jueony_editor_native::{CellParagraph, CommentParagraph, StoryParagraph, TableSpanEdit};
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+    preview.insert_table_in_cell(1, 2).unwrap();
+    assert_eq!(preview.type_in_nested_cell("안"), Some(true));
+    let nested = preview.insert_hidden_comment_here().unwrap();
+    assert!(matches!(nested.paragraph, CommentParagraph::NestedCell(_)), "{nested:?}");
+    assert_eq!(nested.byte, "안".len());
+    assert_eq!(preview.editor.hidden_comments_in(preview.version, &nested.paragraph).unwrap(), [(nested.byte, nested.control)]);
+    assert!(preview.hidden_comment_story_of(&nested).is_ok());
+
+    let mut preview = Preview::new().unwrap();
+    let base = preview.body_insertion().unwrap();
+    preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 3 }, None).unwrap();
+    let first = preview.cell_focus.expect("the caret is in the first cell").caret.paragraph;
+    for unit in "합친".encode_utf16() {
+        preview.committed_unit(unit);
+    }
+    let version = preview.editor.edit_table_span(preview.version, first.table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
+    preview.refresh_story_page(version);
+    preview.cell_focus = None;
+    preview.merged_cell = Some((version, CellParagraph { paragraph: 0, ..first }));
+    let merged = preview.insert_hidden_comment_here().unwrap();
+    assert_eq!((merged.paragraph.clone(), merged.byte), (CommentParagraph::Story(StoryParagraph::Cell(CellParagraph { paragraph: 0, ..first })), "합친".len()));
+    assert_eq!(preview.selected_merged_cell(), Some(CellParagraph { paragraph: 0, ..first }), "the cell stays chosen");
+    assert_eq!(preview.hidden_comment_at_caret(), Some(merged));
+}

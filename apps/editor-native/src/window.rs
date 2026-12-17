@@ -709,6 +709,8 @@ struct WindowState {
     hidden_comment_screen: RefCell<Option<window_hidden_comment::HiddenCommentScreen>>,
     /// The last 숨은 설명 screen closed with a change, opened again when that change is undone.
     hidden_comment_closed: RefCell<Option<window_hidden_comment::ClosedHiddenCommentScreen>>,
+    /// A 숨은 설명 screen undo left with redo steps of its own (redo goes back into it).
+    hidden_comment_left: RefCell<Option<window_hidden_comment::LeftHiddenCommentScreen>>,
     page_number_prefix: RefCell<Option<window_page_number_position::PageNumberPrefix>>,
     page_number_prefix_key_held: Cell<bool>,
     calendar_prefix: Cell<Option<window_calendar_stamp::CalendarPrefix>>,
@@ -997,6 +999,7 @@ impl Window {
             file_prompt: Cell::new(false),
             hidden_comment_screen: RefCell::new(None),
             hidden_comment_closed: RefCell::new(None),
+            hidden_comment_left: RefCell::new(None),
             page_number_prefix: RefCell::new(None),
             page_number_prefix_key_held: Cell::new(false),
             calendar_prefix: Cell::new(None),

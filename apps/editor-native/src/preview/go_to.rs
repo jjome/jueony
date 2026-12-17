@@ -1264,6 +1264,29 @@ mod tests {
         assert_eq!(first_cell_paragraphs(&saved_section(&preview)), [""], "one undo step");
     }
 
+    /// Ctrl+N,A in the third row of a 4×2 table in a cell: Hangul 2024 (12-17) puts the rows from
+    /// there on in a new table in the next cell paragraph and the caret in its first cell; one
+    /// undo step brings the table back.
+    #[test]
+    fn a_table_in_a_cell_splits_like_hanguls() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 2 }, None).unwrap();
+        assert_eq!(preview.insert_table_in_cell(4, 2), Ok(()));
+        assert!(preview.manual_table_row_split_target().is_none(), "the first row does not split");
+        let path = preview.active_cell_view().unwrap().path.clone();
+        let third = CellViewLocation::Caret { cell: CellCoordinate { row: 2, column: 1 }, paragraph: 0, byte: 0 };
+        assert!(preview.set_cell_view(path, third).is_some());
+        let target = preview.manual_table_row_split_target().unwrap();
+        assert!(matches!(target, super::super::table_cell_size::ManualRowSplitTarget::Nested { row: 2, .. }));
+        assert_eq!(preview.split_manually_selected_table_at_row(target), Ok(()));
+        assert!(preview.insert_character('◆'));
+        assert_eq!(first_cell_paragraphs(&saved_section(&preview)), ["[TBL 2x2:]", "[TBL 2x2: ◆]", ""]);
+        preview.restore_history(false);
+        preview.restore_history(false);
+        assert_eq!(first_cell_paragraphs(&saved_section(&preview)), ["[TBL 4x2:]", ""], "one undo step each");
+    }
+
     /// Ctrl+N,T in the body: Hangul 2024 stores each new cell's line as wide as the cell less its
     /// inner margins, rounded down to 4 (13984 → 12964 in a 3-column table, measured 12-13).
     #[test]

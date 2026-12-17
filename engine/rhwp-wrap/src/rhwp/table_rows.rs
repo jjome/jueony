@@ -13,6 +13,7 @@ use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, Tab
 
 pub(super) mod span_grid;
 mod split;
+mod split_nested;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RepeatedEmptyRow {

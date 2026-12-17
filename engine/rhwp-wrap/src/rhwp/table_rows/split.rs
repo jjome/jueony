@@ -3,8 +3,9 @@
 //! (no empty paragraph between them), both tables keep the first table's properties and width,
 //! each stores the height of its laid-out rows, and the cells (merged cells, several paragraphs,
 //! nested tables) move unchanged. Hangul splits tables of any size, over pages and in columns;
-//! it refuses the first row. A cell merged down across the row is refused as before (not
-//! measured in Hangul), as are title cells and a table with a position offset.
+//! it refuses the first row and a row a cell merged down crosses ("이 자리에서는 표를 나눌 수
+//! 없습니다"). Title cells stay in the first table (none is copied to the second); a table with
+//! a position offset is refused. A table in a cell splits in `split_nested.rs`.
 
 use super::*;
 use crate::{BodyParagraph, DocumentFormat};
@@ -109,8 +110,15 @@ impl EngineDocument {
             }
             // Hangul stores a second table that starts a page and runs over it as tall as its rows on that page.
             super::super::text_to_table::fit_split_table_height(core, rear)?;
-            let front_pages = painted_rows(core, address).ok_or_else(|| failed_at(88))?;
-            let rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(89))?;
+            // So does it a first table that runs over a page (12-17: 60 rows above row 56 → 64100).
+            super::super::text_to_table::fit_split_table_height(core, address)?;
+            let mut front_pages = painted_rows(core, address).ok_or_else(|| failed_at(88))?;
+            let mut rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(89))?;
+            if front_pages.len() > 1 && !source.common.treat_as_char {
+                place_after_continued_table(core, rear, &source, &heights, &front_pages);
+                front_pages = painted_rows(core, address).ok_or_else(|| failed_at(117))?;
+                rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(118))?;
+            }
             // Hangul writes the line of a paragraph holding only a table that is not 글자처럼 취급 0 wide
             // (12-16/12-17); read back with the line as wide as the body, the engine keeps such a table
             // running over pages on one page.
@@ -135,14 +143,47 @@ impl EngineDocument {
     }
 }
 
+/// The number of title rows `table` repeats on the pages it goes on to: its leading rows whose
+/// cells are all title cells, when 제목 줄 자동 반복 is on.
+fn repeated_title_rows(table: &Table) -> u16 {
+    if !table.repeat_header {
+        return 0;
+    }
+    (0..table.row_count).take_while(|&row| {
+        let mut cells = table.cells.iter().filter(|cell| cell.row == row).peekable();
+        cells.peek().is_some() && cells.all(|cell| cell.is_header && cell.row_span == 1)
+    }).count() as u16
+}
+
+/// After a first table that goes on to another page, Hangul 2024 writes the second table's line
+/// where the first table's last part ends on that page: its rows there, the title rows it repeats
+/// and its outer margins (12-17: 5 rows → 6976, with a repeated title row → 8258). The engine lays
+/// the second table out without its top outer margin there until the section is laid out again
+/// as it is when read back, which this does.
+fn place_after_continued_table(core: &mut DocumentCore, rear: TableAddress, source: &Table, heights: &[u32], front: &[PageRows]) {
+    let Some(&(_, first, last)) = front.last() else { return };
+    let titles = repeated_title_rows(source).min(first);
+    let rows: u64 = heights.iter().take(usize::from(last) + 1).skip(usize::from(first)).map(|&height| u64::from(height)).sum::<u64>()
+        + heights.iter().take(usize::from(titles)).map(|&height| u64::from(height)).sum::<u64>();
+    let end = rows + u64::from(source.outer_margin_top.max(0) as u16) + u64::from(source.outer_margin_bottom.max(0) as u16);
+    let mut document = core.document().clone();
+    if let (Ok(end), Some(line)) = (i32::try_from(end), document.sections.get_mut(rear.anchor.section)
+        .and_then(|section| section.paragraphs.get_mut(rear.anchor.paragraph)).and_then(|paragraph| paragraph.line_segs.first_mut()))
+    {
+        line.vertical_pos = end;
+    }
+    core.set_document(document);
+}
+
 /// Whether 표 나누기 can split `table` above `row` as Hangul does: no cell merged down across the
-/// row, no title cells (their repeat was not measured), and a table the layout places alike.
-fn splits_like_hangul(table: &Table, row: u16) -> bool {
+/// row (Hangul 2024 says "이 자리에서는 표를 나눌 수 없습니다", 12-17), and a table the layout places
+/// alike. Title cells stay in the table they are in (Hangul copies none to the second table).
+pub(super) fn splits_like_hangul(table: &Table, row: u16) -> bool {
     let rows = u32::from(table.row_count);
     !table.cells.is_empty() && table.col_count > 0 && table.row_count <= 4096
         && table.cells.iter().all(|cell| {
             let end = u32::from(cell.row) + u32::from(cell.row_span);
-            cell.row_span > 0 && cell.col_span > 0 && end <= rows && !cell.is_header
+            cell.row_span > 0 && cell.col_span > 0 && end <= rows
                 && !(cell.row < row && end > u32::from(row))
         })
         && (0..table.row_count).all(|index| table.cells.iter().any(|cell| cell.row == index))
@@ -195,9 +236,11 @@ fn moved_as(table: &Table, source: &Table, from: u16, to: u16, height: u32, rear
 }
 
 /// The rows each page shows of the table at `address`, when every row is painted, each page going
-/// on from the row the page before ended with (or cut at its bottom).
+/// on from the row the page before ended with (or cut at its bottom). Title rows repeated on the
+/// pages after the first do not count.
 fn painted_rows(core: &DocumentCore, address: TableAddress) -> Option<Vec<PageRows>> {
-    let row_count = body_table(core, address)?.row_count;
+    let table = body_table(core, address)?;
+    let (row_count, titles) = (table.row_count, repeated_title_rows(table));
     let mut next = 0u16;
     let mut pages = Vec::new();
     for page in 0..core.page_count() {
@@ -207,6 +250,9 @@ fn painted_rows(core: &DocumentCore, address: TableAddress) -> Option<Vec<PageRo
         let mut spans = Vec::new();
         for fragment in fragments {
             cell_spans(fragment, &mut spans);
+        }
+        if !pages.is_empty() && next >= titles {
+            spans.retain(|span| span.0 >= titles);
         }
         let (Some(first), Some(last)) = (spans.iter().map(|span| span.0).min(), spans.iter().map(|span| span.1).max()) else { continue };
         if !(first == next || first + 1 == next) {
@@ -393,8 +439,9 @@ mod tests {
     /// the table back; the engine opens the first line's spacing (600) below the first table, so
     /// the second one starts 8 px lower and page 1 holds 19 of its rows. Hangul stored the second
     /// table as tall as its 20 rows on page 1 (25640); Jueony stores its 19 rows on page 1 (24358)
-    /// the same way (-zzi). Above row 56 Hangul kept 70510 and 6410; Jueony refuses that split
-    /// (the second table would read back 283 lower than it is shown).
+    /// the same way (-zzi). Above row 56 (12-17) Hangul stored the first table as tall as its 50
+    /// rows on page 1 (64100) and the second one 6410, its line at 6976 on page 2 (the first table's
+    /// five rows there and its outer margins); Jueony stores and places both alike, live and saved.
     #[test]
     fn a_table_over_two_pages_splits_into_the_next_paragraph_like_hanguls() {
         let hangul = open_document(include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-thirty-one.hwp")).unwrap();
@@ -404,6 +451,12 @@ mod tests {
         let hangul_pages = (rows(&hangul, front), rows(&hangul, rear));
         assert_eq!(hangul_pages, (vec![(0, 0, 29)], vec![(0, 0, 19), (1, 20, 29)]));
         let hangul_rects = hangul.layout(crate::PageRange(0..2)).unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
+        let late = open_document(include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-fifty-six.hwp")).unwrap();
+        let (late_front, late_rear) = (table_in(&late, 0), table_in(&late, 1));
+        assert_eq!((table(&late, late_front).common.height, table(&late, late_rear).common.height), (64_100, 6_410));
+        assert_eq!((rows(&late, late_front), rows(&late, late_rear)), (vec![(0, 0, 49), (1, 50, 54)], vec![(1, 0, 4)]));
+        assert_eq!(late.inner.core.document().sections[0].paragraphs[1].line_segs[0].vertical_pos, 6_976);
+        let late_rects = late.layout(crate::PageRange(0..2)).unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
         let joined = include_bytes!("../../../tests/fixtures/hangul-table-join-thirty-thirty.hwp");
         for opened in FORMATS {
             let bytes = open_document(joined).unwrap().encode(opened).unwrap();
@@ -412,7 +465,7 @@ mod tests {
                 // table starts 8 px lower than in Hangul and page 1 holds 19 of its rows, not 20.
                 // Like Hangul it stores the second table as tall as its part on page 1 (19 rows, 24358).
                 (30, (38_460, 24_358), (vec![(0, 0, 29)], vec![(0, 0, 18), (1, 19, 29)])),
-                (55, (70_510, 6_410), (vec![(0, 0, 49), (1, 50, 54)], vec![(1, 0, 4)])),
+                (55, (64_100, 6_410), (vec![(0, 0, 49), (1, 50, 54)], vec![(1, 0, 4)])),
             ] {
                 let label = format!("{opened:?} row {row}");
                 let mut document = open_document(&bytes).unwrap();
@@ -423,14 +476,6 @@ mod tests {
                 let undo = document.inner.checkpoint().unwrap();
                 assert_eq!(document.split_table_at_row(front, 0), Err(EditDocumentError::InvalidRange));
                 let split = document.split_table_at_row(front, row);
-                if row == 55 {
-                    // After a first table running over a page the engine lays the second table out 283 (its
-                    // top outer margin) higher than it reads it back, with or without an empty paragraph
-                    // between; Jueony refuses that split rather than save what it does not show.
-                    assert_eq!(split, Err(EditDocumentError::EditFailed), "{label}");
-                    assert_eq!(document.encode(opened).unwrap(), original, "{label}");
-                    continue;
-                }
                 let rear = split.unwrap_or_else(|error| panic!("{label}: {error:?}"));
                 assert_eq!(rear.anchor.paragraph, front.anchor.paragraph + 1, "{label}");
                 assert_eq!(paragraphs(&document), count + 1, "{label}");
@@ -447,6 +492,10 @@ mod tests {
                         let rects = document.layout(crate::PageRange(0..2)).unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
                         assert_eq!(rects[0][0], hangul_rects[0][0], "{label}");
                         assert!((rects[0][1].y - hangul_rects[0][1].y - 600.0 / 75.0).abs() < 0.5, "{label}: {rects:?} {hangul_rects:?}");
+                    } else {
+                        let rects = document.layout(crate::PageRange(0..2)).unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
+                        assert_eq!(rects, late_rects, "{label}");
+                        assert_eq!(document.inner.core.document().sections[0].paragraphs[1].line_segs[0].vertical_pos, 6_976, "{label}");
                     }
                 };
                 check(&label, &document);
@@ -459,10 +508,67 @@ mod tests {
         }
     }
 
+    /// Gives the cells of the first `rows` rows of the first table of `bytes` the title cell mark.
+    fn with_title_rows(bytes: &[u8], rows: u16, format: DocumentFormat) -> Vec<u8> {
+        let mut document = open_document(bytes).unwrap();
+        let address = table_in(&document, 0);
+        let Control::Table(made) = &mut document.inner.core.document_mut().sections[0].paragraphs[address.anchor.paragraph].controls[address.control] else { panic!() };
+        made.repeat_header = true;
+        for cell in made.cells.iter_mut().filter(|cell| cell.row < rows) {
+            cell.is_header = true;
+        }
+        // The HWP writer keeps the cell records an HWP file was read with; go through HWPX.
+        let hwpx = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        hwpx.encode(format).unwrap()
+    }
+
+    /// Hangul 2024 (12-17) split 8×2 tables with one and two title rows above row 6, and a 60×2
+    /// table with a title row above row 56: the title cells stay in the first table and the second
+    /// table gets none (it keeps 제목 줄 자동 반복); over two pages the first table repeats its
+    /// title row on page 2 and the second table's line is at 8258 (6976 and the title row's 1282).
+    /// Jueony splits alike and lays the 60-row split out as Hangul's file reads.
+    #[test]
+    fn title_rows_stay_in_the_first_table_like_hanguls() {
+        let hangul = open_document(include_bytes!("../../../tests/fixtures/hangul-table-split-title-rows-at-six.hwp")).unwrap();
+        let headers = |document: &Document, address| table(document, address).cells.iter().filter(|cell| cell.is_header).count();
+        assert_eq!((headers(&hangul, table_in(&hangul, 0)), headers(&hangul, table_in(&hangul, 1))), (4, 0));
+        let late = open_document(include_bytes!("../../../tests/fixtures/hangul-table-split-title-row-sixty-at-fifty-six.hwp")).unwrap();
+        let (late_front, late_rear) = (table_in(&late, 0), table_in(&late, 1));
+        assert_eq!((rows(&late, late_front), rows(&late, late_rear)), (vec![(0, 0, 49), (1, 50, 54)], vec![(1, 0, 4)]));
+        assert_eq!(late.inner.core.document().sections[0].paragraphs[1].line_segs[0].vertical_pos, 8_258);
+        let late_rects = late.layout(crate::PageRange(0..2)).unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
+        for format in FORMATS {
+            let mut seed = new_document(NewDocument::default()).unwrap();
+            seed.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 8, 2, PageLength(41_954)).unwrap();
+            let mut document = open_document(&with_title_rows(&seed.encode(format).unwrap(), 2, format)).unwrap();
+            let front = table_in(&document, 0);
+            assert_eq!(headers(&document, front), 4, "{format:?}");
+            let rear = document.split_table_at_row(front, 5).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            for (label, document) in [("live", &document), ("saved", &reopened)] {
+                assert_eq!((headers(document, front), headers(document, rear)), (4, 0), "{format:?} {label}");
+                assert!(table(document, rear).repeat_header, "{format:?} {label}");
+            }
+
+            let joined = open_document(include_bytes!("../../../tests/fixtures/hangul-table-join-thirty-thirty.hwp")).unwrap().encode(format).unwrap();
+            let mut document = open_document(&with_title_rows(&joined, 1, format)).unwrap();
+            let front = table_in(&document, 0);
+            let rear = document.split_table_at_row(front, 55).unwrap_or_else(|error| panic!("{format:?} 60 rows: {error:?}"));
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            for (label, document) in [("live", &document), ("saved", &reopened)] {
+                assert_eq!((rows(document, front), rows(document, rear)), (vec![(0, 0, 49), (1, 50, 54)], vec![(1, 0, 4)]), "{format:?} {label}");
+                assert_eq!(document.layout(crate::PageRange(0..2)).unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>(),
+                    late_rects, "{format:?} {label}");
+                assert_eq!(document.inner.core.document().sections[0].paragraphs[1].line_segs[0].vertical_pos, 8_258, "{format:?} {label}");
+            }
+        }
+    }
+
     /// Hangul 2024 (12-17) split tables with cells merged across (a row of a horizontal merge, a
     /// vertical merge above the row), with cells of several paragraphs and with tables in cells:
     /// the cells go to the tables they belong to unchanged and the caret row starts the second
-    /// table. A cell merged down across the row is refused (the engine's rule; not measured).
+    /// table. A cell merged down across the row is refused, as Hangul refuses it ("이 자리에서는 표를
+    /// 나눌 수 없습니다", 12-17).
     #[test]
     fn merged_cells_paragraphs_and_nested_tables_go_with_their_rows() {
         let mut seed = new_document(NewDocument::default()).unwrap();

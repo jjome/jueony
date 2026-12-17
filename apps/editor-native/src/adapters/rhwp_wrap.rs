@@ -1981,6 +1981,13 @@ impl DocumentEngine for RhwpWrap {
         document.split_table_at_row(engine_table(table), row).map(app_table).map_err(edit_error)
     }
 
+    fn split_nested_table_at_row(
+        &self, document: &mut Document, holder: CellParagraph, control: usize, row: u16,
+    ) -> Result<CellParagraph, DocumentError> {
+        let address = rhwp_wrap::NestedTableAddress { parent: engine_cell(holder), control };
+        document.split_nested_table_at_row(address, row).map(|address| app_cell(address.parent)).map_err(edit_error)
+    }
+
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
         table_row_dimensions(document.insert_table_row(engine_table(table), row))
     }

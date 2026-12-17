@@ -95,7 +95,8 @@ impl WindowState {
             match preview.split_manually_selected_table_at_row(target) {
                 Ok(()) => (),
                 Err(DocumentError::StaleVersion) => preview.show_notice("표를 선택했을 때의 대상이 변경되었습니다."),
-                Err(_) => preview.show_notice("선택한 표는 이 위치에서 나눌 수 없습니다."),
+                // Hangul 2024's notice for a row a cell merged down crosses (12-17).
+                Err(_) => preview.show_notice("이 자리에서는 표를 나눌 수 없습니다."),
             }
         });
     }

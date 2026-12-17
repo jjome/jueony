@@ -3053,6 +3053,15 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.split_table_at_row(document, table, row))
     }
 
+    pub(crate) fn split_nested_table_at_row(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, holder: CellParagraph, control: usize, row: u16,
+    ) -> Result<(DocumentVersion, CellParagraph), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.split_nested_table_at_row(document, holder, control, row))
+    }
+
     pub(crate) fn insert_table_row(
         &self,
         document: &mut EngineDocument<E>,

@@ -3021,6 +3021,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.split_table_at_row(version, table, row)
     }
 
+    /// 표 나누기 of the table that is control `control` of cell paragraph `holder`, as one history
+    /// entry. Returns the new version and the cell paragraph whose only control is the new table.
+    pub fn split_nested_table_at_row(
+        &mut self, version: DocumentVersion, holder: crate::CellParagraph, control: usize, row: u16,
+    ) -> Result<(DocumentVersion, crate::CellParagraph), DocumentError> {
+        self.host.split_nested_table_at_row(version, holder, control, row)
+    }
+
     pub fn insert_table_row(
         &mut self,
         version: DocumentVersion,

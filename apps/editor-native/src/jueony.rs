@@ -2613,6 +2613,23 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.add_body_note(version, at, kind)
     }
 
+    /// 각주 (Ctrl+N,N) at a table cell caret, a merged cell's included, as Hangul 2024 puts one
+    /// there (12-17), as one undo step.
+    pub fn add_cell_footnote(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {
+        self.host.add_cell_footnote(version, at)
+    }
+
+    /// Takes away the 각주/미주 whose mark stands right after a table cell caret (Delete in front
+    /// of it), as one undo step; the text stays.
+    pub fn delete_cell_note(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_cell_note(version, at)
+    }
+
+    /// The 각주/미주 marks of a table cell paragraph: the caret byte in front of each and its kind.
+    pub fn cell_notes(&self, version: DocumentVersion, paragraph: crate::CellParagraph) -> Result<Vec<(usize, BodyNoteKind)>, DocumentError> {
+        self.host.cell_notes(version, paragraph)
+    }
+
     /// Navigate between body-owned notes of the same kind without changing the document version.
     pub fn adjacent_body_note(
         &self, version: DocumentVersion, from: crate::note_editing::BodyNoteAddress, forward: bool,

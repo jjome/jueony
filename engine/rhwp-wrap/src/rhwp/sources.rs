@@ -180,7 +180,7 @@ pub(super) fn supports_cell_paragraph_source(paragraph: &Paragraph) -> bool {
 
 /// A cell paragraph that is plain apart from 덧말: the caret and typing work around them.
 pub(super) fn supports_ruby_cell_paragraph(paragraph: &Paragraph) -> bool {
-    super::only_rubies(paragraph) && !has_unmapped_annotations(paragraph)
+    super::only_inline_marks(paragraph) && !has_unmapped_annotations(paragraph)
         && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t' && ch != '\n')
 }
 

@@ -52,12 +52,15 @@ fn plain_cell(core: &DocumentCore, target: CellParagraph) -> Result<PlainCell, E
     if target.paragraph >= cell.paragraphs.len() {
         return Err(missing);
     }
+    // A 각주/미주 mark takes the caret and typing (12-17) but not yet Enter or a block over
+    // paragraphs: the core's split does not keep it where the checks below expect.
+    let note_mark = |paragraph: &Paragraph| paragraph.controls.iter().any(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_)));
     let text_paragraph = |paragraph: &Paragraph| {
         supports_cell_paragraph_source(paragraph)
             || (supports_ruby_cell_paragraph(paragraph) && paragraph.field_ranges.is_empty())
             || cell_fields::is_field_paragraph(paragraph)
     };
-    if !cell.paragraphs.iter().all(text_paragraph) {
+    if !cell.paragraphs.iter().all(text_paragraph) || cell.paragraphs.iter().any(note_mark) {
         return Err(unsupported);
     }
     Ok(PlainCell {

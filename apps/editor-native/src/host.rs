@@ -2335,6 +2335,20 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.add_body_note(document, version, at, kind)
     }
 
+    pub(crate) fn add_cell_footnote(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_cell_footnote(document, version, at)
+    }
+
+    pub(crate) fn delete_cell_note(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_cell_note(document, version, at)
+    }
+
+    pub(crate) fn cell_notes(&self, version: DocumentVersion, paragraph: crate::CellParagraph) -> Result<Vec<(usize, BodyNoteKind)>, DocumentError> {
+        Ok(self.editing.cell_notes(self.current_document(version)?, paragraph))
+    }
+
     pub(crate) fn adjacent_body_note(
         &self, version: DocumentVersion, from: BodyNoteAddress, forward: bool,
     ) -> Result<Option<BodyNoteAddress>, DocumentError> {

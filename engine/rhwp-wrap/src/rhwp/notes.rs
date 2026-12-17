@@ -598,7 +598,9 @@ impl EngineDocument {
             return Err(unsupported);
         }
         let listed = table.cells.get(cell_index).ok_or(unsupported)?;
-        let (index, cell) = super::unmerged_cell(table, listed.row, listed.col).map_err(|_| unsupported)?;
+        // A merged cell, named by its first row and column, holds footnotes as any cell (Hangul
+        // 2024 puts them there, 12-17).
+        let (index, cell) = super::caret_cell(table, listed.row, listed.col).map_err(|_| unsupported)?;
         if index != cell_index || cell.cell_protect() {
             return Err(unsupported);
         }

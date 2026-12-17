@@ -142,6 +142,7 @@ mod modify_target;
 mod modify_data;
 mod hidden_comment;
 mod story_hidden_comment;
+mod cell_notes;
 mod char_overlap;
 mod char_overlap_story;
 
@@ -2157,6 +2158,15 @@ fn only_rubies(paragraph: &Paragraph) -> bool {
         && paragraph.controls.iter().all(|control| matches!(control, Control::Ruby(_) | Control::CharOverlap(_) | Control::HiddenComment(_)))
 }
 
+/// [`only_rubies`], also taking 각주/미주 marks: Hangul 2024 puts a footnote in a cell or merged
+/// cell and types and moves the caret around its mark there as in the body (12-17). The caret,
+/// typing and the cell's paragraphs take them; other cell edits keep refusing them.
+fn only_inline_marks(paragraph: &Paragraph) -> bool {
+    !paragraph.controls.is_empty()
+        && paragraph.controls.iter().all(|control| matches!(control,
+            Control::Ruby(_) | Control::CharOverlap(_) | Control::HiddenComment(_) | Control::Footnote(_) | Control::Endnote(_)))
+}
+
 /// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell
 /// that already had text. Its text, the field's value included, is read and typed in as Hangul
 /// does: text typed at the value's start goes into the field.
@@ -2182,7 +2192,7 @@ fn resolve_typing_cell_paragraph(
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
     // A paragraph whose only controls are fields (a 상호 참조 put in a cell, 12-17) is typed
     // around them too (`cell_fields`).
-    if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) && !only_rubies(paragraph)
+    if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) && !only_inline_marks(paragraph)
         && cell_fields::field_spans(paragraph).is_none()
     {
         return Err(EditDocumentError::UnsupportedContent);
@@ -2572,10 +2582,16 @@ fn collect_table_cells(
         let RenderNodeType::TableCell(cell) = &child.node_type else {
             continue;
         };
-        if !child.visible || child.editor_only || cell.page_fragment {
+        let merged = cell.row_span != 1 || cell.col_span != 1;
+        // The part of a merged cell a page cuts off is drawn on each page it reaches, and Hangul
+        // 2024 puts the caret in the part on the later page too (12-17: a cell merged over rows
+        // 31-51 of a 60-row table with 40 paragraphs shows 줄0-줄15 on page 1 and 줄16-줄39 on
+        // page 2, and the caret moves on into them): each part is a region of that page, the
+        // caret query naming the page its text is on.
+        if !child.visible || child.editor_only || (cell.page_fragment && !merged) {
             continue;
         }
-        if cell.row_span != 1 || cell.col_span != 1 {
+        if merged {
             let Some(index) = model.cell_index_at(cell.row, cell.col) else { continue };
             let Some(source) = model.cells.get(index) else { continue };
             if source.cell_protect() || (source.row, source.col) != (cell.row, cell.col)

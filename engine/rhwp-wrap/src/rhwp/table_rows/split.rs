@@ -254,6 +254,11 @@ fn painted_rows(core: &DocumentCore, address: TableAddress) -> Option<Vec<PageRo
         if !pages.is_empty() && next >= titles {
             spans.retain(|span| span.0 >= titles);
         }
+        // A cell merged down over the page's cut shows on both pages: the cells of one row tell
+        // where the page starts and ends (Hangul 2024 cuts such a table as without the merge, 12-17).
+        if spans.iter().any(|span| span.0 == span.1) {
+            spans.retain(|span| span.0 == span.1);
+        }
         let (Some(first), Some(last)) = (spans.iter().map(|span| span.0).min(), spans.iter().map(|span| span.1).max()) else { continue };
         if !(first == next || first + 1 == next) {
             return None;

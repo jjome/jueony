@@ -510,7 +510,9 @@ fn resolve_leaf_model_with<'a>(
             return Err(unsupported);
         }
         let Some(Control::Table(table)) = host.controls.get(control) else { return Err(missing) };
-        let (index, cell) = unmerged_cell(table, row, column)?;
+        // Typing and its 글자 겹치기 and fields reach a merged cell too, named by its first row and
+        // column, as in Hangul 2024 (12-17).
+        let (index, cell) = if overlaps || fields { caret_cell(table, row, column)? } else { unmerged_cell(table, row, column)? };
         if table.common.locked || !sources::supports_cell_source(cell) {
             return Err(unsupported);
         }

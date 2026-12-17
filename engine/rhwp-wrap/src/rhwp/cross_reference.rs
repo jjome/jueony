@@ -916,7 +916,7 @@ impl EngineDocument {
         let (section, parent, owner, cell, index, text_box) = match story {
             StoryParagraph::Cell(at) => {
                 let table = super::body_table(&self.core, at.table).ok_or(ParagraphNotFound)?;
-                let (cell, _) = super::unmerged_cell(table, at.row, at.column)?;
+                let (cell, _) = super::caret_cell(table, at.row, at.column)?;
                 (at.table.anchor.section, at.table.anchor.paragraph, at.table.control, cell, at.paragraph, false)
             }
             StoryParagraph::TextBox { owner, paragraph } => {

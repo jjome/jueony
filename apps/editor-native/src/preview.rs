@@ -62,6 +62,9 @@ mod template_document_test;
 #[path = "preview/ruby_insert_test.rs"]
 mod ruby_insert_test;
 #[cfg(test)]
+#[path = "preview/merged_cell_caret_test.rs"]
+mod merged_cell_caret_test;
+#[cfg(test)]
 #[path = "preview/note_shape_test.rs"]
 mod note_shape_test;
 #[cfg(test)]
@@ -4627,7 +4630,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     fn cell_hit(&self, x: f64, y: f64) -> Option<CellTextPosition> {
         let page = self.page.as_ref()?;
-        page.table_cell_at(x, y)?;
+        // A merged cell takes the caret as any cell (Hangul 2024, 12-17); one holding what the
+        // caret cannot stand in is still chosen as a whole.
+        page.table_cell_at(x, y).or_else(|| page.merged_cell_at(x, y))?;
         self.editor.hit_test_cell(self.version, page.index, x, y).ok().flatten()
     }
 
@@ -4817,8 +4822,24 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub(crate) fn cell_view_active(&self) -> bool { self.active_cell_view().is_some() }
 
+    /// The merged cell chosen as a whole (one whose content the caret cannot stand in, or one
+    /// just merged), or the merged cell the cell caret is in: Hangul 2024 gives a merged cell
+    /// the caret as any cell (12-17), and its cell commands work on it there.
     pub(crate) fn selected_merged_cell(&self) -> Option<CellParagraph> {
+        self.chosen_merged_cell().or_else(|| self.caret_merged_cell())
+    }
+
+    /// The merged cell chosen as a whole, with no caret in it.
+    pub(crate) fn chosen_merged_cell(&self) -> Option<CellParagraph> {
         self.merged_cell.filter(|(version, _)| *version == self.version).map(|(_, cell)| cell)
+    }
+
+    /// The merged cell (named by its first row and column) the cell caret stands in.
+    pub(crate) fn caret_merged_cell(&self) -> Option<CellParagraph> {
+        let at = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none())?.caret.paragraph;
+        self.page()?.merged_cells.iter()
+            .any(|region| region.table == at.table && (region.row, region.column) == (at.row, at.column))
+            .then_some(CellParagraph { paragraph: 0, ..at })
     }
 
     pub(crate) fn cell_view_overlay(&self) -> (Option<BodyCaretRect>, &[jueony_editor_native::PageRect]) {
@@ -5314,6 +5335,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     fn table_span_request(&self, split: bool) -> Option<(TableAddress, TableSpanEdit)> {
         if split {
+            // 셀 나누기 with the caret in a merged cell splits it (12-17).
+            if let Some(cell) = self.caret_merged_cell() {
+                return Some((cell.table, TableSpanEdit::Split { cell: (cell.row, cell.column) }));
+            }
             let (version, cell) = self.merged_cell?;
             let visible = self.page.as_ref()?.merged_cells.iter().any(|region| {
                 region.table == cell.table && (region.row, region.column) == (cell.row, cell.column)
@@ -5563,7 +5588,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let Some(source) = self.cell_focus.map(|cell| cell.caret.paragraph) else { return };
         let Some(page) = self.page.as_ref() else { return };
         let current = (source.row, source.column);
-        let same_table = page.table_cells.iter().filter(|cell| cell.table == source.table);
+        let same_table = page.table_cells.iter().chain(&page.merged_cells).filter(|cell| cell.table == source.table);
         let candidate = if backwards {
             same_table.filter(|cell| (cell.row, cell.column) < current).max_by_key(|cell| (cell.row, cell.column))
         } else {

@@ -5152,8 +5152,9 @@ impl Document {
     pub fn cell_paragraph_text_at(
         &self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16, paragraph: usize,
     ) -> Result<&str, ReadDocumentError> {
+        // A merged cell takes the caret as any cell, named by its first row and column (Hangul
+        // 2024, 12-17).
         self.inner.view_cell(root, owners, row, column)
-            .filter(|cell| cell.row_span == 1 && cell.col_span == 1)
             .and_then(|cell| cell.paragraphs.get(paragraph))
             // A paragraph with 글자 겹치기 only takes the caret too; its text is what is typed
             // around them.

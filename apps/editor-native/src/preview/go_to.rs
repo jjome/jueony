@@ -203,7 +203,8 @@ impl Preview {
 
     pub(crate) fn move_vertical_through_table(&mut self, down: bool) -> Option<BodyCaretRect> {
         let page = self.page.as_ref()?.clone();
-        let regions = &page.table_cells;
+        // A merged cell is a cell of the table for ↑/↓ too (12-17).
+        let regions: Vec<_> = page.table_cells.iter().chain(&page.merged_cells).cloned().collect();
         let enter = |preview: &mut Self, region: &jueony_editor_native::TableCellRegion, x: f64| -> Option<BodyCaretRect> {
             let bounds = region.bounds;
             let x = x.clamp(bounds.x + 1.0, bounds.x + bounds.width - 1.0);
@@ -543,7 +544,7 @@ impl Preview {
     /// a cell view or a merged cell. Gives the cell's own 계산식, if it has one, which 고치기 opens.
     pub(crate) fn caret_cell_formula(&self) -> Option<Option<jueony_editor_native::CellFormula>> {
         // A selected merged cell takes one too, as in Hangul 2024 (12-16).
-        if self.selected_merged_cell().is_some() {
+        if self.chosen_merged_cell().is_some() {
             return self.merged_cell_formula_target().map(|(_, found)| found);
         }
         let cell = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none())?;
@@ -553,7 +554,7 @@ impl Preview {
     /// Where 계산식 works in the selected merged cell: the paragraph holding its 계산식 (with it),
     /// or else the end of its last paragraph, where a new one goes.
     fn merged_cell_formula_target(&self) -> Option<(CellTextPosition, Option<jueony_editor_native::CellFormula>)> {
-        let first = self.selected_merged_cell()?;
+        let first = self.chosen_merged_cell()?;
         let mut last = None;
         for paragraph in 0.. {
             let at = CellParagraph { paragraph, ..first };
@@ -570,7 +571,7 @@ impl Preview {
     /// 계산식's 설정: the caret cell's own 계산식 takes `formula` and the stored `format`, or a new one
     /// goes in at the caret, keeping the cell's text, as one edit. The caret stays where it was.
     pub(crate) fn set_caret_cell_formula(&mut self, formula: &str, format: &str) -> Result<(), DocumentError> {
-        if let Some(first) = self.selected_merged_cell() {
+        if let Some(first) = self.chosen_merged_cell() {
             let (at, _) = self.merged_cell_formula_target().ok_or(DocumentError::Unsupported)?;
             let version = self.editor.set_cell_formula(self.version, at, formula, format)?;
             self.cancel_pending_input();

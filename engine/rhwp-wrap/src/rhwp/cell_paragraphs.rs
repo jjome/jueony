@@ -45,7 +45,7 @@ fn plain_cell(core: &DocumentCore, target: CellParagraph) -> Result<PlainCell, E
     if !supports_table_sources(host) || table.common.locked {
         return Err(unsupported);
     }
-    let (index, cell) = unmerged_cell(table, target.row, target.column)?;
+    let (index, cell) = super::caret_cell(table, target.row, target.column)?;
     if !supports_cell_source(cell) {
         return Err(unsupported);
     }

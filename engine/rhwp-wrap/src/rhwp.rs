@@ -2118,6 +2118,23 @@ fn unmerged_cell(
     Ok((index, cell))
 }
 
+/// The cell the caret types in at `row`, `column`: an unmerged cell, or a merged cell named by
+/// its first row and column (Hangul 2024 gives a merged cell the caret as any cell, 12-17). A
+/// place a merged cell covers but does not start at is not a cell of its own.
+fn caret_cell(table: &Table, row: u16, column: u16) -> Result<(usize, &Cell), EditDocumentError> {
+    match unmerged_cell(table, row, column) {
+        Err(EditDocumentError::UnsupportedContent) => {
+            let index = table.cell_index_at(row, column).ok_or(EditDocumentError::ParagraphNotFound)?;
+            let cell = table.cells.get(index).ok_or(EditDocumentError::ParagraphNotFound)?;
+            if cell.row != row || cell.col != column {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            Ok((index, cell))
+        }
+        result => result,
+    }
+}
+
 fn resolve_cell_paragraph(
     core: &DocumentCore,
     target: CellParagraph,
@@ -2161,7 +2178,7 @@ fn resolve_typing_cell_paragraph(
 ) -> Result<ResolvedCellParagraph<'_>, EditDocumentError> {
     let missing = EditDocumentError::ParagraphNotFound;
     let table = body_table(core, target.table).ok_or(missing)?;
-    let (index, cell) = unmerged_cell(table, target.row, target.column)?;
+    let (index, cell) = caret_cell(table, target.row, target.column)?;
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
     // A paragraph whose only controls are fields (a 상호 참조 put in a cell, 12-17) is typed
     // around them too (`cell_fields`).
@@ -3104,7 +3121,7 @@ mod tests {
     }
 
     #[test]
-    fn merged_and_protected_cells_refuse_changes_to_both_formats() {
+    fn covered_and_protected_cells_refuse_changes_to_both_formats() {
         let mut document = EngineDocument::create(NewDocument::default()).unwrap();
         let target = sample_cell(&mut document);
         let control = target.table.control;
@@ -3117,13 +3134,19 @@ mod tests {
         let original = formats.map(|format| document.encode(format).unwrap());
         assert_eq!(document.cell_paragraph_text(covered), Err(ReadDocumentError::ParagraphNotFound));
         assert_eq!(document.cell_paragraph_text(protected).unwrap(), "");
-        for paragraph in [target, covered, protected] {
+        // The merged cell itself takes typing since 12-17, as in Hangul 2024, named by its first
+        // row and column; the place it covers and the protected cell do not.
+        for paragraph in [covered, protected] {
             assert_eq!(
                 document.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, "X"),
                 Err(EditDocumentError::UnsupportedContent)
             );
         }
         assert_eq!(formats.map(|format| document.encode(format).unwrap()), original);
+        let mut typed = EngineDocument::open(&original[1]).unwrap();
+        let merged = CellParagraph { table: typed.tables_in_paragraph(FIRST).unwrap()[0], ..target };
+        assert!(typed.replace_cell_text(CellTextRange { paragraph: merged, bytes: 0..0 }, "X").is_ok());
+        assert!(typed.cell_paragraph_text(merged).unwrap().starts_with('X'));
         for bytes in original {
             let reopened = EngineDocument::open(&bytes).unwrap();
             let page = &reopened.layout(PageRange(0..1)).unwrap().pages[0];

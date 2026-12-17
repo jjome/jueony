@@ -227,7 +227,7 @@ fn n007_a036_hwp_no_trailing_body_strict_preflight() {
     let saved_layout = reopened.page_layout(saved, 0..1).unwrap();
     assert_eq!(merged_text(page), "병합🙂");
     assert_eq!(merged_text(&saved_layout.pages[0]), "병합🙂");
-    assert_eq!(reopened.cell_paragraph(saved, cell(0, 0)), Err(DocumentError::InvalidRange));
+    assert_eq!(reopened.cell_paragraph(saved, cell(0, 0)), Ok("병합🙂"), "a merged cell is read as any cell since 12-17");
     for (address, text) in [(cell(0, 1), ""), (cell(1, 1), ""),
         (cell(0, 2), "위"), (cell(1, 2), "아래")] {
         assert_eq!(reopened.cell_paragraph(saved, address), Ok(text));

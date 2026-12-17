@@ -69,6 +69,14 @@ impl SimpleCellTextTarget {
         if original.chars().count() > 4000 || !plain_cell_text(&original) {
             return Err(AgentEditError::ProtectedRange);
         }
+        // A merged cell takes the caret since 12-17, but its text goes through the merged
+        // primary review, not this plain-cell one.
+        let layout = editor.page_layout(version, page..page + 1).map_err(document_error)?;
+        if layout.pages.iter().any(|shown| shown.merged_cells.iter().any(|region| {
+            region.table == cell.table && (region.row, region.column) == (cell.row, cell.column)
+        })) {
+            return Err(AgentEditError::ProtectedRange);
+        }
         for byte in [range.bytes.start, range.bytes.end] {
             let caret = CellTextPosition { paragraph: cell, byte };
             if editor.cell_caret_rect(version, caret).map_err(document_error)?.page_index != page {

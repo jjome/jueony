@@ -21,7 +21,7 @@ impl EngineDocument {
         ).map_err(|_| unavailable)?;
         let caret = parse_cell_caret(&encoded).ok_or(unavailable)?;
         let page = self.cell_geometry_page(caret.page_index).map_err(|_| unavailable)?;
-        let matching = page.table_cells.iter().filter(|region| {
+        let matching = page.table_cells.iter().chain(&page.merged_cells).filter(|region| {
             region.table == address.table && region.row == address.row && region.column == address.column
                 && caret_in_region(caret, region.bounds)
         }).count();
@@ -39,7 +39,7 @@ impl EngineDocument {
             return Err(CellGeometryError::InvalidPoint);
         }
         let page = self.cell_geometry_page(page_index)?;
-        let mut regions = page.table_cells.iter().filter(|region| contains_point(region.bounds, x, y));
+        let mut regions = page.table_cells.iter().chain(&page.merged_cells).filter(|region| contains_point(region.bounds, x, y));
         let Some(region) = regions.next() else { return Ok(None) };
         if regions.next().is_some() {
             return Ok(None);
@@ -209,7 +209,7 @@ mod tests {
     use crate::{new_document, open_document, DocumentFormat, NewDocument, PageRange};
 
     #[test]
-    fn merged_and_protected_cells_do_not_expose_text_geometry() {
+    fn merged_cells_take_the_caret_and_protected_cells_expose_no_geometry() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         document.inner.core.create_table_native(0, 0, 0, 3, 3).unwrap();
@@ -232,7 +232,15 @@ mod tests {
                 let two = CellParagraph { table, row: 1, column: 1, paragraph };
                 assert!(opened.cell_caret_rect(CellTextPosition { paragraph: two, byte: 0 }).is_ok(), "{format:?}");
             }
-            for (row, column) in [(0, 0), (0, 1), (0, 2)] {
+            // The merged cell takes the caret as any cell since 12-17 (Hangul 2024), named by its
+            // first row and column; the place it covers is no cell of its own.
+            let merged = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            let caret = opened.cell_caret_rect(CellTextPosition { paragraph: merged, byte: 0 }).unwrap();
+            let region = page.merged_cells.iter().find(|region| region_address(region) == merged).unwrap().bounds;
+            assert!(caret_in_region(caret, region), "{format:?}");
+            assert_eq!(opened.hit_test_cell(0, region.x + region.width / 2.0, region.y + region.height / 2.0),
+                Ok(Some(CellTextPosition { paragraph: merged, byte: 0 })), "{format:?}");
+            for (row, column) in [(0, 1), (0, 2)] {
                 let paragraph = CellParagraph { table, row, column, paragraph: 0 };
                 assert_eq!(opened.cell_caret_rect(CellTextPosition { paragraph, byte: 0 }),
                     Err(CellGeometryError::UnsupportedContent));
@@ -246,6 +254,142 @@ mod tests {
                     bounds.y + bounds.height / 2.0), Ok(None));
             }
             assert_eq!(opened.encode(format).unwrap(), before);
+        }
+    }
+
+    fn merged_table(end: (u16, u16)) -> (crate::Document, CellParagraph) {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let table = document.insert_table_with_width(crate::TextPosition { paragraph: body, byte: 0 }, 2, 3, crate::PageLength(41954))
+            .unwrap().table;
+        document.merge_table_cells(table, (0, 0), end).unwrap();
+        (document, CellParagraph { table, row: 0, column: 0, paragraph: 0 })
+    }
+
+    /// Hangul 2024 (12-17): a merged cell, over columns or over rows, takes the caret, typing,
+    /// 글자 겹치기, 덧말 and fields as any cell: the caret is drawn on each side of a control and
+    /// a click inside the cell lands on its text.
+    #[test]
+    fn a_merged_cell_takes_the_caret_around_its_controls() {
+        use crate::{CellTextRange, StoryParagraph};
+        for (end, label) in [((0, 1), "columns"), ((1, 0), "rows")] {
+            let (mut document, cell) = merged_table(end);
+            let at = |byte| CellTextPosition { paragraph: cell, byte };
+            let typed = document.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "앞뒤").unwrap();
+            assert_eq!(typed.caret, at("앞뒤".len()), "{label}");
+            assert!(document.cell_paragraph_text(CellParagraph { row: end.0, column: end.1, ..cell }).is_err(), "{label}");
+            // 글자 겹치기 after 앞: the caret has two places at it, typing goes after it there.
+            let ka = "앞".len();
+            let story = StoryParagraph::Cell(cell);
+            assert_eq!(document.insert_story_char_overlap(story, ka..ka, "12", 1, -3, false), Ok(ka), "{label}");
+            assert_eq!(document.cell_paragraph_text(cell), Ok("앞뒤"), "{label}");
+            let drawn = document.cell_caret_rect(at(ka)).unwrap();
+            let (before, after) = document.char_overlap_caret_sides(drawn).unwrap_or_else(|| panic!("{label}"));
+            assert!(after.x > before.x + 5.0, "{label}: {before:?} {after:?}");
+            let region = document.layout(PageRange(0..1)).unwrap().pages[0].merged_cells[0].bounds;
+            assert!(caret_in_region(before, region) && caret_in_region(after, region), "{label}");
+            // A click on the overlap's right half lands after it.
+            let hit = document.hit_test_cell(0, after.x - 1.0, after.y + after.height / 2.0).unwrap();
+            assert_eq!(hit, Some(at(ka)), "{label}");
+            assert_eq!(document.replace_cell_text(CellTextRange { paragraph: cell, bytes: ka..ka }, "X").unwrap().caret, at(ka + 1), "{label}");
+            assert_eq!(document.type_before_story_char_overlap(story, ka, "Y"), Ok(ka + 1), "{label}");
+            assert_eq!(document.cell_paragraph_text(cell), Ok("앞YX뒤"), "{label}");
+            assert_eq!(document.story_char_overlaps(story).iter().map(|(byte, _)| *byte).collect::<Vec<_>>(), [ka + 1], "{label}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let opened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(opened.cell_paragraph_text(cell), Ok("앞YX뒤"), "{label} {format:?}");
+                assert!(opened.cell_caret_rect(at(ka + 1)).is_ok(), "{label} {format:?}");
+            }
+            // A 덧말 between 앞 and 뒤 of another merged cell: two caret sides too.
+            let (mut document, cell) = merged_table(end);
+            document.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "앞뒤").unwrap();
+            let after_ruby = document.insert_cell_ruby(CellTextRange { paragraph: cell, bytes: ka..ka }, "漢字", "한자", false, 0).unwrap();
+            assert_eq!(after_ruby, at(ka), "{label}");
+            let (before, after) = document.cell_ruby_caret_sides(after_ruby).unwrap_or_else(|| panic!("{label}"));
+            assert!(after.x > before.x + 5.0, "{label}: {before:?} {after:?}");
+            assert_eq!(document.type_before_cell_ruby(at(ka), "Q"), Ok(at(ka + 1)), "{label}");
+            assert_eq!(document.cell_paragraph_text(cell), Ok("앞Q뒤"), "{label}");
+            assert_eq!(document.cell_rubies(cell).iter().map(|ruby| ruby.at).collect::<Vec<_>>(), [at(ka + 1)], "{label}");
+        }
+    }
+
+    /// A field in a merged cell (12-17): typing goes around a 상호 참조, never into it, and
+    /// BackSpace behind it takes it whole.
+    #[test]
+    fn a_merged_cell_takes_typing_around_a_field() {
+        use crate::{CellTextRange, StoryParagraph};
+        let (mut document, cell) = merged_table((1, 1));
+        let at = |byte| CellTextPosition { paragraph: cell, byte };
+        document.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "가나").unwrap();
+        let ka = "가".len();
+        let target = document.cross_reference_targets().into_iter().find(|item| item.kind == 0).expect("the table").target;
+        assert_eq!(document.insert_story_cross_reference(StoryParagraph::Cell(cell), ka, 0, 1, &target, "12", false), Ok(ka + 2));
+        assert_eq!(document.cell_paragraph_text(cell), Ok("가12나"));
+        assert_eq!(document.cell_fields(cell).unwrap().len(), 1);
+        for byte in [0, ka, ka + 2, ka + 2 + ka] {
+            assert!(document.cell_caret_rect(at(byte)).is_ok(), "{byte}");
+        }
+        assert_eq!(document.replace_cell_text(CellTextRange { paragraph: cell, bytes: ka + 2..ka + 2 }, "Y").unwrap().caret, at(ka + 3));
+        assert!(document.replace_cell_text(CellTextRange { paragraph: cell, bytes: ka + 1..ka + 1 }, "Z").is_err());
+        assert_eq!(document.delete_cell_field(at(ka + 2), true), Ok(at(ka)));
+        assert_eq!(document.cell_paragraph_text(cell), Ok("가Y나"));
+    }
+
+    /// A merged cell of a table split over pages takes the caret on the page where it is drawn.
+    #[test]
+    fn a_merged_cell_on_a_later_page_of_a_split_table_takes_the_caret() {
+        use crate::CellTextRange;
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let table = document.insert_table_with_width(crate::TextPosition { paragraph: body, byte: 0 }, 60, 2, crate::PageLength(41954))
+            .unwrap().table;
+        document.inner.core.merge_table_cells_native(0, 0, table.control, 55, 0, 56, 1).unwrap();
+        let cell = CellParagraph { table, row: 55, column: 0, paragraph: 0 };
+        document.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "합친칸").unwrap();
+        let caret = document.cell_caret_rect(CellTextPosition { paragraph: cell, byte: "합".len() }).unwrap();
+        assert!(caret.page_index > 0, "{caret:?}");
+        let page = caret.page_index;
+        let layout = document.layout(PageRange(page..page + 1)).unwrap();
+        let region = layout.pages[0].merged_cells.iter().find(|region| region_address(region) == cell).expect("drawn there").bounds;
+        assert!(caret_in_region(caret, region));
+        let hit = document.hit_test_cell(page, region.x + region.width - 2.0, caret.y + caret.height / 2.0).unwrap();
+        assert_eq!(hit, Some(CellTextPosition { paragraph: cell, byte: "합친칸".len() }));
+    }
+
+    /// A merged cell of a table inside a table cell takes typing, 글자 겹치기 and the view's
+    /// caret as any nested cell (12-17).
+    #[test]
+    fn a_merged_cell_of_a_nested_table_takes_the_caret_and_typing() {
+        use crate::{CellPathStep, CellViewPosition, NestedCellAddress, NestedTableOwner};
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let table = document.insert_table_with_width(crate::TextPosition { paragraph: body, byte: 0 }, 1, 2, crate::PageLength(41954))
+            .unwrap().table;
+        let first = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let nested = document.insert_table_in_cell(CellTextPosition { paragraph: first, byte: 0 }, 2, 3).unwrap();
+        document.merge_nested_table_cells(nested, 0, 0, 1).unwrap();
+        let outer = nested.parent;
+        let address = NestedCellAddress { anchor: table.anchor, path: vec![
+            CellPathStep { control: table.control, row: outer.row, column: outer.column, paragraph: outer.paragraph },
+            CellPathStep { control: nested.control, row: 0, column: 0, paragraph: 0 },
+        ] };
+        assert_eq!(document.nested_cell_text(&address), Ok(""));
+        assert_eq!(document.type_nested_cell_text(&address, 0..0, "앞뒤"), Ok("앞뒤".len()));
+        let ka = "앞".len();
+        assert_eq!(document.insert_nested_cell_char_overlap(&address, ka..ka, "12", 1, -3, false), Ok(ka));
+        assert_eq!(document.type_nested_cell_text(&address, ka..ka, "x"), Ok(ka + 1));
+        assert_eq!(document.nested_cell_text(&address), Ok("앞x뒤"));
+        assert_eq!(document.nested_cell_char_overlaps(&address).len(), 1);
+        let owners = vec![NestedTableOwner { row: outer.row, column: outer.column, paragraph: outer.paragraph, control: nested.control }];
+        assert_eq!(document.cell_paragraph_text_at(table, &owners, 0, 0, 0), Ok("앞x뒤"));
+        assert!(document.cell_paragraph_text_at(table, &owners, 0, 1, 0).is_err(), "the place it covers");
+        let position = CellViewPosition { root: table, owners: owners.clone(), row: 0, column: 0, paragraph: 0, byte: "앞x뒤".len() };
+        let caret = document.view_cell_caret(&position).expect("the caret is drawn");
+        let (hit, _) = document.view_cell_hit(caret.page_index, caret.x - 1.0, caret.y + caret.height / 2.0).expect("a click lands there");
+        assert_eq!((hit.owners, hit.row, hit.column), (owners, 0, 0));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let opened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(opened.nested_cell_text(&address), Ok("앞x뒤"), "{format:?}");
         }
     }
 }

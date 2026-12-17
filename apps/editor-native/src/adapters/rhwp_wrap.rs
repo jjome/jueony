@@ -6270,8 +6270,15 @@ mod tests {
             let width = PageLength(editor.table_column_width_at(version, anchor).unwrap().0 - 566);
             let created = editor.insert_table_with_layout(version, TextPosition { paragraph: anchor, byte: 0 }, 20, 2, width,
                 Some(PageLength(20 * 2282)), crate::TablePlacement::default()).unwrap_or_else(|error| panic!("kind {kind}: {error:?}"));
-            let table = editor.tables(created.version, anchor).unwrap()[0];
-            assert_eq!(editor.table_size(created.version, table).unwrap().1, PageLength(15_974), "kind {kind}");
+            // The stored height (15974, checked by the wrapper's `parallel_objects`) makes the
+            // table one the size commands do not take, as Hangul's own file of it; here the first
+            // part holds Hangul's 7 rows of 2282.
+            let page = &editor.page_layout(created.version, 0..1).unwrap().pages[0];
+            let cells: Vec<_> = page.table_cells.iter().filter(|cell| cell.table == created.table).collect();
+            let left = cells.iter().map(|cell| cell.bounds.x).fold(f64::INFINITY, f64::min);
+            let first_part = cells.iter().filter(|cell| cell.bounds.x < left + 280.0).count();
+            assert_eq!(first_part, 14, "kind {kind}");
+            assert!(cells.iter().all(|cell| (cell.bounds.height - 2282.0 / 75.0).abs() < 0.1), "kind {kind}");
         }
     }
 

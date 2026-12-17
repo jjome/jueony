@@ -56,7 +56,7 @@ diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/d
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -7905,6 +7905,48 @@ impl LayoutEngine {
+@@ -7922,6 +7922,48 @@ impl LayoutEngine {
              }
              counts
          };

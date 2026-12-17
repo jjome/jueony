@@ -432,7 +432,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("paragraph {paragraph}: {error:?}")).page_index).collect();
         assert!(pages.windows(2).all(|pair| pair[0] <= pair[1]), "{pages:?}");
         // Hangul 2024 shows 줄0-줄15 on page 1: the 16th line goes there without its line spacing
-        // (-zzzk).
+        // (-zzzq).
         assert_eq!(pages.iter().filter(|&&page| page == 0).count(), 16, "{pages:?}");
         // A click at the end of a line in either part lands on that line's paragraph.
         let hit = document.hit_test_cell(1, regions[1].x + regions[1].width - 2.0, last.y + last.height / 2.0).unwrap();

@@ -7,7 +7,7 @@
 //! "지우기" before taking the note away.
 //!
 //! The wrapper gives the mark's two caret places ([`EngineDocument::cell_note_caret_sides`]) and
-//! types after it; the engine puts notes in and takes them out (patches `-zzzc`, `-zzzk`).
+//! types after it; the engine puts notes in and takes them out (patches `-zzzc`, `-zzzq`).
 
 use ::rhwp::model::control::Control;
 use ::rhwp::model::paragraph::Paragraph;

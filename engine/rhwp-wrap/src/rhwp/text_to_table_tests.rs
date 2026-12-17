@@ -725,6 +725,15 @@ fn a_table_over_pages_keeps_the_height_of_its_first_page_as_hanguls() {
     convert(&mut doc, 5, 64, TableDelimiter::Tab, false);
     assert_eq!(table_height(&doc, 5), 56408);
     assert_like_hangul(&doc, &[("HWPX", include_bytes!("../../tests/fixtures/hangul-text-to-table-after-lines.hwpx"))]);
+    // Read back with that height, rows 1-44 stay on page 1 in HWP as in HWPX (engine `-zzi`).
+    for (format, reopened) in reopened(&doc) {
+        let layout = reopened.layout(crate::PageRange(0..reopened.inner.core.page_count())).unwrap();
+        let cut: Vec<(u16, u16)> = layout.pages.iter().map(|page| {
+            let rows: Vec<u16> = page.table_cells.iter().filter(|cell| cell.column == 0).map(|cell| cell.row).collect();
+            (rows[0], *rows.last().unwrap())
+        }).collect();
+        assert_eq!(cut, [(0, 43), (44, 59)], "{format:?}");
+    }
 
     // A table of one page keeps the height of all its rows.
     let mut doc = document_with(&["가\t나", "다\t라"]);

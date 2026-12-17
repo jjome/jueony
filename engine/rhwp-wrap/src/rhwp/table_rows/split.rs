@@ -392,8 +392,8 @@ mod tests {
     /// session's file) into the next paragraph too, live and saved alike, and one undo step brings
     /// the table back; the engine opens the first line's spacing (600) below the first table, so
     /// the second one starts 8 px lower and page 1 holds 19 of its rows. Hangul stored the second
-    /// table as tall as its 20 rows on page 1 (25640); Jueony keeps all its rows (38460), which the
-    /// engine lays out the same. Above row 56 Hangul kept 70510 and 6410; Jueony refuses that split
+    /// table as tall as its 20 rows on page 1 (25640); Jueony stores its 19 rows on page 1 (24358)
+    /// the same way (-zzi). Above row 56 Hangul kept 70510 and 6410; Jueony refuses that split
     /// (the second table would read back 283 lower than it is shown).
     #[test]
     fn a_table_over_two_pages_splits_into_the_next_paragraph_like_hanguls() {
@@ -410,7 +410,8 @@ mod tests {
             for (row, heights, pages) in [
                 // The engine opens the first table paragraph's line spacing (600) below it, so the second
                 // table starts 8 px lower than in Hangul and page 1 holds 19 of its rows, not 20.
-                (30, (38_460, 38_460), (vec![(0, 0, 29)], vec![(0, 0, 18), (1, 19, 29)])),
+                // Like Hangul it stores the second table as tall as its part on page 1 (19 rows, 24358).
+                (30, (38_460, 24_358), (vec![(0, 0, 29)], vec![(0, 0, 18), (1, 19, 29)])),
                 (55, (70_510, 6_410), (vec![(0, 0, 49), (1, 50, 54)], vec![(1, 0, 4)])),
             ] {
                 let label = format!("{opened:?} row {row}");

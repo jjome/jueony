@@ -432,7 +432,7 @@ fn compatible_hwpx_pair_joins_as_one_history_entry_and_reopens() {
     let merged = first_cell(&reader, saved);
     assert_eq!(merged.table, front);
     assert_eq!(reader.cell_paragraph(saved, CellParagraph { row: 1, ..merged }), Ok("뒤🦀"));
-    assert_eq!(reader.paragraph(saved, gap), Ok("인접 본문"));
+    assert_eq!(reader.paragraph(saved, Paragraph { index: front.anchor.index + 1, ..front.anchor }), Ok("인접 본문"));
     assert_eq!(reader.page_layout(saved, 0..1).unwrap().pages[0].tables.len(), 1);
     let undone = editor.undo(joined).unwrap();
     assert_eq!(editor.encode_document(undone, DocumentFormat::Hwpx).unwrap(), split_bytes);

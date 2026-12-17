@@ -5874,8 +5874,9 @@ mod tests {
 
     /// 표 나누기 (Ctrl+N,A) of Hangul's own 60×2 table over two pages (12-17): Hangul splits above
     /// any row but the first, puts the second table in the very next paragraph and stores the
-    /// first table as tall as its rows (31 rows → 30 rows, 38460). One 되돌리기 brings the table
-    /// back. Both tables are read back the same from HWP and HWPX.
+    /// first table as tall as its rows (31 rows → 30 rows, 38460) and the second one as tall as its
+    /// part on page 1 (Hangul 20 rows, 25640; Jueony 19 rows, 24358, as it lays them out). One
+    /// 되돌리기 brings the table back. Both tables are read back the same from HWP and HWPX.
     #[test]
     fn a_table_over_two_pages_splits_like_hangul_in_one_step() {
         let mut editor = crate::open();
@@ -5887,7 +5888,7 @@ mod tests {
         assert_eq!(split.revision, opened.revision + 1);
         assert_eq!(rear.anchor, Paragraph { section: 0, index: 1 });
         assert_eq!(editor.table_size(split, front).unwrap().1, PageLength(38_460));
-        assert_eq!(editor.table_size(split, rear).unwrap().1, PageLength(38_460));
+        assert_eq!(editor.table_size(split, rear).unwrap().1, PageLength(24_358));
         for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
             let mut reader = crate::open();
             let saved = reader.open_document(&editor.encode_document(split, format).unwrap()).unwrap();

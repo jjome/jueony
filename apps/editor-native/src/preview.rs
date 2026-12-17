@@ -8221,6 +8221,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub fn save_file(&mut self) -> Result<(), FileError> {
         // 한글 2024 (12-16): a save makes every 상호 참조 show what its target is now.
         self.refresh_cross_references();
+        self.stamp_summary_for_save();
         let receipt = self.editor.save_document(self.version)?;
         self.mark_saved(receipt);
         Ok(())
@@ -8242,6 +8243,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         };
         let copy = new_path.is_some();
         self.refresh_cross_references();
+        self.stamp_summary_for_save();
         let (receipt, history) = self.editor.save_document_with_automatic_history(self.version, new_path, &mut store, workspace)?;
         if copy {
             self.bind_workspace_edit_policy(receipt.version, &receipt.path);
@@ -8255,6 +8257,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub fn save_new_file(&mut self, path: PathBuf) -> Result<(), FileError> {
         self.refresh_cross_references();
+        self.stamp_summary_for_save();
         let receipt = self.editor.save_new_file(self.version, path)?;
         self.bind_workspace_edit_policy(receipt.version, &receipt.path);
         self.mark_saved(receipt);

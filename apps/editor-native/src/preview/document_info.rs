@@ -13,14 +13,43 @@ impl Preview {
     }
 
     /// Hangul 2024 fills an empty 날짜 when it saves (12-17: cleared, then saved, it showed the
-    /// save's moment, in its `$date` fields too). True when the summary changed (one undo step).
-    pub(crate) fn fill_empty_summary_date(&mut self, date: &str) -> Result<bool, DocumentError> {
+    /// save's moment, in its `$date` fields too), and an empty 제목 with the first body text
+    /// (12-17: "요약 첫 문단 글"; a document without text kept an empty 제목). True when the
+    /// summary changed (one undo step, its `$title`/`$date` fields with it).
+    pub(crate) fn fill_empty_summary(&mut self, date: &str) -> Result<bool, DocumentError> {
         let Some((mut values, true)) = self.document_summary() else { return Ok(false) };
-        if !values[SUMMARY_DATE].trim().is_empty() || self.content_read_only() {
+        if self.content_read_only() {
             return Ok(false);
         }
-        values[SUMMARY_DATE] = date.to_owned();
+        if values[SUMMARY_DATE].trim().is_empty() {
+            values[SUMMARY_DATE] = date.to_owned();
+        }
+        if values[0].trim().is_empty() {
+            let title = self.summary_title_from_body();
+            if !title.is_empty() {
+                values[0] = title;
+            }
+        }
         self.set_document_summary(&values)
+    }
+
+    /// The 제목 Hangul 2024 gives an empty one on saving or opening 문서 정보: the first body text.
+    pub(crate) fn summary_title_from_body(&self) -> String {
+        self.editor.summary_title_from_body(self.version).unwrap_or_default()
+    }
+
+    /// Hangul 2024 writes 마지막 저장한 사람 (the user), the save's moment as the modified time
+    /// and, for a file that has none, a created time into the summary each time it saves (12-17).
+    /// Called just before the document is encoded; not an edit. Tests stamp with their own user.
+    pub(crate) fn stamp_summary_for_save(&mut self) {
+        if let Some((user, now)) = save_stamp() {
+            self.stamp_summary_with(&user, now);
+        }
+    }
+
+    /// Stamps `user` and `now` (FILETIME ticks, UTC) for a save; true when the summary changed.
+    pub(crate) fn stamp_summary_with(&mut self, user: &str, now: u64) -> bool {
+        !self.content_read_only() && matches!(self.editor.stamp_save(self.version, user, now), Ok(true))
     }
 
     /// 사용자 정보 fields show `shown` (command, text): after 환경 설정's 사용자 정보 changed since
@@ -96,6 +125,17 @@ pub(super) fn new_document_stamp() -> Option<(String, String)> {
     Some((crate::phrases::summary_author(login), crate::document_info_dialog::now_summary_date()))
 }
 
+/// 마지막 저장한 사람 and the moment of a save: the user as 지은이 of a new document names them
+/// (Hangul 2024 wrote the same name for both), none in tests, which must not read the user's
+/// settings or name.
+fn save_stamp() -> Option<(String, u64)> {
+    if cfg!(test) {
+        return None;
+    }
+    let login = std::env::var("USERNAME").ok();
+    Some((crate::phrases::summary_author(login), crate::document_info_dialog::now_file_time()))
+}
+
 /// `values` with 지은이 `author` and 날짜 `date`; the other strings stay.
 fn stamped(mut values: [String; 6], (author, date): &(String, String)) -> [String; 6] {
     values[2] = author.clone();
@@ -108,6 +148,8 @@ pub(super) fn stamp_new_document(editor: &mut Jueony, version: DocumentVersion, 
     if let Ok((values, true)) = editor.document_summary(version) {
         let _ = editor.stamp_document_summary(version, &stamped(values, stamp));
     }
+    // Hangul 2024's CreatedDate is the moment a document was made (12-17), not its template's.
+    let _ = editor.stamp_created(version, crate::document_info_dialog::now_file_time());
 }
 
 /// A document begun from a 바탕 문서 (`version`): Hangul's help says such a document takes the
@@ -116,6 +158,7 @@ pub(super) fn start_from_template(
     editor: &mut Jueony, version: DocumentVersion, stamp: &(String, String), shown: &[(String, String)],
 ) -> DocumentVersion {
     let mut version = version;
+    let _ = editor.stamp_created(version, crate::document_info_dialog::now_file_time());
     if let Ok((values, true)) = editor.document_summary(version) {
         version = editor.set_document_summary(version, &stamped(values, stamp)).unwrap_or(version);
     }
@@ -171,9 +214,9 @@ mod tests {
         summary[SUMMARY_DATE].clear();
         assert!(preview.set_document_summary(&summary).unwrap());
         let date = "2026년 12월 17일 목요일 오후 12:05:09";
-        assert!(preview.fill_empty_summary_date(date).unwrap());
+        assert!(preview.fill_empty_summary(date).unwrap());
         assert_eq!(preview.document_summary().unwrap().0[SUMMARY_DATE], date);
-        assert!(!preview.fill_empty_summary_date("다른 날짜").unwrap(), "only an empty date is filled");
+        assert!(!preview.fill_empty_summary("다른 날짜").unwrap(), "only an empty date is filled");
 
         let field = FieldInputSpec::UserInfo { command: "$UserName".into(), shown: "옛 이름".into() };
         preview.insert_field_input(&field, false).unwrap();
@@ -190,6 +233,43 @@ mod tests {
         let undone = preview.editor.undo(preview.version).unwrap();
         assert_eq!(preview.editor.paragraph(undone, preview.caret.paragraph), Ok("옛 이름"), "one undo step");
         crate::phrases::save_preference_texts(&[]);
+    }
+
+    #[test]
+    fn saving_fills_an_empty_title_and_stamps_who_saved_it() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "   요약 첫 문단 글".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let (mut summary, _) = preview.document_summary().unwrap();
+        summary[0].clear();
+        preview.set_document_summary(&summary).unwrap();
+        // Hangul 2024 (12-17) saved an empty 제목 as the first body text, its leading blanks left out.
+        assert!(preview.fill_empty_summary("2026년 12월 17일 목요일 오후 4:43:14").unwrap());
+        assert_eq!(preview.document_summary().unwrap().0[0], "요약 첫 문단 글");
+        preview.restore_history(false);
+        assert_eq!(preview.document_summary().unwrap().0[0], "", "one undo step");
+        preview.restore_history(true);
+        assert_eq!(preview.document_summary().unwrap().0[0], "요약 첫 문단 글");
+        // A set 제목 stays as it is.
+        assert!(!preview.fill_empty_summary("다른 날짜").unwrap());
+
+        // The save's stamp is no edit; the file holds 마지막 저장한 사람 and the save's moment.
+        let version = preview.version;
+        let now = crate::document_info_dialog::whole_seconds(134_419_670_049_660_000);
+        assert_eq!(now, 134_419_670_040_000_000);
+        assert!(preview.stamp_summary_with("시험 사용자", now));
+        assert_eq!(preview.version, version);
+        assert!(!preview.stamp_summary_with("시험 사용자", now), "the same stamp changes nothing");
+        let scratch = tempfile::tempdir().unwrap();
+        for extension in ["hwp", "hwpx"] {
+            let path = scratch.path().join(format!("summary.{extension}"));
+            preview.save_new_file(path.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(path).unwrap();
+            assert_eq!(reopened.editor.document_last_saved_by(reopened.version).unwrap(), "시험 사용자", "{extension}");
+            assert_eq!(reopened.document_summary().unwrap().0[0], "요약 첫 문단 글", "{extension}");
+        }
     }
 
     #[test]

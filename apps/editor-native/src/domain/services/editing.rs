@@ -1995,6 +1995,17 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.set_document_summary(&mut document.document, values).map(|_| ())
     }
 
+    /// 마지막 저장한 사람 and the stored times a save writes (Hangul 2024 stamps them on each
+    /// save). Not an edit: the version and history stay, as the document is saved right after.
+    pub(crate) fn stamp_save(&self, document: &mut EngineDocument<E>, user: &str, now: u64) -> Result<bool, DocumentError> {
+        self.engine.stamp_save(&mut document.document, user, now)
+    }
+
+    /// The created time of a document just made; not an edit.
+    pub(crate) fn stamp_created(&self, document: &mut EngineDocument<E>, now: u64) -> Result<bool, DocumentError> {
+        self.engine.stamp_created(&mut document.document, now)
+    }
+
     /// 사용자 정보 fields showing 환경 설정's 사용자 정보 anew, as one history entry; the version
     /// stays when nothing changed.
     pub(crate) fn refresh_user_info_fields(

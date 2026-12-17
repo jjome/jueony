@@ -5739,6 +5739,24 @@ impl Document {
         self.inner.set_document_summary(values)
     }
 
+    /// The 제목 Hangul 2024 gives a document saved with an empty 제목: the first body text up
+    /// to a tab, line break or field, its leading blanks left out, at most 256 characters.
+    pub fn summary_title_from_body(&self) -> String {
+        self.inner.summary_title_from_body()
+    }
+
+    /// Stamps the summary as Hangul 2024 does on each save: 마지막 저장한 사람 `user`, the
+    /// modified time `now` (FILETIME ticks, UTC) and, when the file has none, the created time.
+    /// Not an undo step; true when something changed.
+    pub fn stamp_save(&mut self, user: &str, now: u64) -> Result<bool, EditDocumentError> {
+        self.inner.stamp_save(user, now)
+    }
+
+    /// Gives a document just made the created time `now` (FILETIME ticks, UTC). Not an undo step.
+    pub fn stamp_created(&mut self, now: u64) -> Result<bool, EditDocumentError> {
+        self.inner.stamp_created(now)
+    }
+
     /// 사용자 정보 fields show 환경 설정's 사용자 정보 anew: each field whose command (`$UserName`,
     /// `$Company`, ...) `shown` lists shows that text on one line, wherever it stands. Not
     /// `changed` when every such field showed it already.

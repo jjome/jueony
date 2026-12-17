@@ -23,7 +23,11 @@ impl WindowState {
             return;
         }
         let Ok(preview) = self.preview.try_borrow() else { return };
-        let (summary, editable) = preview.document_summary().unwrap_or_default();
+        let (mut summary, editable) = preview.document_summary().unwrap_or_default();
+        // Hangul 2024 shows an empty 제목 as the first body text when 문서 정보 opens (12-17).
+        if editable && summary[0].trim().is_empty() {
+            summary[0] = preview.summary_title_from_body();
+        }
         let user = |id: u16| crate::phrases::preference_text(id);
         // 회사 이름, 부서 이름, 직책 이름, 사용자 이름, as Hangul's 지은이 button joins them.
         let author = author_text(&[&user(3204), &user(3208), &user(3206), &user(crate::phrases::USER_NAME)]);

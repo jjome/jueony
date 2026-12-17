@@ -170,6 +170,20 @@ pub(crate) fn now_summary_date() -> String {
     summary_date_text(&time)
 }
 
+/// This moment as FILETIME ticks (100 ns since 1601, UTC) in whole seconds: Hangul 2024 writes
+/// CreatedDate and ModifiedDate to the second ("2026-12-17T07:43:24Z").
+pub(crate) fn now_file_time() -> u64 {
+    windows::core::link!("kernel32.dll" "system" fn GetSystemTimeAsFileTime(time: *mut windows::Win32::Foundation::FILETIME) -> ());
+    let mut time = windows::Win32::Foundation::FILETIME::default();
+    unsafe { GetSystemTimeAsFileTime(&mut time) };
+    whole_seconds((u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime))
+}
+
+/// FILETIME `ticks` cut to the second.
+pub(crate) fn whole_seconds(ticks: u64) -> u64 {
+    ticks - ticks % 10_000_000
+}
+
 /// Line breaks as an edit box shows them.
 fn shown_lines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")

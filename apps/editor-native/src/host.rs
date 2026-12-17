@@ -1564,6 +1564,28 @@ impl Host {
         self.editing.stamp_document_summary(document, values)
     }
 
+    pub(crate) fn document_last_saved_by(&self, version: DocumentVersion) -> Result<String, DocumentError> {
+        self.engine().document_last_saved_by(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn summary_title_from_body(&self, version: DocumentVersion) -> Result<String, DocumentError> {
+        self.engine().summary_title_from_body(self.current_document(version)?.engine_document())
+    }
+
+    /// What a save stamps into the summary; not an edit (see `EditingService::stamp_save`).
+    pub(crate) fn stamp_save(&mut self, version: DocumentVersion, user: &str, now: u64) -> Result<bool, DocumentError> {
+        let document = self.documents.get_mut(&version.document).filter(|document| document.version() == version)
+            .ok_or(DocumentError::StaleVersion)?;
+        self.editing.stamp_save(document, user, now)
+    }
+
+    /// The created time of a document just made; not an edit.
+    pub(crate) fn stamp_created(&mut self, version: DocumentVersion, now: u64) -> Result<bool, DocumentError> {
+        let document = self.documents.get_mut(&version.document).filter(|document| document.version() == version)
+            .ok_or(DocumentError::StaleVersion)?;
+        self.editing.stamp_created(document, now)
+    }
+
     pub(crate) fn refresh_user_info_fields(&mut self, version: DocumentVersion, shown: &[(String, String)]) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.refresh_user_info_fields(doc, version, shown)

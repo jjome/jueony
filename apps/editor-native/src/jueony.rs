@@ -1728,6 +1728,27 @@ impl Jueony {
         self.host.stamp_document_summary(version, values)
     }
 
+    /// 마지막 저장한 사람 as the document's file holds it.
+    pub fn document_last_saved_by(&self, version: DocumentVersion) -> Result<String, DocumentError> {
+        self.host.document_last_saved_by(version)
+    }
+
+    /// The 제목 Hangul 2024 gives a document saved with an empty 제목: its first body text.
+    pub fn summary_title_from_body(&self, version: DocumentVersion) -> Result<String, DocumentError> {
+        self.host.summary_title_from_body(version)
+    }
+
+    /// Stamps 마지막 저장한 사람 `user`, the modified time `now` (FILETIME ticks, UTC) and a
+    /// missing created time, as Hangul 2024 does on each save. It records no edit.
+    pub fn stamp_save(&mut self, version: DocumentVersion, user: &str, now: u64) -> Result<bool, DocumentError> {
+        self.host.stamp_save(version, user, now)
+    }
+
+    /// Gives a document just made the created time `now`. It records no edit.
+    pub fn stamp_created(&mut self, version: DocumentVersion, now: u64) -> Result<bool, DocumentError> {
+        self.host.stamp_created(version, now)
+    }
+
     /// 사용자 정보 fields show `shown` (command such as `$UserName`, text) anew as one undo step;
     /// the version stays when every such field showed it already.
     pub fn refresh_user_info_fields(&mut self, version: DocumentVersion, shown: &[(String, String)]) -> Result<DocumentVersion, DocumentError> {

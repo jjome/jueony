@@ -4,6 +4,7 @@
 //! and keeps every other property byte for byte.
 
 use super::EngineDocument;
+use ::rhwp::model::paragraph::Paragraph;
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError};
 use serde_json::Value;
 
@@ -21,7 +22,14 @@ pub struct DocumentSummary {
     pub values: [String; 6],
     /// False where the engine keeps the summary as it is (암호·배포·HWP3 문서).
     pub editable: bool,
+    /// 마지막 저장한 사람: who saved the file last (HWP property 8, HWPX `lastsaveby`); Hangul
+    /// 2024 writes it on each save, and so does Jueony (`stamp_save`).
+    pub last_saved_by: String,
 }
+
+/// The longest 제목 Hangul 2024 takes from the body (12-17: a 302-character first paragraph
+/// gave a 256-character title).
+const BODY_TITLE_LIMIT: usize = 256;
 
 /// The summary and the fingerprint a rewrite must name, from the engine's report.
 fn parse(report: &str) -> Option<(DocumentSummary, Option<String>)> {
@@ -36,8 +44,32 @@ fn parse(report: &str) -> Option<(DocumentSummary, Option<String>)> {
             None => return None,
         };
     }
+    // An engine that predates 마지막 저장한 사람 does not report it.
+    summary.last_saved_by = match values.get("lastsaveby") {
+        Some(value) => value.as_str()?.to_owned(),
+        None => String::new(),
+    };
     let fingerprint = state.get("fingerprint").and_then(Value::as_str).map(str::to_owned);
     Some((summary, fingerprint))
+}
+
+/// The 제목 Hangul 2024 gives a document whose 제목 is empty when it saves it (12-17): the text
+/// of the first body paragraph that has any, from its first non-blank character up to a tab,
+/// line break or field, at most 256 characters; empty for a document without text (Hangul
+/// left an empty document's 제목 empty, not its file name).
+fn body_title(paragraphs: &[&Paragraph]) -> String {
+    for paragraph in paragraphs {
+        let field = paragraph.field_ranges.iter().map(|range| range.start_char_idx).min();
+        let shown: String = paragraph.text.chars().enumerate()
+            .take_while(|(index, unit)| field.is_none_or(|start| *index < start) && !unit.is_control())
+            .map(|(_, unit)| unit)
+            .collect();
+        let title: String = shown.trim_start().chars().take(BODY_TITLE_LIMIT).collect();
+        if !title.is_empty() {
+            return title;
+        }
+    }
+    String::new()
 }
 
 impl EngineDocument {
@@ -70,6 +102,78 @@ impl EngineDocument {
         // Hangul 2024's 문서 요약 fields show the new strings at once (12-15), in the same step.
         self.refresh_summary_fields(values);
         Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: None })
+    }
+
+    /// The 제목 an empty 제목 takes when the document is saved, as Hangul 2024 fills it.
+    pub(crate) fn summary_title_from_body(&self) -> String {
+        let paragraphs: Vec<&Paragraph> = self.core.document().sections.iter()
+            .flat_map(|section| section.paragraphs.iter())
+            .collect();
+        body_title(&paragraphs)
+    }
+
+    /// What Hangul 2024 writes into the summary each time it saves (12-17): 마지막 저장한 사람
+    /// `user` (left as it is when empty), the save's moment `now` (FILETIME ticks, UTC) as the
+    /// modified time, and `now` as the created time of a file that has none. Not an undo step:
+    /// the caller stamps the document just before it is encoded. True when something changed.
+    pub(crate) fn stamp_save(&mut self, user: &str, now: u64) -> Result<bool, EditDocumentError> {
+        let (current, fingerprint) = parse(&self.core.get_document_metadata_native())
+            .ok_or(EditDocumentError::UnsupportedContent)?;
+        if !current.editable {
+            return Ok(false);
+        }
+        let mut changed = false;
+        let user = user.trim();
+        if !user.is_empty() && current.last_saved_by != user {
+            let fingerprint = fingerprint.ok_or(EditDocumentError::UnsupportedContent)?;
+            let mut fields: serde_json::Map<String, Value> = KEYS.iter()
+                .zip(&current.values)
+                .map(|(key, value)| ((*key).to_owned(), Value::String(value.clone())))
+                .collect();
+            fields.insert("lastsaveby".to_owned(), Value::String(user.to_owned()));
+            let request = Value::Object(fields).to_string();
+            self.atomic_edit(|core| {
+                core.set_document_metadata_native(&fingerprint, &request).map(|_| ()).map_err(|_| EditDocumentError::InvalidRange)
+            })?;
+            changed = true;
+        }
+        let created_absent = self.stored_times().is_some_and(|times| times["created"]["state"] == "absent");
+        let mut times = vec![("modified", now)];
+        if created_absent {
+            times.push(("created", now));
+        }
+        Ok(self.set_stored_times(&times)? || changed)
+    }
+
+    /// The created time of a document just made: Hangul 2024 gave a new document the moment it
+    /// was made (12-17), where Jueony's blank document carries its template's. Not an undo step.
+    pub(crate) fn stamp_created(&mut self, now: u64) -> Result<bool, EditDocumentError> {
+        self.set_stored_times(&[("created", now)])
+    }
+
+    /// The engine's report of the stored created, modified and printed times.
+    fn stored_times(&self) -> Option<Value> {
+        let state: Value = serde_json::from_str(&self.core.get_document_stored_information_edit_state_native()).ok()?;
+        (state["editable"] == true).then(|| state["information"].clone())
+    }
+
+    /// Sets stored times (`created`, `modified`) to FILETIME ticks, in HWP's summary stream and
+    /// HWPX's `CreatedDate`/`ModifiedDate` alike; nothing where the engine keeps them as they are.
+    fn set_stored_times(&mut self, times: &[(&str, u64)]) -> Result<bool, EditDocumentError> {
+        let state: Value = serde_json::from_str(&self.core.get_document_stored_information_edit_state_native())
+            .map_err(|_| EditDocumentError::UnsupportedContent)?;
+        if state["editable"] != true {
+            return Ok(false);
+        }
+        let fingerprint = state["fingerprint"].as_str().ok_or(EditDocumentError::UnsupportedContent)?.to_owned();
+        let values: serde_json::Map<String, Value> = times.iter()
+            .map(|(key, ticks)| ((*key).to_owned(), Value::String(ticks.to_string())))
+            .collect();
+        let request = serde_json::json!({ "schemaVersion": 1, "values": values }).to_string();
+        let report = self.atomic_edit(|core| {
+            core.set_document_stored_information_native(&fingerprint, &request).map_err(|_| EditDocumentError::InvalidRange)
+        })?;
+        Ok(serde_json::from_str::<Value>(&report).ok().is_some_and(|report| report["changed"] == true))
     }
 }
 
@@ -181,6 +285,109 @@ mod tests {
         assert_eq!(undone.document_summary().unwrap().values[0], "바뀐 제목");
         undone.restore_checkpoint(&checkpoint).unwrap();
         assert_eq!(undone.document_summary().unwrap().values[0], "보고서 제목");
+    }
+
+    /// FILETIME ticks of a UTC moment, whole seconds.
+    fn ticks(text: &str) -> u64 {
+        // Hangul saved these moments (12-17): 2026-12-17T07:43:14Z, made; 07:43:24Z, saved.
+        let seconds = match text {
+            "2026-12-17T07:43:14Z" => 13_441_966_994,
+            "2026-12-17T07:43:24Z" => 13_441_967_004,
+            "2026-12-17T07:50:00Z" => 13_441_967_400,
+            _ => unreachable!(),
+        };
+        seconds * 10_000_000
+    }
+
+    /// Whether the summary stream holds `text` as the UTF-16 string of property `pid`.
+    fn holds_string(summary: &[u8], pid: u32, text: &str) -> bool {
+        let mut wide = vec![0x1f, 0, 0, 0];
+        wide.extend(((text.encode_utf16().count() + 1) as u32).to_le_bytes());
+        wide.extend(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        let Some(at) = summary.windows(wide.len()).position(|window| window == wide.as_slice()) else { return false };
+        // The property table entry that points at the string names `pid`.
+        let offset = u32::from_le_bytes(summary[44..48].try_into().unwrap()) as usize;
+        let count = u32::from_le_bytes(summary[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        (0..count).any(|entry| {
+            let base = offset + 8 + entry * 8;
+            let id = u32::from_le_bytes(summary[base..base + 4].try_into().unwrap());
+            let place = u32::from_le_bytes(summary[base + 4..base + 8].try_into().unwrap()) as usize;
+            id == pid && offset + place == at
+        })
+    }
+
+    #[test]
+    fn saving_stamps_who_saved_and_when_as_hangul_does() {
+        // Hangul 2024 (12-17) wrote 마지막 저장한 사람 (HWP property 8, HWPX `lastsaveby`), the
+        // made moment as CreatedDate and each save's moment as ModifiedDate.
+        let user = "시험 사용자";
+        let mut document = new_document(NewDocument::default()).unwrap();
+        assert!(document.stamp_created(ticks("2026-12-17T07:43:14Z")).unwrap());
+        assert!(document.stamp_save(user, ticks("2026-12-17T07:43:24Z")).unwrap());
+        assert_eq!(document.document_summary().unwrap().last_saved_by, user);
+        assert!(!document.stamp_save(user, ticks("2026-12-17T07:43:24Z")).unwrap(), "the same stamp changes nothing");
+        let hwpx = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let xml = stored(&hwpx).1.unwrap();
+        assert!(xml.contains("<opf:meta name=\"lastsaveby\" content=\"text\">시험 사용자</opf:meta>"), "{xml}");
+        assert!(xml.contains(">2026-12-17T07:43:14Z<") && xml.contains(">2026-12-17T07:43:24Z<"), "{xml}");
+        assert_eq!(hwpx.document_summary().unwrap().last_saved_by, user);
+        let hwp = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        assert!(holds_string(&stored(&hwp).0.unwrap(), 8, user));
+        assert_eq!(hwp.document_summary().unwrap().last_saved_by, user);
+        // The next save keeps the created time and moves the modified one; another user takes over.
+        let mut again = hwpx;
+        assert!(again.stamp_save("다른 사용자", ticks("2026-12-17T07:50:00Z")).unwrap());
+        let xml = stored(&open_document(&again.encode(DocumentFormat::Hwpx).unwrap()).unwrap()).1.unwrap();
+        assert!(xml.contains(">2026-12-17T07:43:14Z<") && xml.contains(">2026-12-17T07:50:00Z<"), "{xml}");
+        assert!(xml.contains(">다른 사용자<") && !xml.contains(user), "{xml}");
+        // 문서 정보 changes leave 마지막 저장한 사람 alone; an empty user leaves it too.
+        let mut summary = again.document_summary().unwrap().values;
+        summary[0] = "제목".to_owned();
+        again.set_document_summary(&summary).unwrap();
+        again.stamp_save("", ticks("2026-12-17T07:50:00Z")).unwrap();
+        assert_eq!(again.document_summary().unwrap().last_saved_by, "다른 사용자");
+    }
+
+    #[test]
+    fn a_file_hangul_saved_keeps_its_created_time_through_a_stamp() {
+        // Hangul wrote the HWP time with its fraction and the HWPX one in whole seconds.
+        for (bytes, format, created) in [
+            (FIELDS_HWP, DocumentFormat::Hwp, "2026-12-14T14:40:25.6470000Z"),
+            (FIELDS_HWPX, DocumentFormat::Hwpx, "2026-12-14T14:40:25Z"),
+        ] {
+            let mut opened = open_document(bytes).unwrap();
+            assert!(!opened.document_summary().unwrap().last_saved_by.is_empty());
+            assert!(opened.stamp_save("시험 사용자", ticks("2026-12-17T07:50:00Z")).unwrap());
+            let saved = open_document(&opened.encode(format).unwrap()).unwrap();
+            assert_eq!(saved.document_summary().unwrap().last_saved_by, "시험 사용자", "{format:?}");
+            let times = saved.inner.stored_times().unwrap();
+            assert_eq!(times["created"]["utc"], created, "{format:?}");
+            assert_eq!(times["modified"]["utc"], "2026-12-17T07:50:00Z", "{format:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_title_takes_the_first_body_text_as_hangul_s_save_does() {
+        let paragraph = |index| BodyParagraph { section: 0, paragraph: index };
+        let typed = |text: &str| {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let range = TextRange { paragraph: paragraph(0), bytes: 0..0 };
+            document.apply(DocumentEdit::ReplaceText { range, replacement: text }).unwrap();
+            document
+        };
+        // Hangul 2024 (12-17): "   앞 빈칸<tab>탭 뒤" gave "앞 빈칸"; 302 characters gave 256.
+        assert_eq!(typed("요약 첫 문단 글").summary_title_from_body(), "요약 첫 문단 글");
+        assert_eq!(typed("   앞 빈칸\t탭 뒤").summary_title_from_body(), "앞 빈칸");
+        let long = format!("{} 끝", "가나다라마바사아자차".repeat(30));
+        assert_eq!(typed(&long).summary_title_from_body(), long.chars().take(256).collect::<String>());
+        // An empty first paragraph: the next one with text ("둘째에만 글"); no text, no title.
+        let mut second = typed("둘째에만 글");
+        second.apply(DocumentEdit::SplitParagraph { at: crate::TextPosition { paragraph: paragraph(0), byte: 0 } }).unwrap();
+        assert_eq!(second.paragraph_text(paragraph(0)).unwrap(), "");
+        assert_eq!(second.summary_title_from_body(), "둘째에만 글");
+        assert_eq!(new_document(NewDocument::default()).unwrap().summary_title_from_body(), "");
+        // Text before a field: Hangul's file with "날짜 " and a 날짜 field kept the title "날짜 ".
+        assert_eq!(open_document(FIELDS_HWPX).unwrap().summary_title_from_body(), "날짜 ");
     }
 
     #[test]

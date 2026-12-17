@@ -1,0 +1,196 @@
+diff --git a/src/document_core/document_metadata.rs b/src/document_core/document_metadata.rs
+--- a/src/document_core/document_metadata.rs
++++ b/src/document_core/document_metadata.rs
+@@ -14,13 +14,20 @@ pub(crate) use stored::{empty_hwpx_summary, stored_hwpx_source, encode_summary_c
+ 
+ const LIMIT: usize = 1024 * 1024;
+ const OPF: &str = "http://www.idpf.org/2007/opf/";
+-const KEYS: [&str; 6] = ["title", "subject", "author", "keywords", "description", "date"];
+-const XML_NAMES: [&str; 6] = ["", "subject", "creator", "keyword", "description", "date"];
+-/// The summary property IDs of the six strings: Hangul keeps 문서 요약's 날짜 as the free text
+-/// property 0x14 (`HWPPIDSI_DATE_STR`, VT_LPWSTR), e.g. "2026년 12월 14일 월요일 오후 11:40:25".
+-const PIDS: [u32; 6] = [2, 3, 4, 5, 6, 20];
+-/// 날짜, the one string a file may lack altogether; it is written only once it has text.
++const KEYS: [&str; 7] = ["title", "subject", "author", "keywords", "description", "date", "lastsaveby"];
++const XML_NAMES: [&str; 7] = ["", "subject", "creator", "keyword", "description", "date", "lastsaveby"];
++/// The summary property IDs of the seven strings: Hangul keeps 문서 요약's 날짜 as the free text
++/// property 0x14 (`HWPPIDSI_DATE_STR`, VT_LPWSTR), e.g. "2026년 12월 14일 월요일 오후 11:40:25",
++/// and 마지막 저장한 사람 as `PIDSI_LASTAUTHOR` (8; HWPX `<opf:meta name="lastsaveby">`).
++const PIDS: [u32; 7] = [2, 3, 4, 5, 6, 20, 8];
++/// 날짜, a string a file may lack altogether; it is written only once it has text.
+ const DATE: usize = 5;
++/// 마지막 저장한 사람, which Hangul 2024 writes on each save; written only once it has text.
++const LAST_SAVED_BY: usize = 6;
++/// Whether the string at `index` is left out of a file while it is empty and absent.
++fn optional(index: usize) -> bool {
++    index == DATE || index == LAST_SAVED_BY
++}
+ 
+ #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(deny_unknown_fields)]
+@@ -32,9 +39,11 @@ struct Fields {
+     description: String,
+     #[serde(default)]
+     date: String,
++    #[serde(default)]
++    lastsaveby: String,
+ }
+ impl Fields {
+-    fn values(&self) -> [&str; 6] {
++    fn values(&self) -> [&str; 7] {
+         [
+             &self.title,
+             &self.subject,
+@@ -42,10 +51,11 @@ impl Fields {
+             &self.keywords,
+             &self.description,
+             &self.date,
++            &self.lastsaveby,
+         ]
+     }
+-    fn from(values: [String; 6]) -> Self {
+-        let [title, subject, author, keywords, description, date] = values;
++    fn from(values: [String; 7]) -> Self {
++        let [title, subject, author, keywords, description, date, lastsaveby] = values;
+         Self {
+             title,
+             subject,
+@@ -53,8 +63,13 @@ impl Fields {
+             keywords,
+             description,
+             date,
++            lastsaveby,
+         }
+     }
++    /// Whether the string at `index` is written: always, unless it is optional and empty.
++    fn written(&self, index: usize) -> bool {
++        !optional(index) || !self.values()[index].is_empty()
++    }
+     fn validate(&self) -> Result<(), String> {
+         for value in self.values() {
+             if value.encode_utf16().count() > 4096
+@@ -274,7 +289,7 @@ impl Ole {
+             if old.values()[i] == *value && values.contains_key(&pid) {
+                 continue;
+             }
+-            if i == DATE && value.is_empty() && !values.contains_key(&pid) {
++            if optional(i) && value.is_empty() && !values.contains_key(&pid) {
+                 continue;
+             }
+             let utf16 = value
+@@ -434,6 +449,7 @@ impl Xml {
+                                 "keyword" => Some(3),
+                                 "description" => Some(4),
+                                 "date" => Some(DATE),
++                                "lastsaveby" => Some(LAST_SAVED_BY),
+                                 _ => None,
+                             })
+                         } else {
+@@ -543,7 +559,7 @@ impl Xml {
+                 "{}>{}</{}>",
+                 &original[..end],
+                 (0..KEYS.len())
+-                    .filter(|&i| i != DATE || !values.date.is_empty())
++                    .filter(|&i| values.written(i))
+                     .map(|i| self.xml_value(i, values.values()[i]))
+                     .collect::<String>(),
+                 self.metadata_name
+@@ -577,7 +593,7 @@ impl Xml {
+         }
+         let mut added = String::new();
+         for i in 0..KEYS.len() {
+-            if !present.contains(&i) && (i != DATE || !values.date.is_empty()) {
++            if !present.contains(&i) && values.written(i) {
+                 added.push_str(&self.xml_value(i, values.values()[i]));
+             }
+         }
+@@ -610,7 +626,7 @@ fn xml_value_with_prefix(i: usize, value: &str, prefix: &str) -> String {
+     }
+ }
+ fn new_xml(fields: &Fields) -> Vec<u8> {
+-    format!("<opf:package xmlns:opf=\"{}\"><opf:metadata>{}<opf:language>ko</opf:language></opf:metadata></opf:package>",OPF,(0..KEYS.len()).filter(|&i|i!=DATE||!fields.date.is_empty()).map(|i|xml_value(i,fields.values()[i])).collect::<String>()).into_bytes()
++    format!("<opf:package xmlns:opf=\"{}\"><opf:metadata>{}<opf:language>ko</opf:language></opf:metadata></opf:package>",OPF,(0..KEYS.len()).filter(|&i|fields.written(i)).map(|i|xml_value(i,fields.values()[i])).collect::<String>()).into_bytes()
+ }
+ fn containers(doc: &Document) -> Result<(Option<&Vec<u8>>, Option<&Vec<u8>>), String> {
+     let summary = doc
+@@ -705,7 +721,14 @@ impl DocumentCore {
+         if json.len() > 65536 {
+             return Err(error(fail()));
+         }
+-        let fields: Fields = serde_json::from_str(json).map_err(|_| error(fail()))?;
++        let mut fields: Fields = serde_json::from_str(json).map_err(|_| error(fail()))?;
++        // A request that does not name 마지막 저장한 사람 keeps it (only a save stamps it).
++        let names_last_saved = serde_json::from_str::<serde_json::Value>(json)
++            .ok()
++            .is_some_and(|v| v.get(KEYS[LAST_SAVED_BY]).is_some());
++        if !names_last_saved {
++            fields.lastsaveby = read(&self.document).map_err(error)?.lastsaveby;
++        }
+         fields.validate().map_err(error)?;
+         let state: serde_json::Value = serde_json::from_str(&self.get_document_metadata_native())
+             .map_err(|_| error(fail()))?;
+diff --git a/src/document_core/document_metadata_stored.rs b/src/document_core/document_metadata_stored.rs
+--- a/src/document_core/document_metadata_stored.rs
++++ b/src/document_core/document_metadata_stored.rs
+@@ -27,7 +27,10 @@ fn civil(z:i64)->(i64,i64,i64) {
+ fn utc(ticks:u64)->Option<String>{
+  let seconds=ticks/10_000_000;let day=(seconds/86400) as i64-EPOCH_DAYS;let(y,m,d)=civil(day);
+  if !(1601..=9999).contains(&y){return None;}
+- let sec=seconds%86400;Some(format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:07}Z",sec/3600,sec/60%60,sec%60,ticks%10_000_000))
++ let sec=seconds%86400;let fraction=ticks%10_000_000;
++ // Hangul 2024 writes whole seconds ("2026-12-14T14:40:25Z"); only a fraction gets digits.
++ let fraction=if fraction==0{String::new()}else{format!(".{fraction:07}")};
++ Some(format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{fraction}Z",sec/3600,sec/60%60,sec%60))
+ }
+ fn timestamp(s:&str)->Option<u64>{
+  let b=s.as_bytes();if b.len()<20 || !b.is_ascii() || b[4]!=b'-'||b[7]!=b'-'||b[10]!=b'T'||b[13]!=b':'||b[16]!=b':'{return None;}
+@@ -128,21 +131,24 @@ struct Carrier {schema_version:u32,metadata_blake3:String,summary_base64:String}
+ pub(crate) fn encode_summary_carrier(doc:&Document,content:&[u8])->Result<Option<Vec<u8>>,String>{
+  let Some(mut ole)=summary(doc)? else{return Ok(None);};let mut fields=Xml::parse(content)?.values()?;
+  // XML written before 날짜 was read has none; the raw summary keeps its own.
+- if fields.date.is_empty(){fields.date=ole.fields()?.date;}let dates=date_xml(content)?;
++ if fields.date.is_empty(){fields.date=ole.fields()?.date;}if fields.lastsaveby.is_empty(){fields.lastsaveby=ole.fields()?.lastsaveby;}let dates=date_xml(content)?;
+  // Uninterpreted XML timestamp text is still owned by the original metadata
+  // bytes. A pure XML factory has only the five generated summary strings, so
+  // same-format XML can preserve that text without manufacturing an OLE time.
+  // Imported opaque/native properties must never be discarded by this branch.
+  if matches!(doc.provenance.format,crate::model::provenance::SourceFormat::Hwpx)
+      && (matches!(dates.created,Stored::Invalid(_)) || matches!(dates.modified,Stored::Invalid(_)))
+-     && ole.entries.iter().all(|(pid,_)|(2..=6).contains(pid)||*pid==20) {return Ok(None);}
++     && ole.entries.iter().all(|(pid,_)|generated(*pid)) {return Ok(None);}
+  if matches!(doc.provenance.format,crate::model::provenance::SourceFormat::Hwpx){set_time(&mut ole,12,&dates.created)?;set_time(&mut ole,13,&dates.modified)?;}
+  if ole_value(&ole,12)!=dates.created||ole_value(&ole,13)!=dates.modified{return Err("Standard timestamps and raw summary disagree".into());}
+  let raw=ole.write(&fields)?;let carrier=Carrier {schema_version:1,metadata_blake3:blake3::hash(dates.block.as_bytes()).to_hex().to_string(),summary_base64:base64::engine::general_purpose::STANDARD.encode(raw)};
+  let out=serde_json::to_vec(&carrier).map_err(|_|fail())?;if out.len()>SUMMARY_CARRIER_LIMIT{return Err(fail());}Ok(Some(out))
+ }
+-/// Whether the raw summary agrees with the XML strings; XML without 날짜 leaves the raw one.
+-fn same_strings(raw:&Fields,xml:&Fields)->bool {raw.values()[..DATE]==xml.values()[..DATE]&&(xml.date.is_empty()||raw.date==xml.date)}
++/// Whether the raw summary agrees with the XML strings; XML without 날짜 or 마지막 저장한 사람
++/// leaves the raw one.
++fn same_strings(raw:&Fields,xml:&Fields)->bool {raw.values()[..DATE]==xml.values()[..DATE]&&(xml.date.is_empty()||raw.date==xml.date)&&(xml.lastsaveby.is_empty()||raw.lastsaveby==xml.lastsaveby)}
++/// The summary properties a pure XML factory generates from the XML strings alone.
++pub(super) fn generated(pid:u32)->bool {(2..=6).contains(&pid)||pid==8||pid==20}
+ pub(crate) fn restore_summary_carrier(doc:&mut Document,bytes:&[u8])->Result<(),String>{
+  if bytes.len()>SUMMARY_CARRIER_LIMIT{return Err(fail());}let carrier:Carrier=serde_json::from_slice(bytes).map_err(|_|fail())?;
+  if carrier.schema_version!=1||carrier.summary_base64.len()>((LIMIT+2)/3)*4{return Err(fail());}
+@@ -163,7 +169,7 @@ impl DocumentCore {
+ }
+ #[cfg(test)] mod tests {
+  use super::*;
+- #[test]fn exact_100ns_and_timezones(){for s in ["1601-01-01T00:00:00.0000000Z","2020-02-29T23:59:59.1234567Z","9999-12-31T23:59:59.9999999Z"]{let t=timestamp(s).unwrap();assert_eq!(utc(t).as_deref(),Some(s));}assert_eq!(timestamp("2024-01-01T09:00:00+09:00"),timestamp("2024-01-01T00:00:00Z"));for s in ["2023-02-29T00:00:00Z","2024-01-01T00:00:60Z","2024-01-01T00:00:00.12345678Z","2024-01-01T00:00:00+14:01","1600-12-31T00:00:00Z"]{assert_eq!(timestamp(s),None,"{s}");}}
++ #[test]fn exact_100ns_and_timezones(){for s in ["1601-01-01T00:00:00Z","2020-02-29T23:59:59.1234567Z","9999-12-31T23:59:59.9999999Z"]{let t=timestamp(s).unwrap();assert_eq!(utc(t).as_deref(),Some(s));}assert_eq!(timestamp("2024-01-01T09:00:00+09:00"),timestamp("2024-01-01T00:00:00Z"));for s in ["2023-02-29T00:00:00Z","2024-01-01T00:00:60Z","2024-01-01T00:00:00.12345678Z","2024-01-01T00:00:00+14:01","1600-12-31T00:00:00Z"]{assert_eq!(timestamp(s),None,"{s}");}}
+  #[test]fn factory_has_no_sample_dates(){let o=Ole::parse(&empty_hwpx_summary()).unwrap();for pid in [10,11,12,13]{assert_eq!(ole_value(&o,pid),Stored::Absent);}}
+  #[test]fn raw_unknown_and_duration_keep_exact(){let mut o=Ole::empty();set_time(&mut o,10,&Stored::Value(u64::MAX)).unwrap();set_raw(&mut o,999,Some(vec![3,0,0,0,7,0,0,0]));let b=o.write(&Fields::default()).unwrap();let x=Ole::parse(&b).unwrap();assert_eq!(ole_value(&x,10),Stored::Value(u64::MAX));assert_eq!(x.entries.iter().find(|v|v.0==999).unwrap().1,vec![3,0,0,0,7,0,0,0]);}
+  #[test]fn xml_owner_and_namespace_are_exact(){let xml=format!("<p:package xmlns:p='{OPF}'><p:metadata><p:meta name='CreatedDate'>2024-01-01T00:00:00Z</p:meta><x:meta xmlns:x='urn:foreign' name='ModifiedDate'>no</x:meta></p:metadata></p:package>");let d=date_xml(xml.as_bytes()).unwrap();assert!(matches!(d.created,Stored::Value(_)));assert_eq!(d.modified,Stored::Absent);let dup=xml.replace("</p:metadata>","<p:meta name='CreatedDate'/></p:metadata>");assert!(date_xml(dup.as_bytes()).is_err());}
+diff --git a/src/document_core/document_metadata_stored_transaction.rs b/src/document_core/document_metadata_stored_transaction.rs
+--- a/src/document_core/document_metadata_stored_transaction.rs
++++ b/src/document_core/document_metadata_stored_transaction.rs
+@@ -81,7 +81,7 @@ fn original(doc: &Document) -> Result<([Stored; 4], Ole), String> {
+             if matches!(authoritative[i], Stored::Invalid(_)) { return Err("Original XML time is malformed".into()); }
+             if values[i] != authoritative[i]
+                 && !(matches!(doc.provenance.format, crate::model::provenance::SourceFormat::Hwpx)
+-                    && values[i] == Stored::Absent && ole.entries.iter().all(|(pid, _)| (2..=6).contains(pid))) {
++                    && values[i] == Stored::Absent && ole.entries.iter().all(|(pid, _)| generated(*pid))) {
+                 return Err("Original OLE and XML time owners disagree".into());
+             }
+             values[i] = authoritative[i].clone();

@@ -3972,6 +3972,22 @@ impl DocumentEngine for RhwpWrap {
         document.set_document_summary(values).map(|applied| applied.changed).map_err(edit_error)
     }
 
+    fn document_last_saved_by(&self, document: &Document) -> Result<String, DocumentError> {
+        document.document_summary().map(|summary| summary.last_saved_by).ok_or(DocumentError::Unsupported)
+    }
+
+    fn summary_title_from_body(&self, document: &Document) -> Result<String, DocumentError> {
+        Ok(document.summary_title_from_body())
+    }
+
+    fn stamp_save(&self, document: &mut Document, user: &str, now: u64) -> Result<bool, DocumentError> {
+        document.stamp_save(user, now).map_err(edit_error)
+    }
+
+    fn stamp_created(&self, document: &mut Document, now: u64) -> Result<bool, DocumentError> {
+        document.stamp_created(now).map_err(edit_error)
+    }
+
     fn refresh_user_info_fields(&self, document: &mut Document, shown: &[(String, String)]) -> Result<bool, DocumentError> {
         document.refresh_user_info_fields(shown).map(|applied| applied.changed).map_err(edit_error)
     }

@@ -1169,6 +1169,27 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 마지막 저장한 사람: who saved the document last, as its file holds it.
+    fn document_last_saved_by(&self, _document: &Self::Document) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The 제목 an empty 제목 takes when the document is saved (the first body text).
+    fn summary_title_from_body(&self, _document: &Self::Document) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Stamps 마지막 저장한 사람 `user`, the modified time `now` (FILETIME ticks, UTC) and a
+    /// missing created time before a save; true when something changed. Not an edit.
+    fn stamp_save(&self, _document: &mut Self::Document, _user: &str, _now: u64) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Gives a document just made the created time `now` (FILETIME ticks, UTC). Not an edit.
+    fn stamp_created(&self, _document: &mut Self::Document, _now: u64) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 사용자 정보 fields show `shown` (command, text) anew; true when one changed.
     fn refresh_user_info_fields(&self, _document: &mut Self::Document, _shown: &[(String, String)]) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)

@@ -519,7 +519,7 @@ fn resolve_leaf_model_with<'a>(
         host = cell.paragraphs.get(paragraph).ok_or(missing)?;
         path.push((control, index, paragraph));
     }
-    if !sources::supports_cell_paragraph_source(host) && !(overlaps && super::char_overlap_story::overlap_only(host))
+    if !sources::supports_cell_paragraph_source(host) && !(overlaps && super::char_overlap_story::marks_only(host))
         && !(fields && super::cell_fields::is_field_paragraph(host))
     {
         return Err(unsupported);

@@ -112,7 +112,7 @@ pub(crate) fn edit_tracked_note_line(
 /// (Hangul 2024 edits such a story on the page, 12-18): `original` holds a line a paragraph
 /// (joined by `\n`, given back so) with their marks, and its context menu offers 글자 바꾸기,
 /// 글자 겹치기 and 숨은 설명 as the one-line boxes do. `caret` (a byte of `original`) is where the
-/// caret starts. The paragraphs stay as many as they are; the caller refuses another count.
+/// caret starts. Enter splits a paragraph and a line break taken out joins two (12-18).
 pub(crate) fn edit_story_lines(
     owner: HWND, title: &str, label: &str, original: &str, caret: Option<usize>,
 ) -> Result<Option<String>, StoryDialogError> {

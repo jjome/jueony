@@ -112,14 +112,15 @@ pub(super) fn comments_at(paragraph: &Paragraph, scalar: usize) -> usize {
     comment_scalars(paragraph).into_iter().filter(|&(_, position)| position == scalar).count()
 }
 
-/// After text was typed at text scalar `start` of a cell paragraph where `held` 숨은 설명 sat,
-/// puts back in front of the typed text those the core carried behind it: text typed where a
-/// comment sits goes after it, as in the body (Hangul's caret after 닫기 stands right after it).
+/// After text was typed at text scalar `start` of a cell (or text box) paragraph where `held` 숨은
+/// 설명 sat, puts back in front of the typed text those the core carried behind it: text typed
+/// where a comment sits goes after it, as in the body (Hangul's caret after 닫기 stands right
+/// after it).
 pub(super) fn hold_cell_comments(
     core: &mut DocumentCore, (section, parent, control, cell, row): (usize, usize, usize, usize, usize), start: usize, held: usize,
-    target: crate::CellParagraph,
+    target: crate::StoryParagraph,
 ) -> Result<(), EditDocumentError> {
-    let read = |core: &DocumentCore| resolve_story(core, crate::StoryParagraph::Cell(target)).map(|(_, _, paragraph)| paragraph.clone());
+    let read = |core: &DocumentCore| resolve_story(core, target).map(|(_, _, paragraph)| paragraph.clone());
     for _ in 0..held {
         let paragraph = read(core).map_err(failed)?;
         if comments_at(&paragraph, start) >= held {
@@ -132,6 +133,56 @@ pub(super) fn hold_cell_comments(
     }
     let paragraph = read(core).map_err(failed)?;
     (comments_at(&paragraph, start) >= held).then_some(()).ok_or(EditDocumentError::EditFailed)
+}
+
+/// A story paragraph whose only controls are 숨은 설명 and that holds nothing else the caret could
+/// not pass: a text box's is typed in beside them.
+pub(super) fn comments_only(paragraph: &Paragraph) -> bool {
+    !paragraph.controls.is_empty()
+        && paragraph.controls.iter().all(|control| matches!(control, Control::HiddenComment(_)))
+        && !super::has_unmapped_annotations(paragraph)
+        && !paragraph.text.chars().any(char::is_control)
+}
+
+/// Typing in a text box paragraph holding 숨은 설명 ([`comments_only`]): `bytes` become
+/// `replacement`, text typed where a comment sits going after it (Hangul 2024, 12-18: after 닫기
+/// the caret stands right after the comment in the box and `끝` typed there follows it). An edit
+/// over a comment's place is refused, as in a cell. False when nothing changed.
+pub(super) fn type_beside_comments(
+    core: &mut DocumentCore, target: crate::StoryParagraph, bytes: std::ops::Range<usize>, replacement: &str,
+) -> Result<bool, EditDocumentError> {
+    use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+    if replacement.chars().any(char::is_control) {
+        return Err(UnsupportedContent);
+    }
+    let (address, _, paragraph) = resolve_story(core, target)?;
+    if !comments_only(paragraph) {
+        return Err(UnsupportedContent);
+    }
+    let selected = paragraph.text.get(bytes.clone()).ok_or(InvalidRange)?;
+    if selected == replacement {
+        return Ok(false);
+    }
+    let start = paragraph.text[..bytes.start].chars().count();
+    let count = selected.chars().count();
+    if paragraph.control_text_positions().iter().any(|&slot| start < slot && slot < start + count) {
+        return Err(UnsupportedContent);
+    }
+    let held = if replacement.is_empty() { 0 } else { comments_at(paragraph, start) };
+    let mut expected = paragraph.text.clone();
+    expected.replace_range(bytes, replacement);
+    let Address { section, parent, control, cell, paragraph: row } = address;
+    if count > 0 {
+        core.delete_text_in_cell_native(section, parent, control, cell, row, start, count).map_err(failed)?;
+    }
+    if !replacement.is_empty() {
+        core.insert_text_in_cell_native(section, parent, control, cell, row, start, replacement).map_err(failed)?;
+    }
+    if held > 0 {
+        hold_cell_comments(core, (section, parent, control, cell, row), start, held, target)?;
+    }
+    let (_, _, after) = resolve_story(core, target).map_err(failed)?;
+    (after.text == expected).then_some(true).ok_or(EditFailed)
 }
 
 impl EngineDocument {
@@ -537,9 +588,10 @@ mod tests {
             let [(at, control)] = document.hidden_comments_in(&place)[..] else { panic!("{label}: one comment") };
             assert_eq!(at, "둘".len(), "{label}");
             assert_eq!(comment_text(&document, &place, control), "설명", "{label}");
-            // A line more or fewer, or a mark typed, is refused and changes nothing.
-            assert!(document.replace_story_overlap_text(story, &marked, &format!("{marked}\n새")).is_err(), "{label}");
-            assert!(document.replace_story_overlap_text(story, &marked, &marked.replace('\n', "")).is_err(), "{label}");
+            // A mark typed, or a mark taken out with a line break, is refused and changes nothing
+            // (a line more or fewer alone splits or joins paragraphs, 12-18).
+            assert!(document.replace_story_overlap_text(story, &marked, &format!("{marked}\n{COMMENT}")).is_err(), "{label}");
+            assert!(document.replace_story_overlap_text(story, &marked, &marked.replacen(&format!("\n{tail}"), "", 1)).is_err(), "{label}");
             assert!(document.replace_story_overlap_text(story, &marked, &format!("{head}{COMMENT}\n{tail}")).is_err(), "{label}");
             assert_eq!(document.story_overlap_text(story).unwrap(), marked, "{label}");
             // Typed on both lines and on both sides of the mark: one edit, the comment kept.
@@ -599,6 +651,160 @@ mod tests {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let reopened = reopen(&document, format);
             assert_eq!(reopened.hidden_comments_in(&cell).len(), 1, "{format:?}");
+        }
+    }
+
+    /// A cell of a table inside a table cell holding a comment (Hangul saved `안` + 숨은 설명
+    /// `설명`) takes typing: at the comment's place the text goes after it, as in a direct cell;
+    /// in front of it the comment moves on; a selection over it is refused. It stays through saving.
+    #[test]
+    fn a_nested_cell_holding_a_comment_takes_typing_after_it() {
+        let mut document = open_document(NESTED_HWPX).unwrap();
+        let place = nested_cell(&document);
+        let CommentParagraph::NestedCell(address) = place.clone() else { unreachable!() };
+        assert_eq!(document.nested_cell_text(&address), Ok("안"));
+        let at = "안".len();
+        assert_eq!(document.type_nested_cell_text(&address, at..at, "X"), Ok(at + 1));
+        assert_eq!(document.nested_cell_text(&address), Ok("안X"));
+        let [(byte, control)] = document.hidden_comments_in(&place)[..] else { panic!("one comment") };
+        assert_eq!(byte, at, "the comment stays in front of X");
+        assert_eq!(document.type_nested_cell_text(&address, 0..0, "A"), Ok(1));
+        assert_eq!(document.hidden_comments_in(&place), vec![("A안".len(), control)]);
+        assert!(document.type_nested_cell_text(&address, 1.."A안X".len(), "z").is_err(), "a selection over the comment");
+        // Backspace right before it takes the letter; the comment moves on.
+        assert_eq!(document.type_nested_cell_text(&address, 1.."A안".len(), ""), Ok(1));
+        assert_eq!(document.nested_cell_text(&address), Ok("AX"));
+        assert_eq!(document.hidden_comments_in(&place), vec![(1, control)]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = reopen(&document, format);
+            assert_eq!(reopened.nested_cell_text(&address), Ok("AX"), "{format:?}");
+            assert_eq!(comment_text(&reopened, &place, control), "설명", "{format:?}");
+        }
+        // The view takes the caret there too.
+        let (outer, inner) = (address.path[0], address.path[1]);
+        let root = crate::TableAddress { anchor: address.anchor, control: outer.control };
+        let owners = [crate::NestedTableOwner { row: outer.row, column: outer.column, paragraph: outer.paragraph, control: inner.control }];
+        assert_eq!(document.cell_paragraph_text_at(root, &owners, inner.row, inner.column, inner.paragraph), Ok("AX"));
+    }
+
+    /// Hangul 2024 saved this (12-18, a private COM instance): `앞 ` and a 글자처럼 text box
+    /// holding `상자`, a 숨은 설명 `설명` and `끝`, typed after `CloseEx` left the caret in the box
+    /// right after the comment (list 2, pos 2 + 8). The box is chosen with its caret and takes
+    /// typing beside the comment as a cell does.
+    #[test]
+    fn a_text_box_holding_a_comment_takes_typing_beside_it() {
+        const BOX_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-textbox.hwp");
+        const BOX_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-textbox.hwpx");
+        for (label, bytes) in [("hwp", BOX_HWP), ("hwpx", BOX_HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            let (anchor, control) = find(&document, |control| matches!(control, Control::Shape(shape) if shape.drawing().is_some_and(|drawing| drawing.text_box.is_some())));
+            let owner = crate::BodyObjectAddress { anchor, control };
+            let place = CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph: 0 });
+            assert_eq!(document.body_text_box_text(owner, 0), Ok("상자끝"), "{label}");
+            let at = "상자".len();
+            let [(byte, comment)] = document.hidden_comments_in(&place)[..] else { panic!("{label}: one comment") };
+            assert_eq!(byte, at, "{label}");
+            assert_eq!(comment_text(&document, &place, comment), "설명", "{label}");
+            let layout = document.layout(crate::PageRange(0..1)).unwrap();
+            assert!(layout.pages[0].text_boxes.iter().any(|item| item.owner == owner && item.restorable_selection), "{label}: chosen with its caret");
+            // At the comment's place the text goes after it; at the start the comment moves on.
+            assert_eq!(document.replace_body_text_box_text(owner, 0, at..at, "X"), Ok(true), "{label}");
+            assert_eq!(document.body_text_box_text(owner, 0), Ok("상자X끝"), "{label}");
+            assert_eq!(document.hidden_comments_in(&place), vec![(at, comment)], "{label}");
+            assert_eq!(document.replace_body_text_box_text(owner, 0, 0..0, "A"), Ok(true), "{label}");
+            let at = "A상자".len();
+            assert_eq!(document.hidden_comments_in(&place), vec![(at, comment)], "{label}");
+            assert!(document.replace_body_text_box_text(owner, 0, 1..at + 1, "z").is_err(), "{label}: a selection over the comment");
+            assert_eq!(document.replace_body_text_box_text(owner, 0, at..at + 1, ""), Ok(true), "{label}: Delete after it");
+            assert_eq!(document.body_text_box_text(owner, 0), Ok("A상자끝"), "{label}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = reopen(&document, format);
+                assert_eq!(reopened.body_text_box_text(owner, 0), Ok("A상자끝"), "{label} {format:?}");
+                assert_eq!(reopened.hidden_comments_in(&place), vec![(at, comment)], "{label} {format:?}");
+                assert_eq!(comment_text(&reopened, &place, comment), "설명", "{label} {format:?}");
+            }
+        }
+        // A comment Jueony put in a plain box keeps it chosen and typed in.
+        let mut document = open_document(TEXT_BOX).unwrap();
+        let (anchor, control) = find(&document, |control| matches!(control, Control::Shape(shape) if shape.drawing().is_some_and(|drawing| drawing.text_box.is_some())));
+        let owner = crate::BodyObjectAddress { anchor, control };
+        let place = CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph: 0 });
+        let text = document.body_text_box_text(owner, 0).unwrap().to_owned();
+        let end = text.len();
+        document.insert_hidden_comment_in(&place, end).unwrap();
+        assert_eq!(document.replace_body_text_box_text(owner, 0, end..end, "끝"), Ok(true));
+        assert_eq!(document.body_text_box_text(owner, 0).unwrap(), format!("{text}끝"));
+        assert_eq!(document.hidden_comments_in(&place).len(), 1);
+        assert_eq!(document.hidden_comments_in(&place)[0].0, end);
+    }
+
+    /// Hangul 2024 (12-18, a private COM instance): Enter right after a 머리말's 숨은 설명 splits
+    /// the paragraph there, the comment staying at the end of the first (`앞` + 설명 / `뒤`). The
+    /// box's Enter does the same, and a line break taken out joins the paragraphs again; each is
+    /// one edit and stays through saving. A note keeps its number first.
+    #[test]
+    fn enter_in_a_header_or_note_box_splits_and_joins_paragraphs() {
+        use crate::HIDDEN_COMMENT_MARK as COMMENT;
+        const ENTER_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-header-enter.hwpx");
+        const ENTER_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-header-enter.hwp");
+        for bytes in [ENTER_HWPX, ENTER_HWP] {
+            let document = open_document(bytes).unwrap();
+            let CommentParagraph::Story(story) = header(&document) else { unreachable!() };
+            assert_eq!(document.story_overlap_text(story).unwrap(), format!("앞{COMMENT}\n뒤"), "Hangul's split");
+        }
+        // One paragraph `머리` + 설명: Enter after the mark, then `뒤`.
+        let mut document = open_document(HEADER_HWPX).unwrap();
+        let place = header(&document);
+        let CommentParagraph::Story(story) = place.clone() else { unreachable!() };
+        let StoryParagraph::HeaderFooter { owner, .. } = story else { unreachable!() };
+        let marked = document.story_overlap_text(story).unwrap();
+        assert_eq!(marked, format!("머리{COMMENT}"));
+        let split = format!("머리{COMMENT}\n뒤");
+        assert_eq!(document.replace_story_overlap_text(story, &marked, &split), Ok(true));
+        assert_eq!(document.story_overlap_text(story).unwrap(), split);
+        let [(at, control)] = document.hidden_comments_in(&place)[..] else { panic!("the comment stays in the first") };
+        assert_eq!(at, "머리".len());
+        let second = StoryParagraph::HeaderFooter { owner, paragraph: 1 };
+        assert_eq!(document.story_paragraph_text(second), Ok("뒤"));
+        assert!(document.hidden_comments_in(&CommentParagraph::Story(second)).is_empty());
+        // Enter in front of the mark carries it into the new paragraph; two at once too.
+        let moved = format!("머\n리{COMMENT}\n\n뒤");
+        assert_eq!(document.replace_story_overlap_text(story, &split, &moved), Ok(true));
+        assert_eq!(document.story_overlap_text(story).unwrap(), moved);
+        assert_eq!(document.hidden_comments_in(&CommentParagraph::Story(second)), vec![("리".len(), control)]);
+        assert_eq!(comment_text(&document, &CommentParagraph::Story(second), control), "설명");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = reopen(&document, format);
+            assert_eq!(reopened.story_overlap_text(story).unwrap(), moved, "{format:?}");
+        }
+        // Taking the line breaks out joins them back into one paragraph.
+        let joined = format!("머리{COMMENT}뒤");
+        assert_eq!(document.replace_story_overlap_text(story, &moved, &joined), Ok(true));
+        assert_eq!(document.story_overlap_text(story).unwrap(), joined);
+        assert_eq!(document.hidden_comments_in(&place), vec![("머리".len(), control)]);
+        assert!(document.story_paragraph_text(second).is_err(), "one paragraph again");
+        assert_eq!(comment_text(&document, &place, control), "설명");
+
+        // A note of two paragraphs: Enter after the comment, and nothing before the number.
+        for bytes in [include_bytes!("../../tests/fixtures/hangul-hidden-comment-notes2.hwpx").as_slice(),
+            include_bytes!("../../tests/fixtures/hangul-hidden-comment-notes2.hwp").as_slice()]
+        {
+            let mut document = open_document(bytes).unwrap();
+            let CommentParagraph::Story(story) = note(&document, BodyNoteKind::Footnote) else { unreachable!() };
+            let marked = document.story_overlap_text(story).unwrap();
+            assert!(document.replace_story_overlap_text(story, &marked, &format!("\n{marked}")).is_err(), "not before the number");
+            let split = format!("{marked}\n셋");
+            assert_eq!(document.replace_story_overlap_text(story, &marked, &split), Ok(true));
+            assert_eq!(document.story_overlap_text(story).unwrap(), split);
+            let joined = split.replacen('\n', "", 1);
+            assert_eq!(document.replace_story_overlap_text(story, &split, &joined), Ok(true));
+            assert_eq!(document.story_overlap_text(story).unwrap(), joined);
+            let first = note(&document, BodyNoteKind::Footnote);
+            let [(_, control)] = document.hidden_comments_in(&first)[..] else { panic!("the comment joined into the first") };
+            assert_eq!(comment_text(&document, &first, control), "설명");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                assert_eq!(reopen(&document, format).story_overlap_text(story).unwrap(), joined, "{format:?}");
+            }
         }
     }
 }

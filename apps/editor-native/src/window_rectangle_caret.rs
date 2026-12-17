@@ -62,6 +62,14 @@ impl WindowState {
                         self.rectangle_caret_painted.set(false);
                         invalidate(hwnd);
                     }
+                } else if (key == VK_BACK.0 || key == VK_DELETE.0)
+                    && self.rectangle_caret_target(hwnd) == Some(scope)
+                    && self.preview.try_borrow().is_ok_and(|preview| preview.text_box_comment_at(scope.owner, self.rectangle_caret_acp.get()).is_some())
+                {
+                    // At a 숨은 설명 both keys ask first, as in a cell.
+                    if flags.0 & PREVIOUS_KEY_STATE == 0 {
+                        self.confirm_text_box_comment_delete(hwnd, scope.owner, self.rectangle_caret_acp.get());
+                    }
                 } else if key == VK_BACK.0 || key == VK_DELETE.0 {
                     self.apply_rectangle_caret_edit(hwnd, flags, |preview, owner, acp| {
                         preview.delete_at_selected_text_box_caret(owner, acp, key == VK_BACK.0)

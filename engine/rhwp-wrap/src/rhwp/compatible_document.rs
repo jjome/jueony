@@ -649,6 +649,136 @@ mod layout_tests {
         }
     }
 
+    /// Every horizontal edge drawn for paragraph borders and backgrounds on the page holding
+    /// `text`, in HWPUNIT below the top of the body, with the body's top found from the first
+    /// "보통 문단" of that page (Hangul's line there starts at 0, baseline 1266).
+    fn box_edges(document: &Document, text: &str) -> (Vec<i64>, Vec<(i64, i64)>, i64) {
+        let total = document.layout(crate::PageRange(0..1)).unwrap().total_pages;
+        let layout = document.layout(crate::PageRange(0..total)).unwrap();
+        let hu = |px: f64| (px * 7200.0 / 96.0).round() as i64;
+        let page = layout.pages.iter().find(|page| page.text.iter().any(|run| run.text.starts_with(text))).unwrap();
+        let top = page.text.iter().find(|run| run.text.starts_with("보통")).map(|run| hu(run.baseline_y) - 1266).unwrap();
+        let mut edges = Vec::new();
+        let mut sides = Vec::new();
+        for (rect, _, _) in &page.paragraph_borders {
+            edges.extend([hu(rect.y) - top, hu(rect.y + rect.height) - top]);
+            sides.push((hu(rect.x), hu(rect.x + rect.width)));
+        }
+        for (rect, _) in &page.paragraph_backgrounds {
+            edges.extend([hu(rect.y) - top, hu(rect.y + rect.height) - top]);
+            sides.push((hu(rect.x), hu(rect.x + rect.width)));
+        }
+        edges.extend(page.rules.iter().filter(|rule| rule.from.1 == rule.to.1).map(|rule| hu(rule.from.1) - top));
+        let baseline = page.text.iter().find(|run| run.text.starts_with(text)).map(|run| hu(run.baseline_y) - top).unwrap();
+        (edges, sides, baseline)
+    }
+
+    #[test]
+    fn a_bordered_block_is_drawn_without_its_paragraph_spacing_in_ms_word() {
+        // Hangul 2024's page image (200 dpi, 12-16) of the MS 워드 fixture: each box runs from
+        // the room above its first line (offset + line width, read from Hangul's line positions)
+        // to the room below its last line's spacing, the paragraph spacing left out, and its
+        // lines are drawn inside that room (a 0.4 mm line from 113 above the text to the text).
+        // Blocks as (top of the room above, bottom of the room below, half the top and bottom
+        // line widths), in HWPUNIT below the body top: paragraphs 15, 17 (0.12/0.1 mm lines),
+        // 19, 20, 22 (three lines), 24 (filled, spacing 1000 around it) and 26..=27 (one block,
+        // spacing 1000 before and after it).
+        let blocks = [
+            (2821 - 113, 2821 + 2708 + 113, 56, 56),
+            (8683 - 333, 8683 + 2708 + 728, 16, 14),
+            (15440 - 613, 15440 + 2708 + 613, 56, 56),
+            (19874 - 1113, 19874 + 2708 + 1113, 56, 56),
+            (27516 - 1113, 32932 + 2708 + 1113, 56, 56),
+            (41074 - 613, 41074 + 2708 + 613, 56, 56),
+            (49216 - 113, 51924 + 2708 + 113, 56, 56),
+        ];
+        let stored = open_document(BORDERS_WORD).unwrap();
+        let mut relaid = open_document(BORDERS_WORD).unwrap();
+        relaid.inner.core.relayout_for_compatible_document();
+        for (name, document) in [("as Hangul saved it", &stored), ("laid out again", &relaid)] {
+            let (edges, _, baseline) = box_edges(document, "테두리");
+            // The text stands where Hangul puts it: the room above the block is laid out.
+            assert!((baseline - (2821 + 1266)).abs() <= 2, "{name}: baseline {baseline}");
+            for (top, bottom, top_half, bottom_half) in blocks {
+                // Laid out again, the paragraph of three lines (22) loses the room below its last
+                // line in the flow, so it and everything after it stand 1113 high (as before;
+                // not followed).
+                let relaid = name == "laid out again";
+                let top = if relaid && top > 27516 - 1113 { top - 1113 } else { top };
+                let bottom = if relaid && bottom >= 36753 { bottom - 1113 } else { bottom };
+                for edge in [top + top_half, bottom - bottom_half] {
+                    assert!(edges.iter().any(|drawn| (drawn - edge).abs() <= 2), "{name}: no edge at {edge} in {edges:?}");
+                }
+            }
+            // Nothing is drawn in the paragraph spacing around the filled paragraph 24.
+            let shift = if name == "laid out again" { 1113 } else { 0 };
+            assert!(!edges.iter().any(|edge| (41074 - 1000 - 613 - shift..41074 - 613 - 60 - shift).contains(edge)), "{name}: {edges:?}");
+        }
+        // A 한글 문서 keeps the box around the paragraph spacing: paragraph 24 (line at 2600 on its
+        // page) is filled from 1000 of spacing and 500 of offset above its line. (`box_edges`
+        // takes the body top from an MS 워드 baseline, 1266; a 한글 문서 line's is 850.)
+        let hangul = open_document(BORDERS_HANGUL).unwrap();
+        let (edges, _, _) = box_edges(&hangul, "선과");
+        assert!(edges.iter().any(|edge| (edge - (2600 - 1000 - 500 + 1266 - 850)).abs() <= 2), "{edges:?}");
+    }
+
+    #[test]
+    fn a_bordered_box_stands_outside_the_paragraph_margins_in_ms_word() {
+        // Hangul 2024's page image (200 dpi, 12-16): two paragraphs with left margin 3000, offsets
+        // 1000 and a 0.4 mm line, one with 문단 여백 무시 and one without, are one box whose left
+        // line lies from 1113 to 1000 left of the text and whose right line as far right of the
+        // column (x 289..291 and 1446..1448 px).
+        let document = open_document(include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-margins-word.hwpx")).unwrap();
+        let (_, sides, _) = box_edges(&document, "여백");
+        let (left, right) = (8504 + 3000 - 1000 - 56, 8504 + 42520 + 1000 + 56);
+        assert!(sides.iter().any(|(x0, x1)| (x0 - left).abs() <= 2 && (x1 - right).abs() <= 2), "{sides:?}");
+    }
+
+    /// The room a single 10pt line of the relaid MS 워드 fixture holds above and below its text.
+    fn folded(document: &Document, index: usize) -> (i32, i32) {
+        let lines = &document.inner.core.document().sections[0].paragraphs[index].line_segs;
+        let (first, last) = (&lines[0], &lines[lines.len() - 1]);
+        (first.baseline_distance - 1266, last.line_height - last.baseline_distance - 426)
+    }
+
+    #[test]
+    fn changing_a_shape_or_merging_counts_the_neighbours_room_again() {
+        // Paragraph 15 (0.4 mm border, offsets 0), 16 plain, 17 (another border), 18 plain. Given
+        // 15's shape, 17 is a block of its own; merging 16 into 15 makes 15 and 17 neighbours of
+        // one block, so the room between them goes (Hangul's rule of 12-16); 17 given its own
+        // shape back parts them again.
+        let mut document = open_document(BORDERS_WORD).unwrap();
+        document.inner.core.relayout_for_compatible_document();
+        let shape = |document: &Document, index: usize| document.inner.core.document().sections[0].paragraphs[index].para_shape_id;
+        let (bordered, own) = (shape(&document, 15), shape(&document, 17));
+        assert_eq!([folded(&document, 15), folded(&document, 17)], [(113, 113), (333, 728)]);
+        document.inner.core.set_para_shape_id_native(0, 17, bordered).unwrap();
+        assert_eq!([folded(&document, 15), folded(&document, 16), folded(&document, 17)], [(113, 113), (0, 0), (113, 113)]);
+        document.inner.core.merge_paragraph_native(0, 16).unwrap();
+        assert_eq!([folded(&document, 15), folded(&document, 16)], [(113, 0), (0, 113)]);
+        document.inner.core.set_para_shape_id_native(0, 16, own).unwrap();
+        assert_eq!([folded(&document, 15), folded(&document, 16)], [(113, 113), (333, 728)]);
+        // The lines follow one another without the room that went.
+        let lines = &document.inner.core.document().sections[0].paragraphs;
+        assert_eq!(lines[16].line_segs[0].vertical_pos, lines[15].line_segs[0].vertical_pos + 2708 + 226);
+    }
+
+    #[test]
+    fn without_lines_outside_the_room_takes_half_of_each_line() {
+        // Hangul 2024 (12-18) opening the fixture as HWP with the MS Word set less
+        // `applyParaBorderToOutside`: paragraph 15 starts at 2764 (2708 + 56), 17 at 8552
+        // (5528 + 2708 + 316) and 18 at 11974 (8552 + 2708 + 714).
+        let mut document = open_document(BORDERS_WORD).unwrap();
+        let word = CompatibleDocument::of_target(2).layout;
+        document.inner.atomic_edit(|core| {
+            CompatibleDocument { target: 2, layout: [word[0], word[1] & !(1 << 15), word[2], word[3], word[4]] }
+                .write_records(&mut core.document_mut().doc_info.extra_records);
+            core.relayout_for_compatible_document();
+            Ok(())
+        }).unwrap();
+        assert_eq!([folded(&document, 15), folded(&document, 17)], [(56, 56), (316, 714)]);
+    }
+
     #[test]
     fn raised_and_lowered_text_is_drawn_off_its_baseline() {
         // Paragraph 29: "기준 " then 10pt text raised 50 %, lowered 50 % and raised 100 %.

@@ -2859,7 +2859,14 @@ fn collect_preview(
                     }
                     let bounds = page_rect(child.bbox);
                     if let Some(color) = rectangle.style.stroke_color.filter(|_| {
-                        rectangle.style.stroke_width > 0.0 && intersect_rects(clip, bounds) == Some(bounds)
+                        // Inside the clip, which the engine widens to the box itself when the box
+                        // reaches past the body (MS 워드 테두리 간격): its edges may then differ
+                        // from the box's in the last bits.
+                        rectangle.style.stroke_width > 0.0
+                            && intersect_rects(clip, bounds).is_some_and(|inside| {
+                                (inside.x - bounds.x).abs() < 0.01 && (inside.y - bounds.y).abs() < 0.01
+                                    && (inside.width - bounds.width).abs() < 0.01 && (inside.height - bounds.height).abs() < 0.01
+                            })
                     }) {
                         page.paragraph_borders.push((bounds, page_background::rgb(color), rectangle.style.stroke_width));
                     }

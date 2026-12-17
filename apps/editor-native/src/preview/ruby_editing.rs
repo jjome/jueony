@@ -786,6 +786,146 @@ impl Preview {
         Ok(target)
     }
 
+    /// Where 입력 > 주석 > 숨은 설명 puts a new comment outside the plain body caret (Hangul 2024,
+    /// 12-17: in a table cell, a merged cell, a cell of a table inside a table cell, and in text
+    /// boxes, 머리말/꼬리말 and notes): the paragraph and the caret byte there. The cell caret with
+    /// nothing selected, the caret in a nested cell, the end of the chosen merged cell (Jueony gives
+    /// it no caret), or the chosen text box at the caret its last edit left or else at its end.
+    /// `None` in the body; `Some(Err)` where nothing can go.
+    pub(crate) fn hidden_comment_place(&self) -> Option<Result<(jueony_editor_native::CommentParagraph, usize), DocumentError>> {
+        use jueony_editor_native::CommentParagraph;
+        if self.active_cell_view().is_some_and(|focus| !focus.path.owners().is_empty()) {
+            return Some(self.nested_overlap_caret().map(|(address, byte)| (CommentParagraph::NestedCell(address), byte)).ok_or(DocumentError::Unsupported));
+        }
+        if self.selected_merged_cell().is_some() {
+            return Some(self.merged_cell_end().map(|(story, end)| (CommentParagraph::Story(story), end)).ok_or(DocumentError::Unsupported));
+        }
+        if let Some(cell) = self.cell_focus {
+            if self.active_cell_view().is_some() || self.has_ordered_object_selection() || cell.anchor.is_some_and(|anchor| anchor != cell.caret.byte) {
+                return Some(Err(DocumentError::Unsupported));
+            }
+            return Some(Ok((CommentParagraph::Story(StoryParagraph::Cell(cell.caret.paragraph)), cell.caret.byte)));
+        }
+        if self.text_box_focus.is_some() {
+            let Some(owner) = self.visible_selected_text_box() else { return Some(Err(DocumentError::Unsupported)) };
+            let Ok(capture) = self.selected_text_box_for_edit() else { return Some(Err(DocumentError::Unsupported)) };
+            let at = self.draft_text_box_range(&capture).filter(|(anchor, focus)| anchor == focus && capture.paragraph == 0)
+                .map_or(capture.original.len(), |(_, focus)| focus);
+            return Some(Ok((CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph: capture.paragraph }), at)));
+        }
+        None
+    }
+
+    /// 입력 > 주석 > 숨은 설명 wherever the caret or choice is (the body, a table cell, a merged
+    /// cell, a nested cell or a text box), as one undo step; the caret or choice stays where the
+    /// comment is. Gives the comment, for its editing screen.
+    pub(crate) fn insert_hidden_comment_here(&mut self) -> Result<jueony_editor_native::HiddenCommentAddress, DocumentError> {
+        let Some(place) = self.hidden_comment_place() else {
+            return self.insert_hidden_comment().map(|target| jueony_editor_native::HiddenCommentAddress::of_body(&target));
+        };
+        let (paragraph, byte) = place?;
+        self.insert_hidden_comment_in_story(paragraph, byte)
+    }
+
+    /// A new 숨은 설명 at `byte` of the story or nested cell `paragraph`, as one undo step; the shown
+    /// page follows and the caret or choice stays.
+    pub(crate) fn insert_hidden_comment_in_story(
+        &mut self, paragraph: jueony_editor_native::CommentParagraph, byte: usize,
+    ) -> Result<jueony_editor_native::HiddenCommentAddress, DocumentError> {
+        let (version, control) = self.editor.insert_hidden_comment_in(self.version, &paragraph, byte)?;
+        let comment = jueony_editor_native::HiddenCommentAddress { paragraph, control, byte };
+        self.cancel_pending_input();
+        self.return_to_hidden_comment(&comment, version);
+        Ok(comment)
+    }
+
+    /// The 숨은 설명 right at the caret outside the plain body (12-17: Hangul's caret steps over
+    /// one; Jueony's has one place for both sides): at the cell caret or the nested cell caret,
+    /// at the end of the chosen merged cell, or where [`Self::hidden_comment_place`] puts one in
+    /// the chosen text box. The last of several there. 고치기 opens it and Delete asks to take it.
+    pub(crate) fn hidden_comment_at_caret(&self) -> Option<jueony_editor_native::HiddenCommentAddress> {
+        let (paragraph, byte) = self.hidden_comment_place()?.ok()?;
+        let (_, control) = self.editor.hidden_comments_in(self.version, &paragraph).ok()?.into_iter().rev().find(|(at, _)| *at == byte)?;
+        Some(jueony_editor_native::HiddenCommentAddress { paragraph, control, byte })
+    }
+
+    /// Whether the 숨은 설명 `comment` is there.
+    pub(crate) fn hidden_comment_exists(&self, comment: &jueony_editor_native::HiddenCommentAddress) -> bool {
+        self.editor.hidden_comments_in(self.version, &comment.paragraph).is_ok_and(|found| found.iter().any(|(_, control)| *control == comment.control))
+    }
+
+    /// 숨은 설명's editing screen for a comment anywhere: its paragraphs as a document, encoded.
+    pub(crate) fn hidden_comment_story_of(&self, comment: &jueony_editor_native::HiddenCommentAddress) -> Result<Vec<u8>, DocumentError> {
+        self.editor.hidden_comment_story_in(self.version, comment)
+    }
+
+    /// Closing the editing screen of a comment anywhere: it takes the paragraphs of `story`, as
+    /// one undo step; the caret goes back to the comment.
+    pub(crate) fn set_hidden_comment_story_of(&mut self, comment: &jueony_editor_native::HiddenCommentAddress, story: &[u8]) -> Result<(), DocumentError> {
+        if !self.hidden_comment_exists(comment) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let version = if matches!(comment.paragraph, jueony_editor_native::CommentParagraph::Body(_)) { self.text_snapshot()?.version } else { self.version };
+        let updated = self.editor.set_hidden_comment_story_in(version, comment, story)?;
+        self.cancel_pending_input();
+        self.return_to_hidden_comment(comment, updated);
+        Ok(())
+    }
+
+    /// A comment anywhere taken away with what it holds, as one undo step (Delete on it, 숨은
+    /// 설명 지우기); the caret goes where it was.
+    pub(crate) fn delete_hidden_comment_of(&mut self, comment: &jueony_editor_native::HiddenCommentAddress) -> Result<(), DocumentError> {
+        let version = if matches!(comment.paragraph, jueony_editor_native::CommentParagraph::Body(_)) { self.text_snapshot()?.version } else { self.version };
+        let updated = self.editor.delete_hidden_comment_in(version, comment)?;
+        self.cancel_pending_input();
+        self.return_to_hidden_comment(comment, updated);
+        Ok(())
+    }
+
+    /// The caret back at the comment after `version` changed it (Hangul's caret after 닫기 stands
+    /// right after it): the body or cell caret there; a merged cell or text box stays chosen; a
+    /// nested cell, 머리말/꼬리말 or note shows its page.
+    pub(crate) fn return_to_hidden_comment(&mut self, comment: &jueony_editor_native::HiddenCommentAddress, version: DocumentVersion) {
+        use jueony_editor_native::CommentParagraph;
+        match &comment.paragraph {
+            CommentParagraph::Body(paragraph) => {
+                let caret = TextPosition { paragraph: *paragraph, byte: comment.byte };
+                if version == self.version {
+                    self.place_body_caret(caret);
+                } else {
+                    self.apply_edit(Ok(EditReceipt { version, caret }));
+                }
+            }
+            CommentParagraph::Story(StoryParagraph::Cell(cell)) if self.selected_merged_cell().is_none() => {
+                self.cell_view = None;
+                self.publish_cell_caret(version, CellTextPosition { paragraph: *cell, byte: comment.byte });
+            }
+            CommentParagraph::Story(StoryParagraph::Cell(_)) => {
+                let cell = self.selected_merged_cell();
+                self.refresh_story_page(version);
+                self.merged_cell = cell.map(|cell| (version, cell));
+            }
+            CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph }) => {
+                let owner = *owner;
+                self.refresh_story_page(version);
+                self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == owner))
+                    .map(|page| (version, page.index, owner));
+                if *paragraph == 0 && self.text_box_focus.is_some() {
+                    self.remember_draft_text_box(owner, (comment.byte, comment.byte));
+                }
+            }
+            CommentParagraph::NestedCell(_) => {
+                let focus = self.active_cell_view().map(|focus| (focus.path.clone(), focus.location));
+                self.version = version;
+                self.cell_view = None;
+                if focus.and_then(|(path, location)| self.set_cell_view(path, location)).is_none() {
+                    self.refresh_story_page(version);
+                }
+            }
+            CommentParagraph::Story(_) => self.refresh_story_page(version),
+        }
+    }
+
     /// The 덧말 whose 본말 is drawn under the page point (x, y) of the shown page.
     pub(crate) fn ruby_at_point(&self, x: f64, y: f64) -> Option<TextPosition> {
         let page = self.page()?.index;

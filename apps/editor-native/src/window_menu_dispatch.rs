@@ -268,7 +268,11 @@ impl WindowState {
                     self.run_edit_key(hwnd, |preview| preview.restore_history(false));
                 }
             }
-            MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
+            MenuCommand::Redo => {
+                if !self.redo_through_hidden_comment(hwnd) {
+                    self.run_edit_key(hwnd, |preview| preview.restore_history(true));
+                }
+            }
             MenuCommand::Cut => self.run_clipboard(hwnd, ClipboardCommand::Cut),
             MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
             MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),

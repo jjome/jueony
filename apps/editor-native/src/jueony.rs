@@ -2042,6 +2042,38 @@ impl Jueony {
         self.host.insert_hidden_comment(version, at)
     }
 
+    /// Each 숨은 설명 of a body, table cell, text box, 머리말/꼬리말, note or nested cell paragraph:
+    /// the byte the caret stands at right after it and its control index.
+    pub fn hidden_comments_in(&self, version: DocumentVersion, paragraph: &crate::CommentParagraph) -> Result<Vec<(usize, usize)>, DocumentError> {
+        self.host.hidden_comments_in(version, paragraph)
+    }
+
+    /// 입력 > 주석 > 숨은 설명 at `byte` of a body, table cell (merged or in a table inside a
+    /// cell), text box, 머리말/꼬리말 or note paragraph, as Hangul 2024 puts one there (12-17), as
+    /// one undo step. Gives the new version and the comment's control index.
+    pub fn insert_hidden_comment_in(
+        &mut self, version: DocumentVersion, paragraph: &crate::CommentParagraph, byte: usize,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_hidden_comment_in(version, paragraph, byte)
+    }
+
+    /// [`Self::hidden_comment_story`] for a 숨은 설명 anywhere.
+    pub fn hidden_comment_story_in(&self, version: DocumentVersion, comment: &crate::HiddenCommentAddress) -> Result<Vec<u8>, DocumentError> {
+        self.host.hidden_comment_story_in(version, comment)
+    }
+
+    /// [`Self::set_hidden_comment_story`] for a 숨은 설명 anywhere, as one undo step.
+    pub fn set_hidden_comment_story_in(
+        &mut self, version: DocumentVersion, comment: &crate::HiddenCommentAddress, story: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_hidden_comment_story_in(version, comment, story)
+    }
+
+    /// A 숨은 설명 anywhere taken away with what it holds, the text staying, as one undo step.
+    pub fn delete_hidden_comment_in(&mut self, version: DocumentVersion, comment: &crate::HiddenCommentAddress) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_hidden_comment_in(version, comment)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피, by kind
     /// and then in document order.
     pub fn cross_reference_targets(&self, version: DocumentVersion) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {

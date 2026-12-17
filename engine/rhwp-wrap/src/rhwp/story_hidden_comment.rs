@@ -1,0 +1,448 @@
+//! 숨은 설명 outside the body text: in table cells (a merged one by its first row and column, and
+//! the cells of a table inside a table cell), text boxes, 머리말/꼬리말 and 각주/미주.
+//!
+//! Hangul 2024 (12-17, a private COM instance running `Comment` with the caret in each place):
+//! a 1×2 table's cell, a merged cell, a cell of a table inside a table cell, a 머리말, a 꼬리말, a
+//! 각주 and a 미주 all take a new 숨은 설명 there. The caret goes into it (list 3 in the cell,
+//! paragraph 0, letter 0), and `CloseEx` puts it back right after the comment in that paragraph
+//! (letter 1 + 8). The saved HWPX holds `hp:hiddenComment` in that paragraph's run (inside
+//! `hp:tbl`, `hp:header`, `hp:footNote`, `hp:endNote`), its one paragraph in style 0 (바탕글)
+//! whatever the header's style is. The engine puts it in and takes it out as it does a 글자
+//! 겹치기 there (patch `-zzo`); its paragraphs change as the body comment's do.
+
+use ::rhwp::model::control::Control;
+use ::rhwp::model::document::Document as Model;
+use ::rhwp::model::paragraph::Paragraph;
+use ::rhwp::DocumentCore;
+
+use super::char_overlap_story::{origin_cell, resolve as resolve_story, Address};
+use super::hidden_comment::{comment_scalars, info_grew, new_comment};
+use super::modify_data::{keep_stored, stored_before};
+use super::{body_paragraph, EngineDocument};
+use crate::{CellPathStep, CommentParagraph, EditDocumentError, NestedCellAddress, TextPosition};
+
+/// One step from a paragraph into a paragraph its control holds: (control, cell index or 0,
+/// paragraph), as the engine's cell paths name them.
+type Step = (usize, usize, usize);
+
+/// Where a story or nested cell paragraph is: its section, the body paragraph holding it and the
+/// steps in.
+struct Located {
+    section: usize,
+    parent: usize,
+    steps: Vec<Step>,
+}
+
+/// The cell paragraph a nested cell address names, merged cells by their first row and column.
+fn resolve_nested<'a>(core: &'a DocumentCore, address: &NestedCellAddress) -> Result<(Located, &'a Paragraph), EditDocumentError> {
+    use EditDocumentError::{InvalidRange, ParagraphNotFound, UnsupportedContent};
+    if address.path.len() < 2 {
+        return Err(InvalidRange);
+    }
+    let mut host = body_paragraph(core, address.anchor).ok_or(ParagraphNotFound)?;
+    let mut steps = Vec::with_capacity(address.path.len());
+    for &CellPathStep { control, row, column, paragraph } in &address.path {
+        let Some(Control::Table(table)) = host.controls.get(control) else { return Err(ParagraphNotFound) };
+        let (index, cell) = origin_cell(table, row, column)?;
+        if table.common.locked || !super::sources::supports_cell_source(cell) {
+            return Err(UnsupportedContent);
+        }
+        host = cell.paragraphs.get(paragraph).ok_or(ParagraphNotFound)?;
+        steps.push((control, index, paragraph));
+    }
+    Ok((Located { section: address.anchor.section, parent: address.anchor.paragraph, steps }, host))
+}
+
+/// The paragraph `place` names and where it is (a body paragraph has no steps).
+fn locate<'a>(core: &'a DocumentCore, place: &CommentParagraph) -> Result<(Located, &'a Paragraph), EditDocumentError> {
+    match place {
+        CommentParagraph::Body(target) => {
+            let paragraph = body_paragraph(core, *target).ok_or(EditDocumentError::ParagraphNotFound)?;
+            Ok((Located { section: target.section, parent: target.paragraph, steps: Vec::new() }, paragraph))
+        }
+        CommentParagraph::Story(story) => {
+            let (Address { section, parent, control, cell, paragraph: row }, _, paragraph) = resolve_story(core, *story)?;
+            Ok((Located { section, parent, steps: vec![(control, cell, row)] }, paragraph))
+        }
+        CommentParagraph::NestedCell(address) => resolve_nested(core, address),
+    }
+}
+
+/// The paragraph at `located` in `model`, to change.
+fn paragraph_mut<'a>(model: &'a mut Model, located: &Located) -> Option<&'a mut Paragraph> {
+    let mut paragraph = model.sections.get_mut(located.section)?.paragraphs.get_mut(located.parent)?;
+    for &(control, cell, row) in &located.steps {
+        let next = match paragraph.controls.get_mut(control)? {
+            Control::Table(table) => table.cells.get_mut(cell)?.paragraphs.get_mut(row)?,
+            Control::Header(story) if cell == 0 => story.paragraphs.get_mut(row)?,
+            Control::Footer(story) if cell == 0 => story.paragraphs.get_mut(row)?,
+            Control::Footnote(note) if cell == 0 => note.paragraphs.get_mut(row)?,
+            Control::Endnote(note) if cell == 0 => note.paragraphs.get_mut(row)?,
+            Control::Shape(shape) if cell == 0 => shape.drawing_mut()?.text_box.as_mut()?.paragraphs.get_mut(row)?,
+            _ => return None,
+        };
+        paragraph = next;
+    }
+    Some(paragraph)
+}
+
+/// The paragraphs of the 숨은 설명 that is control `control` of `paragraph`.
+fn comment_in(paragraph: &Paragraph, control: usize) -> Result<&[Paragraph], EditDocumentError> {
+    match paragraph.controls.get(control) {
+        Some(Control::HiddenComment(comment)) => Ok(&comment.paragraphs),
+        _ => Err(EditDocumentError::InvalidRange),
+    }
+}
+
+fn failed<T>(_: T) -> EditDocumentError {
+    EditDocumentError::EditFailed
+}
+
+/// After an edit inside a body paragraph's control, gives Hangul's own HWP section its stored
+/// records back with only that paragraph written again, when the engine writes it as stored;
+/// otherwise the section is written from the model, as other edits in cells and notes are.
+fn keep_records(core: &mut DocumentCore, section: usize, before: Option<&::rhwp::model::document::Section>) {
+    if let Some(before) = before {
+        keep_stored(core, section, before, None);
+    }
+}
+
+/// How many 숨은 설명 of `paragraph` sit at text scalar `scalar`.
+pub(super) fn comments_at(paragraph: &Paragraph, scalar: usize) -> usize {
+    comment_scalars(paragraph).into_iter().filter(|&(_, position)| position == scalar).count()
+}
+
+/// After text was typed at text scalar `start` of a cell paragraph where `held` 숨은 설명 sat,
+/// puts back in front of the typed text those the core carried behind it: text typed where a
+/// comment sits goes after it, as in the body (Hangul's caret after 닫기 stands right after it).
+pub(super) fn hold_cell_comments(
+    core: &mut DocumentCore, (section, parent, control, cell, row): (usize, usize, usize, usize, usize), start: usize, held: usize,
+    target: crate::CellParagraph,
+) -> Result<(), EditDocumentError> {
+    let read = |core: &DocumentCore| resolve_story(core, crate::StoryParagraph::Cell(target)).map(|(_, _, paragraph)| paragraph.clone());
+    for _ in 0..held {
+        let paragraph = read(core).map_err(failed)?;
+        if comments_at(&paragraph, start) >= held {
+            return Ok(());
+        }
+        let &(index, _) = comment_scalars(&paragraph).iter().find(|&&(_, position)| position > start).ok_or(EditDocumentError::EditFailed)?;
+        let Some(Control::HiddenComment(moved)) = paragraph.controls.get(index).cloned() else { return Err(EditDocumentError::EditFailed) };
+        core.delete_hidden_comment_in_story_native(section, parent, control, cell, row, index).map_err(failed)?;
+        core.insert_hidden_comment_in_story_native(section, parent, control, cell, row, start, *moved).map_err(failed)?;
+    }
+    let paragraph = read(core).map_err(failed)?;
+    (comments_at(&paragraph, start) >= held).then_some(()).ok_or(EditDocumentError::EditFailed)
+}
+
+impl EngineDocument {
+    /// Each 숨은 설명 of the paragraph `place`: the byte the caret stands at right after it and
+    /// its control index.
+    pub(crate) fn hidden_comments_in(&self, place: &CommentParagraph) -> Vec<(usize, usize)> {
+        let Ok((_, paragraph)) = locate(&self.core, place) else { return Vec::new() };
+        comment_scalars(paragraph).into_iter()
+            .map(|(index, scalar)| (paragraph.text.char_indices().nth(scalar).map_or(paragraph.text.len(), |(byte, _)| byte), index))
+            .collect()
+    }
+
+    /// 입력 > 주석 > 숨은 설명 at byte `byte` of the paragraph `place`: a new, empty 숨은 설명 as
+    /// Hangul 2024 makes one, as one edit. Gives its control index.
+    pub(crate) fn insert_hidden_comment_in(&mut self, place: &CommentParagraph, byte: usize) -> Result<usize, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange};
+        if let CommentParagraph::Body(paragraph) = place {
+            return self.insert_hidden_comment(TextPosition { paragraph: *paragraph, byte });
+        }
+        let (located, paragraph) = locate(&self.core, place)?;
+        let offset = paragraph.text.get(..byte).ok_or(InvalidRange)?.chars().count();
+        let (text, count) = (paragraph.text.clone(), paragraph.controls.len());
+        let comment = new_comment(self.core.document());
+        let kept = stored_before(&self.core, located.section)?;
+        let place = place.clone();
+        self.atomic_edit(|core| {
+            let Located { section, parent, ref steps } = located;
+            let control = match steps.as_slice() {
+                &[(control, cell, row)] => core.insert_hidden_comment_in_story_native(section, parent, control, cell, row, offset, comment),
+                path => core.insert_hidden_comment_in_cell_by_path_native(section, parent, path, offset, comment),
+            }.map_err(failed)?;
+            keep_records(core, section, kept.as_ref());
+            let (_, paragraph) = locate(core, &place).map_err(failed)?;
+            let placed = paragraph.text == text && paragraph.controls.len() == count + 1
+                && matches!(paragraph.controls.get(control), Some(Control::HiddenComment(_)));
+            placed.then_some(control).ok_or(EditFailed)
+        })
+    }
+
+    /// The 숨은 설명 that is control `control` of `place` taken away with what it holds, as one
+    /// edit; the text stays.
+    pub(crate) fn delete_hidden_comment_in(&mut self, place: &CommentParagraph, control: usize) -> Result<(), EditDocumentError> {
+        use EditDocumentError::EditFailed;
+        if let CommentParagraph::Body(paragraph) = place {
+            comment_in(body_paragraph(&self.core, *paragraph).ok_or(EditDocumentError::ParagraphNotFound)?, control)?;
+            return self.delete_marked_control(*paragraph, control);
+        }
+        let (located, paragraph) = locate(&self.core, place)?;
+        comment_in(paragraph, control)?;
+        let (text, count) = (paragraph.text.clone(), paragraph.controls.len());
+        let kept = stored_before(&self.core, located.section)?;
+        let place = place.clone();
+        self.atomic_edit(|core| {
+            let Located { section, parent, ref steps } = located;
+            match steps.as_slice() {
+                &[(owner, cell, row)] => core.delete_hidden_comment_in_story_native(section, parent, owner, cell, row, control),
+                path => core.delete_hidden_comment_in_cell_by_path_native(section, parent, path, control),
+            }.map_err(failed)?;
+            keep_records(core, section, kept.as_ref());
+            let (_, paragraph) = locate(core, &place).map_err(failed)?;
+            (paragraph.text == text && paragraph.controls.len() + 1 == count).then_some(()).ok_or(EditFailed)
+        })
+    }
+
+    /// 숨은 설명's editing screen for the comment that is control `control` of `place`.
+    pub(crate) fn hidden_comment_story_in(&self, place: &CommentParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {
+        let (located, paragraph) = locate(&self.core, place)?;
+        let paragraphs = comment_in(paragraph, control)?.to_vec();
+        self.comment_screen(paragraphs, located.section)
+    }
+
+    /// Closing the editing screen of the comment that is control `control` of `place`: it takes
+    /// the paragraphs of `story`, with their 글자·문단 모양, tables and pictures, as one edit.
+    pub(crate) fn set_hidden_comment_story_in(&mut self, place: &CommentParagraph, control: usize, story: &[u8]) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange};
+        if let CommentParagraph::Body(paragraph) = place {
+            return self.set_hidden_comment_story(*paragraph, control, story);
+        }
+        let (located, paragraph) = locate(&self.core, place)?;
+        comment_in(paragraph, control)?;
+        let (paragraphs, merged) = self.story_paragraphs(located.section, story)?;
+        let kept = stored_before(&self.core, located.section)?;
+        let mut staged = self.core.document().clone();
+        if info_grew(&staged.doc_info, &merged.doc_info) || staged.bin_data_content.len() != merged.bin_data_content.len() {
+            staged.doc_info = merged.doc_info;
+            staged.bin_data_content = merged.bin_data_content;
+        }
+        let Some(Control::HiddenComment(comment)) = paragraph_mut(&mut staged, &located).and_then(|paragraph| paragraph.controls.get_mut(control)) else {
+            return Err(InvalidRange);
+        };
+        comment.paragraphs = paragraphs;
+        staged.sections.get_mut(located.section).ok_or(InvalidRange)?.raw_stream = None;
+        let place = place.clone();
+        self.atomic_edit(|core| {
+            core.set_document(staged);
+            keep_records(core, located.section, kept.as_ref());
+            let (_, paragraph) = locate(core, &place).map_err(failed)?;
+            comment_in(paragraph, control).map(drop).map_err(|_| EditFailed)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ::rhwp::model::control::Control;
+
+    use crate::{
+        open_document, BodyNoteAddress, BodyNoteKind, BodyParagraph, CellParagraph, CellPathStep, CommentParagraph, Document,
+        DocumentFormat, HeaderFooterKind, NestedCellAddress, StoryParagraph, TableAddress,
+    };
+
+    /// Hangul 2024 saved these (12-17, a private COM instance): `앞` and a 1×2 table whose first
+    /// cell holds `칸`, a 숨은 설명 `설명` and `뒤`.
+    const CELL_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-cell.hwp");
+    const CELL_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-cell.hwpx");
+    /// A 1×1 table holding `밖` and a 1×1 table whose cell holds `안` and a 숨은 설명 `설명`.
+    const NESTED_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-nested.hwpx");
+    /// A 머리말 `머리` holding a 숨은 설명 `설명`.
+    const HEADER_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-header.hwpx");
+    /// `본문` with a 각주 ` 주` and a 미주 ` 미`, each holding a 숨은 설명 `설명`.
+    const NOTES_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-notes.hwp");
+    const NOTES_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-notes.hwpx");
+    const TEXT_BOX: &[u8] = include_bytes!("../../../../apps/editor-native/tests/fixtures/textbox-vertical-alignment.hwpx");
+
+    fn find(document: &Document, pick: impl Fn(&Control) -> bool) -> (BodyParagraph, usize) {
+        let core = &document.inner.core;
+        core.document().sections.iter().enumerate().find_map(|(section, body)| body.paragraphs.iter().enumerate().find_map(|(paragraph, item)| {
+            item.controls.iter().position(&pick).map(|control| (BodyParagraph { section, paragraph }, control))
+        })).expect("the control is there")
+    }
+
+    fn first_cell(document: &Document) -> CommentParagraph {
+        let (anchor, control) = find(document, |control| matches!(control, Control::Table(_)));
+        CommentParagraph::Story(StoryParagraph::Cell(CellParagraph { table: TableAddress { anchor, control }, row: 0, column: 0, paragraph: 0 }))
+    }
+
+    fn nested_cell(document: &Document) -> CommentParagraph {
+        let (anchor, control) = find(document, |control| matches!(control, Control::Table(_)));
+        let core = &document.inner.core;
+        let Some(Control::Table(outer)) = core.document().sections[anchor.section].paragraphs[anchor.paragraph].controls.get(control) else { unreachable!() };
+        let (row, inner) = outer.cells[0].paragraphs.iter().enumerate()
+            .find_map(|(row, paragraph)| paragraph.controls.iter().position(|item| matches!(item, Control::Table(_))).map(|inner| (row, inner)))
+            .expect("a table inside the cell");
+        CommentParagraph::NestedCell(NestedCellAddress { anchor, path: vec![
+            CellPathStep { control, row: 0, column: 0, paragraph: row },
+            CellPathStep { control: inner, row: 0, column: 0, paragraph: 0 },
+        ] })
+    }
+
+    fn header(document: &Document) -> CommentParagraph {
+        let owner = document.section_header_footers(0).unwrap().into_iter().find(|owner| owner.kind == HeaderFooterKind::Header).unwrap();
+        CommentParagraph::Story(StoryParagraph::HeaderFooter { owner, paragraph: 0 })
+    }
+
+    fn note(document: &Document, kind: BodyNoteKind) -> CommentParagraph {
+        let (anchor, control) = find(document, |control| match kind {
+            BodyNoteKind::Footnote => matches!(control, Control::Footnote(_)),
+            BodyNoteKind::Endnote => matches!(control, Control::Endnote(_)),
+        });
+        CommentParagraph::Story(StoryParagraph::Note(BodyNoteAddress { anchor, control, kind, paragraph: 0 }))
+    }
+
+    /// The text of the comment's paragraphs, a line each.
+    fn comment_text(document: &Document, place: &CommentParagraph, control: usize) -> String {
+        let story = document.hidden_comment_story_in(place, control).unwrap();
+        let screen = open_document(&story).unwrap();
+        let core = &screen.inner.core;
+        core.document().sections[0].paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect::<Vec<_>>().join("\n")
+    }
+
+    fn reopen(document: &Document, format: DocumentFormat) -> Document {
+        open_document(&document.encode(format).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn comments_hangul_put_in_cells_headers_and_notes_read_back() {
+        for (label, bytes) in [("hwp", CELL_HWP), ("hwpx", CELL_HWPX)] {
+            let document = open_document(bytes).unwrap();
+            let cell = first_cell(&document);
+            let found = document.hidden_comments_in(&cell);
+            assert_eq!(found, vec![("칸".len(), 0)], "{label}");
+            assert_eq!(comment_text(&document, &cell, 0), "설명", "{label}");
+        }
+        let document = open_document(NESTED_HWPX).unwrap();
+        let nested = nested_cell(&document);
+        let [(at, control)] = document.hidden_comments_in(&nested)[..] else { panic!("one comment in the nested cell") };
+        assert_eq!(at, "안".len());
+        assert_eq!(comment_text(&document, &nested, control), "설명");
+        let document = open_document(HEADER_HWPX).unwrap();
+        let place = header(&document);
+        let [(_, control)] = document.hidden_comments_in(&place)[..] else { panic!("one comment in the header") };
+        assert_eq!(comment_text(&document, &place, control), "설명");
+        for (label, bytes) in [("hwp", NOTES_HWP), ("hwpx", NOTES_HWPX)] {
+            let document = open_document(bytes).unwrap();
+            for kind in [BodyNoteKind::Footnote, BodyNoteKind::Endnote] {
+                let place = note(&document, kind);
+                let [(_, control)] = document.hidden_comments_in(&place)[..] else { panic!("one comment in the {kind:?} ({label})") };
+                assert_eq!(comment_text(&document, &place, control), "설명", "{label} {kind:?}");
+            }
+        }
+    }
+
+    /// A new comment goes into a cell, a nested cell, a header and a note as Hangul makes one
+    /// (one empty paragraph in style 0), is edited through its screen and taken away again, each
+    /// as one edit, and comes back from HWP and HWPX.
+    #[test]
+    fn comments_go_into_cells_headers_notes_and_text_boxes_and_come_out_again() {
+        let text_box = {
+            let document = open_document(TEXT_BOX).unwrap();
+            let (anchor, control) = find(&document, |control| matches!(control, Control::Shape(shape) if shape.drawing().is_some_and(|drawing| drawing.text_box.is_some())));
+            CommentParagraph::Story(StoryParagraph::TextBox { owner: crate::BodyObjectAddress { anchor, control }, paragraph: 0 })
+        };
+        let cases: Vec<(&str, &[u8], fn(&Document) -> CommentParagraph)> = vec![
+            ("cell hwp", CELL_HWP, first_cell),
+            ("cell hwpx", CELL_HWPX, first_cell),
+            ("nested", NESTED_HWPX, nested_cell),
+            ("header", HEADER_HWPX, header),
+            ("footnote hwp", NOTES_HWP, |document| note(document, BodyNoteKind::Footnote)),
+            ("endnote hwpx", NOTES_HWPX, |document| note(document, BodyNoteKind::Endnote)),
+        ];
+        let mut places: Vec<(String, Document, CommentParagraph)> = cases.into_iter().map(|(label, bytes, place)| {
+            let document = open_document(bytes).unwrap();
+            let place = place(&document);
+            (label.to_owned(), document, place)
+        }).collect();
+        places.push(("text box".to_owned(), open_document(TEXT_BOX).unwrap(), text_box));
+        for (label, mut document, place) in places {
+            let before = document.hidden_comments_in(&place);
+            let text = paragraph_text(&document, &place);
+            // At the paragraph's end, where the caret stands after typing.
+            let end = text.len();
+            let control = document.insert_hidden_comment_in(&place, end).unwrap();
+            let after = document.hidden_comments_in(&place);
+            assert_eq!(after.len(), before.len() + 1, "{label}");
+            assert_eq!(after.last(), Some(&(end, control)), "{label} {text:?}: {after:?}");
+            assert_eq!(paragraph_text(&document, &place), text, "{label}: the text stays");
+            assert_eq!(comment_text(&document, &place, control), "", "{label}: one empty paragraph");
+            // Its screen, edited.
+            let story = document.hidden_comment_story_in(&place, control).unwrap();
+            let mut screen = open_document(&story).unwrap();
+            let core = &screen.inner.core;
+            let last = core.document().sections[0].paragraphs.len() - 1;
+            screen.inner.core.insert_text_native(0, last, 0, "새 설명").unwrap();
+            let edited = screen.encode(if story.starts_with(b"PK") { DocumentFormat::Hwpx } else { DocumentFormat::Hwp }).unwrap();
+            document.set_hidden_comment_story_in(&place, control, &edited).unwrap();
+            assert_eq!(comment_text(&document, &place, control), "새 설명", "{label}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = reopen(&document, format);
+                let again = place_again(&reopened, &place);
+                let found = reopened.hidden_comments_in(&again);
+                assert_eq!(found.len(), before.len() + 1, "{label} {format:?}");
+                let (_, first) = *found.last().unwrap();
+                assert_eq!(comment_text(&reopened, &again, first), "새 설명", "{label} {format:?}");
+                assert_eq!(paragraph_text(&reopened, &again), text, "{label} {format:?}");
+            }
+            // Taken away, the text staying; the old ones stay.
+            document.delete_hidden_comment_in(&place, control).unwrap();
+            assert_eq!(document.hidden_comments_in(&place), before, "{label}");
+            assert_eq!(paragraph_text(&document, &place), text, "{label}");
+            assert!(document.delete_hidden_comment_in(&place, 99).is_err(), "{label}");
+        }
+    }
+
+    fn paragraph_text(document: &Document, place: &CommentParagraph) -> String {
+        super::locate(&document.inner.core, place).unwrap().1.text.clone()
+    }
+
+    /// `place` read in a reopened document: the same address (the files keep the control order).
+    fn place_again(_document: &Document, place: &CommentParagraph) -> CommentParagraph {
+        place.clone()
+    }
+
+    /// A cell holding a comment still takes typing; text typed where the comment sits goes after
+    /// it, as in the body, and the comment stays through saving.
+    #[test]
+    fn a_cell_holding_a_comment_takes_typing_after_the_comment() {
+        for (label, bytes) in [("hwp", CELL_HWP), ("hwpx", CELL_HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            let place = first_cell(&document);
+            let CommentParagraph::Story(story @ StoryParagraph::Cell(cell)) = place.clone() else { unreachable!() };
+            let at = "칸".len();
+            document.replace_cell_text(crate::CellTextRange { paragraph: cell, bytes: at..at }, "X").unwrap();
+            assert_eq!(document.story_paragraph_text(story), Ok("칸X뒤"), "{label}");
+            assert_eq!(document.hidden_comments_in(&place), vec![(at, 0)], "{label}: the comment stays in front of X");
+            document.replace_cell_text(crate::CellTextRange { paragraph: cell, bytes: 0..0 }, "A").unwrap();
+            assert_eq!(document.story_paragraph_text(story), Ok("A칸X뒤"), "{label}");
+            assert_eq!(document.hidden_comments_in(&place), vec![("A칸".len(), 0)], "{label}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = reopen(&document, format);
+                assert_eq!(reopened.story_paragraph_text(story), Ok("A칸X뒤"), "{label} {format:?}");
+                assert_eq!(comment_text(&reopened, &place, 0), "설명", "{label} {format:?}");
+            }
+        }
+    }
+
+    /// A new comment in a merged cell (named by its first row and column) and after the text of a
+    /// cell paragraph: it goes where the caret is.
+    #[test]
+    fn a_comment_goes_into_a_merged_cell_at_the_caret() {
+        let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let table = document.insert_table_with_width(crate::TextPosition { paragraph: body, byte: 0 }, 2, 3, crate::PageLength(41954)).unwrap().table;
+        document.merge_table_cells(table, (0, 0), (0, 1)).unwrap();
+        let cell = CommentParagraph::Story(StoryParagraph::Cell(CellParagraph { table, row: 0, column: 0, paragraph: 0 }));
+        let control = document.insert_hidden_comment_in(&cell, 0).unwrap();
+        assert_eq!(document.hidden_comments_in(&cell), vec![(0, control)]);
+        let column = CommentParagraph::Story(StoryParagraph::Cell(CellParagraph { table, row: 0, column: 1, paragraph: 0 }));
+        assert!(document.insert_hidden_comment_in(&column, 0).is_err(), "a merged cell is named by its first column");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = reopen(&document, format);
+            assert_eq!(reopened.hidden_comments_in(&cell).len(), 1, "{format:?}");
+        }
+    }
+}

@@ -18,16 +18,16 @@ use crate::{BodyNoteKind, BodyParagraph, EditDocumentError, HeaderFooterKind, Mo
 /// Where the engine finds a story paragraph: section, body paragraph, control, cell (0 for
 /// anything but a table) and paragraph.
 #[derive(Clone, Copy)]
-struct Address {
-    section: usize,
-    parent: usize,
-    control: usize,
-    cell: usize,
-    paragraph: usize,
+pub(super) struct Address {
+    pub(super) section: usize,
+    pub(super) parent: usize,
+    pub(super) control: usize,
+    pub(super) cell: usize,
+    pub(super) paragraph: usize,
 }
 
 /// How the selected text of a story paragraph is taken out before the control goes in.
-enum Story {
+pub(super) enum Story {
     Cell,
     HeaderFooter(bool, u8),
     Note,
@@ -43,7 +43,7 @@ fn text_box_paragraphs(control: &Control) -> Option<&Vec<Paragraph>> {
 }
 
 /// The paragraph `target` names, where it is, and how its text is edited.
-fn resolve(core: &DocumentCore, target: StoryParagraph) -> Result<(Address, Story, &Paragraph), EditDocumentError> {
+pub(super) fn resolve(core: &DocumentCore, target: StoryParagraph) -> Result<(Address, Story, &Paragraph), EditDocumentError> {
     use EditDocumentError::{ParagraphNotFound, UnsupportedContent};
     let host = |anchor| body_paragraph(core, anchor).ok_or(ParagraphNotFound);
     match target {
@@ -98,7 +98,7 @@ fn resolve(core: &DocumentCore, target: StoryParagraph) -> Result<(Address, Stor
 }
 
 /// The cell whose first row and column are `row` and `column`, merged or not.
-fn origin_cell(table: &::rhwp::model::table::Table, row: u16, column: u16) -> Result<(usize, &::rhwp::model::table::Cell), EditDocumentError> {
+pub(super) fn origin_cell(table: &::rhwp::model::table::Table, row: u16, column: u16) -> Result<(usize, &::rhwp::model::table::Cell), EditDocumentError> {
     let missing = EditDocumentError::ParagraphNotFound;
     if row >= table.row_count || column >= table.col_count {
         return Err(missing);

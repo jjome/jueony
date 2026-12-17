@@ -2103,6 +2103,40 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.insert_hidden_comment(document, at))
     }
 
+    /// A new, empty 숨은 설명 at `byte` of a body, cell, text box, 머리말/꼬리말, note or nested
+    /// cell paragraph, as one history entry; gives its control index.
+    pub(crate) fn insert_hidden_comment_in(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: &crate::CommentParagraph, byte: usize,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_hidden_comment_in(document, paragraph, byte))
+    }
+
+    /// The 숨은 설명 `comment` takes the paragraphs of its editing screen `story`, as one history
+    /// entry.
+    pub(crate) fn set_hidden_comment_story_in(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, comment: &crate::HiddenCommentAddress, story: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.set_hidden_comment_story_in(document, comment, story))
+            .map(|(version, ())| version)
+    }
+
+    /// The 숨은 설명 `comment` taken away with what it holds, as one history entry.
+    pub(crate) fn delete_hidden_comment_in(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, comment: &crate::HiddenCommentAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_hidden_comment_in(document, comment))
+            .map(|(version, ())| version)
+    }
+
     /// As [`Self::insert_hyperlink`], dressing the link in `look` in the same history entry.
     pub(crate) fn restyle_hyperlinks(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, ranges: &[TextRange], look: crate::HyperlinkLook,

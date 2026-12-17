@@ -139,6 +139,7 @@ mod ruby;
 mod modify_target;
 mod modify_data;
 mod hidden_comment;
+mod story_hidden_comment;
 mod char_overlap;
 mod char_overlap_story;
 
@@ -379,6 +380,8 @@ impl EngineDocument {
             }
             // 글자 겹치기 at the start stay before the typed text: the caret there is after them.
             let held_overlaps = if replacement.is_empty() { 0 } else { char_overlap_story::overlaps_at(resolved.paragraph, start) };
+            // So do 숨은 설명: Hangul's caret after one stands right after it.
+            let held_comments = if replacement.is_empty() { 0 } else { story_hidden_comment::comments_at(resolved.paragraph, start) };
 
             if count != 0 {
                 core.delete_text_in_cell_native(
@@ -405,6 +408,11 @@ impl EngineDocument {
                 char_overlap_story::hold_cell_overlaps(
                     core, (anchor.section, anchor.paragraph, control, cell_index, target.paragraph), start, held_overlaps,
                     target,
+                )?;
+            }
+            if held_comments > 0 {
+                story_hidden_comment::hold_cell_comments(
+                    core, (anchor.section, anchor.paragraph, control, cell_index, target.paragraph), start, held_comments, target,
                 )?;
             }
             if !moved.is_empty() {
@@ -2102,10 +2110,10 @@ fn resolve_cell_paragraph(
 
 /// A paragraph whose only controls are 덧말 (Hangul 2024 puts them in cells too, 12-14): its
 /// text edits as plain text around them, the core keeping each 덧말 at its place. 글자 겹치기 are
-/// taken the same way (Hangul 2024 puts them in cells too, 12-16).
+/// taken the same way (Hangul 2024 puts them in cells too, 12-16), and so are 숨은 설명 (12-17).
 fn only_rubies(paragraph: &Paragraph) -> bool {
     !paragraph.controls.is_empty()
-        && paragraph.controls.iter().all(|control| matches!(control, Control::Ruby(_) | Control::CharOverlap(_)))
+        && paragraph.controls.iter().all(|control| matches!(control, Control::Ruby(_) | Control::CharOverlap(_) | Control::HiddenComment(_)))
 }
 
 /// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell

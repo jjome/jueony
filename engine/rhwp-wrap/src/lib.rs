@@ -978,6 +978,16 @@ pub enum StoryParagraph {
     Note(BodyNoteAddress),
 }
 
+/// A paragraph that can hold a 숨은 설명: a body paragraph, a paragraph of a body table's cell,
+/// text box, 머리말/꼬리말 or 각주/미주 ([`StoryParagraph`]), or a cell paragraph of a table inside
+/// a table cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommentParagraph {
+    Body(BodyParagraph),
+    Story(StoryParagraph),
+    NestedCell(NestedCellAddress),
+}
+
 /// A table directly inside a paragraph of an unmerged body-table cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NestedTableAddress {
@@ -3030,6 +3040,39 @@ impl Document {
     pub fn insert_hidden_comment(&mut self, at: TextPosition) -> Result<ModifyTarget, EditDocumentError> {
         let control = self.inner.insert_hidden_comment(at)?;
         Ok(ModifyTarget { kind: ModifyKind::HiddenComment, at, control })
+    }
+
+    /// Each 숨은 설명 of a body, story or nested cell paragraph, in control order: the byte the
+    /// caret stands at right after it and its control index in that paragraph.
+    pub fn hidden_comments_in(&self, paragraph: &CommentParagraph) -> Vec<(usize, usize)> {
+        self.inner.hidden_comments_in(paragraph)
+    }
+
+    /// 입력 > 주석 > 숨은 설명 with the caret at `byte` of a body paragraph, a table cell (a
+    /// merged one by its first row and column, or a cell of a table inside a table cell), a text
+    /// box or a 각주/미주 paragraph, as Hangul 2024 puts one there: a new, empty 숨은 설명 as one
+    /// edit. Gives its control index in that paragraph. A 머리말/꼬리말 is refused, as Hangul
+    /// refuses it.
+    pub fn insert_hidden_comment_in(&mut self, paragraph: &CommentParagraph, byte: usize) -> Result<usize, EditDocumentError> {
+        self.inner.insert_hidden_comment_in(paragraph, byte)
+    }
+
+    /// [`Self::hidden_comment_story`] for the 숨은 설명 that is control `control` of a body, story
+    /// or nested cell paragraph.
+    pub fn hidden_comment_story_in(&self, paragraph: &CommentParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.hidden_comment_story_in(paragraph, control)
+    }
+
+    /// [`Self::set_hidden_comment_story`] for the 숨은 설명 that is control `control` of a body,
+    /// story or nested cell paragraph, as one edit.
+    pub fn set_hidden_comment_story_in(&mut self, paragraph: &CommentParagraph, control: usize, story: &[u8]) -> Result<(), EditDocumentError> {
+        self.inner.set_hidden_comment_story_in(paragraph, control, story)
+    }
+
+    /// The 숨은 설명 that is control `control` of a body, story or nested cell paragraph taken
+    /// away with all it holds, the text staying, as one edit (Delete on it, 숨은 설명 지우기).
+    pub fn delete_hidden_comment_in(&mut self, paragraph: &CommentParagraph, control: usize) -> Result<(), EditDocumentError> {
+        self.inner.delete_hidden_comment_in(paragraph, control)
     }
 
     /// 글자 겹치기's 넣기 (Hangul 2024's `ComposeChars`): a 글자 겹치기 control takes the place of

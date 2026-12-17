@@ -1,0 +1,274 @@
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -561,14 +561,15 @@ fn line_advance_height(seg: &LineSeg) -> i32 {
+ }
+ 
+ /// 줄 격자 (편집 용지 → 줄 격자, `lineGrid` pitch `grid` in HWPUNIT): the line `seg` of a
+-/// paragraph with 편집 용지의 줄 격자 사용, followed by `gap` HWPUNIT of paragraph spacing when it
+-/// ends its paragraph. Returns (room above the line, the HWPUNIT from its top to the next
+-/// line's top less `gap`). Measured in Hangul 2024 on 12-17 (함초롬바탕 10pt paragraphs saved
+-/// as HWPX, page images at 150 dpi):
+-/// - 한글 문서: every line starts on the grid. A line and its spacing take whole pitches, a last
+-///   line with the paragraph spacing after it as well (1000 + 600 on 1500 → 3000, on 2000 →
+-///   2000; 1000 + 0 then 500 spacing → 1500, + 1000 → 3000), and the line with its spacing is
+-///   drawn in the middle of its pitches ((3000 − 1600) / 2 = 700 lower).
++/// paragraph with 편집 용지의 줄 격자 사용, followed by `gap` HWPUNIT of paragraph spacing after
++/// it when it ends its paragraph. Returns (room above the line, the HWPUNIT from its top to the
++/// next line's top less `gap`). Measured in Hangul 2024 on 12-17 (함초롬바탕 10pt paragraphs
++/// saved as HWPX, page images at 150 dpi) and 12-18 (spacing around paragraphs):
++/// - 한글 문서: every line starts on the grid. A line and its spacing take whole pitches (1000
++///   + 600 on 1500 → 3000, on 2000 → 2000), the spacing after a paragraph whole pitches of its
++///   own (1600 + 350 on 2000 → 2000 + 2000; 1000 + 0 then 1000 → 1500 + 1500 on 1500), and
++///   the line with its spacing is drawn in the middle of its pitches ((3000 − 1600) / 2 = 700
++///   lower). The spacing before a paragraph is laid out by [`grid_start_room`].
+ /// - MS 워드 호환 (`baseLineSpacingOnLineGrid`): a percent line advances by that percent of the
+ ///   pitch, or by whole pitches when the line itself is taller (1692 at 160 %: 1500 → 3000,
+ ///   2000 → 3200, 3000 → 4800; 20pt 3383: 1500 → 4500, 2000 → 4000, 3000 → 6000); other lines
+@@ -600,7 +601,7 @@ fn grid_line(seg: &LineSeg, style: Option<&crate::renderer::style_resolver::Reso
+     let own = pitches(height + seg.line_spacing);
+     let room = (own - height - seg.line_spacing) / 2;
+     let advance = match gap {
+-        Some(gap) => pitches(height + seg.line_spacing + gap) - gap,
++        Some(gap) => own + pitches(gap) - gap,
+         None => own,
+     };
+     Some((room, advance))
+@@ -688,22 +689,81 @@ pub(crate) fn snap_paragraph_to_grid(
+     if !paragraphs.get(index).is_some_and(|para| grid_style(para, styles).is_some()) {
+         return;
+     }
+-    let spacing = |para: &Paragraph, after: bool| -> i32 {
+-        styles.para_styles.get(para.para_shape_id as usize)
+-            .map(|style| if after { style.spacing_after } else { style.spacing_before })
+-            .map(|px| (px * 7200.0 / dpi).round() as i32)
+-            .unwrap_or(0)
+-    };
+-    let gap = spacing(&paragraphs[index], true) + paragraphs.get(index + 1).map(|next| spacing(next, false)).unwrap_or(0);
++    let start = grid_start_room(paragraphs, index, styles, dpi);
++    let gap = paragraph_spacing(&paragraphs[index], styles, dpi, true);
+     let para = &mut paragraphs[index];
+     let style = styles.para_styles.get(para.para_shape_id as usize);
+     let last = para.line_segs.len().saturating_sub(1);
+     for (line, seg) in para.line_segs.iter_mut().enumerate() {
+-        let Some(line) = grid_line(seg, style, styles, grid, (line == last).then_some(gap)) else { continue };
+-        fold_grid_line(seg, line);
++        let Some((room, advance)) = grid_line(seg, style, styles, grid, (line == last).then_some(gap)) else { continue };
++        let start = if line == 0 { start } else { 0 };
++        fold_grid_line(seg, (room + start, advance + start));
+     }
+ }
+ 
++/// The spacing before (or `after`) `para` in HWPUNIT.
++fn paragraph_spacing(para: &Paragraph, styles: &ResolvedStyleSet, dpi: f64, after: bool) -> i32 {
++    styles.para_styles.get(para.para_shape_id as usize)
++        .map(|style| if after { style.spacing_after } else { style.spacing_before })
++        .map(|px| (px * 7200.0 / dpi).round() as i32)
++        .unwrap_or(0)
++}
++
++/// 줄 격자 (한글 문서): how much lower than the engine's flow (the end of the paragraph before
++/// plus the spacing before it) the first line of `paragraphs[index]`, a paragraph on the grid,
++/// starts in Hangul 2024. Measured on 12-18 (lineGrid 2000 and 1500, 10pt lines of 1000 + 600,
++/// spacing before 200/500/1500/2500 and after 300/350, saved as HWPX): a paragraph on the grid
++/// starts on the first grid line at or below the end of the paragraph before (a paragraph without
++/// the grid ends anywhere: 15200 → 16000, 33600 + 300 → 34000) and then takes whole pitches of
++/// its own for the spacing before it (15200 + 500 → 18000, 9600 + 200 → 12000, the first
++/// paragraph's 1500 → 2000); a paragraph without the grid adds its spacing off the grid. The
++/// paragraphs on the grid end on it, so only the paragraphs without the grid since the last one
++/// on it (or since the top of the section) count.
++pub(crate) fn grid_start_room(paragraphs: &[Paragraph], index: usize, styles: &ResolvedStyleSet, dpi: f64) -> i32 {
++    let grid = styles.line_grid;
++    if grid <= 0 || styles.layout_switches.line_spacing_on_grid {
++        return 0;
++    }
++    let Some(para) = paragraphs.get(index).filter(|para| grid_style(para, styles).is_some()) else { return 0 };
++    let mut off_grid = 0i32;
++    for before in paragraphs[..index].iter().rev() {
++        if grid_style(before, styles).is_some() {
++            break;
++        }
++        let lines: i32 = before.line_segs.iter().map(|seg| line_advance_height(seg).saturating_add(seg.line_spacing)).sum();
++        off_grid = off_grid
++            .saturating_add(paragraph_spacing(before, styles, dpi, false))
++            .saturating_add(lines)
++            .saturating_add(paragraph_spacing(before, styles, dpi, true));
++    }
++    let pitches = |height: i32| -> i32 { (height.max(0) + grid - 1) / grid * grid };
++    let spacing = paragraph_spacing(para, styles, dpi, false);
++    (pitches(off_grid) - off_grid.max(0)) + (pitches(spacing) - spacing.max(0))
++}
++
++/// 글자 격자 (한글 문서): the width of a line of `width` HWPUNIT as Hangul 2024 records it,
++/// whole pitches of the grid (12-17: 42520 → 42000 on 1200, 42400 on 800; a cell of 5100 →
++/// 4800). None without a 글자 격자 or in an MS 워드 호환 문서 (the extra after each character).
++pub(crate) fn char_grid_line_width(styles: &ResolvedStyleSet, width: i32) -> Option<i32> {
++    let grid = char_grid(styles).filter(|grid| grid.word_extra.is_none() && grid.pitch > 0)?;
++    let pitch = i32::from(grid.pitch);
++    (width >= pitch).then(|| width / pitch * pitch)
++}
++
++/// 글자 격자 (한글 문서): the room before a centred (`center`) or right aligned line of
++/// characters `text` px wide in `available` px. Hangul 2024 aligns in whole cells of the line's
++/// whole cells (12-18, page images at 150 dpi: 가나다라 on 1200 in 35 cells centred 15 cells in,
++/// right aligned 31; on 800, 8 of 53 cells: 22 and 45; a last line of 22 cells 6 and 13, trailing
++/// blanks left out), so a centred line leans to the left by half a cell.
++pub(crate) fn char_grid_align_room(styles: &ResolvedStyleSet, center: bool, available: f64, text: f64, dpi: f64) -> Option<f64> {
++    let grid = char_grid(styles).filter(|grid| grid.word_extra.is_none() && grid.pitch > 0)?;
++    let pitch = f64::from(grid.pitch) * dpi / 7200.0;
++    let cells = (available / pitch + 1e-6).floor();
++    let used = (text / pitch - 1e-6).ceil().max(0.0);
++    let free = (cells - used).max(0.0);
++    Some(if center { (free / 2.0).floor() } else { free } * pitch)
++}
++
+ /// How far (above, below) in HWPUNIT the characters `chars` of `para`, raised or lowered by
+ /// their 글자 위치, reach past a line with `baseline` from its top and `depth` under it.
+ fn offset_reach(
+@@ -865,6 +925,23 @@ mod tests {
+         assert_eq!(char_grid(&styles), Some(cells(1500)));
+         styles.layout_switches.char_spacing_on_grid = true;
+         assert_eq!(char_grid(&styles), Some(crate::renderer::CharGrid { pitch: 1500, word_extra: Some(500) }));
++        // 12-18: the recorded line width and the room before centred and right aligned lines
++        // are whole cells in a 한글 문서 only.
++        assert_eq!(char_grid_line_width(&styles, 42520), None);
++        assert_eq!(char_grid_align_room(&styles, true, px(42520.0), px(4800.0), 96.0), None);
++        styles.layout_switches.char_spacing_on_grid = false;
++        for (pitch, width, expected) in [(1200, 42520, 42000), (800, 42520, 42400), (1200, 5100, 4800)] {
++            styles.char_grid = pitch;
++            assert_eq!(char_grid_line_width(&styles, width), Some(expected));
++        }
++        let room = |styles: &ResolvedStyleSet, center: bool, text: f64| {
++            (char_grid_align_room(styles, center, px(42520.0), px(text), 96.0).unwrap() * 75.0).round() as i32
++        };
++        styles.char_grid = 1200;
++        assert_eq!((room(&styles, true, 4800.0), room(&styles, false, 4800.0)), (15 * 1200, 31 * 1200));
++        assert_eq!((room(&styles, true, 22.0 * 1200.0), room(&styles, false, 22.0 * 1200.0)), (6 * 1200, 13 * 1200));
++        styles.char_grid = 800;
++        assert_eq!((room(&styles, true, 6400.0), room(&styles, false, 6400.0)), (22 * 800, 45 * 800));
+     }
+ 
+     #[test]
+@@ -876,11 +953,64 @@ mod tests {
+         for (height, spacing, grid, gap, expected) in [
+             (1000, 600, 1500, None, (700, 3000)),
+             (1000, 600, 2000, None, (200, 2000)),
+-            (1000, 0, 1500, Some(500), (250, 1000)),
++            (1000, 0, 1500, Some(500), (250, 2500)),
+             (1000, 600, 2000, Some(1000), (200, 3000)),
++            (1000, 600, 2000, Some(350), (200, 3650)),
+         ] {
+             assert_eq!(grid_line(&seg(height, spacing), Some(&percent), &styles, grid, gap), Some(expected));
+         }
++        // 12-18: where a paragraph on the grid starts (lineGrid 2000, 10pt lines of 1000 + 600 at
++        // 96 dpi): Hangul's line tops less the engine's flow.
++        let px = |hwp: f64| hwp * 96.0 / 7200.0;
++        let mut grid_styles = ResolvedStyleSet::default();
++        grid_styles.line_grid = 2000;
++        let shape = |snap: bool, before: f64, after: f64| crate::renderer::style_resolver::ResolvedParaStyle {
++            snap_to_grid: snap, spacing_before: px(before), spacing_after: px(after), ..Default::default()
++        };
++        // 0: on the grid; 1: off; 2: on, 200 before; 3: off, 300 after; 4: on, 500 before, 350 after;
++        // 5: on, 1500 before; 6: off, 500 before.
++        grid_styles.para_styles = vec![shape(true, 0.0, 0.0), shape(false, 0.0, 0.0), shape(true, 200.0, 0.0), shape(false, 0.0, 300.0),
++            shape(true, 500.0, 350.0), shape(true, 1500.0, 0.0), shape(false, 500.0, 0.0)];
++        let para = |shape: u16, lines: usize| -> Paragraph {
++            let mut para = Paragraph { para_shape_id: shape, ..Default::default() };
++            para.line_segs = vec![seg(1000, 600); lines];
++            para
++        };
++        // A paragraph without the grid ends anywhere: the next one on it starts on the next grid
++        // line, then takes whole pitches for its spacing before (Hangul: 15200 + 500 → 18000).
++        let paragraphs = vec![para(0, 1), para(1, 1), para(4, 1)];
++        assert_eq!(grid_start_room(&paragraphs, 2, &grid_styles, 96.0), (4000 - 3600) + (2000 - 500));
++        let paragraphs = vec![para(0, 1), para(1, 3), para(2, 1)];
++        assert_eq!(grid_start_room(&paragraphs, 2, &grid_styles, 96.0), (6000 - 4800) + (2000 - 200));
++        // The spacing after a paragraph without the grid is off the grid (33600 + 300 → 34000).
++        let paragraphs = vec![para(1, 1), para(3, 1), para(0, 1)];
++        assert_eq!(grid_start_room(&paragraphs, 2, &grid_styles, 96.0), 4000 - 3500);
++        // The first paragraph's spacing before (1500 → 2000) and after a paragraph on the grid.
++        assert_eq!(grid_start_room(&[para(5, 1)], 0, &grid_styles, 96.0), 500);
++        assert_eq!(grid_start_room(&[para(4, 2), para(2, 1)], 1, &grid_styles, 96.0), 1800);
++        // A paragraph off the grid starts where the flow puts it.
++        assert_eq!(grid_start_room(&[para(0, 1), para(6, 1)], 1, &grid_styles, 96.0), 0);
++        // Laid out on the grid, the lines stand where Hangul put them (s4 of 12-18: 0, 6000,
++        // 12000, 14000, 18000, 22000 for 20pt then 4, 2, 3, 2, 4).
++        let mut paragraphs = vec![para(0, 1), para(4, 1), para(2, 1), para(3, 1), para(2, 1), para(4, 1), para(6, 1), para(1, 1), para(4, 1), para(5, 1), para(0, 1)];
++        paragraphs[0].line_segs = vec![seg(2000, 1200)];
++        for index in 0..paragraphs.len() {
++            snap_paragraph_to_grid(&mut paragraphs, index, &grid_styles, 96.0);
++        }
++        let mut top = 0;
++        let mut tops = Vec::new();
++        for (index, para) in paragraphs.iter().enumerate() {
++            let style = &grid_styles.para_styles[para.para_shape_id as usize];
++            top += (style.spacing_before * 75.0).round() as i32;
++            let seg = &para.line_segs[0];
++            // Hangul records the top of the pitches and draws the line in their middle;
++            // paragraphs off the grid have no room.
++            let room = if !style.snap_to_grid { 0 } else if index == 0 { (4000 - 3200) / 2 } else { 200 };
++            tops.push(top + seg.line_height - if index == 0 { 2000 } else { 1000 } - room);
++            top += para.line_segs.iter().map(|seg| line_advance_height(seg) + seg.line_spacing).sum::<i32>();
++            top += (style.spacing_after * 75.0).round() as i32;
++        }
++        assert_eq!(tops, [0, 6000, 12000, 14000, 18000, 22000, 26500, 28100, 32000, 38000, 40000]);
+         styles.layout_switches.line_spacing_on_grid = true;
+         styles.layout_switches.fixed_lines_off_grid = true;
+         for (height, grid, expected) in [(1692, 1500, (654, 3000)), (1692, 2000, (754, 3200)), (1692, 3000, (1554, 4800)), (3383, 1500, (558, 4500))] {
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -4906,6 +4906,27 @@ fn reflow_line_segs_impl(
+     // [Jueony] 글자 격자 only for paragraphs with 편집 용지의 줄 격자 사용.
+     let grid_styles = crate::renderer::compat_line_metrics::styles_for_char_grid(para, styles);
+     let styles: &ResolvedStyleSet = &grid_styles;
++    let preserved = reflow_line_segs_body(para, paragraph_box, styles, dpi, preserve_prefix_for_edit, split_stale_cell_reflow, object_line_font_basis);
++    // [Jueony] 글자 격자 (한글 문서): Hangul records the line as wide as its whole cells.
++    if styles.char_grid > 0 {
++        for seg in &mut para.line_segs {
++            if let Some(width) = crate::renderer::compat_line_metrics::char_grid_line_width(styles, seg.segment_width) {
++                seg.segment_width = width;
++            }
++        }
++    }
++    preserved
++}
++
++fn reflow_line_segs_body(
++    para: &mut Paragraph,
++    paragraph_box: ParagraphBox,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++    preserve_prefix_for_edit: Option<usize>,
++    split_stale_cell_reflow: bool,
++    object_line_font_basis: bool,
++) -> bool {
+     // An impossible box publishes nothing, and this must be the first thing
+     // that happens — before the memo invalidation below, which is already a
+     // mutation.
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -6834,7 +6834,21 @@ impl LayoutEngine {
+             } else {
+                 0.0
+             };
+-            let x_start = match alignment {
++            // [Jueony] 글자 격자 (한글 문서): centred and right aligned lines stand in whole cells.
++            let char_grid_room = (matches!(alignment, Alignment::Center | Alignment::Right)
++                && para_style.map_or(true, |style| style.snap_to_grid))
++                .then(|| crate::renderer::compat_line_metrics::char_grid_align_room(
++                    styles,
++                    alignment == Alignment::Center,
++                    available_width,
++                    effective_text_width - trailing_ws_width - terminal_tracking_width,
++                    self.dpi,
++                ))
++                .flatten()
++                .filter(|_| !center_packed_cell_label_as_right && !non_cell_tac_only_line);            let x_start = match alignment {
++                _ if char_grid_room.is_some() => {
++                    x_base + inline_offset + num_x_offset + char_grid_room.unwrap_or(0.0)
++                }
+                 Alignment::Center => {
+                     let align_offset = if center_packed_cell_label_as_right {
+                         (available_width - effective_text_width).max(0.0)

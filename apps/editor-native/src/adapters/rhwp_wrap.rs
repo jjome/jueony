@@ -5964,12 +5964,11 @@ mod tests {
 
     /// 표 만들기 in columns after 30 lines: Hangul 2024 (12-17, private COM instance) stores the
     /// height of the 13 rows in the first column, 16666, for a 20-row table in two 평행 columns
-    /// (and in two 신문 columns 2268 apart, which the wrapper's `parallel_objects` checks with the
-    /// columns set before typing; typed before 다단 설정, Jueony still moves the table whole to
-    /// the next 신문 column).
+    /// and in two 신문 columns 2268 apart, also with the lines typed before 다단 설정 as here
+    /// (12-18; before, Jueony moved the 신문 table whole to the next column).
     #[test]
     fn table_creation_in_columns_stores_hanguls_first_part_height() {
-        for (kind, gap) in [(2u8, 0u32)] {
+        for (kind, gap) in [(0u8, 2268u32), (2, 0)] {
             let mut editor = crate::open();
             let mut lines: Vec<String> = (1..=30).map(|line| format!("Line {line}")).collect();
             lines.push(String::new());
@@ -6228,6 +6227,29 @@ mod tests {
             let cells: Vec<_> = page.table_cells.iter().filter(|cell| cell.table == created.table).collect();
             assert_eq!(cells.len(), 6, "kind {kind}");
             assert!(cells.iter().all(|cell| (cell.bounds.height - 2_000.0 / 75.0).abs() < 0.1), "kind {kind}");
+        }
+    }
+
+    /// 표 만들기 with 높이 over two columns after 30 lines stores the first column's rows, as
+    /// Hangul 2024 does (12-18: 20 rows of 2282 → 15974, 7 rows; before, all 20 rows, 45640).
+    #[test]
+    fn table_creation_with_height_in_columns_stores_hanguls_first_part_height() {
+        for (kind, gap) in [(0u8, 2268u32), (2, 0)] {
+            let mut editor = crate::open();
+            let mut lines: Vec<String> = (1..=30).map(|line| format!("Line {line}")).collect();
+            lines.push(String::new());
+            let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let typed = typed_lines(&mut editor, &refs);
+            let mut version = editor.set_section_columns(typed, 0, 2, PageLength(gap)).unwrap();
+            if kind != 0 {
+                version = editor.set_section_column_kind(version, 0, kind).unwrap();
+            }
+            let anchor = Paragraph { section: 0, index: 30 };
+            let width = PageLength(editor.table_column_width_at(version, anchor).unwrap().0 - 566);
+            let created = editor.insert_table_with_layout(version, TextPosition { paragraph: anchor, byte: 0 }, 20, 2, width,
+                Some(PageLength(20 * 2282)), crate::TablePlacement::default()).unwrap_or_else(|error| panic!("kind {kind}: {error:?}"));
+            let table = editor.tables(created.version, anchor).unwrap()[0];
+            assert_eq!(editor.table_size(created.version, table).unwrap().1, PageLength(15_974), "kind {kind}");
         }
     }
 

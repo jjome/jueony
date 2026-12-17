@@ -221,6 +221,12 @@ impl EngineDocument {
                 }).collect();
                 core.resize_table_cells_by_cell_path_native(section, paragraph, &[(control, 0, 0)], &format!("[{}]", updates.join(",")))
                     .map_err(|_| EditFailed)?;
+                // Hangul stores the first part's height with chosen row heights too (12-18: 20
+                // rows of 2282 after 30 lines in two 신문 or 평행 columns → 15974, 7 rows; 30 rows
+                // after 5 lines → 57050, 25 rows).
+                if !layout.treat_as_char {
+                    super::text_to_table::fit_split_table_height(core, table)?;
+                }
             }
             let result = body_table(core, table).ok_or(EditFailed)?;
             let heights_match = row_height.is_none_or(|row_height| result.cells.iter().all(|cell| {

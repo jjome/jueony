@@ -589,3 +589,111 @@ fn table_creation_in_columns_stores_the_first_part_like_hangul() {
         }
     }
 }
+
+/// 표 만들기 with chosen row heights over columns stores the first part's height, as Hangul 2024
+/// does (12-18, private COM instance: `TableCreate` with `RowHeight` items of 2000, cells 2282
+/// tall; 20 rows after 30 lines in two 신문 columns 2268 apart or two 평행 columns → 15974, the 7
+/// rows in the first column; 30 rows after 5 lines in 신문 columns → 57050, 25 rows). Before,
+/// Jueony stored all the rows (45640, 68460).
+#[test]
+fn table_creation_with_row_heights_in_columns_stores_the_first_part_like_hangul() {
+    for (kind, gap, lines, rows, stored) in [(0u8, 2268u32, 30usize, 20u16, 15_974u32), (2, 0, 30, 20, 15_974), (0, 2268, 5, 30, 57_050)] {
+        let mut document = made_in(&format!("{lines}#"), kind, gap);
+        let anchor = BodyParagraph { section: 0, paragraph: lines };
+        let width = PageLength(document.table_column_width_at(anchor).unwrap().0 - 566);
+        let layout = crate::TableCreationLayout { height: Some(PageLength(u32::from(rows) * 2282)), ..crate::TableCreationLayout::default() };
+        let made = document.insert_table_with_layout(TextPosition { paragraph: anchor, byte: 0 }, rows, 2, width, layout)
+            .unwrap_or_else(|error| panic!("kind {kind}: {error:?}"));
+        let label = format!("kind {kind}, {rows} rows after {lines} lines");
+        let check = |document: &crate::Document, label: &str| {
+            assert_eq!(stored_table_height(document), stored, "{label}");
+            let table = super::body_table(&document.inner.core, made.table).unwrap();
+            assert!(table.cells.iter().all(|cell| cell.height == 2282), "{label}");
+            let parts: usize = pages(document).iter().map(|page| page.tables.len()).sum();
+            assert_eq!(parts, 2, "{label}: the table goes on in a second part");
+        };
+        check(&document, &label);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            check(&open_document(&document.encode(format).unwrap()).unwrap(), &format!("{label} {format:?}"));
+        }
+    }
+}
+
+/// The stored position of the first line of the paragraph with `text` in section 0.
+fn first_line_vpos(document: &crate::Document, text: &str) -> Option<i32> {
+    document.inner.core.document().sections[0].paragraphs.iter()
+        .find(|paragraph| paragraph.text == text).and_then(|paragraph| paragraph.line_segs.first())
+        .map(|seg| seg.vertical_pos)
+}
+
+/// Lines typed in one column and two columns set afterwards (Hangul 2024, 12-18, private COM
+/// instance: 30 lines and an empty paragraph, then `MultiColumn` 신문 2 단 2268 apart or 평행 2 단,
+/// then a 20-row `TableCreate`): Hangul stores the lines 1600 apart as when the columns come
+/// first, splits the table 13 + 7 and stores 16666. Before, setting the columns laid every paragraph out again at line position 0
+/// and the 신문 table went whole to the right column (25640).
+#[test]
+fn lines_typed_before_the_columns_split_a_table_like_hangul() {
+    for (kind, gap) in [(0u8, 2268u32), (2, 0)] {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        for number in 1..=30 {
+            let line = format!("Line {number}");
+            document.inner.core.insert_text_native(0, number - 1, 0, &line).unwrap();
+            document.inner.core.split_paragraph_native(0, number - 1, line.chars().count(), None).unwrap();
+        }
+        assert_eq!(document.set_section_columns(0, 2, PageLength(gap)), Ok(true));
+        if kind != 0 {
+            assert_eq!(document.set_section_column_kind(0, kind), Ok(true));
+        }
+        for number in [2u32, 16, 30] {
+            assert_eq!(first_line_vpos(&document, &format!("Line {number}")), Some(1600 * (i32::try_from(number).unwrap() - 1)), "kind {kind}");
+        }
+        let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 30 }, byte: 0 };
+        document.apply(DocumentEdit::InsertTable { at, rows: 20, columns: 2 }).unwrap();
+        let hwp = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let hwpx = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        for (label, document) in [("made", &document), ("hwp", &hwp), ("hwpx", &hwpx)] {
+            assert_eq!(stored_table_height(document), 16_666, "kind {kind} {label}");
+            let parts: Vec<usize> = pages(document).iter().map(|page| page.tables.len()).collect();
+            let want: &[usize] = if kind == 0 { &[2] } else { &[1, 1] };
+            assert_eq!(&parts[..want.len()], want, "kind {kind} {label}: the table splits 13 + 7");
+        }
+        // Drawn where Hangul draws its file made with the columns first (the same document).
+        let hangul = open_document(if kind == 0 {
+            &include_bytes!("../../tests/fixtures/hangul-newspaper-table-split.hwpx")[..]
+        } else {
+            &include_bytes!("../../tests/fixtures/hangul-parallel-table-split.hwpx")[..]
+        }).unwrap();
+        let parts = |document: &crate::Document| -> Vec<(usize, f64, f64, f64)> {
+            pages(document).iter().enumerate()
+                .flat_map(|(page, drawn)| drawn.tables.iter().map(move |&(x, top, bottom)| (page, x, top, bottom)))
+                .collect()
+        };
+        let (got, want) = (parts(&document), parts(&hangul));
+        assert_eq!(got.len(), want.len(), "kind {kind}: {got:?} vs {want:?}");
+        for (got, want) in got.iter().zip(&want) {
+            assert!(got.0 == want.0 && (got.1 - want.1).abs() < TOLERANCE && (got.2 - want.2).abs() < TOLERANCE
+                && (got.3 - want.3).abs() < TOLERANCE, "kind {kind}: {got:?} vs {want:?}");
+        }
+    }
+}
+
+/// A parallel column after one whose lines run past the body (a table treated as a character
+/// taller than the page, or 60 lines) starts from line position 0, as in Hangul 2024's files
+/// (12-17 `3#T80/5/2`: the right column's `Line 4` and the new row's `Line 9` at 0; 12-18 `60/5/2`
+/// and `3/60/2`: `Line 61`/`Line 66` and `Line 64` at 0). Before, Jueony went on counting.
+#[test]
+fn parallel_columns_after_a_column_past_the_body_restart_like_hangul() {
+    let tall = open_document(include_bytes!("../../tests/fixtures/hangul-parallel-table-char-tall.hwpx")).unwrap();
+    for text in ["Line 4", "Line 9"] {
+        assert_eq!(first_line_vpos(&tall, text), Some(0), "Hangul's {text}");
+    }
+    for (spec, starts) in [("3#T80/5/2", &["Line 4", "Line 9"][..]), ("60/5/2", &["Line 61", "Line 66"]), ("3/60/2", &["Line 4", "Line 64"])] {
+        let document = made(spec);
+        let hwp = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        for (label, document) in [("made", &document), ("hwp", &hwp)] {
+            for text in starts {
+                assert_eq!(first_line_vpos(document, text), Some(0), "{spec} {label}: {text}");
+            }
+        }
+    }
+}

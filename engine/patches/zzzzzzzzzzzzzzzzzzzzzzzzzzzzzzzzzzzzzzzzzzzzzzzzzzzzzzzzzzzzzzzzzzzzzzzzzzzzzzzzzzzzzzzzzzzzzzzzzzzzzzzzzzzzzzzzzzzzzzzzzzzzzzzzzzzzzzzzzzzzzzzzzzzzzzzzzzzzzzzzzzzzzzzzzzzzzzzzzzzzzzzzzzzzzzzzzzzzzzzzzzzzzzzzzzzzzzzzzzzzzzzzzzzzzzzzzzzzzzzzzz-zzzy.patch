@@ -1,0 +1,91 @@
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -4695,6 +4695,23 @@ impl DocumentCore {
+ 
+         if self.body_wrap_width(section_idx) != wrap_width_before {
+             self.reflow_body_paragraphs_in_section(section_idx);
++            // [Jueony] 다시 접은 문단은 줄 위치가 저마다 0 이다. 한글 2024 는 글을 먼저 치고 단을
++            // 정해도 줄 위치를 이어 적는다(12-18, 30줄 뒤 신문 두 단: 단을 먼저 정한 문서와 같이
++            // 1600씩). 모두 0 이면 신문 다단의 저장 줄 위치 경로가 단 끝의 나눔 표를 나누지 않고
++            // 통째로 다음 단에 넘겼다.
++            let styles = self.styles.for_section(section_idx);
++            let variant = self.document.layout_profile().hwp3_layout();
++            let paragraphs = &mut self.document.sections[section_idx].paragraphs;
++            let count = paragraphs.len();
++            crate::renderer::composer::recalculate_section_vpos(
++                paragraphs,
++                0,
++                Some(0..count),
++                None,
++                &styles,
++                self.dpi,
++                variant,
++            );
+         }
+ 
+         // 조판 갱신
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -5671,21 +5671,6 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+             _ => None,
+         })
+     };
+-    // 앞 단이 쪽을 넘어(쪽보다 큰 글자처럼 취급 표 등) 줄 위치가 본문 높이를 넘었으면 전처럼
+-    // 이어 센다: 그 흐름은 이어 센 줄 위치로 맞춰져 있다.
+-    let body_height_hu = paragraphs
+-        .first()
+-        .and_then(|first| {
+-            first.controls.iter().find_map(|control| match control {
+-                Control::SectionDef(definition) => Some(definition),
+-                _ => None,
+-            })
+-        })
+-        .map(|definition| {
+-            crate::model::page::PageAreas::from_page_def(&definition.page_def)
+-                .body_area
+-                .height()
+-        });
+     let zone_start = paragraphs[..start_para]
+         .iter()
+         .rposition(|paragraph| parallel_columns(paragraph).is_some());
+@@ -5700,8 +5685,9 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+         let parallel_column_start = parallel_count > 1
+             && pi > 0
+             && paragraphs[pi].column_type == ColumnBreakType::Column
+-            && parallel_columns(&paragraphs[pi]).is_none()
+-            && body_height_hu.is_some_and(|body| next_vpos <= body);
++            && parallel_columns(&paragraphs[pi]).is_none();
++        // 앞 단이 쪽을 넘어 줄 위치가 본문 높이를 넘었어도 0 에서 다시 센다(12-18: 한글 2024 는
++        // 쪽보다 큰 글자처럼 취급 표 뒤 단, 60줄 왼쪽 단 뒤 단도 첫 줄을 0 에 적는다).
+         if paragraphs[pi].line_segs.is_empty() {
+             continue;
+         }
+diff --git a/src/renderer/typeset/state/finalize.rs b/src/renderer/typeset/state/finalize.rs
+--- a/src/renderer/typeset/state/finalize.rs
++++ b/src/renderer/typeset/state/finalize.rs
+@@ -413,10 +413,23 @@ pub(super) fn discard_terminal_blank_only_page(
+                 last_page.layout.body_area.height,
+                 last_page.layout.dpi,
+             );
++            // [Jueony] 평행 다단의 단 나누기로 연 빈 문단(새 행)은 캐럿이 서는 자리다. 줄 위치를
++            // 0 에서 다시 세므로(12-18, 한글과 같다) 본문 넘침으로 지키지 못해도 그 쪽을 지우지 않는다.
++            let parallel_break = para.column_type == ColumnBreakType::Column
++                && paragraphs[..*para_index].iter().rev().find_map(|previous| {
++                    previous.controls.iter().rev().find_map(|control| match control {
++                        Control::ColumnDef(columns) => Some(
++                            columns.column_count > 1
++                                && columns.column_type == crate::model::page::ColumnType::Parallel,
++                        ),
++                        _ => None,
++                    })
++                }) == Some(true);
+             no_visible_text
+                 && para.controls.is_empty()
+                 && !opened_by_stored_vpos_reset
+                 && !stored_line_overflows_body
++                && !parallel_break
+                 && !matches!(
+                     para.column_type,
+                     ColumnBreakType::Page | ColumnBreakType::Section

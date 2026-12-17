@@ -1456,7 +1456,9 @@ pub enum ModifyData {
     /// 표, 그림, 수식, 각주, 미주 or 개요 문단, as [`CrossReferenceTarget::target`] names it) and the
     /// text the reference shows. 고치기 can change it to any kind, content and target. `link` is
     /// 하이퍼링크로 연결: Hangul 2024 (12-17) writes it as `1` in the command's fourth part and as
-    /// HWPX `RefHyperLink`, and Ctrl+클릭 on such a reference goes to its target.
+    /// HWPX `RefHyperLink`, and Ctrl+클릭 on such a reference goes to its target. A target in
+    /// another document is the file's path, `?` and the target there (Hangul's `경로?대상;…`,
+    /// its `:` written `\:`).
     CrossReference { kind: u8, content: u8, target: String, shown: String, link: bool },
     /// 책갈피 이름 바꾸기 for a 책갈피 or a 블록 책갈피: its name, and the names of the document's
     /// other bookmarks, which the new name may not take (Hangul 2024, 12-15: "같은 이름의 책갈피가
@@ -1467,10 +1469,24 @@ pub enum ModifyData {
     DateText { text: String },
 }
 
+/// Where a 하이퍼링크로 연결 상호 참조 leads (Ctrl+클릭).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReferencePlace {
+    /// Its target in this document, where it stands in the body.
+    Here(TextPosition),
+    /// Its target is gone.
+    Gone,
+    /// A target in the document at `path`: where it stands there, None when the file or the
+    /// target is not there.
+    OtherDocument { path: String, at: Option<TextPosition> },
+}
+
 /// One thing 상호 참조 can refer to, as Hangul 2024's 참조 대상 선택 lists it (12-15).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrossReferenceTarget {
-    /// 참조 대상 종류: 0 표, 1 그림, 2 수식, 3 각주, 4 미주, 5 개요, 6 책갈피.
+    /// 참조 대상 종류: 0 표, 1 그림, 2 수식, 3 각주, 4 미주, 5 개요, 6 책갈피. A target in
+    /// another document (상호 참조's 파일, Hangul 2024 12-17/12-18) is named by the file's path,
+    /// `?` and the target there, in [`ModifyData::CrossReference`] and in 넣기.
     pub kind: u8,
     /// What the command names: `#` and the instance ID, or a 책갈피's name. A target with no
     /// ID yet is named by the one Jueony gives it when a reference to it goes in.
@@ -3156,6 +3172,14 @@ impl Document {
         self.inner.cross_reference_targets()
     }
 
+    /// What this document offers a 상호 참조 from another document that picks its file: the
+    /// targets of [`Document::cross_reference_targets`] that have their ID already, named as
+    /// they are here. A heading without an ID Hangul keeps is left out: Hangul 2024 gives such
+    /// a heading a new ID each time it opens the file (12-18), so nothing could find it again.
+    pub fn file_cross_reference_targets(&self) -> Vec<CrossReferenceTarget> {
+        self.inner.file_cross_reference_targets()
+    }
+
     /// What a reference at `from` shows for 참조 내용 `content` of `target`: its page, number,
     /// text or 위/아래. None when no listed target of `kind` is named so.
     pub fn cross_reference_text(&self, from: TextPosition, kind: u8, content: u8, target: &str) -> Option<String> {
@@ -3197,8 +3221,8 @@ impl Document {
 
     /// The 하이퍼링크로 연결 상호 참조 whose text holds byte `at` of a body paragraph: the bytes it
     /// spans and where its target stands in the body (a target in a table cell, 글상자, caption
-    /// or note stands where that control does). The place is None when the target is gone.
-    pub fn linked_cross_reference_at(&self, at: TextPosition) -> Option<(Range<usize>, Option<TextPosition>)> {
+    /// or note stands where that control does), or in the other document it names.
+    pub fn linked_cross_reference_at(&self, at: TextPosition) -> Option<(Range<usize>, ReferencePlace)> {
         self.inner.linked_cross_reference_at(at)
     }
 
@@ -3206,7 +3230,7 @@ impl Document {
     /// there (where it starts) and where its target stands, as
     /// [`Document::linked_cross_reference_at`]. A paragraph holding a reference takes no click
     /// caret, so the point is read from the layout alone.
-    pub fn linked_cross_reference_at_point(&self, page_index: u32, x: f64, y: f64) -> Option<(TextPosition, Option<TextPosition>)> {
+    pub fn linked_cross_reference_at_point(&self, page_index: u32, x: f64, y: f64) -> Option<(TextPosition, ReferencePlace)> {
         let at = self.inner.body_text_at_point(page_index, x, y)?;
         let (bytes, place) = self.inner.linked_cross_reference_at(at)?;
         Some((TextPosition { paragraph: at.paragraph, byte: bytes.start }, place))

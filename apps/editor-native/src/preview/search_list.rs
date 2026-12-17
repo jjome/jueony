@@ -16,6 +16,18 @@ thread_local! {
     static LAST_SHAPE: std::cell::Cell<Option<(jueony_editor_native::DocumentId, (u32, u32))>> = const { std::cell::Cell::new(None) };
 }
 
+/// Where Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조 leads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ReferenceLead {
+    /// Its target in this document.
+    Here(jueony_editor_native::StoryPosition),
+    /// Its target is gone.
+    Gone,
+    /// A target in the document at `path`, where it stands there (None when the file or the
+    /// target is not there).
+    OtherDocument { path: PathBuf, at: Option<jueony_editor_native::StoryPosition> },
+}
+
 /// 문단 띠's height in HWPUNIT (1.06 mm), as Hangul 2024 makes it.
 const PARAGRAPH_BAND_HEIGHT: u32 = 300;
 
@@ -1241,15 +1253,45 @@ impl Preview {
     /// Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조 at page point (`x`, `y`): where the reference
     /// starts and where its target stands (None when the target is gone). Unlike a 하이퍼링크
     /// it keeps the look of the text around it (Hangul 2024's help).
-    pub(crate) fn linked_cross_reference_from_at(
-        &self, x: f64, y: f64,
-    ) -> Option<(jueony_editor_native::StoryPosition, Option<jueony_editor_native::StoryPosition>)> {
+    pub(crate) fn linked_cross_reference_from_at(&self, x: f64, y: f64) -> Option<(jueony_editor_native::StoryPosition, ReferenceLead)> {
         let page = self.page()?.index;
         let (start, place) = self.editor.linked_cross_reference_at_point(self.version, page, x, y).ok()??;
         let story = |at: TextPosition| jueony_editor_native::StoryPosition {
             paragraph: jueony_editor_native::DocumentSourceLocation::Body(at.paragraph), byte: at.byte,
         };
-        Some((story(start), place.map(story)))
+        let lead = match place {
+            jueony_editor_native::ReferencePlace::Here(at) => ReferenceLead::Here(story(at)),
+            jueony_editor_native::ReferencePlace::Gone => ReferenceLead::Gone,
+            jueony_editor_native::ReferencePlace::OtherDocument { path, at } => ReferenceLead::OtherDocument { path: PathBuf::from(path), at: at.map(story) },
+        };
+        Some((story(start), lead))
+    }
+
+    /// 상호 참조's 파일: what the Hangul file at `path` offers, by kind as
+    /// [`Self::reference_targets`] lists this document's, each named by the path, `?` and its
+    /// target there. Hangul 2024 (12-17) showed 위 for the other file's bookmark in a paragraph
+    /// before the reference's and 아래 for its heading in the paragraph of the same number: the
+    /// paragraphs' numbers alone are compared.
+    pub(crate) fn reference_targets_in_file(&self, path: &Path) -> Result<Vec<Vec<crate::cross_reference_dialog::Target>>, String> {
+        use crate::cross_reference_dialog::Target;
+        let bytes = std::fs::read(path).map_err(|_| format!("{}을(를) 읽을 수 없습니다.", path.display()))?;
+        let found = self.editor.cross_reference_targets_in_file(&bytes)
+            .map_err(|_| format!("{}은(는) Jueony가 읽을 수 있는 한글 문서가 아닙니다.", path.display()))?;
+        let caret = match (self.cell_focus, self.visible_selected_text_box()) {
+            (Some(cell), _) => (cell.caret.paragraph.table.anchor.section, cell.caret.paragraph.table.anchor.index),
+            (None, Some(owner)) => (owner.anchor.section, owner.anchor.index),
+            (None, None) => (self.caret.paragraph.section, self.caret.paragraph.index),
+        };
+        let mut all = vec![Vec::new(); crate::cross_reference_dialog::KINDS.len()];
+        for item in found {
+            let Some(list) = all.get_mut(usize::from(item.kind)) else { continue };
+            list.push(Target {
+                page: item.page,
+                above: (item.at.paragraph.section, item.at.paragraph.index) < caret,
+                target: format!("{}?{}", path.display(), item.target), label: item.label, number: item.number, text: item.text, block: item.block,
+            });
+        }
+        Ok(all)
     }
 
     /// 하이퍼링크's 한글 문서 tree for this document (책갈피, 개요, 표, 그림, 수식).
@@ -2559,6 +2601,49 @@ mod cross_reference_tests {
         assert_eq!(preview.editor.paragraph(preview.version, last), Ok("끝 문단"));
     }
 
+    /// 상호 참조's 파일 (Hangul 2024, 12-17/12-18): another Hangul file's targets are listed
+    /// named by its path, and a reference to one goes in as one undo step, follows the file
+    /// when references are refreshed (`?` once it is gone) and leads into that file.
+    #[test]
+    fn a_reference_to_another_document_comes_from_its_file_and_leads_there() {
+        let folder = std::env::temp_dir().join(format!("jueony-app-other-reference-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("other.hwpx");
+        std::fs::write(&file, include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-cross-reference-other.hwpx")).unwrap();
+        let mut preview = Preview::new().unwrap();
+        for unit in "앞 문단 ".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        assert!(preview.committed_unit(13));
+        let first = Paragraph { section: 0, index: 0 };
+        let end = TextPosition { paragraph: first, byte: "앞 문단 ".len() };
+        assert!(preview.place_body_caret(end));
+        let targets = preview.reference_targets_in_file(&file).unwrap();
+        let path = file.display().to_string();
+        let heading = targets[5][0].clone();
+        assert_eq!((heading.target.as_str(), heading.number.as_str(), heading.text.as_str(), heading.page),
+            (format!("{path}?#201650243").as_str(), "1.", "개요글", 1));
+        let second = targets[6].iter().find(|item| item.label == "갈피2").unwrap().clone();
+        assert_eq!((second.page, second.above), (2, false));
+        assert!(preview.reference_targets_in_file(&folder.join("없음.hwpx")).is_err());
+        let reference = crate::cross_reference_dialog::Reference { kind: 6, content: 0, target: second.target.clone(), shown: "2".into(), link: true };
+        let rect = preview.editor.caret_rect(preview.version, end).unwrap();
+        let put = preview.insert_cross_reference(&reference);
+        assert_eq!(put, Ok(()));
+        assert_eq!(preview.editor.paragraph(preview.version, first), Ok("앞 문단 2"));
+        let y = rect.y + rect.height / 2.0;
+        let lead = (0..60).find_map(|step| preview.linked_cross_reference_from_at(rect.x + f64::from(step), y)).map(|(_, lead)| lead);
+        assert!(matches!(&lead, Some(ReferenceLead::OtherDocument { path: led, at: Some(_) }) if *led == file), "{lead:?}");
+        assert!(!preview.refresh_cross_references(), "it shows what the file holds");
+        std::fs::remove_file(&file).unwrap();
+        assert!(preview.refresh_cross_references());
+        assert_eq!(preview.editor.paragraph(preview.version, first), Ok("앞 문단 ?"));
+        preview.restore_history(false);
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, first), Ok("앞 문단 "));
+        let _ = std::fs::remove_dir(&folder);
+    }
+
     /// Ctrl+클릭 on a 하이퍼링크로 연결 reference finds where it starts and its target; on the
     /// text beside it, nothing.
     #[test]
@@ -2584,7 +2669,7 @@ mod cross_reference_tests {
         let hits: Vec<_> = (0..200).filter_map(|step| preview.linked_cross_reference_from_at(rect.x + f64::from(step), y)).collect();
         assert!(!hits.is_empty());
         let place = preview.editor.cross_reference_targets(preview.version).unwrap().into_iter().find(|item| item.kind == 0).unwrap().at;
-        assert!(hits.iter().all(|hit| *hit == (story(at), Some(story(place)))), "{hits:?}");
+        assert!(hits.iter().all(|hit| *hit == (story(at), ReferenceLead::Here(story(place)))), "{hits:?}");
         assert_eq!(preview.linked_cross_reference_from_at(rect.x + 1.0, y), None, "on 참조");
     }
 }

@@ -28,7 +28,7 @@ mod presentation_settings_test;
 #[path = "preview/ole_objects.rs"]
 mod ole_objects;
 pub(crate) use go_to::CellAggregate;
-pub(crate) use search_list::{SearchHit, contents_line};
+pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
 mod track_changes;
 #[path = "preview/document_info.rs"]

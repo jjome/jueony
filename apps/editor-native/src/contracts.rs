@@ -1460,6 +1460,12 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// What another Hangul file offers 상호 참조 when its 파일 picks it (the targets that have
+    /// their ID already), read without opening it as a document.
+    fn cross_reference_targets_in_file(&self, _bytes: &[u8]) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Makes every 상호 참조 show what its target is now (its page, number, text or 위/아래), as
     /// Hangul 2024 does when a document opens, is saved or is printed. Returns each change: where
     /// the shown text started before any of them, and its length in bytes before and after.
@@ -1486,10 +1492,10 @@ pub(crate) trait DocumentEngine {
     }
 
     /// Ctrl+클릭 at page point (`x`, `y`): the 하이퍼링크로 연결 상호 참조 there (where it starts)
-    /// and where its target stands in the body (None when the target is gone).
+    /// and where its target stands: here, gone, or in the other document it names.
     fn linked_cross_reference_at_point(
         &self, _document: &Self::Document, _page_index: u32, _x: f64, _y: f64,
-    ) -> Option<(TextPosition, Option<TextPosition>)> {
+    ) -> Option<(TextPosition, crate::ReferencePlace)> {
         None
     }
 

@@ -4,7 +4,7 @@ pub mod mutation_policy;
 pub mod memo_editing;
 pub use model::{ParagraphStyleBasics, ParagraphStyleDetails, ParagraphStyleOwners, ParagraphTabStop, ParagraphTabs};
 pub use model::{BodyRuby, CellFormula, FieldInputSpec, ModifyData, ModifyKind, ModifyTarget, NoteShape, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, PageNumberLocation, PageNumberPlacement};
-pub use model::CrossReferenceTarget;
+pub use model::{CrossReferenceTarget, ReferencePlace};
 pub use model::{BodyOleObject, OleFrame, PageOleObject};
 pub use model::{DeepGroupTextHit, DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit, NestedGroupTextHit};
 pub use model::{DirectCellEndnoteAddress, DirectCellEndnoteText};

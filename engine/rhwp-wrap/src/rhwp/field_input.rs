@@ -261,11 +261,20 @@ impl EngineDocument {
 
     /// What Hangul 2024 does to 문서 요약 fields when the summary changes (12-15: 제목 changed to
     /// "새제목" and the 제목 field already in the document showed "새제목" at once): each field shows
-    /// its item of `values` (제목, 주제, 지은이, 키워드, 설명 = 한글's 기타) on one line, wherever it
-    /// stands. 날짜 (`$date`) is a summary string Jueony does not keep; such a field keeps its text.
+    /// its item of `values` (제목, 주제, 지은이, 키워드, 설명 = 한글's 기타, 날짜) on one line,
+    /// wherever it stands (12-17: 날짜 changed to "날짜값 1" showed in the `$date` field at once).
     /// Returns how many fields changed.
-    pub(crate) fn refresh_summary_fields(&mut self, values: &[String; 5]) -> usize {
+    pub(crate) fn refresh_summary_fields(&mut self, values: &[String; 6]) -> usize {
         self.refresh_fields(FieldType::Summary, &|command| summary_field_text(command, values), 1024)
+    }
+
+    /// 사용자 정보 fields showing 환경 설정's 사용자 정보 anew: each field whose command `shown`
+    /// knows (`$UserName`, `$Company`, ...) shows that text on one line, wherever it stands. Hangul
+    /// 2024's help says the field shows what 환경 설정 holds; its behaviour after a change was not
+    /// measured (Hangul keeps 사용자 정보 in the user's registry). Returns how many fields changed.
+    pub(crate) fn refresh_user_info_fields(&mut self, shown: &dyn Fn(&str) -> Option<String>) -> usize {
+        let one_line = |command: &str| shown(command).map(|text| text.trim().chars().map(|unit| if unit.is_control() { ' ' } else { unit }).take(1024).collect());
+        self.refresh_fields(FieldType::UserInfo, &one_line, 1024)
     }
 
     /// Gives every field of `kind` the text `due` has for its command (None leaves it), at most
@@ -326,13 +335,14 @@ impl EngineDocument {
     }
 }
 
-/// 문서 요약's commands and the summary string (제목, 주제, 지은이, 키워드, 설명) each shows.
-const SUMMARY_VALUES: [(&str, usize); 5] = [("$title", 0), ("$subject", 1), ("$author", 2), ("$keyword", 3), ("$etc", 4)];
+/// 문서 요약's commands and the summary string (제목, 주제, 지은이, 키워드, 설명, 날짜) each shows.
+const SUMMARY_VALUES: [(&str, usize); 6] =
+    [("$title", 0), ("$subject", 1), ("$author", 2), ("$keyword", 3), ("$etc", 4), ("$date", 5)];
 
 /// The text a 문서 요약 field with `command` shows for the summary `values`: its string on one
 /// line (a line break or tab becomes a space) of at most 1024 characters, as 필드 입력 puts it
-/// in; None for a command without a kept string (`$date`).
-pub(crate) fn summary_field_text(command: &str, values: &[String; 5]) -> Option<String> {
+/// in; None for an unknown command.
+pub(crate) fn summary_field_text(command: &str, values: &[String; 6]) -> Option<String> {
     let index = SUMMARY_VALUES.iter().find(|entry| entry.0 == command)?.1;
     Some(values[index].trim().chars().map(|unit| if unit.is_control() { ' ' } else { unit }).take(1024).collect())
 }
@@ -576,16 +586,16 @@ mod tests {
         let texts = |document: &crate::Document| -> Vec<String> {
             (0..3).map(|index| document.paragraph_text(paragraph(index)).unwrap().to_owned()).collect()
         };
-        let values = |title: &str| -> [String; 5] {
-            [title.to_owned(), "주제".to_owned(), "지은이".to_owned(), "키워드".to_owned(), "설명".to_owned()]
+        let values = |title: &str| -> [String; 6] {
+            [title.to_owned(), "주제".to_owned(), "지은이".to_owned(), "키워드".to_owned(), "설명".to_owned(), "새 날짜".to_owned()]
         };
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let mut opened = crate::open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(texts(&opened), ["가옛제목나", "다날짜글라", "마바"], "{format:?}");
             let checkpoint = opened.checkpoint().unwrap();
             assert!(opened.set_document_summary(&values(" 새 제목\r\n둘째\t줄 ")).unwrap().changed, "{format:?}");
-            // One line, as 필드 입력 puts it in; 날짜 is not kept, so its field keeps its text.
-            assert_eq!(texts(&opened), ["가새 제목  둘째 줄나", "다날짜글라", "마지은이바"], "{format:?}");
+            // One line, as 필드 입력 puts it in; 날짜 shows the summary's 날짜 (12-17).
+            assert_eq!(texts(&opened), ["가새 제목  둘째 줄나", "다새 날짜라", "마지은이바"], "{format:?}");
             let kinds: Vec<(FieldType, String, String)> = (0..3).flat_map(|index| opened.inner.paragraph_fields(paragraph(index))).collect();
             assert_eq!(kinds[0], (FieldType::Summary, "$title".to_owned(), "새 제목  둘째 줄".to_owned()), "{format:?}");
             assert_eq!(kinds[2], (FieldType::Summary, "$author".to_owned(), "지은이".to_owned()), "{format:?}");
@@ -603,7 +613,51 @@ mod tests {
         }
         assert_eq!(summary_field_text("$etc", &values("")).as_deref(), Some("설명"));
         assert_eq!(summary_field_text("$keyword", &values("")).as_deref(), Some("키워드"));
-        assert_eq!(summary_field_text("$date", &values("")), None);
+        assert_eq!(summary_field_text("$date", &values("")).as_deref(), Some("새 날짜"));
+        assert_eq!(summary_field_text("$when", &values("")), None);
+    }
+
+    #[test]
+    fn user_info_fields_show_the_changed_user_info() {
+        // 가[$UserName 옛 이름]나 / 다[$Company (empty)]라 / 마[$title 제목]바
+        let mut document = document_with("가나");
+        let paragraph = |index| BodyParagraph { section: 0, paragraph: index };
+        let end = document.paragraph_text(paragraph(0)).unwrap().len();
+        document.apply(crate::DocumentEdit::SplitParagraph { at: TextPosition { paragraph: paragraph(0), byte: end } }).unwrap();
+        document.apply(crate::DocumentEdit::SplitParagraph { at: TextPosition { paragraph: paragraph(1), byte: 0 } }).unwrap();
+        for (index, text) in [(1, "다라"), (2, "마바")] {
+            let range = crate::TextRange { paragraph: paragraph(index), bytes: 0..0 };
+            document.apply(crate::DocumentEdit::ReplaceText { range, replacement: text }).unwrap();
+        }
+        let user = |command: &str, shown: &str| FieldInput::UserInfo { command: command.into(), shown: shown.into() };
+        let inputs = [user("$UserName", "옛 이름"), user("$Company", ""), FieldInput::Summary { command: "$title".into(), shown: "제목".into() }];
+        for (index, input) in inputs.iter().enumerate() {
+            let at = TextPosition { paragraph: paragraph(index), byte: "가".len() };
+            document.inner.insert_field_input(at, input, false).unwrap();
+        }
+        let texts = |document: &crate::Document| -> Vec<String> {
+            (0..3).map(|index| document.paragraph_text(paragraph(index)).unwrap().to_owned()).collect()
+        };
+        assert_eq!(texts(&document), ["가옛 이름나", "다라", "마제목바"]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut opened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            let checkpoint = opened.checkpoint().unwrap();
+            let shown = |command: &str| match command {
+                "$UserName" => Some("시험 사용자".to_owned()),
+                "$Company" => Some(" 시험\t회사 ".to_owned()),
+                _ => None,
+            };
+            assert_eq!(opened.inner.refresh_user_info_fields(&shown), 2, "{format:?}");
+            // One line; the 문서 요약 field is not a 사용자 정보 field and keeps its text.
+            assert_eq!(texts(&opened), ["가시험 사용자나", "다시험 회사라", "마제목바"], "{format:?}");
+            assert_eq!(opened.inner.refresh_user_info_fields(&shown), 0, "already shown");
+            let saved = crate::open_document(&opened.encode(format).unwrap()).unwrap();
+            assert_eq!(texts(&saved), texts(&opened), "{format:?}");
+            let kinds = saved.inner.paragraph_fields(paragraph(0));
+            assert!(kinds.contains(&(FieldType::UserInfo, "$UserName".to_owned(), "시험 사용자".to_owned())), "{kinds:?}");
+            opened.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(texts(&opened), ["가옛 이름나", "다라", "마제목바"], "{format:?}");
+        }
     }
 
     #[test]

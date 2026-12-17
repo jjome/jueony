@@ -1,0 +1,152 @@
+diff --git a/src/document_core/document_metadata.rs b/src/document_core/document_metadata.rs
+index bef28da24..cb38703a6 100644
+--- a/src/document_core/document_metadata.rs
++++ b/src/document_core/document_metadata.rs
+@@ -14,8 +14,13 @@ pub(crate) use stored::{empty_hwpx_summary, stored_hwpx_source, encode_summary_c
+ 
+ const LIMIT: usize = 1024 * 1024;
+ const OPF: &str = "http://www.idpf.org/2007/opf/";
+-const KEYS: [&str; 5] = ["title", "subject", "author", "keywords", "description"];
+-const XML_NAMES: [&str; 5] = ["", "subject", "creator", "keyword", "description"];
++const KEYS: [&str; 6] = ["title", "subject", "author", "keywords", "description", "date"];
++const XML_NAMES: [&str; 6] = ["", "subject", "creator", "keyword", "description", "date"];
++/// The summary property IDs of the six strings: Hangul keeps 문서 요약's 날짜 as the free text
++/// property 0x14 (`HWPPIDSI_DATE_STR`, VT_LPWSTR), e.g. "2026년 12월 14일 월요일 오후 11:40:25".
++const PIDS: [u32; 6] = [2, 3, 4, 5, 6, 20];
++/// 날짜, the one string a file may lack altogether; it is written only once it has text.
++const DATE: usize = 5;
+ 
+ #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(deny_unknown_fields)]
+@@ -25,25 +30,29 @@ struct Fields {
+     author: String,
+     keywords: String,
+     description: String,
++    #[serde(default)]
++    date: String,
+ }
+ impl Fields {
+-    fn values(&self) -> [&str; 5] {
++    fn values(&self) -> [&str; 6] {
+         [
+             &self.title,
+             &self.subject,
+             &self.author,
+             &self.keywords,
+             &self.description,
++            &self.date,
+         ]
+     }
+-    fn from(values: [String; 5]) -> Self {
+-        let [title, subject, author, keywords, description] = values;
++    fn from(values: [String; 6]) -> Self {
++        let [title, subject, author, keywords, description, date] = values;
+         Self {
+             title,
+             subject,
+             author,
+             keywords,
+             description,
++            date,
+         }
+     }
+     fn validate(&self) -> Result<(), String> {
+@@ -183,7 +192,7 @@ impl Ole {
+             })
+             .transpose()?;
+         let mut values = std::array::from_fn(|_| String::new());
+-        for (i, pid) in (2..=6).enumerate() {
++        for (i, pid) in PIDS.into_iter().enumerate() {
+             let Some((_, raw)) = self.entries.iter().find(|v| v.0 == pid) else {
+                 continue;
+             };
+@@ -261,10 +270,13 @@ impl Ole {
+         let mut ids = self.entries.iter().map(|v| v.0).collect::<Vec<_>>();
+         let mut new_ids = Vec::new();
+         for (i, value) in fields.values().iter().enumerate() {
+-            let pid = i as u32 + 2;
++            let pid = PIDS[i];
+             if old.values()[i] == *value && values.contains_key(&pid) {
+                 continue;
+             }
++            if i == DATE && value.is_empty() && !values.contains_key(&pid) {
++                continue;
++            }
+             let utf16 = value
+                 .encode_utf16()
+                 .chain(std::iter::once(0))
+@@ -421,6 +433,7 @@ impl Xml {
+                                 "creator" => Some(2),
+                                 "keyword" => Some(3),
+                                 "description" => Some(4),
++                                "date" => Some(DATE),
+                                 _ => None,
+                             })
+                         } else {
+@@ -529,7 +542,8 @@ impl Xml {
+             let replacement = format!(
+                 "{}>{}</{}>",
+                 &original[..end],
+-                (0..5)
++                (0..KEYS.len())
++                    .filter(|&i| i != DATE || !values.date.is_empty())
+                     .map(|i| self.xml_value(i, values.values()[i]))
+                     .collect::<String>(),
+                 self.metadata_name
+@@ -562,8 +576,8 @@ impl Xml {
+             }
+         }
+         let mut added = String::new();
+-        for i in 0..5 {
+-            if !present.contains(&i) {
++        for i in 0..KEYS.len() {
++            if !present.contains(&i) && (i != DATE || !values.date.is_empty()) {
+                 added.push_str(&self.xml_value(i, values.values()[i]));
+             }
+         }
+@@ -596,7 +610,7 @@ fn xml_value_with_prefix(i: usize, value: &str, prefix: &str) -> String {
+     }
+ }
+ fn new_xml(fields: &Fields) -> Vec<u8> {
+-    format!("<opf:package xmlns:opf=\"{}\"><opf:metadata>{}<opf:language>ko</opf:language></opf:metadata></opf:package>",OPF,(0..5).map(|i|xml_value(i,fields.values()[i])).collect::<String>()).into_bytes()
++    format!("<opf:package xmlns:opf=\"{}\"><opf:metadata>{}<opf:language>ko</opf:language></opf:metadata></opf:package>",OPF,(0..KEYS.len()).filter(|&i|i!=DATE||!fields.date.is_empty()).map(|i|xml_value(i,fields.values()[i])).collect::<String>()).into_bytes()
+ }
+ fn containers(doc: &Document) -> Result<(Option<&Vec<u8>>, Option<&Vec<u8>>), String> {
+     let summary = doc
+diff --git a/src/document_core/document_metadata_stored.rs b/src/document_core/document_metadata_stored.rs
+index ea774db47..eb382a073 100644
+--- a/src/document_core/document_metadata_stored.rs
++++ b/src/document_core/document_metadata_stored.rs
+@@ -126,25 +126,29 @@ pub(crate) fn stored_hwpx_source(doc:&Document)->Result<Option<Vec<u8>>,String>{
+ #[serde(deny_unknown_fields,rename_all="camelCase")]
+ struct Carrier {schema_version:u32,metadata_blake3:String,summary_base64:String}
+ pub(crate) fn encode_summary_carrier(doc:&Document,content:&[u8])->Result<Option<Vec<u8>>,String>{
+- let Some(mut ole)=summary(doc)? else{return Ok(None);};let fields=Xml::parse(content)?.values()?;let dates=date_xml(content)?;
++ let Some(mut ole)=summary(doc)? else{return Ok(None);};let mut fields=Xml::parse(content)?.values()?;
++ // XML written before 날짜 was read has none; the raw summary keeps its own.
++ if fields.date.is_empty(){fields.date=ole.fields()?.date;}let dates=date_xml(content)?;
+  // Uninterpreted XML timestamp text is still owned by the original metadata
+  // bytes. A pure XML factory has only the five generated summary strings, so
+  // same-format XML can preserve that text without manufacturing an OLE time.
+  // Imported opaque/native properties must never be discarded by this branch.
+  if matches!(doc.provenance.format,crate::model::provenance::SourceFormat::Hwpx)
+      && (matches!(dates.created,Stored::Invalid(_)) || matches!(dates.modified,Stored::Invalid(_)))
+-     && ole.entries.iter().all(|(pid,_)|(2..=6).contains(pid)) {return Ok(None);}
++     && ole.entries.iter().all(|(pid,_)|(2..=6).contains(pid)||*pid==20) {return Ok(None);}
+  if matches!(doc.provenance.format,crate::model::provenance::SourceFormat::Hwpx){set_time(&mut ole,12,&dates.created)?;set_time(&mut ole,13,&dates.modified)?;}
+  if ole_value(&ole,12)!=dates.created||ole_value(&ole,13)!=dates.modified{return Err("Standard timestamps and raw summary disagree".into());}
+  let raw=ole.write(&fields)?;let carrier=Carrier {schema_version:1,metadata_blake3:blake3::hash(dates.block.as_bytes()).to_hex().to_string(),summary_base64:base64::engine::general_purpose::STANDARD.encode(raw)};
+  let out=serde_json::to_vec(&carrier).map_err(|_|fail())?;if out.len()>SUMMARY_CARRIER_LIMIT{return Err(fail());}Ok(Some(out))
+ }
++/// Whether the raw summary agrees with the XML strings; XML without 날짜 leaves the raw one.
++fn same_strings(raw:&Fields,xml:&Fields)->bool {raw.values()[..DATE]==xml.values()[..DATE]&&(xml.date.is_empty()||raw.date==xml.date)}
+ pub(crate) fn restore_summary_carrier(doc:&mut Document,bytes:&[u8])->Result<(),String>{
+  if bytes.len()>SUMMARY_CARRIER_LIMIT{return Err(fail());}let carrier:Carrier=serde_json::from_slice(bytes).map_err(|_|fail())?;
+  if carrier.schema_version!=1||carrier.summary_base64.len()>((LIMIT+2)/3)*4{return Err(fail());}
+  let raw=base64::engine::general_purpose::STANDARD.decode(&carrier.summary_base64).map_err(|_|fail())?;let ole=Ole::parse(&raw)?;
+  let Some(xml)=containers(doc)?.1 else{return Err(fail());};let parsed=Xml::parse(xml)?;let dates=date_xml(xml)?;
+- if carrier.metadata_blake3!=blake3::hash(dates.block.as_bytes()).to_hex().as_str()||ole.fields()?!=parsed.values()?||ole_value(&ole,12)!=dates.created||ole_value(&ole,13)!=dates.modified{return Err("Stored summary carrier does not match standard metadata".into());}
++ if carrier.metadata_blake3!=blake3::hash(dates.block.as_bytes()).to_hex().as_str()||!same_strings(&ole.fields()?,&parsed.values()?)||ole_value(&ole,12)!=dates.created||ole_value(&ole,13)!=dates.modified{return Err("Stored summary carrier does not match standard metadata".into());}
+  if let Some((_,value))=doc.extra_streams.iter_mut().find(|v|summary_path(&v.0)){*value=raw;}else{doc.extra_streams.push(("/\u{5}HwpSummaryInformation".into(),raw));}Ok(())
+ }
+ impl DocumentCore {

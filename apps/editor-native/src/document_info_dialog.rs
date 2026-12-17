@@ -1,6 +1,7 @@
 //! Hangul 2024's 문서 정보 dialog (Ctrl+Q,I · Ctrl+Q,D): 일반, 문서 요약 and 문서 통계 tabs, laid
 //! out from Hangul's own (문서 요약 measured through UI Automation). It opens on 문서 요약 as
-//! Hangul does. 날짜 and 태그 stay greyed: the document keeps no summary date or tag Jueony writes.
+//! Hangul does. 태그 stays greyed: the document keeps no tag Jueony writes. 날짜 is free text, and
+//! 오늘 날짜 puts in the present moment as Hangul writes it ("2026년 12월 17일 목요일 오전 8:40:19").
 
 use std::cell::RefCell;
 
@@ -15,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use crate::document_info::{DocumentStatistics, grouped};
-use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field, off};
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field};
 
 const OK: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -25,9 +26,10 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 const GENERAL_LABEL: u16 = 3100;
 const GENERAL_VALUE: u16 = 3110;
 const GENERAL_TAB: std::ops::RangeInclusive<u16> = 3100..=3129;
-/// 문서 요약's fields, in the engine's order: 제목, 주제, 지은이, 키워드, 설명.
-pub(crate) const SUMMARY_FIELDS: [u16; 5] = [3131, 3133, 3135, 3143, 3145];
+/// 문서 요약's fields, in the engine's order: 제목, 주제, 지은이, 키워드, 설명, 날짜.
+pub(crate) const SUMMARY_FIELDS: [u16; 6] = [3131, 3133, 3135, 3143, 3145, 3138];
 const AUTHOR: u16 = 3136;
+const TODAY: u16 = 3139;
 const SUMMARY_NOTE: u16 = 3146;
 const SUMMARY_TAB: std::ops::RangeInclusive<u16> = 3130..=3159;
 /// 문서 통계: labels from 3161, values from 3171.
@@ -84,8 +86,8 @@ static CONTROLS: [Control; 48] = [
     field(SUMMARY_FIELDS[2], [75, 123, 353, 18], ""),
     c(AUTHOR, Kind::Button, [438, 120, 59, 24], "지은이"),
     c(3137, Kind::Label, [32, 150, 22, 24], "날짜"),
-    Control { enabled: false, ..field(3138, [75, 153, 353, 18], "") },
-    off(3139, Kind::Button, [438, 150, 59, 24], "오늘 날짜"),
+    field(SUMMARY_FIELDS[5], [75, 153, 353, 18], ""),
+    c(TODAY, Kind::Button, [438, 150, 59, 24], "오늘 날짜"),
     c(3140, Kind::Label, [32, 187, 22, 24], "태그"),
     Control { enabled: false, ..field(3141, [75, 190, 418, 18], "") },
     c(3142, Kind::Label, [32, 217, 33, 24], "키워드"),
@@ -107,23 +109,25 @@ static CONTROLS: [Control; 48] = [
 pub(crate) struct DocumentInfo {
     /// 일반's values, in `GENERAL_LABELS` order.
     pub(crate) general: Vec<String>,
-    /// 제목, 주제, 지은이, 키워드, 설명.
-    pub(crate) summary: [String; 5],
+    /// 제목, 주제, 지은이, 키워드, 설명, 날짜.
+    pub(crate) summary: [String; 6],
     /// False when the summary cannot be changed; the fields are then read-only.
     pub(crate) editable: bool,
     pub(crate) statistics: DocumentStatistics,
     /// What 지은이 puts in the 지은이 field.
     pub(crate) author: String,
+    /// What 오늘 날짜 puts in the 날짜 field (`summary_date_text`).
+    pub(crate) today: String,
 }
 
 struct State {
     info: DocumentInfo,
     tab: std::cell::Cell<usize>,
-    chosen: RefCell<Option<[String; 5]>>,
+    chosen: RefCell<Option<[String; 6]>>,
 }
 
 /// Shows 문서 정보; returns the summary strings when 확인 closes an editable summary.
-pub(crate) fn show(owner: HWND, info: DocumentInfo) -> Option<[String; 5]> {
+pub(crate) fn show(owner: HWND, info: DocumentInfo) -> Option<[String; 6]> {
     let state = State { info, tab: std::cell::Cell::new(FIRST_TAB), chosen: RefCell::new(None) };
     let template = hd::template("문서 정보", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -149,13 +153,30 @@ pub(crate) fn author_text(parts: &[&str]) -> String {
     parts.iter().map(|part| part.trim()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// 문서 요약's 날짜 as Hangul 2024 writes it for a new document, a save that finds it empty and
+/// 오늘 날짜 (12-17): "2026년 12월 17일 목요일 오전 8:34:47", the hour on a 12-hour clock.
+pub(crate) fn summary_date_text(time: &windows::Win32::Foundation::SYSTEMTIME) -> String {
+    let weekday = ["일", "월", "화", "수", "목", "금", "토"].get(usize::from(time.wDayOfWeek)).copied().unwrap_or("일");
+    let half = if time.wHour < 12 { "오전" } else { "오후" };
+    let hour = match time.wHour % 12 { 0 => 12, hour => hour };
+    format!("{}년 {}월 {}일 {weekday}요일 {half} {hour}:{:02}:{:02}", time.wYear, time.wMonth, time.wDay, time.wMinute, time.wSecond)
+}
+
+/// 문서 요약's 날짜 for this moment.
+pub(crate) fn now_summary_date() -> String {
+    windows::core::link!("kernel32.dll" "system" fn GetLocalTime(time: *mut windows::Win32::Foundation::SYSTEMTIME) -> ());
+    let mut time = windows::Win32::Foundation::SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut time) };
+    summary_date_text(&time)
+}
+
 /// Line breaks as an edit box shows them.
 fn shown_lines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
 /// The typed values, except that a field left as it was shown keeps the document's own line breaks.
-pub(crate) fn kept_or_typed(original: &[String; 5], typed: [String; 5]) -> [String; 5] {
+pub(crate) fn kept_or_typed(original: &[String; 6], typed: [String; 6]) -> [String; 6] {
     let mut index = 0;
     typed.map(|value| {
         let before = &original[index];
@@ -204,8 +225,10 @@ fn fill(window: HWND, state: &State) {
         }
     }
     if !state.info.editable {
-        if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(AUTHOR)) } {
-            let _ = unsafe { EnableWindow(button, false) };
+        for id in [AUTHOR, TODAY] {
+            if let Ok(button) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+                let _ = unsafe { EnableWindow(button, false) };
+            }
         }
         set_text(window, SUMMARY_NOTE, "이 문서의 요약은 고칠 수 없습니다.");
     }
@@ -246,6 +269,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 let _ = unsafe { EndDialog(window, CANCEL as isize) };
             }
             (AUTHOR, 0) => set_text(window, SUMMARY_FIELDS[2], &state.info.author),
+            (TODAY, 0) => set_text(window, SUMMARY_FIELDS[5], &state.info.today),
             (OK, 0) => {
                 if state.info.editable {
                     let typed = SUMMARY_FIELDS.map(|id| text(window, id));
@@ -295,8 +319,21 @@ mod tests {
 
     #[test]
     fn untouched_fields_keep_their_line_breaks() {
-        let original = ["제목", "", "", "가\n나", "설명"].map(str::to_owned);
-        let typed = ["제목", "새 주제", "", "가\r\n나", "설명\r\n더"].map(str::to_owned);
-        assert_eq!(kept_or_typed(&original, typed), ["제목", "새 주제", "", "가\n나", "설명\r\n더"].map(str::to_owned));
+        let original = ["제목", "", "", "가\n나", "설명", "날짜"].map(str::to_owned);
+        let typed = ["제목", "새 주제", "", "가\r\n나", "설명\r\n더", "새 날짜"].map(str::to_owned);
+        assert_eq!(kept_or_typed(&original, typed), ["제목", "새 주제", "", "가\n나", "설명\r\n더", "새 날짜"].map(str::to_owned));
+    }
+
+    #[test]
+    fn the_date_reads_as_hangul_writes_it() {
+        use windows::Win32::Foundation::SYSTEMTIME;
+        let at = |hour, minute, second| SYSTEMTIME {
+            wYear: 2026, wMonth: 12, wDayOfWeek: 4, wDay: 17, wHour: hour, wMinute: minute, wSecond: second, wMilliseconds: 0,
+        };
+        // Measured in Hangul 2024 on 12-17: a new document's 날짜 and 오늘 날짜.
+        assert_eq!(summary_date_text(&at(8, 34, 47)), "2026년 12월 17일 목요일 오전 8:34:47");
+        assert_eq!(summary_date_text(&at(23, 40, 5)), "2026년 12월 17일 목요일 오후 11:40:05");
+        assert_eq!(summary_date_text(&at(0, 5, 0)), "2026년 12월 17일 목요일 오전 12:05:00");
+        assert_eq!(summary_date_text(&at(12, 0, 9)), "2026년 12월 17일 목요일 오후 12:00:09");
     }
 }

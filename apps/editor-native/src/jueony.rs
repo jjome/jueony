@@ -1712,14 +1712,26 @@ impl Jueony {
         self.host.set_compatible_program(version, program)
     }
 
-    /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드 and 설명, and whether they can change.
-    pub fn document_summary(&self, version: DocumentVersion) -> Result<([String; 5], bool), DocumentError> {
+    /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드, 설명 and 날짜, and whether they can change.
+    pub fn document_summary(&self, version: DocumentVersion) -> Result<([String; 6], bool), DocumentError> {
         self.host.document_summary(version)
     }
 
-    /// Replaces the five summary strings as one undo step; the version stays when they are the same.
-    pub fn set_document_summary(&mut self, version: DocumentVersion, values: &[String; 5]) -> Result<DocumentVersion, DocumentError> {
+    /// Replaces the six summary strings as one undo step; the version stays when they are the same.
+    pub fn set_document_summary(&mut self, version: DocumentVersion, values: &[String; 6]) -> Result<DocumentVersion, DocumentError> {
         self.host.set_document_summary(version, values)
+    }
+
+    /// 문서 요약 a document just made starts with (Hangul 2024 gives a new document 지은이 and the
+    /// moment it was made). It records no edit: the version and history stay as they are.
+    pub fn stamp_document_summary(&mut self, version: DocumentVersion, values: &[String; 6]) -> Result<(), DocumentError> {
+        self.host.stamp_document_summary(version, values)
+    }
+
+    /// 사용자 정보 fields show `shown` (command such as `$UserName`, text) anew as one undo step;
+    /// the version stays when every such field showed it already.
+    pub fn refresh_user_info_fields(&mut self, version: DocumentVersion, shown: &[(String, String)]) -> Result<DocumentVersion, DocumentError> {
+        self.host.refresh_user_info_fields(version, shown)
     }
 
     /// 주석 모양 of a section: its 각주 모양, or 미주 모양 when `endnote`.

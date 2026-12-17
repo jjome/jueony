@@ -855,6 +855,8 @@ impl WindowState {
         // the open document (other tabs get it when they come to the front).
         crate::phrases::apply_line_break_rules();
         self.apply_line_break_rule_to_document(owner);
+        // 사용자 정보 changed: its fields show the new values (other tabs when they come to the front).
+        self.catch_up_user_info(owner);
         if choice.restyle_links {
             let restyled = self.preview.try_borrow_mut().map_err(|_| DocumentError::Unsupported)
                 .and_then(|mut preview| preview.restyle_all_hyperlinks(crate::phrases::hyperlink_look()));

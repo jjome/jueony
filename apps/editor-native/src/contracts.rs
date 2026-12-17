@@ -1159,13 +1159,18 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드, 설명, and whether they can change.
-    fn document_summary(&self, _document: &Self::Document) -> Result<([String; 5], bool), DocumentError> {
+    /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드, 설명, 날짜, and whether they can change.
+    fn document_summary(&self, _document: &Self::Document) -> Result<([String; 6], bool), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
-    /// Replaces the five summary strings; true when they changed.
-    fn set_document_summary(&self, _document: &mut Self::Document, _values: &[String; 5]) -> Result<bool, DocumentError> {
+    /// Replaces the six summary strings; true when they changed.
+    fn set_document_summary(&self, _document: &mut Self::Document, _values: &[String; 6]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 사용자 정보 fields show `shown` (command, text) anew; true when one changed.
+    fn refresh_user_info_fields(&self, _document: &mut Self::Document, _shown: &[(String, String)]) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

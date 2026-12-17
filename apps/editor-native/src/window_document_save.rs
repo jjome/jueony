@@ -40,6 +40,10 @@ impl WindowState {
             return false;
         }
         let first_save = self.preview.borrow().file_path().is_none();
+        // Hangul 2024 fills an empty 문서 요약 날짜 with the moment it saves (12-17).
+        if matches!(self.preview.borrow_mut().fill_empty_summary_date(&crate::document_info_dialog::now_summary_date()), Ok(true)) {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+        }
         // 미리 보기 이미지 저장: page 1's thumbnail goes into the file this save writes.
         if crate::phrases::preference(crate::phrases::PREVIEW_IMAGE) && !self.preview.borrow_mut().store_preview_image() {
             self.set_notice(hwnd, "미리 보기 이미지를 만들지 못해 이전 미리 보기로 저장합니다.");

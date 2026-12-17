@@ -1978,13 +1978,33 @@ impl<E: DocumentEngine> Editing<E> {
 
     /// 문서 요약 as one history entry; the version stays when nothing changed.
     pub(crate) fn set_document_summary(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, values: &[String; 5],
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, values: &[String; 6],
     ) -> Result<DocumentVersion, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_document_summary(document, values)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 문서 요약 of a document just made, before anything else happens to it. It is not an edit:
+    /// the version and history stay as they are.
+    pub(crate) fn stamp_document_summary(&self, document: &mut EngineDocument<E>, values: &[String; 6]) -> Result<(), DocumentError> {
+        self.engine.set_document_summary(&mut document.document, values).map(|_| ())
+    }
+
+    /// 사용자 정보 fields showing 환경 설정's 사용자 정보 anew, as one history entry; the version
+    /// stays when nothing changed.
+    pub(crate) fn refresh_user_info_fields(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, shown: &[(String, String)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.refresh_user_info_fields(document, shown)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }

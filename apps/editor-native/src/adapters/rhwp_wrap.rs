@@ -3964,12 +3964,16 @@ impl DocumentEngine for RhwpWrap {
         document.set_compatible_program(program).map(|applied| applied.changed).map_err(edit_error)
     }
 
-    fn document_summary(&self, document: &Document) -> Result<([String; 5], bool), DocumentError> {
+    fn document_summary(&self, document: &Document) -> Result<([String; 6], bool), DocumentError> {
         document.document_summary().map(|summary| (summary.values, summary.editable)).ok_or(DocumentError::Unsupported)
     }
 
-    fn set_document_summary(&self, document: &mut Document, values: &[String; 5]) -> Result<bool, DocumentError> {
+    fn set_document_summary(&self, document: &mut Document, values: &[String; 6]) -> Result<bool, DocumentError> {
         document.set_document_summary(values).map(|applied| applied.changed).map_err(edit_error)
+    }
+
+    fn refresh_user_info_fields(&self, document: &mut Document, shown: &[(String, String)]) -> Result<bool, DocumentError> {
+        document.refresh_user_info_fields(shown).map(|applied| applied.changed).map_err(edit_error)
     }
 
     fn note_shape(&self, document: &Document, section: usize, endnote: bool) -> Option<crate::NoteShape> {

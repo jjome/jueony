@@ -34,6 +34,7 @@ impl WindowState {
             editable: editable && !preview.content_read_only(),
             statistics: preview.document_statistics(),
             author,
+            today: crate::document_info_dialog::now_summary_date(),
         };
         let version = preview.document_version();
         drop(preview);

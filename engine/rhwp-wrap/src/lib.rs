@@ -5727,16 +5727,26 @@ impl Document {
         self.inner.set_compatible_program(program)
     }
 
-    /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드 and 설명, and whether they can change;
-    /// `None` when the summary storage cannot be read.
+    /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드, 설명 and 날짜, and whether they can
+    /// change; `None` when the summary storage cannot be read.
     pub fn document_summary(&self) -> Option<DocumentSummary> {
         self.inner.document_summary()
     }
 
-    /// Replaces 제목, 주제, 지은이, 키워드 and 설명 as one undo step, in HWP's summary stream and
-    /// HWPX's `content.hpf` alike.
-    pub fn set_document_summary(&mut self, values: &[String; 5]) -> Result<AppliedEdit, EditDocumentError> {
+    /// Replaces 제목, 주제, 지은이, 키워드, 설명 and 날짜 as one undo step, in HWP's summary stream
+    /// and HWPX's `content.hpf` alike; 문서 요약 fields show the new strings.
+    pub fn set_document_summary(&mut self, values: &[String; 6]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_document_summary(values)
+    }
+
+    /// 사용자 정보 fields show 환경 설정's 사용자 정보 anew: each field whose command (`$UserName`,
+    /// `$Company`, ...) `shown` lists shows that text on one line, wherever it stands. Not
+    /// `changed` when every such field showed it already.
+    pub fn refresh_user_info_fields(&mut self, shown: &[(String, String)]) -> Result<AppliedEdit, EditDocumentError> {
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        let due = |command: &str| shown.iter().find(|entry| entry.0 == command).map(|entry| entry.1.clone());
+        let changed = self.inner.refresh_user_info_fields(&due) > 0;
+        Ok(AppliedEdit { changed, affected_from: first, insertion_end: None })
     }
 
     /// Gives linked text at `ranges` the look `colour`, an underline or none, and `shade` or

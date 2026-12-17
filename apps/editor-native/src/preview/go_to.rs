@@ -1292,7 +1292,7 @@ mod tests {
     /// first table and the inner table going with its row, and leaves the caret in the second
     /// table's first cell. Jueony used to refuse both.
     #[test]
-    fn tables_in_cells_with_a_caption_or_a_table_split_like_hanguls() {
+    fn a_table_in_a_cell_with_a_caption_or_a_table_splits_like_hanguls() {
         use jueony_editor_native::view_preferences::{CellTablePath, NestedTableOwner};
         let fixtures: [(&str, &[u8]); 2] = [
             ("caption", include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-table-split-nested-caption-at-three-before.hwp")),

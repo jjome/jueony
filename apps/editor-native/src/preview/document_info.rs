@@ -261,6 +261,13 @@ mod tests {
         assert!(preview.stamp_summary_with("시험 사용자", now));
         assert_eq!(preview.version, version);
         assert!(!preview.stamp_summary_with("시험 사용자", now), "the same stamp changes nothing");
+        // Hangul 2024 also stores the page and paragraph counts on saving (12-17): a new paragraph
+        // gives the same user and moment a stamp to write, still no edit.
+        assert!(preview.committed_unit(13));
+        let version = preview.version;
+        assert!(preview.stamp_summary_with("시험 사용자", now));
+        assert_eq!(preview.version, version);
+        assert!(!preview.stamp_summary_with("시험 사용자", now));
         let scratch = tempfile::tempdir().unwrap();
         for extension in ["hwp", "hwpx"] {
             let path = scratch.path().join(format!("summary.{extension}"));

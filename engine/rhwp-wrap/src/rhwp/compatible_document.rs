@@ -705,12 +705,15 @@ mod layout_tests {
             let saved = open_document(bytes).unwrap();
             let paragraphs = &saved.inner.core.document().sections[0].paragraphs;
             let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.line_segs.iter().map(|seg| i64::from(seg.vertical_pos))).take(8).collect();
-            let (_, plain) = first_baselines(&saved, 1);
+            // Without the grid the first line's baseline stands its baseline distance under the body top (9920).
+            let plain = 9920 + i64::from(paragraphs[0].line_segs[0].baseline_distance);
             let mut engine = open_document(bytes).unwrap();
             engine.inner.core.relayout_for_compatible_document();
             let (total, lines) = first_baselines(&engine, 8);
             assert_eq!(total, pages, "pages, room {room}");
-            assert!((lines[0] - plain[0] - room).abs() <= 1, "first line {} under {} for room {room}", lines[0], plain[0]);
+            assert!((lines[0] - plain - room).abs() <= 1, "first line {} under {plain} for room {room}", lines[0]);
+            // The lines as Hangul saved them stand where the engine's own lines do (12-18).
+            assert_eq!(first_baselines(&saved, 8).1, lines);
             for index in 1..8 {
                 assert!(((lines[index] - lines[0]) - (hangul[index] - hangul[0])).abs() <= 1, "line {index} for room {room}: {lines:?} against {hangul:?}");
             }
@@ -762,5 +765,89 @@ mod layout_tests {
         assert!((top(hangul, 17) - px(75682.0 - 8504.0)).abs() < 1.0, "{}", top(hangul, 17));
         assert!((top(hunmin, 18) - px(79934.0 - 8504.0)).abs() < 1.0, "{}", top(hunmin, 18));
         assert!((top(hangul, 18) - px(75682.0 - 8504.0)).abs() < 1.0, "{}", top(hangul, 18));
+    }
+
+
+    /// The line starts of every body paragraph.
+    fn line_starts(document: &Document) -> Vec<Vec<u32>> {
+        document.inner.core.document().sections[0].paragraphs.iter()
+            .map(|para| para.line_segs.iter().map(|seg| seg.text_start).collect())
+            .collect()
+    }
+
+    #[test]
+    fn lines_as_hangul_saved_them_stand_on_the_line_grid() {
+        // 12-17: Hangul 2024 keeps its plain lines (1000 + 600, 1692 + 1016) in the records of a
+        // 줄 격자 document and moves each line onto the grid; the lines inside a paragraph are drawn
+        // as far apart as Hangul's records place them and as Jueony's own layout puts them.
+        for bytes in [
+            &include_bytes!("../../tests/fixtures/hangul-line-grid-1500-hangul.hwpx")[..],
+            &include_bytes!("../../tests/fixtures/hangul-line-grid-2000-hangul.hwpx")[..],
+            &include_bytes!("../../tests/fixtures/hangul-line-grid-1500-word.hwpx")[..],
+            &include_bytes!("../../tests/fixtures/hangul-line-grid-2000-word.hwpx")[..],
+        ] {
+            let saved = open_document(bytes).unwrap();
+            let paragraphs = &saved.inner.core.document().sections[0].paragraphs;
+            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.line_segs.iter().map(|seg| i64::from(seg.vertical_pos))).take(8).collect();
+            let (_, lines) = first_baselines(&saved, 8);
+            for index in 1..8 {
+                assert!(((lines[index] - lines[0]) - (hangul[index] - hangul[0])).abs() <= 1, "line {index}: {lines:?} against {hangul:?}");
+            }
+        }
+        // A 20pt paragraph (2000 + 1200 lines 4000 apart, 400 into their pitches), one without the
+        // grid (12000, 13600) and one with it after the first (18000, 20000, 200 into the pitch).
+        let objects = open_document(include_bytes!("../../tests/fixtures/hangul-grid-objects-2000-1200-hangul.hwpx")).unwrap();
+        let (_, lines) = first_baselines(&objects, 7);
+        let steps: Vec<i64> = lines.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert_eq!(steps, [4000, 4000, 12000 - 8000 - 400 - 1700 + 850, 1600, 18000 - 13600 + 200, 2000], "{lines:?}");
+        // The first line of a paragraph saved by Hangul stands where Jueony's layout puts it.
+        let bytes = include_bytes!("../../tests/fixtures/hangul-line-grid-1500-hangul.hwpx");
+        let mut relaid = open_document(bytes).unwrap();
+        relaid.inner.core.relayout_for_compatible_document();
+        assert_eq!(first_baselines(&open_document(bytes).unwrap(), 8), first_baselines(&relaid, 8));
+    }
+
+    #[test]
+    fn characters_take_the_char_grid_as_in_hangul() {
+        // 12-17: the 30 paragraphs of the line grid fixture with 글자 격자 1200 (and 800), opened
+        // in Hangul 2024 and saved. A 한글 문서 gives each character whole pitches (35 on a line
+        // of 42520 on 1200; 가 two on 800) and breaks a line after any character; an MS 워드 호환
+        // 문서 adds 200 after a full-width character and 100 after any other. Jueony breaks the
+        // lines of (nearly) every paragraph where Hangul does.
+        for (bytes, at_least) in [
+            (&include_bytes!("../../tests/fixtures/hangul-char-grid-1200-hangul.hwpx")[..], 29),
+            (&include_bytes!("../../tests/fixtures/hangul-char-grid-800-hangul.hwpx")[..], 25),
+            (&include_bytes!("../../tests/fixtures/hangul-char-grid-1200-word.hwpx")[..], 28),
+            (&include_bytes!("../../tests/fixtures/hangul-char-grid-800-word.hwpx")[..], 25),
+            (&include_bytes!("../../tests/fixtures/hangul-grid-objects-2000-1200-hangul.hwpx")[..], 8),
+        ] {
+            let hangul = line_starts(&open_document(bytes).unwrap());
+            let mut engine = open_document(bytes).unwrap();
+            engine.inner.core.relayout_for_compatible_document();
+            let ours = line_starts(&engine);
+            let same = hangul.iter().zip(&ours).filter(|(a, b)| a == b).count();
+            let diffs: Vec<_> = hangul.iter().zip(&ours).enumerate().filter(|(_, (a, b))| a != b).collect();
+            assert!(same >= at_least, "{same} paragraphs alike: {diffs:?}");
+        }
+        // Each character is drawn alone in the middle of its pitches (한글 문서: 다람쥐 on 1200,
+        // 가 970 wide 115 into its pitch), or with the extra after it (MS 워드: 1170 apart).
+        let x_of = |bytes: &[u8], from: &str| -> Vec<f64> {
+            let document = open_document(bytes).unwrap();
+            let layout = document.layout(crate::PageRange(0..1)).unwrap();
+            layout.pages[0].text.iter().skip_while(|run| run.text != from).take(3).map(|run| run.bounds.x * 7200.0 / 96.0).collect()
+        };
+        let hangul = x_of(include_bytes!("../../tests/fixtures/hangul-char-grid-1200-hangul.hwpx"), "다");
+        assert!((hangul[1] - hangul[0] - 1200.0).abs() < 2.0 && (hangul[2] - hangul[1] - 1200.0).abs() < 2.0, "{hangul:?}");
+        let word = x_of(include_bytes!("../../tests/fixtures/hangul-char-grid-1200-word.hwpx"), "다");
+        assert!((word[1] - word[0] - 1170.0).abs() < 15.0, "{word:?}");
+        // Setting a 글자 격자 in 편집 용지 lays the section out on it at once.
+        let bytes = include_bytes!("../../tests/fixtures/hangul-char-grid-1200-hangul.hwpx");
+        let hangul = line_starts(&open_document(bytes).unwrap());
+        let mut document = open_document(bytes).unwrap();
+        assert_eq!(document.set_section_range_page_grid(0..1, (0, 0)), Ok(true));
+        assert_ne!(line_starts(&document), hangul);
+        assert_eq!(document.set_section_range_page_grid(0..1, (0, 1200)), Ok(true));
+        let same = hangul.iter().zip(&line_starts(&document)).filter(|(a, b)| a == b).count();
+        assert!(same >= 29, "{same}");
     }
 }

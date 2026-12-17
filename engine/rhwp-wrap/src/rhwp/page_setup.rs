@@ -163,7 +163,7 @@ impl EngineDocument {
             let failed = EditDocumentError::EditFailed;
             for (index, expected) in plans {
                 let neighbors = other_section_state(core.document(), index);
-                let old_lines = core.document().sections.get(index).map(|section| section.section_def.line_grid);
+                let old_grids = core.document().sections.get(index).map(|section| (section.section_def.line_grid, section.section_def.char_grid));
                 {
                     let section = core.document_mut().sections.get_mut(index).ok_or(failed)?;
                     section.section_def.line_grid = lines;
@@ -178,8 +178,9 @@ impl EngineDocument {
                 }
                 // An empty page request makes the engine drop the section's stale stream and lay it out again.
                 core.set_page_def_native(index, "{}").map_err(|_| failed)?;
-                // The lines move onto the new 줄 격자 (or off the old one), as in Hangul 2024.
-                let regrid = old_lines != Some(lines);
+                // The lines move onto the new 줄 격자 (or off the old one) and the characters onto the new
+                // 글자 격자, as in Hangul 2024.
+                let regrid = old_grids != Some((lines, characters));
                 if regrid {
                     core.relayout_section_body_native(index);
                 }

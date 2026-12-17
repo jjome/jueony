@@ -3073,6 +3073,25 @@ impl Document {
         self.inner.insert_hidden_comment_in(paragraph, byte)
     }
 
+    /// The 각주/미주 marks of a table cell paragraph (a merged cell by its first row and column):
+    /// the byte the caret stands at in front of each and its kind.
+    pub fn cell_notes(&self, paragraph: CellParagraph) -> Vec<(usize, BodyNoteKind)> {
+        self.inner.cell_notes(paragraph)
+    }
+
+    /// 각주 (Ctrl+N,N) at a table cell caret, a merged cell's included, as Hangul 2024 puts one
+    /// there (12-17): a new footnote numbered among the document's, as one edit. Gives the caret,
+    /// in front of the new mark.
+    pub fn add_cell_footnote(&mut self, at: CellTextPosition) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.add_cell_footnote(at)
+    }
+
+    /// Takes the 각주/미주 whose mark stands right after a table cell caret away with what it
+    /// holds (Delete in front of it), as one edit; the text stays.
+    pub fn delete_cell_note(&mut self, at: CellTextPosition) -> Result<(), EditDocumentError> {
+        self.inner.delete_cell_note(at)
+    }
+
     /// [`Self::hidden_comment_story`] for the 숨은 설명 that is control `control` of a body, story
     /// or nested cell paragraph.
     pub fn hidden_comment_story_in(&self, paragraph: &CommentParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {

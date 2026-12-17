@@ -61,9 +61,14 @@ mod template_document_test;
 #[cfg(test)]
 #[path = "preview/ruby_insert_test.rs"]
 mod ruby_insert_test;
+#[path = "preview/cell_notes.rs"]
+mod cell_notes;
 #[cfg(test)]
 #[path = "preview/merged_cell_caret_test.rs"]
 mod merged_cell_caret_test;
+#[cfg(test)]
+#[path = "preview/cell_note_test.rs"]
+mod cell_note_test;
 #[cfg(test)]
 #[path = "preview/note_shape_test.rs"]
 mod note_shape_test;
@@ -2939,6 +2944,10 @@ impl Preview {
     }
 
     pub(crate) fn add_note(&mut self, kind: jueony_editor_native::note_editing::BodyNoteKind) -> Result<(), DocumentError> {
+        // A table cell, a merged one included, takes a footnote at its caret (Hangul 2024, 12-17).
+        if let Some(result) = self.add_cell_note(kind) {
+            return result;
+        }
         let (version, at) = self.body_insertion()?;
         let receipt = self.editor.add_body_note(version, at, kind)?;
         self.apply_edit(Ok(EditReceipt { version: receipt.version, caret: at }));

@@ -225,6 +225,23 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The 각주/미주 marks of a table cell paragraph (a merged cell by its first row and column):
+    /// the byte the caret stands at in front of each and its kind.
+    fn cell_notes(&self, _document: &Self::Document, _paragraph: CellParagraph) -> Vec<(usize, BodyNoteKind)> {
+        Vec::new()
+    }
+
+    /// 각주 (Ctrl+N,N) at a table cell caret, a merged cell's included (Hangul 2024, 12-17).
+    fn add_cell_footnote(&self, _document: &mut Self::Document, _at: CellTextPosition) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Takes away the 각주/미주 whose mark stands right after a table cell caret (Delete in front
+    /// of it); the text stays.
+    fn delete_cell_note(&self, _document: &mut Self::Document, _at: CellTextPosition) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn adjacent_body_note(&self, _document: &Self::Document, _from: BodyNoteAddress, _forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

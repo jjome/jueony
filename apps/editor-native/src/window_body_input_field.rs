@@ -1296,6 +1296,26 @@ impl WindowState {
             }
             return true;
         }
+        // Delete with the cell caret right in front of a 각주/미주 mark (a merged cell's too): Hangul
+        // 2024 asks before taking the note away from a cell (12-17, "지우기").
+        let note = (!back).then(|| self.preview.try_borrow().ok().and_then(|preview| preview.cell_note_to_delete())).flatten();
+        if let Some(kind) = note {
+            self.file_prompt.set(true);
+            let yes = ask_delete(hwnd, match kind { BodyNoteKind::Footnote => "각주를 지울까요?", BodyNoteKind::Endnote => "미주를 지울까요?" });
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if yes {
+                let result = self.preview.borrow_mut().delete_cell_note_at_caret();
+                match result {
+                    Ok(()) => {
+                        self.sync_active_tsf(&mut self.preview.borrow_mut());
+                        self.refresh_file_view(hwnd);
+                    }
+                    Err(_) => self.set_notice(hwnd, "이 주석은 지울 수 없습니다."),
+                }
+            }
+            return true;
+        }
         // Delete right before a 색인 표시 or 숨은 설명: Hangul 2024 asks "[색인 표시] 를 지울까요?"
         // or "[숨은 설명] 을 지울까요?" (지움/취소) and 지움 takes the control, with what a 숨은
         // 설명 holds, away (12-17).

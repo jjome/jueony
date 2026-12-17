@@ -12,7 +12,8 @@ impl EngineDocument {
         let cell = ordinary_cell_paragraph(&self.core, address)?;
         let offset = cell.paragraph.text.get(..position.byte)
             .ok_or(CellGeometryError::InvalidPosition)?.chars().count();
-        // A 글자 겹치기 takes one caret position of the core's, as in the body.
+        // A 글자 겹치기 takes one caret position of the core's, as in the body. A 각주/미주 mark takes
+        // none in a cell: the caret at its text scalar is drawn in front of it.
         let offset = offset + super::char_overlap::overlaps_through(cell.paragraph, offset);
         let anchor = address.table.anchor;
         let unavailable = CellGeometryError::GeometryUnavailable;
@@ -391,5 +392,49 @@ mod tests {
             let opened = open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(opened.nested_cell_text(&address), Ok("앞x뒤"), "{format:?}");
         }
+    }
+
+    /// Hangul 2024 (12-17): a cell merged over rows 31-51 of a 60-row table, holding 40
+    /// paragraphs, runs on from page 1 to page 2, and the caret goes into its paragraphs on page 2.
+    /// The part on each page is a merged cell region there, the caret is drawn on the page its
+    /// paragraph is on, and a click in the part on page 2 lands on that page's text.
+    #[test]
+    fn a_merged_cell_split_across_pages_takes_the_caret_on_both_pages() {
+        use crate::CellTextRange;
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let table = document.insert_table_with_width(crate::TextPosition { paragraph: body, byte: 0 }, 60, 2, crate::PageLength(41954))
+            .unwrap().table;
+        document.inner.core.merge_table_cells_native(0, 0, table.control, 30, 0, 50, 0).unwrap();
+        let cell = CellParagraph { table, row: 30, column: 0, paragraph: 0 };
+        document.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "줄0").unwrap();
+        for n in 1..40 {
+            let last = CellParagraph { paragraph: n - 1, ..cell };
+            let end = document.cell_paragraph_text(last).unwrap().len();
+            document.split_cell_paragraph(CellTextPosition { paragraph: last, byte: end }, false).unwrap();
+            let next = CellParagraph { paragraph: n, ..cell };
+            document.replace_cell_text(CellTextRange { paragraph: next, bytes: 0..0 }, &format!("줄{n}")).unwrap();
+        }
+        let at = |paragraph, byte| CellTextPosition { paragraph: CellParagraph { paragraph, ..cell }, byte };
+        let first = document.cell_caret_rect(at(0, 0)).unwrap();
+        let last = document.cell_caret_rect(at(39, 0)).unwrap();
+        assert_eq!((first.page_index, last.page_index), (0, 1), "{first:?} {last:?}");
+        let regions: Vec<Rect> = (0..2).map(|page| {
+            let layout = document.layout(PageRange(page..page + 1)).unwrap();
+            let found: Vec<Rect> = layout.pages[0].merged_cells.iter()
+                .filter(|region| region_address(region) == cell).map(|region| region.bounds).collect();
+            assert_eq!(found.len(), 1, "page {page}");
+            found[0]
+        }).collect();
+        assert!(caret_in_region(first, regions[0]) && caret_in_region(last, regions[1]));
+        // Every paragraph's caret is drawn, on page 1 and then on page 2.
+        let pages: Vec<u32> = (0..40).map(|paragraph| document.cell_caret_rect(at(paragraph, 0))
+            .unwrap_or_else(|error| panic!("paragraph {paragraph}: {error:?}")).page_index).collect();
+        assert!(pages.windows(2).all(|pair| pair[0] <= pair[1]), "{pages:?}");
+        // A click at the end of a line in either part lands on that line's paragraph.
+        let hit = document.hit_test_cell(1, regions[1].x + regions[1].width - 2.0, last.y + last.height / 2.0).unwrap();
+        assert_eq!(hit, Some(at(39, "줄39".len())));
+        let hit = document.hit_test_cell(0, regions[0].x + regions[0].width - 2.0, first.y + first.height / 2.0).unwrap();
+        assert_eq!(hit, Some(at(0, "줄0".len())));
     }
 }

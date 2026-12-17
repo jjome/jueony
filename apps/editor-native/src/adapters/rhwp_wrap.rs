@@ -4353,6 +4353,23 @@ impl DocumentEngine for RhwpWrap {
         Ok(BodyNoteAddress { anchor: at.paragraph, control: address.control, paragraph: address.paragraph, kind })
     }
 
+    fn cell_notes(&self, document: &Document, paragraph: CellParagraph) -> Vec<(usize, BodyNoteKind)> {
+        document.cell_notes(engine_cell(paragraph)).into_iter().map(|(byte, kind)| (byte, match kind {
+            rhwp_wrap::BodyNoteKind::Footnote => BodyNoteKind::Footnote,
+            rhwp_wrap::BodyNoteKind::Endnote => BodyNoteKind::Endnote,
+        })).collect()
+    }
+
+    fn add_cell_footnote(&self, document: &mut Document, at: crate::CellTextPosition) -> Result<(), DocumentError> {
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.add_cell_footnote(at).map(|_| ()).map_err(edit_error)
+    }
+
+    fn delete_cell_note(&self, document: &mut Document, at: crate::CellTextPosition) -> Result<(), DocumentError> {
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.delete_cell_note(at).map_err(edit_error)
+    }
+
     fn adjacent_body_note(&self, document: &Document, from: BodyNoteAddress, forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {
         Ok(document.adjacent_body_note(engine_note(from), forward).map_err(note_error)?.map(|address| BodyNoteAddress {
             anchor: Paragraph { section: address.anchor.section, index: address.anchor.paragraph },

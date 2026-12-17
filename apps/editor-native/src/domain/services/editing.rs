@@ -2619,6 +2619,32 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(BodyNoteCreationReceipt { version, address })
     }
 
+    /// 각주 at a table cell caret (a merged cell's included), as one history entry.
+    pub(crate) fn add_cell_footnote(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.add_cell_footnote(document, at)).map(|(version, ())| version)
+    }
+
+    /// The 각주/미주 right after a table cell caret taken away, as one history entry.
+    pub(crate) fn delete_cell_note(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_cell_note(document, at)).map(|(version, ())| version)
+    }
+
+    pub(crate) fn cell_notes(
+        &self, document: &EngineDocument<E>, paragraph: crate::CellParagraph,
+    ) -> Vec<(usize, BodyNoteKind)> {
+        self.engine.cell_notes(&document.document, paragraph)
+    }
+
     pub(crate) fn adjacent_body_note(
         &self, document: &EngineDocument<E>, from: crate::note_editing::BodyNoteAddress, forward: bool,
     ) -> Result<Option<crate::note_editing::BodyNoteAddress>, DocumentError> {

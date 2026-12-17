@@ -3128,6 +3128,15 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.split_nested_table_at_row(document, holder, control, row))
     }
 
+    pub(crate) fn split_table_in_nested_cell(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, holder: &crate::NestedCellAddress, control: usize, row: u16,
+    ) -> Result<(DocumentVersion, crate::NestedCellAddress), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.split_table_in_nested_cell(document, holder, control, row))
+    }
+
     pub(crate) fn insert_table_row(
         &self,
         document: &mut EngineDocument<E>,

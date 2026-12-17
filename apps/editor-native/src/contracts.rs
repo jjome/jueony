@@ -2022,6 +2022,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 표 나누기 of the table that is control `control` of the cell paragraph `holder`, any number
+    /// of tables deep: returns the cell paragraph whose only control is the new table.
+    fn split_table_in_nested_cell(
+        &self, _: &mut Self::Document, _: &crate::NestedCellAddress, _: usize, _: u16,
+    ) -> Result<crate::NestedCellAddress, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_table_row(
         &self,
         document: &mut Self::Document,

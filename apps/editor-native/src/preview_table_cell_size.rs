@@ -133,6 +133,21 @@ pub(crate) struct CellMarginTarget {
     adjacent: Option<CellParagraph>,
 }
 
+/// The cell paragraph holding the innermost table of `path` and that table's control: the first
+/// step is the body table's cell, each next one the cell of the table the step before holds.
+pub(crate) fn nested_split_holder(path: &CellTablePath) -> (jueony_editor_native::NestedCellAddress, usize) {
+    let root = path.root();
+    let mut control = root.control;
+    let mut steps = Vec::with_capacity(path.owners().len());
+    for owner in path.owners() {
+        steps.push(jueony_editor_native::CellPathStep {
+            control, row: owner.cell.row, column: owner.cell.column, paragraph: owner.paragraph as usize,
+        });
+        control = owner.control as usize;
+    }
+    (jueony_editor_native::NestedCellAddress { anchor: root.anchor, path: steps }, control)
+}
+
 fn agent_join_context(target: &TableCellTarget, next: TableAddress, format: DocumentFormat, tab: Option<u64>) -> crate::agent_review::JoinTablesContext {
     crate::agent_review::JoinTablesContext { version: target.version, cell: target.cell, next, page: target.page, format, tab }
 }
@@ -843,8 +858,9 @@ impl Preview {
             .then_some(target)
     }
 
-    /// The caret row of a table directly in a body table's cell, from its second row: Hangul 2024
-    /// splits such a table into the next cell paragraph (12-17). The engine refuses the rest.
+    /// The caret row of a table in a body table's cell (or deeper), from its second row: Hangul 2024
+    /// splits such a table into the next cell paragraph (12-17; two levels deep 12-18). The engine
+    /// refuses the rest.
     fn nested_row_split_target(&self) -> Option<ManualRowSplitTarget> {
         let (path, location) = self.cell_view_location()?;
         let coordinate = match location {
@@ -852,7 +868,7 @@ impl Preview {
             CellViewLocation::Block { anchor, focus } if anchor == focus => focus,
             _ => return None,
         };
-        (path.owners().len() == 1 && coordinate.row >= 1
+        (!path.owners().is_empty() && coordinate.row >= 1
             && matches!(self.preferred_format(), DocumentFormat::Hwp | DocumentFormat::Hwpx))
             .then(|| ManualRowSplitTarget::Nested { version: self.version, path, row: coordinate.row })
     }
@@ -916,24 +932,42 @@ impl Preview {
                 }) {
                     return Err(DocumentError::StaleVersion);
                 }
-                let [owner] = path.owners() else { return Err(DocumentError::InvalidRange) };
-                let holder = CellParagraph {
-                    table: path.root(), row: owner.cell.row, column: owner.cell.column, paragraph: owner.paragraph as usize,
+                let path = match path.owners() {
+                    [owner] => {
+                        let holder = CellParagraph {
+                            table: path.root(), row: owner.cell.row, column: owner.cell.column, paragraph: owner.paragraph as usize,
+                        };
+                        let (version, rear) = self.editor.split_nested_table_at_row(version, holder, owner.control as usize, row)?;
+                        self.cancel_pending_input();
+                        self.version = version;
+                        // Hangul 2024 leaves the caret in the first cell of the second table (12-17).
+                        let owner = jueony_editor_native::view_preferences::NestedTableOwner {
+                            cell: CellCoordinate { row: rear.row, column: rear.column },
+                            paragraph: u32::try_from(rear.paragraph).map_err(|_| DocumentError::InvalidRange)?,
+                            control: 0,
+                        };
+                        CellTablePath::new(rear.table, &[owner]).map_err(|_| DocumentError::InvalidRange)?
+                    }
+                    [.., last] => {
+                        // A table two or more levels deep (Hangul 2024, 12-18).
+                        let (holder, control) = nested_split_holder(&path);
+                        let (version, _) = self.editor.split_table_in_nested_cell(version, &holder, control, row)?;
+                        self.cancel_pending_input();
+                        self.version = version;
+                        let mut owners = path.owners().to_vec();
+                        let next = owners.len() - 1;
+                        owners[next] = jueony_editor_native::view_preferences::NestedTableOwner {
+                            paragraph: last.paragraph.checked_add(1).ok_or(DocumentError::InvalidRange)?, control: 0, ..*last
+                        };
+                        CellTablePath::new(path.root(), &owners).map_err(|_| DocumentError::InvalidRange)?
+                    }
+                    [] => return Err(DocumentError::InvalidRange),
                 };
-                let (version, rear) = self.editor.split_nested_table_at_row(version, holder, owner.control as usize, row)?;
-                self.cancel_pending_input();
-                self.version = version;
-                // Hangul 2024 leaves the caret in the first cell of the second table (12-17).
-                let owner = jueony_editor_native::view_preferences::NestedTableOwner {
-                    cell: CellCoordinate { row: rear.row, column: rear.column },
-                    paragraph: u32::try_from(rear.paragraph).map_err(|_| DocumentError::InvalidRange)?,
-                    control: 0,
-                };
-                let path = CellTablePath::new(rear.table, &[owner]).map_err(|_| DocumentError::InvalidRange)?;
+                let (version, anchor) = (self.version, path.root().anchor);
                 let first = CellViewLocation::Caret { cell: CellCoordinate { row: 0, column: 0 }, paragraph: 0, byte: 0 };
                 if self.set_cell_view(path, first).is_none() {
                     self.cell_focus = None;
-                    self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: rear.table.anchor, byte: 0 } }));
+                    self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: anchor, byte: 0 } }));
                 }
                 self.show_notice("표를 두 개로 나눴습니다.");
                 Ok(())

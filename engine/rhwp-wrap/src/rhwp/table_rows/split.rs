@@ -1,0 +1,530 @@
+//! 표 나누기 (Ctrl+N,A) as Hangul 2024 does it (12-17, private COM instance, files saved as HWPX):
+//! the row of the caret starts a second table in a new paragraph right after the first table's
+//! (no empty paragraph between them), both tables keep the first table's properties and width,
+//! each stores the height of its laid-out rows, and the cells (merged cells, several paragraphs,
+//! nested tables) move unchanged. Hangul splits tables of any size, over pages and in columns;
+//! it refuses the first row. A cell merged down across the row is refused as before (not
+//! measured in Hangul), as are title cells and a table with a position offset.
+
+use super::*;
+use crate::{BodyParagraph, DocumentFormat};
+use ::rhwp::model::paragraph::Paragraph;
+
+/// The rows a page shows of a table: its index and the first and last row painted there.
+type PageRows = (u32, u16, u16);
+
+/// [`EditDocumentError::EditFailed`], telling a test run which check refused the split.
+fn failed_at(line: u32) -> EditDocumentError {
+    #[cfg(test)]
+    eprintln!("split refused at split.rs:{line}");
+    #[cfg(not(test))]
+    let _ = line;
+    EditDocumentError::EditFailed
+}
+
+impl EngineDocument {
+    pub(super) fn split_table_like_hangul(&mut self, address: TableAddress, row: u16) -> Result<TableAddress, EditDocumentError> {
+        // The engine lays a table that does not split at a page edge out right below a table without
+        // its top outer margin and reads it back with it (HWP), so such a table keeps the empty
+        // paragraph Jueony put between the two tables before 12-17 when that is what reads back alike.
+        match self.split_table_once(address, row, false) {
+            Err(EditDocumentError::EditFailed) => self.split_table_once(address, row, true),
+            result => result,
+        }
+    }
+
+    fn split_table_once(&mut self, address: TableAddress, row: u16, gap: bool) -> Result<TableAddress, EditDocumentError> {
+        use EditDocumentError::{InvalidRange, UnsupportedContent};
+
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        if row == 0 || row >= table.row_count {
+            return Err(InvalidRange);
+        }
+        let format = match self.opened_format {
+            Some(format @ (DocumentFormat::Hwp | DocumentFormat::Hwpx)) => format,
+            _ => return Err(UnsupportedContent),
+        };
+        let model = self.core.document();
+        let anchor = address.anchor;
+        let section = &model.sections[anchor.section];
+        let before = copy_section_model(section);
+        if !splits_like_hangul(table, row) || !simple_table_anchor(&self.core, address)
+            || !raw_section_can_rebuild(section, &before)
+        {
+            return Err(UnsupportedContent);
+        }
+        let heights = laid_out_row_heights(table);
+        let sum = |rows: &[u32]| rows.iter().map(|&height| u64::from(height)).sum::<u64>();
+        let limit = i32::MAX as u64 / 2;
+        let front_height = u32::try_from(sum(&heights[..usize::from(row)])).ok().filter(|&height| u64::from(height) <= limit);
+        let rear_height = u32::try_from(sum(&heights[usize::from(row)..])).ok().filter(|&height| u64::from(height) <= limit);
+        let (Some(front_height), Some(rear_height)) = (front_height, rear_height) else { return Err(UnsupportedContent) };
+        let source = table.clone();
+        let resources = document_resource_state(model);
+        let neighbors = other_section_state(model, anchor.section);
+        let shift = if gap { 2 } else { 1 };
+        let rear = TableAddress { anchor: BodyParagraph { paragraph: anchor.paragraph + shift, ..anchor }, control: 0 };
+        self.atomic_edit(|core| {
+            core.split_table_native_with_gap(anchor.section, anchor.paragraph, address.control, row, gap,
+                Some((front_height, rear_height))).map_err(|_| failed_at(49))?;
+            let model = core.document();
+            let after = &model.sections[anchor.section];
+            if document_resource_state(model) != resources || other_section_state(model, anchor.section) != neighbors
+                || record_digest(&before.section_def) != record_digest(&after.section_def)
+                || after.paragraphs.len() != before.paragraphs.len() + shift
+            {
+                return Err(failed_at(56));
+            }
+            let between = gap.then(|| &after.paragraphs[anchor.paragraph + 1]);
+            if between.is_some_and(|paragraph| !paragraph.text.is_empty() || !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)) {
+                return Err(failed_at(59));
+            }
+            let rear_host = &after.paragraphs[rear.anchor.paragraph];
+            if !rear_host.text.is_empty() || rear_host.controls.len() != 1 || has_unmapped_annotations(rear_host) {
+                return Err(failed_at(60));
+            }
+            for (index, original) in before.paragraphs.iter().enumerate() {
+                let mut original = original.clone();
+                let mut actual = after.paragraphs[index + if index > anchor.paragraph { shift } else { 0 }].clone();
+                if index == anchor.paragraph {
+                    original.controls.remove(address.control);
+                    actual.controls.remove(address.control);
+                    original.line_segs.clone_from(&actual.line_segs);
+                } else {
+                    for (old, new) in original.line_segs.iter_mut().zip(&actual.line_segs) {
+                        old.vertical_pos = new.vertical_pos;
+                    }
+                }
+                actual.source_line_seg_vertical_pos.clone_from(&original.source_line_seg_vertical_pos);
+                if record_digest(&original) != record_digest(&actual) {
+                    return Err(failed_at(76));
+                }
+            }
+            let front = body_table(core, address).ok_or_else(|| failed_at(79))?;
+            let back = body_table(core, rear).ok_or_else(|| failed_at(80))?;
+            if !moved_as(front, &source, 0, row, front_height, false) || !moved_as(back, &source, row, source.row_count, rear_height, true)
+                || back.common.instance_id == source.common.instance_id || front.common.instance_id != source.common.instance_id
+            {
+                return Err(failed_at(84));
+            }
+            // Hangul stores a second table that starts a page and runs over it as tall as its rows on that page.
+            super::super::text_to_table::fit_split_table_height(core, rear)?;
+            let front_pages = painted_rows(core, address).ok_or_else(|| failed_at(88))?;
+            let rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(89))?;
+            // Hangul writes the line of a paragraph holding only a table that is not 글자처럼 취급 0 wide
+            // (12-16/12-17); read back with the line as wide as the body, the engine keeps such a table
+            // running over pages on one page.
+            if !source.common.treat_as_char {
+                let over = [(anchor.paragraph, front_pages.len() > 1), (rear.anchor.paragraph, rear_pages.len() > 1)];
+                for host in over.into_iter().filter(|over| over.1).map(|over| over.0) {
+                    let paragraph = &mut core.document_mut().sections[anchor.section].paragraphs[host];
+                    if paragraph.text.is_empty() {
+                        for line in &mut paragraph.line_segs {
+                            line.segment_width = 0;
+                        }
+                    }
+                }
+            }
+            match (front_pages.last(), rear_pages.first()) {
+                (Some(last), Some(first)) if last.0 <= first.0 => {}
+                _ => return Err(failed_at(92)),
+            }
+            verify_split_round_trip(core, format, [(address, front_pages), (rear, rear_pages)])?;
+            Ok(rear)
+        })
+    }
+}
+
+/// Whether 표 나누기 can split `table` above `row` as Hangul does: no cell merged down across the
+/// row, no title cells (their repeat was not measured), and a table the layout places alike.
+fn splits_like_hangul(table: &Table, row: u16) -> bool {
+    let rows = u32::from(table.row_count);
+    !table.cells.is_empty() && table.col_count > 0 && table.row_count <= 4096
+        && table.cells.iter().all(|cell| {
+            let end = u32::from(cell.row) + u32::from(cell.row_span);
+            cell.row_span > 0 && cell.col_span > 0 && end <= rows && !cell.is_header
+                && !(cell.row < row && end > u32::from(row))
+        })
+        && (0..table.row_count).all(|index| table.cells.iter().any(|cell| cell.row == index))
+        && (table.common.treat_as_char || (table.common.horizontal_offset == 0 && table.common.vertical_offset == 0))
+        && !table.common.locked && !table.common.size_protect
+        && can_preserve_table_header(table)
+}
+
+/// The heights the rows of `table` are laid out with: the stored rows (stretched as the layout
+/// does when the table stores a greater height) or, when taller, the cells' padding and lines.
+pub(super) fn laid_out_row_heights(table: &Table) -> Vec<u32> {
+    let raw = table.get_raw_row_heights();
+    let total: u64 = raw.iter().map(|&height| u64::from(height)).sum();
+    let target = u64::from(table.common.height);
+    let mut rows: Vec<u32> = if total > 0 && target > total {
+        raw.iter().map(|&height| u32::try_from((u64::from(height) * target + total / 2) / total).unwrap_or(u32::MAX)).collect()
+    } else {
+        raw
+    };
+    for cell in table.cells.iter().filter(|cell| cell.row_span == 1) {
+        if let Some(height) = rows.get_mut(usize::from(cell.row)) {
+            *height = (*height).max(super::super::text_to_table::cell_laid_out_height(cell));
+        }
+    }
+    rows
+}
+
+/// Whether `table` holds rows `from..to` of `source` unchanged (rows renumbered from 0), as wide as
+/// `source`, `height` tall, and with its properties; the rear table has no caption.
+fn moved_as(table: &Table, source: &Table, from: u16, to: u16, height: u32, rear: bool) -> bool {
+    let cells: Vec<&Cell> = source.cells.iter().filter(|cell| (from..to).contains(&cell.row)).collect();
+    let mut metadata = table.clone();
+    metadata.common.instance_id = source.common.instance_id;
+    if let (Some(actual), Some(original)) = (metadata.raw_ctrl_data.get_mut(32..36), source.raw_ctrl_data.get(32..36)) {
+        actual.copy_from_slice(original);
+    }
+    let mut expected = source.clone();
+    if rear {
+        expected.caption = None;
+    }
+    table_metadata(&metadata) == table_metadata(&expected)
+        && (table.row_count, table.col_count) == (to - from, source.col_count)
+        && (table.common.width, table.common.height) == (source.common.width, height)
+        && table.cells.len() == cells.len()
+        && table.cells.iter().zip(cells).all(|(actual, original)| {
+            let mut wanted = original.clone();
+            wanted.row -= from;
+            record_digest(actual) == record_digest(&wanted)
+        })
+}
+
+/// The rows each page shows of the table at `address`, when every row is painted, each page going
+/// on from the row the page before ended with (or cut at its bottom).
+fn painted_rows(core: &DocumentCore, address: TableAddress) -> Option<Vec<PageRows>> {
+    let row_count = body_table(core, address)?.row_count;
+    let mut next = 0u16;
+    let mut pages = Vec::new();
+    for page in 0..core.page_count() {
+        let tree = core.build_page_render_tree(page).ok()?;
+        let mut fragments = Vec::new();
+        super::super::table_pagination::collect_direct_table_nodes(&tree.root, address, &mut fragments);
+        let mut spans = Vec::new();
+        for fragment in fragments {
+            cell_spans(fragment, &mut spans);
+        }
+        let (Some(first), Some(last)) = (spans.iter().map(|span| span.0).min(), spans.iter().map(|span| span.1).max()) else { continue };
+        if !(first == next || first + 1 == next) {
+            return None;
+        }
+        pages.push((page, first, last));
+        next = last + 1;
+    }
+    (next == row_count).then_some(pages)
+}
+
+/// The first and last row of each cell under a table's render node, not of tables nested in them.
+fn cell_spans(node: &RenderNode, spans: &mut Vec<(u16, u16)>) {
+    for child in &node.children {
+        match &child.node_type {
+            RenderNodeType::TableCell(cell) => spans.push((cell.row, cell.row + cell.row_span.max(1) - 1)),
+            RenderNodeType::Table(_) => {}
+            _ => cell_spans(child, spans),
+        }
+    }
+}
+
+/// Saves the split document in the format it was opened in, reads it back and requires both tables
+/// with the same cells, properties and size, painted on the same pages.
+fn verify_split_round_trip(core: &DocumentCore, format: DocumentFormat, tables: [(TableAddress, Vec<PageRows>); 2])
+    -> Result<(), EditDocumentError>
+{
+    let output = match format {
+        DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
+        _ => core.export_hwpx_native_with_report(),
+    }.map_err(|_| failed_at(203))?;
+    if !output.content_loss().is_empty() {
+        return Err(failed_at(205));
+    }
+    let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| failed_at(207))?;
+    if saved.core.page_count() != core.page_count() {
+        return Err(failed_at(211));
+    }
+    if !pages_read_back_alike(core, &saved) {
+        return Err(failed_at(212));
+    }
+    for (address, pages) in tables {
+        let live = body_table(core, address).ok_or_else(|| failed_at(214))?;
+        let reopened = body_table(&saved.core, address).ok_or_else(|| failed_at(215))?;
+        let mut expected = live.clone();
+        let mut reopened = reopened.clone();
+        if format == DocumentFormat::Hwp {
+            complete_hwp_table_header(&mut expected, &reopened);
+        }
+        // A caption is compared by its side and text: the writers complete its paragraph records.
+        let caption_text = |table: &mut Table| table.caption.take().map(|caption| {
+            (format!("{:?}", caption.direction), caption.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect::<Vec<_>>())
+        });
+        if caption_text(&mut expected) != caption_text(&mut reopened) {
+            return Err(failed_at(224));
+        }
+        if live.caption.is_some() || (live.attr & (1 << 29)) != 0 {
+            // The HWP writer rewrites the attributes and stored header of a table with a caption, or
+            // of the second table of one (its caption bit, 29, left from the first table).
+            expected.attr = reopened.attr;
+            expected.common.attr = reopened.common.attr;
+            expected.raw_ctrl_data.clone_from(&reopened.raw_ctrl_data);
+            expected.raw_ctrl_seal.clone_from(&reopened.raw_ctrl_seal);
+        }
+        let reopened = &reopened;
+        if (expected.row_count, expected.col_count, expected.common.width, expected.common.height)
+            != (reopened.row_count, reopened.col_count, reopened.common.width, reopened.common.height)
+            || table_metadata(&expected) != table_metadata(reopened)
+            || expected.cells.len() != reopened.cells.len()
+        {
+            return Err(failed_at(228));
+        }
+        for (wanted, actual) in expected.cells.iter_mut().zip(&reopened.cells) {
+            adopt_paragraph_ids(&mut wanted.paragraphs, &actual.paragraphs);
+            if record_digest(&*wanted) != record_digest(actual) {
+                return Err(failed_at(233));
+            }
+        }
+        if painted_rows(&saved.core, address).as_ref() != Some(&pages) {
+            return Err(failed_at(237));
+        }
+    }
+    Ok(())
+}
+
+/// Whether every page reads back as it is laid out now (text, tables and cells where they are,
+/// to a hundredth of a pixel).
+fn pages_read_back_alike(core: &DocumentCore, saved: &EngineDocument) -> bool {
+    (0..core.page_count()).all(|index| {
+        let (Ok(reopened), Ok(tree)) = (saved.project_page(index, true), core.build_page_render_tree(index)) else { return false };
+        let mut projected = reopened.clone();
+        projected.size = page_rect(tree.root.bbox);
+        projected.text.clear();
+        projected.tables.clear();
+        projected.table_cells.clear();
+        projected.merged_cells.clear();
+        projected.cell_backgrounds.clear();
+        projected.paragraph_backgrounds.clear();
+        projected.paragraph_borders.clear();
+        let mut picture_budget = 0;
+        let size = projected.size;
+        super::super::collect_preview(&tree.root, core, &mut projected, Some(size), true, &mut picture_budget);
+        rounded(&projected) == rounded(&reopened)
+    })
+}
+
+/// The Debug text of `value` with every decimal number rounded to two places.
+fn rounded(value: &impl std::fmt::Debug) -> String {
+    let text = format!("{value:?}");
+    let mut out = String::with_capacity(text.len());
+    let mut number = String::new();
+    let flush = |number: &mut String, out: &mut String| {
+        match number.parse::<f64>() {
+            Ok(value) if number.contains('.') => out.push_str(&format!("{value:.2}")),
+            _ => out.push_str(number),
+        }
+        number.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_ascii_digit() || ch == '.' || (ch == '-' && number.is_empty()) {
+            number.push(ch);
+        } else {
+            flush(&mut number, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut number, &mut out);
+    out
+}
+
+/// HWPX gives the paragraphs it writes new document-local XML IDs; takes those read back into the
+/// comparison copy, in nested tables and captions too.
+fn adopt_paragraph_ids(expected: &mut [Paragraph], saved: &[Paragraph]) {
+    for (before, after) in expected.iter_mut().zip(saved) {
+        if before.raw_header_extra.len() == 10 && after.raw_header_extra.len() == 10 {
+            before.raw_header_extra[6..].copy_from_slice(&after.raw_header_extra[6..]);
+        }
+        for (old, new) in before.controls.iter_mut().zip(&after.controls) {
+            if let (Control::Table(old), Control::Table(new)) = (old, new) {
+                for (cell, read) in old.cells.iter_mut().zip(&new.cells) {
+                    adopt_paragraph_ids(&mut cell.paragraphs, &read.paragraphs);
+                }
+                if let (Some(caption), Some(read)) = (old.caption.as_mut(), new.caption.as_ref()) {
+                    adopt_paragraph_ids(&mut caption.paragraphs, &read.paragraphs);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{new_document, open_document, CellParagraph, CellTextPosition, CellTextRange, Document, NewDocument, PageLength, TextPosition};
+
+    const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+    const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+
+    fn table_in(document: &Document, paragraph: usize) -> TableAddress {
+        document.tables_in_paragraph(BodyParagraph { section: 0, paragraph }).unwrap()[0]
+    }
+
+    fn table(document: &Document, address: TableAddress) -> &Table {
+        body_table(&document.inner.core, address).unwrap()
+    }
+
+    fn rows(document: &Document, address: TableAddress) -> Vec<PageRows> {
+        painted_rows(&document.inner.core, address).unwrap()
+    }
+
+    fn paragraphs(document: &Document) -> usize {
+        document.inner.core.document().sections[0].paragraphs.len()
+    }
+
+    fn texts(cell: &Cell) -> Vec<&str> {
+        cell.paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect()
+    }
+
+    /// Hangul 2024 (12-16/12-17, private COM instance) split its own 60×2 table from the top of an
+    /// A4 page above row 31: the second table in the very next paragraph, the first one 30 rows and
+    /// 38460 tall on page 1, the second one starting right below it (its line at 39026) and going
+    /// on from page 1 (20 rows) to page 2. Jueony splits Hangul's joined 60×2 table (the same
+    /// session's file) into the next paragraph too, live and saved alike, and one undo step brings
+    /// the table back; the engine opens the first line's spacing (600) below the first table, so
+    /// the second one starts 8 px lower and page 1 holds 19 of its rows. Hangul stored the second
+    /// table as tall as its 20 rows on page 1 (25640); Jueony keeps all its rows (38460), which the
+    /// engine lays out the same. Above row 56 Hangul kept 70510 and 6410; Jueony refuses that split
+    /// (the second table would read back 283 lower than it is shown).
+    #[test]
+    fn a_table_over_two_pages_splits_into_the_next_paragraph_like_hanguls() {
+        let hangul = open_document(include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-thirty-one.hwp")).unwrap();
+        let (front, rear) = (table_in(&hangul, 0), table_in(&hangul, 1));
+        assert_eq!((table(&hangul, front).row_count, table(&hangul, front).common.height), (30, 38_460));
+        assert_eq!((table(&hangul, rear).row_count, table(&hangul, rear).common.height), (30, 25_640));
+        let hangul_pages = (rows(&hangul, front), rows(&hangul, rear));
+        assert_eq!(hangul_pages, (vec![(0, 0, 29)], vec![(0, 0, 19), (1, 20, 29)]));
+        let hangul_rects = hangul.layout(crate::PageRange(0..2)).unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
+        let joined = include_bytes!("../../../tests/fixtures/hangul-table-join-thirty-thirty.hwp");
+        for opened in FORMATS {
+            let bytes = open_document(joined).unwrap().encode(opened).unwrap();
+            for (row, heights, pages) in [
+                // The engine opens the first table paragraph's line spacing (600) below it, so the second
+                // table starts 8 px lower than in Hangul and page 1 holds 19 of its rows, not 20.
+                (30, (38_460, 38_460), (vec![(0, 0, 29)], vec![(0, 0, 18), (1, 19, 29)])),
+                (55, (70_510, 6_410), (vec![(0, 0, 49), (1, 50, 54)], vec![(1, 0, 4)])),
+            ] {
+                let label = format!("{opened:?} row {row}");
+                let mut document = open_document(&bytes).unwrap();
+                let front = table_in(&document, 0);
+                assert_eq!(table(&document, front).common.height, 64_100, "{label}");
+                let (count, original) = (paragraphs(&document), document.encode(opened).unwrap());
+                let source = table(&document, front).clone();
+                let undo = document.inner.checkpoint().unwrap();
+                assert_eq!(document.split_table_at_row(front, 0), Err(EditDocumentError::InvalidRange));
+                let split = document.split_table_at_row(front, row);
+                if row == 55 {
+                    // After a first table running over a page the engine lays the second table out 283 (its
+                    // top outer margin) higher than it reads it back, with or without an empty paragraph
+                    // between; Jueony refuses that split rather than save what it does not show.
+                    assert_eq!(split, Err(EditDocumentError::EditFailed), "{label}");
+                    assert_eq!(document.encode(opened).unwrap(), original, "{label}");
+                    continue;
+                }
+                let rear = split.unwrap_or_else(|error| panic!("{label}: {error:?}"));
+                assert_eq!(rear.anchor.paragraph, front.anchor.paragraph + 1, "{label}");
+                assert_eq!(paragraphs(&document), count + 1, "{label}");
+                let check = |label: &str, document: &Document| {
+                    let (first, second) = (table(document, front), table(document, rear));
+                    assert_eq!((first.row_count, second.row_count), (row, 60 - row), "{label}");
+                    assert_eq!((first.common.height, second.common.height), heights, "{label}");
+                    assert_eq!((first.common.width, second.common.width), (source.common.width, source.common.width), "{label}");
+                    assert_eq!((first.page_break, first.repeat_header), (source.page_break, source.repeat_header), "{label}");
+                    assert_eq!((second.page_break, second.repeat_header), (source.page_break, source.repeat_header), "{label}");
+                    assert_ne!(second.common.instance_id, first.common.instance_id, "{label}");
+                    assert_eq!((rows(document, front), rows(document, rear)), pages, "{label}");
+                    if row == 30 {
+                        let rects = document.layout(crate::PageRange(0..2)).unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
+                        assert_eq!(rects[0][0], hangul_rects[0][0], "{label}");
+                        assert!((rects[0][1].y - hangul_rects[0][1].y - 600.0 / 75.0).abs() < 0.5, "{label}: {rects:?} {hangul_rects:?}");
+                    }
+                };
+                check(&label, &document);
+                for format in FORMATS {
+                    check(&format!("{label} saved as {format:?}"), &open_document(&document.encode(format).unwrap()).unwrap());
+                }
+                document.inner.restore_checkpoint(&undo).unwrap();
+                assert_eq!(document.encode(opened).unwrap(), original, "{label}");
+            }
+        }
+    }
+
+    /// Hangul 2024 (12-17) split tables with cells merged across (a row of a horizontal merge, a
+    /// vertical merge above the row), with cells of several paragraphs and with tables in cells:
+    /// the cells go to the tables they belong to unchanged and the caret row starts the second
+    /// table. A cell merged down across the row is refused (the engine's rule; not measured).
+    #[test]
+    fn merged_cells_paragraphs_and_nested_tables_go_with_their_rows() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let address = seed.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 6, 3, PageLength(41_952)).unwrap().table;
+        for row in 0..6 {
+            seed.replace_cell_text(CellTextRange { paragraph: CellParagraph { table: address, row, column: 0, paragraph: 0 }, bytes: 0..0 },
+                &format!("r{row}")).unwrap();
+        }
+        seed.replace_cell_text(CellTextRange { paragraph: CellParagraph { table: address, row: 4, column: 1, paragraph: 0 }, bytes: 0..0 }, "p1p2").unwrap();
+        let control = address.control;
+        seed.inner.core.split_paragraph_in_cell_native(0, address.anchor.paragraph, control, 4 * 3 + 1, 0, 2, None).unwrap();
+        seed.insert_table_in_cell(CellTextPosition { paragraph: CellParagraph { table: address, row: 5, column: 2, paragraph: 0 }, byte: 0 }, 2, 2).unwrap();
+        seed.inner.core.merge_table_cells_native(0, address.anchor.paragraph, control, 1, 0, 2, 0).unwrap();
+        seed.inner.core.merge_table_cells_native(0, address.anchor.paragraph, control, 3, 1, 3, 2).unwrap();
+        for format in FORMATS {
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            let before = document.encode(format).unwrap();
+            let source = table(&document, address).clone();
+            assert_eq!(document.split_table_at_row(address, 2), Err(EditDocumentError::UnsupportedContent), "{format:?}");
+            assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
+            let heights = laid_out_row_heights(&source);
+            let rear = document.split_table_at_row(address, 3).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            for (label, document) in [("live", &document), ("saved", &reopened)] {
+                let (first, second) = (table(document, address), table(document, rear));
+                assert_eq!((first.row_count, second.row_count), (3, 3), "{format:?} {label}");
+                assert_eq!(first.common.height, heights[..3].iter().sum::<u32>(), "{format:?} {label}");
+                assert_eq!(second.common.height, heights[3..].iter().sum::<u32>(), "{format:?} {label}");
+                let merged = first.cells.iter().find(|cell| (cell.row, cell.col) == (1, 0)).unwrap();
+                assert_eq!((merged.row_span, texts(merged)), (2, vec!["r1", "r2"]), "{format:?} {label}");
+                let wide = second.cells.iter().find(|cell| (cell.row, cell.col) == (0, 1)).unwrap();
+                assert_eq!(wide.col_span, 2, "{format:?} {label}");
+                let paragraphs = second.cells.iter().find(|cell| (cell.row, cell.col) == (1, 1)).unwrap();
+                assert_eq!(texts(paragraphs), ["p1", "p2"], "{format:?} {label}");
+                let nested = second.cells.iter().find(|cell| (cell.row, cell.col) == (2, 2)).unwrap();
+                assert!(nested.paragraphs.iter().any(|paragraph| paragraph.controls.iter().any(|control| matches!(control, Control::Table(_)))),
+                    "{format:?} {label}");
+                assert_eq!(texts(second.cells.iter().find(|cell| (cell.row, cell.col) == (0, 0)).unwrap()), ["r3"], "{format:?} {label}");
+            }
+        }
+    }
+
+    /// A 90-row table after five lines in two columns (Hangul's file, 12-17) splits above row 51:
+    /// both tables in their paragraphs, every row painted in order, the second table where the
+    /// first one ends, and the same pages read back from either format.
+    #[test]
+    fn a_table_in_columns_splits_with_every_row_painted() {
+        let fixtures: [(DocumentFormat, &[u8]); 2] = [
+            (DocumentFormat::Hwp, include_bytes!("../../../../../apps/editor-native/tests/fixtures/long-table-split-2col.hwp")),
+            (DocumentFormat::Hwpx, include_bytes!("../../../../../apps/editor-native/tests/fixtures/long-table-split-2col.hwpx")),
+        ];
+        for (format, bytes) in fixtures {
+            let mut document = open_document(bytes).unwrap();
+            let section = &document.inner.core.document().sections[0];
+            let anchor = section.paragraphs.iter().position(|paragraph| paragraph.controls.iter().any(|control| matches!(control, Control::Table(_)))).unwrap();
+            let front = table_in(&document, anchor);
+            let rear = document.split_table_at_row(front, 50).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert_eq!(rear.anchor.paragraph, anchor + 1);
+            let live = (rows(&document, front), rows(&document, rear));
+            assert!(live.0.last().unwrap().0 <= live.1.first().unwrap().0, "{format:?}: {live:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!((rows(&reopened, front), rows(&reopened, rear)), live, "{format:?}");
+            assert_eq!((table(&reopened, front).row_count, table(&reopened, rear).row_count), (50, 40), "{format:?}");
+        }
+    }
+}

@@ -12,6 +12,7 @@ use super::{body_paragraph, body_table, has_unmapped_annotations, intersect_rect
 use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, TableStructureError};
 
 pub(super) mod span_grid;
+mod split;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RepeatedEmptyRow {
@@ -676,129 +677,7 @@ impl EngineDocument {
     }
 
     pub(crate) fn split_table_at_row(&mut self, address: TableAddress, row: u16) -> Result<TableAddress, EditDocumentError> {
-        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-
-        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
-        if row == 0 || row >= table.row_count {
-            return Err(InvalidRange);
-        }
-        let model = self.core.document();
-        let anchor = address.anchor;
-        let section = &model.sections[anchor.section];
-        let before = copy_section_model(section);
-        let heights = table.get_raw_row_heights();
-        let hwp = self.opened_format == Some(crate::DocumentFormat::Hwp);
-        let merged = supports_horizontal_split_grid(table) && table.cells.len() == 3;
-        if (!hwp && self.opened_format != Some(crate::DocumentFormat::Hwpx))
-            || (hwp && (!can_preserve_table_header(table) || table.cells.iter().any(|cell| cell.editable_in_form())))
-            || (table.row_count, table.col_count) != (2, 2)
-            || model.sections.len() != 1 || !model.bin_data_content.is_empty()
-            || !model.doc_info.bin_data_list.is_empty()
-            || !simple_table_anchor(&self.core, address) || !(supports_simple_table(table) || merged)
-            || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
-            || section.paragraphs.iter().enumerate().any(|(index, paragraph)| {
-                index != anchor.paragraph && !paragraph.controls.is_empty()
-            })
-            || heights.iter().map(|&height| u64::from(height)).sum::<u64>() != u64::from(table.common.height)
-            || !raw_section_can_rebuild(section, &before)
-            || self.core.page_count() != 1
-            || !complete_grid_on_one_page(&self.core, address, 2, 2, &split_coordinates(&table.cells, 0))?
-        {
-            return Err(UnsupportedContent);
-        }
-        let source = table.clone();
-        let resources = document_resource_state(model);
-        let rear = TableAddress {
-            anchor: crate::BodyParagraph { paragraph: anchor.paragraph + 2, ..anchor },
-            control: 0,
-        };
-        let split = source.cells.partition_point(|cell| cell.row < row);
-        let expected = [
-            (address, row, &source.cells[..split], 0),
-            (rear, source.row_count - row, &source.cells[split..], row),
-        ];
-        self.atomic_edit(|core| {
-            core.split_table_native(anchor.section, anchor.paragraph, address.control, row).map_err(|_| EditFailed)?;
-            let model = core.document();
-            let after = &model.sections[anchor.section];
-            if model.sections.len() != 1 || document_resource_state(model) != resources
-                || record_digest(&before.section_def) != record_digest(&after.section_def)
-                || after.paragraphs.len() != before.paragraphs.len() + 2
-                || core.page_count() != 1
-            {
-                return Err(EditFailed);
-            }
-            let gap = &after.paragraphs[anchor.paragraph + 1];
-            let rear_host = &after.paragraphs[rear.anchor.paragraph];
-            if !gap.text.is_empty() || !gap.controls.is_empty() || has_unmapped_annotations(gap)
-                || !rear_host.text.is_empty() || rear_host.controls.len() != 1 || has_unmapped_annotations(rear_host)
-            {
-                return Err(EditFailed);
-            }
-            for (index, original) in before.paragraphs.iter().enumerate() {
-                let mut original = original.clone();
-                let mut actual = after.paragraphs[index + if index > anchor.paragraph { 2 } else { 0 }].clone();
-                if index == anchor.paragraph {
-                    original.controls.remove(address.control);
-                    actual.controls.remove(address.control);
-                    original.line_segs.clone_from(&actual.line_segs);
-                } else {
-                    for (old, new) in original.line_segs.iter_mut().zip(&actual.line_segs) {
-                        old.vertical_pos = new.vertical_pos;
-                    }
-                }
-                actual.source_line_seg_vertical_pos.clone_from(&original.source_line_seg_vertical_pos);
-                if record_digest(&original) != record_digest(&actual) {
-                    return Err(EditFailed);
-                }
-            }
-            for (owner, rows, cells, skipped) in expected {
-                let table = body_table(core, owner).ok_or(EditFailed)?;
-                let size = usize::from(skipped)..usize::from(skipped + rows);
-                let height: u32 = heights[size].iter().sum();
-                let mut metadata = table.clone();
-                metadata.common.instance_id = source.common.instance_id;
-                if let (Some(actual), Some(original)) =
-                    (metadata.raw_ctrl_data.get_mut(32..36), source.raw_ctrl_data.get(32..36))
-                {
-                    actual.copy_from_slice(original);
-                }
-                if (table.common.instance_id == source.common.instance_id) != (owner == address)
-                    || table_metadata(&metadata) != table_metadata(&source)
-                    || !(supports_simple_table(table) || (merged && supports_horizontal_split_grid(table)))
-                    || (table.row_count, table.col_count) != (rows, source.col_count)
-                    || (table.common.width, table.common.height) != (source.common.width, height)
-                    || table.cells.len() != cells.len()
-                    || table.cells.iter().zip(cells).any(|(actual, original)| {
-                        let mut wanted = original.clone();
-                        wanted.row -= skipped;
-                        record_digest(actual) != record_digest(&wanted)
-                    })
-                    || !complete_grid_on_one_page(core, owner, rows, source.col_count, &split_coordinates(cells, skipped))?
-                {
-                    return Err(EditFailed);
-                }
-            }
-            let page = core.build_page_render_tree(0).map_err(|_| EditFailed)?;
-            let fragment = |owner, cells: &[Cell], skipped| {
-                let mut found = None;
-                inspect_table_layout(&page.root, owner, page_rect(page.root.bbox), 1, 2,
-                    &split_coordinates(cells, skipped), &mut found).map_err(|_| EditFailed)?;
-                found.ok_or(EditFailed)
-            };
-            let front = fragment(address, &source.cells[..split], 0)?;
-            let back = fragment(rear, &source.cells[split..], row)?;
-            let (front, back) = (page_rect(front.bbox), page_rect(back.bbox));
-            if front.y + front.height > back.y + 0.02 {
-                return Err(EditFailed);
-            }
-            if hwp {
-                verify_split_hwp(core, address, rear)?;
-            } else if merged {
-                verify_horizontal_split_hwpx(core, address, rear)?;
-            }
-            Ok(rear)
-        })
+        self.split_table_like_hangul(address, row)
     }
 
     fn insert_exact_vertical_row(
@@ -1446,53 +1325,6 @@ fn can_preserve_table_header(table: &Table) -> bool {
     raw.get(extension_start..).is_some_and(|tail| tail == table.common.raw_extra)
 }
 
-fn split_coordinates(cells: &[Cell], skipped: u16) -> Vec<(u16, u16)> {
-    cells.iter().map(|cell| (cell.row - skipped, cell.col)).collect()
-}
-
-/// The only non-flat split grid is one whole horizontal row and one flat row.
-/// The split half containing just the merged row is verified by the same rules.
-fn supports_horizontal_split_grid(table: &Table) -> bool {
-    if table.col_count != 2 || !(1..=2).contains(&table.row_count)
-        || table.cells.len() != usize::from(table.row_count) * 2 - 1
-        || !lays_out_unbroken_on_one_page(table)
-        || table.caption.is_some() || !table.zones.is_empty() || table.cell_spacing != 0
-        || table.common.treat_as_char || table.common.locked || table.common.size_protect
-        || !can_preserve_table_header(table)
-    {
-        return false;
-    }
-    let heights = table.get_raw_row_heights();
-    let counts: Vec<_> = (0..table.row_count).map(|row| table.cells.iter().filter(|cell| cell.row == row).count() as i16).collect();
-    let mut next = (0, 0);
-    let mut width = 0u64;
-    table.row_sizes == counts
-        && heights.iter().copied().map(u64::from).sum::<u64>() == u64::from(table.common.height)
-        && table.cells.iter().enumerate().all(|(index, cell)| {
-            if (cell.row, cell.col) != next || cell.row_span != 1 || !(1..=2).contains(&cell.col_span)
-                || cell.col + cell.col_span > 2 || cell.width == 0
-                || heights.get(usize::from(cell.row)) != Some(&cell.height) || cell.height == 0
-                || (cell.col..cell.col + cell.col_span).any(|col| table.cell_index_at(cell.row, col) != Some(index))
-                || cell.cell_protect() || cell.editable_in_form() || cell.field_name.is_some() || cell.is_header
-                || cell.text_direction != 0 || cell.line_wrap != 0 || cell.paragraphs.is_empty()
-                || cell.paragraphs.iter().any(|p| !p.controls.is_empty() || has_unmapped_annotations(p)
-                    || p.text.chars().any(char::is_control))
-            {
-                return false;
-            }
-            width += u64::from(cell.width);
-            next.1 += cell.col_span;
-            if next.1 == 2 {
-                if width != u64::from(table.common.width) {
-                    return false;
-                }
-                next = (next.0 + 1, 0);
-                width = 0;
-            }
-            true
-        }) && next == (table.row_count, 0)
-}
-
 pub(super) fn take_table(section: &mut Section, address: TableAddress) -> Option<Box<Table>> {
     let target = section.paragraphs.get_mut(address.anchor.paragraph)?.controls.get_mut(address.control)?;
     if let Control::Table(table) = target {
@@ -1751,66 +1583,6 @@ fn complete_hwp_table_header(comparison: &mut Table, reopened: &Table) {
     }
 }
 
-fn verify_split_hwp(core: &DocumentCore, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
-    use ::rhwp::parser::{record::Record, tags};
-
-    let failed = EditDocumentError::EditFailed;
-    let live = core.document();
-    let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| failed)?;
-    if !output.content_loss().is_empty() {
-        return Err(failed);
-    }
-    let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| failed)?;
-    let model = saved.core.document();
-    let [section] = model.sections.as_slice() else { return Err(failed) };
-    let raw = section.raw_stream.as_deref().ok_or(failed)?;
-    let records = Record::read_all(raw).map_err(|_| failed)?;
-    if document_resource_state(model) != document_resource_state(live)
-        || !raw_section_can_rebuild(section, &copy_section_model(section))
-        || records.iter().filter(|record| record.tag_id == tags::HWPTAG_TABLE).count() != 2
-        || saved.core.page_count() != 1
-    {
-        return Err(failed);
-    }
-
-    // Compare the full section model. The HWP writer completes only the known
-    // short headers here and omits the new empty separator's transient line.
-    // The comparison copy never changes the live model or the serialized file.
-    let mut expected = copy_section_model(&live.sections[front.anchor.section]);
-    for address in [front, rear] {
-        let Control::Table(table) = &mut expected.paragraphs[address.anchor.paragraph].controls[address.control]
-            else { return Err(failed) };
-        let reopened = body_table(&saved.core, address).ok_or(failed)?;
-        complete_hwp_table_header(table, reopened);
-    }
-    let separator = &mut expected.paragraphs[front.anchor.paragraph + 1];
-    if separator.line_segs.len() != 1 || separator.raw_header_extra != [1, 0, 0, 0, 1, 0, 0, 0, 0, 0] {
-        return Err(failed);
-    }
-    separator.line_segs.clear();
-    separator.raw_header_extra[4] = 0;
-    let host = &expected.paragraphs[rear.anchor.paragraph];
-    if host.raw_header_extra != [1, 0, 0, 0, 1, 0, 0, 0, 0, 0] {
-        return Err(failed);
-    }
-    for index in [front.anchor.paragraph + 1, rear.anchor.paragraph] {
-        expected.paragraphs[index].raw_header_extra.resize(12, 0);
-    }
-    if ::rhwp::model::raw_provenance::section_model_digest(section)
-        != ::rhwp::model::raw_provenance::section_model_digest(&expected)
-    {
-        return Err(failed);
-    }
-
-    verify_split_page(core, &saved)
-}
-
-fn verify_horizontal_split_hwpx(core: &DocumentCore, front: TableAddress, rear: TableAddress)
-    -> Result<(), EditDocumentError>
-{
-    verify_hwpx_table_geometry(core, &[front, rear], None)
-}
-
 fn verify_hwpx_table_geometry(core: &DocumentCore, addresses: &[TableAddress], inserted_title_row: Option<u16>)
     -> Result<(), EditDocumentError>
 {
@@ -2009,6 +1781,30 @@ mod tests {
 
     const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
 
+    /// The Debug text of `value` with every decimal number rounded to three places.
+    fn rounded_debug(value: &impl std::fmt::Debug) -> String {
+        let text = format!("{value:?}");
+        let mut out = String::new();
+        let mut number = String::new();
+        let flush = |number: &mut String, out: &mut String| {
+            match number.parse::<f64>() {
+                Ok(value) if number.contains('.') => out.push_str(&format!("{value:.3}")),
+                _ => out.push_str(number),
+            }
+            number.clear();
+        };
+        for ch in text.chars() {
+            if ch.is_ascii_digit() || ch == '.' || (ch == '-' && number.is_empty()) {
+                number.push(ch);
+            } else {
+                flush(&mut number, &mut out);
+                out.push(ch);
+            }
+        }
+        flush(&mut number, &mut out);
+        out
+    }
+
     fn create_table(document: &mut EngineDocument) -> TableAddress {
         document.core.create_table_native(0, 0, 0, 2, 2).unwrap();
         document.tables_in_paragraph(FIRST).unwrap()[0]
@@ -2192,22 +1988,29 @@ mod tests {
                 assert_eq!(document.split_table_at_row(address, row), Err(EditDocumentError::InvalidRange));
             }
             assert_eq!(document.encode(format).unwrap(), original);
-            assert_eq!(document.split_table_at_row(address, 1).unwrap_or_else(|error| panic!("{format:?}: {error:?}")).anchor.paragraph, 2);
+            // Hangul 2024 puts the second table in the very next paragraph (12-17); a table that does not
+            // split at a page edge keeps an empty paragraph before it where the engine reads it back
+            // lower without one (HWP).
+            let second = document.split_table_at_row(address, 1).unwrap_or_else(|error| panic!("{format:?}: {error:?}")).anchor.paragraph;
+            assert!((1..=2).contains(&second), "{format:?}: {second}");
             let live_layout = document.layout(PageRange(0..1)).unwrap();
             let edited = document.encode(format).unwrap();
             let reopened = EngineDocument::open(&edited).unwrap();
             if format == DocumentFormat::Hwp {
                 assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), live_layout);
             }
-            let gap = body_paragraph(&reopened.core, BodyParagraph { section: 0, paragraph: 1 }).unwrap();
-            assert!(gap.text.is_empty() && gap.controls.is_empty());
+            if second == 2 {
+                let gap = body_paragraph(&reopened.core, BodyParagraph { section: 0, paragraph: 1 }).unwrap();
+                assert!(gap.text.is_empty() && gap.controls.is_empty());
+            }
             let mut ids = Vec::new();
-            for (row, paragraph) in [0, 2].into_iter().enumerate() {
+            for (row, paragraph) in [0, second].into_iter().enumerate() {
                 let address = reopened.tables_in_paragraph(BodyParagraph { section: 0, paragraph }).unwrap()[0];
                 let table = body_table(&reopened.core, address).unwrap();
                 assert_eq!((table.row_count, table.col_count), (1, 2));
                 assert_eq!(table.common.width, source.common.width);
-                assert_eq!(table.common.height, source.get_raw_row_heights()[row]);
+                // Hangul stores the laid-out row (12-17).
+                assert_eq!(table.common.height, split::laid_out_row_heights(&source)[row]);
                 ids.push(table.common.instance_id);
                 for (column, cell) in table.cells.iter().enumerate() {
                     let mut original_cell = source.cells[row * 2 + column].clone();
@@ -2237,7 +2040,7 @@ mod tests {
             assert!(page.tables[0].y + page.tables[0].height <= page.tables[1].y);
             let mut pair = EngineDocument::open(&edited).unwrap();
             let front = pair.tables_in_paragraph(FIRST).unwrap()[0];
-            let rear = pair.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 2 }).unwrap()[0];
+            let rear = pair.tables_in_paragraph(BodyParagraph { section: 0, paragraph: second }).unwrap()[0];
             let split_bytes = pair.encode(format).unwrap();
             if format == DocumentFormat::Hwpx {
                 let mut occupied = EngineDocument::open(&edited).unwrap();
@@ -2270,7 +2073,7 @@ mod tests {
     }
 
     #[test]
-    fn a048_split_refuses_caption_spans_and_page_boundary() {
+    fn a048_split_refuses_a_cell_merged_across_and_takes_captions_and_pages() {
         use ::rhwp::model::{paragraph::{ColumnBreakType, Paragraph}, shape::{Caption, CaptionDirection}};
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             for case in ["caption", "vertical span", "page break"] {
@@ -2314,10 +2117,25 @@ mod tests {
                 assert_eq!(table.caption.as_ref().map(|caption| caption.paragraphs[0].text.as_str()),
                     (case == "caption").then_some("캡션"));
                 assert_eq!(table.cells.iter().any(|cell| cell.row_span == 2), case == "vertical span");
-                assert_eq!(opened.split_table_at_row(address, 1), Err(EditDocumentError::UnsupportedContent),
-                    "{format:?} {case}");
-                assert_eq!(opened.encode(format).unwrap(), before);
-                assert_eq!(opened.layout(PageRange(0..pages)).unwrap(), layout);
+                if case == "vertical span" {
+                    assert_eq!(opened.split_table_at_row(address, 1), Err(EditDocumentError::UnsupportedContent),
+                        "{format:?} {case}");
+                    assert_eq!(opened.encode(format).unwrap(), before);
+                    assert_eq!(opened.layout(PageRange(0..pages)).unwrap(), layout);
+                    continue;
+                }
+                // Hangul 2024 splits a table with a caption and one in a document of two pages (12-17);
+                // the caption stays with the first table.
+                let rear = opened.split_table_at_row(address, 1).unwrap_or_else(|error| panic!("{format:?} {case}: {error:?}"));
+                assert!((1..=2).contains(&(rear.anchor.paragraph - address.anchor.paragraph)), "{format:?} {case}");
+                let reopened = EngineDocument::open(&opened.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.core.page_count(), pages as u32, "{format:?} {case}");
+                let front = body_table(&reopened.core, address).unwrap();
+                let back = body_table(&reopened.core, rear).unwrap();
+                assert_eq!(front.caption.as_ref().map(|caption| caption.paragraphs[0].text.as_str()),
+                    (case == "caption").then_some("캡션"));
+                assert!(back.caption.is_none());
+                assert_eq!((front.row_count, back.row_count), (1, 1));
             }
         }
     }
@@ -3148,7 +2966,9 @@ mod tests {
                     let live = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
                     let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
                     let saved = reopened.layout(PageRange(0..1)).unwrap().pages.remove(0);
-                    assert_eq!(saved, live, "{format:?} merged row {row} Hangul {hangul}");
+                    // The second table now follows in the next paragraph; read back, its place differs only in
+                    // the last bits of a float.
+                    assert_eq!(rounded_debug(&saved), rounded_debug(&live), "{format:?} merged row {row} Hangul {hangul}");
                     let settings: Vec<_> = [address, rear].into_iter().map(|owner| {
                         let table = body_table(&reopened.core, owner).unwrap();
                         (table.page_break, table.repeat_header, table.cells.len())
@@ -3161,7 +2981,7 @@ mod tests {
                 let [front, back] = page.tables.as_slice() else { panic!("{label}: {:?}", page.tables) };
                 assert_eq!(*front, plain_page.tables[0], "{label}");
                 assert!((back.y - plain_page.tables[1].y - margin).abs() < 0.01, "{label}: {back:?} {:?}", plain_page.tables[1]);
-                assert_eq!(raised(&page, back.y - 0.01, margin), plain_page, "{label}");
+                assert_eq!(rounded_debug(&raised(&page, back.y - 0.01, margin)), rounded_debug(&plain_page), "{label}");
                 assert_eq!(settings.iter().map(|setting| (setting.0, setting.1)).collect::<Vec<_>>(),
                     [(TablePageBreak::RowBreak, true); 2], "{label}");
                 assert_eq!(plain_settings.iter().map(|setting| (setting.0, setting.1)).collect::<Vec<_>>(),

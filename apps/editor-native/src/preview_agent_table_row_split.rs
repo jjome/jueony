@@ -52,10 +52,10 @@ impl Preview {
         let target = self.table_row_split_target().ok_or(AgentEditError::ProtectedRange)?;
         let anchor = target.cell.table.anchor;
         let rear_anchor = jueony_editor_native::Paragraph {
-            index: anchor.index.checked_add(2).ok_or(AgentEditError::OutsideScope)?,
+            index: anchor.index.checked_add(1).ok_or(AgentEditError::OutsideScope)?,
             ..anchor
         };
-        let review = TableRowSplitReview {
+        let mut review = TableRowSplitReview {
             scope,
             format,
             target,
@@ -72,7 +72,12 @@ impl Preview {
         let bytes = copy.encode_document(version, format).map_err(|_| AgentEditError::PreflightSave)?;
         let mut saved = jueony_editor_native::open();
         let reopened = saved.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
-        if rear.anchor != review.rear_anchor || saved.tables(reopened, front.anchor).as_deref() != Ok(&[front])
+        // Hangul 2024 puts the second table in the next paragraph (12-17); a table that does not split at
+        // a page edge may keep an empty paragraph before it (the engine reads it back alike only so).
+        if rear.anchor.section != anchor.section || !matches!(rear.anchor.index.checked_sub(anchor.index), Some(1 | 2)) {
+            return Err(AgentEditError::PreflightReadback);
+        }
+        if saved.tables(reopened, front.anchor).as_deref() != Ok(&[front])
             || saved.tables(reopened, rear.anchor).as_deref() != Ok(&[rear])
         {
             return Err(AgentEditError::PreflightReadback);
@@ -90,6 +95,7 @@ impl Preview {
                 return Err(AgentEditError::PreflightReadback);
             }
         }
+        review.rear_anchor = rear.anchor;
         Ok(review)
     }
 

@@ -5736,6 +5736,33 @@ mod tests {
         assert_eq!(editor.table_size(undone, front).unwrap().1, PageLength(38_460));
     }
 
+    /// 표 나누기 (Ctrl+N,A) of Hangul's own 60×2 table over two pages (12-17): Hangul splits above
+    /// any row but the first, puts the second table in the very next paragraph and stores the
+    /// first table as tall as its rows (31 rows → 30 rows, 38460). One 되돌리기 brings the table
+    /// back. Both tables are read back the same from HWP and HWPX.
+    #[test]
+    fn a_table_over_two_pages_splits_like_hangul_in_one_step() {
+        let mut editor = crate::open();
+        let first = Paragraph { section: 0, index: 0 };
+        let opened = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-table-join-thirty-thirty.hwp")).unwrap();
+        let front = editor.tables(opened, first).unwrap()[0];
+        assert!(editor.split_table_at_row(opened, front, 0).is_err());
+        let (split, rear) = editor.split_table_at_row(opened, front, 30).unwrap();
+        assert_eq!(split.revision, opened.revision + 1);
+        assert_eq!(rear.anchor, Paragraph { section: 0, index: 1 });
+        assert_eq!(editor.table_size(split, front).unwrap().1, PageLength(38_460));
+        assert_eq!(editor.table_size(split, rear).unwrap().1, PageLength(38_460));
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let mut reader = crate::open();
+            let saved = reader.open_document(&editor.encode_document(split, format).unwrap()).unwrap();
+            assert_eq!(reader.tables(saved, rear.anchor).unwrap(), vec![rear], "{format:?}");
+            assert_eq!(reader.table_size(saved, front).unwrap().1, PageLength(38_460), "{format:?}");
+        }
+        let undone = editor.undo(split).unwrap();
+        assert_eq!(editor.table_size(undone, front).unwrap().1, PageLength(64_100));
+        assert!(editor.tables(undone, rear.anchor).map_or(true, |tables| tables.is_empty()));
+    }
+
     /// 글자 바꾸기 through the editor: the fixture's paragraphs 1..=6 hold the same line, which
     /// Hangul 2024 converted with 대문자/소문자 바꾸기's six ways in order (12-14), paragraph 16
     /// with 전각/반각 바꾸기's defaults and paragraph 24 with 히라가나를 가타카나로. Jueony gives the same

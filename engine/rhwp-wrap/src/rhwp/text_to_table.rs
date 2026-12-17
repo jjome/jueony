@@ -506,13 +506,7 @@ pub(super) fn fit_table_height(core: &mut DocumentCore, table: TableAddress) -> 
     let rows = first_page_rows.filter(|&rows| rows > 0).map_or(made.row_count, |rows| rows.min(made.row_count));
     let mut heights = Vec::new();
     for row in 0..made.row_count {
-        let tallest = made.cells.iter().filter(|cell| cell.row == row).map(|cell| {
-            let lines: Vec<_> = cell.paragraphs.iter().flat_map(|paragraph| &paragraph.line_segs).collect();
-            let content: i32 = lines.iter().map(|line| line.line_height).sum::<i32>()
-                + lines.iter().rev().skip(1).map(|line| line.line_spacing).sum::<i32>();
-            let height = i32::from(cell.padding.top) + content + i32::from(cell.padding.bottom);
-            u32::try_from(height).unwrap_or(0).max(cell.height)
-        }).max().unwrap_or(0);
+        let tallest = made.cells.iter().filter(|cell| cell.row == row).map(cell_laid_out_height).max().unwrap_or(0);
         heights.push(tallest);
     }
     let total: u32 = heights[..usize::from(rows)].iter().sum();
@@ -529,6 +523,16 @@ pub(super) fn fit_table_height(core: &mut DocumentCore, table: TableAddress) -> 
         }
     }
     Ok(())
+}
+
+/// The height a cell is laid out with: its stored height or, when taller, its padding and the
+/// lines of its paragraphs (a nested table counts as its paragraph's line).
+pub(super) fn cell_laid_out_height(cell: &::rhwp::model::table::Cell) -> u32 {
+    let lines: Vec<_> = cell.paragraphs.iter().flat_map(|paragraph| &paragraph.line_segs).collect();
+    let content: i32 = lines.iter().map(|line| line.line_height).sum::<i32>()
+        + lines.iter().rev().skip(1).map(|line| line.line_spacing).sum::<i32>();
+    let height = i32::from(cell.padding.top) + content + i32::from(cell.padding.bottom);
+    u32::try_from(height).unwrap_or(0).max(cell.height)
 }
 
 /// How many whole rows of the table at `table` the page it starts on holds, as laid out now, or

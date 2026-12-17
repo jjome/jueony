@@ -786,7 +786,8 @@ impl Preview {
     pub(crate) fn next_table_join_target(&self) -> Option<(TableCellTarget, TableAddress)> {
         let target = self.single_table_cell_target()?;
         let front = target.cell.table;
-        // Hangul's 표 나누기 leaves the second table in the next paragraph, Jueony's one further on.
+        // 표 나누기 leaves the second table in the next paragraph (Hangul, and Jueony since 12-17); older
+        // Jueony files have an empty paragraph between.
         [1, 2].into_iter().find_map(|apart| {
             let anchor = Paragraph { index: front.anchor.index.checked_add(apart)?, ..front.anchor };
             let tables = self.editor.tables(self.version, anchor).ok()?;
@@ -807,7 +808,7 @@ impl Preview {
     }
 
     pub(crate) fn manual_table_row_split_target(&self) -> Option<ManualRowSplitTarget> {
-        if let Some(target) = self.row_split_target() {
+        if let Some(target) = self.body_row_split_target() {
             return Some(ManualRowSplitTarget::Ordinary(target));
         }
         let cell = self.selected_merged_cell()?;
@@ -828,11 +829,21 @@ impl Preview {
         })
     }
 
+    /// The cell 표 나누기 (Ctrl+N,A) splits above: Hangul 2024 splits a body table of any size, on
+    /// one page or over pages, at the caret's row, and refuses the first row (12-17). The engine
+    /// refuses what it cannot split as Hangul does (a cell merged down across the row).
+    fn body_row_split_target(&self) -> Option<TableCellTarget> {
+        let target = self.single_table_cell_target()?;
+        (matches!(self.preferred_format(), DocumentFormat::Hwp | DocumentFormat::Hwpx) && target.cell.row >= 1)
+            .then_some(target)
+    }
+
     fn row_split_target(&self) -> Option<TableCellTarget> {
         let target = self.single_table_cell_target()?;
         let page = self.page()?;
+        // The model's 표 나누기 stays with one-page 2×2 tables; the engine now splits any table.
         if !matches!(self.preferred_format(), DocumentFormat::Hwp | DocumentFormat::Hwpx) || target.cell.row != 1
-            || page.tables.len() != 1
+            || page.tables.len() != 1 || self.page_count() != Ok(1)
         {
             return None;
         }
@@ -853,7 +864,8 @@ impl Preview {
     pub(crate) fn split_selected_table_at_row(&mut self, target: TableCellTarget) -> Result<(), DocumentError> {
         self.verify_table_cell_target(&target)?;
         let (version, table) = self.editor.split_table_at_row(target.version, target.cell.table, target.cell.row)?;
-        let paragraph = CellParagraph { table, row: 0, ..target.cell };
+        // Hangul 2024 leaves the caret in the first cell of the second table (12-17).
+        let paragraph = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
         self.finish_table_structure(version, CellTextPosition { paragraph, byte: 0 }, "표를 두 개로 나눴습니다.");
         Ok(())
     }

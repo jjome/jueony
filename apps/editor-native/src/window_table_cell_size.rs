@@ -65,7 +65,7 @@ impl WindowState {
         let tab = self.active_document_tab();
         let target = self.preview.borrow().manual_table_row_split_target();
         let Some(target) = target else {
-            return self.set_notice(hwnd, "나눌 HWP 또는 HWPX 표의 둘째 행 셀을 선택하세요.");
+            return self.set_notice(hwnd, "표의 둘째 줄부터 나눌 줄의 셀에 커서를 두세요(첫 줄에서는 나눌 수 없습니다).");
         };
         if !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "잠긴 문서는 편집할 수 없습니다.");
@@ -76,15 +76,7 @@ impl WindowState {
             Err(jueony_editor_native::FileError::NoFileBinding) => None,
             Err(_) => return self.set_notice(hwnd, "원본 문서를 다시 여세요."),
         };
-        self.file_prompt.set(true);
-        let answer = unsafe {
-            MessageBoxW(Some(hwnd), w!("선택한 행 위에서 표를 두 개로 나눌까요?"),
-                w!("표 나누기"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
-        };
-        self.file_prompt.set(false);
-        if answer != IDYES {
-            return;
-        }
+        // Hangul 2024 splits at once, without asking (12-17).
         if tab != self.active_document_tab() || self.tsf_is_composing() {
             return self.set_notice(hwnd, "표를 선택했을 때의 대상이 변경되었습니다.");
         }

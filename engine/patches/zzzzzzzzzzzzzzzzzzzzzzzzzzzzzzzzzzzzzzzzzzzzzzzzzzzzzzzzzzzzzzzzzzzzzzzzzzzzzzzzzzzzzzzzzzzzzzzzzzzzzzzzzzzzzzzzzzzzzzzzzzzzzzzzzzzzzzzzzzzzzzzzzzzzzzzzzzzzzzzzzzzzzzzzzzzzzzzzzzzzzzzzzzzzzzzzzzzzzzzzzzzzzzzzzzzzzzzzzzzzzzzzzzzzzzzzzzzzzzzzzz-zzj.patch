@@ -1,0 +1,134 @@
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -230,6 +230,34 @@
+         control_idx: usize,
+         at_row: u16,
+     ) -> Result<String, HwpError> {
++        self.split_table_native_with_gap(section_idx, parent_para_idx, control_idx, at_row, true, None)
++    }
++
++    /// [`Self::split_table_native`] as Hangul 2024 does it (12-17): the second table goes in a new
++    /// paragraph right after the first table's, with no empty paragraph between them. `heights`,
++    /// when given, are the heights the two tables store (Hangul stores the laid-out rows).
++    pub fn split_table_native_adjacent(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        control_idx: usize,
++        at_row: u16,
++        heights: Option<(u32, u32)>,
++    ) -> Result<String, HwpError> {
++        self.split_table_native_with_gap(section_idx, parent_para_idx, control_idx, at_row, false, heights)
++    }
++
++    /// [`Self::split_table_native`] with or without the empty paragraph between the tables, the
++    /// heights the two tables store.
++    pub fn split_table_native_with_gap(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        control_idx: usize,
++        at_row: u16,
++        gap: bool,
++        heights: Option<(u32, u32)>,
++    ) -> Result<String, HwpError> {
+         use crate::model::control::Control;
+         use crate::model::paragraph::{CharShapeRef, LineSeg, Paragraph};
+ 
+@@ -345,6 +373,10 @@
+                 table.raw_ctrl_data[common_obj_offsets::WIDTH]
+                     .copy_from_slice(&original_table_width.to_le_bytes());
+             }
++            if let Some((front_height, back_height)) = heights {
++                table.sync_ctrl_height(front_height);
++                back.sync_ctrl_height(back_height);
++            }
+             back
+         };
+ 
+@@ -389,11 +421,14 @@
+             ..make_skeleton_para()
+         };
+ 
++        let back_para_idx = parent_para_idx + if gap { 2 } else { 1 };
+         let paragraphs = &mut self.document.sections[section_idx].paragraphs;
+-        paragraphs.insert(parent_para_idx + 1, between_para);
+-        paragraphs.insert(parent_para_idx + 2, back_para);
++        if gap {
++            paragraphs.insert(parent_para_idx + 1, between_para);
++        }
++        paragraphs.insert(back_para_idx, back_para);
+         if inherit_text_reflow {
+-            self.mark_table_text_reflowed_after_edit(section_idx, parent_para_idx + 2, 0)?;
++            self.mark_table_text_reflowed_after_edit(section_idx, back_para_idx, 0)?;
+         }
+ 
+         // [Task #2299] 신규 문단(사이 빈 문단·뒤 표 host)의 placeholder vpos 를
+@@ -401,7 +436,7 @@
+         // 오인·고착된다. 앞 표 host 는 높이가 줄었으므로 함께 reflow 한다.
+         // (create_table_native 의 동일 계약 블록 참조)
+         let fresh_end =
+-            (parent_para_idx + 3).min(self.document.sections[section_idx].paragraphs.len());
++            (back_para_idx + 1).min(self.document.sections[section_idx].paragraphs.len());
+         for i in parent_para_idx..fresh_end {
+             self.reflow_paragraph(section_idx, i);
+         }
+@@ -419,12 +454,47 @@
+         // The new empty separator has a live line for its natural advance, but
+         // no stored HWP5 text partition. Serializing that placeholder as a
+         // source row makes the following table inherit a stale absolute origin.
+-        if self.source_format == crate::parser::FileFormat::Hwp
++        if gap
++            && self.source_format == crate::parser::FileFormat::Hwp
+             && self.effective_layout_profile().native_hwp5_layout()
+         {
+             self.document.sections[section_idx].paragraphs[parent_para_idx + 1]
+                 .invalidate_layout_inputs();
+         }
++        // The second table's paragraph line records where the layout starts it: below the first
++        // table, its outer margins and the first line's spacing (Hangul 2024 writes the first
++        // table's end, 12-17: 39026 for 30 rows from the top of a page). The recalculation above
++        // counts the table paragraph as one text line, which, saved, put the second table on the
++        // next page when read back. A table that does not split at a page edge is read back
++        // below its top outer margin, which the layout does not open for it after a table.
++        // Only a first table that ends on the page it starts on is placed so.
++        if !gap {
++            let section = &mut self.document.sections[section_idx];
++            let body = crate::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
++            let front_end = match (
++                section.paragraphs[parent_para_idx].controls.get(control_idx),
++                section.paragraphs[parent_para_idx].line_segs.first(),
++            ) {
++                (Some(Control::Table(table)), Some(line)) if !table.common.treat_as_char => {
++                    i64::from(line.vertical_pos)
++                        + i64::from(table.common.height)
++                        + i64::from(table.outer_margin_top)
++                        + i64::from(table.outer_margin_bottom)
++                        + i64::from(line.line_spacing)
++                        - if table.page_break == crate::model::table::TablePageBreak::None {
++                            i64::from(table.outer_margin_top)
++                        } else {
++                            0
++                        }
++                }
++                _ => 0,
++            };
++            if front_end > 0 && front_end < i64::from(body.bottom - body.top) {
++                if let Some(line) = section.paragraphs[back_para_idx].line_segs.first_mut() {
++                    line.vertical_pos = front_end as i32;
++                }
++            }
++        }
+ 
+         self.document.sections[section_idx].raw_stream = None;
+         self.recompose_section(section_idx);
+@@ -438,7 +508,7 @@
+         Ok(super::super::helpers::json_ok_with(&format!(
+             "\"frontRows\":{},\"backParaIdx\":{}",
+             at_row,
+-            parent_para_idx + 2
++            back_para_idx
+         )))
+     }
+ 

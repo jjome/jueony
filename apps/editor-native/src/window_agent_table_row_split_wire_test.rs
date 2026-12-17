@@ -194,8 +194,10 @@ fn run_table_row_split(upper_span: bool) {
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let saved = reader.open_file(output).unwrap();
                     assert_eq!(reader.tables(saved, anchor(0)), Ok(vec![front]));
-                    assert!(reader.tables(saved, anchor(1)).unwrap().is_empty());
-                    let [rear] = reader.tables(saved, anchor(2)).unwrap().try_into().unwrap();
+                    // Hangul 2024 puts the second table in the very next paragraph (12-17); a table that does
+                    // not split at a page edge may keep the empty paragraph before it.
+                    let second = if reader.tables(saved, anchor(1)).unwrap().is_empty() { 2 } else { 1 };
+                    let [rear] = reader.tables(saved, anchor(second)).unwrap().try_into().unwrap();
                     assert_ne!(front, rear);
                     let before_layout = reader.page_layout(baseline, 0..1).unwrap();
                     let saved_layout = reader.page_layout(saved, 0..1).unwrap();
@@ -238,7 +240,7 @@ fn run_table_row_split(upper_span: bool) {
                         assert!(reader.cell_paragraph(saved, position(table, 1, 0)).is_err());
                         assert!(reader.cell_paragraph(saved, position(table, 0, 2)).is_err());
                     }
-                    assert_eq!(reader.paragraph(saved, anchor(3)), reader.paragraph(baseline, anchor(1)));
+                    assert_eq!(reader.paragraph(saved, anchor(second + 1)), reader.paragraph(baseline, anchor(1)));
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(table_count(), 1);
                     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));

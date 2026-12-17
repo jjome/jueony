@@ -373,7 +373,7 @@ fn exact_hwpx_table_split_is_one_domain_history_entry() {
     assert!(editor.split_table_at_row(version, front, 0).is_err());
     let (edited, rear) = editor.split_table_at_row(version, front, 1).unwrap();
     assert_eq!(edited.revision, version.revision + 1);
-    assert_eq!(rear.anchor.index, front.anchor.index + 2);
+    assert!(matches!(rear.anchor.index - front.anchor.index, 1 | 2), "{rear:?}");
     assert_eq!(editor.split_table_at_row(version, front, 1), Err(DocumentError::StaleVersion));
     let bytes = editor.encode_document(edited, DocumentFormat::Hwpx).unwrap();
     let mut reader = open();
@@ -403,9 +403,10 @@ fn compatible_hwpx_pair_joins_as_one_history_entry_and_reopens() {
     let original = editor.open_file(source.clone()).unwrap();
     let front = first_cell(&editor, original).table;
     let (split, rear) = editor.split_table_at_row(original, front, 1).unwrap();
-    let gap = Paragraph { index: front.anchor.index + 1, ..front.anchor };
+    // Hangul 2024 puts the second table in the very next paragraph (12-17); a table that does not
+    // split at a page edge may keep the empty paragraph before it (HWP).
+    assert!(matches!(rear.anchor.index - front.anchor.index, 1 | 2), "{rear:?}");
     let adjacent = Paragraph { index: rear.anchor.index + 1, ..rear.anchor };
-    assert_eq!(editor.paragraph(split, gap), Ok(""));
     assert_eq!(editor.paragraph(split, adjacent), Ok("인접 본문"));
     assert_eq!(editor.page_layout(split, 0..1).unwrap().pages[0].tables.len(), 2);
     let split_bytes = editor.encode_document(split, DocumentFormat::Hwpx).unwrap();

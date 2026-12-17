@@ -1,0 +1,289 @@
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4299,6 +4299,8 @@
+     /// 이 문단은 셀-상단(is_column_top)이고 셀-상대 인덱스>0 이지만, 한컴은 앞 간격
+     /// (spacing_before)을 유지하므로 column-top 트림을 우회해 전량 적용한다.
+     keep_continuation_column_top_spacing_before: std::cell::Cell<bool>,
++    /// 다단 설정 나누기로 같은 쪽에 이은 존의 머리 문단 위 간격을 단 맨 위에서도 그리는 중인지.
++    zone_head_spacing_kept: std::cell::Cell<bool>,
+     /// [#5601] 셀 저장-앵커 스냅이 `para_y = anchored − spacing_before` 로 준비한
+     /// 문단에서만 set. 스냅 계약은 composed 가 spacing_before 를 재가산하는 것인데,
+     /// Center/Bottom 셀의 column-top 문단은 suppress 플래그가 그 재가산까지 막아
+@@ -4467,6 +4469,7 @@
+                 crate::renderer::render_normalization::RenderNormalizationOverlay::default(),
+             )),
+             keep_continuation_column_top_spacing_before: std::cell::Cell::new(false),
++            zone_head_spacing_kept: std::cell::Cell::new(false),
+             reapply_snap_anchored_spacing_before: std::cell::Cell::new(false),
+             page_top_float_caption_spacing_para: std::cell::Cell::new(None),
+             para_float_host_has_text: std::cell::Cell::new(false),
+@@ -8006,6 +8009,7 @@
+             if keep_zone_head_spacing {
+                 self.keep_continuation_column_top_spacing_before.set(true);
+             }
++            self.zone_head_spacing_kept.set(keep_zone_head_spacing);
+             let (col_node, y_offset) = self.build_single_column(
+                 tree,
+                 paper_images,
+@@ -8024,6 +8028,7 @@
+                 &body_wide_reserved,
+             );
+             self.keep_continuation_column_top_spacing_before.set(previous_keep_spacing);
++            self.zone_head_spacing_kept.set(false);
+ 
+             // [Task #874 Case 5] solo-single zone (1단 ColumnDef + 1 paragraph) leaving 시
+             // 마지막 paragraph 의 trailing line_spacing 을 prev_zone_y_end 에 포함하지
+@@ -8928,6 +8933,24 @@
+                     base
+                 }
+             });
++        // 같은 쪽에 이은 존의 머리 문단은 단 맨 위에서도 위 간격을 그린다(`zone_head_spacing_kept`).
++        // 그 간격만큼 단 위를 저장 줄 위치의 앞쪽에 두어야 뒤 문단이 저장 사다리를 따라 같은
++        // 간격을 유지한다. 한글 파일(머리 문단 vpos = 위 간격)과 Jueony 가 고친 문서(vpos 에 위
++        // 간격 없음) 모두 머리 문단과 다음 문단의 vpos 차이가 실제 간격이다(12-17 실측: 앞 존의
++        // 아래 간격과 새 존의 위 간격을 함께 준 문서에서 둘째 줄부터 500 HWPUNIT 위로 붙던 것).
++        let vpos_page_base_init = match (vpos_page_base_init, col_content.items.first()) {
++            (Some(base), Some(PageItem::FullParagraph { para_index }))
++            | (Some(base), Some(PageItem::PartialParagraph { para_index, start_line: 0, .. }))
++                if self.zone_head_spacing_kept.get() =>
++            {
++                let before = paragraphs
++                    .get(*para_index)
++                    .and_then(|para| styles.para_styles.get(para.para_shape_id as usize))
++                    .map_or(0.0, |style| style.spacing_before);
++                Some(base - px_to_hwpunit(before.max(0.0), self.dpi))
++            }
++            (base, _) => base,
++        };
+         // (base=0 무차별 부여는 다쪽 분할표 연속 컬럼에서 오작동 — HeightCursor 의
+         // [Task #1027 Stage C] inter-item VPOS_CORR 상태머신을 HeightCursor 로 캡슐화.
+         // vpos_page_base/lazy_base, prev_layout_para, prev_item_was_partial_table(#991:
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -2088,11 +2088,16 @@
+         common.treat_as_char
+             || matches!(common.text_wrap, crate::model::shape::TextWrap::TopAndBottom)
+     }
++    // 어울림(Square) 그림·그리기 개체는 존 사이를 바꾸지 않는다: 한글 2024 는 그 앵커 문단의
++    // 줄 아래 + 1134 HWPUNIT 에서 새 존을 시작하고 새 존의 줄이 개체 옆을 돈다(12-17 실측).
++    fn square(common: &crate::model::shape::CommonObjAttr) -> bool {
++        !common.treat_as_char && matches!(common.text_wrap, crate::model::shape::TextWrap::Square)
++    }
+     !paragraph.text.trim_start().starts_with('<')
+         && paragraph.controls.iter().all(|control| match control {
+             Control::Table(table) => placed(&table.common),
+-            Control::Picture(picture) => placed(&picture.common),
+-            Control::Shape(shape) => placed(shape.common()),
++            Control::Picture(picture) => placed(&picture.common) || square(&picture.common),
++            Control::Shape(shape) => placed(shape.common()) || square(shape.common()),
+             Control::Equation(equation) => placed(&equation.common),
+             Control::Form(_) | Control::Unknown(_) => false,
+             _ => true,
+diff --git a/src/renderer/typeset/section/columns.rs b/src/renderer/typeset/section/columns.rs
+--- a/src/renderer/typeset/section/columns.rs
++++ b/src/renderer/typeset/section/columns.rs
+@@ -217,15 +217,22 @@
+             && blank_tail_excess < 0.01
+             && crate::renderer::plain_zone_break(leaving_para, &paragraphs[para_idx]);
+         // 같은 쪽에 이어지는 새 존 앞에서 신문·배분 다단 존은 줄을 단마다 고르게 나눈다(각주가
+-        // 있으면 새 존이 다음 쪽으로 가므로 나누지 않는다 — 12-16 실측).
++        // 있으면 새 존이 다음 쪽으로 가므로 나누지 않는다 — 12-16 실측. 전단 각주면 새 존이 같은
++        // 쪽에 이어지므로 나눈다 — 12-17 실측: 각주가 달린 두 단 열 줄 5+5).
+         if plain_zone
+-            && !st.page_has_footnotes()
++            && !st.footnotes_close_page_zones()
+             && st.current_zone_column_type != crate::model::page::ColumnType::Parallel
+         {
+             st.balance_zone_columns(paragraphs, &spacing_after, self.dpi);
+         }
+         let plain_zone_bottom = if plain_zone {
+-            Self::zone_line_bottom_px(st, paragraphs, &spacing_after, self.dpi)
++            let spacing_before = |pi: usize| {
++                paragraphs
++                    .get(pi)
++                    .and_then(|p| styles.para_styles.get(p.para_shape_id as usize))
++                    .map_or(0.0, |style| style.spacing_before)
++            };
++            Self::zone_line_bottom_px(st, paragraphs, &spacing_after, &spacing_before, self.dpi)
+         } else {
+             None
+         };
+@@ -260,7 +267,7 @@
+         let one_line = hwpunit_to_px(1500, self.dpi);
+         if paper_overlay_tail_overflows_page
+             || candidate_offset > st.layout.available_body_height() - 4.0 * one_line
+-            || st.page_has_footnotes()
++            || st.footnotes_close_page_zones()
+         {
+             st.push_new_page();
+             // 새 페이지 첫 zone: 새 zone 디자인 spacing /2 만 (이전 zone 은 이전 페이지).
+@@ -289,6 +296,7 @@
+         st: &TypesetState,
+         paragraphs: &[Paragraph],
+         spacing_after: &dyn Fn(usize) -> f64,
++        spacing_before: &dyn Fn(usize) -> f64,
+         dpi: f64,
+     ) -> Option<f64> {
+         let zone = st.current_zone_y_offset;
+@@ -307,7 +315,11 @@
+             let mut trailing = 0;
+             let mut tail_after = 0.0;
+             let mut counted: Vec<usize> = Vec::new();
+-            for item in &column.items {
++            // 문단 위·아래 간격(px). 저장 줄 위치를 따르는 흐름 높이(한글 파일)는 문단 위 간격을
++            // 담지 않을 수 있어 줄 상자의 합에 함께 센다(12-17 실측: 앞 존 마지막 문단의 위 간격
++            // 1000 HWPUNIT 도 새 존을 그만큼 내렸다).
++            let mut spacing_px = 0.0;
++            for (ordinal, item) in column.items.iter().enumerate() {
+                 let (para_index, range, ends) = match *item {
+                     PageItem::FullParagraph { para_index } => {
+                         (para_index, 0..paragraphs.get(para_index)?.line_segs.len(), true)
+@@ -356,16 +368,39 @@
+                     _ => return None,
+                 };
+                 counted.push(para_index);
++                // 단 맨 위 문단의 위 간격은 쪽 첫 존이면 흐름 높이에 맡기고, 같은 쪽에 이은 존의
++                // 머리 문단은 한글처럼 센다(단 맨 위여도 위 간격을 둔다, 12-17 실측).
++                if range.start == 0 && (ordinal > 0 || (zone > 0.0 && column.column_index == 0)) {
++                    spacing_px += spacing_before(para_index);
++                }
+                 for seg in paragraphs.get(para_index)?.line_segs.get(range)? {
+                     lines_height += seg.line_height + seg.line_spacing;
+                     trailing = seg.line_spacing;
+                 }
+                 tail_after = if ends { spacing_after(para_index) } else { 0.0 };
++                spacing_px += tail_after;
++            }
++            // 위아래 배치 그림·그리기 개체를 든 빈 앵커 문단으로 끝나는 단: 흐름 높이가 개체 아래에서
++            // 끝나고, 한글 2024 도 그 아래 + 1134 HWPUNIT 에서 새 존을 시작했다(12-17 실측: 40×30 mm
++            // 그림, 앵커의 빈 줄 간격은 빼지 않음).
++            let ends_under_object = counted.last().and_then(|&pi| paragraphs.get(pi)).is_some_and(|para| {
++                para.text.trim().is_empty()
++                    && para.controls.iter().any(|control| {
++                        let common = match control {
++                            Control::Picture(picture) => &picture.common,
++                            Control::Shape(shape) => shape.common(),
++                            _ => return false,
++                        };
++                        !common.treat_as_char
++                            && matches!(common.text_wrap, crate::model::shape::TextWrap::TopAndBottom)
++                    })
++            });
++            if ends_under_object {
++                trailing = 0;
+             }
+-            let lines_px = hwpunit_to_px(lines_height, dpi);
++            let lines_px = hwpunit_to_px(lines_height, dpi) + spacing_px;
+             let flow = column.used_height.max(lines_px);
+-            // 아래 간격은 흐름 높이가 실제로 담았을 때만 뺀다(줄 상자의 합을 넘는 몫까지).
+-            let tail_after = tail_after.min((flow - lines_px).max(0.0));
++            // 마지막 문단의 아래 간격은 줄 상자의 합이 담았으므로 흐름 높이에서 뺀다.
+             let column_bottom = flow - hwpunit_to_px(trailing, dpi) - tail_after;
+             bottom = Some(bottom.map_or(column_bottom, |found| found.max(column_bottom)));
+         }
+@@ -457,7 +492,7 @@
+         if crate::renderer::plain_band_break(leaving_para, &paragraphs[para_idx]) {
+             // 배분 다단의 띠는 단 나누기에서 줄을 단마다 고르게 나눈다(12-16 실측: 여섯 줄 3+3).
+             st.balance_zone_columns(paragraphs, &|_| 0.0, self.dpi);
+-            if let Some(bottom) = Self::zone_line_bottom_px(st, paragraphs, &|_| 0.0, self.dpi) {
++            if let Some(bottom) = Self::zone_line_bottom_px(st, paragraphs, &|_| 0.0, &|_| 0.0, self.dpi) {
+                 let band = bottom + hwpunit_to_px(crate::renderer::HANGUL_ZONE_GAP_HU, self.dpi);
+                 let first_line_h = paragraphs
+                     .get(para_idx)
+diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
+--- a/src/renderer/typeset/state/commands.rs
++++ b/src/renderer/typeset/state/commands.rs
+@@ -27,11 +27,12 @@
+         dpi: f64,
+     ) -> bool {
+         let zone = self.data.current_zone_y_offset;
++        let merged_notes = self.footnotes_merged_below_columns();
+         let count = self.data.col_count;
+         let Some(page) = self.data.pages.last_mut() else {
+             return false;
+         };
+-        super::finalize::balance_zone_columns(page, zone, count, paragraphs, spacing_after, dpi)
++        super::finalize::balance_zone_columns(page, zone, count, paragraphs, spacing_after, merged_notes, dpi)
+     }
+ 
+     pub(in crate::renderer::typeset) fn discard_terminal_blank_only_page(
+diff --git a/src/renderer/typeset/state/finalize.rs b/src/renderer/typeset/state/finalize.rs
+--- a/src/renderer/typeset/state/finalize.rs
++++ b/src/renderer/typeset/state/finalize.rs
+@@ -144,13 +144,15 @@
+ /// 각주 없는 문단의 줄 높이만으로 단이 찼을 때만 나눈다. 글자처럼 취급한 표·그림·수식·그리기
+ /// 개체는 그 줄(개체 높이 + 바깥 여백)로 함께 나누고(12-17 실측: 두 단의 열 줄과 그림 7+3,
+ /// 수식 6+4, 아홉 줄과 표 6+3), 존의 마지막 문단 아래 간격(`spacing_after`, px)은 세지 않는다
+-/// (12-17 실측: 마지막 문단에 아래 간격이 있어도 5+5).
++/// (12-17 실측: 마지막 문단에 아래 간격이 있어도 5+5). 단 각주 위치가 전단(`merged_notes`)이면
++/// 각주가 달린 문단도 함께 나눈다(12-17 실측: 각주가 달린 두 단 열 줄 5+5, 각주는 쪽 바닥).
+ pub(super) fn balance_zone_columns(
+     page: &mut PageContent,
+     zone_y_offset: f64,
+     col_count: u16,
+     paragraphs: &[Paragraph],
+     spacing_after: &dyn Fn(usize) -> f64,
++    merged_notes: bool,
+     dpi: f64,
+ ) -> bool {
+     let count = usize::from(col_count);
+@@ -191,7 +193,7 @@
+         Some((common.treat_as_char, height))
+     }
+     // 글자처럼 취급한 개체만 든 문단인지와 그 개체 줄의 높이(HWPUNIT, 개체가 없으면 0).
+-    fn inline_objects(para: &Paragraph) -> Option<i32> {
++    fn inline_objects(para: &Paragraph, notes: bool) -> Option<i32> {
+         let mut tallest = 0;
+         for control in &para.controls {
+             match control {
+@@ -203,6 +205,7 @@
+                 | Control::Header(_)
+                 | Control::Footer(_)
+                 | Control::Bookmark(_) => {}
++                Control::Footnote(_) if notes => {}
+                 other => {
+                     let (inline, height) = object_line(other)?;
+                     if !inline {
+@@ -240,7 +243,7 @@
+                     _ => 0..paragraphs.get(para_index).map_or(0, |para| para.line_segs.len()),
+                 };
+                 let Some(para) = paragraphs.get(para_index) else { return false };
+-                let Some(objects) = inline_objects(para) else { return false };
++                let Some(objects) = inline_objects(para, merged_notes) else { return false };
+                 if range.is_empty() || range.end > para.line_segs.len() {
+                     return false;
+                 }
+@@ -252,7 +255,7 @@
+             PageItem::Table { para_index, control_index } | PageItem::Shape { para_index, control_index } => {
+                 let Some(para) = paragraphs.get(para_index) else { return false };
+                 let inline = para.controls.get(control_index).and_then(object_line).is_some_and(|(inline, _)| inline);
+-                let Some(objects) = inline_objects(para) else { return false };
++                let Some(objects) = inline_objects(para, merged_notes) else { return false };
+                 if !inline || para.line_segs.is_empty() {
+                     return false;
+                 }
+diff --git a/src/renderer/typeset/state/notes.rs b/src/renderer/typeset/state/notes.rs
+--- a/src/renderer/typeset/state/notes.rs
++++ b/src/renderer/typeset/state/notes.rs
+@@ -57,6 +57,19 @@
+             .is_some_and(|page| !page.footnotes.is_empty())
+     }
+ 
++    /// 각주가 든 이 쪽에 새 존(다단 설정 나누기)·배분 다단의 새 띠를 잇지 않는지. 단 각주 위치가
++    /// 각 단 아래·오른쪽 단 아래면 한글 2024 는 다음 쪽에서 시작하지만, 전단(통단)이면 각주를
++    /// 쪽 바닥에 두고 새 존을 같은 쪽에 잇는다(12-17 실측: 두 단 존의 각주 3·20줄, 한 단 존의
++    /// 각주 뒤 두 단 존, 네 존 모두 같은 쪽이고 존 사이는 각주가 없을 때와 같다).
++    pub(in crate::renderer::typeset) fn footnotes_close_page_zones(&self) -> bool {
++        self.page_has_footnotes() && !self.footnotes_merged_below_columns()
++    }
++
++    /// 단 각주 위치가 전단(통단, 쪽 바닥에 한 영역)인지.
++    pub(in crate::renderer::typeset) fn footnotes_merged_below_columns(&self) -> bool {
++        self.data.footnote_placement == crate::model::footnote::FootnotePlacement::BelowText
++    }
++
+     /// 여러 단에서 단 각주 위치가 각 단 아래면 각주 영역을 단마다 따로 예약한다. 한 쪽에 존이
+     /// 둘 이상이어도 각주는 그 쪽의 마지막 존에만 있으므로(위 `page_has_footnotes`) 같다
+     /// (12-16 실측: 다섯 줄 한 단 존 아래 두 단 존의 단마다 각주 하나 — 두 단 모두 34줄).

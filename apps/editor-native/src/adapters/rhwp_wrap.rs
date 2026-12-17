@@ -5664,6 +5664,38 @@ mod tests {
             "line 6 at {:.2} under line 5 at {:.2}, Hangul {gap:.2}", run(6).baseline_y, run(5).baseline_y);
     }
 
+    /// Hangul 2024 (12-17, private COM instance, 300 dpi page images): lines 1-4, "Line 5Line 6" and
+    /// lines 7-11 typed, 문단 모양 위 간격 1000 HWPUNIT (and 아래 1000) on the fifth paragraph, then
+    /// 다단 설정 나누기 to two columns after "Line 5". Both halves keep the shape: line 5 moves down
+    /// by its spacing above, line 6 starts 1134 HWPUNIT under line 5 plus its own spacing above (the
+    /// spacing below line 5 is dropped at the boundary) and line 7 follows line 6's spacing below.
+    #[test]
+    fn spacing_above_a_split_paragraph_opens_the_new_zone_like_hangul() {
+        for below in [0, 2000] {
+            let mut editor = crate::open();
+            let lines = ["Line 1", "Line 2", "Line 3", "Line 4", "Line 5Line 6", "Line 7", "Line 8", "Line 9", "Line 10", "Line 11"];
+            let typed = typed_lines(&mut editor, &lines);
+            let five = Paragraph { section: 0, index: 4 };
+            let mut spacing = editor.paragraph_geometry(typed, five).unwrap();
+            spacing.spacing_before = 2000;
+            spacing.spacing_after = below;
+            let spaced = editor.set_paragraph_geometry(typed, five, spacing).unwrap();
+            let at = TextPosition { paragraph: five, byte: "Line 5".len() };
+            let version = editor.insert_multi_column_break(spaced, at, 2, PageLength(0)).unwrap().version;
+            let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
+            let run = |line: u32| page.text.iter().find(|run| run.text.trim() == format!("Line {line}"))
+                .unwrap_or_else(|| panic!("Line {line}: {:?}", page.text.iter().map(|run| &run.text).collect::<Vec<_>>()))
+                .baseline_y;
+            // Hangul's ink tops (300 dpi): lines 4, 5, 6, 7 at 618, 727, 857, 924 (966 with 아래 간격).
+            let want = [(4, 5, 109.0), (5, 6, 130.0), (6, 7, if below == 0 { 67.0 } else { 109.0 })];
+            for (from, to, gap) in want {
+                let gap = gap * 96.0 / 300.0;
+                let found = run(to) - run(from);
+                assert!((found - gap).abs() < 1.0, "spacing below {below}: line {to} {found:.2} under line {from}, Hangul {gap:.2}");
+            }
+        }
+    }
+
     /// 평행 단 like Hangul 2024 (12-16): Ctrl+Shift+Enter after line 3 starts line 4 at the top of
     /// the same row in the second column; after line 8 in the last column it starts a new row
     /// 1134 HWPUNIT under the lowest line of the row (line 8). The kind survives saving.

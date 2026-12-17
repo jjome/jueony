@@ -374,10 +374,10 @@ impl Preview {
         Ok(())
     }
 
-    /// The last paragraph of the selected merged cell (Jueony gives a merged cell no caret, so
+    /// The last paragraph of the merged cell chosen as a whole (its content takes no caret, so
     /// 글자 겹치기 goes at its end, as in a text box) and that paragraph's text length.
     fn merged_cell_end(&self) -> Option<(StoryParagraph, usize)> {
-        let first = self.selected_merged_cell()?;
+        let first = self.chosen_merged_cell()?;
         let mut last = None;
         for paragraph in 0.. {
             let story = StoryParagraph::Cell(CellParagraph { paragraph, ..first });
@@ -556,7 +556,7 @@ impl Preview {
             return Ok(());
         }
         let (story, at, _) = self.merged_cell_char_overlap().ok_or(DocumentError::InvalidRange)?;
-        let cell = self.selected_merged_cell();
+        let cell = self.chosen_merged_cell();
         self.change_char_overlap_in_story(story, at, change)?;
         self.merged_cell = cell.map(|cell| (self.version, cell));
         Ok(())
@@ -564,7 +564,7 @@ impl Preview {
 
     /// 글자 겹치기's 넣기 in a place of a table the cell caret does not reach (12-17): at the
     /// caret or over the selection in a cell of a table inside a table cell, or at the end of the
-    /// selected merged cell. `None` when neither is chosen.
+    /// merged cell chosen as a whole. `None` when neither is chosen.
     fn insert_table_char_overlap(&mut self, chars: &str, shape: u8, size: i8, inside: bool) -> Option<Result<(), DocumentError>> {
         if let Some((path, location, text_anchor)) = self.active_cell_view().filter(|focus| !focus.path.owners().is_empty())
             .map(|focus| (focus.path.clone(), focus.location, focus.text_anchor))
@@ -588,7 +588,7 @@ impl Preview {
                 }
             }));
         }
-        let first = self.selected_merged_cell()?;
+        let first = self.chosen_merged_cell()?;
         let Some((story, end)) = self.merged_cell_end() else { return Some(Err(DocumentError::Unsupported)) };
         Some(self.editor.insert_story_char_overlap(self.version, story, end..end, chars, shape, size, inside).map(|(version, _)| {
             self.cancel_pending_input();

@@ -76,14 +76,15 @@ fn byte_at(text: &str, scalar: usize) -> usize {
     text.char_indices().nth(scalar).map_or(text.len(), |(byte, _)| byte)
 }
 
-/// A paragraph of a body table's cell where 덧말 넣기 works: an unmerged, unprotected,
-/// horizontal cell whose paragraph holds only text and 덧말. Gives the cell's index.
+/// A paragraph of a body table's cell where 덧말 넣기 works: an unprotected,
+/// horizontal cell (a merged one named by its first row and column) whose paragraph holds only
+/// text and 덧말. Gives the cell's index.
 fn ruby_cell_paragraph(core: &DocumentCore, target: CellParagraph) -> Result<(usize, &Paragraph), EditDocumentError> {
     let table = super::body_table(core, target.table).ok_or(EditDocumentError::ParagraphNotFound)?;
     if table.common.locked {
         return Err(EditDocumentError::UnsupportedContent);
     }
-    let (index, cell) = super::unmerged_cell(table, target.row, target.column)?;
+    let (index, cell) = super::caret_cell(table, target.row, target.column)?;
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(EditDocumentError::ParagraphNotFound)?;
     let plain = paragraph.controls.is_empty() || super::sources::supports_ruby_cell_paragraph(paragraph);
     if !super::sources::supports_cell_source(cell) || !plain || !paragraph.field_ranges.is_empty()
@@ -244,7 +245,7 @@ impl EngineDocument {
 
     pub(crate) fn cell_rubies(&self, target: CellParagraph) -> Vec<CellRuby> {
         let Some(table) = super::body_table(&self.core, target.table) else { return Vec::new() };
-        let Ok((_, cell)) = super::unmerged_cell(table, target.row, target.column) else { return Vec::new() };
+        let Ok((_, cell)) = super::caret_cell(table, target.row, target.column) else { return Vec::new() };
         let Some(paragraph) = cell.paragraphs.get(target.paragraph) else { return Vec::new() };
         paragraph.controls.iter().zip(paragraph.control_text_positions()).filter_map(|(control, position)| match control {
             Control::Ruby(ruby) => Some(CellRuby {

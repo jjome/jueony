@@ -104,8 +104,8 @@ fn n004_bound_hwp_merged_primary_keeps_mixed_sibling_and_one_revision() {
     assert_eq!(sibling_runs(&reopened), sibling);
     assert_eq!(reopened, changed);
     assert_eq!(fresh.merged_primary_paragraph(saved, target), Ok("앞 칸"));
-    // Canonical cell text uses the unmerged-cell resolver.
-    assert_eq!(fresh.cell_paragraph(saved, cell(0, 0, 1)), Err(DocumentError::InvalidRange));
+    // The merged cell is read as any cell since 12-17 (Hangul 2024 gives it the caret).
+    assert_eq!(fresh.cell_paragraph(saved, cell(0, 0, 1)), Ok("뒤 셀"));
     assert_eq!(fresh.cell_paragraph(saved, cell(1, 0, 0)), Ok("이웃"));
     assert_eq!(std::fs::read(source).unwrap(), original);
 }

@@ -70,7 +70,7 @@ impl Preview {
     fn neighbouring_cell_edge(&self, from: CellParagraph, forward: bool) -> Option<CellTextPosition> {
         let page = self.page.as_ref()?;
         let current = (from.row, from.column);
-        let cells = page.table_cells.iter().filter(|cell| cell.table == from.table);
+        let cells = page.table_cells.iter().chain(&page.merged_cells).filter(|cell| cell.table == from.table);
         let target = if forward {
             cells.filter(|cell| (cell.row, cell.column) > current).min_by_key(|cell| (cell.row, cell.column))
         } else {
@@ -133,7 +133,7 @@ impl Preview {
     pub(super) fn cell_line_neighbour(&self, from: CellTextPosition, down: bool) -> Option<CellTextPosition> {
         let rect = self.editor.cell_caret_rect(self.version, from).ok()?;
         let page = self.page.as_ref()?;
-        let bounds = page.table_cells.iter().find(|region| {
+        let bounds = page.table_cells.iter().chain(&page.merged_cells).find(|region| {
             region.table == from.paragraph.table && region.row == from.paragraph.row && region.column == from.paragraph.column
         })?.bounds;
         let height = if rect.height.is_finite() && rect.height > 0.0 { rect.height } else { 10.0 };
@@ -220,7 +220,7 @@ impl Preview {
         let target = (|| {
             let rect = self.editor.cell_caret_rect(self.version, caret).ok()?;
             let page = self.page.as_ref()?;
-            let bounds = page.table_cells.iter().find(|region| {
+            let bounds = page.table_cells.iter().chain(&page.merged_cells).find(|region| {
                 region.table == caret.paragraph.table && region.row == caret.paragraph.row && region.column == caret.paragraph.column
             })?.bounds;
             let x = if end { bounds.x + bounds.width - 0.5 } else { bounds.x + 0.5 };

@@ -1263,6 +1263,39 @@ mod layout_tests {
     }
 
     #[test]
+    fn objects_that_may_not_overlap_go_below_as_in_hangul() {
+        // Pages 9..16 of the overlap fixtures (Hangul 2024, 12-18, saved by Hangul from one HWPX as
+        // a 한글 문서 and an MS 워드 호환 문서) each hold a red rectangle 8504 square and a blue one
+        // 4000 right and 2000 below it, allowing overlap 1/0, 0/1, 1/1 and 0/0 (어울림), 1/0 and
+        // 0/1 (자리 차지), then 1/0 and 0/1 anchored in the next paragraph. Hangul's page images:
+        // in a 한글 문서 the blue one stays unless both refuse, in an MS 워드 호환 문서
+        // (`overlapBothAllowOverlap`) it goes right below the red unless both allow.
+        let gaps = |bytes: &[u8]| -> Vec<i64> {
+            let document = open_document(bytes).unwrap();
+            (8..16).map(|page| {
+                let tree = document.inner.core.build_page_render_tree(page).unwrap();
+                let mut tops = Vec::new();
+                let mut stack = vec![&tree.root];
+                while let Some(node) = stack.pop() {
+                    if let ::rhwp::renderer::render_tree::RenderNodeType::Rectangle(rectangle) = &node.node_type {
+                        if let (Some(para), Some(control)) = (rectangle.para_index, rectangle.control_index) {
+                            tops.push(((para, control), (node.bbox.y * 75.0).round() as i64));
+                        }
+                    }
+                    stack.extend(node.children.iter());
+                }
+                tops.sort();
+                assert_eq!(tops.len(), 2, "page {page}: {tops:?}");
+                tops[1].1 - tops[0].1
+            }).collect()
+        };
+        let hangul = gaps(include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-hangul.hwpx"));
+        assert_eq!(hangul, [2000, 2000, 2000, 8504, 2000, 2000, 1600, 1600]);
+        let word = gaps(include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-word.hwpx"));
+        assert_eq!(word, [8504, 8504, 2000, 8504, 8504, 8504, 8504, 8504]);
+    }
+
+    #[test]
     fn a_paragraph_off_the_grid_gaining_a_line_moves_the_next_one_at_once() {
         // 12-18: paragraph 7 of the spacing fixtures is off the grid and paragraph 8 on it (500
         // before). Typing a second line into 7 moves 8 to the next grid line at once, as Hangul

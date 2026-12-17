@@ -899,6 +899,21 @@ impl Preview {
         Some(jueony_editor_native::HiddenCommentAddress { paragraph, control, byte })
     }
 
+    /// The 숨은 설명 right at the caret `acp` (UTF-16 units) of the chosen one-paragraph text box
+    /// `owner`, the last of several there: Backspace and Delete there ask before taking it, as in a
+    /// cell (Hangul 2024, 12-18: the caret after 닫기 stands in the box right after it).
+    pub(crate) fn text_box_comment_at(&self, owner: BodyObjectAddress, acp: u32) -> Option<jueony_editor_native::HiddenCommentAddress> {
+        use jueony_editor_native::CommentParagraph;
+        let capture = self.selected_text_box_for_edit().ok()?;
+        if capture.owner != owner || capture.paragraph != 0 {
+            return None;
+        }
+        let byte = super::text_box_caret_byte(&capture.original, acp)?;
+        let paragraph = CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph: 0 });
+        let (_, control) = self.editor.hidden_comments_in(self.version, &paragraph).ok()?.into_iter().rev().find(|(at, _)| *at == byte)?;
+        Some(jueony_editor_native::HiddenCommentAddress { paragraph, control, byte })
+    }
+
     /// The 숨은 설명 at the end of the chosen merged cell, which Backspace meets as it meets a 글자
     /// 겹치기 there (Hangul 2024 asks before Backspace right after a comment, 12-17).
     pub(crate) fn merged_cell_hidden_comment(&self) -> Option<jueony_editor_native::HiddenCommentAddress> {

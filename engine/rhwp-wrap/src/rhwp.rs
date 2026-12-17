@@ -146,9 +146,10 @@ mod cell_notes;
 mod char_overlap;
 mod char_overlap_story;
 
-/// A paragraph whose only controls are 글자 겹치기: the caret and typing work around them.
+/// A paragraph whose only controls are 글자 겹치기 and 숨은 설명: the caret and typing work
+/// around them.
 pub(crate) fn paragraph_holds_only_overlaps(paragraph: &Paragraph) -> bool {
-    char_overlap_story::overlap_only(paragraph)
+    char_overlap_story::marks_only(paragraph)
 }
 pub(crate) mod cross_reference;
 mod note_shape;
@@ -345,8 +346,20 @@ impl EngineDocument {
         }
         let original = resolved.paragraph.text.as_str();
         let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
-        // An edit over a 덧말 itself is refused, as in the body; next to it, it is not.
         let (first, last) = (before.chars().count(), before.chars().count() + selected.chars().count());
+        // A block holding 각주/미주 marks takes them away with its text, without asking (Hangul
+        // 2024, 12-18: Delete, BackSpace or typing over such a block in a cell).
+        let held_notes = cell_notes::marks_in_block(resolved.paragraph, first, last);
+        if !held_notes.is_empty() {
+            let cell_index = resolved.index;
+            let TableAddress { anchor, control } = target.table;
+            for index in held_notes.into_iter().rev() {
+                core.delete_note_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, target.paragraph, index)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            return Self::replace_cell_text_beside(core, range, replacement, after_rubies);
+        }
+        // An edit over a 덧말 itself is refused, as in the body; next to it, it is not.
         if resolved.paragraph.control_text_positions().iter().any(|&slot| first < slot && slot < last) {
             return Err(EditDocumentError::UnsupportedContent);
         }
@@ -417,7 +430,7 @@ impl EngineDocument {
             }
             if held_comments > 0 {
                 story_hidden_comment::hold_cell_comments(
-                    core, (anchor.section, anchor.paragraph, control, cell_index, target.paragraph), start, held_comments, target,
+                    core, (anchor.section, anchor.paragraph, control, cell_index, target.paragraph), start, held_comments, crate::StoryParagraph::Cell(target),
                 )?;
             }
             if !moved.is_empty() {
@@ -2877,13 +2890,31 @@ fn collect_preview(
                 }
             }
         }
+        RenderNodeType::TableCell(_) => {
+            // The boxes of bordered paragraphs in a cell (the engine puts them straight in the
+            // cell), cut at the cell's edges as Hangul 2024 cuts them (12-18, MS 워드 호환).
+            if include_content {
+                let cell = page_rect(node.bbox);
+                for child in &node.children {
+                    let RenderNodeType::Rectangle(rectangle) = &child.node_type else { continue };
+                    if !child.visible || child.editor_only || child.layer.is_some()
+                        || rectangle.style.stroke_width <= 0.0 || rectangle.corner_radius != 0.0
+                    {
+                        continue;
+                    }
+                    if let (Some(color), Some(bounds)) = (rectangle.style.stroke_color, intersect_rects(cell, page_rect(child.bbox))) {
+                        page.paragraph_borders.push((bounds, page_background::rgb(color), rectangle.style.stroke_width));
+                    }
+                }
+            }
+            hit_clip = None;
+        }
         RenderNodeType::MasterPage
         | RenderNodeType::Header
         | RenderNodeType::Footer
         | RenderNodeType::FootnoteArea
         | RenderNodeType::TextBox
-        | RenderNodeType::Group(_)
-        | RenderNodeType::TableCell(_) => hit_clip = None,
+        | RenderNodeType::Group(_) => hit_clip = None,
         _ => {}
     }
     // A line holding an inline OLE object is moved down to the object's foot, but the engine

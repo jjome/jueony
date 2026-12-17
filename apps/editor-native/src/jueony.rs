@@ -2679,6 +2679,19 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.delete_cell_note(version, at)
     }
 
+    /// The first paragraph's text of the 각주/미주 whose mark stands at a table cell caret.
+    pub fn cell_note_text(&self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<String, DocumentError> {
+        self.host.cell_note_text(version, at)
+    }
+
+    /// Replaces `bytes` of the text of the 각주/미주 at a table cell caret, as one undo step
+    /// (Hangul 2024 takes the caret into a note put in a cell to type it, 12-17/12-18).
+    pub fn replace_cell_note_text(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_cell_note_text(version, at, bytes, replacement)
+    }
+
     /// The 각주/미주 marks of a table cell paragraph: the caret byte in front of each and its kind.
     pub fn cell_notes(&self, version: DocumentVersion, paragraph: crate::CellParagraph) -> Result<Vec<(usize, BodyNoteKind)>, DocumentError> {
         self.host.cell_notes(version, paragraph)
@@ -3098,6 +3111,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &mut self, version: DocumentVersion, holder: crate::CellParagraph, control: usize, row: u16,
     ) -> Result<(DocumentVersion, crate::CellParagraph), DocumentError> {
         self.host.split_nested_table_at_row(version, holder, control, row)
+    }
+
+    /// 표 나누기 of the table that is control `control` of the cell paragraph `holder`, any number
+    /// of tables deep, as one history entry. Returns the new version and the cell paragraph whose
+    /// only control is the new table.
+    pub fn split_table_in_nested_cell(
+        &mut self, version: DocumentVersion, holder: &crate::NestedCellAddress, control: usize, row: u16,
+    ) -> Result<(DocumentVersion, crate::NestedCellAddress), DocumentError> {
+        self.host.split_table_in_nested_cell(version, holder, control, row)
     }
 
     pub fn insert_table_row(

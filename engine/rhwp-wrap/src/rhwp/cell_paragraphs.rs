@@ -187,7 +187,43 @@ impl EngineDocument {
         if start.paragraph == end.paragraph {
             return self.replace_cell_text(CellTextRange { paragraph: start.paragraph, bytes: start.byte..end.byte }, replacement);
         }
-        let PlainCell { index: cell_index, texts, rubies, marks, fields } = plain_cell(&self.core, end.paragraph)?;
+        self.atomic_edit(|core| Self::replace_cell_span_in(core, start, end, replacement))
+    }
+
+    /// [`Self::replace_cell_span`] across paragraphs, inside an edit. 각주/미주 marks the block
+    /// holds go with it, without asking (Hangul 2024, 12-18: a block from a cell's start to the end
+    /// of its second paragraph, a footnote mark in the first, deleted the note with the text); a
+    /// mark ending the first paragraph stays when the block starts after it, as BackSpace at the
+    /// next paragraph's start joins them with the mark kept.
+    fn replace_cell_span_in(
+        core: &mut DocumentCore, start: CellTextPosition, end: CellTextPosition, replacement: &str,
+    ) -> Result<AppliedCellEdit, EditDocumentError> {
+        let PlainCell { index: cell_index, texts, rubies, marks, fields } = plain_cell(core, end.paragraph)?;
+        {
+            let (first, last) = (start.paragraph.paragraph, end.paragraph.paragraph);
+            let offset = texts[first].get(..start.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+            let first_length = texts[first].chars().count();
+            let end_scalar = texts[last].get(..end.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+            let taken = |paragraph: usize, scalar: usize| {
+                (paragraph > first || scalar > offset || (scalar == offset && offset < first_length))
+                    && (paragraph < last || scalar < end_scalar)
+            };
+            let TableAddress { anchor, control } = start.paragraph.table;
+            let mut removed = false;
+            for paragraph in (first..=last).rev() {
+                let (_, source) = super::cell_notes::cell_paragraph(core, CellParagraph { paragraph, ..start.paragraph })?;
+                let held: Vec<usize> = super::cell_notes::note_controls(source).into_iter()
+                    .filter(|&(scalar, _)| taken(paragraph, scalar)).map(|(_, index)| index).collect();
+                for index in held.into_iter().rev() {
+                    core.delete_note_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, paragraph, index)
+                        .map_err(|_| EditDocumentError::EditFailed)?;
+                    removed = true;
+                }
+            }
+            if removed {
+                return Self::replace_cell_span_in(core, start, end, replacement);
+            }
+        }
         let (first, last) = (start.paragraph.paragraph, end.paragraph.paragraph);
         let first_text = &texts[first];
         let last_text = &texts[last];
@@ -238,7 +274,7 @@ impl EngineDocument {
             core.delete_text_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, paragraph, from, count)
                 .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
         };
-        self.atomic_edit(|core| {
+        {
             // The 덧말 come out first and go back into the joined paragraph at the end.
             for (paragraph, list) in rubies.iter().enumerate().take(last + 1).skip(first) {
                 for (_, index, _) in list.iter().rev() {
@@ -282,7 +318,7 @@ impl EngineDocument {
                 changed: true,
                 caret: CellTextPosition { paragraph: start.paragraph, byte: start.byte + replacement.len() },
             })
-        })
+        }
     }
 }
 

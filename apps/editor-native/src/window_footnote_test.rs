@@ -207,7 +207,10 @@ fn native_add_footnote_rejects_cell_and_object_owners_in_both_formats() {
                         assert!(preview.selected_text_box_for_edit().is_ok());
                     }
                 }
+                // A footnote put in the cell opens its box, as Hangul takes the caret into it (12-18).
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x3a5, 40, Some(cancel_owned_modal)) }, 0);
                 command(MenuCommand::AddFootnote);
+                unsafe { let _ = KillTimer(Some(hwnd), 0x3a5); }
                 {
                     let preview = state.preview.borrow();
                     if is_cell {
@@ -227,6 +230,16 @@ fn native_add_footnote_rejects_cell_and_object_owners_in_both_formats() {
             }
         }
     });
+}
+
+/// Cancels the modal box `owner` opened (the note box a cell footnote opens).
+unsafe extern "system" fn cancel_owned_modal(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+    if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
+        return;
+    }
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
 }
 
 #[test]

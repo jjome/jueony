@@ -284,8 +284,11 @@ impl Preview {
     /// Whether a 덧말 stands at the start of `paragraph`. A join leaves the caret on the front
     /// side of a 덧말 it brought along and behind one that ended the paragraph before, as Hangul
     /// leaves it (12-17).
+    /// A 각주/미주 mark there counts too: Hangul 2024 (12-18) left the caret in front of a mark that
+    /// started the joined paragraph and after one that ended the paragraph before.
     fn ruby_at_paragraph_start(&self, paragraph: CellParagraph) -> bool {
         self.editor.cell_rubies(self.version, paragraph).is_ok_and(|rubies| rubies.iter().any(|(at, _)| at.byte == 0))
+            || self.editor.cell_notes(self.version, paragraph).is_ok_and(|notes| notes.iter().any(|(byte, _)| *byte == 0))
     }
 
     /// Delete at a cell paragraph's end joins the next one to it; false at the last.

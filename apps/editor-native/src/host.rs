@@ -2393,6 +2393,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.delete_cell_note(document, version, at)
     }
 
+    pub(crate) fn cell_note_text(&self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<String, DocumentError> {
+        self.editing.cell_note_text(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn replace_cell_note_text(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_note_text(document, version, at, bytes, replacement)
+    }
+
     pub(crate) fn cell_notes(&self, version: DocumentVersion, paragraph: crate::CellParagraph) -> Result<Vec<(usize, BodyNoteKind)>, DocumentError> {
         Ok(self.editing.cell_notes(self.current_document(version)?, paragraph))
     }
@@ -2842,6 +2853,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<(DocumentVersion, crate::CellParagraph), DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.split_nested_table_at_row(doc, version, holder, control, row)
+    }
+
+    pub(crate) fn split_table_in_nested_cell(
+        &mut self, version: DocumentVersion, holder: &crate::NestedCellAddress, control: usize, row: u16,
+    ) -> Result<(DocumentVersion, crate::NestedCellAddress), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.split_table_in_nested_cell(doc, version, holder, control, row)
     }
 
     pub(crate) fn insert_table_row(

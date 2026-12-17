@@ -12,9 +12,48 @@ impl WindowState {
                 let _ = unsafe { SetFocus(Some(hwnd)) };
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
+                // Hangul 2024 takes the caret into a note it puts in a table cell to type it
+                // (12-17/12-18); Jueony opens the new note's box there.
+                let captured = self.preview.borrow().cell_note_for_edit();
+                if let Some(captured) = captured {
+                    self.edit_cell_note(hwnd, captured);
+                }
             }
             Err(_) => self.set_notice(hwnd, format!("현재 본문 위치에 {name}를 넣을 수 없습니다. 본문 캐럿 위치와 문단 스타일을 확인하세요.")),
         }
+    }
+
+    /// The box of the 각주/미주 at the cell caret: its first paragraph is edited there and 확인
+    /// writes it as one undo step; the caret then stands right after the mark, as after Hangul's
+    /// `CloseEx`.
+    pub(super) fn edit_cell_note(
+        &self, hwnd: HWND,
+        (version, kind, at, original): (jueony_editor_native::DocumentVersion, BodyNoteKind, jueony_editor_native::CellTextPosition, String),
+    ) {
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let tab = self.active_document_tab();
+        let edited = crate::story_dialog::edit_tracked_note_line(
+            hwnd, &format!("표 칸 {name} 첫 문단 편집"), &format!("캐럿 위치의 표 칸 {name}에 적용"), &original, None,
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let edited = match edited {
+            Ok((edited, _)) => edited,
+            Err(_) => return self.set_notice(hwnd, format!("표 칸 {name} 편집 창을 열 수 없습니다.")),
+        };
+        if self.active_document_tab() != tab {
+            return self.set_notice(hwnd, format!("표 칸 {name}를 열었을 때의 문서 탭이 변경되었습니다."));
+        }
+        let result = match edited {
+            Some(edited) if self.active_document_allows_cell_edit() => self.preview.borrow_mut().apply_cell_note_text(version, at, &original, &edited),
+            Some(_) => return self.set_notice(hwnd, format!("보호된 문서에서는 표 칸 {name}를 편집할 수 없습니다.")),
+            None => Ok(false),
+        };
+        if result.is_err() {
+            self.set_notice(hwnd, format!("현재 표 칸 {name}에 변경을 적용할 수 없습니다."));
+        }
+        self.preview.borrow_mut().leave_cell_note();
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.refresh_file_view(hwnd);
     }
 
     /// 각주/미주 모양: Hangul 2024's 주석 모양 dialog on the caret section's shapes; 설정 applies
@@ -196,7 +235,7 @@ impl WindowState {
     /// (￼ for 글자 겹치기, ⓘ for 숨은 설명). Text typed around the marks goes in around them, a mark
     /// taken out takes its control away, and the box's 글자 겹치기 and 숨은 설명 items work on it as
     /// in a 머리말 holding them. A note of several paragraphs holding them opens a box of a line a
-    /// paragraph, whose paragraphs stay as many as they are (12-18). `caret` (a byte of the box's
+    /// paragraph, where Enter splits a paragraph and a line break taken out joins two (12-18). `caret` (a byte of the box's
     /// text) is where the caret starts, as after a 숨은 설명's screen closes.
     pub(super) fn edit_marked_body_note(
         &self, hwnd: HWND, kind: BodyNoteKind,
@@ -208,7 +247,7 @@ impl WindowState {
         let lines = original.contains('\n');
         let (edited, overlap) = crate::edit_box_conversion::with_overlap_entry(|| if lines {
             crate::story_dialog::edit_story_lines(
-                hwnd, &format!("{name} 편집"), "문단마다 한 줄입니다. 문단 수는 바꿀 수 없습니다.", &original, caret,
+                hwnd, &format!("{name} 편집"), "문단마다 한 줄입니다. Enter로 문단을 나눕니다.", &original, caret,
             ).map(|edited| (edited, None))
         } else {
             crate::story_dialog::edit_tracked_note_line(
@@ -236,7 +275,7 @@ impl WindowState {
                 }
                 Ok(false) => {}
                 Err(_) => {
-                    let lines = if lines { " 문단 수는 바꿀 수 없습니다." } else { "" };
+                    let lines = if lines { " 문단을 나누거나 이으면서 표시를 지울 수는 없습니다." } else { "" };
                     return self.set_notice(hwnd, format!(
                         "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, {name} 번호 앞에는 글을 넣을 수 없습니다.{lines}"
                     ));

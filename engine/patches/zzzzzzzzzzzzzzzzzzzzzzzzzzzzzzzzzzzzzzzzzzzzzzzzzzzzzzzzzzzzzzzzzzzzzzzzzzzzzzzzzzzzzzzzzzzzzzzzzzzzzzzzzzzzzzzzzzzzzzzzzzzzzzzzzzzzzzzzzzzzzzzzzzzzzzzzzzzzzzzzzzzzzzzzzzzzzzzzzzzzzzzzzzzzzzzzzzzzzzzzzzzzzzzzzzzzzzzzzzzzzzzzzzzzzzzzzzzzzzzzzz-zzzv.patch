@@ -1,0 +1,107 @@
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -564,6 +564,51 @@ impl DocumentCore {
+         self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)
+     }
+ 
++    /// [jueony -zzzv] 본문 표 칸 문단의 각주/미주 `control_idx` 의 내용 문단 `note_para` 에서
++    /// `offset` 부터 `count` 글자를 `text` 로 바꾼다. 한/글 2024 는 표 칸에 주석을 넣으면 캐럿을
++    /// 그 주석 안에 두어 바로 내용을 치게 한다(12-17·12-18 실측). 내용 문단을 각주 영역 폭으로
++    /// 다시 짜고 칸 문단과 쪽을 다시 짠다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn replace_text_in_cell_note_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++        control_idx: usize,
++        note_para: usize,
++        offset: usize,
++        count: usize,
++        text: &str,
++    ) -> Result<(), HwpError> {
++        let invalid = || HwpError::RenderError("표 칸 주석의 글 범위를 확인하세요".to_string());
++        if text.chars().any(|ch| ch.is_control()) {
++            return Err(invalid());
++        }
++        let (host, paragraph) = self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
++        if !matches!(host, Host::Cell) {
++            return Err(missing("표 칸"));
++        }
++        let paragraphs = match paragraph.controls.get_mut(control_idx) {
++            Some(Control::Footnote(note)) => &mut note.paragraphs,
++            Some(Control::Endnote(note)) => &mut note.paragraphs,
++            _ => return Err(HwpError::RenderError("각주/미주 컨트롤이 아님".to_string())),
++        };
++        let target = paragraphs.get_mut(note_para).ok_or_else(invalid)?;
++        if offset.checked_add(count).is_none_or(|end| end > target.text.chars().count()) {
++            return Err(invalid());
++        }
++        if count > 0 && target.delete_text_at(offset, count) != count {
++            return Err(invalid());
++        }
++        if !text.is_empty() {
++            target.insert_text_at(offset, text);
++        }
++        self.reflow_cell_note_paragraphs(section, parent, control, cell, para, control_idx);
++        self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)
++    }
++
+     /// 표 칸 문단의 주석 `control_idx` 의 내용 문단을 각주 영역 폭(쪽 글 폭에서 문단 여백을 뺀
+     /// 폭)으로 다시 짠다 (`reflow_footnote_paragraph` 의 표 칸 꼴).
+     #[allow(clippy::too_many_arguments)]
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -7922,6 +7922,48 @@ impl LayoutEngine {
+             }
+             counts
+         };
++        // [jueony -zzzv] 글이 없는 줄(빈 표 칸 문단)의 각주/미주 표시: run 이 없어 아래 run
++        // 방출이 표시를 넣지 못하므로 줄 처음에 위첨자 표시를 그린다. 한/글 2024 는 빈 칸에
++        // 넣은 각주의 표시를 칸 처음에 그리고 그 앞뒤에 캐럿을 둔다(12-18 실측).
++        if comp_line.runs.is_empty() {
++            for (fni, &(fpos, fnum, ctrl_idx)) in fn_positions.iter().enumerate() {
++                if fn_marker_inserted[fni] || fpos != comp_line.char_start
++                    || is_leading_endnote_marker_rendered_as_prefix(para, ctrl_idx, line_idx, start_line, fpos, comp_line.char_start)
++                {
++                    continue;
++                }
++                fn_marker_inserted[fni] = true;
++                let style_id = para
++                    .and_then(|p| p.char_shapes.first())
++                    .map(|shape| shape.char_shape_id as u32)
++                    .unwrap_or(0);
++                let base_ts = resolved_to_text_style(styles, style_id, 0);
++                let fn_text = note_marker_text_from_control(para.and_then(|p| p.controls.get(ctrl_idx)), fnum);
++                let sup_ts = TextStyle {
++                    font_size: (base_ts.font_size * 0.55).max(7.0),
++                    font_family: base_ts.font_family.clone(),
++                    color: base_ts.color,
++                    ..Default::default()
++                };
++                let sup_w = estimate_text_width(&fn_text, &sup_ts);
++                let fid = tree.next_id();
++                line_node.children.push(RenderNode::new(
++                    fid,
++                    RenderNodeType::FootnoteMarker(FootnoteMarkerNode {
++                        number: fnum,
++                        text: fn_text,
++                        base_font_size: base_ts.font_size,
++                        font_family: base_ts.font_family.clone(),
++                        color: base_ts.color,
++                        section_index,
++                        para_index,
++                        control_index: ctrl_idx,
++                    }),
++                    BoundingBox::new(x, y, sup_w, line_height),
++                ));
++                x += sup_w;
++            }
++        }
+         for (run_idx, run) in comp_line.runs.iter().enumerate() {
+             // 조판부호: 이 run 시작 위치 이전의 도형 마커를 먼저 삽입
+             for (smi, (spos, stext)) in shape_markers.iter().enumerate() {

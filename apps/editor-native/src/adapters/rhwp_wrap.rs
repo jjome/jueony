@@ -1988,6 +1988,16 @@ impl DocumentEngine for RhwpWrap {
         document.split_nested_table_at_row(address, row).map(|address| app_cell(address.parent)).map_err(edit_error)
     }
 
+    fn split_table_in_nested_cell(
+        &self, document: &mut Document, holder: &crate::NestedCellAddress, control: usize, row: u16,
+    ) -> Result<crate::NestedCellAddress, DocumentError> {
+        let rear = document.split_table_in_nested_cell(&engine_nested_cell(holder), control, row).map_err(edit_error)?;
+        let path = rear.path.iter().map(|step| crate::CellPathStep {
+            control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+        }).collect();
+        Ok(crate::NestedCellAddress { anchor: app_paragraph(rear.anchor), path })
+    }
+
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
         table_row_dimensions(document.insert_table_row(engine_table(table), row))
     }
@@ -4395,6 +4405,18 @@ impl DocumentEngine for RhwpWrap {
     fn delete_cell_note(&self, document: &mut Document, at: crate::CellTextPosition) -> Result<(), DocumentError> {
         let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
         document.delete_cell_note(at).map_err(edit_error)
+    }
+
+    fn cell_note_text(&self, document: &Document, at: crate::CellTextPosition) -> Result<String, DocumentError> {
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.cell_note_text(at).map_err(edit_error)
+    }
+
+    fn replace_cell_note_text(
+        &self, document: &mut Document, at: crate::CellTextPosition, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<(), DocumentError> {
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.replace_cell_note_text(at, bytes, replacement).map_err(edit_error)
     }
 
     fn adjacent_body_note(&self, document: &Document, from: BodyNoteAddress, forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {

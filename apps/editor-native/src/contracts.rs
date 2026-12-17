@@ -254,6 +254,19 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The first paragraph's text of the 각주/미주 whose mark stands at a table cell caret.
+    fn cell_note_text(&self, _document: &Self::Document, _at: CellTextPosition) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Replaces `bytes` of the first paragraph's text of the 각주/미주 whose mark stands at a table
+    /// cell caret (Hangul 2024 takes the caret into a note put in a cell, 12-17/12-18).
+    fn replace_cell_note_text(
+        &self, _document: &mut Self::Document, _at: CellTextPosition, _bytes: std::ops::Range<usize>, _replacement: &str,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn adjacent_body_note(&self, _document: &Self::Document, _from: BodyNoteAddress, _forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -2019,6 +2032,14 @@ pub(crate) trait DocumentEngine {
     fn split_nested_table_at_row(
         &self, _: &mut Self::Document, _: crate::CellParagraph, _: usize, _: u16,
     ) -> Result<crate::CellParagraph, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 표 나누기 of the table that is control `control` of the cell paragraph `holder`, any number
+    /// of tables deep: returns the cell paragraph whose only control is the new table.
+    fn split_table_in_nested_cell(
+        &self, _: &mut Self::Document, _: &crate::NestedCellAddress, _: usize, _: u16,
+    ) -> Result<crate::NestedCellAddress, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

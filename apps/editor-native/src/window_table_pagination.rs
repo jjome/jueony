@@ -158,7 +158,8 @@ mod tests {
                 }
                 assert_stored_cell_content(&editor, reopened, table);
                 let encoded = editor.encode_document(reopened, format).unwrap();
-                assert!(editor.split_table_at_row(reopened, table, 2).is_err());
+                // Hangul 2024 splits tables with title rows (12-17); it refuses only the first row.
+                assert!(editor.split_table_at_row(reopened, table, 0).is_err());
                 assert!(editor.edit_table_span(reopened, table, jueony_editor_native::TableSpanEdit::Merge {
                     start: (0, 0), end: (0, 1),
                 }).is_err());

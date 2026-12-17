@@ -100,7 +100,7 @@ fn place_in_cell(paragraphs: &mut [Paragraph], host: usize, touched: &[usize], t
 /// Hangul stores a table's height as its rows need it: each row as tall as its tallest cell's
 /// lines plus the cell's inner margins (at least the cell's own height). A cell holding a new
 /// table needs more, so the table grows to it. Tables with cells spanning rows keep their height.
-fn grow_to_content(table: &mut Table) {
+pub(super) fn grow_to_content(table: &mut Table) {
     if table.cells.iter().any(|cell| cell.row_span != 1) {
         return;
     }

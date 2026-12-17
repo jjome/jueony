@@ -71,6 +71,8 @@ pub(crate) enum ManualRowSplitTarget {
         page: u32,
         region: jueony_editor_native::TableCellRegion,
     },
+    /// The caret row of a table in a body table's cell (Hangul 2024 splits those too, 12-17).
+    Nested { version: DocumentVersion, path: CellTablePath, row: u16 },
 }
 
 pub(crate) type PreparedCellAlignment = (crate::document_tabs::DocumentTabId, TableCellTarget, crate::agent_review::agent_cell_alignment::CellAlignmentReview, crate::agent_review::AgentReviewText);
@@ -811,6 +813,9 @@ impl Preview {
         if let Some(target) = self.body_row_split_target() {
             return Some(ManualRowSplitTarget::Ordinary(target));
         }
+        if let Some(target) = self.nested_row_split_target() {
+            return Some(target);
+        }
         let cell = self.selected_merged_cell()?;
         let page = self.page()?;
         let [region] = page.merged_cells.as_slice() else { return None; };
@@ -836,6 +841,20 @@ impl Preview {
         let target = self.single_table_cell_target()?;
         (matches!(self.preferred_format(), DocumentFormat::Hwp | DocumentFormat::Hwpx) && target.cell.row >= 1)
             .then_some(target)
+    }
+
+    /// The caret row of a table directly in a body table's cell, from its second row: Hangul 2024
+    /// splits such a table into the next cell paragraph (12-17). The engine refuses the rest.
+    fn nested_row_split_target(&self) -> Option<ManualRowSplitTarget> {
+        let (path, location) = self.cell_view_location()?;
+        let coordinate = match location {
+            CellViewLocation::Caret { cell, .. } => cell,
+            CellViewLocation::Block { anchor, focus } if anchor == focus => focus,
+            _ => return None,
+        };
+        (path.owners().len() == 1 && coordinate.row >= 1
+            && matches!(self.preferred_format(), DocumentFormat::Hwp | DocumentFormat::Hwpx))
+            .then(|| ManualRowSplitTarget::Nested { version: self.version, path, row: coordinate.row })
     }
 
     fn row_split_target(&self) -> Option<TableCellTarget> {
@@ -887,6 +906,34 @@ impl Preview {
                     (cell.table, cell.row, cell.column) == (table, 0, 0)
                 })) {
                     self.merged_cell = Some((version, CellParagraph { table, row: 0, column: 0, paragraph: 0 }));
+                }
+                self.show_notice("표를 두 개로 나눴습니다.");
+                Ok(())
+            }
+            ManualRowSplitTarget::Nested { version, path, row } => {
+                if version != self.version || self.nested_row_split_target().is_none_or(|current| {
+                    !matches!(current, ManualRowSplitTarget::Nested { path: shown, row: at, .. } if shown == path && at == row)
+                }) {
+                    return Err(DocumentError::StaleVersion);
+                }
+                let [owner] = path.owners() else { return Err(DocumentError::InvalidRange) };
+                let holder = CellParagraph {
+                    table: path.root(), row: owner.cell.row, column: owner.cell.column, paragraph: owner.paragraph as usize,
+                };
+                let (version, rear) = self.editor.split_nested_table_at_row(version, holder, owner.control as usize, row)?;
+                self.cancel_pending_input();
+                self.version = version;
+                // Hangul 2024 leaves the caret in the first cell of the second table (12-17).
+                let owner = jueony_editor_native::view_preferences::NestedTableOwner {
+                    cell: CellCoordinate { row: rear.row, column: rear.column },
+                    paragraph: u32::try_from(rear.paragraph).map_err(|_| DocumentError::InvalidRange)?,
+                    control: 0,
+                };
+                let path = CellTablePath::new(rear.table, &[owner]).map_err(|_| DocumentError::InvalidRange)?;
+                let first = CellViewLocation::Caret { cell: CellCoordinate { row: 0, column: 0 }, paragraph: 0, byte: 0 };
+                if self.set_cell_view(path, first).is_none() {
+                    self.cell_focus = None;
+                    self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: rear.table.anchor, byte: 0 } }));
                 }
                 self.show_notice("표를 두 개로 나눴습니다.");
                 Ok(())

@@ -4539,6 +4539,12 @@ impl Document {
         self.inner.split_table_at_row(table, row)
     }
 
+    /// 표 나누기 of a table in a cell (Hangul 2024, 12-17): the rows from `row` on go to a new table
+    /// in a new cell paragraph right after the table's. Returns where the new table is.
+    pub fn split_nested_table_at_row(&mut self, table: NestedTableAddress, row: u16) -> Result<NestedTableAddress, EditDocumentError> {
+        self.inner.split_nested_table_at_row(table, row)
+    }
+
     /// Insert a blank row at a zero-based position in an ordinary direct table.
     /// The current row count is the append position. Existing content and the
     /// table address are preserved, and rows at or after the position shift down.

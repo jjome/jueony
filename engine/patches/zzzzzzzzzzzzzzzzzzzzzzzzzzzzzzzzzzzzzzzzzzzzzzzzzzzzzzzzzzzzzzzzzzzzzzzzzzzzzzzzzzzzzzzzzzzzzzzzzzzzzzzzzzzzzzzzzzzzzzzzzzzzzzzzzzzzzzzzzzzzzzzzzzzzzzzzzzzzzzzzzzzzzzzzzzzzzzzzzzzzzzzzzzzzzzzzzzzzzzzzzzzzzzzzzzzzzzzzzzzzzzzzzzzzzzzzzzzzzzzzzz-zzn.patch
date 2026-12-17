@@ -1,0 +1,337 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -599,6 +599,8 @@
+                 .unwrap_or(layout.body_area.width);
+ 
+             let mut body_line_seg_changed = false;
++            // 글자처럼 취급한 표 높이로 줄을 키운 경우(아래 vpos 재계산이 필요하다).
++            let mut tac_line_seg_changed = false;
+             // [Issue #1920] vpos 재계산(아래) 시 저장 vpos 의 새 쪽 시작 신호를 보존하기
+             // 위해, 이번 패스에서 LINE_SEG 가 합성(reflow)된 문단 — 저장 vpos 신뢰 불가 —
+             // 을 기록한다.
+@@ -683,6 +685,7 @@
+                                 {
+                                     seg.line_height = max_tac_h;
+                                     body_line_seg_changed = true;
++                                    tac_line_seg_changed = true;
+                                 }
+                             }
+                         }
+@@ -785,6 +788,26 @@
+                 }
+             }
+ 
++            // 한글 2024 대조(12-17): 큰 나누지 않음 표의 앵커에 작은 표를 더한 문서를 한글이 저장하면
++            // 앵커 문단에 줄 배열이 없고 뒤 문단의 줄 위치가 작은 표를 세지 않은 옛 배치의 것으로
++            // 남는다. 한글이 그 문서를 만든 대로 보이는 배치의 줄 위치로 되돌리면 합성한 줄이 저장
++            // 줄이 되어 아래 재계산이 필요 없다.
++            if include_empty && body_line_seg_changed && !tac_line_seg_changed {
++                let body_height_hu = (layout.body_area.height * 7200.0 / dpi).round() as i32;
++                if layout.column_areas.len() <= 1 {
++                    for pi in Self::restore_stale_rows_after_unsplit_anchor(
++                        &mut section.paragraphs,
++                        &reflowed_paras,
++                        body_height_hu,
++                    ) {
++                        reflowed_paras.remove(&pi);
++                    }
++                    if reflowed_paras.is_empty() {
++                        body_line_seg_changed = false;
++                    }
++                }
++            }
++
+             // HWPX: LINE_SEG를 실제로 합성/보정한 경우에만 문단 간 vpos를 재계산한다.
+             //
+             // 명시적인 lineSegArray가 이미 계산 완료 상태인 문서는 source의 vertpos를 보존해야 한다.
+@@ -1246,6 +1269,150 @@
+         Self::needs_line_seg_reflow_in_scope(para, include_empty, false)
+     }
+ 
++    /// [Jueony] 한글 2024 대조(12-17): 본문보다 큰 나누지 않음 표(쪽 영역 안으로 제한 켬)의 빈
++    /// 앵커 문단에 위아래 자리차지 작은 표를 더한 문서를 한글이 저장하면 앵커 문단에 줄 배열이
++    /// 없고, 뒤 문단의 줄 위치는 작은 표를 세지 않은 옛 배치의 것(앞 문단 끝 + 앵커 한 줄)으로
++    /// 남는다. 한글은 그 문서를 만든 대로 보인다: 작은 표가 앵커 자리에 서고 빈 앵커 줄이 그 아래
++    /// (작은 표의 바깥 위·아래 여백 포함), 뒤 글이 그 아래에서 잇는다(작은 표를 큰 표 앞에 둔
++    /// 문서의 저장 줄 위치와 같다). 합성한 앵커 줄(`reflowed`)을 그 자리의 저장 줄로 바꾸고, 뒤
++    /// 문단의 줄 위치를 저장 되감김(쪽 맨 위)이 올 때까지 작은 표 높이만큼 내린다. 바꾼 앵커
++    /// 문단의 번호를 돌려준다.
++    fn restore_stale_rows_after_unsplit_anchor(
++        paragraphs: &mut [Paragraph],
++        reflowed: &std::collections::HashSet<usize>,
++        body_height_hu: i32,
++    ) -> Vec<usize> {
++        use crate::renderer::float_placement::{is_para_topbottom_float, unsplit_para_table_shape};
++        let synthetic = |seg: &LineSeg| seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0;
++        let advance = |seg: &LineSeg| {
++            seg.vertical_pos
++                .saturating_add(seg.line_height.max(seg.text_height))
++                .saturating_add(seg.line_spacing)
++        };
++        // 표 높이: 한글이 앵커에 막 더한 작은 표는 저장 크기가 0이고 칸 높이가 안 여백뿐이므로
++        // 행마다 칸의 글줄 높이와 안 여백으로 잰다.
++        let table_height = |table: &crate::model::table::Table| -> i32 {
++            let mut rows = vec![0i32; table.row_count as usize];
++            for cell in table.cells.iter().filter(|cell| cell.row_span == 1) {
++                let padding = cell.effective_padding(&table.padding);
++                let content = cell
++                    .paragraphs
++                    .iter()
++                    .flat_map(|para| para.line_segs.iter())
++                    .map(|seg| seg.vertical_pos.saturating_add(seg.line_height))
++                    .max()
++                    .unwrap_or(0)
++                    .saturating_add(i32::from(padding.top.max(0)))
++                    .saturating_add(i32::from(padding.bottom.max(0)));
++                if let Some(row) = rows.get_mut(cell.row as usize) {
++                    *row = (*row).max(cell.height as i32).max(content);
++                }
++            }
++            (table.common.height as i32).max(rows.iter().fold(0i32, |sum, row| sum.saturating_add(*row)))
++        };
++        let mut restored = Vec::new();
++        for pi in 1..paragraphs.len().saturating_sub(1) {
++            if !reflowed.contains(&pi) {
++                continue;
++            }
++            let para = &paragraphs[pi];
++            if !para.text.is_empty() || para.line_segs.len() != 1 || !synthetic(&para.line_segs[0])
++            {
++                continue;
++            }
++            let mut big = 0;
++            let mut companions: i32 = 0;
++            let mut shape_ok = true;
++            for control in &para.controls {
++                match control {
++                    Control::SectionDef(_) | Control::ColumnDef(_) => {}
++                    Control::Table(table) if unsplit_para_table_shape(table) => {
++                        let total = table_height(table)
++                            .saturating_add(i32::from(table.outer_margin_top))
++                            .saturating_add(i32::from(table.outer_margin_bottom));
++                        if table_height(table) > body_height_hu {
++                            if !table.common.flow_with_text {
++                                shape_ok = false;
++                            }
++                            big += 1;
++                        } else if total < body_height_hu {
++                            companions = companions.saturating_add(total);
++                        } else {
++                            shape_ok = false;
++                        }
++                    }
++                    Control::Table(table)
++                        if is_para_topbottom_float(&table.common)
++                            && table.common.vert_align == crate::model::shape::VertAlign::Top
++                            && table.common.vertical_offset == 0
++                            && table.page_break != crate::model::table::TablePageBreak::None =>
++                    {
++                        let total = table_height(table)
++                            .saturating_add(i32::from(table.outer_margin_top))
++                            .saturating_add(i32::from(table.outer_margin_bottom));
++                        if total >= body_height_hu {
++                            shape_ok = false;
++                        }
++                        companions = companions.saturating_add(total);
++                    }
++                    _ => shape_ok = false,
++                }
++            }
++            if !shape_ok || big != 1 || companions <= 0 {
++                continue;
++            }
++            let Some(previous_end) = paragraphs[pi - 1]
++                .line_segs
++                .last()
++                .filter(|seg| !synthetic(seg))
++                .map(advance)
++            else {
++                continue;
++            };
++            let host = para.line_segs[0].clone();
++            let host_advance = host.line_height.max(host.text_height).saturating_add(host.line_spacing);
++            // 옛 배치: 뒤 문단이 앞 문단 끝에서 앵커 한 줄 아래에 있다.
++            let Some(next_first) = paragraphs[pi + 1].line_segs.first().filter(|seg| !synthetic(seg))
++            else {
++                continue;
++            };
++            if next_first.vertical_pos != previous_end.saturating_add(host_advance)
++                || previous_end.saturating_add(companions).saturating_add(host_advance) > body_height_hu
++            {
++                continue;
++            }
++            // 뒤 문단은 글만 있는 저장 줄일 때만 다시 쌓는다(쪽 되감김도 옛 배치의 것이다).
++            let plain_tail = paragraphs[pi + 1..].iter().all(|next| {
++                next.controls.is_empty()
++                    && !next.line_segs.is_empty()
++                    && !next.line_segs.iter().any(synthetic)
++                    && next.column_type == crate::model::paragraph::ColumnBreakType::None
++            });
++            if !plain_tail {
++                continue;
++            }
++            let mut host = host;
++            host.vertical_pos = previous_end.saturating_add(companions);
++            host.tag &= !LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++            paragraphs[pi].line_segs = vec![host];
++            // 한글처럼 줄을 앵커 줄 아래에 차례로 쌓고, 본문 아래로 넘는 줄은 다음 쪽 맨 위(0)에서
++            // 다시 시작한다(줄 아래 간격은 본문 안에 들지 않아도 된다).
++            let mut running = previous_end.saturating_add(companions).saturating_add(host_advance);
++            for next in &mut paragraphs[pi + 1..] {
++                for seg in &mut next.line_segs {
++                    if running.saturating_add(seg.line_height) > body_height_hu {
++                        running = 0;
++                    }
++                    seg.vertical_pos = running;
++                    running = advance(seg);
++                }
++                next.source_line_seg_vertical_pos = None;
++            }
++            restored.push(pi);
++        }
++        restored
++    }
++
+     /// [#4898] `section_has_sized_lineseg` 는 **이 구역의 lineseg 가 배치 권위를 갖는가**다.
+     ///
+     /// 높이 0 짜리 단일 lineseg 는 보통 "아직 계산 안 됨"이지만, 한컴은 숨긴 블록
+diff --git a/src/renderer/typeset/controls/flow_table.rs b/src/renderer/typeset/controls/flow_table.rs
+--- a/src/renderer/typeset/controls/flow_table.rs
++++ b/src/renderer/typeset/controls/flow_table.rs
+@@ -276,14 +276,13 @@
+         let pages_before_block_table = st.flow_table_page_count();
+         // 한글 2024 대조(12-17): 다단에서 제한을 끈 나눔 표는 첫 조각만 앵커 단에 서고 둘째
+         // 조각부터는 앵커 다음 쪽부터 쪽마다 마지막 단 맨 위에 선다(`begin_flow_off_split_divert`).
+-        // 빈 앵커에 표 하나만 있는 형상만 쟀다.
++        // 앵커에 표 하나만 있는 형상(빈 앵커, 글이 있는 앵커)만 쟀다.
+         let flow_off_split_in_columns = st.col_count > 1
+             && !st.in_parallel_columns()
+             && !table.common.flow_with_text
+             && !table.common.treat_as_char
+             && table.page_break != crate::model::table::TablePageBreak::None
+             && crate::renderer::float_placement::padding_stub_split_frame(table)
+-            && !super::super::para_has_visible_text(para)
+             && para.controls.iter().enumerate().all(|(index, control)| {
+                 index == ctrl_idx
+                     || matches!(
+@@ -316,6 +315,46 @@
+         );
+         if flow_off_split_in_columns {
+             st.end_flow_off_split_divert();
++            // 한글 2024 대조(12-17): 앵커에 글이 있으면 조각은 글 없는 앵커와 같이 서고, 앵커의
++            // 글 줄이 첫 조각 뒤 단(마지막 단이면 다음 쪽 첫 단) 맨 위에 가서 뒤 글이 그 아래에서
++            // 잇는다. 한글이 저장한 뒤 문단의 줄 위치는 그 글 줄을 세지 않는다(한 줄 늦은
++            // 저장 되감김은 `anchor_table_host_text_frame`으로 건너뛴다).
++            let host_lines = fmt.line_heights.len();
++            let already_emitted = st.pre_emitted_host_paras.contains(&para_idx)
++                || st.current_items.iter().any(|item| {
++                    matches!(item, super::super::PageItem::FullParagraph { para_index }
++                        | super::super::PageItem::PartialParagraph { para_index, .. } if *para_index == para_idx)
++                });
++            if super::super::para_has_visible_text(para) && host_lines > 0 && !already_emitted {
++                let host_h = fmt.line_advances_sum(0..host_lines);
++                st.open_last_column_piece_outer_top(
++                    (para_idx, ctrl_idx),
++                    hwpunit_to_px(i32::from(table.outer_margin_top), engine.dpi),
++                );
++                // 한글이 HWPX에 쓴 뒤 문단의 줄 위치는 글 줄을 세지 않는다(앵커에 줄 배열 없음).
++                // HWP에는 글 줄을 센 줄 위치를 쓰지만 본문 아래로 넘는 줄("after 40")까지 그 단에
++                // 두고 한 줄 늦게 되감는다. 어느 쪽이든 단 채움은 모자란 높이를 더해 저장 줄
++                // 위치로 재고(`stale_column_ladder_shift`), 한 줄 늦은 되감김은 건너뛴다.
++                let anchor_line = para
++                    .line_segs
++                    .first()
++                    .filter(|seg| !super::super::is_synthetic_line_seg(seg));
++                let next_first = paragraphs_all
++                    .get(para_idx + 1)
++                    .and_then(|next| next.line_segs.first())
++                    .filter(|seg| !super::super::is_synthetic_line_seg(seg));
++                let ladder_counts_text = matches!((anchor_line, next_first),
++                    (Some(anchor), Some(next)) if next.vertical_pos > anchor.vertical_pos);
++                st.note_anchor_table_host_text_frame(para_idx);
++                st.note_stale_column_ladder_shift(Some(if ladder_counts_text { 0.0 } else { host_h }));
++                st.append_item(super::super::PageItem::PartialParagraph {
++                    para_index: para_idx,
++                    start_line: 0,
++                    end_line: host_lines,
++                });
++                st.advance_flow_by(host_h);
++                st.mark_pre_emitted_host(para_idx);
++            }
+         }
+         let deferred_query =
+             super::deferred::CoanchoredTableQuery::new(para, fmt, engine.tac_flow_query());
+diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
+--- a/src/renderer/typeset/state/commands.rs
++++ b/src/renderer/typeset/state/commands.rs
+@@ -163,6 +163,42 @@
+         self.data.current_start_height = 0.0;
+         self.place_last_column_table_piece();
+     }
++    /// 앵커에 글이 있는 다단의 제한 끈 나눔 표(한글 2024 대조 12-17): 마지막 단 맨 위에 설
++    /// 조각도 글 없는 앵커처럼 바깥 위 여백(`top`, px) 아래에 선다. 기다리는 조각의 배치 원점을
++    /// 그 여백 아래로 두고 단 흐름에 여백을 더한다.
++    pub(in crate::renderer::typeset) fn open_last_column_piece_outer_top(
++        &mut self,
++        key: (usize, usize),
++        top: f64,
++    ) {
++        for piece in self.data.pending_last_column_table_pieces.iter_mut() {
++            let PageItem::PartialTable { para_index, control_index, .. } = &piece.item else {
++                continue;
++            };
++            if (*para_index, *control_index) != key {
++                continue;
++            }
++            match piece.placement.as_mut() {
++                Some(placement) if placement.table_top < 0.01 => {
++                    placement.table_top += top;
++                    placement.occupied_bottom += top;
++                }
++                Some(_) => continue,
++                None => {
++                    piece.placement = Some(crate::renderer::float_placement::ParagraphFloatPlacement {
++                        flow: crate::renderer::float_placement::ParagraphFloatFlow::NextLine,
++                        anchor_y: 0.0,
++                        stored_host_origin: None,
++                        stored_successor_line_origin: None,
++                        table_left: None,
++                        table_top: top,
++                        occupied_bottom: top + piece.height,
++                    });
++                }
++            }
++            piece.height += top;
++        }
++    }
+     pub(in crate::renderer::typeset) fn remove_last_item(&mut self) -> Option<PageItem> {
+         self.data.current_items.pop()
+     }
+diff --git a/src/renderer/typeset/section/stored_reset.rs b/src/renderer/typeset/section/stored_reset.rs
+--- a/src/renderer/typeset/section/stored_reset.rs
++++ b/src/renderer/typeset/section/stored_reset.rs
+@@ -172,9 +172,23 @@
+                         && hwpunit_to_px(t.common.height as i32, self.dpi)
+                             > st.base_available_height() + 0.01)
+             });
++        // 한글 2024 대조(12-17): 다단에서 제한을 끈 나눔 표 하나와 글이 있는 앵커는 그 글 줄이 선
++        // 다음 단 맨 위의 줄 위치를 저장한다. 표의 첫 조각은 앵커 자리(지금 단)에 서고 글 줄은 표
++        // 경로가 다음 단에 두므로 이 되감김을 따르지 않는다.
++        let flow_off_split_anchor_with_text = st.col_count > 1
++            && para_has_visible_text(para)
++            && {
++                let mut objects = para.controls.iter().filter(|c| {
++                    !matches!(c, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Bookmark(_))
++                });
++                matches!((objects.next(), objects.next()), (Some(Control::Table(t)), None)
++                    if !t.common.flow_with_text
++                        && crate::renderer::float_placement::padding_stub_split_frame(t))
++            };
+         if para_idx > 0 && !st.current_items.is_empty() && !oversized_unsplit_table_pending
+             && !stale_rewind_after_anchor_table_text
+             && !flow_off_oversized_anchor_with_companions
++            && !flow_off_split_anchor_with_text
+             && !stale_ladder_after_oversized_table
+         {
+             let prev_para = &paragraphs[para_idx - 1];

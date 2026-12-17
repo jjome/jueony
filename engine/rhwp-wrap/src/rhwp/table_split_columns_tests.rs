@@ -172,6 +172,60 @@ fn flow_off_split_table_goes_on_in_the_last_column_of_the_next_page_like_hangul(
     }
 }
 
+/// The same flow-off split tables with text ("lead") typed into the anchor paragraph (Hangul
+/// 2024, 12-17, the files above opened in a private Hangul with "lead" typed into the anchor and
+/// saved): the pieces stand as without text, and the anchor's text line opens the next column
+/// above "end" (so that column ends one line earlier, at "after 39"). With the anchor in the last
+/// column the text line opens the first column of the next page, and the second piece stands in
+/// that page's last column with "after 40".."after 43" below it.
+#[test]
+fn flow_off_split_table_with_anchor_text_lays_out_like_hangul() {
+    let two: Vec<Vec<SplitColumn>> = vec![
+        vec![(piece(1, 44, AFTER_FIVE, 44), Some(("before 1", "before 5"))), (None, Some(("lead", "after 39")))],
+        vec![(None, Some(("after 40", "after 60"))), (piece(45, 90, COLUMN_TOP, 46), None)],
+    ];
+    let cases: Vec<(&str, Document, usize, Vec<Vec<SplitColumn>>)> = vec![
+        ("2 columns lead", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-lead-2col.hwpx")), 2, two.clone()),
+        ("2 columns lead hwp", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-lead-2col.hwp")), 2, two.clone()),
+        ("3 columns lead", hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-lead-3col.hwpx")), 3,
+            vec![vec![(piece(1, 44, AFTER_FIVE, 44), Some(("before 1", "before 5"))), (None, Some(("lead", "after 39"))),
+                (None, Some(("after 40", "after 60")))],
+              vec![(None, None), (None, None), (piece(45, 90, COLUMN_TOP, 46), None)]]),
+    ];
+    for (name, document, count, pages) in cases {
+        for (label, document) in with_reopened(document, name) {
+            assert_hangul_split_columns(&document, &label, count, &pages);
+            // "lead" opens its column at the body top, "end" one line below it.
+            let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+            let page = layout.pages.iter().find(|page| words(page).iter().any(|word| word.0 == "lead")).unwrap();
+            let (body_top, _) = body_edges(&document);
+            let found = words(page);
+            let lead = found.iter().find(|word| word.0 == "lead").unwrap();
+            let end = found.iter().find(|word| word.0 == "end").unwrap();
+            assert!((lead.2 - body_top).abs() <= 2.0, "{label}: {lead:?}");
+            assert!((end.2 - lead.2 - 1600.0 / 75.0).abs() <= 1.0 && (end.1 - lead.1).abs() < 1.0, "{label}: {lead:?} {end:?}");
+        }
+    }
+    // Anchor in the last column: the first piece stays at the anchor on page 1, "lead" opens the
+    // first column of page 2 down to "after 39", and the second piece stands at the top of that
+    // page's last column. Hangul's stale line positions keep one line more ("after 44") below the
+    // piece in the engine (left in the comparison doc), so the later lines are not checked.
+    let last = hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-lead-2col-last.hwpx"));
+    for (label, document) in with_reopened(last, "2 columns last lead") {
+        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+        let summary = column_summary(&document);
+        let (body_top, _) = body_edges(&document);
+        assert_eq!(layout.pages[0].tables.len(), 1, "{label}: {summary:#?}");
+        let page = &layout.pages[1];
+        let found = words(page);
+        let lead = found.iter().find(|word| word.0 == "lead").unwrap_or_else(|| panic!("{label}: {summary:#?}"));
+        let last_line = found.iter().find(|word| word.0 == "after 39").unwrap_or_else(|| panic!("{label}: {summary:#?}"));
+        assert!((lead.2 - body_top).abs() <= 2.0 && (last_line.1 - lead.1).abs() < 1.0, "{label}: {summary:#?}");
+        let [table] = page.tables.as_slice() else { panic!("{label}: {summary:#?}") };
+        assert!(table.x > lead.1 + 100.0 && (table.y - COLUMN_TOP).abs() <= 2.0, "{label}: {summary:#?}");
+    }
+}
+
 /// A ten-line row at the end of a column (Hangul 2024, 12-17, row 40 of the 90-row table in two
 /// columns): split at cells (셀 단위로 나눔) its first four lines stay in the first column and
 /// the other six open the next column; split at rows (나눔) the row moves whole to the next
@@ -247,6 +301,41 @@ fn probe_tables_in_columns() {
         }
         for (label, document) in &all {
             println!("== {file} {label}");
+            for line in column_summary(document) {
+                println!("{line}");
+            }
+        }
+    }
+}
+
+/// Prints the stored line rows of the body paragraphs 3..10 and 40..48 and the page summary of the files in
+/// `JUEONY_ZZN_SEGS`, of their HWP and HWPX copies, and after typing "x" into paragraph 7.
+#[test]
+#[ignore]
+fn probe_stored_rows_after_tables() {
+    let Ok(files) = std::env::var("JUEONY_ZZN_SEGS") else { return };
+    let rows = |document: &Document| {
+        let section = &document.inner.core.document().sections[0];
+        for (index, paragraph) in section.paragraphs.iter().enumerate().filter(|(index, _)| (3..10).contains(index) || (40..48).contains(index)) {
+            let segs: Vec<String> = paragraph.line_segs.iter()
+                .map(|seg| format!("v{} h{} s{} t{:x}", seg.vertical_pos, seg.line_height, seg.line_spacing, seg.tag)).collect();
+            println!("  para {index} {:?}: {segs:?}", paragraph.text);
+        }
+    };
+    for file in files.split(';').filter(|file| !file.is_empty()) {
+        let document = open_document(&std::fs::read(file).unwrap()).unwrap();
+        let mut all = vec![("opened".to_owned(), document)];
+        let copies = reopened(&all[0].1);
+        all.extend(copies.into_iter().map(|(format, copy)| (format!("{format:?}"), copy)));
+        let mut edited = open_document(&std::fs::read(file).unwrap()).unwrap();
+        edited.apply(crate::DocumentEdit::ReplaceText {
+            range: crate::TextRange { paragraph: crate::BodyParagraph { section: 0, paragraph: 7 }, bytes: 0..0 },
+            replacement: "x",
+        }).unwrap();
+        all.push(("edited".to_owned(), edited));
+        for (label, document) in &all {
+            println!("== {file} {label}");
+            rows(document);
             for line in column_summary(document) {
                 println!("{line}");
             }

@@ -4515,6 +4515,10 @@ impl DocumentEngine for RhwpWrap {
         Ok(document.body_hyperlink_target_types(body_paragraph(paragraph)))
     }
 
+    fn body_hyperlink_opens(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, u32)>, DocumentError> {
+        Ok(document.body_hyperlink_opens(body_paragraph(paragraph)))
+    }
+
     fn add_body_bookmark(&self, document: &mut Document, at: TextPosition, name: &str) -> Result<BodyBookmarkAddress, DocumentError> {
         document.add_body_bookmark(engine_position(at), name).map(app_bookmark).map_err(bookmark_error)
     }

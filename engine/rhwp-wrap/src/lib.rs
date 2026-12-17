@@ -3378,6 +3378,12 @@ impl Document {
         self.inner.body_hyperlink_target_types(paragraph)
     }
 
+    /// The 여는 방법 of each link in a body paragraph (0 현재 탭으로, 1 새 탭으로, 2 새 창으로),
+    /// with its byte range.
+    pub fn body_hyperlink_opens(&self, paragraph: BodyParagraph) -> Vec<(Range<usize>, u32)> {
+        self.inner.body_hyperlink_opens(paragraph)
+    }
+
     /// 하이퍼링크's 한글 문서 tree: bookmarks, outline paragraphs, tables, pictures and equations.
     /// `editable` is for the document the link goes in: its outline paragraphs without an ID are
     /// offered with the ID a link to them gives them. Another file is read with `false`.

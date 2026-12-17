@@ -1932,6 +1932,10 @@ impl Host {
         self.engine().body_hyperlink_target_types(self.current_document(version)?.engine_document(), paragraph)
     }
 
+    pub(crate) fn body_hyperlink_opens(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(Range<usize>, u32)>, DocumentError> {
+        self.engine().body_hyperlink_opens(self.current_document(version)?.engine_document(), paragraph)
+    }
+
     pub(crate) fn link_places(&self, version: DocumentVersion) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
         self.engine().link_places(self.current_document(version)?.engine_document(), true)
     }

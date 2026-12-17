@@ -1328,6 +1328,14 @@ impl Preview {
             .find(|(bytes, _)| bytes.start == start.byte).map_or(0, |(_, target_type)| target_type)
     }
 
+    /// The 여는 방법 of the link that starts at `start` in a body paragraph (0 현재 탭으로, 1 새 탭으로,
+    /// 2 새 창으로; 0 when unknown).
+    pub(crate) fn link_open_at(&self, start: jueony_editor_native::StoryPosition) -> u8 {
+        let jueony_editor_native::DocumentSourceLocation::Body(paragraph) = start.paragraph else { return 0 };
+        self.editor.body_hyperlink_opens(self.version, paragraph).unwrap_or_default().into_iter()
+            .find(|(bytes, _)| bytes.start == start.byte).map_or(0, |(_, open)| u8::try_from(open.min(2)).unwrap_or(0))
+    }
+
     /// This document saved in `format`, for 새 문서 만들기's new file.
     pub(crate) fn document_bytes(&self, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         self.editor.encode_document(self.version, format)

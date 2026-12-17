@@ -23,6 +23,9 @@ const COLUMN_BREAK: u8 = 0x08;
 
 impl EngineDocument {
     pub(crate) fn insert_column_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        if self.column_break_marks_paragraph(at) {
+            return self.mark_column_break(at);
+        }
         let (plan, expected) = self.column_break_plan(at)?;
         let section_index = at.paragraph.section;
         let document = self.core.document();
@@ -47,7 +50,58 @@ impl EngineDocument {
     }
 
     pub(crate) fn can_insert_column_break(&self, at: TextPosition) -> bool {
-        self.column_break_plan(at).is_ok()
+        self.column_break_marks_paragraph(at) || self.column_break_plan(at).is_ok()
+    }
+
+    /// 한글 2024(12-17 측정, 개인 COM 인스턴스): 문단 맨 앞의 Ctrl+Shift+Enter 는 문단을 나누지
+    /// 않고 그 문단에 단 나누기를 적는다(`Beta` 앞에서 → 두 문단, `Beta` 에 `columnBreak="1"`).
+    /// 표 만들기 뒤 표 아래 빈 문단에서 단 나누기를 해도 빈 줄이 남지 않는다. 첫 문단과 이미
+    /// 나누기가 있는 문단은 전처럼 나눈다.
+    fn column_break_marks_paragraph(&self, at: TextPosition) -> bool {
+        if at.byte != 0 || at.paragraph.paragraph == 0 {
+            return false;
+        }
+        let Ok(paragraph) = structurally_editable_paragraph(&self.core, at.paragraph) else { return false };
+        let section = &self.core.document().sections[at.paragraph.section];
+        paragraph.column_type == ColumnBreakType::None && paragraph.raw_break_type & 0x0F == 0
+            && section.section_def.text_direction == 0
+            && self.section_page_setup(at.paragraph.section).is_ok_and(super::page_setup::valid_geometry)
+            && raw_section_can_rebuild(section, &copy_section_model(section))
+    }
+
+    fn mark_column_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        let BodyParagraph { section, paragraph } = at.paragraph;
+        let mut expected = copy_section_model(&self.core.document().sections[section]);
+        let target = &mut expected.paragraphs[paragraph];
+        target.column_type = ColumnBreakType::Column;
+        target.raw_break_type |= COLUMN_BREAK;
+        let document = self.core.document();
+        let neighbors = other_section_state(document, section);
+        let resources = document_resource_state(document);
+        self.atomic_edit(|core| {
+            let failed = EditDocumentError::EditFailed;
+            if !matches!(core.mark_column_break_at_paragraph_start_native(section, paragraph), Ok(true)) {
+                return Err(failed);
+            }
+            let document = core.document();
+            let actual = document.sections.get(section).ok_or(failed)?;
+            if expected.paragraphs.len() != actual.paragraphs.len() {
+                return Err(failed);
+            }
+            for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+                before.line_segs.clone_from(&after.line_segs);
+                before.layout_only_fill_lines = after.layout_only_fill_lines;
+                before.hwpx_axis_shift = after.hwpx_axis_shift;
+            }
+            if section_model_digest(&expected) != section_model_digest(actual)
+                || other_section_state(document, section) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(failed);
+            }
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: at.paragraph, insertion_end: Some(at) })
     }
 
     fn column_break_plan(&self, at: TextPosition) -> Result<(ColumnBreak, Section), EditDocumentError> {
@@ -229,6 +283,34 @@ mod tests {
                 assert_eq!(right.page_index, left.page_index + 1, "{format:?}: the next column is on the next page");
                 assert!((right.x - left.x).abs() < 1.0, "{format:?}: same body column");
                 assert!(right.y <= left.y + 1.0, "{format:?}: at the top of the next page");
+            }
+        }
+    }
+
+    /// 한글 2024(12-17 측정): 문단 맨 앞의 Ctrl+Shift+Enter 는 문단을 나누지 않고 그 문단에 단
+    /// 나누기를 적는다(`Beta` 앞 → 두 문단, `Beta` 에 `columnBreak="1"`).
+    #[test]
+    fn column_break_at_a_paragraph_start_marks_the_paragraph_as_hangul_does() {
+        use ::rhwp::model::paragraph::ColumnBreakType;
+        let mut source = new_document(NewDocument::default()).unwrap();
+        source.inner.core.insert_text_native(0, 0, 0, "AlphaBeta").unwrap();
+        source.inner.core.split_paragraph_native(0, 0, 5, None).unwrap();
+        assert_eq!(source.set_section_columns(0, 2, PageLength(0)), Ok(true));
+        for format in FORMATS {
+            let mut document = open_document(&source.encode(format).unwrap()).unwrap();
+            assert!(document.can_insert_column_break(at(1, 0)), "{format:?}");
+            let applied = document.insert_column_break(at(1, 0)).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert_eq!(applied.insertion_end, Some(at(1, 0)));
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            for document in [&document, &reopened] {
+                let paragraphs = &document.inner.core.document().sections[0].paragraphs;
+                assert_eq!(paragraphs.len(), 2, "{format:?}: no empty paragraph is left");
+                assert_eq!(paragraphs[1].text, "Beta");
+                assert_eq!(paragraphs[1].column_type, ColumnBreakType::Column, "{format:?}");
+                assert_eq!(paragraphs[1].raw_break_type & 0x0C, 0x08, "{format:?}");
+                let left = document.caret_rect(at(0, 0)).unwrap();
+                let right = document.caret_rect(at(1, 0)).unwrap();
+                assert!(right.x > left.x, "{format:?}: Beta starts the right column");
             }
         }
     }

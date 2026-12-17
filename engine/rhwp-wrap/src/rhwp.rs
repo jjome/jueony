@@ -45,6 +45,8 @@ mod multi_column_break;
 mod column_zones;
 #[cfg(test)]
 mod parallel_columns;
+#[cfg(test)]
+mod parallel_objects;
 mod plain_character_shape;
 mod notes;
 mod cell_endnote_view;
@@ -1115,6 +1117,28 @@ impl EngineDocument {
             match made {
                 Some(Control::Table(table)) => table_creation::place_like_hangul(table),
                 _ => return Err(EditDocumentError::EditFailed),
+            }
+            // 여러 단 구역의 표 만들기는 이 길로 온다. 한글 2024 는 여기서도 쪽 경계에서 나누는
+            // 표를 만든다(12-17 실측: 평행 두 단의 20행 표가 단 끝에서 나뉘어 다음 쪽 같은 단에 이어짐).
+            let columns = core.document().sections.get(target.section).is_some_and(|section| {
+                section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
+                    .any(|control| matches!(control, Control::ColumnDef(definition) if definition.column_count > 1))
+            });
+            if let (true, Some(paragraph), Some(control)) = (columns, paragraph, control) {
+                let attrs = match core.document().sections.get(target.section)
+                    .and_then(|section| section.paragraphs.get(paragraph)).and_then(|found| found.controls.get(control))
+                {
+                    Some(Control::Table(table)) => (table.attr, table.common.attr),
+                    _ => return Err(EditDocumentError::EditFailed),
+                };
+                core.set_table_properties_native(target.section, paragraph, control, r#"{"pageBreak":2,"repeatHeader":true}"#)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+                let made = core.document_mut().sections.get_mut(target.section)
+                    .and_then(|section| section.paragraphs.get_mut(paragraph)).and_then(|found| found.controls.get_mut(control));
+                if let Some(Control::Table(table)) = made {
+                    table_creation::split_at_page_edge_like_hangul(table);
+                    (table.attr, table.common.attr) = attrs;
+                }
             }
             Ok(())
         })?;

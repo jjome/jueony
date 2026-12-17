@@ -1,0 +1,16 @@
+diff --git a/src/renderer/typeset/table/continuation/fragment/budget.rs b/src/renderer/typeset/table/continuation/fragment/budget.rs
+--- a/src/renderer/typeset/table/continuation/fragment/budget.rs
++++ b/src/renderer/typeset/table/continuation/fragment/budget.rs
+@@ -1130,7 +1130,11 @@
+             }
+             let row = end - 1;
+             let remainder = height - cut_row_h[..row].iter().sum::<f64>() - cs * row as f64;
+-            (remainder < cut_row_h[row]
++            // 프레임이 마지막 행을 한 HWPUNIT 안으로 다 덮으면 그 행은 잘린 행이 아니다.
++            // 한글 2024가 글 뒤의 쪽을 넘는 표에 첫 쪽 부분 높이를 저장하면(다섯 줄 뒤 90줄
++            // → 44줄 56408) 행 합과 프레임이 같은데, px 합의 부동소수 오차로 남은 높이가
++            // 행보다 아주 조금 작아 마지막 행을 쪽 조각으로 잘라 그렸다.
++            (remainder + self.dpi / 7200.0 < cut_row_h[row]
+                 && remainder
+                     >= input
+                         .prepared

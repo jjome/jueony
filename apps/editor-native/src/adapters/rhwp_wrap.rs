@@ -5792,6 +5792,12 @@ mod tests {
             assert_eq!(editor.table_size(made.version, made.table).unwrap().1, PageLength(height), "{count} rows");
         }
 
+        // 표 만들기 after five lines: Hangul 2024 (12-16) stored 56408, rows 1-44, for its tables after
+        // five lines (90×3 표 만들기, 60 rows of 문자열을 표로); Jueony too since 12-17.
+        let lines = typed_lines(&mut editor, &["before 1", "before 2", "before 3", "before 4", "before 5"]);
+        let made = editor.insert_table_with_width(lines, TextPosition { paragraph: Paragraph { section: 0, index: 4 }, byte: 8 }, 60, 1, PageLength(41_954)).unwrap();
+        assert_eq!(editor.table_size(made.version, made.table).unwrap().1, PageLength(56_408));
+
         // 줄 추가 carrying a 40-row table over the page (Hangul 2024, 12-16: 40 + 20 rows → 64100).
         let blank = editor.create_document().unwrap();
         let made = editor.insert_table_with_width(blank, TextPosition { paragraph: first, byte: 0 }, 40, 2, PageLength(41_954)).unwrap();

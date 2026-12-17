@@ -616,18 +616,17 @@ fn like_hanguls_text_table(table: &mut Table) {
 }
 
 /// Gives a table that 표 만들기, 줄 추가 or 표 붙이기 left running over pages the height Hangul 2024 saves for it,
-/// that of its rows on the first page (12-16: 64100 for 60 rows from the top of a page), when it
-/// starts at the top of its page and has no cells spanning rows. A table after text keeps the
-/// height of all its rows: read back with its first-page height, the engine leaves a row of
-/// page 1 out (as it does for Hangul's own HWP file).
+/// that of its rows on the first page (12-16: 64100 for 60 rows from the top of a page, 56408
+/// for 90 rows after five lines), when it has no cells spanning rows. Since 12-17 (engine patch
+/// `-zzi`) a table after text read back with that height keeps its last first-page row whole,
+/// in HWP as in HWPX, so it is stored wherever the table starts.
 pub(super) fn fit_split_table_height(core: &mut DocumentCore, table: TableAddress) -> Result<(), EditDocumentError> {
     let Some(made) = body_table(core, table) else { return Err(EditDocumentError::EditFailed) };
     let row_count = made.row_count;
     if made.cells.iter().any(|cell| cell.row_span != 1) {
         return Ok(());
     }
-    let at_top = body_paragraph(core, table.anchor).and_then(|host| host.line_segs.first()).is_some_and(|line| line.vertical_pos == 0);
-    if !at_top || first_page_rows(core, table).is_none_or(|rows| rows == 0 || rows >= row_count) {
+    if first_page_rows(core, table).is_none_or(|rows| rows == 0 || rows >= row_count) {
         return Ok(());
     }
     fit_table_height(core, table)

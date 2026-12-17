@@ -992,9 +992,9 @@ mod tests {
     /// 표 만들기 taller than a page: Hangul 2024 (12-16, private COM instance with its window shown)
     /// stores the height of the table's first-page part, 64100 (rows 1-50 of 1282) for a 60×1
     /// table at the top of the page and 56408 (rows 1-44) for a 90×3 table after five lines. Jueony
-    /// stores it for a table from the top of its page, which is cut where Hangul cuts it, live and
-    /// reopened. A table after text keeps the height of all its rows: read back with its
-    /// first-page height it loses a row of page 1, as Hangul's own HWP file of it does.
+    /// stores it too, wherever the table starts, and the table is cut where Hangul cuts it, live and
+    /// reopened. Hangul's own HWP file of the table after text keeps row 44 whole on page 1 since
+    /// `-zzi` (it was painted as a page fragment and left out of the page's cells).
     #[test]
     fn a_new_table_over_pages_stores_its_first_page_height_like_hangul() {
         let hangul = |bytes: &[u8], paragraph: usize| {
@@ -1011,15 +1011,16 @@ mod tests {
         };
         assert_eq!(hangul(include_bytes!("../../tests/fixtures/hangul-table-create-sixty-rows.hwp"), 0), 64_100);
         let ninety = open_document(include_bytes!("../../tests/fixtures/hangul-table-create-ninety-rows-after-five.hwp")).unwrap();
-        assert_eq!(cut(&ninety), [(0, 42), (44, 89)]);
+        assert_eq!(hangul(include_bytes!("../../tests/fixtures/hangul-table-create-ninety-rows-after-five.hwp"), 5), 56_408);
+        assert_eq!(cut(&ninety), [(0, 43), (44, 89)]);
         // (Hangul's file, lines before the table, rows, columns, width, Jueony's height, cut).
         type Case<'a> = (&'a [u8], usize, u16, u16, u32, u32, [(u16, u16); 2]);
         let cases: [Case; 2] = [
             (include_bytes!("../../tests/fixtures/hangul-table-create-sixty-rows.hwpx"), 0, 60, 1, 41_954, 64_100, [(0, 49), (50, 59)]),
-            (include_bytes!("../../tests/fixtures/hangul-table-create-ninety-rows-after-five.hwpx"), 5, 90, 3, 41_952, 90 * 1282, [(0, 43), (44, 89)]),
+            (include_bytes!("../../tests/fixtures/hangul-table-create-ninety-rows-after-five.hwpx"), 5, 90, 3, 41_952, 56_408, [(0, 43), (44, 89)]),
         ];
         for (bytes, lines, rows, columns, width, height, pages) in cases {
-            assert_eq!(hangul(bytes, lines), if lines == 0 { height } else { 56_408 });
+            assert_eq!(hangul(bytes, lines), height);
             assert_eq!(cut(&open_document(bytes).unwrap()), pages);
             let mut document = new_document(NewDocument::default()).unwrap();
             let core = &mut document.inner.core;
@@ -1051,6 +1052,26 @@ mod tests {
         for (format, reopened) in reopened(&document) {
             assert_eq!(body_table(&reopened.inner.core, created.table).unwrap().common.height, 64_100, "{format:?}");
             assert_eq!(cut(&reopened), [(0, 49), (50, 59)], "{format:?}");
+        }
+        // Rows added to a table after five lines: the first page holds rows 1-44 as in Hangul's
+        // 표 만들기, so 40 + 20 rows store 56408, cut and reopened alike (12-17).
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let core = &mut document.inner.core;
+        for line in 1..=5 {
+            core.insert_text_native(0, line - 1, 0, &format!("before {line}")).unwrap();
+            core.split_paragraph_native(0, line - 1, 8, None).unwrap();
+        }
+        let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 5 }, byte: 0 };
+        let created = document.insert_table_with_width(at, 40, 2, PageLength(41_954)).unwrap();
+        for row in 40..60 {
+            document.insert_table_row(created.table, row).unwrap();
+        }
+        let table = body_table(&document.inner.core, created.table).unwrap();
+        assert_eq!((table.row_count, table.common.height), (60, 56_408));
+        assert_eq!(cut(&document), [(0, 43), (44, 59)]);
+        for (format, reopened) in reopened(&document) {
+            assert_eq!(body_table(&reopened.inner.core, created.table).unwrap().common.height, 56_408, "{format:?}");
+            assert_eq!(cut(&reopened), [(0, 43), (44, 59)], "{format:?}");
         }
         // A row added to a table on one page still stores all its rows.
         let mut document = new_document(NewDocument::default()).unwrap();

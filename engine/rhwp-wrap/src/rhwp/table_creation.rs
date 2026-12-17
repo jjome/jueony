@@ -1859,23 +1859,25 @@ mod tests {
             ("before", include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-unsplit-90rows-small-before.hwpx")),
         ];
         for (name, bytes) in flow_on {
-            for (label, document) in with_reopened(open_document(bytes).unwrap(), name) {
-                // Saved as HWP, the stale line positions of Hangul's "after" file keep one more
-                // line ("after 34") on page 1 (left in the comparison doc).
-                if name == "after" && label.ends_with("Hwp") {
-                    continue;
-                }
+            // Hangul's "after" file keeps line positions of an older layout that did not count the
+            // small table (12-17); the engine reads them back as Hangul shows the file, so the HWP
+            // and HWPX copies and an edit below the tables keep Hangul's pages and positions.
+            let mut edited = open_document(bytes).unwrap();
+            edited.apply(crate::DocumentEdit::ReplaceText {
+                range: crate::TextRange { paragraph: crate::BodyParagraph { section: 0, paragraph: 8 }, bytes: 0..0 },
+                replacement: "x",
+            }).unwrap();
+            let mut documents = with_reopened(open_document(bytes).unwrap(), name);
+            documents.push((format!("{name} edited"), edited));
+            for (label, document) in documents {
                 let (body_top, _) = body_edges(&document);
                 let pages = assert_page_spans(&document, &label,
                     &[(Some("before 1"), Some("after 33")), (None, None), (Some("after 34"), Some("after 60"))], &[1, 1, 0]);
                 let small = pages[0].tables[0];
                 assert!((small.y - (word_y(&pages[0], "before 5", &label) + line + margin)).abs() < 0.5, "{label}: {small:?}");
                 assert!(small.height < 2.0 * line, "{label}: {small:?}");
-                // With the small table after the big one in Hangul's file, the engine draws the
-                // anchor line from that file's stale line position, the small table's bottom outer
-                // margin (3.8 px) higher than Hangul (left in the comparison doc).
-                let slack = if name == "after" { margin + 0.5 } else { 0.5 };
-                assert!((word_y(&pages[0], "end", &label) - (small.y + small.height + margin + line)).abs() < slack, "{label}: {small:?}");
+                assert!((word_y(&pages[0], "end", &label) - (small.y + small.height + margin + line)).abs() < 0.5, "{label}: {small:?}");
+                assert!((word_y(&pages[0], "after 33", &label) - (word_y(&pages[0], "end", &label) + 33.0 * line)).abs() < 0.5, "{label}");
                 let table = pages[1].tables[0];
                 assert!((table.y - (body_top + margin)).abs() < 0.5 && (table.height - big).abs() < 0.5, "{label}: {table:?}");
             }

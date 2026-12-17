@@ -1850,6 +1850,10 @@ impl Host {
         Ok(self.engine().cross_reference_targets(self.current_document(version)?.engine_document()))
     }
 
+    pub(crate) fn cross_reference_targets_in_file(&self, bytes: &[u8]) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {
+        self.engine().cross_reference_targets_in_file(bytes)
+    }
+
     pub(crate) fn refresh_cross_references(
         &mut self, version: DocumentVersion,
     ) -> Result<(DocumentVersion, Vec<(TextPosition, usize, usize)>), DocumentError> {
@@ -1904,7 +1908,7 @@ impl Host {
 
     pub(crate) fn linked_cross_reference_at_point(
         &self, version: DocumentVersion, page_index: u32, x: f64, y: f64,
-    ) -> Result<Option<(TextPosition, Option<TextPosition>)>, DocumentError> {
+    ) -> Result<Option<(TextPosition, crate::ReferencePlace)>, DocumentError> {
         Ok(self.engine().linked_cross_reference_at_point(self.current_document(version)?.engine_document(), page_index, x, y))
     }
 

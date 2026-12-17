@@ -263,12 +263,25 @@ pub enum ModifyData {
     Bookmark { name: String, others: Vec<String> },
 }
 
+/// Where a 하이퍼링크로 연결 상호 참조 leads (Ctrl+클릭).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReferencePlace {
+    /// Its target in this document, where it stands in the body.
+    Here(TextPosition),
+    /// Its target is gone.
+    Gone,
+    /// A target in the document at `path`: where it stands there (None when the file or the
+    /// target is not there).
+    OtherDocument { path: String, at: Option<TextPosition> },
+}
+
 /// One thing 상호 참조 can refer to, as Hangul 2024's 참조 대상 선택 lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrossReferenceTarget {
     /// 참조 대상 종류: 0 표, 1 그림, 2 수식, 3 각주, 4 미주, 5 개요, 6 책갈피.
     pub kind: u8,
-    /// What the reference's command names.
+    /// What the reference's command names. A target in another document is named by the
+    /// file's path, `?` and the target there.
     pub target: String,
     /// The list row, such as `표 1 표글`, `1) 각주글` or `1.첫 제목`.
     pub label: String,

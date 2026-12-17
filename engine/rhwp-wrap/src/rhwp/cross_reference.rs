@@ -41,6 +41,7 @@
 //! file held the new text. A footnote, a table and a page break put before the targets
 //! likewise showed in the number, caption and page of the next file saved (or text exported).
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use ::rhwp::model::control::{AutoNumberType, Control, Field, FieldType, Parameter, ParameterList};
@@ -49,7 +50,7 @@ use ::rhwp::model::paragraph::Paragraph;
 use ::rhwp::model::shape::ShapeObject;
 
 use super::EngineDocument;
-use crate::{BodyParagraph, CrossReferenceTarget, DocumentFormat, EditDocumentError, ModifyData, StoryParagraph, TextPosition};
+use crate::{BodyParagraph, CrossReferenceTarget, DocumentFormat, EditDocumentError, ModifyData, ReferencePlace, StoryParagraph, TextPosition};
 
 /// 참조 대상 종류 for a 책갈피, a 개요 heading and a 각주.
 pub(crate) const BOOKMARK: u8 = 6;
@@ -89,9 +90,44 @@ fn plain(text: &str, limit: usize) -> bool {
     text.chars().count() <= limit && !text.chars().any(char::is_control)
 }
 
+/// A target in another document is named by the file's path, `?` and the target there, as
+/// Hangul 2024's `RefPath` names it (12-17/12-18); a target here names no path.
+pub(crate) fn split_document(target: &str) -> (Option<&str>, &str) {
+    match target.rfind('?') {
+        Some(at) => (Some(&target[..at]), &target[at + 1..]),
+        None => (None, target),
+    }
+}
+
+/// The path as Hangul writes it in a command: its `:` behind `\` (`C\:\…\other.hwp`).
+fn escaped_path(path: &str) -> String {
+    path.replace(':', "\\:")
+}
+
+/// The part of a command before the kind: `?대상`, or the escaped path, `?` and the target.
+fn command_head(target: &str) -> String {
+    match split_document(target) {
+        (Some(path), inner) => format!("{}?{inner}", escaped_path(path)),
+        (None, inner) => format!("?{inner}"),
+    }
+}
+
+/// The ID Hangul 2024 marks a heading paragraph with: nonzero and below 0x80000000. Hangul
+/// (12-18) sets the top bit on a paragraph that stops being a heading, gives every heading
+/// without such an ID a new one when it opens a file, and leaves a reference to the old one
+/// showing `?`.
+fn heading_id(id: u32) -> bool {
+    id != 0 && id < 0x8000_0000
+}
+
 /// Whether a reference can be written: a known kind and content, a 책갈피 name Hangul accepts
-/// or `#` and a nonzero ID, and one line of shown text.
+/// or `#` and a nonzero ID, and one line of shown text. A target in another document has the
+/// file's path in front (one line, no `;`).
 pub(crate) fn valid(kind: u8, content: u8, target: &str, shown: &str) -> bool {
+    let (path, target) = split_document(target);
+    if path.is_some_and(|path| path.trim().is_empty() || !plain(path, 260) || path.contains(';')) {
+        return false;
+    }
     let target_ok = if kind == BOOKMARK {
         !target.trim().is_empty() && target.trim() == target && plain(target, 100) && !target.contains([';', '?', '#'])
     } else {
@@ -103,14 +139,14 @@ pub(crate) fn valid(kind: u8, content: u8, target: &str, shown: &str) -> bool {
 
 /// Hangul's command for a reference; `tail` is what follows the content (`0;0;`).
 pub(crate) fn command(kind: u8, content: u8, target: &str, tail: &str) -> String {
-    format!("?{target};{kind};{content};{tail}")
+    format!("{};{kind};{content};{tail}", command_head(target))
 }
 
 /// The HWPX parameters a reference names its command with, as `(name, value)`.
 pub(crate) fn named_values(kind: u8, content: u8, target: &str, command: &str) -> [(&'static str, String); 4] {
     [
         ("Command", command.to_owned()),
-        ("RefPath", format!("?{target};")),
+        ("RefPath", format!("{};", command_head(target))),
         ("RefType", REF_TYPES[usize::from(kind)].to_owned()),
         ("RefContentType", REFERENCE_CONTENTS[usize::from(content)].to_owned()),
     ]
@@ -437,6 +473,43 @@ fn numbered_text(paragraphs: &[Paragraph], number: &str) -> String {
     text
 }
 
+/// Other documents' targets by path, each file read once while references are shown: None for
+/// a file that cannot be read.
+type OtherDocuments = RefCell<HashMap<String, Option<Vec<CrossReferenceTarget>>>>;
+
+/// The targets another document offers ([`EngineDocument::file_cross_reference_targets`]),
+/// read from its file. Hangul 2024 (12-18) found nothing at a path without its folder (the
+/// file beside the document as well) and showed `?`; so does a file that is gone.
+pub(crate) fn read_other_document(path: &str) -> Option<Vec<CrossReferenceTarget>> {
+    if !std::path::Path::new(path).is_absolute() {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    Some(EngineDocument::open(&bytes).ok()?.file_cross_reference_targets())
+}
+
+/// What a reference at `from` shows of `target` in the document at `path`, as Hangul 2024
+/// showed it when it opened or made such a reference (12-17/12-18): the target's page there,
+/// its number, its text, or 위 when its paragraph's number there is smaller than the
+/// reference's here (the paragraphs alone are compared, as between a cell and the body), and
+/// `?` when the file or the target is not there.
+fn other_document_text(others: &OtherDocuments, path: &str, from: &Spot, kind: u8, content: u8, target: &str) -> String {
+    let mut others = others.borrow_mut();
+    let list = others.entry(path.to_owned()).or_insert_with(|| read_other_document(path));
+    let Some(found) = list.as_ref().and_then(|list| list.iter().find(|item| item.kind == kind && item.target == target)) else {
+        return "?".to_owned();
+    };
+    let above = (found.at.paragraph.section, found.at.paragraph.paragraph) < (from.section, from.paragraph);
+    match (kind, content) {
+        (_, 0) => found.page.to_string(),
+        (_, 1) => found.number.clone(),
+        (FOOTNOTE, TEXT) | (_, 3) => (if above { "위" } else { "아래" }).to_owned(),
+        (BOOKMARK, TEXT) if !found.block => "?".to_owned(),
+        (_, TEXT) => found.text.clone(),
+        _ => "?".to_owned(),
+    }
+}
+
 impl EngineDocument {
     fn listed(&self) -> Vec<Listed> {
         let document = self.core.document();
@@ -598,7 +671,10 @@ impl EngineDocument {
                 continue;
             }
             let mut id: u32 = entry.target.target.parse().unwrap_or(0);
-            if id == 0 || !seen.insert(id) {
+            // A heading's ID is one Hangul keeps (below 0x80000000); one with the top bit set
+            // is a former heading's, which Hangul replaces when it opens the file (12-18).
+            let without = if entry.target.kind == OUTLINE { !heading_id(id) } else { id == 0 };
+            if without || !seen.insert(id) {
                 while used.contains(&next) || seen.contains(&next) {
                     next += 1;
                 }
@@ -632,34 +708,109 @@ impl EngineDocument {
     /// Whether `content` is one the dialog offers for `target`: 책갈피 내용 only for a 블록
     /// 책갈피 (Hangul turns it into 책갈피 이름 when a plain 책갈피 is chosen).
     pub(crate) fn reference_content_fits(&self, kind: u8, content: u8, target: &str) -> bool {
-        kind != BOOKMARK || content != TEXT
-            || self.listed().iter().any(|entry| entry.target.kind == BOOKMARK && entry.target.block && entry.target.target == target)
+        if kind != BOOKMARK || content != TEXT {
+            return true;
+        }
+        match split_document(target) {
+            (Some(path), inner) => read_other_document(path).is_some_and(|list| list.iter().any(|item| item.kind == BOOKMARK && item.block && item.target == inner)),
+            (None, _) => self.listed().iter().any(|entry| entry.target.kind == BOOKMARK && entry.target.block && entry.target.target == target),
+        }
     }
 
     /// What a reference standing at `from` shows for `content` of `target`, one of `targets`
     /// (Hangul 2024, 12-16): the page it is on, its number (a 책갈피's name), its caption or
     /// text (a table without a caption its row, a plain 책갈피 `?`), or 위 when it stands
     /// before the reference and 아래 otherwise. None when nothing listed is named.
-    fn shown_text(&self, targets: &[Listed], from: &Spot, kind: u8, content: u8, target: &str) -> Option<String> {
-        let found = targets.iter().find(|item| item.target.kind == kind && item.target.target == target)?;
+    ///
+    /// A `#` ID that names no heading but another paragraph shows that paragraph as Hangul 2024
+    /// does (12-18): its page, `?` for 번호, its text and 위/아래; an ID nothing has shows `?`.
+    /// A target in another document is read from its file (see [`other_document_text`]).
+    fn shown_text(&self, targets: &[Listed], others: &OtherDocuments, from: &Spot, kind: u8, content: u8, target: &str) -> Option<String> {
+        if let (Some(path), inner) = split_document(target) {
+            return Some(other_document_text(others, path, from, kind, content, inner));
+        }
+        let listed = targets.iter().find(|item| item.target.kind == kind && item.target.target == target)
+            .map(|item| (item.target.clone(), item.spot.clone()));
+        let found = match listed {
+            Some(found) => found,
+            None if kind == OUTLINE => match self.paragraph_target(target) {
+                Some(found) => found,
+                None => return Some("?".to_owned()),
+            },
+            None => return None,
+        };
+        let (found, spot) = found;
         Some(match (kind, content) {
-            (_, 0) => self.page_of(found.target.at).to_string(),
-            (_, 1) => found.target.number.clone(),
-            (FOOTNOTE, TEXT) | (_, 3) => (if found.spot.above(&from) { "위" } else { "아래" }).to_owned(),
-            (BOOKMARK, TEXT) if !found.target.block => "?".to_owned(),
-            (_, TEXT) => found.target.text.clone(),
+            (_, 0) => self.page_of(found.at).to_string(),
+            (_, 1) => found.number.clone(),
+            (FOOTNOTE, TEXT) | (_, 3) => (if spot.above(from) { "위" } else { "아래" }).to_owned(),
+            (BOOKMARK, TEXT) if !found.block => "?".to_owned(),
+            (_, TEXT) => found.text.clone(),
             _ => return None,
         })
     }
 
+    /// The paragraph a `#` ID names that is no listed heading: anywhere in the body, a table
+    /// cell, 글상자, caption or note, with `?` for its 번호 (Hangul 2024, 12-18). None for an ID
+    /// Hangul does not keep or no paragraph has.
+    fn paragraph_target(&self, target: &str) -> Option<(CrossReferenceTarget, Spot)> {
+        let id: u32 = target.strip_prefix('#')?.parse().ok()?;
+        if !heading_id(id) {
+            return None;
+        }
+        let mut found = None;
+        for (section, body) in self.core.document().sections.iter().enumerate() {
+            walk(&body.paragraphs, &mut Vec::new(), &mut |path, index, paragraph, control| {
+                if found.is_some() || control.is_some() || paragraph_id(paragraph) != id {
+                    return;
+                }
+                let at = match path.first() {
+                    None => TextPosition { paragraph: BodyParagraph { section, paragraph: index }, byte: 0 },
+                    Some(step) => TextPosition {
+                        paragraph: BodyParagraph { section, paragraph: step.paragraph },
+                        byte: body.paragraphs.get(step.paragraph).map_or(0, |owner| control_byte(owner, step.control)),
+                    },
+                };
+                let text: String = paragraph.text.chars().filter(|ch| !ch.is_control()).collect();
+                let text = text.trim().to_owned();
+                found = Some((
+                    CrossReferenceTarget { kind: OUTLINE, target: target.to_owned(), label: text.clone(), number: "?".to_owned(), text, at, block: false, page: 0 },
+                    Spot { section, path: path.to_vec(), paragraph: index, byte: 0 },
+                ));
+            });
+            if found.is_some() {
+                break;
+            }
+        }
+        found
+    }
+
     pub(crate) fn cross_reference_text(&self, from: TextPosition, kind: u8, content: u8, target: &str) -> Option<String> {
         let from = Spot { section: from.paragraph.section, path: Vec::new(), paragraph: from.paragraph.paragraph, byte: from.byte };
-        contents(kind).contains(&content).then(|| self.shown_text(&self.listed(), &from, kind, content, target)).flatten()
+        let others = OtherDocuments::default();
+        contents(kind).contains(&content).then(|| self.shown_text(&self.listed(), &others, &from, kind, content, target)).flatten()
+    }
+
+    /// What this document offers a reference from another one (상호 참조's 파일): its targets
+    /// that have their ID already (Hangul would give the others new ones when it opens the file,
+    /// 12-18), with their pages.
+    pub(crate) fn file_cross_reference_targets(&self) -> Vec<CrossReferenceTarget> {
+        self.listed().into_iter().filter(|entry| entry.give.is_none())
+            .map(|entry| CrossReferenceTarget { page: self.page_of(entry.target.at), ..entry.target }).collect()
+    }
+
+    /// Whether `target` of `kind` is one a reference may name: listed here, or listed by the
+    /// other document it names.
+    fn names_listed(&self, kind: u8, target: &str) -> bool {
+        match split_document(target) {
+            (Some(path), inner) => read_other_document(path).is_some_and(|list| list.iter().any(|item| item.kind == kind && item.target == inner)),
+            (None, _) => kind == BOOKMARK || self.cross_reference_targets().iter().any(|item| item.kind == kind && item.target == target),
+        }
     }
 
     /// The 하이퍼링크로 연결 reference whose text holds byte `at` of a body paragraph: its bytes
-    /// and where its target stands in the body (None when the target is gone).
-    pub(crate) fn linked_cross_reference_at(&self, at: TextPosition) -> Option<(std::ops::Range<usize>, Option<TextPosition>)> {
+    /// and where its target stands in the body (or in the other document it names).
+    pub(crate) fn linked_cross_reference_at(&self, at: TextPosition) -> Option<(std::ops::Range<usize>, ReferencePlace)> {
         let paragraph = super::body_paragraph(&self.core, at.paragraph)?;
         paragraph.field_ranges.iter().find_map(|range| {
             let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { return None };
@@ -671,8 +822,13 @@ impl EngineDocument {
                 return None;
             }
             let (target, kind, _) = super::modify_data::parse_reference(&field.command)?;
-            let place = self.listed().into_iter().find(|entry| entry.target.kind == kind && entry.target.target == target).map(|entry| entry.target.at);
-            Some((bytes, place))
+            if let (Some(path), inner) = split_document(&target) {
+                let at = read_other_document(path).and_then(|list| list.into_iter().find(|item| item.kind == kind && item.target == inner)).map(|item| item.at);
+                return Some((bytes, ReferencePlace::OtherDocument { path: path.to_owned(), at }));
+            }
+            let place = self.listed().into_iter().find(|entry| entry.target.kind == kind && entry.target.target == target).map(|entry| entry.target.at)
+                .or_else(|| (kind == OUTLINE).then(|| self.paragraph_target(&target)).flatten().map(|(found, _)| found.at));
+            Some((bytes, place.map_or(ReferencePlace::Gone, ReferencePlace::Here)))
         })
     }
 
@@ -719,10 +875,12 @@ impl EngineDocument {
             return Vec::new();
         }
         let targets = self.listed();
+        let others = OtherDocuments::default();
         found.into_iter().filter_map(|reference| {
             let ModifyData::CrossReference { kind, content, target, shown, .. } = &reference.data else { return None };
-            // A reference to something that is not listed keeps what it shows.
-            let now = self.shown_text(&targets, &reference.spot, *kind, *content, target)?;
+            // A reference to something that is not listed (but for a heading, see
+            // [`Self::shown_text`]) keeps what it shows.
+            let now = self.shown_text(&targets, &others, &reference.spot, *kind, *content, target)?;
             (now != *shown && valid(*kind, *content, target, &now)).then_some((reference, now))
         }).collect()
     }
@@ -799,6 +957,10 @@ impl EngineDocument {
     /// 책갈피). A target that is not listed is refused unless it is `unchanged` (what the
     /// reference names already).
     pub(crate) fn reference_target_id(&self, kind: u8, target: &str, unchanged: bool) -> Result<Option<(Place, u32)>, EditDocumentError> {
+        // A target in another document keeps the ID its file gives it.
+        if split_document(target).0.is_some() {
+            return if unchanged || self.names_listed(kind, target) { Ok(None) } else { Err(EditDocumentError::InvalidRange) };
+        }
         if kind == BOOKMARK {
             return Ok(None);
         }
@@ -881,7 +1043,7 @@ impl EngineDocument {
                         .filter_map(|range| candidate.modify_data(at.paragraph, range.control_idx))
                         .find(|data| *data == wanted)
                 });
-                let listed = kind == BOOKMARK || candidate.cross_reference_targets().iter().any(|item| item.kind == kind && item.target == target);
+                let listed = candidate.names_listed(kind, target);
                 // The paragraph's other fields keep their text. The engine's save can run a new
                 // field into another one (right against its end, or before a field or note of a
                 // paragraph from an HWP file); such a reference is refused.
@@ -1003,7 +1165,7 @@ impl EngineDocument {
                     read.zip(text).map(|(((target, kind, content), link), shown)| ModifyData::CrossReference { kind, content, target, shown, link })
                         .as_ref() == Some(&wanted)
                 });
-                let listed = kind == BOOKMARK || candidate.cross_reference_targets().iter().any(|item| item.kind == kind && item.target == target);
+                let listed = candidate.names_listed(kind, target);
                 let mut fields = paragraph_fields(&holder);
                 let new = fields.iter().position(|field| *field == (FieldType::CrossRef, command.clone(), shown.to_owned()));
                 let others_kept = new.map(|index| fields.remove(index)).is_some() && fields == others;
@@ -1027,7 +1189,7 @@ impl EngineDocument {
 mod tests {
     use crate::{
         new_document, open_document, BodyParagraph, CrossReferenceTarget, Document, DocumentEdit, DocumentFormat, EditDocumentError,
-        ModifyData, ModifyKind, NewDocument, TextPosition, TextRange,
+        ModifyData, ModifyKind, NewDocument, ReferencePlace, TextPosition, TextRange,
     };
 
     const HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference.hwp");
@@ -1041,6 +1203,12 @@ mod tests {
     const BOXES_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-boxes.hwpx");
     const CELL_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-cell.hwp");
     const CELL_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-cell.hwpx");
+    const IDS_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-ids.hwp");
+    const IDS_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-ids.hwpx");
+    const IDS_MOVED_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-ids-moved.hwpx");
+    const OTHER_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-other.hwp");
+    const OTHER_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-other.hwpx");
+    const FROM_OTHER_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-cross-reference-from-other.hwpx");
 
     fn body(paragraph: usize) -> BodyParagraph {
         BodyParagraph { section: 0, paragraph }
@@ -1549,7 +1717,7 @@ mod tests {
             let put = TextPosition { paragraph: at, byte: 0 };
             assert_eq!(document.insert_cross_reference(put, 6, 1, "갈피1", "갈피1", true), Ok(TextPosition { paragraph: at, byte: 7 }), "{label}");
             let mark = document.cross_reference_targets().into_iter().find(|item| item.kind == 6 && item.target == "갈피1").unwrap().at;
-            assert_eq!(document.linked_cross_reference_at(TextPosition { paragraph: at, byte: 3 }), Some((0..7, Some(mark))), "{label}");
+            assert_eq!(document.linked_cross_reference_at(TextPosition { paragraph: at, byte: 3 }), Some((0..7, ReferencePlace::Here(mark))), "{label}");
             // Hangul's own reference in the paragraph has no link.
             let plain = "갈피1참조책갈피 ".len();
             assert_eq!(document.linked_cross_reference_at(TextPosition { paragraph: at, byte: plain }), None, "{label}");
@@ -1583,5 +1751,155 @@ mod tests {
                 assert!(!xml.contains(r#"<hp:booleanParam name="RefHyperLink">true</hp:booleanParam>"#), "{label}");
             }
         }
+    }
+
+    /// The headings' targets, as `(target, text)`.
+    fn headings(document: &Document) -> Vec<(String, String)> {
+        document.cross_reference_targets().into_iter().filter(|item| item.kind == 5).map(|item| (item.target, item.text)).collect()
+    }
+
+    /// Hangul 2024's paragraph IDs (12-18, a private COM instance): a paragraph made a 개요
+    /// heading by its style, by Enter after a heading, or again after it was made 바탕글 takes a
+    /// new ID below 0x80000000 (201648473, 201648474, 201648476 …); a heading made 바탕글 keeps
+    /// its ID with the top bit set (2349132123). A reference names the ID itself: the same ID
+    /// with the top bit set shows `?`. Its file then had five headings and ten references, each
+    /// heading's by its ID (showing its text) and by the other form (`?`).
+    ///
+    /// The same file changed outside Hangul and opened in it: a heading with Jueony's ID
+    /// 268435457 kept it and its reference showed the heading; a heading with the top bit set
+    /// and one with ID 0 got new IDs, so the references to the ID they had showed `?`; a 바탕글
+    /// paragraph that kept its heading ID was still found (`보통둘`).
+    #[test]
+    fn heading_ids_are_hangul_s_and_references_show_what_hangul_shows() {
+        for (label, bytes) in [("hwp", IDS_HWP), ("hwpx", IDS_HWPX)] {
+            let document = open_document(bytes).unwrap();
+            let ids: Vec<String> = headings(&document).into_iter().map(|(target, _)| target).collect();
+            assert_eq!(ids, ["#201648478", "#201648473", "#201648474", "#201648476", "#201648477"], "{label}");
+            assert!(!document.cross_references_are_stale(), "{label}: Jueony shows what Hangul showed");
+        }
+        let mut document = open_document(IDS_MOVED_HWPX).unwrap();
+        let found = headings(&document);
+        assert_eq!(found[1], ("#268435457".to_owned(), "개요글".to_owned()));
+        // The former heading's ID and ID 0 are no IDs Hangul keeps: each is named by the one it
+        // gets when a reference to it goes in.
+        let given: Vec<u32> = [2, 3].map(|row| found[row].0[1..].parse().unwrap()).to_vec();
+        assert!(given.iter().all(|id| (super::FIRST_GIVEN_ID..0x8000_0000).contains(id)), "{given:?}");
+        assert!(document.cross_references_are_stale());
+        document.refresh_cross_references();
+        let shown = document.paragraph_text(body(5)).unwrap().to_owned();
+        assert_eq!(shown, "참조 바탕 / ? / 개요글 / ? / ? / ? / ? / ? / 보통둘 / ? / 끝", "as Hangul showed it after opening the file");
+        // A reference to the former heading gives it its new ID, which both formats keep.
+        let end = TextPosition { paragraph: body(5), byte: shown.len() };
+        let target = found[2].0.clone();
+        document.insert_cross_reference(end, 5, 2, &target, "둘째", false).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let Ok(bytes) = document.encode(format) else { continue };
+            let again = open_document(&bytes).unwrap();
+            assert_eq!(headings(&again)[2], (target.clone(), "둘째".to_owned()), "{format:?}");
+            assert!(!again.cross_references_are_stale(), "{format:?}");
+            assert!(again.paragraph_text(body(5)).unwrap().ends_with("끝둘째"), "{format:?}");
+        }
+    }
+
+    /// Command and `RefPath` of a reference to another document as Hangul 2024 writes them
+    /// (12-17): the path with `\` before its `:`, `?` and the target.
+    #[test]
+    fn a_target_in_another_document_is_written_with_its_path() {
+        let target = "C:\\자료\\other.hwp?갈피1";
+        assert_eq!(super::command(6, 1, target, "0;0;"), "C\\:\\자료\\other.hwp?갈피1;6;1;0;0;");
+        assert_eq!(super::named_values(5, 2, "C:\\a.hwpx?#7", "c")[1], ("RefPath", "C\\:\\a.hwpx?#7;".to_owned()));
+        assert_eq!(super::super::modify_data::parse_reference("C\\:\\자료\\other.hwp?갈피1;6;1;0;0;"), Some((target.to_owned(), 6, 1)));
+        assert_eq!(super::super::modify_data::parse_reference("?갈피1;6;1;0;0;"), Some(("갈피1".to_owned(), 6, 1)));
+        assert!(super::valid(6, 1, target, "갈피1") && super::valid(5, 2, "C:\\a.hwpx?#7", "글"));
+        assert!(!super::valid(6, 1, "?갈피1", "갈피1") && !super::valid(6, 1, "C:\\a;b.hwp?갈피1", "갈피1") && !super::valid(5, 2, "C:\\a.hwpx?갈피1", "글"));
+    }
+
+    /// 상호 참조 to another document (Hangul 2024, 12-17/12-18: its 파일 picks the file; the
+    /// reference showed the other file's page 1 and 2 of 갈피1 and 갈피2, the name, 위, the
+    /// heading's page, `1.` and `개요글`; opening the document again after the heading was
+    /// changed in the other file showed the new heading, and after the file was gone every such
+    /// reference showed `?`, as one naming a bookmark the file has not or a path without its
+    /// folder did).
+    #[test]
+    fn a_reference_to_another_document_reads_that_file_as_hangul_does() {
+        let folder = std::env::temp_dir().join(format!("jueony-other-reference-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, other) in [("other.hwpx", OTHER_HWPX), ("other.hwp", OTHER_HWP)] {
+            let file = folder.join(name);
+            std::fs::write(&file, other).unwrap();
+            let path = file.to_str().unwrap().to_owned();
+            let offered: Vec<(u8, String, String, String, u32)> = open_document(other).unwrap().file_cross_reference_targets().into_iter()
+                .map(|item| (item.kind, item.target, item.number, item.text, item.page)).collect();
+            assert_eq!(offered, [
+                (5, "#201650243".to_owned(), "1.".to_owned(), "개요글".to_owned(), 1),
+                (6, "갈피1".to_owned(), "갈피1".to_owned(), "갈피1".to_owned(), 1),
+                (6, "갈피2".to_owned(), "갈피2".to_owned(), "갈피2".to_owned(), 2),
+            ], "{name}");
+            let named = |target: &str| format!("{path}?{target}");
+            // A new document takes one too, at the end of its text.
+            let mut made = new_document(NewDocument::default()).unwrap();
+            made.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body(0), bytes: 0..0 }, replacement: "앞 문단 " }).unwrap();
+            let end = TextPosition { paragraph: body(0), byte: "앞 문단 ".len() };
+            assert_eq!(made.insert_cross_reference(end, 6, 0, &named("갈피2"), "2", true).map(|caret| caret.byte), Ok("앞 문단 2".len()), "{name}");
+            let mut document = open_document(HWPX).unwrap();
+            let at = find(&document, "참조책갈피 ");
+            let start = TextPosition { paragraph: at, byte: 0 };
+            for (kind, content, target) in [(5, 1, "#201650243"), (5, 2, "#201650243"), (6, 3, "갈피1"), (6, 0, "갈피2")] {
+                let shown = document.cross_reference_text(start, kind, content, &named(target)).unwrap();
+                document.insert_cross_reference(start, kind, content, &named(target), &shown, false).unwrap();
+            }
+            assert!(document.paragraph_text(at).unwrap().starts_with("2위개요글1.참조책갈피"), "{name}");
+            assert!(!document.cross_references_are_stale(), "{name}");
+            for refused in [named("갈피없음"), "other.hwpx?갈피1".to_owned()] {
+                assert_eq!(document.insert_cross_reference(start, 6, 1, &refused, "갈피1", false), Err(EditDocumentError::InvalidRange), "{refused}");
+            }
+            // Ctrl+클릭 on a linked one leads into the other file.
+            document.insert_cross_reference(start, 6, 1, &named("갈피2"), "갈피2", true).unwrap();
+            let mark = open_document(other).unwrap().cross_reference_targets().into_iter().find(|item| item.target == "갈피2").unwrap().at;
+            assert_eq!(document.linked_cross_reference_at(TextPosition { paragraph: at, byte: 1 }),
+                Some((0.."갈피2".len(), ReferencePlace::OtherDocument { path: path.clone(), at: Some(mark) })), "{name}");
+            let control = document.modify_target(start).unwrap().control;
+            let linked = ModifyData::CrossReference { kind: 6, content: 1, target: named("갈피2"), shown: "갈피2".into(), link: true };
+            assert_eq!(document.modify_data(at, control), Some(linked.clone()), "{name}");
+            let escaped = path.replace(':', "\\:");
+            let xml = section_xml(&document.encode(DocumentFormat::Hwpx).unwrap());
+            assert!(xml.contains(&format!(r#"<hp:stringParam name="Command">{escaped}?갈피2;6;0;0;0;</hp:stringParam>"#)), "{name}");
+            assert!(xml.contains(&format!(r#"<hp:stringParam name="RefPath">{escaped}?#201650243;</hp:stringParam>"#)), "{name}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let Ok(bytes) = document.encode(format) else { continue };
+                let again = open_document(&bytes).unwrap();
+                assert_eq!(again.modify_data(at, control), Some(linked.clone()), "{name} {format:?}");
+                assert!(!again.cross_references_are_stale(), "{name} {format:?}");
+            }
+            // 고치기 to a target here and back.
+            let here = ModifyData::CrossReference { kind: 6, content: 1, target: "갈피1".into(), shown: "갈피1".into(), link: true };
+            assert_eq!(document.set_modify_data(at, control, &here), Ok(true), "{name}");
+            assert_eq!(document.set_modify_data(at, control, &linked), Ok(true), "{name}");
+            // The file gone: they show `?`.
+            std::fs::remove_file(&file).unwrap();
+            assert!(document.cross_references_are_stale(), "{name}");
+            document.refresh_cross_references();
+            assert!(document.paragraph_text(at).unwrap().starts_with("?????참조책갈피"), "{name}");
+        }
+        let _ = std::fs::remove_dir(&folder);
+    }
+
+    /// Hangul 2024's own document referring to another one (12-18; its folder named
+    /// `C:\jueony-test` here, which is not there): the references read with the file's path,
+    /// and as Hangul showed them when the file was gone every one, and the one naming the file
+    /// without its folder, shows `?` after a refresh. Saving keeps Hangul's commands.
+    #[test]
+    fn hangul_s_references_to_another_document_read_and_refresh_as_hangul_shows_them() {
+        let mut document = open_document(FROM_OTHER_HWPX).unwrap();
+        let at = find(&document, "참조 ");
+        assert_eq!(document.paragraph_text(at).unwrap(), "참조 1 / 2 / 갈피1 / 위 / 1 / 1. / 개요글 / 아래 / ? / ? / 개요글 / 끝");
+        let found = document.modify_target(TextPosition { paragraph: at, byte: "참조 ".len() }).unwrap();
+        assert_eq!(document.modify_data(at, found.control),
+            Some(ModifyData::CrossReference { kind: 6, content: 0, target: "C:\\jueony-test\\other.hwpx?갈피1".into(), shown: "1".into(), link: false }));
+        document.refresh_cross_references();
+        assert_eq!(document.paragraph_text(at).unwrap(), "참조 ? / ? / ? / ? / ? / ? / ? / ? / ? / ? / ? / 끝");
+        let xml = section_xml(&document.encode(DocumentFormat::Hwpx).unwrap());
+        assert!(xml.contains(r#"<hp:stringParam name="Command">C\:\jueony-test\other.hwpx?#201650243;5;2;1;0;</hp:stringParam>"#));
+        assert!(xml.contains(r#"<hp:stringParam name="Command">other.hwpx?갈피1;6;1;0;0;</hp:stringParam>"#));
     }
 }

@@ -2080,6 +2080,12 @@ impl Jueony {
         self.host.cross_reference_targets(version)
     }
 
+    /// What another Hangul file's bytes offer 상호 참조 when its 파일 picks the file: the targets
+    /// that have their ID already, named as they are there, read without opening it.
+    pub fn cross_reference_targets_in_file(&self, bytes: &[u8]) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {
+        self.host.cross_reference_targets_in_file(bytes)
+    }
+
     /// Makes every 상호 참조 show what its target is now, as Hangul 2024 does when a document is
     /// saved or printed (a document also opens that way). The version stays when none changed;
     /// otherwise they change as one undo step, and each change is returned: where the shown
@@ -2144,10 +2150,10 @@ impl Jueony {
     }
 
     /// Ctrl+클릭 at page point (`x`, `y`) of `page_index`: the 하이퍼링크로 연결 상호 참조 there (where it
-    /// starts) and where its target stands in the body (None when the target is gone).
+    /// starts) and where its target stands: here, gone, or in the other document it names.
     pub fn linked_cross_reference_at_point(
         &self, version: DocumentVersion, page_index: u32, x: f64, y: f64,
-    ) -> Result<Option<(TextPosition, Option<TextPosition>)>, DocumentError> {
+    ) -> Result<Option<(TextPosition, crate::ReferencePlace)>, DocumentError> {
         self.host.linked_cross_reference_at_point(version, page_index, x, y)
     }
 

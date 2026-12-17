@@ -273,9 +273,19 @@ impl WindowState {
             preview.linked_cross_reference_from_at(x, y).map(|(position, to)| (LinkPlace { document, path, position }, to))
         });
         let Some((from, to)) = found else { return false };
-        let Some(position) = to else {
-            self.set_notice(hwnd, "참조 대상을 찾을 수 없습니다.");
-            return true;
+        let position = match to {
+            crate::preview::ReferenceLead::Here(position) => position,
+            crate::preview::ReferenceLead::Gone => {
+                self.set_notice(hwnd, "참조 대상을 찾을 수 없습니다.");
+                return true;
+            }
+            // A target in another document: that document comes to the front (its tab, or its
+            // file opened in a new one, as a link to it does) and the caret goes to the target.
+            crate::preview::ReferenceLead::OtherDocument { path, at } => {
+                self.follow_into_place(hwnd, from, &path, at);
+                invalidate(hwnd);
+                return true;
+            }
         };
         if !self.move_to_link_place(hwnd, position) {
             self.set_notice(hwnd, "참조 대상으로 캐럿을 옮길 수 없습니다.");
@@ -315,6 +325,35 @@ impl WindowState {
             return self.set_notice(hwnd, "연결된 위치로 캐럿을 옮길 수 없습니다.");
         }
         if bookmark.is_some() && target.is_none() {
+            self.set_notice(hwnd, PLACE_GONE);
+        }
+        self.note_front_link_document();
+        let to = {
+            let preview = self.preview.borrow();
+            LinkPlace { document: preview.document_version().document, path: preview.file_path().map(Path::to_path_buf), position }
+        };
+        LINK_HISTORY.with_borrow_mut(|history| history.record(from, to));
+        self.refresh_chrome();
+    }
+
+    /// Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조 to a target in the document at `path`: that
+    /// document comes to the front as for a link to it, and the caret goes to `at` (where the
+    /// target stands in its file), or to the start with Hangul's notice when it is not there.
+    fn follow_into_place(&self, hwnd: HWND, from: LinkPlace, path: &Path, at: Option<StoryPosition>) {
+        let here = self.preview.borrow().file_path().is_some_and(|held| same_file(held, path));
+        if !here {
+            if !path.is_file() {
+                return self.set_notice(hwnd, format!("연결된 문서 {}을(를) 찾을 수 없습니다.", path.display()));
+            }
+            if self.front_link_document(hwnd, None, Some(path)) != Front::Ready {
+                return;
+            }
+        }
+        let position = at.unwrap_or(DOCUMENT_START);
+        if !self.move_to_link_place(hwnd, position) {
+            return self.set_notice(hwnd, "참조 대상으로 캐럿을 옮길 수 없습니다.");
+        }
+        if at.is_none() {
             self.set_notice(hwnd, PLACE_GONE);
         }
         self.note_front_link_document();

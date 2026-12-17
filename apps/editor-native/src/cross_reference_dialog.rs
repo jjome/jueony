@@ -1,9 +1,10 @@
 //! Hangul 2024's 상호 참조 dialog: what kind of thing to refer to, what to say about it, and
 //! which one, picked from a tree of the document's 표, 그림, 수식, 각주, 미주, 개요 headings and
 //! 책갈피. 넣기 puts in a reference field; 상호 참조 고치기 changes one to any kind, content and
-//! target.
+//! target. 파일's "..." picks another Hangul file, whose targets the tree then lists (12-18).
 
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::MapWindowPoints;
@@ -31,6 +32,9 @@ const KIND: u16 = 2501;
 const CONTENT: u16 = 2502;
 const LIST: u16 = 2503;
 const STATUS: u16 = 2504;
+const BROWSE: u16 = 2505;
+/// 파일's first entry, as Hangul 2024 names it.
+const THIS_DOCUMENT: &str = "[현재 문서]";
 const LINK: u16 = 4900;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 
@@ -44,8 +48,8 @@ static CONTROLS: [Control; 18] = [
     c(INSERT, Kind::DefaultButton, [450, 11, 80, 28], "넣기(&D)"),
     c(CANCEL, Kind::Button, [450, 45, 80, 28], "취소"),
     c(0, Kind::Label, [30, 26, 72, 20], "파일"),
-    off(FILE, Kind::Combo, [108, 24, 286, 23], ""),
-    off(0, Kind::Button, [400, 24, 24, 23], "..."),
+    c(FILE, Kind::Combo, [108, 24, 286, 23], ""),
+    c(BROWSE, Kind::Button, [400, 24, 24, 23], "..."),
     off(0, Kind::Button, [108, 54, 124, 24], "절대 경로↔상대 경로"),
     c(0, Kind::Label, [30, 86, 78, 20], "참조 대상 종류"),
     c(KIND, Kind::Combo, [108, 84, 316, 23], ""),
@@ -146,8 +150,19 @@ fn reference(kind: usize, content: usize, target: &Target, blocks: bool, link: b
     Some(Reference { kind: kind as u8, content: code, target: target.target.clone(), shown: reference_text(target, shows), link })
 }
 
-struct State {
-    targets: Vec<Vec<Target>>,
+/// Reads what another Hangul file offers, by kind, each target named by the path, `?` and the
+/// target there; or why it cannot.
+pub(crate) type LoadFile<'a> = &'a dyn Fn(&Path) -> Result<Vec<Vec<Target>>, String>;
+
+struct State<'a> {
+    /// What the tree lists now: this document's, or the other document's 파일 picked.
+    targets: RefCell<Vec<Vec<Target>>>,
+    /// This document's targets ([현재 문서]).
+    here: Vec<Vec<Target>>,
+    /// The other document 파일 picked (Hangul 2024 puts in references to it, 12-17), and its
+    /// targets.
+    file: RefCell<Option<(PathBuf, Vec<Vec<Target>>)>>,
+    load: LoadFile<'a>,
     kind: Cell<usize>,
     /// 고치기: the 참조 내용 entry and the target to choose at the start.
     edit: Option<(usize, String)>,
@@ -171,15 +186,26 @@ fn run(owner: HWND, title: &str, state: &State) {
     };
 }
 
+/// A reference to another document names its file in front of a `?`.
+fn file_of(target: &str) -> Option<&str> {
+    target.rfind('?').map(|at| &target[..at])
+}
+
 /// 상호 참조 고치기 (Hangul 2024: the same window, the reference's kind, content and target
 /// chosen, 넣기). `targets[kind]` lists what each kind can refer to; the reference has `kind`
 /// and `content` (Hangul's codes) and names `target`.
-pub(crate) fn edit_reference(owner: HWND, targets: Vec<Vec<Target>>, kind: u8, content: u8, target: &str, link: bool) -> Option<Reference> {
+pub(crate) fn edit_reference(
+    owner: HWND, targets: Vec<Vec<Target>>, kind: u8, content: u8, target: &str, link: bool, load: LoadFile<'_>,
+) -> Option<Reference> {
     let kind = usize::from(kind).min(KINDS.len() - 1);
-    let blocks = targets.get(kind).is_some_and(|list| list.iter().any(|item| item.block && item.target == target));
+    // A reference to another document opens with its file picked, read again.
+    let file = file_of(target).and_then(|path| (load)(Path::new(path)).ok().map(|list| (PathBuf::from(path), list)));
+    let shown = file.as_ref().map_or(&targets, |(_, list)| list);
+    let blocks = shown.get(kind).is_some_and(|list| list.iter().any(|item| item.block && item.target == target));
     let entry = contents(kind, blocks).iter().position(|(_, code, _)| *code == content).unwrap_or(0);
     let state = State {
-        targets, kind: Cell::new(kind), edit: Some((entry, target.to_owned())), blocks: Cell::new(blocks), tree: Cell::new(HWND::default()), link,
+        targets: RefCell::new(shown.clone()), here: targets.clone(), file: RefCell::new(file), load,
+        kind: Cell::new(kind), edit: Some((entry, target.to_owned())), blocks: Cell::new(blocks), tree: Cell::new(HWND::default()), link,
         result: RefCell::new(None),
     };
     run(owner, "상호 참조 고치기", &state);
@@ -187,13 +213,14 @@ pub(crate) fn edit_reference(owner: HWND, targets: Vec<Vec<Target>>, kind: u8, c
 }
 
 /// Shows 상호 참조 with the targets of each kind (`targets[kind]`); returns the reference to
-/// put in.
-pub(crate) fn choose_reference(owner: HWND, targets: Vec<Vec<Target>>) -> Option<Reference> {
+/// put in. Its 파일 can pick another Hangul file, which `load` reads.
+pub(crate) fn choose_reference(owner: HWND, targets: Vec<Vec<Target>>, load: LoadFile<'_>) -> Option<Reference> {
     // Hangul opens on the first kind the document has.
     let kind = targets.iter().position(|list| !list.is_empty()).unwrap_or(0);
     let blocks = has_blocks(&targets);
     let state = State {
-        targets, kind: Cell::new(kind), edit: None, blocks: Cell::new(blocks), tree: Cell::new(HWND::default()), link: false, result: RefCell::new(None),
+        targets: RefCell::new(targets.clone()), here: targets, file: RefCell::new(None), load,
+        kind: Cell::new(kind), edit: None, blocks: Cell::new(blocks), tree: Cell::new(HWND::default()), link: false, result: RefCell::new(None),
     };
     run(owner, "상호 참조", &state);
     state.result.into_inner()
@@ -203,8 +230,9 @@ fn has_blocks(targets: &[Vec<Target>]) -> bool {
     targets.get(6).is_some_and(|list| list.iter().any(|item| item.block))
 }
 
-fn state(window: HWND) -> Option<&'static State> {
-    unsafe { (GetWindowLongPtrW(window, STATE) as *const State).as_ref() }
+fn state(window: HWND) -> Option<&'static State<'static>> {
+    // The dialog is modal: its state outlives every message it gets.
+    unsafe { (GetWindowLongPtrW(window, STATE) as *const State<'static>).as_ref() }
 }
 
 fn set_status(window: HWND, value: &str) {
@@ -242,7 +270,8 @@ fn fill_tree(window: HWND, state: &State, chosen: Option<&str>) {
     let tree = state.tree.get();
     let kind = state.kind.get();
     send(tree, TVM_DELETEITEM, 0, TVI_ROOT.0);
-    let targets = state.targets.get(kind).map_or(&[][..], Vec::as_slice);
+    let targets = state.targets.borrow();
+    let targets = targets.get(kind).map_or(&[][..], Vec::as_slice);
     if targets.is_empty() {
         set_status(window, &format!("이 문서에는 참조할 {}이(가) 없습니다.", KINDS[kind]));
         return;
@@ -278,7 +307,7 @@ fn selected_target(state: &State) -> Option<Target> {
         return None;
     }
     let index = usize::try_from(item.lParam.0).ok()?.checked_sub(1)?;
-    state.targets.get(state.kind.get())?.get(index).cloned()
+    state.targets.borrow().get(state.kind.get())?.get(index).cloned()
 }
 
 /// Puts a tree view where the list stands.
@@ -320,13 +349,57 @@ fn choose(window: HWND, state: &State) {
     let _ = unsafe { EndDialog(window, INSERT as isize) };
 }
 
+/// 파일's list: [현재 문서] and, once picked, the other document's path (chosen when `other`).
+fn fill_files(window: HWND, state: &State, other: bool) {
+    const CB_RESETCONTENT: u32 = 0x014B;
+    if let Ok(combo) = unsafe { GetDlgItem(Some(window), i32::from(FILE)) } {
+        unsafe { SendMessageW(combo, CB_RESETCONTENT, None, None) };
+    }
+    let path = state.file.borrow().as_ref().map(|(path, _)| path.display().to_string());
+    let mut names = vec![THIS_DOCUMENT];
+    names.extend(path.as_deref());
+    hd::fill_combo(window, FILE, &names, usize::from(other && names.len() > 1));
+}
+
+/// Lists this document's targets, or the other document's (`other`), keeping the kind; the
+/// row naming `chosen` is selected.
+fn show_file(window: HWND, state: &State, other: bool, chosen: Option<&str>, entry: usize) {
+    let targets = match &*state.file.borrow() {
+        Some((_, list)) if other => list.clone(),
+        _ => state.here.clone(),
+    };
+    state.blocks.set(match chosen {
+        Some(chosen) => targets.get(state.kind.get()).is_some_and(|list| list.iter().any(|item| item.block && item.target == chosen)),
+        None => has_blocks(&targets),
+    });
+    *state.targets.borrow_mut() = targets;
+    fill_contents(window, state.kind.get(), state.blocks.get(), entry);
+    fill_tree(window, state, chosen);
+}
+
+/// 파일's "...": a Hangul file, whose targets the tree then lists.
+fn browse(window: HWND, state: &State) {
+    match crate::file_dialog::open_linked_document(window) {
+        Ok(Some(path)) => match (state.load)(&path) {
+            Ok(targets) => {
+                *state.file.borrow_mut() = Some((path, targets));
+                fill_files(window, state, true);
+                show_file(window, state, true, None, 0);
+            }
+            Err(message) => set_status(window, &message),
+        },
+        Ok(None) => {}
+        Err(error) => set_status(window, &error.to_string()),
+    }
+}
+
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
     if message == WM_INITDIALOG {
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &LAYOUT);
-        hd::fill_combo(window, FILE, &["[현재 문서]"], 0);
         if let Some(state) = state(window) {
+            fill_files(window, state, state.file.borrow().is_some());
             state.tree.set(make_tree(window));
             hd::fill_combo(window, KIND, &KINDS, state.kind.get());
             let (entry, chosen) = match &state.edit {
@@ -378,10 +451,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         // CBN_SELCHANGE on the kind list: its contents and targets.
         (KIND, 1) => {
             state.kind.set(hd::combo_selection(window, KIND).unwrap_or(0).min(KINDS.len() - 1));
-            state.blocks.set(has_blocks(&state.targets));
+            state.blocks.set(has_blocks(&state.targets.borrow()));
             fill_contents(window, state.kind.get(), state.blocks.get(), 0);
             fill_tree(window, state, None);
         }
+        // CBN_SELCHANGE on 파일: [현재 문서] or the other document picked.
+        (FILE, 1) => {
+            let other = hd::combo_selection(window, FILE).unwrap_or(0) == 1;
+            show_file(window, state, other, None, 0);
+        }
+        (BROWSE, 0) => browse(window, state),
         (INSERT, 0) => choose(window, state),
         _ => return 0,
     }
@@ -427,6 +506,16 @@ mod tests {
     fn bookmark_contents_follow_the_bookmark_chosen() {
         assert_eq!((0..4).map(|entry| entry_after_switch(entry, true, false)).collect::<Vec<_>>(), [0, 1, 1, 2]);
         assert_eq!((0..3).map(|entry| entry_after_switch(entry, false, true)).collect::<Vec<_>>(), [0, 2, 3]);
+    }
+
+    /// A target 파일 listed from another document keeps its path in the reference, and 고치기
+    /// finds that file again from it.
+    #[test]
+    fn a_target_in_another_file_keeps_its_path() {
+        let other = target("C:\\자료\\other.hwpx?#201650243");
+        assert_eq!(reference(5, 2, &other, false, false).map(|made| made.target), Some("C:\\자료\\other.hwpx?#201650243".to_owned()));
+        assert_eq!(file_of("C:\\자료\\other.hwpx?갈피1"), Some("C:\\자료\\other.hwpx"));
+        assert_eq!(file_of("갈피1"), None);
     }
 
     /// The 참조 내용 names Hangul 2024 lists for each kind (12-15).

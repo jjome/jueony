@@ -68,14 +68,16 @@ impl LinkPlaces {
     }
 }
 
-/// A paragraph's ID. Hangul writes 0 or 0x80000000 on paragraphs that have none.
+/// A paragraph's ID. Hangul writes 0 on paragraphs that have none and sets the top bit on one
+/// that stopped being an outline paragraph; it gives such an outline paragraph a new ID when it
+/// opens the file (12-18), so neither can be linked to.
 fn paragraph_id(paragraph: &Paragraph) -> Option<u32> {
     let bytes: [u8; 4] = paragraph.raw_header_extra.get(6..10)?.try_into().ok()?;
     Some(u32::from_le_bytes(bytes)).filter(|id| usable(*id))
 }
 
 fn usable(id: u32) -> bool {
-    id & 0x7FFF_FFFF != 0
+    id != 0 && id < 0x8000_0000
 }
 
 /// The byte where scalar `scalar` of the paragraph's text starts.

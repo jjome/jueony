@@ -179,11 +179,15 @@ fn other_bookmark_names(core: &DocumentCore, own: &str) -> Vec<String> {
     names
 }
 
-/// A reference's target, kind and content from its command `?대상;종류;내용;…`, for a target
-/// in this document.
+/// A reference's target, kind and content from its command `?대상;종류;내용;…`, or
+/// `경로?대상;…` for a target in another document (Hangul 2024 puts `\` before the path's `:`,
+/// 12-17); the target then names the path, `?` and the target there.
 pub(super) fn parse_reference(command: &str) -> Option<(String, u8, u8)> {
-    let mut parts = command.strip_prefix('?')?.split(';');
-    let target = parts.next()?.to_owned();
+    let mut parts = command.split(';');
+    let head = parts.next()?;
+    let at = head.rfind('?')?;
+    let path = head[..at].replace("\\:", ":");
+    let target = if path.is_empty() { head[at + 1..].to_owned() } else { format!("{path}?{}", &head[at + 1..]) };
     let kind = parts.next()?.parse().ok()?;
     let content = parts.next()?.parse().ok()?;
     Some((target, kind, content))

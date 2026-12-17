@@ -283,7 +283,8 @@ impl WindowState {
         }
         let targets = self.preview.borrow().reference_targets();
         self.file_prompt.set(true);
-        let chosen = crate::cross_reference_dialog::choose_reference(hwnd, targets);
+        let load = |path: &std::path::Path| self.reference_targets_in_file(path);
+        let chosen = crate::cross_reference_dialog::choose_reference(hwnd, targets, &load);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(reference) = chosen else { return };
@@ -295,6 +296,11 @@ impl WindowState {
             }
             Err(_) => self.set_notice(hwnd, "이 위치에는 상호 참조를 넣을 수 없습니다. 본문 문단이나 표 칸, 글상자에 커서를 놓으세요."),
         }
+    }
+
+    /// What another Hangul file offers 상호 참조's 파일, read without opening it.
+    fn reference_targets_in_file(&self, path: &std::path::Path) -> std::result::Result<Vec<Vec<crate::cross_reference_dialog::Target>>, String> {
+        self.preview.try_borrow().map_err(|_| "지금은 다른 문서를 읽을 수 없습니다.".to_owned())?.reference_targets_in_file(path)
     }
 
     /// Hangul 2024 (12-16): printing, 미리 보기 and a PDF show every 상호 참조 as its target is
@@ -1141,7 +1147,7 @@ impl WindowState {
             }
             Data::CrossReference { kind, content, target, link, .. } => {
                 let targets = self.preview.borrow().reference_targets();
-                crate::cross_reference_dialog::edit_reference(hwnd, targets, *kind, *content, target, *link)
+                crate::cross_reference_dialog::edit_reference(hwnd, targets, *kind, *content, target, *link, &|path| self.reference_targets_in_file(path))
                     .map(|edit| Data::CrossReference { kind: edit.kind, content: edit.content, target: edit.target, shown: edit.shown, link: edit.link })
             }
             // 책갈피 이름 바꾸기 (Hangul 2024, 12-15), for a 책갈피 and a 블록 책갈피 alike.

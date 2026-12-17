@@ -1114,6 +1114,13 @@ fn app_position(position: rhwp_wrap::TextPosition) -> TextPosition {
     TextPosition { paragraph: app_paragraph(position.paragraph), byte: position.byte }
 }
 
+fn app_cross_reference_target(item: rhwp_wrap::CrossReferenceTarget) -> crate::CrossReferenceTarget {
+    crate::CrossReferenceTarget {
+        kind: item.kind, target: item.target, label: item.label, number: item.number, text: item.text, at: app_position(item.at),
+        block: item.block, page: item.page,
+    }
+}
+
 fn app_link_places(places: rhwp_wrap::LinkPlaces) -> crate::bookmark_editing::LinkPlaces {
     let branch = |places: Vec<rhwp_wrap::LinkPlace>| places.into_iter().map(|place| crate::bookmark_editing::LinkPlace {
         label: place.label, level: place.level, target: place.target, position: app_position(place.position),
@@ -3773,10 +3780,13 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {
-        document.cross_reference_targets().into_iter().map(|item| crate::CrossReferenceTarget {
-            kind: item.kind, target: item.target, label: item.label, number: item.number, text: item.text, at: app_position(item.at),
-            block: item.block, page: item.page,
-        }).collect()
+        document.cross_reference_targets().into_iter().map(app_cross_reference_target).collect()
+    }
+
+    fn cross_reference_targets_in_file(&self, bytes: &[u8]) -> Result<Vec<crate::CrossReferenceTarget>, DocumentError> {
+        // Only read: the file is not registered as a document and nothing is refreshed.
+        let document = rhwp_wrap::open_document(bytes).map_err(open_error)?;
+        Ok(document.file_cross_reference_targets().into_iter().map(app_cross_reference_target).collect())
     }
 
     fn refresh_cross_references(&self, document: &mut Document) -> Vec<(TextPosition, usize, usize)> {
@@ -3795,8 +3805,15 @@ impl DocumentEngine for RhwpWrap {
         document.insert_story_cross_reference(engine_story_paragraph(paragraph), byte, kind, content, target, shown, link).map_err(edit_error)
     }
 
-    fn linked_cross_reference_at_point(&self, document: &Document, page_index: u32, x: f64, y: f64) -> Option<(TextPosition, Option<TextPosition>)> {
-        document.linked_cross_reference_at_point(page_index, x, y).map(|(start, place)| (app_position(start), place.map(app_position)))
+    fn linked_cross_reference_at_point(&self, document: &Document, page_index: u32, x: f64, y: f64) -> Option<(TextPosition, crate::ReferencePlace)> {
+        document.linked_cross_reference_at_point(page_index, x, y).map(|(start, place)| {
+            let place = match place {
+                rhwp_wrap::ReferencePlace::Here(at) => crate::ReferencePlace::Here(app_position(at)),
+                rhwp_wrap::ReferencePlace::Gone => crate::ReferencePlace::Gone,
+                rhwp_wrap::ReferencePlace::OtherDocument { path, at } => crate::ReferencePlace::OtherDocument { path, at: at.map(app_position) },
+            };
+            (app_position(start), place)
+        })
     }
 
     fn contents_mark_at(&self, document: &Document, at: TextPosition) -> Option<bool> {

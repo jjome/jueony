@@ -433,7 +433,7 @@ fn cases() -> Vec<Case> {
 }
 
 /// Hangul's files drawn otherwise than Hangul (the comparison doc's 남은 차이): none since engine
-/// patch `-zzv` (12-17), which keeps a bottom caption's room under a split table's first part
+/// patch `-zzzf` (12-17), which keeps a bottom caption's room under a split table's first part
 /// and the lower outer margin of a 나눔 없음 table moved to the next page.
 const HANGUL_FILES_DIFFER: [&str; 0] = [];
 /// Still otherwise in the same documents made in Jueony: a table made 글자처럼 취급 and then given

@@ -5870,7 +5870,7 @@ mod tests {
     /// The same 평행 단 row with the table made 글자처럼 취급 in Jueony (표/셀 속성): Hangul 2024
     /// (12-17, private COM instance, `TablePropertyDialog`) opens the new row 1134 HWPUNIT under
     /// the table's line, 243 px under line 1 in its 150 dpi page image, as for the table not
-    /// treated as a character (Jueony opened it 4 px higher before engine patch `-zzv`).
+    /// treated as a character (Jueony opened it 4 px higher before engine patch `-zzzf`).
     #[test]
     fn parallel_columns_open_the_next_row_under_a_table_made_a_character_like_hangul() {
         let mut editor = crate::open();

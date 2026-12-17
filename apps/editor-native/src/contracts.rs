@@ -1034,6 +1034,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The column width 표 만들기's 단에 맞춤 fills at a body paragraph (HWPUNIT, before the table's
+    /// outer margins): the narrowest column of its columns, or the body width in one column.
+    fn table_column_width_at(&self, _document: &Self::Document, _at: Paragraph) -> Result<PageLength, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn can_insert_multi_column_break(&self, _document: &Self::Document, _at: TextPosition) -> bool {
         false
     }

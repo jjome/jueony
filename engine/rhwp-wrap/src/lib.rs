@@ -4637,6 +4637,12 @@ impl Document {
         self.inner.insert_table_with_width(at, rows, columns, width)
     }
 
+    /// The column width 표 만들기's 단에 맞춤 fills at a body paragraph (the narrowest of its
+    /// columns, the body width in one column), before the table's outer margins.
+    pub fn table_column_width_at(&self, at: BodyParagraph) -> Result<PageLength, EditDocumentError> {
+        self.inner.table_column_width_at(at)
+    }
+
     /// Creates a table like [`Self::insert_table_with_width`] and applies 표 만들기's 높이 and
     /// 글자처럼 취급 in the same edit.
     pub fn insert_table_with_layout(

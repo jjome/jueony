@@ -1243,6 +1243,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.region_columns_at(&document.document, at)
     }
 
+    pub(crate) fn table_column_width_at(&self, document: &EngineDocument<E>, at: Paragraph) -> Result<PageLength, DocumentError> {
+        self.engine.table_column_width_at(&document.document, at)
+    }
+
     pub(crate) fn can_insert_multi_column_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
         self.engine.can_insert_multi_column_break(&document.document, at)
     }

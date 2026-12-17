@@ -1180,6 +1180,10 @@ impl Host {
         self.editing.region_columns_at(self.current_document(version)?, at)
     }
 
+    pub(crate) fn table_column_width_at(&self, version: DocumentVersion, at: Paragraph) -> Result<crate::PageLength, DocumentError> {
+        self.editing.table_column_width_at(self.current_document(version)?, at)
+    }
+
     pub(crate) fn can_insert_multi_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.current_document(version).is_ok_and(|document| self.editing.can_insert_multi_column_break(document, at))
     }

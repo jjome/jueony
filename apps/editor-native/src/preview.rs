@@ -3809,6 +3809,14 @@ impl Preview {
             .filter(|width| *width > 0).map(PageLength)
     }
 
+    /// 표 만들기's 단에 맞춤 width at the caret: its column (the body in one column) less the table's
+    /// 1 mm outer margin on each side.
+    fn table_fit_width(&self, version: DocumentVersion, at: TextPosition) -> Option<u32> {
+        self.editor.table_column_width_at(version, at.paragraph).ok()
+            .or_else(|| self.body_width(version, at.paragraph.section))
+            .and_then(|column| column.0.checked_sub(566))
+    }
+
     /// 표 만들기 with its 높이 (whole-table height) and 글자처럼 취급; without either it is [`Self::insert_table`].
     pub(crate) fn insert_table_with_layout(
         &mut self, base: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
@@ -3822,7 +3830,7 @@ impl Preview {
         }
         let (version, at) = base;
         // 단에 맞춤 leaves the table's 1 mm outer margin on each side, as Hangul's 148.0 mm in a 150 mm column.
-        let fitted = || self.body_width(version, at.paragraph.section).and_then(|body| body.0.checked_sub(566)).map(PageLength);
+        let fitted = || self.table_fit_width(version, at).map(PageLength);
         let width = width.or_else(fitted).ok_or(DocumentError::InvalidTableWidth)?;
         let receipt = self.editor.insert_table_with_layout(
             version, at, dimensions.rows, dimensions.columns, width, height, placement,
@@ -3850,7 +3858,7 @@ impl Preview {
         // the whole body width never fitted, so 단에 맞춤 used to take the plain path.
         let fitted = match width {
             Some(_) => None,
-            None => self.body_width(version, at.paragraph.section).and_then(|body| body.0.checked_sub(566)).and_then(|width| {
+            None => self.table_fit_width(version, at).and_then(|width| {
                 self.editor.insert_table_with_width(version, at, dimensions.rows, dimensions.columns, PageLength(width)).ok()
             }),
         };

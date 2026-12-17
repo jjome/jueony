@@ -105,7 +105,7 @@ impl EngineDocument {
 }
 
 /// 문단까지 마지막으로 선언된 단 정의. 엔진의 `find_column_def_for_paragraph`와 같은 규칙이다.
-fn governing_columns(section: &Section, paragraph: usize) -> Option<&ColumnDef> {
+pub(super) fn governing_columns(section: &Section, paragraph: usize) -> Option<&ColumnDef> {
     section.paragraphs.iter().take(paragraph + 1)
         .flat_map(|paragraph| &paragraph.controls)
         .filter_map(|control| match control {

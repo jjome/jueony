@@ -2654,7 +2654,12 @@ fn collect_preview(
                     letter_spacing: run.style.letter_spacing,
                     width_ratio: if run.style.ratio > 0.0 { run.style.ratio } else { 1.0 },
                 };
-                page.text.extend(split_at_tabs(base, &run.style.tab_leaders));
+                // 글자 격자: each character stands where the engine puts it (its pitches).
+                if run.style.char_grid.is_some() && !text.contains('\t') {
+                    page.text.extend(split_on_char_grid(base, &run.style));
+                } else {
+                    page.text.extend(split_at_tabs(base, &run.style.tab_leaders));
+                }
             }
         }
         RenderNodeType::Table(table) => {
@@ -3197,6 +3202,29 @@ fn protected_selected_page_projects_only_requested_body_in_both_formats() {
         assert!(password_protected_page(&protected, format, &password, u32::MAX).unwrap().is_none());
         assert!(password_protected_page(&protected, format, &[b'b'; 16], 2).is_err());
     }
+}
+
+/// 글자 격자 (편집 용지): a run whose characters stand on the section's character grid, one run
+/// per character at the engine's place for it (in a 한글 문서 the middle of its pitches, in an MS
+/// 워드 호환 문서 its own width and the grid's extra after it), as the window draws a run with
+/// the glyphs' own advances. Blanks without a line or shade under them are left out.
+fn split_on_char_grid(run: PageTextRun, style: &::rhwp::renderer::TextStyle) -> Vec<PageTextRun> {
+    use ::rhwp::renderer::layout::{EmbeddedTextMeasurer, TextMeasurer};
+    let chars: Vec<char> = run.text.chars().collect();
+    let positions = EmbeddedTextMeasurer.compute_char_positions(&run.text, style);
+    if chars.len() < 2 || positions.len() != chars.len() + 1 {
+        return vec![run];
+    }
+    let plain = run.underline == BodyUnderline::Off && run.highlight.is_none();
+    chars.iter().enumerate()
+        .filter(|(_, ch)| !(plain && ch.is_whitespace()))
+        .map(|(index, ch)| PageTextRun {
+            text: ch.to_string(),
+            bounds: Rect { x: run.bounds.x + positions[index], width: (positions[index + 1] - positions[index]).max(0.0), ..run.bounds },
+            letter_spacing: 0.0,
+            ..run.clone()
+        })
+        .collect()
 }
 
 /// A run with tabs, drawn as the layout placed it: the text after each tab starts where that

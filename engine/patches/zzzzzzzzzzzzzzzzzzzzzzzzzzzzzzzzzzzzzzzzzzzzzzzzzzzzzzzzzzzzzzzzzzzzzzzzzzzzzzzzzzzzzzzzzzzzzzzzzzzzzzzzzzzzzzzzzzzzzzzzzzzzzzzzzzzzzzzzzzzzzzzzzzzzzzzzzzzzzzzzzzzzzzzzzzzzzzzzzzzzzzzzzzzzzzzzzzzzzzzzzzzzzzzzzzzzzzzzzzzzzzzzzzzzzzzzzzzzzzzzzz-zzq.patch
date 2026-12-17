@@ -1,0 +1,475 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2142,6 +2142,8 @@ impl DocumentCore {
+         if section_idx >= self.document.sections.len() {
+             return;
+         }
++        // The styles carry each section's grids (12-18: the lines are drawn on them).
++        self.rebuild_resolved_styles();
+         self.reflow_body_paragraphs_in_section(section_idx);
+         self.document.sections[section_idx].raw_stream = None;
+         self.recompose_all_with_horizontal_shaping();
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -157,6 +157,17 @@ pub struct LayoutSwitches {
+     /// `doNotApplyLinegridAtNoLinespacing` (word 2 bit 6; MS Word): a fixed line keeps its pitch
+     /// under a 줄 격자 (12-17: a 12pt pitch stays 1200 apart on 1500, 2000 and 3000 grids).
+     pub fixed_lines_off_grid: bool,
++    /// `applyCharSpacingToCharGrid` (word 2 bit 1; MS Word): under a 글자 격자 a character keeps its
++    /// own width and the difference between the pitch and the 바탕글 size is added after it, all of it
++    /// after a full-width (Hangul, CJK) character and half of it after any other. Without it
++    /// (한글 문서) a character takes as many whole pitches as it needs and stands in their middle
++    /// (Hangul 2024, 12-17: 10pt text on a 1200 grid, 가 1170 and i 390 apart in MS Word, 1200 each
++    /// in a 한글 문서; on an 800 grid 770 and 189, and 1600 and 800).
++    pub char_spacing_on_grid: bool,
++    /// [Jueony] Not a file switch: the section has a 글자 격자 and the document lays characters in
++    /// whole cells (no `char_spacing_on_grid`), so a line may break after any character (set by
++    /// `ResolvedStyleSet::for_section`).
++    pub char_cells: bool,
+ }
+ 
+ impl CompatibleDocument {
+@@ -192,6 +203,8 @@ impl CompatibleDocument {
+             equal_borders_connect: self.layout[1] & (1 << 12) != 0,
+             line_spacing_on_grid: self.layout[2] & 1 != 0,
+             fixed_lines_off_grid: self.layout[2] & (1 << 6) != 0,
++            char_spacing_on_grid: self.layout[2] & (1 << 1) != 0,
++            char_cells: false,
+         }
+     }
+ 
+@@ -433,5 +446,6 @@ mod tests {
+         assert!(!hunmin.line_spacing_on_grid && !hunmin.fixed_lines_off_grid);
+         let alone = CompatibleDocument { target: 2, layout: [0, 0, 1 << 6, 0, 0] }.switches();
+         assert!(alone.fixed_lines_off_grid && !alone.line_spacing_on_grid);
++        assert!(word.char_spacing_on_grid && !hunmin.char_spacing_on_grid);
+     }
+ }
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -503,6 +503,53 @@ pub(crate) fn widen_for_border_block(para: &mut Paragraph, (above, below): (i32,
+     }
+ }
+ 
++/// [Jueony] The 글자 격자 of the section `styles` lay out (see [`crate::renderer::CharGrid`]).
++pub(crate) fn char_grid(styles: &ResolvedStyleSet) -> Option<crate::renderer::CharGrid> {
++    let base = if styles.char_grid_base > 0 { styles.char_grid_base } else { 1000 };
++    (styles.char_grid > 0).then(|| crate::renderer::CharGrid {
++        pitch: styles.char_grid,
++        word_extra: styles.layout_switches.char_spacing_on_grid.then_some(styles.char_grid - base),
++    })
++}
++
++/// HWPUNIT in a text measurement pixel (96 dpi).
++const HWP_PER_PX: f64 = 75.0;
++
++/// Under the 글자 격자 `grid`, a character `c` of natural advance `natural` px: its advance and
++/// the room before its glyph, in px. 한글 문서: whole pitches, the glyph in their middle; MS
++/// 워드 호환: the extra after the character (see [`crate::renderer::CharGrid`]).
++pub(crate) fn char_grid_advance(grid: crate::renderer::CharGrid, c: char, natural: f64) -> (f64, f64) {
++    match grid.word_extra {
++        None => {
++            let pitch = f64::from(grid.pitch.max(1));
++            let cells = ((natural * HWP_PER_PX).round() / pitch).ceil().max(1.0);
++            let advance = cells * pitch / HWP_PER_PX;
++            (advance, ((advance - natural) / 2.0).max(0.0))
++        }
++        Some(extra) => {
++            let full = matches!(c as u32, 0x1100..=0x11FF | 0x2E80..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF01..=0xFF60 | 0xFFE0..=0xFFE6 | 0x20000..=0x2FFFF);
++            let extra = f64::from(extra) / HWP_PER_PX;
++            let half = 0.5;
++            ((natural + if full { extra } else { extra * half }).max(0.0), 0.0)
++        }
++    }
++}
++
++/// The 글자 격자 does not apply to the paragraphs without 편집 용지의 줄 격자 사용 (Hangul 2024,
++/// 12-17: such a paragraph keeps its line breaks under 1200 in both kinds of document): the
++/// styles to lay such a paragraph out with.
++pub(crate) fn styles_for_char_grid<'a>(para: &Paragraph, styles: &'a ResolvedStyleSet) -> std::borrow::Cow<'a, ResolvedStyleSet> {
++    let snaps = styles.para_styles.get(para.para_shape_id as usize).map_or(true, |style| style.snap_to_grid);
++    if styles.char_grid > 0 && !snaps {
++        let mut plain = styles.clone();
++        plain.char_grid = 0;
++        plain.layout_switches.char_cells = false;
++        std::borrow::Cow::Owned(plain)
++    } else {
++        std::borrow::Cow::Borrowed(styles)
++    }
++}
++
+ /// The height a line advances by before its spacing, as the engine's vertical positions count
+ /// it (`recalculate_section_vpos`).
+ fn line_advance_height(seg: &LineSeg) -> i32 {
+@@ -602,6 +649,24 @@ pub(crate) fn grid_frame_row(para: &Paragraph, styles: &ResolvedStyleSet, metric
+     metrics.line_spacing = seg.line_spacing;
+ }
+ 
++/// 줄 격자 on a line as Hangul saved it: Hangul keeps the plain line (height `height` and
++/// spacing `spacing` HWPUNIT) in its records and moves the line onto the grid, so the line
++/// `line` of `para` is drawn the room above it lower and the next line starts the extra after
++/// it later (both in HWPUNIT, see [`grid_line`]; 12-17 files saved by Hangul 2024: 1000 + 600 on
++/// 1500 lines 3000 apart, drawn 700 lower). None when the paragraph does not take the grid or
++/// the line is already laid on it (its height is no longer the plain height of its text).
++pub(crate) fn stored_grid_line(para: &Paragraph, styles: &ResolvedStyleSet, dpi: f64, line: usize, (height, spacing): (i32, i32)) -> Option<(i32, i32)> {
++    let style = grid_style(para, styles)?;
++    let seg = para.line_segs.get(line)?;
++    let plain = crate::renderer::composer::stored_row_metrics_on_grid(para, styles, dpi, std::slice::from_ref(seg), false)?;
++    if (plain.line_height - height).abs() > 1 {
++        return None;
++    }
++    let probe = LineSeg { line_height: height, text_height: height, line_spacing: spacing, ..Default::default() };
++    let (room, advance) = grid_line(&probe, Some(style), styles, styles.line_grid, None)?;
++    Some((room, advance - height - spacing))
++}
++
+ /// Lays the lines of `paragraphs[index]` on the section's 줄 격자 (`styles.line_grid`, see
+ /// [`grid_line`]), folding the room above each line into its height and baseline and the rest
+ /// of its advance into its spacing, as the engine folds every such room into the rows: the
+@@ -779,6 +844,29 @@ mod tests {
+         assert_eq!(char_offset_shift(&style, ""), 0);
+     }
+ 
++    #[test]
++    fn characters_take_the_char_grid_as_hangul_measured() {
++        // 12-17: 함초롬바탕 10pt (가 970, i 289, blank 500) on 800 and 1200 grids.
++        let px = |hwp: f64| hwp / 75.0;
++        let hwp = |(advance, room): (f64, f64)| ((advance * 75.0).round() as i32, (room * 75.0).round() as i32);
++        let cells = |pitch| crate::renderer::CharGrid { pitch, word_extra: None };
++        assert_eq!(hwp(char_grid_advance(cells(1200), '가', px(970.0))), (1200, 115));
++        assert_eq!(hwp(char_grid_advance(cells(800), '가', px(970.0))), (1600, 315));
++        assert_eq!(hwp(char_grid_advance(cells(800), ' ', px(500.0))), (800, 150));
++        assert_eq!(hwp(char_grid_advance(cells(1200), '가', px(2000.0))), (2400, 200));
++        let word = |pitch: i32| crate::renderer::CharGrid { pitch, word_extra: Some(pitch - 1000) };
++        assert_eq!(hwp(char_grid_advance(word(1200), '가', px(970.0))), (1170, 0));
++        assert_eq!(hwp(char_grid_advance(word(1200), 'i', px(289.0))), (389, 0));
++        assert_eq!(hwp(char_grid_advance(word(800), '가', px(970.0))), (770, 0));
++        assert_eq!(hwp(char_grid_advance(word(1200), ' ', px(293.0))), (293, 0));
++        let mut styles = ResolvedStyleSet::default();
++        assert_eq!(char_grid(&styles), None);
++        styles.char_grid = 1500;
++        assert_eq!(char_grid(&styles), Some(cells(1500)));
++        styles.layout_switches.char_spacing_on_grid = true;
++        assert_eq!(char_grid(&styles), Some(crate::renderer::CharGrid { pitch: 1500, word_extra: Some(500) }));
++    }
++
+     #[test]
+     fn lines_take_the_grid_as_hangul_measured() {
+         // 12-17: (line height, spacing, grid, paragraph gap) → (room above, advance).
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -4661,7 +4661,7 @@ mod line_breaking;
+ pub use line_breaking::set_custom_line_break_forbidden;
+ pub(crate) use line_breaking::{
+     compute_line_spacing_hwp, percent_line_spacing_hwp, control_is_width_neutral_marker, frame_metrics_for_line, stored_lines_break_custom_rule, text_word_ranges,
+-    tac_object_line_height_hwp,
++    tac_object_line_height_hwp, stored_row_metrics_on_grid,
+ };
+ pub mod lineseg_compare;
+ 
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -435,6 +435,13 @@ fn tokenize_paragraph_with_regenerated_space_metric(
+     space_metric: SpaceMetric,
+     inline_controls: &[FlowInlineControl],
+ ) -> Vec<BreakToken> {
++    // [Jueony] 글자 격자 (한글 문서): every character is a cell and a line breaks after any of
++    // them, Latin words and 어절 included (Hangul 2024, 12-17: 35 cells on every 1200 line).
++    let (english_break_unit, korean_break_unit) = if styles.char_grid > 0 && !styles.layout_switches.char_spacing_on_grid {
++        (2, 1)
++    } else {
++        (english_break_unit, korean_break_unit)
++    };
+     let text_len = text_chars.len();
+     if text_len == 0 {
+         return Vec::new();
+@@ -2378,7 +2385,10 @@ fn fill_one_interval(
+                     // `…상호 협력·` 로 끝내는 자리에서 우리는 `…상호 협` 으로 끝나 두 글자를 잃었다.
+                     // 1글자 토큰은 아래 슬라이스가 비어 `all()` 이 참이라 종전 동작 그대로다.
+                     let c = text_chars[*start_idx];
+-                    let allow_break = if is_hangul(c) {
++                    // [Jueony] 글자 격자 (한글 문서): a line may end after any character.
++                    let allow_break = if cursor.layout_switches.char_cells {
++                        true
++                    } else if is_hangul(c) {
+                         // [#2185] bit7=1 = 글자 단위 break 허용 (위 주석 참조)
+                         korean_break_unit == 1
+                     } else {
+@@ -3757,6 +3767,9 @@ fn layout_paragraph_in_frame_impl(
+     allow_kerning: bool,
+     start_char: usize,
+ ) -> Option<Vec<LineSeg>> {
++    // [Jueony] 글자 격자 only for paragraphs with 편집 용지의 줄 격자 사용.
++    let grid_styles = crate::renderer::compat_line_metrics::styles_for_char_grid(para, styles);
++    let styles: &ResolvedStyleSet = &grid_styles;
+     // [#6102] 폭-중립 자리차지 표 host 도 fill 대상 — 표는 줄 폭을 소비하지
+     // 않으므로(자기 레이아웃 소유자가 따로 배치) 텍스트만 재래핑하면 된다.
+     // [#7160] 저장 줄이 없는 글자처럼 취급 표 host 는 이 채움이 유일한 소유자다.
+@@ -4221,6 +4234,17 @@ pub(crate) fn stored_row_metrics(
+     styles: &ResolvedStyleSet,
+     dpi: f64,
+     row: &[LineSeg],
++) -> Option<FrameRowMetrics> {
++    stored_row_metrics_on_grid(para, styles, dpi, row, true)
++}
++
++/// [Jueony] [`stored_row_metrics`], laid on the 줄 격자 or (`on_grid` false) not.
++pub(crate) fn stored_row_metrics_on_grid(
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++    row: &[LineSeg],
++    on_grid: bool,
+ ) -> Option<FrameRowMetrics> {
+     let para_style = styles.para_styles.get(para.para_shape_id as usize);
+     let line_spacing_type = para_style
+@@ -4279,6 +4303,9 @@ pub(crate) fn stored_row_metrics(
+     });
+     // [Jueony] 호환 문서 `extendLineheightToOffset`: raised or lowered text widens the row.
+     crate::renderer::compat_line_metrics::extend_to_offsets(para, styles, start..end, &mut metrics);
++    if !on_grid {
++        return Some(metrics);
++    }
+     // [Jueony] 줄 격자 in an MS 워드 호환 문서: the row advances on the grid.
+     crate::renderer::compat_line_metrics::grid_frame_row(para, styles, &mut metrics);
+     Some(metrics)
+@@ -4876,6 +4903,9 @@ fn reflow_line_segs_impl(
+     split_stale_cell_reflow: bool,
+     object_line_font_basis: bool,
+ ) -> bool {
++    // [Jueony] 글자 격자 only for paragraphs with 편집 용지의 줄 격자 사용.
++    let grid_styles = crate::renderer::compat_line_metrics::styles_for_char_grid(para, styles);
++    let styles: &ResolvedStyleSet = &grid_styles;
+     // An impossible box publishes nothing, and this must be the first thing
+     // that happens — before the memo invalidation below, which is already a
+     // mutation.
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -4108,6 +4108,9 @@ impl LayoutEngine {
+         bin_data_content: Option<&[BinDataContent]>,
+         wrap_anchor: Option<&crate::renderer::pagination::WrapAnchorRef>,
+     ) -> f64 {
++        // [Jueony] 글자 격자 only for paragraphs with 편집 용지의 줄 격자 사용.
++        let grid_styles = crate::renderer::compat_line_metrics::styles_for_char_grid(para, styles);
++        let styles: &ResolvedStyleSet = &grid_styles;
+         if tree.current_accepted_composition.as_ref().is_some_and(|v|v.requires_full_body179(para)){
+             let accepted=if wrap_anchor.is_none()&&multi_col_width_hu.is_none_or(|w|w==(col_area.width/self.dpi*7200.0).round() as i32){if let RenderNodeType::Column(column)=col_node.node_type{
+                 tree.current_accepted_composition.as_ref().and_then(|v|v.full_body_paint179(para,para_index,section_index,tree.page_index(),column,col_area,y_start,styles,self.dpi))
+@@ -5492,7 +5495,23 @@ impl LayoutEngine {
+         // before emitting the source character coordinates of its fragments.
+         let stored_picture_field_offsets = cell_ctx.as_ref().is_some_and(|ctx| ctx.path.len() == 1)
+             && para.is_some_and(|p| !p.field_ranges.is_empty() && p.picture_text_anchors().is_some());
++        // [Jueony] 줄 격자 on lines as Hangul saved them: each line stands the room above it
++        // lower and the next one the extra after it later (`stored_grid_line`).
++        let mut grid_carry = 0.0;
++        let mut grid_room = 0.0;
+         for line_idx in start_line..end {
++            if let Some((room, extra)) = para.zip(composed.lines.get(line_idx)).and_then(|(p, line)| {
++                crate::renderer::compat_line_metrics::stored_grid_line(p, styles, self.dpi, line_idx, (line.line_height, line.line_spacing))
++            }) {
++                let room = hwpunit_to_px(room, self.dpi);
++                y += grid_carry + room;
++                grid_room = room;
++                grid_carry = hwpunit_to_px(extra, self.dpi) - room;
++            } else {
++                y += grid_carry;
++                grid_carry = 0.0;
++                grid_room = 0.0;
++            }
+             let source_line_tacs;
+             let tac_offsets_px = if let Some(assign) = stored_tac_assignment.as_ref() {
+                 source_line_tacs = tac_offsets_px
+@@ -7480,6 +7499,8 @@ impl LayoutEngine {
+             }
+             prev_line_reserved_tac_picture_height = current_line_reserved_tac_picture_height;
+         }
++        // [Jueony] The paragraph ends below its last line as before (the room only moved it).
++        y -= grid_room;
+ 
+         // 실제 흐름 전진에 사용한 줄 상자 결과를 지연 기준 소비자에 전달한다.
+         // 셀 내부 줄은 본문 항목의 결과를 덮어쓰지 않는다.
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -497,6 +497,14 @@ fn compute_char_positions_walk(
+         x += char_width(i);
+         positions.push(x);
+     }
++    // [Jueony] 글자 격자 (한글 문서): each glyph stands in the middle of its pitches.
++    if style.char_grid.is_some_and(|grid| grid.word_extra.is_none()) {
++        for i in 0..char_count {
++            if cluster_len[i] != 0 && chars[i] != '\t' {
++                positions[i] += char_width_decision(&chars, &cluster_len, i, style, supplemental.as_ref().is_some_and(|mask| mask[i])).grid_room_px;
++            }
++        }
++    }
+ 
+     positions
+ }
+@@ -887,6 +895,7 @@ pub(crate) fn resolved_to_text_style(
+             font_space_em: cs.font_space_em,
+             layout_half_space: false,
+             latin_word_space_em: cs.latin_word_space_em,
++            char_grid: crate::renderer::compat_line_metrics::char_grid(styles),
+             hft_hangul_face: styles.hft_ascii_halfwidth && cs.hft_hangul_face_for_lang(lang_index),
+             hft_fullwidth_dot: cs.hft_fullwidth_dot_for_lang(lang_index),
+             font_size: cs.font_size_for_lang(lang_index),
+@@ -1303,6 +1312,8 @@ pub(crate) struct CharWidthDecision<'a> {
+     pub(crate) character_match: &'static str,
+     pub(crate) dash_leader: bool,
+     pub(crate) negative_spacing_clamped: bool,
++    /// [Jueony] 글자 격자 (한글 문서): the room before the glyph in its pitches.
++    pub(crate) grid_room_px: f64,
+ }
+ 
+ /// 측정이 전각 글리프를 반각 advance 로 눌렀을 때의 `width_source`.
+@@ -1593,6 +1604,7 @@ pub(crate) fn char_width_decision<'a>(
+             character_match: "notApplicable",
+             dash_leader: false,
+             negative_spacing_clamped: false,
++            grid_room_px: 0.0,
+         };
+     }
+     if c == '\u{FFFC}' {
+@@ -1605,6 +1617,7 @@ pub(crate) fn char_width_decision<'a>(
+             character_match: "notApplicable",
+             dash_leader: false,
+             negative_spacing_clamped: false,
++            grid_room_px: 0.0,
+         };
+     }
+     if c == '\u{2007}' {
+@@ -1634,6 +1647,7 @@ pub(crate) fn char_width_decision<'a>(
+             character_match: "notApplicable",
+             dash_leader: false,
+             negative_spacing_clamped: false,
++            grid_room_px: 0.0,
+         };
+     }
+ 
+@@ -1831,6 +1845,20 @@ pub(crate) fn char_width_decision<'a>(
+             negative_spacing_clamped = true;
+         }
+     }
++    // [Jueony] 글자 격자: the character takes the grid's pitches (한글 문서, the line is not
++    // stretched) or the extra after it (MS 워드 호환).
++    let mut grid_room_px = 0.0;
++    let mut integral_advance_hwp = integral_advance_hwp;
++    if let Some(grid) = style.char_grid.filter(|_| !dash_leader && c != '\t') {
++        let mut natural = final_width_px;
++        if grid.word_extra.is_none() {
++            natural -= style.extra_char_spacing + if c == ' ' { style.extra_word_spacing } else { 0.0 };
++        }
++        let (advance, room) = crate::renderer::compat_line_metrics::char_grid_advance(grid, c, natural);
++        final_width_px = advance;
++        grid_room_px = room;
++        integral_advance_hwp = None;
++    }
+     CharWidthDecision {
+         width_source,
+         base_width_px,
+@@ -1840,6 +1868,7 @@ pub(crate) fn char_width_decision<'a>(
+         character_match,
+         dash_leader,
+         negative_spacing_clamped,
++        grid_room_px,
+     }
+ }
+ 
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -414,6 +414,10 @@ pub struct TextStyle {
+     /// between two Latin characters.
+     #[serde(skip_serializing)]
+     pub latin_word_space_em: Option<f64>,
++    /// [Jueony] 글자 격자 (편집 용지): the section's character pitch the characters of the run
++    /// take, see [`CharGrid`].
++    #[serde(skip_serializing)]
++    pub char_grid: Option<CharGrid>,
+     /// [#7051] 이 run 의 글꼴이 **HFT 한글 전용 face** 라서 대체됐는지
+     /// (`FontSubstitutionBoundary::Hft`). 그런 글꼴의 ASCII 는 한컴이 반각(`em/2`)으로
+     /// 전진시키므로 대체 글꼴의 비례 폭을 그대로 쓰면 안 된다. 진짜 영문 HFT
+@@ -435,6 +439,20 @@ pub struct TextStyle {
+     pub ascii_punct_latin: Option<Box<LatinSlotMetrics>>,
+ }
+ 
++/// [Jueony] 글자 격자 (편집 용지 → 글자 격자) of a section, in HWPUNIT, measured in Hangul 2024
++/// (12-17, 10pt text saved by Hangul on 800, 1200 and 1500 grids):
++/// - 한글 문서 (`word_extra` none): a character takes as many whole pitches as its width needs (가
++///   970 on 800 → 1600, on 1200 → 1200; a blank 500 → one pitch) and is drawn in their middle;
++///   lines are not stretched to the right edge.
++/// - MS 워드 호환 (`applyCharSpacingToCharGrid`, `word_extra` = pitch − 바탕글 size): the extra is
++///   added after each full-width character and half of it after any other (1200: 가 970 → 1170,
++///   i 289 → 389; 800: 가 → 770).
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct CharGrid {
++    pub pitch: i32,
++    pub word_extra: Option<i32>,
++}
++
+ /// [#7418] 영문 슬롯의 기본 메트릭 — [`TextStyle::ascii_punct_latin`] 참조.
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct LatinSlotMetrics {
+@@ -625,6 +643,7 @@ impl Default for TextStyle {
+             font_space_em: None,
+             layout_half_space: false,
+             latin_word_space_em: None,
++            char_grid: None,
+             hft_hangul_face: false,
+             hft_fullwidth_dot: false,
+             ascii_punct_latin: None,
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -463,6 +463,13 @@ pub struct ResolvedStyleSet {
+     pub(crate) section_line_grids: Vec<i32>,
+     /// [Jueony] The 줄 격자 pitch of the section of [`Self::for_section`] (0: none).
+     pub(crate) line_grid: i32,
++    /// [Jueony] Each section's 글자 격자 pitch in HWPUNIT (0: none).
++    pub(crate) section_char_grids: Vec<i32>,
++    /// [Jueony] The 글자 격자 pitch of the section of [`Self::for_section`] (0: none).
++    pub(crate) char_grid: i32,
++    /// [Jueony] The size of 바탕글 (style 0) in HWPUNIT: an MS 워드 호환 문서 measures its 글자 격자
++    /// from it.
++    pub(crate) char_grid_base: i32,
+     /// Current read-only reset inputs; never grant row/raw cache permissions.
+     pub(crate) reset_flow_contexts: Vec<Option<[u8; 32]>>,
+     pub(crate) reset_flow_context: Option<[u8; 32]>,
+@@ -502,6 +509,8 @@ impl ResolvedStyleSet {
+         let mut styles = self.clone();
+         styles.reset_flow_context = self.reset_flow_contexts.get(section_index).copied().flatten();
+         styles.line_grid = self.section_line_grids.get(section_index).copied().unwrap_or(0);
++        styles.char_grid = self.section_char_grids.get(section_index).copied().unwrap_or(0);
++        styles.layout_switches.char_cells = styles.char_grid > 0 && !styles.layout_switches.char_spacing_on_grid;
+         let width = self
+             .section_tab_widths
+             .get(section_index)
+@@ -551,6 +560,11 @@ pub(crate) fn resolve_styles_for_document(document: &Document, dpi: f64) -> Reso
+         .map(|section| section_default_tab_width(section.section_def.default_tab_spacing, dpi))
+         .collect();
+     styles.section_line_grids = document.sections.iter().map(|section| i32::from(section.section_def.line_grid).max(0)).collect();
++    styles.section_char_grids = document.sections.iter().map(|section| i32::from(section.section_def.char_grid).max(0)).collect();
++    styles.char_grid_base = document.doc_info.styles.first()
++        .and_then(|style| document.doc_info.char_shapes.get(usize::from(style.char_shape_id)))
++        .map_or(1000, |shape| shape.base_size)
++        .max(1);
+     // [#7051] 계보 신호가 없는 저장본의 HFT ASCII 반각 판정은 로드 시 한 번 내려 출처에 둔다.
+     styles.hft_ascii_halfwidth |= document.provenance.hft_ascii_halfwidth_witnessed;
+     if profile.hwpx_stored_layout() {
+@@ -701,6 +715,9 @@ pub fn resolve_styles_with_variant(
+         section_tab_widths: Vec::new(),
+         section_line_grids: Vec::new(),
+         line_grid: 0,
++        section_char_grids: Vec::new(),
++        char_grid: 0,
++        char_grid_base: 1000,
+         reset_flow_contexts: Vec::new(),
+         reset_flow_context: None,
+         native_endnote_color_paint_host: None,

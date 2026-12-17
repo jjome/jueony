@@ -3,30 +3,47 @@
 //! starts a second table in a new cell paragraph right after the first table's, both tables keep
 //! the first table's properties and width, each stores the height of its rows (2564 for two rows),
 //! the cell's lines follow one another (0, 3130, 6260) and the outer table grows to the cell.
+//! A table two levels deep splits alike (12-18: a 4×2 table in a cell of a 3×2 table in cell
+//! (1,0) of a 4×2 table; the middle cell's lines 0, 3130, 6260, the middle table 10106, the outer
+//! cell's lines 0 and 10672, the outer table 15800): each table on the way grows to its cell.
 
 use super::split::{laid_out_row_heights, splits_like_hangul};
 use super::*;
-use crate::{DocumentFormat, NestedTableAddress};
+use crate::{BodyParagraph, CellPathStep, DocumentFormat, NestedCellAddress, NestedTableAddress};
 use ::rhwp::model::paragraph::Paragraph;
 
 /// The rows, columns, width and cells (place, spans, texts) of a table, to compare one read back.
-fn table_shape(table: &Table) -> (u16, u16, u32, Vec<(u16, u16, u16, u16, Vec<String>)>) {
+type TableShape = (u16, u16, u32, Vec<(u16, u16, u16, u16, Vec<String>)>);
+
+fn table_shape(table: &Table) -> TableShape {
     let cells = table.cells.iter()
         .map(|cell| (cell.row, cell.col, cell.row_span, cell.col_span, cell.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect()))
         .collect();
     (table.row_count, table.col_count, table.common.width, cells)
 }
 
-/// The nested table at `address` and the cell paragraphs around it, read from `core`.
-fn nested_cell<'a>(core: &'a DocumentCore, address: NestedTableAddress) -> Option<&'a [Paragraph]> {
-    let outer = body_table(core, address.parent.table)?;
-    let (_, cell) = super::super::unmerged_cell(outer, address.parent.row, address.parent.column).ok()?;
-    Some(&cell.paragraphs)
+/// The tables on the way down `path` from the body paragraph `anchor` (the first one a body
+/// table), each with the cell of it the path goes through.
+fn path_cells<'a>(core: &'a DocumentCore, anchor: BodyParagraph, path: &[CellPathStep]) -> Option<Vec<(&'a Table, &'a Cell)>> {
+    let mut host = core.document().sections.get(anchor.section)?.paragraphs.get(anchor.paragraph)?;
+    let mut found = Vec::with_capacity(path.len());
+    for step in path {
+        let Some(Control::Table(table)) = host.controls.get(step.control) else { return None };
+        let (_, cell) = super::super::unmerged_cell(table, step.row, step.column).ok()?;
+        host = cell.paragraphs.get(step.paragraph)?;
+        found.push((&**table, cell));
+    }
+    (!found.is_empty()).then_some(found)
 }
 
-/// The shapes of the tables directly in the cell paragraphs of `address`'s cell, by paragraph.
-fn cell_tables(core: &DocumentCore, address: NestedTableAddress) -> Option<Vec<(usize, (u16, u16, u32, Vec<(u16, u16, u16, u16, Vec<String>)>))>> {
-    let paragraphs = nested_cell(core, address)?;
+/// The paragraphs of the cell at the end of `path`.
+fn path_cell<'a>(core: &'a DocumentCore, anchor: BodyParagraph, path: &[CellPathStep]) -> Option<&'a [Paragraph]> {
+    path_cells(core, anchor, path).and_then(|cells| cells.last().map(|(_, cell)| cell.paragraphs.as_slice()))
+}
+
+/// The shapes of the tables directly in the paragraphs of the cell at the end of `path`, by paragraph.
+fn cell_tables(core: &DocumentCore, anchor: BodyParagraph, path: &[CellPathStep]) -> Option<Vec<(usize, TableShape)>> {
+    let paragraphs = path_cell(core, anchor, path)?;
     Some(paragraphs.iter().enumerate().flat_map(|(index, paragraph)| {
         paragraph.controls.iter().filter_map(move |control| match control {
             Control::Table(table) => Some((index, table_shape(table))),
@@ -61,27 +78,71 @@ fn follow_lines(paragraphs: &mut [Paragraph], from: usize) {
     }
 }
 
+/// Changes the cell at the end of `path` in `table` with `edit`, then lays out the lines of each
+/// cell on the way up after the paragraph holding the changed table and grows each table to its
+/// cells.
+fn edit_along(table: &mut Table, path: &[CellPathStep], edit: &mut dyn FnMut(&mut Cell) -> Result<(), EditDocumentError>) -> Result<(), EditDocumentError> {
+    let (step, rest) = path.split_first().ok_or(EditDocumentError::EditFailed)?;
+    let (index, _) = super::super::unmerged_cell(table, step.row, step.column)?;
+    let cell = table.cells.get_mut(index).ok_or(EditDocumentError::EditFailed)?;
+    match rest.first() {
+        None => edit(cell)?,
+        Some(next) => {
+            let Some(Control::Table(inner)) = cell.paragraphs.get_mut(step.paragraph).and_then(|paragraph| paragraph.controls.get_mut(next.control)) else {
+                return Err(EditDocumentError::EditFailed);
+            };
+            edit_along(inner, rest, edit)?;
+            follow_lines(&mut cell.paragraphs, step.paragraph);
+        }
+    }
+    super::super::table_in_cell::grow_to_content(table);
+    Ok(())
+}
+
 impl EngineDocument {
     /// Splits the table at `address` (in a cell of a body table) above `row` and puts the rows from
     /// `row` on in a new table in a new cell paragraph right after it. Returns where that table is.
     pub(crate) fn split_nested_table_at_row(
         &mut self, address: NestedTableAddress, row: u16,
     ) -> Result<NestedTableAddress, EditDocumentError> {
+        let parent = address.parent;
+        let path = [CellPathStep { control: parent.table.control, row: parent.row, column: parent.column, paragraph: parent.paragraph }];
+        self.split_table_in_cell_path(parent.table.anchor, &path, address.control, row)?;
+        Ok(NestedTableAddress { parent: crate::CellParagraph { paragraph: parent.paragraph + 1, ..parent }, control: 0 })
+    }
+
+    /// Splits the table that is control `control` of the cell paragraph `holder` (any number of
+    /// tables deep) above `row`, the rows from `row` on going to a new table in a new paragraph
+    /// right after it. Returns that paragraph (its only control is the new table).
+    pub(crate) fn split_table_in_nested_cell(
+        &mut self, holder: &NestedCellAddress, control: usize, row: u16,
+    ) -> Result<NestedCellAddress, EditDocumentError> {
+        self.split_table_in_cell_path(holder.anchor, &holder.path, control, row)?;
+        let mut rear = holder.clone();
+        if let Some(last) = rear.path.last_mut() {
+            last.paragraph += 1;
+        }
+        Ok(rear)
+    }
+
+    fn split_table_in_cell_path(
+        &mut self, anchor: BodyParagraph, path: &[CellPathStep], control: usize, row: u16,
+    ) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, ParagraphNotFound, UnsupportedContent};
 
-        let parent = address.parent;
-        let anchor = parent.table.anchor;
+        let Some(holder_step) = path.last().copied() else { return Err(InvalidRange) };
         let format = match self.opened_format {
             Some(format @ (DocumentFormat::Hwp | DocumentFormat::Hwpx)) => format,
             // A new document is saved as HWPX first.
             None => DocumentFormat::Hwpx,
+            #[allow(unreachable_patterns)]
             _ => return Err(UnsupportedContent),
         };
-        let (cell_index, host, nested) = {
-            let outer = body_table(&self.core, parent.table).ok_or(ParagraphNotFound)?;
-            let (index, cell) = super::super::unmerged_cell(outer, parent.row, parent.column).map_err(|_| ParagraphNotFound)?;
-            let host = cell.paragraphs.get(parent.paragraph).ok_or(ParagraphNotFound)?;
-            let Some(Control::Table(nested)) = host.controls.get(address.control) else { return Err(ParagraphNotFound) };
+        let (host, nested) = {
+            let cells = path_cells(&self.core, anchor, path).ok_or(ParagraphNotFound)?;
+            let &(_, cell) = cells.last().ok_or(ParagraphNotFound)?;
+            let host = cell.paragraphs.get(holder_step.paragraph).ok_or(ParagraphNotFound)?;
+            let Some(Control::Table(nested)) = host.controls.get(control) else { return Err(ParagraphNotFound) };
             if row == 0 || row >= nested.row_count {
                 return Err(InvalidRange);
             }
@@ -89,12 +150,12 @@ impl EngineDocument {
             // paragraph, 12-18); a table in a line of text, which only other programs write, is not
             // split. A caption stays with the first table and tables in the cells go with their
             // rows (12-18).
-            if outer.common.locked || cell.cell_protect() || !host.text.is_empty() || host.controls.len() != 1
+            if cells.iter().any(|(table, _)| table.common.locked) || cell.cell_protect() || !host.text.is_empty() || host.controls.len() != 1
                 || has_unmapped_annotations(host) || !splits_like_hangul(nested, row)
             {
                 return Err(UnsupportedContent);
             }
-            (index, host.clone(), (**nested).clone())
+            (host.clone(), (**nested).clone())
         };
         let heights = laid_out_row_heights(&nested);
         let sum = |rows: &[u32]| u32::try_from(rows.iter().map(|&height| u64::from(height)).sum::<u64>()).ok().filter(|&height| height <= i32::MAX as u32 / 2);
@@ -103,8 +164,7 @@ impl EngineDocument {
         };
         let resources = document_resource_state(self.core.document());
         let neighbors = other_section_state(self.core.document(), anchor.section);
-        let before_cell = cell_tables(&self.core, address).ok_or(EditFailed)?;
-        let rear = NestedTableAddress { parent: crate::CellParagraph { paragraph: parent.paragraph + 1, ..parent }, control: 0 };
+        let before_cell = cell_tables(&self.core, anchor, path).ok_or(EditFailed)?;
 
         self.atomic_edit(|core| {
             // The engine splits tables in the body: split a copy of the nested table placed in a
@@ -117,7 +177,7 @@ impl EngineDocument {
             section.paragraphs.push(host.clone());
             section.raw_stream = None;
             core.set_document(scratch);
-            core.split_table_native_with_gap(anchor.section, temporary, address.control, row, false, Some((front_height, rear_height)))
+            core.split_table_native_with_gap(anchor.section, temporary, control, row, false, Some((front_height, rear_height)))
                 .map_err(|_| split_failed(77))?;
             let (front, back) = {
                 let paragraphs = &core.document().sections[anchor.section].paragraphs;
@@ -133,16 +193,19 @@ impl EngineDocument {
             }
             let mut staged = original;
             let section = staged.sections.get_mut(anchor.section).ok_or(EditFailed)?;
-            let Some(Control::Table(outer)) = section.paragraphs.get_mut(anchor.paragraph).and_then(|p| p.controls.get_mut(parent.table.control)) else {
+            let Some(Control::Table(outer)) = section.paragraphs.get_mut(anchor.paragraph).and_then(|p| p.controls.get_mut(path[0].control)) else {
                 return Err(EditFailed);
             };
-            let cell = outer.cells.get_mut(cell_index).ok_or(EditFailed)?;
-            let mut rear_host = host.clone();
-            rear_host.controls = vec![Control::Table(Box::new(back))];
-            cell.paragraphs[parent.paragraph].controls[address.control] = Control::Table(Box::new(front));
-            cell.paragraphs.insert(parent.paragraph + 1, rear_host);
-            follow_lines(&mut cell.paragraphs, parent.paragraph);
-            super::super::table_in_cell::grow_to_content(outer);
+            let mut pieces = Some((front, back));
+            edit_along(outer, path, &mut |cell: &mut Cell| {
+                let (front, back) = pieces.take().ok_or(EditFailed)?;
+                let mut rear_host = host.clone();
+                rear_host.controls = vec![Control::Table(Box::new(back))];
+                cell.paragraphs[holder_step.paragraph].controls[control] = Control::Table(Box::new(front));
+                cell.paragraphs.insert(holder_step.paragraph + 1, rear_host);
+                follow_lines(&mut cell.paragraphs, holder_step.paragraph);
+                Ok(())
+            })?;
             section.raw_stream = None;
             core.set_document(staged);
 
@@ -150,18 +213,18 @@ impl EngineDocument {
                 return Err(split_failed(104));
             }
             let mut expected = before_cell.clone();
-            let position = expected.iter().position(|(index, _)| *index == parent.paragraph).ok_or(EditFailed)?;
+            let position = expected.iter().position(|(index, _)| *index == holder_step.paragraph).ok_or(EditFailed)?;
             let (_, shape) = expected.remove(position);
             let cells = |from: u16, to: u16| shape.3.iter().filter(|cell| (from..to).contains(&cell.0))
                 .map(|cell| (cell.0 - from, cell.1, cell.2, cell.3, cell.4.clone())).collect::<Vec<_>>();
             for entry in &mut expected {
-                if entry.0 > parent.paragraph {
+                if entry.0 > holder_step.paragraph {
                     entry.0 += 1;
                 }
             }
-            expected.insert(position, (parent.paragraph + 1, (nested.row_count - row, nested.col_count, nested.common.width, cells(row, nested.row_count))));
-            expected.insert(position, (parent.paragraph, (row, nested.col_count, nested.common.width, cells(0, row))));
-            let check = |core: &DocumentCore| cell_tables(core, address).as_ref() == Some(&expected);
+            expected.insert(position, (holder_step.paragraph + 1, (nested.row_count - row, nested.col_count, nested.common.width, cells(row, nested.row_count))));
+            expected.insert(position, (holder_step.paragraph, (row, nested.col_count, nested.common.width, cells(0, row))));
+            let check = |core: &DocumentCore| cell_tables(core, anchor, path).as_ref() == Some(&expected);
             if !check(core) {
                 return Err(split_failed(121));
             }
@@ -176,16 +239,20 @@ impl EngineDocument {
             if !check(&saved.core) || saved.core.page_count() != core.page_count() {
                 return Err(split_failed(131));
             }
-            let heights_of = |core: &DocumentCore| nested_cell(core, address).map(|paragraphs| {
-                paragraphs.iter().flat_map(|paragraph| paragraph.controls.iter()).filter_map(|control| match control {
-                    Control::Table(table) => Some(table.common.height),
-                    _ => None,
-                }).collect::<Vec<_>>()
+            // Every table on the way and in the cell reads back as tall as it is now.
+            let heights_of = |core: &DocumentCore| path_cells(core, anchor, path).map(|cells| {
+                let mut heights: Vec<u32> = cells.iter().map(|(table, _)| table.common.height).collect();
+                heights.extend(cells.last().into_iter().flat_map(|(_, cell)| cell.paragraphs.iter()).flat_map(|paragraph| paragraph.controls.iter())
+                    .filter_map(|control| match control {
+                        Control::Table(table) => Some(table.common.height),
+                        _ => None,
+                    }));
+                heights
             });
             if heights_of(&saved.core) != heights_of(core) {
                 return Err(split_failed(139));
             }
-            Ok(rear)
+            Ok(())
         })
     }
 }
@@ -319,6 +386,48 @@ mod tests {
                     assert_eq!(ours, hangul, "{label} {format:?} {state}");
                 }
             }
+        }
+    }
+
+    /// Hangul 2024 (12-18, private COM instance) split a 4×2 table in cell (1,0) of a 3×2 table in
+    /// cell (1,0) of a 4×2 table above its third row: the second table in the next paragraph of the
+    /// middle cell (lines 0, 3130, 6260), the middle table 10106, the outer cell's lines 0 and 10672
+    /// (283 + 10106 + 283) and the outer table 15800. Jueony used to take one level only; it now
+    /// splits Hangul's unsplit file into what Hangul saved, live and saved as HWP and HWPX.
+    #[test]
+    fn a_table_two_levels_deep_splits_like_hanguls() {
+        use crate::{CellPathStep, NestedCellAddress};
+        let before = include_bytes!("../../../tests/fixtures/hangul-table-split-deep-at-three-before.hwp");
+        // The first paragraph holds the section's controls before the table.
+        let root = open_document(before).unwrap().tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+        let holder = NestedCellAddress {
+            anchor: root.anchor,
+            path: vec![CellPathStep { control: root.control, row: 1, column: 0, paragraph: 0 }, CellPathStep { control: 0, row: 1, column: 0, paragraph: 0 }],
+        };
+        // The outer and middle tables' heights and the lines of the cells on the way, and the deep tables' rows and heights.
+        let layout = |document: &crate::Document| {
+            let cells = super::path_cells(&document.inner.core, holder.anchor, &holder.path).unwrap();
+            let lines = |cell: &::rhwp::model::table::Cell| cell.paragraphs.iter().map(|paragraph| paragraph.line_segs[0].vertical_pos).collect::<Vec<_>>();
+            let deep = cells[1].1.paragraphs.iter().flat_map(|paragraph| paragraph.controls.iter()).filter_map(|control| match control {
+                Control::Table(table) => Some((table.row_count, table.common.height)),
+                _ => None,
+            }).collect::<Vec<_>>();
+            ((cells[0].0.common.height, lines(cells[0].1)), (cells[1].0.common.height, lines(cells[1].1)), deep)
+        };
+        let hangul = layout(&open_document(include_bytes!("../../../tests/fixtures/hangul-table-split-deep-at-three.hwp")).unwrap());
+        assert_eq!(hangul, ((15_800, vec![0, 10_672]), (10_106, vec![0, 3_130, 6_260]), vec![(2, 2_564), (2, 2_564)]));
+        for format in FORMATS {
+            let mut document = open_document(&open_document(before).unwrap().encode(format).unwrap()).unwrap();
+            let original = document.encode(format).unwrap();
+            assert_eq!(document.split_table_in_nested_cell(&holder, 0, 0), Err(EditDocumentError::InvalidRange), "{format:?}");
+            let undo = document.inner.checkpoint().unwrap();
+            let rear = document.split_table_in_nested_cell(&holder, 0, 2).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert_eq!(rear.path[1].paragraph, 1, "{format:?}");
+            for (state, document) in [("live", &document), ("saved", &open_document(&document.encode(format).unwrap()).unwrap())] {
+                assert_eq!(layout(document), hangul, "{format:?} {state}");
+            }
+            document.inner.restore_checkpoint(&undo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original, "{format:?}");
         }
     }
 }

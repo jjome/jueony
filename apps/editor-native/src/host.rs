@@ -2366,9 +2366,22 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.add_body_note(document, version, at, kind)
     }
 
-    pub(crate) fn add_cell_footnote(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {
+    pub(crate) fn add_cell_note(&mut self, version: DocumentVersion, at: crate::CellTextPosition, kind: BodyNoteKind) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.add_cell_footnote(document, version, at)
+        self.editing.add_cell_note(document, version, at, kind)
+    }
+
+    pub(crate) fn type_after_cell_note(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_after_cell_note(document, version, at, text)
+    }
+
+    pub(crate) fn cell_note_caret_sides(
+        &self, version: DocumentVersion, at: crate::CellTextPosition,
+    ) -> Result<Option<(BodyCaretRect, BodyCaretRect)>, DocumentError> {
+        Ok(self.editing.cell_note_caret_sides(self.current_document(version)?, at))
     }
 
     pub(crate) fn delete_cell_note(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {

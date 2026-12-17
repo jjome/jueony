@@ -1301,9 +1301,10 @@ impl WindowState {
             }
             return true;
         }
-        // Delete with the cell caret right in front of a 각주/미주 mark (a merged cell's too): Hangul
-        // 2024 asks before taking the note away from a cell (12-17, "지우기").
-        let note = (!back).then(|| self.preview.try_borrow().ok().and_then(|preview| preview.cell_note_to_delete())).flatten();
+        // Delete with the cell caret right in front of a 각주/미주 mark (a merged cell's too), or
+        // BackSpace right after it: Hangul 2024 asks before taking the note away from a cell (12-17,
+        // "지우기").
+        let note = self.preview.try_borrow().ok().and_then(|preview| preview.cell_note_to_delete(back));
         if let Some(kind) = note {
             self.file_prompt.set(true);
             let yes = ask_delete(hwnd, match kind { BodyNoteKind::Footnote => "각주를 지울까요?", BodyNoteKind::Endnote => "미주를 지울까요?" });

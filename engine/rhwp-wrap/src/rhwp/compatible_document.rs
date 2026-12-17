@@ -1052,4 +1052,125 @@ mod layout_tests {
             }
         }
     }
+
+    #[test]
+    fn headers_take_the_grids_as_in_hangul() {
+        // 12-18: a header of a 51-character paragraph and a short one (함초롬바탕 10pt, header
+        // margin 8000 from 5668) saved by Hangul 2024. A 한글 문서 stands the header lines on
+        // the 줄 격자 like the body's (0, 2000, 4000 on 2000, drawn 200 lower; 0, 3000, 6000 on
+        // 1500, 700 lower) and breaks them on the 글자 격자 (35 cells of 1200); an MS 워드 호환
+        // 문서 (doNotApplyGridInHeaderFooter) takes neither (0, 2708, 5416, 43 characters).
+        // Without a 줄 격자 the second paragraph starts after the first one's last line
+        // spacing (0, 1600, 3200).
+        for (bytes, tops, room, baseline, per_line) in [
+            (&include_bytes!("../../tests/fixtures/hangul-header-grid-2000-1200-hangul.hwpx")[..], [0, 2000, 4000], 200, 850, 35),
+            (&include_bytes!("../../tests/fixtures/hangul-header-grid-1500-hangul.hwpx")[..], [0, 3000, 6000], 700, 850, 43),
+            (&include_bytes!("../../tests/fixtures/hangul-header-grid-2000-1200-word.hwpx")[..], [0, 2708, 5416], 0, 1266, 43),
+            (&include_bytes!("../../tests/fixtures/hangul-header-grid-0-1200-hangul.hwpx")[..], [0, 1600, 3200], 0, 850, 35),
+        ] {
+            let header_lines = |document: &Document| -> Vec<i64> {
+                let layout = document.layout(crate::PageRange(0..1)).unwrap();
+                let mut lines: Vec<i64> = layout.pages[0].text.iter()
+                    .map(|run| (run.baseline_y * 7200.0 / 96.0).round() as i64)
+                    .filter(|&y| y < 13668)
+                    .collect();
+                lines.sort();
+                lines.dedup_by(|a, b| (*a - *b).abs() <= 1);
+                lines
+            };
+            let mut document = open_document(bytes).unwrap();
+            for typed in [false, true] {
+                if typed {
+                    document.inner.core.insert_text_in_header_footer_native(0, true, 0, 0, 0, "나").unwrap();
+                    let header = document.inner.core.document().sections[0].paragraphs[0].controls.iter().find_map(|control| match control {
+                        ::rhwp::model::control::Control::Header(header) => Some(header.paragraphs[0].line_segs.clone()),
+                        _ => None,
+                    }).unwrap();
+                    assert_eq!(header.get(1).map(|seg| seg.text_start), Some(per_line), "header line break after typing");
+                }
+                let lines = header_lines(&document);
+                let expected: Vec<i64> = tops.iter().map(|top| 5668 + top + room + baseline).collect();
+                assert_eq!(lines.len(), 3, "{lines:?}");
+                for (ours, hangul) in lines.iter().zip(&expected) {
+                    assert!((ours - hangul).abs() <= 2, "header lines (typed {typed}): {lines:?} against {expected:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn words_centred_and_right_aligned_lines_stand_in_whole_cells() {
+        // 12-18: the 가나다라 lines of the alignment fixtures in an MS 워드 호환 문서, saved by
+        // Hangul 2024 (page images at 150 dpi): characters of 1170 on 1200 centred 15 cells in
+        // and right aligned 31, of 770 on 800 24 and 49; the line records keep 42520.
+        for (bytes, pitch, center, right) in [
+            (&include_bytes!("../../tests/fixtures/hangul-char-grid-align-1200-word.hwpx")[..], 1200.0, 15.0, 31.0),
+            (&include_bytes!("../../tests/fixtures/hangul-char-grid-align-800-word.hwpx")[..], 800.0, 24.0, 49.0),
+        ] {
+            let saved = open_document(bytes).unwrap();
+            let mut engine = open_document(bytes).unwrap();
+            engine.inner.core.relayout_for_compatible_document();
+            assert_eq!(engine.inner.core.document().sections[0].paragraphs[0].line_segs[0].segment_width, 42520);
+            for document in [&saved, &engine] {
+                let layout = document.layout(crate::PageRange(0..1)).unwrap();
+                let x: Vec<f64> = layout.pages[0].text.iter().filter(|run| run.text.starts_with('가')).map(|run| run.bounds.x * 7200.0 / 96.0).collect();
+                assert!(x.len() >= 3, "{x:?}");
+                let cells = |at: f64| (at - x[2]) / pitch;
+                assert!((cells(x[0]) - center).abs() < 0.05, "centred on {pitch}: {x:?}");
+                assert!((cells(x[1]) - right).abs() < 0.05, "right aligned on {pitch}: {x:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn words_paragraphs_on_the_line_grid_start_where_hangul_puts_them() {
+        // 12-18: the spacing fixture on lineGrid 2000 as an MS 워드 호환 문서 saved by Hangul
+        // 2024: a 160 % line advances 3200 on the grid and 2708 off it (paragraphs 3, 6, 7), and
+        // the spacing before and after paragraphs is added off the grid (3700, 7450, 10650,
+        // 13858, ...). The line stands in the middle of its 3200 ((3200 − 1692) / 2 = 754).
+        let bytes = &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-word.hwpx")[..];
+        let saved = open_document(bytes).unwrap();
+        let expected: Vec<i64> = saved.inner.core.document().sections[0].paragraphs.iter().enumerate().map(|(index, para)| {
+            let seg = &para.line_segs[0];
+            let room = if [3, 6, 7].contains(&index) { 0 } else { 754 };
+            9920 + i64::from(seg.vertical_pos + seg.baseline_distance) + room
+        }).collect();
+        assert_eq!(expected.len(), 11);
+        let mut engine = open_document(bytes).unwrap();
+        engine.inner.core.relayout_for_compatible_document();
+        for document in [&saved, &engine] {
+            let (_, lines) = first_baselines(document, 11);
+            assert_eq!(lines.len(), 11);
+            for index in 1..11 {
+                assert!(((lines[index] - lines[0]) - (expected[index] - expected[0])).abs() <= 1, "paragraph {index}: {lines:?} against {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_paragraph_off_the_grid_gaining_a_line_moves_the_next_one_at_once() {
+        // 12-18: paragraph 7 of the spacing fixtures is off the grid and paragraph 8 on it (500
+        // before). Typing a second line into 7 moves 8 to the next grid line at once, as Hangul
+        // 2024 does and as laying the section out again does.
+        for bytes in [
+            &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx")[..],
+            &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwpx")[..],
+        ] {
+            let text = "가".repeat(50);
+            let mut typed = open_document(bytes).unwrap();
+            typed.inner.core.relayout_for_compatible_document();
+            let before = first_baselines(&typed, 12).1;
+            typed.inner.core.insert_text_native(0, 7, 0, &text).unwrap();
+            assert_eq!(typed.inner.core.document().sections[0].paragraphs[7].line_segs.len(), 2);
+            let mut relaid = open_document(bytes).unwrap();
+            relaid.inner.core.insert_text_native(0, 7, 0, &text).unwrap();
+            relaid.inner.core.relayout_for_compatible_document();
+            let (typed_lines, relaid_lines) = (first_baselines(&typed, 12).1, first_baselines(&relaid, 12).1);
+            assert_eq!(typed_lines.len(), 12);
+            assert_ne!(typed_lines[9], before[8] + 1600, "paragraph 8 moved only by the new line");
+            for index in 1..12 {
+                assert!((typed_lines[index] - typed_lines[0] - (relaid_lines[index] - relaid_lines[0])).abs() <= 1, "line {index}: {typed_lines:?} against {relaid_lines:?}");
+            }
+        }
+    }
 }

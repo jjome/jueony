@@ -4,7 +4,9 @@
 //! and keeps every other property byte for byte.
 
 use super::EngineDocument;
+use ::rhwp::model::control::Control;
 use ::rhwp::model::paragraph::Paragraph;
+use ::rhwp::model::shape::{Caption, ShapeObject};
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError};
 use serde_json::Value;
 
@@ -70,6 +72,72 @@ fn body_title(paragraphs: &[&Paragraph]) -> String {
         }
     }
     String::new()
+}
+
+/// The program an HWP file's summary names as the one that saved it last (property 9, where
+/// Hangul 2024 writes "13, 0, 0, 711 WIN32LEWindows_10"). The wrapper ships with Jueony at
+/// Jueony's version.
+pub(crate) const SAVING_PROGRAM: &str = concat!("Jueony ", env!("CARGO_PKG_VERSION"));
+
+/// The paragraph count Hangul 2024 stores on saving (summary property 0x15, 12-17): every
+/// paragraph of every paragraph list — body, table cells, captions, headers and footers, notes
+/// (body "본문" with a 2x2 table of five cell paragraphs and "표 뒤" gave 7, a footnote 2, a
+/// header 2, a captioned 1x1 table 4, three paragraphs with an empty one 3, two empty ones 2) —
+/// except that a document of one empty paragraph counts 0.
+pub(crate) fn stored_paragraph_count(document: &::rhwp::model::document::Document) -> u32 {
+    let mut count = 0;
+    for section in &document.sections {
+        for page in &section.section_def.master_pages {
+            count += paragraphs_in(&page.paragraphs);
+        }
+        count += paragraphs_in(&section.paragraphs);
+    }
+    let empty = || {
+        document.sections.first().and_then(|section| section.paragraphs.first()).is_some_and(|only| {
+            only.text.is_empty() && only.controls.iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
+        })
+    };
+    if count == 1 && empty() { 0 } else { count }
+}
+
+fn paragraphs_in(paragraphs: &[Paragraph]) -> u32 {
+    paragraphs.iter().map(|paragraph| 1 + paragraph.controls.iter().map(control_paragraphs).sum::<u32>()).sum()
+}
+
+fn caption_paragraphs(caption: Option<&Caption>) -> u32 {
+    caption.map_or(0, |caption| paragraphs_in(&caption.paragraphs))
+}
+
+fn control_paragraphs(control: &Control) -> u32 {
+    match control {
+        Control::Table(table) => {
+            table.cells.iter().map(|cell| paragraphs_in(&cell.paragraphs)).sum::<u32>() + caption_paragraphs(table.caption.as_ref())
+        }
+        Control::Shape(shape) => shape_paragraphs(shape),
+        Control::Picture(picture) => caption_paragraphs(picture.caption.as_ref()),
+        Control::Header(header) => paragraphs_in(&header.paragraphs),
+        Control::Footer(footer) => paragraphs_in(&footer.paragraphs),
+        Control::Footnote(note) => paragraphs_in(&note.paragraphs),
+        Control::Endnote(note) => paragraphs_in(&note.paragraphs),
+        Control::HiddenComment(comment) => paragraphs_in(&comment.paragraphs),
+        // Master pages are counted once, from the section's definition.
+        _ => 0,
+    }
+}
+
+fn shape_paragraphs(shape: &ShapeObject) -> u32 {
+    let own = match shape {
+        ShapeObject::Group(group) => {
+            return group.children.iter().map(shape_paragraphs).sum::<u32>() + caption_paragraphs(group.caption.as_ref());
+        }
+        ShapeObject::Picture(picture) => return caption_paragraphs(picture.caption.as_ref()),
+        ShapeObject::Chart(chart) => caption_paragraphs(chart.caption.as_ref()),
+        ShapeObject::Ole(ole) => caption_paragraphs(ole.caption.as_ref()),
+        _ => 0,
+    };
+    own + shape.drawing().map_or(0, |drawing| {
+        drawing.text_box.as_ref().map_or(0, |text_box| paragraphs_in(&text_box.paragraphs)) + caption_paragraphs(drawing.caption.as_ref())
+    })
 }
 
 impl EngineDocument {
@@ -142,7 +210,23 @@ impl EngineDocument {
         if created_absent {
             times.push(("created", now));
         }
-        Ok(self.set_stored_times(&times)? || changed)
+        let times_changed = self.set_stored_times(&times)?;
+        // After the times, so a file read as HWPX has its summary's times before other properties.
+        let statistics_changed = self.stamp_save_statistics()?;
+        Ok(times_changed || statistics_changed || changed)
+    }
+
+    /// The saving program, page count and paragraph count Hangul 2024 writes into an HWP file's
+    /// summary on each save (12-17; property 9 "13, 0, 0, 711 WIN32LEWindows_10", 14 and 0x15).
+    /// Jueony names itself (`SAVING_PROGRAM`), not Hangul. Hangul wrote the counts of the
+    /// document as it was at its previous save (0 and 0 at a new document's first save); Jueony
+    /// writes those of the document it saves.
+    fn stamp_save_statistics(&mut self) -> Result<bool, EditDocumentError> {
+        let pages = self.core.page_count();
+        let paragraphs = stored_paragraph_count(self.core.document());
+        self.atomic_edit(|core| {
+            core.set_document_save_statistics_native(SAVING_PROGRAM, pages, paragraphs).map_err(|_| EditDocumentError::InvalidRange)
+        })
     }
 
     /// The created time of a document just made: Hangul 2024 gave a new document the moment it
@@ -346,6 +430,82 @@ mod tests {
         again.set_document_summary(&summary).unwrap();
         again.stamp_save("", ticks("2026-12-17T07:50:00Z")).unwrap();
         assert_eq!(again.document_summary().unwrap().last_saved_by, "다른 사용자");
+    }
+
+    /// The raw value of property `pid` in a summary stream, up to the next property's place.
+    fn property(summary: &[u8], pid: u32) -> Option<Vec<u8>> {
+        let at = |place: usize| u32::from_le_bytes(summary[place..place + 4].try_into().unwrap()) as usize;
+        let offset = at(44);
+        let (size, count) = (at(offset), at(offset + 4));
+        let places: Vec<(u32, usize)> = (0..count).map(|entry| (at(offset + 8 + entry * 8) as u32, at(offset + 12 + entry * 8))).collect();
+        let place = places.iter().find(|entry| entry.0 == pid)?.1;
+        let end = places.iter().map(|entry| entry.1).filter(|other| *other > place).min().unwrap_or(size);
+        Some(summary[offset + place..offset + end].to_vec())
+    }
+
+    /// The VT_I4 value of property `pid`.
+    fn integer(summary: &[u8], pid: u32) -> Option<u32> {
+        let raw = property(summary, pid)?;
+        assert_eq!(raw[..4], [3, 0, 0, 0], "property {pid} is a VT_I4");
+        Some(u32::from_le_bytes(raw[4..8].try_into().unwrap()))
+    }
+
+    #[test]
+    fn saving_writes_the_program_and_counts_as_hangul_s_summary_does() {
+        // Hangul 2024 (12-17) wrote property 9 "13, 0, 0, 711 WIN32LEWindows_10", 14 the pages
+        // and 0x15 the paragraphs; Jueony names itself and counts the document it saves.
+        let paragraph = |index| BodyParagraph { section: 0, paragraph: index };
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: paragraph(0), bytes: 0..0 }, replacement: "가나다" }).unwrap();
+        document.apply(DocumentEdit::SplitParagraph { at: crate::TextPosition { paragraph: paragraph(0), byte: "가나다".len() } }).unwrap();
+        document.apply(DocumentEdit::SplitParagraph { at: crate::TextPosition { paragraph: paragraph(1), byte: 0 } }).unwrap();
+        assert_eq!(super::stored_paragraph_count(document.inner.core.document()), 3);
+        assert!(document.stamp_save("시험 사용자", ticks("2026-12-17T07:43:24Z")).unwrap());
+        assert!(!document.stamp_save("시험 사용자", ticks("2026-12-17T07:43:24Z")).unwrap(), "the same stamp changes nothing");
+        // Kept through HWP, and through HWPX (which keeps none of them in content.hpf) to HWP.
+        let hwp = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let hwpx = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let xml = stored(&hwpx).1.unwrap();
+        assert!(!xml.contains("Jueony"), "{xml}");
+        let through = open_document(&hwpx.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        for saved in [&hwp, &through] {
+            let summary = stored(saved).0.unwrap();
+            assert!(holds_string(&summary, 9, super::SAVING_PROGRAM));
+            assert!(super::SAVING_PROGRAM.starts_with("Jueony "));
+            assert_eq!(integer(&summary, 14), Some(1));
+            assert_eq!(integer(&summary, 21), Some(3));
+        }
+        // A table's cell paragraphs count too (Hangul: 2x2 table, "표 뒤" → 7).
+        let mut table = hwp;
+        let before = super::stored_paragraph_count(table.inner.core.document());
+        table.apply(DocumentEdit::InsertTable { at: crate::TextPosition { paragraph: paragraph(2), byte: 0 }, rows: 2, columns: 2 }).unwrap();
+        let body = table.inner.core.document().sections[0].paragraphs.len() as u32;
+        assert_eq!(super::stored_paragraph_count(table.inner.core.document()), body + 4);
+        assert!(body + 4 > before);
+        assert!(table.stamp_save("시험 사용자", ticks("2026-12-17T07:50:00Z")).unwrap());
+        let summary = stored(&open_document(&table.encode(DocumentFormat::Hwp).unwrap()).unwrap()).0.unwrap();
+        assert_eq!(integer(&summary, 21), Some(body + 4));
+        // A document of one empty paragraph counts 0 (Hangul: 0), two empty ones 2.
+        let mut empty = new_document(NewDocument::default()).unwrap();
+        assert_eq!(super::stored_paragraph_count(empty.inner.core.document()), 0);
+        empty.apply(DocumentEdit::SplitParagraph { at: crate::TextPosition { paragraph: paragraph(0), byte: 0 } }).unwrap();
+        assert_eq!(super::stored_paragraph_count(empty.inner.core.document()), 2);
+    }
+
+    #[test]
+    fn a_hangul_file_s_other_summary_properties_keep_their_bytes_through_the_statistics() {
+        let mut opened = open_document(FIELDS_HWP).unwrap();
+        let before = stored(&opened).0.unwrap();
+        let hangul = property(&before, 9).unwrap();
+        assert!(!holds_string(&before, 9, super::SAVING_PROGRAM));
+        assert!(opened.inner.stamp_save_statistics().unwrap());
+        let after = stored(&open_document(&opened.encode(DocumentFormat::Hwp).unwrap()).unwrap()).0.unwrap();
+        assert_ne!(property(&after, 9).unwrap(), hangul);
+        assert!(holds_string(&after, 9, super::SAVING_PROGRAM));
+        for pid in [1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 20, 0] {
+            assert_eq!(property(&before, pid), property(&after, pid), "property {pid}");
+        }
+        assert!(!opened.inner.stamp_save_statistics().unwrap(), "unchanged the second time");
     }
 
     #[test]

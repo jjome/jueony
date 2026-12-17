@@ -1,0 +1,279 @@
+diff --git a/src/document_core/commands/header_footer_ops.rs b/src/document_core/commands/header_footer_ops.rs
+--- a/src/document_core/commands/header_footer_ops.rs
++++ b/src/document_core/commands/header_footer_ops.rs
+@@ -1145,6 +1145,8 @@ impl DocumentCore {
+         // formatting.rs 의 reflow_cell_paragraph(twin, text_editing.rs)와 동일하게
+         // doc_info 에서 매번 새로 resolve 한다.
+         let styles = self.resolve_render_styles_for_section(section_idx);
++        // [Jueony] `doNotApplyGridInHeaderFooter` (MS 워드 호환): no 줄 격자·글자 격자 here.
++        let styles = crate::renderer::compat_line_metrics::header_footer_styles(&styles).into_owned();
+ 
+         // 문단 여백 적용
+         let para_shape_id =
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1816,6 +1816,27 @@ impl DocumentCore {
+ 
+     /// 지정된 문단의 line_segs를 컬럼 너비 기반으로 재계산한다.
+     pub(crate) fn reflow_paragraph(&mut self, section_idx: usize, para_idx: usize) {
++        self.reflow_paragraph_lines(section_idx, para_idx);
++        // [Jueony] 줄 격자 (한글 문서): the next paragraph on the grid starts on the first grid
++        // line below the paragraphs without the grid before it (`grid_start_room`), so when one
++        // of them is laid out again it moves at once, as in Hangul 2024 (12-18).
++        let styles = self.styles.for_section(section_idx);
++        let next = crate::renderer::compat_line_metrics::next_grid_paragraph(
++            &self.document.sections[section_idx].paragraphs,
++            para_idx,
++            &styles,
++        );
++        if let Some(next) = next {
++            self.reflow_paragraph_lines(section_idx, next);
++            let aligned = self.composed.get(section_idx)
++                .is_some_and(|composed| composed.len() == self.document.sections[section_idx].paragraphs.len());
++            if aligned {
++                self.recompose_paragraph(section_idx, next);
++            }
++        }
++    }
++
++    fn reflow_paragraph_lines(&mut self, section_idx: usize, para_idx: usize) {
+         if self.keeps_uncached_hwpx_body(section_idx, para_idx) {
+             return;
+         }
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -157,6 +157,11 @@ pub struct LayoutSwitches {
+     /// `doNotApplyLinegridAtNoLinespacing` (word 2 bit 6; MS Word): a fixed line keeps its pitch
+     /// under a 줄 격자 (12-17: a 12pt pitch stays 1200 apart on 1500, 2000 and 3000 grids).
+     pub fixed_lines_off_grid: bool,
++    /// `doNotApplyGridInHeaderFooter` (word 2 bit 2; MS Word): headers and footers take neither
++    /// the 줄 격자 nor the 글자 격자. Without it (한글 문서) their lines stand on both like the
++    /// body's (Hangul 2024, 12-18: header lines of 1000 + 600 on 2000 at 0, 2000, 4000 and 35
++    /// cells of 1200 a line; in MS Word 1692 + 1016 at 0, 2708, 5416, 43 characters a line).
++    pub grid_off_in_header_footer: bool,
+     /// `applyCharSpacingToCharGrid` (word 2 bit 1; MS Word): under a 글자 격자 a character keeps its
+     /// own width and the difference between the pitch and the 바탕글 size is added after it, all of it
+     /// after a full-width (Hangul, CJK) character and half of it after any other. Without it
+@@ -203,6 +208,7 @@ impl CompatibleDocument {
+             equal_borders_connect: self.layout[1] & (1 << 12) != 0,
+             line_spacing_on_grid: self.layout[2] & 1 != 0,
+             fixed_lines_off_grid: self.layout[2] & (1 << 6) != 0,
++            grid_off_in_header_footer: self.layout[2] & (1 << 2) != 0,
+             char_spacing_on_grid: self.layout[2] & (1 << 1) != 0,
+             char_cells: false,
+         }
+@@ -447,5 +453,7 @@ mod tests {
+         let alone = CompatibleDocument { target: 2, layout: [0, 0, 1 << 6, 0, 0] }.switches();
+         assert!(alone.fixed_lines_off_grid && !alone.line_spacing_on_grid);
+         assert!(word.char_spacing_on_grid && !hunmin.char_spacing_on_grid);
++        assert!(word.grid_off_in_header_footer && !hunmin.grid_off_in_header_footer);
++        assert!(!CompatibleDocument::of_target(0).switches().grid_off_in_header_footer);
+     }
+ }
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -535,6 +535,21 @@ pub(crate) fn char_grid_advance(grid: crate::renderer::CharGrid, c: char, natura
+     }
+ }
+ 
++/// The styles to lay out and draw header and footer paragraphs with: without the section's 줄
++/// 격자 and 글자 격자 under `doNotApplyGridInHeaderFooter` (MS 워드 호환), else the section's own
++/// (a 한글 문서 lays headers and footers on both grids like the body; Hangul 2024, 12-18).
++pub(crate) fn header_footer_styles(styles: &ResolvedStyleSet) -> std::borrow::Cow<'_, ResolvedStyleSet> {
++    if styles.layout_switches.grid_off_in_header_footer && (styles.line_grid > 0 || styles.char_grid > 0) {
++        let mut plain = styles.clone();
++        plain.line_grid = 0;
++        plain.char_grid = 0;
++        plain.layout_switches.char_cells = false;
++        std::borrow::Cow::Owned(plain)
++    } else {
++        std::borrow::Cow::Borrowed(styles)
++    }
++}
++
+ /// The 글자 격자 does not apply to the paragraphs without 편집 용지의 줄 격자 사용 (Hangul 2024,
+ /// 12-17: such a paragraph keeps its line breaks under 1200 in both kinds of document): the
+ /// styles to lay such a paragraph out with.
+@@ -668,6 +683,16 @@ pub(crate) fn stored_grid_line(para: &Paragraph, styles: &ResolvedStyleSet, dpi:
+     Some((room, advance - height - spacing))
+ }
+ 
++/// 줄 격자 on a paragraph laid out by itself (a header or footer paragraph): HWPUNIT from the
++/// end of its last line with its spacing to the next grid line under it, which the flow of
++/// the lines as stored leaves out (12-18: two header lines of 1000 + 600 on 2000, the next
++/// paragraph at 4000, not 3600).
++pub(crate) fn stored_grid_tail(para: &Paragraph, styles: &ResolvedStyleSet, dpi: f64) -> i32 {
++    let Some(last) = para.line_segs.len().checked_sub(1) else { return 0 };
++    let seg = &para.line_segs[last];
++    stored_grid_line(para, styles, dpi, last, (seg.line_height, seg.line_spacing)).map_or(0, |(_, extra)| extra.max(0))
++}
++
+ /// Lays the lines of `paragraphs[index]` on the section's 줄 격자 (`styles.line_grid`, see
+ /// [`grid_line`]), folding the room above each line into its height and baseline and the rest
+ /// of its advance into its spacing, as the engine folds every such room into the rows: the
+@@ -741,6 +766,20 @@ pub(crate) fn grid_start_room(paragraphs: &[Paragraph], index: usize, styles: &R
+     (pitches(off_grid) - off_grid.max(0)) + (pitches(spacing) - spacing.max(0))
+ }
+ 
++/// 줄 격자 (한글 문서): the paragraph on the grid whose start ([`grid_start_room`]) depends on
++/// `paragraphs[index]`, to lay out again after it: the first one after it when it does not take
++/// the grid, or when paragraphs without the grid stand between them (it may just have changed
++/// its 편집 용지의 줄 격자 사용). Hangul 2024 moves that paragraph at once when a paragraph without
++/// the grid before it gains or loses a line (12-18).
++pub(crate) fn next_grid_paragraph(paragraphs: &[Paragraph], index: usize, styles: &ResolvedStyleSet) -> Option<usize> {
++    if styles.line_grid <= 0 || styles.layout_switches.line_spacing_on_grid {
++        return None;
++    }
++    let para = paragraphs.get(index)?;
++    let next = (index + 1..paragraphs.len()).find(|&next| grid_style(&paragraphs[next], styles).is_some())?;
++    (grid_style(para, styles).is_none() || next > index + 1).then_some(next)
++}
++
+ /// 글자 격자 (한글 문서): the width of a line of `width` HWPUNIT as Hangul 2024 records it,
+ /// whole pitches of the grid (12-17: 42520 → 42000 on 1200, 42400 on 800; a cell of 5100 →
+ /// 4800). None without a 글자 격자 or in an MS 워드 호환 문서 (the extra after each character).
+@@ -754,9 +793,11 @@ pub(crate) fn char_grid_line_width(styles: &ResolvedStyleSet, width: i32) -> Opt
+ /// characters `text` px wide in `available` px. Hangul 2024 aligns in whole cells of the line's
+ /// whole cells (12-18, page images at 150 dpi: 가나다라 on 1200 in 35 cells centred 15 cells in,
+ /// right aligned 31; on 800, 8 of 53 cells: 22 and 45; a last line of 22 cells 6 and 13, trailing
+-/// blanks left out), so a centred line leans to the left by half a cell.
++/// blanks left out), so a centred line leans to the left by half a cell. An MS 워드 호환 문서 does
++/// the same with its characters' widths and their extra (12-18: 가나다라 of 1170 each on 1200
++/// centred 15 cells in and right aligned 31, of 770 each on 800 24 and 49).
+ pub(crate) fn char_grid_align_room(styles: &ResolvedStyleSet, center: bool, available: f64, text: f64, dpi: f64) -> Option<f64> {
+-    let grid = char_grid(styles).filter(|grid| grid.word_extra.is_none() && grid.pitch > 0)?;
++    let grid = char_grid(styles).filter(|grid| grid.pitch > 0)?;
+     let pitch = f64::from(grid.pitch) * dpi / 7200.0;
+     let cells = (available / pitch + 1e-6).floor();
+     let used = (text / pitch - 1e-6).ceil().max(0.0);
+@@ -925,10 +966,17 @@ mod tests {
+         assert_eq!(char_grid(&styles), Some(cells(1500)));
+         styles.layout_switches.char_spacing_on_grid = true;
+         assert_eq!(char_grid(&styles), Some(crate::renderer::CharGrid { pitch: 1500, word_extra: Some(500) }));
+-        // 12-18: the recorded line width and the room before centred and right aligned lines
+-        // are whole cells in a 한글 문서 only.
++        // 12-18: the recorded line width is whole cells in a 한글 문서 only; the room before
++        // centred and right aligned lines in both (MS Word: 가나다라 of 1170 on 1200 15 and 31
++        // cells in, of 770 on 800 24 and 49).
+         assert_eq!(char_grid_line_width(&styles, 42520), None);
+-        assert_eq!(char_grid_align_room(&styles, true, px(42520.0), px(4800.0), 96.0), None);
++        let word_room = |styles: &ResolvedStyleSet, center: bool, text: f64| {
++            (char_grid_align_room(styles, center, px(42520.0), px(text), 96.0).unwrap() * 75.0).round() as i32
++        };
++        styles.char_grid = 1200;
++        assert_eq!((word_room(&styles, true, 4680.0), word_room(&styles, false, 4680.0)), (15 * 1200, 31 * 1200));
++        styles.char_grid = 800;
++        assert_eq!((word_room(&styles, true, 3080.0), word_room(&styles, false, 3080.0)), (24 * 800, 49 * 800));
+         styles.layout_switches.char_spacing_on_grid = false;
+         for (pitch, width, expected) in [(1200, 42520, 42000), (800, 42520, 42400), (1200, 5100, 4800)] {
+             styles.char_grid = pitch;
+@@ -1023,6 +1071,26 @@ mod tests {
+         assert_eq!(grid_line(&seg(1692, 250), Some(&between), &styles, 0, None), None);
+     }
+ 
++    #[test]
++    fn a_paragraph_off_the_grid_moves_the_next_one_on_it() {
++        let mut styles = ResolvedStyleSet::default();
++        styles.line_grid = 2000;
++        let shape = |snap: bool| crate::renderer::style_resolver::ResolvedParaStyle { snap_to_grid: snap, ..Default::default() };
++        styles.para_styles = vec![shape(true), shape(false)];
++        let para = |shape: u16| Paragraph { para_shape_id: shape, ..Default::default() };
++        // on, off, off, on, on, off, on
++        let paragraphs = vec![para(0), para(1), para(1), para(0), para(0), para(1), para(0)];
++        let next: Vec<_> = (0..paragraphs.len()).map(|index| next_grid_paragraph(&paragraphs, index, &styles)).collect();
++        // Paragraphs off the grid move the next one on it; one on the grid only when paragraphs
++        // off it follow (it may just have taken the grid), and the last one moves nothing.
++        assert_eq!(next, [Some(3), Some(3), Some(3), None, Some(6), Some(6), None]);
++        styles.layout_switches.line_spacing_on_grid = true;
++        assert_eq!(next_grid_paragraph(&paragraphs, 1, &styles), None);
++        styles.layout_switches.line_spacing_on_grid = false;
++        styles.line_grid = 0;
++        assert_eq!(next_grid_paragraph(&paragraphs, 1, &styles), None);
++    }
++
+     #[test]
+     fn border_lines_count_as_hangul_rounds_them() {
+         use crate::model::style::{BorderLine, BorderLineType};
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4246,6 +4246,9 @@ pub struct LayoutEngine {
+     /// 참이면 줄 metrics 를 저장값이 아니라 글꼴·문단 스타일에서 다시 뽑고,
+     /// `vertical_pos` 앵커 스냅을 끈다 (조판 경로와 같은 규칙).
+     uniform_filler_ladder: std::cell::Cell<bool>,
++    /// [Jueony] Laying out header or footer paragraphs: their lines flow, not the stored
++    /// ladder of notes (a first multi-line paragraph kept its last line spacing out).
++    header_footer_flow: std::cell::Cell<bool>,
+     /// 렌더용 가상 미주 문단 시작 인덱스
+     endnote_para_base: std::cell::Cell<usize>,
+     /// 가상 미주 문단별 원본 위치
+@@ -4449,6 +4452,7 @@ impl LayoutEngine {
+                 std::collections::HashMap::new(),
+             ),
+             uniform_filler_ladder: std::cell::Cell::new(false),
++            header_footer_flow: std::cell::Cell::new(false),
+             endnote_para_base: std::cell::Cell::new(usize::MAX),
+             endnote_para_sources: std::cell::RefCell::new(Vec::new()),
+             endnote_between_notes_hu: std::cell::Cell::new(0),
+@@ -5561,6 +5565,10 @@ impl LayoutEngine {
+         list_attr: u32,
+         band_height_hu: u32,
+     ) {
++        // [Jueony] `doNotApplyGridInHeaderFooter` (MS 워드 호환): no 줄 격자·글자 격자 here.
++        let hf_styles = crate::renderer::compat_line_metrics::header_footer_styles(styles);
++        let styles: &ResolvedStyleSet = &hf_styles;
++        let header_footer_flow = self.header_footer_flow.replace(true);
+         // [#6186] 머리말/꼬리말 subList 의 `vertAlign`(HWPX) = LIST_HEADER list_attr
+         // 비트 21~22 (0=TOP, 1=CENTER, 2=BOTTOM). 파서는 이미 값을 싣는데
+         // 레이아웃이 읽지 않아 늘 밴드 맨 위에 놓였다 — 156755659 는 BOTTOM 이라
+@@ -5902,11 +5910,14 @@ impl LayoutEngine {
+                     None,
+                     None, // 머리말/꼬리말 컨텍스트 — wrap zone 무관
+                 );
++                // [Jueony] 줄 격자 (한글 문서): the next paragraph starts on the next grid line.
++                y_offset += hwpunit_to_px(crate::renderer::compat_line_metrics::stored_grid_tail(para, styles, self.dpi), self.dpi);
+             }
+             if y_offset >= area.y + area.height {
+                 break;
+             }
+         }
++        self.header_footer_flow.set(header_footer_flow);
+     }
+ 
+     /// `BOTTOM` footer의 완전한 HWP5 저장 줄 grid가 갖는 첫 줄 선행 간격.
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -5345,9 +5345,20 @@ impl LayoutEngine {
+             }
+         }
+ 
++        // [Jueony] A paragraph whose lines stand on the 줄 격자 as stored, and a header or footer
++        // paragraph, follows the flow of its lines, not the stored ladder of notes, which drops
++        // the room above each grid line and the spacing of the last line (Hangul 2024, 12-18:
++        // header lines at 0, 1600, 3200 and on a 2000 grid at 0, 2000, 4000).
++        let on_line_grid = para
++            .zip(composed.lines.get(start_line))
++            .and_then(|(p, line)| {
++                crate::renderer::compat_line_metrics::stored_grid_line(p, styles, self.dpi, start_line, (line.line_height, line.line_spacing))
++            })
++            .is_some()
++            || self.header_footer_flow.get();
+         let endnote_line_vpos_base: Option<(i32, f64)> = {
+             let base = self.endnote_para_base.get();
+-            if cell_ctx.is_none() && para_index >= base && end > start_line + 1 {
++            if cell_ctx.is_none() && para_index >= base && end > start_line + 1 && !on_line_grid {
+                 para.and_then(|p| {
+                     let base_line_idx = if line_is_leading_empty_equation_tac_guide(
+                         Some(p),
+@@ -5395,6 +5406,7 @@ impl LayoutEngine {
+             let base = self.endnote_para_base.get();
+             if endnote_line_vpos_base.is_none()
+                 && cell_ctx.is_none()
++                && !on_line_grid
+                 && para_index >= base
+                 && start_line > 0
+                 && end > start_line + 2

@@ -1,0 +1,49 @@
+diff --git a/src/document_core/document_metadata_stored.rs b/src/document_core/document_metadata_stored.rs
+--- a/src/document_core/document_metadata_stored.rs
++++ b/src/document_core/document_metadata_stored.rs
+@@ -147,8 +147,43 @@ pub(crate) fn encode_summary_carrier(doc:&Document,content:&[u8])->Result<Option
+ /// Whether the raw summary agrees with the XML strings; XML without 날짜 or 마지막 저장한 사람
+ /// leaves the raw one.
+ fn same_strings(raw:&Fields,xml:&Fields)->bool {raw.values()[..DATE]==xml.values()[..DATE]&&(xml.date.is_empty()||raw.date==xml.date)&&(xml.lastsaveby.is_empty()||raw.lastsaveby==xml.lastsaveby)}
+-/// The summary properties a pure XML factory generates from the XML strings alone.
+-pub(super) fn generated(pid:u32)->bool {(2..=6).contains(&pid)||pid==8||pid==20}
++/// The summary properties a pure XML factory generates from the XML strings alone, and those
++/// each save writes anew (the saving program, page and paragraph counts).
++pub(super) fn generated(pid:u32)->bool {(2..=6).contains(&pid)||pid==8||pid==20||SAVE_STATISTICS.contains(&pid)}
++/// What Hangul 2024 writes into an HWP file's summary each save besides strings and times (12-17):
++/// the saving program as `PIDSI_REVNUMBER` (9, VT_LPWSTR, "13, 0, 0, 711 WIN32LEWindows_10"), the
++/// page count as `PIDSI_PAGECOUNT` (14, VT_I4) and the paragraph count of every paragraph list
++/// as `HWPPIDSI_PARACOUNT` (0x15, VT_I4). HWPX's `content.hpf` keeps none of them.
++const SAVE_STATISTICS:[u32;3]=[9,14,21];
++fn lpwstr(value:&str)->Vec<u8>{
++ let units:Vec<u16>=value.encode_utf16().chain([0]).collect();let mut b=31u32.to_le_bytes().to_vec();
++ b.extend((units.len() as u32).to_le_bytes());for u in units{b.extend(u.to_le_bytes());}while b.len()%4!=0{b.push(0);}b
++}
++fn int4(value:u32)->Vec<u8>{let mut b=3u32.to_le_bytes().to_vec();b.extend(value.min(i32::MAX as u32).to_le_bytes());b}
++impl DocumentCore {
++ /// Writes the saving `program`, `pages` and `paragraphs` into the summary stream as Hangul 2024
++ /// writes its own on each save; every other property keeps its bytes. A read-only summary (암호·
++ /// 배포·HWP3 문서) or a document without a summary stream is left alone. True when it changed.
++ pub fn set_document_save_statistics_native(&mut self,program:&str,pages:u32,paragraphs:u32)->Result<bool,crate::HwpError>{
++  let error=|e:String|crate::HwpError::RenderError(e);
++  if program.trim().is_empty()||program.encode_utf16().count()>255||program.chars().any(char::is_control){return Err(error("Invalid saving program".into()));}
++  let state:Value=serde_json::from_str(&self.get_document_metadata_native()).map_err(|_|error(fail()))?;
++  if state["editable"]!=true{return Ok(false);}
++  let Some(raw)=containers(&self.document).map_err(error)?.0 else{return Ok(false);};
++  let original=Ole::parse(raw).map_err(error)?;let mut ole=original.clone();let fields=ole.fields().map_err(error)?;
++  let mut changed=Vec::new();
++  for(pid,name,value)in[(9,"program",lpwstr(program)),(14,"pages",int4(pages)),(21,"paragraphs",int4(paragraphs))]{
++   if ole.entries.iter().find(|(id,_)|*id==pid).map(|(_,v)|v)!=Some(&value){set_raw(&mut ole,pid,Some(value));changed.push(name.to_owned());}
++  }
++  if changed.is_empty(){return Ok(false);}
++  let bytes=ole.write(&fields).map_err(error)?;
++  let check=Ole::parse(&bytes).map_err(error)?;
++  if check.fields().map_err(error)?!=fields||[12,13,11,10].iter().any(|&pid|ole_value(&check,pid)!=ole_value(&original,pid)){return Err(error("Prepared save statistics disagree".into()));}
++  if let Some((_,v))=self.document.extra_streams.iter_mut().find(|v|summary_path(&v.0)){*v=bytes;}
++  self.event_log.push(crate::model::event::DocumentEvent::DocumentMetadataChanged{fields:changed});
++  Ok(true)
++ }
++}
+ pub(crate) fn restore_summary_carrier(doc:&mut Document,bytes:&[u8])->Result<(),String>{
+  if bytes.len()>SUMMARY_CARRIER_LIMIT{return Err(fail());}let carrier:Carrier=serde_json::from_slice(bytes).map_err(|_|fail())?;
+  if carrier.schema_version!=1||carrier.summary_base64.len()>((LIMIT+2)/3)*4{return Err(fail());}

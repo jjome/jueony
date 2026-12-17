@@ -2172,6 +2172,11 @@ impl Jueony {
         self.host.body_hyperlink_target_types(version, paragraph)
     }
 
+    /// The 여는 방법 of each link in a body paragraph (0 현재 탭으로, 1 새 탭으로, 2 새 창으로).
+    pub fn body_hyperlink_opens(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, u32)>, DocumentError> {
+        self.host.body_hyperlink_opens(version, paragraph)
+    }
+
     /// 하이퍼링크's 한글 문서 tree for this document; an outline paragraph without an ID is offered
     /// with the one a link to it will give it.
     pub fn link_places(&self, version: DocumentVersion) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
@@ -2646,10 +2651,26 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.add_body_note(version, at, kind)
     }
 
-    /// 각주 (Ctrl+N,N) at a table cell caret, a merged cell's included, as Hangul 2024 puts one
-    /// there (12-17), as one undo step.
-    pub fn add_cell_footnote(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {
-        self.host.add_cell_footnote(version, at)
+    /// 각주 (Ctrl+N,N) or 미주 (Ctrl+N,E) at a table cell caret, a merged cell's included, as
+    /// Hangul 2024 puts either there (12-17), as one undo step.
+    pub fn add_cell_note(&mut self, version: DocumentVersion, at: crate::CellTextPosition, kind: BodyNoteKind) -> Result<DocumentVersion, DocumentError> {
+        self.host.add_cell_note(version, at, kind)
+    }
+
+    /// Typing with the cell caret on the back side of the 각주/미주 mark at `at`: `text` goes after
+    /// the mark, as one undo step; returns the caret after the text.
+    pub fn type_after_cell_note(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        self.host.type_after_cell_note(version, at, text)
+    }
+
+    /// The cell caret drawn in front of and after the 각주/미주 mark at `at` (Hangul 2024 has a
+    /// caret place on each side of it, 12-17).
+    pub fn cell_note_caret_sides(
+        &self, version: DocumentVersion, at: crate::CellTextPosition,
+    ) -> Result<Option<(crate::BodyCaretRect, crate::BodyCaretRect)>, DocumentError> {
+        self.host.cell_note_caret_sides(version, at)
     }
 
     /// Takes away the 각주/미주 whose mark stands right after a table cell caret (Delete in front

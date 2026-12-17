@@ -61,7 +61,8 @@ impl Preview {
     /// in 앞⑫뒤 → stops in front of ⑫ and after it, and X typed in front of it gives 앞X⑫뒤
     /// with the caret still in front of it).
     fn ruby_beside_caret(&self) -> bool {
-        self.ruby_here() || self.overlap_here()
+        // A cell's 각주/미주 mark too (12-17: the caret walks 0, 1, 9, 10 over `가[각주]나`).
+        self.ruby_here() || self.overlap_here() || self.note_here()
     }
 
     /// A plain body or cell caret with nothing selected right where a 글자 겹치기 is.
@@ -96,6 +97,9 @@ impl Preview {
 
     /// The caret drawn on each side of the 덧말 at the caret.
     fn ruby_sides(&self) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        if !self.ruby_here() && self.note_here() {
+            return self.cell_note_sides();
+        }
         if !self.ruby_here() {
             // A 글자 겹치기: the engine draws the caret at its position after it.
             let drawn = match self.cell_focus {
@@ -183,6 +187,14 @@ impl Preview {
     /// false when the caret is not there or the edit cannot be made.
     pub(super) fn type_before_cell_ruby(&mut self, bytes: &std::ops::Range<usize>, text: &str) -> bool {
         let Some(cell) = self.cell_focus else { return false };
+        // After a cell's 각주/미주 mark the text goes after it; in front of one plain typing puts it
+        // in front (12-17).
+        if self.type_after_cell_note(bytes, text) {
+            return true;
+        }
+        if self.note_here() && !self.ruby_here() && !self.overlap_here() {
+            return false;
+        }
         if !bytes.is_empty() || bytes.start != cell.caret.byte || text.is_empty() || self.caret_ruby_side() != Some(false) {
             return false;
         }
@@ -885,6 +897,13 @@ impl Preview {
         let (paragraph, byte) = self.hidden_comment_place()?.ok()?;
         let (_, control) = self.editor.hidden_comments_in(self.version, &paragraph).ok()?.into_iter().rev().find(|(at, _)| *at == byte)?;
         Some(jueony_editor_native::HiddenCommentAddress { paragraph, control, byte })
+    }
+
+    /// The 숨은 설명 at the end of the chosen merged cell, which Backspace meets as it meets a 글자
+    /// 겹치기 there (Hangul 2024 asks before Backspace right after a comment, 12-17).
+    pub(crate) fn merged_cell_hidden_comment(&self) -> Option<jueony_editor_native::HiddenCommentAddress> {
+        self.selected_merged_cell()?;
+        self.hidden_comment_at_caret()
     }
 
     /// Whether the 숨은 설명 `comment` is there.

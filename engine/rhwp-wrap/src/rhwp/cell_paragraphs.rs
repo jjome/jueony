@@ -27,11 +27,30 @@ fn paragraph_rubies(paragraph: &Paragraph) -> Vec<CellParagraphRuby> {
         .collect()
 }
 
+/// Where the controls the core's split counts as one character each (각주/미주 marks and 글자
+/// 겹치기) stand in a paragraph, and whether each is a 각주/미주 mark.
+fn split_marks(paragraph: &Paragraph) -> Vec<(usize, bool)> {
+    paragraph.controls.iter().zip(paragraph.control_text_positions())
+        .filter_map(|(control, position)| match control {
+            Control::Footnote(_) | Control::Endnote(_) => Some((position, true)),
+            Control::CharOverlap(_) => Some((position, false)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The 각주/미주 marks of `marks` (text scalars).
+fn note_slots(marks: &[(usize, bool)]) -> Vec<usize> {
+    marks.iter().filter(|(_, note)| *note).map(|(scalar, _)| *scalar).collect()
+}
+
 /// A plain cell: its index in its table and its paragraphs' texts and 덧말.
 struct PlainCell {
     index: usize,
     texts: Vec<String>,
     rubies: Vec<Vec<CellParagraphRuby>>,
+    /// Each paragraph's [`split_marks`].
+    marks: Vec<Vec<(usize, bool)>>,
     /// Each paragraph's fields (a 상호 참조 put in the cell, 12-17).
     fields: Vec<Vec<(usize, usize, FieldType)>>,
 }
@@ -52,21 +71,19 @@ fn plain_cell(core: &DocumentCore, target: CellParagraph) -> Result<PlainCell, E
     if target.paragraph >= cell.paragraphs.len() {
         return Err(missing);
     }
-    // A 각주/미주 mark takes the caret and typing (12-17) but not yet Enter or a block over
-    // paragraphs: the core's split does not keep it where the checks below expect.
-    let note_mark = |paragraph: &Paragraph| paragraph.controls.iter().any(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_)));
     let text_paragraph = |paragraph: &Paragraph| {
         supports_cell_paragraph_source(paragraph)
             || (supports_ruby_cell_paragraph(paragraph) && paragraph.field_ranges.is_empty())
             || cell_fields::is_field_paragraph(paragraph)
     };
-    if !cell.paragraphs.iter().all(text_paragraph) || cell.paragraphs.iter().any(note_mark) {
+    if !cell.paragraphs.iter().all(text_paragraph) {
         return Err(unsupported);
     }
     Ok(PlainCell {
         index,
         texts: cell.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect(),
         rubies: cell.paragraphs.iter().map(paragraph_rubies).collect(),
+        marks: cell.paragraphs.iter().map(split_marks).collect(),
         fields: cell.paragraphs.iter().map(field_slots).collect(),
     })
 }
@@ -96,7 +113,7 @@ impl EngineDocument {
     /// side (`after_ruby`).
     pub(crate) fn split_cell_paragraph(&mut self, at: CellTextPosition, after_ruby: bool) -> Result<CellTextPosition, EditDocumentError> {
         let target = at.paragraph;
-        let PlainCell { index: cell_index, texts, rubies, fields } = plain_cell(&self.core, target)?;
+        let PlainCell { index: cell_index, texts, rubies, marks, fields } = plain_cell(&self.core, target)?;
         let text = &texts[target.paragraph];
         let head = text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.to_owned();
         let tail = text[at.byte..].to_owned();
@@ -113,6 +130,15 @@ impl EngineDocument {
         let next = CellParagraph { paragraph: target.paragraph + 1, ..target };
         let (moving, staying): (Vec<_>, Vec<_>) = rubies[target.paragraph].iter().cloned()
             .partition(|(scalar, _, _)| *scalar > offset || (*scalar == offset && !after_ruby));
+        // The core splits at a place counting each 각주/미주 mark and 글자 겹치기 as a character:
+        // those before the caret, and one at the caret when the caret is on its back side, stay
+        // (Hangul 2024, 12-17: Enter in front of a cell's footnote mark takes it into the new
+        // paragraph, and after it leaves it).
+        let stays = |scalar: usize| scalar < offset || (scalar == offset && after_ruby);
+        let split_marks = &marks[target.paragraph];
+        let logical = offset + split_marks.iter().filter(|(scalar, _)| stays(*scalar)).count();
+        let notes_kept: Vec<usize> = note_slots(split_marks).into_iter().filter(|scalar| stays(*scalar)).collect();
+        let notes_carried: Vec<usize> = note_slots(split_marks).into_iter().filter(|scalar| !stays(*scalar)).map(|scalar| scalar - offset).collect();
         self.atomic_edit(|core| {
             let failed = |_| EditDocumentError::EditFailed;
             for (_, index, _) in moving.iter().rev() {
@@ -120,7 +146,7 @@ impl EngineDocument {
                     .map_err(failed)?;
             }
             core.split_paragraph_in_cell_native(
-                anchor.section, anchor.paragraph, control, cell_index, target.paragraph, offset, None,
+                anchor.section, anchor.paragraph, control, cell_index, target.paragraph, logical, None,
             ).map_err(failed)?;
             if !slots.is_empty() {
                 for index in [target.paragraph, next.paragraph] {
@@ -140,6 +166,7 @@ impl EngineDocument {
                 || ruby_slots(&after.rubies[target.paragraph]) != ruby_slots(&staying)
                 || ruby_slots(&after.rubies[next.paragraph]) != moved
                 || after.fields[target.paragraph] != kept || after.fields[next.paragraph] != carried
+                || note_slots(&after.marks[target.paragraph]) != notes_kept || note_slots(&after.marks[next.paragraph]) != notes_carried
             {
                 return Err(EditDocumentError::EditFailed);
             }
@@ -160,7 +187,7 @@ impl EngineDocument {
         if start.paragraph == end.paragraph {
             return self.replace_cell_text(CellTextRange { paragraph: start.paragraph, bytes: start.byte..end.byte }, replacement);
         }
-        let PlainCell { index: cell_index, texts, rubies, fields } = plain_cell(&self.core, end.paragraph)?;
+        let PlainCell { index: cell_index, texts, rubies, marks, fields } = plain_cell(&self.core, end.paragraph)?;
         let (first, last) = (start.paragraph.paragraph, end.paragraph.paragraph);
         let first_text = &texts[first];
         let last_text = &texts[last];
@@ -177,9 +204,17 @@ impl EngineDocument {
         let untouched = fields[first].iter().all(|(_, field_end, _)| *field_end <= offset)
             && fields[first + 1..last].iter().all(Vec::is_empty)
             && fields[last].iter().all(|(field_start, _, _)| *field_start >= end_scalar);
-        if !untouched {
+        // A block that joins paragraphs holding 각주/미주 marks keeps them all (BackSpace at the
+        // start of a paragraph after one split at a mark); one that would take a mark is refused.
+        let first_marks = note_slots(&marks[first]);
+        let last_marks = note_slots(&marks[last]);
+        let notes_untouched = first_marks.iter().all(|&scalar| scalar < offset || (scalar == offset && offset == first_length))
+            && marks[first + 1..last].iter().all(|list| note_slots(list).is_empty())
+            && last_marks.iter().all(|&scalar| scalar > end_scalar || (scalar == end_scalar && replaced == 0));
+        if !untouched || !notes_untouched {
             return Err(EditDocumentError::UnsupportedContent);
         }
+        let note_count = first_marks.len() + last_marks.len();
         let joined_fields: Vec<(usize, usize, FieldType)> = fields[first].iter().copied()
             .chain(fields[last].iter().map(|&(field_start, field_end, kind)| {
                 (field_start + offset + replaced - end_scalar, field_end + offset + replaced - end_scalar, kind)
@@ -239,6 +274,7 @@ impl EngineDocument {
             let slots: Vec<usize> = kept.iter().map(|(scalar, _)| *scalar).collect();
             if after.index != cell_index || after.texts.len() != texts.len() - (last - first) || after.texts[first] != expected
                 || (held && ruby_slots(&after.rubies[first]) != slots) || after.fields[first] != joined_fields
+                || note_slots(&after.marks[first]).len() != note_count
             {
                 return Err(EditDocumentError::EditFailed);
             }

@@ -74,11 +74,29 @@ const PEN_WIDTH: u32 = 2;
 /// 2560 x 1440 capture of its show (12-13): its width, the thumbnails' left edge and width, the
 /// first thumbnail's top, the gap between thumbnails and the scroll bar's width.
 const STRIP_WIDTH: i32 = 260;
-const THUMB_LEFT: i32 = 59;
-const THUMB_WIDTH: i32 = 159;
-const THUMB_TOP: i32 = 51;
-const THUMB_GAP: i32 = 36;
 const STRIP_SCROLL: i32 = 21;
+
+/// The 슬라이드 미리 보기's thumbnails at 96 DPI: their left edge and width, the first one's top and
+/// the gap below each row (both in hundredths of a pixel: Hangul's rows do not stand a whole number
+/// of pixels apart), the current page's band reaching `band_left` before the thumbnail, and the page
+/// number ending `number_right` before it in a font `number_font` pixels high.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ThumbSize {
+    left: i32,
+    width: i32,
+    top: i32,
+    gap: i32,
+    band_left: i32,
+    number_right: i32,
+    number_font: i32,
+}
+
+/// Hangul's (12-13 and 12-15 captures, 2560 x 1440): 159 x 224 from x 59, rows at y 51, 311, 571
+/// and 832 (260⅓ apart), the band 28 pixels before the thumbnail and 18-pixel digits.
+const FULL_THUMBS: ThumbSize = ThumbSize { left: 59, width: 159, top: 5055, gap: 3632, band_left: 28, number_right: 5, number_font: 25 };
+/// Hangul's strip of a forty-page 구역, too long for the screen (12-15 capture): 143 x 201 from x 63,
+/// rows at y 48, 281, 513 and 746 (232⅔ apart), the band 26 pixels before and 16-pixel digits.
+const SMALL_THUMBS: ThumbSize = ThumbSize { left: 63, width: 143, top: 4800, gap: 3167, band_left: 26, number_right: 4, number_font: 22 };
 /// 축소판 배치, the strip's first button (12-15 capture of Hangul's show on a 2560-pixel screen): the
 /// 슬라이드 미리 보기 spreads over the whole screen with its thumbnails in rows. Eleven columns of the
 /// same thumbnails stood with their left edges at 57 + round(k x 2547 / 11) and the rows 260 apart
@@ -86,7 +104,7 @@ const STRIP_SCROLL: i32 = 21;
 /// thumbnail and the strip's margin before it (eleven fit 2560 pixels, twelve do not).
 const GRID_LEFT: i32 = 57;
 const GRID_MARGIN: i32 = 13;
-const GRID_MIN_PITCH: i32 = THUMB_LEFT + THUMB_WIDTH;
+const GRID_MIN_PITCH: i32 = FULL_THUMBS.left + FULL_THUMBS.width;
 
 /// A step through the show.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -288,12 +306,32 @@ pub(crate) fn gradation_colour(gradation: &PresentationGradation, t: f64) -> [u8
 
 /// The thumbnail rectangles (with their one-pixel border) of the 슬라이드 미리 보기 strip at `dpi`,
 /// one per page of the show, for pages whose height is `aspects[i]` times their width, with the
-/// strip scrolled down by `scroll` pixels. Hangul's: 159 pixels wide from x 59, the first at y 51,
-/// 36 pixels apart. `wide` is the screen's width in pixels while 축소판 배치 spreads the thumbnails
-/// over it in rows, and 0 for the strip.
-pub(crate) fn strip_layout(aspects: &[f64], dpi: u32, scroll: i32, wide: i32) -> Vec<RECT> {
+/// strip scrolled down by `scroll` pixels on a screen `height` pixels high. `wide` is the screen's
+/// width in pixels while 축소판 배치 spreads the thumbnails over it in rows, and 0 for the strip.
+pub(crate) fn strip_layout(aspects: &[f64], dpi: u32, scroll: i32, wide: i32, height: i32) -> Vec<RECT> {
+    layout_thumbs(aspects, dpi, scroll, wide, thumb_size(aspects, dpi, wide, height))
+}
+
+/// The thumbnails' measures: Hangul's strip made them smaller when they ran past the screen (a
+/// forty-page 구역 on a 1440-pixel screen, 12-15; three pages kept the full size, 12-13). 축소판 배치
+/// kept the full size for forty pages that fitted its rows (12-15).
+pub(crate) fn thumb_size(aspects: &[f64], dpi: u32, wide: i32, height: i32) -> ThumbSize {
+    if wide > 0 || height <= 0 {
+        return FULL_THUMBS;
+    }
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    let width = s(THUMB_WIDTH);
+    let bottom = layout_thumbs(aspects, dpi, 0, wide, FULL_THUMBS).iter().map(|rect| rect.bottom).max().unwrap_or(0);
+    if bottom + s(hundredths(FULL_THUMBS.gap)) > height { SMALL_THUMBS } else { FULL_THUMBS }
+}
+
+/// A length in hundredths of a pixel, rounded to a pixel.
+fn hundredths(value: i32) -> i32 {
+    (value + 50).div_euclid(100)
+}
+
+fn layout_thumbs(aspects: &[f64], dpi: u32, scroll: i32, wide: i32, size: ThumbSize) -> Vec<RECT> {
+    let s = |value: i32| value * dpi.max(96) as i32 / 96;
+    let width = s(size.width);
     let heights: Vec<i32> = aspects.iter().map(|aspect| (f64::from(width - 2) * aspect.clamp(0.1, 10.0)).round() as i32 + 2).collect();
     let columns = grid_columns(dpi, wide);
     let share = i64::from(wide - s(GRID_MARGIN));
@@ -301,16 +339,18 @@ pub(crate) fn strip_layout(aspects: &[f64], dpi: u32, scroll: i32, wide: i32) ->
         // Each column's share of the width, rounded to a pixel.
         s(GRID_LEFT) + ((share * column as i64 * 2 + columns as i64) / (columns as i64 * 2)) as i32
     } else {
-        s(THUMB_LEFT)
+        s(size.left)
     };
-    let mut top = s(THUMB_TOP) - scroll;
+    // Rows are placed in hundredths of a pixel and rounded, as Hangul's (260⅓ apart at full size).
+    let mut top = s(size.top);
     let mut rects = Vec::with_capacity(heights.len());
     for row in heights.chunks(columns) {
+        let row_top = hundredths(top) - scroll;
         for (column, height) in row.iter().enumerate() {
             let left = left(column);
-            rects.push(RECT { left, top, right: left + width, bottom: top + height });
+            rects.push(RECT { left, top: row_top, right: left + width, bottom: row_top + height });
         }
-        top += row.iter().copied().max().unwrap_or(0) + s(THUMB_GAP);
+        top += row.iter().copied().max().unwrap_or(0) * 100 + s(size.gap);
     }
     rects
 }
@@ -329,21 +369,47 @@ fn strip_width(dpi: u32, wide: i32) -> i32 {
 /// How far the strip can scroll: its thumbnails' height past a `height`-pixel screen.
 pub(crate) fn strip_scroll_limit(aspects: &[f64], dpi: u32, height: i32, wide: i32) -> i32 {
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    strip_layout(aspects, dpi, 0, wide).iter().map(|rect| rect.bottom).max().map_or(0, |bottom| (bottom + s(THUMB_GAP) - height).max(0))
+    let size = thumb_size(aspects, dpi, wide, height);
+    layout_thumbs(aspects, dpi, 0, wide, size).iter().map(|rect| rect.bottom).max()
+        .map_or(0, |bottom| (bottom + s(hundredths(size.gap)) - height).max(0))
 }
 
 /// The scroll that brings thumbnail `index` fully on screen, changing `scroll` as little as possible.
 pub(crate) fn strip_scroll_to(aspects: &[f64], dpi: u32, height: i32, scroll: i32, index: usize, wide: i32) -> i32 {
     let s = |value: i32| value * dpi.max(96) as i32 / 96;
-    let Some(rect) = strip_layout(aspects, dpi, 0, wide).get(index).copied() else { return scroll };
-    let wanted = if rect.top - s(THUMB_TOP) < scroll {
-        rect.top - s(THUMB_TOP)
-    } else if rect.bottom + s(THUMB_GAP) > scroll + height {
-        rect.bottom + s(THUMB_GAP) - height
+    let size = thumb_size(aspects, dpi, wide, height);
+    let Some(rect) = layout_thumbs(aspects, dpi, 0, wide, size).get(index).copied() else { return scroll };
+    let (top, gap) = (s(hundredths(size.top)), s(hundredths(size.gap)));
+    let wanted = if rect.top - top < scroll {
+        rect.top - top
+    } else if rect.bottom + gap > scroll + height {
+        rect.bottom + gap - height
     } else {
         scroll
     };
     wanted.clamp(0, strip_scroll_limit(aspects, dpi, height, wide))
+}
+
+/// How far one wheel notch or scroll arrow moves the thumbnails: one row.
+fn strip_pitch(aspects: &[f64], dpi: u32, wide: i32, height: i32) -> i32 {
+    let rects = strip_layout(aspects, dpi, 0, wide, height);
+    let row = |rect: &RECT| rects.iter().position(|other| other.top > rect.top).map(|next| rects[next].top - rect.top);
+    rects.first().and_then(row).unwrap_or_else(|| {
+        let size = thumb_size(aspects, dpi, wide, height);
+        rects.first().map_or(260, |rect| rect.bottom - rect.top) + hundredths(size.gap) * dpi.max(96) as i32 / 96
+    })
+}
+
+/// The band behind a thumbnail, edge and face: the shown page's pale blue one, and in 축소판 배치 a
+/// paler one with a stronger edge under the pointer (Hangul's #E9EEFB edged #90A5DC, 12-15 capture).
+pub(crate) fn thumb_band(current: bool, hovered: bool) -> Option<([u8; 3], [u8; 3])> {
+    if current {
+        Some(([0xB5, 0xC2, 0xE3], [0xD9, 0xE2, 0xF6]))
+    } else if hovered {
+        Some(([0x90, 0xA5, 0xDC], [0xE9, 0xEE, 0xFB]))
+    } else {
+        None
+    }
 }
 
 /// A page of the show: its page in the PDF and its section.
@@ -513,6 +579,8 @@ struct Show {
     strip_closed: Cell<bool>,
     strip_wide: Cell<bool>,
     strip_scroll: Cell<i32>,
+    /// Where the pointer last moved, in client pixels.
+    pointer: Cell<Option<POINT>>,
     /// Thumbnails drawn so far, by PDF page, and those asked of the thumbnail worker.
     thumbs: RefCell<HashMap<u32, PrintRasterPage>>,
     thumbs_asked: RefCell<std::collections::HashSet<u32>>,
@@ -797,7 +865,7 @@ pub(crate) fn run(
         drawing: RefCell::new(None), hidden_menu: Cell::new(HiddenMenu::Auto), moved: Cell::new(None),
         seed: Cell::new(Instant::now().elapsed().as_nanos() as u64 ^ 0x5DEE_CE66), playing: RefCell::new(None),
         strip: Cell::new(false), strip_pinned: Cell::new(false), strip_closed: Cell::new(false), strip_wide: Cell::new(false),
-        strip_scroll: Cell::new(0),
+        strip_scroll: Cell::new(0), pointer: Cell::new(None),
         thumbs: RefCell::new(HashMap::new()), thumbs_asked: RefCell::new(std::collections::HashSet::new()),
         thumb_requests, thumb_drawn,
     };
@@ -1164,7 +1232,7 @@ fn strip_hit(show: &Show, area: RECT, dpi: u32, point: POINT) -> Option<StripHit
     if let Some((hit, _)) = strip_buttons(area, dpi, wide).iter().find(|(_, rect)| inside(rect)) {
         return Some(*hit);
     }
-    let rects = strip_layout(&show.aspects(), dpi, show.strip_scroll.get(), wide);
+    let rects = strip_layout(&show.aspects(), dpi, show.strip_scroll.get(), wide, area.bottom - area.top);
     Some(rects.iter().position(|rect| point.x < width - s(1 + STRIP_SCROLL) && inside(rect)).map_or(StripHit::Inside, StripHit::Page))
 }
 
@@ -1209,8 +1277,18 @@ fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
     let panel = RECT { left: area.left, top: area.top, right: area.left + width, bottom: area.bottom };
     fill_rect(dc, panel, [0xF0, 0xF0, 0xF0]);
     let height = area.bottom - area.top;
-    let rects = strip_layout(&show.aspects(), dpi, show.strip_scroll.get(), wide);
+    let aspects = show.aspects();
+    let size = thumb_size(&aspects, dpi, wide, height);
+    let rects = strip_layout(&aspects, dpi, show.strip_scroll.get(), wide, height);
     show.ask_thumbs(&rects, height);
+    // 축소판 배치 marks the thumbnail under the pointer (Hangul's, 12-15 capture).
+    let hovered = match show.pointer.get() {
+        Some(point) if wide > 0 => match strip_hit(show, area, dpi, point) {
+            Some(StripHit::Page(position)) => Some(position),
+            _ => None,
+        },
+        _ => None,
+    };
     let line = |dc: HDC, points: &[(i32, i32)], colour: [u8; 3]| unsafe {
         let pen = CreatePen(PS_SOLID, 1, colour_ref(colour));
         let old = SelectObject(dc, HGDIOBJ(pen.0));
@@ -1235,7 +1313,7 @@ fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
         SelectObject(dc, old_pen);
         let _ = DeleteObject(HGDIOBJ(pen.0));
     };
-    let mut face = LOGFONTW { lfHeight: -s(25), lfWeight: 400, lfCharSet: DEFAULT_CHARSET, ..Default::default() };
+    let mut face = LOGFONTW { lfHeight: -s(size.number_font), lfWeight: 400, lfCharSet: DEFAULT_CHARSET, ..Default::default() };
     for (out, unit) in face.lfFaceName.iter_mut().zip("맑은 고딕".encode_utf16()) {
         *out = unit;
     }
@@ -1249,9 +1327,10 @@ fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
             continue;
         }
         let current = index == show.position.get();
-        if current {
-            let band = RECT { left: rect.left - s(28), top: rect.top - s(7), right: rect.right + s(7), bottom: rect.bottom + s(7) };
-            frame(dc, band, [0xB5, 0xC2, 0xE3], Some([0xD9, 0xE2, 0xF6]));
+        let hover = hovered == Some(index);
+        if let Some((edge, fill)) = thumb_band(current, hover) {
+            let band = RECT { left: rect.left - s(size.band_left), top: rect.top - s(7), right: rect.right + s(7), bottom: rect.bottom + s(7) };
+            frame(dc, band, edge, Some(fill));
         }
         frame(dc, *rect, [0xAB, 0xAB, 0xAB], Some([0xFF, 0xFF, 0xFF]));
         if let Some(raster) = thumbs.get(&page.pdf_index) {
@@ -1261,11 +1340,11 @@ fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
         // The document's page number, its digits 18 pixels tall from 13 below the thumbnail's top and
         // ending 7 pixels before it (12-13 capture).
         let mut text: Vec<u16> = (page.pdf_index + 1).to_string().encode_utf16().collect();
-        let mut place = RECT { left: rect.left - s(THUMB_LEFT), top: rect.top + s(3), right: rect.left - s(5), bottom: rect.top + s(40) };
+        let mut place = RECT { left: rect.left - s(size.left), top: rect.top + s(3), right: rect.left - s(size.number_right), bottom: rect.top + s(40) };
         unsafe {
             let old = SelectObject(dc, HGDIOBJ(font.0));
             SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, colour_ref(if current { [0x57, 0x75, 0xC1] } else { [0x5A, 0x5A, 0x5A] }));
+            SetTextColor(dc, colour_ref(if current || hover { [0x57, 0x75, 0xC1] } else { [0x5A, 0x5A, 0x5A] }));
             DrawTextW(dc, &mut text, &mut place, DT_RIGHT | DT_TOP | DT_SINGLELINE);
             SelectObject(dc, old);
         }
@@ -1635,6 +1714,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
         WM_MOUSEMOVE => {
             show.moved.set(Some(Instant::now()));
             let point = point_of(parameter);
+            show.pointer.set(Some(point));
             if let Some(stroke) = show.drawing.borrow_mut().as_mut() {
                 stroke.points.push(point);
             }
@@ -1646,7 +1726,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
             let (area, dpi) = client_and_dpi(window);
             let strip = if show.drawing.borrow().is_none() { strip_hit(show, area, dpi, point) } else { None };
             if let Some(hit) = strip {
-                let pitch = strip_layout(&show.aspects(), dpi, 0, 0).first().map_or(260, |rect| rect.bottom - rect.top + THUMB_GAP * dpi.max(96) as i32 / 96);
+                let pitch = strip_pitch(&show.aspects(), dpi, show.wide(area), area.bottom - area.top);
                 match hit {
                     // Hangul 2024 (12-15): the button spreads the thumbnails over the screen, and
                     // pressed again brings the strip back, which then closes under a pointer
@@ -1711,7 +1791,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
             let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(window, &mut point) };
             let (area, dpi) = client_and_dpi(window);
             if strip_hit(show, area, dpi, point).is_some() {
-                let pitch = strip_layout(&show.aspects(), dpi, 0, 0).first().map_or(260, |rect| rect.bottom - rect.top + THUMB_GAP * dpi.max(96) as i32 / 96);
+                let pitch = strip_pitch(&show.aspects(), dpi, show.wide(area), area.bottom - area.top);
                 scroll_strip(window, show, if delta < 0 { pitch } else { -pitch });
             } else {
                 show.take(window, if delta < 0 { Step::Next } else { Step::Previous });
@@ -1837,12 +1917,12 @@ mod tests {
     fn the_preview_strip_is_laid_out_as_hangul_s() {
         // 12-13 capture at 96 DPI: A4 thumbnails 159 x 224 from x 59 and y 51, 260 pixels apart.
         let a4 = A4_HEIGHT_DIPS / 793.7;
-        let rects = strip_layout(&[a4, a4, a4], 96, 0, 0);
+        let rects = strip_layout(&[a4, a4, a4], 96, 0, 0, 1440);
         assert_eq!(rects[0], RECT { left: 59, top: 51, right: 218, bottom: 275 });
         assert_eq!(rects[1].top - rects[0].top, 260);
         assert_eq!(rects[2].top, 571);
         // At 144 DPI everything is half as large again.
-        assert_eq!(strip_layout(&[a4], 144, 0, 0)[0].left, 88);
+        assert_eq!(strip_layout(&[a4], 144, 0, 0, 2160)[0].left, 88);
         // Three pages fit a 1440-pixel screen; twenty do not, and the strip scrolls to the shown one.
         assert_eq!(strip_scroll_limit(&[a4; 3], 96, 1440, 0), 0);
         let many = [a4; 20];
@@ -1851,7 +1931,7 @@ mod tests {
         assert_eq!(strip_scroll_to(&many, 96, 1440, 0, 2, 0), 0, "already on screen");
         let last = strip_scroll_to(&many, 96, 1440, 0, 19, 0);
         assert_eq!(last, limit);
-        let rect = strip_layout(&many, 96, last, 0)[19];
+        let rect = strip_layout(&many, 96, last, 0, 1440)[19];
         assert!(rect.bottom <= 1440 && rect.top >= 0);
         assert_eq!(strip_scroll_to(&many, 96, 1440, last, 0, 0), 0);
     }
@@ -1863,13 +1943,13 @@ mod tests {
         let a4 = A4_HEIGHT_DIPS / 793.7;
         let pages = [a4; 40];
         assert_eq!((grid_columns(96, 0), grid_columns(96, 2560), grid_columns(96, 300)), (1, 11, 1));
-        let rects = strip_layout(&pages, 96, 0, 2560);
+        let rects = strip_layout(&pages, 96, 0, 2560, 1440);
         // Hangul's thumbnails began at these pixels (their white insides one pixel further in).
         let lefts: Vec<i32> = rects[..11].iter().map(|rect| rect.left).collect();
         assert_eq!(lefts, [57, 289, 520, 752, 983, 1215, 1446, 1678, 1909, 2141, 2372]);
         assert_eq!(rects[0], RECT { left: 57, top: 51, right: 216, bottom: 275 });
         // The twelfth page starts the second row; Hangul's rows began at 51, 311, 571 and 832.
-        assert_eq!((rects[11].left, rects[11].top, rects[22].top, rects[33].top), (57, 311, 571, 831));
+        assert_eq!((rects[11].left, rects[11].top, rects[22].top, rects[33].top), (57, 311, 571, 832));
         assert_eq!(rects[39].left, lefts[6], "forty pages end in the seventh column of the fourth row");
         // Four rows fit the screen; on a short one the rows scroll and the shown page comes into view.
         assert_eq!(strip_scroll_limit(&pages, 96, 1440, 2560), 0);
@@ -1885,6 +1965,41 @@ mod tests {
         assert_eq!(centres(2560)[..3], [2503, 2524, 2548]);
         assert_eq!(strip_buttons(area, 96, 0)[0].0, StripHit::Layout);
         assert_eq!((strip_width(96, 0), strip_width(144, 0), strip_width(96, 2560)), (260, 390, 2560));
+    }
+
+    /// 12-15 capture of Hangul's strip for a forty-page 구역 on a 1440-pixel screen: thumbnails
+    /// 143 x 201 from x 63, tops at 48, 281, 513 and 746, the band from x 37 and 16-pixel digits.
+    #[test]
+    fn long_strips_shrink_their_thumbnails_as_hangul_s() {
+        let a4 = A4_HEIGHT_DIPS / 793.7;
+        let pages = [a4; 40];
+        assert_eq!(thumb_size(&pages, 96, 0, 1440), SMALL_THUMBS);
+        let rects = strip_layout(&pages, 96, 0, 0, 1440);
+        assert_eq!(rects[0], RECT { left: 63, top: 48, right: 206, bottom: 249 });
+        let tops: Vec<i32> = rects[..4].iter().map(|rect| rect.top).collect();
+        assert_eq!(tops, [48, 281, 513, 746]);
+        assert_eq!(rects[0].left - SMALL_THUMBS.band_left, 37);
+        assert_eq!(strip_pitch(&pages, 96, 0, 1440), 233);
+        // Five pages fit the screen at full size; six do not.
+        assert_eq!(thumb_size(&[a4; 5], 96, 0, 1440), FULL_THUMBS);
+        assert_eq!(thumb_size(&[a4; 6], 96, 0, 1440), SMALL_THUMBS);
+        assert_eq!(strip_pitch(&[a4; 3], 96, 0, 1440), 260);
+        // The scroll still reaches the last thumbnail with the smaller ones.
+        let last = strip_scroll_to(&pages, 96, 1440, 0, 39, 0);
+        let rect = strip_layout(&pages, 96, last, 0, 1440)[39];
+        assert_eq!(rect.bottom + 32, 1440);
+        // 축소판 배치 kept the full size, also where its rows scroll.
+        assert_eq!(thumb_size(&pages, 96, 2560, 600), FULL_THUMBS);
+    }
+
+    /// 12-15 capture of Hangul's 축소판 배치 with the pointer over a thumbnail: a band like the shown
+    /// page's, paler (#E9EEFB) with a stronger edge (#90A5DC); the shown page keeps its own.
+    #[test]
+    fn the_thumbnail_under_the_pointer_gets_hangul_s_band() {
+        assert_eq!(thumb_band(false, false), None);
+        assert_eq!(thumb_band(false, true), Some(([0x90, 0xA5, 0xDC], [0xE9, 0xEE, 0xFB])));
+        assert_eq!(thumb_band(true, true), thumb_band(true, false));
+        assert_eq!(thumb_band(true, false), Some(([0xB5, 0xC2, 0xE3], [0xD9, 0xE2, 0xF6])));
     }
 
     #[test]

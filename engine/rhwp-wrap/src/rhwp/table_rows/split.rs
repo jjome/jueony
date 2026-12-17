@@ -118,6 +118,18 @@ impl EngineDocument {
                 place_after_continued_table(core, rear, &source, &heights, &front_pages);
                 front_pages = painted_rows(core, address).ok_or_else(|| failed_at(117))?;
                 rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(118))?;
+            } else if front_pages.len() == 1 && !source.common.treat_as_char && !gap {
+                let rear_part_end = (rear_pages.len() > 1).then(|| body_table(core, rear).and_then(|table| last_part_end(table, &heights[usize::from(row)..], &rear_pages))).flatten();
+                place_below_front_table(core, address, rear, rear_pages.len() == 1, rear_part_end);
+                if format == DocumentFormat::Hwp && source.page_break == TablePageBreak::None {
+                    // An edited HWP section lays a table that does not split at a page edge out one
+                    // line spacing less its top outer margin higher right below a table than the
+                    // same lines read back (and than Hangul draws them, 12-17); take the section as
+                    // it reads back.
+                    adopt_read_back(core)?;
+                }
+                front_pages = painted_rows(core, address).ok_or_else(|| failed_at(121))?;
+                rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(122))?;
             }
             // Hangul writes the line of a paragraph holding only a table that is not 글자처럼 취급 0 wide
             // (12-16/12-17); read back with the line as wide as the body, the engine keeps such a table
@@ -161,11 +173,7 @@ fn repeated_title_rows(table: &Table) -> u16 {
 /// the second table out without its top outer margin there until the section is laid out again
 /// as it is when read back, which this does.
 fn place_after_continued_table(core: &mut DocumentCore, rear: TableAddress, source: &Table, heights: &[u32], front: &[PageRows]) {
-    let Some(&(_, first, last)) = front.last() else { return };
-    let titles = repeated_title_rows(source).min(first);
-    let rows: u64 = heights.iter().take(usize::from(last) + 1).skip(usize::from(first)).map(|&height| u64::from(height)).sum::<u64>()
-        + heights.iter().take(usize::from(titles)).map(|&height| u64::from(height)).sum::<u64>();
-    let end = rows + u64::from(source.outer_margin_top.max(0) as u16) + u64::from(source.outer_margin_bottom.max(0) as u16);
+    let Some(end) = last_part_end(source, heights, front) else { return };
     let mut document = core.document().clone();
     if let (Ok(end), Some(line)) = (i32::try_from(end), document.sections.get_mut(rear.anchor.section)
         .and_then(|section| section.paragraphs.get_mut(rear.anchor.paragraph)).and_then(|paragraph| paragraph.line_segs.first_mut()))
@@ -173,6 +181,117 @@ fn place_after_continued_table(core: &mut DocumentCore, rear: TableAddress, sour
         line.vertical_pos = end;
     }
     core.set_document(document);
+}
+
+/// Where the last part of a table that runs over pages ends on its page: its rows there, the title
+/// rows it repeats and its outer margins (`heights` are its rows' laid-out heights).
+fn last_part_end(table: &Table, heights: &[u32], pages: &[PageRows]) -> Option<i64> {
+    let &(_, first, last) = pages.last()?;
+    let titles = repeated_title_rows(table).min(first);
+    let rows: u64 = heights.iter().take(usize::from(last) + 1).skip(usize::from(first)).map(|&height| u64::from(height)).sum::<u64>()
+        + heights.iter().take(usize::from(titles)).map(|&height| u64::from(height)).sum::<u64>();
+    i64::try_from(rows).ok().map(|rows| rows + i64::from(table.outer_margin_top.max(0)) + i64::from(table.outer_margin_bottom.max(0)))
+}
+
+/// The end of the frame of a table that is not 글자처럼 취급, placed at `line`: its outer margins,
+/// height and caption below the line's position.
+fn frame_end(line: &::rhwp::model::paragraph::LineSeg, table: &Table) -> i64 {
+    i64::from(line.vertical_pos) + i64::from(table.outer_margin_top) + i64::from(table.common.height)
+        + i64::from(table.outer_margin_bottom) + i64::from(caption_extent(table))
+}
+
+/// After a first table that ends on its page, Hangul 2024 writes the second table's line right
+/// below the first table's frame, its caption included (12-17/12-18: 1600 + 283 + 3846 + 283 =
+/// 6012, also for a table that does not split at a page edge; with a one-line bottom caption
+/// 7862), and the paragraphs after the second table from its frame on (12988 below a 6410 table
+/// at 6012; 14838 below the captioned split). The engine's split leaves a table that does not
+/// split at a page edge one line spacing less its top outer margin lower (6329) and the
+/// following lines where its text-line recalculation put them; this writes Hangul's lines and
+/// lays the section out again as it is read back. The following lines move only up to the next
+/// page or column start (a stored line position that goes back) and only while they stay in the
+/// body; after a second table that runs over a page they follow its last part (12-17: 16 rows on
+/// page 2 → 21078).
+fn place_below_front_table(core: &mut DocumentCore, front: TableAddress, rear: TableAddress, rear_on_one_page: bool, rear_part_end: Option<i64>) {
+    let mut document = core.document().clone();
+    let Some(section) = document.sections.get_mut(rear.anchor.section) else { return };
+    let body = ::rhwp::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+    let body_height = i64::from(body.bottom - body.top);
+    let paragraphs = &mut section.paragraphs;
+    let end = match (paragraphs.get(front.anchor.paragraph), paragraphs.get(rear.anchor.paragraph)) {
+        (Some(host), Some(next)) => match (host.controls.get(front.control), host.line_segs.as_slice(), next.line_segs.len()) {
+            (Some(Control::Table(table)), [line], 1) => frame_end(line, table),
+            _ => return,
+        },
+        _ => return,
+    };
+    let Ok(start) = i32::try_from(end) else { return };
+    if end >= body_height {
+        return;
+    }
+    let mut changed = paragraphs[rear.anchor.paragraph].line_segs[0].vertical_pos != start;
+    paragraphs[rear.anchor.paragraph].line_segs[0].vertical_pos = start;
+    let rear_end = match paragraphs[rear.anchor.paragraph].controls.first() {
+        Some(Control::Table(table)) if rear_on_one_page => frame_end(&paragraphs[rear.anchor.paragraph].line_segs[0], table),
+        _ => rear_part_end.unwrap_or(i64::MAX),
+    };
+    // The paragraphs after the second table, up to the next stored page or column start.
+    let from = rear.anchor.paragraph + 1;
+    let mut to = from;
+    let mut previous: Option<i32> = None;
+    while let Some(first) = paragraphs.get(to).and_then(|paragraph| paragraph.line_segs.first()) {
+        if previous.is_some_and(|previous| first.vertical_pos < previous) || paragraphs[to].column_type != ::rhwp::model::paragraph::ColumnBreakType::None {
+            break;
+        }
+        previous = paragraphs[to].line_segs.last().map(|line| line.vertical_pos);
+        to += 1;
+    }
+    let Some(first) = paragraphs.get(from).and_then(|paragraph| paragraph.line_segs.first()).map(|line| i64::from(line.vertical_pos)) else {
+        if changed {
+            core.set_document(document);
+        }
+        return;
+    };
+    let delta = if rear_end == i64::MAX { 0 } else { rear_end - first };
+    let fits = paragraphs[from..to].iter().flat_map(|paragraph| paragraph.line_segs.iter())
+        .all(|line| i64::from(line.vertical_pos) + delta + i64::from(line.line_height) <= body_height);
+    if delta != 0 && fits {
+        for line in paragraphs[from..to].iter_mut().flat_map(|paragraph| paragraph.line_segs.iter_mut()) {
+            line.vertical_pos = (i64::from(line.vertical_pos) + delta) as i32;
+        }
+        changed = true;
+    }
+    if changed {
+        core.set_document(document);
+    }
+}
+
+/// Replaces the document with itself saved as HWP and read back, so it lays out as it will be
+/// opened again.
+fn adopt_read_back(core: &mut DocumentCore) -> Result<(), EditDocumentError> {
+    let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| failed_at(250))?;
+    if !output.content_loss().is_empty() {
+        return Err(failed_at(252));
+    }
+    let saved = EngineDocument::open(&output.into_bytes()).map_err(|_| failed_at(254))?;
+    core.set_document(saved.core.document().clone());
+    Ok(())
+}
+
+/// How far a caption above or below `table` adds to its frame in the flow: the caption's lines
+/// and its gap to the table (Hangul 2024, 12-18: a one-line bottom caption 1000 + 850, so the
+/// next paragraph after a 3846 table at 1600 is at 7862). A caption beside the table adds none.
+pub(super) fn caption_extent(table: &Table) -> i32 {
+    use ::rhwp::model::shape::CaptionDirection;
+    let Some(caption) = table.caption.as_ref().filter(|caption| matches!(caption.direction, CaptionDirection::Top | CaptionDirection::Bottom)) else {
+        return 0;
+    };
+    let lines = match (caption.paragraphs.first().and_then(|paragraph| paragraph.line_segs.first()),
+        caption.paragraphs.last().and_then(|paragraph| paragraph.line_segs.last()))
+    {
+        (Some(first), Some(last)) => (last.vertical_pos + last.line_height - first.vertical_pos).max(0),
+        _ => 0,
+    };
+    lines + i32::from(caption.spacing)
 }
 
 /// Whether 표 나누기 can split `table` above `row` as Hangul does: no cell merged down across the
@@ -196,17 +315,25 @@ pub(super) fn splits_like_hangul(table: &Table, row: u16) -> bool {
 /// does when the table stores a greater height) or, when taller, the cells' padding and lines.
 pub(super) fn laid_out_row_heights(table: &Table) -> Vec<u32> {
     let raw = table.get_raw_row_heights();
-    let total: u64 = raw.iter().map(|&height| u64::from(height)).sum();
     let target = u64::from(table.common.height);
-    let mut rows: Vec<u32> = if total > 0 && target > total {
-        raw.iter().map(|&height| u32::try_from((u64::from(height) * target + total / 2) / total).unwrap_or(u32::MAX)).collect()
-    } else {
-        raw
-    };
+    // The rows' content first: a row whose cell holds a table needs its height (Hangul 2024 stores
+    // such cells 282 tall like the others, 12-18), so stretching the stored rows evenly to the
+    // table's height would give the other rows part of it.
+    let mut rows = raw;
     for cell in table.cells.iter().filter(|cell| cell.row_span == 1) {
         if let Some(height) = rows.get_mut(usize::from(cell.row)) {
-            *height = (*height).max(super::super::text_to_table::cell_laid_out_height(cell));
+            // A cell holding a table: its stored lines run below the table's frame (12-18: a 2564
+            // table's paragraph takes 3130, the empty paragraph after it ends at 4130, the row 4412).
+            let ladder = cell.paragraphs.last().and_then(|paragraph| paragraph.line_segs.last())
+                .map_or(0, |line| i64::from(line.vertical_pos) + i64::from(line.line_height))
+                + i64::from(cell.padding.top) + i64::from(cell.padding.bottom);
+            let ladder = u32::try_from(ladder).unwrap_or(0);
+            *height = (*height).max(super::super::text_to_table::cell_laid_out_height(cell)).max(ladder);
         }
+    }
+    let total: u64 = rows.iter().map(|&height| u64::from(height)).sum();
+    if total > 0 && target > total {
+        rows = rows.iter().map(|&height| u32::try_from((u64::from(height) * target + total / 2) / total).unwrap_or(u32::MAX)).collect();
     }
     rows
 }
@@ -253,6 +380,11 @@ fn painted_rows(core: &DocumentCore, address: TableAddress) -> Option<Vec<PageRo
         }
         if !pages.is_empty() && next >= titles {
             spans.retain(|span| span.0 >= titles);
+        }
+        // A cell merged down over the page's cut shows on both pages: the cells of one row tell
+        // where the page starts and ends (Hangul 2024 cuts such a table as without the merge, 12-17).
+        if spans.iter().any(|span| span.0 == span.1) {
+            spans.retain(|span| span.0 == span.1);
         }
         let (Some(first), Some(last)) = (spans.iter().map(|span| span.0).min(), spans.iter().map(|span| span.1).max()) else { continue };
         if !(first == next || first + 1 == next) {
@@ -571,16 +703,20 @@ mod tests {
     /// second table is in the very next paragraph (no empty paragraph, also in HWP and for a table
     /// that does not split), its line right below the first table's frame (1600 + 283 + 3846 + 283
     /// = 6012; 8000 + 283 + 25640 + 283 = 34206) and drawn there. Jueony joins Hangul's two tables and
-    /// splits them again: the same paragraphs, heights, lines and table boxes, live and saved (a
-    /// table that does not split at a page edge stores its line at 6329, drawn at the same place).
+    /// splits them again: the same paragraphs, heights, lines and table boxes, live and saved.
+    /// Since 12-18 a table that does not split at a page edge stores its line at 6012 too (it was
+    /// 6329), and the paragraph after the two tables is at Hangul's line (12988 = 6012 + 283 +
+    /// 6410 + 283) instead of where the engine's text-line recalculation left it.
     #[test]
     fn split_tables_stand_where_hanguls_do_without_an_empty_paragraph() {
-        let fixtures: [(&str, &[u8], DocumentFormat, u32, u32); 4] = [
-            ("cell", include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four.hwp"), DocumentFormat::Hwp, 6_012, 6_012),
-            ("cell hwpx", include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four.hwpx"), DocumentFormat::Hwpx, 6_012, 6_012),
-            ("no break", include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four-nobreak.hwp"), DocumentFormat::Hwp, 6_012, 6_329),
-            ("after five", include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-twenty-one-after-five.hwp"), DocumentFormat::Hwp, 34_206, 34_206),
+        let fixtures: [(&str, &[u8], DocumentFormat, u32); 4] = [
+            ("cell", include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four.hwp"), DocumentFormat::Hwp, 6_012),
+            ("cell hwpx", include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four.hwpx"), DocumentFormat::Hwpx, 6_012),
+            ("no break", include_bytes!("../../../tests/fixtures/hangul-table-split-eight-at-four-nobreak.hwp"), DocumentFormat::Hwp, 6_012),
+            ("after five", include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-twenty-one-after-five.hwp"), DocumentFormat::Hwp, 34_206),
         ];
+        let lines = |document: &Document| document.inner.core.document().sections[0].paragraphs.iter()
+            .map(|paragraph| paragraph.line_segs.first().map(|line| line.vertical_pos)).collect::<Vec<_>>();
         let boxes = |document: &Document| document.layout(crate::PageRange(0..document.inner.core.page_count()))
             .unwrap().pages.iter().map(|page| page.tables.clone()).collect::<Vec<_>>();
         let close = |label: &str, actual: &[Vec<crate::Rect>], expected: &[Vec<crate::Rect>]| {
@@ -593,8 +729,9 @@ mod tests {
                 }
             }
         };
-        for (label, bytes, format, line, ours) in fixtures {
+        for (label, bytes, format, line) in fixtures {
             let hangul = open_document(bytes).unwrap();
+            let hangul_lines = lines(&hangul);
             let section = &hangul.inner.core.document().sections[0];
             let anchor = section.paragraphs.iter().position(|paragraph| paragraph.controls.iter().any(|control| matches!(control, Control::Table(_)))).unwrap();
             let (front, rear) = (table_in(&hangul, anchor), table_in(&hangul, anchor + 1));
@@ -612,7 +749,8 @@ mod tests {
                 assert_eq!(paragraphs(document), count, "{label}");
                 assert_eq!((table(document, front).common.height, table(document, rear).common.height), heights, "{label}");
                 let host = &document.inner.core.document().sections[0].paragraphs[rear.anchor.paragraph];
-                assert_eq!(host.line_segs[0].vertical_pos as u32, ours, "{label}");
+                assert_eq!(host.line_segs[0].vertical_pos as u32, line, "{label}");
+                assert_eq!(lines(document), hangul_lines, "{label}: every paragraph's line where Hangul writes it");
                 close(label, &boxes(document), &hangul_boxes);
             };
             check(label, &document);

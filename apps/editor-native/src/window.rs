@@ -947,13 +947,23 @@ impl Window {
         match launch {
             LaunchArguments::Blank => self.state.restore_on_startup(self.hwnd),
             LaunchArguments::NewWindow => self.state.start_new_window(self.hwnd),
-            LaunchArguments::Open(path) => {
-                if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::Recovery)
-                    .and_then(ProfileDirectory::scope_recovery)
-                {
-                    self.state.start_recovery_timer(self.hwnd, profile);
-                }
-                self.state.open_document_path(self.hwnd, path);
+            LaunchArguments::Open(path) => self.open_launch_document(path, None),
+            LaunchArguments::OpenAt(path, place) => self.open_launch_document(path, Some(place)),
+        }
+    }
+
+    /// The document named at launch; with a place (another window's 새 창으로), the caret goes there.
+    fn open_launch_document(&self, path: PathBuf, place: Option<crate::launch_arguments::LaunchPlace>) {
+        if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::Recovery)
+            .and_then(ProfileDirectory::scope_recovery)
+        {
+            self.state.start_recovery_timer(self.hwnd, profile);
+        }
+        let blank = self.state.preview.borrow().document_version().document;
+        self.state.open_document_path(self.hwnd, path);
+        if let Some(place) = place {
+            if self.state.preview.borrow().document_version().document != blank {
+                self.state.go_to_launch_place(self.hwnd, &place);
             }
         }
     }

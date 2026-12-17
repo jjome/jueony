@@ -29,7 +29,7 @@ diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
      /// `baseLineSpacingOnLineGrid` (word 2 bit 0; MS Word): under a 줄 격자 a percent line takes
      /// that percent of the grid pitch, or whole pitches when the line is taller, and paragraph
      /// spacing stays off the grid. Without it (한글 문서) every line starts on the grid (Hangul
-@@ -201,6 +216,8 @@ impl CompatibleDocument {
+@@ -206,6 +221,8 @@ impl CompatibleDocument {
              border_offset_spaces_lines: self.layout[1] & (1 << 14) != 0,
              border_width_spaces_lines: self.layout[1] & (1 << 13) != 0,
              equal_borders_connect: self.layout[1] & (1 << 12) != 0,
@@ -37,8 +37,8 @@ diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
 +            border_lines_outside: self.layout[1] & (1 << 15) != 0,
              line_spacing_on_grid: self.layout[2] & 1 != 0,
              fixed_lines_off_grid: self.layout[2] & (1 << 6) != 0,
-             char_spacing_on_grid: self.layout[2] & (1 << 1) != 0,
-@@ -436,6 +453,12 @@ mod tests {
+             grid_off_in_header_footer: self.layout[2] & (1 << 2) != 0,
+@@ -442,6 +459,12 @@ mod tests {
          assert!(CompatibleDocument::of_target(1).switches() == LayoutSwitches::default());
          let alone = CompatibleDocument { target: 2, layout: [0, 0, 0, 1 << 8, 0] }.switches();
          assert!(alone.object_on_baseline && !alone.objects_reach_page_margins && !alone.border_offset_spaces_lines);
@@ -197,7 +197,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
      /// 셀 문단 큐가 본문/부모 셀과 분리된 범위 안인지 여부.
      collect_cell_para_borders: std::cell::Cell<bool>,
      /// 문단 외곽선 box geometry override (Task #463): wrap=Square 호스트 문단의
-@@ -4433,6 +4436,7 @@ impl LayoutEngine {
+@@ -4436,6 +4439,7 @@ impl LayoutEngine {
              object_bottom_limit: std::cell::Cell::new(None),
              file_name: std::cell::RefCell::new(String::new()),
              para_border_ranges: std::cell::RefCell::new(Vec::new()),
@@ -205,7 +205,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
              collect_cell_para_borders: std::cell::Cell::new(false),
              border_box_override: std::cell::Cell::new(None),
              layout_overflows: std::cell::RefCell::new(Vec::new()),
-@@ -8343,8 +8347,22 @@ impl LayoutEngine {
+@@ -8354,8 +8358,22 @@ impl LayoutEngine {
          col_node: &mut RenderNode,
          styles: &ResolvedStyleSet,
          col_area: &LayoutRect,
@@ -228,7 +228,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
          if !ranges.is_empty() {
              // 연속 ranges 를 시각적 stroke signature 로 병합 (Task #321 v6 근본 수정).
              // bf_id 가 달라도 동일한 stroke (line_type/width/color) 면 HWP/PDF 처럼 하나의
-@@ -8398,10 +8416,14 @@ impl LayoutEngine {
+@@ -8409,10 +8427,14 @@ impl LayoutEngine {
                      } else {
                          last_sig.is_some() && last_sig == cur_sig
                      };
@@ -247,7 +247,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                          last.4 = y_end;
                          last.6 = bottom_inset;
                          // 그룹의 partial_end 는 마지막 range 의 값으로 갱신.
-@@ -8480,6 +8502,19 @@ impl LayoutEngine {
+@@ -8491,6 +8513,19 @@ impl LayoutEngine {
              // vpos-reset 미지원으로 paragraph 가 col_bottom 너머에 layout 될 수 있는데,
              // border 까지 따라가면 페이지/꼬리말 영역까지 침범 (예: exam_kor p8 의 1671px).
              // 텍스트 자체의 overflow 처리는 별도 이슈.
@@ -267,7 +267,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
              let col_top = col_area.y;
              let col_bot = col_area.y + col_area.height;
              for g in groups.iter_mut() {
-@@ -8538,7 +8573,7 @@ impl LayoutEngine {
+@@ -8549,7 +8584,7 @@ impl LayoutEngine {
                      .unwrap_or(0.0);
                  // Task #321 v6: ParaShape::border_spacing 정식 반영 + stroke 있을 때 default 2px 최소.
                  // 인접 border 그룹과 충돌 방지를 위해 인접 경계는 inset 0.
@@ -276,7 +276,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                  let top_pad = if stroke_width > 0.0 && !prev_touches {
                      top_inset.max(default_min_inset)
                  } else {
-@@ -8674,6 +8709,8 @@ impl LayoutEngine {
+@@ -8685,6 +8720,8 @@ impl LayoutEngine {
          wrap_around_paras: &[super::pagination::WrapAroundPara],
          body_wide_reserved: &[(usize, f64)],
      ) -> (RenderNode, f64) {
@@ -285,7 +285,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
          let col_node_id = tree.next_id();
          tree.current_physical_selections.register_frame(col_node_id,page_content,col_content,col_area);
          let mut col_node = RenderNode::new(
-@@ -11250,7 +11287,7 @@ impl LayoutEngine {
+@@ -11261,7 +11298,7 @@ impl LayoutEngine {
          );
  
          // 문단 테두리/배경 연속 그룹 병합 렌더링 — #2120 추출
@@ -297,7 +297,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -5499,6 +5499,32 @@ impl LayoutEngine {
+@@ -5511,6 +5511,32 @@ impl LayoutEngine {
          // lower and the next one the extra after it later (`stored_grid_line`).
          let mut grid_carry = 0.0;
          let mut grid_room = 0.0;
@@ -330,7 +330,7 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
          for line_idx in start_line..end {
              if let Some((room, extra)) = para.zip(composed.lines.get(line_idx)).and_then(|(p, line)| {
                  crate::renderer::compat_line_metrics::stored_grid_line(p, styles, self.dpi, line_idx, (line.line_height, line.line_spacing))
-@@ -7515,6 +7541,9 @@ impl LayoutEngine {
+@@ -7527,6 +7553,9 @@ impl LayoutEngine {
          }
          // [Jueony] The paragraph ends below its last line as before (the room only moved it).
          y -= grid_room;
@@ -340,7 +340,7 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
  
          // 실제 흐름 전진에 사용한 줄 상자 결과를 지연 기준 소비자에 전달한다.
          // 셀 내부 줄은 본문 항목의 결과를 덮어쓰지 않는다.
-@@ -7555,12 +7584,22 @@ impl LayoutEngine {
+@@ -7567,12 +7596,22 @@ impl LayoutEngine {
                              y.max(bottom)
                          }
                      });
@@ -365,7 +365,7 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
                  // 컬럼/페이지 wrap 시 inner edge 미렌더링용 partial 플래그
                  let is_partial_start = start_line > 0;
                  let is_partial_end = end < composed.lines.len();
-@@ -7577,8 +7616,15 @@ impl LayoutEngine {
+@@ -7589,8 +7628,15 @@ impl LayoutEngine {
                  // 테두리 간격 왼쪽/오른쪽: 위·아래 간격처럼 본문은 그대로 두고 상자를 바깥으로 넓힌다.
                  let left_gap = para_style.map(|s| s.border_spacing[0]).unwrap_or(0.0).max(0.0);
                  let right_gap = para_style.map(|s| s.border_spacing[1]).unwrap_or(0.0).max(0.0);
@@ -396,7 +396,7 @@ diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_lay
 diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
 --- a/src/document_core/commands/text_editing.rs
 +++ b/src/document_core/commands/text_editing.rs
-@@ -1868,6 +1868,63 @@ impl DocumentCore {
+@@ -1889,6 +1889,63 @@ impl DocumentCore {
          );
      }
  
@@ -460,7 +460,7 @@ diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/comm
      /// 개체에 캡션을 붙인 뒤: 캡션 문단의 줄을 캡션 폭(위·아래 캡션은 개체 폭)으로 다시
      /// 나누고, 글자처럼 취급한 개체면 그 개체를 품은 본문 문단의 줄을 다시 계산해 뒤 문단의
      /// 세로 위치를 잇는다. 한컴은 개체·간격·캡션을 한 상자로 줄에 세운다(12-14 실측: 그림
-@@ -4606,6 +4663,14 @@ impl DocumentCore {
+@@ -4684,6 +4741,14 @@ impl DocumentCore {
                  && square_ole_wrap_chain_for_enter(paragraphs, prev_idx).is_some()
          };
  
@@ -475,7 +475,7 @@ diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/comm
          // 현재 문단을 이전 문단에 병합
          let source_table_controls =
              self.text_reflowed_table_control_indices_at(section_idx, para_idx);
-@@ -4677,6 +4742,22 @@ impl DocumentCore {
+@@ -4755,6 +4820,22 @@ impl DocumentCore {
          );
          self.remove_composed_paragraph(section_idx, para_idx);
          self.recompose_paragraph(section_idx, prev_idx);

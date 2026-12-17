@@ -231,9 +231,21 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
-    /// 각주 (Ctrl+N,N) at a table cell caret, a merged cell's included (Hangul 2024, 12-17).
-    fn add_cell_footnote(&self, _document: &mut Self::Document, _at: CellTextPosition) -> Result<(), DocumentError> {
+    /// 각주 (Ctrl+N,N) or 미주 (Ctrl+N,E) at a table cell caret, a merged cell's included (Hangul
+    /// 2024, 12-17).
+    fn add_cell_note(&self, _document: &mut Self::Document, _at: CellTextPosition, _kind: BodyNoteKind) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
+    }
+
+    /// Typing with the cell caret on the back side of the 각주/미주 mark at `at`: `text` goes after
+    /// the mark; returns the caret after the text.
+    fn type_after_cell_note(&self, _document: &mut Self::Document, _at: CellTextPosition, _text: &str) -> Result<CellTextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The cell caret drawn in front of and after the 각주/미주 mark at `at`.
+    fn cell_note_caret_sides(&self, _document: &Self::Document, _at: CellTextPosition) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        None
     }
 
     /// Takes away the 각주/미주 whose mark stands right after a table cell caret (Delete in front
@@ -342,6 +354,11 @@ pub(crate) trait DocumentEngine {
 
     /// The 대상 종류 of each link in a body paragraph, with its byte range.
     fn body_hyperlink_target_types(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, u32)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The 여는 방법 of each link in a body paragraph (0 현재 탭으로, 1 새 탭으로, 2 새 창으로).
+    fn body_hyperlink_opens(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, u32)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

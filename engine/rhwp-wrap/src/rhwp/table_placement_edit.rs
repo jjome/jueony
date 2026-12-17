@@ -70,6 +70,12 @@ impl EngineDocument {
         };
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let edited = self.atomic_edit(|core| {
+            // A table split over pages stores its first part's height (표 만들기, 줄 추가); one
+            // treated as a character is never split, and Hangul 2024 stores all its rows' height
+            // (12-17: a 20-row table after 30 lines made 글자처럼 취급 → 25640, not 16666).
+            if wanted.treat_as_char {
+                restore_whole_height(core, address)?;
+            }
             core.set_table_properties_native(section_index, address.anchor.paragraph, address.control, &request)
                 .map_err(|_| EditFailed)?;
             // The HWP writer reuses the table header's stored bytes; their first four are the flags.
@@ -104,6 +110,29 @@ impl EngineDocument {
         self.discard_checkpoint(&checkpoint).map_err(|_| EditDocumentError::RecoveryFailed)?;
         verified.map(|()| true)
     }
+}
+
+/// Gives the body table at `address` the height of all its rows when it stores less (a table
+/// split over pages or columns stores its first part's), for a table without cells spanning rows.
+fn restore_whole_height(core: &mut ::rhwp::DocumentCore, address: TableAddress) -> Result<(), EditDocumentError> {
+    let Some(Control::Table(table)) = core.document_mut().sections.get_mut(address.anchor.section)
+        .and_then(|section| section.paragraphs.get_mut(address.anchor.paragraph))
+        .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+    else { return Err(EditDocumentError::EditFailed) };
+    if table.cells.iter().any(|cell| cell.row_span != 1) {
+        return Ok(());
+    }
+    let whole: u32 = (0..table.row_count).map(|row| {
+        table.cells.iter().filter(|cell| cell.row == row).map(super::text_to_table::cell_laid_out_height).max().unwrap_or(0)
+    }).sum();
+    if table.common.height >= whole {
+        return Ok(());
+    }
+    table.common.height = whole;
+    if let Some(bytes) = table.raw_ctrl_data.get_mut(16..20) {
+        bytes.copy_from_slice(&whole.to_le_bytes());
+    }
+    Ok(())
 }
 
 /// The z-order of a body control that has one (tables, pictures and shapes).

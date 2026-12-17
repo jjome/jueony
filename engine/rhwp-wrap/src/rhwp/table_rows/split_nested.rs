@@ -48,7 +48,8 @@ fn follow_lines(paragraphs: &mut [Paragraph], from: usize) {
         }
         let extent = match paragraph.controls.as_slice() {
             [Control::Table(table)] if paragraph.text.is_empty() && !table.common.treat_as_char => {
-                Some(i32::from(table.outer_margin_top) + table.common.height as i32 + i32::from(table.outer_margin_bottom))
+                Some(i32::from(table.outer_margin_top) + table.common.height as i32 + i32::from(table.outer_margin_bottom)
+                    + super::split::caption_extent(table))
             }
             _ => None,
         };
@@ -84,10 +85,12 @@ impl EngineDocument {
             if row == 0 || row >= nested.row_count {
                 return Err(InvalidRange);
             }
-            // Hangul's table in a cell has a paragraph of its own; a table in a line of text is not split.
+            // Hangul gives a table in a cell a paragraph of its own (Ctrl+N,T after text splits the
+            // paragraph, 12-18); a table in a line of text, which only other programs write, is not
+            // split. A caption stays with the first table and tables in the cells go with their
+            // rows (12-18).
             if outer.common.locked || cell.cell_protect() || !host.text.is_empty() || host.controls.len() != 1
-                || has_unmapped_annotations(host) || nested.caption.is_some() || !splits_like_hangul(nested, row)
-                || nested.cells.iter().any(|cell| cell.paragraphs.iter().any(|paragraph| paragraph.controls.iter().any(|control| matches!(control, Control::Table(_)))))
+                || has_unmapped_annotations(host) || !splits_like_hangul(nested, row)
             {
                 return Err(UnsupportedContent);
             }
@@ -249,6 +252,73 @@ mod tests {
             }
             document.inner.restore_checkpoint(&undo).unwrap();
             assert_eq!(document.encode(format).unwrap(), original, "{format:?}");
+        }
+    }
+
+    /// The outer table's height and, for each paragraph of cell (1,0), its line position, text
+    /// and tables (rows, height, caption text).
+    type CellLayout = (u32, Vec<(i32, String, Vec<(u16, u32, Option<String>)>)>);
+
+    fn cell_layout(document: &crate::Document) -> CellLayout {
+        let outer = super::body_table(&document.inner.core, document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0]).unwrap();
+        let cell = outer.cells.iter().find(|cell| (cell.row, cell.col) == (1, 0)).unwrap();
+        (outer.common.height, cell.paragraphs.iter().map(|paragraph| (
+            paragraph.line_segs[0].vertical_pos,
+            paragraph.text.clone(),
+            paragraph.controls.iter().filter_map(|control| match control {
+                Control::Table(table) => Some((table.row_count, table.common.height,
+                    table.caption.as_ref().map(|caption| caption.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect()))),
+                _ => None,
+            }).collect(),
+        )).collect())
+    }
+
+    /// Hangul 2024 (12-18, private COM instance) split 4×2 tables in cell (1,0) of a 4×2 table above
+    /// their third row: one after a text paragraph (Ctrl+N,T after "pre" gives the table its own
+    /// paragraph; lines 0, 1600, 4730, 7860, outer 12988), one with a bottom caption (the caption
+    /// stays with the first table; lines 0, 4980, 8110 = 283 + 2564 + 283 + 1000 + 850, outer
+    /// 13238), and one holding a 2×2 table in its last row (the inner table goes with its row, the
+    /// second table 5694 tall; lines 0, 3130, 9390, outer 14518). Jueony used to refuse the last two;
+    /// it now splits Hangul's unsplit files into what Hangul saved, live and saved as HWP and HWPX.
+    #[test]
+    fn tables_in_cells_with_text_captions_and_tables_split_like_hanguls() {
+        let fixtures: [(&str, &[u8], &[u8]); 3] = [
+            ("after text", include_bytes!("../../../tests/fixtures/hangul-table-split-nested-after-text-at-three-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-nested-after-text-at-three.hwp")),
+            ("caption", include_bytes!("../../../tests/fixtures/hangul-table-split-nested-caption-at-three-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-nested-caption-at-three.hwp")),
+            ("holding a table", include_bytes!("../../../tests/fixtures/hangul-table-split-nested-holding-a-table-at-three-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-nested-holding-a-table-at-three.hwp")),
+        ];
+        for (label, before, after) in fixtures {
+            let mut hangul = cell_layout(&open_document(after).unwrap());
+            // Hangul's files hold the "@" typed into the second table's first cell after the split.
+            for (_, text, _) in &mut hangul.1 {
+                *text = text.replace('@', "");
+            }
+            let lines = hangul.1.iter().map(|paragraph| paragraph.0).collect::<Vec<_>>();
+            match label {
+                "after text" => assert_eq!((hangul.0, lines.as_slice()), (12_988, &[0, 1600, 4730, 7860][..])),
+                "caption" => assert_eq!((hangul.0, lines.as_slice()), (13_238, &[0, 4980, 8110][..])),
+                _ => assert_eq!((hangul.0, lines.as_slice()), (14_518, &[0, 3130, 9390][..])),
+            }
+            for format in FORMATS {
+                let mut document = open_document(&open_document(before).unwrap().encode(format).unwrap()).unwrap();
+                let outer = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+                let host = usize::from(label == "after text");
+                let cell = CellParagraph { table: outer, row: 1, column: 0, paragraph: host };
+                let nested = document.nested_tables_in_cell(cell).unwrap()[0];
+                let rear = document.split_nested_table_at_row(nested, 2).unwrap_or_else(|error| panic!("{label} {format:?}: {error:?}"));
+                assert_eq!(rear.parent, CellParagraph { paragraph: host + 1, ..cell }, "{label} {format:?}");
+                for (state, document) in [("live", &document), ("saved", &open_document(&document.encode(format).unwrap()).unwrap())] {
+                    let mut ours = cell_layout(document);
+                    // The cell texts of the nested tables, with the inner table, read alike.
+                    for (_, text, _) in &mut ours.1 {
+                        *text = text.replace('@', "");
+                    }
+                    assert_eq!(ours, hangul, "{label} {format:?} {state}");
+                }
+            }
         }
     }
 }

@@ -3092,7 +3092,27 @@ impl Document {
     /// there (12-17): a new footnote numbered among the document's, as one edit. Gives the caret,
     /// in front of the new mark.
     pub fn add_cell_footnote(&mut self, at: CellTextPosition) -> Result<CellTextPosition, EditDocumentError> {
-        self.inner.add_cell_footnote(at)
+        self.inner.add_cell_note(at, BodyNoteKind::Footnote)
+    }
+
+    /// 각주 (Ctrl+N,N) or 미주 (Ctrl+N,E) at a table cell caret, a merged cell's included, as
+    /// Hangul 2024 puts either there (12-17): a new note numbered among the document's notes of
+    /// its kind, as one edit. Gives the caret, in front of the new mark.
+    pub fn add_cell_note(&mut self, at: CellTextPosition, kind: BodyNoteKind) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.add_cell_note(at, kind)
+    }
+
+    /// Text typed at a table cell caret standing on the back side of a 각주/미주 mark: it goes
+    /// after the mark, as Hangul 2024 puts it (12-17), as one edit. Gives the caret after the text.
+    pub fn type_after_cell_note(&mut self, at: CellTextPosition, text: &str) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.type_after_cell_note(at, text)
+    }
+
+    /// The two caret places at the 각주/미주 mark standing at a table cell caret, in front of the
+    /// mark and after it (Hangul 2024 walks 0, 1, 9, 10 over `가[각주]나`, 12-17); `None` when no
+    /// mark stands there.
+    pub fn cell_note_caret_sides(&self, at: CellTextPosition) -> Option<(CaretRect, CaretRect)> {
+        self.inner.cell_note_caret_sides(at)
     }
 
     /// Takes the 각주/미주 whose mark stands right after a table cell caret away with what it
@@ -3171,7 +3191,8 @@ impl Document {
     /// The text of a story paragraph that holds 글자 겹치기 or 숨은 설명 and no other control (a
     /// 각주/미주 keeps its number), with [`OVERLAP_MARK`] or [`HIDDEN_COMMENT_MARK`] where each
     /// one stands: what Jueony's 머리말/꼬리말 and 각주/미주 edit boxes show. A 머리말/꼬리말 or
-    /// 각주/미주 must be one paragraph.
+    /// 각주/미주 of several paragraphs, named by its first, shows them all, a line each joined by
+    /// `\n`; [`Document::replace_story_overlap_text`] then keeps their count.
     pub fn story_overlap_text(&self, paragraph: StoryParagraph) -> Result<String, EditDocumentError> {
         self.inner.story_overlap_text(paragraph)
     }
@@ -3376,6 +3397,12 @@ impl Document {
     /// The 대상 종류 (`LINK_TO_*`) of each link in a body paragraph, with its byte range.
     pub fn body_hyperlink_target_types(&self, paragraph: BodyParagraph) -> Vec<(Range<usize>, u32)> {
         self.inner.body_hyperlink_target_types(paragraph)
+    }
+
+    /// The 여는 방법 of each link in a body paragraph (0 현재 탭으로, 1 새 탭으로, 2 새 창으로),
+    /// with its byte range.
+    pub fn body_hyperlink_opens(&self, paragraph: BodyParagraph) -> Vec<(Range<usize>, u32)> {
+        self.inner.body_hyperlink_opens(paragraph)
     }
 
     /// 하이퍼링크's 한글 문서 tree: bookmarks, outline paragraphs, tables, pictures and equations.

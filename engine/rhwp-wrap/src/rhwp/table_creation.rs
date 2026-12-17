@@ -120,11 +120,10 @@ impl EngineDocument {
                     would_change_layout = true;
                     return Err(EditFailed);
                 }
-                // Hangul saves a table over pages as tall as its rows on the first page. A table
-                // split over columns keeps the whole height, as 표 만들기 there always has.
-                if !columned {
-                    super::text_to_table::fit_split_table_height(core, address)?;
-                }
+                // Hangul saves a table over pages as tall as its rows on the first page, and in
+                // columns as tall as its rows in the first column it stands in (12-17: 20 rows
+                // after 30 lines in two 신문 or 평행 columns → 16666, 13 rows).
+                super::text_to_table::fit_split_table_height(core, address)?;
             }
             Ok(AppliedTableCreation { table: address, rows, columns, width })
         }).map_err(|error| match error {
@@ -1139,6 +1138,75 @@ mod tests {
         let mut document = new_document(NewDocument::default()).unwrap();
         let created = document.insert_table_with_width(TextPosition { paragraph: FIRST, byte: 0 }, 40, 2, PageLength(41_954)).unwrap();
         assert_eq!(body_table(&document.inner.core, created.table).unwrap().common.height, 40 * 1282);
+    }
+
+    /// Tables with merged cells over pages: Hangul 2024 (12-17, private COM instance) made a 60×2
+    /// table after two lines and a 90×3 one after five, merged three rows of the first column
+    /// inside the first page (rows 11-13) or ten rows over its cut (46-55 and 41-50), and saved
+    /// 61536 (48 rows) and 56408 (44 rows), as without the merge. Jueony merges cells of a table
+    /// on one page only, but 표 나누기 of such a table read from a file leaves its first part
+    /// running over the page: it now stores that part's first-page rows too (it stored all the
+    /// rows), and the table is cut after row 48 live and read back from HWP and HWPX.
+    #[test]
+    fn a_table_with_merged_cells_over_pages_stores_its_first_page_height_like_hangul() {
+        let cut = |document: &Document, table: TableAddress| -> Vec<(u16, u16)> {
+            let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
+            layout.pages.iter().filter_map(|page| {
+                let rows: Vec<u16> = page.table_cells.iter()
+                    .filter(|cell| cell.table == table && cell.column == 1).map(|cell| cell.row).collect();
+                Some((*rows.first()?, *rows.last()?))
+            }).collect()
+        };
+        let height = |document: &Document, table: TableAddress| body_table(&document.inner.core, table).unwrap().common.height;
+        for merged in [(10u16, 12u16), (45, 54)] {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let core = &mut document.inner.core;
+            for line in 1..=2 {
+                core.insert_text_native(0, line - 1, 0, &format!("before {line}")).unwrap();
+                core.split_paragraph_native(0, line - 1, 8, None).unwrap();
+            }
+            let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 2 }, byte: 0 };
+            let created = document.insert_table_with_width(at, 60, 2, PageLength(41_954)).unwrap();
+            let table = created.table;
+            assert_eq!(height(&document, table), 61_536, "Hangul's height without the merge");
+            // The merge as Hangul's file holds it (Jueony refuses it on a table over pages).
+            document.inner.core.merge_table_cells_native(0, 2, table.control, merged.0, 0, merged.1, 0).unwrap();
+            for (format, mut opened) in reopened(&document) {
+                let front = opened.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 2 }).unwrap()[0];
+                assert!(body_table(&opened.inner.core, front).unwrap().cells.iter().any(|cell| cell.row_span == merged.1 - merged.0 + 1));
+                assert_eq!(cut(&opened, front), [(0, 47), (48, 59)], "{merged:?} {format:?}");
+                let rear = opened.split_table_at_row(front, 56).unwrap();
+                assert_eq!(height(&opened, front), 61_536, "{merged:?} {format:?}");
+                assert_eq!(cut(&opened, front), [(0, 47), (48, 55)], "{merged:?} {format:?}");
+                for (again_format, again) in reopened(&opened) {
+                    assert_eq!(height(&again, front), 61_536, "{merged:?} {format:?} {again_format:?}");
+                    assert_eq!(cut(&again, front), [(0, 47), (48, 55)], "{merged:?} {format:?} {again_format:?}");
+                    assert_eq!(cut(&again, rear), cut(&opened, rear), "{merged:?} {format:?} {again_format:?}");
+                }
+            }
+        }
+
+        // 표 붙이기 after text: a 60×2 table after five lines split at row 31 and joined again
+        // stores its 44 first-page rows (56408) as 표 만들기 does, cut alike live and read back.
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let core = &mut document.inner.core;
+        for line in 1..=5 {
+            core.insert_text_native(0, line - 1, 0, &format!("before {line}")).unwrap();
+            core.split_paragraph_native(0, line - 1, 8, None).unwrap();
+        }
+        let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 5 }, byte: 0 };
+        document.insert_table_with_width(at, 60, 2, PageLength(41_954)).unwrap();
+        for (format, mut opened) in reopened(&document) {
+            let front = opened.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 5 }).unwrap()[0];
+            let rear = opened.split_table_at_row(front, 30).unwrap();
+            opened.join_table_with_next(front, rear).unwrap();
+            assert_eq!(height(&opened, front), 56_408, "{format:?}");
+            assert_eq!(cut(&opened, front), [(0, 43), (44, 59)], "{format:?}");
+            for (again_format, again) in reopened(&opened) {
+                assert_eq!(height(&again, front), 56_408, "{format:?} {again_format:?}");
+                assert_eq!(cut(&again, front), [(0, 43), (44, 59)], "{format:?} {again_format:?}");
+            }
+        }
     }
 
     /// 표 만들기 taller than a page: Hangul 2024 (COM, 12-13) made a 90×3 table after five lines

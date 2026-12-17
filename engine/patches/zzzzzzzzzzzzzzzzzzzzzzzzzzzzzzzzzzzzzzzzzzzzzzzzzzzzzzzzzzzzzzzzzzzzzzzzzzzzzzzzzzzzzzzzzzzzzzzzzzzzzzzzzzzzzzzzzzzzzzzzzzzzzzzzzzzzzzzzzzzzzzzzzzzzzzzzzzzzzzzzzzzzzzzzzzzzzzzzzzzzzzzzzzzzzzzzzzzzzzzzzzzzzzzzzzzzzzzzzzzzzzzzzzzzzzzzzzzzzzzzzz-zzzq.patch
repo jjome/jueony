@@ -1,0 +1,339 @@
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -473,6 +473,36 @@ impl DocumentCore {
+         cell: usize,
+         para: usize,
+         char_offset: usize,
++    ) -> Result<usize, HwpError> {
++        self.insert_note_in_cell(section, parent, control, cell, para, char_offset, false)
++    }
++
++    /// [jueony -zzzk] 새 미주를 본문 표 칸 문단의 `char_offset` 자리에 넣는다
++    /// (`insert_footnote_in_cell_native` 의 미주 꼴). 한/글 2024 는 표 칸·합친 칸에서도
++    /// `InsertEndnote` 로 그 문단에 미주 조판 부호를 넣고 문서의 미주 번호를 매긴다(12-17 실측).
++    #[allow(clippy::too_many_arguments)]
++    pub fn insert_endnote_in_cell_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++        char_offset: usize,
++    ) -> Result<usize, HwpError> {
++        self.insert_note_in_cell(section, parent, control, cell, para, char_offset, true)
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn insert_note_in_cell(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++        char_offset: usize,
++        endnote: bool,
+     ) -> Result<usize, HwpError> {
+         let is_table = matches!(
+             self.document.sections.get(section).and_then(|s| s.paragraphs.get(parent)).and_then(|p| p.controls.get(control)),
+@@ -481,7 +511,11 @@ impl DocumentCore {
+         if !is_table {
+             return Err(missing("표"));
+         }
+-        let footnote = self.build_new_footnote(section, 1)?;
++        let note = if endnote {
++            Control::Endnote(Box::new(self.build_new_endnote(section, parent)?))
++        } else {
++            Control::Footnote(Box::new(self.build_new_footnote(section, 1)?))
++        };
+         let (host, paragraph) = self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
+         if char_offset > paragraph.text.chars().count() {
+             return Err(HwpError::RenderError(format!("글자 위치 {} 범위 초과", char_offset)));
+@@ -491,14 +525,14 @@ impl DocumentCore {
+             .position(|&position| position > char_offset)
+             .unwrap_or(paragraph.controls.len());
+         paragraph.align_ctrl_data_records();
+-        paragraph.controls.insert(insert_idx, Control::Footnote(Box::new(footnote)));
++        paragraph.controls.insert(insert_idx, note);
+         paragraph.ctrl_data_records.insert(insert_idx, None);
+         paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
+         paragraph.char_count += SLOT;
+         paragraph.control_mask |= 1u32 << 0x0011;
+         paragraph.has_para_text = true;
+         self.apply_section_note_shape_to_cell_note(section, parent, control, cell, para, insert_idx);
+-        self.renumber_note_numbers(false);
++        self.renumber_note_numbers(endnote);
+         self.reflow_cell_note_paragraphs(section, parent, control, cell, para, insert_idx);
+         self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)?;
+         Ok(insert_idx)
+diff --git a/src/document_core/commands/object_ops/note.rs b/src/document_core/commands/object_ops/note.rs
+--- a/src/document_core/commands/object_ops/note.rs
++++ b/src/document_core/commands/object_ops/note.rs
+@@ -581,6 +581,47 @@ impl DocumentCore {
+         };
+         Ok(footnote)
+     }
++    /// [jueony -zzzk] 새 미주 컨트롤을 만든다(본문 넣기와 같은 구역 미주 모양·미주 스타일; 표 칸
++    /// 넣기가 쓴다). 번호는 넣은 뒤 `renumber_note_numbers` 가 매긴다.
++    pub(crate) fn build_new_endnote(
++        &self,
++        section_idx: usize,
++        para_idx: usize,
++    ) -> Result<crate::model::footnote::Endnote, HwpError> {
++        let section = self
++            .document
++            .sections
++            .get(section_idx)
++            .ok_or_else(|| HwpError::RenderError(format!("구역 인덱스 {} 범위 초과", section_idx)))?;
++        if para_idx >= section.paragraphs.len() {
++            return Err(HwpError::RenderError(format!("문단 인덱스 {} 범위 초과", para_idx)));
++        }
++        let shape = section.section_def.endnote_shape.clone();
++        let number = shape.start_number.max(1);
++        let number_format_code = Self::footnote_shape_number_format_code(shape.number_format);
++        let (default_char_shape_id, para_shape_id, style_id) =
++            self.endnote_style_defaults(section_idx, para_idx, 0);
++        let prefix_char = shape.prefix_char;
++        let suffix_char = if shape.suffix_char == '\0' { ')' } else { shape.suffix_char };
++        let inner_para = Self::make_note_inner_paragraph(
++            crate::model::control::AutoNumberType::Endnote,
++            number,
++            number_format_code,
++            prefix_char,
++            suffix_char,
++            default_char_shape_id,
++            para_shape_id,
++            style_id,
++        );
++        Ok(crate::model::footnote::Endnote {
++            number,
++            paragraphs: vec![inner_para],
++            before_decoration_letter: prefix_char as u16,
++            after_decoration_letter: suffix_char as u16,
++            number_shape: number_format_code as u32,
++            ..Default::default()
++        })
++    }
+     /// 미주를 삽입한다.
+     /// 커서 위치에 미주 컨트롤을 추가하고 빈 미주 문단 1개를 생성한다.
+     /// 반환: JSON `{"ok":true, "paraIdx":N, "controlIdx":N, "endnoteNumber":N}`
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -2079,6 +2079,35 @@ impl DocumentCore {
+         )
+     }
+ 
++    /// [jueony -zzzk] 표 칸 문단의 `char_offset` 자리에 놓인 각주/미주 같은 개체 **뒤**에 글을
++    /// 넣는다 (`insert_text_in_cell_native` 는 그 앞에 넣는다). 한/글 2024 는 칸의 각주 표시
++    /// 뒤 캐럿에서 친 글을 표시 뒤에 둔다(12-17 실측).
++    #[allow(clippy::too_many_arguments)]
++    pub fn insert_text_after_control_in_cell_native(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        control_idx: usize,
++        cell_idx: usize,
++        cell_para_idx: usize,
++        char_offset: usize,
++        text: &str,
++    ) -> Result<String, HwpError> {
++        self.replace_text_in_cell_native_impl_at(
++            section_idx,
++            parent_para_idx,
++            control_idx,
++            cell_idx,
++            cell_para_idx,
++            char_offset,
++            0,
++            text,
++            true,
++            true,
++        )
++    }
++
++    #[allow(clippy::too_many_arguments)]
+     pub(crate) fn replace_text_in_cell_native_impl(
+         &mut self,
+         section_idx: usize,
+@@ -2090,6 +2119,34 @@ impl DocumentCore {
+         delete_count: usize,
+         text: &str,
+         paginate_immediately: bool,
++    ) -> Result<String, HwpError> {
++        self.replace_text_in_cell_native_impl_at(
++            section_idx,
++            parent_para_idx,
++            control_idx,
++            cell_idx,
++            cell_para_idx,
++            char_offset,
++            delete_count,
++            text,
++            paginate_immediately,
++            false,
++        )
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn replace_text_in_cell_native_impl_at(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        control_idx: usize,
++        cell_idx: usize,
++        cell_para_idx: usize,
++        char_offset: usize,
++        delete_count: usize,
++        text: &str,
++        paginate_immediately: bool,
++        after_inline_control: bool,
+     ) -> Result<String, HwpError> {
+         let new_chars_count = text.chars().count();
+         let focused_target_is_table_cell = !paginate_immediately
+@@ -2159,7 +2216,7 @@ impl DocumentCore {
+             char_offset,
+         );
+         if new_chars_count > 0 {
+-            cell_para.insert_text_at(char_offset, text);
++            cell_para.insert_text_at_caret(char_offset, text, after_inline_control);
+             keep_inactive_field_start_outside(cell_para, &before_insertions, new_chars_count);
+             keep_inactive_field_end_outside(cell_para, &outside_insertions, new_chars_count);
+             if needs_field_offsets_after_insert(cell_para, char_offset) {
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -1683,12 +1683,30 @@ impl Paragraph {
+         // 문단 가운데의 제목 차례 표시 자리에서 나누면 표시는 뒤 문단 머리로 간다(한글 실측:
+         // 합친 자리에서 Enter). 나누는 점을 표시 갭 앞으로 당겨 뒤 문단이 그 8유닛을 가져간다.
+         let marks_move_down = self.title_marks_alone_before(split_pos);
++        // [jueony -zzzk] 나누는 글자 자리에 놓여 뒤 문단으로 가는 개체(각주·미주 표시 등)의 갭은
++        // 뒤 문단 머리로 간다. 한/글 2024 는 표 칸의 각주 표시 앞 캐럿에서 Enter 하면 표시를 새
++        // 문단 머리에 두고(`가` / `[각주]나`), 표시 뒤에서는 앞 문단에 남긴다(12-17 실측).
++        // 종전에는 나누는 점이 그 글자(갭 뒤)여서 옮긴 컨트롤의 갭이 앞 문단에 남았다.
++        let gaps_move_down: u32 = if split_pos < self.char_offsets.len() {
++            let text_positions = self.control_text_positions();
++            self.controls
++                .iter()
++                .enumerate()
++                .filter(|(ci, ctrl)| {
++                    Self::is_split_movable_control(ctrl)
++                        && text_positions.get(*ci) == Some(&split_pos)
++                        && control_positions.get(*ci).copied().unwrap_or(usize::MAX) >= char_offset
++                })
++                .count() as u32
++        } else {
++            0
++        };
+ 
+         // 분할 지점의 UTF-16 위치
+         let utf16_split: u32 = if marks_move_down > 0 {
+             self.char_offsets[split_pos] - marks_move_down * 8
+         } else if split_pos < self.char_offsets.len() {
+-            self.char_offsets[split_pos]
++            self.char_offsets[split_pos].saturating_sub(gaps_move_down * 8)
+         } else if !self.char_offsets.is_empty() {
+             let last = self.char_offsets.len() - 1;
+             self.char_offsets[last] + Self::char_stream_len(text_chars[last])
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -17325,6 +17325,42 @@ impl LayoutEngine {
+     /// 셀 순서·인덱스는 `row_block_content_height` / 렌더러와 공유하는 단일 정의다.
+     /// 단일 비-rowspan 행(`b_end==b_start+1`, 블록 내 rs>1 셀 없음)에서는
+     /// `advance_row_cut` 과 동일 결과를 낸다(회귀 0).
++    /// [jueony -zzzk] 합친 칸(행 묶음)이 쪽을 넘을 때 쪽 끝에 걸린 글 줄 유닛 `u` 가 줄 뒤 간격
++    /// 없이 남은 높이(`avail`, 이미 쓴 `h`)에 들어가면 그 보이는 높이를 준다. 한/글 2024 는 60행
++    /// 표의 31~51행을 합친 칸에 40문단을 치면 1쪽에 16문단을 둔다 — 16번째 줄은 줄 뒤 간격
++    /// (줄 간격 160%의 600 HWPUNIT)을 넣으면 칸 끝을 넘지만 줄 상자는 들어간다(12-17 실측).
++    /// 종전에는 간격까지 넣어 재어 15문단이었다.
++    fn line_fits_without_trailing_spacing(
++        &self,
++        cell: &crate::model::table::Cell,
++        u: &CellUnit,
++        h: f64,
++        avail: f64,
++    ) -> Option<f64> {
++        if u.nested_row.is_some()
++            || u.nested_table_fragment.is_some()
++            || u.mixed_nested_fragment
++            || u.empty_spacer
++            || u.top_and_bottom_flow
++            || u.hard_break_before
++            || u.vis_end != u.vis_start + 1
++        {
++            return None;
++        }
++        let seg = cell.paragraphs.get(u.para_idx)?.line_segs.get(u.vis_start)?;
++        if seg.line_spacing <= 0 || seg.line_height <= 0 {
++            return None;
++        }
++        let spacing = hwpunit_to_px(seg.line_spacing, self.dpi);
++        let line = hwpunit_to_px(seg.line_height, self.dpi);
++        // 유닛이 줄 뒤 간격을 품을 때만(마지막 줄처럼 간격이 없는 유닛은 그대로).
++        if u.height + 0.5 < line + spacing {
++            return None;
++        }
++        let visible = u.height - spacing;
++        (h + visible <= avail + ROW_CUT_CAPACITY_FP_EPSILON_PX).then_some(visible)
++    }
++
+     pub(crate) fn advance_row_block_cut(
+         &self,
+         table: &crate::model::table::Table,
+@@ -18719,6 +18755,26 @@ impl LayoutEngine {
+         n
+     }
+ 
++    /// [jueony -zzzk] [`Self::cell_units_fitting_height`] for the part of a merged cell a page
++    /// boundary cuts off: the last line counts without its trailing line spacing
++    /// ([`Self::line_fits_without_trailing_spacing`]). 쪽 앞 조각의 끝과 뒤 조각의 시작이
++    /// 같은 식을 써서 줄이 두 번 그려지거나 빠지지 않는다.
++    pub(crate) fn cell_units_fitting_line_box(
++        &self,
++        cell: &crate::model::table::Cell,
++        table: &crate::model::table::Table,
++        styles: &ResolvedStyleSet,
++        budget: f64,
++    ) -> usize {
++        let n = self.cell_units_fitting_height(cell, table, styles, budget);
++        let units = self.cell_units(cell, table, styles);
++        let h: f64 = units[..n].iter().map(|unit| unit.height).sum();
++        match units.get(n) {
++            Some(unit) if n > 0 && self.line_fits_without_trailing_spacing(cell, unit, h, budget).is_some() => n + 1,
++            _ => n,
++        }
++    }
++
+     /// HWP5 저장 pagination 계약의 `RowBreak` 표에서 정확히 두 행을 덮는 병합 셀의
+     /// 두 저장 문단이 각각 한 줄 유닛이면, 행 경계의 문단 owner를 그대로 유지할 수
+     /// 있는지 판정한다.
+@@ -20181,12 +20237,12 @@ impl LayoutEngine {
+             }
+         }
+         let su = if prior_h > 0.0 {
+-            self.cell_units_fitting_height(cell, table, styles, prior_h - pad_top)
++            self.cell_units_fitting_line_box(cell, table, styles, prior_h - pad_top)
+         } else {
+             0
+         };
+         let eu = if straddles_end {
+-            self.cell_units_fitting_height(cell, table, styles, prior_h + cell_height - pad_top)
++            self.cell_units_fitting_line_box(cell, table, styles, prior_h + cell_height - pad_top)
+                 .max(su)
+         } else {
+             usize::MAX
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -1593,7 +1593,7 @@ impl LayoutEngine {
+                     consumed_h +=
+                         self.row_cut_content_height(table, boundary_row, &[], end_cut, styles);
+                     eu = self
+-                        .cell_units_fitting_height(cell, table, styles, consumed_h - pad_top)
++                        .cell_units_fitting_line_box(cell, table, styles, consumed_h - pad_top)
+                         .max(su);
+                 }
+                 Some((su, eu))

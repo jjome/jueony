@@ -108,6 +108,23 @@ pub(crate) fn edit_tracked_note_line(
     Ok((edited, utf16_selection(original, units)))
 }
 
+/// The box of a 머리말/꼬리말 or 각주/미주 of several paragraphs holding 숨은 설명 or 글자 겹치기
+/// (Hangul 2024 edits such a story on the page, 12-18): `original` holds a line a paragraph
+/// (joined by `\n`, given back so) with their marks, and its context menu offers 글자 바꾸기,
+/// 글자 겹치기 and 숨은 설명 as the one-line boxes do. `caret` (a byte of `original`) is where the
+/// caret starts. The paragraphs stay as many as they are; the caller refuses another count.
+pub(crate) fn edit_story_lines(
+    owner: HWND, title: &str, label: &str, original: &str, caret: Option<usize>,
+) -> Result<Option<String>, StoryDialogError> {
+    let shown = original.replace('\n', "\r\n");
+    let selection = caret.filter(|&byte| original.is_char_boundary(byte)).map(|byte| {
+        let at = byte + original[..byte].matches('\n').count();
+        (at, at)
+    });
+    show_native_text(owner, title, label, &shown, false, selection, SelectionCapture::Off, Some(TextDialogAction::Convertible), true)
+        .map(|(text, _)| text)
+}
+
 /// G091·N014: a group line edit that opens with `initial` and returns the selection in the
 /// confirmed line, which is the original line when it was not changed.
 pub(crate) fn edit_tracked_group_line(

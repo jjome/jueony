@@ -1932,6 +1932,10 @@ impl Host {
         self.engine().body_hyperlink_target_types(self.current_document(version)?.engine_document(), paragraph)
     }
 
+    pub(crate) fn body_hyperlink_opens(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(Range<usize>, u32)>, DocumentError> {
+        self.engine().body_hyperlink_opens(self.current_document(version)?.engine_document(), paragraph)
+    }
+
     pub(crate) fn link_places(&self, version: DocumentVersion) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {
         self.engine().link_places(self.current_document(version)?.engine_document(), true)
     }
@@ -2366,9 +2370,22 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.add_body_note(document, version, at, kind)
     }
 
-    pub(crate) fn add_cell_footnote(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {
+    pub(crate) fn add_cell_note(&mut self, version: DocumentVersion, at: crate::CellTextPosition, kind: BodyNoteKind) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.add_cell_footnote(document, version, at)
+        self.editing.add_cell_note(document, version, at, kind)
+    }
+
+    pub(crate) fn type_after_cell_note(
+        &mut self, version: DocumentVersion, at: crate::CellTextPosition, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_after_cell_note(document, version, at, text)
+    }
+
+    pub(crate) fn cell_note_caret_sides(
+        &self, version: DocumentVersion, at: crate::CellTextPosition,
+    ) -> Result<Option<(BodyCaretRect, BodyCaretRect)>, DocumentError> {
+        Ok(self.editing.cell_note_caret_sides(self.current_document(version)?, at))
     }
 
     pub(crate) fn delete_cell_note(&mut self, version: DocumentVersion, at: crate::CellTextPosition) -> Result<DocumentVersion, DocumentError> {

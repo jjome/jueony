@@ -499,6 +499,90 @@ mod tests {
         }
     }
 
+    /// Hangul 2024 saved these (12-18, a private COM instance): a 머리말 `첫째`, `둘` + 숨은 설명
+    /// `설명` + `끝` in two paragraphs, and a 각주 ` 주`, `둘` + 숨은 설명 `설명`; after `CloseEx`
+    /// its caret stood right after the comment in the second paragraph (list 2, para 1, pos 9).
+    /// Jueony's box shows every paragraph, a line each, with the comment's mark; typing on each
+    /// line keeps the comment, which still opens, takes its screen's text and goes with its mark.
+    #[test]
+    fn a_header_or_note_of_several_paragraphs_shows_its_comments_in_the_box() {
+        use crate::HIDDEN_COMMENT_MARK as COMMENT;
+        const HEADER2_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-header2.hwp");
+        const HEADER2_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-header2.hwpx");
+        const NOTES2_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-notes2.hwp");
+        const NOTES2_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-notes2.hwpx");
+        let second = |place: &CommentParagraph| match place {
+            CommentParagraph::Story(StoryParagraph::HeaderFooter { owner, .. }) => StoryParagraph::HeaderFooter { owner: *owner, paragraph: 1 },
+            CommentParagraph::Story(StoryParagraph::Note(note)) => StoryParagraph::Note(BodyNoteAddress { paragraph: 1, ..*note }),
+            _ => unreachable!(),
+        };
+        let cases: [(&str, &[u8], bool); 4] = [
+            ("header hwp", HEADER2_HWP, true), ("header hwpx", HEADER2_HWPX, true),
+            ("note hwp", NOTES2_HWP, false), ("note hwpx", NOTES2_HWPX, false),
+        ];
+        for (label, bytes, is_header) in cases {
+            let mut document = open_document(bytes).unwrap();
+            let first = if is_header { header(&document) } else { note(&document, BodyNoteKind::Footnote) };
+            let CommentParagraph::Story(story) = first.clone() else { unreachable!() };
+            let later = second(&first);
+            let marked = document.story_overlap_text(story).unwrap();
+            // The note's first line is its text past the number, as the one-paragraph box shows it.
+            let head = document.story_paragraph_text(story).unwrap().to_owned();
+            let head = head.as_str();
+            assert_eq!(head.trim(), if is_header { "첫째" } else { "주" }, "{label}");
+            let tail = if is_header { format!("둘{COMMENT}끝") } else { format!("둘{COMMENT}") };
+            assert_eq!(marked, format!("{head}\n{tail}"), "{label}");
+            assert!(document.story_overlap_text(later).is_err(), "{label}: a later paragraph is no box of its own");
+            let place = CommentParagraph::Story(later);
+            let [(at, control)] = document.hidden_comments_in(&place)[..] else { panic!("{label}: one comment") };
+            assert_eq!(at, "둘".len(), "{label}");
+            assert_eq!(comment_text(&document, &place, control), "설명", "{label}");
+            // A line more or fewer, or a mark typed, is refused and changes nothing.
+            assert!(document.replace_story_overlap_text(story, &marked, &format!("{marked}\n새")).is_err(), "{label}");
+            assert!(document.replace_story_overlap_text(story, &marked, &marked.replace('\n', "")).is_err(), "{label}");
+            assert!(document.replace_story_overlap_text(story, &marked, &format!("{head}{COMMENT}\n{tail}")).is_err(), "{label}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), marked, "{label}");
+            // Typed on both lines and on both sides of the mark: one edit, the comment kept.
+            let edited = format!("{head}A\nB{}", tail.replace(COMMENT, &format!("{COMMENT}X")));
+            assert_eq!(document.replace_story_overlap_text(story, &marked, &edited), Ok(true), "{label}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{label}");
+            let [(at, control)] = document.hidden_comments_in(&place)[..] else { panic!("{label}: still one comment") };
+            assert_eq!(at, "B둘".len(), "{label}");
+            assert_eq!(comment_text(&document, &place, control), "설명", "{label}");
+            // Its screen opens and what was edited there goes back in.
+            let screen_story = document.hidden_comment_story_in(&place, control).unwrap();
+            let mut screen = open_document(&screen_story).unwrap();
+            let last = screen.inner.core.document().sections[0].paragraphs.len() - 1;
+            screen.inner.core.insert_text_native(0, last, 0, "새 ").unwrap();
+            let format = if screen_story.starts_with(b"PK") { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            document.set_hidden_comment_story_in(&place, control, &screen.encode(format).unwrap()).unwrap();
+            assert_eq!(comment_text(&document, &place, control), "새 설명", "{label}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = reopen(&document, format);
+                let first = if is_header { header(&reopened) } else { note(&reopened, BodyNoteKind::Footnote) };
+                let CommentParagraph::Story(story) = first.clone() else { unreachable!() };
+                assert_eq!(reopened.story_overlap_text(story).unwrap(), edited, "{label} {format:?}");
+                let place = CommentParagraph::Story(second(&first));
+                let [(_, control)] = reopened.hidden_comments_in(&place)[..] else { panic!("{label} {format:?}") };
+                assert_eq!(comment_text(&reopened, &place, control), "새 설명", "{label} {format:?}");
+            }
+            // Taking the mark out takes the comment away; the lines stay.
+            let without = edited.replace(COMMENT, "");
+            assert_eq!(document.replace_story_overlap_text(story, &edited, &without), Ok(true), "{label}");
+            assert!(document.hidden_comments_in(&place).is_empty(), "{label}");
+            assert!(document.story_overlap_text(story).is_err(), "{label}: no mark is left");
+        }
+        // A new comment in the second paragraph of a 머리말 Jueony made shows the same way.
+        let mut document = crate::new_document(crate::NewDocument::default()).unwrap();
+        let owner = document.create_header_footer(0, HeaderFooterKind::Header, crate::HeaderFooterPages::All).unwrap();
+        document.replace_header_footer_text(owner, 0..0, "첫째둘").unwrap();
+        document.inner.core.split_paragraph_in_header_footer_native(0, true, 0, 0, 2, None).unwrap();
+        let later = StoryParagraph::HeaderFooter { owner, paragraph: 1 };
+        document.insert_hidden_comment_in(&CommentParagraph::Story(later), "둘".len()).unwrap();
+        let story = StoryParagraph::HeaderFooter { owner, paragraph: 0 };
+        assert_eq!(document.story_overlap_text(story).unwrap(), format!("첫째\n둘{COMMENT}"));
+    }
+
     /// A new comment in a merged cell (named by its first row and column) and after the text of a
     /// cell paragraph: it goes where the caret is.
     #[test]

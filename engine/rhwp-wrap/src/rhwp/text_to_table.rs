@@ -504,10 +504,16 @@ pub(super) fn fit_table_height(core: &mut DocumentCore, table: TableAddress) -> 
         .and_then(|section| section.paragraphs.get_mut(table.anchor.paragraph)).ok_or(EditDocumentError::EditFailed)?;
     let Some(Control::Table(made)) = host.controls.get_mut(table.control) else { return Err(EditDocumentError::EditFailed) };
     let rows = first_page_rows.filter(|&rows| rows > 0).map_or(made.row_count, |rows| rows.min(made.row_count));
-    let mut heights = Vec::new();
-    for row in 0..made.row_count {
-        let tallest = made.cells.iter().filter(|cell| cell.row == row).map(cell_laid_out_height).max().unwrap_or(0);
-        heights.push(tallest);
+    // A row is as tall as its own cells; a cell spanning rows does not make the row it starts
+    // on taller (Hangul 2024, 12-17: 60×2 and 90×3 tables over pages with three or ten rows of
+    // the first column merged, inside the first page or across its cut, stored 61536 and 56408
+    // as the tables without the merge).
+    let mut heights = made.get_raw_row_heights();
+    heights.resize(usize::from(made.row_count), 0);
+    for cell in made.cells.iter().filter(|cell| cell.row_span == 1) {
+        if let Some(height) = heights.get_mut(usize::from(cell.row)) {
+            *height = (*height).max(cell_laid_out_height(cell));
+        }
     }
     let total: u32 = heights[..usize::from(rows)].iter().sum();
     made.common.height = total;
@@ -544,9 +550,10 @@ fn first_page_rows(core: &mut DocumentCore, table: TableAddress) -> Option<u16> 
         let tree = core.build_page_render_tree(page).ok()?;
         let mut fragments = Vec::new();
         super::table_pagination::collect_direct_table_nodes(&tree.root, table, &mut fragments);
+        // A cell spanning rows over the cut shows on both pages: only cells of one row tell it.
         let mut rows = Vec::new();
         for fragment in fragments {
-            collect_cell_rows(fragment, &mut rows);
+            collect_single_row_cells(fragment, &mut rows);
         }
         Some(rows)
     };
@@ -602,6 +609,25 @@ fn collect_cell_rows(node: &super::RenderNode, rows: &mut Vec<u16>) {
     }
 }
 
+/// The rows of the cells under a table's render node that span one row only, or of all its
+/// cells when none does.
+fn collect_single_row_cells(node: &super::RenderNode, rows: &mut Vec<u16>) {
+    fn walk(node: &super::RenderNode, rows: &mut Vec<u16>) {
+        for child in &node.children {
+            match &child.node_type {
+                super::RenderNodeType::TableCell(cell) if cell.row_span <= 1 => rows.push(cell.row),
+                super::RenderNodeType::TableCell(_) | super::RenderNodeType::Table(_) => {}
+                _ => walk(child, rows),
+            }
+        }
+    }
+    let before = rows.len();
+    walk(node, rows);
+    if rows.len() == before {
+        collect_cell_rows(node, rows);
+    }
+}
+
 /// The table attributes Hangul 2024 saves on a table 문자열을 표로 made: numbered as a table,
 /// placed from the column, kept in the page, and split at the page edge repeating title rows.
 fn like_hanguls_text_table(table: &mut Table) {
@@ -621,15 +647,13 @@ fn like_hanguls_text_table(table: &mut Table) {
 
 /// Gives a table that 표 만들기, 줄 추가 or 표 붙이기 left running over pages the height Hangul 2024 saves for it,
 /// that of its rows on the first page (12-16: 64100 for 60 rows from the top of a page, 56408
-/// for 90 rows after five lines), when it has no cells spanning rows. Since 12-17 (engine patch
-/// `-zzi`) a table after text read back with that height keeps its last first-page row whole,
-/// in HWP as in HWPX, so it is stored wherever the table starts.
+/// for 90 rows after five lines). Since 12-17 (engine patch `-zzi`) a table after text read back
+/// with that height keeps its last first-page row whole, in HWP as in HWPX, so it is stored
+/// wherever the table starts; also with cells spanning rows, whose rows count as the rest
+/// (Hangul 12-17: 61536 and 56408 with or without a merge, inside the first page or over its cut).
 pub(super) fn fit_split_table_height(core: &mut DocumentCore, table: TableAddress) -> Result<(), EditDocumentError> {
     let Some(made) = body_table(core, table) else { return Err(EditDocumentError::EditFailed) };
     let row_count = made.row_count;
-    if made.cells.iter().any(|cell| cell.row_span != 1) {
-        return Ok(());
-    }
     if first_page_rows(core, table).is_none_or(|rows| rows == 0 || rows >= row_count) {
         return Ok(());
     }

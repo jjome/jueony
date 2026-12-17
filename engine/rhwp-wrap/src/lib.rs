@@ -3092,7 +3092,27 @@ impl Document {
     /// there (12-17): a new footnote numbered among the document's, as one edit. Gives the caret,
     /// in front of the new mark.
     pub fn add_cell_footnote(&mut self, at: CellTextPosition) -> Result<CellTextPosition, EditDocumentError> {
-        self.inner.add_cell_footnote(at)
+        self.inner.add_cell_note(at, BodyNoteKind::Footnote)
+    }
+
+    /// 각주 (Ctrl+N,N) or 미주 (Ctrl+N,E) at a table cell caret, a merged cell's included, as
+    /// Hangul 2024 puts either there (12-17): a new note numbered among the document's notes of
+    /// its kind, as one edit. Gives the caret, in front of the new mark.
+    pub fn add_cell_note(&mut self, at: CellTextPosition, kind: BodyNoteKind) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.add_cell_note(at, kind)
+    }
+
+    /// Text typed at a table cell caret standing on the back side of a 각주/미주 mark: it goes
+    /// after the mark, as Hangul 2024 puts it (12-17), as one edit. Gives the caret after the text.
+    pub fn type_after_cell_note(&mut self, at: CellTextPosition, text: &str) -> Result<CellTextPosition, EditDocumentError> {
+        self.inner.type_after_cell_note(at, text)
+    }
+
+    /// The two caret places at the 각주/미주 mark standing at a table cell caret, in front of the
+    /// mark and after it (Hangul 2024 walks 0, 1, 9, 10 over `가[각주]나`, 12-17); `None` when no
+    /// mark stands there.
+    pub fn cell_note_caret_sides(&self, at: CellTextPosition) -> Option<(CaretRect, CaretRect)> {
+        self.inner.cell_note_caret_sides(at)
     }
 
     /// Takes the 각주/미주 whose mark stands right after a table cell caret away with what it

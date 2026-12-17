@@ -1,13 +1,13 @@
-//! 각주 in table cells and merged cells, as Hangul 2024 puts them there (12-17, a private COM
-//! instance running `InsertFootnote` with the caret in a 2×2 table's cell, in a cell merged over
-//! two columns and in one merged over two rows): the footnote goes in at the caret as a mark in
-//! the cell paragraph, and the caret walks 0, 1, 9, 10 over `가[각주]나` there as in the body.
-//! Text typed in front of the mark goes in front of it, and Backspace right after it asks
-//! "지우기" before taking the footnote away.
+//! 각주/미주 in table cells and merged cells, as Hangul 2024 puts them there (12-17, a private
+//! COM instance running `InsertFootnote`/`InsertEndnote` with the caret in a 2×2 table's cell, in
+//! a cell merged over two columns and in one merged over two rows): the note goes in at the caret
+//! as a mark in the cell paragraph, numbered among the document's notes of its kind, and the caret
+//! walks 0, 1, 9, 10 over `가[각주]나` there as in the body. Text typed in front of the mark goes
+//! in front of it and text typed after it goes after it, and Backspace right after it asks
+//! "지우기" before taking the note away.
 //!
-//! Jueony gives the mark one caret place, in front of it, as its body caret does: text typed there
-//! goes in front of the mark, and Delete there meets the footnote (the app asks first). The
-//! engine puts the footnote in and takes it out (patch `-zzzc`).
+//! The wrapper gives the mark's two caret places ([`EngineDocument::cell_note_caret_sides`]) and
+//! types after it; the engine puts notes in and takes them out (patches `-zzzc`, `-zzzk`).
 
 use ::rhwp::model::control::Control;
 use ::rhwp::model::paragraph::Paragraph;
@@ -57,10 +57,11 @@ impl EngineDocument {
             .collect()
     }
 
-    /// 입력 > 주석 > 각주 (Ctrl+N,N) at the cell caret `at`, as one edit: a new footnote as the
-    /// body's, numbered among the document's footnotes. A place that already holds a mark, or a
-    /// cell paragraph the caret does not take, is refused. Gives the caret, in front of the mark.
-    pub(crate) fn add_cell_footnote(&mut self, at: CellTextPosition) -> Result<CellTextPosition, EditDocumentError> {
+    /// 입력 > 주석 > 각주 (Ctrl+N,N) or 미주 (Ctrl+N,E) at the cell caret `at`, as one edit: a new
+    /// note as the body's, numbered among the document's notes of its kind. A place that already
+    /// holds a mark, or a cell paragraph the caret does not take, is refused. Gives the caret, in
+    /// front of the mark.
+    pub(crate) fn add_cell_note(&mut self, at: CellTextPosition, kind: BodyNoteKind) -> Result<CellTextPosition, EditDocumentError> {
         let target = at.paragraph;
         let (index, paragraph) = cell_paragraph(&self.core, target)?;
         super::resolve_typing_cell_paragraph(&self.core, target)?;
@@ -75,14 +76,82 @@ impl EngineDocument {
         let control = target.table.control;
         self.atomic_edit(|core| {
             let failed = |_| EditDocumentError::EditFailed;
-            core.insert_footnote_in_cell_native(anchor.section, anchor.paragraph, control, index, target.paragraph, scalar)
-                .map_err(failed)?;
+            match kind {
+                BodyNoteKind::Footnote => core.insert_footnote_in_cell_native(anchor.section, anchor.paragraph, control, index, target.paragraph, scalar),
+                BodyNoteKind::Endnote => core.insert_endnote_in_cell_native(anchor.section, anchor.paragraph, control, index, target.paragraph, scalar),
+            }.map_err(failed)?;
             let (_, paragraph) = cell_paragraph(core, target).map_err(|_| EditDocumentError::EditFailed)?;
             let marks = note_marks(paragraph);
             let placed = paragraph.text == text && marks.len() == count + 1
-                && marks.iter().any(|&(position, _, kind)| position == scalar && kind == BodyNoteKind::Footnote);
+                && marks.iter().any(|&(position, _, placed)| position == scalar && placed == kind);
             placed.then_some(at).ok_or(EditDocumentError::EditFailed)
         })
+    }
+
+    /// Text typed at the cell caret `at` on the back side of the 각주/미주 mark standing there goes
+    /// after the mark (Hangul 2024, 12-17: Y typed right after the mark in `가[각주]나` gives
+    /// `가[각주]Y나`), as one edit. Gives the caret after the text.
+    pub(crate) fn type_after_cell_note(&mut self, at: CellTextPosition, text: &str) -> Result<CellTextPosition, EditDocumentError> {
+        let target = at.paragraph;
+        let (index, paragraph) = cell_paragraph(&self.core, target)?;
+        super::resolve_typing_cell_paragraph(&self.core, target)?;
+        let scalar = scalar_at(paragraph, at.byte)?;
+        if text.is_empty() || text.chars().any(char::is_control) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let held = note_marks(paragraph).iter().filter(|&&(position, _, _)| position == scalar).count();
+        if held == 0 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let mut expected = paragraph.text.clone();
+        expected.insert_str(at.byte, text);
+        let anchor = target.table.anchor;
+        let control = target.table.control;
+        self.atomic_edit(|core| {
+            core.insert_text_after_control_in_cell_native(anchor.section, anchor.paragraph, control, index, target.paragraph, scalar, text)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let (_, paragraph) = cell_paragraph(core, target).map_err(|_| EditDocumentError::EditFailed)?;
+            let kept = note_marks(paragraph).iter().filter(|&&(position, _, _)| position == scalar).count();
+            (paragraph.text == expected && kept == held).then_some(()).ok_or(EditDocumentError::EditFailed)
+        })?;
+        Ok(CellTextPosition { byte: at.byte + text.len(), ..at })
+    }
+
+    /// The cell caret's two places at the 각주/미주 mark standing at `at` (Hangul 2024, 12-17: the
+    /// caret walks 0, 1, 9, 10 over `가[각주]나`, in front of the mark and after it): the left and
+    /// right edges of the mark drawn on the caret's line. `None` when no mark stands there.
+    pub(crate) fn cell_note_caret_sides(&self, at: CellTextPosition) -> Option<(crate::CaretRect, crate::CaretRect)> {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+
+        /// The mark box with an edge nearest the caret on its line.
+        fn find(node: &RenderNode, caret: &crate::CaretRect, best: &mut Option<(f64, f64, f64)>) {
+            if !node.visible || node.editor_only {
+                return;
+            }
+            if let RenderNodeType::FootnoteMarker(_) = &node.node_type {
+                let (top, bottom) = (node.bbox.y, node.bbox.y + node.bbox.height);
+                let (left, right) = (node.bbox.x, node.bbox.x + node.bbox.width);
+                if bottom >= caret.y && top <= caret.y + caret.height {
+                    let distance = (left - caret.x).abs().min((right - caret.x).abs());
+                    if distance <= 1.5 && best.is_none_or(|(_, _, nearest)| distance < nearest) {
+                        *best = Some((left, right, distance));
+                    }
+                }
+            }
+            for child in &node.children {
+                find(child, caret, best);
+            }
+        }
+
+        if !self.cell_notes(at.paragraph).iter().any(|(byte, _)| *byte == at.byte) {
+            return None;
+        }
+        let caret = self.cell_caret_rect(at).ok()?;
+        let tree = self.core.build_page_render_tree(caret.page_index).ok()?;
+        let mut best = None;
+        find(&tree.root, &caret, &mut best);
+        let (left, right, _) = best?;
+        (right > left).then_some((crate::CaretRect { x: left, ..caret }, crate::CaretRect { x: right, ..caret }))
     }
 
     /// Takes away, with what it holds, the 각주/미주 whose mark stands right after the cell caret
@@ -157,10 +226,6 @@ mod tests {
             assert_eq!(typed.caret, at(ka + 1), "{label}");
             assert_eq!(document.cell_paragraph_text(cell), Ok("가X나"), "{label}");
             assert_eq!(document.cell_notes(cell), [(ka + 1, BodyNoteKind::Footnote)], "{label}");
-            // Enter is not taken in a cell holding a mark yet, and leaves the cell as it was.
-            assert_eq!(document.split_cell_paragraph(at("가X나".len()), false), Err(crate::EditDocumentError::UnsupportedContent), "{label}");
-            assert_eq!(document.cell_paragraph_text(cell), Ok("가X나"), "{label}");
-            assert_eq!(document.cell_notes(cell), [(ka + 1, BodyNoteKind::Footnote)], "{label}");
             for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 let opened = open_document(&document.encode(format).unwrap()).unwrap();
                 assert_eq!(opened.cell_paragraph_text(cell), Ok("가X나"), "{label} {format:?}");
@@ -187,5 +252,123 @@ mod tests {
         let mut numbers: Vec<_> = views.iter().map(|view| (view.cell.row, view.number)).collect();
         numbers.sort_unstable();
         assert_eq!(numbers, [(0, 1), (1, 2)]);
+    }
+
+    /// The 각주/미주 marks drawn on page 0, top to bottom then left to right: (y, x, number).
+    fn drawn_marks(document: &crate::Document) -> Vec<u16> {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        fn walk(node: &RenderNode, out: &mut Vec<(f64, f64, u16)>) {
+            if let RenderNodeType::FootnoteMarker(marker) = &node.node_type {
+                out.push((node.bbox.y, node.bbox.x, marker.number));
+            }
+            for child in &node.children {
+                walk(child, out);
+            }
+        }
+        let tree = document.inner.core.build_page_render_tree(0).unwrap();
+        let mut marks = Vec::new();
+        walk(&tree.root, &mut marks);
+        marks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        marks.into_iter().map(|(_, _, number)| number).collect()
+    }
+
+    /// Hangul 2024 (12-17): `InsertEndnote` puts an endnote in a plain cell, a cell merged over
+    /// columns and one merged over rows, numbered among the document's endnotes (one in the body
+    /// before the table made the cell's 2); the caret walks 0, 1, 9, 10 over its mark as over a
+    /// footnote's. Jueony puts it there, numbers and draws it, saves it in HWP and HWPX, and gives
+    /// the caret both places at the mark.
+    #[test]
+    fn an_endnote_goes_into_a_plain_or_merged_cell_numbered_in_document_order() {
+        for (end, label) in [((0, 0), "plain"), ((0, 1), "columns"), ((1, 0), "rows")] {
+            let (mut document, cell) = table(end);
+            let at = |byte| CellTextPosition { paragraph: cell, byte };
+            let (ka, na) = ("가".len(), "가나".len());
+            assert_eq!(document.add_cell_note(at(na), BodyNoteKind::Endnote), Ok(at(na)), "{label}");
+            assert_eq!(document.cell_paragraph_text(cell), Ok("가나"), "{label}");
+            assert_eq!(document.cell_notes(cell), [(na, BodyNoteKind::Endnote)], "{label}");
+            assert!(document.add_cell_note(at(na), BodyNoteKind::Footnote).is_err(), "{label}: a second mark at the same place");
+            // A second endnote earlier in the cell takes number 1 and moves the first to 2.
+            assert_eq!(document.add_cell_note(at(ka), BodyNoteKind::Endnote), Ok(at(ka)), "{label}");
+            assert_eq!(drawn_marks(&document), [1, 2], "{label}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let opened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(opened.cell_paragraph_text(cell), Ok("가나"), "{label} {format:?}");
+                assert_eq!(opened.cell_notes(cell), [(ka, BodyNoteKind::Endnote), (na, BodyNoteKind::Endnote)], "{label} {format:?}");
+                assert_eq!(drawn_marks(&opened), [1, 2], "{label} {format:?}");
+            }
+            let (before, after) = document.cell_note_caret_sides(at(ka)).expect("two caret places");
+            assert!(before.x < after.x, "{label}: {before:?} {after:?}");
+            document.delete_cell_note(at(ka)).unwrap();
+            assert_eq!(drawn_marks(&document), [1], "{label}");
+        }
+    }
+
+    /// The caret has a place on each side of a cell's note mark (Hangul 2024 walks 0, 1, 9, 10 over
+    /// `가[각주]나`, 12-17): the place in front of the mark is where the engine draws the caret,
+    /// the one after it right of the mark, and text typed after the mark goes after it (Hangul:
+    /// `가[각주]Y나`).
+    #[test]
+    fn the_cell_caret_has_a_place_on_each_side_of_a_note_mark() {
+        let (mut document, cell) = table((0, 0));
+        let at = |byte| CellTextPosition { paragraph: cell, byte };
+        let ka = "가".len();
+        assert_eq!(document.cell_note_caret_sides(at(ka)), None, "no mark yet");
+        document.add_cell_footnote(at(ka)).unwrap();
+        let drawn = document.cell_caret_rect(at(ka)).unwrap();
+        let (before, after) = document.cell_note_caret_sides(at(ka)).expect("two caret places");
+        assert!((before.x - drawn.x).abs() < 0.5, "{before:?} {drawn:?}");
+        assert!(after.x > before.x && after.x < document.cell_caret_rect(at("가나".len())).unwrap().x, "{before:?} {after:?}");
+        assert_eq!((before.y, after.y, before.page_index), (drawn.y, drawn.y, drawn.page_index));
+        assert_eq!(document.cell_note_caret_sides(at(0)), None);
+        assert_eq!(document.type_after_cell_note(at(ka), "Y"), Ok(at(ka + 1)));
+        assert_eq!(document.cell_paragraph_text(cell), Ok("가Y나"));
+        assert_eq!(document.cell_notes(cell), [(ka, BodyNoteKind::Footnote)]);
+        assert!(document.type_after_cell_note(at(0), "Z").is_err(), "no mark there");
+        let typed = document.replace_cell_text(CellTextRange { paragraph: cell, bytes: ka..ka }, "X").unwrap();
+        assert_eq!(typed.caret, at(ka + 1));
+        assert_eq!(document.cell_paragraph_text(cell), Ok("가XY나"));
+        assert_eq!(document.cell_notes(cell), [(ka + 1, BodyNoteKind::Footnote)]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let opened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(opened.cell_notes(cell), [(ka + 1, BodyNoteKind::Footnote)], "{format:?}");
+        }
+    }
+
+    /// Hangul 2024 (12-17): Enter in front of a cell's footnote mark in `가[각주]나` gives `가` and
+    /// `[각주]나` with the caret in front of the mark, and Enter after it gives `가[각주]` and `나`.
+    /// BackSpace at the new paragraph's start joins them again with the mark kept.
+    #[test]
+    fn enter_at_a_cell_note_mark_splits_the_paragraph_on_the_caret_side() {
+        for (end, label) in [((0, 0), "plain"), ((1, 0), "rows")] {
+            for after in [false, true] {
+                let (mut document, cell) = table(end);
+                let at = |paragraph, byte| CellTextPosition { paragraph: CellParagraph { paragraph, ..cell }, byte };
+                let ka = "가".len();
+                document.add_cell_footnote(at(0, ka)).unwrap();
+                assert_eq!(document.split_cell_paragraph(at(0, ka), after), Ok(at(1, 0)), "{label} {after}");
+                let next = CellParagraph { paragraph: 1, ..cell };
+                assert_eq!((document.cell_paragraph_text(cell), document.cell_paragraph_text(next)), (Ok("가"), Ok("나")), "{label} {after}");
+                let (kept, carried) = if after { (vec![(ka, BodyNoteKind::Footnote)], vec![]) } else { (vec![], vec![(0, BodyNoteKind::Footnote)]) };
+                assert_eq!((document.cell_notes(cell), document.cell_notes(next)), (kept.clone(), carried.clone()), "{label} {after}");
+                assert_eq!(document.page_cell_footnote_views(0).unwrap().len(), 1, "{label} {after}");
+                // The mark keeps its two caret places where it went.
+                let mark = if after { at(0, ka) } else { at(1, 0) };
+                assert!(document.cell_note_caret_sides(mark).is_some(), "{label} {after}");
+                for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                    let opened = open_document(&document.encode(format).unwrap()).unwrap();
+                    assert_eq!((opened.cell_notes(cell), opened.cell_notes(next)), (kept.clone(), carried.clone()), "{label} {after} {format:?}");
+                }
+                // Typing goes on in both paragraphs, and Enter at the end of the second one too.
+                document.replace_cell_text(CellTextRange { paragraph: next, bytes: "나".len().."나".len() }, "다").unwrap();
+                assert_eq!(document.split_cell_paragraph(at(1, "나다".len()), false), Ok(at(2, 0)), "{label} {after}");
+                // BackSpace at the second paragraph's start joins it back, the mark kept.
+                document.replace_cell_span(at(0, ka), at(1, 0), "").unwrap();
+                assert_eq!(document.cell_paragraph_text(cell), Ok("가나다"), "{label} {after}");
+                assert_eq!(document.cell_notes(cell), [(ka, BodyNoteKind::Footnote)], "{label} {after}");
+                // A block over the mark is still refused and leaves the cell as it was.
+                assert!(document.replace_cell_span(at(0, 0), at(1, 0), "").is_err(), "{label} {after}");
+                assert_eq!(document.cell_notes(cell), [(ka, BodyNoteKind::Footnote)], "{label} {after}");
+            }
+        }
     }
 }

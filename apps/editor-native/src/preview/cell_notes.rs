@@ -1,8 +1,10 @@
-//! 각주 in table cells and merged cells (Hangul 2024, 12-17: `InsertFootnote` with the caret in a
-//! cell, a cell merged over columns or one merged over rows puts the footnote there, and the
-//! caret walks over its mark as in the body). Jueony's cell caret has one place at the mark, in
-//! front of it, as its body caret does: Ctrl+N,N puts a footnote there, text typed there goes in
-//! front of the mark, and Delete there asks before taking the footnote away.
+//! 각주/미주 in table cells and merged cells (Hangul 2024, 12-17: `InsertFootnote` and
+//! `InsertEndnote` with the caret in a cell, a cell merged over columns or one merged over rows
+//! put the note there, and the caret walks over its mark as in the body). The cell caret has a
+//! place on each side of a mark, as Hangul's (0, 1, 9, 10 over `가[각주]나`): → stops in front of
+//! the mark and after it, text typed in front goes in front and text typed after goes after,
+//! Delete in front and BackSpace after ask before taking the note away, and Enter in front takes
+//! the mark into the new paragraph while Enter after it leaves it.
 
 use super::*;
 use jueony_editor_native::note_editing::BodyNoteKind;
@@ -17,33 +19,65 @@ impl Preview {
         Some(cell.caret)
     }
 
-    /// 각주 (Ctrl+N,N) at the cell caret, as one undo step; the caret stays in front of the new
-    /// mark. `None` when the caret is not in a table cell.
+    /// 각주 (Ctrl+N,N) or 미주 (Ctrl+N,E) at the cell caret, as one undo step; the caret stays in
+    /// front of the new mark. `None` when the caret is not in a table cell.
     pub(crate) fn add_cell_note(&mut self, kind: BodyNoteKind) -> Option<Result<(), DocumentError>> {
         self.cell_focus?;
-        let Some(caret) = self.plain_cell_caret().filter(|_| kind == BodyNoteKind::Footnote) else {
+        let Some(caret) = self.plain_cell_caret() else {
             return Some(Err(DocumentError::Unsupported));
         };
-        Some(self.editor.add_cell_footnote(self.version, caret).map(|version| {
+        Some(self.editor.add_cell_note(self.version, caret, kind).map(|version| {
             self.cancel_pending_input();
             self.publish_cell_caret(version, caret);
         }))
     }
 
-    /// The 각주/미주 whose mark stands right after the cell caret (Delete in front of it meets it;
-    /// Hangul asks before taking it).
-    pub(crate) fn cell_note_to_delete(&self) -> Option<BodyNoteKind> {
+    /// The kind of the 각주/미주 mark standing at the plain cell caret.
+    fn cell_note_at_caret(&self) -> Option<BodyNoteKind> {
         let caret = self.plain_cell_caret()?;
+        if self.merged_cell.is_some() {
+            return None;
+        }
         self.editor.cell_notes(self.version, caret.paragraph).ok()?.into_iter()
             .find(|(byte, _)| *byte == caret.byte).map(|(_, kind)| kind)
     }
 
-    /// 지움 for the note right after the cell caret, as one undo step; the text and caret stay.
+    /// Whether the plain cell caret stands where a 각주/미주 mark is (it has a place on each side).
+    pub(super) fn note_here(&self) -> bool {
+        self.cell_note_at_caret().is_some()
+    }
+
+    /// The cell caret drawn in front of and after the mark at the caret.
+    pub(super) fn cell_note_sides(&self) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        let caret = self.plain_cell_caret()?;
+        self.editor.cell_note_caret_sides(self.version, caret).ok().flatten()
+    }
+
+    /// The 각주/미주 Delete (`back` false, the caret in front of the mark) or BackSpace (`back`,
+    /// the caret after it) meets at the cell caret; Hangul asks before taking it (12-17).
+    pub(crate) fn cell_note_to_delete(&self, back: bool) -> Option<BodyNoteKind> {
+        let kind = self.cell_note_at_caret()?;
+        (self.caret_ruby_side()? == back).then_some(kind)
+    }
+
+    /// 지움 for the note at the cell caret, as one undo step; the text and caret stay.
     pub(crate) fn delete_cell_note_at_caret(&mut self) -> Result<(), DocumentError> {
         let caret = self.plain_cell_caret().ok_or(DocumentError::InvalidRange)?;
         let version = self.editor.delete_cell_note(self.version, caret)?;
         self.cancel_pending_input();
         self.publish_cell_caret(version, caret);
         Ok(())
+    }
+
+    /// Text typed at the cell caret on the back side of a mark goes after it (Hangul 2024, 12-17:
+    /// Y typed there in `가[각주]나` gives `가[각주]Y나`); false when the caret is not there.
+    pub(super) fn type_after_cell_note(&mut self, bytes: &std::ops::Range<usize>, text: &str) -> bool {
+        let Some(cell) = self.cell_focus else { return false };
+        if !bytes.is_empty() || bytes.start != cell.caret.byte || text.is_empty() || !self.note_here() || self.caret_ruby_side() != Some(true) {
+            return false;
+        }
+        let Ok((version, caret)) = self.editor.type_after_cell_note(self.version, cell.caret, text) else { return false };
+        self.publish_cell_caret(version, caret);
+        true
     }
 }

@@ -4375,9 +4375,21 @@ impl DocumentEngine for RhwpWrap {
         })).collect()
     }
 
-    fn add_cell_footnote(&self, document: &mut Document, at: crate::CellTextPosition) -> Result<(), DocumentError> {
+    fn add_cell_note(&self, document: &mut Document, at: crate::CellTextPosition, kind: BodyNoteKind) -> Result<(), DocumentError> {
         let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
-        document.add_cell_footnote(at).map(|_| ()).map_err(edit_error)
+        document.add_cell_note(at, engine_note_kind(kind)).map(|_| ()).map_err(edit_error)
+    }
+
+    fn type_after_cell_note(&self, document: &mut Document, at: crate::CellTextPosition, text: &str) -> Result<crate::CellTextPosition, DocumentError> {
+        let engine_at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.type_after_cell_note(engine_at, text)
+            .map(|caret| crate::CellTextPosition { paragraph: at.paragraph, byte: caret.byte })
+            .map_err(edit_error)
+    }
+
+    fn cell_note_caret_sides(&self, document: &Document, at: crate::CellTextPosition) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        let engine_at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.cell_note_caret_sides(engine_at).map(|(before, after)| (app_caret(before), app_caret(after)))
     }
 
     fn delete_cell_note(&self, document: &mut Document, at: crate::CellTextPosition) -> Result<(), DocumentError> {

@@ -2623,14 +2623,39 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(BodyNoteCreationReceipt { version, address })
     }
 
-    /// 각주 at a table cell caret (a merged cell's included), as one history entry.
-    pub(crate) fn add_cell_footnote(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition,
+    /// 각주 or 미주 at a table cell caret (a merged cell's included), as one history entry.
+    pub(crate) fn add_cell_note(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, kind: BodyNoteKind,
     ) -> Result<DocumentVersion, DocumentError> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_change(document, |engine, document| engine.add_cell_footnote(document, at)).map(|(version, ())| version)
+        self.record_change(document, |engine, document| engine.add_cell_note(document, at, kind)).map(|(version, ())| version)
+    }
+
+    /// Typing with the cell caret on the back side of the 각주/미주 mark at `at`, as one history
+    /// entry: the text goes after the mark.
+    pub(crate) fn type_after_cell_note(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::CellTextPosition, text: &str,
+    ) -> Result<(DocumentVersion, crate::CellTextPosition), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if text.is_empty() || !self.cell_paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let before = document.version();
+        let (version, caret) = self.record_change(document, |engine, document| engine.type_after_cell_note(document, at, text))?;
+        document.describe_edit(before, vec![crate::TextChange::in_paragraph(
+            DocumentSourceLocation::Cell(at.paragraph), at.byte..at.byte, text.len(),
+        )]);
+        Ok((version, caret))
+    }
+
+    pub(crate) fn cell_note_caret_sides(
+        &self, document: &EngineDocument<E>, at: crate::CellTextPosition,
+    ) -> Option<(crate::BodyCaretRect, crate::BodyCaretRect)> {
+        self.engine.cell_note_caret_sides(&document.document, at)
     }
 
     /// The 각주/미주 right after a table cell caret taken away, as one history entry.

@@ -33,36 +33,83 @@ fn cell_with_caret(end: (u16, u16)) -> (Preview, CellParagraph) {
     (preview, cell)
 }
 
-/// Ctrl+N,N with the caret between 가 and 나 of a plain or merged cell puts a footnote there; the
-/// caret stays in front of the mark and → crosses it, X typed there goes in front of it, Delete
-/// there meets it, 지움 takes it away and one undo brings it back.
+/// Ctrl+N,N or Ctrl+N,E with the caret between 가 and 나 of a plain or merged cell puts the note
+/// there; the caret walks 0, 1, 9, 10 over the mark as in Hangul 2024 (12-17): → stops in front of
+/// the mark and after it, X typed in front goes in front and Y typed after goes after, Delete in
+/// front and BackSpace after meet the note, 지움 takes it away and one undo brings it back.
 #[test]
-fn a_footnote_goes_into_a_cell_at_its_caret() {
-    for end in [(0, 0), (0, 1), (1, 0)] {
-        let (mut preview, cell) = cell_with_caret(end);
+fn a_note_goes_into_a_cell_at_its_caret_with_a_caret_place_on_each_side() {
+    for kind in [BodyNoteKind::Footnote, BodyNoteKind::Endnote] {
+        for end in [(0, 0), (0, 1), (1, 0)] {
+            let (mut preview, cell) = cell_with_caret(end);
+            preview.move_horizontal(Direction::Left, false);
+            let ka = "가".len();
+            preview.add_note(kind).unwrap();
+            let notes = |preview: &Preview| preview.editor.cell_notes(preview.version, cell).unwrap();
+            let state = |preview: &Preview| (preview.cell_focus.unwrap().caret.byte, preview.caret_ruby_side());
+            assert_eq!(notes(&preview), [(ka, kind)], "{kind:?} {end:?}");
+            assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가나"), "{kind:?} {end:?}");
+            assert_eq!(state(&preview), (ka, Some(false)), "{kind:?} {end:?}: the caret in front of the new mark");
+            assert_eq!((preview.cell_note_to_delete(false), preview.cell_note_to_delete(true)), (Some(kind), None), "{kind:?} {end:?}");
+            // X typed in front of the mark goes in front of it and the caret stays in front.
+            preview.committed_unit(u16::from(b'X'));
+            assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가X나"), "{kind:?} {end:?}");
+            assert_eq!(notes(&preview), [(ka + 1, kind)], "{kind:?} {end:?}");
+            assert_eq!(state(&preview), (ka + 1, Some(false)), "{kind:?} {end:?}");
+            // → goes behind the mark without moving, and the caret is drawn right of it.
+            let in_front = preview.displayed_caret_at(ka + 1, false).unwrap();
+            preview.move_horizontal(Direction::Right, false);
+            assert_eq!(state(&preview), (ka + 1, Some(true)), "{kind:?} {end:?}");
+            let behind = preview.displayed_caret_at(ka + 1, false).unwrap();
+            assert!(behind.x > in_front.x, "{kind:?} {end:?}: {in_front:?} {behind:?}");
+            assert_eq!((preview.cell_note_to_delete(false), preview.cell_note_to_delete(true)), (None, Some(kind)), "{kind:?} {end:?}");
+            // BackSpace right after the mark is left to the window's question.
+            assert!(preview.committed_unit(8));
+            assert_eq!(notes(&preview), [(ka + 1, kind)], "{kind:?} {end:?}");
+            // Y typed after the mark goes after it.
+            preview.committed_unit(u16::from(b'Y'));
+            assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가XY나"), "{kind:?} {end:?}");
+            assert_eq!(notes(&preview), [(ka + 1, kind)], "{kind:?} {end:?}");
+            assert_eq!(state(&preview), (ka + 2, None), "{kind:?} {end:?}");
+            // ← comes back behind the mark, then in front of it, then on.
+            preview.move_horizontal(Direction::Left, false);
+            assert_eq!(state(&preview), (ka + 1, Some(true)), "{kind:?} {end:?}");
+            preview.move_horizontal(Direction::Left, false);
+            assert_eq!(state(&preview), (ka + 1, Some(false)), "{kind:?} {end:?}");
+            preview.delete_cell_note_at_caret().unwrap();
+            assert!(notes(&preview).is_empty(), "{kind:?} {end:?}");
+            assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가XY나"), "{kind:?} {end:?}");
+            assert_eq!(preview.cell_focus.unwrap().caret.paragraph, cell, "{kind:?} {end:?}");
+            preview.restore_history(false);
+            assert_eq!(notes(&preview), [(ka + 1, kind)], "{kind:?} {end:?}");
+        }
+    }
+}
+
+/// Enter in front of a cell's note mark takes the mark into the new paragraph and leaves the caret
+/// in front of it; Enter after the mark leaves it in the first paragraph (Hangul 2024, 12-17).
+#[test]
+fn enter_at_a_cell_note_mark_splits_on_the_caret_side() {
+    for after in [false, true] {
+        let (mut preview, cell) = cell_with_caret((0, 0));
         preview.move_horizontal(Direction::Left, false);
-        let ka = "가".len();
         preview.add_note(BodyNoteKind::Footnote).unwrap();
-        let notes = |preview: &Preview| preview.editor.cell_notes(preview.version, cell).unwrap();
-        assert_eq!(notes(&preview), [(ka, BodyNoteKind::Footnote)], "{end:?}");
-        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가나"), "{end:?}");
-        assert_eq!(preview.cell_focus.unwrap().caret.byte, ka, "{end:?}");
-        assert_eq!(preview.cell_note_to_delete(), Some(BodyNoteKind::Footnote), "{end:?}");
-        // An endnote is not put in a cell yet.
-        assert!(preview.add_note(BodyNoteKind::Endnote).is_err(), "{end:?}");
-        preview.committed_unit(u16::from(b'X'));
-        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가X나"), "{end:?}");
-        assert_eq!(notes(&preview), [(ka + 1, BodyNoteKind::Footnote)], "{end:?}");
-        assert_eq!(preview.cell_note_to_delete(), Some(BodyNoteKind::Footnote), "{end:?}");
-        preview.move_horizontal(Direction::Right, false);
-        assert_eq!(preview.cell_focus.unwrap().caret.byte, "가X나".len(), "{end:?}");
-        assert_eq!(preview.cell_note_to_delete(), None, "{end:?}");
-        preview.move_horizontal(Direction::Left, false);
-        preview.delete_cell_note_at_caret().unwrap();
-        assert!(notes(&preview).is_empty(), "{end:?}");
-        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가X나"), "{end:?}");
-        assert_eq!(preview.cell_focus.unwrap().caret.paragraph, cell, "{end:?}");
-        preview.restore_history(false);
-        assert_eq!(notes(&preview), [(ka + 1, BodyNoteKind::Footnote)], "{end:?}");
+        if after {
+            preview.move_horizontal(Direction::Right, false);
+        }
+        assert!(preview.committed_unit(13));
+        let next = CellParagraph { paragraph: 1, ..cell };
+        let notes = |preview: &Preview, paragraph| preview.editor.cell_notes(preview.version, paragraph).unwrap();
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가"), "{after}");
+        assert_eq!(preview.editor.cell_paragraph(preview.version, next), Ok("나"), "{after}");
+        let ka = "가".len();
+        if after {
+            assert_eq!((notes(&preview, cell), notes(&preview, next)), (vec![(ka, BodyNoteKind::Footnote)], vec![]));
+        } else {
+            assert_eq!((notes(&preview, cell), notes(&preview, next)), (vec![], vec![(0, BodyNoteKind::Footnote)]));
+        }
+        let caret = preview.cell_focus.unwrap().caret;
+        assert_eq!(caret, CellTextPosition { paragraph: next, byte: 0 }, "{after}");
+        assert_eq!(preview.caret_ruby_side(), (!after).then_some(false), "{after}");
     }
 }

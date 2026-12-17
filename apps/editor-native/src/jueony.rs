@@ -2172,6 +2172,11 @@ impl Jueony {
         self.host.body_hyperlink_target_types(version, paragraph)
     }
 
+    /// The 여는 방법 of each link in a body paragraph (0 현재 탭으로, 1 새 탭으로, 2 새 창으로).
+    pub fn body_hyperlink_opens(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<(std::ops::Range<usize>, u32)>, DocumentError> {
+        self.host.body_hyperlink_opens(version, paragraph)
+    }
+
     /// 하이퍼링크's 한글 문서 tree for this document; an outline paragraph without an ID is offered
     /// with the one a link to it will give it.
     pub fn link_places(&self, version: DocumentVersion) -> Result<crate::bookmark_editing::LinkPlaces, DocumentError> {

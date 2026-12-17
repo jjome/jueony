@@ -226,6 +226,16 @@ impl EngineDocument {
 
     /// The 대상 종류 of each link in a body paragraph, with its byte range.
     pub(crate) fn body_hyperlink_target_types(&self, target: BodyParagraph) -> Vec<(std::ops::Range<usize>, u32)> {
+        self.body_hyperlink_numbers(target, |link| link.target_type)
+    }
+
+    /// The 여는 방법 of each link in a body paragraph (the command's fourth part: 0 현재 탭으로,
+    /// 1 새 탭으로, 2 새 창으로; HWPX `HWPHYPERLINK_JUMP_…`), with its byte range.
+    pub(crate) fn body_hyperlink_opens(&self, target: BodyParagraph) -> Vec<(std::ops::Range<usize>, u32)> {
+        self.body_hyperlink_numbers(target, |link| link.open)
+    }
+
+    fn body_hyperlink_numbers(&self, target: BodyParagraph, number: impl Fn(&LinkCommand) -> u32) -> Vec<(std::ops::Range<usize>, u32)> {
         let Some(paragraph) = body(&self.core, target) else { return Vec::new() };
         paragraph.field_ranges.iter().filter_map(|range| {
             let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { return None };
@@ -233,7 +243,7 @@ impl EngineDocument {
                 return None;
             }
             let link = LinkCommand::parse(&field.command)?;
-            Some((byte_at(paragraph, range.start_char_idx)?..byte_at(paragraph, range.end_char_idx)?, link.target_type))
+            Some((byte_at(paragraph, range.start_char_idx)?..byte_at(paragraph, range.end_char_idx)?, number(&link)))
         }).collect()
     }
 }
@@ -358,6 +368,27 @@ mod tests {
             assert_eq!(reopened.link_place_position(LINK_TO_OUTLINE, &target), Some(at(1, 0)), "{format:?}");
             assert_eq!(reopened.body_hyperlink_target_types(first), [("여기 ".len().."여기 링크".len(), LINK_TO_OUTLINE)], "{format:?}");
             assert_eq!(reopened.body_hyperlinks(first)[0].1, format!("?{target}"), "{format:?}");
+        }
+    }
+
+    /// 여는 방법 (the command's fourth part, as Hangul 2024's 하이퍼링크 dialog wrote it, 12-14) is
+    /// read from each link to another document, kept in both formats.
+    #[test]
+    fn each_link_tells_how_its_document_opens() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "가 나 다 라" }).unwrap();
+        for (word, command) in [(3, "C\\:\\a\\t.hwp?책1;0;0;2;"), (2, "C\\:\\a\\t.hwp?#199780100;0;1;1;"), (1, "C\\:\\a\\t.hwpx;0;0;0;"), (0, "?책1;0;0;0;")] {
+            let start = word * "가 ".len();
+            document.apply(DocumentEdit::InsertHyperlink { range: TextRange { paragraph: first, bytes: start..start + "가".len() }, uri: command }).unwrap();
+        }
+        let expected: Vec<_> = [0, 0, 1, 2].into_iter().enumerate()
+            .map(|(word, open)| (word * "가 ".len()..word * "가 ".len() + "가".len(), open)).collect();
+        assert_eq!(document.body_hyperlink_opens(first), expected);
+        assert_eq!(document.body_hyperlink_target_types(first).into_iter().map(|(_, kind)| kind).collect::<Vec<_>>(), [0, 0, LINK_TO_OUTLINE, 0]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_hyperlink_opens(first), expected, "{format:?}");
         }
     }
 

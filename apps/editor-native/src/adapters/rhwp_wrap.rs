@@ -6255,7 +6255,7 @@ mod tests {
     /// line with the page and column it stands in.
     #[test]
     fn big_tables_in_columns_lay_out_like_hangul() {
-        let fixtures: [(&[u8], usize, &[usize], &str, usize, usize); 12] = [
+        let fixtures: [(&[u8], usize, &[usize], &str, usize, usize); 14] = [
             (include_bytes!("../../tests/fixtures/long-table-split-2col.hwpx"), 2, &[2, 0], "end", 0, 1),
             (include_bytes!("../../tests/fixtures/long-table-split-header-2col.hwpx"), 2, &[2, 0], "after 3", 1, 0),
             (include_bytes!("../../tests/fixtures/long-table-split-3col.hwpx"), 3, &[2, 0], "after 4", 0, 2),
@@ -6268,6 +6268,10 @@ mod tests {
             (include_bytes!("../../tests/fixtures/long-table-split-flow0-lead-2col.hwpx"), 2, &[1, 1], "lead", 0, 1),
             (include_bytes!("../../tests/fixtures/long-table-split-flow0-lead-3col.hwpx"), 3, &[1, 1], "after 40", 0, 2),
             (include_bytes!("../../tests/fixtures/long-table-split-flow0-lead-2col-last.hwpx"), 2, &[1, 1, 0], "lead", 1, 0),
+            // Hangul ends the second page's last column at "after 43" (12-17, its stale line positions
+            // and the file Hangul saved again from it).
+            (include_bytes!("../../tests/fixtures/long-table-split-flow0-lead-2col-last.hwpx"), 2, &[1, 1, 0], "after 44", 2, 0),
+            (include_bytes!("../../tests/fixtures/long-table-split-flow0-lead-2col-last-hangul-resaved.hwpx"), 2, &[1, 1, 0], "after 44", 2, 0),
         ];
         for (bytes, count, tables, line, line_page, line_column) in fixtures {
             let mut editor = crate::open();

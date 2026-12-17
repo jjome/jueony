@@ -192,6 +192,21 @@ fn flow_off_split_table_with_anchor_text_lays_out_like_hangul() {
                 (None, Some(("after 40", "after 60")))],
               vec![(None, None), (None, None), (piece(45, 90, COLUMN_TOP, 46), None)]]),
     ];
+    // Anchor in the last column (Hangul 2024, 12-17): the first piece stays at the
+    // anchor on page 1, "lead" opens page 2 down to "after 39", and the second piece stands at the
+    // top of page 2's last column with "after 40".."after 43" below it; "after 44" opens page 3.
+    // Hangul's file keeps the line positions of the file without "lead" (one line late), and the
+    // same file saved again by Hangul has the positions it shows.
+    let last: Vec<Vec<SplitColumn>> = vec![
+        vec![(None, Some(("before 1", "before 41"))), (piece(1, 44, AFTER_FIVE, 44), Some(("before 42", "before 46")))],
+        vec![(None, Some(("lead", "after 39"))), (piece(45, 90, COLUMN_TOP, 46), Some(("after 40", "after 43")))],
+        vec![(None, Some(("after 44", "after 60"))), (None, None)],
+    ];
+    let mut cases = cases;
+    cases.push(("2 columns last lead",
+        hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-lead-2col-last.hwpx")), 2, last.clone()));
+    cases.push(("2 columns last lead resaved by Hangul",
+        hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-lead-2col-last-hangul-resaved.hwpx")), 2, last));
     for (name, document, count, pages) in cases {
         for (label, document) in with_reopened(document, name) {
             assert_hangul_split_columns(&document, &label, count, &pages);
@@ -205,24 +220,6 @@ fn flow_off_split_table_with_anchor_text_lays_out_like_hangul() {
             assert!((lead.2 - body_top).abs() <= 2.0, "{label}: {lead:?}");
             assert!((end.2 - lead.2 - 1600.0 / 75.0).abs() <= 1.0 && (end.1 - lead.1).abs() < 1.0, "{label}: {lead:?} {end:?}");
         }
-    }
-    // Anchor in the last column: the first piece stays at the anchor on page 1, "lead" opens the
-    // first column of page 2 down to "after 39", and the second piece stands at the top of that
-    // page's last column. Hangul's stale line positions keep one line more ("after 44") below the
-    // piece in the engine (left in the comparison doc), so the later lines are not checked.
-    let last = hangul(include_bytes!("../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-lead-2col-last.hwpx"));
-    for (label, document) in with_reopened(last, "2 columns last lead") {
-        let layout = document.layout(PageRange(0..document.inner.core.page_count())).unwrap();
-        let summary = column_summary(&document);
-        let (body_top, _) = body_edges(&document);
-        assert_eq!(layout.pages[0].tables.len(), 1, "{label}: {summary:#?}");
-        let page = &layout.pages[1];
-        let found = words(page);
-        let lead = found.iter().find(|word| word.0 == "lead").unwrap_or_else(|| panic!("{label}: {summary:#?}"));
-        let last_line = found.iter().find(|word| word.0 == "after 39").unwrap_or_else(|| panic!("{label}: {summary:#?}"));
-        assert!((lead.2 - body_top).abs() <= 2.0 && (last_line.1 - lead.1).abs() < 1.0, "{label}: {summary:#?}");
-        let [table] = page.tables.as_slice() else { panic!("{label}: {summary:#?}") };
-        assert!(table.x > lead.1 + 100.0 && (table.y - COLUMN_TOP).abs() <= 2.0, "{label}: {summary:#?}");
     }
 }
 
@@ -308,7 +305,7 @@ fn probe_tables_in_columns() {
     }
 }
 
-/// Prints the stored line rows of the body paragraphs 3..10 and 40..48 and the page summary of the files in
+/// Prints the stored line rows of the body paragraphs 3..10, 40..48 and 84..95 and the page summary of the files in
 /// `JUEONY_ZZN_SEGS`, of their HWP and HWPX copies, and after typing "x" into paragraph 7.
 #[test]
 #[ignore]
@@ -316,7 +313,7 @@ fn probe_stored_rows_after_tables() {
     let Ok(files) = std::env::var("JUEONY_ZZN_SEGS") else { return };
     let rows = |document: &Document| {
         let section = &document.inner.core.document().sections[0];
-        for (index, paragraph) in section.paragraphs.iter().enumerate().filter(|(index, _)| (3..10).contains(index) || (40..48).contains(index)) {
+        for (index, paragraph) in section.paragraphs.iter().enumerate().filter(|(index, _)| (3..10).contains(index) || (40..48).contains(index) || (84..95).contains(index)) {
             let segs: Vec<String> = paragraph.line_segs.iter()
                 .map(|seg| format!("v{} h{} s{} t{:x}", seg.vertical_pos, seg.line_height, seg.line_spacing, seg.tag)).collect();
             println!("  para {index} {:?}: {segs:?}", paragraph.text);

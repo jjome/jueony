@@ -1,0 +1,135 @@
+diff --git a/src/renderer/typeset/section/stored_reset.rs b/src/renderer/typeset/section/stored_reset.rs
+--- a/src/renderer/typeset/section/stored_reset.rs
++++ b/src/renderer/typeset/section/stored_reset.rs
+@@ -127,6 +127,21 @@ impl TypesetEngine {
+                 {
+                     st.note_stale_column_ladder_shift(None);
+                     st.advance_column_or_new_page();
++                    // 한글 2024 대조(12-17): 앵커 글 줄의 한 줄 늦은 저장 되감김을 아직 만나지 않았으면
++                    // 새 단의 저장 줄 위치도 이 문단에서 이어지는 옛 사다리다(HWPX를 열 때 다시 잰 연속
++                    // 좌표도 같다). 앵커가 마지막 단인 문서에서 다음 쪽 마지막 단은 조각 아래에서
++                    // 시작하므로, 이 문단이 설 자리와 저장 줄 위치의 차이를 그 단에 적는다.
++                    if st.anchor_table_host_text_frame.is_some() && st.col_count > 1 {
++                        let shift = st.current_height - hwpunit_to_px(first.vertical_pos, self.dpi);
++                        if shift.abs() > 0.5 {
++                            st.note_stale_column_ladder_shift(Some(shift));
++                        }
++                    }
++                    // 그 되감김을 건너뛴 뒤의 옛 사다리가 단을 넘겼으면, 바로 다음 문단의 저장
++                    // 되감김("after 45" 0)도 한 줄 늦은 것이다.
++                    if st.anchor_text_ladder_chain {
++                        st.note_stale_rewind_after_ladder_advance(Some(para_idx));
++                    }
+                 }
+             }
+         }
+@@ -136,17 +151,25 @@ impl TypesetEngine {
+         // 넘겼으면 한 줄 늦은 저장 되감김을 한 번 건너뛴다. HWP 저장본은 앵커 문단에 표 앞 자리의
+         // 줄 위치를 남겨 바로 뒤 문단이 되감김으로 보이는데, 그 문단은 한글에서 앵커 글 줄 바로
+         // 아래에 이어지므로(12-15) 그 되감김도 따르지 않는다.
+-        let stale_rewind_after_anchor_table_text = para_idx > 0
++        let stale_rewind_shape = para_idx > 0 && {
++            let first = para.line_segs.first().filter(|s| !is_synthetic_line_seg(s));
++            let last = paragraphs[para_idx - 1]
++                .line_segs
++                .last()
++                .filter(|s| !is_synthetic_line_seg(s));
++            matches!((first, last), (Some(first), Some(last))
++                if first.vertical_pos < last.vertical_pos && last.vertical_pos > 5000)
++        };
++        let stale_rewind_after_ladder_advance = stale_rewind_shape
++            && st.col_count > 1
++            && matches!(st.stale_rewind_after_ladder_advance, Some((pages, column, advanced))
++                if para_idx == advanced + 1 && (pages, column) == (st.pages.len(), st.current_column));
++        if st.stale_rewind_after_ladder_advance.is_some_and(|(_, _, advanced)| para_idx > advanced) {
++            st.note_stale_rewind_after_ladder_advance(None);
++        }
++        let stale_rewind_after_anchor_table_text = stale_rewind_after_ladder_advance
++            || (stale_rewind_shape
+             && st.anchor_table_host_text_frame.is_some()
+-            && {
+-                let first = para.line_segs.first().filter(|s| !is_synthetic_line_seg(s));
+-                let last = paragraphs[para_idx - 1]
+-                    .line_segs
+-                    .last()
+-                    .filter(|s| !is_synthetic_line_seg(s));
+-                matches!((first, last), (Some(first), Some(last))
+-                    if first.vertical_pos < last.vertical_pos && last.vertical_pos > 5000)
+-            }
+             && match st.anchor_table_host_text_frame {
+                 Some((pages, column, host)) if para_idx == host + 1 => {
+                     (pages, column) == (st.pages.len(), st.current_column)
+@@ -154,7 +177,26 @@ impl TypesetEngine {
+                 _ => st.take_anchor_table_host_text_frame().is_some_and(|(pages, column, _)| {
+                     (pages, column) != (st.pages.len(), st.current_column)
+                 }),
+-            };
++            });
++        // 한글 2024 대조(12-17): 다단에서 건너뛴 한 줄 늦은 되감김 뒤의 단은 엔진이 제 흐름으로 이미
++        // 둔 줄(앵커가 마지막 단인 제한 끈 나눔 표 문서에서 다음 쪽 둘째 단 조각 아래의 "after 40")
++        // 만큼 저장 줄 위치보다 아래에 있다. 한글은 그 단을 "after 43"에서 끝내므로, 단 채움이
++        // 저장 줄 위치에 그 차이를 더해 재게 한다(`stale_column_ladder_shift`).
++        if stale_rewind_after_anchor_table_text && st.col_count > 1 {
++            if let Some(first) = para.line_segs.first().filter(|s| !is_synthetic_line_seg(s)) {
++                // 흐름 높이는 앞 줄의 줄 간격을 아직 세지 않았다.
++                let spacing = paragraphs[para_idx - 1]
++                    .line_segs
++                    .last()
++                    .map_or(0, |seg| seg.line_spacing);
++                let shift = st.current_height + hwpunit_to_px(spacing, self.dpi)
++                    - hwpunit_to_px(first.vertical_pos, self.dpi);
++                if shift > 0.5 {
++                    st.note_stale_column_ladder_shift(Some(shift));
++                }
++                st.set_anchor_text_ladder_chain(true);
++            }
++        }
+ 
+         // 제한을 끈 큰 나누지 않음 표와 작은 표가 같은 문단에 있으면 한글은 빈 앵커 줄을 다음 쪽 맨
+         // 위에 두고 그 문단의 줄 위치를 0으로 저장한다(12-15). 표는 앵커 자리(지금 쪽)에 서므로 이
+diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
+--- a/src/renderer/typeset/state/commands.rs
++++ b/src/renderer/typeset/state/commands.rs
+@@ -282,6 +282,14 @@ impl TypesetState {
+         self.data.stale_column_ladder_shift =
+             shift.map(|shift| (self.data.pages.len(), self.data.current_column, shift));
+     }
++    pub(in crate::renderer::typeset) fn set_anchor_text_ladder_chain(&mut self, chain: bool) {
++        self.data.anchor_text_ladder_chain = chain;
++    }
++    /// 옛 사다리의 단 채움이 `para_index`에서 단을 넘겼다(`None`이면 지운다). 지금 자리를 적는다.
++    pub(in crate::renderer::typeset) fn note_stale_rewind_after_ladder_advance(&mut self, para_index: Option<usize>) {
++        self.data.stale_rewind_after_ladder_advance = para_index
++            .map(|para_index| (self.data.pages.len(), self.data.current_column, para_index));
++    }
+     pub(in crate::renderer::typeset) fn set_stale_column_ladder_after_twin_tables(&mut self, stale: bool) {
+         self.data.stale_column_ladder_after_twin_tables =
+             stale.then_some((self.data.pages.len(), self.data.current_column));
+diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/data.rs
+--- a/src/renderer/typeset/state/data.rs
++++ b/src/renderer/typeset/state/data.rs
+@@ -223,6 +223,12 @@ pub(in crate::renderer::typeset) struct StateView {
+     /// 되감김이 만든다. 그 단에서는 저장 줄 위치(단 첫 문단 기준)에 이 높이를 더해 단에 들지 않는
+     /// 문단을 다음 단으로 보낸다(한글 2024 대조 12-17).
+     pub(in crate::renderer::typeset) stale_column_ladder_shift: Option<(usize, u16, f64)>,
++    /// 앵커 글 줄의 한 줄 늦은 저장 되감김을 건너뛴 뒤의 옛 사다리를 잇는 중이다(한글 2024 대조
++    /// 12-17). 이 사다리의 단 채움이 단을 넘기면 다음 문단의 저장 되감김도 한 줄 늦은 것이다.
++    pub(in crate::renderer::typeset) anchor_text_ladder_chain: bool,
++    /// 옛 사다리의 단 채움이 단을 넘긴 자리: (쪽 수, 단, 넘긴 문단). 바로 다음 문단의 저장
++    /// 되감김은 따르지 않는다.
++    pub(in crate::renderer::typeset) stale_rewind_after_ladder_advance: Option<(usize, u16, usize)>,
+     /// 다단에서 본문보다 큰 나누지 않음 표를 다음 단으로 넘겨 둔 채 큰 표를 하나 더 넘긴 자리:
+     /// (쪽 수, 단). 한글은 그 문서의 뒤 문단에 표를 흐름에 둔 옛 배치의 단 되감김을 저장하므로
+     /// (12-17: 둘째 앵커 바로 뒤 "after 3"을 단 맨 위로), 그 뒤에 연 단이 줄 위치 0인 문단으로
+diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
+--- a/src/renderer/typeset/state/transition.rs
++++ b/src/renderer/typeset/state/transition.rs
+@@ -87,6 +87,8 @@ impl TypesetState {
+                 page_break_before_next_paragraph: false,
+                 anchor_table_host_text_frame: None,
+                 stale_column_ladder_shift: None,
++                anchor_text_ladder_chain: false,
++                stale_rewind_after_ladder_advance: None,
+                 stale_column_ladder_after_twin_tables: None,
+                 flow_off_split_divert: None,
+                 pending_last_column_table_pieces: Vec::new(),

@@ -345,6 +345,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The 여는 방법 of each link in a body paragraph (0 현재 탭으로, 1 새 탭으로, 2 새 창으로).
+    fn body_hyperlink_opens(&self, _document: &Self::Document, _paragraph: Paragraph) -> Result<Vec<(Range<usize>, u32)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn add_body_bookmark(
         &self, _document: &mut Self::Document, _position: TextPosition, _name: &str,
     ) -> Result<BodyBookmarkAddress, DocumentError> {

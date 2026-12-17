@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use jueony_editor_native::{DocumentId, DocumentSourceLocation, DocumentVersion, Paragraph, StoryPosition, TextChange};
 
 use crate::document_tabs::DocumentTabId;
+use crate::launch_arguments::LaunchPlace;
 
 /// What Hangul says when a visit's place is gone.
 const PLACE_GONE: &str = "연결된 책갈피나 개체를 찾을 수 없습니다. 문서의 처음으로 이동합니다.";
@@ -144,22 +145,66 @@ fn same_file(left: &Path, right: &Path) -> bool {
     left == right || key(left) == key(right)
 }
 
-/// 연결 문서 열기's 새 창으로: another Jueony window on the document at `path`.
+/// The arguments another Jueony window gets for 새 창으로: the place (when there is one) and then
+/// the document, as `launch_arguments` reads them.
+pub(super) fn window_arguments(path: &Path, place: Option<&LaunchPlace>) -> Vec<std::ffi::OsString> {
+    place.map(LaunchPlace::option).into_iter().chain([path.as_os_str().to_owned()]).collect()
+}
+
+/// 연결 문서 열기's 새 창으로: another Jueony window on the document at `path`, its caret on
+/// `place`.
 #[cfg(not(test))]
-fn launch_window_on(path: &Path) -> std::io::Result<()> {
-    std::process::Command::new(std::env::current_exe()?).arg(path).spawn().map(drop)
+fn launch_window_on(path: &Path, place: Option<&LaunchPlace>) -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?).args(window_arguments(path, place)).spawn().map(drop)
 }
 
 #[cfg(test)]
 thread_local! {
-    /// The files tests asked another window for; a test run never starts another process.
-    pub(super) static WINDOWS_ON: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The arguments tests asked another window for; a test run never starts another process.
+    pub(super) static WINDOWS_ON: std::cell::RefCell<Vec<Vec<std::ffi::OsString>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
-fn launch_window_on(path: &Path) -> std::io::Result<()> {
-    WINDOWS_ON.with_borrow_mut(|asked| asked.push(path.to_path_buf()));
+fn launch_window_on(path: &Path, place: Option<&LaunchPlace>) -> std::io::Result<()> {
+    WINDOWS_ON.with_borrow_mut(|asked| asked.push(window_arguments(path, place)));
     Ok(())
+}
+
+/// How 연결 문서 열기 brings up a linked document that is not the front one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Opening {
+    /// A tab of this window already holds it: that tab comes to the front.
+    Tab,
+    /// 현재 탭으로 (0): it takes the place of the front document, which is saved first if the
+    /// user wants.
+    CurrentTab,
+    /// 새 탭으로 (1): a tab of its own beside the front document.
+    NewTab,
+    /// 새 창으로 (2): another Jueony window, its caret on the target.
+    NewWindow,
+}
+
+/// How the document a link or 상호 참조 leads to comes up, for its 여는 방법 `open` (the link
+/// command's fourth part or the reference's fifth) when `in_tab` says whether a tab of this
+/// window holds it.
+pub(super) fn opening(open: u8, in_tab: bool) -> Opening {
+    match (in_tab, open) {
+        (true, _) => Opening::Tab,
+        (false, 0) => Opening::CurrentTab,
+        (false, 2) => Opening::NewWindow,
+        (false, _) => Opening::NewTab,
+    }
+}
+
+/// How bringing up a linked file went.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Linked {
+    /// It is the front document now.
+    Front,
+    /// Another window opens it.
+    Elsewhere,
+    /// It did not come up (the reason was told).
+    Failed,
 }
 
 /// Where a link's address leads, as Hangul stores it: `?name` is a bookmark in the same
@@ -266,16 +311,25 @@ impl WindowState {
             preview.visit_hyperlink_from_at(x, y).map(|(uri, position)| (uri, LinkPlace { document, path, position }))
         });
         let Some((uri, from)) = visited else { return self.follow_cross_reference(hwnd, x, y) };
-        let target_type = self.preview.borrow().link_target_type_at(from.position);
+        let (target_type, open) = {
+            let preview = self.preview.borrow();
+            (preview.link_target_type_at(from.position), preview.link_open_at(from.position))
+        };
         let folder = from.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
         match link_target(&uri, folder.as_deref()) {
             LinkTarget::Web => {
                 let opened = super::window_google_account::launch_default_browser(hwnd, &uri);
                 self.set_notice(hwnd, if opened { format!("{uri} 링크를 열었습니다.") } else { format!("{uri} 링크를 열 수 없습니다.") });
             }
-            LinkTarget::Bookmark(name) => self.follow_into(hwnd, from, None, Some(name), target_type),
-            LinkTarget::Start => self.follow_into(hwnd, from, None, None, target_type),
-            LinkTarget::Document { path, bookmark } => self.follow_into(hwnd, from, Some(path), bookmark, target_type),
+            LinkTarget::Bookmark(name) => self.follow_into(hwnd, from, Some(name), target_type),
+            LinkTarget::Start => self.follow_into(hwnd, from, None, target_type),
+            LinkTarget::Document { path, bookmark } => {
+                let place = bookmark.clone().map(|mark| LaunchPlace::Link { target_type, mark });
+                match self.bring_linked_file(hwnd, &path, open, place) {
+                    Linked::Front => self.follow_into(hwnd, from, bookmark, target_type),
+                    Linked::Elsewhere | Linked::Failed => {}
+                }
+            }
             LinkTarget::Other => self.set_notice(hwnd, unfollowed_link_notice(&uri)),
         }
         invalidate(hwnd);
@@ -297,23 +351,17 @@ impl WindowState {
                 self.set_notice(hwnd, "참조 대상을 찾을 수 없습니다.");
                 return true;
             }
-            // A target in another document: that document comes to the front (its tab, or its
-            // file opened in a new one, as a link to it does) and the caret goes to the target.
+            // A target in another document: that document comes up as 연결 문서 열기 says (its
+            // tab when one holds it; else in this tab, a new tab or another window) and the
+            // caret goes to the target.
             crate::preview::ReferenceLead::OtherDocument { path, at, open } => {
-                // 새 창으로: a document not open here opens in another Jueony window (at its
-                // start: the caret of another window cannot be moved from here).
-                let here = self.preview.borrow().file_path().is_some_and(|held| same_file(held, &path));
-                if open == 2 && !here && self.link_tab(None, Some(&path)).is_none() {
-                    if !path.is_file() {
-                        self.set_notice(hwnd, format!("연결된 문서 {}을(를) 찾을 수 없습니다.", path.display()));
-                    } else if launch_window_on(&path).is_ok() {
-                        self.set_notice(hwnd, "연결된 문서를 새 창에서 엽니다.");
-                    } else {
-                        self.set_notice(hwnd, "새 창을 열 수 없습니다.");
-                    }
-                    return true;
+                let place = at.and_then(|at| match at.paragraph {
+                    DocumentSourceLocation::Body(paragraph) => Some(LaunchPlace::Body { section: paragraph.section, index: paragraph.index, byte: at.byte }),
+                    _ => None,
+                });
+                if self.bring_linked_file(hwnd, &path, open, place) == Linked::Front {
+                    self.follow_into_place(hwnd, from, at);
                 }
-                self.follow_into_place(hwnd, from, &path, at);
                 invalidate(hwnd);
                 return true;
             }
@@ -330,23 +378,11 @@ impl WindowState {
         true
     }
 
-    /// Goes to `bookmark` (or the start) in the document at `path`, or in this one, and keeps the
-    /// visit from `from`. With 대상 종류 1 to 4 (`target_type`) the bookmark is `#` and the ID of an
-    /// outline paragraph, table, picture or equation; Hangul 2024 (12-15) went to the start of the
-    /// paragraph, or just before the object.
-    fn follow_into(&self, hwnd: HWND, from: LinkPlace, path: Option<PathBuf>, bookmark: Option<String>, target_type: u32) {
-        if let Some(path) = path.as_deref() {
-            let here = self.preview.borrow().file_path().is_some_and(|held| same_file(held, path));
-            if !here {
-                if !path.is_file() {
-                    return self.set_notice(hwnd, format!("연결된 문서 {}을(를) 찾을 수 없습니다.", path.display()));
-                }
-                // Only its file is known: a tab holding it, or the file opened in a new tab.
-                if self.front_link_document(hwnd, None, Some(path)) != Front::Ready {
-                    return;
-                }
-            }
-        }
+    /// Goes to `bookmark` (or the start) in the front document and keeps the visit from `from`.
+    /// With 대상 종류 1 to 4 (`target_type`) the bookmark is `#` and the ID of an outline paragraph,
+    /// table, picture or equation; Hangul 2024 (12-15) went to the start of the paragraph, or just
+    /// before the object.
+    fn follow_into(&self, hwnd: HWND, from: LinkPlace, bookmark: Option<String>, target_type: u32) {
         let target = bookmark.as_deref().and_then(|name| {
             let preview = self.preview.borrow();
             if target_type == 0 { preview.body_bookmark_story_position(name) } else { preview.link_place_story_position(target_type, name) }
@@ -367,19 +403,75 @@ impl WindowState {
         self.refresh_chrome();
     }
 
-    /// Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조 to a target in the document at `path`: that
-    /// document comes to the front as for a link to it, and the caret goes to `at` (where the
-    /// target stands in its file), or to the start with Hangul's notice when it is not there.
-    fn follow_into_place(&self, hwnd: HWND, from: LinkPlace, path: &Path, at: Option<StoryPosition>) {
-        let here = self.preview.borrow().file_path().is_some_and(|held| same_file(held, path));
-        if !here {
-            if !path.is_file() {
-                return self.set_notice(hwnd, format!("연결된 문서 {}을(를) 찾을 수 없습니다.", path.display()));
-            }
-            if self.front_link_document(hwnd, None, Some(path)) != Front::Ready {
-                return;
-            }
+    /// Brings up the linked document at `path` as 연결 문서 열기 `open` says: the front document
+    /// when it is that file, else a tab holding it, else 현재 탭으로 (0) in place of the front
+    /// document, 새 탭으로 (1) in a new tab, 새 창으로 (2) in another Jueony window whose caret goes
+    /// to `place`.
+    fn bring_linked_file(&self, hwnd: HWND, path: &Path, open: u8, place: Option<LaunchPlace>) -> Linked {
+        if self.preview.borrow().file_path().is_some_and(|held| same_file(held, path)) {
+            return Linked::Front;
         }
+        if !path.is_file() {
+            self.set_notice(hwnd, format!("연결된 문서 {}을(를) 찾을 수 없습니다.", path.display()));
+            return Linked::Failed;
+        }
+        let ready = |front| if front == Front::Ready { Linked::Front } else { Linked::Failed };
+        match opening(open, self.link_tab(None, Some(path)).is_some()) {
+            Opening::Tab | Opening::NewTab => ready(self.front_link_document(hwnd, None, Some(path))),
+            Opening::CurrentTab => ready(self.replace_with_linked_file(hwnd, path)),
+            Opening::NewWindow => match launch_window_on(path, place.as_ref()) {
+                Ok(()) => {
+                    self.set_notice(hwnd, "연결된 문서를 새 창에서 엽니다.");
+                    Linked::Elsewhere
+                }
+                Err(_) => {
+                    self.set_notice(hwnd, "새 창을 열 수 없습니다.");
+                    Linked::Failed
+                }
+            },
+        }
+    }
+
+    /// 현재 탭으로: the file at `path` takes the front document's place in its tab, after asking
+    /// to save the front document's changes (Cancel keeps it).
+    fn replace_with_linked_file(&self, hwnd: HWND, path: &Path) -> Front {
+        if self.file_prompt.get() || self.tab_change_blocked(hwnd) || !self.confirm_document_change(hwnd) {
+            return Front::Blocked;
+        }
+        let before = self.preview.borrow().document_version().document;
+        self.open_document_path(hwnd, path.to_path_buf());
+        let version = self.preview.borrow().document_version();
+        if version.document == before {
+            return Front::Blocked;
+        }
+        LINK_HISTORY.with_borrow_mut(|history| history.reopened(None, Some(path), version));
+        Front::Ready
+    }
+
+    /// 새 창으로's other window: the caret goes to `place` in the document it opened, or to the
+    /// start with Hangul's notice when the place is not there.
+    pub(super) fn go_to_launch_place(&self, hwnd: HWND, place: &LaunchPlace) {
+        let position = match place {
+            LaunchPlace::Body { section, index, byte } => Some(StoryPosition {
+                paragraph: DocumentSourceLocation::Body(Paragraph { section: *section, index: *index }), byte: *byte,
+            }),
+            LaunchPlace::Link { target_type, mark } => {
+                let preview = self.preview.borrow();
+                if *target_type == 0 { preview.body_bookmark_story_position(mark) } else { preview.link_place_story_position(*target_type, mark) }
+            }
+        };
+        if !position.is_some_and(|position| self.move_to_link_place(hwnd, position)) {
+            self.move_to_link_place(hwnd, DOCUMENT_START);
+            self.set_notice(hwnd, PLACE_GONE);
+        }
+        self.refresh_chrome();
+        invalidate(hwnd);
+    }
+
+    /// Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조 to a target in another document, once that document
+    /// is the front one: the caret goes to `at` (where the target stands in its file), or to the
+    /// start with Hangul's notice when it is not there.
+    fn follow_into_place(&self, hwnd: HWND, from: LinkPlace, at: Option<StoryPosition>) {
         let position = at.unwrap_or(DOCUMENT_START);
         if !self.move_to_link_place(hwnd, position) {
             return self.set_notice(hwnd, "참조 대상으로 캐럿을 옮길 수 없습니다.");
@@ -627,6 +719,39 @@ mod tests {
         let reopened = editor.create_document().unwrap();
         history.reopened(None, Some(file.with_file_name("LINKS.HWP").as_path()), reopened);
         assert_eq!(history.place(visit, true).unwrap().document, reopened.document);
+    }
+
+    /// 연결 문서 열기: a tab holding the document comes to the front whatever the choice; else
+    /// 현재 탭으로 replaces the front document, 새 탭으로 opens a tab and 새 창으로 another window.
+    #[test]
+    fn how_a_linked_document_comes_up() {
+        assert_eq!([0, 1, 2, 7].map(|open| opening(open, true)), [Opening::Tab; 4]);
+        assert_eq!([0, 1, 2].map(|open| opening(open, false)), [Opening::CurrentTab, Opening::NewTab, Opening::NewWindow]);
+    }
+
+    /// 새 창으로's other window reads the place and the document back from its command line.
+    #[test]
+    fn another_window_is_told_where_the_target_is() {
+        use crate::launch_arguments::{LaunchArguments, parse_launch_arguments};
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().join("other.hwpx");
+        std::fs::write(&other, b"").unwrap();
+        for place in [
+            None,
+            Some(LaunchPlace::Body { section: 0, index: 3, byte: 6 }),
+            Some(LaunchPlace::Link { target_type: 0, mark: "갈피1".to_owned() }),
+            Some(LaunchPlace::Link { target_type: 1, mark: "#199780100".to_owned() }),
+        ] {
+            WINDOWS_ON.with_borrow_mut(Vec::clear);
+            launch_window_on(&other, place.as_ref()).unwrap();
+            let asked = WINDOWS_ON.with_borrow(|asked| asked.clone());
+            assert_eq!(asked.len(), 1);
+            let expected = match place {
+                Some(place) => LaunchArguments::OpenAt(other.clone(), place),
+                None => LaunchArguments::Open(other.clone()),
+            };
+            assert_eq!(parse_launch_arguments(asked[0].clone()), Ok(expected));
+        }
     }
 
     #[test]

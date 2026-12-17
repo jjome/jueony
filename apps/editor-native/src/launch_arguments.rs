@@ -20,10 +20,58 @@ pub(crate) enum LaunchArguments {
     /// 새 문서 (Alt+N) from a running window: a blank document, without the startup recovery
     /// check that the first window already made, as Hangul's new window opens.
     NewWindow,
+    /// A link's or 상호 참조's 새 창으로 from a running window: the document, and where in it the
+    /// caret goes, as the link in that window led.
+    OpenAt(PathBuf, LaunchPlace),
+}
+
+/// Where 새 창으로 puts the caret in the document it opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchPlace {
+    /// A body place (section, paragraph, byte), as a 상호 참조's target stands in the file.
+    Body { section: usize, index: usize, byte: usize },
+    /// A link's target after the `?`, by its 대상 종류 (0 a bookmark's name, 1 to 4 `#` and the ID
+    /// of an outline paragraph, table, picture or equation).
+    Link { target_type: u32, mark: String },
 }
 
 /// The option a running window passes when Alt+N starts another window.
 pub(crate) const NEW_WINDOW_OPTION: &str = "--new-window";
+/// The options a running window passes before the document for 새 창으로: `--at=s,p,b` or
+/// `--link=type,mark`.
+const AT_OPTION: &str = "--at=";
+const LINK_OPTION: &str = "--link=";
+
+impl LaunchPlace {
+    /// The option that names this place on another window's command line.
+    pub(crate) fn option(&self) -> OsString {
+        match self {
+            Self::Body { section, index, byte } => format!("{AT_OPTION}{section},{index},{byte}").into(),
+            Self::Link { target_type, mark } => format!("{LINK_OPTION}{target_type},{mark}").into(),
+        }
+    }
+
+    /// The place `argument` names, None when it is not a place option, and an error when it is
+    /// one but malformed.
+    fn parse(argument: &OsStr) -> Result<Option<Self>, LaunchArgumentError> {
+        let Some(text) = argument.to_str() else { return Ok(None) };
+        if let Some(numbers) = text.strip_prefix(AT_OPTION) {
+            let parts: Vec<_> = numbers.split(',').map(str::parse::<usize>).collect();
+            return match parts.as_slice() {
+                [Ok(section), Ok(index), Ok(byte)] => Ok(Some(Self::Body { section: *section, index: *index, byte: *byte })),
+                _ => Err(LaunchArgumentError::UnknownOption),
+            };
+        }
+        if let Some(rest) = text.strip_prefix(LINK_OPTION) {
+            return match rest.split_once(',') {
+                Some((kind, mark)) if !mark.is_empty() => kind.parse().map(|target_type| Some(Self::Link { target_type, mark: mark.to_owned() }))
+                    .map_err(|_| LaunchArgumentError::UnknownOption),
+                _ => Err(LaunchArgumentError::UnknownOption),
+            };
+        }
+        Ok(None)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LaunchArgumentError {
@@ -62,6 +110,13 @@ pub(crate) fn parse_launch_arguments(
 ) -> Result<LaunchArguments, LaunchArgumentError> {
     let mut args = args.into_iter();
     let Some(argument) = args.next() else { return Ok(LaunchArguments::Blank) };
+    if let Some(place) = LaunchPlace::parse(&argument)? {
+        let Some(document) = args.next() else { return Err(LaunchArgumentError::InvalidPath) };
+        if args.next().is_some() {
+            return Err(LaunchArgumentError::TooManyArguments);
+        }
+        return local_document_path(document, env::current_dir).map(|path| LaunchArguments::OpenAt(path, place));
+    }
     if args.next().is_some() {
         return Err(LaunchArgumentError::TooManyArguments);
     }
@@ -220,6 +275,33 @@ mod tests {
         for option in ["--help", "-test.hwp", "/?", "/open.hwp"] {
             assert_eq!(parse(&[option]), Err(LaunchArgumentError::UnknownOption), "{option}");
         }
+    }
+
+    /// 새 창으로 names the place before the document; the place goes with the file.
+    #[test]
+    fn a_new_window_for_a_link_opens_its_document_at_the_place() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("다른 문서.hwpx");
+        fs::write(&path, b"synthetic").unwrap();
+        let places = [
+            LaunchPlace::Body { section: 1, index: 12, byte: 9 },
+            LaunchPlace::Link { target_type: 0, mark: "갈피, 1".to_owned() },
+            LaunchPlace::Link { target_type: 2, mark: "#1273521928".to_owned() },
+        ];
+        for place in places {
+            let parsed = parse_launch_arguments([place.option(), path.clone().into_os_string()]);
+            assert_eq!(parsed, Ok(LaunchArguments::OpenAt(path.clone(), place.clone())), "{place:?}");
+            let alone = parse_launch_arguments([place.option()]);
+            assert_eq!(alone, Err(LaunchArgumentError::InvalidPath), "{place:?}");
+            let extra = parse_launch_arguments([place.option(), path.clone().into_os_string(), path.clone().into_os_string()]);
+            assert_eq!(extra, Err(LaunchArgumentError::TooManyArguments), "{place:?}");
+        }
+        assert_eq!(LaunchPlace::Body { section: 0, index: 3, byte: 6 }.option(), OsString::from("--at=0,3,6"));
+        for bad in ["--at=1,2", "--at=a,b,c", "--at=1,2,3,4", "--link=0,", "--link=x,a", "--link=3"] {
+            assert_eq!(parse(&[bad, path.to_str().unwrap()]), Err(LaunchArgumentError::UnknownOption), "{bad}");
+        }
+        assert_eq!(parse_launch_arguments([LaunchPlace::Link { target_type: 0, mark: "a".to_owned() }.option(), scratch.path().join("없음.hwp").into_os_string()]),
+            Err(LaunchArgumentError::MissingFile));
     }
 
     #[test]

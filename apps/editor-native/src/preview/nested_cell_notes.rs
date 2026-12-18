@@ -162,13 +162,24 @@ impl Preview {
             return None;
         }
         let CellViewLocation::Caret { byte, .. } = focus.location else { return None };
-        if focus.text_anchor.is_some_and(|anchor| anchor != byte) {
-            self.show_notice("블록을 잡은 셀에서는 문단을 나눌 수 없습니다.");
-            return Some(true);
-        }
-        let (address, byte) = self.nested_overlap_caret()?;
-        let after = self.nested_note_side() == Some(true);
-        let result = self.editor.split_nested_cell_paragraph(self.version, &address, byte, after)
+        let (address, _) = super::body_style_selection::nested_text_position(&focus.path, focus.location)?;
+        // Enter over a block takes it away and splits where it began, as Hangul types a paragraph
+        // break over a block (12-18); one begun on a mark's back side leaves the mark.
+        let (bytes, after) = match focus.text_anchor.filter(|&anchor| anchor != byte) {
+            Some(anchor) => {
+                let bytes = anchor.min(byte) as usize..anchor.max(byte) as usize;
+                let after = self.nested_block_keeps_mark(anchor as usize, bytes.start);
+                (bytes, after)
+            }
+            None => {
+                // A mark or 글자 겹치기 at the caret goes down from its front side and stays from
+                // its back side.
+                let after = self.nested_note_side().or_else(|| self.nested_overlap_side()) == Some(true);
+                (byte as usize..byte as usize, after)
+            }
+        };
+        self.nested_block_after_mark = None;
+        let result = self.editor.split_nested_cell_paragraph(self.version, &address, bytes, after)
             .and_then(|version| self.place_nested_caret_in(version, 1, 0, Some(false)));
         if result.is_err() {
             self.show_notice("이 셀에서는 문단을 나눌 수 없습니다.");
@@ -182,6 +193,38 @@ impl Preview {
     pub(super) fn nested_block_keeps_mark(&self, anchor: usize, start: usize) -> bool {
         anchor == start && self.nested_block_after_mark
             .is_some_and(|(version, byte)| version == self.version && byte as usize == anchor)
+    }
+
+    /// 표 셀 각주 보기 on a page holding notes of cells of tables inside table cells: the one in the
+    /// caret's nested cell, otherwise (unless `caret_cell_only`) the first drawn on the displayed
+    /// page, with the nested cell caret put right after its mark for its box, as Hangul's caret
+    /// stands after a note it leaves. False when none is there.
+    pub(crate) fn go_to_page_nested_cell_footnote(&mut self, caret_cell_only: bool) -> bool {
+        use jueony_editor_native::view_preferences::NestedTableOwner;
+        let Some(page) = self.page().map(|page| page.index) else { return false };
+        let Ok(notes) = self.editor.page_nested_cell_footnotes(self.version, page) else { return false };
+        let current = self.active_cell_view()
+            .and_then(|focus| super::body_style_selection::nested_text_position(&focus.path, focus.location))
+            .map(|(address, _)| address);
+        let mine = notes.iter().find(|(address, _)| Some(address) == current.as_ref());
+        let chosen = if caret_cell_only { mine } else { mine.or(notes.first()) };
+        let Some((address, byte)) = chosen.cloned() else { return false };
+        let (Some(first), Some(leaf)) = (address.path.first(), address.path.last()) else { return false };
+        let owners = address.path.windows(2).map(|pair| Some(NestedTableOwner {
+            cell: CellCoordinate { row: pair[0].row, column: pair[0].column },
+            paragraph: u32::try_from(pair[0].paragraph).ok()?, control: u32::try_from(pair[1].control).ok()?,
+        })).collect::<Option<Vec<_>>>();
+        let table = jueony_editor_native::TableAddress { anchor: address.anchor, control: first.control };
+        let Some(path) = owners.and_then(|owners| CellTablePath::new(table, &owners).ok()) else { return false };
+        let (Ok(paragraph), Ok(byte)) = (u32::try_from(leaf.paragraph), u32::try_from(byte)) else { return false };
+        let location = CellViewLocation::Caret { cell: CellCoordinate { row: leaf.row, column: leaf.column }, paragraph, byte };
+        self.cancel_pending_input();
+        self.cell_view = None;
+        if self.set_cell_view(path, location).is_none() {
+            return false;
+        }
+        self.set_nested_note_side(true);
+        true
     }
 
     /// The caret after the note box closes: right after the mark (Hangul's `CloseEx`).

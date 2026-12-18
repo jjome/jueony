@@ -3962,6 +3962,14 @@ impl DocumentEngine for RhwpWrap {
         document.body_object_description(engine_body_object(object))
     }
 
+    fn body_object_link(&self, document: &Document, object: crate::BodyObjectAddress) -> Option<(String, u32, u8)> {
+        document.body_object_link(engine_body_object(object)).map(|(target, kind, open)| (target, kind, u8::try_from(open.min(2)).unwrap_or(0)))
+    }
+
+    fn link_under_point(&self, document: &Document, page_index: u32, x: f64, y: f64) -> bool {
+        document.link_under_point(page_index, x, y)
+    }
+
     fn linked_document(&self, document: &Document) -> Result<Option<String>, DocumentError> {
         Ok(document.linked_document())
     }
@@ -4453,9 +4461,9 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn split_nested_cell_paragraph(
-        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, after_mark: bool,
+        &self, document: &mut Document, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>, after_mark: bool,
     ) -> Result<(), DocumentError> {
-        document.split_nested_cell_paragraph(&engine_nested_cell(address), at, after_mark).map(drop).map_err(edit_error)
+        document.split_nested_cell_paragraph_over(&engine_nested_cell(address), bytes, after_mark).map(drop).map_err(edit_error)
     }
 
     fn note_mark_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
@@ -4837,10 +4845,10 @@ impl DocumentEngine for RhwpWrap {
         Ok((CellTextPosition { paragraph: address, byte: edit.caret.byte }, edit.changed))
     }
 
-    fn erase_cell_text_after_marks(&self, document: &mut Document, range: CellTextRange) -> Result<(CellTextPosition, bool), DocumentError> {
+    fn replace_cell_text_after_marks(&self, document: &mut Document, range: CellTextRange, replacement: &str) -> Result<(CellTextPosition, bool), DocumentError> {
         let address = range.paragraph;
         let range = rhwp_wrap::CellTextRange { paragraph: engine_cell(address), bytes: range.bytes };
-        let edit = document.erase_cell_text_after_marks(range).map_err(edit_error)?;
+        let edit = document.replace_cell_text_after_marks(range, replacement).map_err(edit_error)?;
         Ok((CellTextPosition { paragraph: address, byte: edit.caret.byte }, edit.changed))
     }
 
@@ -5361,6 +5369,18 @@ impl RhwpWrap {
         Ok(views.into_iter().map(|view| crate::note_editing::CellFootnoteView {
             cell: app_cell(view.cell), control: view.control, number: view.number,
             text: view.text, style_fingerprints: view.style_fingerprints,
+        }).collect())
+    }
+
+    pub(crate) fn page_nested_cell_footnotes(
+        document: &Document, page: u32,
+    ) -> Result<Vec<(crate::NestedCellAddress, usize)>, DocumentError> {
+        let views = document.page_nested_cell_footnote_views(page).map_err(note_error)?;
+        Ok(views.into_iter().map(|view| {
+            let path = view.address.path.into_iter().map(|step| crate::CellPathStep {
+                control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+            }).collect();
+            (crate::NestedCellAddress { anchor: app_paragraph(view.address.anchor), path }, view.byte)
         }).collect())
     }
 

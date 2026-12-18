@@ -102,6 +102,12 @@ impl WindowState {
             invalidate(hwnd);
             return;
         }
+        // Enter with the caret inside a link's text follows the link (Hangul 2024, 12-19).
+        if input.0 == 0x0D && !pressed(VK_SHIFT.0) && !pressed(VK_CONTROL.0)
+            && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) && self.follow_link_at_caret(hwnd)
+        {
+            return;
+        }
         let mut typed = false;
         // Shift+Enter is 강제 줄 나누기: a new line inside the same paragraph.
         let line_break = input.0 == 0x0D && pressed(VK_SHIFT.0) && !pressed(VK_CONTROL.0)

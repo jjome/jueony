@@ -72,6 +72,15 @@ pub(crate) trait DocumentReads: DocumentEngine {
         &self, document: &Self::Document, page: u32,
     ) -> Result<Vec<crate::note_editing::CellFootnoteView>, DocumentError>;
 
+    /// Every footnote of a cell of a table inside a table cell drawn on a page, in page order
+    /// (its cell paragraph and the mark's byte there), when all footnotes on the page can be
+    /// read whole.
+    fn page_nested_cell_footnotes(
+        &self, _document: &Self::Document, _page: u32,
+    ) -> Result<Vec<(crate::NestedCellAddress, usize)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Every footnote of a body text box drawn whole on a page, in page order,
     /// for text boxes that hold a single footnote.
     fn page_text_box_footnote_views(

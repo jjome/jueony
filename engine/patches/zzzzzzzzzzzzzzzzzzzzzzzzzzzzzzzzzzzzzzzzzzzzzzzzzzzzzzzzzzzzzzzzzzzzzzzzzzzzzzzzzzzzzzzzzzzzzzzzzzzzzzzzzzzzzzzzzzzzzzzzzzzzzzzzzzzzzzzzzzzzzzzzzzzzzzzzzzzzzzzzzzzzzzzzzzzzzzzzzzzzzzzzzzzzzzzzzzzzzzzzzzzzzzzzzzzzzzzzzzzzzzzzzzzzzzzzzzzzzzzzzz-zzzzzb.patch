@@ -1,7 +1,7 @@
 diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
 --- a/src/document_core/commands/formatting.rs
 +++ b/src/document_core/commands/formatting.rs
-@@ -2095,6 +2095,7 @@ impl DocumentCore {
+@@ -2115,6 +2115,7 @@ impl DocumentCore {
          let styles = self.resolve_render_styles_for_section(sec_idx);
          let dpi = self.dpi;
          let mut wrap_width = self.body_wrap_width(sec_idx);
@@ -9,7 +9,7 @@ diff --git a/src/document_core/commands/formatting.rs b/src/document_core/comman
          let Some(section) = self.document.sections.get_mut(sec_idx) else {
              return;
          };
-@@ -2129,6 +2130,9 @@ impl DocumentCore {
+@@ -2149,6 +2150,9 @@ impl DocumentCore {
              para.line_segs.clear();
              reflow_line_segs(para, paragraph_box, &styles, dpi);
          }

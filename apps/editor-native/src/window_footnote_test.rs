@@ -159,10 +159,10 @@ fn native_add_footnote_preserves_source_and_history_in_both_formats() {
 }
 
 #[test]
-fn native_add_footnote_rejects_cell_and_object_owners_in_both_formats() {
+fn native_add_footnote_goes_into_cells_and_refuses_chosen_text_boxes_in_both_formats() {
     use jueony_editor_native::{DocumentFormat, DocumentError};
 
-    window_tabs_test::on_worker_desktop("native_add_footnote_rejects_cell_and_object_owners_in_both_formats", || {
+    window_tabs_test::on_worker_desktop("native_add_footnote_goes_into_cells_and_refuses_chosen_text_boxes_in_both_formats", || {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
@@ -180,10 +180,10 @@ fn native_add_footnote_rejects_cell_and_object_owners_in_both_formats() {
                 let _ = SetActiveWindow(hwnd);
                 let _ = SetFocus(Some(hwnd));
             }
-            let (version, cell, container) = {
+            let (cell, container) = {
                 let preview = state.preview.borrow();
-                let (version, page) = preview.page_with_version().unwrap();
-                (version, page.table_cells[0], page.text_boxes[0])
+                let (_, page) = preview.page_with_version().unwrap();
+                (page.table_cells[0], page.text_boxes[0])
             };
             let mut editor = jueony_editor_native::open();
             let source = editor.open_document(bytes).unwrap();
@@ -207,24 +207,44 @@ fn native_add_footnote_rejects_cell_and_object_owners_in_both_formats() {
                         assert!(preview.selected_text_box_for_edit().is_ok());
                     }
                 }
+                let start = state.preview.borrow().document_version();
+                let encode = || {
+                    let preview = state.preview.borrow();
+                    preview.reference_editor().encode_document(preview.document_version(), format).unwrap()
+                };
+                let start_bytes = encode();
                 // A footnote put in the cell opens its box, as Hangul takes the caret into it (12-18).
                 assert_ne!(unsafe { SetTimer(Some(hwnd), 0x3a5, 40, Some(cancel_owned_modal)) }, 0);
                 command(MenuCommand::AddFootnote);
                 unsafe { let _ = KillTimer(Some(hwnd), 0x3a5); }
-                {
+                let added = {
                     let preview = state.preview.borrow();
                     if is_cell {
                         let DocumentSourceLocation::Cell(location) = preview.text_snapshot().unwrap().paragraph else {
-                            panic!("rejected insertion lost the active cell");
+                            panic!("the footnote's box lost the active cell");
                         };
                         assert_eq!((location.table, location.row, location.column), (cell.table, cell.row, cell.column));
+                        // Hangul 2024 puts a footnote in a table cell (12-17); cancelling its box keeps it.
+                        let (_, kind, at, _) = preview.cell_note_for_edit().expect("the cell takes the footnote");
+                        assert_eq!(kind, BodyNoteKind::Footnote);
+                        assert_ne!(preview.document_version(), start);
+                        Some(at.paragraph)
                     } else {
                         assert!(preview.selected_text_box_for_edit().is_ok());
+                        assert!(preview.is_current_version(start), "a chosen text box takes no footnote");
+                        None
                     }
-                }
+                };
                 command(MenuCommand::Undo);
-                assert!(state.preview.borrow().is_current_version(version));
-                assert!(!state.preview.borrow().has_unsaved_changes());
+                if let Some(paragraph) = added {
+                    // One Undo takes the cell's footnote away again.
+                    let preview = state.preview.borrow();
+                    assert_eq!(preview.reference_editor().cell_notes(preview.document_version(), paragraph), Ok(Vec::new()));
+                    drop(preview);
+                    assert_eq!(encode(), start_bytes);
+                } else {
+                    assert!(state.preview.borrow().is_current_version(start));
+                }
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
                 assert_eq!(unsafe { GetFocus() }, hwnd);
             }

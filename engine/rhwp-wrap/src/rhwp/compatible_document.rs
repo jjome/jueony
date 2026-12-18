@@ -1991,7 +1991,7 @@ mod layout_tests {
 
     #[test]
     fn a_footnote_cut_inside_a_paragraph_stands_on_the_grid_on_the_next_page() {
-        // 12-19 -zzzzt: the long footnote of the split fixture as nine paragraphs of five lines
+        // 12-19 -zzzzzc: the long footnote of the split fixture as nine paragraphs of five lines
         // (the second, fifth and eighth with 500 before and 350 after) on 2000, saved by Hangul
         // 2024 (page images at 150 dpi). The first page holds four paragraphs and the first line
         // of the fifth; the next page goes on with the other four lines of the fifth at 0, 2000,
@@ -2038,7 +2038,7 @@ mod layout_tests {
 
     #[test]
     fn grid_lines_go_to_files_as_hangul_saves_them_and_come_back_in_place() {
-        // 12-19 -zzzzt: Hangul 2024 keeps the plain line in the records of a 줄 격자 document
+        // 12-19 -zzzzzc: Hangul 2024 keeps the plain line in the records of a 줄 격자 document
         // (1000 + 600, baseline 850) and only its top on the grid (the spacing fixtures saved by
         // Hangul as HWPX and as HWP). Jueony folds the grid's share into the lines it lays out
         // and into the lines it reads, and writes the plain lines back: a file read and saved

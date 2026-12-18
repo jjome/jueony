@@ -1,0 +1,533 @@
+diff --git a/src/diagnostics/ir_field_sweep.rs b/src/diagnostics/ir_field_sweep.rs
+--- a/src/diagnostics/ir_field_sweep.rs
++++ b/src/diagnostics/ir_field_sweep.rs
+@@ -665,6 +665,7 @@
+         // 행 메트릭의 출처와 계산한 번호는 직렬화 원문에 없는 파생값이다.
+         layout_space_metrics: _,
+         numbering_marker: _,
++        grid_folds: _,
+         native_source_synthetic_seal: _,
+         native_source_synthetic_context: _,
+         completed_native_rows: _,
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -606,6 +606,8 @@
+             // 을 기록한다.
+             let mut reflowed_paras: std::collections::HashSet<usize> =
+                 std::collections::HashSet::new();
++            let grid_section = section.section_def.line_grid > 0
++                && !styles.layout_switches.line_spacing_on_grid;
+             for (pi, para) in section.paragraphs.iter_mut().enumerate() {
+                 // 본문 문단 reflow
+                 // [#2195 stage68] 본문 텍스트 NO_LS 확장(stage1)은 기각 — 후속 축
+@@ -613,7 +615,14 @@
+                 // 본문 합성 lineseg 는 흐름 소비를 문단당 ~2.7px 팽창시켜 sijang
+                 // 밀도 핀 -5쪽(302 vs 307, #2070v2)만 남기는 잉여 축으로 판정.
+                 // 본문 NO_LS 텍스트 문단의 실폭 래핑은 composer recompose 가 담당한다.
+-                if Self::needs_line_seg_reflow_in_scope(para, include_empty, section_sized) {
++                // [Jueony -zzzzzc] 줄 격자 (한글 문서): a paragraph saved without lines (an HWPX
++                // Jueony wrote from an HWP, whose relaid lines it leaves to Hangul) is laid out
++                // here, so it stands on the grid with the others (below) instead of the plain
++                // lines the frame would give it later.
++                let grid_needs_lines = grid_section
++                    && (para.line_segs.is_empty()
++                        || (para.line_segs.len() == 1 && para.line_segs[0].is_missing_lineseg_placeholder()));
++                if grid_needs_lines || Self::needs_line_seg_reflow_in_scope(para, include_empty, section_sized) {
+                     let para_style = styles.para_styles.get(para.para_shape_id as usize);
+                     // 본문: 열 상자를 그대로 넘긴다 — 렌더가 깎는 상자와 같아야 한다.
+                     // 개체 여백은 공통으로 계상하고, 저장 구역의 간격 호환은 전용 진입점에 둔다.
+@@ -791,14 +800,18 @@
+             // [Jueony] 줄 격자 (한글 문서): lines laid out here because the file holds none (the
+             // engine saves none for the lines it laid out, and Hangul lays them out again) stand
+             // on the grid as an edit lays them (12-18).
+-            if section.section_def.line_grid > 0 && !reflowed_paras.is_empty() {
++            // [Jueony -zzzzzc] The lines read from the file (Hangul's plain lines, their tops on
++            // the grid) take the grid's share into their records in the same pass, in order, so
++            // every paragraph after them starts from a paragraph that ends on the grid.
++            if section.section_def.line_grid > 0 {
+                 let mut grid_styles = styles.clone();
+                 grid_styles.line_grid = i32::from(section.section_def.line_grid);
+-                let mut reflowed: Vec<usize> = reflowed_paras.iter().copied().collect();
+-                reflowed.sort_unstable();
+-                for pi in reflowed {
+-                    crate::renderer::compat_line_metrics::snap_paragraph_to_grid(&mut section.paragraphs, pi, &grid_styles, dpi);
+-                }
++                crate::renderer::compat_line_metrics::fold_read_paragraphs_onto_grid(
++                    &mut section.paragraphs,
++                    &reflowed_paras,
++                    &grid_styles,
++                    dpi,
++                );
+             }
+             // 한글 2024 대조(12-17): 큰 나누지 않음 표의 앵커에 작은 표를 더한 문서를 한글이 저장하면
+             // 앵커 문단에 줄 배열이 없고 뒤 문단의 줄 위치가 작은 표를 세지 않은 옛 배치의 것으로
+@@ -1124,8 +1137,15 @@
+                                 == 0
+                         })
+                     {
+-                        para.source_line_seg_vertical_pos =
+-                            Some(para.line_segs.iter().map(|s| s.vertical_pos).collect());
++                        // [Jueony -zzzzzc] A line folded onto the 줄 격자 above keeps its
++                        // stored position here (its record moved up by the fold's shift).
++                        let positions: Vec<i32> = para
++                            .line_segs
++                            .iter()
++                            .enumerate()
++                            .map(|(k, s)| s.vertical_pos + para.grid_folds.get(k).map_or(0, |f| f.vpos_shift))
++                            .collect();
++                        para.source_line_seg_vertical_pos = Some(positions);
+                     }
+                     let source_positions: Vec<_> = para
+                         .line_segs
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2115,6 +2115,7 @@
+         let styles = self.resolve_render_styles_for_section(sec_idx);
+         let dpi = self.dpi;
+         let mut wrap_width = self.body_wrap_width(sec_idx);
++        let hwp3_layout = self.document.layout_profile().hwp3_layout();
+         let Some(section) = self.document.sections.get_mut(sec_idx) else {
+             return;
+         };
+@@ -2161,6 +2162,21 @@
+         for (para, room) in section.paragraphs.iter_mut().zip(rooms) {
+             crate::renderer::compat_line_metrics::widen_for_border_block(para, room);
+         }
++        // [Jueony -zzzzzc] 줄 격자 (한글 문서): the lines laid out again take their places in the
++        // section's flow (their records held 0), so the files get each line's top on the grid
++        // as Hangul 2024 saves it.
++        if styles.line_grid > 0 && !styles.layout_switches.line_spacing_on_grid {
++            let count = section.paragraphs.len();
++            crate::renderer::composer::recalculate_section_vpos(
++                &mut section.paragraphs,
++                0,
++                Some(0..count),
++                None,
++                &styles,
++                dpi,
++                hwp3_layout,
++            );
++        }
+     }
+ 
+     /// [Jueony] 호환 문서 switches changed: the styles are resolved again and every body
+diff --git a/src/model/native_origin_paint139.rs b/src/model/native_origin_paint139.rs
+--- a/src/model/native_origin_paint139.rs
++++ b/src/model/native_origin_paint139.rs
+@@ -36,7 +36,7 @@
+  source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,completed_native_rows:_,
+  native_origin_paint_input:_,native_frame_observation:_,reset_flow_observation:_,range_tags,field_ranges,orphan_field_ends,field_end_full_ids:_,controls,
+  ctrl_data_records,char_count_msb,raw_header_extra,has_para_text,tab_extended,title_marks,markpen_marks,
+- numbering_restart,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker}=p;
++ numbering_restart,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_}=p;
+  let marker=match numbering_marker{NumberingMarker::Unresolved=>0u8,NumberingMarker::Absent=>1,NumberingMarker::Text(..)=>return None};
+  let table_seals=controls.iter().filter_map(|c|if let Control::Table(t)=c{Some(t.raw_ctrl_seal)}else{None}).collect::<Vec<_>>();
+  let mut children=vec![];
+diff --git a/src/model/native_tac_spacing_input126.rs b/src/model/native_tac_spacing_input126.rs
+--- a/src/model/native_tac_spacing_input126.rs
++++ b/src/model/native_tac_spacing_input126.rs
+@@ -101,7 +101,7 @@
+       source_line_seg_vertical_pos:_,native_source_synthetic_seal:_,native_source_synthetic_context:_,native_origin_paint_input:_,completed_native_rows:_,
+       native_frame_observation:_,reset_flow_observation:_,range_tags,field_ranges,orphan_field_ends,field_end_full_ids:_,controls,
+       ctrl_data_records,char_count_msb,raw_header_extra,has_para_text,tab_extended,title_marks,markpen_marks,
+-      numbering_restart,stored_text_partition_dirty:_,cell_format_vpos_dirty:_,cell_vpos_reset:_,numbering_marker:_}=paragraph;
++      numbering_restart,stored_text_partition_dirty:_,cell_format_vpos_dirty:_,cell_vpos_reset:_,numbering_marker:_,grid_folds:_}=paragraph;
+     // The table keeps its marker and native geometry. Only the detached note
+     // story is omitted from this spacing comparison. Export and reopen still
+     // verify the story itself independently of its owner's half-spacing.
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -179,6 +179,67 @@
+     /// 파일에 실리는 값이 아니라 IR 안에서만 의미가 있다.
+     #[serde(skip_serializing)]
+     pub numbering_marker: NumberingMarker,
++    /// [Jueony -zzzzzc] 줄 격자 (한글 문서): how each line of `line_segs` holds the grid's share
++    /// (the room above it and the advance to the next grid line folded into its height and
++    /// spacing, `compat_line_metrics::snap_paragraph_to_grid`) and the plain line Hangul keeps in
++    /// its records. Serializers write the plain lines ([`Paragraph::persisted_line_segs`]) while
++    /// every line still matches its fold. Not file content.
++    #[serde(skip_serializing)]
++    pub grid_folds: Vec<GridFold>,
++}
++
++/// [Jueony -zzzzzc] One line laid on the 줄 격자 in the engine's form (`folded`) and in the form
++/// Hangul 2024 saves (`plain`: the line without the grid's share, the vertical position of the
++/// line's top on the grid `vpos_shift` lower than the folded record's).
++#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
++pub struct GridFold {
++    pub text_start: u32,
++    /// The folded line: (height, text height, baseline, spacing).
++    pub folded: (i32, i32, i32, i32),
++    /// The plain line: (height, text height, baseline, spacing).
++    pub plain: (i32, i32, i32, i32),
++    pub vpos_shift: i32,
++    /// The grid pitch the line stands on (HWPUNIT).
++    pub pitch: i32,
++}
++
++impl GridFold {
++    fn metrics(seg: &LineSeg) -> (i32, i32, i32, i32) {
++        (seg.line_height, seg.text_height, seg.baseline_distance, seg.line_spacing)
++    }
++
++    /// The fold of `plain` into `folded` (the same line), the top on the grid `vpos_shift` under
++    /// the folded record's position.
++    pub fn new(plain: &LineSeg, folded: &LineSeg, vpos_shift: i32, pitch: i32) -> Self {
++        GridFold { text_start: folded.text_start, folded: Self::metrics(folded), plain: Self::metrics(plain), vpos_shift, pitch }
++    }
++
++    /// Whether `seg` is still the folded line.
++    pub fn holds(&self, seg: &LineSeg) -> bool {
++        seg.text_start == self.text_start && Self::metrics(seg) == self.folded
++    }
++
++    /// A top within 2 HWPUNIT of a grid line (the engine rounds paragraph spacing it counts
++    /// in pixels) is the grid line.
++    fn top_on_grid(&self, top: i32) -> i32 {
++        if self.pitch <= 0 {
++            return top;
++        }
++        let line = (top + self.pitch / 2).div_euclid(self.pitch) * self.pitch;
++        if (top - line).abs() <= 2 { line } else { top }
++    }
++
++    /// `seg` (the folded line) as Hangul saves it.
++    pub fn plain_line(&self, seg: &LineSeg) -> LineSeg {
++        LineSeg {
++            line_height: self.plain.0,
++            text_height: self.plain.1,
++            baseline_distance: self.plain.2,
++            line_spacing: self.plain.3,
++            vertical_pos: self.top_on_grid(seg.vertical_pos.saturating_add(self.vpos_shift)),
++            ..seg.clone()
++        }
++    }
+ }
+ 
+ /// [`Paragraph::numbering_marker`] 의 상태.
+@@ -921,6 +982,26 @@
+         &self.line_segs[..source_len]
+     }
+ 
++    /// [Jueony -zzzzzc] Whether every line holds the 줄 격자's share as folded by the engine
++    /// ([`Paragraph::grid_folds`]): such lines are drawn as recorded, not moved onto the grid
++    /// again as lines saved without the share are.
++    pub fn holds_grid_folds(&self) -> bool {
++        !self.grid_folds.is_empty()
++            && self.grid_folds.len() == self.line_segs.len()
++            && self.line_segs.iter().zip(&self.grid_folds).all(|(seg, fold)| fold.holds(seg))
++    }
++
++    /// [Jueony -zzzzzc] [`Paragraph::serializable_line_segs`] as files keep them: lines laid on the
++    /// 줄 격자 by the engine go out as Hangul 2024 saves them (the plain line, its top on the
++    /// grid), so a file read back holds the same kind of record whoever saved it.
++    pub fn persisted_line_segs(&self) -> std::borrow::Cow<'_, [LineSeg]> {
++        let segs = self.serializable_line_segs();
++        if !self.holds_grid_folds() {
++            return std::borrow::Cow::Borrowed(segs);
++        }
++        std::borrow::Cow::Owned(segs.iter().zip(&self.grid_folds).map(|(seg, fold)| fold.plain_line(seg)).collect())
++    }
++
+     /// Mark only rows read from an explicit native-source persistence boundary.
+     /// A rendering fallback must never call this method.
+     pub(crate) fn seal_native_source_synthetic_rows(&mut self) {
+@@ -987,6 +1068,7 @@
+         // source-position snapshot owned by the replaced rows.
+         self.layout_only_fill_lines = 0;
+         self.source_line_seg_vertical_pos = None;
++        self.grid_folds.clear();
+         // [#5961] 새로 계산한 줄은 `char_offsets` 와 같은 HWP5 축에서 나온다. 파일에서
+         // 읽은 줄에만 붙던 보정폭을 그대로 두면 다음 투영에서 이중으로 더해진다.
+         self.hwpx_axis_shift = 0;
+@@ -2029,6 +2111,7 @@
+             cell_vpos_reset: Some(false),
+             // 번호는 문서 순서로 다시 계산해야 하는 파생값이다 (#7436).
+             numbering_marker: NumberingMarker::Unresolved,
++            grid_folds: Vec::new(),
+         }
+     }
+ 
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -803,6 +803,20 @@
+ /// the line is already laid on it (its height is no longer the plain height of its text).
+ pub(crate) fn stored_grid_line(para: &Paragraph, styles: &ResolvedStyleSet, dpi: f64, line: usize, (height, spacing): (i32, i32)) -> Option<(i32, i32)> {
+     let style = grid_style(para, styles)?;
++    // [Jueony -zzzzzc] A line drawn as the engine folded it onto the grid holds the share
++    // already; a line composed afresh from the text (the plain line, e.g. on a 글자 격자) of
++    // a folded paragraph stands on the grid like a stored plain line, its first line also the
++    // room before the paragraph lower (the fold's shift, which its record's position leaves out).
++    let folded = para.holds_grid_folds();
++    let shift = if folded {
++        let fold = para.grid_folds.get(line)?;
++        if fold.folded.0 == height && fold.folded.3 == spacing {
++            return None;
++        }
++        fold.vpos_shift
++    } else {
++        0
++    };
+     let seg = para.line_segs.get(line)?;
+     let plain = crate::renderer::composer::stored_row_metrics_on_grid(para, styles, dpi, std::slice::from_ref(seg), false)?;
+     if (plain.line_height - height).abs() > 1 {
+@@ -810,7 +824,7 @@
+     }
+     let probe = LineSeg { line_height: height, text_height: height, line_spacing: spacing, ..Default::default() };
+     let (room, advance) = grid_line(&probe, Some(style), styles, styles.line_grid, None)?;
+-    Some((room, advance - height - spacing))
++    Some((room + shift, advance - height - spacing + shift))
+ }
+ 
+ /// 줄 격자 on a paragraph laid out by itself (a header or footer paragraph): HWPUNIT from the
+@@ -849,11 +863,105 @@
+     let para = &mut paragraphs[index];
+     let style = styles.para_styles.get(para.para_shape_id as usize);
+     let last = para.line_segs.len().saturating_sub(1);
++    // [Jueony -zzzzzc] Each line keeps how it was folded, so the files get Hangul's plain line.
++    let mut folds = Vec::with_capacity(para.line_segs.len());
+     for (line, seg) in para.line_segs.iter_mut().enumerate() {
+-        let Some((room, advance)) = grid_line(seg, style, styles, grid, (line == last).then_some(gap)) else { continue };
+-        let start = if line == 0 { start } else { 0 };
+-        fold_grid_line(seg, (room + start, advance + start));
++        let plain = seg.clone();
++        let mut shift = 0;
++        if let Some((room, advance)) = grid_line(seg, style, styles, grid, (line == last).then_some(gap)) {
++            shift = if line == 0 { start } else { 0 };
++            fold_grid_line(seg, (room + shift, advance + shift));
++        }
++        folds.push(crate::model::paragraph::GridFold::new(&plain, seg, shift, grid));
+     }
++    para.grid_folds = folds;
++}
++
++/// [Jueony -zzzzzc] 줄 격자 (한글 문서): the body paragraphs of a section read from a file, whose
++/// lines Hangul 2024 saved without the grid's share (the plain line, 1000 + 600 with baseline
++/// 850, its top on the grid: 12-17/12-18 files saved as HWPX and HWP), take the share into
++/// their lines as the engine's own layout does ([`snap_paragraph_to_grid`]), so the lines read
++/// from a file and the lines laid out again stand, move and page the same way whoever saved the
++/// file; the files get the plain lines back ([`crate::model::paragraph::Paragraph::persisted_line_segs`]).
++/// The first line's record moves up by the room the grid leaves before the paragraph (its
++/// stored top less the engine's flow, at most what [`grid_start_room`] gives). Paragraphs laid
++/// out at load (`relaid`) are snapped as an edit snaps them. Lines that already hold the share
++/// (files Jueony saved before -zzzzzc), paragraphs with tables, pictures, drawings, formulas or
++/// 덧말, and MS 워드 호환 문서 (whose records keep the plain line) are left as they are.
++pub(crate) fn fold_read_paragraphs_onto_grid(
++    paragraphs: &mut [Paragraph],
++    relaid: &std::collections::HashSet<usize>,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) {
++    let grid = styles.line_grid;
++    if grid <= 0 || styles.layout_switches.line_spacing_on_grid {
++        return;
++    }
++    for index in 0..paragraphs.len() {
++        if relaid.contains(&index) {
++            snap_paragraph_to_grid(paragraphs, index, styles, dpi);
++            continue;
++        }
++        fold_read_paragraph(paragraphs, index, styles, dpi);
++    }
++}
++
++fn fold_read_paragraph(paragraphs: &mut [Paragraph], index: usize, styles: &ResolvedStyleSet, dpi: f64) {
++    use crate::model::control::Control;
++    let grid = styles.line_grid;
++    let para = &paragraphs[index];
++    let Some(style) = grid_style(para, styles) else { return };
++    if para.line_segs.is_empty() || !para.grid_folds.is_empty() {
++        return;
++    }
++    if para.line_segs.iter().any(|seg| seg.line_height <= 0) {
++        return;
++    }
++    if para.controls.iter().any(|control| {
++        matches!(control, Control::Table(_) | Control::Shape(_) | Control::Picture(_) | Control::Equation(_) | Control::Ruby(_) | Control::CharOverlap(_))
++    }) {
++        return;
++    }
++    let start_rule = grid_start_room(paragraphs, index, styles, dpi);
++    let gap = paragraph_spacing(para, styles, dpi, true);
++    let last = para.line_segs.len() - 1;
++    // A line that already holds the share (saved by Jueony before -zzzzzc) is as tall as its
++    // plain line with the room above it (and the room before the paragraph on the first line).
++    let folded_already = para.line_segs.iter().enumerate().any(|(line, seg)| {
++        let Some(plain) = crate::renderer::composer::stored_row_metrics_on_grid(para, styles, dpi, std::slice::from_ref(seg), false) else { return false };
++        let probe = LineSeg { line_height: plain.line_height, text_height: plain.line_height, line_spacing: plain.line_spacing, ..Default::default() };
++        let Some((room, _)) = grid_line(&probe, Some(style), styles, grid, (line == last).then_some(gap)) else { return false };
++        let room = room + if line == 0 { start_rule } else { 0 };
++        room > 0 && (seg.line_height - plain.line_height - room).abs() <= 1
++    });
++    if folded_already {
++        return;
++    }
++    // The engine's flow to this paragraph: the end of the one before with the spacing between.
++    let flow = paragraphs[..index]
++        .iter()
++        .rev()
++        .find_map(|prev| prev.line_segs.last().map(|seg| (prev, seg)))
++        .map(|(prev, seg)| {
++            seg.vertical_pos + line_advance_height(seg) + seg.line_spacing + paragraph_spacing(prev, styles, dpi, true)
++        })
++        .unwrap_or(0)
++        + paragraph_spacing(para, styles, dpi, false);
++    let top = para.line_segs[0].vertical_pos;
++    let start = (top - flow).clamp(0, start_rule.max(0));
++    let para = &mut paragraphs[index];
++    let mut folds = Vec::with_capacity(para.line_segs.len());
++    for (line, seg) in para.line_segs.iter_mut().enumerate() {
++        let plain = seg.clone();
++        let shift = if line == 0 { start } else { 0 };
++        if let Some((room, advance)) = grid_line(seg, Some(style), styles, grid, (line == last).then_some(gap)) {
++            fold_grid_line(seg, (room + shift, advance + shift));
++        }
++        seg.vertical_pos -= shift;
++        folds.push(crate::model::paragraph::GridFold::new(&plain, seg, shift, grid));
++    }
++    para.grid_folds = folds;
+ }
+ 
+ /// 줄 격자 (한글 문서) in a story laid out on its own from its top: a header or footer, or one
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -2006,7 +2006,13 @@
+ /// starts and ends at paragraph boundaries stands on the grid from its own top like a whole note
+ /// (Hangul 2024, 12-18: a footnote of 44 one-line paragraphs on 2000 split over three pages
+ /// restarts at 0 on each, the paragraphs with 500 before and 350 after 4000 apart there too);
+-/// the paragraphs outside the fragment get 0. None for a fragment cut inside a paragraph.
++/// the paragraphs outside the fragment get 0.
++///
++/// [Jueony 12-19 -zzzzzc] A fragment cut inside a paragraph stands on the grid too: its first
++/// line at 0 without the spacing before its paragraph, the lines and paragraphs after it where
++/// the whole note puts them, and it ends under its last line (Hangul 2024: a footnote of nine
++/// five-line paragraphs on 2000 split after the first line of the fifth, the next page's lines
++/// at 0, 2000, 4000, 6000 / 10000 … (350 after) / 20000 … / 32000 … (500 before) / 44000 …).
+ fn footnote_grid_story(
+     paragraphs: &[Paragraph],
+     styles: &ResolvedStyleSet,
+@@ -2020,26 +2026,36 @@
+         return None;
+     }
+     let fragment_end = fragment_end.min(line_total);
++    if fragment_start >= fragment_end {
++        return None;
++    }
++    // The paragraphs holding the fragment's first and last line, with their first line's index.
+     let mut first = None;
+     let mut last = None;
+     let mut line = 0usize;
+     for (index, para) in paragraphs.iter().enumerate() {
+-        if line == fragment_start {
+-            first = Some(index);
++        let next = line + para.line_segs.len();
++        if first.is_none() && fragment_start < next {
++            first = Some((index, line));
+         }
+-        line += para.line_segs.len();
+-        if line == fragment_end {
++        if last.is_none() && fragment_end <= next {
+             last = Some(index);
+         }
++        line = next;
+     }
+-    let (first, last) = (first?, last?);
++    let ((first, first_line), last) = (first?, last?);
+     if first > last {
+         return None;
+     }
+-    let (tops, end) = crate::renderer::compat_line_metrics::grid_story_tops(&paragraphs[first..=last], styles, dpi)?;
++    let (tops, lines, end) = crate::renderer::compat_line_metrics::grid_story_layout(&paragraphs[first..=last], styles, dpi)?;
++    let (cut_start, cut_end) = (fragment_start - first_line, fragment_end - first_line);
++    let offset = if cut_start == 0 { 0 } else { lines.get(cut_start)?.0 };
++    let end = if cut_end >= lines.len() { end } else { lines.get(cut_end.checked_sub(1)?)?.1 };
+     let mut all = vec![0; paragraphs.len()];
+-    all[first..=last].copy_from_slice(&tops);
+-    Some((all, end))
++    for (index, top) in tops.iter().enumerate() {
++        all[first + index] = if index == 0 && cut_start > 0 { 0 } else { top - offset };
++    }
++    Some((all, end - offset))
+ }
+ 
+ fn get_footnote_paragraphs<'a>(
+diff --git a/src/renderer/selected_composition_observer127.rs b/src/renderer/selected_composition_observer127.rs
+--- a/src/renderer/selected_composition_observer127.rs
++++ b/src/renderer/selected_composition_observer127.rs
+@@ -466,7 +466,7 @@
+    source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,native_origin_paint_input,completed_native_rows,
+    native_frame_observation:_,reset_flow_observation,range_tags:_,field_ranges:_,orphan_field_ends:_,field_end_full_ids:_,controls,
+    ctrl_data_records:_,char_count_msb:_,raw_header_extra:_,has_para_text:_,tab_extended:_,title_marks:_,markpen_marks:_,
+-   numbering_restart:_,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker}=p;
++   numbering_restart:_,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_}=p;
+   // native_frame_observation is an allocator OUTPUT, not a formatting input.
+   // It is changed by the very pass being observed. It confers no authority here.
+   write!(h,"origin-paint-input:{native_origin_paint_input:?};").ok()?;
+diff --git a/src/renderer/typeset/notes/footnotes/body.rs b/src/renderer/typeset/notes/footnotes/body.rs
+--- a/src/renderer/typeset/notes/footnotes/body.rs
++++ b/src/renderer/typeset/notes/footnotes/body.rs
+@@ -686,6 +686,19 @@
+                 if hwpx_note_overflows_current_page {
+                     st.mark_deferred_hwpx_note_body();
+                 }
++            } else if !marker_placed_here
++                && st.col_count == 1
++                && st.current_items.is_empty()
++                && st.current_footnote_height > 0.0
++                && !st.footnote_fragment_fits_current_page(whole_height, true, false, 0.0)
++            {
++                // [Jueony -zzzzzc] A page so far holding only the rest of an earlier note: a later
++                // note of the same page that does not fit under it goes on to the next page (Hangul
++                // 2024, 12-19: a footnote of nine five-line paragraphs on a 2000 grid fills the
++                // next page to 18 HWPUNIT of its bottom, and the one-line second footnote of the
++                // same line stands at the bottom of the page after it; the page area was squeezed
++                // to the body top before).
++                st.force_new_page();
+             }
+             st.record_current_footnote(FootnoteRef {
+                 number: fn_ctrl.number,
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -409,7 +409,9 @@
+     // HWPX 파서만 채우므로(HWP5·HWP3·HML 출처는 0), x2h 에서만 발동한다. HWPX 재수출
+     // (x2x)은 이 함수를 거치지 않고 `serializer/hwpx` 가 날값을 유지한다 — 거기서 축을
+     // 옮기면 왕복마다 8씩 흘러내린다(#5943 주석).
+-    let serializable_line_segs = para.serializable_line_segs();
++    // [Jueony -zzzzzc] Lines the engine laid on the 줄 격자 go out as Hangul saves them.
++    let persisted_line_segs = para.persisted_line_segs();
++    let serializable_line_segs: &[LineSeg] = &persisted_line_segs;
+     let hwp5_axis_line_segs: Option<Vec<LineSeg>> =
+         (para.hwpx_axis_shift != 0 && !serializable_line_segs.is_empty()).then(|| {
+             serializable_line_segs
+diff --git a/src/serializer/hwpx/current_frame_rows.rs b/src/serializer/hwpx/current_frame_rows.rs
+--- a/src/serializer/hwpx/current_frame_rows.rs
++++ b/src/serializer/hwpx/current_frame_rows.rs
+@@ -38,7 +38,7 @@
+   source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,native_origin_paint_input,completed_native_rows,
+   native_frame_observation,reset_flow_observation:_,range_tags:_,field_ranges:_,orphan_field_ends:_,field_end_full_ids:_,controls,ctrl_data_records:_,
+   char_count_msb:_,raw_header_extra:_,has_para_text:_,tab_extended:_,title_marks:_,markpen_marks:_,numbering_restart:_,
+-  stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker}=p;
++  stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_}=p;
+  if controls.len()>4096||(!captions&&completed_native_rows.is_some())||layout_space_metrics.len()>MAX_ROWS
+   ||source_line_seg_vertical_pos.as_ref().is_some_and(|v|v.len()>MAX_ROWS){return None;}
+  // Caption-only output binds existing body row owners as immutable inputs.
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -927,7 +927,9 @@
+         .get(&(para as *const Paragraph as usize)).cloned()).flatten()
+         .or_else(||ctx.current_caption_rows157.get(&(para as *const Paragraph as usize)).cloned());
+     let fresh_projection=projected.is_some();
+-    let serializable_line_segs = projected.as_deref().unwrap_or_else(||para.serializable_line_segs());
++    // [Jueony -zzzzzc] Lines the engine laid on the 줄 격자 go out as Hangul saves them.
++    let persisted_line_segs = para.persisted_line_segs();
++    let serializable_line_segs: &[LineSeg] = projected.as_deref().unwrap_or(&persisted_line_segs);
+     let rebased_line_segs: Option<Vec<LineSeg>> = ((!hwp5_only_slot_positions.is_empty()
+         || ctx.line_segs_on_paragraph_axis)
+         && !serializable_line_segs.is_empty())

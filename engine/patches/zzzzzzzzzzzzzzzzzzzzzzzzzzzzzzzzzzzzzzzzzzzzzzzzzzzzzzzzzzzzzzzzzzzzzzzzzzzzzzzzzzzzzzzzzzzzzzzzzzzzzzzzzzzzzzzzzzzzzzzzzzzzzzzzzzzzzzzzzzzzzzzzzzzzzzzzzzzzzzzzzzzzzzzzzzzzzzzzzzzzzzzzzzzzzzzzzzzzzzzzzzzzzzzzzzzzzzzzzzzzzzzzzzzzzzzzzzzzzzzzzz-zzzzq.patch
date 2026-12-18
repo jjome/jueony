@@ -214,7 +214,7 @@ diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/
 diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
 --- a/src/document_core/commands/text_editing.rs
 +++ b/src/document_core/commands/text_editing.rs
-@@ -6557,6 +6557,62 @@ impl DocumentCore {
+@@ -6566,6 +6566,62 @@ impl DocumentCore {
          )))
      }
  
@@ -293,7 +293,7 @@ diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/querie
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -7532,7 +7532,8 @@ impl LayoutEngine {
+@@ -7587,7 +7587,8 @@ impl LayoutEngine {
          let para = match note.source {
              FootnoteSource::Body { para_index, .. }
              | FootnoteSource::TableCell { para_index, .. }

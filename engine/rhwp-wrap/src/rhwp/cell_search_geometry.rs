@@ -101,8 +101,9 @@ impl EngineDocument {
     }
 
     pub(crate) fn nested_cell_search_fragments(&self, range: &NestedCellRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
-        let (text, path) = nested_cell::resolve(&self.core, &range.address)?;
-        self.search_fragments(range.address.anchor, &path, text, &range.bytes)
+        // A paragraph with 글자 겹치기 or 각주/미주 marks is read too: a block there is drawn (12-18).
+        let (paragraph, path) = nested_cell::resolve_with(&self.core, &range.address, true)?;
+        self.search_fragments(range.address.anchor, &path, &paragraph.text, &range.bytes)
     }
 
     fn search_fragments(

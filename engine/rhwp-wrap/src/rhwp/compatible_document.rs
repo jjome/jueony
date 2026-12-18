@@ -1484,6 +1484,86 @@ mod layout_tests {
         assert_eq!(word, [8504, 8504, 2000, 8504, 8504, 8504, 8504, 8504]);
     }
 
+    /// The top (HWPUNIT from the page top) of the first drawn line of body paragraph `para` on
+    /// page `page`.
+    fn first_line_top(document: &Document, page: u32, para: usize) -> Option<i64> {
+        use ::rhwp::renderer::render_tree::RenderNodeType;
+        let tree = document.inner.core.build_page_render_tree(page).unwrap();
+        let mut tops = Vec::new();
+        let mut stack = vec![&tree.root];
+        while let Some(node) = stack.pop() {
+            match &node.node_type {
+                RenderNodeType::TextLine(line) if line.para_index == Some(para) => tops.push((node.bbox.y * 75.0).round() as i64),
+                RenderNodeType::Table(_) => continue,
+                _ => {}
+            }
+            stack.extend(node.children.iter());
+        }
+        tops.into_iter().min()
+    }
+
+    #[test]
+    fn an_object_pushes_the_lines_of_its_own_paragraph_as_in_hangul() {
+        // 12-18: pages 1..7 of the overlap fixtures (Hangul 2024 saved one HWPX as a 한글 문서 and
+        // an MS 워드 호환 문서; the HWP of the MS Word set less `applyPrevspacingBeneathObject`
+        // saved again) hold a 10000 자리 차지 rectangle in an empty paragraph, in a paragraph with
+        // spacing before 2000 and text, in a paragraph with text, 3000 below an empty paragraph,
+        // and in a paragraph with spacing after 2000, each followed by paragraphs with spacing
+        // before 2000. Laid out again, the lines stand where Hangul saved them: a line running
+        // into its own paragraph's object goes right below it (in MS Word after the spacing
+        // before), and the next paragraph under an object takes its spacing into the object.
+        // Not followed yet: an empty paragraph holding only the object (pages 1 and 6) keeps no
+        // line of its own under or above the object.
+        let cases: [(&[u8], &[(u32, usize, i64)]); 3] = [
+            (OVERLAP_HANGUL, &[(2, 6, 11600), (2, 7, 13200), (3, 9, 11600), (3, 10, 15200), (7, 25, 11600), (7, 26, 17200)]),
+            (OVERLAP_WORD, &[(2, 6, 14708), (2, 7, 17416), (3, 9, 12708), (3, 10, 17416), (7, 25, 12708), (7, 26, 19416)]),
+            (OVERLAP_WORD_NO_PREV_SPACING, &[(2, 6, 12708), (2, 7, 15416), (3, 9, 12708), (3, 10, 17416), (7, 25, 12708), (7, 26, 19416)]),
+        ];
+        for (index, (bytes, expected)) in cases.iter().enumerate() {
+            let mut document = open_document(bytes).unwrap();
+            document.inner.core.relayout_for_compatible_document();
+            for &(page, para, vpos) in expected.iter() {
+                let top = first_line_top(&document, page, para);
+                assert!(top.is_some_and(|top| (top - 9920 - vpos).abs() <= 2), "case {index} page {page} paragraph {para}: {top:?} against {}", 9920 + vpos);
+            }
+        }
+    }
+
+    const OVERLAP_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-hangul.hwpx");
+    const OVERLAP_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-word.hwpx");
+    const OVERLAP_WORD_NO_PREV_SPACING: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-word-no-prev-spacing.hwp");
+
+    #[test]
+    fn typing_in_a_paragraph_keeps_its_lines_below_its_own_object() {
+        // The same pages: typing into the anchor paragraph with spacing before 2000 (6) and the
+        // one without (9) joins them to the flow again; their saved lines stand below their
+        // rectangles where Hangul 2024 saved them, and the next paragraph follows.
+        for (bytes, expected) in [
+            (OVERLAP_HANGUL, [11600, 13200, 11600, 15200]),
+            (OVERLAP_WORD, [14708, 17416, 12708, 17416]),
+            (OVERLAP_WORD_NO_PREV_SPACING, [12708, 15416, 12708, 17416]),
+        ] {
+            let mut document = open_document(bytes).unwrap();
+            document.inner.core.insert_text_native(0, 6, 0, "가").unwrap();
+            document.inner.core.insert_text_native(0, 9, 0, "가").unwrap();
+            let paragraphs = &document.inner.core.document().sections[0].paragraphs;
+            let ours: Vec<i32> = [6, 7, 9, 10].iter().map(|&index| paragraphs[index].line_segs[0].vertical_pos).collect();
+            assert_eq!(ours, expected);
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_table_s_own_paragraph_stands_below_the_table() {
+        // 12-18: a 2×2 table of 10000 (outer margins 283) anchored in a text paragraph at the end
+        // of a full page moves to the next page (H2: 개체와 조판 부호를 같은 쪽에, and the MS Word set
+        // less `doNotHoldAnchorOfTable`); Hangul 2024 puts the anchor line at 10566 under it and
+        // the next paragraph 1600 later. Laid out again, the engine does the same.
+        let mut document = open_document(OVERLAP_HANGUL).unwrap();
+        document.inner.core.relayout_for_compatible_document();
+        assert_eq!(first_line_top(&document, 19, 118), Some(9920 + 10566));
+        assert_eq!(first_line_top(&document, 19, 119), Some(9920 + 12166));
+    }
+
     #[test]
     fn a_paragraph_off_the_grid_gaining_a_line_moves_the_next_one_at_once() {
         // 12-18: paragraph 7 of the spacing fixtures is off the grid and paragraph 8 on it (500

@@ -5889,6 +5889,30 @@ mod tests {
         }
     }
 
+    /// 어울림 like Hangul 2024 (12-19): on page 2 of Hangul's file an 8504 square rectangle stands
+    /// at the column's left from the top of its anchor paragraph. Every line beside it — the
+    /// anchor's and the next paragraphs', all saved as narrowed alike — is drawn right of it (they
+    /// were drawn over it from the column's left), also after typing into the paragraph after it.
+    #[test]
+    fn lines_beside_an_object_are_drawn_beside_it_like_hangul() {
+        let mut editor = crate::open();
+        let file = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-text-wrap-hangul.hwpx")).unwrap();
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: file, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 2 }, bytes: 0..0 }, replacement: "가",
+        }).unwrap();
+        for version in [file, typed] {
+            let page = &editor.page_layout(version, 1..2).unwrap().pages[0];
+            let runs: Vec<_> = page.text.iter().filter(|run| !run.text.trim().is_empty()).collect();
+            let left = runs.iter().map(|run| run.bounds.x * 75.0).fold(f64::MAX, f64::min);
+            let top = runs.iter().map(|run| run.bounds.y * 75.0).fold(f64::MAX, f64::min);
+            let beside: Vec<_> = runs.iter().filter(|run| run.bounds.y * 75.0 < top + 8504.0 - 10.0).collect();
+            assert!(beside.len() >= 6, "{:?}", runs.iter().map(|run| &run.text).collect::<Vec<_>>());
+            for run in beside {
+                assert!(run.bounds.x * 75.0 >= left + 8504.0 - 40.0, "{:?} at {} (column {left})", run.text, run.bounds.x * 75.0);
+            }
+        }
+    }
+
     /// 평행 단 like Hangul 2024 (12-16): Ctrl+Shift+Enter after line 3 starts line 4 at the top of
     /// the same row in the second column; after line 8 in the last column it starts a new row
     /// 1134 HWPUNIT under the lowest line of the row (line 8). The kind survives saving.

@@ -1,0 +1,586 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2095,6 +2095,7 @@ impl DocumentCore {
+         let styles = self.resolve_render_styles_for_section(sec_idx);
+         let dpi = self.dpi;
+         let mut wrap_width = self.body_wrap_width(sec_idx);
++        let first_wrap_width = wrap_width;
+         let Some(section) = self.document.sections.get_mut(sec_idx) else {
+             return;
+         };
+@@ -2129,6 +2130,9 @@ impl DocumentCore {
+             para.line_segs.clear();
+             reflow_line_segs(para, paragraph_box, &styles, dpi);
+         }
++        // [Jueony] 어울림 objects narrow the lines beside them (Hangul 2024, 12-19).
++        let body_left = PageLayoutInfo::from_page_def(&page_def, &Self::find_initial_column_def(&section.paragraphs), dpi).body_area.x;
++        crate::renderer::composer::wrap_paragraphs_around_square_floats(&mut section.paragraphs, &|_| true, first_wrap_width, body_left, &styles, dpi);
+         // [Jueony] 줄 격자: the lines stand on the section's line grid (Hangul 2024, 12-17).
+         for index in 0..section.paragraphs.len() {
+             crate::renderer::compat_line_metrics::snap_paragraph_to_grid(&mut section.paragraphs, index, &styles, dpi);
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1872,6 +1872,15 @@ impl DocumentCore {
+             &default_tab_styles,
+             self.dpi,
+         );
++        // [Jueony] 어울림 objects narrow its lines beside them (Hangul 2024, 12-19).
++        crate::renderer::composer::wrap_paragraphs_around_square_floats(
++            &mut self.document.sections[section_idx].paragraphs,
++            &|index| index == para_idx,
++            col_area.width,
++            layout.body_area.x,
++            &default_tab_styles,
++            self.dpi,
++        );
+         // [Jueony] 줄 격자 and 호환 문서 (MS 워드): the paragraph laid out again stands on the
+         // section's line grid and keeps the room of its bordered block, as laying the whole
+         // section out again gives them (12-17).
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -196,6 +196,10 @@ pub struct LayoutSwitches {
+     /// (Hangul 2024, 12-18: spacing 2000 under a 10000 rectangle, lines at 14708 and 17708 in MS
+     /// Word, 12708 and 15708 in the MS Word set less this switch).
+     pub prev_spacing_beneath_object: bool,
++    /// [Jueony] `applyMinColumnWidthTo1mm` (word 1 bit 16; MS Word): a piece of a line beside an
++    /// 어울림 object takes text from 1 mm, not from 1440 (Hangul 2024, 12-19: gaps of 300 hold a
++    /// character in MS Word, a 한글 문서 needs 1440; the switch alone was not measured).
++    pub narrow_wrap_pieces: bool,
+     /// [Jueony] Not a file switch: the section has a 글자 격자 and the document lays characters in
+     /// whole cells (no `char_spacing_on_grid`), so a line may break after any character (set by
+     /// `ResolvedStyleSet::for_section`).
+@@ -241,6 +245,7 @@ impl CompatibleDocument {
+             char_spacing_on_grid: self.layout[2] & (1 << 1) != 0,
+             overlap_needs_both: self.layout[3] & (1 << 3) != 0,
+             prev_spacing_beneath_object: self.layout[1] & (1 << 6) != 0,
++            narrow_wrap_pieces: self.layout[1] & (1 << 16) != 0,
+             char_cells: false,
+         }
+     }
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -4657,6 +4657,8 @@ fn convert_pua_enclosed_numbers(composed: &mut ComposedParagraph) {
+ }
+ 
+ mod line_breaking;
++mod square_wrap;
++pub(crate) use square_wrap::{square_float_columns, wrap_paragraphs_around_square_floats};
+ /// 금칙 문자 사용자 설정 for the layout that follows.
+ pub use line_breaking::set_custom_line_break_forbidden;
+ pub(crate) use line_breaking::{
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3783,6 +3783,8 @@ fn layout_paragraph_in_frame_impl(
+     if !supports_picture_band_frame_controls(para)
+         && !supports_cached_body_frame_controls(para)
+         && !(para.line_segs.is_empty() && supports_tac_table_band_frame_controls(para))
++        // [Jueony] Beside 어울림 objects the paragraph's own floating objects take no width.
++        && !(super::square_wrap::square_wrap_fill() && super::square_wrap::supports_square_wrap_frame_controls(para))
+     {
+         return None;
+     }
+@@ -4556,6 +4558,15 @@ fn stored_rows_require_external_geometry(
+         }
+     }
+ 
++    // [Jueony] Rows whose pieces start at the right edge or end at the left edge of a 어울림
++    // object placed from its paragraph were narrowed by it (Hangul 2024, 12-19).
++    if float_carve_evidence
++        .iter()
++        .any(|evidence| evidence.edges_bound_rows(line_segs, frame.horizontal.end))
++    {
++        return true;
++    }
++
+     // Empty carrier rows can hold a narrowed origin supplied by a surrounding
+     // legacy/wrap owner even when every physical row is one complete slot.
+     // With no text and no control, this paragraph provides no local geometry
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -2946,9 +2946,38 @@ pub(crate) fn place_inline_box(
+ pub(crate) struct FloatCarveEvidence {
+     pub(crate) width: i32,
+     pub(crate) vertical: Range<i32>,
++    /// [Jueony] A 어울림 object placed from its paragraph, across from the column: its alignment
++    /// and offset (its box `width` wide, with its outer margins). `vertical` is then its band on
++    /// the anchor's saved lines (empty when they are Jueony's own).
++    pub(crate) across: Option<(u8, i32)>,
+ }
+ 
+ impl FloatCarveEvidence {
++    /// [Jueony] Whether the rows hold a piece that starts at the right edge of this object or ends
++    /// at its left edge (column ending at `column_end`), on its band — or anywhere when the rows
++    /// are Jueony's own, laid out beside it (Hangul 2024, 12-19).
++    pub(crate) fn edges_bound_rows(&self, rows: &[crate::model::paragraph::LineSeg], column_end: i32) -> bool {
++        let Some((align, offset)) = self.across else {
++            return false;
++        };
++        // 0 left, 1 centre, 2 right (`HorzAlign` has no `Eq`).
++        let start = match align {
++            0 => offset,
++            1 => (column_end - self.width).max(0) / 2 + offset,
++            _ => column_end - self.width - offset,
++        };
++        let end = start + self.width;
++        rows.iter().any(|segment| {
++            let own = segment.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0;
++            let top = segment.vertical_pos;
++            let on_band = top < self.vertical.end && self.vertical.start < top.saturating_add(segment.line_height.max(1));
++            segment.segment_width > 0
++                && ((segment.column_start - end).abs() <= 2
++                    || (segment.column_start + segment.segment_width - start).abs() <= 2)
++                && (own || on_band)
++        })
++    }
++
+     /// A stored row may use this evidence only when its missing width matches
+     /// and at least one of the paragraph's stored vertical bands intersects the
+     /// float. A same-width object elsewhere is not an exclusion provenance.
+@@ -3192,6 +3221,46 @@ pub(crate) fn paper_or_page_float_carve_evidence(
+             {
+                 continue;
+             }
++            // [Jueony] A 어울림 object placed from the top of its paragraph, across from the column
++            // or the paragraph: its box with outer margins stands from its offset (Hangul 2024,
++            // 12-19), its band from the paragraph's first saved line.
++            if matches!(common.vert_rel_to, VertRelTo::Para)
++                && matches!(common.vert_align, VertAlign::Top)
++                && matches!(common.horz_rel_to, HorzRelTo::Column | HorzRelTo::Para)
++                && common.text_wrap == TextWrap::Square
++            {
++                let (width, height, margin_x, margin_y) = match control {
++                    Control::Picture(picture) => {
++                        let (w, h) = picture_flow_frame_size_hu(picture);
++                        (w, h, i32::from(common.margin.left) + i32::from(common.margin.right), i32::from(common.margin.top) + i32::from(common.margin.bottom))
++                    }
++                    Control::Table(table) => (
++                        signed_hwpunit(common.width),
++                        signed_hwpunit(common.height),
++                        i32::from(table.outer_margin_left) + i32::from(table.outer_margin_right),
++                        i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom),
++                    ),
++                    _ => (
++                        signed_hwpunit(common.width),
++                        signed_hwpunit(common.height),
++                        i32::from(common.margin.left) + i32::from(common.margin.right),
++                        i32::from(common.margin.top) + i32::from(common.margin.bottom),
++                    ),
++                };
++                let (width, height) = (width + margin_x.max(0), height + margin_y.max(0));
++                let vertical = match para.line_segs.first() {
++                    Some(first) if first.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0 => {
++                        let top = first.vertical_pos + signed_hwpunit(common.vertical_offset);
++                        top..top.saturating_add(height)
++                    }
++                    _ => 0..0,
++                };
++                let candidate = FloatCarveEvidence { width, vertical, across: Some((match common.horz_align { HorzAlign::Left | HorzAlign::Inside => 0, HorzAlign::Center => 1, HorzAlign::Right | HorzAlign::Outside => 2 }, signed_hwpunit(common.horizontal_offset))) };
++                if width > 0 && height > 0 && !evidence.contains(&candidate) {
++                    evidence.push(candidate);
++                }
++                continue;
++            }
+             if !matches!(common.vert_rel_to, VertRelTo::Paper | VertRelTo::Page)
+                 || !matches!(common.vert_align, VertAlign::Top | VertAlign::Inside)
+             {
+@@ -3205,7 +3274,7 @@ pub(crate) fn paper_or_page_float_carve_evidence(
+                 .saturating_add(i32::from(common.margin.bottom));
+             let top = signed_hwpunit(common.vertical_offset);
+             let vertical = top..top.saturating_add(height);
+-            let candidate = FloatCarveEvidence { width, vertical };
++            let candidate = FloatCarveEvidence { width, vertical, across: None };
+             if width > 0 && height > 0 && !evidence.contains(&candidate) {
+                 evidence.push(candidate);
+             }
+diff --git a/src/renderer/height_measurer.rs b/src/renderer/height_measurer.rs
+--- a/src/renderer/height_measurer.rs
++++ b/src/renderer/height_measurer.rs
+@@ -1615,8 +1615,15 @@ pub(crate) fn stored_seg_is_row_fragment(para: &Paragraph, idx: usize) -> bool {
+         return false;
+     }
+     let (cur, prev) = (&segs[idx], &segs[idx - 1]);
+-    cur.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
+-        && prev.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++    // [Jueony] Pieces Jueony laid out beside an 어울림 object (both its own, the later one not
++    // the first piece of a row nor the earlier one its last) are one row too.
++    let own = |seg: &LineSeg| seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0;
++    let saved = !own(cur) && !own(prev);
++    let own_pieces = own(cur)
++        && own(prev)
++        && cur.tag & LineSeg::TAG_FIRST_SEGMENT == 0
++        && prev.tag & LineSeg::TAG_LAST_SEGMENT == 0;
++    (saved || own_pieces)
+         && cur.vertical_pos == prev.vertical_pos
+         && cur.column_start != prev.column_start
+ }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4216,6 +4216,10 @@ pub struct LayoutEngine {
+     /// [#6175] 현재 구역의 용지/쪽 기준 어울림 개체 흐름 증거 — 본문 저장 행 admission의
+     /// 외부 증거. 조판(TypesetEngine)과 같은 값을 써야 측정·페인트가 갈리지 않는다.
+     body_float_carve_evidence: std::cell::RefCell<Vec<super::float_placement::FloatCarveEvidence>>,
++    /// [Jueony] The ranges across (column coordinates, HWPUNIT) of the 어울림 objects of the
++    /// section: saved line pieces starting or ending at one of their edges stand where they are
++    /// saved (Hangul 2024, 12-19).
++    pub(crate) square_float_columns: std::cell::RefCell<Vec<std::ops::Range<i32>>>,
+     /// 총 쪽수 (머리말/꼬리말 필드 치환용)
+     total_pages: std::cell::Cell<u32>,
+     /// 현재 페이지 번호 (바탕쪽 글상자 쪽번호 치환용)
+@@ -4492,6 +4496,7 @@ impl LayoutEngine {
+             hidden_header_footer: std::cell::RefCell::new(std::collections::HashSet::new()),
+             cell_has_square_float: std::cell::Cell::new(false),
+             body_float_carve_evidence: std::cell::RefCell::new(Vec::new()),
++            square_float_columns: std::cell::RefCell::new(Vec::new()),
+             total_pages: std::cell::Cell::new(0),
+             current_page_number: std::cell::Cell::new(0),
+             current_page_is_section_first: std::cell::Cell::new(true),
+@@ -5347,6 +5352,10 @@ impl LayoutEngine {
+         // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
+         *self.body_float_carve_evidence.borrow_mut() =
+             super::float_placement::paper_or_page_float_carve_evidence(paragraphs);
++        *self.square_float_columns.borrow_mut() = match layout.column_areas.first() {
++            Some(column) => super::composer::square_float_columns(paragraphs, column.width, layout.body_area.x, styles, self.dpi),
++            None => Vec::new(),
++        };
+         let mut tree = PageRenderTree::new(
+             page_content.page_index,
+             layout.page_width,
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -6137,9 +6137,19 @@ impl LayoutEngine {
+                         })
+                 })
+                 .unwrap_or(false);
++            // [Jueony] A saved piece of a line beside an 어울림 object — it starts at the right
++            // edge of one or ends at its left edge — stands where it was saved, in the anchor's
++            // paragraph or any after it (Hangul 2024, 12-19).
++            let square_float_edge_line = cell_ctx.is_none()
++                && comp_line.segment_width > 0
++                && self.square_float_columns.borrow().iter().any(|columns| {
++                    (comp_line.column_start - columns.end).abs() <= 2
++                        || (comp_line.column_start + comp_line.segment_width - columns.start).abs() <= 2
++                });
+             let uses_stored_segment_geometry = physical_frame_rows
+-                || (stored_geometry_source
++                || ((stored_geometry_source || square_float_edge_line)
+                     && (has_picture_shape_square_wrap
++                        || square_float_edge_line
+                         || (line_has_inline_tac_table && !inline_tac_segment_is_paragraph_width)
+                         || precomputed_body_wrap_line
+                         || empty_stored_wrap_line
+@@ -6371,7 +6381,10 @@ impl LayoutEngine {
+                         }
+                     }
+                 };
+-                let mr = anchor.anchor_image_margin_right;
++                // [Jueony] Hangul 2024 saves the piece beside a picture from the edge of its
++                // outer margin and draws the text there (12-19: a picture at 0 with margins 1000
++                // keeps 10504 and draws its text at 10504); only HWP3 files add the margin.
++                let mr = if self.profile.get().hwp3_layout() { anchor.anchor_image_margin_right } else { 0 };
+                 let cs_px = crate::renderer::hwpunit_to_px(cs + mr, self.dpi);
+                 if synthetic_zone {
+                     // 합성 배제 존: 한글의 문단 왼 여백은 **열 기준** 들여쓰기라,
+@@ -7500,7 +7513,9 @@ impl LayoutEngine {
+             // TAC 수식/개체가 있으면 실제 콘텐츠 줄이므로 높이를 보존한다.
+             // The preceding visible fragment deferred its advance to this row's
+             // last fragment. An empty right-hand fragment must still pay it.
+-            let completes_visible_stored_row = cell_ctx.is_some()
++            // [Jueony] Body rows beside an 어울림 object too (Hangul 2024, 12-19: an anchor line
++            // whose right piece stayed empty kept the next paragraph on it).
++            let completes_visible_stored_row = (cell_ctx.is_some() || has_picture_shape_square_wrap)
+                 && para.is_some_and(|p| {
+                     crate::renderer::height_measurer::stored_seg_is_row_fragment(p, line_idx)
+                         && (0..line_idx)
+diff --git a/src/renderer/composer/square_wrap.rs b/src/renderer/composer/square_wrap.rs
+new file mode 100644
+--- /dev/null
++++ b/src/renderer/composer/square_wrap.rs
+@@ -0,0 +1,280 @@
++//! [Jueony] 어울림 (Square) objects narrow the lines Jueony lays out again beside them.
++//!
++//! Hangul 2024 (12-19, a 한글 문서 and an MS 워드 호환 문서 laid out by Hangul from files with no
++//! saved lines) breaks every line whose box (its height, not its spacing) runs into the box of an
++//! 어울림 object — the object with its outer margins, standing from its offset — into the pieces
++//! left and right of it, in the anchor paragraph and the paragraphs after it alike: both pieces
++//! for 양쪽 (each its own line record at the same vertical position, the left one first), the
++//! wider one for 큰 쪽, one side for 왼쪽·오른쪽. A piece narrower than 1440 (한글 문서) or 1 mm
++//! (MS 워드 호환 문서, which still puts one character into a 300 piece) takes no text. Lines
++//! below the object get the full width back.
++
++use crate::model::control::Control;
++use crate::model::paragraph::{ColumnBreakType, LineSeg, Paragraph};
++use crate::model::shape::{CommonObjAttr, HorzAlign, HorzRelTo, TextFlow, TextWrap, VertAlign, VertRelTo};
++use crate::renderer::float_placement::signed_hwpunit;
++use crate::renderer::layout_frame::{FrameExclusion, FrameExclusionPolicy, ParagraphBox};
++use crate::renderer::px_to_hwpunit;
++use crate::renderer::style_resolver::ResolvedStyleSet;
++
++/// The smallest piece beside an object that takes text in an MS 워드 호환 문서: 1 mm (Hangul
++/// 2024, 12-19: a gap of 300 takes a character, one of 100 none).
++const WORD_MINIMUM_PIECE_HU: i32 = 283;
++
++std::thread_local! {
++    /// Set while a paragraph is laid out beside 어울림 objects: the frame then takes paragraphs
++    /// holding floating objects of their own (they take no width of the line).
++    static SQUARE_WRAP_FILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// Whether the frame filler is laying a paragraph out beside 어울림 objects.
++pub(crate) fn square_wrap_fill() -> bool {
++    SQUARE_WRAP_FILL.with(|flag| flag.get())
++}
++
++/// The controls a paragraph laid out beside 어울림 objects may hold: floating objects take no
++/// width of its lines, objects placed like characters and markers take what they always take.
++pub(crate) fn supports_square_wrap_frame_controls(para: &Paragraph) -> bool {
++    para.controls.iter().all(|control| match control {
++        Control::Shape(shape) => !shape.common().treat_as_char,
++        Control::Picture(_) | Control::Equation(_) => true,
++        Control::Table(table) => !table.common.treat_as_char,
++        other => super::line_breaking::control_is_width_neutral_marker(other),
++    })
++}
++
++/// The 어울림 object of a control with its box, when the control is one placed from its
++/// paragraph's top: (common attributes, width and height with outer margins, margins left and
++/// top).
++fn square_float(control: &Control) -> Option<(&CommonObjAttr, i32, i32)> {
++    let (common, size, margin) = match control {
++        Control::Shape(shape) => (shape.common(), None, None),
++        Control::Picture(picture) => (&picture.common, Some(crate::renderer::layout::picture_flow_frame_size_hu(picture)), None),
++        Control::Equation(equation) => (&equation.common, None, None),
++        Control::Table(table) => (
++            &table.common,
++            None,
++            Some((
++                i32::from(table.outer_margin_left) + i32::from(table.outer_margin_right),
++                i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom),
++            )),
++        ),
++        _ => return None,
++    };
++    if common.treat_as_char || common.text_wrap != TextWrap::Square {
++        return None;
++    }
++    let (width, height) = size.unwrap_or((signed_hwpunit(common.width), signed_hwpunit(common.height)));
++    let (margin_x, margin_y) = margin.unwrap_or((
++        i32::from(common.margin.left) + i32::from(common.margin.right),
++        i32::from(common.margin.top) + i32::from(common.margin.bottom),
++    ));
++    (width > 0 && height > 0).then_some((common, width + margin_x.max(0), height + margin_y.max(0)))
++}
++
++/// The box an 어울림 object keeps free of text, in column coordinates across and from the top of
++/// its anchor paragraph (`top`) down. Hangul stands the box with its outer margins at the offset.
++fn exclusion_of(
++    common: &CommonObjAttr,
++    width: i32,
++    height: i32,
++    column: &std::ops::Range<i32>,
++    paragraph_left: i32,
++    body_left: i32,
++    top: i32,
++) -> Option<FrameExclusion> {
++    let reference = match common.horz_rel_to {
++        HorzRelTo::Column => column.clone(),
++        HorzRelTo::Para => paragraph_left..column.end,
++        HorzRelTo::Paper | HorzRelTo::Page => (-body_left)..column.end.saturating_sub(body_left),
++    };
++    let offset = signed_hwpunit(common.horizontal_offset);
++    let left = match common.horz_align {
++        HorzAlign::Left | HorzAlign::Inside => reference.start + offset,
++        HorzAlign::Center => reference.start + (reference.end - reference.start - width).max(0) / 2 + offset,
++        HorzAlign::Right | HorzAlign::Outside => reference.end - width - offset,
++    };
++    let policy = match common.text_flow {
++        TextFlow::BothSides => FrameExclusionPolicy::BothSides,
++        TextFlow::LeftOnly => FrameExclusionPolicy::LeftSide,
++        TextFlow::RightOnly => FrameExclusionPolicy::RightSide,
++        TextFlow::LargestOnly => FrameExclusionPolicy::LargestSide,
++    };
++    let vertical_top = top + signed_hwpunit(common.vertical_offset);
++    Some(FrameExclusion {
++        horizontal: left..left + width,
++        vertical: vertical_top..vertical_top + height,
++        policy,
++    })
++}
++
++/// The 어울림 objects of paragraph `para` whose top stands at `top`: only those placed from the
++/// top of their paragraph unless `any_place`.
++fn exclusions_in(para: &Paragraph, top: i32, column_width_px: f64, body_left: i32, styles: &ResolvedStyleSet, dpi: f64, any_place: bool) -> Vec<FrameExclusion> {
++    let column = 0..px_to_hwpunit(column_width_px, dpi);
++    let paragraph_left = styles
++        .para_styles
++        .get(para.para_shape_id as usize)
++        .map(|style| px_to_hwpunit(style.margin_left, dpi))
++        .unwrap_or(0);
++    para.controls
++        .iter()
++        .filter_map(square_float)
++        .filter(|(common, _, _)| any_place || (common.vert_rel_to == VertRelTo::Para && common.vert_align == VertAlign::Top))
++        .filter_map(|(common, width, height)| exclusion_of(common, width, height, &column, paragraph_left, body_left, top))
++        .collect()
++}
++
++fn exclusions_of(para: &Paragraph, top: i32, column_width_px: f64, body_left: i32, styles: &ResolvedStyleSet, dpi: f64) -> Vec<FrameExclusion> {
++    exclusions_in(para, top, column_width_px, body_left, styles, dpi, false)
++}
++
++/// The ranges across (column coordinates, HWPUNIT) of every 어울림 object of the paragraphs: a
++/// saved line piece that ends at the left edge of one or starts at its right edge was narrowed
++/// by it.
++pub(crate) fn square_float_columns(
++    paragraphs: &[Paragraph],
++    column_width_px: f64,
++    body_left_px: f64,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) -> Vec<std::ops::Range<i32>> {
++    let body_left = px_to_hwpunit(body_left_px, dpi);
++    let mut columns: Vec<std::ops::Range<i32>> = Vec::new();
++    for para in paragraphs {
++        for exclusion in exclusions_in(para, 0, column_width_px, body_left, styles, dpi, true) {
++            if !columns.contains(&exclusion.horizontal) {
++                columns.push(exclusion.horizontal);
++            }
++        }
++    }
++    columns
++}
++
++/// Whether a paragraph moves the flow by more than its lines (objects pushing text, tables): the
++/// band stops before it.
++fn holds_flow_objects(para: &Paragraph) -> bool {
++    para.controls.iter().any(|control| match control {
++        Control::Table(table) => table.common.treat_as_char || table.common.text_wrap == TextWrap::TopAndBottom,
++        Control::Shape(shape) => !shape.common().treat_as_char && shape.common().text_wrap == TextWrap::TopAndBottom,
++        Control::Picture(picture) => !picture.common.treat_as_char && picture.common.text_wrap == TextWrap::TopAndBottom,
++        Control::Equation(equation) => !equation.common.treat_as_char && equation.common.text_wrap == TextWrap::TopAndBottom,
++        _ => false,
++    })
++}
++
++/// The height a paragraph's lines take in the flow (from its first line's top to below its last
++/// line's spacing).
++fn lines_height(para: &Paragraph) -> i32 {
++    let (Some(first), Some(last)) = (para.line_segs.first(), para.line_segs.last()) else {
++        return 0;
++    };
++    let bottom = para
++        .line_segs
++        .iter()
++        .filter(|seg| seg.vertical_pos == last.vertical_pos)
++        .map(|seg| seg.line_height + seg.line_spacing)
++        .max()
++        .unwrap_or(0);
++    last.vertical_pos - first.vertical_pos + bottom
++}
++
++/// Whether a paragraph's lines already are the pieces of a wrap (several records on one row or
++/// one narrower than the column): such saved lines keep their own geometry.
++fn lines_are_full_width(lines: &[LineSeg], box_width: i32) -> bool {
++    lines.iter().all(|seg| seg.segment_width >= box_width)
++        && lines.windows(2).all(|pair| pair[0].vertical_pos != pair[1].vertical_pos)
++}
++
++/// Lay the paragraphs for which `relaid` holds out again beside the 어울림 objects anchored in
++/// them or in the paragraphs before them, as Hangul 2024 does (module comment). Paragraphs are
++/// walked from each anchor down while its objects reach: their tops follow from the lines of the
++/// paragraphs before them and the paragraph spacing; a paragraph that moves the flow otherwise
++/// (a column or page break, a table or a 자리 차지 object) ends the walk. Each paragraph laid out
++/// again keeps the vertical position of its first line; its later lines follow its rows. Returns
++/// the paragraphs whose lines changed.
++pub(crate) fn wrap_paragraphs_around_square_floats(
++    paragraphs: &mut [Paragraph],
++    relaid: &dyn Fn(usize) -> bool,
++    column_width_px: f64,
++    body_left_px: f64,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) -> Vec<usize> {
++    let body_left = px_to_hwpunit(body_left_px, dpi);
++    let minimum = if styles.layout_switches.narrow_wrap_pieces { WORD_MINIMUM_PIECE_HU } else { 1_440 };
++    let mut changed = Vec::new();
++    let mut anchor = 0;
++    while anchor < paragraphs.len() {
++        if exclusions_of(&paragraphs[anchor], 0, column_width_px, body_left, styles, dpi).is_empty() {
++            anchor += 1;
++            continue;
++        }
++        let mut exclusions: Vec<FrameExclusion> = Vec::new();
++        let mut y = 0;
++        let mut index = anchor;
++        while index < paragraphs.len() {
++            let para = &paragraphs[index];
++            if index > anchor && (para.column_type != ColumnBreakType::None || holds_flow_objects(para)) {
++                break;
++            }
++            let style = styles.para_styles.get(para.para_shape_id as usize);
++            if index > anchor && style.is_some_and(|style| style.page_break_before) {
++                break;
++            }
++            exclusions.extend(exclusions_of(para, y, column_width_px, body_left, styles, dpi));
++            let bottom = exclusions.iter().map(|exclusion| exclusion.vertical.end).max().unwrap_or(0);
++            if index > anchor && y >= bottom {
++                break;
++            }
++            let before = style.map(|style| px_to_hwpunit(style.spacing_before, dpi)).unwrap_or(0);
++            let after = style.map(|style| px_to_hwpunit(style.spacing_after, dpi)).unwrap_or(0);
++            let line_top = y + before;
++            let paragraph_box = ParagraphBox::body_for_style(column_width_px, style, dpi);
++            let mut height = lines_height(para);
++            // An empty paragraph's line stands in the first piece beside the objects (Hangul
++            // 2024, 12-19: the empty anchor of a rectangle at the left keeps 8504+34016).
++            if relaid(index) && paragraph_box.is_usable() && para.text.is_empty() && para.line_segs.len() == 1 && supports_square_wrap_frame_controls(para) {
++                let mut frame = paragraph_box.frame_with(line_top, exclusions.clone());
++                frame.minimum_width = minimum;
++                let line = para.line_segs[0].clone();
++                let piece = frame.carve(line.line_height.max(1)).first().cloned();
++                if let Some(piece) = piece.filter(|_| frame.top == line_top) {
++                    if piece.start != line.column_start || piece.end - piece.start != line.segment_width {
++                        let seg = &mut paragraphs[index].line_segs[0];
++                        seg.column_start = piece.start;
++                        seg.segment_width = piece.end - piece.start;
++                        changed.push(index);
++                    }
++                }
++            }
++            let para = &paragraphs[index];
++            if relaid(index) && paragraph_box.is_usable() && !para.text.is_empty() && supports_square_wrap_frame_controls(para) {
++                let mut frame = paragraph_box.frame_with(line_top, exclusions.clone());
++                frame.minimum_width = minimum;
++                SQUARE_WRAP_FILL.with(|flag| flag.set(true));
++                let laid = super::line_breaking::layout_paragraph_in_frame(para, &mut frame, styles, dpi);
++                SQUARE_WRAP_FILL.with(|flag| flag.set(false));
++                if let Some(mut lines) = laid {
++                    let wrapped = !lines_are_full_width(&lines, paragraph_box.width_hwp());
++                    if wrapped || !lines_are_full_width(&para.line_segs, paragraph_box.width_hwp()) {
++                        let base = para.line_segs.first().map(|seg| seg.vertical_pos).unwrap_or(0);
++                        let tag = para.line_segs.first().map(|seg| seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY).unwrap_or(0);
++                        for line in &mut lines {
++                            line.vertical_pos = base + (line.vertical_pos - line_top);
++                            line.tag = (line.tag & !LineSeg::TAG_IMPLEMENTATION_PROPERTY) | tag;
++                        }
++                        let metrics = frame.project_space_metrics();
++                        paragraphs[index].replace_line_segs_with_space_metrics(lines, metrics);
++                        changed.push(index);
++                        height = lines_height(&paragraphs[index]);
++                    }
++                }
++            }
++            y = line_top + height + after;
++            index += 1;
++        }
++        anchor = index.max(anchor + 1);
++    }
++    changed
++}

@@ -6,6 +6,8 @@ mod hyperlinks;
 pub(crate) mod link_places;
 mod document_link;
 mod compatible_document;
+#[cfg(test)]
+mod text_wrap;
 mod new_number;
 pub(crate) mod control_codes;
 mod character_conversion;

@@ -20,8 +20,10 @@ impl WindowState {
             // A click on the page lets 개체 선택's box go.
             preview.clear_box_selection();
         }
-        // Ctrl+클릭 follows a link, as in Hangul and Word.
-        if input.0 & (MK_CONTROL | MK_SHIFT) == MK_CONTROL && self.follow_link(hwnd, lparam) {
+        // A click on a link (or a 하이퍼링크로 연결 상호 참조) follows it, and Ctrl+클릭 puts the
+        // caret in it instead, as Hangul 2024 does (12-19).
+        if follows_link_on_click(input.0) && self.follow_link(hwnd, lparam) {
+            FOLLOWED_LINK.set(true);
             return true;
         }
         let extend = input.0 & MK_CONTROL != 0;
@@ -231,6 +233,15 @@ impl WindowState {
 thread_local! {
     /// The last left click in the page: when (ms) and where (client pixels).
     static LAST_CLICK: std::cell::Cell<Option<(u32, i32, i32)>> = const { std::cell::Cell::new(None) };
+    /// The click just handled followed a link: it starts no double click.
+    static FOLLOWED_LINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a left click with the keys in `keys` (the message's `wParam`) follows the link under
+/// it. Hangul 2024 (12-19) follows a link or a 하이퍼링크로 연결 상호 참조 on a plain click and
+/// only puts the caret in it on Ctrl+클릭; Shift+클릭 extends the block.
+pub(super) fn follows_link_on_click(keys: usize) -> bool {
+    keys & (MK_CONTROL | MK_SHIFT) == 0
 }
 
 /// Whether a click at `at` and `time` is the second of a double click, as Windows counts them.
@@ -254,6 +265,10 @@ impl WindowState {
     pub(super) fn double_click_word(&self, hwnd: HWND, lparam: LPARAM) {
         let at = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
         let time = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMessageTime() } as u32;
+        if FOLLOWED_LINK.replace(false) {
+            LAST_CLICK.set(None);
+            return;
+        }
         if !second_click(at, time) || self.tsf_is_composing() {
             return;
         }
@@ -424,7 +439,7 @@ impl WindowState {
         true
     }
 
-    /// Ctrl+클릭 on a link: the link takes 열어 본 링크's look; its web or mail address opens, and
+    /// A click on a link: the link takes 열어 본 링크's look; its web or mail address opens, and
     /// a bookmark here or in another HWP document is gone to (`follow_hyperlink`); false when no
     /// link is under the pointer.
     pub(super) fn follow_link(&self, hwnd: HWND, lparam: LPARAM) -> bool {

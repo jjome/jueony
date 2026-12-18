@@ -151,7 +151,7 @@ pub(crate) struct Reference {
     pub(crate) content: u8,
     pub(crate) target: String,
     pub(crate) shown: String,
-    /// 하이퍼링크로 연결: Ctrl+클릭 on the reference goes to its target.
+    /// 하이퍼링크로 연결: 클릭 on the reference goes to its target.
     pub(crate) link: bool,
     /// 연결 문서 열기: 0 현재 탭으로, 1 새 탭으로, 2 새 창으로.
     pub(crate) open: u8,

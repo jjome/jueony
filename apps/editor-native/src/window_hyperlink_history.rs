@@ -265,6 +265,13 @@ pub(super) fn unfollowed_link_notice(uri: &str) -> String {
     }
 }
 
+/// 현재 탭으로's save question for the changed front document. Hangul 2024 (12-19) names its file
+/// (`main0.hwpx를 저장할까요?`); a document without a file is a 빈 문서.
+pub(super) fn link_save_question(file: Option<&Path>) -> String {
+    let name = file.and_then(Path::file_name).map_or_else(|| "빈 문서".to_owned(), |name| name.to_string_lossy().into_owned());
+    format!("{name}를 저장할까요?")
+}
+
 thread_local! {
     static LINK_HISTORY: std::cell::RefCell<HyperlinkHistory> = std::cell::RefCell::new(HyperlinkHistory::default());
 }
@@ -299,7 +306,7 @@ impl WindowState {
         }
     }
 
-    /// Ctrl+클릭 on a link at page point (`x`, `y`): web and mail addresses open outside; a
+    /// A click on a link at page point (`x`, `y`): web and mail addresses open outside; a
     /// bookmark here or in another HWP document is gone to and the visit kept for 하이퍼링크
     /// 이전·다음. A 상호 참조 made with 하이퍼링크로 연결 goes to its target the same way. False
     /// when no link is there.
@@ -336,7 +343,7 @@ impl WindowState {
         true
     }
 
-    /// Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조: the caret goes to its target, kept for 하이퍼링크
+    /// A click on a 하이퍼링크로 연결 상호 참조: the caret goes to its target, kept for 하이퍼링크
     /// 이전·다음 like a link's visit. False when no such reference is there.
     fn follow_cross_reference(&self, hwnd: HWND, x: f64, y: f64) -> bool {
         let found = self.preview.try_borrow().ok().and_then(|preview| {
@@ -433,9 +440,16 @@ impl WindowState {
     }
 
     /// 현재 탭으로: the file at `path` takes the front document's place in its tab, after asking
-    /// to save the front document's changes (Cancel keeps it).
+    /// to save the front document's changes (Cancel keeps it). Hangul 2024 (12-19) asks only when
+    /// the document was changed, in a box named 하이퍼링크 (저장·저장 안 함·취소, 저장 first).
     fn replace_with_linked_file(&self, hwnd: HWND, path: &Path) -> Front {
-        if self.file_prompt.get() || self.tab_change_blocked(hwnd) || !self.confirm_document_change(hwnd) {
+        let question = link_save_question(self.preview.borrow().file_path());
+        let ask = |hwnd: HWND| {
+            use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_YESNOCANCEL, MessageBoxW};
+            let text: Vec<u16> = question.encode_utf16().chain([0]).collect();
+            unsafe { MessageBoxW(Some(hwnd), windows::core::PCWSTR(text.as_ptr()), windows::core::w!("하이퍼링크"), MB_YESNOCANCEL | MB_ICONWARNING) }
+        };
+        if self.file_prompt.get() || self.tab_change_blocked(hwnd) || !self.confirm_document_change_with(hwnd, ask) {
             return Front::Blocked;
         }
         let before = self.preview.borrow().document_version().document;
@@ -468,7 +482,7 @@ impl WindowState {
         invalidate(hwnd);
     }
 
-    /// Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조 to a target in another document, once that document
+    /// A click on a 하이퍼링크로 연결 상호 참조 to a target in another document, once that document
     /// is the front one: the caret goes to `at` (where the target stands in its file), or to the
     /// start with Hangul's notice when it is not there.
     fn follow_into_place(&self, hwnd: HWND, from: LinkPlace, at: Option<StoryPosition>) {
@@ -727,6 +741,20 @@ mod tests {
     fn how_a_linked_document_comes_up() {
         assert_eq!([0, 1, 2, 7].map(|open| opening(open, true)), [Opening::Tab; 4]);
         assert_eq!([0, 1, 2].map(|open| opening(open, false)), [Opening::CurrentTab, Opening::NewTab, Opening::NewWindow]);
+    }
+
+    /// Hangul 2024 (12-19, a window opened from the command line): a plain click follows a link,
+    /// Ctrl+클릭 only puts the caret in it, and 현재 탭으로 on a changed document asks in a box
+    /// named 하이퍼링크 whether to save the file it names.
+    #[test]
+    fn a_plain_click_follows_and_the_save_question_names_the_file() {
+        const MK_LBUTTON: usize = 0x0001;
+        assert!(super::super::window_pointer_drag::follows_link_on_click(MK_LBUTTON));
+        assert!(!super::super::window_pointer_drag::follows_link_on_click(MK_LBUTTON | MK_CONTROL));
+        assert!(!super::super::window_pointer_drag::follows_link_on_click(MK_LBUTTON | MK_SHIFT));
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(link_save_question(Some(&folder.path().join("main0.hwpx"))), "main0.hwpx를 저장할까요?");
+        assert_eq!(link_save_question(None), "빈 문서를 저장할까요?");
     }
 
     /// 새 창으로's other window reads the place and the document back from its command line.

@@ -16,7 +16,7 @@ thread_local! {
     static LAST_SHAPE: std::cell::Cell<Option<(jueony_editor_native::DocumentId, (u32, u32))>> = const { std::cell::Cell::new(None) };
 }
 
-/// Where Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조 leads.
+/// Where 클릭 on a 하이퍼링크로 연결 상호 참조 leads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ReferenceLead {
     /// Its target in this document.
@@ -1237,7 +1237,7 @@ impl Preview {
         Ok(ranges.len())
     }
 
-    /// Ctrl+클릭 on a link: its address, after the link takes 열어 본 링크's look.
+    /// 클릭 on a link: its address, after the link takes 열어 본 링크's look.
     pub(crate) fn visit_hyperlink_at(&mut self, x: f64, y: f64) -> Option<String> {
         self.visit_hyperlink_from_at(x, y).map(|(uri, _)| uri)
     }
@@ -1253,13 +1253,19 @@ impl Preview {
             paragraph: jueony_editor_native::DocumentSourceLocation::Body(at.paragraph), byte: bytes.start,
         };
         let range = TextRange { paragraph: at.paragraph, bytes };
+        let clean = !self.has_unsaved_changes();
         if let Ok(version) = self.editor.restyle_hyperlinks(self.version, &[range], crate::phrases::visited_hyperlink_look()) {
             self.refresh_formatted_body(version);
+            // Hangul 2024 (12-19) gives a followed link 열어 본 링크's colour (and saves it with
+            // the document) without counting it as a change: no save question comes of it.
+            if clean {
+                self.saved_version = Some(self.version);
+            }
         }
         Some((uri, start))
     }
 
-    /// Ctrl+클릭 on a 하이퍼링크로 연결 상호 참조 at page point (`x`, `y`): where the reference
+    /// 클릭 on a 하이퍼링크로 연결 상호 참조 at page point (`x`, `y`): where the reference
     /// starts and where its target stands (None when the target is gone). Unlike a 하이퍼링크
     /// it keeps the look of the text around it (Hangul 2024's help).
     pub(crate) fn linked_cross_reference_from_at(&self, x: f64, y: f64) -> Option<(jueony_editor_native::StoryPosition, ReferenceLead)> {
@@ -2716,7 +2722,7 @@ mod cross_reference_tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// Ctrl+클릭 on a 하이퍼링크로 연결 reference finds where it starts and its target; on the
+    /// 클릭 on a 하이퍼링크로 연결 reference finds where it starts and its target; on the
     /// text beside it, nothing.
     #[test]
     fn a_click_on_a_linked_reference_finds_its_target() {

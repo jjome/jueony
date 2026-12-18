@@ -2,12 +2,16 @@
 //! theme colours, five rows of their lighter and darker shades, and ten standard colours.
 //! Picking a swatch returns it; the second and third tabs and the arrow open Windows' full
 //! colour chooser, standing in for Hangul's spectrum and picture tabs.
+//!
+//! The same palette also shows as an owner-drawn entry inside a popup submenu (프레젠테이션's 펜 색,
+//! as Hangul 2024 shows it inside its quick menu): `MENU_WIDTH`, `MENU_HEIGHT`, `draw_at` and
+//! `menu_pick`, where the pen nib is 색 골라내기.
 
 use std::cell::Cell;
 
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreatePen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, FrameRect, GetStockObject, HBRUSH, HGDIOBJ,
+    BeginPaint, CreatePen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, FrameRect, GetStockObject, HBRUSH, HDC, HGDIOBJ,
     InvalidateRect, LineTo, MoveToEx, NULL_BRUSH, PAINTSTRUCT, PS_SOLID, Rectangle, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -55,10 +59,28 @@ fn shade(base: [u8; 3], row: usize) -> [u8; 3] {
 }
 
 /// What a point in the palette (96-DPI pixels) picks.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Pick {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pick {
     Colour([u8; 3]),
+    /// The 팔레트 and 스펙트럼 tabs and the arrow: Windows' colour chooser.
     More,
+    /// The pen nib at the right of the tabs: 색 골라내기.
+    Picker,
+}
+
+/// The palette's size in 96-DPI pixels, for a menu entry that shows it.
+pub(crate) const MENU_WIDTH: i32 = WIDTH;
+pub(crate) const MENU_HEIGHT: i32 = HEIGHT;
+
+/// What a click at (`x`, `y`) pixels from the top-left of a palette drawn at `dpi` picks.
+pub(crate) fn menu_pick(x: i32, y: i32, dpi: u32) -> Option<Pick> {
+    let dpi = dpi.max(96) as i32;
+    pick_at(x * 96 / dpi, y * 96 / dpi)
+}
+
+/// Asks Windows' colour chooser, as the 팔레트 and 스펙트럼 tabs do.
+pub(crate) fn more_colours(owner: HWND) -> Option<[u8; 3]> {
+    choose_more(owner)
 }
 
 fn swatches() -> Vec<(RECT, [u8; 3])> {
@@ -85,7 +107,10 @@ fn pick_at(x: i32, y: i32) -> Option<Pick> {
     // The spectrum and picture tabs, and the arrow after the theme row.
     let more_tabs = (6..30).contains(&y) && (76..190).contains(&x);
     let arrow = (THEME_TOP - 2..THEME_TOP + SWATCH + 2).contains(&y) && (LEFT + 10 * STEP..LEFT + 10 * STEP + 14).contains(&x);
-    (more_tabs || arrow).then_some(Pick::More)
+    if more_tabs || arrow {
+        return Some(Pick::More);
+    }
+    ((6..30).contains(&y) && (200..230).contains(&x)).then_some(Pick::Picker)
 }
 
 struct State {
@@ -109,6 +134,7 @@ pub(crate) fn pick_colour(owner: HWND, anchor: POINT) -> Option<[u8; 3]> {
     match state.picked.get()? {
         Pick::Colour(colour) => Some(colour),
         Pick::More => choose_more(owner),
+        Pick::Picker => None,
     }
 }
 
@@ -150,14 +176,25 @@ fn colorref([r, g, b]: [u8; 3]) -> COLORREF {
 }
 
 fn paint(window: HWND, state: &State) {
-    let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
-    let s = |value: i32| value * dpi / 96;
-    let scaled = |r: RECT| RECT { left: s(r.left), top: s(r.top), right: s(r.right), bottom: s(r.bottom) };
+    let dpi = unsafe { GetDpiForWindow(window) };
     let mut paint = PAINTSTRUCT::default();
     let hdc = unsafe { BeginPaint(window, &mut paint) };
+    draw_at(hdc, POINT::default(), dpi, state.hover.get());
+    let _ = unsafe { EndPaint(window, &paint) };
+}
+
+/// Draws the palette with its top-left corner at `origin` of `hdc`, at `dpi`, framing the swatch
+/// under `hover` (96-DPI pixels from the palette's corner).
+pub(crate) fn draw_at(hdc: HDC, origin: POINT, dpi: u32, hover: Option<(i32, i32)>) {
+    let dpi = dpi.max(96) as i32;
+    let s = |value: i32| value * dpi / 96;
+    let scaled = |r: RECT| RECT {
+        left: origin.x + s(r.left), top: origin.y + s(r.top), right: origin.x + s(r.right), bottom: origin.y + s(r.bottom),
+    };
+    let at = |x: i32, y: i32| (origin.x + s(x), origin.y + s(y));
     unsafe {
         let white = CreateSolidBrush(colorref([255, 255, 255]));
-        FillRect(hdc, &RECT { left: 0, top: 0, right: s(WIDTH), bottom: s(HEIGHT) }, white);
+        FillRect(hdc, &scaled(RECT { left: 0, top: 0, right: WIDTH, bottom: HEIGHT }), white);
         // The tab strip: the theme tab is selected.
         let tab_fill = CreateSolidBrush(colorref([224, 224, 224]));
         let edge = CreateSolidBrush(colorref([200, 200, 200]));
@@ -185,8 +222,10 @@ fn paint(window: HWND, state: &State) {
         // The picker: a pen nib at the right.
         let pen = CreatePen(PS_SOLID, s(2), colorref([90, 90, 90]));
         let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
-        let _ = MoveToEx(hdc, s(208), s(24), None);
-        let _ = LineTo(hdc, s(220), s(10));
+        let (x, y) = at(208, 24);
+        let _ = MoveToEx(hdc, x, y, None);
+        let (x, y) = at(220, 10);
+        let _ = LineTo(hdc, x, y);
         SelectObject(hdc, old_pen);
         let _ = DeleteObject(HGDIOBJ(pen.0));
         // Swatches with a light outline, the hovered one framed darker.
@@ -198,7 +237,7 @@ fn paint(window: HWND, state: &State) {
             let area = scaled(rect);
             FillRect(hdc, &area, fill);
             let _ = DeleteObject(HGDIOBJ(fill.0));
-            let hovered = state.hover.get().is_some_and(|(x, y)| pick_at(x, y) == Some(Pick::Colour(colour))
+            let hovered = hover.is_some_and(|(x, y)| pick_at(x, y) == Some(Pick::Colour(colour))
                 && (rect.left - 2..rect.right + 2).contains(&x) && (rect.top - 1..rect.bottom + 1).contains(&y));
             SelectObject(hdc, HGDIOBJ(if hovered { strong.0 } else { outline.0 }));
             let _ = Rectangle(hdc, area.left, area.top, area.right, area.bottom);
@@ -210,15 +249,16 @@ fn paint(window: HWND, state: &State) {
         let _ = MoveToEx(hdc, arrow.left + s(4), arrow.top + s(3), None);
         let _ = LineTo(hdc, arrow.left + s(8), arrow.top + s(6));
         let _ = LineTo(hdc, arrow.left + s(4), arrow.top + s(10));
-        let _ = MoveToEx(hdc, s(LEFT), s(STANDARD_TOP - 8), None);
-        let _ = LineTo(hdc, s(WIDTH - LEFT), s(STANDARD_TOP - 8));
+        let (x, y) = at(LEFT, STANDARD_TOP - 8);
+        let _ = MoveToEx(hdc, x, y, None);
+        let (x, y) = at(WIDTH - LEFT, STANDARD_TOP - 8);
+        let _ = LineTo(hdc, x, y);
         SelectObject(hdc, old_brush);
         let _ = DeleteObject(HGDIOBJ(outline.0));
         let _ = DeleteObject(HGDIOBJ(strong.0));
         for brush in [white, tab_fill, edge, sky] {
             let _ = DeleteObject(HGDIOBJ(brush.0));
         }
-        let _ = EndPaint(window, &paint);
     }
 }
 
@@ -255,7 +295,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         WM_LBUTTONDOWN => {
             let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
             let (x, y) = point(dpi);
-            if let (Some(state), Some(pick)) = (state(window), pick_at(x, y)) {
+            // The nib (색 골라내기) only works where the palette sits in a menu.
+            if let (Some(state), Some(pick)) = (state(window), pick_at(x, y).filter(|pick| *pick != Pick::Picker)) {
                 state.picked.set(Some(pick));
                 let _ = unsafe { EndDialog(window, 1) };
             }
@@ -276,7 +317,20 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 
 #[cfg(test)]
 mod tests {
-    use super::{Pick, STANDARD, THEME, pick_at, shade, swatches};
+    use super::{Pick, STANDARD, THEME, menu_pick, pick_at, shade, swatches};
+
+    /// The palette inside 프레젠테이션's quick menu: points in the menu entry, scaled by its DPI,
+    /// pick swatches, the 팔레트/스펙트럼 tabs, or the nib (색 골라내기).
+    #[test]
+    fn a_palette_in_a_menu_picks_by_the_entry_s_dpi() {
+        let (rect, colour) = swatches()[7];
+        assert_eq!(menu_pick(rect.left + 3, rect.top + 3, 96), Some(Pick::Colour(colour)));
+        assert_eq!(menu_pick((rect.left + 3) * 2, (rect.top + 3) * 2, 192), Some(Pick::Colour(colour)));
+        assert_eq!(menu_pick(150, 15, 96), Some(Pick::More));
+        assert_eq!(menu_pick(214, 17, 96), Some(Pick::Picker));
+        assert_eq!(menu_pick(428, 34, 192), Some(Pick::Picker));
+        assert_eq!(menu_pick(2, 2, 96), None);
+    }
 
     #[test]
     fn the_grid_holds_seventy_swatches_and_points_pick_them() {

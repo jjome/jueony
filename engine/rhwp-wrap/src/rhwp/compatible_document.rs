@@ -1868,57 +1868,6 @@ mod layout_tests {
     }
 
     #[test]
-    fn zzzzt_probe_dump() {
-        let show = |label: &str, d: &Document| {
-            for (i, p) in d.inner.core.document().sections[0].paragraphs.iter().enumerate().take(12) {
-                let kinds: Vec<String> = p.controls.iter().map(|c| format!("{:?}", std::mem::discriminant(c))).collect();
-                let segs: Vec<String> = p.line_segs.iter().map(|s| format!("{}:{}/{}/{}/{}", s.vertical_pos, s.line_height, s.text_height, s.baseline_distance, s.line_spacing)).collect();
-                eprintln!("{label} p{i} ctrls={} folds={} holds={} {}", kinds.len(), p.grid_folds.len(), p.holds_grid_folds(), segs.join(" "));
-            }
-        };
-        let objects = open_document(include_bytes!("../../tests/fixtures/hangul-grid-objects-2000-1200-hangul.hwpx")).unwrap();
-        show("objects", &objects);
-        eprintln!("objects lines {:?}", first_baselines(&objects, 7));
-        let mut relaid = open_document(include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwp")).unwrap();
-        relaid.inner.core.relayout_for_compatible_document();
-        show("relaid", &relaid);
-        let saved = relaid.inner.core.export_hwp_with_adapter().unwrap();
-        let back = open_document(&saved).unwrap();
-        show("relaid->hwp read", &back);
-        let doc = open_document(include_bytes!("../../tests/fixtures/hangul-grid-footnote-split-inside-2000-hangul.hwpx")).unwrap();
-        for page in 0..doc.inner.core.page_count() as u32 {
-            let tree = doc.inner.core.build_page_render_tree(page).unwrap();
-            for node in tree.root.children.iter() {
-                eprintln!("page {page} node {:?} y={} h={}", std::mem::discriminant(&node.node_type), node.bbox.y * 75.0, node.bbox.height * 75.0);
-            }
-            eprintln!("page {page} second note {:?} notes {}", baselines_of(&doc, page, &["둘째"]), baselines_of(&doc, page, &["주주"]).len());
-            let layout = doc.layout(crate::PageRange(page..page + 1)).unwrap();
-            let texts: Vec<String> = layout.pages[0].text.iter().map(|run| run.text.chars().take(6).collect()).collect();
-            eprintln!("page {page} runs {:?}", texts.iter().filter(|t| !t.starts_with("주주") && !t.starts_with("머리")).collect::<Vec<_>>());
-        }
-    }
-
-    #[test]
-    fn zzzzt_probe_grid_records() {
-        let Some(dir) = std::env::var_os("ZZZZT_DUMP") else { return };
-        let dir = std::path::PathBuf::from(dir);
-        for (src, bytes) in [
-            ("h2000", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwp")[..]),
-            ("x2000", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx")[..]),
-            ("h1500", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwp")[..]),
-        ] {
-            for mode in ["relayout", "edit"] {
-                let mut e = open_document(bytes).unwrap();
-                if mode == "relayout" { e.inner.core.relayout_for_compatible_document(); } else { e.inner.core.insert_text_native(0, 1, 0, "가나").unwrap(); }
-                let (_, lines) = first_baselines(&e, 11);
-                eprintln!("{src} {mode} {lines:?}");
-                std::fs::write(dir.join(format!("{src}-{mode}.hwp")), e.inner.core.export_hwp_with_adapter().unwrap()).unwrap();
-                std::fs::write(dir.join(format!("{src}-{mode}.hwpx")), e.inner.core.export_hwpx_native().unwrap()).unwrap();
-            }
-        }
-    }
-
-    #[test]
     fn a_footnote_cut_inside_a_paragraph_stands_on_the_grid_on_the_next_page() {
         // 12-19 -zzzzt: the long footnote of the split fixture as nine paragraphs of five lines
         // (the second, fifth and eighth with 500 before and 350 after) on 2000, saved by Hangul
@@ -1949,8 +1898,12 @@ mod layout_tests {
             .map(|node| node.bbox.y * 7200.0 / 96.0)
             .unwrap();
         assert!((area - 20270.0).abs() <= 60.0, "note area at {area}");
-        assert!(baselines_of(&document, 1, &["둘째"]).is_empty());
-        assert!((2..document.inner.core.page_count() as u32).any(|page| baselines_of(&document, page, &["둘째"]).len() == 1));
+        assert!(baselines_of(&document, 1, &["둘째 주"]).is_empty());
+        assert_eq!(baselines_of(&document, 2, &["둘째 주"]).len(), 1);
+        // As in Hangul, the page holding only the rest of the notes holds no body text: the body
+        // goes on from 가이 on the page after.
+        assert!(baselines_of(&document, 1, &["가이", "비삼"]).is_empty());
+        assert_eq!(baselines_of(&document, 2, &["가이"]).len(), 1);
     }
 
     /// The records of every body paragraph as a file keeps them (vertical position, height,

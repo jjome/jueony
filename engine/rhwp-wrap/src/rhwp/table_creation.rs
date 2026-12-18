@@ -212,15 +212,34 @@ impl EngineDocument {
                     }
                 }
             }
-            let row_height = layout.height.map(|height| height.0 / u32::from(rows));
-            if let Some(row_height) = row_height {
+            let row_heights = layout.height.map(|height| chosen_row_heights(height.0, rows));
+            let wanted_height = |heights: &[u32], cell: &::rhwp::model::table::Cell| -> u32 {
+                heights.iter().skip(usize::from(cell.row)).take(usize::from(cell.row_span.max(1))).sum()
+            };
+            if let Some(heights) = row_heights.as_deref() {
                 let current = body_table(core, table).ok_or(EditFailed)?;
                 let updates: Vec<String> = current.cells.iter().enumerate().map(|(index, cell)| {
-                    let wanted = i64::from(row_height) * i64::from(cell.row_span.max(1));
+                    let wanted = i64::from(wanted_height(heights, cell));
                     format!(r#"{{"cellIdx":{index},"heightDelta":{}}}"#, wanted - i64::from(cell.height))
                 }).collect();
                 core.resize_table_cells_by_cell_path_native(section, paragraph, &[(control, 0, 0)], &format!("[{}]", updates.join(",")))
                     .map_err(|_| EditFailed)?;
+                // The table is as tall as its chosen rows (Hangul 2024, 12-19: 40.0 mm → 11338): the
+                // engine's resize keeps the 1000-unit lines a new table's 282-unit cells are drawn
+                // with on top of them (16338).
+                let total: u32 = heights.iter().sum();
+                match core.document_mut().sections.get_mut(section).and_then(|found| found.paragraphs.get_mut(paragraph))
+                    .and_then(|found| found.controls.get_mut(control))
+                {
+                    Some(Control::Table(made)) => {
+                        made.common.height = total;
+                        if let Some(bytes) = made.raw_ctrl_data.get_mut(16..20) {
+                            bytes.copy_from_slice(&total.to_le_bytes());
+                        }
+                    }
+                    _ => return Err(EditFailed),
+                }
+                core.remeasure_resized_table_native(section, paragraph, control).map_err(|_| EditFailed)?;
                 // Hangul stores the first part's height with chosen row heights too (12-18: 20
                 // rows of 2282 after 30 lines in two 신문 or 평행 columns → 15974, 7 rows; 30 rows
                 // after 5 lines → 57050, 25 rows).
@@ -229,8 +248,8 @@ impl EngineDocument {
                 }
             }
             let result = body_table(core, table).ok_or(EditFailed)?;
-            let heights_match = row_height.is_none_or(|row_height| result.cells.iter().all(|cell| {
-                cell.height == row_height * u32::from(cell.row_span.max(1))
+            let heights_match = row_heights.as_deref().is_none_or(|heights| result.cells.iter().all(|cell| {
+                cell.height == wanted_height(heights, cell)
             }));
             if (layout.treat_as_char && !result.common.treat_as_char) || !heights_match {
                 return Err(EditFailed);
@@ -241,6 +260,16 @@ impl EngineDocument {
             Ok(())
         })
     }
+}
+
+/// The rows 표 만들기's 높이 (임의 값, the whole table) gives `rows` rows: Hangul 2024 (12-19, its
+/// dialog through a private instance) stores each cell the height over the rows, the rows left
+/// over one unit taller from the bottom (40.0 mm = 11338 over 5 rows → 2267, 2267, 2268, 2268,
+/// 2268; 14173 over 7 → 2024 ×2, 2025 ×5), so the table is as tall as typed.
+pub(crate) fn chosen_row_heights(height: u32, rows: u16) -> Vec<u32> {
+    let rows = u32::from(rows.max(1));
+    let (base, left) = (height / rows, height % rows);
+    (0..rows).map(|row| base + u32::from(row >= rows - left)).collect()
 }
 
 /// The engine's table properties for 표 위치 (see [`crate::TableCreationLayout::position`]).
@@ -2237,6 +2266,31 @@ mod tests {
         };
         check(&document, "edited");
         assert_eq!(receipt.rows, 3);
+        for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
+            check(&open_document(&bytes).unwrap(), &format!("{format:?}"));
+        }
+    }
+
+    /// Hangul 2024's 표 만들기 (12-19, its dialog, 높이 임의 값 40.0 mm over 5 rows and 50.0 mm over
+    /// 7 rows, saved as HWPX) stores the cells the height over the rows with the rows left over one
+    /// unit taller from the bottom, the table as tall as typed (11338: 2267 ×2, 2268 ×3).
+    #[test]
+    fn creation_height_spreads_its_remainder_over_the_last_rows_like_hangul() {
+        assert_eq!(super::chosen_row_heights(11_338, 5), [2_267, 2_267, 2_268, 2_268, 2_268]);
+        assert_eq!(super::chosen_row_heights(14_173, 7), [2_024, 2_024, 2_025, 2_025, 2_025, 2_025, 2_025]);
+        assert_eq!(super::chosen_row_heights(6_000, 3), [2_000; 3]);
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        let layout = crate::TableCreationLayout { height: Some(PageLength(11_338)), ..crate::TableCreationLayout::default() };
+        document.insert_table_with_layout(at, 5, 2, PageLength(41_954), layout).unwrap();
+        let check = |document: &Document, label: &str| {
+            let tables = document.tables_in_paragraph(FIRST).unwrap();
+            let table = body_table(&document.inner.core, tables[0]).unwrap();
+            let heights: Vec<(u16, u32)> = table.cells.iter().map(|cell| (cell.row, cell.height)).collect();
+            assert_eq!(heights, [(0, 2_267), (0, 2_267), (1, 2_267), (1, 2_267), (2, 2_268), (2, 2_268), (3, 2_268), (3, 2_268), (4, 2_268), (4, 2_268)], "{label}");
+            assert_eq!(table.common.height, 11_338, "{label}");
+        };
+        check(&document, "edited");
         for (format, bytes) in FORMATS.into_iter().zip(encodings(&document)) {
             check(&open_document(&bytes).unwrap(), &format!("{format:?}"));
         }

@@ -1,0 +1,399 @@
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -190,6 +190,12 @@ pub struct LayoutSwitches {
+     /// rectangles 4000 apart, allow 1/0 and 0/1 overlap in a 한글 문서 and in the MS Word set less
+     /// this switch, the blue one goes below the red in the MS Word set; 0/0 goes below in both).
+     pub overlap_needs_both: bool,
++    /// `applyPrevspacingBeneathObject` (word 1 bit 6; MS Word): a line pushed below a 자리 차지
++    /// object starts the paragraph's spacing before under the object. Without it (한글 문서) the
++    /// pushed line stands right at the object's bottom and the spacing is taken up by the object
++    /// (Hangul 2024, 12-18: spacing 2000 under a 10000 rectangle, lines at 14708 and 17708 in MS
++    /// Word, 12708 and 15708 in the MS Word set less this switch).
++    pub prev_spacing_beneath_object: bool,
+     /// [Jueony] Not a file switch: the section has a 글자 격자 and the document lays characters in
+     /// whole cells (no `char_spacing_on_grid`), so a line may break after any character (set by
+     /// `ResolvedStyleSet::for_section`).
+@@ -234,6 +240,7 @@ impl CompatibleDocument {
+             grid_off_in_header_footer: self.layout[2] & (1 << 2) != 0,
+             char_spacing_on_grid: self.layout[2] & (1 << 1) != 0,
+             overlap_needs_both: self.layout[3] & (1 << 3) != 0,
++            prev_spacing_beneath_object: self.layout[1] & (1 << 6) != 0,
+             char_cells: false,
+         }
+     }
+@@ -496,4 +503,14 @@ mod tests {
+         let less = CompatibleDocument { target: 2, layout: [word[0], word[1], word[2], word[3] & !(1 << 3), word[4]] };
+         assert!(!less.switches().overlap_needs_both && less.switches().objects_reach_page_margins);
+     }
++
++    #[test]
++    fn only_the_word_set_adds_the_spacing_beneath_objects() {
++        assert!(CompatibleDocument::of_target(2).switches().prev_spacing_beneath_object);
++        assert!(!CompatibleDocument::of_target(3).switches().prev_spacing_beneath_object);
++        assert!(!CompatibleDocument { target: 0, layout: HANGUL_LAYOUT[2] }.switches().prev_spacing_beneath_object);
++        let word = HANGUL_LAYOUT[2];
++        let less = CompatibleDocument { target: 2, layout: [word[0], word[1] & !(1 << 6), word[2], word[3], word[4]] };
++        assert!(!less.switches().prev_spacing_beneath_object && less.switches().line_height_to_font);
++    }
+ }
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -5753,6 +5753,27 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+         if let Some(end) = orig_end {
+             next_vpos = end.saturating_add(delta);
+         }
++        // [Jueony] A paragraph joined to the flow again keeps its lines clear of its own 자리
++        // 차지 objects (Hangul 2024, 12-18): they stand from the paragraph's top before its
++        // spacing.
++        if !parallel_column_start && !is_reset && prev_idx.is_some() && (para_modified || prev_modified) {
++            let spacing_before = styles
++                .para_styles
++                .get(paragraphs[pi].para_shape_id as usize)
++                .map(|style| px_to_hwpunit(style.spacing_before, dpi))
++                .unwrap_or(0);
++            let para_top = paragraphs[pi].line_segs[0].vertical_pos - spacing_before;
++            if push_lines_below_own_floats(
++                &mut paragraphs[pi],
++                para_top,
++                spacing_before,
++                styles.layout_switches.prev_spacing_beneath_object,
++            ) {
++                if let Some(end) = seg_end(&paragraphs[pi]) {
++                    next_vpos = end;
++                }
++            }
++        }
+         orig_prev_first = Some(orig_first);
+         orig_prev_end = orig_end;
+         prev_modified = para_modified;
+@@ -5761,6 +5782,58 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+     }
+ }
+ 
++/// [Jueony] The lines of a paragraph laid out again whose top (before its spacing) stands at
++/// `para_top` go below the paragraph's own 자리 차지 drawing objects when they run into them, as
++/// Hangul 2024 saves them (12-18: a 10000 rectangle in a paragraph with spacing before 2000 puts
++/// the line at 12708 from a top at 2708; in an MS 워드 호환 문서 with
++/// `applyPrevspacingBeneathObject` the spacing before follows the object, 14708). Returns whether
++/// a line moved.
++pub(crate) fn push_lines_below_own_floats(
++    para: &mut Paragraph,
++    para_top: i32,
++    spacing_before: i32,
++    spacing_beneath_object: bool,
++) -> bool {
++    use crate::model::shape::{TextWrap, VertAlign, VertRelTo};
++    let mut band: Option<(i32, i32)> = None;
++    for control in &para.controls {
++        let common = match control {
++            Control::Picture(picture) => &picture.common,
++            Control::Shape(shape) => shape.common(),
++            _ => continue,
++        };
++        if common.treat_as_char
++            || !matches!(common.text_wrap, TextWrap::TopAndBottom)
++            || !matches!(common.vert_rel_to, VertRelTo::Para)
++            || !matches!(common.vert_align, VertAlign::Top)
++        {
++            continue;
++        }
++        let top = para_top + crate::renderer::float_placement::topbottom_flow_vertical_offset_hu(common);
++        let bottom = top + common.margin.top as i32 + common.height.min(i32::MAX as u32) as i32 + common.margin.bottom as i32;
++        band = Some(band.map_or((top, bottom), |(t, b)| (t.min(top), b.max(bottom))));
++    }
++    let Some((top, bottom)) = band else {
++        return false;
++    };
++    let Some(index) = para
++        .line_segs
++        .iter()
++        .position(|seg| seg.vertical_pos < bottom && seg.vertical_pos + seg.line_height.max(1) > top)
++    else {
++        return false;
++    };
++    let target = bottom + if index == 0 && spacing_beneath_object { spacing_before } else { 0 };
++    let shift = target - para.line_segs[index].vertical_pos;
++    if shift <= 0 {
++        return false;
++    }
++    for seg in &mut para.line_segs[index..] {
++        seg.vertical_pos = seg.vertical_pos.saturating_add(shift);
++    }
++    true
++}
++
+ /// [Task #2299] 문단의 흐름 end (마지막 LineSeg 의 vpos + 전진량, TAC th-관례).
+ /// 편집 호출자가 reflow 이전에 캡처해 `recalculate_section_vpos` 의
+ /// `start_stored_end` 로 전달하기 위한 헬퍼 — reflow 가 end 를 덮은 뒤에는 저장
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -1550,6 +1550,50 @@ pub(crate) fn stored_host_lines_precede_float(
+         .all(|ls| (ls.vertical_pos as i64 - base as i64) + i64::from(ls.line_height) <= float_top)
+ }
+ 
++/// [Jueony] The text of a paragraph laid out again runs into its own 자리 차지 table (placed from
++/// the top of the paragraph): Hangul 2024 puts those lines below the table (12-18: the anchor line
++/// of a table moved to the next page stands at 10566 under a 10000 table with outer margins 283).
++/// Lines Hangul saved, or that stand above the table, keep the path for saved lines.
++pub(crate) fn host_text_runs_into_own_table(
++    paragraphs: &[Paragraph],
++    para_index: usize,
++    control_index: usize,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) -> bool {
++    let Some(para) = paragraphs.get(para_index) else {
++        return false;
++    };
++    let Some(Control::Table(table)) = para.controls.get(control_index) else {
++        return false;
++    };
++    let common = &table.common;
++    if common.treat_as_char
++        || !matches!(common.text_wrap, TextWrap::TopAndBottom)
++        || !matches!(common.vert_rel_to, VertRelTo::Para)
++        || !matches!(common.vert_align, VertAlign::Top)
++        || !para.text.chars().any(|c| c > '\u{001F}' && c != '\u{FFFC}')
++        || stored_host_lines_precede_float(para, table, control_index)
++    {
++        return false;
++    }
++    let Some(first) = para.line_segs.first() else {
++        return false;
++    };
++    let before = styles
++        .para_styles
++        .get(para.para_shape_id as usize)
++        .map(|style| crate::renderer::px_to_hwpunit(style.spacing_before, dpi))
++        .unwrap_or(0);
++    let top = crate::renderer::float_placement::topbottom_flow_vertical_offset_hu(common);
++    let bottom = top + table.outer_margin_top as i32 + signed_hwpunit(common.height) + table.outer_margin_bottom as i32;
++    if before >= bottom || before + first.line_height.max(1) <= top {
++        return false;
++    }
++    // Lines Hangul saved keep their path; Jueony's own carry the implementation tag.
++    first.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0
++}
++
+ /// [#6860] 자리차지 개체의 **앵커 줄** 상단 — 그 개체의 제어 문자가 실린 저장 줄이다.
+ ///
+ /// 한글은 `vertOffset` 을 문단 첫 줄이 아니라 앵커 줄 기준으로 잰다. 3067979 문단 1523
+@@ -4196,6 +4240,13 @@ pub struct LayoutEngine {
+     pub(crate) placed_floats: std::cell::RefCell<Vec<shape_layout::PlacedFloat>>,
+     /// [Jueony] 호환 문서 `overlapBothAllowOverlap` of the document being laid out.
+     pub(crate) overlap_needs_both: std::cell::Cell<bool>,
++    /// [Jueony] Paragraphs of this page whose own 자리 차지 drawing objects stand in the way of
++    /// their lines (laid out again, no saved line positions): (paragraph, bottom of the objects in
++    /// px, whether the lines were pushed below them). The object items then move the flow only to
++    /// the band (Hangul 2024, 12-18).
++    pub(crate) own_float_bands: std::cell::RefCell<Vec<(usize, f64, bool)>>,
++    /// [Jueony] 호환 문서 `applyPrevspacingBeneathObject` of the document being laid out.
++    pub(crate) prev_spacing_beneath_object: std::cell::Cell<bool>,
+     /// [Jueony] Set while the body shapes of a column are laid out: only they take part in 겹침 허용.
+     pub(crate) float_overlap_pass: std::cell::Cell<bool>,
+     /// 파일 이름 (머리말/꼬리말 필드 치환용)
+@@ -4453,6 +4504,8 @@ impl LayoutEngine {
+             object_bottom_limit: std::cell::Cell::new(None),
+             placed_floats: std::cell::RefCell::new(Vec::new()),
+             overlap_needs_both: std::cell::Cell::new(false),
++            own_float_bands: std::cell::RefCell::new(Vec::new()),
++            prev_spacing_beneath_object: std::cell::Cell::new(false),
+             float_overlap_pass: std::cell::Cell::new(false),
+             file_name: std::cell::RefCell::new(String::new()),
+             para_border_ranges: std::cell::RefCell::new(Vec::new()),
+@@ -5295,6 +5348,8 @@ impl LayoutEngine {
+         );
+         self.placed_floats.borrow_mut().clear();
+         self.overlap_needs_both.set(styles.layout_switches.overlap_needs_both);
++        self.own_float_bands.borrow_mut().clear();
++        self.prev_spacing_beneath_object.set(styles.layout_switches.prev_spacing_beneath_object);
+         // [#6175] 본문 저장 행 admission의 외부-기하 증거 - 조판이 구역당 한 번
+         // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
+         *self.body_float_carve_evidence.borrow_mut() =
+@@ -10802,6 +10857,30 @@ impl LayoutEngine {
+                     }
+                 }
+             }
++            // [Jueony] A paragraph laid out again whose own 자리 차지 drawing objects stood in the way
++            // of its lines: its lines went below them, so the objects add nothing more. Lines that
++            // stayed above them leave the flow at the objects' bottom, where the next paragraph
++            // starts with its spacing taken up by the objects, or after that spacing in an MS 워드
++            // 호환 문서 (Hangul 2024, 12-18).
++            if let PageItem::Shape { para_index, .. } = item {
++                let band = self.own_float_bands.borrow().iter().rev().find(|band| band.0 == *para_index).copied();
++                if let Some((_, band_bottom, pushed)) = band {
++                    new_y = if pushed {
++                        _y_in
++                    } else {
++                        let next_before = if self.prev_spacing_beneath_object.get() {
++                            0.0
++                        } else {
++                            paragraphs
++                                .get(*para_index + 1)
++                                .and_then(|next| styles.para_styles.get(next.para_shape_id as usize))
++                                .map(|style| style.spacing_before)
++                                .unwrap_or(0.0)
++                        };
++                        _y_in.max(band_bottom - next_before)
++                    };
++                }
++            }
+             // [#6778] Square(어울림) 표 옆 레인 — 흐름은 host 줄만 전진한다.
+             //
+             // 조판(`#4090` `hangul_flowed_beside_table`)은 저장 host 줄높이가 표
+@@ -14909,7 +14988,11 @@ impl LayoutEngine {
+             // 재배정되면 이 쪽 items 에는 없다 — 저장-형상용 fallback 이 그걸 "미배치"로
+             // 오인해 이 쪽에 한 번 더 그리면 문구·로고가 두 쪽에 중복된다(셀 끝
+             // Enter 재현). 편집 세션은 PP 아이템 배정이 진실이므로 끈다.
+-            if !is_tac && !text_already_laid_out && !self.profile.get().session_edited() {
++            let host_text_below_table = !is_tac
++                && !text_already_laid_out
++                && !self.profile.get().session_edited()
++                && host_text_runs_into_own_table(paragraphs, para_index, control_index, styles, self.dpi);
++            if !is_tac && !text_already_laid_out && !self.profile.get().session_edited() && !host_text_below_table {
+                 let host_is_not_square =
+                     if let Some(Control::Table(ht)) = para.controls.get(control_index) {
+                         !matches!(ht.common.text_wrap, crate::model::shape::TextWrap::Square)
+@@ -15003,6 +15086,40 @@ impl LayoutEngine {
+             if let Some(ret) = table_ctl_out.early_return {
+                 return ret;
+             }
++            // [Jueony] The host's lines that ran into its table stand right below it, the spacing
++            // before taken up by the table, or after that spacing in an MS 워드 호환 문서
++            // (`applyPrevspacingBeneathObject`; Hangul 2024, 12-18).
++            if host_text_below_table {
++                if let Some(comp) = composed.get(para_index) {
++                    let spacing_before = styles
++                        .para_styles
++                        .get(para.para_shape_id as usize)
++                        .map(|style| style.spacing_before)
++                        .unwrap_or(0.0);
++                    let start = if self.prev_spacing_beneath_object.get() {
++                        y_offset
++                    } else {
++                        y_offset - spacing_before
++                    };
++                    y_offset = self.layout_partial_paragraph(
++                        tree,
++                        col_node,
++                        para,
++                        Some(comp),
++                        styles,
++                        styles.hwp3_variant && self.endnote_para_source_for(para_index).is_none(),
++                        col_area,
++                        start,
++                        0,
++                        comp.lines.len(),
++                        page_content.section_index,
++                        para_index,
++                        *multi_col_width,
++                        Some(bin_data_content),
++                        wrap_anchors.get(&para_index),
++                    );
++                }
++            }
+             // ── 표 아래 간격 ──
+             // out-of-flow로 그려진 표(머리말/꼬리말 자리)는 본문 흐름 간격을 추가하지 않는다.
+             let is_outside_body = if let Some(Control::Table(t)) = para.controls.get(control_index)
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -1159,6 +1159,45 @@ fn has_para_topbottom_float_affecting_column(
+     .unwrap_or(false)
+ }
+ 
++/// [Jueony] The vertical band (top, bottom; px) of a paragraph's own 자리 차지 drawing objects placed
++/// from the top of the paragraph at `para_top` (above it, before its spacing), with their outer
++/// margins: the lines of the paragraph do not run through it (Hangul 2024, 12-18). Only objects
++/// aligned to the top of the paragraph that cross the column count.
++pub(crate) fn own_topbottom_float_band(
++    para: &Paragraph,
++    para_top: f64,
++    col_area: &LayoutRect,
++    dpi: f64,
++) -> Option<(f64, f64)> {
++    let mut band: Option<(f64, f64)> = None;
++    for ctrl in &para.controls {
++        let (common, width_hu) = match ctrl {
++            Control::Picture(pic) => (&pic.common, picture_display_size_hu(pic).0),
++            Control::Shape(shape) => (shape.common(), shape.common().width as i32),
++            _ => continue,
++        };
++        if common.treat_as_char
++            || !matches!(common.text_wrap, TextWrap::TopAndBottom)
++            || !matches!(common.vert_rel_to, VertRelTo::Para)
++            || !matches!(common.vert_align, crate::model::shape::VertAlign::Top)
++            || !para_float_horz_intersects_column(common, width_hu, col_area, dpi)
++        {
++            continue;
++        }
++        let top = para_top
++            + hwpunit_to_px(crate::renderer::float_placement::topbottom_flow_vertical_offset_hu(common), dpi);
++        let bottom = top
++            + hwpunit_to_px(common.margin.top as i32, dpi)
++            + hwpunit_to_px(common.height as i32, dpi)
++            + hwpunit_to_px(common.margin.bottom as i32, dpi);
++        band = Some(match band {
++            Some((t, b)) => (t.min(top), b.max(bottom)),
++            None => (top, bottom),
++        });
++    }
++    band
++}
++
+ fn is_treat_as_char_equation_control(ctrl: Option<&Control>) -> bool {
+     matches!(ctrl, Some(Control::Equation(eq)) if eq.common.treat_as_char)
+ }
+@@ -5130,6 +5169,13 @@ impl LayoutEngine {
+         // LINE_SEG.vertical_pos 로 상한 클램프해 적용한다. 페이지 break 후 이어진 column-top
+         // (para_index>0)은 종전대로 0. (Task #853)
+         let is_column_top = (y - col_area.y).abs() < 1.0;
++        // [Jueony] The band of this paragraph's own 자리 차지 drawing objects, taken from the
++        // paragraph's top before its spacing (where the objects stand).
++        let own_float_band = if cell_ctx.is_none() && start_line == 0 && has_para_topbottom_float {
++            para.and_then(|p| own_topbottom_float_band(p, y, col_area, self.dpi))
++        } else {
++            None
++        };
+         // [Task #1728 v2] RowBreak 셀-내 continuation 조각의 첫 가시 문단은 셀-상단이지만
+         // (is_column_top) 셀-상대 인덱스>0 이라 아래 para_index==0 클램프 분기에도 못 든다.
+         // 한컴은 이 첫 문단의 앞 간격(spacing_before)을 유지하므로, 토글이 켜진 이 문단만
+@@ -5561,6 +5607,13 @@ impl LayoutEngine {
+             };
+             lines_top = y - above;
+         }
++        // Lines with saved positions keep them: the band is for lines laid out again.
++        let own_float_band = own_float_band.filter(|_| para_topbottom_line_vpos_base.is_none() && endnote_line_vpos_base.is_none() && !physical_frame_rows);
++        if let Some((_, band_bottom)) = own_float_band {
++            let mut bands = self.own_float_bands.borrow_mut();
++            bands.retain(|band| band.0 != para_index);
++            bands.push((para_index, band_bottom, false));
++        }
+         for line_idx in start_line..end {
+             if let Some((room, extra)) = para.zip(composed.lines.get(line_idx)).and_then(|(p, line)| {
+                 crate::renderer::compat_line_metrics::stored_grid_line(p, styles, self.dpi, line_idx, (line.line_height, line.line_spacing))
+@@ -5620,6 +5673,21 @@ impl LayoutEngine {
+                 para.and_then(|p| p.line_segs.get(line_idx)),
+             ) {
+                 y = base_y + hwpunit_to_px(seg.vertical_pos - base_vpos, self.dpi);
++            } else if let Some((band_top, band_bottom)) = own_float_band {
++                // [Jueony] A line laid out again that runs into its own paragraph's 자리 차지
++                // object goes below it, as Hangul 2024 saves such lines (12-18): right at the
++                // object's bottom, the spacing before taken up by the object, or after that
++                // spacing in an MS 워드 호환 문서 (`applyPrevspacingBeneathObject`).
++                let height = hwpunit_to_px(composed.lines[line_idx].line_height, self.dpi).max(1.0);
++                if y < band_bottom - 0.5 && y + height > band_top + 0.5 {
++                    y = band_bottom;
++                    if line_idx == 0 && self.prev_spacing_beneath_object.get() {
++                        y += vertical_spacing.map_or(spacing_before, |s| s.before);
++                    }
++                    if let Some(band) = self.own_float_bands.borrow_mut().iter_mut().rev().find(|band| band.0 == para_index) {
++                        band.2 = true;
++                    }
++                }
+             }
+ 
+             if physical_frame_rows {

@@ -1287,8 +1287,12 @@ pub(super) fn supports_simple_table_grid(table: &Table) -> bool {
     let total_height: u64 = heights.iter().copied().map(u64::from).sum();
     let height = u64::from(table.common.height);
     let limit = i32::MAX as u64;
+    // A table that runs over pages stores the height of its first part, less than its rows when
+    // they are taller (Hangul 2024 shows and edits it so, 12-18: 20 rows of 2282 after 30 lines
+    // store and show 16666); only a table that splits at a page edge can.
+    let first_part = height > 0 && total_height > height && table.page_break != TablePageBreak::None;
     if total_width != u64::from(table.common.width) || total_width > limit
-        || total_height == 0 || total_height > height || height * 2 > limit
+        || total_height == 0 || (total_height > height && !first_part) || total_height * 2 > limit || height * 2 > limit
     {
         return false;
     }
@@ -1308,6 +1312,13 @@ pub(super) fn supports_simple_table_grid(table: &Table) -> bool {
                     && !paragraph.text.chars().any(char::is_control)
             })
     })
+}
+
+/// Whether `table` stores the height of its first part on a page, less than its stored rows (see
+/// [`supports_simple_table_grid`]).
+pub(super) fn stores_first_part_height(table: &Table) -> bool {
+    let rows: u64 = table.get_raw_row_heights().iter().map(|&height| u64::from(height)).sum();
+    table.page_break != TablePageBreak::None && table.common.height > 0 && rows > u64::from(table.common.height)
 }
 
 fn can_preserve_table_header(table: &Table) -> bool {

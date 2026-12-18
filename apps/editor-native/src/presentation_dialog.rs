@@ -139,6 +139,13 @@ pub(crate) fn offered_scopes(sections: usize, can_split: bool) -> Vec<Scope> {
     offered
 }
 
+/// The 적용 범위 list when a double click in 프레젠테이션 범위 opens the dialog for one section:
+/// Hangul 2024 shows only 현재 구역 and greys the list and 실행 (12-18, UI Automation dump of the
+/// dialog it opened over a three-section document).
+pub(crate) fn range_scopes() -> Vec<Scope> {
+    vec![Scope::Section]
+}
+
 /// What the dialog opens with.
 pub(crate) struct Start {
     pub(crate) value: Presentation,
@@ -146,6 +153,8 @@ pub(crate) struct Start {
     pub(crate) picture_name: Option<String>,
     pub(crate) sound_name: Option<String>,
     pub(crate) offered: Vec<Scope>,
+    /// Opened from 프레젠테이션 범위: the 적용 범위 lists and 실행 are greyed (`range_scopes`).
+    pub(crate) from_range: bool,
 }
 
 /// What 설정 or 실행 returns.
@@ -449,6 +458,9 @@ fn fill(window: HWND, state: &State) {
     let scopes: Vec<&str> = state.start.offered.iter().map(|scope| scope.name()).collect();
     hd::fill_combo(window, BACKGROUND_SCOPE, &scopes, 0);
     hd::fill_combo(window, TRANSITION_SCOPE, &scopes, 0);
+    if state.start.from_range {
+        enable(window, &[3244, BACKGROUND_SCOPE, 3416, TRANSITION_SCOPE, RUN], false);
+    }
     refresh(window);
 }
 
@@ -870,6 +882,8 @@ mod tests {
         assert_eq!(names(offered_scopes(1, true)), ["문서 전체", "새 구역으로"]);
         assert_eq!(names(offered_scopes(3, true)), ["문서 전체", "현재 구역", "새 구역으로"]);
         assert_eq!(names(offered_scopes(1, false)), ["문서 전체"]);
+        // From 프레젠테이션 범위's double click only 현재 구역, greyed (12-18).
+        assert_eq!(names(range_scopes()), ["현재 구역"]);
     }
 
     #[test]

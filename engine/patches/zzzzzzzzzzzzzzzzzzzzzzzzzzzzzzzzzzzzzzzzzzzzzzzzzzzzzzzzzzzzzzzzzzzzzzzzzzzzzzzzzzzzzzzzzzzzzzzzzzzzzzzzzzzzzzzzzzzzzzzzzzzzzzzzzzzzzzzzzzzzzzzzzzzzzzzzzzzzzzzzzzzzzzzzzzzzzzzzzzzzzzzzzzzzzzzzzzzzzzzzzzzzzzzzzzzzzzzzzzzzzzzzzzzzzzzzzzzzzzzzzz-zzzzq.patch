@@ -1,7 +1,7 @@
 diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
 --- a/src/document_core/commands/object_ops/char_overlap_story.rs
 +++ b/src/document_core/commands/object_ops/char_overlap_story.rs
-@@ -644,4 +644,144 @@ impl DocumentCore {
+@@ -644,6 +644,146 @@ impl DocumentCore {
              reflow_line_segs(note_paragraph, ParagraphBox::content_width_px(width, dpi), &styles, dpi);
          }
      }
@@ -146,6 +146,8 @@ diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/d
 +        }
 +    }
  }
+ 
+ /// [jueony -zzzzf] 문단 글자 `char_offset` 앞 갭에 놓인 컨트롤 번호들 (스트림 순서).
 diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
 --- a/src/document_core/commands/object_ops/shape.rs
 +++ b/src/document_core/commands/object_ops/shape.rs
@@ -293,7 +295,7 @@ diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/querie
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -7587,7 +7587,8 @@ impl LayoutEngine {
+@@ -7614,7 +7614,8 @@ impl LayoutEngine {
          let para = match note.source {
              FootnoteSource::Body { para_index, .. }
              | FootnoteSource::TableCell { para_index, .. }
@@ -306,7 +308,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
 diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
 --- a/src/renderer/layout/picture_footnote.rs
 +++ b/src/renderer/layout/picture_footnote.rs
-@@ -2053,6 +2053,20 @@ fn get_footnote_paragraphs<'a>(
+@@ -2074,6 +2074,20 @@ fn get_footnote_paragraphs<'a>(
              }
              &[]
          }

@@ -178,7 +178,7 @@ fn a_nested_block_begun_behind_a_mark_leaves_it() {
             Some(text) => assert_eq!(preview.type_in_nested_cell(text), Some(true)),
         }
         let left = format!("가{}", typed.unwrap_or(""));
-        assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok(left.as_str()), "{behind} {typed:?} {:?} {:?}", preview.notice, preview.active_cell_view().map(|focus| (focus.location, focus.text_anchor)));
+        assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok(left.as_str()), "{behind} {typed:?}");
         let notes = preview.editor.nested_cell_notes(preview.version, &address).unwrap();
         if behind {
             assert_eq!(notes, [(ka, BodyNoteKind::Footnote)], "{typed:?}: the text typed goes after the mark");

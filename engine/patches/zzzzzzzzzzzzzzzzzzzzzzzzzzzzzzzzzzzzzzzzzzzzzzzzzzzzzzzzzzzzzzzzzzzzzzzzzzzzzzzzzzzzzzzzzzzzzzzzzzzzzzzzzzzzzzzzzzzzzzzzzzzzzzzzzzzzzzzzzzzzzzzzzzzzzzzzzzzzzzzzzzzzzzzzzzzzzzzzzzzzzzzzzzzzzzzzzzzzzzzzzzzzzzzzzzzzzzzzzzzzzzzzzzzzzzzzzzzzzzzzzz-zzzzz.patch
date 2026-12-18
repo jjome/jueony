@@ -320,7 +320,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
  /// [#6860] 자리차지 개체의 **앵커 줄** 상단 — 그 개체의 제어 문자가 실린 저장 줄이다.
  ///
  /// 한글은 `vertOffset` 을 문단 첫 줄이 아니라 앵커 줄 기준으로 잰다. 3067979 문단 1523
-@@ -11831,6 +11924,17 @@
+@@ -11873,6 +11966,17 @@
                          // 개체를 렌더한다. 여기서 layout_paragraph 를 태우면 보이지 않는
                          // 빈 줄이 저장 vpos 기준으로 페이지 밖에 기록되어 overflow 오탐이 난다.
                          para_start_y.entry(*para_index).or_insert(y_offset);

@@ -14,6 +14,12 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
                 // Hangul 2024 takes the caret into a note it puts in a table cell to type it
                 // (12-17/12-18); Jueony opens the new note's box there.
+                // A cell of a table inside a table cell too (12-18).
+                let nested = self.preview.borrow().nested_cell_note_for_edit();
+                if let Some(nested) = nested {
+                    self.edit_nested_cell_note(hwnd, nested);
+                    return;
+                }
                 let captured = self.preview.borrow().cell_note_for_edit();
                 if let Some(captured) = captured {
                     self.edit_cell_note(hwnd, captured);
@@ -52,6 +58,42 @@ impl WindowState {
             self.set_notice(hwnd, format!("현재 표 칸 {name}에 변경을 적용할 수 없습니다."));
         }
         self.preview.borrow_mut().leave_cell_note();
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.refresh_file_view(hwnd);
+    }
+
+    /// [`Self::edit_cell_note`] for the 각주/미주 at the caret of a cell of a table inside a table
+    /// cell (Hangul 2024, 12-18, takes the caret into a note it puts there).
+    pub(super) fn edit_nested_cell_note(
+        &self, hwnd: HWND,
+        (version, kind, address, at, original): (
+            jueony_editor_native::DocumentVersion, BodyNoteKind, jueony_editor_native::NestedCellAddress, usize, String,
+        ),
+    ) {
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let tab = self.active_document_tab();
+        let edited = crate::story_dialog::edit_tracked_note_line(
+            hwnd, &format!("표 칸 {name} 첫 문단 편집"), &format!("캐럿 위치의 표 칸 {name}에 적용"), &original, None,
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let edited = match edited {
+            Ok((edited, _)) => edited,
+            Err(_) => return self.set_notice(hwnd, format!("표 칸 {name} 편집 창을 열 수 없습니다.")),
+        };
+        if self.active_document_tab() != tab {
+            return self.set_notice(hwnd, format!("표 칸 {name}를 열었을 때의 문서 탭이 변경되었습니다."));
+        }
+        let result = match edited {
+            Some(edited) if self.active_document_allows_cell_edit() => {
+                self.preview.borrow_mut().apply_nested_cell_note_text(version, &address, at, &original, &edited)
+            }
+            Some(_) => return self.set_notice(hwnd, format!("보호된 문서에서는 표 칸 {name}를 편집할 수 없습니다.")),
+            None => Ok(false),
+        };
+        if result.is_err() {
+            self.set_notice(hwnd, format!("현재 표 칸 {name}에 변경을 적용할 수 없습니다."));
+        }
+        self.preview.borrow_mut().leave_nested_cell_note();
         self.sync_active_tsf(&mut self.preview.borrow_mut());
         self.refresh_file_view(hwnd);
     }

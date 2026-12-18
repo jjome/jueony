@@ -441,6 +441,13 @@ impl Preview {
             return None;
         }
         let CellViewLocation::Caret { cell, paragraph, .. } = focus.location else { return None };
+        // After a 각주/미주 mark the text goes after it (12-18, as in a table cell).
+        if let Some(typed) = self.type_after_nested_note(text) {
+            if typed.is_err() {
+                self.show_notice("현재 셀의 입력을 적용할 수 없습니다.");
+            }
+            return Some(true);
+        }
         // In front of a 글자 겹치기 the text goes in front of it (12-17).
         if let Some(typed) = self.type_before_nested_overlap(text) {
             if typed.is_err() {
@@ -451,17 +458,28 @@ impl Preview {
         let focus = self.active_cell_view()?;
         let (address, caret) = super::body_style_selection::nested_text_position(&focus.path, focus.location)?;
         let (path, version) = (focus.path.clone(), focus.version);
-        let bytes = match focus.text_anchor.map(|anchor| anchor as usize) {
+        let anchor = focus.text_anchor.map(|anchor| anchor as usize);
+        let bytes = match anchor {
             Some(anchor) => anchor.min(caret)..anchor.max(caret),
             None => caret..caret,
         };
-        match self.editor.type_nested_cell_text(version, &address, bytes, text) {
+        // Typed over a block begun on a 각주/미주 mark's back side, the mark stays and the text
+        // goes after it (12-18).
+        let typed = if anchor.is_some_and(|anchor| anchor != caret && self.nested_block_keeps_mark(anchor, bytes.start)) {
+            self.editor.type_nested_cell_text_after_marks(version, &address, bytes, text)
+        } else {
+            self.editor.type_nested_cell_text(version, &address, bytes, text)
+        };
+        match typed {
             Ok((version, byte)) => {
                 self.version = version;
                 self.cell_view = None;
                 let location = CellViewLocation::Caret { cell, paragraph, byte: u32::try_from(byte).ok()? };
                 if self.set_cell_view(path, location).is_none() {
                     self.show_notice("입력했지만 캐럿 위치를 갱신하지 못했습니다.");
+                } else {
+                    // Text typed in front of a 각주/미주 mark leaves the caret in front of it.
+                    self.set_nested_note_side(false);
                 }
             }
             Err(_) => self.show_notice("현재 셀의 입력을 적용할 수 없습니다."),

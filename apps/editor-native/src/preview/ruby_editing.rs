@@ -448,7 +448,7 @@ impl Preview {
     }
 
     /// The nested table cell paragraph of the caret, with the caret byte, when nothing is selected.
-    fn nested_overlap_caret(&self) -> Option<(jueony_editor_native::NestedCellAddress, usize)> {
+    pub(super) fn nested_overlap_caret(&self) -> Option<(jueony_editor_native::NestedCellAddress, usize)> {
         let focus = self.active_cell_view()?;
         if focus.path.owners().is_empty() {
             return None;
@@ -563,14 +563,27 @@ impl Preview {
         let CellViewLocation::Caret { cell, paragraph, .. } = focus.location else { return None };
         let (path, anchor) = (focus.path.clone(), focus.text_anchor.map(|anchor| anchor as usize));
         let side = self.nested_overlap_side();
+        // BackSpace right after a 각주/미주 mark or Delete right in front of it is left to the
+        // window's question (12-18, as in a table cell).
+        let note_side = self.nested_note_side();
+        if anchor.is_none_or(|anchor| anchor == caret) && self.nested_note_to_delete(back).is_some() {
+            return Some(true);
+        }
         let text = self.editor.nested_cell_text(self.version, &address).ok()?;
-        let bytes = match anchor.filter(|&anchor| anchor != caret) {
+        let block = anchor.filter(|&anchor| anchor != caret);
+        let bytes = match block {
             Some(anchor) => anchor.min(caret)..anchor.max(caret),
             None if back => text.get(..caret)?.char_indices().next_back().map(|(at, _)| at..caret)?,
             None => text.get(caret..)?.chars().next().map(|next| caret..caret + next.len_utf8())?,
         };
         let start = bytes.start;
-        match self.editor.type_nested_cell_text(self.version, &address, bytes, "") {
+        // One character erased beside a mark leaves the mark; a block over one takes it (12-18).
+        let erased = if block.is_some_and(|anchor| !self.nested_block_keeps_mark(anchor, start)) {
+            self.editor.type_nested_cell_text(self.version, &address, bytes, "")
+        } else {
+            self.editor.type_nested_cell_text_after_marks(self.version, &address, bytes, "")
+        };
+        match erased {
             Ok((version, _)) => {
                 self.cancel_pending_input();
                 self.version = version;
@@ -581,6 +594,11 @@ impl Preview {
                 } else if let Some(after) = side {
                     // The caret stays on its side of the 글자 겹치기 it was beside.
                     self.set_nested_overlap_side(after);
+                } else if block.is_none() {
+                    // Beside a 각주/미주 mark the caret is after it when the character after the
+                    // mark went, and in front of it when the mark was right after the caret.
+                    let after = if back { note_side != Some(false) } else { note_side == Some(true) };
+                    self.set_nested_note_side(after);
                 }
             }
             Err(_) => self.show_notice("현재 셀의 내용을 지울 수 없습니다."),

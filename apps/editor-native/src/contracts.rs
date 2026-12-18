@@ -267,6 +267,69 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The 각주/미주 marks of a cell paragraph of a table inside a table cell: the byte the caret
+    /// stands at in front of each and its kind.
+    fn nested_cell_notes(&self, _document: &Self::Document, _address: &crate::NestedCellAddress) -> Vec<(usize, BodyNoteKind)> {
+        Vec::new()
+    }
+
+    /// 각주 or 미주 at byte `at` of a nested table's cell paragraph (Hangul 2024, 12-18); gives the
+    /// caret byte, in front of the mark.
+    fn add_nested_cell_note(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize, _kind: BodyNoteKind,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Typing with the nested cell caret on the back side of the 각주/미주 mark at byte `at`: the
+    /// text goes after it; gives the caret byte after the text.
+    fn type_after_nested_cell_note(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize, _text: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The first paragraph's text of the 각주/미주 whose mark stands at byte `at` of a nested cell
+    /// paragraph.
+    fn nested_cell_note_text(&self, _document: &Self::Document, _address: &crate::NestedCellAddress, _at: usize) -> Result<String, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Replaces `bytes` of the first paragraph's text of the 각주/미주 at byte `at` of a nested
+    /// cell paragraph.
+    fn replace_nested_cell_note_text(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize,
+        _bytes: std::ops::Range<usize>, _replacement: &str,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Takes away the 각주/미주 whose mark stands at byte `at` of a nested cell paragraph.
+    fn delete_nested_cell_note(&self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The caret drawn on each side of the 각주/미주 mark drawn at `caret`.
+    fn note_mark_caret_sides(&self, _document: &Self::Document, _caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        None
+    }
+
+    /// Enter at byte `at` of a nested table's cell paragraph, plain or holding 각주/미주 marks; a
+    /// mark at the caret goes down from its front side and stays from its back side.
+    fn split_nested_cell_paragraph(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize, _after_mark: bool,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// [`Self::type_nested_cell_text`] keeping a 각주/미주 mark at the start of `bytes` (the
+    /// character after it erased).
+    fn type_nested_cell_text_after_marks(
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _bytes: Range<usize>, _replacement: &str,
+    ) -> Result<(usize, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn adjacent_body_note(&self, _document: &Self::Document, _from: BodyNoteAddress, _forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -2430,6 +2493,12 @@ pub(crate) trait DocumentEngine {
         range: CellTextRange,
         replacement: &str,
     ) -> Result<(CellTextPosition, bool), DocumentError>;
+
+    /// Erases `range` of a table cell paragraph keeping a 각주/미주 mark at its start (the
+    /// character after a mark erased; Hangul 2024 keeps the note then, 12-18).
+    fn erase_cell_text_after_marks(&self, _document: &mut Self::Document, _range: CellTextRange) -> Result<(CellTextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     /// After the text of `input` changed: the calculation fields of its table that read it show
     /// their new values, as Hangul recalculates them. Returns whether any field changed.

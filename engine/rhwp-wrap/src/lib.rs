@@ -3134,6 +3134,60 @@ impl Document {
         self.inner.replace_cell_note_text(at, bytes, replacement)
     }
 
+    /// The 각주/미주 marks of a cell paragraph of a table inside a table cell: the byte the caret
+    /// stands at in front of each and its kind.
+    pub fn nested_cell_notes(&self, address: &NestedCellAddress) -> Vec<(usize, BodyNoteKind)> {
+        self.inner.nested_cell_notes(address)
+    }
+
+    /// 각주 (Ctrl+N,N) or 미주 (Ctrl+N,E) at byte `at` of a cell paragraph of a table inside a table
+    /// cell, as Hangul 2024 puts either there (12-18), as one edit. Gives the caret byte, in front
+    /// of the new mark.
+    pub fn add_nested_cell_note(&mut self, address: &NestedCellAddress, at: usize, kind: BodyNoteKind) -> Result<usize, EditDocumentError> {
+        self.inner.add_nested_cell_note(address, at, kind)
+    }
+
+    /// Text typed at byte `at` of a nested cell paragraph with the caret on the back side of the
+    /// 각주/미주 mark there: it goes after the mark, as one edit. Gives the caret byte after it.
+    pub fn type_after_nested_cell_note(&mut self, address: &NestedCellAddress, at: usize, text: &str) -> Result<usize, EditDocumentError> {
+        self.inner.type_after_nested_cell_note(address, at, text)
+    }
+
+    /// The first paragraph's text of the 각주/미주 whose mark stands at byte `at` of a nested cell
+    /// paragraph.
+    pub fn nested_cell_note_text(&self, address: &NestedCellAddress, at: usize) -> Result<String, EditDocumentError> {
+        self.inner.nested_cell_note_text(address, at)
+    }
+
+    /// Replaces `bytes` of the first paragraph's text of the 각주/미주 whose mark stands at byte
+    /// `at` of a nested cell paragraph, as one edit.
+    pub fn replace_nested_cell_note_text(
+        &mut self, address: &NestedCellAddress, at: usize, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.replace_nested_cell_note_text(address, at, bytes, replacement)
+    }
+
+    /// Takes the 각주/미주 whose mark stands at byte `at` of a nested cell paragraph away with what
+    /// it holds, as one edit; the text stays.
+    pub fn delete_nested_cell_note(&mut self, address: &NestedCellAddress, at: usize) -> Result<(), EditDocumentError> {
+        self.inner.delete_nested_cell_note(address, at)
+    }
+
+    /// Enter at byte `at` of a cell paragraph of a table inside a table cell, plain or holding
+    /// 각주/미주 marks: a mark at the caret goes into the new paragraph from its front side and
+    /// stays from its back side (`after_mark`), as one edit. Gives the new paragraph's address.
+    pub fn split_nested_cell_paragraph(
+        &mut self, address: &NestedCellAddress, at: usize, after_mark: bool,
+    ) -> Result<NestedCellAddress, EditDocumentError> {
+        self.inner.split_nested_cell_paragraph(address, at, after_mark)
+    }
+
+    /// The caret drawn on each side of the 각주/미주 mark drawn at `caret`, in a table cell or a
+    /// nested one; `None` when no mark is drawn there.
+    pub fn note_mark_caret_sides(&self, caret: CaretRect) -> Option<(CaretRect, CaretRect)> {
+        self.inner.note_mark_caret_sides(caret)
+    }
+
     /// [`Self::hidden_comment_story`] for the 숨은 설명 that is control `control` of a body, story
     /// or nested cell paragraph.
     pub fn hidden_comment_story_in(&self, paragraph: &CommentParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {
@@ -5281,7 +5335,9 @@ impl Document {
             .and_then(|cell| cell.paragraphs.get(paragraph))
             // A paragraph with 글자 겹치기 only takes the caret too; its text is what is typed
             // around them.
-            .filter(|paragraph| paragraph.controls.is_empty() || rhwp::paragraph_holds_only_overlaps(paragraph))
+            .filter(|paragraph| paragraph.controls.is_empty() || rhwp::paragraph_holds_only_overlaps(paragraph)
+                // In a table inside a cell, 각주/미주 marks too (12-18).
+                || (!owners.is_empty() && rhwp::paragraph_holds_notes(paragraph)))
             .map(|paragraph| paragraph.text.as_str())
             .ok_or(ReadDocumentError::ParagraphNotFound)
     }
@@ -5299,6 +5355,13 @@ impl Document {
         replacement: &str,
     ) -> Result<AppliedCellEdit, EditDocumentError> {
         self.inner.replace_cell_text(range, replacement)
+    }
+
+    /// Erases `range` of a table cell paragraph keeping a 각주/미주 mark at its start (the
+    /// character after a mark erased, or a block chosen from its back side); marks inside the range
+    /// go with it, as [`Self::replace_cell_text`] takes them.
+    pub fn erase_cell_text_after_marks(&mut self, range: CellTextRange) -> Result<AppliedCellEdit, EditDocumentError> {
+        self.inner.erase_cell_text_after_marks(range)
     }
 
     /// Enter in a plain table cell whose every paragraph is text: splits the caret's paragraph
@@ -5658,6 +5721,15 @@ impl Document {
         &mut self, address: &NestedCellAddress, bytes: Range<usize>, replacement: &str,
     ) -> Result<usize, EditDocumentError> {
         self.inner.type_nested_cell_text(address, bytes, replacement)
+    }
+
+    /// [`Self::type_nested_cell_text`] keeping a 각주/미주 mark at the start of `bytes`: for the
+    /// character after a mark erased (BackSpace or Delete there) or a block chosen from a mark's
+    /// back side. A mark inside `bytes` still goes with them.
+    pub fn type_nested_cell_text_after_marks(
+        &mut self, address: &NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.type_nested_cell_text_with(address, bytes, replacement, false)
     }
 
     /// Capture the expected result of a two-line paste at the last body caret.

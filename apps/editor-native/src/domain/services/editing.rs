@@ -2692,6 +2692,80 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.cell_notes(&document.document, paragraph)
     }
 
+    pub(crate) fn nested_cell_notes(
+        &self, document: &EngineDocument<E>, address: &crate::NestedCellAddress,
+    ) -> Vec<(usize, BodyNoteKind)> {
+        self.engine.nested_cell_notes(&document.document, address)
+    }
+
+    /// 각주 or 미주 at a nested table cell caret byte, as one history entry.
+    pub(crate) fn add_nested_cell_note(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.add_nested_cell_note(document, address, at, kind))
+    }
+
+    /// Typing on the back side of a 각주/미주 mark in a nested table cell, as one history entry.
+    pub(crate) fn type_after_nested_cell_note(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if text.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_change(document, |engine, document| engine.type_after_nested_cell_note(document, address, at, text))
+    }
+
+    pub(crate) fn nested_cell_note_text(
+        &self, document: &EngineDocument<E>, address: &crate::NestedCellAddress, at: usize,
+    ) -> Result<String, DocumentError> {
+        self.engine.nested_cell_note_text(&document.document, address, at)
+    }
+
+    /// The text of the 각주/미주 at a nested table cell caret replaced, as one history entry.
+    pub(crate) fn replace_nested_cell_note_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.replace_nested_cell_note_text(document, address, at, bytes, replacement))
+            .map(|(version, ())| version)
+    }
+
+    /// The 각주/미주 at a nested table cell caret taken away, as one history entry.
+    pub(crate) fn delete_nested_cell_note(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_nested_cell_note(document, address, at)).map(|(version, ())| version)
+    }
+
+    /// Enter in a nested table's cell paragraph, as one history entry.
+    pub(crate) fn split_nested_cell_paragraph(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, after_mark: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.split_nested_cell_paragraph(document, address, at, after_mark))
+            .map(|(version, ())| version)
+    }
+
+    pub(crate) fn note_mark_caret_sides(
+        &self, document: &EngineDocument<E>, caret: crate::BodyCaretRect,
+    ) -> Option<(crate::BodyCaretRect, crate::BodyCaretRect)> {
+        self.engine.note_mark_caret_sides(&document.document, caret)
+    }
+
     pub(crate) fn adjacent_body_note(
         &self, document: &EngineDocument<E>, from: crate::note_editing::BodyNoteAddress, forward: bool,
     ) -> Result<Option<crate::note_editing::BodyNoteAddress>, DocumentError> {
@@ -4163,6 +4237,31 @@ impl<E: DocumentEngine> Editing<E> {
         let change = cell_text_change(text, &request);
         let (version, caret) = self.record_optional_change(document, |engine, document| {
             let (caret, changed) = engine.replace_cell_text(document, request.range, request.replacement)?;
+            let refreshed = changed && engine.refresh_formulas_reading(document, input).unwrap_or(false);
+            Ok((caret, changed || refreshed))
+        })?;
+        document.describe_edit(before, change.into_iter().collect());
+        Ok(CellEditReceipt { version, caret })
+    }
+
+    /// [`Self::type_cell_text`] erasing `range` while a 각주/미주 mark at its start stays (the
+    /// character after a mark erased, 12-18).
+    pub(crate) fn erase_cell_text_after_marks(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: CellTextRange,
+    ) -> Result<CellEditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let request = ReplaceCellText { version, range: range.clone(), replacement: "" };
+        let text = self.cell_paragraph(document, range.paragraph)?;
+        if text.get(range.bytes.clone()).is_none() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let input = range.paragraph;
+        let before = document.version();
+        let change = cell_text_change(text, &request);
+        let (version, caret) = self.record_optional_change(document, |engine, document| {
+            let (caret, changed) = engine.erase_cell_text_after_marks(document, range)?;
             let refreshed = changed && engine.refresh_formulas_reading(document, input).unwrap_or(false);
             Ok((caret, changed || refreshed))
         })?;

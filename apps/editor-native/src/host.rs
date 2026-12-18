@@ -2408,6 +2408,69 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         Ok(self.editing.cell_notes(self.current_document(version)?, paragraph))
     }
 
+    pub(crate) fn nested_cell_notes(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<Vec<(usize, BodyNoteKind)>, DocumentError> {
+        Ok(self.editing.nested_cell_notes(self.current_document(version)?, address))
+    }
+
+    pub(crate) fn add_nested_cell_note(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_nested_cell_note(document, version, address, at, kind)
+    }
+
+    pub(crate) fn type_after_nested_cell_note(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.type_after_nested_cell_note(document, version, address, at, text)
+    }
+
+    pub(crate) fn nested_cell_note_text(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize,
+    ) -> Result<String, DocumentError> {
+        self.editing.nested_cell_note_text(self.current_document(version)?, address, at)
+    }
+
+    pub(crate) fn replace_nested_cell_note_text(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_nested_cell_note_text(document, version, address, at, bytes, replacement)
+    }
+
+    pub(crate) fn delete_nested_cell_note(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_nested_cell_note(document, version, address, at)
+    }
+
+    pub(crate) fn split_nested_cell_paragraph(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, after_mark: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.split_nested_cell_paragraph(document, version, address, at, after_mark)
+    }
+
+    pub(crate) fn note_mark_caret_sides(
+        &self, version: DocumentVersion, caret: BodyCaretRect,
+    ) -> Result<Option<(BodyCaretRect, BodyCaretRect)>, DocumentError> {
+        Ok(self.editing.note_mark_caret_sides(self.current_document(version)?, caret))
+    }
+
+    pub(crate) fn type_nested_cell_text_after_marks(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.editing.type_nested_cell_text_after_marks(document, address, bytes, replacement)
+    }
+
     pub(crate) fn adjacent_body_note(
         &self, version: DocumentVersion, from: BodyNoteAddress, forward: bool,
     ) -> Result<Option<BodyNoteAddress>, DocumentError> {
@@ -3690,6 +3753,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn type_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.type_cell_text(doc, request)
+    }
+
+    pub(crate) fn erase_cell_text_after_marks(&mut self, version: DocumentVersion, range: crate::CellTextRange) -> Result<CellEditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.erase_cell_text_after_marks(doc, version, range)
     }
 
     pub(crate) fn split_cell_paragraph(

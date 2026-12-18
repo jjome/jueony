@@ -151,6 +151,10 @@ mod char_overlap_story;
 pub(crate) fn paragraph_holds_only_overlaps(paragraph: &Paragraph) -> bool {
     char_overlap_story::marks_only(paragraph)
 }
+/// A cell paragraph whose controls are 각주/미주 marks, with or without 글자 겹치기 and 숨은 설명.
+pub(crate) fn paragraph_holds_notes(paragraph: &Paragraph) -> bool {
+    cell_notes::notes_and_marks(paragraph)
+}
 pub(crate) mod cross_reference;
 mod note_shape;
 mod object_group;
@@ -333,6 +337,20 @@ impl EngineDocument {
     pub(super) fn replace_cell_text_beside(
         core: &mut DocumentCore, range: CellTextRange, replacement: &str, after_rubies: bool,
     ) -> Result<AppliedCellEdit, EditDocumentError> {
+        Self::replace_cell_text_keeping(core, range, replacement, after_rubies, false)
+    }
+
+    /// Erases `range` of a cell paragraph keeping a 각주/미주 mark at its start: for the character
+    /// after a mark erased (BackSpace or Delete there) and a block chosen from a mark's back side.
+    /// Hangul 2024 (12-18, a nested cell's `가[각주]나`) kept the note when a block from the mark's
+    /// back side over 나 was deleted, and took it with a block from its front side.
+    pub(super) fn erase_cell_text_after_marks(&mut self, range: CellTextRange) -> Result<AppliedCellEdit, EditDocumentError> {
+        self.atomic_edit(|core| Self::replace_cell_text_keeping(core, range, "", true, true))
+    }
+
+    fn replace_cell_text_keeping(
+        core: &mut DocumentCore, range: CellTextRange, replacement: &str, after_rubies: bool, keep_first_marks: bool,
+    ) -> Result<AppliedCellEdit, EditDocumentError> {
         let target = range.paragraph;
         let resolved = resolve_typing_cell_paragraph(core, target)?;
         if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() || resolved.cell.text_direction != 0 {
@@ -349,7 +367,7 @@ impl EngineDocument {
         let (first, last) = (before.chars().count(), before.chars().count() + selected.chars().count());
         // A block holding 각주/미주 marks takes them away with its text, without asking (Hangul
         // 2024, 12-18: Delete, BackSpace or typing over such a block in a cell).
-        let held_notes = cell_notes::marks_in_block(resolved.paragraph, first, last);
+        let held_notes = cell_notes::marks_in_block(resolved.paragraph, first + usize::from(keep_first_marks), last);
         if !held_notes.is_empty() {
             let cell_index = resolved.index;
             let TableAddress { anchor, control } = target.table;
@@ -357,7 +375,7 @@ impl EngineDocument {
                 core.delete_note_in_cell_native(anchor.section, anchor.paragraph, control, cell_index, target.paragraph, index)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
-            return Self::replace_cell_text_beside(core, range, replacement, after_rubies);
+            return Self::replace_cell_text_keeping(core, range, replacement, after_rubies, keep_first_marks);
         }
         // An edit over a 덧말 itself is refused, as in the body; next to it, it is not.
         if resolved.paragraph.control_text_positions().iter().any(|&slot| first < slot && slot < last) {

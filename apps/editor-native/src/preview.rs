@@ -63,6 +63,11 @@ mod template_document_test;
 mod ruby_insert_test;
 #[path = "preview/cell_notes.rs"]
 mod cell_notes;
+#[path = "preview/nested_cell_notes.rs"]
+mod nested_cell_notes;
+#[cfg(test)]
+#[path = "preview/nested_cell_note_test.rs"]
+mod nested_cell_note_test;
 #[cfg(test)]
 #[path = "preview/merged_cell_caret_test.rs"]
 mod merged_cell_caret_test;
@@ -335,6 +340,9 @@ pub struct Preview {
     wrapped_line_end: Option<WrappedLineEnd>,
     /// Which side of a 덧말 at the caret the caret is on (a 덧말 has one text position for both).
     ruby_side: Option<ruby_editing::RubySide>,
+    /// A nested cell block started on the back side of a 각주/미주 mark: the version and the
+    /// block's anchor byte. Hangul 2024 (12-18) keeps the mark when such a block goes.
+    nested_block_after_mark: Option<(DocumentVersion, u32)>,
     /// The inside edge of a 누름틀 or link the cell caret stands at, for the version and caret it
     /// was set at: `true` the start of the field beginning there, `false` the end of the one
     /// ending there (Hangul 2024 has a caret place inside and outside each edge, 12-17).
@@ -625,6 +633,7 @@ impl Preview {
             column_block: None,
             wrapped_line_end: None,
             ruby_side: None,
+            nested_block_after_mark: None,
             cell_field_side: None,
             cell_focus: None,
             cell_span: None,
@@ -2944,6 +2953,10 @@ impl Preview {
     }
 
     pub(crate) fn add_note(&mut self, kind: jueony_editor_native::note_editing::BodyNoteKind) -> Result<(), DocumentError> {
+        // A cell of a table inside a table cell takes one at its caret too (Hangul 2024, 12-18).
+        if let Some(result) = self.add_nested_cell_note(kind) {
+            return result;
+        }
         // A table cell, a merged one included, takes a footnote at its caret (Hangul 2024, 12-17).
         if let Some(result) = self.add_cell_note(kind) {
             return result;
@@ -4438,6 +4451,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                     input_field: None,
                 })?;
                 self.click_beside_nested_overlap(x);
+                self.click_beside_nested_note(x);
             }
             PointerPosition::CellView
         } else if let Some(region) = self.page.as_ref()?.merged_cell_at(x, y).copied() {
@@ -5111,8 +5125,14 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 if dx == 0 { return; }
                 if extend {
                     text_anchor = Some(focus.text_anchor.unwrap_or(byte));
-                } else if self.step_across_nested_overlap(dx > 0) {
-                    // A 글자 겹치기 is crossed in two steps, as in the body (12-17).
+                    if focus.text_anchor.is_none() {
+                        // Started on a 각주/미주 mark's back side, the block leaves the mark (12-18).
+                        let after = self.nested_note_side() == Some(true);
+                        self.nested_block_after_mark = after.then_some((self.version, byte));
+                    }
+                } else if self.step_across_nested_overlap(dx > 0) || self.step_across_nested_note(dx > 0) {
+                    // A 글자 겹치기 is crossed in two steps, as in the body (12-17), and so is a
+                    // 각주/미주 mark (12-18).
                     return;
                 }
                 let Some(resolver) = self.editor.cell_view_resolver(self.version).ok() else { return };
@@ -5130,8 +5150,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if let Some(anchor) = text_anchor {
             self.set_nested_text_selection(path, next, anchor);
         } else if self.set_cell_view(path, next).is_some() && matches!(next, CellViewLocation::Caret { .. }) {
-            // → arriving where a 글자 겹치기 is stops in front of it, ← after it.
+            // → arriving where a 글자 겹치기 or a 각주/미주 mark is stops in front of it, ← after it.
             self.set_nested_overlap_side(dx < 0);
+            self.set_nested_note_side(dx < 0);
         }
     }
 
@@ -8481,6 +8502,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
         if unit == 13 {
             self.cancel_pending_input();
+            // Enter in a cell of a table inside a table cell splits its paragraph (12-18).
+            if let Some(done) = self.split_nested_cell_paragraph() {
+                return done;
+            }
             if self.cell_focus.is_some() {
                 // Enter splits the cell's paragraph, as in Hangul (12-16).
                 self.split_focused_cell_paragraph();
@@ -8601,6 +8626,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             let previous = self.editor.cell_paragraph(self.version, cell.caret.paragraph).ok()
                 .and_then(|text| text.get(..byte)).and_then(|prefix| prefix.char_indices().next_back());
             if let Some((last, _)) = previous {
+                // The letter right after a 각주/미주 mark goes without the mark (12-18).
+                if self.erase_after_cell_note(last..byte) {
+                    return true;
+                }
                 let inside = self.cell_caret_in_field();
                 self.replace(last..byte, "");
                 self.keep_inside_cell_field(inside);
@@ -8701,6 +8730,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
         let inside = self.cell_caret_in_field();
         match range {
+            // On a cell's 각주/미주 mark's back side the letter after it goes without the mark (12-18).
+            Ok(Some(range)) if side == Some(true) && self.erase_after_cell_note(range.clone()) => {}
             Ok(Some(range)) => self.replace(range, ""),
             Ok(None) => {}
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),

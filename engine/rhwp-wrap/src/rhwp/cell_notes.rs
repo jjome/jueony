@@ -14,7 +14,7 @@ use ::rhwp::model::paragraph::Paragraph;
 
 use super::{body_paragraph, body_table, caret_cell, replacement_source, EngineDocument};
 use super::sources::{supports_cell_source, supports_table_sources};
-use crate::{BodyNoteKind, CellParagraph, CellTextPosition, EditDocumentError};
+use crate::{BodyNoteKind, BodyParagraph, CellParagraph, CellTextPosition, EditDocumentError, NestedCellAddress};
 
 /// The 각주/미주 marks of `paragraph`: (text scalar, control index, kind).
 fn note_marks(paragraph: &Paragraph) -> Vec<(usize, usize, BodyNoteKind)> {
@@ -138,6 +138,16 @@ impl EngineDocument {
     /// caret walks 0, 1, 9, 10 over `가[각주]나`, in front of the mark and after it): the left and
     /// right edges of the mark drawn on the caret's line. `None` when no mark stands there.
     pub(crate) fn cell_note_caret_sides(&self, at: CellTextPosition) -> Option<(crate::CaretRect, crate::CaretRect)> {
+        if !self.cell_notes(at.paragraph).iter().any(|(byte, _)| *byte == at.byte) {
+            return None;
+        }
+        let caret = self.cell_caret_rect(at).ok()?;
+        self.note_mark_caret_sides(caret)
+    }
+
+    /// The caret's two places at the 각주/미주 mark drawn at `caret` (on its line, an edge within
+    /// a pixel and a half of it): the mark's left and right edges.
+    pub(crate) fn note_mark_caret_sides(&self, caret: crate::CaretRect) -> Option<(crate::CaretRect, crate::CaretRect)> {
         use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
         /// The mark box with an edge nearest the caret on its line.
@@ -160,10 +170,6 @@ impl EngineDocument {
             }
         }
 
-        if !self.cell_notes(at.paragraph).iter().any(|(byte, _)| *byte == at.byte) {
-            return None;
-        }
-        let caret = self.cell_caret_rect(at).ok()?;
         let tree = self.core.build_page_render_tree(caret.page_index).ok()?;
         let mut best = None;
         find(&tree.root, &caret, &mut best);
@@ -244,6 +250,186 @@ impl EngineDocument {
             (paragraph.text == text && paragraph.controls.len() + 1 == count).then_some(()).ok_or(EditDocumentError::EditFailed)
         })
     }
+
+    /// The 각주/미주 marks of a cell paragraph of a table inside a table cell: the byte the caret
+    /// stands at in front of each and its kind.
+    pub(crate) fn nested_cell_notes(&self, address: &NestedCellAddress) -> Vec<(usize, BodyNoteKind)> {
+        let Ok((paragraph, _)) = super::nested_cell::resolve_with(&self.core, address, true) else { return Vec::new() };
+        note_marks(paragraph).into_iter().map(|(scalar, _, kind)| (byte_of(paragraph, scalar), kind)).collect()
+    }
+
+    /// 입력 > 주석 > 각주 (Ctrl+N,N) or 미주 (Ctrl+N,E) at byte `at` of a cell paragraph of a table
+    /// inside a table cell, as one edit (Hangul 2024, 12-18: `InsertFootnote` there puts the note in
+    /// that inner cell paragraph and takes the caret into it). Gives the caret byte, in front of the
+    /// mark.
+    pub(crate) fn add_nested_cell_note(
+        &mut self, address: &NestedCellAddress, at: usize, kind: BodyNoteKind,
+    ) -> Result<usize, EditDocumentError> {
+        let (paragraph, path) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        let scalar = scalar_at(paragraph, at)?;
+        if paragraph.controls.iter().zip(paragraph.control_text_positions())
+            .any(|(control, position)| position == scalar && (control.is_logical_inline() || matches!(control, Control::CharOverlap(_))))
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let (text, count) = (paragraph.text.clone(), note_marks(paragraph).len());
+        let BodyParagraph { section, paragraph: parent } = address.anchor;
+        self.atomic_edit(|core| {
+            core.insert_note_in_cell_by_path_native(section, parent, &path, scalar, kind == BodyNoteKind::Endnote)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let (paragraph, _) = super::nested_cell::resolve_with(core, address, true).map_err(|_| EditDocumentError::EditFailed)?;
+            let marks = note_marks(paragraph);
+            let placed = paragraph.text == text && marks.len() == count + 1
+                && marks.iter().any(|&(position, _, placed)| position == scalar && placed == kind);
+            placed.then_some(at).ok_or(EditDocumentError::EditFailed)
+        })
+    }
+
+    /// Text typed at byte `at` of a nested cell paragraph with the caret on the back side of the
+    /// 각주/미주 mark standing there goes after the mark, as in a table cell, as one edit. Gives the
+    /// caret byte after the text.
+    pub(crate) fn type_after_nested_cell_note(
+        &mut self, address: &NestedCellAddress, at: usize, text: &str,
+    ) -> Result<usize, EditDocumentError> {
+        let (paragraph, path) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        let scalar = scalar_at(paragraph, at)?;
+        if text.is_empty() || text.chars().any(char::is_control) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let held = note_marks(paragraph).iter().filter(|&&(position, _, _)| position == scalar).count();
+        if held == 0 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let mut expected = paragraph.text.clone();
+        expected.insert_str(at, text);
+        let BodyParagraph { section, paragraph: parent } = address.anchor;
+        self.atomic_edit(|core| {
+            core.insert_text_after_control_in_cell_by_path(section, parent, &path, scalar, text)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let (paragraph, _) = super::nested_cell::resolve_with(core, address, true).map_err(|_| EditDocumentError::EditFailed)?;
+            let kept = note_marks(paragraph).iter().filter(|&&(position, _, _)| position == scalar).count();
+            (paragraph.text == expected && kept == held).then_some(at + text.len()).ok_or(EditDocumentError::EditFailed)
+        })
+    }
+
+    /// The first paragraph's text of the 각주/미주 whose mark stands at byte `at` of a nested cell
+    /// paragraph, as the note box shows it.
+    pub(crate) fn nested_cell_note_text(&self, address: &NestedCellAddress, at: usize) -> Result<String, EditDocumentError> {
+        let (paragraph, _) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        let control = note_control_at(paragraph, at)?;
+        first_note_paragraph(paragraph, control).map(|first| first.text.clone()).ok_or(EditDocumentError::UnsupportedContent)
+    }
+
+    /// Replaces `bytes` of the first paragraph's text of the 각주/미주 whose mark stands at byte
+    /// `at` of a nested cell paragraph with `replacement`, as one edit; the cell text stays.
+    pub(crate) fn replace_nested_cell_note_text(
+        &mut self, address: &NestedCellAddress, at: usize, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<(), EditDocumentError> {
+        let original = self.nested_cell_note_text(address, at)?;
+        let (paragraph, path) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        let control = note_control_at(paragraph, at)?;
+        if replacement.chars().any(char::is_control) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let (before, selected) = replacement_source(&original, &bytes, replacement)?;
+        if selected == replacement {
+            return Ok(());
+        }
+        let (offset, count) = (before.chars().count(), selected.chars().count());
+        let mut expected = original.clone();
+        expected.replace_range(bytes, replacement);
+        let (text, controls) = (paragraph.text.clone(), paragraph.controls.len());
+        let BodyParagraph { section, paragraph: parent } = address.anchor;
+        self.atomic_edit(|core| {
+            core.replace_text_in_cell_note_by_path_native(section, parent, &path, control, 0, offset, count, replacement)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let (paragraph, _) = super::nested_cell::resolve_with(core, address, true).map_err(|_| EditDocumentError::EditFailed)?;
+            let written = first_note_paragraph(paragraph, control).map(|first| first.text.as_str());
+            (paragraph.text == text && paragraph.controls.len() == controls && written == Some(expected.as_str()))
+                .then_some(()).ok_or(EditDocumentError::EditFailed)
+        })
+    }
+
+    /// Takes away, with what it holds, the 각주/미주 whose mark stands at byte `at` of a nested
+    /// cell paragraph (Delete in front of it, BackSpace after it), as one edit; the text stays and
+    /// the notes are numbered again.
+    pub(crate) fn delete_nested_cell_note(&mut self, address: &NestedCellAddress, at: usize) -> Result<(), EditDocumentError> {
+        let (paragraph, path) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        let control = note_control_at(paragraph, at)?;
+        let (text, count) = (paragraph.text.clone(), paragraph.controls.len());
+        let BodyParagraph { section, paragraph: parent } = address.anchor;
+        self.atomic_edit(|core| {
+            core.delete_note_in_cell_by_path_native(section, parent, &path, control)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let (paragraph, _) = super::nested_cell::resolve_with(core, address, true).map_err(|_| EditDocumentError::EditFailed)?;
+            (paragraph.text == text && paragraph.controls.len() + 1 == count).then_some(()).ok_or(EditDocumentError::EditFailed)
+        })
+    }
+}
+
+impl EngineDocument {
+    /// Enter at byte `at` of a nested cell paragraph whose controls, if any, are 각주/미주 marks:
+    /// the paragraph splits there and a mark at the caret goes into the new paragraph from its
+    /// front side and stays from its back side (`after_mark`), as in a table cell (Hangul 2024,
+    /// 12-17). Gives the new paragraph's address; the caret goes to its start.
+    pub(crate) fn split_nested_cell_paragraph(
+        &mut self, address: &NestedCellAddress, at: usize, after_mark: bool,
+    ) -> Result<NestedCellAddress, EditDocumentError> {
+        let (paragraph, path) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        if !paragraph.controls.iter().all(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_))) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let scalar = scalar_at(paragraph, at)?;
+        let marks = note_marks(paragraph);
+        let stays = |position: usize| position < scalar || (position == scalar && after_mark);
+        let kept = marks.iter().filter(|&&(position, _, _)| stays(position)).count();
+        let carried = marks.len() - kept;
+        let logical = scalar + kept;
+        let (head, tail) = (paragraph.text[..at].to_owned(), paragraph.text[at..].to_owned());
+        let mut next = address.clone();
+        let last = next.path.last_mut().ok_or(EditDocumentError::InvalidRange)?;
+        last.paragraph += 1;
+        let BodyParagraph { section, paragraph: parent } = address.anchor;
+        self.atomic_edit(|core| {
+            core.split_paragraph_in_cell_by_path(section, parent, &path, logical, None)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let (first, _) = super::nested_cell::resolve_with(core, address, true).map_err(|_| EditDocumentError::EditFailed)?;
+            let (second, _) = super::nested_cell::resolve_with(core, &next, true).map_err(|_| EditDocumentError::EditFailed)?;
+            let fits = first.text == head && second.text == tail
+                && note_marks(first).len() == kept && note_marks(second).len() == carried;
+            fits.then(|| next.clone()).ok_or(EditDocumentError::EditFailed)
+        })
+    }
+}
+
+/// The byte of text scalar `scalar` of `paragraph` (its end past the last).
+fn byte_of(paragraph: &Paragraph, scalar: usize) -> usize {
+    paragraph.text.char_indices().nth(scalar).map_or(paragraph.text.len(), |(byte, _)| byte)
+}
+
+/// The control index of the 각주/미주 mark standing at byte `at` of `paragraph`.
+fn note_control_at(paragraph: &Paragraph, at: usize) -> Result<usize, EditDocumentError> {
+    let scalar = scalar_at(paragraph, at)?;
+    note_marks(paragraph).into_iter().find(|&(position, _, _)| position == scalar)
+        .map(|(_, control, _)| control).ok_or(EditDocumentError::InvalidRange)
+}
+
+fn first_note_paragraph(paragraph: &Paragraph, control: usize) -> Option<&Paragraph> {
+    match paragraph.controls.get(control) {
+        Some(Control::Footnote(note)) => note.paragraphs.first(),
+        Some(Control::Endnote(note)) => note.paragraphs.first(),
+        _ => None,
+    }
+}
+
+/// A nested cell paragraph whose controls are 각주/미주 marks, with or without 글자 겹치기 and 숨은
+/// 설명: the caret and typing take it as a table cell's (12-18).
+pub(super) fn notes_and_marks(paragraph: &Paragraph) -> bool {
+    paragraph.controls.iter().any(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_)))
+        && paragraph.controls.iter().all(|control| matches!(control,
+            Control::Footnote(_) | Control::Endnote(_) | Control::CharOverlap(_) | Control::HiddenComment(_)))
+        && paragraph.field_ranges.is_empty()
+        && super::sources::supports_ruby_cell_paragraph(paragraph)
 }
 
 #[cfg(test)]
@@ -536,6 +722,144 @@ mod tests {
                 let opened = open_document(&document.encode(format).unwrap()).unwrap();
                 assert_eq!(opened.cell_note_text(at).unwrap(), format!("{original}메모 글"), "{kind:?} {format:?}");
             }
+        }
+    }
+
+    fn sorted_marks(document: &crate::Document) -> Vec<u16> {
+        let mut marks = drawn_marks(document);
+        marks.sort_unstable();
+        marks
+    }
+
+    /// A 1×2 table whose first cell holds a 2×2 table; its first cell holds `가나`.
+    fn nested() -> (crate::Document, crate::NestedCellAddress, crate::CellViewPosition) {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let table = document.insert_table_with_width(TextPosition { paragraph: body, byte: 0 }, 1, 2, PageLength(41954)).unwrap().table;
+        let first = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let inner = document.insert_table_in_cell(CellTextPosition { paragraph: first, byte: 0 }, 2, 2).unwrap();
+        let outer = inner.parent;
+        let address = crate::NestedCellAddress { anchor: table.anchor, path: vec![
+            crate::CellPathStep { control: table.control, row: outer.row, column: outer.column, paragraph: outer.paragraph },
+            crate::CellPathStep { control: inner.control, row: 0, column: 0, paragraph: 0 },
+        ] };
+        document.type_nested_cell_text(&address, 0..0, "가나").unwrap();
+        let owners = vec![crate::NestedTableOwner { row: outer.row, column: outer.column, paragraph: outer.paragraph, control: inner.control }];
+        let view = crate::CellViewPosition { root: table, owners, row: 0, column: 0, paragraph: 0, byte: 0 };
+        (document, address, view)
+    }
+
+    /// Hangul 2024 (12-18): `InsertFootnote` with the caret in a cell of a table inside a table
+    /// cell puts the note in that inner cell paragraph. Jueony puts a footnote or endnote there,
+    /// numbers it among the document's notes, draws its mark and the footnote at the page foot,
+    /// gives the caret both places at the mark, types on both sides of it and into the note, keeps
+    /// it through saving in HWP and HWPX, and takes it away.
+    #[test]
+    fn a_note_goes_into_a_nested_table_cell_like_a_table_cell() {
+        for kind in [BodyNoteKind::Footnote, BodyNoteKind::Endnote] {
+            let (mut document, address, view) = nested();
+            let ka = "가".len();
+            // A footnote in the outer table's second cell comes after it in document order.
+            let second = CellParagraph { column: 1, ..CellParagraph { table: view.root, row: 0, column: 0, paragraph: 0 } };
+            document.replace_cell_text(CellTextRange { paragraph: second, bytes: 0..0 }, "옆").unwrap();
+            document.add_cell_note(CellTextPosition { paragraph: second, byte: "옆".len() }, kind).unwrap();
+            assert_eq!(document.add_nested_cell_note(&address, ka, kind), Ok(ka), "{kind:?}");
+            assert_eq!(document.nested_cell_notes(&address), [(ka, kind)], "{kind:?}");
+            assert_eq!(document.nested_cell_text(&address), Ok("가나"), "{kind:?}");
+            if kind == BodyNoteKind::Footnote {
+                assert_eq!(sorted_marks(&document), [1, 2], "{kind:?}: the marks in both cells");
+            }
+            // The caret has a place on each side of the mark.
+            let caret = document.view_cell_caret(&crate::CellViewPosition { byte: ka, ..view.clone() }).expect("the caret is drawn");
+            let (before, after) = document.note_mark_caret_sides(caret).expect("the mark is drawn at the caret");
+            assert!(after.x > before.x, "{kind:?}: {before:?} {after:?}");
+            // Text typed in front of the mark goes in front, typed after it goes after.
+            assert_eq!(document.type_nested_cell_text(&address, ka..ka, "X"), Ok(ka + 1), "{kind:?}");
+            assert_eq!(document.nested_cell_notes(&address), [(ka + 1, kind)], "{kind:?}");
+            assert_eq!(document.type_after_nested_cell_note(&address, ka + 1, "Y"), Ok(ka + 2), "{kind:?}");
+            assert_eq!(document.nested_cell_text(&address), Ok("가XY나"), "{kind:?}");
+            assert_eq!(document.nested_cell_notes(&address), [(ka + 1, kind)], "{kind:?}");
+            assert!(document.type_after_nested_cell_note(&address, 0, "Z").is_err(), "{kind:?}: no mark there");
+            // The character after the mark erased leaves the mark; BackSpace over the one before too.
+            assert_eq!(document.type_nested_cell_text_after_marks(&address, ka + 1..ka + 2, ""), Ok(ka + 1), "{kind:?}");
+            assert_eq!(document.type_nested_cell_text(&address, ka..ka + 1, ""), Ok(ka), "{kind:?}");
+            assert_eq!(document.nested_cell_text(&address), Ok("가나"), "{kind:?}");
+            assert_eq!(document.nested_cell_notes(&address), [(ka, kind)], "{kind:?}");
+            // The note's text, drawn at the foot for a footnote.
+            let original = document.nested_cell_note_text(&address, ka).unwrap();
+            let end = original.len();
+            document.replace_nested_cell_note_text(&address, ka, end..end, "안쪽 주석").unwrap();
+            assert_eq!(document.nested_cell_note_text(&address, ka).unwrap(), format!("{original}안쪽 주석"), "{kind:?}");
+            assert_eq!(document.nested_cell_text(&address), Ok("가나"), "{kind:?}");
+            if kind == BodyNoteKind::Footnote {
+                let layout = document.layout(PageRange(0..1)).unwrap();
+                assert!(layout.pages[0].text.iter().any(|run| run.text.contains("안쪽")), "the footnote is drawn at the foot");
+            }
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let opened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(opened.nested_cell_notes(&address), [(ka, kind)], "{kind:?} {format:?}");
+                assert_eq!(opened.nested_cell_text(&address), Ok("가나"), "{kind:?} {format:?}");
+                assert_eq!(opened.nested_cell_note_text(&address, ka).unwrap(), format!("{original}안쪽 주석"), "{kind:?} {format:?}");
+                if kind == BodyNoteKind::Footnote {
+                    assert_eq!(sorted_marks(&opened), [1, 2], "{kind:?} {format:?}");
+                }
+            }
+            // Taking the note away renumbers the other.
+            document.delete_nested_cell_note(&address, ka).unwrap();
+            assert!(document.nested_cell_notes(&address).is_empty(), "{kind:?}");
+            assert_eq!(document.nested_cell_text(&address), Ok("가나"), "{kind:?}");
+            if kind == BodyNoteKind::Footnote {
+                assert_eq!(sorted_marks(&document), [1], "{kind:?}");
+            }
+            // A block over the mark takes the note away with its text.
+            document.add_nested_cell_note(&address, ka, kind).unwrap();
+            assert_eq!(document.type_nested_cell_text(&address, ka.."가나".len(), "Q"), Ok(ka + 1), "{kind:?}");
+            assert_eq!(document.nested_cell_text(&address), Ok("가Q"), "{kind:?}");
+            assert!(document.nested_cell_notes(&address).is_empty(), "{kind:?}");
+        }
+    }
+
+    /// The character after a cell's note mark erased (BackSpace after 나 in `가[각주]나`, or Delete
+    /// on the mark's back side) leaves the mark, as a block from the mark's back side does in
+    /// Hangul 2024 (12-18); a block from its front side still takes it.
+    #[test]
+    fn the_character_after_a_cell_note_mark_erased_leaves_the_mark() {
+        let (mut document, cell) = table((0, 0));
+        let ka = "가".len();
+        document.add_cell_footnote(CellTextPosition { paragraph: cell, byte: ka }).unwrap();
+        let edit = document.erase_cell_text_after_marks(CellTextRange { paragraph: cell, bytes: ka.."가나".len() }).unwrap();
+        assert_eq!(edit.caret, CellTextPosition { paragraph: cell, byte: ka });
+        assert_eq!(document.cell_paragraph_text(cell), Ok("가"));
+        assert_eq!(document.cell_notes(cell), [(ka, BodyNoteKind::Footnote)]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let opened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!((opened.cell_paragraph_text(cell), opened.cell_notes(cell)), (Ok("가"), vec![(ka, BodyNoteKind::Footnote)]), "{format:?}");
+        }
+        // A mark at the end of the erased range stays too.
+        assert!(document.erase_cell_text_after_marks(CellTextRange { paragraph: cell, bytes: 0..ka }).is_ok());
+        assert_eq!(document.cell_paragraph_text(cell), Ok(""));
+        assert_eq!(document.cell_notes(cell), [(0, BodyNoteKind::Footnote)], "the mark after the range stays");
+    }
+
+    /// Enter in front of a nested cell's note mark takes the mark into the new paragraph, and
+    /// after it leaves it, as in a table cell (Hangul 2024, 12-17); both are saved that way.
+    #[test]
+    fn enter_at_a_nested_cell_note_mark_splits_on_the_caret_side() {
+        for after in [false, true] {
+            let (mut document, address, _) = nested();
+            let ka = "가".len();
+            document.add_nested_cell_note(&address, ka, BodyNoteKind::Footnote).unwrap();
+            let next = document.split_nested_cell_paragraph(&address, ka, after).unwrap();
+            assert_eq!(next.path[1].paragraph, 1, "{after}");
+            let (kept, carried) = if after { (vec![(ka, BodyNoteKind::Footnote)], vec![]) } else { (vec![], vec![(0, BodyNoteKind::Footnote)]) };
+            let check = |opened: &crate::Document, label: &str| {
+                assert_eq!((opened.nested_cell_text(&address), opened.nested_cell_text(&next)), (Ok("가"), Ok("나")), "{after} {label}");
+                assert_eq!((opened.nested_cell_notes(&address), opened.nested_cell_notes(&next)), (kept.clone(), carried.clone()), "{after} {label}");
+                assert_eq!(sorted_marks(opened), [1], "{after} {label}");
+            };
+            check(&document, "open");
+            check(&open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap(), "hwp");
+            check(&open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap(), "hwpx");
         }
     }
 }

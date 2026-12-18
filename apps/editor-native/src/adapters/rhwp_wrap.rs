@@ -4419,6 +4419,59 @@ impl DocumentEngine for RhwpWrap {
         document.replace_cell_note_text(at, bytes, replacement).map_err(edit_error)
     }
 
+    fn nested_cell_notes(&self, document: &Document, address: &crate::NestedCellAddress) -> Vec<(usize, BodyNoteKind)> {
+        document.nested_cell_notes(&engine_nested_cell(address)).into_iter().map(|(byte, kind)| (byte, match kind {
+            rhwp_wrap::BodyNoteKind::Footnote => BodyNoteKind::Footnote,
+            rhwp_wrap::BodyNoteKind::Endnote => BodyNoteKind::Endnote,
+        })).collect()
+    }
+
+    fn add_nested_cell_note(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind,
+    ) -> Result<usize, DocumentError> {
+        document.add_nested_cell_note(&engine_nested_cell(address), at, engine_note_kind(kind)).map_err(edit_error)
+    }
+
+    fn type_after_nested_cell_note(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, text: &str,
+    ) -> Result<usize, DocumentError> {
+        document.type_after_nested_cell_note(&engine_nested_cell(address), at, text).map_err(edit_error)
+    }
+
+    fn nested_cell_note_text(&self, document: &Document, address: &crate::NestedCellAddress, at: usize) -> Result<String, DocumentError> {
+        document.nested_cell_note_text(&engine_nested_cell(address), at).map_err(edit_error)
+    }
+
+    fn replace_nested_cell_note_text(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<(), DocumentError> {
+        document.replace_nested_cell_note_text(&engine_nested_cell(address), at, bytes, replacement).map_err(edit_error)
+    }
+
+    fn delete_nested_cell_note(&self, document: &mut Document, address: &crate::NestedCellAddress, at: usize) -> Result<(), DocumentError> {
+        document.delete_nested_cell_note(&engine_nested_cell(address), at).map_err(edit_error)
+    }
+
+    fn split_nested_cell_paragraph(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, after_mark: bool,
+    ) -> Result<(), DocumentError> {
+        document.split_nested_cell_paragraph(&engine_nested_cell(address), at, after_mark).map(drop).map_err(edit_error)
+    }
+
+    fn note_mark_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        let engine = rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height };
+        document.note_mark_caret_sides(engine).map(|(before, after)| (app_caret(before), app_caret(after)))
+    }
+
+    fn type_nested_cell_text_after_marks(
+        &self, document: &mut Document, address: &crate::NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<(usize, bool), DocumentError> {
+        let before = document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)?.to_owned();
+        let caret = document.type_nested_cell_text_after_marks(&engine_nested_cell(address), bytes, replacement).map_err(edit_error)?;
+        let changed = document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)? != before;
+        Ok((caret, changed))
+    }
+
     fn adjacent_body_note(&self, document: &Document, from: BodyNoteAddress, forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {
         Ok(document.adjacent_body_note(engine_note(from), forward).map_err(note_error)?.map(|address| BodyNoteAddress {
             anchor: Paragraph { section: address.anchor.section, index: address.anchor.paragraph },
@@ -4781,6 +4834,13 @@ impl DocumentEngine for RhwpWrap {
         let address = range.paragraph;
         let range = rhwp_wrap::CellTextRange { paragraph: engine_cell(address), bytes: range.bytes };
         let edit = document.replace_cell_text(range, replacement).map_err(edit_error)?;
+        Ok((CellTextPosition { paragraph: address, byte: edit.caret.byte }, edit.changed))
+    }
+
+    fn erase_cell_text_after_marks(&self, document: &mut Document, range: CellTextRange) -> Result<(CellTextPosition, bool), DocumentError> {
+        let address = range.paragraph;
+        let range = rhwp_wrap::CellTextRange { paragraph: engine_cell(address), bytes: range.bytes };
+        let edit = document.erase_cell_text_after_marks(range).map_err(edit_error)?;
         Ok((CellTextPosition { paragraph: address, byte: edit.caret.byte }, edit.changed))
     }
 

@@ -106,6 +106,24 @@ impl Preview {
         }
     }
 
+    /// One character erased in a cell right after a 각주/미주 mark — BackSpace after the letter that
+    /// follows the mark, or Delete on the mark's back side — leaves the mark (Hangul 2024, 12-18: a
+    /// block from the mark's back side over the next letter went without the note). False when no
+    /// mark stands at `bytes.start` or something is selected.
+    pub(super) fn erase_after_cell_note(&mut self, bytes: std::ops::Range<usize>) -> bool {
+        let Some(caret) = self.plain_cell_caret() else { return false };
+        let marked = self.editor.cell_notes(self.version, caret.paragraph)
+            .is_ok_and(|notes| notes.iter().any(|(byte, _)| *byte == bytes.start));
+        if !marked || bytes.is_empty() {
+            return false;
+        }
+        let range = CellTextRange { paragraph: caret.paragraph, bytes };
+        let result = self.editor.erase_cell_text_after_marks(self.version, range);
+        self.cancel_pending_input();
+        self.apply_cell_edit(result, None);
+        true
+    }
+
     /// Text typed at the cell caret on the back side of a mark goes after it (Hangul 2024, 12-17:
     /// Y typed there in `가[각주]나` gives `가[각주]Y나`); false when the caret is not there.
     pub(super) fn type_after_cell_note(&mut self, bytes: &std::ops::Range<usize>, text: &str) -> bool {

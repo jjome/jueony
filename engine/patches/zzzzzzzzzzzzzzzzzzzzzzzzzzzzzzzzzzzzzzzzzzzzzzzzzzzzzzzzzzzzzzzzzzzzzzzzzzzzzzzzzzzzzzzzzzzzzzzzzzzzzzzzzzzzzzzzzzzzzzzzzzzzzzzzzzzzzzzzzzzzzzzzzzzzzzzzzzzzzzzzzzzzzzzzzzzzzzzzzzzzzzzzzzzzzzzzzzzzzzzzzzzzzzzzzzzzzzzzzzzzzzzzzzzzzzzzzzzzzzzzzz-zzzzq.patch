@@ -1,0 +1,464 @@
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -644,4 +644,144 @@ impl DocumentCore {
+             reflow_line_segs(note_paragraph, ParagraphBox::content_width_px(width, dpi), &styles, dpi);
+         }
+     }
++
++    /// [jueony -zzzze] 새 각주(`endnote` 면 미주)를 표 안의 표 칸 문단(`path`, 두 단계 이상)의
++    /// `char_offset` 자리에 넣는다. 한/글 2024 는 표 안의 표 칸에서도 `InsertFootnote` 로 그 칸
++    /// 문단에 각주를 넣고 캐럿을 주석 안으로 보낸다(12-18 실측). 깊이 1은 표 칸 넣기와 같다.
++    /// 넣은 컨트롤 번호를 돌려준다.
++    pub fn insert_note_in_cell_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        char_offset: usize,
++        endnote: bool,
++    ) -> Result<usize, HwpError> {
++        if let &[(control, cell, para)] = path {
++            return self.insert_note_in_cell(section, parent, control, cell, para, char_offset, endnote);
++        }
++        let note = if endnote {
++            Control::Endnote(Box::new(self.build_new_endnote(section, parent)?))
++        } else {
++            Control::Footnote(Box::new(self.build_new_footnote(section, 1)?))
++        };
++        let paragraph = self.get_cell_paragraph_mut_by_path(section, parent, path)?;
++        if char_offset > paragraph.text.chars().count() {
++            return Err(HwpError::RenderError(format!("글자 위치 {} 범위 초과", char_offset)));
++        }
++        let insert_idx = crate::document_core::helpers::find_control_text_positions(paragraph)
++            .iter()
++            .position(|&position| position > char_offset)
++            .unwrap_or(paragraph.controls.len());
++        paragraph.align_ctrl_data_records();
++        paragraph.controls.insert(insert_idx, note);
++        paragraph.ctrl_data_records.insert(insert_idx, None);
++        paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++        paragraph.char_count += SLOT;
++        paragraph.control_mask |= 1u32 << 0x0011;
++        paragraph.has_para_text = true;
++        self.apply_section_note_shape_to_path_note(section, parent, path, insert_idx);
++        self.renumber_note_numbers(endnote);
++        self.reflow_path_note_paragraphs(section, parent, path, insert_idx);
++        self.finish_char_overlap_path_edit(section, parent, path)?;
++        Ok(insert_idx)
++    }
++
++    /// [jueony -zzzze] 표 안의 표 칸 문단의 각주/미주 `control_idx` 를 그 내용과 함께 지우고 문서의
++    /// 주석 번호를 다시 매긴다. 문단 글은 그대로다.
++    pub fn delete_note_in_cell_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control_idx: usize,
++    ) -> Result<(), HwpError> {
++        if let &[(control, cell, para)] = path {
++            return self.delete_note_in_cell_native(section, parent, control, cell, para, control_idx);
++        }
++        let paragraph = self.get_cell_paragraph_mut_by_path(section, parent, path)?;
++        let endnote = match paragraph.controls.get(control_idx) {
++            Some(Control::Footnote(_)) => false,
++            Some(Control::Endnote(_)) => true,
++            _ => return Err(HwpError::RenderError("각주/미주 컨트롤이 아님".to_string())),
++        };
++        remove_control_slot(paragraph, control_idx);
++        self.renumber_note_numbers(endnote);
++        self.finish_char_overlap_path_edit(section, parent, path)
++    }
++
++    /// [jueony -zzzze] 표 안의 표 칸 문단의 각주/미주 `control_idx` 의 내용 문단 `note_para` 에서
++    /// `offset` 부터 `count` 글자를 `text` 로 바꾼다 (`replace_text_in_cell_note_native` 의 경로 꼴).
++    #[allow(clippy::too_many_arguments)]
++    pub fn replace_text_in_cell_note_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control_idx: usize,
++        note_para: usize,
++        offset: usize,
++        count: usize,
++        text: &str,
++    ) -> Result<(), HwpError> {
++        if let &[(control, cell, para)] = path {
++            return self.replace_text_in_cell_note_native(
++                section, parent, control, cell, para, control_idx, note_para, offset, count, text,
++            );
++        }
++        let invalid = || HwpError::RenderError("표 칸 주석의 글 범위를 확인하세요".to_string());
++        if text.chars().any(|ch| ch.is_control()) {
++            return Err(invalid());
++        }
++        let paragraph = self.get_cell_paragraph_mut_by_path(section, parent, path)?;
++        let paragraphs = match paragraph.controls.get_mut(control_idx) {
++            Some(Control::Footnote(note)) => &mut note.paragraphs,
++            Some(Control::Endnote(note)) => &mut note.paragraphs,
++            _ => return Err(HwpError::RenderError("각주/미주 컨트롤이 아님".to_string())),
++        };
++        let target = paragraphs.get_mut(note_para).ok_or_else(invalid)?;
++        if offset.checked_add(count).is_none_or(|end| end > target.text.chars().count()) {
++            return Err(invalid());
++        }
++        if count > 0 && target.delete_text_at(offset, count) != count {
++            return Err(invalid());
++        }
++        if !text.is_empty() {
++            target.insert_text_at(offset, text);
++        }
++        self.reflow_path_note_paragraphs(section, parent, path, control_idx);
++        self.finish_char_overlap_path_edit(section, parent, path)
++    }
++
++    /// [jueony -zzzze] `reflow_cell_note_paragraphs` 의 표 안의 표 칸 꼴.
++    fn reflow_path_note_paragraphs(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control_idx: usize,
++    ) {
++        use crate::renderer::composer::{reflow_line_segs, ParagraphBox};
++        let styles = self.styles.for_section(section);
++        let dpi = self.dpi;
++        let available = {
++            let page_def = &self.document.sections[section].section_def.page_def;
++            let width = page_def.width as i32 - page_def.margin_left as i32 - page_def.margin_right as i32;
++            crate::renderer::hwpunit_to_px(width, dpi)
++        };
++        let Ok(paragraph) = self.get_cell_paragraph_mut_by_path(section, parent, path) else {
++            return;
++        };
++        let paragraphs = match paragraph.controls.get_mut(control_idx) {
++            Some(Control::Footnote(note)) => &mut note.paragraphs,
++            Some(Control::Endnote(note)) => &mut note.paragraphs,
++            _ => return,
++        };
++        for note_paragraph in paragraphs.iter_mut() {
++            let style = styles.para_styles.get(note_paragraph.para_shape_id as usize);
++            let margins = style.map(|s| s.margin_left + s.margin_right).unwrap_or(0.0);
++            let width = (available - margins).max(0.0);
++            reflow_line_segs(note_paragraph, ParagraphBox::content_width_px(width, dpi), &styles, dpi);
++        }
++    }
+ }
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -3512,6 +3512,38 @@ impl DocumentCore {
+         }
+     }
+ 
++    /// [jueony -zzzze] 표 안의 표 칸 문단(`path`)의 주석 하나에 구역의 각주(미주) 모양을 준다
++    /// (`apply_section_note_shape_to_cell_note` 의 경로 꼴).
++    pub(crate) fn apply_section_note_shape_to_path_note(
++        &mut self,
++        section_idx: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control_idx: usize,
++    ) {
++        let Some(section) = self.document.sections.get(section_idx) else {
++            return;
++        };
++        let footnote = NoteShapeSync::for_new_note(&section.section_def.footnote_shape, false);
++        let endnote = NoteShapeSync::for_new_note(&section.section_def.endnote_shape, true);
++        let Ok(paragraph) = self.get_cell_paragraph_mut_by_path(section_idx, parent, path) else {
++            return;
++        };
++        match paragraph.controls.get_mut(control_idx) {
++            Some(Control::Footnote(note)) => footnote.note(
++                note.number,
++                (&mut note.number, &mut note.number_shape, &mut note.user_char, &mut note.before_decoration_letter, &mut note.after_decoration_letter, &mut note.decoration_is_user_char),
++                &mut note.paragraphs,
++            ),
++            Some(Control::Endnote(note)) => endnote.note(
++                note.number,
++                (&mut note.number, &mut note.number_shape, &mut note.user_char, &mut note.before_decoration_letter, &mut note.after_decoration_letter, &mut note.decoration_is_user_char),
++                &mut note.paragraphs,
++            ),
++            _ => {}
++        }
++    }
++
+     /// 쪽마다 새로 시작(ON_PAGE)인 구역의 각주를 쪽마다 1부터 다시 매긴다.
+     ///
+     /// 한글 2024 는 각주 번호를 쪽마다 1부터 그리고, 각주 컨트롤의 번호와 내용 첫 번호
+@@ -3578,6 +3610,11 @@ impl DocumentCore {
+                             _ => None,
+                         }
+                     }
++                    FootnoteSource::NestedTableCell { para_index, ref path, cell_control_index } => section
++                        .paragraphs
++                        .get_mut(para_index)
++                        .and_then(|host| crate::renderer::pagination::nested_note_paragraph_mut(host, path))
++                        .and_then(|paragraph| paragraph.controls.get_mut(cell_control_index)),
+                 };
+                 let Some(Control::Footnote(note)) = note else { continue };
+                 if note.number == *number {
+@@ -3644,6 +3681,10 @@ fn same_footnote_source(
+             FootnoteSource::ShapeTextBox { para_index: a1, shape_control_index: a2, tb_para_index: a3, tb_control_index: a4 },
+             FootnoteSource::ShapeTextBox { para_index: b1, shape_control_index: b2, tb_para_index: b3, tb_control_index: b4 },
+         ) => (a1, a2, a3, a4) == (b1, b2, b3, b4),
++        (
++            FootnoteSource::NestedTableCell { para_index: a1, path: a2, cell_control_index: a3 },
++            FootnoteSource::NestedTableCell { para_index: b1, path: b2, cell_control_index: b3 },
++        ) => (a1, a2, a3) == (b1, b2, b3),
+         _ => false,
+     }
+ }
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -6557,6 +6557,62 @@ impl DocumentCore {
+         )))
+     }
+ 
++    /// [jueony -zzzze] 표 안의 표 칸 문단(`path`)의 `char_offset` 자리에 놓인 각주/미주 같은 개체
++    /// **뒤**에 글을 넣는다 (`insert_text_after_control_in_cell_native` 의 경로 꼴). 한/글 2024 는
++    /// 표 안의 표 칸에서도 각주 표시 뒤 캐럿에서 친 글을 표시 뒤에 둔다.
++    pub fn insert_text_after_control_in_cell_by_path(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        path: &[(usize, usize, usize)],
++        char_offset: usize,
++        text: &str,
++    ) -> Result<String, HwpError> {
++        if let &[(control_idx, cell_idx, cell_para_idx)] = path {
++            return self.insert_text_after_control_in_cell_native(
++                section_idx,
++                parent_para_idx,
++                control_idx,
++                cell_idx,
++                cell_para_idx,
++                char_offset,
++                text,
++            );
++        }
++        let cell_para = self.get_cell_paragraph_mut_by_path(section_idx, parent_para_idx, path)?;
++        if char_offset > cell_para.text.chars().count() {
++            return Err(HwpError::RenderError(format!("글자 위치 {} 범위 초과", char_offset)));
++        }
++        cell_para.insert_text_at_caret(char_offset, text, true);
++        if needs_field_offsets_after_insert(cell_para, char_offset) {
++            rebuild_char_offsets(cell_para);
++        }
++        let inner_cell_para_idx = path.last().map(|entry| entry.2).unwrap_or(0);
++        self.reflow_cell_paragraph_by_path(section_idx, parent_para_idx, path, inner_cell_para_idx);
++        self.recalculate_cell_paragraph_vpos_by_path(
++            section_idx,
++            parent_para_idx,
++            path,
++            inner_cell_para_idx,
++            None,
++        );
++        let outer_ctrl = path[0].0;
++        self.mark_cell_control_dirty(section_idx, parent_para_idx, outer_ctrl);
++        self.document.sections[section_idx].raw_stream = None;
++        self.mark_section_dirty(section_idx);
++        self.paginate_if_needed();
++        self.event_log.push(DocumentEvent::CellTextChanged {
++            section: section_idx,
++            para: parent_para_idx,
++            ctrl: outer_ctrl,
++            cell: path[0].1,
++        });
++        Ok(super::super::helpers::json_ok_with(&format!(
++            "\"charOffset\":{}",
++            char_offset + text.chars().count()
++        )))
++    }
++
+     /// path 기반 셀 텍스트 삭제 (중첩 표 지원)
+     pub fn delete_text_in_cell_by_path(
+         &mut self,
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -6431,6 +6431,9 @@ impl DocumentCore {
+                 shape_control_index,
+                 ..
+             } => (*para_index, *shape_control_index, "shape"),
++            FootnoteSource::NestedTableCell { para_index, path, .. } => {
++                (*para_index, path.first().map_or(0, |step| step.0), "table")
++            }
+         };
+ 
+         Ok(format!(
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -7532,7 +7532,8 @@ impl LayoutEngine {
+         let para = match note.source {
+             FootnoteSource::Body { para_index, .. }
+             | FootnoteSource::TableCell { para_index, .. }
+-            | FootnoteSource::ShapeTextBox { para_index, .. } => para_index,
++            | FootnoteSource::ShapeTextBox { para_index, .. }
++            | FootnoteSource::NestedTableCell { para_index, .. } => para_index,
+         };
+         page_content
+             .column_contents
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -2053,6 +2053,20 @@ fn get_footnote_paragraphs<'a>(
+             }
+             &[]
+         }
++        FootnoteSource::NestedTableCell {
++            para_index,
++            path,
++            cell_control_index,
++        } => {
++            let note = paragraphs
++                .get(*para_index)
++                .and_then(|para| super::super::pagination::nested_note_paragraph(para, path))
++                .and_then(|cp| cp.controls.get(*cell_control_index));
++            if let Some(Control::Footnote(footnote)) = note {
++                return &footnote.paragraphs;
++            }
++            &[]
++        }
+     }
+ }
+ 
+diff --git a/src/renderer/pagination.rs b/src/renderer/pagination.rs
+--- a/src/renderer/pagination.rs
++++ b/src/renderer/pagination.rs
+@@ -520,6 +520,79 @@ pub enum FootnoteSource {
+         tb_para_index: usize,
+         tb_control_index: usize,
+     },
++    /// [jueony -zzzze] 표 안의 표 칸 내 각주. `path` 는 본문 문단 `para_index` 의 표에서 안쪽으로
++    /// [(표 컨트롤, 칸, 칸 문단), ...] (`insert_text_in_cell_by_path` 와 같은 꼴, 두 단계 이상)이고
++    /// 마지막 칸 문단의 컨트롤 `cell_control_index` 가 각주다. 한/글 2024 는 표 안의 표 칸에서도
++    /// `InsertFootnote` 로 그 칸 문단에 각주를 넣는다(12-18 실측).
++    NestedTableCell {
++        para_index: usize,
++        path: Vec<(usize, usize, usize)>,
++        cell_control_index: usize,
++    },
++}
++
++/// [jueony -zzzze] 본문 문단 `host` 에서 `path` 를 따라간 표 안의 표 칸 문단.
++pub fn nested_note_paragraph<'a>(
++    host: &'a Paragraph,
++    path: &[(usize, usize, usize)],
++) -> Option<&'a Paragraph> {
++    let mut paragraph = host;
++    for &(control, cell, para) in path {
++        let Some(Control::Table(table)) = paragraph.controls.get(control) else {
++            return None;
++        };
++        paragraph = table.cells.get(cell)?.paragraphs.get(para)?;
++    }
++    Some(paragraph)
++}
++
++/// [jueony -zzzze] [`nested_note_paragraph`] 의 가변 꼴.
++pub fn nested_note_paragraph_mut<'a>(
++    host: &'a mut Paragraph,
++    path: &[(usize, usize, usize)],
++) -> Option<&'a mut Paragraph> {
++    let mut paragraph = host;
++    for &(control, cell, para) in path {
++        let Some(Control::Table(table)) = paragraph.controls.get_mut(control) else {
++            return None;
++        };
++        paragraph = table.cells.get_mut(cell)?.paragraphs.get_mut(para)?;
++    }
++    Some(paragraph)
++}
++
++/// [jueony -zzzze] 표 `table` 의 칸 문단에 든 표(깊이 상관없이) 안의 각주를 글 차례대로 모은다:
++/// (본문 표에서 안쪽으로의 경로, 각주 컨트롤 번호, 각주). `outer` 는 본문 문단에서 `table` 까지의
++/// 경로의 표 컨트롤 번호다. 바로 그 표의 칸 문단 각주(`TableCell`)는 넣지 않는다.
++pub fn nested_table_footnotes(
++    table: &crate::model::table::Table,
++    outer: usize,
++) -> Vec<(Vec<(usize, usize, usize)>, usize, &Footnote)> {
++    fn walk<'a>(
++        table: &'a crate::model::table::Table,
++        prefix: &mut Vec<(usize, usize, usize)>,
++        control: usize,
++        out: &mut Vec<(Vec<(usize, usize, usize)>, usize, &'a Footnote)>,
++    ) {
++        for (cell_index, cell) in table.cells.iter().enumerate() {
++            for (para_index, paragraph) in cell.paragraphs.iter().enumerate() {
++                prefix.push((control, cell_index, para_index));
++                for (index, child) in paragraph.controls.iter().enumerate() {
++                    match child {
++                        Control::Footnote(note) if prefix.len() >= 2 => {
++                            out.push((prefix.clone(), index, note.as_ref()));
++                        }
++                        Control::Table(inner) => walk(inner, prefix, index, out),
++                        _ => {}
++                    }
++                }
++                prefix.pop();
++            }
++        }
++    }
++    let mut out = Vec::new();
++    walk(table, &mut Vec::new(), outer, &mut out);
++    out
+ }
+ 
+ /// 한 각주를 물리 페이지 경계에서 나눈 line fragment.
+@@ -1197,6 +1270,15 @@ impl PaginationResult {
+                                 tb_para_index: *tb_para_index,
+                                 tb_control_index: *tb_control_index,
+                             },
++                            FootnoteSource::NestedTableCell {
++                                para_index,
++                                path,
++                                cell_control_index,
++                            } => FootnoteSource::NestedTableCell {
++                                para_index: (*para_index as i64 + offset as i64).max(0) as usize,
++                                path: path.clone(),
++                                cell_control_index: *cell_control_index,
++                            },
+                         };
+                         FootnoteRef {
+                             number: f.number,
+diff --git a/src/renderer/typeset/notes.rs b/src/renderer/typeset/notes.rs
+--- a/src/renderer/typeset/notes.rs
++++ b/src/renderer/typeset/notes.rs
+@@ -41,4 +41,16 @@ pub(super) fn register_unqueued_table_cells(
+             }
+         }
+     }
++    // [jueony -zzzze] 표 안의 표 칸 각주는 칸 각주 큐에 들지 않으므로 표를 놓은 쪽에 늘 등록한다.
++    for (path, index, footnote) in crate::renderer::pagination::nested_table_footnotes(table, ctrl_idx) {
++        register(
++            st,
++            footnote,
++            FootnoteSource::NestedTableCell {
++                para_index: para_idx,
++                path,
++                cell_control_index: index,
++            },
++        );
++    }
+ }
+diff --git a/src/renderer/typeset/table.rs b/src/renderer/typeset/table.rs
+--- a/src/renderer/typeset/table.rs
++++ b/src/renderer/typeset/table.rs
+@@ -158,6 +158,12 @@ pub(super) fn format(
+             }
+         }
+     }
++    // [jueony -zzzze] 표 안의 표 칸 각주도 표와 함께 쪽에 들어갈 높이로 센다(칸 각주 큐에는 넣지
++    // 않고 표를 놓은 쪽에 등록한다).
++    for (_, _, fn_ctrl) in crate::renderer::pagination::nested_table_footnotes(table, 0) {
++        table_footnote_height += estimate_footnote_note_height(fn_ctrl, dpi);
++        table_footnote_count += 1;
++    }
+ 
+     FormattedTable {
+         row_heights,

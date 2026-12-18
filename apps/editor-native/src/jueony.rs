@@ -2697,6 +2697,73 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.cell_notes(version, paragraph)
     }
 
+    /// The 각주/미주 marks of a cell paragraph of a table inside a table cell: the caret byte in
+    /// front of each and its kind.
+    pub fn nested_cell_notes(&self, version: DocumentVersion, address: &crate::NestedCellAddress) -> Result<Vec<(usize, BodyNoteKind)>, DocumentError> {
+        self.host.nested_cell_notes(version, address)
+    }
+
+    /// 각주 (Ctrl+N,N) or 미주 (Ctrl+N,E) at a caret byte of a cell of a table inside a table cell,
+    /// as Hangul 2024 puts either there (12-18), as one undo step; gives the caret byte, in front
+    /// of the new mark.
+    pub fn add_nested_cell_note(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.add_nested_cell_note(version, address, at, kind)
+    }
+
+    /// Typing with the nested cell caret on the back side of the 각주/미주 mark at byte `at`: the
+    /// text goes after it, as one undo step; gives the caret byte after the text.
+    pub fn type_after_nested_cell_note(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, text: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.type_after_nested_cell_note(version, address, at, text)
+    }
+
+    /// The first paragraph's text of the 각주/미주 whose mark stands at byte `at` of a nested cell
+    /// paragraph.
+    pub fn nested_cell_note_text(&self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize) -> Result<String, DocumentError> {
+        self.host.nested_cell_note_text(version, address, at)
+    }
+
+    /// Replaces `bytes` of the text of the 각주/미주 at byte `at` of a nested cell paragraph, as one
+    /// undo step.
+    pub fn replace_nested_cell_note_text(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_nested_cell_note_text(version, address, at, bytes, replacement)
+    }
+
+    /// Takes away the 각주/미주 whose mark stands at byte `at` of a nested cell paragraph, as one
+    /// undo step; the text stays.
+    pub fn delete_nested_cell_note(&mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_nested_cell_note(version, address, at)
+    }
+
+    /// Enter at byte `at` of a cell paragraph of a table inside a table cell, plain or holding
+    /// 각주/미주 marks, as one undo step: a mark at the caret goes into the new paragraph from its
+    /// front side and stays from its back side.
+    pub fn split_nested_cell_paragraph(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, after_mark: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.split_nested_cell_paragraph(version, address, at, after_mark)
+    }
+
+    /// The caret drawn on each side of the 각주/미주 mark drawn at `caret`.
+    pub fn note_mark_caret_sides(
+        &self, version: DocumentVersion, caret: crate::BodyCaretRect,
+    ) -> Result<Option<(crate::BodyCaretRect, crate::BodyCaretRect)>, DocumentError> {
+        self.host.note_mark_caret_sides(version, caret)
+    }
+
+    /// [`Self::type_nested_cell_text`] keeping a 각주/미주 mark at the start of `bytes` (the
+    /// character after it erased).
+    pub fn type_nested_cell_text_after_marks(
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.type_nested_cell_text_after_marks(version, address, bytes, replacement)
+    }
+
     /// Navigate between body-owned notes of the same kind without changing the document version.
     pub fn adjacent_body_note(
         &self, version: DocumentVersion, from: crate::note_editing::BodyNoteAddress, forward: bool,
@@ -4146,6 +4213,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     /// fields of its table that read the cell show their new values.
     pub fn type_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         self.host.type_cell_text(request)
+    }
+
+    /// Erases `range` of a table cell paragraph keeping a 각주/미주 mark at its start, as one undo
+    /// step: the character after a mark erased leaves the mark (12-18).
+    pub fn erase_cell_text_after_marks(&mut self, version: DocumentVersion, range: crate::CellTextRange) -> Result<CellEditReceipt, DocumentError> {
+        self.host.erase_cell_text_after_marks(version, range)
     }
 
     /// Enter in a table cell: the block from `start` to `end` goes and the paragraph splits there,

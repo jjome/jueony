@@ -310,8 +310,32 @@ impl EngineDocument {
     pub(crate) fn type_nested_cell_text(
         &mut self, address: &NestedCellAddress, bytes: Range<usize>, replacement: &str,
     ) -> Result<usize, EditDocumentError> {
+        self.type_nested_cell_text_with(address, bytes, replacement, true)
+    }
+
+    /// [`Self::type_nested_cell_text`]; a 각주/미주 mark at the start of `bytes` goes with them when
+    /// `take_mark_at_start` (a block chosen from in front of it) and stays when not (the character
+    /// after it erased, or a block from its back side). Marks inside the range always go with it,
+    /// as Hangul 2024 takes them with a block in a table cell (12-18).
+    pub(crate) fn type_nested_cell_text_with(
+        &mut self, address: &NestedCellAddress, bytes: Range<usize>, replacement: &str, take_mark_at_start: bool,
+    ) -> Result<usize, EditDocumentError> {
         let caret = bytes.start + replacement.len();
         self.atomic_edit(|core| {
+            let (leaf, path) = resolve_typing(core, address)?;
+            if !bytes.is_empty() && !super::cell_fields::is_field_paragraph(leaf) {
+                let first = leaf.text.get(..bytes.start).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+                let last = first + leaf.text.get(bytes.clone()).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+                let held: Vec<usize> = super::cell_notes::note_controls(leaf).into_iter()
+                    .filter(|&(position, _)| (position > first || (take_mark_at_start && position == first)) && position < last)
+                    .map(|(_, index)| index)
+                    .collect();
+                let BodyParagraph { section, paragraph } = address.anchor;
+                for index in held.into_iter().rev() {
+                    core.delete_note_in_cell_by_path_native(section, paragraph, &path, index)
+                        .map_err(|_| EditDocumentError::EditFailed)?;
+                }
+            }
             let (leaf, path) = resolve_typing(core, address)?;
             if super::cell_fields::is_field_paragraph(leaf) {
                 // Fields in a nested cell (12-17): typed around as in a direct cell.
@@ -327,6 +351,9 @@ impl EngineDocument {
             // 글자 겹치기 in a nested cell (12-17): typing goes around them as in a direct cell; a
             // selection that holds one is refused, as it would take the control with it.
             let settle = super::char_overlap_story::path_overlaps_around(leaf, offset, count)?;
+            // Typed over a block from a 각주/미주 mark's back side, the text goes after the mark.
+            let after_mark = !take_mark_at_start
+                && super::cell_notes::note_controls(leaf).iter().any(|&(position, _)| position == offset);
             let mut expected = original.to_owned();
             expected.replace_range(bytes.clone(), replacement);
             let BodyParagraph { section, paragraph } = address.anchor;
@@ -334,7 +361,10 @@ impl EngineDocument {
                 core.delete_text_in_cell_by_path(section, paragraph, &path, offset, count)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
-            if !replacement.is_empty() {
+            if !replacement.is_empty() && after_mark {
+                core.insert_text_after_control_in_cell_by_path(section, paragraph, &path, offset, replacement)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            } else if !replacement.is_empty() {
                 core.insert_text_in_cell_by_path(section, paragraph, &path, offset, replacement)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
@@ -519,8 +549,10 @@ fn resolve_leaf_model_with<'a>(
         host = cell.paragraphs.get(paragraph).ok_or(missing)?;
         path.push((control, index, paragraph));
     }
+    // 각주/미주 marks in a nested cell (12-18) are typed and walked around as in a table cell.
     if !sources::supports_cell_paragraph_source(host) && !(overlaps && super::char_overlap_story::marks_only(host))
         && !(fields && super::cell_fields::is_field_paragraph(host))
+        && !(overlaps && super::cell_notes::notes_and_marks(host))
     {
         return Err(unsupported);
     }

@@ -40,6 +40,7 @@ fn a_followed_link_and_then_every_link_take_their_looks_in_one_step_each() {
     let before = preview.version;
     assert_eq!(preview.visit_hyperlink_at(rect.x + 3.0, rect.y + rect.height / 2.0).as_deref(), Some("https://a.example/"));
     assert_eq!(preview.version.revision, before.revision + 1);
+    assert!(preview.has_unsaved_changes(), "a changed document stays changed");
     // 열어 본 링크 is 보라 until chosen otherwise; the other link stays blue.
     assert_eq!(colour_at(&preview, 0)[..3], [128, 0, 128]);
     assert_eq!(colour_at(&preview, 8)[..3], [0, 0, 255]);
@@ -109,8 +110,15 @@ fn a_followed_bookmark_link_gives_its_start_and_its_bookmark_place() {
     preview.open_file(path).unwrap();
     let place = |paragraph, byte| StoryPosition { paragraph: DocumentSourceLocation::Body(paragraph), byte };
     let inside = preview.editor.caret_rect(preview.version, TextPosition { paragraph, byte: link.start + "go t".len() }).unwrap();
+    assert!(!preview.has_unsaved_changes());
+    let opened = preview.version;
     assert_eq!(preview.visit_hyperlink_from_at(inside.x + 2.0, inside.y + inside.height / 2.0),
         Some(("?mark".to_owned(), place(paragraph, link.start))));
+    // Hangul 2024 (12-19): the followed link turns 보라 but the document does not count as
+    // changed, so closing it or 현재 탭으로 asks nothing.
+    assert_ne!(preview.version, opened);
+    assert_eq!(preview.editor.body_text_color_at(preview.version, TextPosition { paragraph, byte: link.start }).unwrap()[..3], [128, 0, 128]);
+    assert!(!preview.has_unsaved_changes(), "a followed link is not a change");
     assert_eq!(preview.body_bookmark_story_position("mark"), Some(place(second_paragraph, mark.byte)));
     assert_eq!(preview.body_bookmark_story_position("없는 책갈피"), None);
 }

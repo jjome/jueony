@@ -6270,9 +6270,9 @@ mod tests {
             let width = PageLength(editor.table_column_width_at(version, anchor).unwrap().0 - 566);
             let created = editor.insert_table_with_layout(version, TextPosition { paragraph: anchor, byte: 0 }, 20, 2, width,
                 Some(PageLength(20 * 2282)), crate::TablePlacement::default()).unwrap_or_else(|error| panic!("kind {kind}: {error:?}"));
-            // The stored height (15974, checked by the wrapper's `parallel_objects`) makes the
-            // table one the size commands do not take, as Hangul's own file of it; here the first
-            // part holds Hangul's 7 rows of 2282.
+            // The size commands take the table storing its first part (15974) as Hangul's 표/셀
+            // 속성 does (12-18), and the first part holds Hangul's 7 rows of 2282.
+            assert_eq!(editor.table_size(created.version, created.table).unwrap(), (width, PageLength(15_974)), "kind {kind}");
             let page = &editor.page_layout(created.version, 0..1).unwrap().pages[0];
             let cells: Vec<_> = page.table_cells.iter().filter(|cell| cell.table == created.table).collect();
             let left = cells.iter().map(|cell| cell.bounds.x).fold(f64::INFINITY, f64::min);

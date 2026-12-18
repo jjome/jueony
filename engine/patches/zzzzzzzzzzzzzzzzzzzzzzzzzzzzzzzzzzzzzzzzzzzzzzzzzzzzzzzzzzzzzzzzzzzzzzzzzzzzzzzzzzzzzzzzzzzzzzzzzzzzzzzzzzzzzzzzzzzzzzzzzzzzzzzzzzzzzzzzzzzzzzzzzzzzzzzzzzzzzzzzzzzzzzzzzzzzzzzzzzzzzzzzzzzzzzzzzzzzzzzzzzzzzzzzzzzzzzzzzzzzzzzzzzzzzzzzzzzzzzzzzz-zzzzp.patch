@@ -1,0 +1,420 @@
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -867,33 +867,116 @@ pub(crate) fn snap_paragraph_to_grid(
+ /// / 16000 (before 200) / 18000 / 20500 (off the grid, before 500) / 24000; on 1500 at 0, 3000 /
+ /// 7500 / 12000, 13600 / 18000 / 21000 / 24500 / 27000. A note ends one whole pitch per its
+ /// last line's height (2000 on 2000, 1500 on 1500), so the next note starts the space between
+-/// notes under that. None without a 줄 격자, in an MS 워드 호환 문서, when no paragraph takes the
+-/// grid or a paragraph has no line records.
++/// notes under that. None without a 줄 격자, when no paragraph takes the grid or a paragraph has
++/// no line records.
++///
++/// [Jueony 12-18 -zzzzp] A paragraph holding a table or picture that is not 글자처럼 취급 and
++/// stands above and below the text (자리 차지) takes whole pitches of the object with its outer
++/// margins when that is more than its lines (Hangul 2024: a header line, a 3000 table with 283
++/// margins on an empty line 1000 + 600 at 2000 and the next paragraph at 6000 on 2000; a
++/// 글자처럼 취급 table makes the line 3566 + 600, the next paragraph at 8000). MS 워드 호환
++/// (`baseLineSpacingOnLineGrid`): the paragraphs follow each other off the grid with their
++/// spacing, and each line on the grid advances by [`grid_line`] (a note on 2000 at 0 / 3700,
++/// 6900 / 10450, 13158 (off the grid) / 16066 / 19266, the note ending a whole advance under
++/// its last line).
+ pub(crate) fn grid_story_tops(paragraphs: &[Paragraph], styles: &ResolvedStyleSet, dpi: f64) -> Option<(Vec<i32>, i32)> {
++    grid_story_layout(paragraphs, styles, dpi).map(|(tops, _, end)| (tops, end))
++}
++
++/// [`grid_story_tops`] with the (top, end) in HWPUNIT of every line of the story, in order.
++pub(crate) fn grid_story_layout(paragraphs: &[Paragraph], styles: &ResolvedStyleSet, dpi: f64) -> Option<(Vec<i32>, Vec<(i32, i32)>, i32)> {
+     let grid = styles.line_grid;
+-    if grid <= 0 || styles.layout_switches.line_spacing_on_grid {
++    if grid <= 0 {
+         return None;
+     }
+     if paragraphs.iter().all(|para| grid_style(para, styles).is_none()) || paragraphs.iter().any(|para| para.line_segs.is_empty()) {
+         return None;
+     }
++    let word = styles.layout_switches.line_spacing_on_grid;
+     let pitches = |height: i32| -> i32 { (height.max(0) + grid - 1) / grid * grid };
+     let mut tops = Vec::with_capacity(paragraphs.len());
++    let mut lines = Vec::new();
+     let mut position = 0i32;
+     let mut end = 0i32;
+     for para in paragraphs {
+-        let on_grid = grid_style(para, styles).is_some();
++        let style = grid_style(para, styles);
++        let on_grid = style.is_some();
+         let (before, after) = (paragraph_spacing(para, styles, dpi, false), paragraph_spacing(para, styles, dpi, true));
++        if word {
++            position += before.max(0);
++            tops.push(position);
++            for seg in &para.line_segs {
++                let height = line_advance_height(seg);
++                match style.and_then(|style| grid_line(seg, Some(style), styles, grid, None)) {
++                    Some((_, advance)) => {
++                        end = position + advance;
++                        lines.push((position, end));
++                        position += advance;
++                    }
++                    None => {
++                        end = position + height;
++                        lines.push((position, end));
++                        position += height + seg.line_spacing;
++                    }
++                }
++            }
++            position += after.max(0);
++            continue;
++        }
+         position = if on_grid { pitches(position) + pitches(before) } else { position + before.max(0) };
+-        tops.push(position);
++        let top = position;
++        tops.push(top);
+         for seg in &para.line_segs {
+             let height = line_advance_height(seg);
+             end = position + if on_grid { pitches(height) } else { height };
++            lines.push((position, end));
+             position += if on_grid { pitches(height + seg.line_spacing) } else { height + seg.line_spacing };
+         }
++        let object = story_object_height(para);
++        if object > 0 {
++            let object_end = top + if on_grid { pitches(object) } else { object };
++            end = end.max(object_end);
++            position = position.max(object_end);
++        }
+         position += if on_grid { pitches(after) } else { after.max(0) };
+     }
+-    Some((tops, end))
++    Some((tops, lines, end))
++}
++
++/// The height with its outer margins (HWPUNIT) of the tallest table or picture in `para` that is
++/// not 글자처럼 취급 and takes its own place above and below the text (자리 차지, anchored to the
++/// paragraph); 0 without one.
++fn story_object_height(para: &Paragraph) -> i32 {
++    use crate::model::control::Control;
++    use crate::model::shape::{TextWrap, VertRelTo};
++    let place = |common: &crate::model::shape::CommonObjAttr| -> bool {
++        !common.treat_as_char && matches!(common.text_wrap, TextWrap::TopAndBottom) && matches!(common.vert_rel_to, VertRelTo::Para)
++    };
++    para.controls
++        .iter()
++        .filter_map(|control| match control {
++            Control::Table(table) if place(&table.common) => Some(
++                table.common.height as i32
++                    + i32::from(table.outer_margin_top).max(i32::from(table.common.margin.top))
++                    + i32::from(table.outer_margin_bottom).max(i32::from(table.common.margin.bottom)),
++            ),
++            Control::Picture(picture) if place(&picture.common) => Some(
++                picture.common.height as i32 + i32::from(picture.common.margin.top) + i32::from(picture.common.margin.bottom),
++            ),
++            _ => None,
++        })
++        .max()
++        .unwrap_or(0)
++}
++
++/// 줄 격자: how much lower than its top the line `line` of `para` is drawn on the grid as
++/// Hangul stands it there (the room above it, [`grid_line`]); 0 off the grid. A 글자처럼 취급
++/// table in a header stands in the middle of its pitches like a line (Hangul 2024, 12-18: a line
++/// of 3566 + 600 on 2000 drawn 917 lower).
++pub(crate) fn grid_line_room(para: &Paragraph, styles: &ResolvedStyleSet, line: usize) -> i32 {
++    let Some(style) = grid_style(para, styles) else { return 0 };
++    let Some(seg) = para.line_segs.get(line) else { return 0 };
++    grid_line(seg, Some(style), styles, styles.line_grid, None).map_or(0, |(room, _)| room.max(0))
+ }
+ 
+ /// The spacing before (or `after`) `para` in HWPUNIT.
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -5755,11 +5755,16 @@ impl LayoutEngine {
+         // [Jueony] 줄 격자 (한글 문서): each text paragraph starts where Hangul 2024 starts it
+         // on the grid, its spacing before and after taking whole pitches (12-18).
+         let story_top = y_offset;
+-        let grid_tops = text_only_footer
+-            .then(|| crate::renderer::compat_line_metrics::grid_story_tops(hf_paragraphs, styles, self.dpi))
+-            .flatten()
++        // [Jueony -zzzzp] Tables and pictures in the header take their place on the grid too
++        // (`grid_story_tops`), and the header goes on past its area into the body as Hangul
++        // draws it (12-18).
++        let grid_tops = crate::renderer::compat_line_metrics::grid_story_tops(hf_paragraphs, styles, self.dpi)
+             .map(|(tops, _)| tops);
+         for (i, para) in hf_paragraphs.iter().enumerate() {
++            let grid_top = grid_tops
++                .as_ref()
++                .and_then(|tops| tops.get(i))
++                .map(|top| story_top + hwpunit_to_px(*top, self.dpi));
+             // 테이블 컨트롤이 있으면 테이블 렌더링
+             let has_table = para.controls.iter().any(|c| matches!(c, Control::Table(_)));
+             let has_shape = para.controls.iter().any(|c| matches!(c, Control::Shape(_)));
+@@ -5798,7 +5803,22 @@ impl LayoutEngine {
+                         } else {
+                             0.0
+                         };
+-                        let table_y = y_offset + line_anchor_offset;
++                        let mut table_y = y_offset + line_anchor_offset;
++                        // [Jueony -zzzzp] 줄 격자: the table stands at its paragraph's place on the
++                        // grid, a 글자처럼 취급 one in the middle of its line's pitches.
++                        if let Some(top) = grid_top {
++                            // The table stands its outer margin under the paragraph's top (2000
++                            // + 283), a 글자처럼 취급 one also the line's room on the grid (+ 917;
++                            // Hangul 2024 12-18).
++                            let margin = i32::from(t.outer_margin_top).max(i32::from(t.common.margin.top));
++                            let room = margin
++                                + if t.common.treat_as_char {
++                                    crate::renderer::compat_line_metrics::grid_line_room(para, styles, 0)
++                                } else {
++                                    0
++                                };
++                            table_y = top + hwpunit_to_px(room, self.dpi);
++                        }
+                         let table_area = table_area.unwrap_or(area);
+                         y_offset = self.layout_table(
+                             tree,
+@@ -5831,6 +5851,9 @@ impl LayoutEngine {
+                 }
+             } else if has_picture {
+                 // Picture 컨트롤이 있는 문단
++                if let Some(top) = grid_top {
++                    y_offset = top;
++                }
+                 let comp = self.compose_header_footer_paragraph(para, page_number, styles);
+                 if comp.tac_controls.is_empty() {
+                     // 글자처럼 취급하지 않는 그림과 쪽번호 AutoNumber가 같은 꼬리말
+@@ -5958,6 +5981,9 @@ impl LayoutEngine {
+                     .controls
+                     .iter()
+                     .any(|c| matches!(c, Control::Shape(s) if s.common().treat_as_char));
++                if let Some(top) = grid_top {
++                    y_offset = top;
++                }
+                 let hf_shape_section = usize::MAX;
+                 if has_tac_shape {
+                     let comp = self.compose_header_footer_paragraph(para, page_number, styles);
+@@ -6019,13 +6045,13 @@ impl LayoutEngine {
+             } else {
+                 // 일반 텍스트 문단 레이아웃 (필드 마커 치환 포함)
+                 let comp = self.compose_header_footer_paragraph(para, page_number, styles);
+-                if let Some(top) = grid_tops.as_ref().and_then(|tops| tops.get(i)) {
++                if let Some(top) = grid_top {
+                     let before = styles
+                         .para_styles
+                         .get(para.para_shape_id as usize)
+                         .map_or(0.0, |style| style.spacing_before.max(0.0));
+                     // The paragraph adds its spacing before itself.
+-                    y_offset = story_top + hwpunit_to_px(*top, self.dpi) - before;
++                    y_offset = top - before;
+                 }
+                 y_offset = self.layout_paragraph(
+                     tree,
+@@ -6044,7 +6070,9 @@ impl LayoutEngine {
+                 // [Jueony] 줄 격자 (한글 문서): the next paragraph starts on the next grid line.
+                 y_offset += hwpunit_to_px(crate::renderer::compat_line_metrics::stored_grid_tail(para, styles, self.dpi), self.dpi);
+             }
+-            if y_offset >= area.y + area.height {
++            // On the 줄 격자 the header goes on past its area into the body as Hangul 2024
++            // draws it (12-18: header lines at 18000, 20500 and 24000 under a 16000 header).
++            if y_offset >= area.y + area.height && grid_tops.is_none() {
+                 break;
+             }
+         }
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -1975,7 +1975,11 @@ impl LayoutEngine {
+ }
+ 
+ /// [Jueony] 줄 격자 (한글 문서): the paragraph tops and end of a footnote laid out whole on the
+-/// grid (`compat_line_metrics::grid_story_tops`); None for a fragment of a split note.
++/// grid (`compat_line_metrics::grid_story_tops`). A fragment of a note split across pages that
++/// starts and ends at paragraph boundaries stands on the grid from its own top like a whole note
++/// (Hangul 2024, 12-18: a footnote of 44 one-line paragraphs on 2000 split over three pages
++/// restarts at 0 on each, the paragraphs with 500 before and 350 after 4000 apart there too);
++/// the paragraphs outside the fragment get 0. None for a fragment cut inside a paragraph.
+ fn footnote_grid_story(
+     paragraphs: &[Paragraph],
+     styles: &ResolvedStyleSet,
+@@ -1984,14 +1988,31 @@ fn footnote_grid_story(
+     fragment_end: usize,
+     line_total: usize,
+ ) -> Option<(Vec<i32>, i32)> {
+-    if fragment_start != 0 || fragment_end < line_total {
++    let line_records: usize = paragraphs.iter().map(|para| para.line_segs.len()).sum();
++    if line_records != line_total || styles.line_grid <= 0 {
+         return None;
+     }
+-    let line_records: usize = paragraphs.iter().map(|para| para.line_segs.len()).sum();
+-    if line_records != line_total {
++    let fragment_end = fragment_end.min(line_total);
++    let mut first = None;
++    let mut last = None;
++    let mut line = 0usize;
++    for (index, para) in paragraphs.iter().enumerate() {
++        if line == fragment_start {
++            first = Some(index);
++        }
++        line += para.line_segs.len();
++        if line == fragment_end {
++            last = Some(index);
++        }
++    }
++    let (first, last) = (first?, last?);
++    if first > last {
+         return None;
+     }
+-    crate::renderer::compat_line_metrics::grid_story_tops(paragraphs, styles, dpi)
++    let (tops, end) = crate::renderer::compat_line_metrics::grid_story_tops(&paragraphs[first..=last], styles, dpi)?;
++    let mut all = vec![0; paragraphs.len()];
++    all[first..=last].copy_from_slice(&tops);
++    Some((all, end))
+ }
+ 
+ fn get_footnote_paragraphs<'a>(
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -14,7 +14,7 @@ use crate::renderer::typeset::notes::footnotes::boundary::{
+     NativeHwp5FootnoteFragmentSplit,
+ };
+ use crate::renderer::typeset::notes::footnotes::measure::{
+-    composed_footnote_content_height, queued_table_footnote_content_height,
++    composed_footnote_content_height, composed_footnote_lines, queued_table_footnote_content_height,
+ };
+ 
+ use crate::document_core::queries::rendering::body_pile_stays_on_anchor_page;
+@@ -328,6 +328,9 @@ pub struct TypesetEngine {
+     merged_footnote_floors: std::cell::RefCell<Vec<f64>>,
+     /// 마지막 조판에서 쪽마다 실제로 만난 각주만의 예약 높이(전단 맞춤에 쓴다).
+     merged_footnote_true_heights: std::cell::RefCell<Vec<f64>>,
++    /// [Jueony -zzzzp] The styles of the section being laid out when it has a 줄 격자: a note's
++    /// height for page breaks is then its height on the grid (`grid_story_tops`).
++    note_grid_styles: std::cell::RefCell<Option<ResolvedStyleSet>>,
+ }
+ 
+ /// 조판 중 현재 페이지/단 상태
+@@ -3546,9 +3549,46 @@ impl TypesetEngine {
+             ),
+             merged_footnote_floors: std::cell::RefCell::new(Vec::new()),
+             merged_footnote_true_heights: std::cell::RefCell::new(Vec::new()),
++            note_grid_styles: std::cell::RefCell::new(None),
+         }
+     }
+ 
++    /// [Jueony -zzzzp] 줄 격자: the height (px) of `footnote` as it stands on the section's grid
++    /// (Hangul 2024, 12-18: a note of five paragraphs on 2000 ends at 20000, where its lines as
++    /// recorded add up to 11000); None without a 줄 격자 or when the note does not take it.
++    pub(in crate::renderer::typeset) fn grid_note_height(&self, footnote: &Footnote) -> Option<f64> {
++        let styles = self.note_grid_styles.borrow();
++        let styles = styles.as_ref()?;
++        crate::renderer::compat_line_metrics::grid_story_tops(&footnote.paragraphs, styles, self.dpi)
++            .map(|(_, end)| hwpunit_to_px(end, self.dpi))
++    }
++
++    /// [Jueony -zzzzp] Each line of `footnote` as (height, spacing to the next line) in px for
++    /// splitting it over pages: on a 줄 격자 as the line stands on the grid (Hangul 2024, 12-18:
++    /// a footnote of 44 one-line paragraphs on 2000 splits after 16 lines, not 30), else as
++    /// composed.
++    pub(in crate::renderer::typeset) fn footnote_note_lines(&self, footnote: &Footnote) -> Vec<(f64, f64)> {
++        let composed = composed_footnote_lines(footnote, self.dpi);
++        let styles = self.note_grid_styles.borrow();
++        let Some((_, lines, _)) = styles
++            .as_ref()
++            .and_then(|styles| crate::renderer::compat_line_metrics::grid_story_layout(&footnote.paragraphs, styles, self.dpi))
++        else {
++            return composed;
++        };
++        if lines.len() != composed.len() {
++            return composed;
++        }
++        lines
++            .iter()
++            .enumerate()
++            .map(|(index, &(top, end))| {
++                let next = lines.get(index + 1).map_or(end, |&(next, _)| next);
++                (hwpunit_to_px(end - top, self.dpi), hwpunit_to_px((next - end).max(0), self.dpi))
++            })
++            .collect()
++    }
++
+     pub(crate) fn with_native_source_synthetic_context(self, context: Option<[u8; 32]>) -> Self {
+         self.native_source_synthetic_context.set(context);
+         self
+@@ -3880,6 +3920,7 @@ impl TypesetEngine {
+                 EndnoteDeferral::RenderAll(notes) => EndnoteDeferral::RenderAll(*notes),
+             }
+         }
++        *self.note_grid_styles.borrow_mut() = (styles.line_grid > 0).then(|| styles.clone());
+         let result = self.run_section(
+             paragraphs,
+             composed,
+diff --git a/src/renderer/typeset/notes/footnotes/body.rs b/src/renderer/typeset/notes/footnotes/body.rs
+--- a/src/renderer/typeset/notes/footnotes/body.rs
++++ b/src/renderer/typeset/notes/footnotes/body.rs
+@@ -162,7 +162,10 @@ impl TypesetEngine {
+                 full_content_height,
+             );
+         } else if !has_table {
+-            let fn_height = estimate_footnote_note_height(fn_ctrl, self.dpi);
++            // [Jueony -zzzzp] On a 줄 격자 the note is as tall as it stands on the grid.
++            let fn_height = self
++                .grid_note_height(fn_ctrl)
++                .unwrap_or_else(|| estimate_footnote_note_height(fn_ctrl, self.dpi));
+             let move_to_next_reset_page = native_hwp5_final_marker_footnote_uses_next_reset_page(
+                 st, para_idx, para, paragraphs, ctrl_idx, fn_ctrl, fn_height,
+             );
+@@ -374,7 +377,7 @@ impl TypesetEngine {
+                         source: source.clone(),
+                         fragment: Some(split.suffix),
+                     };
+-                    let suffix_lines = composed_footnote_lines(fn_ctrl, self.dpi)
++                    let suffix_lines = self.footnote_note_lines(fn_ctrl)
+                         .get(split.suffix.start_line..split.suffix.end_line)
+                         .map(<[(f64, f64)]>::to_vec)
+                         .unwrap_or_default();
+@@ -444,7 +447,7 @@ impl TypesetEngine {
+                 .line_segs
+                 .last()
+                 .map_or(0.0, |line| hwpunit_to_px(line.line_spacing.max(0), self.dpi));
+-            let note_lines = composed_footnote_lines(fn_ctrl, self.dpi);
++            let note_lines = self.footnote_note_lines(fn_ctrl);
+             let whole_height = fn_height.max(footnote_lines_height(&note_lines, 0..note_lines.len()));
+             let marker_placed_here = !move_to_next_reset_page
+                 && !hwpx_note_overflows_current_page
+@@ -619,13 +622,36 @@ impl TypesetEngine {
+                     return;
+                 }
+                 st.force_new_page();
++                // [Jueony -zzzzp] A rest taller than a whole page goes on over the next pages
++                // (Hangul 2024, 12-18: a 44-line footnote on a 2000 grid over three pages).
++                let mut suffix = suffix;
++                while cut_tail.is_none() && suffix.start_line + 1 < suffix.end_line {
++                    let rest = suffix.start_line..suffix.end_line;
++                    if st.footnote_fragment_fits_current_page(footnote_lines_height(&note_lines, rest.clone()), true, false, 0.0) {
++                        break;
++                    }
++                    let Some(end) = (rest.start + 1..rest.end).rev().find(|&end| {
++                        st.footnote_fragment_fits_current_page(footnote_lines_height(&note_lines, rest.start..end), true, false, 0.0)
++                    }) else {
++                        break;
++                    };
++                    let part = crate::renderer::pagination::FootnoteFragment { end_line: end, ..suffix };
++                    st.record_current_footnote(FootnoteRef {
++                        number: fn_ctrl.number,
++                        source: source.clone(),
++                        fragment: Some(part),
++                    });
++                    st.add_footnote_fragment_height(footnote_lines_height(&note_lines, rest.start..end), true);
++                    st.force_new_page();
++                    suffix = crate::renderer::pagination::FootnoteFragment { start_line: end, ..suffix };
++                }
+                 st.record_current_footnote(FootnoteRef {
+                     number: fn_ctrl.number,
+                     source,
+                     fragment: Some(suffix),
+                 });
+                 st.add_footnote_fragment_height(
+-                    footnote_lines_height(&note_lines, split_line..note_lines.len()),
++                    footnote_lines_height(&note_lines, suffix.start_line..suffix.end_line),
+                     true,
+                 );
+                 if let Some(tail) = cut_tail {

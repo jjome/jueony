@@ -1,0 +1,89 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2187,7 +2187,9 @@
+     /// [Jueony] 호환 문서 (MS 워드): after the cells of the table at `control_idx` of body
+     /// paragraph `para_idx` were laid out again, a bordered block in a cell pushes its first and
+     /// last lines apart from the paragraphs around it as in the body (Hangul 2024, 12-18: 113
+-    /// and 1113 between the lines of a cell as in the body), and the cell's lines follow.
++    /// and 1113 between the lines of a cell as in the body), and the cell's lines follow. Each
++    /// cell paragraph laid out again holds its room already (`reflow_cell_paragraph_with_metrics`,
++    /// also when one paragraph is edited, 12-18); the cell's lines are placed again here.
+     fn widen_cell_border_blocks(&mut self, section_idx: usize, para_idx: usize, control_idx: usize) {
+         let switches = self.styles.layout_switches;
+         if !switches.border_offset_spaces_lines && !switches.border_width_spaces_lines {
+@@ -2196,23 +2198,18 @@
+         let styles = self.resolve_render_styles_for_section(section_idx);
+         let dpi = self.dpi;
+         let Some(crate::model::control::Control::Table(table)) =
+-            self.document.sections[section_idx].paragraphs[para_idx].controls.get_mut(control_idx)
++            self.document.sections[section_idx].paragraphs[para_idx].controls.get(control_idx)
+         else {
+             return;
+         };
+-        let mut widened = Vec::new();
+-        for (cell_idx, cell) in table.cells.iter_mut().enumerate() {
+-            let rooms: Vec<(i32, i32)> = (0..cell.paragraphs.len())
+-                .map(|index| crate::renderer::compat_line_metrics::border_block_room(&cell.paragraphs, index, &styles, dpi))
+-                .collect();
+-            if rooms.iter().all(|room| *room == (0, 0)) {
+-                continue;
+-            }
+-            for (para, room) in cell.paragraphs.iter_mut().zip(rooms) {
+-                crate::renderer::compat_line_metrics::widen_for_border_block(para, room);
+-            }
+-            widened.push(cell_idx);
+-        }
++        let widened: Vec<usize> = table.cells.iter().enumerate()
++            .filter(|(_, cell)| {
++                (0..cell.paragraphs.len()).any(|index| {
++                    crate::renderer::compat_line_metrics::border_block_room(&cell.paragraphs, index, &styles, dpi) != (0, 0)
++                })
++            })
++            .map(|(cell_idx, _)| cell_idx)
++            .collect();
+         for cell_idx in widened {
+             self.recalculate_cell_paragraph_vpos_native(section_idx, para_idx, control_idx, cell_idx, 0, None);
+         }
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -3426,6 +3426,14 @@
+             Some(Control::Table(table)) => {
+                 let natural_break_cell = table.cells.get(cell_idx).is_some_and(|cell|
+                     cell.line_wrap == 0 && cell.text_direction == 0);
++                // [Jueony] 호환 문서 (MS 워드): a cell paragraph laid out again keeps the room of
++                // its bordered block in its first and last lines, as laying the whole document
++                // out again gives it (`widen_cell_border_blocks`, Hangul 2024 12-18). Its lines
++                // are all laid out again then, so the room is not added to a kept line twice.
++                let border_room = table.cells.get(cell_idx).filter(|_| cell_idx != 65534).map_or((0, 0), |cell| {
++                    crate::renderer::compat_line_metrics::border_block_room(&cell.paragraphs, cell_para_idx, &styles, self.dpi)
++                });
++                let edit_char_offset = edit_char_offset.filter(|_| border_room == (0, 0));
+                 let cell_para = if cell_idx == 65534 {
+                     table
+                         .caption
+@@ -3519,6 +3527,7 @@
+                             );
+                         }
+                     }
++                    crate::renderer::compat_line_metrics::widen_for_border_block(cell_para, border_room);
+                 }
+             }
+             Some(Control::Shape(shape)) => {
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -7634,6 +7634,12 @@
+             };
+             let (bg_y_start, border_bottom) = if word_box {
+                 (if start_line == 0 { lines_top } else { bg_y_start }, lines_end.max(lines_top))
++            } else if cell_ctx.is_some() && end == composed.lines.len() {
++                // [Jueony] In a table cell of a 한글 문서 the box and its fill also hold the
++                // spacing after the paragraph, as they hold the spacing before it (Hangul 2024
++                // page images at 200 dpi, 12-19: spacing 1000 and offsets 1000 → the bottom line
++                // 2000 under the last line's spacing).
++                (bg_y_start, border_bottom + para_style.map_or(0.0, |style| style.spacing_after.max(0.0)))
+             } else {
+                 (bg_y_start, border_bottom)
+             };

@@ -127,7 +127,7 @@ diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metr
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -5756,11 +5756,16 @@ impl LayoutEngine {
+@@ -5755,11 +5755,16 @@ impl LayoutEngine {
          // [Jueony] 줄 격자 (한글 문서): each text paragraph starts where Hangul 2024 starts it
          // on the grid, its spacing before and after taking whole pitches (12-18).
          let story_top = y_offset;
@@ -147,7 +147,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
              // 테이블 컨트롤이 있으면 테이블 렌더링
              let has_table = para.controls.iter().any(|c| matches!(c, Control::Table(_)));
              let has_shape = para.controls.iter().any(|c| matches!(c, Control::Shape(_)));
-@@ -5799,7 +5804,22 @@ impl LayoutEngine {
+@@ -5798,7 +5803,22 @@ impl LayoutEngine {
                          } else {
                              0.0
                          };
@@ -171,7 +171,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                          let table_area = table_area.unwrap_or(area);
                          y_offset = self.layout_table(
                              tree,
-@@ -5832,6 +5852,9 @@ impl LayoutEngine {
+@@ -5831,6 +5851,9 @@ impl LayoutEngine {
                  }
              } else if has_picture {
                  // Picture 컨트롤이 있는 문단
@@ -181,7 +181,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                  let comp = self.compose_header_footer_paragraph(para, page_number, styles);
                  if comp.tac_controls.is_empty() {
                      // 글자처럼 취급하지 않는 그림과 쪽번호 AutoNumber가 같은 꼬리말
-@@ -5959,6 +5982,9 @@ impl LayoutEngine {
+@@ -5958,6 +5981,9 @@ impl LayoutEngine {
                      .controls
                      .iter()
                      .any(|c| matches!(c, Control::Shape(s) if s.common().treat_as_char));
@@ -191,7 +191,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                  let hf_shape_section = usize::MAX;
                  if has_tac_shape {
                      let comp = self.compose_header_footer_paragraph(para, page_number, styles);
-@@ -6020,13 +6046,13 @@ impl LayoutEngine {
+@@ -6019,13 +6045,13 @@ impl LayoutEngine {
              } else {
                  // 일반 텍스트 문단 레이아웃 (필드 마커 치환 포함)
                  let comp = self.compose_header_footer_paragraph(para, page_number, styles);
@@ -207,7 +207,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                  }
                  y_offset = self.layout_paragraph(
                      tree,
-@@ -6045,7 +6071,9 @@ impl LayoutEngine {
+@@ -6044,7 +6070,9 @@ impl LayoutEngine {
                  // [Jueony] 줄 격자 (한글 문서): the next paragraph starts on the next grid line.
                  y_offset += hwpunit_to_px(crate::renderer::compat_line_metrics::stored_grid_tail(para, styles, self.dpi), self.dpi);
              }

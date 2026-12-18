@@ -1,0 +1,263 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -1773,6 +1773,13 @@ impl DocumentCore {
+             mods.border_spacing = Some([arr[0], arr[1], arr[2], arr[3]]);
+         }
+ 
++        let rooms_before = self.cell_border_block_rooms(
++            sec_idx,
++            parent_para_idx,
++            control_idx,
++            cell_idx,
++            &[cell_para_idx.wrapping_sub(1), cell_para_idx, cell_para_idx + 1],
++        );
+         let affects_vpos;
+         {
+             let para = self
+@@ -1829,6 +1836,10 @@ impl DocumentCore {
+                 cell_para_idx,
+             );
+         }
++        // [Jueony] 호환 문서 (MS 워드): a new border or new offsets join or part bordered blocks
++        // in the cell; the paragraph and its neighbours take the room of their blocks again, as
++        // body paragraphs do (`refresh_border_rooms_after_shape_change`).
++        self.refresh_cell_border_block_rooms(sec_idx, parent_para_idx, control_idx, cell_idx, &rooms_before);
+ 
+         // [#6639] 배치 중에는 셀별로 모으고, 스타일 갱신 뒤 조각마다 한 번 재배치한다.
+         self.pending_cell_format_vpos |= affects_vpos;
+@@ -1885,6 +1896,13 @@ impl DocumentCore {
+                 )
+             });
+         let (old_indent, new_indent) = self.para_shape_indents(old_id, para_shape_id);
++        let rooms_before = self.cell_border_block_rooms(
++            sec_idx,
++            parent_para_idx,
++            control_idx,
++            cell_idx,
++            &[cell_para_idx.wrapping_sub(1), cell_para_idx, cell_para_idx + 1],
++        );
+         {
+             let cell_para = self.get_cell_paragraph_mut(
+                 sec_idx,
+@@ -1905,6 +1923,8 @@ impl DocumentCore {
+             cell_idx,
+             cell_para_idx,
+         );
++        // [Jueony] 호환 문서 (MS 워드): the blocks' rooms in the cell follow the restored shape.
++        self.refresh_cell_border_block_rooms(sec_idx, parent_para_idx, control_idx, cell_idx, &rooms_before);
+         self.pending_cell_format_vpos |= affects_vpos;
+         self.mark_cell_control_dirty(sec_idx, parent_para_idx, control_idx);
+         self.document.sections[sec_idx].raw_stream = None;
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1946,6 +1946,49 @@ impl DocumentCore {
+         }
+     }
+ 
++    /// [Jueony] 호환 문서 (MS 워드): [`Self::border_block_rooms`] for the paragraphs at `indices`
++    /// of table cell `cell_idx` (out of range left out; none in a caption or outside the set).
++    pub(crate) fn cell_border_block_rooms(&self, section_idx: usize, parent_para_idx: usize, control_idx: usize, cell_idx: usize, indices: &[usize]) -> Vec<(usize, (i32, i32))> {
++        let switches = self.styles.layout_switches;
++        if !switches.border_offset_spaces_lines && !switches.border_width_spaces_lines {
++            return Vec::new();
++        }
++        let table = self.document.sections.get(section_idx)
++            .and_then(|section| section.paragraphs.get(parent_para_idx))
++            .and_then(|para| para.controls.get(control_idx));
++        let Some(Control::Table(table)) = table else { return Vec::new() };
++        let Some(cell) = table.cells.get(cell_idx) else { return Vec::new() };
++        let styles = self.resolve_render_styles_for_section(section_idx);
++        indices.iter()
++            .filter(|index| **index < cell.paragraphs.len())
++            .map(|index| (*index, crate::renderer::compat_line_metrics::border_block_room(&cell.paragraphs, *index, &styles, self.dpi)))
++            .collect()
++    }
++
++    /// [Jueony] 호환 문서 (MS 워드): [`Self::refresh_border_block_rooms`] in a table cell. After a
++    /// cell paragraph's shape changed or two cell paragraphs merged, the paragraphs at the
++    /// indices of `before` whose bordered block room changed are laid out again with their new
++    /// room (`reflow_cell_paragraph` folds it in), and the cell's lines move from the first of
++    /// them. Returns that paragraph.
++    pub(crate) fn refresh_cell_border_block_rooms(&mut self, section_idx: usize, parent_para_idx: usize, control_idx: usize, cell_idx: usize, before: &[(usize, (i32, i32))]) -> Option<usize> {
++        if before.is_empty() {
++            return None;
++        }
++        let indices: Vec<usize> = before.iter().map(|(index, _)| *index).collect();
++        let after = self.cell_border_block_rooms(section_idx, parent_para_idx, control_idx, cell_idx, &indices);
++        let changed: Vec<usize> = after.iter()
++            .filter(|(index, room)| before.iter().any(|(old, old_room)| old == index && old_room != room))
++            .map(|(index, _)| *index)
++            .collect();
++        for index in &changed {
++            self.reflow_cell_paragraph(section_idx, parent_para_idx, control_idx, cell_idx, *index);
++        }
++        let first = changed.into_iter().min()?;
++        self.rebuild_resolved_styles();
++        self.recalculate_cell_paragraph_vpos_native(section_idx, parent_para_idx, control_idx, cell_idx, first, None);
++        Some(first)
++    }
++
+     /// [Jueony] 줄 격자 (한글 문서): after body paragraph `para_idx` changed its shape from
+     /// `old_shape` (its lines laid out again with the new shape when `reflowed`), a paragraph
+     /// that joined or left 편집 용지의 줄 격자 사용 stands on the grid or off it, and the first
+@@ -5317,6 +5360,14 @@ impl DocumentCore {
+             let _ = cell_para; // 검증만 수행
+         }
+ 
++        // [Jueony] 호환 문서 (MS 워드): the rooms of the cell paragraphs around the two, by their
++        // indices after the merge (the one after them moves up to `cell_para_idx`).
++        let border_rooms_before: Vec<(usize, (i32, i32))> = self
++            .cell_border_block_rooms(section_idx, parent_para_idx, control_idx, cell_idx, &[cell_para_idx.wrapping_sub(2), cell_para_idx + 1])
++            .into_iter()
++            .map(|(index, room)| (if index > cell_para_idx { index - 1 } else { index }, room))
++            .collect();
++
+         // 문단 제거 및 이전 문단에 병합
+         let prev_idx = cell_para_idx - 1;
+         let original_vpos = self
+@@ -5407,6 +5458,9 @@ impl DocumentCore {
+             prev_idx,
+             None,
+         );
++        // [Jueony] 호환 문서 (MS 워드): merged into one, the paragraph may join or leave the
++        // bordered blocks around it; those cell paragraphs take their new room, as in the body.
++        self.refresh_cell_border_block_rooms(section_idx, parent_para_idx, control_idx, cell_idx, &border_rooms_before);
+ 
+         // raw 스트림 무효화, section dirty, 재페이지네이션.
+         // dirty 전파는 by_path 변형과 동형 — 셀 문단 분할/병합은 행 높이를
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -5760,6 +5760,20 @@ impl LayoutEngine {
+         // draws it (12-18).
+         let grid_tops = crate::renderer::compat_line_metrics::grid_story_tops(hf_paragraphs, styles, self.dpi)
+             .map(|(tops, _)| tops);
++        // [Jueony] 문단 테두리 in a header or footer: its paragraphs' boxes are drawn as the
++        // body's are, joined within the story (Hangul 2024 page images, 12-19 '머리말·주석의
++        // 상자'), and an MS 워드 호환 문서 leaves the room of their bordered blocks around their
++        // lines (paragraph indices `usize::MAX - i`, as laid out below).
++        let parent_border_ranges = std::mem::take(&mut *self.para_border_ranges.borrow_mut());
++        let parent_word_rooms = self.word_border_rooms.replace(
++            crate::renderer::compat_line_metrics::word_border_rooms(hf_paragraphs, styles, self.dpi)
++                .into_iter()
++                .map(|(index, address, above, below)| (usize::MAX - index, address, above, below))
++                .collect(),
++        );
++        // The rooms push its lines past the area, where Hangul draws them too (12-19: an MS 워드
++        // header's last two paragraphs at 15463 and 20284 under a 14000 high area).
++        let past_area = !self.word_border_rooms.borrow().is_empty();
+         for (i, para) in hf_paragraphs.iter().enumerate() {
+             let grid_top = grid_tops
+                 .as_ref()
+@@ -6072,10 +6086,38 @@ impl LayoutEngine {
+             }
+             // On the 줄 격자 the header goes on past its area into the body as Hangul 2024
+             // draws it (12-18: header lines at 18000, 20500 and 24000 under a 16000 header).
+-            if y_offset >= area.y + area.height && grid_tops.is_none() {
++            if y_offset >= area.y + area.height && grid_tops.is_none() && !past_area {
+                 break;
+             }
+         }
++        let ranges = std::mem::take(&mut *self.para_border_ranges.borrow_mut());
++        self.word_border_rooms.replace(parent_word_rooms);
++        if !ranges.is_empty() {
++            let count = hf_paragraphs.len();
++            // Back to the paragraphs' own indices (`usize::MAX - i` above).
++            *self.para_border_ranges.borrow_mut() = ranges
++                .into_iter()
++                .map(|mut range| {
++                    if range.9 >= count {
++                        range.9 = usize::MAX - range.9;
++                    }
++                    range
++                })
++                .filter(|range| range.9 < count)
++                .collect();
++            let composed: Vec<ComposedParagraph> = hf_paragraphs
++                .iter()
++                .map(|para| self.compose_header_footer_paragraph(para, page_number, styles))
++                .collect();
++            // Hangul draws a box past the story's area as it draws the lines (12-19: an MS 워드
++            // header's block below its 14000 high area).
++            let reach = LayoutRect {
++                height: (paper_area.y + paper_area.height - area.y).max(area.height),
++                ..*area
++            };
++            self.render_para_border_groups(tree, &composed, area_node, styles, &reach, Some(hf_paragraphs));
++        }
++        *self.para_border_ranges.borrow_mut() = parent_border_ranges;
+         self.header_footer_flow.set(header_footer_flow);
+     }
+ 
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -7702,12 +7702,16 @@ impl LayoutEngine {
+             };
+             let (bg_y_start, border_bottom) = if word_box {
+                 (if start_line == 0 { lines_top } else { bg_y_start }, lines_end.max(lines_top))
+-            } else if cell_ctx.is_some() && end == composed.lines.len() {
+-                // [Jueony] In a table cell of a 한글 문서 the box and its fill also hold the
+-                // spacing after the paragraph, as they hold the spacing before it (Hangul 2024
+-                // page images at 200 dpi, 12-19: spacing 1000 and offsets 1000 → the bottom line
+-                // 2000 under the last line's spacing).
+-                (bg_y_start, border_bottom + para_style.map_or(0.0, |style| style.spacing_after.max(0.0)))
++            } else if end == composed.lines.len() {
++                // [Jueony] In a 한글 문서 the box and its fill also hold the spacing after the
++                // paragraph, as they hold the spacing before it, in a table cell (Hangul 2024 page
++                // images at 200 dpi, 12-19: spacing 1000 and offsets 1000 → the bottom line 2000
++                // under the last line's spacing) and in the body, a header, a footer and a note
++                // alike, where a filled box holds the last line's spacing too (12-19 '본문 상자':
++                // spacing 1000 after and offsets 500 → the fill and its bottom line 2600 + 500
++                // under the last line's text).
++                let bottom = if cell_ctx.is_some() { border_bottom } else { y.max(border_bottom) };
++                (bg_y_start, bottom + para_style.map_or(0.0, |style| style.spacing_after.max(0.0)))
+             } else {
+                 (bg_y_start, border_bottom)
+             };
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -1448,6 +1448,9 @@ impl LayoutEngine {
+             // (`grid_story_tops`, Hangul 2024 12-18).
+             let note_top = y;
+             let grid_story = footnote_grid_story(fn_paras, styles, self.dpi, fragment_start, fragment_end, line_total);
++            // [Jueony] 문단 테두리 in a note: its paragraphs' boxes are drawn as the body's are,
++            // joined within the note (Hangul 2024 page images, 12-19 '머리말·주석의 상자').
++            let parent_border_ranges = std::mem::take(&mut *self.para_border_ranges.borrow_mut());
+ 
+             for (p_idx, para) in fn_paras.iter().enumerate() {
+                 if let Some(top) = grid_story.as_ref().and_then(|(tops, _)| tops.get(p_idx)) {
+@@ -1580,6 +1583,30 @@ impl LayoutEngine {
+             if let Some((_, end)) = grid_story.as_ref() {
+                 y = note_top + hwpunit_to_px(*end, self.dpi);
+             }
++            let ranges = std::mem::replace(&mut *self.para_border_ranges.borrow_mut(), parent_border_ranges);
++            // An MS 워드 호환 문서 spaces a note's lines by the room of their bordered blocks,
++            // which the note's layout and height do not hold yet: its boxes are left out there.
++            if !ranges.is_empty() && !styles.layout_switches.border_box_off_spacing {
++                let count = fn_paras.len();
++                let own: Vec<_> = ranges
++                    .into_iter()
++                    .map(|mut range| {
++                        // Back from the marker index `usize::MAX - 2000 - p_idx`.
++                        range.9 = (usize::MAX - 2000).wrapping_sub(range.9);
++                        range
++                    })
++                    .filter(|range| range.9 < count)
++                    .collect();
++                let composed: Vec<_> = fn_paras
++                    .iter()
++                    .map(|para| compose_footnote_paragraph(para, fn_area.width, styles, self.dpi))
++                    .collect();
++                let parent = std::mem::replace(&mut *self.para_border_ranges.borrow_mut(), own);
++                // Hangul draws the box of the last paragraph to its offset under the note area.
++                let reach = LayoutRect { height: fn_area.height + hwpunit_to_px(20000, self.dpi), ..*fn_area };
++                self.render_para_border_groups(tree, &composed, fn_node, styles, &reach, Some(fn_paras));
++                *self.para_border_ranges.borrow_mut() = parent;
++            }
+ 
+             // 각주 간 간격
+             if i + 1 < footnotes.len() {

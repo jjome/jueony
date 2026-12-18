@@ -922,6 +922,51 @@ mod layout_tests {
     }
 
     #[test]
+    fn changing_a_cell_shape_or_merging_in_a_cell_counts_the_neighbours_room_again() {
+        // The cells fixture laid out again: cell paragraphs 3 and 5 are bordered blocks of their
+        // own (offsets 1000, 1113 around each), 4 between them is plain. Given 3's shape, 4 joins
+        // them into one block (the same border and offsets), so the rooms between them go; 4
+        // given its plain shape back parts them again. Merging 4 into 3 leaves 3 and the old 5
+        // neighbours of one block. Each time the cell's lines are where laying the whole
+        // document out again puts them.
+        let bytes = include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-cells-word.hwpx");
+        let shape = |document: &Document, index: usize| {
+            let controls = &document.inner.core.document().sections[0].paragraphs[2].controls;
+            let ::rhwp::model::control::Control::Table(table) = &controls[0] else { panic!("no table") };
+            table.cells[0].paragraphs[index].para_shape_id
+        };
+        let rooms = |document: &Document, indices: &[usize]| -> Vec<(i32, i32)> {
+            let lines = cell_lines(document);
+            indices.iter().map(|index| (lines[*index].1 - 1266, lines[*index].2 - 426)).collect()
+        };
+        let relaid_again = |document: &mut Document| {
+            let lines = cell_lines(document);
+            document.inner.core.relayout_for_compatible_document();
+            assert_eq!(lines, cell_lines(document), "the cell's lines against laying the document out again");
+        };
+        let mut document = open_document(bytes).unwrap();
+        document.inner.core.relayout_for_compatible_document();
+        let (bordered, plain) = (shape(&document, 3), shape(&document, 4));
+        assert_eq!(rooms(&document, &[3, 4, 5]), [(1113, 1113), (0, 0), (1113, 1113)]);
+        document.inner.core.set_cell_para_shape_id_native(0, 2, 0, 0, 4, bordered).unwrap();
+        assert_eq!(rooms(&document, &[3, 4, 5]), [(1113, 0), (0, 0), (0, 1113)]);
+        document.inner.core.set_cell_para_shape_id_native(0, 2, 0, 0, 4, plain).unwrap();
+        assert_eq!(rooms(&document, &[3, 4, 5]), [(1113, 1113), (0, 0), (1113, 1113)]);
+        relaid_again(&mut document);
+        document.inner.core.merge_paragraph_in_cell_native(0, 2, 0, 0, 4).unwrap();
+        assert_eq!(rooms(&document, &[3, 4]), [(1113, 0), (0, 1113)]);
+        relaid_again(&mut document);
+        // Through the paragraph shape dialog's path too: 4 in the joined block given offsets 500
+        // parts the three into blocks of their own again.
+        let mut document = open_document(bytes).unwrap();
+        document.inner.core.relayout_for_compatible_document();
+        document.inner.core.set_cell_para_shape_id_native(0, 2, 0, 0, 4, bordered).unwrap();
+        document.inner.core.apply_para_format_in_cell_native(0, 2, 0, 0, 4, r#"{"borderSpacing":[0,0,500,500]}"#).unwrap();
+        assert_eq!(rooms(&document, &[3, 4, 5]), [(1113, 1113), (613, 613), (1113, 1113)]);
+        relaid_again(&mut document);
+    }
+
+    #[test]
     fn a_paragraph_fill_in_a_table_cell_is_drawn_in_its_box() {
         // Hangul 2024's page images (200 dpi, 12-18) of the cells fixture with a yellow fill in
         // the bordered paragraphs' border fill: the fill runs between the box's lines and stops
@@ -1017,6 +1062,83 @@ mod layout_tests {
             let next = layout.pages[1].text.iter().find(|run| run.text.starts_with("보통")).map(|run| hu(run.baseline_y) - 1266);
             assert_eq!(next.map(|top| (top - (13540 + 2708 + 1113 + 1000)).abs() <= 2), Some(true), "{name}: 보통 문단 6 at {next:?}");
         }
+    }
+
+    /// The fixtures of 12-19 '머리말·주석의 상자': the body paragraphs of the borders fixture with
+    /// a header, a footer and a note holding bordered paragraphs (a filled border with spacing
+    /// 1000 around it and offsets 500; offsets 1000 with spacing 1000 around), and more body
+    /// paragraphs of offsets 1000 and spacing 1000 (alone, two without 연결 and two with it), as
+    /// Hangul 2024 saved them as a 한글 문서 and as an MS 워드 호환 문서.
+    const STORIES_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-stories-hangul.hwpx");
+    const STORIES_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-stories-word.hwpx");
+
+    /// Per page of `document`: the top and bottom of each paragraph box and fill drawn, in px at
+    /// 200 dpi (Hangul's page images), and the baseline of the first run starting with `text`.
+    fn boxes_at_200_dpi(document: &Document) -> Vec<(Vec<(f64, f64)>, Vec<(f64, f64)>, crate::Page)> {
+        let total = document.layout(crate::PageRange(0..1)).unwrap().total_pages;
+        let layout = document.layout(crate::PageRange(0..total)).unwrap();
+        let px = |value: f64| value * 200.0 / 96.0;
+        layout.pages.into_iter().map(|page| {
+            let borders = page.paragraph_borders.iter().map(|(rect, _, _)| (px(rect.y), px(rect.y + rect.height))).collect();
+            let fills = page.paragraph_backgrounds.iter().map(|(rect, _)| (px(rect.y), px(rect.y + rect.height))).collect();
+            (borders, fills, page)
+        }).collect()
+    }
+
+    fn assert_boxes(name: &str, drawn: &[(f64, f64)], hangul: &[(f64, f64)]) {
+        for (top, bottom) in hangul {
+            assert!(
+                drawn.iter().any(|(y0, y1)| (y0 - top).abs() <= 1.5 && (y1 - bottom).abs() <= 1.5),
+                "{name}: no box at {top}..{bottom} in {drawn:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_box_holds_the_spacing_after_its_paragraph_in_a_hangul_document() {
+        // Hangul 2024's page images (200 dpi, 12-19 '본문 상자') of the stories fixture as a 한글
+        // 문서: the centres of the box lines down the column 1300 px from the left. A box runs
+        // from the spacing before and the top offset above its first line to the spacing after
+        // and the bottom offset under its last line's spacing; a filled box too (offsets 500,
+        // spacing 1000 around it: 1254..1382). Neighbours of one border without 연결 are boxes of
+        // their own that overlap by their offsets; with 연결 they are one box.
+        let pages = boxes_at_200_dpi(&open_document(STORIES_HANGUL).unwrap());
+        let (borders, fills, _) = &pages[1];
+        let hangul = [(780.0, 824.0), (944.0, 1016.0), (974.0, 1074.0), (1254.5, 1382.0), (1413.0, 1485.0), (1485.0, 1557.0), (1796.0, 1952.0)];
+        assert_boxes("page 2", borders, &hangul);
+        assert_boxes("page 2 fill", fills, &[(1254.5, 1382.0)]);
+        let (borders, _, _) = &pages[2];
+        assert_boxes("page 3", borders, &[(519.0, 674.0), (619.0, 774.0), (763.0, 1019.0)]);
+        assert!(!borders.iter().any(|(top, bottom)| (top - 763.0).abs() <= 1.5 && (bottom - 919.0).abs() <= 2.0), "page 3: 잇기 하나 alone in {borders:?}");
+    }
+
+    #[test]
+    fn bordered_paragraphs_in_headers_footers_and_notes_are_boxed() {
+        // Hangul 2024's page images (200 dpi, 12-19 '머리말·주석의 상자'). A 한글 문서 draws the
+        // boxes of a header, a footer and a note as in the body: the filled one from 1500 above
+        // its line to 3100 under its top (188..316 in the header, 1729..1857 in the note), those
+        // of offsets 1000 from 2000 above to 3600 under (the header's two, 274..430 and 374..530,
+        // overlapping by their offsets), the footer's 1943..2098. They used to be left out.
+        let pages = boxes_at_200_dpi(&open_document(STORIES_HANGUL).unwrap());
+        let (borders, fills, _) = &pages[0];
+        assert_boxes("한글 문서", borders, &[(188.0, 316.0), (274.0, 430.0), (374.0, 530.0), (1729.0, 1857.0), (1815.0, 1970.0), (1943.0, 2098.0)]);
+        assert_boxes("한글 문서 fills", fills, &[(188.0, 316.0), (1729.0, 1857.0)]);
+        // An MS 워드 호환 문서: the header's lines part by the rooms of their blocks (Hangul's
+        // lines at 4321, 10755, 15463 and 20284 under a 14000 high header, the last two drawn
+        // past it), its boxes drawn without the paragraph spacing inside the rooms (262..368
+        // filled; the two of offsets 1000 one block, 427..692). The footer's box stands as far
+        // above and below its line's baseline (−64.5 and +69.5) as Hangul's.
+        let pages = boxes_at_200_dpi(&open_document(STORIES_WORD).unwrap());
+        let (borders, fills, page) = &pages[0];
+        assert_boxes("MS 워드", borders, &[(262.0, 368.0), (427.0, 692.0)]);
+        assert_boxes("MS 워드 fill", fills, &[(262.0, 368.0)]);
+        let baseline = |text: &str| page.text.iter().find(|run| run.text.starts_with(text)).map(|run| run.baseline_y * 200.0 / 96.0).unwrap();
+        let header_top = 5668.0 / 36.0;
+        for (text, top) in [("머리 배경", 4321.0), ("머리 간격 둘", 15463.0), ("머리 끝", 20284.0)] {
+            assert!((baseline(text) - (header_top + (top + 1266.0) / 36.0)).abs() <= 1.0, "{text} at {}", baseline(text));
+        }
+        let footer = baseline("꼬리 간격");
+        assert_boxes("MS 워드 footer", borders, &[(footer - 64.5, footer + 69.5)]);
     }
 
     #[test]

@@ -5917,10 +5917,14 @@ mod tests {
     fn lines_beside_an_object_are_drawn_beside_it_like_hangul() {
         let mut editor = crate::open();
         let file = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-text-wrap-hangul.hwpx")).unwrap();
-        let typed = editor.replace_text(crate::ReplaceText {
-            version: file, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 2 }, bytes: 0..0 }, replacement: "가",
-        }).unwrap();
-        for version in [file, typed] {
+        for typing in [false, true] {
+            let version = if typing {
+                editor.replace_text(crate::ReplaceText {
+                    version: file, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 2 }, bytes: 0..0 }, replacement: "가",
+                }).unwrap()
+            } else {
+                file
+            };
             let page = &editor.page_layout(version, 1..2).unwrap().pages[0];
             let runs: Vec<_> = page.text.iter().filter(|run| !run.text.trim().is_empty()).collect();
             let left = runs.iter().map(|run| run.bounds.x * 75.0).fold(f64::MAX, f64::min);

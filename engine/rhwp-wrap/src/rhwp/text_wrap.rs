@@ -159,7 +159,13 @@ mod tests {
             let body_left = drawn_pieces(&document, 0)[0].2[0].0;
             let body_top = drawn_pieces(&document, 0)[0].1;
             let mut wrong = Vec::new();
+            let mut after_table = false;
             for (index, para) in document.inner.core.document().sections[0].paragraphs.iter().enumerate().skip(1) {
+                if para.controls.iter().any(|control| matches!(control, ::rhwp::model::control::Control::Table(_))) {
+                    after_table = true;
+                } else if !para.controls.is_empty() {
+                    after_table = false;
+                }
                 if para.text.trim().is_empty() {
                     continue;
                 }
@@ -185,9 +191,10 @@ mod tests {
                     wrong.push(format!("P{index}: saved {expected:?} drawn {drawn:?}"));
                 }
                 // Each row stands at its saved position under the body's top (the head paragraph's
-                // line); not after the table anchored in a paragraph with text (paragraphs 35, 36
-                // of the first two files), whose next lines are still pushed down.
-                let table_lane = !name.starts_with("gaps") && (35..=36).contains(&index);
+                // line); not after a table anchored in a paragraph with text (the right table of
+                // the first two files, the left one with margins of the gap files), whose next
+                // lines are still pushed down.
+                let table_lane = after_table;
                 if !relaid && !table_lane {
                     let mut tops: Vec<i64> = (0..document.inner.core.page_count())
                         .flat_map(|page| drawn_pieces(&document, page))

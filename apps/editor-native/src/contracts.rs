@@ -317,7 +317,7 @@ pub(crate) trait DocumentEngine {
     /// Enter at byte `at` of a nested table's cell paragraph, plain or holding 각주/미주 marks; a
     /// mark at the caret goes down from its front side and stays from its back side.
     fn split_nested_cell_paragraph(
-        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize, _after_mark: bool,
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _bytes: std::ops::Range<usize>, _after_mark: bool,
     ) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -2494,9 +2494,10 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<(CellTextPosition, bool), DocumentError>;
 
-    /// Erases `range` of a table cell paragraph keeping a 각주/미주 mark at its start (the
-    /// character after a mark erased; Hangul 2024 keeps the note then, 12-18).
-    fn erase_cell_text_after_marks(&self, _document: &mut Self::Document, _range: CellTextRange) -> Result<(CellTextPosition, bool), DocumentError> {
+    /// Replaces `range` of a table cell paragraph keeping a 각주/미주 mark at its start, the text going
+    /// after the mark (the character after a mark erased, or a block begun on its back side;
+    /// Hangul 2024 keeps the note then, 12-18).
+    fn replace_cell_text_after_marks(&self, _document: &mut Self::Document, _range: CellTextRange, _replacement: &str) -> Result<(CellTextPosition, bool), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

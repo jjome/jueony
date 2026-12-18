@@ -180,3 +180,33 @@ fn a_note_put_in_a_cell_takes_its_text_and_the_caret_ends_after_the_mark() {
         assert_eq!(preview.editor.cell_notes(preview.version, cell).unwrap(), [("가".len(), kind)], "{kind:?}");
     }
 }
+
+/// Hangul 2024 (12-18): a block begun on a cell note mark's back side (Shift+→ after the mark)
+/// erased or typed over leaves the note, the typed text after it; one begun in front of the mark
+/// takes the note. Each is one undo step.
+#[test]
+fn a_cell_block_begun_behind_a_mark_leaves_it() {
+    let ka = "가".len();
+    for (behind, typed) in [(true, 8u16), (true, u16::from(b'Q')), (false, 8u16)] {
+        let (mut preview, cell) = cell_with_caret((0, 0));
+        preview.move_horizontal(Direction::Left, false);
+        preview.add_note(BodyNoteKind::Footnote).unwrap();
+        if behind {
+            preview.move_horizontal(Direction::Right, false);
+            assert_eq!(preview.caret_ruby_side(), Some(true));
+        }
+        preview.move_horizontal(Direction::Right, true);
+        assert!(preview.committed_unit(typed));
+        let left = if typed == 8 { "가" } else { "가Q" };
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok(left), "{behind} {typed}");
+        let notes = preview.editor.cell_notes(preview.version, cell).unwrap();
+        if behind {
+            assert_eq!(notes, [(ka, BodyNoteKind::Footnote)], "{typed}: the mark stays in front of the typed text");
+        } else {
+            assert!(notes.is_empty(), "{typed}");
+        }
+        preview.restore_history(false);
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가나"), "{behind} {typed}");
+        assert_eq!(preview.editor.cell_notes(preview.version, cell).unwrap(), [(ka, BodyNoteKind::Footnote)], "{behind} {typed}");
+    }
+}

@@ -187,3 +187,47 @@ fn a_nested_block_begun_behind_a_mark_leaves_it() {
         }
     }
 }
+
+/// Enter over a block in a nested cell takes the block away and splits there, as Hangul types a
+/// paragraph break over a block (it was refused); a block begun behind the mark leaves it.
+#[test]
+fn enter_over_a_nested_block_takes_it_away_and_splits() {
+    let ka = "가".len();
+    for behind in [true, false] {
+        let mut preview = nested_caret();
+        preview.move_cell_view(-1, 0);
+        preview.add_note(BodyNoteKind::Footnote).unwrap();
+        let (address, _) = preview.nested_overlap_caret().unwrap();
+        if behind {
+            preview.move_cell_view(1, 0);
+        }
+        preview.extend_cell_view(1, 0);
+        assert!(preview.committed_unit(13));
+        let mut next = address.clone();
+        next.path.last_mut().unwrap().paragraph = 1;
+        assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("가"), "{behind}");
+        assert_eq!(preview.editor.nested_cell_text(preview.version, &next), Ok(""), "{behind}");
+        let notes = preview.editor.nested_cell_notes(preview.version, &address).unwrap();
+        assert_eq!(notes, if behind { vec![(ka, BodyNoteKind::Footnote)] } else { vec![] }, "{behind}");
+        assert_eq!(preview.nested_overlap_caret(), Some((next, 0)), "{behind}");
+        preview.restore_history(false);
+        assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("가나"), "{behind}");
+    }
+}
+
+/// 표 셀 각주 보기 on a page holding a nested cell's footnote puts the nested cell caret right
+/// after its mark, where the note's box opens.
+#[test]
+fn the_page_nested_cell_footnote_is_gone_to() {
+    let mut preview = nested_caret();
+    preview.move_cell_view(-1, 0);
+    preview.add_note(BodyNoteKind::Footnote).unwrap();
+    let (address, _) = preview.nested_overlap_caret().unwrap();
+    preview.move_cell_view(-1, 0);
+    assert_eq!(byte(&preview), 0);
+    assert!(preview.go_to_page_nested_cell_footnote(false));
+    assert_eq!(preview.nested_overlap_caret(), Some((address.clone(), "가".len())));
+    assert_eq!(preview.nested_note_side(), Some(true));
+    let (_, kind, place, at, _) = preview.nested_cell_note_for_edit().expect("the note's box opens there");
+    assert_eq!((kind, place, at), (BodyNoteKind::Footnote, address, "가".len()));
+}

@@ -2347,6 +2347,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.engine().page_cell_footnote_views(self.current_document(version)?.document(), page)
     }
 
+    pub(crate) fn page_nested_cell_footnotes(
+        &self, version: DocumentVersion, page: u32,
+    ) -> Result<Vec<(crate::NestedCellAddress, usize)>, DocumentError> {
+        self.engine().page_nested_cell_footnotes(self.current_document(version)?.document(), page)
+    }
+
     pub(crate) fn page_text_box_footnote_views(
         &self, version: DocumentVersion, page: u32,
     ) -> Result<Vec<crate::note_editing::TextBoxFootnoteView>, DocumentError> {
@@ -2449,10 +2455,10 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn split_nested_cell_paragraph(
-        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, after_mark: bool,
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>, after_mark: bool,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.split_nested_cell_paragraph(document, version, address, at, after_mark)
+        self.editing.split_nested_cell_paragraph(document, version, address, bytes, after_mark)
     }
 
     pub(crate) fn note_mark_caret_sides(
@@ -3755,9 +3761,9 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.type_cell_text(doc, request)
     }
 
-    pub(crate) fn erase_cell_text_after_marks(&mut self, version: DocumentVersion, range: crate::CellTextRange) -> Result<CellEditReceipt, DocumentError> {
+    pub(crate) fn replace_cell_text_after_marks(&mut self, version: DocumentVersion, range: crate::CellTextRange, replacement: &str) -> Result<CellEditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.erase_cell_text_after_marks(doc, version, range)
+        self.editing.replace_cell_text_after_marks(doc, version, range, replacement)
     }
 
     pub(crate) fn split_cell_paragraph(

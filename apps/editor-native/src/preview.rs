@@ -343,6 +343,9 @@ pub struct Preview {
     /// A nested cell block started on the back side of a 각주/미주 mark: the version and the
     /// block's anchor byte. Hangul 2024 (12-18) keeps the mark when such a block goes.
     nested_block_after_mark: Option<(DocumentVersion, u32)>,
+    /// A table cell block started on the back side of a 각주/미주 mark: the version and where it
+    /// began. Hangul 2024 (12-18) keeps the mark when such a block goes or is typed over.
+    cell_block_after_mark: Option<(DocumentVersion, CellTextPosition)>,
     /// The inside edge of a 누름틀 or link the cell caret stands at, for the version and caret it
     /// was set at: `true` the start of the field beginning there, `false` the end of the one
     /// ending there (Hangul 2024 has a caret place inside and outside each edge, 12-17).
@@ -634,6 +637,7 @@ impl Preview {
             wrapped_line_end: None,
             ruby_side: None,
             nested_block_after_mark: None,
+            cell_block_after_mark: None,
             cell_field_side: None,
             cell_focus: None,
             cell_span: None,
@@ -4026,6 +4030,9 @@ impl Preview {
             return;
         }
         if let Some(cell) = self.cell_focus {
+            if extend && cell.anchor.is_none_or(|anchor| anchor == cell.caret.byte) {
+                self.note_cell_block_side();
+            }
             // The cell caret crosses a 덧말 in two steps too, as in the body (12-15).
             if self.cell_span().is_some() && self.move_cell_across_paragraphs(direction, extend) {
                 return;
@@ -8791,6 +8798,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     fn replace(&mut self, bytes: Range<usize>, replacement: &str) {
         if let Some(cell) = self.cell_focus {
             if self.type_over_cell_span(replacement) {
+                return;
+            }
+            if self.replace_cell_block_after_note(&bytes, replacement) {
                 return;
             }
             if self.type_before_cell_ruby(&bytes, replacement) || self.type_into_cell_field_edge(&bytes, replacement) {

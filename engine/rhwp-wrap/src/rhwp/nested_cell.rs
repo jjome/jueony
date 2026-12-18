@@ -320,63 +320,68 @@ impl EngineDocument {
     pub(crate) fn type_nested_cell_text_with(
         &mut self, address: &NestedCellAddress, bytes: Range<usize>, replacement: &str, take_mark_at_start: bool,
     ) -> Result<usize, EditDocumentError> {
-        let caret = bytes.start + replacement.len();
-        self.atomic_edit(|core| {
-            let (leaf, path) = resolve_typing(core, address)?;
-            if !bytes.is_empty() && !super::cell_fields::is_field_paragraph(leaf) {
-                let first = leaf.text.get(..bytes.start).ok_or(EditDocumentError::InvalidRange)?.chars().count();
-                let last = first + leaf.text.get(bytes.clone()).ok_or(EditDocumentError::InvalidRange)?.chars().count();
-                let held: Vec<usize> = super::cell_notes::note_controls(leaf).into_iter()
-                    .filter(|&(position, _)| (position > first || (take_mark_at_start && position == first)) && position < last)
-                    .map(|(_, index)| index)
-                    .collect();
-                let BodyParagraph { section, paragraph } = address.anchor;
-                for index in held.into_iter().rev() {
-                    core.delete_note_in_cell_by_path_native(section, paragraph, &path, index)
-                        .map_err(|_| EditDocumentError::EditFailed)?;
-                }
-            }
-            let (leaf, path) = resolve_typing(core, address)?;
-            if super::cell_fields::is_field_paragraph(leaf) {
-                // Fields in a nested cell (12-17): typed around as in a direct cell.
-                return super::cell_fields::type_nested_field_text(core, address, &path, bytes.clone(), replacement, None).map(|_| caret);
-            }
-            let original = leaf.text.as_str();
-            let (before, selected) = replacement_source(original, &bytes, replacement)?;
-            if selected == replacement {
-                return Ok(caret);
-            }
-            let offset = before.chars().count();
-            let count = selected.chars().count();
-            // 글자 겹치기 in a nested cell (12-17): typing goes around them as in a direct cell; a
-            // selection that holds one is refused, as it would take the control with it.
-            let settle = super::char_overlap_story::path_overlaps_around(leaf, offset, count)?;
-            // Typed over a block from a 각주/미주 mark's back side, the text goes after the mark.
-            let after_mark = !take_mark_at_start
-                && super::cell_notes::note_controls(leaf).iter().any(|&(position, _)| position == offset);
-            let mut expected = original.to_owned();
-            expected.replace_range(bytes.clone(), replacement);
-            let BodyParagraph { section, paragraph } = address.anchor;
-            if count != 0 {
-                core.delete_text_in_cell_by_path(section, paragraph, &path, offset, count)
-                    .map_err(|_| EditDocumentError::EditFailed)?;
-            }
-            if !replacement.is_empty() && after_mark {
-                core.insert_text_after_control_in_cell_by_path(section, paragraph, &path, offset, replacement)
-                    .map_err(|_| EditDocumentError::EditFailed)?;
-            } else if !replacement.is_empty() {
-                core.insert_text_in_cell_by_path(section, paragraph, &path, offset, replacement)
-                    .map_err(|_| EditDocumentError::EditFailed)?;
-            }
-            if let Some(held) = settle {
-                super::char_overlap_story::settle_path_overlaps(core, address, offset, held, replacement.chars().count())?;
-            }
-            if resolve_with(core, address, true)?.0.text != expected {
-                return Err(EditDocumentError::EditFailed);
-            }
-            Ok(caret)
-        })
+        self.atomic_edit(|core| type_nested_in(core, address, bytes, replacement, take_mark_at_start))
     }
+}
+
+/// [`EngineDocument::type_nested_cell_text_with`] inside an edit already under way.
+pub(super) fn type_nested_in(
+    core: &mut DocumentCore, address: &NestedCellAddress, bytes: Range<usize>, replacement: &str, take_mark_at_start: bool,
+) -> Result<usize, EditDocumentError> {
+    let caret = bytes.start + replacement.len();
+    let (leaf, path) = resolve_typing(core, address)?;
+    if !bytes.is_empty() && !super::cell_fields::is_field_paragraph(leaf) {
+        let first = leaf.text.get(..bytes.start).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        let last = first + leaf.text.get(bytes.clone()).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+        let held: Vec<usize> = super::cell_notes::note_controls(leaf).into_iter()
+            .filter(|&(position, _)| (position > first || (take_mark_at_start && position == first)) && position < last)
+            .map(|(_, index)| index)
+            .collect();
+        let BodyParagraph { section, paragraph } = address.anchor;
+        for index in held.into_iter().rev() {
+            core.delete_note_in_cell_by_path_native(section, paragraph, &path, index)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+        }
+    }
+    let (leaf, path) = resolve_typing(core, address)?;
+    if super::cell_fields::is_field_paragraph(leaf) {
+        // Fields in a nested cell (12-17): typed around as in a direct cell.
+        return super::cell_fields::type_nested_field_text(core, address, &path, bytes.clone(), replacement, None).map(|_| caret);
+    }
+    let original = leaf.text.as_str();
+    let (before, selected) = replacement_source(original, &bytes, replacement)?;
+    if selected == replacement {
+        return Ok(caret);
+    }
+    let offset = before.chars().count();
+    let count = selected.chars().count();
+    // 글자 겹치기 in a nested cell (12-17): typing goes around them as in a direct cell; a
+    // selection that holds one is refused, as it would take the control with it.
+    let settle = super::char_overlap_story::path_overlaps_around(leaf, offset, count)?;
+    // Typed over a block from a 각주/미주 mark's back side, the text goes after the mark.
+    let after_mark = !take_mark_at_start
+        && super::cell_notes::note_controls(leaf).iter().any(|&(position, _)| position == offset);
+    let mut expected = original.to_owned();
+    expected.replace_range(bytes.clone(), replacement);
+    let BodyParagraph { section, paragraph } = address.anchor;
+    if count != 0 {
+        core.delete_text_in_cell_by_path(section, paragraph, &path, offset, count)
+            .map_err(|_| EditDocumentError::EditFailed)?;
+    }
+    if !replacement.is_empty() && after_mark {
+        core.insert_text_after_control_in_cell_by_path(section, paragraph, &path, offset, replacement)
+            .map_err(|_| EditDocumentError::EditFailed)?;
+    } else if !replacement.is_empty() {
+        core.insert_text_in_cell_by_path(section, paragraph, &path, offset, replacement)
+            .map_err(|_| EditDocumentError::EditFailed)?;
+    }
+    if let Some(held) = settle {
+        super::char_overlap_story::settle_path_overlaps(core, address, offset, held, replacement.chars().count())?;
+    }
+    if resolve_with(core, address, true)?.0.text != expected {
+        return Err(EditDocumentError::EditFailed);
+    }
+    Ok(caret)
 }
 
 const STYLE_UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;

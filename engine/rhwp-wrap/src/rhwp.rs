@@ -348,6 +348,41 @@ impl EngineDocument {
         self.atomic_edit(|core| Self::replace_cell_text_keeping(core, range, "", true, true))
     }
 
+    /// [`Self::erase_cell_text_after_marks`] with `replacement` typed where the block was, after
+    /// the mark kept at its start, as one edit: a block chosen from a mark's back side typed over
+    /// (Hangul 2024, 12-18: the note stays and the text goes after it, as in a nested cell).
+    pub(super) fn replace_cell_text_after_marks(&mut self, range: CellTextRange, replacement: &str) -> Result<AppliedCellEdit, EditDocumentError> {
+        self.atomic_edit(|core| {
+            let target = range.paragraph;
+            let start = range.bytes.start;
+            let (_, paragraph) = cell_notes::cell_paragraph(core, target)?;
+            let scalar = paragraph.text.get(..start).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+            // Only a mark standing at the block's start is kept; without one the block is typed
+            // over as any other.
+            if !cell_notes::note_controls(paragraph).iter().any(|&(position, _)| position == scalar) {
+                return Self::replace_cell_text_keeping(core, range, replacement, true, false);
+            }
+            let erased = Self::replace_cell_text_keeping(core, range.clone(), "", true, true)?;
+            if replacement.is_empty() {
+                return Ok(erased);
+            }
+            let (index, paragraph) = cell_notes::cell_paragraph(core, target)?;
+            if replacement.chars().any(char::is_control) {
+                return Err(EditDocumentError::InvalidRange);
+            }
+            let mut expected = paragraph.text.clone();
+            expected.insert_str(start, replacement);
+            let TableAddress { anchor, control } = target.table;
+            core.insert_text_after_control_in_cell_native(anchor.section, anchor.paragraph, control, index, target.paragraph, scalar, replacement)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let (_, paragraph) = cell_notes::cell_paragraph(core, target)?;
+            if paragraph.text != expected {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(AppliedCellEdit { changed: true, caret: CellTextPosition { paragraph: target, byte: start + replacement.len() } })
+        })
+    }
+
     fn replace_cell_text_keeping(
         core: &mut DocumentCore, range: CellTextRange, replacement: &str, after_rubies: bool, keep_first_marks: bool,
     ) -> Result<AppliedCellEdit, EditDocumentError> {

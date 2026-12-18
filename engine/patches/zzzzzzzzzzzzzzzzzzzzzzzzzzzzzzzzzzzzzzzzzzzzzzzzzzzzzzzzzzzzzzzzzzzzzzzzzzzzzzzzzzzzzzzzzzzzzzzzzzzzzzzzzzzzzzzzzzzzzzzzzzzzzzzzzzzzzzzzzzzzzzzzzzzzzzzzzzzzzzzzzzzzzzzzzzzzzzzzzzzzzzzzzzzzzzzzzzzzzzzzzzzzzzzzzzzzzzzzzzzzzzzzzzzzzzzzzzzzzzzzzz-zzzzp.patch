@@ -10,7 +10,7 @@ diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metr
 +/// notes under that. None without a 줄 격자, when no paragraph takes the grid or a paragraph has
 +/// no line records.
 +///
-+/// [Jueony 12-18 -zzzzi] A paragraph holding a table or picture that is not 글자처럼 취급 and
++/// [Jueony 12-18 -zzzzp] A paragraph holding a table or picture that is not 글자처럼 취급 and
 +/// stands above and below the text (자리 차지) takes whole pitches of the object with its outer
 +/// margins when that is more than its lines (Hangul 2024: a header line, a 3000 table with 283
 +/// margins on an empty line 1000 + 600 at 2000 and the next paragraph at 6000 on 2000; a
@@ -127,14 +127,14 @@ diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metr
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -5701,11 +5701,16 @@ impl LayoutEngine {
+@@ -5756,11 +5756,16 @@ impl LayoutEngine {
          // [Jueony] 줄 격자 (한글 문서): each text paragraph starts where Hangul 2024 starts it
          // on the grid, its spacing before and after taking whole pitches (12-18).
          let story_top = y_offset;
 -        let grid_tops = text_only_footer
 -            .then(|| crate::renderer::compat_line_metrics::grid_story_tops(hf_paragraphs, styles, self.dpi))
 -            .flatten()
-+        // [Jueony -zzzzi] Tables and pictures in the header take their place on the grid too
++        // [Jueony -zzzzp] Tables and pictures in the header take their place on the grid too
 +        // (`grid_story_tops`), and the header goes on past its area into the body as Hangul
 +        // draws it (12-18).
 +        let grid_tops = crate::renderer::compat_line_metrics::grid_story_tops(hf_paragraphs, styles, self.dpi)
@@ -147,13 +147,13 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
              // 테이블 컨트롤이 있으면 테이블 렌더링
              let has_table = para.controls.iter().any(|c| matches!(c, Control::Table(_)));
              let has_shape = para.controls.iter().any(|c| matches!(c, Control::Shape(_)));
-@@ -5744,7 +5749,22 @@ impl LayoutEngine {
+@@ -5799,7 +5804,22 @@ impl LayoutEngine {
                          } else {
                              0.0
                          };
 -                        let table_y = y_offset + line_anchor_offset;
 +                        let mut table_y = y_offset + line_anchor_offset;
-+                        // [Jueony -zzzzi] 줄 격자: the table stands at its paragraph's place on the
++                        // [Jueony -zzzzp] 줄 격자: the table stands at its paragraph's place on the
 +                        // grid, a 글자처럼 취급 one in the middle of its line's pitches.
 +                        if let Some(top) = grid_top {
 +                            // The table stands its outer margin under the paragraph's top (2000
@@ -171,7 +171,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                          let table_area = table_area.unwrap_or(area);
                          y_offset = self.layout_table(
                              tree,
-@@ -5777,6 +5797,9 @@ impl LayoutEngine {
+@@ -5832,6 +5852,9 @@ impl LayoutEngine {
                  }
              } else if has_picture {
                  // Picture 컨트롤이 있는 문단
@@ -181,7 +181,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                  let comp = self.compose_header_footer_paragraph(para, page_number, styles);
                  if comp.tac_controls.is_empty() {
                      // 글자처럼 취급하지 않는 그림과 쪽번호 AutoNumber가 같은 꼬리말
-@@ -5904,6 +5927,9 @@ impl LayoutEngine {
+@@ -5959,6 +5982,9 @@ impl LayoutEngine {
                      .controls
                      .iter()
                      .any(|c| matches!(c, Control::Shape(s) if s.common().treat_as_char));
@@ -191,7 +191,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                  let hf_shape_section = usize::MAX;
                  if has_tac_shape {
                      let comp = self.compose_header_footer_paragraph(para, page_number, styles);
-@@ -5965,13 +5991,13 @@ impl LayoutEngine {
+@@ -6020,13 +6046,13 @@ impl LayoutEngine {
              } else {
                  // 일반 텍스트 문단 레이아웃 (필드 마커 치환 포함)
                  let comp = self.compose_header_footer_paragraph(para, page_number, styles);
@@ -207,7 +207,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
                  }
                  y_offset = self.layout_paragraph(
                      tree,
-@@ -5990,7 +6016,9 @@ impl LayoutEngine {
+@@ -6045,7 +6071,9 @@ impl LayoutEngine {
                  // [Jueony] 줄 격자 (한글 문서): the next paragraph starts on the next grid line.
                  y_offset += hwpunit_to_px(crate::renderer::compat_line_metrics::stored_grid_tail(para, styles, self.dpi), self.dpi);
              }
@@ -286,7 +286,7 @@ diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
      merged_footnote_floors: std::cell::RefCell<Vec<f64>>,
      /// 마지막 조판에서 쪽마다 실제로 만난 각주만의 예약 높이(전단 맞춤에 쓴다).
      merged_footnote_true_heights: std::cell::RefCell<Vec<f64>>,
-+    /// [Jueony -zzzzi] The styles of the section being laid out when it has a 줄 격자: a note's
++    /// [Jueony -zzzzp] The styles of the section being laid out when it has a 줄 격자: a note's
 +    /// height for page breaks is then its height on the grid (`grid_story_tops`).
 +    note_grid_styles: std::cell::RefCell<Option<ResolvedStyleSet>>,
  }
@@ -300,7 +300,7 @@ diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
          }
      }
  
-+    /// [Jueony -zzzzi] 줄 격자: the height (px) of `footnote` as it stands on the section's grid
++    /// [Jueony -zzzzp] 줄 격자: the height (px) of `footnote` as it stands on the section's grid
 +    /// (Hangul 2024, 12-18: a note of five paragraphs on 2000 ends at 20000, where its lines as
 +    /// recorded add up to 11000); None without a 줄 격자 or when the note does not take it.
 +    pub(in crate::renderer::typeset) fn grid_note_height(&self, footnote: &Footnote) -> Option<f64> {
@@ -310,7 +310,7 @@ diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
 +            .map(|(_, end)| hwpunit_to_px(end, self.dpi))
 +    }
 +
-+    /// [Jueony -zzzzi] Each line of `footnote` as (height, spacing to the next line) in px for
++    /// [Jueony -zzzzp] Each line of `footnote` as (height, spacing to the next line) in px for
 +    /// splitting it over pages: on a 줄 격자 as the line stands on the grid (Hangul 2024, 12-18:
 +    /// a footnote of 44 one-line paragraphs on 2000 splits after 16 lines, not 30), else as
 +    /// composed.
@@ -355,7 +355,7 @@ diff --git a/src/renderer/typeset/notes/footnotes/body.rs b/src/renderer/typeset
              );
          } else if !has_table {
 -            let fn_height = estimate_footnote_note_height(fn_ctrl, self.dpi);
-+            // [Jueony -zzzzi] On a 줄 격자 the note is as tall as it stands on the grid.
++            // [Jueony -zzzzp] On a 줄 격자 the note is as tall as it stands on the grid.
 +            let fn_height = self
 +                .grid_note_height(fn_ctrl)
 +                .unwrap_or_else(|| estimate_footnote_note_height(fn_ctrl, self.dpi));
@@ -384,7 +384,7 @@ diff --git a/src/renderer/typeset/notes/footnotes/body.rs b/src/renderer/typeset
                      return;
                  }
                  st.force_new_page();
-+                // [Jueony -zzzzi] A rest taller than a whole page goes on over the next pages
++                // [Jueony -zzzzp] A rest taller than a whole page goes on over the next pages
 +                // (Hangul 2024, 12-18: a 44-line footnote on a 2000 grid over three pages).
 +                let mut suffix = suffix;
 +                while cut_tail.is_none() && suffix.start_line + 1 < suffix.end_line {

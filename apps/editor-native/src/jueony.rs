@@ -2199,7 +2199,7 @@ impl Jueony {
         self.host.set_reference_folder(version, folder)
     }
 
-    /// Ctrl+클릭 at page point (`x`, `y`) of `page_index`: the 하이퍼링크로 연결 상호 참조 there (where it
+    /// 클릭 at page point (`x`, `y`) of `page_index`: the 하이퍼링크로 연결 상호 참조 there (where it
     /// starts) and where its target stands: here, gone, or in the other document it names.
     pub fn linked_cross_reference_at_point(
         &self, version: DocumentVersion, page_index: u32, x: f64, y: f64,

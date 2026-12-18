@@ -878,6 +878,147 @@ mod layout_tests {
         assert_eq!(lines[16].line_segs[0].vertical_pos, lines[15].line_segs[0].vertical_pos + 2708 + 226);
     }
 
+    /// The lines of the first cell of the table of the cells fixture: per paragraph, its first
+    /// line's position and baseline and its last line's height under the baseline.
+    fn cell_lines(document: &Document) -> Vec<(i32, i32, i32)> {
+        let controls = &document.inner.core.document().sections[0].paragraphs[2].controls;
+        let ::rhwp::model::control::Control::Table(table) = &controls[0] else { panic!("no table") };
+        table.cells[0].paragraphs.iter().map(|para| {
+            let (first, last) = (&para.line_segs[0], &para.line_segs[para.line_segs.len() - 1]);
+            (first.vertical_pos, first.baseline_distance, last.line_height - last.baseline_distance)
+        }).collect()
+    }
+
+    #[test]
+    fn typing_in_a_bordered_cell_paragraph_keeps_its_room() {
+        // The cells fixture (Hangul 2024, 12-18): bordered paragraphs 1, 3, 5 and 7 in a cell of
+        // an MS 워드 호환 문서, 113 or 1113 apart from their neighbours. Laying the whole document
+        // out again folds that room into their first and last lines; typing in one of them lays
+        // that paragraph out again with the same room, and the cell's lines stay where they were.
+        let bytes = include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-cells-word.hwpx");
+        let mut relaid = open_document(bytes).unwrap();
+        relaid.inner.core.relayout_for_compatible_document();
+        let expected = cell_lines(&relaid);
+        for (index, room) in [(1, 113), (3, 1113), (5, 1113), (7, 1113)] {
+            assert_eq!((expected[index].1 - 1266, expected[index].2 - 426), (room, room), "paragraph {index} laid out again");
+        }
+        for stored in [false, true] {
+            let mut edited = open_document(bytes).unwrap();
+            if !stored {
+                edited.inner.core.relayout_for_compatible_document();
+            }
+            for index in [1, 3, 5] {
+                edited.inner.core.insert_text_in_cell_native(0, 2, 0, 0, index, 0, "가").unwrap();
+                edited.inner.core.delete_text_in_cell_native(0, 2, 0, 0, index, 0, 1).unwrap();
+            }
+            let lines = cell_lines(&edited);
+            for (index, room) in [(1, 113), (3, 1113), (5, 1113)] {
+                assert_eq!((lines[index].1 - 1266, lines[index].2 - 426), (room, room), "paragraph {index} typed in (as Hangul saved it: {stored})");
+            }
+            if !stored {
+                assert_eq!(lines, expected, "the cell's lines after typing");
+            }
+        }
+    }
+
+    #[test]
+    fn a_paragraph_fill_in_a_table_cell_is_drawn_in_its_box() {
+        // Hangul 2024's page images (200 dpi, 12-18) of the cells fixture with a yellow fill in
+        // the bordered paragraphs' border fill: the fill runs between the box's lines and stops
+        // at the cell's edges, in an MS 워드 호환 문서 and in a 한글 문서 alike. Each box is
+        // filled where it is drawn. A 한글 문서's box holds the paragraph spacing before and
+        // after it (spacing 1000 and offsets 1000: from 2000 above the first line to 2000 under
+        // the last line's spacing).
+        for name in ["word", "hangul"] {
+            let bytes: &[u8] = if name == "word" {
+                include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-cell-fill-word.hwpx")
+            } else {
+                include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-cell-fill-hangul.hwpx")
+            };
+            let document = open_document(bytes).unwrap();
+            let page = document.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+            let fills: Vec<&crate::Rect> = page.paragraph_backgrounds.iter().filter(|(_, color)| *color == [255, 255, 0]).map(|(rect, _)| rect).collect();
+            assert_eq!(fills.len(), 4, "{name}: {:?}", page.paragraph_backgrounds);
+            assert_eq!(page.paragraph_borders.len(), 4, "{name}");
+            for (border, _, _) in &page.paragraph_borders {
+                assert!(fills.iter().any(|fill| **fill == *border), "{name}: no fill at {border:?} in {fills:?}");
+            }
+            // Where Hangul's box lines (3 px) stand at 200 dpi down the column 1070 px from the
+            // page's left (inside the cell, right of its text: only the boxes with offsets 1000
+            // reach it), the fill between them; their centres in HWPUNIT from the cell's top (the
+            // table's top line at 434 px).
+            let hu = |px: f64| (px * 75.0).round() as i64;
+            let cell_top = hu(page.table_cells[0].bounds.y);
+            let column = 1070.0 * 7200.0 / 200.0 / 75.0;
+            let mut runs: Vec<(i64, i64)> = fills.iter()
+                .filter(|fill| fill.x <= column && column <= fill.x + fill.width)
+                .map(|fill| (hu(fill.y) - cell_top, hu(fill.y + fill.height) - cell_top))
+                .collect();
+            runs.sort();
+            let hangul: [(i64, i64); 3] = if name == "word" {
+                [(755, 889), (995, 1129), (1235, 1444)]
+            } else {
+                [(691, 878), (897, 1028), (1048, 1248)]
+            }
+            .map(|(top, bottom)| ((top - 434) * 36, (bottom - 434) * 36));
+            assert_eq!(runs.len(), 3, "{name}: {runs:?}");
+            for ((top, bottom), (hangul_top, hangul_bottom)) in runs.iter().zip(hangul) {
+                assert!((top - hangul_top).abs() <= 40 && (bottom - hangul_bottom).abs() <= 40, "{name}: {runs:?} against Hangul's {hangul:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_bordered_paragraph_split_over_pages_is_drawn_open_at_the_break_in_ms_word() {
+        // Hangul 2024 (12-18) on the long fixture with 테두리 문단 5 (offsets 1000,
+        // 0.4 mm lines, a yellow fill) running to nine lines: three stay on page 1 under the
+        // room above (56929), the six others start page 2 at 0 without that room and the room
+        // below follows the last (보통 문단 6 at 13540 + 2708 + 1113 + 1000). Its page images
+        // (200 dpi): on page 1 the box has its top line and its fill runs to the last line's
+        // spacing (65053) without a bottom line; on page 2 the fill starts at the body's top
+        // without a top line and the bottom line stands in the room below.
+        let bytes = include_bytes!("../../tests/fixtures/hangul-compatible-layout-border-split-word.hwpx");
+        let stored = open_document(bytes).unwrap();
+        let lines: Vec<Vec<i32>> = stored.inner.core.document().sections[0].paragraphs.iter()
+            .map(|para| para.line_segs.iter().map(|seg| seg.vertical_pos).collect())
+            .filter(|lines: &Vec<i32>| lines.len() > 2)
+            .collect();
+        assert_eq!(lines, [[56929, 59637, 62345, 0, 2708, 5416, 8124, 10832, 13540]]);
+        let mut relaid = open_document(bytes).unwrap();
+        relaid.inner.core.relayout_for_compatible_document();
+        let body_top = 5668 + 4252;
+        for (name, document) in [("as Hangul saved it", &stored), ("laid out again", &relaid)] {
+            let total = document.layout(crate::PageRange(0..1)).unwrap().total_pages;
+            assert_eq!(total, 6, "{name}");
+            let layout = document.layout(crate::PageRange(0..2)).unwrap();
+            let hu = |px: f64| (px * 75.0).round() as i64 - body_top;
+            // Per page: the fill's top and bottom, and the horizontal lines drawn.
+            let page = |index: usize| {
+                let page = &layout.pages[index];
+                let fills: Vec<(i64, i64)> = page.paragraph_backgrounds.iter().filter(|(_, color)| *color == [255, 255, 0])
+                    .map(|(rect, _)| (hu(rect.y), hu(rect.y + rect.height))).collect();
+                let mut lines: Vec<i64> = page.rules.iter().filter(|rule| rule.from.1 == rule.to.1).map(|rule| hu(rule.from.1)).collect();
+                for (rect, _, _) in &page.paragraph_borders {
+                    lines.extend([hu(rect.y), hu(rect.y + rect.height)]);
+                }
+                (fills, lines)
+            };
+            let (fills, lines) = page(0);
+            let split = fills.iter().find(|fill| (fill.0 - (56929 - 1113 + 56)).abs() <= 60).copied();
+            let Some((_, bottom)) = split else { panic!("{name}: page 1 fills {fills:?}") };
+            assert!((bottom - 65053).abs() <= 60, "{name}: page 1 fill ends at {bottom}");
+            assert!(lines.iter().any(|line| (line - (56929 - 1113 + 56)).abs() <= 60), "{name}: no top line in {lines:?}");
+            assert!(!lines.iter().any(|line| (line - 65053).abs() <= 200), "{name}: a bottom line at the break in {lines:?}");
+            let (fills, lines) = page(1);
+            let Some((top, bottom)) = fills.iter().find(|fill| fill.0 <= 60).copied() else { panic!("{name}: page 2 fills {fills:?}") };
+            assert!(top.abs() <= 60 && (bottom - (13540 + 2708 + 1113 - 56)).abs() <= 60, "{name}: page 2 fill {fills:?}");
+            assert!(!lines.iter().any(|line| line.abs() <= 200), "{name}: a top line at the break in {lines:?}");
+            assert!(lines.iter().any(|line| (line - (13540 + 2708 + 1113 - 56)).abs() <= 60), "{name}: no bottom line in {lines:?}");
+            let next = layout.pages[1].text.iter().find(|run| run.text.starts_with("보통")).map(|run| hu(run.baseline_y) - 1266);
+            assert_eq!(next.map(|top| (top - (13540 + 2708 + 1113 + 1000)).abs() <= 2), Some(true), "{name}: 보통 문단 6 at {next:?}");
+        }
+    }
+
     #[test]
     fn without_lines_outside_the_room_takes_half_of_each_line() {
         // Hangul 2024 (12-18) opening the fixture as HWP with the MS Word set less
@@ -1293,6 +1434,86 @@ mod layout_tests {
         assert_eq!(hangul, [2000, 2000, 2000, 8504, 2000, 2000, 1600, 1600]);
         let word = gaps(include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-word.hwpx"));
         assert_eq!(word, [8504, 8504, 2000, 8504, 8504, 8504, 8504, 8504]);
+    }
+
+    /// The top (HWPUNIT from the page top) of the first drawn line of body paragraph `para` on
+    /// page `page`.
+    fn first_line_top(document: &Document, page: u32, para: usize) -> Option<i64> {
+        use ::rhwp::renderer::render_tree::RenderNodeType;
+        let tree = document.inner.core.build_page_render_tree(page).unwrap();
+        let mut tops = Vec::new();
+        let mut stack = vec![&tree.root];
+        while let Some(node) = stack.pop() {
+            match &node.node_type {
+                RenderNodeType::TextLine(line) if line.para_index == Some(para) => tops.push((node.bbox.y * 75.0).round() as i64),
+                RenderNodeType::Table(_) => continue,
+                _ => {}
+            }
+            stack.extend(node.children.iter());
+        }
+        tops.into_iter().min()
+    }
+
+    #[test]
+    fn an_object_pushes_the_lines_of_its_own_paragraph_as_in_hangul() {
+        // 12-18: pages 1..7 of the overlap fixtures (Hangul 2024 saved one HWPX as a 한글 문서 and
+        // an MS 워드 호환 문서; the HWP of the MS Word set less `applyPrevspacingBeneathObject`
+        // saved again) hold a 10000 자리 차지 rectangle in an empty paragraph, in a paragraph with
+        // spacing before 2000 and text, in a paragraph with text, 3000 below an empty paragraph,
+        // and in a paragraph with spacing after 2000, each followed by paragraphs with spacing
+        // before 2000. Laid out again, the lines stand where Hangul saved them: a line running
+        // into its own paragraph's object goes right below it (in MS Word after the spacing
+        // before), and the next paragraph under an object takes its spacing into the object.
+        // Not followed yet: an empty paragraph holding only the object (pages 1 and 6) keeps no
+        // line of its own under or above the object.
+        let cases: [(&[u8], &[(u32, usize, i64)]); 3] = [
+            (OVERLAP_HANGUL, &[(2, 6, 11600), (2, 7, 13200), (3, 9, 11600), (3, 10, 15200), (7, 25, 11600), (7, 26, 17200)]),
+            (OVERLAP_WORD, &[(2, 6, 14708), (2, 7, 17416), (3, 9, 12708), (3, 10, 17416), (7, 25, 12708), (7, 26, 19416)]),
+            (OVERLAP_WORD_NO_PREV_SPACING, &[(2, 6, 12708), (2, 7, 15416), (3, 9, 12708), (3, 10, 17416), (7, 25, 12708), (7, 26, 19416)]),
+        ];
+        for (index, (bytes, expected)) in cases.iter().enumerate() {
+            let mut document = open_document(bytes).unwrap();
+            document.inner.core.relayout_for_compatible_document();
+            for &(page, para, vpos) in expected.iter() {
+                let top = first_line_top(&document, page, para);
+                assert!(top.is_some_and(|top| (top - 9920 - vpos).abs() <= 2), "case {index} page {page} paragraph {para}: {top:?} against {}", 9920 + vpos);
+            }
+        }
+    }
+
+    const OVERLAP_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-hangul.hwpx");
+    const OVERLAP_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-word.hwpx");
+    const OVERLAP_WORD_NO_PREV_SPACING: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-word-no-prev-spacing.hwp");
+
+    #[test]
+    fn typing_in_a_paragraph_keeps_its_lines_below_its_own_object() {
+        // The same pages: typing into the anchor paragraph with spacing before 2000 (6) and the
+        // one without (9) joins them to the flow again; their saved lines stand below their
+        // rectangles where Hangul 2024 saved them, and the next paragraph follows.
+        for (bytes, expected) in [
+            (OVERLAP_HANGUL, [11600, 13200, 11600, 15200]),
+            (OVERLAP_WORD, [14708, 17416, 12708, 17416]),
+            (OVERLAP_WORD_NO_PREV_SPACING, [12708, 15416, 12708, 17416]),
+        ] {
+            let mut document = open_document(bytes).unwrap();
+            document.inner.core.insert_text_native(0, 6, 0, "가").unwrap();
+            document.inner.core.insert_text_native(0, 9, 0, "가").unwrap();
+            let paragraphs = &document.inner.core.document().sections[0].paragraphs;
+            let ours: Vec<i32> = [6, 7, 9, 10].iter().map(|&index| paragraphs[index].line_segs[0].vertical_pos).collect();
+            assert_eq!(ours, expected);
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_table_s_own_paragraph_stands_below_the_table() {
+        // 12-18: a 2×2 table of 10000 (outer margins 283) anchored in a text paragraph at the end
+        // of a full page moves to the next page (H2: 개체와 조판 부호를 같은 쪽에, and the MS Word set
+        // less `doNotHoldAnchorOfTable`); Hangul 2024 puts the anchor line at 10566 under it and
+        // the next paragraph 1600 later. Laid out again, the engine does the same.
+        let mut document = open_document(OVERLAP_HANGUL).unwrap();
+        document.inner.core.relayout_for_compatible_document();
+        assert_eq!(first_line_top(&document, 19, 118), Some(9920 + 10566));
+        assert_eq!(first_line_top(&document, 19, 119), Some(9920 + 12166));
     }
 
     #[test]

@@ -2911,16 +2911,33 @@ fn collect_preview(
         RenderNodeType::TableCell(_) => {
             // The boxes of bordered paragraphs in a cell (the engine puts them straight in the
             // cell), cut at the cell's edges as Hangul 2024 cuts them (12-18, MS 워드 호환).
+            // Their fills too, in the same box (12-18 page images of a 한글 문서 and an MS 워드
+            // 호환 문서: the fill runs between the box's lines and stops at the cell's edges);
+            // the cell's own background is the rectangle as large as the cell.
             if include_content {
                 let cell = page_rect(node.bbox);
                 for child in &node.children {
                     let RenderNodeType::Rectangle(rectangle) = &child.node_type else { continue };
                     if !child.visible || child.editor_only || child.layer.is_some()
-                        || rectangle.style.stroke_width <= 0.0 || rectangle.corner_radius != 0.0
+                        || rectangle.corner_radius != 0.0 || rectangle.section_index.is_some()
                     {
                         continue;
                     }
-                    if let (Some(color), Some(bounds)) = (rectangle.style.stroke_color, intersect_rects(cell, page_rect(child.bbox))) {
+                    let Some(bounds) = intersect_rects(cell, page_rect(child.bbox)) else { continue };
+                    let cell_background = [child.bbox.x - node.bbox.x, child.bbox.y - node.bbox.y,
+                        child.bbox.width - node.bbox.width, child.bbox.height - node.bbox.height]
+                        .iter().all(|difference| difference.abs() < 0.01);
+                    if !cell_background && rectangle.gradient.is_none() {
+                        if let Some(color) = rectangle.style.fill_color.filter(|color| color >> 24 == 0) {
+                            page.paragraph_backgrounds.push((bounds, page_background::rgb(color)));
+                        }
+                        if let Some(pattern) = rectangle.style.pattern {
+                            if (1..=6).contains(&pattern.pattern_type) && pattern.pattern_color >> 24 == 0 {
+                                page.paragraph_patterns.push((bounds, pattern.pattern_type as u8, page_background::rgb(pattern.pattern_color)));
+                            }
+                        }
+                    }
+                    if let Some(color) = rectangle.style.stroke_color.filter(|_| rectangle.style.stroke_width > 0.0) {
                         page.paragraph_borders.push((bounds, page_background::rgb(color), rectangle.style.stroke_width));
                     }
                 }

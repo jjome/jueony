@@ -1600,7 +1600,7 @@ pub(crate) trait DocumentEngine {
     /// The folder of the document's file: a 상호 참조 path starting with `.` is read from there.
     fn set_reference_folder(&self, _document: &Self::Document, _folder: Option<&std::path::Path>) {}
 
-    /// Ctrl+클릭 at page point (`x`, `y`): the 하이퍼링크로 연결 상호 참조 there (where it starts)
+    /// 클릭 at page point (`x`, `y`): the 하이퍼링크로 연결 상호 참조 there (where it starts)
     /// and where its target stands: here, gone, or in the other document it names.
     fn linked_cross_reference_at_point(
         &self, _document: &Self::Document, _page_index: u32, _x: f64, _y: f64,

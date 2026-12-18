@@ -98,6 +98,21 @@ impl WindowState {
         self.refresh_file_view(hwnd);
     }
 
+    /// 표 셀 각주 보기 for a note of a cell of a table inside a table cell drawn on the page: the
+    /// caret goes right after its mark and the note's box opens, as for a note put there. False
+    /// when none is there (`caret_cell_only`: none in the caret's nested cell).
+    pub(super) fn open_page_nested_cell_footnote(&self, hwnd: HWND, caret_cell_only: bool) -> bool {
+        if !self.preview.borrow_mut().go_to_page_nested_cell_footnote(caret_cell_only) {
+            return false;
+        }
+        let captured = self.preview.borrow().nested_cell_note_for_edit();
+        let Some(captured) = captured else { return false };
+        self.sync_active_tsf(&mut self.preview.borrow_mut());
+        self.refresh_file_view(hwnd);
+        self.edit_nested_cell_note(hwnd, captured);
+        true
+    }
+
     /// 각주/미주 모양: Hangul 2024's 주석 모양 dialog on the caret section's shapes; 설정 applies
     /// both tabs as one undo step.
     pub(super) fn note_shape_dialog(&self, hwnd: HWND) {

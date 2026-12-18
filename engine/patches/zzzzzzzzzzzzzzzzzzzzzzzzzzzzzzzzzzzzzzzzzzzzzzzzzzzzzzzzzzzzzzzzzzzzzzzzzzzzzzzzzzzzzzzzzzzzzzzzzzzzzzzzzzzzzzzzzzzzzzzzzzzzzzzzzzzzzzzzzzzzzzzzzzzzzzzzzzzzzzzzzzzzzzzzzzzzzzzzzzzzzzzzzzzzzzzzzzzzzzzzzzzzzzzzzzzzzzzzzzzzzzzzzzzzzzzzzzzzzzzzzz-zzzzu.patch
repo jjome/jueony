@@ -1,0 +1,174 @@
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -6488,6 +6488,47 @@ impl DocumentCore {
+             _ => None,
+         })
+     }
++
++    /// [jueony -zzzzu] The cell of a table inside a table cell that owns one footnote rendered on
++    /// a page: `(section, body paragraph, path, cell control, rendered number, whole)`, where
++    /// `path` runs from the body paragraph's table to the cell paragraph as
++    /// [(table control, cell index, cell paragraph), ...]. `None` for other footnotes.
++    pub fn page_nested_cell_footnote_source_native(
++        &self,
++        page_num: u32,
++        footnote_index: usize,
++    ) -> Result<Option<(usize, usize, Vec<(usize, usize, usize)>, usize, u16, bool)>, HwpError> {
++        use crate::renderer::pagination::FootnoteSource;
++
++        let (section_idx, local_page) = self.find_section_for_page(page_num);
++        let page = self
++            .pagination
++            .get(section_idx)
++            .and_then(|result| result.pages.get(local_page))
++            .ok_or_else(|| HwpError::RenderError("페이지를 찾을 수 없습니다".to_string()))?;
++        let fn_ref = page.footnotes.get(footnote_index).ok_or_else(|| {
++            HwpError::RenderError(format!(
++                "각주 인덱스 {} 범위 초과 (총 {}개)",
++                footnote_index,
++                page.footnotes.len()
++            ))
++        })?;
++        Ok(match &fn_ref.source {
++            FootnoteSource::NestedTableCell {
++                para_index,
++                path,
++                cell_control_index,
++            } => Some((
++                section_idx,
++                *para_index,
++                path.clone(),
++                *cell_control_index,
++                fn_ref.number,
++                fn_ref.fragment.is_none(),
++            )),
++            _ => None,
++        })
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/src/renderer/pagination/engine.rs b/src/renderer/pagination/engine.rs
+--- a/src/renderer/pagination/engine.rs
++++ b/src/renderer/pagination/engine.rs
+@@ -2306,6 +2306,22 @@ impl Paginator {
+                 }
+             }
+         }
++        // [jueony -zzzzu] 표 안의 표 칸 각주도 TypesetEngine 처럼 표를 놓은 쪽에 등록한다
++        // (`RHWP_USE_PAGINATOR=1` 대안 경로가 그 각주를 빠뜨리지 않게).
++        for (path, index, fn_ctrl) in super::nested_table_footnotes(table, ctrl_idx) {
++            if let Some(page) = st.pages.last_mut() {
++                page.footnotes.push(FootnoteRef {
++                    number: fn_ctrl.number,
++                    source: FootnoteSource::NestedTableCell {
++                        para_index: para_idx,
++                        path,
++                        cell_control_index: index,
++                    },
++                    fragment: None,
++                });
++                st.add_footnote_height(super::estimate_footnote_note_height(fn_ctrl, self.dpi));
++            }
++        }
+     }
+ 
+     /// 표가 현재 페이지에 전체 들어가는 경우
+diff --git a/src/renderer/typeset/notes.rs b/src/renderer/typeset/notes.rs
+--- a/src/renderer/typeset/notes.rs
++++ b/src/renderer/typeset/notes.rs
+@@ -42,15 +42,29 @@ pub(super) fn register_unqueued_table_cells(
+         }
+     }
+     // [jueony -zzzze] 표 안의 표 칸 각주는 칸 각주 큐에 들지 않으므로 표를 놓은 쪽에 늘 등록한다.
++    // [jueony -zzzzu] 여러 쪽에 걸친 표면 각주는 그 칸의 바깥 행을 그린 쪽 아래에 둔다(한/글
++    // 2024 는 각주를 그 각주가 든 행의 쪽에 그린다). 지금 쪽이 아니면 그 쪽에 바로 적는다.
+     for (path, index, footnote) in crate::renderer::pagination::nested_table_footnotes(table, ctrl_idx) {
+-        register(
+-            st,
+-            footnote,
+-            FootnoteSource::NestedTableCell {
+-                para_index: para_idx,
+-                path,
+-                cell_control_index: index,
+-            },
+-        );
++        let row = path
++            .first()
++            .and_then(|&(_, cell, _)| table.cells.get(cell))
++            .map(|cell| usize::from(cell.row));
++        let source = FootnoteSource::NestedTableCell {
++            para_index: para_idx,
++            path,
++            cell_control_index: index,
++        };
++        match row.and_then(|row| st.earlier_page_of_table_row(para_idx, ctrl_idx, row)) {
++            Some((page, column)) => st.record_footnote_on_page(
++                page,
++                column,
++                crate::renderer::pagination::FootnoteRef {
++                    number: footnote.number,
++                    source,
++                    fragment: None,
++                },
++            ),
++            None => register(st, footnote, source),
++        }
+     }
+ }
+diff --git a/src/renderer/typeset/state/notes.rs b/src/renderer/typeset/state/notes.rs
+--- a/src/renderer/typeset/state/notes.rs
++++ b/src/renderer/typeset/state/notes.rs
+@@ -46,6 +46,51 @@ impl TypesetState {
+         self.add_footnote_fragment_height(height, true);
+     }
+ 
++    /// [jueony -zzzzu] 여러 쪽에 걸친 표 (`para`, `ctrl`) 의 `row` 행을 그린, 지금 쪽보다 앞의 쪽과
++    /// 그 단. 지금 쪽에 그렸거나 쪽을 넘지 않은 표면 `None`.
++    pub(in crate::renderer::typeset) fn earlier_page_of_table_row(
++        &self,
++        para: usize,
++        ctrl: usize,
++        row: usize,
++    ) -> Option<(usize, u16)> {
++        let holds = |item: &crate::renderer::typeset::PageItem| {
++            matches!(item, crate::renderer::typeset::PageItem::PartialTable {
++                para_index, control_index, start_row, end_row, ..
++            } if *para_index == para && *control_index == ctrl && *start_row <= row && row < *end_row)
++        };
++        let last = self.data.pages.len().checked_sub(1)?;
++        self.data.pages[..last].iter().enumerate().find_map(|(index, page)| {
++            page.column_contents
++                .iter()
++                .find(|column| column.items.iter().any(holds))
++                .map(|column| (index, column.column_index))
++        })
++    }
++
++    /// [jueony -zzzzu] 이미 넘긴 쪽 `page` 에 각주를 번호 차례 자리에 적는다(단 `column`).
++    pub(in crate::renderer::typeset) fn record_footnote_on_page(
++        &mut self,
++        page: usize,
++        column: u16,
++        note: FootnoteRef,
++    ) {
++        let Some(content) = self.data.pages.get_mut(page) else {
++            return;
++        };
++        let at = content
++            .footnotes
++            .iter()
++            .position(|placed| placed.number > note.number)
++            .unwrap_or(content.footnotes.len());
++        content
++            .layout
++            .footnote_columns
++            .resize(content.footnotes.len(), u16::MAX);
++        content.footnotes.insert(at, note);
++        content.layout.footnote_columns.insert(at, column);
++    }
++
+     /// 지금 쪽에 이미 각주가 있는가. 한글 2024 는 각주가 있는 단 모양(존) 뒤에 같은 쪽에서
+     /// 새 존(다단 설정 나누기)을 잇지 않고 다음 쪽에서 시작한다(12-16 실측: 각주 하나가 든
+     /// 다섯 줄 한 단 존 뒤의 한 단·두 단 존이 모두 2쪽에서 시작, 각주가 없으면 같은 쪽).

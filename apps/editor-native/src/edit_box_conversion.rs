@@ -23,7 +23,7 @@ use crate::character_conversion_dialog::Dialog;
 
 /// What a 머리말/꼬리말 or 각주/미주 box holding marks says when its text cannot go in.
 pub(crate) const MARKED_BOX_REFUSED: &str = "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, 문단을 나누거나 이으면서 표시를 지울 수는 없습니다. \
-    표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다. 다른 조판 부호 표시(▣)는 칠 수도 지울 수도 없고, 그 표시가 있는 문단은 아직 나누거나 잇지 못합니다.";
+    표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다. 다른 조판 부호와 필드 끝 표시(▣)는 칠 수도 지울 수도 없고, 필드 안에서는 문단을 나누지 못합니다.";
 
 #[derive(Clone, Copy)]
 enum Item {

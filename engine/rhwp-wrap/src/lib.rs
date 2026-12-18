@@ -2330,6 +2330,20 @@ pub struct CellFootnoteView {
     pub style_fingerprints: Vec<[u8; 32]>,
 }
 
+/// A footnote of a cell of a table inside a table cell, read whole from the page it is drawn on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NestedCellFootnoteView {
+    pub address: NestedCellAddress,
+    /// Byte of the note mark in the cell paragraph.
+    pub byte: usize,
+    /// Control index of the footnote in the cell paragraph.
+    pub control: usize,
+    /// The number drawn with the footnote.
+    pub number: u16,
+    /// Plain text of the note's paragraphs joined by CRLF.
+    pub text: String,
+}
+
 /// The only footnote of a body text box, read whole from the page it is drawn on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextBoxFootnoteView {
@@ -2887,6 +2901,12 @@ impl Document {
         self.inner.page_cell_footnote_views(page)
     }
 
+    /// Read every footnote of a cell of a table inside a table cell drawn on `page`, in page
+    /// order, under the same page proof as [`Self::page_cell_footnote_views`].
+    pub fn page_nested_cell_footnote_views(&self, page: u32) -> Result<Vec<NestedCellFootnoteView>, BodyNoteError> {
+        self.inner.page_nested_cell_footnote_views(page)
+    }
+
     /// Read every footnote of a body text box drawn whole on `page`, in page
     /// order, under the same page proof as cell footnotes. A text box that
     /// holds more than one footnote is refused, since the page names the text
@@ -3185,6 +3205,15 @@ impl Document {
         &mut self, address: &NestedCellAddress, at: usize, after_mark: bool,
     ) -> Result<NestedCellAddress, EditDocumentError> {
         self.inner.split_nested_cell_paragraph(address, at, after_mark)
+    }
+
+    /// Enter over the block `bytes` (empty for none) of a cell paragraph of a table inside a table
+    /// cell: the block goes, a mark at its start with it unless the block began on the mark's
+    /// back side (`after_mark`), and the paragraph splits where it began, as one edit.
+    pub fn split_nested_cell_paragraph_over(
+        &mut self, address: &NestedCellAddress, bytes: Range<usize>, after_mark: bool,
+    ) -> Result<NestedCellAddress, EditDocumentError> {
+        self.inner.split_nested_cell_paragraph_over(address, bytes, after_mark)
     }
 
     /// The caret drawn on each side of the 각주/미주 mark drawn at `caret`, in a table cell or a
@@ -4874,6 +4903,24 @@ impl Document {
         self.inner.body_object_description(address)
     }
 
+    /// The hyperlink on a body picture or drawing object (Ctrl+클릭 follows it): where it leads,
+    /// its 대상 종류 and 여는 방법 (0 현재 탭으로, 1 새 탭으로, 2 새 창으로); none without one.
+    pub fn body_object_link(&self, address: BodyObjectAddress) -> Option<(String, u32, u32)> {
+        self.inner.body_object_link(address)
+    }
+
+    /// Whether body text position `at` holds a 하이퍼링크's text or a 하이퍼링크로 연결 상호 참조,
+    /// without reading where it leads.
+    pub fn link_under(&self, at: TextPosition) -> bool {
+        self.inner.link_at(at)
+    }
+
+    /// [`Document::link_under`] at page point (`x`, `y`) of page `page_index`, for the pointer's
+    /// hand shape.
+    pub fn link_under_point(&self, page_index: u32, x: f64, y: f64) -> bool {
+        self.inner.body_text_at_point(page_index, x, y).is_some_and(|at| self.inner.link_at(at))
+    }
+
     /// Read a direct embedded static PNG and its stored physical dimensions.
     pub fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
         self.inner.body_png_picture(address)
@@ -5367,6 +5414,12 @@ impl Document {
     /// go with it, as [`Self::replace_cell_text`] takes them.
     pub fn erase_cell_text_after_marks(&mut self, range: CellTextRange) -> Result<AppliedCellEdit, EditDocumentError> {
         self.inner.erase_cell_text_after_marks(range)
+    }
+
+    /// [`Self::erase_cell_text_after_marks`] typing `replacement` where the block was, after the
+    /// mark kept at its start: a block chosen from a mark's back side typed over (12-18).
+    pub fn replace_cell_text_after_marks(&mut self, range: CellTextRange, replacement: &str) -> Result<AppliedCellEdit, EditDocumentError> {
+        self.inner.replace_cell_text_after_marks(range, replacement)
     }
 
     /// Enter in a plain table cell whose every paragraph is text: splits the caret's paragraph

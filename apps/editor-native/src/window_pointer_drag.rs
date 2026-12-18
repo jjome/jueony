@@ -26,6 +26,14 @@ impl WindowState {
             FOLLOWED_LINK.set(true);
             return true;
         }
+        // Ctrl+클릭 on a picture or drawing object that carries a link follows it (Hangul 2024,
+        // 12-19); a plain click chooses the object.
+        if follows_object_link_on_click(input.0)
+            && self.page_point(hwnd, lparam).is_some_and(|(x, y)| self.follow_object_link(hwnd, x, y))
+        {
+            FOLLOWED_LINK.set(true);
+            return true;
+        }
         let extend = input.0 & MK_CONTROL != 0;
         let picture_pair = input.0 & (MK_CONTROL | MK_SHIFT) == (MK_CONTROL | MK_SHIFT);
         enum PointerSelection {
@@ -242,6 +250,49 @@ thread_local! {
 /// only puts the caret in it on Ctrl+클릭; Shift+클릭 extends the block.
 pub(super) fn follows_link_on_click(keys: usize) -> bool {
     keys & (MK_CONTROL | MK_SHIFT) == 0
+}
+
+/// Whether a left click with `keys` follows the link of a picture or drawing object under it:
+/// Ctrl+클릭, as Hangul 2024's help says and it did (12-19).
+pub(super) fn follows_object_link_on_click(keys: usize) -> bool {
+    keys & (MK_CONTROL | MK_SHIFT) == MK_CONTROL
+}
+
+/// The pointer over a link: a hand, as Hangul's help describes it, where a click with `keys`
+/// would follow the link (text links with no key held, object links with Ctrl held).
+pub(super) fn link_pointer_wanted(keys: usize, on_text_link: impl FnOnce() -> bool, on_object_link: impl FnOnce() -> bool) -> bool {
+    (follows_link_on_click(keys) && on_text_link()) || (follows_object_link_on_click(keys) && on_object_link())
+}
+
+impl WindowState {
+    /// WM_SETCURSOR in the page: a hand over a link a click would follow. True when it was set.
+    pub(super) fn link_cursor(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::Graphics::Gdi::ScreenToClient;
+        use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, IDC_HAND, SetCursor};
+        const HTCLIENT: u16 = 1;
+        if wparam.0 != hwnd.0 as usize || lparam.0 as u16 != HTCLIENT || self.file_prompt.get() || self.text_drag.get().is_some() {
+            return false;
+        }
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_err() || !unsafe { ScreenToClient(hwnd, &mut point) }.as_bool() {
+            return false;
+        }
+        let client = LPARAM(((point.y as u16 as isize) << 16) | point.x as u16 as isize);
+        let Some((x, y)) = self.page_point(hwnd, crate::render::split_translate(client)) else { return false };
+        let keys = (if pressed(VK_CONTROL.0) { MK_CONTROL } else { 0 }) | (if pressed(VK_SHIFT.0) { MK_SHIFT } else { 0 });
+        let Ok(preview) = self.preview.try_borrow() else { return false };
+        if !link_pointer_wanted(keys, || preview.link_under_pointer(x, y), || preview.object_link_at(x, y).is_some()) {
+            return false;
+        }
+        match unsafe { LoadCursorW(None, IDC_HAND) } {
+            Ok(hand) => {
+                unsafe { SetCursor(Some(hand)) };
+                true
+            }
+            Err(_) => false,
+        }
+    }
 }
 
 /// Whether a click at `at` and `time` is the second of a double click, as Windows counts them.

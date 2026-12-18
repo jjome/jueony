@@ -373,6 +373,18 @@ impl EngineDocument {
         }).collect())
     }
 
+    /// Reads every footnote of a cell of a table inside a table cell drawn on `page`, in page
+    /// order, under the same page proof as [`Self::page_cell_footnote_views`].
+    pub(crate) fn page_nested_cell_footnote_views(&self, page: u32) -> Result<Vec<crate::NestedCellFootnoteView>, BodyNoteError> {
+        Ok(self.page_footnotes(page, None)?.into_iter().filter_map(|drawn| match drawn.note {
+            PageFootnote::Nested(note) => Some(crate::NestedCellFootnoteView {
+                address: note.address, byte: note.byte, control: note.control, number: note.number,
+                text: note.source.join("\r\n"),
+            }),
+            _ => None,
+        }).collect())
+    }
+
     /// Reads every footnote of a body text box drawn whole on `page`, in page
     /// order, under the same page proof as cell footnotes. A text box is read
     /// only while it holds a single footnote, since the page names the text
@@ -433,6 +445,8 @@ impl EngineDocument {
                 }
             } else if core.page_cell_footnote_source_native(page, slot).ok().flatten().is_some() {
                 PageFootnote::Cell(self.page_cell_footnote_source(page, slot)?)
+            } else if core.page_nested_cell_footnote_source_native(page, slot).ok().flatten().is_some() {
+                PageFootnote::Nested(self.page_nested_cell_footnote_source(page, slot)?)
             } else {
                 PageFootnote::TextBox(self.page_text_box_footnote_source(page, slot)?)
             };
@@ -450,6 +464,7 @@ impl EngineDocument {
         let mut body_markers = Vec::new();
         let mut cells = Vec::new();
         let mut text_boxes = Vec::new();
+        let mut nested = Vec::new();
         for note in &notes {
             match note {
                 PageFootnote::Body { owner, marker, number, continued, labels, .. } => {
@@ -462,11 +477,12 @@ impl EngineDocument {
                     }
                 }
                 PageFootnote::Cell(cell) => cells.push((cell.cell, cell.control)),
+                PageFootnote::Nested(note) => nested.push((note.address.clone(), note.control)),
                 PageFootnote::TextBox(note) => text_boxes.push(note.owner),
             }
         }
         if !distinct(&numbers) || !distinct(&owners) || !distinct(&markers) || !distinct(&cells)
-            || !distinct(&text_boxes)
+            || !distinct(&text_boxes) || !distinct(&nested)
             || selected.as_ref().is_some_and(|(address, _)| !marked.contains(address))
         {
             return Err(unsupported);
@@ -497,7 +513,7 @@ impl EngineDocument {
                 PageFootnote::Body { continued: true, .. } => slot == 0 && !open_end,
                 // A note that goes on may only close the page.
                 PageFootnote::Body { continued: false, .. } => !open_end || slot == last,
-                PageFootnote::Cell(_) | PageFootnote::TextBox(_) => !open_end,
+                PageFootnote::Cell(_) | PageFootnote::Nested(_) | PageFootnote::TextBox(_) => !open_end,
             };
             if !allowed {
                 return Err(unsupported);
@@ -616,6 +632,52 @@ impl EngineDocument {
             number,
             source,
             styles,
+            labels: note_labels(core, section, note).ok_or(unsupported)?,
+        })
+    }
+
+    /// Checks the footnote in `slot` of `page` as a plain note of a cell of a table inside a
+    /// table cell (patch `-zzzzq`), drawn whole on that page, and names its cell by rows and
+    /// columns from the body table down.
+    fn page_nested_cell_footnote_source(&self, page: u32, slot: usize) -> Result<NestedNoteSource<'_>, BodyNoteError> {
+        let unsupported = BodyNoteError::UnsupportedContent;
+        let core = &self.core;
+        let Some((section, paragraph, path, control, number, whole)) =
+            core.page_nested_cell_footnote_source_native(page, slot).map_err(|_| unsupported)?
+        else {
+            return Err(unsupported);
+        };
+        if !whole || path.len() < 2 {
+            return Err(unsupported);
+        }
+        let anchor = BodyParagraph { section, paragraph };
+        let mut host = body(core, anchor).map_err(|_| unsupported)?;
+        let mut steps = Vec::with_capacity(path.len());
+        for &(table_control, cell_index, cell_paragraph) in &path {
+            let Some(Control::Table(table)) = host.controls.get(table_control) else { return Err(unsupported) };
+            if table.common.locked {
+                return Err(unsupported);
+            }
+            let cell = table.cells.get(cell_index).ok_or(unsupported)?;
+            if cell.cell_protect() {
+                return Err(unsupported);
+            }
+            steps.push(crate::CellPathStep { control: table_control, row: cell.row, column: cell.col, paragraph: cell_paragraph });
+            host = cell.paragraphs.get(cell_paragraph).ok_or(unsupported)?;
+        }
+        let Some(Control::Footnote(note)) = host.controls.get(control) else { return Err(unsupported) };
+        if note.number != number {
+            return Err(unsupported);
+        }
+        let scalar = *host.control_text_positions().get(control).ok_or(unsupported)?;
+        let byte = host.text.char_indices().nth(scalar).map_or(host.text.len(), |(byte, _)| byte);
+        let (source, _) = self.plain_note_paragraphs(host, control, note)?;
+        Ok(NestedNoteSource {
+            address: crate::NestedCellAddress { anchor, path: steps },
+            byte,
+            control,
+            number,
+            source,
             labels: note_labels(core, section, note).ok_or(unsupported)?,
         })
     }
@@ -896,7 +958,20 @@ enum PageFootnote<'a> {
     /// and this page draws the rest of it.
     Body { owner: BodyNoteAddress, marker: TextPosition, source: Vec<&'a str>, number: u16, continued: bool, labels: NoteLabels },
     Cell(CellNoteSource<'a>),
+    /// A footnote of a cell of a table inside a table cell (12-18, patch `-zzzzq`).
+    Nested(NestedNoteSource<'a>),
     TextBox(TextBoxNoteSource<'a>),
+}
+
+/// A plain footnote of a cell of a table inside a table cell drawn whole on a page.
+struct NestedNoteSource<'a> {
+    address: crate::NestedCellAddress,
+    /// The mark's byte in the cell paragraph.
+    byte: usize,
+    control: usize,
+    number: u16,
+    source: Vec<&'a str>,
+    labels: NoteLabels,
 }
 
 impl PageFootnote<'_> {
@@ -904,6 +979,7 @@ impl PageFootnote<'_> {
         match self {
             Self::Body { labels, .. } => labels,
             Self::Cell(cell) => &cell.labels,
+            Self::Nested(note) => &note.labels,
             Self::TextBox(note) => &note.labels,
         }
     }
@@ -912,6 +988,7 @@ impl PageFootnote<'_> {
         match self {
             Self::Body { number, .. } => *number,
             Self::Cell(cell) => cell.number,
+            Self::Nested(note) => note.number,
             Self::TextBox(note) => note.number,
         }
     }
@@ -920,6 +997,7 @@ impl PageFootnote<'_> {
         match self {
             Self::Body { source, .. } => source,
             Self::Cell(cell) => &cell.source,
+            Self::Nested(note) => &note.source,
             Self::TextBox(note) => &note.source,
         }
     }

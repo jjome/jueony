@@ -738,6 +738,77 @@ mod tests {
         assert_eq!(document.hidden_comments_in(&place)[0].0, end);
     }
 
+    /// A 머리말 or 각주 holding another 조판 부호 beside a 숨은 설명 (Hangul 2024's own 날짜 코드 of
+    /// 12-13 in a 머리말 and a 각주) opens in the box with a
+    /// [`crate::CONTROL_MARK`] where that one stands: text typed on either side of it stays on that
+    /// side, the field keeps its own text, and both go through saving. The mark cannot be typed or
+    /// taken out.
+    #[test]
+    fn a_header_or_note_with_another_control_beside_a_comment_opens_in_the_box() {
+        use crate::{CONTROL_MARK as FIXED, HIDDEN_COMMENT_MARK as COMMENT};
+        const DATE_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-date-code-places.hwp");
+        const DATE_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-date-code-places.hwpx");
+        let field_text = |document: &Document, story: StoryParagraph| -> Vec<String> {
+            let (_, _, paragraph) = super::super::char_overlap_story::resolve(&document.inner.core, story).unwrap();
+            let chars: Vec<char> = paragraph.text.chars().collect();
+            paragraph.field_ranges.iter().map(|range| chars[range.start_char_idx..range.end_char_idx].iter().collect()).collect()
+        };
+        for (label, bytes) in [("hwp", DATE_HWP), ("hwpx", DATE_HWPX)] {
+            let mut document = open_document(bytes).unwrap();
+            for place in [header(&document), note(&document, BodyNoteKind::Footnote)] {
+                let CommentParagraph::Story(story) = place.clone() else { unreachable!() };
+                assert!(document.story_overlap_text(story).is_err(), "{label} {story:?}: a date code alone keeps its own box");
+                let fields = field_text(&document, story);
+                assert_eq!(fields, ["2026년 12월 13일"], "{label} {story:?}");
+                let end = document.story_paragraph_text(story).unwrap().len();
+                document.insert_hidden_comment_in(&place, end).unwrap();
+                let marked = document.story_overlap_text(story).unwrap();
+                assert_eq!(marked.matches(FIXED).count(), 1, "{label} {story:?}: {marked:?}");
+                assert!(marked.ends_with(COMMENT), "{label} {story:?}: {marked:?}");
+                // Typed right before the field's mark, right after it (into the field, as its text
+                // follows), before and after the comment.
+                let edited = marked.replacen(FIXED, &format!("X{FIXED}Y"), 1).replacen(COMMENT, &format!("가{COMMENT}나"), 1);
+                assert_eq!(document.replace_story_overlap_text(story, &marked, &edited), Ok(true), "{label} {story:?}");
+                assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{label} {story:?}");
+                assert_eq!(field_text(&document, story), ["Y2026년 12월 13일"], "{label} {story:?}: X stays out of the field");
+                // Hangul's HWPX date codes carry field data HWP cannot hold (as in field_input's test).
+                let formats: &[DocumentFormat] = if label == "hwp" { &[DocumentFormat::Hwp, DocumentFormat::Hwpx] } else { &[DocumentFormat::Hwpx] };
+                for &format in formats {
+                    let reopened = reopen(&document, format);
+                    assert_eq!(reopened.story_overlap_text(story).unwrap(), edited, "{label} {story:?} {format:?}");
+                    assert_eq!(field_text(&reopened, story), ["Y2026년 12월 13일"], "{label} {story:?} {format:?}");
+                    let [(_, control)] = reopened.hidden_comments_in(&place)[..] else { panic!("{label} {story:?} {format:?}") };
+                    assert_eq!(comment_text(&reopened, &place, control), "", "{label} {story:?} {format:?}");
+                }
+                // The mark cannot be typed or taken out; letters around it can.
+                assert!(document.replace_story_overlap_text(story, &edited, &format!("{edited}{FIXED}")).is_err(), "{label}");
+                assert!(document.replace_story_overlap_text(story, &edited, &edited.replacen(FIXED, "", 1)).is_err(), "{label}");
+                assert!(document.replace_story_overlap_text(story, &edited, &format!("{edited}\n")).is_err(), "{label}: no split beside it yet");
+                let fewer = edited.replacen(&format!("X{FIXED}"), &FIXED.to_string(), 1);
+                assert_eq!(document.replace_story_overlap_text(story, &edited, &fewer), Ok(true), "{label} {story:?}");
+                assert_eq!(document.story_overlap_text(story).unwrap(), fewer, "{label} {story:?}");
+                // Taking the comment's mark out leaves the date code's own box.
+                let without = fewer.replacen(COMMENT, "", 1);
+                assert_eq!(document.replace_story_overlap_text(story, &fewer, &without), Ok(true), "{label} {story:?}");
+                assert!(document.story_overlap_text(story).is_err(), "{label} {story:?}");
+                assert_eq!(field_text(&document, story), ["Y2026년 12월 13일"], "{label} {story:?}");
+            }
+        }
+        // A 쪽 번호 that ends the paragraph, as the 머리말 마당 leaves it once saved: the core
+        // keeps a blank in front of it whose place beside the number is not mapped, so that
+        // 머리말 keeps its own box.
+        let mut made = crate::new_document(crate::NewDocument::default()).unwrap();
+        made.create_header_footer_from_template(0, HeaderFooterKind::Header, crate::HeaderFooterPages::All, crate::HeaderFooterTemplate::PageNumberCenter).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = reopen(&made, format);
+            let place = header(&document);
+            let CommentParagraph::Story(story) = place.clone() else { unreachable!() };
+            let end = document.story_paragraph_text(story).unwrap().len();
+            document.insert_hidden_comment_in(&place, end).unwrap();
+            assert!(document.story_overlap_text(story).is_err(), "{format:?}");
+        }
+    }
+
     /// Hangul 2024 (12-18, a private COM instance): Enter right after a 머리말's 숨은 설명 splits
     /// the paragraph there, the comment staying at the end of the first (`앞` + 설명 / `뒤`). The
     /// box's Enter does the same, and a line break taken out joins the paragraphs again; each is

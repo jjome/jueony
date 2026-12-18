@@ -972,6 +972,11 @@ pub const OVERLAP_MARK: char = '\u{FFFC}';
 /// ([`Document::story_overlap_text`]): a circled i, apart from [`OVERLAP_MARK`].
 pub const HIDDEN_COMMENT_MARK: char = '\u{24D8}';
 
+/// What stands for each other 조판 부호 (쪽 번호, 날짜 코드·누름틀 같은 필드의 시작, 책갈피…) in
+/// those boxes when a 숨은 설명 or 글자 겹치기 is there too: a square with a square inside. It
+/// keeps its place while text is typed on either side of it, and cannot be typed or taken out.
+pub const CONTROL_MARK: char = '\u{25A3}';
+
 /// A paragraph outside the body text that can hold a 글자 겹치기: a body table's cell (a merged
 /// cell by its first row and column), a text box, a 머리말/꼬리말 or a 각주/미주.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1404,6 +1404,54 @@ mod layout_tests {
     }
 
     #[test]
+    fn pictures_tables_equations_and_text_boxes_overlap_as_in_hangul() {
+        // Pages 2..22 of the fixtures (Hangul 2024, 12-19, saved by Hangul from one HWPX as a
+        // 한글 문서 and an MS 워드 호환 문서): a red rectangle 8504 square (어울림) and a blue
+        // picture, table, equation or text box 4000 right and 2000 below it in the same
+        // paragraph, allowing overlap 1/0, 0/1, 0/0 and 1/1 each; then two tables 0/0 and 1/0;
+        // a table and a picture anchored in the next paragraph (one line, 1600, lower) 0/0; a
+        // picture then a rectangle 0/0. Hangul's page images put the later object right below
+        // the earlier one (8504) by the same rule for every kind.
+        use ::rhwp::renderer::render_tree::RenderNodeType as T;
+        let gaps = |bytes: &[u8]| -> Vec<i64> {
+            let document = open_document(bytes).unwrap();
+            (1..22).map(|page| {
+                let tree = document.inner.core.build_page_render_tree(page).unwrap();
+                let mut tops = std::collections::BTreeMap::new();
+                let mut stack = vec![&tree.root];
+                while let Some(node) = stack.pop() {
+                    let key = match &node.node_type {
+                        T::Rectangle(n) => n.para_index.zip(n.control_index),
+                        T::Image(n) => n.para_index.zip(n.control_index),
+                        T::Table(n) => n.para_index.zip(n.control_index),
+                        T::Equation(n) => n.para_index.zip(n.control_index),
+                        _ => None,
+                    };
+                    match key {
+                        Some(key) => {
+                            let top = tops.entry(key).or_insert(i64::MAX);
+                            *top = (*top).min((node.bbox.y * 75.0).round() as i64);
+                        }
+                        None => stack.extend(node.children.iter()),
+                    }
+                }
+                let tops: Vec<i64> = tops.values().copied().collect();
+                assert_eq!(tops.len(), 2, "page {page}: {tops:?}");
+                tops[1] - tops[0]
+            }).collect()
+        };
+        let (moved, apart) = (8504, 2000);
+        let hangul = gaps(include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-kinds-hangul.hwpx"));
+        let either = [apart, apart, moved, apart];
+        let expected: Vec<i64> = either.iter().cycle().take(16).copied().chain([moved, apart, moved, moved, moved]).collect();
+        assert_eq!(hangul, expected);
+        let word = gaps(include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-kinds-word.hwpx"));
+        let both = [moved, moved, moved, apart];
+        let expected: Vec<i64> = both.iter().cycle().take(16).copied().chain([moved; 5]).collect();
+        assert_eq!(word, expected);
+    }
+
+    #[test]
     fn objects_that_may_not_overlap_go_below_as_in_hangul() {
         // Pages 9..16 of the overlap fixtures (Hangul 2024, 12-18, saved by Hangul from one HWPX as
         // a 한글 문서 and an MS 워드 호환 문서) each hold a red rectangle 8504 square and a blue one
@@ -1585,13 +1633,13 @@ mod layout_tests {
             let mut lines: Vec<i64> = layout.pages[0].text.iter()
                 .filter(|run| run.text.chars().count() > 2 || ["머리", "격자", "끔"].iter().any(|start| run.text.starts_with(start)))
                 .map(|run| (run.baseline_y * 7200.0 / 96.0).round() as i64)
-                .filter(|y| *y < 30000)
+                .filter(|y| *y < 31000)
                 .collect();
             lines.sort();
             lines.dedup_by(|a, b| (*a - *b).abs() <= 2);
-            // Hangul draws the header past its 16000 into the body; the engine stops at the end
-            // of the header area, after the sixth line (top 16000).
-            assert_eq!(lines.len(), 6, "{lines:?}");
+            // Hangul draws the header past its 16000 into the body, and so does the engine on
+            // the grid (12-18 -zzzzp; before, it stopped after the sixth line, top 16000).
+            assert_eq!(lines.len(), 9, "{lines:?}");
             for (ours, hangul) in lines.iter().zip(&expected) {
                 assert!((ours - hangul).abs() <= 2, "header lines: {lines:?} against {expected:?}");
             }
@@ -1678,6 +1726,121 @@ mod layout_tests {
         assert!(problems.is_empty(), "{problems:#?}");
     }
 
+    /// The baselines (HWPUNIT) on page `page` of the runs whose text starts with one of `starts`.
+    fn baselines_of(document: &Document, page: u32, starts: &[&str]) -> Vec<i64> {
+        let layout = document.layout(crate::PageRange(page..page + 1)).unwrap();
+        let mut lines: Vec<i64> = layout.pages[0].text.iter()
+            .filter(|run| starts.iter().any(|start| run.text.starts_with(start)))
+            .map(|run| (run.baseline_y * 7200.0 / 96.0).round() as i64)
+            .collect();
+        lines.sort();
+        lines.dedup_by(|a, b| (*a - *b).abs() <= 2);
+        lines
+    }
+
+    #[test]
+    fn headers_with_tables_stand_on_the_line_grid_as_in_hangul() {
+        // 12-18 -zzzzp: a header (top margin 2000) of a line, a 20000 × 3000 table with 283 outer
+        // margins anchored on an empty line, a line, a line with 500 before and 350 after and a
+        // line, on 2000, saved by Hangul 2024 (page images at 150 dpi). A table above and below
+        // the text: lines at 0, the table at 2000 + 283, the next lines at 6000, 10000, 14000. A
+        // 글자처럼 취급 table: its line 3566 + 600 at 2000 stands 917 lower, the next lines at
+        // 8000, 12000, 16000. The lines on the grid are drawn 200 lower; the cell's line stands
+        // under the table's top, its inner margin 141 and its own 200.
+        for (bytes, tops, cell) in [
+            (&include_bytes!("../../tests/fixtures/hangul-grid-header-table-2000-hangul.hwpx")[..], [0, 6000, 10000, 14000], 2000 + 283 + 141 + 200),
+            (&include_bytes!("../../tests/fixtures/hangul-grid-header-tac-table-2000-hangul.hwpx")[..], [0, 8000, 12000, 16000], 2000 + 917 + 283 + 141 + 200),
+        ] {
+            let document = open_document(bytes).unwrap();
+            let expected: Vec<i64> = tops.iter().map(|top| 2000 + top + 200 + 850).collect();
+            let lines = baselines_of(&document, 0, &["머리"]);
+            assert_eq!(lines.len(), expected.len(), "{lines:?}");
+            for (ours, hangul) in lines.iter().zip(&expected) {
+                assert!((ours - hangul).abs() <= 2, "header lines: {lines:?} against {expected:?}");
+            }
+            // The cell's line, measured on the page image (one pixel is 48).
+            let cell_line = baselines_of(&document, 0, &["칸"]);
+            assert_eq!(cell_line.len(), 1, "{cell_line:?}");
+            assert!((cell_line[0] - (2000 + cell + 850)).abs() <= 100, "cell line {cell_line:?} against {}", 2000 + cell + 850);
+        }
+    }
+
+    #[test]
+    fn notes_of_an_ms_word_document_stand_on_the_line_grid_as_in_hangul() {
+        // 12-18: the five-paragraph footnote and endnote of the grid notes fixture as an MS 워드
+        // 호환 문서 on 2000, saved by Hangul 2024 (page images at 150 dpi): the lines at 0 / 3700,
+        // 6900 / 10450, 13158 (off the grid) / 16066 / 19266, a line on the grid advancing 160 %
+        // of the pitch (3200) and drawn (3200 − 1692) / 2 = 754 lower, the paragraph spacing off
+        // the grid. The note ends a whole advance under its last line, the next note the space
+        // between notes (283 for footnotes, 0 for endnotes) under that (page image: 22656 ± 48).
+        let document = open_document(include_bytes!("../../tests/fixtures/hangul-grid-header-notes-2000-word.hwpx")).unwrap();
+        for (page, between) in [(0usize, 283), (1, 0)] {
+            let tops = [0, 3700, 6900, 10450, 13158, 16066, 19266, 19266 + 3200 + between];
+            let off_grid = [3, 4];
+            let expected: Vec<i64> = tops.iter().enumerate()
+                .map(|(line, top)| top + if off_grid.contains(&line) { 0 } else { 754 })
+                .collect();
+            let lines = page_baselines(&document, page, Some("주 보통"), i64::MAX);
+            assert_eq!(lines.len(), expected.len(), "page {page}: {lines:?}");
+            for (ours, hangul) in lines.iter().zip(&expected) {
+                assert!(((ours - lines[0]) - (hangul - expected[0])).abs() <= 2, "page {page} note lines: {lines:?} against {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_footnote_split_over_pages_stands_on_the_grid_on_each() {
+        // 12-18: a footnote of 44 one-line paragraphs (every fourth from the second with 500
+        // before and 350 after) on 2000, saved by Hangul 2024 over four pages: its lines restart
+        // at 0 on each page — lines 1..16 on the first, 17..34 on the second — and stand on the
+        // grid from there (the spaced ones 4000 after the line before and before the next).
+        let document = open_document(include_bytes!("../../tests/fixtures/hangul-grid-footnote-split-2000-hangul.hwpx")).unwrap();
+        let first = [0, 4000, 8000, 10000, 12000, 16000, 20000, 22000, 24000, 28000, 32000, 34000, 36000, 40000, 44000, 46000];
+        let second = [0, 4000, 8000, 10000, 12000, 16000, 20000, 22000, 24000, 28000, 32000, 34000, 36000, 40000, 44000, 46000, 48000, 52000];
+        for (page, tops) in [(0usize, &first[..]), (1, &second[..])] {
+            let mut lines = baselines_of(&document, page as u32, &["주 줄"]);
+            lines.truncate(tops.len());
+            assert_eq!(lines.len(), tops.len(), "page {page}: {lines:?}");
+            for (ours, hangul) in lines.iter().zip(tops) {
+                assert!(((ours - lines[0]) - (hangul - tops[0])).abs() <= 2, "page {page} footnote lines: {lines:?} against {tops:?}");
+            }
+        }
+        // The first two pages hold lines 1..16 and 17..34 only, the rest goes on to the next.
+        assert_eq!(baselines_of(&document, 0, &["주 줄"]).len(), 16);
+        assert_eq!(baselines_of(&document, 1, &["주 줄"]).len(), 18);
+        let third = [0, 2000, 4000, 8000, 12000, 14000, 16000, 20000, 24000, 26000];
+        let lines = (2..document.inner.core.page_count() as usize)
+            .find(|page| !baselines_of(&document, *page as u32, &["주 줄"]).is_empty())
+            .map(|page| baselines_of(&document, page as u32, &["주 줄"]))
+            .unwrap_or_default();
+        assert_eq!(lines.len(), third.len(), "{lines:?}");
+        for (ours, hangul) in lines.iter().zip(&third) {
+            assert!(((ours - lines[0]) - hangul).abs() <= 2, "third part: {lines:?} against {third:?}");
+        }
+    }
+
+    #[test]
+    fn page_breaks_count_the_notes_as_tall_as_on_the_grid() {
+        // 12-18: the footnotes of the grid notes fixtures stand on the grid down to 20000 (22500 on
+        // 1500) and the second one under that, where their lines as recorded add up to 7000. Page
+        // breaks count them as tall as they stand: with nine more lines in the paragraph 가팔, laid
+        // out again, no body line on the first page reaches the footnotes (before, the body ran
+        // on into them).
+        for bytes in [GRID_NOTES_2000, GRID_NOTES_1500] {
+            let mut document = open_document(bytes).unwrap();
+            let index = document.inner.core.document().sections[0].paragraphs.iter()
+                .position(|para| para.text.starts_with("가팔"))
+                .unwrap();
+            document.inner.core.insert_text_native(0, index, 0, &"가".repeat(400)).unwrap();
+            document.inner.core.relayout_for_compatible_document();
+            let notes = baselines_of(&document, 0, &["주 보통"]);
+            assert_eq!(notes.len(), 1, "{notes:?}");
+            let body = baselines_of(&document, 0, &["가가가"]);
+            assert!(!body.is_empty() || !baselines_of(&document, 1, &["가가가"]).is_empty());
+            assert!(body.iter().all(|line| *line < notes[0] - 1500), "body {body:?} against the notes at {notes:?}");
+        }
+    }
+
     #[test]
     fn a_paragraph_joining_or_leaving_the_grid_moves_the_next_one_at_once() {
         // Paragraph 7 of the spacing fixture is off the grid, 8 on it (500 before); 4 on it (200
@@ -1704,3 +1867,4 @@ mod layout_tests {
         }
     }
 }
+

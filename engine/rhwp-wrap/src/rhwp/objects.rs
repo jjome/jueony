@@ -975,26 +975,28 @@ pub(super) fn preview_text_box(
         && [component.render_tx, component.render_ty, component.render_b, component.render_c] == [0.0; 4];
     let restorable_selection = plain_rectangle
         && matches!(text_box.paragraphs.as_slice(), [paragraph] if plain_text_box_paragraph(paragraph) || commented_text_box_paragraph(paragraph));
+    // Paragraphs holding 숨은 설명 count as plain ones here too: the comments take no room and
+    // the last paragraph takes typing beside them (Hangul 2024 types in a text box of several
+    // paragraphs holding comments as in one of one, 12-18).
+    let typeable = |paragraph: &Paragraph| plain_text_box_paragraph(paragraph) || commented_text_box_paragraph(paragraph);
+    let readable = |paragraph: &Paragraph| (text_box_paragraph_has_plain_content(paragraph)
+        || super::story_hidden_comment::comments_only(paragraph)) && character_shapes(paragraph).is_some();
     let restorable_second_paragraph = plain_rectangle
         && matches!(text_box.paragraphs.as_slice(), [first, last]
-            if !first.text.is_empty()
-                && plain_text_box_paragraph(first) && plain_text_box_paragraph(last));
+            if !first.text.is_empty() && typeable(first) && typeable(last));
     // The three-paragraph view reads logical text without editing the middle paragraph's styles.
     let restorable_middle_paragraph = plain_rectangle
         && matches!(text_box.paragraphs.as_slice(), [first, middle, last]
             if !first.text.is_empty() && !last.text.is_empty()
-                && plain_text_box_paragraph(first) && plain_text_box_paragraph(last)
-                && text_box_paragraph_has_plain_content(middle) && character_shapes(middle).is_some());
+                && typeable(first) && typeable(last) && readable(middle));
     let paragraphs = text_box.paragraphs.as_slice();
     // Four to sixteen paragraphs follow the three-paragraph rule: the first and the last,
     // which is the edit target, keep one character shape; paragraphs between them are only read.
     let restorable_plain_paragraph_count = (plain_rectangle
         && (4..=MAX_TEXT_BOX_STORY_PARAGRAPHS).contains(&paragraphs.len())
-        && paragraphs.first().is_some_and(|paragraph| !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph))
-        && paragraphs.last().is_some_and(|paragraph| !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph))
-        && paragraphs[1..paragraphs.len() - 1].iter().all(|paragraph| {
-            text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()
-        })).then_some(paragraphs.len());
+        && paragraphs.first().is_some_and(|paragraph| !paragraph.text.is_empty() && typeable(paragraph))
+        && paragraphs.last().is_some_and(|paragraph| !paragraph.text.is_empty() && typeable(paragraph))
+        && paragraphs[1..paragraphs.len() - 1].iter().all(|paragraph| readable(paragraph))).then_some(paragraphs.len());
     // A captioned rectangle follows the same story rules for one to sixteen paragraphs. The
     // caption is a separate story; only the selection and last-paragraph edit use these flags,
     // so a one-paragraph captioned box keeps the plain F2 and TSF flags unset.

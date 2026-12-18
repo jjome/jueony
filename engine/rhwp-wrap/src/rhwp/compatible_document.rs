@@ -1090,9 +1090,9 @@ mod layout_tests {
         ] {
             let saved = open_document(bytes).unwrap();
             let paragraphs = &saved.inner.core.document().sections[0].paragraphs;
-            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.line_segs.iter().map(|seg| i64::from(seg.vertical_pos))).take(8).collect();
+            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.persisted_line_segs().iter().map(|seg| i64::from(seg.vertical_pos)).collect::<Vec<_>>()).take(8).collect();
             // Without the grid the first line's baseline stands its baseline distance under the body top (9920).
-            let plain = 9920 + i64::from(paragraphs[0].line_segs[0].baseline_distance);
+            let plain = 9920 + i64::from(paragraphs[0].persisted_line_segs()[0].baseline_distance);
             let mut engine = open_document(bytes).unwrap();
             engine.inner.core.relayout_for_compatible_document();
             let (total, lines) = first_baselines(&engine, 8);
@@ -1174,7 +1174,7 @@ mod layout_tests {
         ] {
             let saved = open_document(bytes).unwrap();
             let paragraphs = &saved.inner.core.document().sections[0].paragraphs;
-            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.line_segs.iter().map(|seg| i64::from(seg.vertical_pos))).take(8).collect();
+            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.persisted_line_segs().iter().map(|seg| i64::from(seg.vertical_pos)).collect::<Vec<_>>()).take(8).collect();
             let (_, lines) = first_baselines(&saved, 8);
             for index in 1..8 {
                 assert!(((lines[index] - lines[0]) - (hangul[index] - hangul[0])).abs() <= 1, "line {index}: {lines:?} against {hangul:?}");
@@ -1253,7 +1253,7 @@ mod layout_tests {
             let saved = open_document(bytes).unwrap();
             let pitches = |height: i64| (height + grid - 1) / grid * grid;
             let expected: Vec<i64> = saved.inner.core.document().sections[0].paragraphs.iter().enumerate().map(|(index, para)| {
-                let seg = &para.line_segs[0];
+                let seg = &para.persisted_line_segs()[0];
                 let plain = i64::from(seg.line_height + seg.line_spacing);
                 let room = if off_grid.contains(&index) { 0 } else { (pitches(plain) - plain) / 2 };
                 9920 + i64::from(seg.vertical_pos + seg.baseline_distance) + room
@@ -1866,5 +1866,165 @@ mod layout_tests {
             }
         }
     }
-}
 
+    #[test]
+    fn zzzzt_probe_dump() {
+        let show = |label: &str, d: &Document| {
+            for (i, p) in d.inner.core.document().sections[0].paragraphs.iter().enumerate().take(12) {
+                let kinds: Vec<String> = p.controls.iter().map(|c| format!("{:?}", std::mem::discriminant(c))).collect();
+                let segs: Vec<String> = p.line_segs.iter().map(|s| format!("{}:{}/{}/{}/{}", s.vertical_pos, s.line_height, s.text_height, s.baseline_distance, s.line_spacing)).collect();
+                eprintln!("{label} p{i} ctrls={} folds={} holds={} {}", kinds.len(), p.grid_folds.len(), p.holds_grid_folds(), segs.join(" "));
+            }
+        };
+        let objects = open_document(include_bytes!("../../tests/fixtures/hangul-grid-objects-2000-1200-hangul.hwpx")).unwrap();
+        show("objects", &objects);
+        eprintln!("objects lines {:?}", first_baselines(&objects, 7));
+        let mut relaid = open_document(include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwp")).unwrap();
+        relaid.inner.core.relayout_for_compatible_document();
+        show("relaid", &relaid);
+        let saved = relaid.inner.core.export_hwp_with_adapter().unwrap();
+        let back = open_document(&saved).unwrap();
+        show("relaid->hwp read", &back);
+        let doc = open_document(include_bytes!("../../tests/fixtures/hangul-grid-footnote-split-inside-2000-hangul.hwpx")).unwrap();
+        for page in 0..doc.inner.core.page_count() as u32 {
+            let tree = doc.inner.core.build_page_render_tree(page).unwrap();
+            for node in tree.root.children.iter() {
+                eprintln!("page {page} node {:?} y={} h={}", std::mem::discriminant(&node.node_type), node.bbox.y * 75.0, node.bbox.height * 75.0);
+            }
+            eprintln!("page {page} second note {:?} notes {}", baselines_of(&doc, page, &["둘째"]), baselines_of(&doc, page, &["주주"]).len());
+            let layout = doc.layout(crate::PageRange(page..page + 1)).unwrap();
+            let texts: Vec<String> = layout.pages[0].text.iter().map(|run| run.text.chars().take(6).collect()).collect();
+            eprintln!("page {page} runs {:?}", texts.iter().filter(|t| !t.starts_with("주주") && !t.starts_with("머리")).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn zzzzt_probe_grid_records() {
+        let Some(dir) = std::env::var_os("ZZZZT_DUMP") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        for (src, bytes) in [
+            ("h2000", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwp")[..]),
+            ("x2000", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx")[..]),
+            ("h1500", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwp")[..]),
+        ] {
+            for mode in ["relayout", "edit"] {
+                let mut e = open_document(bytes).unwrap();
+                if mode == "relayout" { e.inner.core.relayout_for_compatible_document(); } else { e.inner.core.insert_text_native(0, 1, 0, "가나").unwrap(); }
+                let (_, lines) = first_baselines(&e, 11);
+                eprintln!("{src} {mode} {lines:?}");
+                std::fs::write(dir.join(format!("{src}-{mode}.hwp")), e.inner.core.export_hwp_with_adapter().unwrap()).unwrap();
+                std::fs::write(dir.join(format!("{src}-{mode}.hwpx")), e.inner.core.export_hwpx_native().unwrap()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_footnote_cut_inside_a_paragraph_stands_on_the_grid_on_the_next_page() {
+        // 12-19 -zzzzt: the long footnote of the split fixture as nine paragraphs of five lines
+        // (the second, fifth and eighth with 500 before and 350 after) on 2000, saved by Hangul
+        // 2024 (page images at 150 dpi). The first page holds four paragraphs and the first line
+        // of the fifth; the next page goes on with the other four lines of the fifth at 0, 2000,
+        // 4000, 6000, then 10000 (350 after), 20000, 32000 (500 before) and 44000 for the next
+        // paragraphs.
+        let document = open_document(include_bytes!("../../tests/fixtures/hangul-grid-footnote-split-inside-2000-hangul.hwpx")).unwrap();
+        let notes = |page: u32| baselines_of(&document, page, &["주주"]);
+        let first = notes(0);
+        assert_eq!(first.len(), 21, "{first:?}");
+        let second = notes(1);
+        let mut tops: Vec<i64> = vec![0, 2000, 4000, 6000];
+        for start in [10000, 20000, 32000, 44000] {
+            tops.extend((0..5).map(|line| start + line * 2000));
+        }
+        assert_eq!(second.len(), tops.len(), "{second:?}");
+        for (ours, hangul) in second.iter().zip(&tops) {
+            assert!(((ours - second[0]) - hangul).abs() <= 2, "second page: {second:?} against {tops:?}");
+        }
+        // The notes stand at the bottom of the body (Hangul's separator 21072..21168 from the
+        // page top, 850 under the area's top), and the one-line second footnote of the same line,
+        // which no longer fits under them (the area was squeezed up to the body top before), goes
+        // on to the page after.
+        let tree = document.inner.core.build_page_render_tree(1).unwrap();
+        let area = tree.root.children.iter()
+            .find(|node| matches!(node.node_type, ::rhwp::renderer::render_tree::RenderNodeType::FootnoteArea))
+            .map(|node| node.bbox.y * 7200.0 / 96.0)
+            .unwrap();
+        assert!((area - 20270.0).abs() <= 60.0, "note area at {area}");
+        assert!(baselines_of(&document, 1, &["둘째"]).is_empty());
+        assert!((2..document.inner.core.page_count() as u32).any(|page| baselines_of(&document, page, &["둘째"]).len() == 1));
+    }
+
+    /// The records of every body paragraph as a file keeps them (vertical position, height,
+    /// text height, baseline, spacing per line).
+    fn persisted(document: &Document) -> Vec<Vec<(i32, i32, i32, i32, i32)>> {
+        document.inner.core.document().sections[0].paragraphs.iter()
+            .map(|para| para.persisted_line_segs().iter().map(|seg| (seg.vertical_pos, seg.line_height, seg.text_height, seg.baseline_distance, seg.line_spacing)).collect())
+            .collect()
+    }
+
+    #[test]
+    fn grid_lines_go_to_files_as_hangul_saves_them_and_come_back_in_place() {
+        // 12-19 -zzzzt: Hangul 2024 keeps the plain line in the records of a 줄 격자 document
+        // (1000 + 600, baseline 850) and only its top on the grid (the spacing fixtures saved by
+        // Hangul as HWPX and as HWP). Jueony folds the grid's share into the lines it lays out
+        // and into the lines it reads, and writes the plain lines back: a file read and saved
+        // again keeps Hangul's records, lines laid out again or edited go out in Hangul's form,
+        // and every line read back stands where it stood.
+        let mut problems = Vec::new();
+        for (source, bytes, grid) in [
+            ("2000 hwp", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwp")[..], 2000),
+            ("2000 hwpx", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx")[..], 2000),
+            ("1500 hwp", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwp")[..], 1500),
+            ("1500 hwpx", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwpx")[..], 1500),
+        ] {
+            let read = open_document(bytes).unwrap();
+            let hangul = persisted(&read);
+            let (_, read_lines) = first_baselines(&read, 11);
+            // Hangul's records: plain lines.
+            assert!(hangul[1..].iter().flatten().all(|line| line.1 == 1000 && line.3 == 850), "{source}: {hangul:?}");
+            for mode in ["read", "edit", "relayout"] {
+                let mut document = open_document(bytes).unwrap();
+                match mode {
+                    "edit" => {
+                        document.inner.core.insert_text_native(0, 1, 0, "가나").unwrap();
+                    }
+                    "relayout" => document.inner.core.relayout_for_compatible_document(),
+                    _ => {}
+                }
+                let (_, before) = first_baselines(&document, 11);
+                if mode != "relayout" && before != read_lines {
+                    problems.push(format!("{source} {mode}: lines {before:?} against {read_lines:?} as read"));
+                }
+                let records = persisted(&document);
+                // The plain lines go out with their tops on the grid (paragraphs 3, 6 and 7 are
+                // off it), as Hangul's own records.
+                for (index, lines) in records.iter().enumerate().skip(1) {
+                    for line in lines {
+                        if line.1 != 1000 || line.3 != 850 || line.4 != 600 {
+                            problems.push(format!("{source} {mode}: paragraph {index} line {line:?}"));
+                        }
+                    }
+                    if mode != "relayout" && lines.iter().map(|line| line.0).collect::<Vec<_>>() != hangul[index].iter().map(|line| line.0).collect::<Vec<_>>() {
+                        problems.push(format!("{source} {mode}: paragraph {index} at {lines:?}, Hangul {:?}", hangul[index]));
+                    }
+                    if mode == "relayout" && ![3, 6, 7].contains(&index) && lines.iter().any(|line| (line.0 - records[1][0].0) % grid != 0) {
+                        problems.push(format!("{source} {mode}: paragraph {index} off the grid {lines:?}"));
+                    }
+                }
+                for (format, saved) in [
+                    ("hwp", document.inner.core.export_hwp_with_adapter().unwrap()),
+                    ("hwpx", document.inner.core.export_hwpx_native().unwrap()),
+                ] {
+                    let reopened = open_document(&saved).unwrap();
+                    let (_, lines) = first_baselines(&reopened, 11);
+                    if lines.len() < 11 || (1..11).any(|index| ((lines[index] - lines[1]) - (before[index] - before[1])).abs() > 1) {
+                        problems.push(format!("{source} {mode} → {format}: lines {lines:?} against {before:?}"));
+                    }
+                    if mode == "read" && persisted(&reopened)[1..] != hangul[1..] {
+                        problems.push(format!("{source} {mode} → {format}: records {:?} against {hangul:?}", persisted(&reopened)));
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+}

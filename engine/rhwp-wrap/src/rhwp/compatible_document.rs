@@ -1512,12 +1512,13 @@ mod layout_tests {
         // before 2000. Laid out again, the lines stand where Hangul saved them: a line running
         // into its own paragraph's object goes right below it (in MS Word after the spacing
         // before), and the next paragraph under an object takes its spacing into the object.
-        // Not followed yet: an empty paragraph holding only the object (pages 1 and 6) keeps no
-        // line of its own under or above the object.
+        // 12-19: an empty paragraph holding only the object (pages 1 and 6) keeps its line under
+        // the object, or above an object placed 3000 lower, where the next paragraph starts at
+        // the object's bottom (after its spacing in the MS Word set).
         let cases: [(&[u8], &[(u32, usize, i64)]); 3] = [
-            (OVERLAP_HANGUL, &[(2, 6, 11600), (2, 7, 13200), (3, 9, 11600), (3, 10, 15200), (7, 25, 11600), (7, 26, 17200)]),
-            (OVERLAP_WORD, &[(2, 6, 14708), (2, 7, 17416), (3, 9, 12708), (3, 10, 17416), (7, 25, 12708), (7, 26, 19416)]),
-            (OVERLAP_WORD_NO_PREV_SPACING, &[(2, 6, 12708), (2, 7, 15416), (3, 9, 12708), (3, 10, 17416), (7, 25, 12708), (7, 26, 19416)]),
+            (OVERLAP_HANGUL, &[(1, 3, 15200), (6, 22, 14600), (2, 6, 11600), (2, 7, 13200), (3, 9, 11600), (3, 10, 15200), (7, 25, 11600), (7, 26, 17200)]),
+            (OVERLAP_WORD, &[(1, 3, 17416), (6, 22, 17708), (2, 6, 14708), (2, 7, 17416), (3, 9, 12708), (3, 10, 17416), (7, 25, 12708), (7, 26, 19416)]),
+            (OVERLAP_WORD_NO_PREV_SPACING, &[(1, 3, 17416), (6, 22, 17708), (2, 6, 12708), (2, 7, 15416), (3, 9, 12708), (3, 10, 17416), (7, 25, 12708), (7, 26, 19416)]),
         ];
         for (index, (bytes, expected)) in cases.iter().enumerate() {
             let mut document = open_document(bytes).unwrap();
@@ -1532,6 +1533,193 @@ mod layout_tests {
     const OVERLAP_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-hangul.hwpx");
     const OVERLAP_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-word.hwpx");
     const OVERLAP_WORD_NO_PREV_SPACING: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-word-no-prev-spacing.hwp");
+
+    /// (page, top from the body top in HWPUNIT) of the first drawn line of every body paragraph.
+    fn paragraph_line_tops(document: &Document) -> std::collections::BTreeMap<usize, (u32, i64)> {
+        use ::rhwp::renderer::render_tree::RenderNodeType;
+        let mut tops = std::collections::BTreeMap::new();
+        for page in 0..document.inner.core.page_count() {
+            let tree = document.inner.core.build_page_render_tree(page).unwrap();
+            let mut stack = vec![&tree.root];
+            while let Some(node) = stack.pop() {
+                match &node.node_type {
+                    RenderNodeType::TextLine(line) => {
+                        if let Some(para) = line.para_index {
+                            let top = (page, (node.bbox.y * 75.0).round() as i64 - 9920);
+                            let entry = tops.entry(para).or_insert(top);
+                            *entry = (*entry).min(top);
+                        }
+                    }
+                    RenderNodeType::Table(_) => continue,
+                    _ => {}
+                }
+                stack.extend(node.children.iter());
+            }
+        }
+        tops
+    }
+
+    /// Where Hangul 2024 put the first line of each paragraph of a file it saved, as (page within
+    /// its case, line position): every case starts on a new page, and a line position smaller than
+    /// the one before starts the next page.
+    fn hangul_case_lines(document: &Document) -> Vec<(usize, u32, i64)> {
+        let paragraphs = &document.inner.core.document().sections[0].paragraphs;
+        let (mut case, mut page, mut before) = (0, 0, i64::MAX);
+        paragraphs.iter().map(|para| {
+            let vpos = i64::from(para.line_segs[0].vertical_pos);
+            if para.column_type == ::rhwp::model::paragraph::ColumnBreakType::Page {
+                (case, page) = (case + 1, 0);
+            } else if vpos < before {
+                page += 1;
+            }
+            before = vpos;
+            (case, page, vpos)
+        }).collect()
+    }
+
+    /// Where each paragraph holding text in `document` stands against where Hangul saved it in
+    /// `saved` (page within its case, and the line position on the case's first page); cases in
+    /// `skip` are left out. Returns the differences.
+    fn text_lines_against_saved(saved: &Document, document: &Document, skip: &[usize]) -> Vec<String> {
+        let hangul = hangul_case_lines(saved);
+        let tops = paragraph_line_tops(document);
+        let paragraphs = &saved.inner.core.document().sections[0].paragraphs;
+        let mut case_start = std::collections::BTreeMap::new();
+        for (index, &(case, _, _)) in hangul.iter().enumerate() {
+            if let Some(&(page, _)) = tops.get(&index) {
+                case_start.entry(case).or_insert(page);
+            }
+        }
+        let mut errors = Vec::new();
+        let mut checked = 0;
+        for (index, &(case, page, vpos)) in hangul.iter().enumerate() {
+            if case == 0 || skip.contains(&case) || !paragraphs[index].text.chars().any(|c| c > '\u{1f}' && c != '\u{fffc}') {
+                continue;
+            }
+            checked += 1;
+            let Some(&(drawn_page, top)) = tops.get(&index) else {
+                errors.push(format!("paragraph {index} (case {case}) not drawn"));
+                continue;
+            };
+            let drawn_page = drawn_page - case_start[&case];
+            if drawn_page != page || (page == 0 && (top - vpos).abs() > 2) {
+                errors.push(format!("paragraph {index} (case {case}): page {drawn_page} at {top} against page {page} at {vpos}"));
+            }
+        }
+        if checked < 10 {
+            errors.push(format!("only {checked} paragraphs"));
+        }
+        errors
+    }
+
+    const EMPTY_OBJECT_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-empty-object-hangul.hwpx");
+    const EMPTY_OBJECT_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-empty-object-word.hwpx");
+    const EMPTY_OBJECT_OVERLAP_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-empty-object-overlap-hangul.hwpx");
+    const EMPTY_OBJECT_OVERLAP_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-empty-object-overlap-word.hwpx");
+    const OBJECT_PAGE_END_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-object-page-end-hangul.hwpx");
+    const OBJECT_PAGE_END_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-object-page-end-word.hwpx");
+
+    #[test]
+    fn empty_paragraphs_holding_only_objects_keep_their_lines_as_in_hangul() {
+        // 12-19: Hangul 2024 saved documents of cases (each on its own page) of a line, an empty
+        // paragraph holding only a 자리 차지 or 어울림 rectangle (10000 high), picture or table
+        // (8504), placed 0, 500, -500 or 3000 below it, with 겹침 허용 on or off, then a paragraph
+        // with spacing before 2000, as a 한글 문서 and an MS 워드 호환 문서. A 한글 문서 puts the
+        // empty line below an object that may be overlapped (the next paragraph 1600 + 2000 under
+        // it) and takes it into the band of one that may not (the next paragraph at the object's
+        // bottom, its spacing taken up); above an object placed lower the next paragraph also
+        // starts at the object's bottom. An MS 워드 호환 문서 always puts the line below the object.
+        // Laid out again, the text stands where Hangul saved it. Not followed yet: tables, and
+        // objects raised above the paragraph in an MS 워드 호환 문서.
+        for (name, bytes, skip) in [
+            ("hangul", EMPTY_OBJECT_HANGUL, &[9, 10, 11, 12][..]),
+            ("word", EMPTY_OBJECT_WORD, &[9, 10, 11, 12][..]),
+            ("overlap hangul", EMPTY_OBJECT_OVERLAP_HANGUL, &[3, 6][..]),
+            ("overlap word", EMPTY_OBJECT_OVERLAP_WORD, &[3, 6, 7, 8][..]),
+        ] {
+            let saved = open_document(bytes).unwrap();
+            let mut relaid = open_document(bytes).unwrap();
+            relaid.inner.core.relayout_for_compatible_document();
+            let errors = text_lines_against_saved(&saved, &relaid, skip);
+            assert!(errors.is_empty(), "{name}: {errors:#?}");
+        }
+    }
+
+    #[test]
+    fn empty_lines_taken_into_an_object_have_no_width_as_in_hangul() {
+        // The same documents laid out again: the empty paragraphs of a 한글 문서 holding a picture or
+        // rectangle 자리 차지 that may not be overlapped and stands in the way of the line get a line
+        // of no width, as Hangul saves them; the others keep the column's width.
+        for (bytes, empty) in [
+            (EMPTY_OBJECT_HANGUL, &[(2, true), (6, true), (18, false), (22, true)][..]),
+            (EMPTY_OBJECT_OVERLAP_HANGUL, &[(2, false), (6, true), (14, true), (18, false), (26, true), (30, false)][..]),
+            (EMPTY_OBJECT_WORD, &[(2, true), (6, true), (18, true), (22, true)][..]),
+        ] {
+            let saved = open_document(bytes).unwrap();
+            let mut relaid = open_document(bytes).unwrap();
+            relaid.inner.core.relayout_for_compatible_document();
+            for &(index, wide) in empty {
+                let hangul = saved.inner.core.document().sections[0].paragraphs[index].line_segs[0].segment_width;
+                let ours = relaid.inner.core.document().sections[0].paragraphs[index].line_segs[0].segment_width;
+                assert_eq!((hangul > 0, ours > 0), (wide, wide), "paragraph {index}: {ours} against {hangul}");
+            }
+        }
+    }
+
+    #[test]
+    fn typing_before_an_empty_object_paragraph_saves_its_lines_as_hangul() {
+        // The same documents: typing into the line before each empty paragraph joins the
+        // paragraphs after it to the flow again; their saved line positions are Hangul's (the
+        // empty line under the object, kept above it or taken into its band, and the next
+        // paragraph after it or at the object's bottom).
+        for (bytes, skip) in [
+            (EMPTY_OBJECT_HANGUL, &[9, 10, 11, 12][..]),
+            (EMPTY_OBJECT_WORD, &[9, 10, 11, 12][..]),
+            (EMPTY_OBJECT_OVERLAP_HANGUL, &[3, 6][..]),
+            (EMPTY_OBJECT_OVERLAP_WORD, &[3, 6, 7, 8][..]),
+        ] {
+            let saved = open_document(bytes).unwrap();
+            let hangul = hangul_case_lines(&saved);
+            let mut typed = open_document(bytes).unwrap();
+            let count = hangul.len();
+            for index in 1..count - 1 {
+                if typed.inner.core.document().sections[0].paragraphs[index + 1].controls.is_empty() || skip.contains(&hangul[index].0) {
+                    continue;
+                }
+                typed.inner.core.insert_text_native(0, index, 0, "가").unwrap();
+            }
+            let paragraphs = &typed.inner.core.document().sections[0].paragraphs;
+            for (index, &(case, _, vpos)) in hangul.iter().enumerate() {
+                if case == 0 || skip.contains(&case) {
+                    continue;
+                }
+                assert_eq!(i64::from(paragraphs[index].line_segs[0].vertical_pos), vpos, "paragraph {index} (case {case})");
+            }
+        }
+    }
+
+    #[test]
+    fn paragraphs_pushed_below_their_objects_break_pages_as_in_hangul() {
+        // 12-19: Hangul 2024 saved cases of 31..35 (한글 문서) or 17..20 (MS 워드 호환 문서) lines,
+        // then a paragraph with spacing before 2000 and text holding a 10000 자리 차지 rectangle
+        // that pushes its line (A), an empty paragraph holding it (E) or an empty paragraph holding
+        // an 8504 picture that may not be overlapped (Q), then a paragraph with spacing before 2000
+        // and one more line. Laid out again, every line stands on Hangul's page, at Hangul's place
+        // on the case's first page. Not followed yet: an object that does not fit at the page end
+        // goes to the next page alone in Hangul (the line stays; A35, E35, and A20/E20 of the MS
+        // Word set where the paragraph goes along), and the 4 px safety of the flow moves the
+        // last lines of Q34 and Q35, 64504 + 1000 of a 65762 body, to the next page.
+        for (name, bytes, skip) in [
+            ("hangul", OBJECT_PAGE_END_HANGUL, &[5, 10, 14, 15][..]),
+            ("word", OBJECT_PAGE_END_WORD, &[4, 8][..]),
+        ] {
+            let saved = open_document(bytes).unwrap();
+            let mut relaid = open_document(bytes).unwrap();
+            relaid.inner.core.relayout_for_compatible_document();
+            let errors = text_lines_against_saved(&saved, &relaid, skip);
+            assert!(errors.is_empty(), "{name}: {errors:#?}");
+        }
+    }
 
     #[test]
     fn typing_in_a_paragraph_keeps_its_lines_below_its_own_object() {

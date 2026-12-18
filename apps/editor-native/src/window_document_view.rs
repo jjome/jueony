@@ -1366,7 +1366,15 @@ impl WindowState {
             let preview = self.preview.borrow();
             (project(&preview), preview.story_view_owner())
         };
+        // A note of a cell of a table inside a table cell (12-18) opens its box at its mark: the
+        // one in the caret's nested cell first, or the page's when no direct cell note is there.
+        if self.open_page_nested_cell_footnote(hwnd, true) {
+            return;
+        }
         let Some(capture) = capture else {
+            if self.open_page_nested_cell_footnote(hwnd, false) {
+                return;
+            }
             return self.set_notice(hwnd, "각주가 모두 온전히 그려진 쪽에서 볼 수 있습니다. 표 셀 각주가 여럿이면 그 셀에 캐럿을 두세요.");
         };
         let (version, page, view) = &capture;

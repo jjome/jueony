@@ -154,16 +154,23 @@ fn fixed_control(control: &Control) -> bool {
 /// beside them, and it holds nothing else the caret could not pass.
 fn marked_only(paragraph: &Paragraph, note: bool) -> bool {
     let skip = usize::from(note && leading_note_number(paragraph));
+    paragraph.controls[skip..].iter().any(|control| mark_of(control).is_some()) && shown_in_box(paragraph, note)
+}
+
+/// [`marked_only`] but for its marks: a paragraph whose controls past a note's number are marks
+/// and other inline 조판 부호, which a box of several lines shows beside one holding a mark (12-19:
+/// a line left with a 쪽 번호 or a 날짜 코드 and no mark after Enter).
+fn shown_in_box(paragraph: &Paragraph, note: bool) -> bool {
+    let skip = usize::from(note && leading_note_number(paragraph));
     let marks = &paragraph.controls[skip..];
     let fixed = marks.iter().any(fixed_control);
-    // A number ending the paragraph after a blank: the core does not tell whether the blank is
-    // the number's own place, so its sides are not mapped.
+    // A 새 번호 ending the paragraph after a blank: HWP gives it a place-holding blank and HWPX
+    // none, so whether the blank is its own is not told. (A 쪽 번호 always has one, below.)
     let length = paragraph.text.chars().count();
     let trailing_number = paragraph.text.ends_with(' ')
-        && paragraph.controls.iter().zip(paragraph.control_text_positions()).skip(skip)
-            .any(|(control, position)| position == length && matches!(control, Control::AutoNumber(_) | Control::NewNumber(_)));
+        && paragraph.controls.iter().zip(story_positions(paragraph)).skip(skip)
+            .any(|(control, position)| position == length && matches!(control, Control::NewNumber(_)));
     !trailing_number
-        && marks.iter().any(|control| mark_of(control).is_some())
         && marks.iter().all(|control| mark_of(control).is_some() || fixed_control(control))
         && if fixed {
             // Fields keep their ranges as the text around them changes.
@@ -174,19 +181,58 @@ fn marked_only(paragraph: &Paragraph, note: bool) -> bool {
         && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t' && ch != '\n')
 }
 
+/// Where the edit box sees each control of `paragraph`: as the core reads them, but a 쪽 번호
+/// ending the paragraph stands at its own place-holding blank (the last letter), as one in the
+/// middle does (engine patch `-zzzzw`'s `slot_positions`). Hangul 2024 saves a 머리말's 쪽 번호
+/// with no letter after it (12-19: HWP 0x12 and its eight units, HWPX `hp:autoNum` alone), and
+/// the core gives every 자동 번호 a blank as its place, so a blank ending the paragraph with a 쪽
+/// 번호 first after it is that one's own.
+fn story_positions(paragraph: &Paragraph) -> Vec<usize> {
+    let mut positions = paragraph.control_text_positions();
+    let length = paragraph.text.chars().count();
+    if length > 0 && paragraph.char_offsets.len() == length && paragraph.text.ends_with(' ') {
+        if let Some(index) = positions.iter().position(|&position| position == length) {
+            if matches!(paragraph.controls[index], Control::AutoNumber(_)) {
+                positions[index] -= 1;
+            }
+        }
+    }
+    positions
+}
+
+/// Whether control `index` is a number whose eight units are the place-holding blank at its
+/// place (`positions` from [`story_positions`]) rather than a slot of the gap there.
+fn owns_placeholder(paragraph: &Paragraph, positions: &[usize], index: usize) -> bool {
+    let Some(&at) = positions.get(index) else { return false };
+    if !matches!(paragraph.controls.get(index), Some(Control::AutoNumber(_) | Control::NewNumber(_)))
+        || paragraph.text.chars().nth(at) != Some(' ')
+    {
+        return false;
+    }
+    match (paragraph.char_offsets.get(at), paragraph.char_offsets.get(at + 1)) {
+        (Some(&here), Some(&next)) => next >= here + 8 && (next - here) % 8 == 0,
+        // The last letter: only a 쪽 번호 moved there by `story_positions` owns it.
+        (Some(_), None) => paragraph.control_text_positions().get(index) == Some(&(at + 1)),
+        _ => false,
+    }
+}
+
 /// One step of a story paragraph as its edit box reads it: a letter (its text scalar; a 쪽 번호's
-/// own place-holding blank is not shown) or a control (its index and what the box shows for it:
-/// a mark, [`crate::CONTROL_MARK`], or nothing for a 각주/미주's number).
+/// own place-holding blank is not shown), a control (its index and what the box shows for it:
+/// a mark, [`crate::CONTROL_MARK`], or nothing for a 각주/미주's number) or the end of a field
+/// (shown as [`crate::CONTROL_MARK`] too, so text goes in on either side of it).
 #[derive(Clone, Copy, PartialEq)]
 enum Token {
     Letter { scalar: usize, ch: char, shown: bool },
     Control { index: usize, shown: Option<char>, movable: bool },
+    End,
 }
 
-/// The steps of `paragraph` in stream order: before each letter the controls standing in front of
-/// it, the controls after the last letter at the end.
+/// The steps of `paragraph` in stream order: before each letter the ends of the fields closing
+/// there and then the controls standing in front of it (an empty field's end right after its
+/// start), and after the last letter the same at the end.
 fn tokens(paragraph: &Paragraph, note: bool) -> Vec<Token> {
-    let positions = paragraph.control_text_positions();
+    let positions = story_positions(paragraph);
     let numbered = note && leading_note_number(paragraph);
     let chars: Vec<char> = paragraph.text.chars().collect();
     let control = |index: usize| {
@@ -200,28 +246,30 @@ fn tokens(paragraph: &Paragraph, note: bool) -> Vec<Token> {
     // A 쪽 번호 (자동 번호) the box shows as a mark keeps a blank in the text as its place: the box
     // does not show it, and nothing is typed into it.
     let placeholder = |scalar: usize| {
-        chars.get(scalar) == Some(&' ')
-            && paragraph.controls.iter().zip(&positions).enumerate().any(|(index, (item, &position))| {
-                position == scalar && matches!(item, Control::AutoNumber(_) | Control::NewNumber(_)) && !(index == 0 && numbered)
-            })
-            && match (paragraph.char_offsets.get(scalar), paragraph.char_offsets.get(scalar + 1)) {
-                (Some(&here), Some(&next)) => next == here + 8,
-                (Some(_), None) => true,
-                _ => false,
-            }
+        (0..paragraph.controls.len()).any(|index| {
+            positions[index] == scalar && !(index == 0 && numbered) && owns_placeholder(paragraph, &positions, index)
+        })
     };
-    let mut out = Vec::with_capacity(chars.len() + positions.len());
+    let ends = |scalar: usize| {
+        paragraph.field_ranges.iter().filter(|range| range.end_char_idx == scalar && range.start_char_idx != scalar).count()
+    };
+    let empty_field = |index: usize| {
+        paragraph.field_ranges.iter().any(|range| range.control_idx == index && range.start_char_idx == range.end_char_idx)
+    };
+    let mut out = Vec::with_capacity(chars.len() + positions.len() + 2 * paragraph.field_ranges.len());
     let mut next = 0;
-    for (scalar, &ch) in chars.iter().enumerate() {
+    for scalar in 0..=chars.len() {
+        out.extend(std::iter::repeat(Token::End).take(ends(scalar)));
         while positions.get(next).is_some_and(|&position| position <= scalar) {
             out.push(control(next));
+            if empty_field(next) {
+                out.push(Token::End);
+            }
             next += 1;
         }
-        out.push(Token::Letter { scalar, ch, shown: !placeholder(scalar) });
-    }
-    while next < positions.len() {
-        out.push(control(next));
-        next += 1;
+        if let Some(&ch) = chars.get(scalar) {
+            out.push(Token::Letter { scalar, ch, shown: !placeholder(scalar) });
+        }
     }
     out
 }
@@ -231,7 +279,38 @@ fn shown_text(tokens: &[Token]) -> String {
         Token::Letter { ch, shown: true, .. } => Some(ch),
         Token::Control { shown, .. } => shown,
         Token::Letter { .. } => None,
+        Token::End => Some(crate::CONTROL_MARK),
     }).collect()
+}
+
+/// Where column `column` (in the shown characters) of a line whose steps are `steps` falls: the
+/// text scalar there, how many controls that are no marks stand before it (a note's number
+/// counted) and how many field ends at that scalar. Hidden steps right at the column go before
+/// it, so the place after a 쪽 번호's mark is past its blank and a note's first place past its
+/// number.
+fn box_place(steps: &[Token], column: usize) -> (usize, usize, usize) {
+    let (mut shown, mut letters, mut controls, mut ends) = (0, 0, 0, 0);
+    for step in steps {
+        let visible = match *step {
+            Token::Letter { shown, .. } => shown,
+            Token::Control { shown, .. } => shown.is_some(),
+            Token::End => true,
+        };
+        if visible && shown == column {
+            break;
+        }
+        match *step {
+            Token::Letter { .. } => {
+                letters += 1;
+                ends = 0;
+            }
+            Token::Control { movable: true, .. } => {}
+            Token::Control { .. } => controls += 1,
+            Token::End => ends += 1,
+        }
+        shown += usize::from(visible);
+    }
+    (letters, controls, ends)
 }
 
 /// A paragraph of a 머리말/꼬리말 or note of several that the edit box shows as it is: no control
@@ -269,23 +348,63 @@ fn story_lines(core: &DocumentCore, target: StoryParagraph) -> Result<Vec<StoryP
 }
 
 /// What the edit box changed in one paragraph: its marked controls taken out (index, control),
-/// the text changes (text scalar, letters taken, text put in, and how many fixed 조판 부호 stand
-/// before it in the box), and the controls put back (control, text scalar, fixed ones before it).
+/// the text changes (text scalar, letters taken, text put in, how many controls that are no
+/// marks stand before it in the box, and how many field ends at that scalar), and the controls put
+/// back (control, text scalar, controls that are no marks before it).
 struct LineEdit {
     target: StoryParagraph,
     address: Address,
     story: Story,
     found: Vec<(usize, Control)>,
-    edits: Vec<(usize, usize, String, usize)>,
+    edits: Vec<(usize, usize, String, usize, usize)>,
     kept: Vec<(Control, usize, usize)>,
     numbered: bool,
+}
+
+/// Where each stretch of a line between two fixed 조판 부호 ([`crate::CONTROL_MARK`]: a control or
+/// a field's end) starts: its first text scalar, the controls that are no marks before it, and the
+/// field ends at that scalar before it.
+fn stretch_starts(steps: &[Token]) -> Vec<(usize, usize, usize)> {
+    let mut starts: Vec<Option<(usize, usize, usize)>> = vec![None];
+    let (mut letters, mut controls, mut ends) = (0, 0, 0);
+    for step in steps {
+        let last = starts.len() - 1;
+        match *step {
+            Token::Letter { shown: false, .. } => {
+                letters += 1;
+                ends = 0;
+            }
+            Token::Letter { .. } => {
+                starts[last].get_or_insert((letters, controls, ends));
+                letters += 1;
+                ends = 0;
+            }
+            Token::Control { shown: None, .. } => controls += 1,
+            Token::Control { movable: true, .. } => {
+                starts[last].get_or_insert((letters, controls, ends));
+            }
+            Token::Control { .. } => {
+                starts[last].get_or_insert((letters, controls, ends));
+                controls += 1;
+                starts.push(None);
+            }
+            Token::End => {
+                starts[last].get_or_insert((letters, controls, ends));
+                ends += 1;
+                starts.push(None);
+            }
+        }
+    }
+    let last = starts.len() - 1;
+    starts[last].get_or_insert((letters, controls, ends));
+    starts.into_iter().map(|start| start.unwrap_or((letters, controls, ends))).collect()
 }
 
 /// How the paragraph `paragraph` (shown as `original`) becomes `edited` in the edit box, or
 /// `None` when nothing changed. Marks cannot be typed or moved, other 조판 부호
 /// ([`crate::CONTROL_MARK`]) cannot be typed or taken out, and a note's text before its number
 /// cannot change. Between each two 조판 부호 the text changes on its own, so text typed on one
-/// side of one stays on that side.
+/// side of one stays on that side: right before a field's end it goes into the field.
 fn line_edit(
     target: StoryParagraph, address: Address, story: Story, paragraph: &Paragraph, note: bool, original: &str, edited: &str,
 ) -> Result<Option<LineEdit>, EditDocumentError> {
@@ -310,44 +429,21 @@ fn line_edit(
         return Err(InvalidRange);
     }
     let numbered = note && leading_note_number(paragraph);
-    let hidden = usize::from(numbered);
     // The marked controls in order: their index and the control itself.
     let found: Vec<(usize, Control)> = paragraph.controls.iter().enumerate()
         .filter(|(_, control)| mark_of(control).is_some())
         .map(|(index, control)| (index, control.clone()))
         .collect();
-    // Where each stretch between two fixed 조판 부호 starts: its first text scalar.
-    let mut bases = vec![None];
-    let mut letters = 0;
-    for step in &steps {
-        let last = bases.len() - 1;
-        match *step {
-            Token::Letter { shown: false, .. } => letters += 1,
-            Token::Letter { .. } => {
-                bases[last].get_or_insert(letters);
-                letters += 1;
-            }
-            Token::Control { shown: None, .. } => {}
-            Token::Control { movable: true, .. } => {
-                bases[last].get_or_insert(letters);
-            }
-            Token::Control { .. } => {
-                bases[last].get_or_insert(letters);
-                bases.push(None);
-            }
-        }
-    }
-    let last = bases.len() - 1;
-    bases[last].get_or_insert(letters);
-    let bases: Vec<usize> = bases.into_iter().map(|base| base.unwrap_or(letters)).collect();
-    let mut edits: Vec<(usize, usize, String, usize)> = Vec::new();
+    let starts = stretch_starts(&steps);
+    let mut edits: Vec<(usize, usize, String, usize, usize)> = Vec::new();
     let mut kept: Vec<(Control, usize, usize)> = Vec::new();
     let mut found_at = 0;
     // How far the letters of a later stretch moved.
     let mut moved: isize = 0;
     for (stretch, (was, now)) in old.split(fixed).zip(new.split(fixed)).enumerate() {
-        let base = *bases.get(stretch).ok_or(InvalidRange)?;
-        let before = hidden + stretch;
+        let (base, before, ends) = *starts.get(stretch).ok_or(InvalidRange)?;
+        // Field ends at the scalar count only at the stretch's own start.
+        let ends_at = |scalar: usize| if scalar == base { ends } else { 0 };
         let in_stretch = marks(was).len();
         let controls = &found[found_at..found_at + in_stretch];
         found_at += in_stretch;
@@ -366,10 +462,12 @@ fn line_edit(
                     .then(|| piece.windows(part.len()).position(|window| window == part))
                     .flatten();
                 if let Some(at_piece) = inside {
-                    edits.push((base + at, 0, piece[..at_piece].iter().collect(), before));
-                    edits.push((base + at + part.len(), 0, piece[at_piece + part.len()..].iter().collect(), before));
+                    let (front, back) = (base + at, base + at + part.len());
+                    edits.push((front, 0, piece[..at_piece].iter().collect(), before, ends_at(front)));
+                    edits.push((back, 0, piece[at_piece + part.len()..].iter().collect(), before, ends_at(back)));
                 } else if prefix < part.len() || prefix < piece.len() {
-                    edits.push((base + at + prefix, part.len() - prefix - suffix, piece[prefix..piece.len() - suffix].iter().collect(), before));
+                    let start = base + at + prefix;
+                    edits.push((start, part.len() - prefix - suffix, piece[prefix..piece.len() - suffix].iter().collect(), before, ends_at(start)));
                 }
                 at += part.len();
             }
@@ -390,7 +488,8 @@ fn line_edit(
                     index += 1;
                 }
             }
-            edits.push((base + plain(&was[..prefix]), plain(&was[prefix..was.len() - suffix]), inserted, before));
+            let start = base + plain(&was[..prefix]);
+            edits.push((start, plain(&was[prefix..was.len() - suffix]), inserted, before, ends_at(start)));
         }
         // Where each kept one stands in the edited text: the letters before its mark.
         let places: Vec<usize> = now.iter().enumerate().filter(|&(_, ch)| is_mark(ch)).map(|(at, _)| plain(&now[..at])).collect();
@@ -410,13 +509,42 @@ fn line_edit(
 }
 
 /// How many of the controls that are not marks ([`mark_of`]) and come before the `fixed`-th of
-/// them stand at text scalar `scalar` of `paragraph`.
+/// them stand in the gap at text scalar `scalar` of `paragraph` (a number's own blank is its
+/// place, not a slot of the gap).
 fn fixed_before_at(paragraph: &Paragraph, scalar: usize, fixed: usize) -> usize {
-    paragraph.controls.iter().zip(paragraph.control_text_positions())
-        .filter(|(control, _)| mark_of(control).is_none())
+    let positions = story_positions(paragraph);
+    paragraph.controls.iter().zip(&positions).enumerate()
+        .filter(|(_, (control, _))| mark_of(control).is_none())
         .take(fixed)
-        .filter(|&(_, position)| position == scalar)
+        .filter(|&(index, (_, &position))| position == scalar && !owns_placeholder(paragraph, &positions, index))
         .count()
+}
+
+/// Puts the marked control `control` (a 숨은 설명 or 글자 겹치기) back at text scalar `place` of the
+/// story paragraph `target`, after the first `fixed` controls that are no marks in the box and
+/// after the marks already put back there.
+fn put_mark_back(core: &mut DocumentCore, target: StoryParagraph, control: Control, place: usize, fixed: usize) -> Result<(), EditDocumentError> {
+    let (Address { section, parent, control: owner, cell, paragraph: row }, _, _) = resolve(core, target).map_err(failed)?;
+    let index = match control {
+        Control::HiddenComment(comment) => core.insert_hidden_comment_in_story_native(section, parent, owner, cell, row, place, *comment),
+        Control::CharOverlap(overlap) => core.insert_char_overlap_in_story_native(section, parent, owner, cell, row, place, overlap),
+        _ => return Err(EditDocumentError::EditFailed),
+    }.map_err(failed)?;
+    // In front of the 조판 부호 the box shows after it (the core puts it after all of them).
+    let (_, _, paragraph) = resolve(core, target).map_err(failed)?;
+    let positions = story_positions(paragraph);
+    let gap: Vec<usize> = (0..positions.len())
+        .filter(|&at| positions[at] == place && !owns_placeholder(paragraph, &positions, at))
+        .collect();
+    let rank = |at: usize| paragraph.controls[..at].iter().filter(|control| mark_of(control).is_none()).count();
+    let want = gap.iter()
+        .filter(|&&at| at != index && (mark_of(&paragraph.controls[at]).is_some() || rank(at) < fixed))
+        .count();
+    let to = *gap.get(want).ok_or(EditDocumentError::EditFailed)?;
+    if to != index {
+        core.move_story_control_in_gap_native(section, parent, owner, cell, row, index, to).map_err(failed)?;
+    }
+    Ok(())
 }
 
 /// Carries out one [`LineEdit`] on the core.
@@ -430,7 +558,7 @@ fn apply_line_edit(core: &mut DocumentCore, line: LineEdit) -> Result<(), EditDo
         }.map_err(failed)?;
     }
     // From the last change back, so the earlier places still hold.
-    for (start, removed, inserted, fixed) in line.edits.iter().rev() {
+    for (start, removed, inserted, fixed, ends) in line.edits.iter().rev() {
         edit_story_text(core, &line.story, line.address, *start, *removed, "")?;
         if inserted.is_empty() {
             continue;
@@ -443,27 +571,11 @@ fn apply_line_edit(core: &mut DocumentCore, line: LineEdit) -> Result<(), EditDo
             edit_story_text(core, &line.story, line.address, *start, 0, inserted)?;
         } else {
             let before = fixed_before_at(&paragraph, *start, *fixed);
-            core.insert_text_in_story_slot_native(section, parent, owner, cell, row, *start, before, inserted).map_err(failed)?;
+            core.insert_text_in_story_gap_native(section, parent, owner, cell, row, *start, *ends, before, inserted).map_err(failed)?;
         }
     }
     for (control, place, fixed) in line.kept {
-        let index = match control {
-            Control::HiddenComment(comment) => core.insert_hidden_comment_in_story_native(section, parent, owner, cell, row, place, *comment),
-            Control::CharOverlap(overlap) => core.insert_char_overlap_in_story_native(section, parent, owner, cell, row, place, overlap),
-            _ => return Err(EditDocumentError::EditFailed),
-        }.map_err(failed)?;
-        // In front of the 조판 부호 the box shows after it (the core puts it after all of them).
-        let paragraph = read(core)?;
-        let positions = paragraph.control_text_positions();
-        let gap: Vec<usize> = (0..positions.len()).filter(|&at| positions[at] == place).collect();
-        let rank = |at: usize| paragraph.controls[..at].iter().filter(|control| mark_of(control).is_none()).count();
-        let want = gap.iter()
-            .filter(|&&at| at != index && (mark_of(&paragraph.controls[at]).is_some() || rank(at) < fixed))
-            .count();
-        let to = *gap.get(want).ok_or(EditDocumentError::EditFailed)?;
-        if to != index {
-            core.move_story_control_in_gap_native(section, parent, owner, cell, row, index, to).map_err(failed)?;
-        }
+        put_mark_back(core, line.target, control, place, fixed)?;
     }
     Ok(())
 }
@@ -634,7 +746,7 @@ fn story_marked_text(core: &DocumentCore, target: StoryParagraph) -> Result<Stri
         }
         if marked_only(paragraph, note) {
             any = true;
-        } else if lines.len() == 1 || !plain_line(paragraph, note) {
+        } else if lines.len() == 1 || !(plain_line(paragraph, note) || shown_in_box(paragraph, note)) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         marked.push(marked_text(paragraph, note));
@@ -654,33 +766,38 @@ fn cut(core: &mut DocumentCore, story: StoryParagraph, start: usize, count: usiz
     edit_story_text(core, &kind, address, start, count, "")
 }
 
-/// Puts `text` in at letter `at` of the story paragraph `story`.
-fn cut_in(core: &mut DocumentCore, story: StoryParagraph, at: usize, text: &str) -> Result<(), EditDocumentError> {
+/// Puts `text` in at letter `at` of the story paragraph `story`, behind the first `ends` field
+/// ends and `before` controls of the gap there (engine patch `-zzzzw`).
+fn put_in(core: &mut DocumentCore, story: StoryParagraph, at: usize, ends: usize, before: usize, text: &str) -> Result<(), EditDocumentError> {
     if text.is_empty() {
         return Ok(());
     }
-    let (address, kind, _) = resolve(core, story).map_err(failed)?;
-    edit_story_text(core, &kind, address, at, 0, text)
+    let (address, kind, paragraph) = resolve(core, story).map_err(failed)?;
+    if paragraph.controls.is_empty() && paragraph.field_ranges.is_empty() {
+        return edit_story_text(core, &kind, address, at, 0, text);
+    }
+    let Address { section, parent, control, cell, paragraph: row } = address;
+    core.insert_text_in_story_gap_native(section, parent, control, cell, row, at, ends, before, text).map(drop).map_err(failed)
 }
 
-/// Splits the 머리말/꼬리말 or note paragraph `story` at letter `at` (Enter).
-fn split(core: &mut DocumentCore, story: StoryParagraph, at: usize) -> Result<(), EditDocumentError> {
+/// Splits the 머리말/꼬리말 or note paragraph `story` at letter `at` (Enter): the first `ends`
+/// field ends and `before` controls of the gap there stay in the first paragraph (engine patch
+/// `-zzzzw`; the core's split keeps most 조판 부호 in the first whatever their place).
+fn split(core: &mut DocumentCore, story: StoryParagraph, at: usize, ends: usize, before: usize) -> Result<(), EditDocumentError> {
     let (Address { section, parent, control, paragraph: row, .. }, kind, _) = resolve(core, story).map_err(failed)?;
-    match kind {
-        Story::HeaderFooter(header, marker) => core.split_paragraph_in_header_footer_native(section, header, marker, row, at, None),
-        Story::Note => core.split_paragraph_in_footnote_native(section, parent, control, row, at, None),
-        Story::Cell => return Err(EditDocumentError::UnsupportedContent),
-    }.map(drop).map_err(failed)
+    if let Story::Cell = kind {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    core.split_story_paragraph_at_gap_native(section, parent, control, row, at, ends, before).map_err(failed)
 }
 
 /// Joins the 머리말/꼬리말 or note paragraph `story` onto the one before it.
 fn join_next(core: &mut DocumentCore, story: StoryParagraph) -> Result<(), EditDocumentError> {
     let (Address { section, parent, control, paragraph: row, .. }, kind, _) = resolve(core, story).map_err(failed)?;
-    match kind {
-        Story::HeaderFooter(header, marker) => core.merge_paragraph_in_header_footer_native(section, header, marker, row),
-        Story::Note => core.merge_paragraph_in_footnote_native(section, parent, control, row),
-        Story::Cell => return Err(EditDocumentError::UnsupportedContent),
-    }.map(drop).map_err(failed)
+    if let Story::Cell = kind {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    core.merge_story_paragraph_at_gap_native(section, parent, control, row).map(drop).map_err(failed)
 }
 
 impl EngineDocument {
@@ -836,28 +953,31 @@ impl EngineDocument {
     }
 
     /// [`Self::replace_story_overlap_text`] when the box gives back another number of lines: the
-    /// marks stay as they are, and between each two the changed stretch's line breaks taken out
-    /// join paragraphs and its line breaks typed split one (Hangul 2024, 12-18: Enter right after
-    /// a 머리말's 숨은 설명 splits the paragraph there and the comment stays at the end of the
-    /// first). The marks keep their order and the letters around them, as one edit.
+    /// marks and other 조판 부호 stay as they are, and between each two the changed stretch's line
+    /// breaks taken out join paragraphs and its line breaks typed split one (Hangul 2024, 12-18:
+    /// Enter right after a 머리말's 숨은 설명 splits the paragraph there and the comment stays at
+    /// the end of the first). A 조판 부호 ([`crate::CONTROL_MARK`]: a 쪽 번호, 날짜 코드 or 누름틀,
+    /// or a field's end) stays on the side of the break the box shows it on (12-19); a break
+    /// inside a field is refused. The marks keep their order and the letters around them, as one
+    /// edit.
     fn replace_story_line_count(
         &mut self, target: StoryParagraph, lines: &[StoryParagraph], original: &str, edited: &str,
     ) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let is_mark = |ch: &char| *ch == crate::OVERLAP_MARK || *ch == crate::HIDDEN_COMMENT_MARK;
+        let separator = |ch: &char| is_mark(ch) || *ch == crate::CONTROL_MARK;
         let old: Vec<char> = original.chars().collect();
         let new: Vec<char> = edited.chars().collect();
         let marks = |chars: &[char]| chars.iter().copied().filter(is_mark).collect::<Vec<char>>();
         if marks(&new).len() > marks(&old).len() {
             return Err(InvalidRange);
         }
-        // Splitting or joining beside another 조판 부호 is not mapped yet: its place on either
-        // side of the break is left as it is.
-        if original.contains(crate::CONTROL_MARK) || edited.contains(crate::CONTROL_MARK) {
-            return Err(UnsupportedContent);
-        }
         if marks(&old) != marks(&new) || new.iter().any(|ch| ch.is_control() && *ch != '\t' && *ch != '\n') {
             return Err(UnsupportedContent);
+        }
+        let separators = |chars: &[char]| chars.iter().copied().filter(separator).collect::<Vec<char>>();
+        if separators(&old) != separators(&new) {
+            return Err(InvalidRange);
         }
         let first_story = *lines.first().ok_or(InvalidRange)?;
         if !matches!(first_story, StoryParagraph::HeaderFooter { .. } | StoryParagraph::Note(_)) {
@@ -870,32 +990,42 @@ impl EngineDocument {
                 other => other,
             }
         };
-        // A place of the box's text as (line, letters before it in that line, marks not counted).
-        let place = |chars: &[char], at: usize| {
+        let note = matches!(target, StoryParagraph::Note(_));
+        // Every line's steps as the box read them.
+        let mut steps: Vec<Vec<Token>> = Vec::with_capacity(lines.len());
+        for (index, line) in lines.iter().enumerate() {
+            let (_, _, paragraph) = resolve(&self.core, *line)?;
+            steps.push(tokens(paragraph, note && index == 0));
+        }
+        // A place of the box's text: its line, and there the text scalar, the controls that are
+        // no marks before it and the field ends at that scalar before it.
+        let place = |chars: &[char], at: usize| -> Result<(usize, usize, usize, usize), EditDocumentError> {
             let line = chars[..at].iter().filter(|&&ch| ch == '\n').count();
             let start = chars[..at].iter().rposition(|&ch| ch == '\n').map_or(0, |index| index + 1);
-            (line, chars[start..at].iter().filter(|&ch| !is_mark(ch)).count())
+            let (scalar, before, ends) = box_place(steps.get(line).ok_or(InvalidRange)?, at - start);
+            Ok((line, scalar, before, ends))
         };
-        // Between each two marks one changed stretch: (start, end) in the original and the text
-        // put in, line breaks and all.
-        let mut stretches: Vec<((usize, usize), (usize, usize), String)> = Vec::new();
+        // Between each two separators one changed stretch: its start and end in the original and
+        // the text put in, line breaks and all.
+        type Place = (usize, usize, usize, usize);
+        let mut stretches: Vec<(Place, Place, String)> = Vec::new();
         let mut base = 0;
-        for (was, now) in old.split(is_mark).zip(new.split(is_mark)) {
+        for (was, now) in old.split(separator).zip(new.split(separator)) {
             let prefix = was.iter().zip(now).take_while(|(a, b)| a == b).count();
             let suffix = was[prefix..].iter().rev().zip(now[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
             if prefix < was.len() - suffix || prefix < now.len() - suffix {
                 let (start, end) = (base + prefix, base + was.len() - suffix);
-                stretches.push((place(&old, start), place(&old, end), now[prefix..now.len() - suffix].iter().collect()));
+                stretches.push((place(&old, start)?, place(&old, end)?, now[prefix..now.len() - suffix].iter().collect()));
             }
             base += was.len() + 1;
         }
         // Nothing goes in or out before a note's number.
-        let note = matches!(target, StoryParagraph::Note(_));
         let had_number = note && resolve(&self.core, line_story(0)).is_ok_and(|(_, _, paragraph)| leading_note_number(paragraph));
-        if had_number && stretches.iter().any(|&((line, from), _, _)| line == 0 && from == 0) {
+        if had_number && stretches.iter().any(|&((line, from, ..), _, _)| line == 0 && from == 0) {
             return Err(UnsupportedContent);
         }
-        // Every line's marked controls, in order, and where the box puts them now.
+        // Every line's marked controls, in order, and where the box puts them now: (line, column
+        // among the characters that are no marks).
         let mut held: Vec<Vec<(usize, Control)>> = Vec::with_capacity(lines.len());
         for line in lines {
             let (_, _, paragraph) = resolve(&self.core, *line)?;
@@ -904,7 +1034,11 @@ impl EngineDocument {
                 .map(|(at, control)| (at, control.clone()))
                 .collect());
         }
-        let wanted: Vec<(usize, usize)> = new.iter().enumerate().filter(|&(_, ch)| is_mark(ch)).map(|(at, _)| place(&new, at)).collect();
+        let wanted: Vec<(usize, usize)> = new.iter().enumerate().filter(|&(_, ch)| is_mark(ch)).map(|(at, _)| {
+            let line = new[..at].iter().filter(|&&ch| ch == '\n').count();
+            let start = new[..at].iter().rposition(|&ch| ch == '\n').map_or(0, |index| index + 1);
+            (line, new[start..at].iter().filter(|&ch| !is_mark(ch)).count())
+        }).collect();
         let kept: Vec<Control> = held.iter().flatten().map(|(_, control)| control.clone()).collect();
         if kept.len() != wanted.len() || !kept.iter().map(mark_of).eq(marks(&new).into_iter().map(Some)) {
             return Err(InvalidRange);
@@ -922,8 +1056,8 @@ impl EngineDocument {
             }
             let length = |core: &DocumentCore, index: usize| resolve(core, line_story(index)).map(|(_, _, paragraph)| paragraph.text.chars().count());
             // From the last stretch back, so the places before it still hold.
-            for ((first, from), (last, to), inserted) in stretches.iter().rev() {
-                let (first, from, last, to) = (*first, *from, *last, *to);
+            for ((first, from, fixed, ends), (last, to, ..), inserted) in stretches.iter().rev() {
+                let (first, from, fixed, ends, last, to) = (*first, *from, *fixed, *ends, *last, *to);
                 // Taken out: the end of the first line, whole lines between, the start of the
                 // last; then the lines it spanned join the first.
                 if first == last {
@@ -940,26 +1074,40 @@ impl EngineDocument {
                         join_next(core, line_story(first + 1))?;
                     }
                 }
-                // Put in, a line break splitting the paragraph where it stands.
+                // Put in, a line break splitting the paragraph where it stands: the 조판 부호
+                // before the stretch stay in front of it, those after it go behind it.
                 let mut at = from;
+                let mut gap = (ends, fixed);
                 for (order, piece) in inserted.split('\n').enumerate() {
                     let index = first + order;
                     if order > 0 {
-                        split(core, line_story(index - 1), at)?;
+                        let story = line_story(index - 1);
+                        let (_, _, paragraph) = resolve(core, story).map_err(failed)?;
+                        let before = fixed_before_at(paragraph, at, gap.1);
+                        split(core, story, at, gap.0, before)?;
                         at = 0;
+                        gap = (0, 0);
                     }
-                    cut_in(core, line_story(index), at, piece)?;
-                    at += piece.chars().count();
+                    if !piece.is_empty() {
+                        let story = line_story(index);
+                        let (_, _, paragraph) = resolve(core, story).map_err(failed)?;
+                        let before = fixed_before_at(paragraph, at, gap.1);
+                        put_in(core, story, at, gap.0, before, piece)?;
+                        at += piece.chars().count();
+                        // Right after the text no field ends nor controls stand before the place.
+                        gap = (0, 0);
+                    }
                 }
             }
             // The marks back where the box shows them.
-            for (control, (index, letters)) in kept.into_iter().zip(wanted) {
-                let (Address { section, parent, control: owner, cell, paragraph: row }, _, _) = resolve(core, line_story(index)).map_err(failed)?;
-                match control {
-                    Control::HiddenComment(comment) => core.insert_hidden_comment_in_story_native(section, parent, owner, cell, row, letters, *comment).map(drop),
-                    Control::CharOverlap(overlap) => core.insert_char_overlap_in_story_native(section, parent, owner, cell, row, letters, overlap).map(drop),
-                    _ => return Err(EditFailed),
-                }.map_err(failed)?;
+            let mut now_steps: Vec<Vec<Token>> = Vec::new();
+            for index in 0.. {
+                let Ok((_, _, paragraph)) = resolve(core, line_story(index)) else { break };
+                now_steps.push(tokens(paragraph, note && index == 0));
+            }
+            for (control, (index, column)) in kept.into_iter().zip(wanted) {
+                let (letters, fixed, _) = box_place(now_steps.get(index).ok_or(EditFailed)?, column);
+                put_mark_back(core, line_story(index), control, letters, fixed)?;
             }
             let numbered = !had_number || resolve(core, line_story(0)).is_ok_and(|(_, _, paragraph)| leading_note_number(paragraph));
             (numbered && story_marked_text(core, target).as_deref() == Ok(edited)).then_some(true).ok_or(EditFailed)

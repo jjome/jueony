@@ -1695,6 +1695,18 @@ impl Jueony {
         self.host.body_object_description(version, object)
     }
 
+    /// The hyperlink on a body picture or drawing object (Ctrl+클릭 follows it): where it leads,
+    /// its 대상 종류 and 여는 방법; none without one.
+    pub fn body_object_link(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Option<(String, u32, u8)> {
+        self.host.body_object_link(version, object)
+    }
+
+    /// Whether page point (`x`, `y`) of `page_index` holds a link (a 하이퍼링크's text or a
+    /// 하이퍼링크로 연결 상호 참조), for the pointer's hand shape.
+    pub fn link_under_point(&self, version: DocumentVersion, page_index: u32, x: f64, y: f64) -> bool {
+        self.host.link_under_point(version, page_index, x, y)
+    }
+
     /// The web addresses linked in a body paragraph, with their byte ranges.
     /// 문서 연결: the next document's path, as the file names it; `None` without a link.
     pub fn linked_document(&self, version: DocumentVersion) -> Result<Option<String>, DocumentError> {
@@ -2626,6 +2638,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.page_cell_footnote_views(version, page)
     }
 
+    /// Every footnote of a cell of a table inside a table cell drawn on `page`, in page order:
+    /// its cell paragraph and the byte of its mark there.
+    pub fn page_nested_cell_footnotes(
+        &self, version: DocumentVersion, page: u32,
+    ) -> Result<Vec<(crate::NestedCellAddress, usize)>, DocumentError> {
+        self.host.page_nested_cell_footnotes(version, page)
+    }
+
     /// Reads every footnote drawn whole on `page` that a body text box owns
     /// as its only footnote, in page order, when the page's footnotes pass
     /// the same page proof as cell footnotes.
@@ -2744,9 +2764,9 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     /// 각주/미주 marks, as one undo step: a mark at the caret goes into the new paragraph from its
     /// front side and stays from its back side.
     pub fn split_nested_cell_paragraph(
-        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, after_mark: bool,
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>, after_mark: bool,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.host.split_nested_cell_paragraph(version, address, at, after_mark)
+        self.host.split_nested_cell_paragraph(version, address, bytes, after_mark)
     }
 
     /// The caret drawn on each side of the 각주/미주 mark drawn at `caret`.
@@ -4215,10 +4235,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.type_cell_text(request)
     }
 
-    /// Erases `range` of a table cell paragraph keeping a 각주/미주 mark at its start, as one undo
-    /// step: the character after a mark erased leaves the mark (12-18).
-    pub fn erase_cell_text_after_marks(&mut self, version: DocumentVersion, range: crate::CellTextRange) -> Result<CellEditReceipt, DocumentError> {
-        self.host.erase_cell_text_after_marks(version, range)
+    /// Replaces `range` of a table cell paragraph keeping a 각주/미주 mark at its start, the text
+    /// going after it, as one undo step: the character after a mark erased, or a block begun on
+    /// its back side erased or typed over, leaves the mark (12-18).
+    pub fn replace_cell_text_after_marks(&mut self, version: DocumentVersion, range: crate::CellTextRange, replacement: &str) -> Result<CellEditReceipt, DocumentError> {
+        self.host.replace_cell_text_after_marks(version, range, replacement)
     }
 
     /// Enter in a table cell: the block from `start` to `end` goes and the paragraph splits there,

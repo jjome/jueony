@@ -1501,7 +1501,7 @@ fn a_hidden_comment_in_a_text_box_takes_typing_and_asks_before_delete() {
     assert_eq!(preview.editor.hidden_comments_in(preview.version, &comment.paragraph).unwrap().len(), 1, "one undo step");
 }
 
-/// 12-19: a 머리말 holding Hangul's 날짜 코드 (saved 12-13) and a 숨은 설명 opens in its box with ▣ where the date code begins and ⓘ for the comment: text typed on either side of each
+/// 12-19: a 머리말 holding Hangul's 날짜 코드 (saved 12-13) and a 숨은 설명 opens in its box with ▣ where the date code begins and ends and ⓘ for the comment: text typed on either side of each
 /// stays there, as one undo step, and ▣ cannot be taken out.
 #[test]
 fn a_header_with_a_date_code_and_a_hidden_comment_opens_in_its_box() {
@@ -1518,11 +1518,38 @@ fn a_header_with_a_date_code_and_a_hidden_comment_opens_in_its_box() {
     let end = preview.editor.story_paragraph_text(preview.version, story).unwrap().len();
     preview.insert_hidden_comment_in_story(CommentParagraph::Story(story), end).unwrap();
     let (version, address, marked) = preview.overlap_header_footer_for_edit(header).expect("the box opens with both marks");
-    assert_eq!((marked.matches(FIXED).count(), marked.ends_with(COMMENT)), (1, true), "{marked:?}");
+    assert_eq!((marked.matches(FIXED).count(), marked.ends_with(COMMENT)), (2, true), "{marked:?}");
     let edited = marked.replacen(FIXED, &format!("앞{FIXED}"), 1).replacen(COMMENT, &format!("{COMMENT}뒤"), 1);
     assert!(preview.apply_overlap_header_footer_text(version, address, &marked, &marked.replacen(FIXED, "", 1)).is_err());
     assert_eq!(preview.apply_overlap_header_footer_text(version, address, &marked, &edited), Ok(true));
     assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(edited));
+    preview.restore_history(false);
+    assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(marked), "one undo step");
+}
+
+/// 12-19: a 머리말 Hangul saved as `쪽 ` and a 쪽 번호 (nothing after the number) opens in its box with
+/// ▣ for the number once a 숨은 설명 is put after it, and Enter right after the number splits the
+/// paragraph there, the number staying in the first, as one undo step.
+#[test]
+fn a_header_ending_with_a_page_number_splits_beside_it_in_its_box() {
+    use jueony_editor_native::{CommentParagraph, HeaderFooterKind, StoryParagraph, HIDDEN_COMMENT_MARK as COMMENT};
+    const FIXED: char = '\u{25A3}';
+    const HWPX: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-header-page-number-blank.hwpx");
+    let mut preview = Preview::new().unwrap();
+    let version = preview.editor.open_document(HWPX).unwrap();
+    preview.refresh_story_page(version);
+    let header = HeaderFooterKind::Header;
+    let owner = preview.editor.page_header_footer(preview.version, 0, header).unwrap().expect("the page's 머리말");
+    let story = StoryParagraph::HeaderFooter { owner, paragraph: 0 };
+    let end = preview.editor.story_paragraph_text(preview.version, story).unwrap().len();
+    preview.insert_hidden_comment_in_story(CommentParagraph::Story(story), end).unwrap();
+    let (version, address, marked) = preview.overlap_header_footer_for_edit(header).expect("the box opens with the number");
+    assert_eq!(marked, format!("쪽 {FIXED}{COMMENT}"));
+    let units = "쪽 ▣".encode_utf16().count();
+    let (split, caret) = crate::inplace_editor::split_text_at(&marked, units, units);
+    assert_eq!((split.as_str(), caret), (format!("쪽 {FIXED}\n{COMMENT}").as_str(), units + 1));
+    assert_eq!(preview.apply_overlap_header_footer_text(version, address, &marked, &split), Ok(true));
+    assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(split));
     preview.restore_history(false);
     assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(marked), "one undo step");
 }

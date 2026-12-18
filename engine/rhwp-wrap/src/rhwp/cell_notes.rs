@@ -368,38 +368,63 @@ impl EngineDocument {
 }
 
 impl EngineDocument {
-    /// Enter at byte `at` of a nested cell paragraph whose controls, if any, are 각주/미주 marks:
-    /// the paragraph splits there and a mark at the caret goes into the new paragraph from its
-    /// front side and stays from its back side (`after_mark`), as in a table cell (Hangul 2024,
-    /// 12-17). Gives the new paragraph's address; the caret goes to its start.
+    /// Enter at byte `at` of a nested cell paragraph whose controls, if any, are 각주/미주 marks,
+    /// 글자 겹치기 or 숨은 설명: the paragraph splits there and a mark (or 글자 겹치기) at the caret
+    /// goes into the new paragraph from its front side and stays from its back side
+    /// (`after_mark`), as in a table cell (Hangul 2024, 12-17); a 숨은 설명 there stays, the caret
+    /// standing after it. Gives the new paragraph's address; the caret goes to its start.
     pub(crate) fn split_nested_cell_paragraph(
         &mut self, address: &NestedCellAddress, at: usize, after_mark: bool,
     ) -> Result<NestedCellAddress, EditDocumentError> {
-        let (paragraph, path) = super::nested_cell::resolve_with(&self.core, address, true)?;
-        if !paragraph.controls.iter().all(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_))) {
+        self.split_nested_cell_paragraph_over(address, at..at, after_mark)
+    }
+
+    /// Enter over the block `bytes` of a nested cell paragraph (empty for none), as Hangul 2024
+    /// types a paragraph break over a block: the block goes — a 각주/미주 mark at its start with
+    /// it, unless the block was begun on the mark's back side (`after_mark`, 12-18) — and the
+    /// paragraph splits where it began, as one edit.
+    pub(crate) fn split_nested_cell_paragraph_over(
+        &mut self, address: &NestedCellAddress, bytes: std::ops::Range<usize>, after_mark: bool,
+    ) -> Result<NestedCellAddress, EditDocumentError> {
+        let (paragraph, _) = super::nested_cell::resolve_with(&self.core, address, true)?;
+        if !splits_in_nested_cell(paragraph) {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        let scalar = scalar_at(paragraph, at)?;
-        let marks = note_marks(paragraph);
-        let stays = |position: usize| position < scalar || (position == scalar && after_mark);
-        let kept = marks.iter().filter(|&&(position, _, _)| stays(position)).count();
-        let carried = marks.len() - kept;
-        let logical = scalar + kept;
-        let (head, tail) = (paragraph.text[..at].to_owned(), paragraph.text[at..].to_owned());
+        paragraph.text.get(bytes.clone()).ok_or(EditDocumentError::InvalidRange)?;
         let mut next = address.clone();
         let last = next.path.last_mut().ok_or(EditDocumentError::InvalidRange)?;
         last.paragraph += 1;
-        let BodyParagraph { section, paragraph: parent } = address.anchor;
+        let at = bytes.start;
         self.atomic_edit(|core| {
+            if !bytes.is_empty() {
+                super::nested_cell::type_nested_in(core, address, bytes, "", !after_mark)?;
+            }
+            let (paragraph, path) = super::nested_cell::resolve_with(core, address, true)?;
+            let scalar = scalar_at(paragraph, at)?;
+            let stays = |(position, control): (usize, &Control)| position < scalar
+                || (position == scalar && (after_mark || matches!(control, Control::HiddenComment(_))));
+            let positions = paragraph.control_text_positions();
+            let total = paragraph.controls.len();
+            let kept = positions.iter().copied().zip(&paragraph.controls).filter(|&item| stays(item)).count();
+            let (head, tail) = (paragraph.text[..at].to_owned(), paragraph.text[at..].to_owned());
+            let logical = scalar + kept;
+            let BodyParagraph { section, paragraph: parent } = address.anchor;
             core.split_paragraph_in_cell_by_path(section, parent, &path, logical, None)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             let (first, _) = super::nested_cell::resolve_with(core, address, true).map_err(|_| EditDocumentError::EditFailed)?;
             let (second, _) = super::nested_cell::resolve_with(core, &next, true).map_err(|_| EditDocumentError::EditFailed)?;
             let fits = first.text == head && second.text == tail
-                && note_marks(first).len() == kept && note_marks(second).len() == carried;
+                && first.controls.len() == kept && second.controls.len() == total - kept;
             fits.then(|| next.clone()).ok_or(EditDocumentError::EditFailed)
         })
     }
+}
+
+/// A nested cell paragraph Enter splits: plain, or holding only 각주/미주 marks, 글자 겹치기 and
+/// 숨은 설명 (12-18; other controls are refused).
+fn splits_in_nested_cell(paragraph: &Paragraph) -> bool {
+    paragraph.controls.iter().all(|control| matches!(control,
+        Control::Footnote(_) | Control::Endnote(_) | Control::CharOverlap(_) | Control::HiddenComment(_)))
 }
 
 /// The byte of text scalar `scalar` of `paragraph` (its end past the last).
@@ -861,5 +886,102 @@ mod tests {
             check(&open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap(), "hwp");
             check(&open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap(), "hwpx");
         }
+    }
+
+    /// A block chosen in a table cell from a note mark's back side (Shift+→ after the mark in
+    /// `가[각주]나`) erased or typed over leaves the mark, the typed text after it, as Hangul 2024
+    /// does in a nested cell (12-18); one edit, saved that way.
+    #[test]
+    fn a_cell_block_from_a_mark_back_side_typed_over_keeps_the_mark() {
+        let (mut document, cell) = table((0, 0));
+        let ka = "가".len();
+        document.add_cell_footnote(CellTextPosition { paragraph: cell, byte: ka }).unwrap();
+        let edit = document.replace_cell_text_after_marks(CellTextRange { paragraph: cell, bytes: ka.."가나".len() }, "Y").unwrap();
+        assert_eq!(edit.caret, CellTextPosition { paragraph: cell, byte: ka + 1 });
+        assert_eq!(document.cell_paragraph_text(cell), Ok("가Y"));
+        assert_eq!(document.cell_notes(cell), [(ka, BodyNoteKind::Footnote)], "the mark stays in front of Y");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let opened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!((opened.cell_paragraph_text(cell), opened.cell_notes(cell)), (Ok("가Y"), vec![(ka, BodyNoteKind::Footnote)]), "{format:?}");
+        }
+        // With no mark at the block's start the text simply replaces it.
+        let edit = document.replace_cell_text_after_marks(CellTextRange { paragraph: cell, bytes: 0..ka }, "Z").unwrap();
+        assert_eq!(edit.caret, CellTextPosition { paragraph: cell, byte: 1 });
+        assert_eq!(document.cell_paragraph_text(cell), Ok("ZY"));
+        assert_eq!(document.cell_notes(cell), [(1, BodyNoteKind::Footnote)]);
+    }
+
+    /// Enter over a block in a nested cell takes the block away and splits where it began: from a
+    /// mark's front side the mark goes with the block, from its back side it stays (12-18).
+    #[test]
+    fn enter_over_a_nested_cell_block_takes_it_away_and_splits() {
+        for after in [false, true] {
+            let (mut document, address, _) = nested();
+            let ka = "가".len();
+            document.type_nested_cell_text(&address, "가나".len().."가나".len(), "다").unwrap();
+            document.add_nested_cell_note(&address, ka, BodyNoteKind::Footnote).unwrap();
+            let next = document.split_nested_cell_paragraph_over(&address, ka.."가나".len(), after).unwrap();
+            assert_eq!((document.nested_cell_text(&address), document.nested_cell_text(&next)), (Ok("가"), Ok("다")), "{after}");
+            let kept = if after { vec![(ka, BodyNoteKind::Footnote)] } else { vec![] };
+            assert_eq!(document.nested_cell_notes(&address), kept, "{after}");
+            assert!(document.nested_cell_notes(&next).is_empty(), "{after}");
+            assert_eq!(sorted_marks(&document).len(), usize::from(after), "{after}");
+        }
+    }
+
+    /// Enter in a nested cell paragraph holding a 글자 겹치기 next to a note splits it too (it was
+    /// refused): the 글자 겹치기 in front of the caret stays and the text after it goes down.
+    #[test]
+    fn enter_in_a_nested_cell_with_a_char_overlap_splits() {
+        for after in [true, false] {
+            let (mut document, address, _) = nested();
+            let ka = "가".len();
+            document.insert_nested_cell_char_overlap(&address, ka..ka, "12", 1, -3, false).unwrap();
+            let next = document.split_nested_cell_paragraph(&address, ka, after).unwrap();
+            let counts = if after { (1, 0) } else { (0, 1) };
+            let check = |opened: &crate::Document, label: &str| {
+                assert_eq!((opened.nested_cell_text(&address), opened.nested_cell_text(&next)), (Ok("가"), Ok("나")), "{after} {label}");
+                let found = (opened.nested_cell_char_overlaps(&address).len(), opened.nested_cell_char_overlaps(&next).len());
+                assert_eq!(found, counts, "{after} {label}");
+            };
+            check(&document, "open");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&open_document(&document.encode(format).unwrap()).unwrap(), &format!("{format:?}"));
+            }
+        }
+    }
+
+    /// A body table over two pages with a table in a cell of its first row and one in a cell of
+    /// its last row, each holding a footnote: Hangul 2024 draws a note at the foot of the page
+    /// holding its row, and the page's footnote views name each note's nested cell (12-18).
+    #[test]
+    fn nested_cell_footnotes_of_a_table_over_pages_go_to_their_rows_pages() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let rows = 90;
+        let table = document.insert_table_with_width(TextPosition { paragraph: body, byte: 0 }, rows, 1, PageLength(41954)).unwrap().table;
+        let mut addresses = Vec::new();
+        for row in [0, rows - 1] {
+            let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
+            let inner = document.insert_table_in_cell(CellTextPosition { paragraph: cell, byte: 0 }, 1, 1).unwrap();
+            let outer = inner.parent;
+            let address = crate::NestedCellAddress { anchor: table.anchor, path: vec![
+                crate::CellPathStep { control: table.control, row: outer.row, column: outer.column, paragraph: outer.paragraph },
+                crate::CellPathStep { control: inner.control, row: 0, column: 0, paragraph: 0 },
+            ] };
+            document.type_nested_cell_text(&address, 0..0, "가").unwrap();
+            document.add_nested_cell_note(&address, "가".len(), BodyNoteKind::Footnote).unwrap();
+            addresses.push(address);
+        }
+        let pages = document.view_page_count();
+        assert!(pages >= 2, "the table goes over pages: {pages}");
+        let first = document.page_nested_cell_footnote_views(0).unwrap();
+        assert_eq!(first.iter().map(|view| (view.address.clone(), view.byte, view.number)).collect::<Vec<_>>(),
+            [(addresses[0].clone(), "가".len(), 1)], "the first row's note is drawn on the first page");
+        let last = document.page_nested_cell_footnote_views(pages - 1).unwrap();
+        assert_eq!(last.iter().map(|view| (view.address.clone(), view.number)).collect::<Vec<_>>(),
+            [(addresses[1].clone(), 2)], "the last row's note is drawn on the last page");
+        // The direct cell views of those pages read no nested note, and are not refused.
+        assert!(document.page_cell_footnote_views(0).unwrap().is_empty());
     }
 }

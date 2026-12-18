@@ -170,6 +170,115 @@ fn launch_window_on(path: &Path, place: Option<&LaunchPlace>) -> std::io::Result
     Ok(())
 }
 
+/// The `dwData` of the WM_COPYDATA a Jueony window sends the others for 새 창으로: "does one of
+/// your tabs hold this document? Then show it there".
+const SHOW_LINKED: usize = 0x4A4C_4E4B;
+
+/// What another window answered a [`SHOW_LINKED`] request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OtherWindow {
+    /// It holds the document and shows it, its caret on the target.
+    Shown,
+    /// It holds the document but cannot change tabs now (a dialog is open).
+    Busy,
+    /// No other window holds it.
+    Missing,
+}
+
+/// A request's answers on the wire: 1 shown, 2 busy, 0 not held.
+const SHOWN: isize = 1;
+const BUSY: isize = 2;
+
+/// The request for another window: the document and the place, as [`window_arguments`] gives
+/// them, each followed by a NUL.
+pub(super) fn link_request(path: &Path, place: Option<&LaunchPlace>) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    window_arguments(path, place).iter().flat_map(|argument| argument.encode_wide().chain([0])).collect()
+}
+
+/// The document and place a request asks for; none when it is no request for a document file.
+pub(super) fn read_link_request(units: &[u16]) -> Option<(PathBuf, Option<LaunchPlace>)> {
+    use std::os::windows::ffi::OsStringExt;
+    let units = units.strip_suffix(&[0])?;
+    let arguments = units.split(|unit| *unit == 0).map(std::ffi::OsString::from_wide);
+    match crate::launch_arguments::parse_launch_arguments(arguments).ok()? {
+        crate::launch_arguments::LaunchArguments::Open(path) => Some((path, None)),
+        crate::launch_arguments::LaunchArguments::OpenAt(path, place) => Some((path, Some(place))),
+        _ => None,
+    }
+}
+
+/// Hangul 2024 (12-19) opened 새 창으로 in a new window of the same program and, once that window
+/// was open, the same link brought it up instead of opening another. Jueony's windows are
+/// processes of their own, so this one asks every other Jueony window whether it holds the
+/// document.
+#[cfg(not(test))]
+fn show_in_other_window(own: HWND, path: &Path, place: Option<&LaunchPlace>) -> OtherWindow {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, EnumWindows, GetClassNameW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_COPYDATA,
+    };
+    unsafe extern "system" fn collect(window: HWND, found: LPARAM) -> windows::core::BOOL {
+        let mut class = [0u16; 64];
+        let length = unsafe { GetClassNameW(window, &mut class) }.max(0) as usize;
+        let ours: Vec<u16> = unsafe { super::WINDOW_CLASS.as_wide() }.to_vec();
+        if class[..length] == ours[..] {
+            unsafe { (*(found.0 as *mut Vec<HWND>)).push(window) };
+        }
+        true.into()
+    }
+    let mut windows: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut windows as *mut Vec<HWND> as isize)) };
+    let request = link_request(path, place);
+    let data = COPYDATASTRUCT { dwData: SHOW_LINKED, cbData: (request.len() * 2) as u32, lpData: request.as_ptr() as *mut _ };
+    let mut busy = false;
+    for window in windows.into_iter().filter(|window| *window != own) {
+        let mut process = 0;
+        unsafe { GetWindowThreadProcessId(window, Some(&mut process as *mut u32)) };
+        // The window that shows the document may come to the front.
+        let _ = unsafe { AllowSetForegroundWindow(process) };
+        let mut answer = 0usize;
+        let sent = unsafe {
+            SendMessageTimeoutW(window, WM_COPYDATA, WPARAM(own.0 as usize), LPARAM(&data as *const COPYDATASTRUCT as isize),
+                SMTO_ABORTIFHUNG, 3000, Some(&mut answer as *mut usize))
+        };
+        if sent.0 == 0 {
+            continue;
+        }
+        match answer as isize {
+            SHOWN => return OtherWindow::Shown,
+            BUSY => busy = true,
+            _ => {}
+        }
+    }
+    if busy { OtherWindow::Busy } else { OtherWindow::Missing }
+}
+
+#[cfg(test)]
+fn show_in_other_window(_own: HWND, _path: &Path, _place: Option<&LaunchPlace>) -> OtherWindow {
+    OtherWindow::Missing
+}
+
+thread_local! {
+    /// A request another window made, waiting for [`show_linked_message`] to be shown.
+    static PENDING_SHOW: std::cell::RefCell<Option<(PathBuf, Option<LaunchPlace>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The message a window posts itself to show a document another window asked for, once the
+/// asking window has its answer.
+pub(super) fn show_linked_message() -> u32 {
+    use windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
+    static MESSAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(windows::core::w!("JueonyShowLinkedDocument")) })
+}
+
+/// Whether a WM_COPYDATA's `lparam` is another window's request for 새 창으로.
+pub(super) fn is_link_request(lparam: windows::Win32::Foundation::LPARAM) -> bool {
+    let data = lparam.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    !data.is_null() && unsafe { (*data).dwData } == SHOW_LINKED
+}
+
 /// How 연결 문서 열기 brings up a linked document that is not the front one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Opening {
@@ -318,10 +427,51 @@ impl WindowState {
             preview.visit_hyperlink_from_at(x, y).map(|(uri, position)| (uri, LinkPlace { document, path, position }))
         });
         let Some((uri, from)) = visited else { return self.follow_cross_reference(hwnd, x, y) };
+        self.follow_text_link(hwnd, uri, from);
+        true
+    }
+
+    /// Enter with the caret inside a link's text follows the link, as Hangul 2024 does (12-19);
+    /// false when the caret is not inside one, and Enter splits the paragraph.
+    pub(super) fn follow_link_at_caret(&self, hwnd: HWND) -> bool {
+        self.note_front_link_document();
+        let visited = self.preview.try_borrow_mut().ok().and_then(|mut preview| {
+            let document = preview.document_version().document;
+            let path = preview.file_path().map(Path::to_path_buf);
+            preview.visit_hyperlink_at_caret().map(|(uri, position)| (uri, LinkPlace { document, path, position }))
+        });
+        let Some((uri, from)) = visited else { return false };
+        self.follow_text_link(hwnd, uri, from);
+        true
+    }
+
+    /// Ctrl+클릭 on a picture or drawing object that carries a link follows it, as Hangul 2024
+    /// does (12-19, and its help); false when no such object is at page point (`x`, `y`).
+    pub(super) fn follow_object_link(&self, hwnd: HWND, x: f64, y: f64) -> bool {
+        self.note_front_link_document();
+        let found = self.preview.try_borrow().ok().and_then(|preview| {
+            let link = preview.object_link_at(x, y)?;
+            let from = LinkPlace { document: preview.document_version().document, path: preview.file_path().map(Path::to_path_buf), position: link.from };
+            Some((link, from))
+        });
+        let Some((link, from)) = found else { return false };
+        self.follow_address(hwnd, link.uri, from, link.target_type, link.open);
+        invalidate(hwnd);
+        true
+    }
+
+    /// Follows the link on text that starts at `from`.
+    fn follow_text_link(&self, hwnd: HWND, uri: String, from: LinkPlace) {
         let (target_type, open) = {
             let preview = self.preview.borrow();
             (preview.link_target_type_at(from.position), preview.link_open_at(from.position))
         };
+        self.follow_address(hwnd, uri, from, target_type, open);
+        invalidate(hwnd);
+    }
+
+    /// Goes where a link's address `uri` leads, with its 대상 종류 and 여는 방법.
+    fn follow_address(&self, hwnd: HWND, uri: String, from: LinkPlace, target_type: u32, open: u8) {
         let folder = from.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
         match link_target(&uri, folder.as_deref()) {
             LinkTarget::Web => {
@@ -339,8 +489,6 @@ impl WindowState {
             }
             LinkTarget::Other => self.set_notice(hwnd, unfollowed_link_notice(&uri)),
         }
-        invalidate(hwnd);
-        true
     }
 
     /// A click on a 하이퍼링크로 연결 상호 참조: the caret goes to its target, kept for 하이퍼링크
@@ -426,16 +574,83 @@ impl WindowState {
         match opening(open, self.link_tab(None, Some(path)).is_some()) {
             Opening::Tab | Opening::NewTab => ready(self.front_link_document(hwnd, None, Some(path))),
             Opening::CurrentTab => ready(self.replace_with_linked_file(hwnd, path)),
-            Opening::NewWindow => match launch_window_on(path, place.as_ref()) {
-                Ok(()) => {
-                    self.set_notice(hwnd, "연결된 문서를 새 창에서 엽니다.");
+            // A window that already holds the document shows it, as Hangul's own window did.
+            Opening::NewWindow => match show_in_other_window(hwnd, path, place.as_ref()) {
+                OtherWindow::Shown => {
+                    self.set_notice(hwnd, "연결된 문서가 열린 창으로 갑니다.");
                     Linked::Elsewhere
                 }
-                Err(_) => {
-                    self.set_notice(hwnd, "새 창을 열 수 없습니다.");
+                OtherWindow::Busy => {
+                    self.set_notice(hwnd, "연결된 문서가 열린 창이 지금은 문서를 보일 수 없습니다. 그 창의 대화 상자를 닫고 다시 누르세요.");
                     Linked::Failed
                 }
+                OtherWindow::Missing => match launch_window_on(path, place.as_ref()) {
+                    Ok(()) => {
+                        self.set_notice(hwnd, "연결된 문서를 새 창에서 엽니다.");
+                        Linked::Elsewhere
+                    }
+                    Err(_) => {
+                        self.set_notice(hwnd, "새 창을 열 수 없습니다.");
+                        Linked::Failed
+                    }
+                },
             },
+        }
+    }
+
+    /// Another window's 새 창으로 request (WM_COPYDATA): when this window holds the document,
+    /// it shows it (once the asking window has its answer) and answers 1; 2 when it holds the
+    /// document but a dialog is open; 0 otherwise.
+    pub(super) fn linked_document_request(&self, hwnd: HWND, lparam: windows::Win32::Foundation::LPARAM) -> isize {
+        use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+        use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+        let data = unsafe { &*(lparam.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT) };
+        if data.lpData.is_null() || data.cbData % 2 != 0 || data.cbData > 0x10000 {
+            return 0;
+        }
+        let units = unsafe { std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2) };
+        let Some((path, place)) = read_link_request(units) else { return 0 };
+        let front = self.preview.try_borrow().ok().is_some_and(|preview| preview.file_path().is_some_and(|held| same_file(held, &path)));
+        if !front && self.link_tab(None, Some(&path)).is_none() {
+            return 0;
+        }
+        let message = show_linked_message();
+        if self.file_prompt.get() || !unsafe { IsWindowEnabled(hwnd) }.as_bool() || message == 0 {
+            return BUSY;
+        }
+        PENDING_SHOW.with_borrow_mut(|pending| *pending = Some((path, place)));
+        if unsafe { PostMessageW(Some(hwnd), message, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0)) }.is_err() {
+            PENDING_SHOW.with_borrow_mut(|pending| *pending = None);
+            return BUSY;
+        }
+        SHOWN
+    }
+
+    /// Shows the document another window asked for: its tab comes to the front, the caret goes
+    /// to the place, and this window comes up.
+    pub(super) fn show_linked_request(&self, hwnd: HWND) {
+        use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+        let Some((path, place)) = PENDING_SHOW.with_borrow_mut(Option::take) else { return };
+        let front = self.preview.borrow().file_path().is_some_and(|held| same_file(held, &path));
+        if !front {
+            let Some((tab, _)) = self.link_tab(None, Some(&path)) else { return };
+            self.request_tab(hwnd, tab);
+            if self.active_document_tab() != Some(tab) {
+                return;
+            }
+        }
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+        match place {
+            Some(place) => self.go_to_launch_place(hwnd, &place),
+            None => {
+                self.refresh_chrome();
+                invalidate(hwnd);
+            }
         }
     }
 
@@ -444,11 +659,7 @@ impl WindowState {
     /// the document was changed, in a box named 하이퍼링크 (저장·저장 안 함·취소, 저장 first).
     fn replace_with_linked_file(&self, hwnd: HWND, path: &Path) -> Front {
         let question = link_save_question(self.preview.borrow().file_path());
-        let ask = |hwnd: HWND| {
-            use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_YESNOCANCEL, MessageBoxW};
-            let text: Vec<u16> = question.encode_utf16().chain([0]).collect();
-            unsafe { MessageBoxW(Some(hwnd), windows::core::PCWSTR(text.as_ptr()), windows::core::w!("하이퍼링크"), MB_YESNOCANCEL | MB_ICONWARNING) }
-        };
+        let ask = |hwnd: HWND| super::window_link_save_box::ask(hwnd, &question);
         if self.file_prompt.get() || self.tab_change_blocked(hwnd) || !self.confirm_document_change_with(hwnd, ask) {
             return Front::Blocked;
         }
@@ -780,6 +991,48 @@ mod tests {
             };
             assert_eq!(parse_launch_arguments(asked[0].clone()), Ok(expected));
         }
+    }
+
+    #[test]
+    fn a_window_holding_the_document_is_asked_for_it_and_its_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().join("other.hwpx");
+        std::fs::write(&other, b"").unwrap();
+        for place in [
+            None,
+            Some(LaunchPlace::Body { section: 0, index: 3, byte: 6 }),
+            Some(LaunchPlace::Link { target_type: 0, mark: "갈피1".to_owned() }),
+        ] {
+            let request = link_request(&other, place.as_ref());
+            assert_eq!(request.last(), Some(&0));
+            assert_eq!(read_link_request(&request), Some((other.clone(), place)));
+        }
+        // Anything else is no request.
+        assert_eq!(read_link_request(&[]), None);
+        assert_eq!(read_link_request(&"other.hwpx".encode_utf16().collect::<Vec<_>>()), None);
+        let missing = folder.path().join("missing.hwpx");
+        assert_eq!(read_link_request(&link_request(&missing, None)), None);
+        let text = folder.path().join("a.txt");
+        std::fs::write(&text, b"").unwrap();
+        assert_eq!(read_link_request(&link_request(&text, None)), None);
+        // A test run asks no other window.
+        assert_eq!(show_in_other_window(HWND::default(), &other, None), OtherWindow::Missing);
+    }
+
+    #[test]
+    fn object_links_follow_on_ctrl_click_and_text_links_on_a_plain_click() {
+        use super::super::window_pointer_drag::{follows_object_link_on_click, link_pointer_wanted};
+        const SHIFT: usize = 0x0004;
+        const CONTROL: usize = 0x0008;
+        assert!(follows_object_link_on_click(CONTROL));
+        assert!(!follows_object_link_on_click(0));
+        assert!(!follows_object_link_on_click(CONTROL | SHIFT));
+        // The hand: over link text with no key held, over a linked object with Ctrl.
+        assert!(link_pointer_wanted(0, || true, || false));
+        assert!(!link_pointer_wanted(CONTROL, || true, || false));
+        assert!(link_pointer_wanted(CONTROL, || false, || true));
+        assert!(!link_pointer_wanted(0, || false, || true));
+        assert!(!link_pointer_wanted(SHIFT, || true, || true));
     }
 
     #[test]

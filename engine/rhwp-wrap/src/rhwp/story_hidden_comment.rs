@@ -740,9 +740,10 @@ mod tests {
 
     /// A 머리말 or 각주 holding another 조판 부호 beside a 숨은 설명 (Hangul 2024's own 날짜 코드 of
     /// 12-13 in a 머리말 and a 각주) opens in the box with a
-    /// [`crate::CONTROL_MARK`] where that one stands: text typed on either side of it stays on that
-    /// side, the field keeps its own text, and both go through saving. The mark cannot be typed or
-    /// taken out.
+    /// [`crate::CONTROL_MARK`] where that one begins and another where the field ends: text typed
+    /// on either side of each stays on that side (right before the end it goes into the field), the
+    /// field keeps its own text, and both go through saving. Enter splits the paragraph beside them
+    /// but not inside the field. The marks cannot be typed or taken out.
     #[test]
     fn a_header_or_note_with_another_control_beside_a_comment_opens_in_the_box() {
         use crate::{CONTROL_MARK as FIXED, HIDDEN_COMMENT_MARK as COMMENT};
@@ -763,27 +764,48 @@ mod tests {
                 let end = document.story_paragraph_text(story).unwrap().len();
                 document.insert_hidden_comment_in(&place, end).unwrap();
                 let marked = document.story_overlap_text(story).unwrap();
-                assert_eq!(marked.matches(FIXED).count(), 1, "{label} {story:?}: {marked:?}");
+                assert_eq!(marked.matches(FIXED).count(), 2, "{label} {story:?}: {marked:?}");
+                assert!(marked.contains(&format!("{FIXED}2026년 12월 13일{FIXED}")), "{label} {story:?}: {marked:?}");
                 assert!(marked.ends_with(COMMENT), "{label} {story:?}: {marked:?}");
                 // Typed right before the field's mark, right after it (into the field, as its text
-                // follows), before and after the comment.
-                let edited = marked.replacen(FIXED, &format!("X{FIXED}Y"), 1).replacen(COMMENT, &format!("가{COMMENT}나"), 1);
+                // follows), right before its end (into the field) and after it, and before and
+                // after the comment.
+                let edited = marked.replacen(&format!("{FIXED}2026"), &format!("X{FIXED}Y2026"), 1)
+                    .replacen(&format!("13일{FIXED}"), &format!("13일Z{FIXED}W"), 1)
+                    .replacen(COMMENT, &format!("가{COMMENT}나"), 1);
                 assert_eq!(document.replace_story_overlap_text(story, &marked, &edited), Ok(true), "{label} {story:?}");
                 assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{label} {story:?}");
-                assert_eq!(field_text(&document, story), ["Y2026년 12월 13일"], "{label} {story:?}: X stays out of the field");
+                assert_eq!(field_text(&document, story), ["Y2026년 12월 13일Z"], "{label} {story:?}: X and W stay out of the field");
                 // Hangul's HWPX date codes carry field data HWP cannot hold (as in field_input's test).
                 let formats: &[DocumentFormat] = if label == "hwp" { &[DocumentFormat::Hwp, DocumentFormat::Hwpx] } else { &[DocumentFormat::Hwpx] };
                 for &format in formats {
                     let reopened = reopen(&document, format);
                     assert_eq!(reopened.story_overlap_text(story).unwrap(), edited, "{label} {story:?} {format:?}");
-                    assert_eq!(field_text(&reopened, story), ["Y2026년 12월 13일"], "{label} {story:?} {format:?}");
+                    assert_eq!(field_text(&reopened, story), ["Y2026년 12월 13일Z"], "{label} {story:?} {format:?}");
                     let [(_, control)] = reopened.hidden_comments_in(&place)[..] else { panic!("{label} {story:?} {format:?}") };
                     assert_eq!(comment_text(&reopened, &place, control), "", "{label} {story:?} {format:?}");
                 }
-                // The mark cannot be typed or taken out; letters around it can.
+                // The marks cannot be typed or taken out; letters around them can.
                 assert!(document.replace_story_overlap_text(story, &edited, &format!("{edited}{FIXED}")).is_err(), "{label}");
                 assert!(document.replace_story_overlap_text(story, &edited, &edited.replacen(FIXED, "", 1)).is_err(), "{label}");
-                assert!(document.replace_story_overlap_text(story, &edited, &format!("{edited}\n")).is_err(), "{label}: no split beside it yet");
+                // Enter inside the field is refused; right after its end it splits the paragraph
+                // there, the field staying whole in the first, and taking the break out joins them.
+                assert!(document.replace_story_overlap_text(story, &edited, &edited.replacen("12월", "12월\n", 1)).is_err(), "{label}");
+                assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{label} {story:?}");
+                let split = edited.replacen(&format!("Z{FIXED}W"), &format!("Z{FIXED}\nW"), 1);
+                assert_eq!(document.replace_story_overlap_text(story, &edited, &split), Ok(true), "{label} {story:?}");
+                assert_eq!(document.story_overlap_text(story).unwrap(), split, "{label} {story:?}");
+                assert_eq!(field_text(&document, story), ["Y2026년 12월 13일Z"], "{label} {story:?}");
+                for &format in formats {
+                    assert_eq!(reopen(&document, format).story_overlap_text(story).unwrap(), split, "{label} {story:?} {format:?}");
+                }
+                // Enter right before the field's mark carries the whole field down.
+                let down = split.replacen(&format!("X{FIXED}"), &format!("X\n{FIXED}"), 1);
+                assert_eq!(document.replace_story_overlap_text(story, &split, &down), Ok(true), "{label} {story:?}");
+                assert_eq!(document.story_overlap_text(story).unwrap(), down, "{label} {story:?}");
+                assert_eq!(document.replace_story_overlap_text(story, &down, &edited), Ok(true), "{label} {story:?}");
+                assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{label} {story:?}");
+                assert_eq!(field_text(&document, story), ["Y2026년 12월 13일Z"], "{label} {story:?}");
                 let fewer = edited.replacen(&format!("X{FIXED}"), &FIXED.to_string(), 1);
                 assert_eq!(document.replace_story_overlap_text(story, &edited, &fewer), Ok(true), "{label} {story:?}");
                 assert_eq!(document.story_overlap_text(story).unwrap(), fewer, "{label} {story:?}");
@@ -791,12 +813,11 @@ mod tests {
                 let without = fewer.replacen(COMMENT, "", 1);
                 assert_eq!(document.replace_story_overlap_text(story, &fewer, &without), Ok(true), "{label} {story:?}");
                 assert!(document.story_overlap_text(story).is_err(), "{label} {story:?}");
-                assert_eq!(field_text(&document, story), ["Y2026년 12월 13일"], "{label} {story:?}");
+                assert_eq!(field_text(&document, story), ["Y2026년 12월 13일Z"], "{label} {story:?}");
             }
         }
-        // A 쪽 번호 that ends the paragraph, as the 머리말 마당 leaves it once saved: the core
-        // keeps a blank in front of it whose place beside the number is not mapped, so that
-        // 머리말 keeps its own box.
+        // A 쪽 번호 that ends the paragraph, as the 머리말 마당 leaves it once saved, stands on its
+        // own blank: the box shows it as a mark and text goes on both sides.
         let mut made = crate::new_document(crate::NewDocument::default()).unwrap();
         made.create_header_footer_from_template(0, HeaderFooterKind::Header, crate::HeaderFooterPages::All, crate::HeaderFooterTemplate::PageNumberCenter).unwrap();
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
@@ -805,7 +826,75 @@ mod tests {
             let CommentParagraph::Story(story) = place.clone() else { unreachable!() };
             let end = document.story_paragraph_text(story).unwrap().len();
             document.insert_hidden_comment_in(&place, end).unwrap();
-            assert!(document.story_overlap_text(story).is_err(), "{format:?}");
+            let marked = document.story_overlap_text(story).unwrap();
+            assert_eq!(marked, format!("{FIXED}{COMMENT}"), "{format:?}");
+            let edited = format!("- {FIXED} -{COMMENT}");
+            assert_eq!(document.replace_story_overlap_text(story, &marked, &edited), Ok(true), "{format:?}");
+            for again in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                assert_eq!(reopen(&document, again).story_overlap_text(story).unwrap(), edited, "{format:?} {again:?}");
+            }
+        }
+    }
+
+    /// Hangul 2024 saved these (12-19, a private COM instance running `InsertPageNum` in a 머리말):
+    /// a 쪽 번호 alone, after `쪽 `, before a blank (`앞`, the number, ` `) and after two blanks.
+    /// Hangul writes no letter after the number (HWPX `hp:autoNum` and an empty `hp:t`); the core
+    /// reads a blank as its place, so a number ending the paragraph stands on its own blank, the
+    /// last letter. With a 숨은 설명 put after it each opens in the box with ▣ for the number,
+    /// takes text on both sides of it, splits and joins beside it, and stays through saving.
+    #[test]
+    fn a_page_number_ending_a_header_opens_in_the_box() {
+        use crate::{CONTROL_MARK as FIXED, HIDDEN_COMMENT_MARK as COMMENT};
+        let cases: [(&str, &[u8], &str, &str); 8] = [
+            ("only hwp", include_bytes!("../../tests/fixtures/hangul-header-page-number-only.hwp"), "", ""),
+            ("only hwpx", include_bytes!("../../tests/fixtures/hangul-header-page-number-only.hwpx"), "", ""),
+            ("blank hwp", include_bytes!("../../tests/fixtures/hangul-header-page-number-blank.hwp"), "쪽 ", ""),
+            ("blank hwpx", include_bytes!("../../tests/fixtures/hangul-header-page-number-blank.hwpx"), "쪽 ", ""),
+            ("after hwp", include_bytes!("../../tests/fixtures/hangul-header-page-number-after.hwp"), "앞", " "),
+            ("after hwpx", include_bytes!("../../tests/fixtures/hangul-header-page-number-after.hwpx"), "앞", " "),
+            ("two blanks hwp", include_bytes!("../../tests/fixtures/hangul-header-page-number-2blank.hwp"), "  ", ""),
+            ("two blanks hwpx", include_bytes!("../../tests/fixtures/hangul-header-page-number-2blank.hwpx"), "  ", ""),
+        ];
+        for (label, bytes, front, back) in cases {
+            let mut document = open_document(bytes).unwrap();
+            let place = header(&document);
+            let CommentParagraph::Story(story) = place.clone() else { unreachable!() };
+            assert_eq!(document.story_paragraph_text(story).unwrap(), format!("{front} {back}"), "{label}: the number's own blank");
+            let end = document.story_paragraph_text(story).unwrap().len();
+            document.insert_hidden_comment_in(&place, end).unwrap();
+            let marked = document.story_overlap_text(story).unwrap();
+            assert_eq!(marked, format!("{front}{FIXED}{back}{COMMENT}"), "{label}");
+            let edited = format!("가{front}나{FIXED}다{back}{COMMENT}라");
+            assert_eq!(document.replace_story_overlap_text(story, &marked, &edited), Ok(true), "{label}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{label}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = reopen(&document, format);
+                assert_eq!(reopened.story_overlap_text(story).unwrap(), edited, "{label} {format:?}");
+                let layout = reopened.layout(crate::PageRange(0..1)).unwrap();
+                let shown: String = layout.pages[0].text.iter().map(|run| run.text.as_str()).collect();
+                assert!(shown.contains('1'), "{label} {format:?}: the page number is drawn: {shown:?}");
+            }
+            // Enter on either side of the number: it stays on its side; the break taken out
+            // joins the paragraphs again.
+            for split in [format!("가{front}나\n{FIXED}다{back}{COMMENT}라"), format!("가{front}나{FIXED}\n다{back}{COMMENT}라")] {
+                assert_eq!(document.replace_story_overlap_text(story, &edited, &split), Ok(true), "{label} {split:?}");
+                assert_eq!(document.story_overlap_text(story).unwrap(), split, "{label}");
+                for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                    assert_eq!(reopen(&document, format).story_overlap_text(story).unwrap(), split, "{label} {split:?} {format:?}");
+                }
+                assert_eq!(document.replace_story_overlap_text(story, &split, &edited), Ok(true), "{label} {split:?}");
+                assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{label}");
+            }
+            // The number at the end of a line: Enter right after it, then the line joined back.
+            let tail = format!("가{front}나{FIXED}\n{COMMENT}라");
+            let shorter = format!("가{front}나{FIXED}{COMMENT}라");
+            assert_eq!(document.replace_story_overlap_text(story, &edited, &shorter), Ok(true), "{label}");
+            assert_eq!(document.replace_story_overlap_text(story, &shorter, &tail), Ok(true), "{label}");
+            assert_eq!(document.replace_story_overlap_text(story, &tail, &shorter), Ok(true), "{label}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), shorter, "{label}");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                assert_eq!(reopen(&document, format).story_overlap_text(story).unwrap(), shorter, "{label} {format:?}");
+            }
         }
     }
 

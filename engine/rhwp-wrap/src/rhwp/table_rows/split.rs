@@ -119,13 +119,24 @@ impl EngineDocument {
             super::super::text_to_table::fit_split_table_height(core, address)?;
             let mut front_pages = painted_rows(core, address).ok_or_else(|| failed_at(88))?;
             let mut rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(89))?;
-            if front_pages.len() > 1 && !source.common.treat_as_char {
+            // A first table not kept in the page (쪽 영역 안으로 제한 off) goes on in the last column
+            // of the next page; Hangul 2024 starts the second table at the top of the next column
+            // of the first table's page and the paragraphs after it below its frame (12-19: 90 rows
+            // after five lines in two columns split above row 46 → the second table at 0, the empty
+            // paragraph after it at 58256).
+            let flowing_on = in_columns && !source.common.flow_with_text && !source.common.treat_as_char && front_pages.len() > 1;
+            if flowing_on {
+                place_at_next_column_top(core, rear);
+                front_pages = painted_rows(core, address).ok_or_else(|| failed_at(117))?;
+                rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(118))?;
+            } else if front_pages.len() > 1 && !source.common.treat_as_char {
                 place_after_continued_table(core, rear, &source, &heights, &front_pages);
                 front_pages = painted_rows(core, address).ok_or_else(|| failed_at(117))?;
                 rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(118))?;
             } else if front_pages.len() == 1 && !source.common.treat_as_char && !gap {
                 let rear_part_end = (rear_pages.len() > 1).then(|| body_table(core, rear).and_then(|table| last_part_end(table, &heights[usize::from(row)..], &rear_pages))).flatten();
                 place_below_front_table(core, address, rear, rear_pages.len() == 1, rear_part_end);
+                balance_distributed_end(core, anchor.section, rear.anchor.paragraph, None);
                 if format == DocumentFormat::Hwp && (source.page_break == TablePageBreak::None || in_columns) {
                     // An edited HWP section lays a table that does not split at a page edge out one
                     // line spacing less its top outer margin higher right below a table than the
@@ -139,6 +150,11 @@ impl EngineDocument {
                     // whose lines are taller than them only as tall as its stored rows (the tables
                     // overlap); read back it is as tall as its lines, as Hangul draws it (12-18).
                     adopt_read_back(core, format)?;
+                }
+                if in_columns && rear_pages.len() == 1 {
+                    if let Some(rest) = continue_low_second_table(core, rear, &heights[usize::from(row)..]) {
+                        balance_distributed_end(core, anchor.section, rear.anchor.paragraph, Some(rest));
+                    }
                 }
                 front_pages = painted_rows(core, address).ok_or_else(|| failed_at(121))?;
                 rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(122))?;
@@ -159,6 +175,7 @@ impl EngineDocument {
             }
             match (front_pages.last(), rear_pages.first()) {
                 (Some(last), Some(first)) if last.0 <= first.0 => {}
+                (Some(_), Some(first)) if flowing_on && front_pages.first().is_some_and(|start| start.0 <= first.0) => {}
                 _ => return Err(failed_at(92)),
             }
             verify_split_round_trip(core, format, [(address, front_pages), (rear, rear_pages)])?;
@@ -204,6 +221,67 @@ fn place_after_continued_table(core: &mut DocumentCore, rear: TableAddress, sour
         _ => None,
     };
     if let Some(rear_end) = rear_end {
+        follow_second_table(&mut section.paragraphs, rear.anchor.paragraph, rear_end, body_height);
+    }
+    core.set_document(document);
+}
+
+/// Placed below the first table low in a column, the second table whose frame runs past the body
+/// goes on to the next column: Hangul 2024 stores its first part, the rows that fit with its outer
+/// margins, and writes the paragraphs after it below its last part (12-18: an 8×3 table at 54400
+/// in two columns split above row 4, the second table at 58812 stores 4 of its 5 rows, 5128, and
+/// "after" is at 1848 = 283 + 1282 + 283 in two 신문 columns; 배분 columns level the last page
+/// after it). The engine lays such a second table out whole in the column, so its stored lines
+/// decide (`heights` are its rows' laid-out heights).
+fn continue_low_second_table(core: &mut DocumentCore, rear: TableAddress, heights: &[u32]) -> Option<i64> {
+    let mut document = core.document().clone();
+    let Some(section) = document.sections.get_mut(rear.anchor.section) else { return None };
+    let body = ::rhwp::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+    let body_height = i64::from(body.bottom - body.top);
+    let Some(paragraph) = section.paragraphs.get_mut(rear.anchor.paragraph) else { return None };
+    let (Some(Control::Table(table)), [line]) = (paragraph.controls.first_mut(), paragraph.line_segs.as_slice()) else { return None };
+    if table.common.treat_as_char || table.caption.is_some() || heights.len() != usize::from(table.row_count) || repeated_title_rows(table) > 0 {
+        return None;
+    }
+    let margins = i64::from(table.outer_margin_top.max(0)) + i64::from(table.outer_margin_bottom.max(0));
+    let room = body_height - i64::from(line.vertical_pos) - margins;
+    let mut fitting = 0usize;
+    let mut used = 0i64;
+    for &height in heights {
+        if used + i64::from(height) > room {
+            break;
+        }
+        used += i64::from(height);
+        fitting += 1;
+    }
+    if fitting == 0 || fitting == heights.len() {
+        return None;
+    }
+    let Ok(stored) = u32::try_from(used) else { return None };
+    table.common.height = stored;
+    if let Some(bytes) = table.raw_ctrl_data.get_mut(16..20) {
+        bytes.copy_from_slice(&stored.to_le_bytes());
+    }
+    let rest: i64 = heights[fitting..].iter().map(|&height| i64::from(height)).sum::<i64>() + margins;
+    if rest <= body_height {
+        follow_second_table(&mut section.paragraphs, rear.anchor.paragraph, rest, body_height);
+    }
+    core.set_document(document);
+    Some(rest)
+}
+
+/// Writes the second table's line at the top of a column (0) and the paragraphs after it from its
+/// frame on (see `flowing_on` in [`EngineDocument::split_table_once`]).
+fn place_at_next_column_top(core: &mut DocumentCore, rear: TableAddress) {
+    let mut document = core.document().clone();
+    let Some(section) = document.sections.get_mut(rear.anchor.section) else { return };
+    let body = ::rhwp::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+    let body_height = i64::from(body.bottom - body.top);
+    let Some(paragraph) = section.paragraphs.get_mut(rear.anchor.paragraph) else { return };
+    let (Some(Control::Table(table)), [line]) = (paragraph.controls.first(), paragraph.line_segs.as_mut_slice()) else { return };
+    line.vertical_pos = 0;
+    let rear_end = frame_end(line, table);
+    if rear_end <= body_height {
         follow_second_table(&mut section.paragraphs, rear.anchor.paragraph, rear_end, body_height);
     }
     core.set_document(document);
@@ -264,6 +342,91 @@ fn place_below_front_table(core: &mut DocumentCore, front: TableAddress, rear: T
     if changed {
         core.set_document(document);
     }
+}
+
+/// 배분 다단: Hangul 2024 levels the columns of the page a 배분 section ends on, objects included
+/// (12-18: an 8×3 table split above row 4 after three lines in two 배분 columns puts the second
+/// table at the top of the second column, 0, and "after" below it at 6976; before the split the
+/// whole table stays in the first column and "after" starts the second). A column takes the
+/// paragraphs in turn until it is as tall as its share of the page's paragraphs (text lines with
+/// their spacing, a table its frame), then the next one starts at 0. This writes those line
+/// positions on the section's last page when its section is one 배분 zone of text paragraphs and
+/// tables that are not 글자처럼 취급, the page starting with a whole paragraph at or before
+/// `rear` and its columns fitting the body. With `continued`, the last part of the second table at
+/// `rear` (that tall) starts the last page and the paragraphs after it follow (12-18: its last row,
+/// 1848, fills the first column and "after" starts the second at 0). Returns whether a line moved.
+fn balance_distributed_end(core: &mut DocumentCore, section: usize, rear: usize, continued: Option<i64>) -> bool {
+    use ::rhwp::model::page::ColumnType;
+    let mut document = core.document().clone();
+    let Some(target) = document.sections.get_mut(section) else { return false };
+    let mut definitions = target.paragraphs.iter().flat_map(|paragraph| paragraph.controls.iter())
+        .filter_map(|control| match control { Control::ColumnDef(def) => Some(def), _ => None });
+    let count = match (definitions.next(), definitions.next()) {
+        (Some(def), None) if def.column_type == ColumnType::Distribute && def.column_count > 1 => usize::from(def.column_count),
+        _ => return false,
+    };
+    let body = ::rhwp::model::page::PageAreas::from_page_def(&target.section_def.page_def).body_area;
+    let body_height = i64::from(body.bottom - body.top);
+    let last_page = core.page_count().saturating_sub(1);
+    let paragraphs = &mut target.paragraphs;
+    // The first paragraph the last page shows, which must start there.
+    let mut on_last = |index: usize| core.pages_covering_paragraphs(&[(section, index)]);
+    let first = rear + usize::from(continued.is_some());
+    if first >= paragraphs.len() || !on_last(first).is_some_and(|pages| pages == [last_page]) {
+        return false;
+    }
+    let mut start = first;
+    while start > 0 && continued.is_none() {
+        match on_last(start - 1) {
+            Some(pages) if pages == [last_page] => start -= 1,
+            Some(pages) if !pages.contains(&last_page) => break,
+            _ => return false,
+        }
+    }
+    // Each paragraph's extent: text lines with their spacing, a table its frame.
+    let mut extents: Vec<i64> = continued.into_iter().collect();
+    for paragraph in &paragraphs[start..] {
+        let (Some(first), Some(last)) = (paragraph.line_segs.first(), paragraph.line_segs.last()) else { return false };
+        if has_unmapped_annotations(paragraph) || paragraph.column_type != ::rhwp::model::paragraph::ColumnBreakType::None && !extents.is_empty() {
+            return false;
+        }
+        let tables: Vec<&Table> = paragraph.controls.iter().filter_map(|control| match control { Control::Table(table) => Some(&**table), _ => None }).collect();
+        let others = paragraph.controls.iter().any(|control| !matches!(control, Control::Table(_) | Control::ColumnDef(_) | Control::SectionDef(_)));
+        let extent = match tables.as_slice() {
+            [] if !others => i64::from(last.vertical_pos) - i64::from(first.vertical_pos) + i64::from(last.line_height) + i64::from(last.line_spacing),
+            [table] if !others && !table.common.treat_as_char && paragraph.text.is_empty() && paragraph.line_segs.len() == 1 => frame_end(first, table) - i64::from(first.vertical_pos),
+            _ => return false,
+        };
+        extents.push(extent);
+    }
+    let total: i64 = extents.iter().sum();
+    let share = (total + count as i64 - 1) / count as i64;
+    let mut positions = Vec::with_capacity(extents.len());
+    let (mut column, mut height) = (0, 0i64);
+    for &extent in &extents {
+        if column + 1 < count && height > 0 && height >= share {
+            column += 1;
+            height = 0;
+        }
+        positions.push(height);
+        height += extent;
+        if height > body_height {
+            return false;
+        }
+    }
+    let mut changed = false;
+    for (paragraph, position) in paragraphs[start..].iter_mut().zip(positions.into_iter().skip(usize::from(continued.is_some()))) {
+        let delta = position - i64::from(paragraph.line_segs[0].vertical_pos);
+        for line in &mut paragraph.line_segs {
+            let moved = i64::from(line.vertical_pos) + delta;
+            changed |= delta != 0;
+            line.vertical_pos = i32::try_from(moved).unwrap_or(line.vertical_pos);
+        }
+    }
+    if changed {
+        core.set_document(document);
+    }
+    changed
 }
 
 /// Moves the lines of the paragraphs after the second table (at `rear`) to start at `rear_end`, up
@@ -1107,6 +1270,87 @@ mod tests {
                 assert_eq!((table(document, front).row_count, table(document, rear).row_count), (30, 30), "{format:?} {state}");
                 assert_eq!((rows(document, front), rows(document, rear)), (vec![(0, 0, 29)], vec![(0, 0, 19), (1, 20, 29)]), "{format:?} {state}");
             }
+        }
+    }
+
+    /// Splits Hangul's file saved before 표 나누기 at the row Hangul split it and compares every
+    /// paragraph's lines and every table's height with the file Hangul saved after it, live and
+    /// saved in both formats; the second table is in the paragraph right after the first.
+    fn splits_like_hanguls_file(label: &str, before: &[u8], after: &[u8], formats: &[DocumentFormat]) {
+        let lines = |document: &Document| document.inner.core.document().sections[0].paragraphs.iter()
+            .map(|paragraph| paragraph.line_segs.iter().map(|line| line.vertical_pos).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let heights = |document: &Document| document.inner.core.document().sections[0].paragraphs.iter()
+            .flat_map(|paragraph| paragraph.controls.iter()).filter_map(|control| match control {
+                Control::Table(table) => Some(table.common.height),
+                _ => None,
+            }).collect::<Vec<_>>();
+        let hangul = open_document(after).unwrap();
+        let anchor = hangul.inner.core.document().sections[0].paragraphs.iter()
+            .position(|paragraph| paragraph.controls.iter().any(|control| matches!(control, Control::Table(_)))).unwrap();
+        let row = table(&hangul, table_in(&hangul, anchor)).row_count;
+        let (hangul_lines, hangul_heights) = (lines(&hangul), heights(&hangul));
+        for &format in formats {
+            let mut document = open_document(&open_document(before).unwrap().encode(format).unwrap()).unwrap();
+            let front = table_in(&document, anchor);
+            let rear = document.split_table_at_row(front, row).unwrap_or_else(|error| panic!("{label} {format:?}: {error:?}"));
+            assert_eq!(rear.anchor.paragraph, anchor + 1, "{label} {format:?}");
+            for (state, document) in [("live", &document), ("saved", &open_document(&document.encode(format).unwrap()).unwrap())] {
+                assert_eq!(heights(document), hangul_heights, "{label} {format:?} {state}");
+                assert_eq!(lines(document), hangul_lines, "{label} {format:?} {state}");
+            }
+        }
+    }
+
+    /// Hangul 2024 (12-18, private COM instance, `TableSplitTable`, HWP before and after) split
+    /// 8×3 tables above row 4: after three lines in two 배분 columns (with and without 나누지 않음)
+    /// it levels the columns, the second table at the top of the second column (0) and "after"
+    /// below it (6976); after 75 lines in two 신문 or 배분 columns (the first table at 54400) the
+    /// second table goes on to the next page and stores its first part, 4 of its 5 rows (5128),
+    /// "after" below its last part (신문 1848) or starting the leveled second column (배분 0).
+    #[test]
+    fn balanced_columns_and_a_second_table_low_in_a_column_split_like_hanguls() {
+        let fixtures: [(&str, &[u8], &[u8]); 4] = [
+            ("balanced", include_bytes!("../../../tests/fixtures/hangul-table-split-balanced-at-four-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-balanced-at-four.hwp")),
+            ("balanced no break", include_bytes!("../../../tests/fixtures/hangul-table-split-balanced-nobreak-at-four-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-balanced-nobreak-at-four.hwp")),
+            ("balanced low", include_bytes!("../../../tests/fixtures/hangul-table-split-balanced-low-at-four-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-balanced-low-at-four.hwp")),
+            ("columns low", include_bytes!("../../../tests/fixtures/hangul-table-split-cols-low-at-four-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-cols-low-at-four.hwp")),
+        ];
+        for (label, before, after) in fixtures {
+            splits_like_hanguls_file(label, before, after, &FORMATS);
+        }
+    }
+
+    /// Hangul 2024 (12-19, private COM instance) split a 90×3 table not kept in the page (쪽 영역
+    /// 안으로 제한 off) after five lines in two 신문 columns: above row 46 the first table goes on in
+    /// the second column of page 2 and the second table starts the second column of page 1 (0, the
+    /// empty paragraph after it at 58256); above row 20 the second table follows the first in the
+    /// first column (32924). Jueony splits the files Hangul saved before alike, with no empty
+    /// paragraph between the tables, and so the 12-17 files of such tables.
+    #[test]
+    fn tables_not_kept_in_the_page_split_in_columns_like_hanguls() {
+        splits_like_hanguls_file("at 46 hwpx", include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-forty-six-before.hwpx"),
+            include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-forty-six.hwpx"), &[DocumentFormat::Hwpx]);
+        splits_like_hanguls_file("at 46 hwp", include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-forty-six-before.hwp"),
+            include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-forty-six.hwp"), &[DocumentFormat::Hwp]);
+        let files: [&[u8]; 5] = [
+            include_bytes!("../../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-2col.hwpx"),
+            include_bytes!("../../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-2col-last.hwpx"),
+            include_bytes!("../../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-header-2col.hwpx"),
+            include_bytes!("../../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-table-2col.hwpx"),
+            include_bytes!("../../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-header-150rows-2col.hwpx"),
+        ];
+        for (index, bytes) in files.into_iter().enumerate() {
+            let mut document = open_document(bytes).unwrap();
+            let anchor = document.inner.core.document().sections[0].paragraphs.iter()
+                .position(|paragraph| paragraph.controls.iter().any(|control| matches!(control, Control::Table(_)))).unwrap();
+            let front = table_in(&document, anchor);
+            let (count, rows) = (paragraphs(&document), table(&document, front).row_count);
+            let rear = document.inner.split_table_once(front, rows / 2, false).unwrap_or_else(|error| panic!("file {index}: {error:?}"));
+            assert_eq!((rear.anchor.paragraph, paragraphs(&document)), (anchor + 1, count + 1), "file {index}");
         }
     }
 }

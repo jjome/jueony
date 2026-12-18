@@ -63,6 +63,8 @@ impl EngineDocument {
         let source = table.clone();
         let resources = document_resource_state(model);
         let neighbors = other_section_state(model, anchor.section);
+        let in_columns = section.paragraphs.iter().flat_map(|paragraph| paragraph.controls.iter())
+            .any(|control| matches!(control, Control::ColumnDef(def) if def.column_count > 1));
         let shift = if gap { 2 } else { 1 };
         let rear = TableAddress { anchor: BodyParagraph { paragraph: anchor.paragraph + shift, ..anchor }, control: 0 };
         self.atomic_edit(|core| {
@@ -91,6 +93,9 @@ impl EngineDocument {
                     original.controls.remove(address.control);
                     actual.controls.remove(address.control);
                     original.line_segs.clone_from(&actual.line_segs);
+                    // Its lines are laid out again, on the HWP5 text axis: an HWPX section head read with
+                    // the 8-unit axis shift (a table in the first paragraph) drops it with them.
+                    original.hwpx_axis_shift = actual.hwpx_axis_shift;
                 } else {
                     for (old, new) in original.line_segs.iter_mut().zip(&actual.line_segs) {
                         old.vertical_pos = new.vertical_pos;
@@ -121,11 +126,13 @@ impl EngineDocument {
             } else if front_pages.len() == 1 && !source.common.treat_as_char && !gap {
                 let rear_part_end = (rear_pages.len() > 1).then(|| body_table(core, rear).and_then(|table| last_part_end(table, &heights[usize::from(row)..], &rear_pages))).flatten();
                 place_below_front_table(core, address, rear, rear_pages.len() == 1, rear_part_end);
-                if format == DocumentFormat::Hwp && source.page_break == TablePageBreak::None {
+                if format == DocumentFormat::Hwp && (source.page_break == TablePageBreak::None || in_columns) {
                     // An edited HWP section lays a table that does not split at a page edge out one
                     // line spacing less its top outer margin higher right below a table than the
                     // same lines read back (and than Hangul draws them, 12-17); take the section as
                     // it reads back.
+                    // So does an edited HWP section in columns lay the tables out apart from where
+                    // they are read back (12-18, Hangul's 8×3 tables in two columns).
                     adopt_read_back(core, DocumentFormat::Hwp)?;
                 } else if taller_merged_cell(&source) {
                     // The section laid out again after the split draws a cell merged over rows
@@ -293,8 +300,11 @@ fn follow_second_table(paragraphs: &mut [Paragraph], rear: usize, rear_end: i64,
     // line after a 60-row table split above row 56 moves from 63552 on page 2 to 0 on page 3). Only
     // when no stored page start follows, whose lines the moved ones would run into, and when the
     // lines moved to the next page fit there.
-    if to != paragraphs.len() || delta < 0 {
+    if delta < 0 {
         return false;
+    }
+    if to != paragraphs.len() {
+        return reflow_pages(paragraphs, from, rear_end, body_height);
     }
     let lines: Vec<(i64, i64)> = paragraphs[from..to].iter().flat_map(|paragraph| paragraph.line_segs.iter())
         .map(|line| (i64::from(line.vertical_pos), i64::from(line.line_height))).collect();
@@ -307,6 +317,54 @@ fn follow_second_table(paragraphs: &mut [Paragraph], rear: usize, rear_end: i64,
         line.vertical_pos = if index < overflow { position + delta } else { position - top } as i32;
     }
     true
+}
+
+/// Numbers the lines of the paragraphs from `from` on again from `start`, a line that no longer
+/// fits in the body (`body_height`) going on at 0 on the next page, up to a 쪽 나누기 or the
+/// section's end: lines pushed onto a page that a stored page start begins push its lines down
+/// in turn (Hangul 2024, 12-18). Each line keeps its advance to the next one on its page; the last
+/// line of a page advances by its height and spacing. Only for text paragraphs in one column;
+/// returns whether it renumbered.
+fn reflow_pages(paragraphs: &mut [Paragraph], from: usize, start: i64, body_height: i64) -> bool {
+    use ::rhwp::model::paragraph::ColumnBreakType;
+    let one_column = paragraphs.iter().flat_map(|paragraph| paragraph.controls.iter())
+        .all(|control| !matches!(control, Control::ColumnDef(def) if def.column_count > 1));
+    let end = paragraphs.iter().enumerate().skip(from + 1)
+        .find(|(_, paragraph)| paragraph.column_type == ColumnBreakType::Page)
+        .map_or(paragraphs.len(), |(index, _)| index);
+    let region = &mut paragraphs[from..end];
+    if !one_column || region.iter().any(|paragraph| !paragraph.controls.is_empty() || paragraph.line_segs.is_empty()
+        || paragraph.column_type != ColumnBreakType::None || has_unmapped_annotations(paragraph))
+    {
+        return false;
+    }
+    let lines: Vec<(i64, i64, i64)> = region.iter().flat_map(|paragraph| paragraph.line_segs.iter())
+        .map(|line| (i64::from(line.vertical_pos), i64::from(line.line_height), i64::from(line.line_spacing))).collect();
+    let mut positions = Vec::with_capacity(lines.len());
+    let mut position = start;
+    for (index, &(stored, height, spacing)) in lines.iter().enumerate() {
+        if height > body_height {
+            return false;
+        }
+        if position + height > body_height {
+            position = 0;
+        }
+        positions.push(position);
+        let advance = match lines.get(index + 1) {
+            Some(&(next, _, _)) if next > stored => next - stored,
+            _ => height + spacing,
+        };
+        position += advance.max(0);
+    }
+    if positions.iter().any(|&position| i32::try_from(position).is_err()) {
+        return false;
+    }
+    let mut changed = false;
+    for (line, position) in region.iter_mut().flat_map(|paragraph| paragraph.line_segs.iter_mut()).zip(positions) {
+        changed |= i64::from(line.vertical_pos) != position;
+        line.vertical_pos = position as i32;
+    }
+    changed
 }
 
 /// Whether a cell of `table` merged over rows holds lines taller than the rows it spans.
@@ -850,9 +908,13 @@ mod tests {
     /// line, pushed past page 2's body, at 0 on page 3). Jueony splits the files Hangul saved before
     /// into the same paragraphs, every line and table height where Hangul writes them, live and
     /// saved as HWP and HWPX.
+    /// Since 12-18 also with 70 lines after the 60×2 table (the lines pushed onto page 3, whose
+    /// stored start Hangul numbers again: the 33rd line at 0, the 70th at 59200), with 33 lines and
+    /// a 쪽 나누기 (the pushed line alone on page 3, the break page after it), and for 8×3 tables in
+    /// two 신문 columns (HWP, with and without 나누지 않음).
     #[test]
     fn captions_tall_merged_cells_and_lines_after_a_continued_table_split_like_hanguls() {
-        let fixtures: [(&str, &[u8], &[u8]); 6] = [
+        let fixtures: [(&str, &[u8], &[u8]); 10] = [
             ("top caption", include_bytes!("../../../tests/fixtures/hangul-table-split-caption-top-at-four-before.hwp"),
                 include_bytes!("../../../tests/fixtures/hangul-table-split-caption-top-at-four.hwp")),
             ("left caption", include_bytes!("../../../tests/fixtures/hangul-table-split-caption-left-at-four-before.hwp"),
@@ -865,6 +927,14 @@ mod tests {
                 include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-fifty-six-three-lines.hwp")),
             ("33 lines", include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-fifty-six-thirty-three-lines-before.hwp"),
                 include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-fifty-six-thirty-three-lines.hwp")),
+            ("70 lines", include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-fifty-six-seventy-lines-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-fifty-six-seventy-lines.hwp")),
+            ("page break", include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-fifty-six-page-break-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-sixty-at-fifty-six-page-break.hwp")),
+            ("columns", include_bytes!("../../../tests/fixtures/hangul-table-split-cols-at-four-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-cols-at-four.hwp")),
+            ("columns no break", include_bytes!("../../../tests/fixtures/hangul-table-split-cols-nobreak-at-four-before.hwp"),
+                include_bytes!("../../../tests/fixtures/hangul-table-split-cols-nobreak-at-four.hwp")),
         ];
         let lines = |document: &Document| document.inner.core.document().sections[0].paragraphs.iter()
             .map(|paragraph| paragraph.line_segs.iter().map(|line| line.vertical_pos).collect::<Vec<_>>()).collect::<Vec<_>>();
@@ -884,6 +954,9 @@ mod tests {
                 "left caption" | "right caption" => assert_eq!((hangul_lines[2][0], hangul_lines[3][0]), (6_012, 12_988)),
                 "tall merge" => assert_eq!(hangul_heights, [13_446, 2_564]),
                 "three lines" => assert_eq!(hangul_lines[2..].iter().map(|line| line[0]).collect::<Vec<_>>(), [13_952, 15_552, 17_152]),
+                "70 lines" => assert_eq!((hangul_lines[33][0], hangul_lines[34][0], hangul_lines[35][0], hangul_lines[71][0]), (63_552, 0, 1_600, 59_200)),
+                "columns" | "columns no break" => {}
+                "page break" => assert_eq!((hangul_lines[33][0], hangul_lines[34][0], hangul_lines[35][0], hangul.inner.core.page_count()), (63_552, 0, 0, 4)),
                 _ => assert_eq!((hangul_lines[2][0], hangul_lines[33][0], hangul_lines[34][0]), (13_952, 63_552, 0)),
             }
             for format in FORMATS {
@@ -1012,6 +1085,28 @@ mod tests {
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!((rows(&reopened, front), rows(&reopened, rear)), live, "{format:?}");
             assert_eq!((table(&reopened, front).row_count, table(&reopened, rear).row_count), (50, 40), "{format:?}");
+        }
+    }
+
+    /// Hangul's 60×2 table at the top of a page, in the section's first paragraph of its HWPX file
+    /// (read with the section head's 8-unit text axis shift), splits like the same table in HWP:
+    /// the split lays the paragraph's lines out again, which drops the shift (it was refused).
+    #[test]
+    fn a_table_in_the_first_paragraph_of_an_hwpx_section_splits() {
+        let hangul: [(&[u8], DocumentFormat); 2] = [
+            (include_bytes!("../../../tests/fixtures/hangul-table-create-sixty-rows.hwpx"), DocumentFormat::Hwpx),
+            (include_bytes!("../../../tests/fixtures/hangul-table-create-sixty-rows.hwp"), DocumentFormat::Hwp),
+        ];
+        for (bytes, format) in hangul {
+            let mut document = open_document(bytes).unwrap();
+            let front = table_in(&document, 0);
+            let rear = document.split_table_at_row(front, 30).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert_eq!(rear.anchor.paragraph, 1, "{format:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            for (state, document) in [("live", &document), ("saved", &reopened)] {
+                assert_eq!((table(document, front).row_count, table(document, rear).row_count), (30, 30), "{format:?} {state}");
+                assert_eq!((rows(document, front), rows(document, rear)), (vec![(0, 0, 29)], vec![(0, 0, 19), (1, 20, 29)]), "{format:?} {state}");
+            }
         }
     }
 }

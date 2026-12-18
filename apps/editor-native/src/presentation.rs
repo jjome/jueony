@@ -46,7 +46,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MSG, MoveWindow, PostQuitMessage, RegisterClassW, SM_CMONITORS, SW_SHOW, SetCursor, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WM_CLOSE, WM_ERASEBKGND,
     WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP, MENUINFO, MF_OWNERDRAW, MIM_STYLE, MNS_NOCHECK, SetMenuInfo, WM_DRAWITEM,
+    WM_MEASUREITEM,
 };
 use windows::core::{PCWSTR, w};
 
@@ -312,16 +313,16 @@ pub(crate) fn strip_layout(aspects: &[f64], dpi: u32, scroll: i32, wide: i32, he
     layout_thumbs(aspects, dpi, scroll, wide, thumb_size(aspects, dpi, wide, height))
 }
 
-/// The thumbnails' measures: Hangul's strip kept the full size for three pages (12-13) and for six,
-/// which ran past a 1440-pixel screen and scrolled (12-18), and made them smaller for forty (12-15).
-/// Where between seven and forty it changes was not measured; Jueony takes two-digit page counts
-/// (`SMALL_FROM`), whose wider numbers would want the room. 축소판 배치 kept the full size for forty
-/// pages (12-15).
+/// The thumbnails' measures: Hangul's strip kept the full size for three to nine pages (12-13,
+/// 12-18; six and more run past a 1440-pixel screen and scroll) and made them smaller from ten pages
+/// on (12-18: 10 pages; 40 on 12-15), that is for two-digit page counts (`SMALL_FROM`). 축소판 배치
+/// kept the full size for forty pages (12-15).
 pub(crate) fn thumb_size(aspects: &[f64], _dpi: u32, wide: i32, _height: i32) -> ThumbSize {
     if wide > 0 || aspects.len() < SMALL_FROM { FULL_THUMBS } else { SMALL_THUMBS }
 }
 
-/// The page count from which the strip shows `SMALL_THUMBS` (an estimate: six measured full, forty small).
+/// The page count from which the strip shows `SMALL_THUMBS`: Hangul 2024's nine-page strip was full
+/// size, its ten-page one small (12-18).
 const SMALL_FROM: usize = 10;
 
 /// Room the strip leaves below its last thumbnail scrolled into view: Hangul's six-page strip,
@@ -409,8 +410,9 @@ fn strip_pitch(aspects: &[f64], dpi: u32, wide: i32, height: i32) -> i32 {
     })
 }
 
-/// The band behind a thumbnail, edge and face: the shown page's pale blue one, and in 축소판 배치 a
-/// paler one with a stronger edge under the pointer (Hangul's #E9EEFB edged #90A5DC, 12-15 capture).
+/// The band behind a thumbnail, edge and face: the shown page's pale blue one, and in the strip and
+/// 축소판 배치 a paler one with a stronger edge under the pointer (Hangul's #E9EEFB edged #90A5DC,
+/// 12-15 and 12-18 captures).
 pub(crate) fn thumb_band(current: bool, hovered: bool) -> Option<([u8; 3], [u8; 3])> {
     if current {
         Some(([0xB5, 0xC2, 0xE3], [0xD9, 0xE2, 0xF6]))
@@ -626,6 +628,10 @@ struct Show {
     transition: RefCell<Option<Transition>>,
     pen: Cell<PenMode>,
     pen_colour: Cell<[u8; 3]>,
+    /// Where the quick menu's 펜 색 palette was last drawn on screen, and its DPI.
+    palette_origin: Cell<Option<(POINT, u32)>>,
+    /// 색 골라내기: the next left click takes the colour under it as 펜 색.
+    picking: Cell<bool>,
     strokes: RefCell<HashMap<usize, Vec<Stroke>>>,
     drawing: RefCell<Option<Stroke>>,
     hidden_menu: Cell<HiddenMenu>,
@@ -924,7 +930,8 @@ pub(crate) fn run(
         position: Cell::new(first.min(pages.len() - 1)), pages, sections, blank: Cell::new(false), done: Cell::new(None),
         rasters: RefCell::new(HashMap::new()), asked: RefCell::new(Vec::new()), requests, drawn, zoom: Cell::new(Zoom::Page),
         current: RefCell::new(None), backgrounds: RefCell::new(HashMap::new()), transition: RefCell::new(None),
-        pen: Cell::new(PenMode::Off), pen_colour: Cell::new(PEN_RED), strokes: RefCell::new(HashMap::new()),
+        pen: Cell::new(PenMode::Off), pen_colour: Cell::new(PEN_RED), palette_origin: Cell::new(None), picking: Cell::new(false),
+        strokes: RefCell::new(HashMap::new()),
         drawing: RefCell::new(None), hidden_menu: Cell::new(HiddenMenu::Auto), moved: Cell::new(None),
         seed: Cell::new(Instant::now().elapsed().as_nanos() as u64 ^ 0x5DEE_CE66), playing: RefCell::new(None),
         strip: Cell::new(false), strip_pinned: Cell::new(false), strip_closed: Cell::new(false), strip_wide: Cell::new(false),
@@ -1386,9 +1393,10 @@ fn paint_strip(dc: HDC, area: RECT, dpi: u32, show: &Show) {
     let size = thumb_size(&aspects, dpi, wide, height);
     let rects = strip_layout(&aspects, dpi, show.strip_scroll.get(), wide, height);
     show.ask_thumbs(&rects, height);
-    // 축소판 배치 marks the thumbnail under the pointer (Hangul's, 12-15 capture).
+    // The strip and 축소판 배치 both mark the thumbnail under the pointer (Hangul's, 12-15 and
+    // 12-18 captures: the same band as the current page's, not between thumbnails).
     let hovered = match show.pointer.get() {
-        Some(point) if wide > 0 => match strip_hit(show, area, dpi, point) {
+        Some(point) => match strip_hit(show, area, dpi, point) {
             Some(StripHit::Page(position)) => Some(position),
             _ => None,
         },
@@ -1582,8 +1590,8 @@ enum MenuItem {
     Pen,
     Eraser,
     ClearPen,
-    /// 펜 색: Hangul's colour palette (테마 색, 팔레트, 스펙트럼).
-    PenColour,
+    /// 펜 색: the colour palette in the quick menu's submenu, with what was clicked in it.
+    PenColour(Option<crate::color_palette::Pick>),
     HiddenMenu(HiddenMenu),
     Monitor,
 }
@@ -1629,7 +1637,14 @@ fn quick_menu(window: HWND, show: &Show) -> Option<MenuItem> {
     add(menu, &mut items, MenuItem::Pen, "펜(&D)", true, show.pen.get() == PenMode::Pen);
     add(menu, &mut items, MenuItem::Eraser, "지우개(&A)", true, show.pen.get() == PenMode::Eraser);
     add(menu, &mut items, MenuItem::ClearPen, "현재 쪽 펜 지우기(&C)", has_strokes, false);
-    add(menu, &mut items, MenuItem::PenColour, "펜 색(&L)...", true, false);
+    // 펜 색 is a submenu holding the colour palette itself (Hangul 2024's 12-13 capture: 테마 색,
+    // 팔레트 and 스펙트럼 tabs and 색 골라내기), one owner-drawn entry whose click is read by position.
+    let colours = unsafe { CreatePopupMenu() }.ok()?;
+    items.push(MenuItem::PenColour(None));
+    let _ = unsafe { AppendMenuW(colours, MF_OWNERDRAW, items.len(), PCWSTR(PALETTE_MARK as *const u16)) };
+    let info = MENUINFO { cbSize: size_of::<MENUINFO>() as u32, fMask: MIM_STYLE, dwStyle: MNS_NOCHECK, ..Default::default() };
+    let _ = unsafe { SetMenuInfo(colours, &info) };
+    submenu(menu, colours, "펜 색(&L)");
     separator(menu);
     let hidden = unsafe { CreatePopupMenu() }.ok()?;
     for (mode, label) in [(HiddenMenu::Auto, "자동으로 표시/숨기기"), (HiddenMenu::Always, "항상 표시"), (HiddenMenu::Never, "항상 숨기기")] {
@@ -1643,10 +1658,60 @@ fn quick_menu(window: HWND, show: &Show) -> Option<MenuItem> {
     add(menu, &mut items, MenuItem::Step(Step::End), "끝내기(&X)", true, false);
     let mut point = POINT::default();
     let _ = unsafe { GetCursorPos(&mut point) };
+    show.palette_origin.set(None);
     let chosen = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, window, None) };
     // Destroying the menu destroys its submenus.
     let _ = unsafe { DestroyMenu(menu) };
-    usize::try_from(chosen.0).ok().and_then(|chosen| items.get(chosen.checked_sub(1)?)).copied()
+    let item = usize::try_from(chosen.0).ok().and_then(|chosen| items.get(chosen.checked_sub(1)?)).copied()?;
+    if item != MenuItem::PenColour(None) {
+        return Some(item);
+    }
+    let _ = unsafe { GetCursorPos(&mut point) };
+    Some(MenuItem::PenColour(palette_pick(show.palette_origin.take(), point)))
+}
+
+/// The owner-drawn 펜 색 entry's item data.
+const PALETTE_MARK: usize = 0x4A50_454E;
+
+/// What a click at `cursor` (screen pixels) picked in the 펜 색 palette drawn at `origin` with its DPI.
+fn palette_pick(origin: Option<(POINT, u32)>, cursor: POINT) -> Option<crate::color_palette::Pick> {
+    let (origin, dpi) = origin?;
+    let (x, y) = (cursor.x - origin.x, cursor.y - origin.y);
+    if x < 0 || y < 0 {
+        return None;
+    }
+    crate::color_palette::menu_pick(x, y, dpi)
+}
+
+/// Sizes the 펜 색 palette entry of the quick menu; `false` for any other owner-drawn item.
+fn measure_palette(window: HWND, parameter: LPARAM) -> bool {
+    use windows::Win32::UI::Controls::{MEASUREITEMSTRUCT, ODT_MENU};
+    let item = unsafe { &mut *(parameter.0 as *mut MEASUREITEMSTRUCT) };
+    if item.CtlType != ODT_MENU || item.itemData != PALETTE_MARK {
+        return false;
+    }
+    let dpi = match unsafe { GetDpiForWindow(window) } { 0 => 96, dpi => dpi } as i32;
+    item.itemWidth = (crate::color_palette::MENU_WIDTH * dpi / 96) as u32;
+    item.itemHeight = (crate::color_palette::MENU_HEIGHT * dpi / 96) as u32;
+    true
+}
+
+/// Draws the 펜 색 palette entry and notes where it sits on screen for reading the click.
+fn draw_palette(window: HWND, show: &Show, parameter: LPARAM) -> bool {
+    use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODT_MENU};
+    use windows::Win32::UI::WindowsAndMessaging::GetMenuItemRect;
+    let item = unsafe { &*(parameter.0 as *const DRAWITEMSTRUCT) };
+    if item.CtlType != ODT_MENU || item.itemData != PALETTE_MARK {
+        return false;
+    }
+    let dpi = match unsafe { GetDpiForWindow(window) } { 0 => 96, dpi => dpi };
+    crate::color_palette::draw_at(item.hDC, POINT { x: item.rcItem.left, y: item.rcItem.top }, dpi, None);
+    // For a menu item, hwndItem is the menu holding it; the palette is its only entry.
+    let mut rect = RECT::default();
+    if unsafe { GetMenuItemRect(None, HMENU(item.hwndItem.0), 0, &mut rect) }.is_ok() {
+        show.palette_origin.set(Some((POINT { x: rect.left, y: rect.top }, dpi)));
+    }
+    true
 }
 
 /// The monitor after the one the show is on, wrapping round.
@@ -1684,10 +1749,19 @@ fn choose(window: HWND, show: &Show, item: MenuItem) {
                 show.pen.set(PenMode::Off);
             }
         }
-        MenuItem::PenColour => {
-            let mut point = POINT::default();
-            let _ = unsafe { GetCursorPos(&mut point) };
-            if let Some(colour) = crate::color_palette::pick_colour(window, point) {
+        MenuItem::PenColour(pick) => {
+            use crate::color_palette::Pick;
+            let colour = match pick {
+                Some(Pick::Colour(colour)) => Some(colour),
+                Some(Pick::More) => crate::color_palette::more_colours(window),
+                // 색 골라내기: the next click on the screen takes its colour.
+                Some(Pick::Picker) => {
+                    show.picking.set(true);
+                    None
+                }
+                None => None,
+            };
+            if let Some(colour) = colour {
                 show.pen_colour.set(colour);
                 show.pen.set(PenMode::Pen);
             }
@@ -1784,8 +1858,11 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
                 None => return unsafe { DefWindowProcW(window, message, word, parameter) },
             }
         }
+        WM_MEASUREITEM if measure_palette(window, parameter) => return LRESULT(1),
+        WM_DRAWITEM if draw_palette(window, show, parameter) => return LRESULT(1),
         WM_SETCURSOR => {
             let cursor = match show.pen.get() {
+                _ if show.picking.get() => IDC_CROSS,
                 PenMode::Pen => IDC_CROSS,
                 PenMode::Eraser => IDC_HAND,
                 PenMode::Off => IDC_ARROW,
@@ -1794,6 +1871,20 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, word: WPARAM, 
                 unsafe { SetCursor(Some(cursor)) };
             }
             return LRESULT(1);
+        }
+        WM_LBUTTONDOWN if show.picking.get() => {
+            // 색 골라내기: the colour on screen under the click becomes 펜 색 and 펜 goes on.
+            show.picking.set(false);
+            let mut point = point_of(parameter);
+            let _ = unsafe { windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut point) };
+            let screen = unsafe { GetDC(None) };
+            let value = unsafe { windows::Win32::Graphics::Gdi::GetPixel(screen, point.x, point.y) }.0;
+            unsafe { ReleaseDC(None, screen) };
+            if value != u32::MAX {
+                show.pen_colour.set([(value & 0xFF) as u8, ((value >> 8) & 0xFF) as u8, ((value >> 16) & 0xFF) as u8]);
+                show.pen.set(PenMode::Pen);
+            }
+            let _ = unsafe { InvalidateRect(Some(window), None, false) };
         }
         WM_LBUTTONDOWN => {
             let point = point_of(parameter);
@@ -2078,11 +2169,16 @@ mod tests {
         assert_eq!(tops, [48, 281, 513, 746]);
         assert_eq!(rects[0].left - SMALL_THUMBS.band_left, 37);
         assert_eq!(strip_pitch(&pages, 96, 0, 1440), 233);
-        // Six pages kept the full size though they ran past the screen (12-18); Jueony shrinks
-        // them from ten.
+        // Six and nine pages kept the full size though they ran past the screen, ten were small
+        // (12-18 captures: 224 and 201 pixels tall with the border).
         assert_eq!(thumb_size(&[a4; 6], 96, 0, 1440), FULL_THUMBS);
         assert_eq!(thumb_size(&[a4; 9], 96, 0, 1440), FULL_THUMBS);
         assert_eq!(thumb_size(&[a4; 10], 96, 0, 1440), SMALL_THUMBS);
+        // Hangul's ten-page strip opened on the last page: the ninth and tenth thumbnails' tops at
+        // 1000 and 1233, the tenth ending 6 pixels above the bottom.
+        let ten = [a4; 10];
+        let rects = strip_layout(&ten, 96, strip_scroll_to(&ten, 96, 1440, 0, 9, 0), 0, 1440);
+        assert_eq!((rects[8].top, rects[9].top, rects[9].bottom - rects[9].top, rects[9].bottom), (1000, 1233, 201, 1434));
         assert_eq!(strip_pitch(&[a4; 3], 96, 0, 1440), 260);
         // The scroll still reaches the last thumbnail with the smaller ones.
         let last = strip_scroll_to(&pages, 96, 1440, 0, 39, 0);
@@ -2092,14 +2188,31 @@ mod tests {
         assert_eq!(thumb_size(&pages, 96, 2560, 600), FULL_THUMBS);
     }
 
-    /// 12-15 capture of Hangul's 축소판 배치 with the pointer over a thumbnail: a band like the shown
-    /// page's, paler (#E9EEFB) with a stronger edge (#90A5DC); the shown page keeps its own.
+    /// 12-15 capture of Hangul's 축소판 배치 and 12-18 capture of its strip with the pointer over a
+    /// thumbnail: a band like the shown page's, paler (#E9EEFB) with a stronger edge (#90A5DC); the
+    /// shown page keeps its own.
     #[test]
     fn the_thumbnail_under_the_pointer_gets_hangul_s_band() {
         assert_eq!(thumb_band(false, false), None);
         assert_eq!(thumb_band(false, true), Some(([0x90, 0xA5, 0xDC], [0xE9, 0xEE, 0xFB])));
         assert_eq!(thumb_band(true, true), thumb_band(true, false));
         assert_eq!(thumb_band(true, false), Some(([0xB5, 0xC2, 0xE3], [0xD9, 0xE2, 0xF6])));
+    }
+
+    /// 펜 색 is a palette inside the quick menu (Hangul's 12-13 capture): a click is read by where
+    /// it fell in the drawn entry, nothing when the entry was not drawn or the click is outside it.
+    #[test]
+    fn the_pen_colour_palette_in_the_quick_menu_is_read_by_position() {
+        use crate::color_palette::Pick;
+        let origin = Some((POINT { x: 1000, y: 500 }, 96));
+        // The first theme swatch (white) is 14..27 across and 42..55 down.
+        assert_eq!(palette_pick(origin, POINT { x: 1017, y: 545 }), Some(Pick::Colour([255, 255, 255])));
+        assert_eq!(palette_pick(origin, POINT { x: 1214, y: 517 }), Some(Pick::Picker));
+        assert_eq!(palette_pick(origin, POINT { x: 1100, y: 515 }), Some(Pick::More));
+        assert_eq!(palette_pick(origin, POINT { x: 990, y: 545 }), None);
+        assert_eq!(palette_pick(None, POINT { x: 1017, y: 545 }), None);
+        // At 192 DPI the entry is twice as big.
+        assert_eq!(palette_pick(Some((POINT { x: 1000, y: 500 }, 192)), POINT { x: 1034, y: 590 }), Some(Pick::Colour([255, 255, 255])));
     }
 
     #[test]

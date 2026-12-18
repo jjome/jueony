@@ -170,7 +170,7 @@ pub(crate) fn inspect_nested_group_text_box(
     confirm_read_only_selection(owner, "중첩 그룹 글상자 문단 보기", text, selection)
 }
 
-fn utf16_selection(original: &str, units: Option<(usize, usize)>) -> Option<(usize, usize)> {
+pub(crate) fn utf16_selection(original: &str, units: Option<(usize, usize)>) -> Option<(usize, usize)> {
     units.and_then(|(anchor, focus)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
             .find(|&index| original[..index].encode_utf16().count() == offset);
@@ -199,6 +199,19 @@ fn g099_four_paragraph_native_utf16_selection_rejects_partial_units() {
         assert!(!ParagraphFootnoteSelection::<4>::range_is_valid(text, between));
         assert!(!ParagraphFootnoteSelection::<4>::range_is_valid(text, (between.1, between.0)));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn g099_kept_header_selection_goes_to_units_and_back_for_the_box_on_the_page() {
+    let header = "나😀라";
+    let kept = ("나😀".len(), "나".len());
+    assert_eq!(byte_selection_units(header, kept), Some((3, 1)));
+    assert_eq!(utf16_selection(header, byte_selection_units(header, kept)), Some(kept));
+    assert_eq!(byte_selection_units(header, (header.len(), 0)), Some((4, 0)));
+    // Inside a character, or past the text, nothing is kept.
+    assert_eq!(byte_selection_units(header, (1, 0)), None);
+    assert_eq!(byte_selection_units(header, (header.len() + 1, 0)), None);
 }
 
 #[cfg(test)]
@@ -833,27 +846,31 @@ fn remember_directed_selection(edit: HWND, state: &DialogState) {
             return;
         }
     }
-    let (start, end) = edit_selection(edit);
     if let SelectionCapture::Paragraphs(lines) = state.capture {
+        let (start, end) = edit_selection(edit);
         state.directed_selection.set(paragraph_selection_direction(edit, start, end, lines));
         return;
     }
+    state.directed_selection.set(line_selection_direction(edit));
+}
+
+/// The (anchor, focus) UTF-16 selection of a single-line EDIT, its direction read from the
+/// caret; `None` when the caret's side cannot be told.
+pub(crate) fn line_selection_direction(edit: HWND) -> Option<(usize, usize)> {
+    let units = unsafe { GetWindowTextLengthW(edit) } as usize;
+    let (start, end) = edit_selection(edit);
     if start == end {
-        state.directed_selection.set(Some((start, end)));
-        return;
+        return Some((start, end));
     }
     let position = |index| {
         let point = unsafe { SendMessageW(edit, EM_POSFROMCHAR, Some(WPARAM(index)), None) }.0;
         (point != -1).then_some(i32::from(point as i16))
     };
     let mut caret = POINT::default();
-    if unsafe { GetCaretPos(&mut caret) }.is_err() {
-        state.directed_selection.set(None);
-        return;
-    }
+    unsafe { GetCaretPos(&mut caret) }.ok()?;
     let start_x = position(start);
     let end_x = position(end);
-    state.directed_selection.set(match (start_x, end_x) {
+    match (start_x, end_x) {
         (Some(a), Some(b)) if a == caret.x && b != caret.x => Some((end, start)),
         (Some(a), Some(b)) if a != caret.x && b == caret.x => Some((start, end)),
         // The native single-line edit can omit the position just after the last UTF-16 unit.
@@ -861,7 +878,21 @@ fn remember_directed_selection(edit: HWND, state: &DialogState) {
             Some(if a == caret.x { (end, start) } else { (start, end) })
         }
         _ => None,
-    });
+    }
+}
+
+/// Puts back an (anchor, focus) UTF-16 selection with its caret on the focus side.
+pub(crate) fn restore_directed_selection(edit: HWND, anchor: usize, focus: usize) {
+    if anchor > focus {
+        restore_reverse_directed_selection(edit, anchor, focus);
+    } else {
+        set_edit_selection(edit, anchor, focus);
+    }
+}
+
+/// The (anchor, focus) UTF-16 units of a byte selection of `original`.
+pub(crate) fn byte_selection_units(original: &str, bytes: (usize, usize)) -> Option<(usize, usize)> {
+    Some((original.get(..bytes.0)?.encode_utf16().count(), original.get(..bytes.1)?.encode_utf16().count()))
 }
 
 /// The visible points of a paragraph selection's two endpoints, or `None` when either is off the

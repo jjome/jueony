@@ -21,7 +21,15 @@ impl WindowState {
         let (shown, overlap) = crate::edit_box_conversion::with_overlap_entry(|| match band {
             Some((rect, zoom)) => {
                 let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
-                Ok((crate::inplace_editor::edit_in_place(hwnd, rect, &original, font, None), None))
+                // The box on the page keeps the header's selection between visits too (G099);
+                // without one the caret starts before the header's first character, as in the
+                // separate box, so a key typed first does not replace the whole header.
+                let kept = restored.and_then(|selection| {
+                    crate::story_dialog::byte_selection_units(&original, (selection.anchor, selection.focus))
+                });
+                let caret = kept.is_none().then_some(0);
+                let (edited, units) = crate::inplace_editor::edit_in_place_tracked(hwnd, rect, &original, font, caret, kept);
+                Ok((edited, crate::story_dialog::utf16_selection(&original, units)))
             }
             None => edit_story_text(hwnd, kind, address.pages, &original,
                 restored.map(|selection| (selection.anchor, selection.focus))),

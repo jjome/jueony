@@ -649,12 +649,14 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
     use windows::Win32::UI::WindowsAndMessaging::GetCaretPos;
     let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
     if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return; }
-    let Ok(field) = (unsafe { GetDlgItem(Some(dialog), 610) }) else { return };
+    // The separate story box, or the box laid over a one-line header's band on the page (12-06).
+    let Ok(field) = (unsafe { GetDlgItem(Some(dialog), 610) })
+        .or_else(|_| unsafe { GetDlgItem(Some(dialog), crate::inplace_editor::EDIT.into()) }) else { return };
     unsafe { let _ = KillTimer(Some(owner), timer); }
     if let Some(text) = TRACKED_REPLACEMENT.take() {
-        use windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW;
+        use windows::Win32::UI::WindowsAndMessaging::SetWindowTextW;
         let wide: Vec<_> = text.encode_utf16().chain([0]).collect();
-        let _ = unsafe { SetDlgItemTextW(dialog, 610, PCWSTR(wide.as_ptr())) };
+        let _ = unsafe { SetWindowTextW(field, PCWSTR(wide.as_ptr())) };
     }
     if let Some((anchor, focus)) = NOTE_RANGE_INPUT.take() {
         unsafe {

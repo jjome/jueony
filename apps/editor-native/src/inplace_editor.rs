@@ -7,21 +7,26 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateFontIndirectW, DEFAULT_CHARSET, DeleteObject, HFONT, HGDIOBJ, LOGFONTW};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::EM_SETSEL;
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GWLP_USERDATA, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW,
-    GetWindowTextW, IDCANCEL, IDOK, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WM_SETFONT, WM_TIMER,
+    GetWindowTextW, IDCANCEL, IDOK, PostMessageW, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    WM_ACTIVATE, WM_APP, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WM_SETFONT, WM_TIMER,
 };
 use windows::core::PCWSTR;
 
-const EDIT: u16 = 100;
+pub(crate) const EDIT: u16 = 100;
+const RESTORE_SELECTION: u32 = WM_APP + 42;
 
 struct State {
     rect: RECT,
     initial: String,
     /// Where the caret starts (UTF-16 offset); the whole text is selected without one.
     caret: Option<usize>,
+    /// An (anchor, focus) UTF-16 selection put back once the box is active, its caret on the focus side.
+    selection: Option<(usize, usize)>,
+    /// The (anchor, focus) selection the box closed with while its text was still `initial`.
+    closing: std::cell::Cell<Option<(usize, usize)>>,
     font_pixels: i32,
     result: RefCell<Option<String>>,
     font: RefCell<Option<HFONT>>,
@@ -35,12 +40,22 @@ struct State {
 /// None when cancelled. With `caret` (a UTF-16 offset) the caret starts there, as Hangul's caret comes back
 /// into a header after a 숨은 설명's screen closes (12-17).
 pub(crate) fn edit_in_place(owner: HWND, rect: RECT, initial: &str, font_pixels: i32, caret: Option<usize>) -> Option<String> {
+    edit_in_place_tracked(owner, rect, initial, font_pixels, caret, None).0
+}
+
+/// [`edit_in_place`] that also opens with an (anchor, focus) UTF-16 `selection`, its caret on the
+/// focus side, and gives back the selection the box closed with while its text was unchanged, so
+/// a one-line header keeps its selection across visits and restarts as the separate box does (G099).
+pub(crate) fn edit_in_place_tracked(
+    owner: HWND, rect: RECT, initial: &str, font_pixels: i32, caret: Option<usize>, selection: Option<(usize, usize)>,
+) -> (Option<String>, Option<(usize, usize)>) {
     let state = State {
-        rect, initial: initial.to_owned(), caret, font_pixels, result: RefCell::new(None), font: RefCell::new(None),
+        rect, initial: initial.to_owned(), caret, selection, closing: std::cell::Cell::new(None), font_pixels,
+        result: RefCell::new(None), font: RefCell::new(None),
         done: std::cell::Cell::new(false), busy: std::cell::Cell::new(false),
     };
     let template = template();
-    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else { return (None, None) };
     unsafe {
         DialogBoxIndirectParamW(
             Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
@@ -50,7 +65,8 @@ pub(crate) fn edit_in_place(owner: HWND, rect: RECT, initial: &str, font_pixels:
     if let Some(font) = state.font.borrow_mut().take() {
         let _ = unsafe { DeleteObject(HGDIOBJ(font.0)) };
     }
-    state.result.into_inner()
+    let closing = state.closing.get();
+    (state.result.into_inner(), closing)
 }
 
 fn template() -> Vec<u32> {
@@ -79,17 +95,26 @@ fn finish(window: HWND, apply: bool) {
     if state.done.replace(true) {
         return;
     }
+    if let Ok(edit) = unsafe { GetDlgItem(Some(window), i32::from(EDIT)) } {
+        if unsafe { GetFocus() } == edit && read_text(edit) == state.initial {
+            state.closing.set(crate::story_dialog::line_selection_direction(edit));
+        }
+    }
     if apply && state.result.borrow().is_none() {
         if let Ok(edit) = unsafe { GetDlgItem(Some(window), i32::from(EDIT)) } {
             // Its block stays for 편집 > 글자 바꾸기 once the box is gone.
             crate::edit_box_conversion::remember_block(edit);
-            let length = unsafe { GetWindowTextLengthW(edit) }.max(0) as usize;
-            let mut buffer = vec![0_u16; length + 1];
-            let read = unsafe { GetWindowTextW(edit, &mut buffer) }.max(0) as usize;
-            *state.result.borrow_mut() = Some(String::from_utf16_lossy(&buffer[..read]));
+            *state.result.borrow_mut() = Some(read_text(edit));
         }
     }
     let _ = unsafe { EndDialog(window, if apply { IDOK.0 as isize } else { IDCANCEL.0 as isize }) };
+}
+
+fn read_text(edit: HWND) -> String {
+    let length = unsafe { GetWindowTextLengthW(edit) }.max(0) as usize;
+    let mut buffer = vec![0_u16; length + 1];
+    let read = unsafe { GetWindowTextW(edit, &mut buffer) }.max(0) as usize;
+    String::from_utf16_lossy(&buffer[..read])
 }
 
 /// The box's context menu with 글자 바꾸기 (see [`crate::edit_box_conversion`]); `box_window` is the
@@ -142,6 +167,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 let _ = unsafe { SetFocus(Some(edit)) };
                 let (start, end) = state.caret.map_or((0, -1), |caret| (caret, caret as isize));
                 unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(end))) };
+                // A kept selection is put back once the box is active and its caret shown.
+                if state.selection.is_some() {
+                    let _ = unsafe { PostMessageW(Some(window), RESTORE_SELECTION, WPARAM(0), LPARAM(0)) };
+                }
                 // Its context menu offers 글자 바꾸기 on the block, as Hangul converts in a header.
                 let _ = unsafe { windows::Win32::UI::Shell::SetWindowSubclass(edit, Some(conversion_edit_proc), 1, window.0 as usize) };
             }
@@ -190,6 +219,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             finish(window, true);
             0
+        }
+        RESTORE_SELECTION => {
+            let edit = unsafe { GetDlgItem(Some(window), i32::from(EDIT)) };
+            if let (Some((anchor, focus)), Ok(edit)) = (state(window).and_then(|state| state.selection), edit) {
+                if unsafe { GetFocus() } != edit {
+                    let _ = unsafe { SetFocus(Some(edit)) };
+                }
+                crate::story_dialog::restore_directed_selection(edit, anchor, focus);
+            }
+            1
         }
         WM_DESTROY => 0,
         _ => 0,

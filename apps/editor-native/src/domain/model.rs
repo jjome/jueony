@@ -263,7 +263,7 @@ pub enum ModifyData {
     Bookmark { name: String, others: Vec<String> },
 }
 
-/// Where a 하이퍼링크로 연결 상호 참조 leads (Ctrl+클릭).
+/// Where a 하이퍼링크로 연결 상호 참조 leads (클릭).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReferencePlace {
     /// Its target in this document, where it stands in the body.

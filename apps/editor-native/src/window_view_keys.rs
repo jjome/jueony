@@ -247,7 +247,7 @@ impl WindowState {
     fn edit_presentation_settings(
         &self, hwnd: HWND, fresh: Option<jueony_editor_native::Presentation>, section: Option<usize>,
     ) -> Option<bool> {
-        use crate::presentation_dialog::{Scope, Start, offered_scopes};
+        use crate::presentation_dialog::{Scope, Start, offered_scopes, range_scopes};
         let (target, sections, can_split) = {
             let preview = self.preview.borrow();
             let (version, caret) = preview.presentation_target();
@@ -262,7 +262,9 @@ impl WindowState {
         let start = Start {
             picture_name: value.fill.image.filter(|image| image.asset != 0).map(|_| "문서에 포함된 그림".to_owned()),
             sound_name: (value.sound != 0).then(|| "문서에 포함된 소리".to_owned()),
-            offered: offered_scopes(sections.len(), can_split),
+            // From 프레젠테이션 범위 Hangul offers only 현재 구역 and greys it and 실행 (12-18).
+            offered: if section.is_some() { range_scopes() } else { offered_scopes(sections.len(), can_split) },
+            from_range: section.is_some(),
             value,
         };
         self.cancel_text_drag(hwnd);

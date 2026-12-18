@@ -1,0 +1,245 @@
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4191,13 +4191,9 @@ pub struct LayoutEngine {
+     /// its paragraph may reach on this page (the bottom margin's edge, past the footer), or None
+     /// for the column's bottom (Hangul 2024, 12-17).
+     pub(crate) object_bottom_limit: std::cell::Cell<Option<f64>>,
+-    /// [Jueony] Floating drawing objects already placed on this page, for 겹침 허용 (Hangul 2024,
+-    /// 12-18): `shape_layout::FloatOverlap`.
+-    pub(crate) placed_floats: std::cell::RefCell<Vec<shape_layout::PlacedFloat>>,
+-    /// [Jueony] 호환 문서 `overlapBothAllowOverlap` of the document being laid out.
++    /// [Jueony] 호환 문서 `overlapBothAllowOverlap` of the document being laid out, for 겹침
++    /// 허용 (`shape_layout::FloatOverlap`, applied to each page once it is laid out).
+     pub(crate) overlap_needs_both: std::cell::Cell<bool>,
+-    /// [Jueony] Set while the body shapes of a column are laid out: only they take part in 겹침 허용.
+-    pub(crate) float_overlap_pass: std::cell::Cell<bool>,
+     /// 파일 이름 (머리말/꼬리말 필드 치환용)
+     file_name: std::cell::RefCell<String>,
+     /// 문단 테두리/배경 범위 수집
+@@ -4451,9 +4447,7 @@ impl LayoutEngine {
+             page_border_fill_first_page_only: std::cell::Cell::new((false, false)),
+             page_border_fill_hidden_on_first_page: std::cell::Cell::new((false, false)),
+             object_bottom_limit: std::cell::Cell::new(None),
+-            placed_floats: std::cell::RefCell::new(Vec::new()),
+             overlap_needs_both: std::cell::Cell::new(false),
+-            float_overlap_pass: std::cell::Cell::new(false),
+             file_name: std::cell::RefCell::new(String::new()),
+             para_border_ranges: std::cell::RefCell::new(Vec::new()),
+             word_border_rooms: std::cell::RefCell::new(Vec::new()),
+@@ -5293,7 +5287,6 @@ impl LayoutEngine {
+                 .objects_reach_page_margins
+                 .then(|| layout.footer_area.y + layout.footer_area.height),
+         );
+-        self.placed_floats.borrow_mut().clear();
+         self.overlap_needs_both.set(styles.layout_switches.overlap_needs_both);
+         // [#6175] 본문 저장 행 admission의 외부-기하 증거 - 조판이 구역당 한 번
+         // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
+@@ -5403,6 +5396,12 @@ impl LayoutEngine {
+             outline_numbering_id,
+             wrap_around_paras,
+         );
++        // [Jueony] 겹침 허용: floating objects that may not overlap an earlier one go below it.
++        shape_layout::FloatOverlap { needs_both: self.overlap_needs_both.get() }.apply_to_page(
++            page_content.section_index,
++            paragraphs,
++            &mut [&mut body_node.children, &mut paper_images],
++        );
+ 
+         // 단 구분선은 build_columns 내부의 emit_zone_column_separators 가 zone(또는
+         // page layout 폴백)별 콘텐츠 높이로 그린다. 과거 page-level build_column_separators
+@@ -17931,7 +17930,6 @@ impl LayoutEngine {
+                     paper_images.append(&mut temp_parent.children);
+                 }
+             } else {
+-                self.float_overlap_pass.set(true);
+                 self.layout_shape(
+                     tree,
+                     col_node,
+@@ -17949,7 +17947,6 @@ impl LayoutEngine {
+                     &overflow_map,
+                     false,
+                 );
+-                self.float_overlap_pass.set(false);
+             }
+             // [Task #525] 비-TAC Picture/Shape Square wrap 의 어울림 문단 렌더링은
+             // layout_shape_item:3106 (PageItem::Shape 처리 시) 에서 수행. 본 패스에서
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -706,6 +706,14 @@ impl LayoutEngine {
+                 _ => col_area.x,
+             };
+             let eq_y = para_y;
++            // [Jueony] A floating equation stands at its own position like other objects
++            // (Hangul 2024, 12-19: 4000 right and 2000 below its paragraph).
++            let (eq_x, eq_y) = if eq.common.treat_as_char {
++                (eq_x, eq_y)
++            } else {
++                let container = LayoutRect { y: para_y, ..*col_area };
++                self.compute_object_position(&eq.common, eq_w, eq_h, &container, col_area, body_area, paper_area, para_y, alignment)
++            };
+ 
+             // 수식 스크립트 → AST → 레이아웃 → SVG 조각
+             let tokens = super::super::equation::tokenizer::tokenize(&eq.script);
+@@ -980,24 +988,6 @@ impl LayoutEngine {
+         } else {
+             shape_y
+         };
+-        // [Jueony] 겹침 허용: a floating object that may not overlap one placed before it on the
+-        // page goes down below it (Hangul 2024, 12-18).
+-        let shape_y = if self.float_overlap_pass.get() && FloatOverlap::takes_part(common) {
+-            let height = shape_h + if caption_height > 0.0 { caption_height + caption_spacing } else { 0.0 };
+-            let placed = PlacedFloat {
+-                key: (para_index, control_index),
+-                left: shape_x,
+-                right: shape_x + shape_w + caption_left_offset,
+-                top: shape_y,
+-                bottom: shape_y + height,
+-                allow_overlap: common.allow_overlap,
+-            };
+-            let rule = FloatOverlap { needs_both: self.overlap_needs_both.get() };
+-            let placed = rule.place(&mut self.placed_floats.borrow_mut(), placed);
+-            placed.top
+-        } else {
+-            shape_y
+-        };
+         let adjusted_shape_x = shape_x + caption_left_offset;
+         let adjusted_shape_y = shape_y + caption_top_offset;
+ 
+@@ -4862,7 +4852,12 @@ pub(crate) struct FloatOverlap {
+ impl FloatOverlap {
+     pub(crate) fn takes_part(common: &CommonObjAttr) -> bool {
+         use crate::model::shape::TextWrap;
+-        !common.treat_as_char && matches!(common.text_wrap, TextWrap::Square | TextWrap::TopAndBottom)
++        // [Jueony] 서로 겹침 허용 belongs to 쪽 영역 안으로 제한 (`flow_with_text`): an object
++        // without it overlaps freely (Hangul 2024, 12-15: two tables of one anchor with it off
++        // stand there together).
++        !common.treat_as_char
++            && common.flow_with_text
++            && matches!(common.text_wrap, TextWrap::Square | TextWrap::TopAndBottom)
+     }
+ 
+     fn may_overlap(self, a: bool, b: bool) -> bool {
+@@ -4890,6 +4885,121 @@ impl FloatOverlap {
+         placed.push(object);
+         object
+     }
++
++    /// The common attributes of a body object that takes part in 겹침 허용: a floating
++    /// (어울림 or 자리 차지) drawing object, text box, picture, table or equation.
++    pub(crate) fn common_of(control: &Control) -> Option<&CommonObjAttr> {
++        let common = match control {
++            Control::Shape(shape) => shape.common(),
++            Control::Picture(picture) => &picture.common,
++            Control::Table(table) => &table.common,
++            Control::Equation(equation) => &equation.common,
++            _ => return None,
++        };
++        Self::takes_part(common).then_some(common)
++    }
++
++    /// The body object a render node draws, as (paragraph, control), when the node is the
++    /// object's own node (not one inside a table cell, a note or another section).
++    fn node_object(node: &RenderNode, section_index: usize) -> Option<(usize, usize)> {
++        let own = |section: Option<usize>, para: Option<usize>, control: Option<usize>, inner: bool| {
++            if inner || section.is_some_and(|s| s != section_index) {
++                return None;
++            }
++            Some((para?, control?))
++        };
++        match &node.node_type {
++            RenderNodeType::Image(n) => own(n.section_index, n.para_index, n.control_index, n.cell_index.is_some() || n.cell_context.is_some()),
++            RenderNodeType::Table(n) => own(n.section_index, n.para_index, n.control_index, n.cell_context.is_some()),
++            RenderNodeType::Rectangle(n) => own(n.section_index, n.para_index, n.control_index, n.cell_index.is_some()),
++            RenderNodeType::Ellipse(n) => own(n.section_index, n.para_index, n.control_index, n.cell_index.is_some()),
++            RenderNodeType::Path(n) => own(n.section_index, n.para_index, n.control_index, n.cell_index.is_some()),
++            RenderNodeType::Line(n) => own(n.section_index, n.para_index, n.control_index, n.cell_index.is_some()),
++            RenderNodeType::Group(n) => own(n.section_index, n.para_index, n.control_index, false),
++            RenderNodeType::Equation(n) => own(n.section_index, n.para_index, n.control_index, n.cell_index.is_some() || n.note_ref.is_some()),
++            _ => None,
++        }
++    }
++
++    fn collect(
++        nodes: &[RenderNode],
++        forest: usize,
++        path: &mut Vec<usize>,
++        section_index: usize,
++        out: &mut Vec<((usize, usize), usize, Vec<usize>, BoundingBox)>,
++    ) {
++        for (index, node) in nodes.iter().enumerate() {
++            path.push(index);
++            if let Some(key) = Self::node_object(node, section_index) {
++                out.push((key, forest, path.clone(), node.bbox.clone()));
++            } else if !matches!(node.node_type, RenderNodeType::TableCell(_) | RenderNodeType::FootnoteArea) {
++                Self::collect(&node.children, forest, path, section_index, out);
++            }
++            path.pop();
++        }
++    }
++
++    fn node_at<'a>(nodes: &'a mut [RenderNode], path: &[usize]) -> Option<&'a mut RenderNode> {
++        let (first, rest) = path.split_first()?;
++        let node = nodes.get_mut(*first)?;
++        if rest.is_empty() { Some(node) } else { Self::node_at(&mut node.children, rest) }
++    }
++
++    /// [Jueony] Moves the floating objects of a laid-out page that may not overlap an earlier
++    /// one (in document order) down below it, whatever their kind (Hangul 2024, 12-19: a red
++    /// rectangle and a blue picture, table, equation or text box 4000 right and 2000 below it
++    /// move alike). `forests` are the body's children and the paper-based object layers.
++    /// Returns the objects moved with how far (px).
++    pub(crate) fn apply_to_page(
++        self,
++        section_index: usize,
++        paragraphs: &[Paragraph],
++        forests: &mut [&mut Vec<RenderNode>],
++    ) -> Vec<((usize, usize), f64)> {
++        let mut found = Vec::new();
++        for (forest, nodes) in forests.iter().enumerate() {
++            Self::collect(nodes, forest, &mut Vec::new(), section_index, &mut found);
++        }
++        let mut objects: std::collections::BTreeMap<(usize, usize), (BoundingBox, Vec<(usize, Vec<usize>)>)> =
++            std::collections::BTreeMap::new();
++        for (key, forest, path, bbox) in found {
++            if paragraphs.get(key.0).and_then(|para| para.controls.get(key.1)).and_then(Self::common_of).is_none() {
++                continue;
++            }
++            let entry = objects.entry(key).or_insert_with(|| (bbox.clone(), Vec::new()));
++            let (x0, y0) = (entry.0.x.min(bbox.x), entry.0.y.min(bbox.y));
++            let x1 = (entry.0.x + entry.0.width).max(bbox.x + bbox.width);
++            let y1 = (entry.0.y + entry.0.height).max(bbox.y + bbox.height);
++            entry.0 = BoundingBox { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
++            entry.1.push((forest, path));
++        }
++        let mut placed = Vec::new();
++        let mut moved = Vec::new();
++        for (key, (bbox, nodes)) in objects {
++            if bbox.width <= 0.5 || bbox.height <= 0.5 {
++                continue;
++            }
++            let allow_overlap = paragraphs[key.0].controls.get(key.1).and_then(Self::common_of).is_some_and(|c| c.allow_overlap);
++            let object = PlacedFloat {
++                key,
++                left: bbox.x,
++                right: bbox.x + bbox.width,
++                top: bbox.y,
++                bottom: bbox.y + bbox.height,
++                allow_overlap,
++            };
++            let dy = self.place(&mut placed, object).top - object.top;
++            if dy > 0.01 {
++                for (forest, path) in nodes {
++                    if let Some(node) = Self::node_at(forests[forest], &path) {
++                        LayoutEngine::translate_subtree_y(node, dy);
++                    }
++                }
++                moved.push((key, dy));
++            }
++        }
++        moved
++    }
+ }
+ 
+ #[cfg(test)]

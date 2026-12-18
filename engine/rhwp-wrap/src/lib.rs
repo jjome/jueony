@@ -4903,6 +4903,24 @@ impl Document {
         self.inner.body_object_description(address)
     }
 
+    /// The hyperlink on a body picture or drawing object (Ctrl+클릭 follows it): where it leads,
+    /// its 대상 종류 and 여는 방법 (0 현재 탭으로, 1 새 탭으로, 2 새 창으로); none without one.
+    pub fn body_object_link(&self, address: BodyObjectAddress) -> Option<(String, u32, u32)> {
+        self.inner.body_object_link(address)
+    }
+
+    /// Whether body text position `at` holds a 하이퍼링크's text or a 하이퍼링크로 연결 상호 참조,
+    /// without reading where it leads.
+    pub fn link_under(&self, at: TextPosition) -> bool {
+        self.inner.link_at(at)
+    }
+
+    /// [`Document::link_under`] at page point (`x`, `y`) of page `page_index`, for the pointer's
+    /// hand shape.
+    pub fn link_under_point(&self, page_index: u32, x: f64, y: f64) -> bool {
+        self.inner.body_text_at_point(page_index, x, y).is_some_and(|at| self.inner.link_at(at))
+    }
+
     /// Read a direct embedded static PNG and its stored physical dimensions.
     pub fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
         self.inner.body_png_picture(address)

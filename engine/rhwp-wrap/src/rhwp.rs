@@ -3,6 +3,7 @@ mod memos;
 mod fields;
 mod form_objects;
 mod hyperlinks;
+mod object_links;
 pub(crate) mod link_places;
 mod document_link;
 mod compatible_document;

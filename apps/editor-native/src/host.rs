@@ -1534,6 +1534,14 @@ impl Host {
         self.engine().body_object_description(self.current_document(version).ok()?.engine_document(), object)
     }
 
+    pub(crate) fn body_object_link(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Option<(String, u32, u8)> {
+        self.engine().body_object_link(self.current_document(version).ok()?.engine_document(), object)
+    }
+
+    pub(crate) fn link_under_point(&self, version: DocumentVersion, page_index: u32, x: f64, y: f64) -> bool {
+        self.current_document(version).is_ok_and(|document| self.engine().link_under_point(document.engine_document(), page_index, x, y))
+    }
+
     pub(crate) fn linked_document(&self, version: DocumentVersion) -> Result<Option<String>, DocumentError> {
         self.engine().linked_document(self.current_document(version)?.engine_document())
     }

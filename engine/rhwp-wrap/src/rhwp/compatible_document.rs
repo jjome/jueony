@@ -1404,6 +1404,54 @@ mod layout_tests {
     }
 
     #[test]
+    fn pictures_tables_equations_and_text_boxes_overlap_as_in_hangul() {
+        // Pages 2..22 of the fixtures (Hangul 2024, 12-19, saved by Hangul from one HWPX as a
+        // 한글 문서 and an MS 워드 호환 문서): a red rectangle 8504 square (어울림) and a blue
+        // picture, table, equation or text box 4000 right and 2000 below it in the same
+        // paragraph, allowing overlap 1/0, 0/1, 0/0 and 1/1 each; then two tables 0/0 and 1/0;
+        // a table and a picture anchored in the next paragraph (one line, 1600, lower) 0/0; a
+        // picture then a rectangle 0/0. Hangul's page images put the later object right below
+        // the earlier one (8504) by the same rule for every kind.
+        use ::rhwp::renderer::render_tree::RenderNodeType as T;
+        let gaps = |bytes: &[u8]| -> Vec<i64> {
+            let document = open_document(bytes).unwrap();
+            (1..22).map(|page| {
+                let tree = document.inner.core.build_page_render_tree(page).unwrap();
+                let mut tops = std::collections::BTreeMap::new();
+                let mut stack = vec![&tree.root];
+                while let Some(node) = stack.pop() {
+                    let key = match &node.node_type {
+                        T::Rectangle(n) => n.para_index.zip(n.control_index),
+                        T::Image(n) => n.para_index.zip(n.control_index),
+                        T::Table(n) => n.para_index.zip(n.control_index),
+                        T::Equation(n) => n.para_index.zip(n.control_index),
+                        _ => None,
+                    };
+                    match key {
+                        Some(key) => {
+                            let top = tops.entry(key).or_insert(i64::MAX);
+                            *top = (*top).min((node.bbox.y * 75.0).round() as i64);
+                        }
+                        None => stack.extend(node.children.iter()),
+                    }
+                }
+                let tops: Vec<i64> = tops.values().copied().collect();
+                assert_eq!(tops.len(), 2, "page {page}: {tops:?}");
+                tops[1] - tops[0]
+            }).collect()
+        };
+        let (moved, apart) = (8504, 2000);
+        let hangul = gaps(include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-kinds-hangul.hwpx"));
+        let either = [apart, apart, moved, apart];
+        let expected: Vec<i64> = either.iter().cycle().take(16).copied().chain([moved, apart, moved, moved, moved]).collect();
+        assert_eq!(hangul, expected);
+        let word = gaps(include_bytes!("../../tests/fixtures/hangul-compatible-layout-overlap-kinds-word.hwpx"));
+        let both = [moved, moved, moved, apart];
+        let expected: Vec<i64> = both.iter().cycle().take(16).copied().chain([moved; 5]).collect();
+        assert_eq!(word, expected);
+    }
+
+    #[test]
     fn objects_that_may_not_overlap_go_below_as_in_hangul() {
         // Pages 9..16 of the overlap fixtures (Hangul 2024, 12-18, saved by Hangul from one HWPX as
         // a 한글 문서 and an MS 워드 호환 문서) each hold a red rectangle 8504 square and a blue one

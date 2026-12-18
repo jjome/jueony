@@ -1254,6 +1254,17 @@ pub(crate) trait DocumentEngine {
         None
     }
 
+    /// The hyperlink on a body picture or drawing object: where it leads, its 대상 종류 and 여는
+    /// 방법 (0 현재 탭으로, 1 새 탭으로, 2 새 창으로).
+    fn body_object_link(&self, _document: &Self::Document, _object: crate::BodyObjectAddress) -> Option<(String, u32, u8)> {
+        None
+    }
+
+    /// Whether page point (`x`, `y`) holds a 하이퍼링크's text or a 하이퍼링크로 연결 상호 참조.
+    fn link_under_point(&self, _document: &Self::Document, _page_index: u32, _x: f64, _y: f64) -> bool {
+        false
+    }
+
     /// The web addresses linked in a body paragraph, with their byte ranges.
     /// 문서 연결: the next document's path; `None` without a link.
     fn linked_document(&self, _document: &Self::Document) -> Result<Option<String>, DocumentError> {

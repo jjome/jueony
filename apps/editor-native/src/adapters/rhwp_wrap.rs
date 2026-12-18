@@ -3962,6 +3962,14 @@ impl DocumentEngine for RhwpWrap {
         document.body_object_description(engine_body_object(object))
     }
 
+    fn body_object_link(&self, document: &Document, object: crate::BodyObjectAddress) -> Option<(String, u32, u8)> {
+        document.body_object_link(engine_body_object(object)).map(|(target, kind, open)| (target, kind, u8::try_from(open.min(2)).unwrap_or(0)))
+    }
+
+    fn link_under_point(&self, document: &Document, page_index: u32, x: f64, y: f64) -> bool {
+        document.link_under_point(page_index, x, y)
+    }
+
     fn linked_document(&self, document: &Document) -> Result<Option<String>, DocumentError> {
         Ok(document.linked_document())
     }

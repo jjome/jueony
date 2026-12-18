@@ -46,6 +46,8 @@ mod rectangle_object_mix;
 #[path = "preview/object_box.rs"]
 mod object_box;
 mod object_group;
+#[path = "preview/object_links.rs"]
+mod object_links;
 #[path = "preview/drawn_text_box.rs"]
 pub(crate) mod drawn_text_box;
 #[path = "preview/column_block.rs"]

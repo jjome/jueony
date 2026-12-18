@@ -3,6 +3,7 @@ mod memos;
 mod fields;
 mod form_objects;
 mod hyperlinks;
+mod object_links;
 pub(crate) mod link_places;
 mod document_link;
 mod compatible_document;
@@ -346,6 +347,41 @@ impl EngineDocument {
     /// back side over 나 was deleted, and took it with a block from its front side.
     pub(super) fn erase_cell_text_after_marks(&mut self, range: CellTextRange) -> Result<AppliedCellEdit, EditDocumentError> {
         self.atomic_edit(|core| Self::replace_cell_text_keeping(core, range, "", true, true))
+    }
+
+    /// [`Self::erase_cell_text_after_marks`] with `replacement` typed where the block was, after
+    /// the mark kept at its start, as one edit: a block chosen from a mark's back side typed over
+    /// (Hangul 2024, 12-18: the note stays and the text goes after it, as in a nested cell).
+    pub(super) fn replace_cell_text_after_marks(&mut self, range: CellTextRange, replacement: &str) -> Result<AppliedCellEdit, EditDocumentError> {
+        self.atomic_edit(|core| {
+            let target = range.paragraph;
+            let start = range.bytes.start;
+            let (_, paragraph) = cell_notes::cell_paragraph(core, target)?;
+            let scalar = paragraph.text.get(..start).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+            // Only a mark standing at the block's start is kept; without one the block is typed
+            // over as any other.
+            if !cell_notes::note_controls(paragraph).iter().any(|&(position, _)| position == scalar) {
+                return Self::replace_cell_text_keeping(core, range, replacement, true, false);
+            }
+            let erased = Self::replace_cell_text_keeping(core, range.clone(), "", true, true)?;
+            if replacement.is_empty() {
+                return Ok(erased);
+            }
+            let (index, paragraph) = cell_notes::cell_paragraph(core, target)?;
+            if replacement.chars().any(char::is_control) {
+                return Err(EditDocumentError::InvalidRange);
+            }
+            let mut expected = paragraph.text.clone();
+            expected.insert_str(start, replacement);
+            let TableAddress { anchor, control } = target.table;
+            core.insert_text_after_control_in_cell_native(anchor.section, anchor.paragraph, control, index, target.paragraph, scalar, replacement)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let (_, paragraph) = cell_notes::cell_paragraph(core, target)?;
+            if paragraph.text != expected {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(AppliedCellEdit { changed: true, caret: CellTextPosition { paragraph: target, byte: start + replacement.len() } })
+        })
     }
 
     fn replace_cell_text_keeping(
@@ -2944,10 +2980,17 @@ fn collect_preview(
             }
             hit_clip = None;
         }
+        RenderNodeType::Header | RenderNodeType::Footer | RenderNodeType::FootnoteArea => {
+            // The boxes of bordered paragraphs in a header, a footer or a note (the engine puts
+            // them straight in the story's area, 12-19 '머리말·주석의 상자'): fills and boxes
+            // anywhere on the page, as Hangul 2024 draws a box past the story's area; the sides
+            // of other boxes in a header or footer (a note's area also holds its separator).
+            if include_content {
+                story_paragraph_boxes(node, page, !matches!(node.node_type, RenderNodeType::FootnoteArea));
+            }
+            hit_clip = None;
+        }
         RenderNodeType::MasterPage
-        | RenderNodeType::Header
-        | RenderNodeType::Footer
-        | RenderNodeType::FootnoteArea
         | RenderNodeType::TextBox
         | RenderNodeType::Group(_) => hit_clip = None,
         _ => {}
@@ -3381,6 +3424,40 @@ fn trim_tab_leaders(runs: &mut [PageTextRun]) {
             let count = (width / (runs[index].font_size * 0.3).max(1.0)).floor() as usize;
             runs[index].bounds.width = width;
             runs[index].text = mark.to_string().repeat(count.max(1));
+        }
+    }
+}
+
+/// The fills, boxes and (with `sides`) border sides the engine put straight in a header, footer
+/// or note area `node` for its bordered paragraphs, cut at the page.
+fn story_paragraph_boxes(node: &RenderNode, page: &mut crate::Page, sides: bool) {
+    let clip = page.size;
+    for child in &node.children {
+        if !child.visible || child.editor_only || child.layer.is_some() {
+            continue;
+        }
+        if sides {
+            if let Some(rule) = page_rule(child).filter(|rule| rule.from.1 == rule.to.1 || rule.from.0 == rule.to.0) {
+                if page.rules.len() < 1024 {
+                    page.rules.push(rule);
+                }
+            }
+        }
+        let RenderNodeType::Rectangle(rectangle) = &child.node_type else { continue };
+        if rectangle.section_index.is_some() || rectangle.gradient.is_some() || rectangle.corner_radius != 0.0 {
+            continue;
+        }
+        let Some(bounds) = intersect_rects(clip, page_rect(child.bbox)) else { continue };
+        if let Some(color) = rectangle.style.fill_color.filter(|color| color >> 24 == 0) {
+            page.paragraph_backgrounds.push((bounds, page_background::rgb(color)));
+        }
+        if let Some(pattern) = rectangle.style.pattern {
+            if (1..=6).contains(&pattern.pattern_type) && pattern.pattern_color >> 24 == 0 {
+                page.paragraph_patterns.push((bounds, pattern.pattern_type as u8, page_background::rgb(pattern.pattern_color)));
+            }
+        }
+        if let Some(color) = rectangle.style.stroke_color.filter(|_| rectangle.style.stroke_width > 0.0) {
+            page.paragraph_borders.push((bounds, page_background::rgb(color), rectangle.style.stroke_width));
         }
     }
 }

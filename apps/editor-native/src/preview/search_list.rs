@@ -1249,10 +1249,18 @@ impl Preview {
         let at = self.editor.hit_test_body(self.version, page, x, y).ok()??;
         let (bytes, uri) = self.editor.body_hyperlinks(self.version, at.paragraph).ok()?
             .into_iter().find(|(bytes, _)| bytes.contains(&at.byte))?;
+        Some(self.visit_hyperlink(at.paragraph, bytes, uri))
+    }
+
+    /// The link over `bytes` of body paragraph `paragraph` is followed: it takes 열어 본 링크's
+    /// look; its address and where it starts.
+    pub(crate) fn visit_hyperlink(
+        &mut self, paragraph: Paragraph, bytes: std::ops::Range<usize>, uri: String,
+    ) -> (String, jueony_editor_native::StoryPosition) {
         let start = jueony_editor_native::StoryPosition {
-            paragraph: jueony_editor_native::DocumentSourceLocation::Body(at.paragraph), byte: bytes.start,
+            paragraph: jueony_editor_native::DocumentSourceLocation::Body(paragraph), byte: bytes.start,
         };
-        let range = TextRange { paragraph: at.paragraph, bytes };
+        let range = TextRange { paragraph, bytes };
         let clean = !self.has_unsaved_changes();
         if let Ok(version) = self.editor.restyle_hyperlinks(self.version, &[range], crate::phrases::visited_hyperlink_look()) {
             self.refresh_formatted_body(version);
@@ -1262,7 +1270,7 @@ impl Preview {
                 self.saved_version = Some(self.version);
             }
         }
-        Some((uri, start))
+        (uri, start)
     }
 
     /// 클릭 on a 하이퍼링크로 연결 상호 참조 at page point (`x`, `y`): where the reference

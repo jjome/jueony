@@ -23,7 +23,10 @@ impl WindowState {
                 let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
                 // The box on the page keeps the header's selection between visits too (G099);
                 // without one the caret starts before the header's first character, as in the
-                // separate box, so a key typed first does not replace the whole header.
+                // separate box, so a key typed first does not replace the whole header. Hangul
+                // 2024 does the same (12-19, a private COM instance: 머리말 on a page whose
+                // one-line 머리말 was left with the caret at its end puts the caret at position 0
+                // with nothing selected, and a letter typed then goes in front).
                 let kept = restored.and_then(|selection| {
                     crate::story_dialog::byte_selection_units(&original, (selection.anchor, selection.focus))
                 });

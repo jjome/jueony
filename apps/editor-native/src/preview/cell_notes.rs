@@ -118,7 +118,7 @@ impl Preview {
             return false;
         }
         let range = CellTextRange { paragraph: caret.paragraph, bytes };
-        let result = self.editor.erase_cell_text_after_marks(self.version, range);
+        let result = self.editor.replace_cell_text_after_marks(self.version, range, "");
         self.cancel_pending_input();
         self.apply_cell_edit(result, None);
         true
@@ -133,6 +133,35 @@ impl Preview {
         }
         let Ok((version, caret)) = self.editor.type_after_cell_note(self.version, cell.caret, text) else { return false };
         self.publish_cell_caret(version, caret);
+        true
+    }
+
+    /// Shift+→ (or ←) starting a block at the plain cell caret: whether it starts on the back
+    /// side of a 각주/미주 mark there, as `nested_block_after_mark` records it in a nested cell.
+    pub(super) fn note_cell_block_side(&mut self) {
+        let after = self.note_here() && self.caret_ruby_side() == Some(true);
+        self.cell_block_after_mark = self.plain_cell_caret().filter(|_| after).map(|caret| (self.version, caret));
+    }
+
+    /// Delete, BackSpace or typing over a cell block begun on a 각주/미주 mark's back side: the
+    /// mark stays and the typed text goes after it (Hangul 2024, 12-18: a block from the mark's
+    /// back side over the next letter went without the note). False for any other block.
+    pub(super) fn replace_cell_block_after_note(&mut self, bytes: &std::ops::Range<usize>, replacement: &str) -> bool {
+        let Some(cell) = self.cell_focus else { return false };
+        let Some(anchor) = cell.anchor.filter(|&anchor| anchor != cell.caret.byte) else { return false };
+        let start = CellTextPosition { paragraph: cell.caret.paragraph, byte: bytes.start };
+        if bytes.is_empty() || anchor != bytes.start || self.cell_block_after_mark != Some((self.version, start)) {
+            return false;
+        }
+        let range = CellTextRange { paragraph: cell.caret.paragraph, bytes: bytes.clone() };
+        let result = self.editor.replace_cell_text_after_marks(self.version, range, replacement);
+        self.cancel_pending_input();
+        self.cell_block_after_mark = None;
+        self.apply_cell_edit(result, None);
+        if replacement.is_empty() {
+            // The caret stays where the block began, on the mark's back side.
+            self.keep_ruby_side(Some(true));
+        }
         true
     }
 }

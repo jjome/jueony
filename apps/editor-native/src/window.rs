@@ -1220,8 +1220,14 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_ERASEBKGND => return LRESULT(1),
+        // 새 창으로 from another Jueony window: show the document when a tab here holds it.
+        windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA if window_hyperlink_history::is_link_request(lparam) =>
+            return LRESULT(state.linked_document_request(hwnd, lparam)),
+        message if message != 0 && message == window_hyperlink_history::show_linked_message() => state.show_linked_request(hwnd),
         // 글상자 (Ctrl+N,B): a drag on the page draws the box; Esc gives up.
         WM_SETCURSOR if state.text_box_draw_cursor(hwnd, wparam, lparam) => return LRESULT(1),
+        // A hand over a link a click would follow, as Hangul shows it.
+        WM_SETCURSOR if state.link_cursor(hwnd, wparam, lparam) => return LRESULT(1),
         WM_LBUTTONDOWN if state.begin_drawn_text_box(hwnd, lparam) => {}
         WM_MOUSEMOVE if state.extend_drawn_text_box(hwnd, lparam) => {}
         WM_LBUTTONUP if state.end_drawn_text_box(hwnd, lparam) => {}
@@ -1653,6 +1659,8 @@ fn invalidate(hwnd: HWND) {
 mod window_pointer_drag;
 #[path = "window_hyperlink_history.rs"]
 mod window_hyperlink_history;
+#[path = "window_link_save_box.rs"]
+mod window_link_save_box;
 
 #[path = "window_draw_text_box.rs"]
 mod window_draw_text_box;

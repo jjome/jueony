@@ -2751,12 +2751,12 @@ impl<E: DocumentEngine> Editing<E> {
 
     /// Enter in a nested table's cell paragraph, as one history entry.
     pub(crate) fn split_nested_cell_paragraph(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, after_mark: bool,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>, after_mark: bool,
     ) -> Result<DocumentVersion, DocumentError> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_change(document, |engine, document| engine.split_nested_cell_paragraph(document, address, at, after_mark))
+        self.record_change(document, |engine, document| engine.split_nested_cell_paragraph(document, address, bytes, after_mark))
             .map(|(version, ())| version)
     }
 
@@ -4244,15 +4244,16 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(CellEditReceipt { version, caret })
     }
 
-    /// [`Self::type_cell_text`] erasing `range` while a 각주/미주 mark at its start stays (the
-    /// character after a mark erased, 12-18).
-    pub(crate) fn erase_cell_text_after_marks(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: CellTextRange,
+    /// [`Self::type_cell_text`] replacing `range` while a 각주/미주 mark at its start stays and the
+    /// text goes after it (the character after a mark erased, or a block begun on its back side
+    /// erased or typed over, 12-18).
+    pub(crate) fn replace_cell_text_after_marks(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: CellTextRange, replacement: &str,
     ) -> Result<CellEditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        let request = ReplaceCellText { version, range: range.clone(), replacement: "" };
+        let request = ReplaceCellText { version, range: range.clone(), replacement };
         let text = self.cell_paragraph(document, range.paragraph)?;
         if text.get(range.bytes.clone()).is_none() {
             return Err(DocumentError::InvalidRange);
@@ -4261,7 +4262,7 @@ impl<E: DocumentEngine> Editing<E> {
         let before = document.version();
         let change = cell_text_change(text, &request);
         let (version, caret) = self.record_optional_change(document, |engine, document| {
-            let (caret, changed) = engine.erase_cell_text_after_marks(document, range)?;
+            let (caret, changed) = engine.replace_cell_text_after_marks(document, range, replacement)?;
             let refreshed = changed && engine.refresh_formulas_reading(document, input).unwrap_or(false);
             Ok((caret, changed || refreshed))
         })?;

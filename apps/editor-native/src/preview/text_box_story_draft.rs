@@ -497,4 +497,46 @@ mod tests {
             assert_eq!(std::fs::read(&source).unwrap(), bytes, "{format:?}");
         }
     }
+
+    /// 12-19: a text box of two or three paragraphs whose paragraphs hold a 숨은 설명 is still the
+    /// box whose last paragraph takes typing, as Hangul 2024 types in a box holding a comment
+    /// (12-18): text typed where the comment sits goes after it, and the comments keep their places.
+    #[test]
+    fn a_text_box_of_several_paragraphs_holding_comments_takes_typing_in_its_last() {
+        use jueony_editor_native::{CommentParagraph, StoryParagraph};
+        for added in [vec![plain_runs("나끝")], vec![plain_runs("가운데"), plain_runs("나끝")]] {
+            let fixture = story_fixture(&added);
+            let mut preview = Preview::new().unwrap();
+            let version = preview.editor.open_document(&fixture).unwrap();
+            preview.refresh_story_page(version);
+            let owner = {
+                let [item] = preview.page().unwrap().text_boxes.as_slice() else { panic!("one direct text box") };
+                item.owner
+            };
+            let last = added.len();
+            let places = [(0, "가".len()), (last, "나".len())];
+            for (paragraph, byte) in places {
+                let place = CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph });
+                let (version, _) = preview.editor.insert_hidden_comment_in(preview.version, &place, byte).unwrap();
+                preview.refresh_story_page(version);
+            }
+            let item = {
+                let [item] = preview.page().unwrap().text_boxes.as_slice() else { panic!("one direct text box") };
+                *item
+            };
+            assert!(if last == 1 { item.restorable_second_paragraph } else { item.restorable_middle_paragraph }, "{last}: {item:?}");
+            let center = (item.bounds.x + item.bounds.width / 2.0, item.bounds.y + item.bounds.height / 2.0);
+            assert!(preview.begin_text_drag(center.0, center.1).is_some(), "{last}");
+            let capture = preview.selected_text_box_for_edit().unwrap();
+            assert_eq!((capture.paragraph, capture.original.as_str()), (last, "나끝"), "{last}");
+            assert!(preview.selected_text_box_paragraphs().is_some(), "{last}: the box of its paragraphs opens");
+            assert_eq!(preview.apply_selected_text_box_text(capture, "나X끝"), Ok(true), "{last}");
+            assert_eq!(preview.editor.body_object_text(preview.version, owner, BodyObjectStory::TextBox, last), Ok("나X끝"), "{last}");
+            for (paragraph, byte) in places {
+                let place = CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph });
+                let found = preview.editor.hidden_comments_in(preview.version, &place).unwrap();
+                assert_eq!(found.iter().map(|(at, _)| *at).collect::<Vec<_>>(), [byte], "{last} {paragraph}: X after the comment");
+            }
+        }
+    }
 }

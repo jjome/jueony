@@ -107,19 +107,23 @@ impl WindowState {
         let lines = original.contains('\n');
         let band = (!lines).then(|| self.header_band_screen_rect(hwnd, kind == HeaderFooterKind::Footer)).flatten();
         let units = caret.and_then(|byte| original.get(..byte)).map(|before| before.encode_utf16().count());
+        // Enter in the one-line box on the page splits the paragraph there, as Hangul 2024 does
+        // (12-18); the box of a line a paragraph then opens with the caret after the break.
+        let split = std::cell::Cell::new(None);
         let (shown, overlap) = crate::edit_box_conversion::with_overlap_entry(|| match band {
             Some((rect, zoom)) => {
                 let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
-                Ok(crate::inplace_editor::edit_in_place(hwnd, rect, &original, font, units))
+                let (edited, caret) = crate::inplace_editor::edit_in_place_splitting(hwnd, rect, &original, font, units);
+                split.set(caret);
+                Ok(edited)
             }
-            None if lines => {
+            None => {
                 let (title, label) = match kind {
                     HeaderFooterKind::Header => ("머리말 편집", "문단마다 한 줄입니다. Enter로 문단을 나눕니다."),
                     HeaderFooterKind::Footer => ("꼬리말 편집", "문단마다 한 줄입니다. Enter로 문단을 나눕니다."),
                 };
                 crate::story_dialog::edit_story_lines(hwnd, title, label, &original, caret)
             }
-            None => edit_story_text(hwnd, kind, address.pages, &original, caret.map(|byte| (byte, byte))).map(|(edited, _)| edited),
         });
         let comment = crate::edit_box_conversion::take_comment_request();
         let edited = match shown {
@@ -139,14 +143,17 @@ impl WindowState {
                 Ok(true) => {
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
+                    // Enter split the one-line box: editing goes on after the break.
+                    if let Some(units) = split.get() {
+                        let byte = edited.char_indices().map(|(byte, _)| byte).chain([edited.len()])
+                            .find(|&byte| edited[..byte].encode_utf16().count() == units);
+                        self.edit_overlap_header_footer(hwnd, kind, byte);
+                        return true;
+                    }
                 }
                 Ok(false) => {}
                 Err(_) => {
-                    self.set_notice(hwnd, if lines {
-                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, 문단을 나누거나 이으면서 표시를 지울 수는 없습니다. 표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다."
-                    } else {
-                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없습니다. 표시를 지우면 그 글자 겹치기나 숨은 설명이 지워집니다."
-                    });
+                    self.set_notice(hwnd, crate::edit_box_conversion::MARKED_BOX_REFUSED);
                     return true;
                 }
             }

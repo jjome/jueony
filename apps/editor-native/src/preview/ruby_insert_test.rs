@@ -1500,3 +1500,58 @@ fn a_hidden_comment_in_a_text_box_takes_typing_and_asks_before_delete() {
     preview.restore_history(false);
     assert_eq!(preview.editor.hidden_comments_in(preview.version, &comment.paragraph).unwrap().len(), 1, "one undo step");
 }
+
+/// 12-19: a 머리말 holding Hangul's 날짜 코드 (saved 12-13) and a 숨은 설명 opens in its box with ▣ where the date code begins and ⓘ for the comment: text typed on either side of each
+/// stays there, as one undo step, and ▣ cannot be taken out.
+#[test]
+fn a_header_with_a_date_code_and_a_hidden_comment_opens_in_its_box() {
+    use jueony_editor_native::{CommentParagraph, HeaderFooterKind, StoryParagraph, HIDDEN_COMMENT_MARK as COMMENT};
+    const FIXED: char = '\u{25A3}';
+    const HWPX: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-date-code-places.hwpx");
+    let mut preview = Preview::new().unwrap();
+    let version = preview.editor.open_document(HWPX).unwrap();
+    preview.refresh_story_page(version);
+    let header = HeaderFooterKind::Header;
+    assert!(preview.overlap_header_footer_for_edit(header).is_none(), "a date code alone keeps its own box");
+    let owner = preview.editor.page_header_footer(preview.version, 0, header).unwrap().expect("the page's 머리말");
+    let story = StoryParagraph::HeaderFooter { owner, paragraph: 0 };
+    let end = preview.editor.story_paragraph_text(preview.version, story).unwrap().len();
+    preview.insert_hidden_comment_in_story(CommentParagraph::Story(story), end).unwrap();
+    let (version, address, marked) = preview.overlap_header_footer_for_edit(header).expect("the box opens with both marks");
+    assert_eq!((marked.matches(FIXED).count(), marked.ends_with(COMMENT)), (1, true), "{marked:?}");
+    let edited = marked.replacen(FIXED, &format!("앞{FIXED}"), 1).replacen(COMMENT, &format!("{COMMENT}뒤"), 1);
+    assert!(preview.apply_overlap_header_footer_text(version, address, &marked, &marked.replacen(FIXED, "", 1)).is_err());
+    assert_eq!(preview.apply_overlap_header_footer_text(version, address, &marked, &edited), Ok(true));
+    assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(edited));
+    preview.restore_history(false);
+    assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(marked), "one undo step");
+}
+
+/// 12-19: Enter in the one-line box of a 머리말 holding a 숨은 설명 (Hangul saved `머리` + 설명)
+/// splits the paragraph at the caret, as Hangul 2024 splits there (12-18); the box of a line a
+/// paragraph goes on after the break. One undo step.
+#[test]
+fn enter_in_the_one_line_box_of_a_header_holding_a_comment_splits_it() {
+    use jueony_editor_native::{HeaderFooterKind, HIDDEN_COMMENT_MARK as COMMENT};
+    const HWPX: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-hidden-comment-header.hwpx");
+    let mut preview = Preview::new().unwrap();
+    let version = preview.editor.open_document(HWPX).unwrap();
+    preview.refresh_story_page(version);
+    let header = HeaderFooterKind::Header;
+    let (version, owner, marked) = preview.overlap_header_footer_for_edit(header).expect("the box opens with the mark");
+    assert_eq!(marked, format!("머리{COMMENT}"));
+    // Enter with the caret after the mark, as the box on the page gives it back.
+    let units = marked.encode_utf16().count();
+    let (split, caret) = crate::inplace_editor::split_text_at(&marked, units, units);
+    assert_eq!((split.as_str(), caret), (format!("머리{COMMENT}\n").as_str(), units + 1));
+    assert_eq!(preview.apply_overlap_header_footer_text(version, owner, &marked, &split), Ok(true));
+    assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(split.clone()));
+    // The box then opens a line a paragraph, the caret after the break; `뒤` goes in there.
+    let (version, owner, lines) = preview.overlap_header_footer_for_edit(header).unwrap();
+    let typed = format!("{lines}뒤");
+    assert_eq!(preview.apply_overlap_header_footer_text(version, owner, &lines, &typed), Ok(true));
+    assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(typed));
+    preview.restore_history(false);
+    preview.restore_history(false);
+    assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(marked), "a step each");
+}

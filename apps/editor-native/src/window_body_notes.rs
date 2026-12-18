@@ -244,16 +244,12 @@ impl WindowState {
     ) {
         let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
         let tab = self.active_document_tab();
-        let lines = original.contains('\n');
-        let (edited, overlap) = crate::edit_box_conversion::with_overlap_entry(|| if lines {
+        // One paragraph too: Enter splits it there, as Hangul 2024 splits a note holding a 숨은
+        // 설명 (12-18), so the box takes line breaks.
+        let (edited, overlap) = crate::edit_box_conversion::with_overlap_entry(|| {
             crate::story_dialog::edit_story_lines(
                 hwnd, &format!("{name} 편집"), "문단마다 한 줄입니다. Enter로 문단을 나눕니다.", &original, caret,
-            ).map(|edited| (edited, None))
-        } else {
-            crate::story_dialog::edit_tracked_note_line(
-                hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
-                caret.map(|byte| Some((byte, byte))),
-            )
+            ).map(|edited| (edited, None::<(usize, usize)>))
         });
         let comment = crate::edit_box_conversion::take_comment_request();
         let _ = unsafe { SetFocus(Some(hwnd)) };
@@ -275,9 +271,8 @@ impl WindowState {
                 }
                 Ok(false) => {}
                 Err(_) => {
-                    let lines = if lines { " 문단을 나누거나 이으면서 표시를 지울 수는 없습니다." } else { "" };
                     return self.set_notice(hwnd, format!(
-                        "글자 겹치기 표시(￼)와 숨은 설명 표시(ⓘ)는 새로 칠 수 없고, {name} 번호 앞에는 글을 넣을 수 없습니다.{lines}"
+                        "{name} 번호 앞에는 글을 넣을 수 없습니다. {}", crate::edit_box_conversion::MARKED_BOX_REFUSED
                     ));
                 }
             }

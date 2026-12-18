@@ -1,0 +1,575 @@
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+index 4d08c19..3d3e491 100644
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -786,89 +786,155 @@ impl DocumentCore {
+     }
+ }
+ 
+-/// [jueony -zzzzf] 문단 글자 `char_offset` 앞 갭에 놓인 컨트롤 번호들 (스트림 순서).
+-fn gap_controls(paragraph: &Paragraph, char_offset: usize) -> Vec<usize> {
+-    paragraph
+-        .control_text_positions()
++/// [jueony -zzzzw] 문단 끝 쪽 번호(자동 번호)의 컨트롤 번호: 마지막 글자가 공백이고 텍스트 끝
++/// 갭의 첫 컨트롤이 자동 번호이면, 그 공백은 번호가 남긴 자리 글자다. 한/글 2024 가 저장한
++/// 머리말의 쪽 번호(12-19, 개인 COM 인스턴스의 `InsertPageNum`)는 HWP 에서 0x12 여덟 칸,
++/// HWPX 에서 `hp:autoNum` 하나뿐이고 번호 뒤에 글자를 두지 않는다. 파서가 두 경로 모두 번호
++/// 자리에 공백 하나를 붙이므로 자동 번호에는 늘 자리 글자가 있다. 다만 문단 끝에서는 다음
++/// 글자가 없어 `control_text_positions` 가 그 번호를 자리 글자 뒤(텍스트 끝)에 둔다.
++pub(crate) fn trailing_number_placeholder(paragraph: &Paragraph, positions: &[usize]) -> Option<usize> {
++    let len = paragraph.text.chars().count();
++    if len == 0 || paragraph.char_offsets.len() != len || !paragraph.text.ends_with(' ') {
++        return None;
++    }
++    let index = positions.iter().position(|&position| position == len)?;
++    matches!(paragraph.controls.get(index), Some(Control::AutoNumber(_))).then_some(index)
++}
++
++/// [jueony -zzzzw] 이야기 편집이 보는 컨트롤 자리: [`Paragraph::control_text_positions`] 와 같되
++/// 문단 끝 쪽 번호는 제 자리 글자(마지막 글자) 자리에 둔다. 문단 가운데의 번호처럼 그 갭의
++/// 맨 뒤다.
++pub(crate) fn slot_positions(paragraph: &Paragraph) -> Vec<usize> {
++    let mut positions = paragraph.control_text_positions();
++    if let Some(index) = trailing_number_placeholder(paragraph, &positions) {
++        positions[index] -= 1;
++    }
++    positions
++}
++
++/// [jueony -zzzzw] 컨트롤 `index` 가 자리 글자를 가진 번호인가: 그 여덟 칸은 갭이 아니라 그
++/// 자리 글자가 차지한다(`positions` 는 [`slot_positions`]).
++fn owns_placeholder(paragraph: &Paragraph, positions: &[usize], index: usize) -> bool {
++    let Some(&at) = positions.get(index) else { return false };
++    if !matches!(paragraph.controls.get(index), Some(Control::AutoNumber(_) | Control::NewNumber(_)))
++        || paragraph.text.chars().nth(at) != Some(' ')
++    {
++        return false;
++    }
++    match (paragraph.char_offsets.get(at), paragraph.char_offsets.get(at + 1)) {
++        (Some(&here), Some(&next)) => next >= here + SLOT && (next - here) % SLOT == 0,
++        (Some(_), None) => trailing_number_placeholder(paragraph, &paragraph.control_text_positions()) == Some(index),
++        _ => false,
++    }
++}
++
++/// [jueony -zzzzw] 문단 글자 `char_offset` 앞 갭에 놓인 컨트롤 번호들 (스트림 순서). 자리 글자를
++/// 가진 번호는 그 글자의 몫이라 빼다.
++fn gap_controls(paragraph: &Paragraph, positions: &[usize], char_offset: usize) -> Vec<usize> {
++    positions
+         .iter()
+         .enumerate()
+-        .filter(|(_, &position)| position == char_offset)
++        .filter(|&(index, &position)| position == char_offset && !owns_placeholder(paragraph, positions, index))
+         .map(|(index, _)| index)
+         .collect()
+ }
+ 
+-/// [jueony -zzzzf] 글자 `index` 가 자동 번호(쪽 번호 따위)가 남긴 자리 글자인가: 그 자리의 번호
+-/// 컨트롤과 함께 여덟 칸을 차지하는 공백이다 (`control_text_positions` 와 같은 판별).
+-fn number_placeholder(paragraph: &Paragraph, positions: &[usize], index: usize) -> bool {
+-    let chars: Vec<char> = paragraph.text.chars().collect();
+-    chars.get(index) == Some(&' ')
+-        && paragraph.controls.iter().zip(positions).any(|(control, &position)| {
+-            position == index && matches!(control, Control::AutoNumber(_) | Control::NewNumber(_))
+-        })
+-        && match (paragraph.char_offsets.get(index), paragraph.char_offsets.get(index + 1)) {
+-            (Some(&here), Some(&next)) => next == here + SLOT,
+-            (Some(_), None) => true,
+-            _ => false,
+-        }
++/// [jueony -zzzzw] 그 자리에서 끝나는 (빈 것이 아닌) 필드 수.
++fn ends_at(paragraph: &Paragraph, char_offset: usize) -> usize {
++    paragraph
++        .field_ranges
++        .iter()
++        .filter(|range| range.end_char_idx == char_offset && range.start_char_idx != char_offset)
++        .count()
++}
++
++/// [jueony -zzzzw] 컨트롤 `index` 가 그 자리의 빈 필드라 제 끝 칸을 하나 더 두는가.
++fn empty_field_at(paragraph: &Paragraph, index: usize, char_offset: usize) -> bool {
++    paragraph.field_ranges.iter().any(|range| {
++        range.control_idx == index && range.start_char_idx == char_offset && range.end_char_idx == char_offset
++    })
++}
++
++/// [jueony -zzzzw] 글자 `index` 가 끝나는 UTF-16 자리 (번호의 자리 글자는 여덟 칸).
++fn char_end(paragraph: &Paragraph, positions: &[usize], index: usize) -> u32 {
++    let placeholder = (0..paragraph.controls.len())
++        .any(|control| positions[control] == index && owns_placeholder(paragraph, positions, control));
++    let width = if placeholder {
++        SLOT
++    } else {
++        paragraph.text.chars().nth(index).map(Paragraph::char_stream_len).unwrap_or(1)
++    };
++    paragraph.char_offsets[index] + width
++}
++
++/// [jueony -zzzzw] 문단 글자 `char_offset` 앞 갭 안의 한 자리(UTF-16): 갭의 칸 차례는 그 자리에서
++/// 끝나는 필드 끝이 먼저, 그 뒤 컨트롤마다 한 칸(빈 필드는 제 끝 칸을 하나 더)이다. 필드 끝
++/// 가운데 앞 `ends_before` 개, 컨트롤 가운데 앞 `before` 개 뒤의 자리를 준다. 필드 끝 안쪽은
++/// 필드 끝이 하나뿐이고 그 앞에 컨트롤을 두지 않을 때만 고른다. 갭 뒤 글자의 자리와 맞지 않으면
++/// (셈하지 않은 칸이 있음) `None`.
++fn slot_unit(paragraph: &Paragraph, char_offset: usize, ends_before: usize, before: usize) -> Option<u32> {
++    let text_len = paragraph.text.chars().count();
++    if char_offset > text_len
++        || paragraph.char_offsets.len() != text_len
++        || !paragraph.orphan_field_ends.is_empty()
++        || paragraph.title_marks.iter().any(|mark| mark.char_idx == char_offset)
++    {
++        return None;
++    }
++    let positions = slot_positions(paragraph);
++    let gap = gap_controls(paragraph, &positions, char_offset);
++    let ends = ends_at(paragraph, char_offset);
++    if before > gap.len() || ends_before > ends || (ends_before < ends && (ends != 1 || before != 0)) {
++        return None;
++    }
++    let slots = |controls: &[usize]| {
++        controls.iter().map(|&index| 1 + u32::from(empty_field_at(paragraph, index, char_offset))).sum::<u32>()
++    };
++    let start = match char_offset.checked_sub(1) {
++        None => 0,
++        Some(last) => char_end(paragraph, &positions, last),
++    };
++    if char_offset < text_len && start + (ends as u32 + slots(&gap)) * SLOT != paragraph.char_offsets[char_offset] {
++        return None;
++    }
++    Some(start + (ends_before as u32 + slots(&gap[..before])) * SLOT)
+ }
+ 
+ /// [jueony -zzzzf] 문단 글자 `char_offset` 자리에 `new_text` 를 넣되, 그 자리 갭에 놓인 컨트롤 가운데
+ /// 앞의 `before` 개는 넣은 글 앞에, 나머지는 뒤에 둔다. 머리말·각주 편집 상자가 쪽 번호·날짜 코드·
+ /// 누름틀 같은 조판 부호의 어느 쪽에 글을 쳤는지 그대로 지킨다 (한/글 2024 는 조판 부호 양쪽에
+-/// 캐럿을 두고 친 글이 그 쪽에 남는다). 갭에 컨트롤이 없으면 [`Paragraph::insert_text_at`] 과 같다.
+-/// 넣은 글자 위치를 돌려주고, 자리를 정할 수 없는 문단(제목 차례 표시가 그 자리에 있거나 짝 없는
+-/// 필드 끝이 있음)은 `None`.
++/// 캐럿을 두고 친 글이 그 쪽에 남는다). 그 자리에서 끝나는 필드 끝은 모두 글 앞에 둔다
++/// ([`insert_text_at_gap`]). 넣은 글자 위치를 돌려주고, 자리를 정할 수 없는 문단(제목 차례 표시가
++/// 그 자리에 있거나 짝 없는 필드 끝이 있음)은 `None`.
+ pub(crate) fn insert_text_at_slot(
+     paragraph: &mut Paragraph,
+     char_offset: usize,
+     before: usize,
+     new_text: &str,
+ ) -> Option<usize> {
+-    let text_len = paragraph.text.chars().count();
+-    if char_offset > text_len || paragraph.char_offsets.len() != text_len {
+-        return None;
+-    }
+-    let gap = gap_controls(paragraph, char_offset);
+-    if before > gap.len() {
+-        return None;
+-    }
+-    if !paragraph.orphan_field_ends.is_empty()
+-        || paragraph.title_marks.iter().any(|mark| mark.char_idx == char_offset)
+-    {
+-        return None;
++    insert_text_at_gap(paragraph, char_offset, usize::MAX, before, new_text)
++}
++
++/// [jueony -zzzzw] [`insert_text_at_slot`] 에 그 자리에서 끝나는 필드 끝 가운데 글 앞에 둘 수
++/// `ends_before` 를 더한 것: 0 이면 글이 그 필드 끝 안쪽(필드 글 끝)에 든다 (한/글 2024 는 누름틀·
++/// 날짜 코드 글 끝과 필드 끝 사이에도 캐럿을 두고 친다). 문단 끝 쪽 번호의 자리 글자도
++/// 번호의 몫으로 셈한다.
++pub(crate) fn insert_text_at_gap(
++    paragraph: &mut Paragraph,
++    char_offset: usize,
++    ends_before: usize,
++    before: usize,
++    new_text: &str,
++) -> Option<usize> {
++    let ends_before = ends_before.min(ends_at(paragraph, char_offset));
++    let at = slot_unit(paragraph, char_offset, ends_before, before)?;
++    if new_text.is_empty() {
++        return Some(char_offset);
+     }
+-    // 갭의 칸 차례: 그 자리에서 끝나는 (빈 것이 아닌) 필드 끝이 먼저, 그 뒤 컨트롤마다 한 칸,
+-    // 빈 필드는 시작 바로 뒤에 제 끝 칸을 하나 더 둔다.
+-    let empty_field = |index: usize| {
+-        paragraph.field_ranges.iter().any(|range| {
+-            range.control_idx == index && range.start_char_idx == char_offset && range.end_char_idx == char_offset
+-        })
+-    };
+-    let ends = paragraph
+-        .field_ranges
+-        .iter()
+-        .filter(|range| range.end_char_idx == char_offset && range.start_char_idx != char_offset)
+-        .count() as u32;
+-    // 그 자리에 아무것도 없으면 코어의 규칙대로 넣고, 필드 끝 뒤라면 글은 필드 밖에 둔다.
+-    if (gap.is_empty() && ends == 0) || new_text.is_empty() {
+-        return Some(paragraph.insert_text_at(char_offset, new_text));
+-    }
+-    let slots = |controls: &[usize]| controls.iter().map(|&index| 1 + u32::from(empty_field(index))).sum::<u32>();
+-    let slots_before = ends + slots(&gap[..before]);
+-    let slots_after = slots(&gap[before..]);
+-    let chars: Vec<char> = paragraph.text.chars().collect();
+-    let positions = paragraph.control_text_positions();
+-    let at: u32 = if char_offset < text_len {
+-        paragraph.char_offsets[char_offset].checked_sub(slots_after * SLOT)?
+-    } else {
+-        let start = match char_offset.checked_sub(1) {
+-            None => 0,
+-            Some(last) if number_placeholder(paragraph, &positions, last) => paragraph.char_offsets[last] + SLOT,
+-            Some(last) => paragraph.char_offsets[last] + Paragraph::char_stream_len(chars[last]),
+-        };
+-        start + slots_before * SLOT
+-    };
++    let positions = slot_positions(paragraph);
++    let gap = gap_controls(paragraph, &positions, char_offset);
+     let first_after = gap.get(before).copied();
++    let chars: Vec<char> = paragraph.text.chars().collect();
+     let new_chars: Vec<char> = new_text.chars().collect();
+     let count = new_chars.len();
+     let delta: u32 = new_chars.iter().map(|&ch| Paragraph::char_stream_len(ch)).sum();
+@@ -925,8 +991,10 @@ pub(crate) fn insert_text_at_slot(
+         if range.start_char_idx > char_offset || (range.start_char_idx == char_offset && begins_after) {
+             range.start_char_idx += count;
+         }
+-        // 그 자리에서 끝나는 필드는 끝 칸이 갭 맨 앞이라 글이 밖에 든다. 빈 필드는 시작과 함께 간다.
+-        if range.end_char_idx > char_offset || (empty && begins_after) {
++        // 그 자리에서 끝나는 필드는 끝 칸이 글 뒤에 남을 때만 글을 안에 둔다. 빈 필드는 시작과
++        // 함께 간다.
++        let end_after = !empty && range.end_char_idx == char_offset && ends_before == 0;
++        if range.end_char_idx > char_offset || (empty && begins_after) || end_after {
+             range.end_char_idx += count;
+         }
+     }
+@@ -934,6 +1002,203 @@ pub(crate) fn insert_text_at_slot(
+     Some(char_offset)
+ }
+ 
++/// [jueony -zzzzw] 문단 흐름의 끝(문단 끝 표시 앞) UTF-16 자리: 텍스트 끝 갭의 모든 칸 뒤.
++fn stream_end(paragraph: &Paragraph) -> Option<u32> {
++    let len = paragraph.text.chars().count();
++    let positions = slot_positions(paragraph);
++    let controls = gap_controls(paragraph, &positions, len).len();
++    slot_unit(paragraph, len, ends_at(paragraph, len), controls)
++}
++
++/// [jueony -zzzzw] 문단을 글자 `char_offset` 의 갭 안에서 나눈다: 그 자리에서 끝나는 필드 끝 가운데
++/// 앞 `ends_before` 개와 컨트롤 가운데 앞 `before` 개는 앞 문단에, 나머지는 뒤 문단에 간다. 필드
++/// 하나가 나누는 자리를 걸치면(앞 문단에 시작이 남고 끝이 뒤로 가면) `None` 이고 문단은 그대로다.
++/// 한/글 2024 는 머리말의 쪽 번호·날짜 코드 앞뒤 어디서든 Enter 로 문단을 나누고 그 조판 부호는
++/// 캐럿 쪽에 남는다. 코어의 [`Paragraph::split_at`] 은 쪽 번호·글자 겹치기 같은 몇 컨트롤만
++/// 옮기고 나머지는 앞 문단에 두며, 자리 글자를 가진 번호 앞에서 여덟 칸을 더 당긴다. 새 문단의
++/// 문단 머리(모양·스타일·식별자)는 `split_at` 이 만든 대로 두고 글과 컨트롤만 다시 나눈다.
++pub(crate) fn split_at_gap(paragraph: &mut Paragraph, char_offset: usize, ends_before: usize, before: usize) -> Option<Paragraph> {
++    if !paragraph.title_marks.is_empty() {
++        return None;
++    }
++    let text_len = paragraph.text.chars().count();
++    let ends = ends_at(paragraph, char_offset);
++    let ends_before = ends_before.min(ends);
++    let at = slot_unit(paragraph, char_offset, ends_before, before)?;
++    let end = stream_end(paragraph)?;
++    let positions = slot_positions(paragraph);
++    let gap = gap_controls(paragraph, &positions, char_offset);
++    let up = |index: usize| {
++        positions[index] < char_offset || gap.iter().position(|&control| control == index).is_some_and(|rank| rank < before)
++    };
++    // 필드는 시작과 끝이 한 문단에 있어야 한다.
++    for range in &paragraph.field_ranges {
++        let empty = range.start_char_idx == range.end_char_idx;
++        let fits = if up(range.control_idx) {
++            range.end_char_idx < char_offset || (range.end_char_idx == char_offset && (empty || ends_before == ends))
++        } else {
++            range.start_char_idx >= char_offset
++        };
++        if !fits {
++            return None;
++        }
++    }
++    let mut orig = paragraph.clone();
++    orig.align_ctrl_data_records();
++
++    let chars: Vec<char> = orig.text.chars().collect();
++    let byte_offset: usize = chars[..char_offset].iter().map(|ch| ch.len_utf8()).sum();
++    let (head_text, tail_text) = (orig.text[..byte_offset].to_string(), orig.text[byte_offset..].to_string());
++    let head_offsets = orig.char_offsets[..char_offset].to_vec();
++    let tail_offsets: Vec<u32> = orig.char_offsets[char_offset..].iter().map(|&offset| offset - at).collect();
++
++    // 글자 모양: 나누는 자리의 모양이 뒤 문단 머리에 선다.
++    let mut active = orig.char_shapes.first().map(|shape| shape.char_shape_id).unwrap_or(0);
++    for shape in &orig.char_shapes {
++        if shape.start_pos <= at {
++            active = shape.char_shape_id;
++        }
++    }
++    let mut tail_shapes: Vec<_> = orig.char_shapes.iter().filter(|shape| shape.start_pos >= at).cloned().collect();
++    for shape in &mut tail_shapes {
++        shape.start_pos -= at;
++    }
++    if tail_shapes.first().map_or(true, |shape| shape.start_pos != 0) {
++        tail_shapes.insert(0, crate::model::paragraph::CharShapeRef { start_pos: 0, char_shape_id: active });
++    }
++    let mut head_shapes: Vec<_> = orig.char_shapes.iter().filter(|shape| shape.start_pos < at).cloned().collect();
++    if head_shapes.is_empty() {
++        head_shapes.push(crate::model::paragraph::CharShapeRef { start_pos: 0, char_shape_id: active });
++    }
++
++    let mut head_tags = Vec::new();
++    let mut tail_tags = Vec::new();
++    for tag in &orig.range_tags {
++        if tag.start >= at {
++            let mut moved = tag.clone();
++            moved.start -= at;
++            moved.end -= at;
++            tail_tags.push(moved);
++        } else if tag.end <= at {
++            head_tags.push(tag.clone());
++        }
++    }
++    let mut head_pens = Vec::new();
++    let mut tail_pens = Vec::new();
++    for mark in &orig.markpen_marks {
++        if mark.char_idx >= char_offset {
++            let mut moved = mark.clone();
++            moved.char_idx -= char_offset;
++            moved.utf16_pos = mark.utf16_pos.map(|position| position.saturating_sub(at));
++            tail_pens.push(moved);
++        } else {
++            head_pens.push(mark.clone());
++        }
++    }
++
++    let mut head_controls = Vec::new();
++    let mut head_data = Vec::new();
++    let mut tail_controls = Vec::new();
++    let mut tail_data = Vec::new();
++    let mut moved_to = vec![None; orig.controls.len()];
++    for (index, control) in orig.controls.iter().enumerate() {
++        let data = orig.ctrl_data_records.get(index).cloned().flatten();
++        if up(index) {
++            moved_to[index] = Some((true, head_controls.len()));
++            head_controls.push(control.clone());
++            head_data.push(data);
++        } else {
++            moved_to[index] = Some((false, tail_controls.len()));
++            tail_controls.push(control.clone());
++            tail_data.push(data);
++        }
++    }
++    let mut head_ranges = Vec::new();
++    let mut tail_ranges = Vec::new();
++    for range in &orig.field_ranges {
++        let (is_up, index) = moved_to.get(range.control_idx).copied().flatten()?;
++        let mut moved = range.clone();
++        moved.control_idx = index;
++        if is_up {
++            head_ranges.push(moved);
++        } else {
++            moved.start_char_idx -= char_offset;
++            moved.end_char_idx -= char_offset;
++            tail_ranges.push(moved);
++        }
++    }
++
++    // 새 문단의 머리는 코어 분할이 만든 대로 (문단 끝에서 나누어 글은 앞에 남는다).
++    let mut tail = paragraph.split_at(text_len + paragraph.controls.len());
++    paragraph.text = head_text;
++    paragraph.char_offsets = head_offsets;
++    paragraph.char_shapes = head_shapes;
++    paragraph.range_tags = head_tags;
++    paragraph.markpen_marks = head_pens;
++    paragraph.controls = head_controls;
++    paragraph.ctrl_data_records = head_data;
++    paragraph.field_ranges = head_ranges;
++    paragraph.orphan_field_ends = Vec::new();
++    paragraph.char_count = at + 1;
++    paragraph.has_para_text = !(paragraph.text.is_empty() && paragraph.controls.is_empty());
++    paragraph.control_mask =
++        Paragraph::compute_control_mask_for(&paragraph.text, &paragraph.controls, &paragraph.field_ranges);
++
++    tail.text = tail_text;
++    tail.char_offsets = tail_offsets;
++    tail.char_shapes = tail_shapes;
++    tail.range_tags = tail_tags;
++    tail.markpen_marks = tail_pens;
++    tail.controls = tail_controls;
++    tail.ctrl_data_records = tail_data;
++    tail.field_ranges = tail_ranges;
++    tail.orphan_field_ends = Vec::new();
++    tail.title_marks = Vec::new();
++    tail.char_count = end - at + 1;
++    tail.has_para_text = !(tail.text.is_empty() && tail.controls.is_empty());
++    tail.control_mask = Paragraph::compute_control_mask_for(&tail.text, &tail.controls, &tail.field_ranges);
++    Some(tail)
++}
++
++/// [jueony -zzzzw] 문단 `tail` 을 `head` 끝에 잇는다: [`Paragraph::merge_from`] 과 같되 `head` 흐름의
++/// 끝을 텍스트 끝 갭의 필드 끝·컨트롤까지 정확히 셈한다. 코어는 문단 끝 쪽 번호의 자리 글자를
++/// 한 칸으로, 텍스트 끝의 필드 끝을 없는 것으로 셈해 이은 글의 자리가 어긋난다.
++pub(crate) fn merge_at_gap(head: &mut Paragraph, tail: &Paragraph) -> Option<usize> {
++    if !head.title_marks.is_empty() || !tail.title_marks.is_empty() {
++        return None;
++    }
++    let end = stream_end(head)?;
++    let tail_end = stream_end(tail)?;
++    let head_len = head.text.chars().count();
++    // merge_from 이 셈할 끝 자리.
++    let core_end = match head.char_offsets.last() {
++        Some(&last) => last + head.text.chars().last().map(Paragraph::char_stream_len).unwrap_or(1),
++        None => 0,
++    } + head.control_text_positions().iter().filter(|&&position| position >= head_len).count() as u32 * SLOT;
++    let (shapes, tags, pens) = (head.char_shapes.len(), head.range_tags.len(), head.markpen_marks.len());
++    let at = head.merge_from(tail);
++    if end != core_end {
++        let shift = |value: &mut u32| *value = *value + end - core_end;
++        for offset in head.char_offsets.iter_mut().skip(head_len) {
++            shift(offset);
++        }
++        for shape in head.char_shapes.iter_mut().skip(shapes) {
++            shift(&mut shape.start_pos);
++        }
++        for tag in head.range_tags.iter_mut().skip(tags) {
++            shift(&mut tag.start);
++            shift(&mut tag.end);
++        }
++        for mark in head.markpen_marks.iter_mut().skip(pens) {
++            if let Some(position) = &mut mark.utf16_pos {
++                shift(position);
++            }
++        }
++    }
++    head.char_count = end + tail_end + 1;
++    Some(at)
++}
++
+ /// [jueony -zzzzf] 같은 갭에 놓인 컨트롤 `from` 을 그 갭의 `to` 번째 자리(컨트롤 번호)로 옮긴다.
+ /// 갭의 칸은 모두 여덟 칸이라 글자 좌표는 그대로이고 컨트롤 차례(와 CTRL_DATA·필드 범위의
+ /// 컨트롤 번호)만 바뀐다.
+@@ -1012,3 +1277,95 @@ impl DocumentCore {
+         self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)
+     }
+ }
++
++impl DocumentCore {
++    /// [jueony -zzzzw] 머리말/꼬리말·각주/미주의 문단 목록.
++    fn story_paragraphs_mut(&mut self, section: usize, parent: usize, control: usize) -> Result<&mut Vec<Paragraph>, HwpError> {
++        match self
++            .document
++            .sections
++            .get_mut(section)
++            .and_then(|section| section.paragraphs.get_mut(parent))
++            .and_then(|paragraph| paragraph.controls.get_mut(control))
++        {
++            Some(Control::Header(story)) => Ok(&mut story.paragraphs),
++            Some(Control::Footer(story)) => Ok(&mut story.paragraphs),
++            Some(Control::Footnote(note)) => Ok(&mut note.paragraphs),
++            Some(Control::Endnote(note)) => Ok(&mut note.paragraphs),
++            _ => Err(missing("이야기")),
++        }
++    }
++
++    /// [jueony -zzzzw] 고친 이야기 문단 `para` 를 그 방식대로 다시 짠다.
++    fn finish_story_paragraph(&mut self, section: usize, parent: usize, control: usize, cell: usize, para: usize) -> Result<(), HwpError> {
++        let (host, _) = self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
++        self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)
++    }
++
++    /// [jueony -zzzzw] [`Self::insert_text_in_story_slot_native`] 에 그 자리에서 끝나는 필드 끝 가운데
++    /// 글 앞에 둘 수 `ends_before` 를 더한 것 ([`insert_text_at_gap`]): 0 이면 글이 필드 끝 안쪽에 든다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn insert_text_in_story_gap_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        cell: usize,
++        para: usize,
++        char_offset: usize,
++        ends_before: usize,
++        before: usize,
++        text: &str,
++    ) -> Result<usize, HwpError> {
++        let (host, paragraph) = self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
++        let at = insert_text_at_gap(paragraph, char_offset, ends_before, before, text)
++            .ok_or_else(|| HwpError::RenderError(format!("글자 위치 {} 의 조판 부호 자리를 정할 수 없음", char_offset)))?;
++        self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)?;
++        Ok(at)
++    }
++
++    /// [jueony -zzzzw] 머리말/꼬리말·각주/미주 문단 `para` 를 글자 `char_offset` 의 갭 안에서 나눈다
++    /// ([`split_at_gap`]): 그 자리에서 끝나는 필드 끝 앞 `ends_before` 개와 컨트롤 앞 `before` 개는
++    /// 앞 문단에 남는다. 새 문단은 `para + 1` 이다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn split_story_paragraph_at_gap_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        para: usize,
++        char_offset: usize,
++        ends_before: usize,
++        before: usize,
++    ) -> Result<(), HwpError> {
++        let paragraphs = self.story_paragraphs_mut(section, parent, control)?;
++        let paragraph = paragraphs.get_mut(para).ok_or_else(|| missing("문단"))?;
++        let tail = split_at_gap(paragraph, char_offset, ends_before, before)
++            .ok_or_else(|| HwpError::RenderError(format!("글자 위치 {} 에서 문단을 나눌 수 없음", char_offset)))?;
++        paragraphs.insert(para + 1, tail);
++        self.finish_story_paragraph(section, parent, control, 0, para)?;
++        self.finish_story_paragraph(section, parent, control, 0, para + 1)
++    }
++
++    /// [jueony -zzzzw] 머리말/꼬리말·각주/미주 문단 `para` 를 앞 문단 끝에 잇는다 ([`merge_at_gap`]).
++    /// 이은 자리(앞 문단의 글자 수)를 돌려준다.
++    pub fn merge_story_paragraph_at_gap_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        para: usize,
++    ) -> Result<usize, HwpError> {
++        let paragraphs = self.story_paragraphs_mut(section, parent, control)?;
++        if para == 0 || para >= paragraphs.len() {
++            return Err(missing("문단"));
++        }
++        let mut head = paragraphs[para - 1].clone();
++        let at = merge_at_gap(&mut head, &paragraphs[para])
++            .ok_or_else(|| HwpError::RenderError("문단을 이을 수 없음".to_string()))?;
++        paragraphs[para - 1] = head;
++        paragraphs.remove(para);
++        self.finish_story_paragraph(section, parent, control, 0, para - 1)?;
++        Ok(at)
++    }
++}
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+index b4a98d0..9437bd8 100644
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -787,7 +787,7 @@ impl Paragraph {
+         }
+     }
+ 
+-    fn compute_control_mask_for(
++    pub(crate) fn compute_control_mask_for(
+         text: &str,
+         controls: &[Control],
+         field_ranges: &[FieldRange],
+@@ -2354,12 +2354,23 @@ impl Paragraph {
+                 self.controls.get(positions.len()),
+                 Some(Control::AutoNumber(_) | Control::NewNumber(_))
+             );
++            // [jueony -zzzzw] 번호 바로 뒤에 다른 컨트롤(숨은 설명 따위)이 붙으면 다음 글자가
++            // 8 의 배수만큼 더 뛴다 (한/글 2024 가 저장한 머리말 `쪽 번호 + 숨은 설명`). 진짜
++            // 공백 뒤 갭은 1 + 8k 라 섞이지 않는다. 직렬화기의 자리 글자 판정(`>= +8`)과 맞춘다.
+             if pending_is_number_control
+                 && char_width == 1
+                 && chars.get(i) == Some(&' ')
+-                && next_off == current_off + 8
++                && next_off >= current_off + 8
++                && (next_off - current_off) % 8 == 0
+             {
+                 positions.push(i);
++                let rest = ((next_off - current_off - 8) / 8).saturating_sub(hidden_slots_before(i + 1));
++                for _ in 0..rest {
++                    if positions.len() >= total_controls {
++                        break;
++                    }
++                    positions.push(i + 1);
++                }
+                 continue;
+             }
+             if next_off > current_off + char_width {

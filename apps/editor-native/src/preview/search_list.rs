@@ -325,82 +325,6 @@ impl Preview {
         Ok(())
     }
 
-    /// 제목 차례 entries: each outline paragraph above `levels` (level, text, one-based page).
-    pub(crate) fn contents_entries(&self, levels: Option<u8>, codes: bool) -> Vec<(u8, String, u32)> {
-        let mut entries = Vec::new();
-        let marks = self.editor.contents_marks(self.version).unwrap_or_default();
-        let marked = |paragraph: Paragraph, hidden: bool| {
-            marks.iter().any(|(at, title, hide)| *at == paragraph && if hidden { *hide } else { *title })
-        };
-        for section in 0.. {
-            if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
-                break;
-            }
-            for index in 0.. {
-                let paragraph = Paragraph { section, index };
-                let Ok(text) = self.editor.paragraph(self.version, paragraph) else { break };
-                let text = text.trim();
-                // 차례 숨기기 wins over a 제목 차례 표시 or outline level on the same paragraph.
-                if text.is_empty() || marked(paragraph, true) {
-                    continue;
-                }
-                let outline = self.editor.paragraph_outline(self.version, paragraph).ok().and_then(|outline| outline.level)
-                    .filter(|level| levels.is_some_and(|levels| *level < levels));
-                let level = match outline {
-                    Some(level) => level,
-                    None if codes && marked(paragraph, false) => 0,
-                    None => continue,
-                };
-                let page = self.editor.caret_rect(self.version, TextPosition { paragraph, byte: 0 }).map_or(1, |rect| rect.page_index + 1);
-                entries.push((level, text.to_owned(), page));
-            }
-        }
-        entries
-    }
-
-    /// 표 차례 (0), 그림 차례 (1) or 수식 차례 (2): each object's caption, or its kind and number
-    /// where it has none, with its one-based page.
-    pub(crate) fn object_contents_entries(&self, kind: usize) -> Vec<(u8, String, u32)> {
-        use jueony_editor_native::{BodyObjectAddress, BodyObjectStory};
-        let mut found: Vec<(BodyObjectAddress, u32)> = Vec::new();
-        if kind == 0 {
-            for section in 0.. {
-                if self.editor.paragraph(self.version, Paragraph { section, index: 0 }).is_err() {
-                    break;
-                }
-                for index in 0.. {
-                    let paragraph = Paragraph { section, index };
-                    if self.editor.paragraph(self.version, paragraph).is_err() {
-                        break;
-                    }
-                    let page = self.editor.caret_rect(self.version, TextPosition { paragraph, byte: 0 }).map_or(1, |rect| rect.page_index + 1);
-                    for table in self.editor.tables(self.version, paragraph).unwrap_or_default() {
-                        found.push((BodyObjectAddress { anchor: table.anchor, control: table.control }, page));
-                    }
-                }
-            }
-        } else if let Ok(layout) = self.page_count().and_then(|count| self.editor.page_layout(self.version, 0..count)) {
-            for page in &layout.pages {
-                let owners: Vec<BodyObjectAddress> = if kind == 1 {
-                    page.pictures.iter().filter_map(|picture| picture.owner).collect()
-                } else {
-                    page.equations.iter().map(|equation| equation.owner).collect()
-                };
-                for owner in owners {
-                    if !found.iter().any(|(seen, _)| *seen == owner) {
-                        found.push((owner, page.index + 1));
-                    }
-                }
-            }
-        }
-        let name = ["표", "그림", "수식"][kind.min(2)];
-        found.into_iter().enumerate().map(|(index, (owner, page))| {
-            let caption = self.editor.body_object_text(self.version, owner, BodyObjectStory::Caption, 0).ok()
-                .map(str::trim).filter(|caption| !caption.is_empty()).map(str::to_owned);
-            (0, caption.unwrap_or_else(|| format!("{name} {}", index + 1)), page)
-        }).collect()
-    }
-
     /// The body bookmarks in document order: name and place (구역 and 문단, counted from one).
     pub(crate) fn body_bookmark_places(&self) -> Vec<(String, String)> {
         let mut marks = self.editor.body_bookmarks(self.version).unwrap_or_default();
@@ -445,91 +369,6 @@ impl Preview {
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: at.paragraph, byte: 0 } }));
         Ok(())
-    }
-
-    /// 차례 새로 고침: the lines `old` made earlier give way to `entries`. `None` when those
-    /// lines are no longer in the document as they were made.
-    pub(crate) fn refresh_contents(&mut self, old: &[String], entries: &[(u8, String, u32)], leader: u8) -> Result<Option<usize>, DocumentError> {
-        if old.is_empty() || entries.is_empty() {
-            return Ok(None);
-        }
-        let mut version = self.text_snapshot()?.version;
-        let mut first = None;
-        'sections: for section in 0.. {
-            let mut texts = Vec::new();
-            for index in 0.. {
-                let Ok(text) = self.editor.paragraph(version, Paragraph { section, index }) else { break };
-                texts.push(text);
-            }
-            if texts.is_empty() {
-                break;
-            }
-            if let Some(index) = texts.windows(old.len()).position(|run| run.iter().zip(old).all(|(have, made)| have == made)) {
-                first = Some(Paragraph { section, index });
-                break 'sections;
-            }
-        }
-        let Some(first) = first else { return Ok(None) };
-        // Empty the old lines and fold them into one, then make the list again there.
-        for offset in 0..old.len() {
-            let paragraph = Paragraph { section: first.section, index: first.index + offset };
-            version = self.editor.replace_text(ReplaceText { version, range: TextRange { paragraph, bytes: 0..old[offset].len() }, replacement: "" })?;
-        }
-        for _ in 1..old.len() {
-            version = self.editor.join_paragraphs(version, first)?.version;
-        }
-        self.cancel_pending_input();
-        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: first, byte: 0 } }));
-        self.insert_contents(entries, leader).map(Some)
-    }
-
-    /// 차례 만들기 (문자열로 넣기): one paragraph per entry at the caret, indented by level, with the
-    /// page number after a tab. Returns how many lines went in.
-    pub(crate) fn insert_contents(&mut self, entries: &[(u8, String, u32)], leader: u8) -> Result<usize, DocumentError> {
-        if entries.is_empty() {
-            return Ok(0);
-        }
-        let (mut version, mut at) = self.body_insertion()?;
-        // Start on a line of its own.
-        if at.byte > 0 {
-            let receipt = self.editor.split_paragraph(version, at)?;
-            version = receipt.version;
-            at = receipt.caret;
-        }
-        // Page numbers sit at the body's right edge after the chosen 채울 모양 (점선 in Hangul).
-        let right_tab = self.editor.section_page_setup(version, at.paragraph.section).ok().map(|setup| {
-            let paper = match setup.orientation {
-                jueony_editor_native::PageOrientation::Portrait => setup.paper_width.0,
-                _ => setup.paper_height.0,
-            };
-            let margins = setup.margins.left.0 + setup.margins.right.0 + setup.margins.gutter.0;
-            jueony_editor_native::ParagraphTabs {
-                stops: vec![jueony_editor_native::ParagraphTabStop { position: paper.saturating_sub(margins), alignment: 1, leader: leader.min(3) }],
-                auto_left: false,
-                auto_right: false,
-            }
-        });
-        for (index, (level, text, page)) in entries.iter().enumerate() {
-            // The tab stop goes on while the line is still free of tabs, which the engine
-            // requires; a line that cannot take it keeps the plain tab.
-            if let Some(tabs) = right_tab.clone() {
-                if let Ok(next) = self.editor.set_paragraph_tabs(version, at.paragraph, tabs) {
-                    version = next;
-                }
-            }
-            let line = contents_line(*level, text, *page);
-            version = self.editor.replace_text(ReplaceText { version, range: TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }, replacement: &line })?;
-            at.byte += line.len();
-            let more_after = self.editor.paragraph(version, at.paragraph).is_ok_and(|text| text.len() > at.byte);
-            if index + 1 < entries.len() || more_after {
-                let receipt = self.editor.split_paragraph(version, at)?;
-                version = receipt.version;
-                at = receipt.caret;
-            }
-        }
-        self.cancel_pending_input();
-        self.apply_edit(Ok(EditReceipt { version, caret: at }));
-        Ok(entries.len())
     }
 
     /// Puts `lines` at the caret as paragraphs of their own (참고 문헌 목록).
@@ -809,29 +648,6 @@ impl Preview {
             self.refresh_formatted_body(updated);
         }
         Ok(before)
-    }
-
-    /// 조판 부호 지우기 over the selection in one paragraph, or the whole body when nothing is
-    /// selected. Returns how many marks went and how many of the chosen kinds remain.
-    pub(crate) fn remove_control_codes(&mut self, kinds: u8) -> Result<(usize, usize), DocumentError> {
-        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
-            return Err(DocumentError::InvalidRange);
-        }
-        let version = self.text_snapshot()?.version;
-        let paragraph = self.caret.paragraph;
-        let range = self.selected_bytes()?.filter(|bytes| !bytes.is_empty()).map(|bytes| {
-            (TextPosition { paragraph, byte: bytes.start }, TextPosition { paragraph, byte: bytes.end })
-        });
-        let chosen = |counts: [usize; 6]| counts.iter().enumerate().filter(|(kind, _)| kinds & (1 << kind) != 0).map(|(_, count)| count).sum::<usize>();
-        let before = chosen(self.editor.control_code_counts(version)?);
-        let updated = self.editor.remove_control_codes(version, range, kinds)?;
-        let after = chosen(self.editor.control_code_counts(updated)?);
-        if updated != version {
-            self.cancel_pending_input();
-            let caret = self.caret;
-            self.apply_edit(Ok(EditReceipt { version: updated, caret }));
-        }
-        Ok((before.saturating_sub(after), after))
     }
 
     /// The body block 글자 바꾸기 works on (Hangul runs it only on a block).
@@ -2314,11 +2130,6 @@ mod hangul_conversion_tests {
     }
 }
 
-/// One line of a made 차례: the title indented by level, a tab, and the page.
-pub(crate) fn contents_line(level: u8, text: &str, page: u32) -> String {
-    format!("{}{text}\t{page}", "  ".repeat(usize::from(level)))
-}
-
 #[cfg(test)]
 mod contents_mark_tests {
     use super::*;
@@ -2340,26 +2151,23 @@ mod contents_mark_tests {
         assert_eq!(preview.mark_contents(false), Ok(()));
         assert_eq!(preview.caret, TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 }, "the caret goes to the line start, as in Hangul");
         preview.caret.byte = "가나".len();
-        assert_eq!(preview.contents_entries(None, false), vec![], "marks count only when codes are gathered");
-        let entries = preview.contents_entries(None, true);
-        assert_eq!(entries, vec![(0, "가나".to_owned(), 1)]);
+        let codes = crate::contents_field::Contents { codes: true, leader: 3, ..Default::default() };
+        let texts = |preview: &Preview, contents: &crate::contents_field::Contents| {
+            preview.gather_contents(contents).into_iter().map(|line| line.text).collect::<Vec<_>>()
+        };
+        assert!(texts(&preview, &crate::contents_field::Contents { levels: Some(3), ..Default::default() }).is_empty(), "marks count only when codes are gathered");
+        assert_eq!(texts(&preview, &codes), ["가나\t1"]);
         enter(&mut preview);
-        assert_eq!(preview.insert_contents(&entries, 3), Ok(1));
-        let old = vec![contents_line(0, "가나", 1)];
-        enter(&mut preview);
+        assert_eq!(preview.make_contents(&codes, true), Ok(1));
         type_line(&mut preview, "다라");
         assert_eq!(preview.mark_contents(false), Ok(()));
         assert_eq!(preview.mark_contents(false), Ok(()), "a second mark changes nothing");
-        preview.caret.byte = "다라".len();
-        let entries = preview.contents_entries(None, true);
-        assert_eq!(entries.len(), 2);
-        assert_eq!(preview.refresh_contents(&old, &entries, 3), Ok(Some(2)));
+        assert_eq!(preview.refresh_contents_fields(false), Ok(Some(2)));
         let line = |preview: &Preview, index: usize| preview.editor.paragraph(preview.version, Paragraph { section: 0, index }).unwrap().to_owned();
         assert_eq!([line(&preview, 0), line(&preview, 1), line(&preview, 2), line(&preview, 3)], ["가나", "가나\t1", "다라\t1", "다라"].map(str::to_owned));
-        assert_eq!(preview.refresh_contents(&["없는 줄".to_owned()], &entries, 3), Ok(None), "a list that was changed is left alone");
         preview.caret = TextPosition { paragraph: Paragraph { section: 0, index: 3 }, byte: 0 };
         assert_eq!(preview.mark_contents(true), Ok(()));
-        assert_eq!(preview.contents_entries(None, true).len(), 1, "a hidden line is left out");
+        assert_eq!(texts(&preview, &codes).len(), 1, "a hidden line is left out");
     }
 }
 

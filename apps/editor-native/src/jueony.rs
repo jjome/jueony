@@ -48,6 +48,8 @@ mod tracking;
 mod form_fill;
 #[path = "jueony_story_screens.rs"]
 mod story_screens;
+#[path = "jueony_story_edits.rs"]
+mod story_edits;
 // N012: public API for a named character style's stored link.
 #[path = "jueony_character_style_definition.rs"]
 mod character_style_definition;

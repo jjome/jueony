@@ -1,5 +1,6 @@
 //! Hangul 2024's 문서 찾기: looks through the documents in a folder for ones whose body text
-//! holds the words asked for, and opens the one chosen. The search reads each file on this
+//! holds the words asked for and that fit the 제목, 지은이, 고친 날짜, 종류 and 크기 given, and opens
+//! the one chosen. The search reads each file on this
 //! computer only.
 
 use std::cell::RefCell;
@@ -25,13 +26,20 @@ const FOLDER: u16 = 2753;
 const INSIDE: u16 = 2754;
 const LIST: u16 = 2755;
 const STATUS: u16 = 2756;
+const TITLE: u16 = 2757;
+const AUTHOR: u16 = 2758;
+const FROM: u16 = 2759;
+const TO: u16 = 2760;
+const KIND: u16 = 2761;
+const LEAST: u16 = 2762;
+const MOST: u16 = 2763;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 /// Files read in one search; a larger folder is reported as cut short.
 const LIMIT: usize = 400;
 
-static LAYOUT: Layout = Layout { width: 560, height: 400, controls: &CONTROLS, decor: &[] };
+static LAYOUT: Layout = Layout { width: 560, height: 500, controls: &CONTROLS, decor: &[] };
 
-static CONTROLS: [Control; 11] = [
+static CONTROLS: [Control; 27] = [
     c(FIND, Kind::DefaultButton, [466, 14, 82, 26], "찾기(&F)"),
     c(OPEN, Kind::Button, [466, 46, 82, 26], "열기(&O)"),
     c(CANCEL, Kind::Button, [466, 78, 82, 26], "닫기"),
@@ -40,9 +48,25 @@ static CONTROLS: [Control; 11] = [
     c(0, Kind::LabelRight, [16, 46, 70, 20], "찾을 위치"),
     field(FOLDER, [94, 46, 356, 20], ""),
     c(INSIDE, Kind::Check, [94, 74, 200, 20], "하위 폴더 포함"),
-    c(0, Kind::Section, [16, 106, 532, 16], "찾은 문서"),
-    c(LIST, Kind::List, [18, 130, 530, 226], ""),
-    c(STATUS, Kind::Status, [18, 366, 530, 20], "찾을 내용을 넣고 찾기를 누르세요."),
+    c(0, Kind::Section, [16, 104, 532, 16], "찾을 조건"),
+    c(0, Kind::LabelRight, [16, 126, 70, 20], "제목"),
+    field(TITLE, [94, 126, 180, 20], ""),
+    c(0, Kind::LabelRight, [286, 126, 60, 20], "지은이"),
+    field(AUTHOR, [354, 126, 186, 20], ""),
+    c(0, Kind::LabelRight, [16, 156, 70, 20], "고친 날짜"),
+    field(FROM, [94, 156, 80, 20], ""),
+    c(0, Kind::Label, [178, 156, 16, 20], "~"),
+    field(TO, [194, 156, 80, 20], ""),
+    c(0, Kind::LabelRight, [286, 156, 60, 20], "종류"),
+    c(KIND, Kind::Combo, [350, 154, 194, 23], ""),
+    c(0, Kind::LabelRight, [16, 186, 70, 20], "크기"),
+    field(LEAST, [94, 186, 60, 20], "KB"),
+    c(0, Kind::Label, [178, 186, 16, 20], "~"),
+    field(MOST, [194, 186, 60, 20], "KB"),
+    c(0, Kind::Label, [286, 186, 260, 20], "날짜는 2026-12-20처럼 넣습니다."),
+    c(0, Kind::Section, [16, 214, 532, 16], "찾은 문서"),
+    c(LIST, Kind::List, [18, 238, 530, 218], ""),
+    c(STATUS, Kind::Status, [18, 466, 530, 20], "찾을 내용이나 조건을 넣고 찾기를 누르세요."),
 ];
 
 struct State {
@@ -128,11 +152,102 @@ pub(crate) fn holds(path: &Path, words: &str) -> bool {
     false
 }
 
+/// What a document must be besides holding the words.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Conditions {
+    pub(crate) title: String,
+    pub(crate) author: String,
+    /// 고친 날짜, first and last day as year, month and day.
+    pub(crate) from: Option<(u16, u16, u16)>,
+    pub(crate) to: Option<(u16, u16, u16)>,
+    /// `hwp` or `hwpx` alone.
+    pub(crate) kind: Option<&'static str>,
+    /// KB.
+    pub(crate) least: Option<u64>,
+    pub(crate) most: Option<u64>,
+}
+
+/// `2026-12-20`, `2026.12.20` or `20261220`.
+fn day(text: &str) -> Result<Option<(u16, u16, u16)>, ()> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let parts: Vec<u16> = if text.len() == 8 && text.chars().all(|ch| ch.is_ascii_digit()) {
+        [&text[..4], &text[4..6], &text[6..]].iter().filter_map(|part| part.parse().ok()).collect()
+    } else {
+        text.split(['-', '.', '/']).map(str::trim).filter(|part| !part.is_empty()).map(|part| part.parse::<u16>().map_err(|_| ())).collect::<Result<_, _>>()?
+    };
+    match parts[..] {
+        [year, month, day] if year >= 1980 && (1..=12).contains(&month) && (1..=31).contains(&day) => Ok(Some((year, month, day))),
+        _ => Err(()),
+    }
+}
+
+fn size(text: &str) -> Result<Option<u64>, ()> {
+    let text = text.trim();
+    if text.is_empty() { Ok(None) } else { text.parse().map(Some).map_err(|_| ()) }
+}
+
+impl Conditions {
+    fn read(window: HWND) -> Result<Self, &'static str> {
+        let date = "고친 날짜는 2026-12-20처럼 넣으세요.";
+        let bytes = "크기는 KB 숫자로 넣으세요.";
+        Ok(Self {
+            title: text(window, TITLE).trim().to_lowercase(), author: text(window, AUTHOR).trim().to_lowercase(),
+            from: day(&text(window, FROM)).map_err(|()| date)?, to: day(&text(window, TO)).map_err(|()| date)?,
+            kind: match hd::combo_selection(window, KIND) { Some(1) => Some("hwp"), Some(2) => Some("hwpx"), _ => None },
+            least: size(&text(window, LEAST)).map_err(|()| bytes)?, most: size(&text(window, MOST)).map_err(|()| bytes)?,
+        })
+    }
+
+    /// Whether the file itself fits: its kind, size and 고친 날짜.
+    pub(crate) fn fit_file(&self, path: &Path) -> bool {
+        let kind = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default();
+        if self.kind.is_some_and(|wanted| !wanted.eq_ignore_ascii_case(kind)) {
+            return false;
+        }
+        if self.least.is_none() && self.most.is_none() && self.from.is_none() && self.to.is_none() {
+            return true;
+        }
+        let Ok(metadata) = std::fs::metadata(path) else { return false };
+        let length = metadata.len();
+        let fits = self.least.is_none_or(|least| length >= least * 1024) && self.most.is_none_or(|most| length <= most * 1024);
+        let changed = metadata.modified().ok().and_then(crate::document_info::local_day);
+        fits && self.from.is_none_or(|from| changed.is_some_and(|changed| changed >= from)) && self.to.is_none_or(|to| changed.is_some_and(|changed| changed <= to))
+    }
+
+    /// Whether the document's 제목 and 지은이 fit, letter case aside.
+    fn fit_summary(&self, values: &[String; 6]) -> bool {
+        values[0].to_lowercase().contains(&self.title) && values[2].to_lowercase().contains(&self.author)
+    }
+}
+
+/// Whether the document at `path` fits the conditions and holds `words` (any when empty).
+fn fits(path: &Path, words: &str, conditions: &Conditions) -> bool {
+    if !conditions.fit_file(path) {
+        return false;
+    }
+    if !conditions.title.is_empty() || !conditions.author.is_empty() {
+        let Ok(bytes) = std::fs::read(path) else { return false };
+        let mut editor = jueony_editor_native::open();
+        let summary = editor.open_read_only_document(&bytes).ok().and_then(|version| editor.document_summary(version).ok());
+        if !summary.is_some_and(|(values, _)| conditions.fit_summary(&values)) {
+            return false;
+        }
+    }
+    words.is_empty() || holds(path, words)
+}
+
 fn search(window: HWND, state: &State) {
     let words = text(window, WORDS).trim().to_owned();
     let folder = PathBuf::from(text(window, FOLDER).trim());
-    if words.is_empty() {
-        return set_text(window, STATUS, "찾을 내용을 넣으세요.");
+    let conditions = match Conditions::read(window) {
+        Ok(conditions) => conditions,
+        Err(message) => return set_text(window, STATUS, message),
+    };
+    if words.is_empty() && conditions == Conditions::default() {
+        return set_text(window, STATUS, "찾을 내용이나 조건을 넣으세요.");
     }
     if !folder.is_dir() {
         return set_text(window, STATUS, "찾을 위치에 있는 폴더 경로를 넣으세요.");
@@ -140,7 +255,7 @@ fn search(window: HWND, state: &State) {
     set_text(window, STATUS, "찾는 중입니다...");
     let inside = unsafe { IsDlgButtonChecked(window, i32::from(INSIDE)) } == BST_CHECKED.0;
     let (candidates, cut) = documents(&folder, inside);
-    let found: Vec<PathBuf> = candidates.iter().filter(|path| holds(path, &words)).cloned().collect();
+    let found: Vec<PathBuf> = candidates.iter().filter(|path| fits(path, &words, &conditions)).cloned().collect();
     if let Ok(list) = unsafe { GetDlgItem(Some(window), i32::from(LIST)) } {
         unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
         for path in &found {
@@ -163,6 +278,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &LAYOUT);
         let _ = unsafe { CheckDlgButton(window, i32::from(INSIDE), BST_CHECKED) };
+        hd::fill_combo(window, KIND, &["모든 문서", "한글 문서 (*.hwp)", "한글 표준 문서 (*.hwpx)"], 0);
         if let Some(state) = unsafe { (GetWindowLongPtrW(window, STATE) as *const State).as_ref() } {
             set_text(window, FOLDER, &state.start.display().to_string());
         }

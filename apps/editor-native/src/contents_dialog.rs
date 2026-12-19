@@ -1,21 +1,18 @@
-//! Hangul 2024's 차례 만들기 dialog. The table of contents goes in as text (문자열로 넣기)
-//! from the outline paragraphs up to the chosen 개요 수준; the other kinds of list, field form,
-//! leader shapes and links are shown as in Hangul but greyed until they exist.
+//! Hangul 2024's 차례 만들기 dialog: what the list gathers (개요, 스타일, 차례 코드, 표·그림·수식),
+//! whether it goes in as a field or as text, its tabs, where it goes and whether its lines lead to
+//! what they name.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{BST_CHECKED, CheckDlgButton, CheckRadioButton};
-use windows::Win32::UI::WindowsAndMessaging::{
-    DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetWindowLongPtrW, IDCANCEL, IDOK, SetWindowLongPtrW,
-    WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
-};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::IDOK;
 
-use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, off};
+use crate::contents_field::Contents;
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c};
+use crate::quick_dialog::{self as quick, After, QuickDialog};
 
 const MAKE: u16 = IDOK.0 as u16;
-const CANCEL: u16 = IDCANCEL.0 as u16;
+const CANCEL: u16 = 2;
 const AS_FIELD: u16 = 2400;
 const AS_TEXT: u16 = 2401;
 const TITLES: u16 = 2402;
@@ -29,7 +26,8 @@ const RIGHT_EDGE: u16 = 2410;
 const RIGHT_TAB: u16 = 2411;
 const WHERE: u16 = 2412;
 const LEADER: u16 = 2413;
-const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
+const BY_STYLE: u16 = 2414;
+const LINK: u16 = 2415;
 
 // Positions follow Hangul 2024's 차례 만들기 (500 x 654 with its title bar), read from its
 // accessibility tree: 차례 형식, 만들 차례, 탭 모양 and 기타 inside one frame, buttons to the right.
@@ -39,7 +37,7 @@ static CONTROLS: [Control; 26] = [
     c(MAKE, Kind::DefaultButton, [407, 10, 80, 28], "만들기(&D)"),
     c(CANCEL, Kind::Button, [407, 44, 80, 28], "취소"),
     c(0, Kind::Section, [32, 24, 350, 16], "차례 형식"),
-    off(AS_FIELD, Kind::Radio, [42, 44, 160, 20], "필드로 넣기(&F)"),
+    c(AS_FIELD, Kind::Radio, [42, 44, 160, 20], "필드로 넣기(&F)"),
     c(AS_TEXT, Kind::Radio, [208, 44, 160, 20], "문자열로 넣기(&N)"),
     c(0, Kind::Section, [32, 73, 350, 16], "만들 차례"),
     c(TITLES, Kind::Check, [42, 93, 120, 20], "제목 차례(&S)"),
@@ -47,110 +45,130 @@ static CONTROLS: [Control; 26] = [
     c(0, Kind::Label, [66, 141, 50, 20], "개요 수준"),
     c(LEVEL, Kind::Combo, [119, 139, 91, 23], ""),
     c(0, Kind::Label, [216, 141, 30, 20], "까지"),
-    off(0, Kind::Check, [62, 168, 300, 20], "스타일로 모으기(&Y)"),
-    off(STYLES, Kind::List, [63, 190, 306, 128], ""),
+    c(BY_STYLE, Kind::Check, [62, 168, 300, 20], "스타일로 모으기(&Y)"),
+    c(STYLES, Kind::MultiList, [63, 190, 306, 128], ""),
     c(CODES, Kind::Check, [62, 320, 300, 20], "차례 코드로 모으기(&C)"),
     c(OBJECTS, Kind::Check, [42, 347, 320, 20], "표 차례(&T)"),
     c(OBJECTS + 1, Kind::Check, [42, 371, 320, 20], "그림 차례(&G)"),
     c(OBJECTS + 2, Kind::Check, [42, 395, 320, 20], "수식 차례(&M)"),
     c(0, Kind::Section, [32, 424, 350, 16], "탭 모양"),
-    off(RIGHT_EDGE, Kind::Radio, [42, 444, 220, 20], "문단 오른쪽 끝 자동 탭(&I)"),
+    c(RIGHT_EDGE, Kind::Radio, [42, 444, 220, 20], "문단 오른쪽 끝 자동 탭(&I)"),
     c(RIGHT_TAB, Kind::Radio, [42, 468, 120, 20], "오른쪽 탭(&R)"),
     c(0, Kind::Label, [62, 495, 56, 20], "채울 모양"),
     c(LEADER, Kind::Combo, [121, 493, 110, 23], ""),
     c(0, Kind::Section, [32, 527, 350, 16], "기타"),
     c(0, Kind::Label, [42, 550, 50, 20], "만들 위치"),
-    off(WHERE, Kind::Combo, [95, 548, 150, 23], ""),
-    off(0, Kind::Check, [42, 577, 200, 20], "하이퍼링크 만들기(&H)"),
+    c(WHERE, Kind::Combo, [95, 548, 190, 23], ""),
+    c(LINK, Kind::Check, [42, 577, 200, 20], "하이퍼링크 만들기(&H)"),
 ];
 
-/// What 만들기 lists: outline levels for 제목 차례, and 표·그림·수식 차례.
+/// Where the list goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    Caret,
+    /// A new 구역 of this document, begun at the caret.
+    NewSection,
+    /// A new document in a tab of its own.
+    NewDocument,
+}
+
+/// What 만들기 was pressed with.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Choice {
-    pub(crate) levels: Option<u8>,
-    pub(crate) objects: [bool; 3],
-    /// 차례 코드로 모으기: paragraphs carrying a 제목 차례 표시.
-    pub(crate) codes: bool,
-    /// 채울 모양 before the page number: 0 없음, 1 실선, 2 파선, 3 점선.
-    pub(crate) leader: u8,
+    pub(crate) contents: Contents,
+    pub(crate) as_field: bool,
+    pub(crate) place: Place,
 }
 
-struct State {
-    choice: Cell<Option<Choice>>,
+struct Dialog {
+    /// The document's paragraph styles: number and name.
+    styles: Vec<(u8, String)>,
+    choice: RefCell<Option<Choice>>,
 }
 
-/// Shows 차례 만들기; returns what to list when 만들기 is chosen.
-pub(crate) fn choose_contents(owner: HWND) -> Option<Choice> {
-    let state = State { choice: Cell::new(None) };
-    let template = hd::template("차례 만들기", &LAYOUT);
-    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
-    unsafe {
-        DialogBoxIndirectParamW(
-            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
-            Some(dialog_proc), LPARAM((&state as *const State) as isize),
-        )
-    };
-    state.choice.get()
-}
-
-fn state(window: HWND) -> Option<&'static State> {
-    unsafe { (GetWindowLongPtrW(window, STATE) as *const State).as_ref() }
-}
-
-unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
-    if message == WM_INITDIALOG {
-        unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
-        let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
-        hd::place(window, owner, &LAYOUT);
-        let _ = unsafe { CheckRadioButton(window, i32::from(AS_FIELD), i32::from(AS_TEXT), i32::from(AS_TEXT)) };
-        let _ = unsafe { CheckRadioButton(window, i32::from(RIGHT_EDGE), i32::from(RIGHT_TAB), i32::from(RIGHT_TAB)) };
-        for id in [TITLES, BY_OUTLINE] {
-            let _ = unsafe { CheckDlgButton(window, i32::from(id), BST_CHECKED) };
-        }
-        hd::fill_combo(window, LEVEL, &["1 수준", "2 수준", "3 수준", "4 수준", "5 수준", "6 수준", "7 수준"], 2);
-        hd::fill_combo(window, WHERE, &["현재 문서의 커서 위치"], 0);
-        hd::fill_combo(window, LEADER, &["없음", "실선", "파선", "점선"], 3);
-        // The style names 스타일로 모으기 would offer, shown as Hangul lists them.
-        if let Ok(list) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItem(Some(window), i32::from(STYLES)) } {
-            for name in ["바탕글", "본문", "개요 1", "개요 2", "개요 3", "개요 4", "개요 5", "개요 6", "개요 7"] {
-                let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-                unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(list, windows::Win32::UI::WindowsAndMessaging::LB_ADDSTRING, None, Some(LPARAM(wide.as_ptr() as isize))) };
-            }
-        }
-        return 1;
-    }
-    let Some(state) = state(window) else { return 0 };
-    if let Some(result) = hd::handle(window, message, word, parameter) {
-        return result;
-    }
-    if message == WM_CLOSE {
-        let _ = unsafe { EndDialog(window, CANCEL as isize) };
-        return 1;
-    }
-    if message != WM_COMMAND {
-        return 0;
-    }
-    match (word.0 as u16, (word.0 >> 16) as u16) {
-        (CANCEL, 0) => {
-            let _ = unsafe { EndDialog(window, CANCEL as isize) };
-        }
-        (MAKE, 0) => {
-            let checked = |id: u16| unsafe { windows::Win32::UI::Controls::IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0;
-            let level = hd::combo_selection(window, LEVEL).unwrap_or(2) as u8 + 1;
-            let choice = Choice {
-                levels: (checked(TITLES) && checked(BY_OUTLINE)).then_some(level),
-                codes: checked(TITLES) && checked(CODES),
-                objects: [checked(OBJECTS), checked(OBJECTS + 1), checked(OBJECTS + 2)],
+impl Dialog {
+    fn read(&self, window: HWND) -> Choice {
+        let titles = quick::checked(window, TITLES);
+        let styles = if titles && quick::checked(window, BY_STYLE) {
+            quick::chosen_rows(window, STYLES).into_iter().filter_map(|row| self.styles.get(row).map(|(id, _)| *id)).collect()
+        } else {
+            Vec::new()
+        };
+        Choice {
+            contents: Contents {
+                levels: (titles && quick::checked(window, BY_OUTLINE)).then(|| hd::combo_selection(window, LEVEL).unwrap_or(2).min(9) as u8 + 1),
+                styles, style_names: Vec::new(), codes: titles && quick::checked(window, CODES),
+                objects: [quick::checked(window, OBJECTS), quick::checked(window, OBJECTS + 1), quick::checked(window, OBJECTS + 2)],
+                auto_tab: quick::checked(window, RIGHT_EDGE),
                 leader: hd::combo_selection(window, LEADER).map_or(3, |index| index.min(3) as u8),
-            };
-            // Nothing ticked: there is nothing to make, so the dialog stays.
-            if choice.levels.is_none() && !choice.codes && choice.objects == [false; 3] {
-                return 1;
-            }
-            state.choice.set(Some(choice));
-            let _ = unsafe { EndDialog(window, MAKE as isize) };
+                link: quick::checked(window, LINK),
+            },
+            as_field: quick::checked(window, AS_FIELD),
+            place: match hd::combo_selection(window, WHERE) {
+                Some(1) => Place::NewSection,
+                Some(2) => Place::NewDocument,
+                _ => Place::Caret,
+            },
         }
-        _ => return 0,
     }
-    1
+
+    /// Greys what the choices above leave out, as Hangul does. A new document takes text without
+    /// links alone.
+    fn refresh(&self, window: HWND) {
+        let titles = quick::checked(window, TITLES);
+        for id in [BY_OUTLINE, BY_STYLE, CODES] {
+            quick::enable(window, id, titles);
+        }
+        quick::enable(window, LEVEL, titles && quick::checked(window, BY_OUTLINE));
+        quick::enable(window, STYLES, titles && quick::checked(window, BY_STYLE));
+        quick::enable(window, LEADER, quick::checked(window, RIGHT_TAB));
+        let here = hd::combo_selection(window, WHERE) != Some(2);
+        if !here {
+            quick::set_checked(window, AS_FIELD, false);
+            quick::set_checked(window, AS_TEXT, true);
+            quick::set_checked(window, LINK, false);
+        }
+        quick::enable(window, AS_FIELD, here);
+        quick::enable(window, LINK, here);
+        let contents = self.read(window).contents;
+        quick::enable(window, MAKE, !contents.is_empty());
+    }
+}
+
+impl QuickDialog for Dialog {
+    fn open(&self, window: HWND) {
+        hd::fill_combo(window, LEVEL, &["1 수준", "2 수준", "3 수준", "4 수준", "5 수준", "6 수준", "7 수준", "8 수준", "9 수준", "10 수준"], 2);
+        hd::fill_combo(window, WHERE, &["현재 문서의 커서 위치", "현재 문서의 새 구역", "새 탭"], 0);
+        hd::fill_combo(window, LEADER, &["없음", "실선", "파선", "점선"], 3);
+        let rows: Vec<String> = self.styles.iter().map(|(_, name)| name.clone()).collect();
+        quick::fill_list(window, STYLES, &rows, None);
+        for id in [AS_FIELD, TITLES, BY_OUTLINE, RIGHT_TAB, LINK] {
+            quick::set_checked(window, id, true);
+        }
+        self.refresh(window);
+    }
+
+    fn command(&self, window: HWND, id: u16, code: u16) -> After {
+        if (id, code) == (MAKE, 0) {
+            let choice = self.read(window);
+            // Nothing ticked: there is nothing to make, so the dialog stays.
+            if choice.contents.is_empty() {
+                return After::Stay;
+            }
+            *self.choice.borrow_mut() = Some(choice);
+            return After::Close;
+        }
+        // A pressed button, a list's or a dropdown's new choice.
+        if code <= 1 {
+            self.refresh(window);
+        }
+        After::Stay
+    }
+}
+
+/// Shows 차례 만들기 over the document's styles; returns what to make when 만들기 is chosen.
+pub(crate) fn choose_contents(owner: HWND, styles: Vec<(u8, String)>) -> Option<Choice> {
+    let dialog = Dialog { styles, choice: RefCell::new(None) };
+    quick::run(owner, "차례 만들기", &LAYOUT, &dialog);
+    dialog.choice.into_inner()
 }

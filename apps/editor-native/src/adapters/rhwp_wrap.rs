@@ -65,6 +65,8 @@ mod engine_security;
 // 변경 내용 추적, 문서 비교 and versions kept in the document.
 #[path = "tracking_calls.rs"]
 mod tracking;
+#[path = "story_edits.rs"]
+pub mod story_edits;
 
 pub(crate) struct RhwpWrap;
 

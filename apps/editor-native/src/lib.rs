@@ -32,6 +32,8 @@ pub mod cell_looks;
 pub use adapters::{InkCommand, InkPaint, InkSegment, InkStroke};
 pub use model::{ObjectPath, ObjectStep, PageDrawing, PageDrawings, PageObject, PageObjectKind};
 pub mod picture_edits;
+/// Every paragraph of a document and the changes 찾아 바꾸기, 조판 부호 지우기 and 차례 make to them.
+pub use adapters::story_edits;
 pub mod bookmark_editing;
 pub mod floating_picture_editing;
 pub mod object_geometry;

@@ -240,7 +240,7 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+K,R", "상호 참조", Some(M::InsertCrossReference), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,E", "필드 입력", Some(M::FieldInput), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,O", "개요 번호 모양", None, Same, [R, X, X, X, X, X, X], ""),
-    row("Ctrl+K,U / Ctrl+K,A", "차례 새로 고침", Some(M::RefreshContents), Same, [R, X, X, X, X, X, X], ""),
+    row("Ctrl+K,U / Ctrl+K,A", "차례 새로 고침", Some(M::RefreshContents), Same, [R, X, X, X, X, X, X], "Ctrl+K,A는 모든 차례를 새로 고친다."),
     row("Ctrl+K,T", "제목 차례 표시", Some(M::MarkContentsTitle), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,S", "차례 숨기기", Some(M::HideContents), Same, [R, X, X, X, X, X, X], ""),
     row("Ctrl+K,I", "색인 표시", Some(M::IndexMark), Same, [R, X, X, X, X, X, X], ""),
@@ -270,7 +270,7 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
         "블록이나 개체를 고른 때는 복사하기다. 번호·글머리표가 있던 문단은 개요로 바꾼다."),
     row("Ctrl+Num+ / Ctrl+Num-", "한 수준 감소·증가(문단 번호·개요)", None, Same, [R, X, X, X, X, X, X],
         "문단 번호는 1~7수준, 개요는 구역 개요 정의의 수준 안에서 바꾼다. 읽기 선택에서는 화면 확대·축소다."),
-    row("Alt+G", "찾아가기", Some(M::GoTo), Same, [R, X, X, X, X, X, X], "쪽·구역·책갈피로 간다. 줄·스타일·조판 부호는 아직 없다."),
+    row("Alt+G", "찾아가기", Some(M::GoTo), Same, [R, X, X, X, X, X, X], "쪽·구역·줄·스타일·조판 부호·책갈피로 간다."),
     row("Ctrl+F10", "문자표", Some(M::InsertSymbol), Same, [R, R, X, X, X, X, X], ""),
     row("Shift+Alt+F10", "코드 값을 문자로(한중일 통합 확장 한자-B 포함)", None, Same, [R, X, X, X, X, X, X],
         "캐럿 앞 16진 코드를 그 문자로 바꾼다(20000 → U+20000). 100000~10FFFF는 여섯 자리, 10000 이상은 다섯 자리, \

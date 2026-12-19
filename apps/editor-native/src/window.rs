@@ -1700,6 +1700,8 @@ fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<Api
     load_saved_key(provider)
 }
 
+#[path = "window_story_tools.rs"]
+mod window_story_tools;
 #[path = "window_body_bookmarks.rs"]
 mod window_body_bookmarks;
 

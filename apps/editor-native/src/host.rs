@@ -38,6 +38,8 @@ mod section_tools;
 mod form_fill;
 #[path = "host_story_screens.rs"]
 mod story_screens;
+#[path = "host_story_edits.rs"]
+mod story_edits;
 // N012: stored character style link and definition edits.
 #[path = "host_character_style_definition.rs"]
 mod character_style_definition;

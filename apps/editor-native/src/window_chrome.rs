@@ -717,9 +717,9 @@ impl WindowState {
             Action::ApplyStyle(name) => self.apply_named_body_style(owner, name),
             Action::CitationStyleList => {
                 let items: Vec<String> = crate::citations::STYLES.iter().map(|name| (*name).to_owned()).collect();
-                if let Some(style) = self.chrome_choice(hwnd, anchor, &items, Some(crate::citations::style())) {
-                    crate::citations::set_style(style);
-                    self.set_notice(owner, &format!("참고 문헌 스타일을 {}(으)로 바꿨습니다.", crate::citations::STYLES[style]));
+                let now = self.preview.borrow().citation_style().unwrap_or_else(crate::citations::style);
+                if let Some(style) = self.chrome_choice(hwnd, anchor, &items, Some(now)) {
+                    self.change_citation_style(owner, style);
                 }
             }
             Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
@@ -747,7 +747,7 @@ impl WindowState {
                 self.refresh_chrome();
             }
             Action::PageStep(step) if step.abs() >= 10 => {
-                self.send_chrome_command(owner, if step < 0 { MenuCommand::PreviousPage } else { MenuCommand::NextPage });
+                self.send_chrome_command(owner, if step < 0 { MenuCommand::BrowsePrevious } else { MenuCommand::BrowseNext });
             }
             Action::PageStep(step) => {
                 self.change_view(owner, |view, width, height, sheet| view.scroll(0.0, step as f32, width, height, sheet));
@@ -1186,8 +1186,9 @@ impl WindowState {
             Item("되돌리기(&U)", M::Undo), Item("다시 실행(&R)", M::Redo), Separator,
             Item("오려 두기(&T)", M::Cut), Item("복사하기(&C)", M::Copy), Item("붙이기(&P)", M::Paste),
             Item("골라 붙이기(&S)...", M::PasteChoice), Item("모양 복사(&Q)...", M::CaptureBodyFormat), Separator,
-            Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("모두 선택(&L)", M::SelectAllBody), Separator,
+            Item("지우기(&E)", M::DeleteSelection), Item("조판 부호 지우기(&Y)...", M::RemoveControlCodes), Item("필드 지우기(&D)...", M::RemoveFields), Item("모두 선택(&L)", M::SelectAllBody), Separator,
             Sub("찾기(&F)", &[M::Find, M::Replace, M::FindNext, M::GoTo, M::PreviousCaretPosition, M::NextCaretPosition, M::MacroReplace]),
+            Sub("찾아가기 단위(&G)", &[M::BrowsePrevious, M::BrowseNext, M::BrowseByPage, M::BrowseBySection, M::BrowseByLine, M::BrowseByStyle, M::BrowseByCode, M::BrowseByBookmark]),
             Sub("글자 바꾸기(&N)", &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana, M::ConvertChinese]), List("정렬(&B)...", LIST_SORT), Separator,
             List("고치기(&M)...\tCtrl+N,K", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), Item("OLE 개체 속성(&E)...", M::OleObjectProperties), Separator,
             Attach("기타 편집 명령", 1),
@@ -1228,6 +1229,8 @@ impl WindowState {
             Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject, M::EditOleObject, M::OleObjectProperties]),
             Sub("캡션 넣기(&M)", CAPTIONS), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
+            Sub("상용구 항목(&V)", &[M::ItemPageNumber, M::ItemPageCount, M::ItemPageOfCount, M::ItemAuthor, M::ItemTitle, M::ItemLastSavedBy, M::ItemCreated, M::ItemLastSaved, M::ItemLastPrinted, M::ItemFileName, M::ItemFilePath, M::ItemAuthorPageDate]),
+            Item("문서 속성 삽입(&Z)...", M::InsertDocumentProperty),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
             Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape, M::PreviousNote, M::NextNote, M::DeleteNote, M::ConvertNote, M::ConvertFootnotes, M::ConvertEndnotes, M::ExchangeNotes, M::RestoreNoteNumber, M::SaveNotes, M::InsertHiddenComment]),
             Sub("양식 개체(&Z)", &[M::InsertFormPushButton, M::InsertFormCheckBox, M::InsertFormComboBox, M::InsertFormListBox, M::InsertFormRadioButton, M::InsertFormEdit, M::InsertFormScrollBar, M::FormDesignMode, M::FormProperties, M::FormCharacterShape, M::FormRadioGroup]),
@@ -1306,7 +1309,7 @@ impl WindowState {
             Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
             Item("업무 관리(&D)...", M::Workspaces), Sub("메일 머지(&M)", &[M::InsertMailMergeField, M::MakeMailMerge, M::FillBodyFormFields]),
             Sub("스크립트 매크로(&R)", &[M::DefineKeyMacro, M::RunKeyMacro, M::PauseKeyMacro, M::StopKeyMacro, M::DocumentMacros, M::MacroSecurityLevel, M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
-            Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography]),
+            Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::RefreshAllContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography, M::CitationRefresh]),
             Sub("블록 계산(&L)", &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues]),
             List("문서 찾기(&F)...", LIST_FIND_DOCUMENT), Sub("개인 정보 바꾸기(&E)", &[M::PrivacyReplaceNow, M::PrivacyFindReplace]), Separator,
             Sub("프레젠테이션(&P)", &[M::RunPresentation, M::PresentationSettings, M::PresentationRange]), Separator,

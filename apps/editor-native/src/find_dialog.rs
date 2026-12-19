@@ -29,6 +29,10 @@ pub(crate) enum FindScope {
     Body,
     DirectCells,
     NestedCells,
+    Notes,
+    HeadersFooters,
+    TextBoxes,
+    Everywhere,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,6 +110,11 @@ const WHOLE_DOCUMENT: u16 = 1918;
 const FIND_ALL: u16 = 1919;
 /// 찾기's 바꾸기 button: goes on to 찾아 바꾸기.
 const TO_REPLACE: u16 = 1920;
+/// 서식 beside 찾을 내용 and 바꿀 내용: special characters and 서식 찾기.
+const FIND_FORMAT: u16 = 1921;
+const REPLACE_FORMAT: u16 = 1922;
+/// Posted to the dialog after Windows has set its buttons by the text.
+const ENABLE_BUTTONS: u32 = 0x8000 + 0x77;
 
 thread_local! {
     /// The text 모두 찾기 asked to list, until the window's find pane takes it.
@@ -193,7 +202,7 @@ fn read_options(window: HWND) -> SearchOptions {
 /// Hangul 2024's 찾아 바꾸기 dialog (client pixels at 100%).
 static REPLACE_LAYOUT: Layout = Layout { width: 548, height: 271, controls: &REPLACE_CONTROLS, decor: &[Decor::Frame([16, 10, 417, 258])] };
 
-static REPLACE_CONTROLS: [Control; 25] = [
+static REPLACE_CONTROLS: [Control; 26] = [
     c(psh1 as u16, Kind::Button, [443, 11, 94, 28], "바꾸기(&R)"),
     c(OK, Kind::DefaultButton, [443, 45, 94, 28], "다음 찾기(&F)"),
     c(psh2 as u16, Kind::Button, [443, 79, 94, 28], "모두 바꾸기(&A)"),
@@ -219,7 +228,8 @@ static REPLACE_CONTROLS: [Control; 25] = [
     c(chx1 as u16, Kind::Check, [300, 227, 110, 23], ""),
     c(chx2 as u16, Kind::Check, [0, 0, 0, 0], ""),
     c(0, Kind::Label, [272, 227, 26, 23], "범위"),
-    c(0, Kind::Label, [0, 0, 0, 0], ""),
+    c(FIND_FORMAT, Kind::Button, [370, 24, 52, 24], "서식 ▾"),
+    c(REPLACE_FORMAT, Kind::Button, [370, 55, 52, 24], "서식 ▾"),
 ];
 
 /// The 찾기 dialog: the same layout without the replacement row and buttons.
@@ -249,7 +259,7 @@ static FIND_CONTROLS: [Control; 23] = [
     c(chx1 as u16, Kind::Check, [300, 196, 110, 23], ""),
     c(chx2 as u16, Kind::Check, [0, 0, 0, 0], ""),
     c(0, Kind::Label, [272, 196, 26, 23], "범위"),
-    c(0, Kind::Label, [0, 0, 0, 0], ""),
+    c(FIND_FORMAT, Kind::Button, [370, 24, 52, 24], "서식 ▾"),
 ];
 
 /// Copies a dialog template into fixed global memory, as FR_ENABLETEMPLATEHANDLE requires.
@@ -343,6 +353,10 @@ impl FindDialog {
         match control.map(|control| unsafe { SendMessageW(control, CB_GETCURSEL, None, None).0 }) {
             Some(1) => FindScope::DirectCells,
             Some(2) => FindScope::NestedCells,
+            Some(3) => FindScope::Notes,
+            Some(4) => FindScope::HeadersFooters,
+            Some(5) => FindScope::TextBoxes,
+            Some(6) => FindScope::Everywhere,
             _ => FindScope::Body,
         }
     }
@@ -386,10 +400,10 @@ impl FindDialog {
                 } else {
                     FindDirection::Backward
                 };
-                (!query.is_empty()).then_some(FindDialogEvent::Find { query, direction })
+                (!query.is_empty() || crate::find_formats::active()).then_some(FindDialogEvent::Find { query, direction })
             }),
             FR_REPLACE | FR_REPLACEALL if self.mode == FindDialogMode::Replace => {
-                read_field(window, edt1, &storage.query).filter(|query| !query.is_empty())
+                read_field(window, edt1, &storage.query).filter(|query| !query.is_empty() || crate::find_formats::active())
                     .zip(read_field(window, edt2, &storage.replacement))
                     .map(|(query, replacement)| match action {
                         FR_REPLACE => FindDialogEvent::Replace { query, replacement },
@@ -449,6 +463,18 @@ fn read_field(window: HWND, id: u32, field: &UnsafeCell<Field>) -> Option<String
 unsafe extern "system" fn limit_edit_fields(
     window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM,
 ) -> usize {
+    if message == 0x0111 && (wparam.0 == usize::from(FIND_FORMAT) || wparam.0 == usize::from(REPLACE_FORMAT)) {
+        crate::find_formats::menu(window, wparam.0 as u16, wparam.0 == usize::from(REPLACE_FORMAT));
+        return 1;
+    }
+    if message == ENABLE_BUTTONS {
+        crate::find_formats::enable_buttons(window);
+        return 1;
+    }
+    if message == 0x0111 && wparam.0 >> 16 == 0x0300 {
+        // EN_CHANGE: Windows greys the buttons when 찾을 내용 is empty; a format still finds.
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(window), ENABLE_BUTTONS, WPARAM(0), LPARAM(0)) };
+    }
     if message == 0x0111 && wparam.0 == usize::from(FIND_ALL) {
         find_all(window);
         return 1;
@@ -486,6 +512,7 @@ unsafe extern "system" fn limit_edit_fields(
             }
         }
         let _ = add_scope_control(window);
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(window), ENABLE_BUTTONS, WPARAM(0), LPARAM(0)) };
         show_options(window);
         // Hangul starts searching downwards; Windows only sets the radios in the find dialog.
         let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, rad1 as i32, rad2 as i32, rad2 as i32) };        // Returning FALSE here would leave the modeless dialog hidden until a second activation.
@@ -514,7 +541,7 @@ fn add_scope_control(window: HWND) -> Result<()> {
     unsafe {
         let font = SendMessageW(window, WM_GETFONT, None, None);
         SendMessageW(control, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-        for label in [w!("본문"), w!("표 셀"), w!("중첩 표 셀")] {
+        for label in [w!("본문"), w!("표 셀"), w!("중첩 표 셀"), w!("각주/미주"), w!("머리말/꼬리말"), w!("글상자"), w!("모든 곳")] {
             SendMessageW(control, CB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize)));
         }
         SendMessageW(control, CB_SETCURSEL, Some(WPARAM(0)), None);

@@ -94,7 +94,7 @@ impl WindowState {
         let mut inputs = self.find_inputs.borrow_mut();
         let Some((document, mut direction)) = inputs.last_search else { return; };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return; };
-        if preview.document_version().document != document || inputs.query.is_empty()
+        if preview.document_version().document != document || (inputs.query.is_empty() && !crate::find_formats::active())
             || preview.has_read_only_direct_objects() || preview.has_read_only_body_span()
         {
             return;
@@ -160,6 +160,10 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         self.preview.borrow_mut().clear_cell_search();
         let inputs = self.find_inputs.borrow().clone();
+        {
+            let preview = self.preview.borrow();
+            crate::find_formats::offer(preview.used_font_names(), preview.document_styles());
+        }
         match FindDialog::open(hwnd, mode, &inputs.query, &inputs.replacement) {
             Ok(dialog) => {
                 dialog.set_scope(inputs.scope);

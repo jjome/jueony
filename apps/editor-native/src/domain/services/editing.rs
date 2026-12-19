@@ -48,6 +48,8 @@ mod paragraph_list_edits;
 // 변경 내용 추적 and the versions kept in the document.
 #[path = "tracking_edits.rs"]
 mod tracking_edits;
+#[path = "story_edits.rs"]
+mod story_edits;
 
 const MAX_BODY_MATCHES: usize = 4096;
 

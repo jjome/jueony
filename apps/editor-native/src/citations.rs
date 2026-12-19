@@ -74,6 +74,48 @@ pub(crate) fn entry(source: &Source, number: usize, style: usize) -> String {
     }
 }
 
+/// A 인용 field's command: the source's tag, kind and fields and the style it is shown in, so the
+/// document keeps its sources on any PC.
+pub(crate) fn field_command(source: &Source, style: usize) -> String {
+    let part = |text: &str| text.replace('\\', "\\\\").replace('|', "\\|").replace(['\n', '\r', '\t'], " ");
+    let mut parts = vec![part(&source.tag), source.kind.to_string(), style.to_string()];
+    parts.extend(source.fields.iter().map(|field| part(field)));
+    format!("CITATION {}", parts.join("|"))
+}
+
+/// The source and style a 인용 field's command holds.
+pub(crate) fn field_source(command: &str) -> Option<(Source, usize)> {
+    let rest = command.trim_start().strip_prefix("CITATION ")?;
+    let mut parts = vec![String::new()];
+    let mut chars = rest.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => parts.last_mut()?.extend(chars.next()),
+            '|' => parts.push(String::new()),
+            ch => parts.last_mut()?.push(ch),
+        }
+    }
+    let mut parts = parts.into_iter();
+    let tag = parts.next().filter(|tag| !tag.trim().is_empty())?;
+    let kind = parts.next().and_then(|kind| kind.parse().ok()).unwrap_or(0);
+    let style = parts.next().and_then(|style| style.parse().ok()).unwrap_or(0);
+    let mut fields: [String; 10] = Default::default();
+    for (slot, value) in fields.iter_mut().zip(parts) {
+        *slot = value;
+    }
+    Some((Source { tag, kind, fields }, usize::min(style, STYLES.len() - 1)))
+}
+
+/// A 참고 문헌 목록 field's command.
+pub(crate) fn list_command(style: usize) -> String {
+    format!("BIBLIOGRAPHY {style}")
+}
+
+/// The style a 참고 문헌 목록 field's command names.
+pub(crate) fn list_style(command: &str) -> Option<usize> {
+    command.trim().strip_prefix("BIBLIOGRAPHY ")?.trim().parse().ok().filter(|style| *style < STYLES.len())
+}
+
 fn file() -> Option<std::path::PathBuf> {
     let directory = ProfileDirectory::for_current_user(ProfileArea::Phrases).ok()?.ensure().ok()?;
     Some(directory.join("citations.tsv"))

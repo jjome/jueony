@@ -25,6 +25,11 @@ pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 mod search_list;
 #[path = "preview/annotations.rs"]
 pub(crate) mod annotations;
+#[path = "preview/story_tools.rs"]
+mod story_tools;
+#[path = "preview/story_lists.rs"]
+mod story_lists;
+pub(crate) use story_tools::{BrowseBy, ItemPart, MarkPlace};
 #[path = "preview/ruby_editing.rs"]
 mod ruby_editing;
 #[cfg(windows)]
@@ -65,7 +70,7 @@ pub(crate) mod object_looks;
 #[path = "preview/pictures.rs"]
 mod pictures;
 pub(crate) use go_to::CellAggregate;
-pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
+pub(crate) use search_list::{ReferenceLead, SearchHit};
 #[path = "preview/track_changes.rs"]
 mod track_changes;
 #[path = "preview/document_info.rs"]

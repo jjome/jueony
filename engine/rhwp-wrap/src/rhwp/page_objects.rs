@@ -339,9 +339,9 @@ impl Walk<'_> {
                 }
             }
         }
-        let known = |path: &ObjectPath| path_control(self.core, path).filter(|control| fits(control));
-        let path = tries.iter().find(|path| known(path).is_some() && !self.objects.iter().any(|object| object.path == **path))
-            .or_else(|| tries.iter().find(|path| known(path).is_some()))?.clone();
+        let known = |path: &ObjectPath| path_control(self.core, path).is_some_and(&fits);
+        let path = tries.iter().find(|path| known(path) && !self.objects.iter().any(|object| object.path == **path))
+            .or_else(|| tries.iter().find(|path| known(path)))?.clone();
         let kind = kind_of(self.core, path_control(self.core, &path)?)?;
         Some((path, kind))
     }

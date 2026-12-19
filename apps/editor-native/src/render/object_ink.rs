@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use jueony_editor_native::{InkCommand, InkPaint, InkSegment, InkStroke, PageDrawing};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_POINT_2F, D2D_RECT_F, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+    D2D_RECT_F, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
     D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP,
 };
 use windows::Win32::Graphics::Direct2D::{
@@ -152,7 +152,7 @@ fn shape(factory: &ID2D1Factory, command: &InkCommand) -> Result<Option<Shape>> 
         InkCommand::PushClip { segments, even_odd } if rectangle(segments).is_none() => (segments, *even_odd, None),
         _ => return Ok(None),
     };
-    let point = |&[x, y]: &[f32; 2]| D2D_POINT_2F { x, y };
+    let point = |&[x, y]: &[f32; 2]| Vector2 { X: x, Y: y };
     unsafe {
         let geometry = factory.CreatePathGeometry()?;
         let sink = geometry.Open()?;

@@ -51,6 +51,12 @@ impl Jueony {
         editing.resolve_tracked(document, version, choice, apply)
     }
 
+    /// The byte past the shown deletion right behind (`back`) or in front of a caret.
+    pub fn past_tracked_deletion(&self, version: DocumentVersion, at: DocumentSourceLocation, byte: usize, back: bool) -> Option<usize> {
+        let (editing, document) = self.host.tracked_document(version).ok()?;
+        editing.past_tracked_deletion(document, at, byte, back)
+    }
+
     /// 문서 비교: every difference from `old` to `new`, two documents open here.
     pub fn document_differences(&self, old: DocumentVersion, new: DocumentVersion) -> Result<Vec<DocumentDifference>, DocumentError> {
         let (editing, old) = self.host.tracked_document(old)?;

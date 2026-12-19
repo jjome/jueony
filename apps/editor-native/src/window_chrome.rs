@@ -1165,9 +1165,15 @@ impl WindowState {
             Item("문서 보안 설정(&S)...", M::ResolveInterruptedConversions),
         ];
         const REVIEW: &[FileEntry] = &[
-            Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace]), Separator,
-            Item("변경 내용 추적(&C)", M::TrackChangesToggle), List("변경 내용 표시 설정(&S)...", LIST_TRACK_DISPLAY), Separator,
-            Item("문서 이력 관리(&V)...", M::CurrentDocumentHistory), Item("문서 비교(&D)...", M::CompareBody), Separator,
+            Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace, M::ProofMarkMemo, M::ProofMarkLineLink, M::ProofMarkTransfer, M::ProofMarkLineTransfer, M::ProofMarkRightMove, M::ProofMarkLeftMove]),
+            Item("자료 연결(&L)...", M::ProofMarkDataLink), Separator,
+            Item("변경 내용 추적(&C)", M::TrackChangesToggle), Item("사용자 이름 변경(&N)...", M::TrackUserName),
+            Item("변경 내용 보호(&P)...", M::TrackProtection), List("변경 내용 표시 설정(&S)...", LIST_TRACK_DISPLAY),
+            Sub("변경 내용 보기(&W)", &[M::ShowOriginalText, M::ShowOriginalWithChanges, M::ShowFinalWithChanges, M::ShowFinalText, M::TrackShowText, M::TrackShowFormats, M::TrackShowNotes, M::TrackShowMemos]),
+            Sub("변경 내용 적용(&A)", &[M::AcceptChangeAtCaret, M::AcceptChangeNext, M::AcceptChangePrevious, M::AcceptShownChanges, M::AcceptTrackedChanges]),
+            Sub("변경 내용 적용 안 함(&X)", &[M::RejectChangeAtCaret, M::RejectChangeNext, M::RejectChangePrevious, M::RejectShownChanges, M::RejectTrackedChanges]),
+            Sub("변경 내용 이동(&G)", &[M::PreviousTrackedChange, M::NextTrackedChange]), Separator,
+            Item("문서 이력 관리(&V)...", M::DocumentVersions), Item("문서 비교(&D)...", M::CompareDocuments), Separator,
             Item("새 메모(&M)", M::InsertBodyMemo), List("메모 모양(&F)...", LIST_MEMO_SHAPE), Flag("모든 메모 표시(&U)", "메모"),
         ];
         const TOOLS: &[FileEntry] = &[
@@ -1624,6 +1630,11 @@ fn append_command(menu: HMENU, command: MenuCommand, enabled: bool) {
     let Some(title) = crate::document_menu::command_title(command) else { return };
     let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
     let flags = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
+    let flags = if super::window_track_changes::review_command_checked(command) {
+        flags | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED
+    } else {
+        flags
+    };
     let _ = unsafe { AppendMenuW(menu, flags, command as usize, PCWSTR(title.as_ptr())) };
 }
 

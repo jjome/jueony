@@ -16,6 +16,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.place_boxes(&document.document, place, start, end)
     }
 
+    pub(crate) fn past_tracked_deletion(&self, document: &EngineDocument<E>, at: DocumentSourceLocation, byte: usize, back: bool) -> Option<usize> {
+        self.engine.past_tracked_deletion(&document.document, at, byte, back)
+    }
+
     pub(crate) fn document_differences(&self, old: &EngineDocument<E>, new: &EngineDocument<E>) -> Vec<DocumentDifference> {
         self.engine.document_differences(&old.document, &new.document)
     }
@@ -82,9 +86,10 @@ impl<E: DocumentEngine> Editing<E> {
             return Ok(version);
         }
         let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
-        let result = self.engine.set_track_view(&mut document.document, view);
+        // A view that cannot be made leaves every change shown; the pages changed either way.
+        let _ = self.engine.set_track_view(&mut document.document, view);
         document.version = next;
-        result.map(|()| next)
+        Ok(next)
     }
 
     pub(crate) fn resolve_tracked(

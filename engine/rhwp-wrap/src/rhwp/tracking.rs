@@ -375,6 +375,40 @@ impl EngineDocument {
         self.core.place_boxes(place, start, end)
     }
 
+    /// Where the caret goes to leave the shown deletion right behind (`back`) or in front of it:
+    /// the byte past it in a body paragraph or, with `cell`, a cell paragraph of the body.
+    pub(super) fn past_tracked_deletion(
+        &self, body: Option<crate::BodyParagraph>, cell: Option<crate::CellParagraph>, byte: usize, back: bool,
+    ) -> Option<usize> {
+        let paragraph = match (body, cell) {
+            (Some(body), _) => super::body_paragraph(&self.core, body)?,
+            (_, Some(cell)) => {
+                let table = super::body_table(&self.core, cell.table)?;
+                super::cell_origin(table, cell.row, cell.column)?.paragraphs.get(cell.paragraph)?
+            }
+            _ => return None,
+        };
+        let deleted = |index: usize| {
+            paragraph.char_offsets.get(index).is_some_and(|at| paragraph.track.iter().any(|span| {
+                span.kind == ::rhwp::model::track_change::DELETE && span.start <= *at && *at < span.end
+            }))
+        };
+        let text = paragraph.text.as_str();
+        let count = text.chars().count();
+        let start = text.get(..byte)?.chars().count();
+        let mut index = start;
+        if back {
+            while index > 0 && deleted(index - 1) {
+                index -= 1;
+            }
+        } else {
+            while index < count && deleted(index) {
+                index += 1;
+            }
+        }
+        (index != start).then(|| text.char_indices().nth(index).map_or(text.len(), |(at, _)| at))
+    }
+
     /// A document of its own holding `document`, to write it to a file.
     fn detached(&self, document: &Document) -> Self {
         Self {

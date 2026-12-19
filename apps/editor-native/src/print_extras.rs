@@ -481,6 +481,7 @@ fn draw_screen_marks(page: &mut PrintRasterPage, marks: &[&PrintMark], memo_text
                     SetTextColor(surface.dc, red);
                     let at = |value: f32| value.round() as i32;
                     let box_px = [*x * unit, *y * unit, (*x + *width) * unit, (*y + *height) * unit];
+                    let text = &crate::proof_marks::scaled_label(*kind, text, unit);
                     for shape in crate::proof_marks::proof_shapes(*kind, box_px, text, unit) {
                         match shape {
                             ProofShape::Line(from, to) => {

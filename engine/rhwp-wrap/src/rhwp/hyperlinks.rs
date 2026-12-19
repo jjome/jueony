@@ -625,6 +625,11 @@ impl EngineDocument {
         Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })
     }
 
+    /// The 자료 연결 marks in a body paragraph: their text and address.
+    pub(crate) fn body_data_links(&self, target: crate::BodyParagraph) -> Vec<(std::ops::Range<usize>, String)> {
+        self.body_proof_marks(target).into_iter().filter(|(_, kind, _)| *kind == 20).map(|(bytes, _, address)| (bytes, address)).collect()
+    }
+
     /// The proofreading marks in a body paragraph: byte range, kind and 고침표 text.
     pub(crate) fn body_proof_marks(&self, target: crate::BodyParagraph) -> Vec<(std::ops::Range<usize>, u8, String)> {
         let Some(paragraph) = super::body_paragraph(&self.core, target) else { return Vec::new() };

@@ -3509,7 +3509,10 @@ impl Document {
 
     /// Web addresses linked in a body paragraph, with the byte range of their text.
     pub fn body_hyperlinks(&self, paragraph: BodyParagraph) -> Vec<(Range<usize>, String)> {
-        self.inner.body_hyperlinks(paragraph)
+        // 자료 연결 is followed like a link.
+        let mut links = self.inner.body_hyperlinks(paragraph);
+        links.extend(self.inner.body_data_links(paragraph));
+        links
     }
 
     /// The 대상 종류 (`LINK_TO_*`) of each link in a body paragraph, with its byte range.
@@ -6200,6 +6203,16 @@ impl Document {
 
     pub fn tracked_changes(&self) -> Vec<TrackedChange> {
         self.inner.tracked_changes()
+    }
+
+    /// The byte past the shown deletion right behind (`back`) or in front of a body caret.
+    pub fn past_tracked_deletion(&self, at: TextPosition, back: bool) -> Option<usize> {
+        self.inner.past_tracked_deletion(Some(at.paragraph), None, at.byte, back)
+    }
+
+    /// The same for a caret in a table cell of the body.
+    pub fn past_tracked_cell_deletion(&self, at: CellTextPosition, back: bool) -> Option<usize> {
+        self.inner.past_tracked_deletion(None, Some(at.paragraph), at.byte, back)
     }
 
     /// 문서 비교: every difference from this document to `newer`.

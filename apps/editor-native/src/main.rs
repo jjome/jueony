@@ -188,6 +188,14 @@ mod print_preview;
 #[cfg(windows)]
 mod print_extras;
 mod proof_marks;
+#[cfg(windows)]
+mod review_notes;
+#[cfg(windows)]
+mod review_dialogs;
+#[cfg(windows)]
+mod kept_versions_dialog;
+#[cfg(windows)]
+mod compare_window;
 mod text_import;
 mod font_category;
 mod font_check;

@@ -766,11 +766,21 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if kind < 9 && self.preview.borrow().selected_body_range().is_none() {
+        let at_caret = |kind: u8| matches!(kind, 9..=13);
+        if !at_caret(kind) && self.preview.borrow().selected_body_range().is_none() {
             return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");
         }
         // Marks with wording open Hangul's 교정 부호 dialog for 내용 입력, as Hangul does.
-        let (kind, text) = if crate::proof_mark_dialog::needs_text(kind) {
+        let (kind, text) = if kind == 20 {
+            self.file_prompt.set(true);
+            let address = crate::story_dialog::edit_single_line(hwnd, "자료 연결", "연결할 문서 경로나 웹·전자 우편 주소", "");
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            match address {
+                Ok(Some(address)) if !address.trim().is_empty() => (kind, address.trim().to_owned()),
+                _ => return,
+            }
+        } else if crate::proof_mark_dialog::needs_text(kind) || matches!(kind, 18 | 19) {
             let selection = self.preview.borrow().selected_body_range().is_some();
             self.file_prompt.set(true);
             let chosen = crate::proof_mark_dialog::choose_mark(hwnd, selection, Some(kind));
@@ -783,9 +793,22 @@ impl WindowState {
         } else {
             (kind, String::new())
         };
-        if kind < 9 && self.preview.borrow().selected_body_range().is_none() {
+        if !at_caret(kind) && self.preview.borrow().selected_body_range().is_none() {
             return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");
         }
+        let text = if matches!(kind, 16 | 17) {
+            let second = self.preview.borrow().proof_mark_second_part(kind);
+            let Some(second) = second else {
+                return self.set_notice(hwnd, if kind == 16 {
+                    "서로 자리를 바꿀 두 낱말을 함께 선택하세요."
+                } else {
+                    "서로 바꿀 두 줄을 함께 선택하세요."
+                });
+            };
+            second.to_string()
+        } else {
+            text
+        };
         let result = self.preview.borrow_mut().insert_proof_mark(kind, &text);
         match result {
             Ok(()) => {

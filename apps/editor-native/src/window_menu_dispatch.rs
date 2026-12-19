@@ -309,6 +309,20 @@ impl WindowState {
             MenuCommand::RejectChangeAtCaret => self.reject_change_at_caret(hwnd),
             MenuCommand::PreviousTrackedChange => self.step_tracked_change(hwnd, false),
             MenuCommand::NextTrackedChange => self.step_tracked_change(hwnd, true),
+            MenuCommand::TrackShowText | MenuCommand::TrackShowFormats | MenuCommand::TrackShowNotes | MenuCommand::TrackShowMemos => {
+                self.toggle_shown_changes(hwnd, command)
+            }
+            MenuCommand::TrackUserName => self.change_track_author(hwnd),
+            MenuCommand::TrackProtection => self.protect_tracked_changes(hwnd),
+            MenuCommand::AcceptChangeNext => self.resolve_change_at_caret(hwnd, true, Some(true)),
+            MenuCommand::AcceptChangePrevious => self.resolve_change_at_caret(hwnd, true, Some(false)),
+            MenuCommand::RejectChangeNext => self.resolve_change_at_caret(hwnd, false, Some(true)),
+            MenuCommand::RejectChangePrevious => self.resolve_change_at_caret(hwnd, false, Some(false)),
+            MenuCommand::AcceptShownChanges => self.resolve_shown_changes(hwnd, true),
+            MenuCommand::RejectShownChanges => self.resolve_shown_changes(hwnd, false),
+            MenuCommand::TrackSyncView => self.sync_track_view(hwnd),
+            MenuCommand::DocumentVersions => self.manage_kept_versions(hwnd),
+            MenuCommand::CompareDocuments => self.compare_documents(hwnd),
             MenuCommand::InsertFormPushButton => self.insert_body_form_object(hwnd, 0),
             MenuCommand::InsertFormCheckBox => self.insert_body_form_object(hwnd, 1),
             MenuCommand::InsertFormComboBox => self.insert_body_form_object(hwnd, 2),
@@ -407,6 +421,18 @@ impl WindowState {
             MenuCommand::ProofMarkSymbol => self.insert_proof_mark(hwnd, 11),
             MenuCommand::ProofMarkLineBreak => self.insert_proof_mark(hwnd, 12),
             MenuCommand::ProofMarkLineSpace => self.insert_proof_mark(hwnd, 13),
+            MenuCommand::ProofMarkMemo => self.insert_proof_mark(hwnd, 14),
+            MenuCommand::ProofMarkLineLink => self.insert_proof_mark(hwnd, 15),
+            MenuCommand::ProofMarkTransfer => self.insert_proof_mark(hwnd, 16),
+            MenuCommand::ProofMarkLineTransfer => self.insert_proof_mark(hwnd, 17),
+            MenuCommand::ProofMarkRightMove => self.insert_proof_mark(hwnd, 18),
+            MenuCommand::ProofMarkLeftMove => self.insert_proof_mark(hwnd, 19),
+            MenuCommand::ProofMarkDataLink => self.insert_proof_mark(hwnd, 20),
+            MenuCommand::ToggleProofMarks => {
+                crate::hangul_chrome::toggle_view_flag("교정 부호");
+                invalidate(hwnd);
+                self.refresh_chrome();
+            }
             MenuCommand::SplitNone => self.set_edit_split(hwnd, 0),
             MenuCommand::SplitHorizontal => self.set_edit_split(hwnd, 1),
             MenuCommand::SplitVertical => self.set_edit_split(hwnd, 2),

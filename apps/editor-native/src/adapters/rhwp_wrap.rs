@@ -4140,6 +4140,15 @@ impl DocumentEngine for RhwpWrap {
         tracking::changes(document)
     }
 
+    fn past_tracked_deletion(&self, document: &Document, at: DocumentSourceLocation, byte: usize, back: bool) -> Option<usize> {
+        match at {
+            DocumentSourceLocation::Body(paragraph) => document.past_tracked_deletion(
+                rhwp_wrap::TextPosition { paragraph: body_paragraph(paragraph), byte }, back),
+            DocumentSourceLocation::Cell(paragraph) => document.past_tracked_cell_deletion(
+                rhwp_wrap::CellTextPosition { paragraph: engine_cell(paragraph), byte }, back),
+        }
+    }
+
     fn document_differences(&self, old: &Document, new: &Document) -> Vec<crate::tracked_changes::DocumentDifference> {
         tracking::differences(old, new)
     }

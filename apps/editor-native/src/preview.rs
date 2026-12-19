@@ -33,7 +33,7 @@ pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
 mod track_changes;
 #[path = "preview/document_info.rs"]
 mod document_info;
-pub(crate) use track_changes::ChangeMarks;
+pub(crate) use track_changes::{ChangeLine, ChangeMarks, ShownChanges};
 #[path = "preview/paragraph_shape.rs"]
 mod paragraph_shape;
 pub(crate) use paragraph_shape::{ParagraphShape, ParagraphShapeTarget};
@@ -8495,6 +8495,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             if self.pending_high_surrogate.take().is_some() {
                 return false;
             }
+            self.leave_tracked_deletion(true);
             // BackSpace before a 덧말 leaves the caret before it; one that lands on a 덧말 took
             // what was after it.
             let side = self.caret_ruby_side();
@@ -8710,6 +8711,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if self.exit_empty_block_selection() {
             return;
         }
+        self.leave_tracked_deletion(false);
         if self.erase_in_nested_cell(false).is_some() {
             return;
         }

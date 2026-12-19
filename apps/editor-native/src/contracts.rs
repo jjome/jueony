@@ -430,6 +430,11 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// The byte past the shown deletion right behind (`back`) or in front of a caret.
+    fn past_tracked_deletion(&self, _document: &Self::Document, _at: DocumentSourceLocation, _byte: usize, _back: bool) -> Option<usize> {
+        None
+    }
+
     /// 문서 비교: every difference from `old` to `new`.
     fn document_differences(&self, _old: &Self::Document, _new: &Self::Document) -> Vec<crate::tracked_changes::DocumentDifference> {
         Vec::new()

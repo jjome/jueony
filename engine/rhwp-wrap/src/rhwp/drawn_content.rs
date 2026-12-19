@@ -382,7 +382,9 @@ impl EngineDocument {
                 if made == part {
                     return Ok(false);
                 }
-                let picture = chart_picture(&made, ole.common.width, ole.common.height);
+                // A chart coloured by its document's own palette shows it only in the stored picture.
+                let own_palette = String::from_utf8_lossy(&made).contains("colorIndex=\"-1\"");
+                let picture = if own_palette { None } else { chart_picture(&made, ole.common.width, ole.common.height) };
                 let storage = chart_storage(Some(&stored), &made, picture.as_deref()).ok_or(EditFailed)?;
                 let id = ole.bin_data_id;
                 self.atomic_edit(|core| {

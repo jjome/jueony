@@ -247,7 +247,10 @@ fn enable_controls(window: HWND, look: &TextArtLook) {
 }
 
 fn change(window: HWND, state: &State, change: impl FnOnce(&mut TextArtLook)) {
-    change(&mut state.look.borrow_mut());
+    {
+        let mut look = state.look.borrow_mut();
+        change(&mut *look);
+    }
     enable_controls(window, &state.look.borrow().clone());
 }
 

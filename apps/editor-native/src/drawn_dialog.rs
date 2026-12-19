@@ -23,7 +23,6 @@ const LB_SETCURSEL: u32 = 0x0186;
 const LB_GETCURSEL: u32 = 0x0188;
 const LB_RESETCONTENT: u32 = 0x0184;
 const CB_RESETCONTENT: u32 = 0x014B;
-const CB_SETCURSEL: u32 = 0x014E;
 
 pub(crate) fn item(window: HWND, id: u16) -> Option<HWND> {
     unsafe { GetDlgItem(Some(window), i32::from(id)) }.ok()
@@ -107,12 +106,6 @@ pub(crate) fn refill_combo(window: HWND, id: u16, names: &[&str], chosen: usize)
         unsafe { SendMessageW(combo, CB_RESETCONTENT, None, None) };
     }
     crate::hangul_dialog::fill_combo(window, id, names, chosen);
-}
-
-pub(crate) fn choose_combo(window: HWND, id: u16, chosen: usize) {
-    if let Some(combo) = item(window, id) {
-        unsafe { SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(chosen)), None) };
-    }
 }
 
 pub(crate) fn warn(window: HWND, title: &str, message: &str) {

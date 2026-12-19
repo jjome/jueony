@@ -823,7 +823,10 @@ fn draw(window: HWND, drawn: &DRAWITEMSTRUCT, state: &State) -> bool {
 }
 
 fn change(window: HWND, state: &State, change: impl FnOnce(&mut ChartSpec)) {
-    change(&mut state.spec.borrow_mut());
+    {
+        let mut spec = state.spec.borrow_mut();
+        change(&mut *spec);
+    }
     refresh(window);
 }
 

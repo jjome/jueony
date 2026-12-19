@@ -42,7 +42,7 @@ fn clip_table(path: &CellTablePath) -> ClipTable {
     ClipTable { anchor: root.anchor, path: steps, control }
 }
 
-fn view_path(spot: &ClipSpot) -> Option<(CellTablePath, CellViewLocation)> {
+pub(super) fn view_path(spot: &ClipSpot) -> Option<(CellTablePath, CellViewLocation)> {
     let (last, outer) = spot.path.split_last()?;
     let first = spot.path.first()?;
     let owners: Vec<NestedTableOwner> = outer.iter().zip(&spot.path[1..]).map(|(step, next)| NestedTableOwner {

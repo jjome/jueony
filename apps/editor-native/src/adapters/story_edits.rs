@@ -1,7 +1,7 @@
 //! Every paragraph of a document and the changes 찾아 바꾸기, 조판 부호 지우기, 필드 지우기, 차례 and
 //! 참고 문헌 make to them. The engine's own descriptions pass through as they are.
 
-use super::{app_paragraph, edit_error, engine_cell, Document, RhwpWrap};
+use super::{annotations, app_paragraph, edit_error, engine_cell, Document, RhwpWrap};
 use crate::contracts::DocumentError;
 use crate::model::{CellParagraph, TextPosition};
 
@@ -21,6 +21,10 @@ impl RhwpWrap {
 
     pub(crate) fn cell_story_address(document: &Document, at: CellParagraph) -> Option<StoryAddress> {
         document.cell_story_address(engine_cell(at))
+    }
+
+    pub(crate) fn story_text_place(document: &Document, at: &StoryAddress) -> Option<crate::CommentParagraph> {
+        document.story_text_place(at).map(annotations::app_comment_paragraph)
     }
 
     pub(crate) fn body_line_starts(document: &Document) -> Vec<TextPosition> {

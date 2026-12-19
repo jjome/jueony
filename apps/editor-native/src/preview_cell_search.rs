@@ -106,6 +106,12 @@ impl Preview {
             Some([start, BodyCaretRect { x: rect.x + rect.width, ..start }])
         });
         self.cancel_pending_input();
+        // The found text is the cell's block, so the caret is there when the search ends.
+        let (place, bytes) = match selected.location_and_bytes() {
+            (CellSearchLocation::Direct(cell), bytes) => (jueony_editor_native::CommentParagraph::Story(jueony_editor_native::StoryParagraph::Cell(cell)), bytes),
+            (CellSearchLocation::Nested(address), bytes) => (jueony_editor_native::CommentParagraph::NestedCell(address.clone()), bytes),
+        };
+        self.select_text_place(&place, &bytes);
         self.cell_search = Some(CellSearch { version: self.version, scope, query: query.to_owned(), selected, fragments });
         self.show_notice(if bounds.is_some() {
             format!("표 셀 일치 항목 {} / {}", index + 1, matches.len())

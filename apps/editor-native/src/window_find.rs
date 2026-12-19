@@ -191,6 +191,59 @@ impl WindowState {
         closed
     }
 
+    /// The search ends in a 머리말/꼬리말, 바탕쪽, 숨은 설명 or note: its editing screen opens with the
+    /// found text selected, as Hangul leaves the caret there.
+    pub(super) fn enter_found_story(&self, hwnd: HWND) {
+        use jueony_editor_native::{BodyNoteKind, CommentParagraph, EditedStory, HiddenCommentAddress, Paragraph};
+        use jueony_editor_native::story_edits::StoryKind;
+        if self.file_prompt.get() || !self.active_document_allows_cell_edit() {
+            return;
+        }
+        let Some((kind, place, bytes)) = self.preview.try_borrow().ok().and_then(|preview| preview.found_story()) else { return };
+        if let Ok(mut preview) = self.preview.try_borrow_mut() {
+            preview.clear_cell_search();
+        }
+        let anchor = Paragraph { section: place.section, index: place.root };
+        let index = match place.steps.last() {
+            // What stands in a table or box on the screen is found again there.
+            Some(step) if place.steps.len() == 1 => step.2,
+            None if place.master.is_some() => place.root,
+            _ => return,
+        };
+        let control = place.steps.first().map_or(0, |step| step.0);
+        let opened = match kind {
+            StoryKind::MasterPage => place.master.is_some_and(|master| {
+                self.open_story_screen(hwnd, EditedStory::MasterPage { section: place.section, index: master })
+            }),
+            StoryKind::Header | StoryKind::Footer => {
+                let stories = self.preview.borrow().document_stories();
+                stories.header_footers.into_iter().find(|story| story.anchor == anchor && story.control == control)
+                    .is_some_and(|story| self.open_story_screen(hwnd, EditedStory::HeaderFooter(story)))
+            }
+            StoryKind::HiddenComment => {
+                let found = self.preview.borrow().body_control_byte(anchor, control);
+                found.is_some_and(|byte| self.open_hidden_comment_screen_at(hwnd, HiddenCommentAddress {
+                    paragraph: CommentParagraph::Body(anchor), control, byte,
+                }))
+            }
+            StoryKind::Footnote | StoryKind::Endnote => {
+                let stands = self.preview.borrow_mut().stand_at_control(anchor, control);
+                if stands {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.edit_body_note(hwnd, if kind == StoryKind::Footnote { BodyNoteKind::Footnote } else { BodyNoteKind::Endnote });
+                }
+                return;
+            }
+            _ => false,
+        };
+        if !opened {
+            return;
+        }
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+        let bounds = preview.select_screen_text(index, bytes);
+        self.finish_find(hwnd, preview, bounds);
+    }
+
     pub(super) fn find_input_ready(&self, hwnd: HWND) -> bool {
         if self.tsf_is_composing() {
             self.set_notice(hwnd, "한글 조합을 마친 뒤 찾기나 바꾸기를 실행하세요.");
@@ -211,6 +264,7 @@ impl WindowState {
                 preview.hide_cell_search_highlight();
                 invalidate(hwnd);
             }
+            self.enter_found_story(hwnd);
             return true;
         }
         if self.file_prompt.get() {

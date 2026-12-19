@@ -28,6 +28,11 @@ impl Jueony {
         self.host.cell_story_address(version, at)
     }
 
+    /// The caret's own address of a paragraph in the body, a cell or a body text box.
+    pub fn story_text_place(&self, version: DocumentVersion, at: &StoryAddress) -> Result<Option<crate::CommentParagraph>, DocumentError> {
+        self.host.story_text_place(version, at)
+    }
+
     /// Where each line of the body starts.
     pub fn body_line_starts(&self, version: DocumentVersion) -> Result<Vec<TextPosition>, DocumentError> {
         self.host.body_line_starts(version)

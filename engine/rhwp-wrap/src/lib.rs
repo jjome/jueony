@@ -5669,6 +5669,11 @@ impl Document {
         self.inner.cell_story_address(at)
     }
 
+    /// The caret's own address of a paragraph in the body, a cell or a body text box.
+    pub fn story_text_place(&self, at: &StoryAddress) -> Option<CommentParagraph> {
+        self.inner.story_text_place(at)
+    }
+
     /// Whether the paragraph at `place` can be rewritten by a [`StoryEdit`].
     pub fn story_is_editable(&self, place: &StoryAddress) -> bool {
         self.inner.story_is_editable(place)

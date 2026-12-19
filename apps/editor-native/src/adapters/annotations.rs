@@ -3,8 +3,12 @@ use super::*;
 use crate::annotations as app;
 
 fn app_place(place: rhwp_wrap::ControlPlace) -> app::ControlPlace {
+    app::ControlPlace { paragraph: app_comment_paragraph(place.paragraph), control: place.control }
+}
+
+pub(super) fn app_comment_paragraph(paragraph: rhwp_wrap::CommentParagraph) -> crate::CommentParagraph {
     use rhwp_wrap::{CommentParagraph as Engine, StoryParagraph as Story};
-    let paragraph = match place.paragraph {
+    match paragraph {
         Engine::Body(anchor) => crate::CommentParagraph::Body(app_paragraph(anchor)),
         Engine::Story(Story::Cell(cell)) => crate::CommentParagraph::Story(crate::StoryParagraph::Cell(app_cell(cell))),
         Engine::Story(Story::TextBox { owner, paragraph }) => crate::CommentParagraph::Story(crate::StoryParagraph::TextBox {
@@ -20,8 +24,7 @@ fn app_place(place: rhwp_wrap::ControlPlace) -> app::ControlPlace {
                 control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
             }).collect(),
         }),
-    };
-    app::ControlPlace { paragraph, control: place.control }
+    }
 }
 
 fn engine_place(place: &app::ControlPlace) -> rhwp_wrap::ControlPlace {

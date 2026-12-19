@@ -147,6 +147,7 @@ impl WindowState {
         drop(pane);
         let _ = unsafe { SetFocus(Some(owner)) };
         self.layout_chat_pane(owner);
+        self.enter_found_story(owner);
     }
 
     /// Places the pane right of the vertical scroll bar, from the ruler down to the window bottom.

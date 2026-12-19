@@ -465,6 +465,37 @@ impl EngineDocument {
         Some(StoryPlace { section: anchor.section, master: None, root: anchor.paragraph, steps: vec![(at.table.control, cell, at.paragraph)] })
     }
 
+    /// The caret's own address of the paragraph at `at`, when it is in the body, a cell (merged and
+    /// nested ones too) or a body text box.
+    pub(crate) fn story_text_place(&self, at: &StoryAddress) -> Option<crate::CommentParagraph> {
+        use ::rhwp::model::control::Control;
+        if at.master.is_some() {
+            return None;
+        }
+        let anchor = BodyParagraph { section: at.section, paragraph: at.root };
+        let mut host = super::body_paragraph(&self.core, anchor)?;
+        if let [(control, 0, paragraph)] = at.steps[..] {
+            if matches!(host.controls.get(control)?, Control::Shape(shape) if shape.drawing().is_some_and(|drawing| drawing.text_box.is_some())) {
+                let owner = crate::BodyObjectAddress { anchor, control };
+                return Some(crate::CommentParagraph::Story(crate::StoryParagraph::TextBox { owner, paragraph }));
+            }
+        }
+        let mut path = Vec::with_capacity(at.steps.len());
+        for &(control, cell, paragraph) in &at.steps {
+            let Control::Table(table) = host.controls.get(control)? else { return None };
+            let cell = table.cells.get(cell)?;
+            path.push(crate::CellPathStep { control, row: cell.row, column: cell.col, paragraph });
+            host = cell.paragraphs.get(paragraph)?;
+        }
+        Some(match path[..] {
+            [] => crate::CommentParagraph::Body(anchor),
+            [step] => crate::CommentParagraph::Story(crate::StoryParagraph::Cell(CellParagraph {
+                table: crate::TableAddress { anchor, control: step.control }, row: step.row, column: step.column, paragraph: step.paragraph,
+            })),
+            _ => crate::CommentParagraph::NestedCell(crate::NestedCellAddress { anchor, path }),
+        })
+    }
+
     /// Whether every character of each range, and its paragraph, has `format`. An empty range
     /// looks at the paragraph and the character there.
     pub(crate) fn story_format_matches(&self, ranges: &[(StoryAddress, std::ops::Range<usize>)], format: &StoryFormat) -> Vec<bool> {

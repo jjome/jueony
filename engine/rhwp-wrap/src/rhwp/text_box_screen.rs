@@ -16,7 +16,7 @@ use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 use super::object_geometry::grow_height;
 use super::page_objects::{held_paragraphs, path_control, text_boxes, DrawnTextBox};
 use super::EngineDocument;
-use crate::{EditDocumentError, ObjectPath, PageObjectKind, Rect, TextBoxPlace};
+use crate::{ObjectPath, PageObjectKind, Rect, TextBoxPlace};
 
 /// The most boxes a chain of linked ones is followed through.
 const MAX_CHAIN: usize = 256;

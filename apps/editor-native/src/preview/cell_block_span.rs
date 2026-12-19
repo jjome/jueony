@@ -50,6 +50,9 @@ impl Preview {
 
     /// 최상위 표 F5 블록을 칸 전체(`whole_column`) 또는 줄 전체로 넓힌다.
     pub(crate) fn extend_direct_cell_block_line(&mut self, whole_column: bool) -> bool {
+        if let Some(changed) = self.extend_block_over_table(whole_column) {
+            return changed;
+        }
         let Some((path, current)) = self.cell_view_location() else { return false };
         let CellViewLocation::Block { anchor, focus } = current else { return false };
         if !path.owners().is_empty() {

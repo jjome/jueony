@@ -33,7 +33,8 @@ impl Window {
         if self.state.route_find_dialog(message) {
             return;
         }
-        if self.state.route_canvas_file_shortcut(self.hwnd, message)
+        if self.state.route_table_block_key(self.hwnd, message)
+            || self.state.route_canvas_file_shortcut(self.hwnd, message)
             || self.state.route_canvas_page_shortcut(self.hwnd, message)
             || self.state.route_body_viewport_shortcut(self.hwnd, message)
             || self.state.route_body_navigation_shortcut(self.hwnd, message)

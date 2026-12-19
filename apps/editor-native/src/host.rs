@@ -3300,6 +3300,30 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.flip_table(document, version, table, flip)
     }
 
+    pub(crate) fn table_grid(&self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        self.editing.table_grid(self.current_document(version)?, path)
+    }
+
+    pub(crate) fn table_sort_rows(
+        &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, first: (u16, u16), last: (u16, u16),
+    ) -> Result<Vec<Vec<String>>, DocumentError> {
+        self.editing.table_sort_rows(self.current_document(version)?, path, first, last)
+    }
+
+    pub(crate) fn apply_table_op(
+        &mut self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, op: &crate::table_ops::TableOp,
+    ) -> Result<(DocumentVersion, crate::table_ops::TableOpOutcome), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_table_op(document, version, path, op)
+    }
+
+    pub(crate) fn insert_drawn_table(
+        &mut self, version: DocumentVersion, at: Paragraph, offset: (i32, i32), size: (u32, u32),
+    ) -> Result<(DocumentVersion, TableAddress), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_drawn_table(document, version, at, offset, size)
+    }
+
     pub(crate) fn move_table_to_edge(&mut self, version: DocumentVersion, table: TableAddress, front: bool) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.move_table_to_edge(document, version, table, front)

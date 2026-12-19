@@ -80,6 +80,10 @@ mod page_border;
 #[path = "preview/cell_looks.rs"]
 mod cell_looks;
 pub(crate) use cell_looks::CellsTarget;
+#[path = "preview/table_ops.rs"]
+mod table_ops;
+#[path = "preview/table_mouse.rs"]
+pub(crate) mod table_mouse;
 #[path = "preview/table_properties.rs"]
 mod table_properties;
 pub(crate) use table_properties::TableProperties;
@@ -5052,6 +5056,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     /// table keeps its paragraphs but loses their text, as Hangul leaves them empty. Returns
     /// whether a cell changed.
     pub(crate) fn clear_cell_block(&mut self) -> Result<bool, DocumentError> {
+        if let Ok(changed) = self.clear_table_block() {
+            return Ok(changed);
+        }
         let (path, location) = self.cell_view_location().ok_or(DocumentError::Unsupported)?;
         let CellViewLocation::Block { anchor, focus } = location else { return Err(DocumentError::Unsupported) };
         if !path.owners().is_empty() {
@@ -5089,6 +5096,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if !path.owners().is_empty() {
             return false;
         }
+        if self.insert_table_strips(true, true, 1).is_ok() {
+            return true;
+        }
         let bottom = CellCoordinate { row: anchor.row.max(focus.row), column: focus.column };
         if self.set_cell_view(path, CellViewLocation::Caret { cell: bottom, paragraph: 0, byte: 0 }).is_none() {
             return false;
@@ -5111,6 +5121,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let Some((path, CellViewLocation::Block { anchor, focus })) = self.cell_view_location() else { return false };
         if !path.owners().is_empty() {
             return false;
+        }
+        if self.delete_table_strips(true).is_ok() {
+            return true;
         }
         let top = CellCoordinate { row: anchor.row.min(focus.row), column: anchor.column.min(focus.column) };
         if self.set_cell_view(path, CellViewLocation::Caret { cell: top, paragraph: 0, byte: 0 }).is_none() {
@@ -5171,9 +5184,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let mut text_anchor = None;
         let next = match focus.location {
             CellViewLocation::Block { anchor, focus } => {
-                let Ok(row) = (i32::from(focus.row) + dy).try_into() else { return };
-                let Ok(column) = (i32::from(focus.column) + dx).try_into() else { return };
-                CellViewLocation::Block { anchor, focus: CellCoordinate { row, column } }
+                let Some(focus) = self.step_block_focus(&path, focus, dx, dy) else { return };
+                CellViewLocation::Block { anchor, focus }
             }
             CellViewLocation::Caret { cell, paragraph, byte } => {
                 if dx == 0 { return; }
@@ -5707,7 +5719,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub(crate) fn insert_table_row(&mut self, below: bool) {
         let Some(caret) = self.cell_focus.map(|cell| cell.caret) else {
-            return self.show_notice("행을 넣을 표 셀을 선택하세요.");
+            return self.insert_strip_or_say(true, below);
         };
         let address = caret.paragraph;
         let Some(next_row) = address.row.checked_add(1) else {
@@ -5724,9 +5736,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 self.version, address.table, jueony_editor_native::MergedTableEdit::InsertRow { index: row },
             ) {
                 Ok((version, _)) => (version, address.table),
-                Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
+                Err(_) => return self.insert_strip_or_say(true, below),
             },
-            Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
+            Err(_) => return self.insert_strip_or_say(true, below),
         };
         let paragraph = CellParagraph {
             table, row: if below { address.row } else { next_row }, ..address
@@ -5736,7 +5748,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub(crate) fn insert_table_column(&mut self, side: TableColumnSide) {
         let Some(caret) = self.cell_focus.map(|cell| cell.caret) else {
-            return self.show_notice("열을 넣을 표 셀을 선택하세요.");
+            return self.insert_strip_or_say(false, side == TableColumnSide::Right);
         };
         let source = caret.paragraph;
         if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
@@ -5745,7 +5757,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let (version, table, inserted_column) = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
             Ok(receipt) => (receipt.version, receipt.table, receipt.inserted_column),
             Err(DocumentError::TableColumnWouldChangeLayout) => {
-                return self.show_notice("빈 열을 넣으면 표나 주변 배치가 바뀝니다. 여유가 있는 표에서 시도하세요.");
+                return self.insert_strip_or_say(false, side == TableColumnSide::Right);
             }
             // A merged table keeps every span through its verified grid edit.
             Err(DocumentError::Unsupported) => {
@@ -5754,10 +5766,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                     self.version, source.table, jueony_editor_native::MergedTableEdit::InsertColumn { index },
                 ) {
                     Ok((version, _)) => (version, source.table, index),
-                    Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
+                    Err(_) => return self.insert_strip_or_say(false, side == TableColumnSide::Right),
                 }
             }
-            Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
+            Err(_) => return self.insert_strip_or_say(false, side == TableColumnSide::Right),
         };
         let paragraph = CellParagraph {
             table,

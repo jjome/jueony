@@ -1,0 +1,111 @@
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+index 013b586..b5bcd32 100644
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -1,6 +1,7 @@
+ //! 표/셀 CRUD + 속성 조회·수정 관련 native 메서드
+ 
+ mod subdivision_grid;
++mod restructure;
+ mod nested_caption_attach;
+ 
+ use super::super::helpers::{
+diff --git a/src/document_core/commands/table_ops/restructure.rs b/src/document_core/commands/table_ops/restructure.rs
+new file mode 100644
+index 0000000..f362901
+--- /dev/null
++++ b/src/document_core/commands/table_ops/restructure.rs
+@@ -0,0 +1,78 @@
++//! [Jueony -zzzzzzg] Puts a table back after its rows, columns or cells were rebuilt outside the
++//! engine (줄/칸 추가·지우기, 셀 나누기, 크기 조절, 표 그리기·지우개), and measures its rows.
++use super::{DocumentCore, HwpError};
++use crate::model::style::BorderFill;
++use crate::model::table::Table;
++use crate::renderer::height_measurer::HeightMeasurer;
++
++impl DocumentCore {
++    /// Replaces the table at `path` (control, cell, paragraph steps; the last step names the table
++    /// by its control) with `table`, adds `fills` to the document's border list, and lays the
++    /// text of the cells in `reflow` out again at their new widths.
++    pub fn replace_table_model_native(
++        &mut self,
++        section: usize,
++        paragraph: usize,
++        path: &[(usize, usize, usize)],
++        table: Table,
++        reflow: &[usize],
++        fills: Vec<BorderFill>,
++    ) -> Result<(), HwpError> {
++        let Some(&(control, _, _)) = path.last() else {
++            return Err(HwpError::RenderError("경로가 비어있습니다".to_string()));
++        };
++        let counts: Vec<(usize, usize)> = reflow
++            .iter()
++            .filter_map(|&index| Some((index, table.cells.get(index)?.paragraphs.len())))
++            .collect();
++        *self.resolve_table_mut_by_cell_path(section, paragraph, path)? = table;
++        if !fills.is_empty() {
++            self.document.doc_info.border_fills.extend(fills);
++            self.document.doc_info.raw_stream_dirty = true;
++            self.rebuild_resolved_styles();
++        }
++        if path.len() == 1 {
++            let metrics = Self::table_cell_reflow_metrics(self.get_table_mut(section, paragraph, control)?);
++            self.reflow_table_cell_paragraphs_after_split(section, paragraph, control, &counts, &metrics);
++            for &(index, _) in &counts {
++                self.rebuild_table_cell_vpos_ladder_native(section, paragraph, control, index);
++            }
++        } else {
++            let depth = path.len() - 1;
++            let mut inner = path.to_vec();
++            for (index, paragraphs) in counts {
++                for at in 0..paragraphs {
++                    inner[depth] = (control, index, at);
++                    self.reflow_cell_paragraph_by_path(section, paragraph, &inner, at);
++                }
++                inner[depth] = (control, index, 0);
++                self.recalculate_cell_paragraph_vpos_by_path(section, paragraph, &inner, 0, None);
++            }
++        }
++        self.invalidate_table_geometry_measurement(section, paragraph, path[0].0);
++        self.document.sections[section].raw_stream = None;
++        self.recompose_section(section);
++        self.paginate_if_needed();
++        Ok(())
++    }
++
++    /// The heights the rows of `table` take on the page, in HWPUNIT: at least what their cells
++    /// store, and more where the text needs it.
++    pub fn measure_table_rows_native(&self, section: usize, table: &Table) -> Option<Vec<u32>> {
++        let profile = self.effective_layout_profile();
++        let measurer = HeightMeasurer::new(self.dpi)
++            .with_native_hwp5(profile.native_hwp5_layout())
++            .with_hwpx_stored_layout(profile.hwpx_stored_layout())
++            .with_session_edited(profile.session_edited())
++            .with_render_normalization(std::sync::Arc::clone(&self.render_normalization.overlay));
++        let styles = self.styles.for_section(section);
++        let measured = measurer.measure_table(table, 0, 0, &styles);
++        if measured.row_heights.len() != usize::from(table.row_count) {
++            return None;
++        }
++        measured.row_heights.iter().map(|height| {
++            let units = height * 7200.0 / self.dpi;
++            (units.is_finite() && units >= 0.0 && units < f64::from(i32::MAX)).then(|| units.round() as u32)
++        }).collect()
++    }
++}
+diff --git a/src/model/table/witnessed_tracks.rs b/src/model/table/witnessed_tracks.rs
+index 7e57d8b..f79fffb 100644
+--- a/src/model/table/witnessed_tracks.rs
++++ b/src/model/table/witnessed_tracks.rs
+@@ -6,8 +6,8 @@ impl Table {
+     /// when no cell spans that track alone. Never interpolate a hidden line.
+     pub(crate) fn witnessed_track_edges(&self, rows: bool) -> Option<Vec<u32>> {
+         let count = usize::from(if rows { self.row_count } else { self.col_count });
+-        if count == 0 || usize::from(self.row_count) * usize::from(self.col_count) > 200
+-            || self.cells.len() > 200 { return None; }
++        if count == 0 || usize::from(self.row_count) * usize::from(self.col_count) > 4000
++            || self.cells.len() > 4000 { return None; }
+         let mut graph = vec![Vec::new(); count + 1];
+         for cell in &self.cells {
+             let (start, span, length) = if rows {

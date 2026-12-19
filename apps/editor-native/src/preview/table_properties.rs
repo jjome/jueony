@@ -143,30 +143,6 @@ impl Preview {
         }
     }
 
-    /// 표 뒤집기 on the chosen table or the one holding the caret; `flip` is the dialog's choice
-    /// (줄 기준, 칸 기준, 줄/칸, 반시계 90도, 180도, 시계 90도). A chosen table stays chosen; from a
-    /// cell the caret goes to the first cell.
-    pub(crate) fn flip_properties_table(&mut self, flip: u8) -> Result<bool, DocumentError> {
-        let table = self.properties_table().ok_or(DocumentError::Unsupported)?;
-        let chosen = self.boxed_table().is_some();
-        let version = self.editor.flip_table(self.version, table, flip)?;
-        if version == self.version {
-            return Ok(false);
-        }
-        self.cancel_pending_input();
-        self.box_selection = None;
-        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
-        if chosen {
-            self.choose_table_again(table);
-        } else {
-            let caret = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
-            if self.editor.cell_caret_rect(self.version, caret).is_ok() {
-                self.set_cell_selection(caret, 0);
-            }
-        }
-        Ok(true)
-    }
-
     /// 맨 앞으로 (Shift+PageUp) and 맨 뒤로 (Shift+PageDown) on a chosen table; it stays chosen.
     pub(crate) fn move_chosen_table_to_edge(&mut self, front: bool) -> Result<bool, DocumentError> {
         let table = self.boxed_table().ok_or(DocumentError::Unsupported)?;
@@ -381,7 +357,7 @@ mod tests {
         preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
         assert!(preview.insert_character('가'));
         let table = preview.cell_focus.unwrap().caret.paragraph.table;
-        assert_eq!(preview.flip_properties_table(0), Ok(true));
+        assert_eq!(preview.flip_whole_table(0, false), Ok(true));
         let text = |preview: &Preview, row| preview.editor.cell_paragraph(preview.version, CellParagraph { table, row, column: 0, paragraph: 0 }).unwrap().to_owned();
         assert_eq!((text(&preview, 0), text(&preview, 1)), (String::new(), "가".to_owned()));
         let caret = preview.cell_focus.expect("the caret stays in the table").caret.paragraph;

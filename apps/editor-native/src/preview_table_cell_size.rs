@@ -755,12 +755,16 @@ impl Preview {
     }
 
     pub(crate) fn can_delete_table_strip(&self, by_row: bool) -> bool {
-        self.deletable_table_cell(by_row).is_some()
+        self.deletable_table_cell(by_row).is_some() || self.table_op_target().is_some()
     }
 
     pub(crate) fn delete_table_strip(&mut self, by_row: bool) {
         let Some(source) = self.deletable_table_cell(by_row) else {
-            return self.show_notice("삭제할 일반 본문 표의 셀 하나를 선택하세요.");
+            // A block, merged cells, or a table inside a cell.
+            return match self.delete_table_strips(by_row) {
+                Ok(()) => self.show_notice(if by_row { "선택한 행을 삭제했습니다." } else { "선택한 열을 삭제했습니다." }),
+                Err(_) => self.show_notice("이 표에서 선택한 행 또는 열을 삭제할 수 없습니다."),
+            };
         };
         if !by_row && !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
             return self.show_notice("디스크의 원본 파일이 바뀌어 열을 삭제하지 않았습니다.");

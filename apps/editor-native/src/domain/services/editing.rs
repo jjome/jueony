@@ -3712,6 +3712,38 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn table_grid(&self, document: &EngineDocument<E>, path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        self.engine.table_grid(&document.document, path)
+    }
+
+    pub(crate) fn table_sort_rows(
+        &self, document: &EngineDocument<E>, path: &crate::view_preferences::CellTablePath, first: (u16, u16), last: (u16, u16),
+    ) -> Result<Vec<Vec<String>>, DocumentError> {
+        self.engine.table_sort_rows(&document.document, path, first, last)
+    }
+
+    pub(crate) fn apply_table_op(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, op: &crate::table_ops::TableOp,
+    ) -> Result<(DocumentVersion, crate::table_ops::TableOpOutcome), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.apply_table_op(document, path, op).map(|outcome| (outcome, outcome.changed))
+        })
+    }
+
+    pub(crate) fn insert_drawn_table(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: Paragraph, offset: (i32, i32), size: (u32, u32),
+    ) -> Result<(DocumentVersion, TableAddress), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.insert_drawn_table(document, at, offset, size).map(|table| (table, true))
+        })
+    }
+
     pub(crate) fn move_table_to_edge(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, front: bool,
     ) -> Result<DocumentVersion, DocumentError> {

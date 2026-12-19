@@ -2458,6 +2458,26 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The grid of a body or nested table: every cell's place, shown size and text.
+    fn table_grid(&self, _document: &Self::Document, _path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The rows 정렬 can move in a cell block, each with its cells' texts.
+    fn table_sort_rows(&self, _document: &Self::Document, _path: &crate::view_preferences::CellTablePath, _first: (u16, u16), _last: (u16, u16)) -> Result<Vec<Vec<String>>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// One command on a table's rows, columns or cells, merged cells included.
+    fn apply_table_op(&self, _document: &mut Self::Document, _path: &crate::view_preferences::CellTablePath, _op: &crate::table_ops::TableOp) -> Result<crate::table_ops::TableOpOutcome, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 표 그리기 on the page: a one-cell table of that size (HWPUNIT), `offset` from the paper's corner.
+    fn insert_drawn_table(&self, _document: &mut Self::Document, _at: Paragraph, _offset: (i32, i32), _size: (u32, u32)) -> Result<TableAddress, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 맨 앞으로 (`front`) or 맨 뒤로 for a body table.
     fn move_table_to_edge(&self, _document: &mut Self::Document, _table: TableAddress, _front: bool) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)

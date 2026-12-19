@@ -3,8 +3,6 @@
 //! 새 단축키는 기존 메뉴 명령으로만 이어진다. 대상·보호·조합 검사는 그 명령이 맡는다.
 //! 영역별 동작은 `shortcut_matrix.rs`의 표와 같다.
 
-#[cfg(not(test))]
-use super::window_equation_context::choose_canvas_context_command;
 use super::*;
 use std::time::Duration;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -307,16 +305,6 @@ thread_local! {
     static HANGUL_CHORD: Cell<Option<HangulChord>> = const { Cell::new(None) };
     // Ctrl+W waiting for a second key: the window and the tab epoch whose tab it would close.
     static PENDING_CLOSE_TAB: Cell<Option<(isize, u64)>> = const { Cell::new(None) };
-}
-
-#[cfg(test)]
-thread_local! {
-    static TEST_POPUP_CHOICE: Cell<Option<MenuCommand>> = const { Cell::new(None) };
-}
-
-#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-pub(super) fn choose_listed_item_in_test(command: MenuCommand) {
-    TEST_POPUP_CHOICE.set(Some(command));
 }
 
 /// 포커스 이동이나 메뉴 진입 때 대기 중인 연속키를 버린다.
@@ -826,12 +814,7 @@ impl WindowState {
         }
         let Some(command) = self.hangul_alias_command(alias) else { return false };
         if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
-            match alias {
-                HangulAlias::InsertStrip | HangulAlias::DeleteStrip => self.choose_table_strip(hwnd, alias),
-                _ => {
-                    self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
-                }
-            }
+            self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
         }
         true
     }
@@ -844,18 +827,16 @@ impl WindowState {
             HangulAlias::Menu(command) => command,
             HangulAlias::FormatCopy if preview.has_ctrl_t_body_selection() => MenuCommand::ApplyBodyFormat,
             HangulAlias::FormatCopy => MenuCommand::CaptureBodyFormat,
-            HangulAlias::InsertStrip if preview.cell_has_focus() => MenuCommand::InsertRowBelow,
-            HangulAlias::DeleteStrip if preview.cell_has_focus() || preview.cell_view_active() => MenuCommand::DeleteTableRow,
+            HangulAlias::InsertStrip if preview.table_op_target().is_some() => MenuCommand::InsertTableStrips,
+            HangulAlias::DeleteStrip if preview.table_op_target().is_some() => MenuCommand::DeleteTableStrips,
             // 글자를 받는 셀 캐럿에서는 M과 S를 명령으로 받지 않는다. 병합은 캐럿이 없는 셀 블록,
             // 나누기는 병합 셀 선택이나 최상위 한 칸 블록에서만 받는다.
             HangulAlias::BlockMerge
                 if preview.cell_view_active() && !preview.cell_has_focus() && preview.can_edit_table_span(false) =>
                     MenuCommand::MergeTableCells,
             HangulAlias::BlockSplit
-                if !preview.cell_has_focus()
-                    && ((preview.selected_merged_cell().is_some() && !preview.cell_view_active())
-                        || preview.direct_cell_block_for_size_shortcut())
-                    && preview.can_edit_table_span(true) => MenuCommand::SplitTableCell,
+                if !preview.cell_has_focus() && (preview.table_block_active() || preview.chosen_merged_cell().is_some()) =>
+                    MenuCommand::SplitTableCells,
             HangulAlias::QuickIndent if preview.can_quick_hanging_indent() => MenuCommand::QuickHangingIndent,
             HangulAlias::ColumnBreak if !preview.cell_has_focus() && !preview.cell_view_active() =>
                 MenuCommand::InsertColumnBreak,
@@ -871,63 +852,6 @@ impl WindowState {
         };
         // 읽기 선택에서는 선택과 무관한 명령만 받는다. 나머지 키는 기존 처리기가 막는다.
         (!read_only_view || independent_section_selection_menu(command)).then_some(command)
-    }
-
-    fn choose_table_strip(&self, hwnd: HWND, alias: HangulAlias) {
-        if !self.active_document_allows_cell_edit() {
-            return self.set_notice(hwnd, "보호된 문서의 표는 바꿀 수 없습니다.");
-        }
-        let insert = [
-            (MenuCommand::InsertRowAbove, w!("위에 행 넣기")),
-            (MenuCommand::InsertRowBelow, w!("아래에 행 넣기")),
-            (MenuCommand::InsertColumnLeft, w!("왼쪽에 열 넣기")),
-            (MenuCommand::InsertColumnRight, w!("오른쪽에 열 넣기")),
-        ];
-        let delete = [
-            (MenuCommand::DeleteTableRow, w!("선택한 행 삭제")),
-            (MenuCommand::DeleteTableColumn, w!("선택한 열 삭제")),
-        ];
-        let actions: &[(MenuCommand, PCWSTR)] = if alias == HangulAlias::InsertStrip { &insert } else { &delete };
-        self.choose_listed_command(hwnd, actions, "표 메뉴를 연 뒤 문서나 선택이 바뀌었습니다.");
-    }
-
-    /// 캐럿 옆에 작은 메뉴를 열고, 고른 명령을 같은 문서 상태에서만 실행한다.
-    fn choose_listed_command(&self, hwnd: HWND, actions: &[(MenuCommand, PCWSTR)], stale: &str) {
-        let Some(point) = self.caret_screen_point(hwnd).or_else(|| self.document_anchor_point(hwnd)) else { return };
-        let tab_epoch = self.manual_model_tab_epoch.get();
-        let Some(version) = self.preview.try_borrow().ok().map(|preview| preview.document_version()) else { return };
-        self.file_prompt.set(true);
-        let chosen = self.track_listed_command(hwnd, point, actions);
-        self.end_file_prompt(hwnd);
-        match chosen {
-            Ok(Some(command)) => {
-                let current = self.hangul_shortcut_ready(hwnd) && self.manual_model_tab_epoch.get() == tab_epoch
-                    && self.preview.try_borrow().is_ok_and(|preview| preview.document_version() == version);
-                if current {
-                    self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
-                } else {
-                    self.set_notice(hwnd, stale);
-                }
-            }
-            Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "메뉴를 열 수 없습니다."),
-        }
-    }
-
-    #[cfg(not(test))]
-    fn track_listed_command(
-        &self, hwnd: HWND, point: POINT, actions: &[(MenuCommand, PCWSTR)],
-    ) -> Result<Option<MenuCommand>> {
-        choose_canvas_context_command(hwnd, point, actions)
-    }
-
-    /// 시험은 모달 메뉴 대신 미리 고른 항목을 쓴다. 고르지 않은 시험에서는 메뉴를 띄우지 않는다.
-    #[cfg(test)]
-    fn track_listed_command(
-        &self, _hwnd: HWND, _point: POINT, actions: &[(MenuCommand, PCWSTR)],
-    ) -> Result<Option<MenuCommand>> {
-        let choice = TEST_POPUP_CHOICE.take();
-        Ok(actions.iter().map(|(command, _)| *command).find(|command| Some(*command) == choice))
     }
 }
 

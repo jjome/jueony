@@ -1,6 +1,6 @@
 //! Hangul 2024's 표 뒤집기 (T on a chosen table), laid out as Hangul measures it (551 x 467 with
 //! its title bar): three mirrors under 대칭 and three turns under 회전. Each choice shows a small
-//! table numbered 1 to 6 as that choice leaves it. 여백 뒤집기 stays greyed.
+//! table numbered 1 to 6 as that choice leaves it. 여백 뒤집기 turns the inner margins too.
 
 use std::cell::Cell;
 
@@ -15,12 +15,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DLGTEMPLATE, DialogBoxIndirectParamW, EndDialog, GetDlgItem, IDCANCEL, IDOK, WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG,
 };
 
-use crate::hangul_dialog::{self as hd, Control, Kind, Layout, c, off};
+use crate::hangul_dialog::{self as hd, Control, Kind, Layout, c};
 
 const FLIP: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 /// The six choices in Hangul's order: 줄 기준, 칸 기준, 줄/칸 뒤집기, 반시계 방향 90도, 180도, 시계 방향 90도.
 const CHOICE: u16 = 3300;
+const MARGINS: u16 = 3310;
 const LABELS: [&str; 6] = ["줄 기준 뒤집기", "칸 기준 뒤집기", "줄/칸 뒤집기", "반시계 방향 90도", "180도", "시계 방향 90도"];
 
 static LAYOUT: Layout = Layout { width: 549, height: 436, controls: &CONTROLS, decor: &[] };
@@ -37,12 +38,12 @@ static CONTROLS: [Control; 12] = [
     c(CHOICE + 4, Kind::OwnerButton, [169, 219, 122, 142], "180도"),
     c(CHOICE + 5, Kind::OwnerButton, [297, 219, 122, 142], "시계 방향 90도"),
     c(0, Kind::Section, [26, 367, 408, 16], "선택 사항"),
-    off(3310, Kind::Check, [41, 392, 100, 18], "여백 뒤집기"),
+    c(MARGINS, Kind::Check, [41, 392, 100, 18], "여백 뒤집기"),
 ];
 
 thread_local! {
     static CHOSEN: Cell<u8> = const { Cell::new(0) };
-    static RESULT: Cell<Option<u8>> = const { Cell::new(None) };
+    static RESULT: Cell<Option<(u8, bool)>> = const { Cell::new(None) };
 }
 
 /// The sample 2 × 3 table (cells 1 to 6, row by row) as `choice` leaves it: its rows and the
@@ -68,8 +69,8 @@ pub(crate) fn sample(choice: u8) -> (usize, usize, Vec<u8>) {
     (new_rows, new_columns, cells)
 }
 
-/// Shows 표 뒤집기; returns the choice (0 to 5 in Hangul's order) for 뒤집기.
-pub(crate) fn choose(owner: HWND) -> Option<u8> {
+/// Shows 표 뒤집기; returns the choice (0 to 5 in Hangul's order) and 여백 뒤집기 for 뒤집기.
+pub(crate) fn choose(owner: HWND) -> Option<(u8, bool)> {
     RESULT.set(None);
     let template = hd::template("표 뒤집기", &LAYOUT);
     if let Ok(instance) = unsafe { GetModuleHandleW(None) } {
@@ -154,7 +155,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         WM_COMMAND if (word.0 >> 16) as u16 == 0 => match word.0 as u16 {
             FLIP => {
-                RESULT.set(Some(CHOSEN.get()));
+                use windows::Win32::UI::Controls::{BST_CHECKED, IsDlgButtonChecked};
+                let margins = unsafe { IsDlgButtonChecked(window, i32::from(MARGINS)) } == BST_CHECKED.0;
+                RESULT.set(Some((CHOSEN.get(), margins)));
                 let _ = unsafe { EndDialog(window, FLIP as isize) };
                 1
             }

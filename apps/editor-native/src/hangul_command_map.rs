@@ -571,7 +571,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     mapped(146, A::Tools, "개인 정보 변환", "", X::Document, &[M::PrivacyReplaceNow, M::PrivacyFindReplace],
         "도구 > 개인 정보 바꾸기", C::Editable, V::Full,
         "전화번호·카드 번호·전자 우편·주민등록번호 따위를 찾아 고른 문자로 가린다. 바로 바꾸기와 찾아서 바꾸기가 있다."),
-    mapped(147, A::Tools, "프레젠테이션", "Ctrl+K,P", X::Document, &[M::RunPresentation, M::PresentationSettings, M::PresentationRange], "Ctrl+K,P / 도구 메뉴", C::Always, V::Partial,
+    mapped(147, A::Tools, "프레젠테이션", "Ctrl+K,P", X::Document, &[M::RunPresentation, M::PresentationSettings, M::PresentationRange, M::PreviousPresentationSection, M::NextPresentationSection], "Ctrl+K,P / 도구 메뉴", C::Always, V::Partial,
         "프레젠테이션 구역을 만들지 묻고 설정 창(배경 화면·그러데이션 유형·화면 전환·효과음·자동 시연)과 범위 창(문서 전체·일부분)을 연 뒤 구역별 배경과 화면 전환, 펜, 왼쪽 가장자리의 슬라이드 미리 보기로 전체 화면에 보인다."),
     mapped(148, A::Tools, "글자판 설정", "Alt+F1 / Alt+F2", X::Document, &[M::ShowKeyboardLayout, M::ChangeKeyboardLayout, M::ToggleAutoKeyboard],
         "Alt+F1 / Alt+F2 / 도구 > 글자판", C::Always, V::Partial,

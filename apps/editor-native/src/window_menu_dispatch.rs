@@ -583,6 +583,8 @@ impl WindowState {
             MenuCommand::RunPresentation => self.run_presentation(hwnd),
             MenuCommand::PresentationSettings => self.open_presentation_settings(hwnd),
             MenuCommand::PresentationRange => self.open_presentation_range(hwnd),
+            MenuCommand::PreviousPresentationSection => self.go_to_presentation_section(hwnd, false),
+            MenuCommand::NextPresentationSection => self.go_to_presentation_section(hwnd, true),
             MenuCommand::HanjaDictionary => self.open_hanja_dictionary(hwnd),
             MenuCommand::HancomDictionary => self.open_hancom_dictionary(hwnd, false),
             MenuCommand::Thesaurus => self.open_hancom_dictionary(hwnd, true),

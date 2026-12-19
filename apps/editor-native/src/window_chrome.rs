@@ -1324,7 +1324,7 @@ impl WindowState {
             Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::RefreshAllContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography, M::CitationRefresh]),
             Sub("블록 계산(&L)", &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues]),
             List("문서 찾기(&F)...", LIST_FIND_DOCUMENT), Sub("개인 정보 바꾸기(&E)", &[M::PrivacyReplaceNow, M::PrivacyFindReplace]), Separator,
-            Sub("프레젠테이션(&P)", &[M::RunPresentation, M::PresentationSettings, M::PresentationRange]), Separator,
+            Sub("프레젠테이션(&P)", &[M::RunPresentation, M::PresentationSettings, M::PreviousPresentationSection, M::NextPresentationSection, M::PresentationRange]), Separator,
             Item("AI 도우미(&1)", M::ModelPrompt), Separator,
             Sub("글자판(&K)", &[M::ChangeKeyboardLayout, M::ShowKeyboardLayout, M::ToggleAutoKeyboard, M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
             Item("추가 기능 설정(&A)...", M::OptionalModules), Item("사용자 설정(&Z)...", M::CustomizeToolbars),

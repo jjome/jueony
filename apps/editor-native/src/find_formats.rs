@@ -65,11 +65,19 @@ const SPECIALS: [(&str, &str); 5] = [("탭", "^t"), ("문단 끝", "^n"), ("강�
 
 /// Whether `text` names a special character.
 pub(crate) fn has_specials(text: &str) -> bool {
-    SPECIALS.iter().any(|(_, code)| text.contains(code))
+    !expressions() && SPECIALS.iter().any(|(_, code)| text.contains(code))
+}
+
+/// 조건식 사용: `^` is a paragraph's start there.
+fn expressions() -> bool {
+    jueony_editor_native::search::active_search_options().expression
 }
 
 /// `text` with its special characters, and whether it asks for a paragraph's end (`^n` last).
 pub(crate) fn expanded(text: &str) -> (String, bool) {
+    if expressions() {
+        return (text.to_owned(), false);
+    }
     let (text, at_end) = match text.strip_suffix("^n") {
         Some(rest) => (rest, true),
         None => (text, false),

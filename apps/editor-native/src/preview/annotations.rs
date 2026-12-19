@@ -54,6 +54,7 @@ fn order(paragraph: &CommentParagraph, byte: usize) -> Vec<usize> {
         // 바탕쪽 and 머리말/꼬리말 come before the section's body.
         CommentParagraph::Whole(EditedStory::MasterPage { section, .. }) => vec![*section, 0, 0, byte],
         CommentParagraph::Whole(EditedStory::HeaderFooter(address)) => vec![address.anchor.section, 0, 0, byte],
+        CommentParagraph::Whole(EditedStory::TextBox(place)) => vec![place.anchor.section, place.anchor.index, 1, place.control, byte],
         CommentParagraph::Body(anchor) => [host(*anchor), vec![0, byte]].concat(),
         CommentParagraph::Story(StoryParagraph::Cell(cell)) => [host(cell.table.anchor),
             vec![1, cell.table.control, cell.row.into(), cell.column.into(), cell.paragraph, 0, byte]].concat(),

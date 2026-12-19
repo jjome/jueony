@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::find_formats::{self, Formats};
-use jueony_editor_native::search;
+use jueony_editor_native::{CommentParagraph, search};
 use jueony_editor_native::story_edits::{
     StoryAddress, StoryCharacterFormat, StoryEdit, StoryFormat, StoryKind, StoryParagraphFormat, StoryParagraphInfo,
 };
@@ -184,14 +184,86 @@ impl Preview {
             None => Vec::new(),
         };
         self.cell_search = Some(CellSearch {
-            version: self.version, scope, query: query.to_owned(), selected: Match::Story(info.place.clone(), bytes), fragments,
+            version: self.version, scope, query: query.to_owned(), selected: Match::Story(info.place.clone(), bytes.clone()), fragments,
         });
+        if bounds.is_some() {
+            // Cells and text boxes take the caret at once; the other places when the search ends.
+            self.select_found_text(&info, &bytes);
+        }
         let place = place_name(info.kind);
         self.show_notice(match bounds {
             Some(_) => format!("{place}에서 찾았습니다. {} / {}", index + 1, found.len()),
             None => format!("{place}에 있지만 쪽에서 위치를 표시할 수 없습니다. {} / {}", index + 1, found.len()),
         });
         bounds.map(|(bounds, _)| bounds)
+    }
+
+    /// Selects found text in a cell (merged and nested ones too) as the block the next key works on,
+    /// and chooses the text box that holds it. The page shown stays.
+    fn select_found_text(&mut self, info: &StoryParagraphInfo, bytes: &Range<usize>) {
+        if !matches!(info.kind, StoryKind::Cell | StoryKind::TextBox) {
+            return;
+        }
+        let Ok(Some(place)) = self.editor.story_text_place(self.version, &info.place) else { return };
+        self.select_text_place(&place, bytes);
+    }
+
+    /// The same for a caret address; false where no caret stands.
+    pub(super) fn select_text_place(&mut self, place: &CommentParagraph, bytes: &Range<usize>) -> bool {
+        use jueony_editor_native::clip_model::ClipSpot;
+        use jueony_editor_native::StoryParagraph;
+        match place {
+            CommentParagraph::Story(StoryParagraph::Cell(paragraph)) => {
+                let caret = CellTextPosition { paragraph: *paragraph, byte: bytes.end };
+                self.editor.cell_caret_rect(self.version, caret).is_ok() && self.set_cell_selection(caret, bytes.start).is_some()
+            }
+            CommentParagraph::NestedCell(address) => {
+                let Some((path, location)) = clip_piece::view_path(&ClipSpot::nested(address, bytes.end)) else { return false };
+                let Ok(anchor) = u32::try_from(bytes.start) else { return false };
+                self.set_nested_text_selection(path, location, anchor).is_some()
+            }
+            CommentParagraph::Story(StoryParagraph::TextBox { owner, .. }) => {
+                let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+                let Some(index) = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == *owner)).map(|page| page.index) else {
+                    return false;
+                };
+                if self.set_pointer_selection(caret, caret).is_none() {
+                    return false;
+                }
+                self.text_box_focus = Some((self.version, index, *owner));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The place found last in a 머리말/꼬리말, 바탕쪽, 숨은 설명 or 각주/미주, whose caret is on a
+    /// screen of its own: what it is, where, and the bytes found there.
+    pub(crate) fn found_story(&self) -> Option<(StoryKind, StoryAddress, Range<usize>)> {
+        let search = self.cell_search.as_ref().filter(|search| search.version == self.version)?;
+        let Match::Story(place, bytes) = &search.selected else { return None };
+        let info = self.editor.story_paragraphs(self.version).ok()?.into_iter().find(|info| info.place == *place)?;
+        matches!(info.kind, StoryKind::TextBox | StoryKind::Header | StoryKind::Footer | StoryKind::MasterPage | StoryKind::HiddenComment | StoryKind::Footnote | StoryKind::Endnote)
+            .then(|| (info.kind, place.clone(), bytes.clone()))
+    }
+
+    /// Selects `bytes` of body paragraph `index`, on the editing screen a found place opened.
+    pub(crate) fn select_screen_text(&mut self, index: usize, bytes: Range<usize>) -> Option<[BodyCaretRect; 2]> {
+        self.select_search_range(&TextRange { paragraph: Paragraph { section: 0, index }, bytes }, true).ok()
+    }
+
+    /// The byte of body paragraph `anchor` its control `control` stands at.
+    pub(crate) fn body_control_byte(&self, anchor: Paragraph, control: usize) -> Option<usize> {
+        self.editor.story_paragraphs(self.version).ok()?.iter()
+            .find(|info| info.kind == StoryKind::Body && info.place.section == anchor.section && info.place.root == anchor.index)?
+            .controls.iter().find(|known| known.slot == control).map(|known| known.byte)
+    }
+
+    /// Puts the body caret at control `control` of `anchor`: at a note's mark.
+    pub(crate) fn stand_at_control(&mut self, anchor: Paragraph, control: usize) -> bool {
+        let Some(byte) = self.body_control_byte(anchor, control) else { return false };
+        let caret = TextPosition { paragraph: anchor, byte };
+        self.set_pointer_selection(caret, caret).is_some()
     }
 
     /// Shows the page a place is on: body text is selected, anything else marked.

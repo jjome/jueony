@@ -96,6 +96,9 @@ impl WindowState {
         if key != VK_F2.0 || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) {
             return false;
         }
+        if flags.0 & PREVIOUS_KEY_STATE == 0 && !self.file_prompt.get() && self.open_chosen_text_box(hwnd) {
+            return true;
+        }
         let Some(target) = self.rectangle_caret_target(hwnd) else { return false };
         if flags.0 & PREVIOUS_KEY_STATE == 0 {
             let acp = {

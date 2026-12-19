@@ -1,6 +1,9 @@
 //! 바탕쪽 and 머리말/꼬리말 edited on the page: what names them and what can be asked of them.
 
-use crate::{Document, EditDocumentError, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate, TextPosition};
+use crate::{
+    BodyParagraph, Document, EditDocumentError, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate, ObjectPath,
+    ObjectStep, TextPosition,
+};
 
 /// A story edited on a screen of its own, whole: a section's 바탕쪽 by its place among that
 /// section's, or a 머리말/꼬리말.
@@ -8,6 +11,47 @@ use crate::{Document, EditDocumentError, HeaderFooterAddress, HeaderFooterKind, 
 pub enum EditedStory {
     MasterPage { section: usize, index: usize },
     HeaderFooter(HeaderFooterAddress),
+    /// The text of a 글상자 or of a shape that holds text.
+    TextBox(TextBoxPlace),
+}
+
+/// A text box anywhere: the way to its object, and for one in a group the children down to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextBoxPlace {
+    pub anchor: BodyParagraph,
+    steps: [ObjectStep; Self::MAX_STEPS],
+    depth: u8,
+    pub control: usize,
+    children: [usize; Self::MAX_CHILDREN],
+    level: u8,
+}
+
+impl TextBoxPlace {
+    pub const MAX_STEPS: usize = 6;
+    pub const MAX_CHILDREN: usize = 8;
+
+    /// None when the box lies deeper than can be named.
+    pub fn new(path: &ObjectPath, children: &[usize]) -> Option<Self> {
+        if path.steps.len() > Self::MAX_STEPS || children.len() > Self::MAX_CHILDREN {
+            return None;
+        }
+        let mut place = Self {
+            anchor: BodyParagraph { section: path.section, paragraph: path.paragraph },
+            steps: [ObjectStep { control: 0, cell: 0, paragraph: 0 }; Self::MAX_STEPS], depth: path.steps.len() as u8,
+            control: path.control, children: [0; Self::MAX_CHILDREN], level: children.len() as u8,
+        };
+        place.steps[..path.steps.len()].copy_from_slice(&path.steps);
+        place.children[..children.len()].copy_from_slice(children);
+        Some(place)
+    }
+
+    pub fn steps(&self) -> &[ObjectStep] {
+        &self.steps[..usize::from(self.depth)]
+    }
+
+    pub fn children(&self) -> &[usize] {
+        &self.children[..usize::from(self.level)]
+    }
 }
 
 impl EditedStory {
@@ -15,6 +59,7 @@ impl EditedStory {
         match self {
             Self::MasterPage { section, .. } => section,
             Self::HeaderFooter(address) => address.anchor.section,
+            Self::TextBox(place) => place.anchor.section,
         }
     }
 }
@@ -78,6 +123,12 @@ pub struct StoryScreen {
     pub page: u32,
     /// The story's own area from the paper's corner: left, top, right, bottom in HWP units.
     pub area: [u32; 4],
+    /// The frame of a text box on that page before it is turned, in HWP units (left, top, right,
+    /// bottom); the area for the others.
+    pub frame: [i32; 4],
+    /// How far the text box is turned about its frame's middle, in hundredths of a degree
+    /// clockwise.
+    pub turn: i32,
 }
 
 impl Document {
@@ -124,6 +175,25 @@ impl Document {
     /// or else the first page it is drawn on.
     pub fn story_screen(&self, story: EditedStory, page: u32) -> Result<StoryScreen, EditDocumentError> {
         self.inner.story_screen(story, page)
+    }
+
+    /// The text box drawn at a point of page `page`, in a group and in a turned one too; of linked
+    /// boxes the first, which holds their text.
+    pub fn text_box_at(&self, page: u32, x: f64, y: f64) -> Option<TextBoxPlace> {
+        self.inner.text_box_at(page, x, y)
+    }
+
+    /// The place of the text box that is the object at `path`, or the first one in that group.
+    pub fn text_box_of(&self, path: &ObjectPath) -> Option<TextBoxPlace> {
+        self.inner.text_box_of(path)
+    }
+
+    /// 쪽 번호 넣기 at a byte of a table cell's, nested cell's or text box's paragraph, as one edit,
+    /// in number shape `format`; gives the byte after it.
+    pub fn insert_page_number_in(
+        &mut self, place: &crate::CommentParagraph, byte: usize, what: crate::PageNumberText, format: u8,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.insert_page_number_in(place, byte, what, format)
     }
 
     /// 쪽 번호 넣기 (or 전체 쪽수) at the body caret, as one edit; the caret ends after it.

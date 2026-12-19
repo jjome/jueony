@@ -55,6 +55,8 @@ pub struct TrackedChange {
     pub start: usize,
     pub end: usize,
     pub boxes: Vec<LineBox>,
+    /// Whether its lines run down the page (세로쓰기).
+    pub turned: bool,
 }
 
 /// Which changes 적용 or 적용 안 함 takes.

@@ -31,6 +31,7 @@ pub use story_edit::{StoryAddress, StoryCharacterFormat, StoryControl, StoryEdit
 mod bookmarks;
 mod cell_geometry;
 mod cell_paragraphs;
+mod cell_page_numbers;
 mod cell_fields;
 mod cell_view;
 mod body_paste;
@@ -50,6 +51,7 @@ pub(crate) mod header_footer_view;
 pub(crate) mod story_evidence;
 mod master_page;
 mod story_screens;
+mod text_box_screen;
 mod note_screens;
 mod page_number_beside;
 mod page_background;
@@ -169,6 +171,7 @@ mod new_table_cell_shapes_tests;
 mod text_to_table_tests;
 mod ole_object;
 mod page_objects;
+mod inner_address;
 mod equation_edit;
 mod drawn_content;
 mod ink_metafile;
@@ -222,6 +225,7 @@ pub(crate) mod cross_reference;
 mod note_shape;
 pub(super) mod object_geometry;
 mod object_group;
+mod object_group_inner;
 mod shape_outlines;
 
 use ::rhwp::model::{
@@ -466,6 +470,18 @@ impl EngineDocument {
         }
         if cell_fields::is_field_paragraph(resolved.paragraph) {
             return cell_fields::replace_field_cell_text(core, range, replacement);
+        }
+        if cell_page_numbers::holds(resolved.paragraph) {
+            let (before, selected) = replacement_source(&resolved.paragraph.text, &range.bytes, replacement)?;
+            let first = before.chars().count();
+            let last = first + selected.chars().count();
+            let changed = selected != replacement;
+            let byte = range.bytes.start + replacement.len();
+            if changed {
+                let place = cell_page_numbers::cell_place(core, target)?;
+                cell_page_numbers::replace(core, &place, (first, last), replacement)?;
+            }
+            return Ok(AppliedCellEdit { changed, caret: CellTextPosition { paragraph: target, byte } });
         }
         if has_unmapped_annotations(resolved.paragraph) && !is_text_with_formula(resolved.paragraph) {
             return Err(EditDocumentError::UnsupportedContent);
@@ -2360,7 +2376,7 @@ fn only_inline_marks(paragraph: &Paragraph) -> bool {
         && paragraph.controls.iter().all(|control| matches!(control,
             Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_) | Control::HiddenComment(_) | Control::Footnote(_) | Control::Endnote(_)
                 // Objects put in a cell: the core keeps each at its place as text changes beside it.
-                | Control::Picture(_) | Control::Shape(_) | Control::Equation(_) | Control::Form(_)))
+                | Control::Picture(_) | Control::Shape(_) | Control::Equation(_) | Control::Form(_)) || cell_page_numbers::is_page_number(control))
 }
 
 /// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell
@@ -2389,7 +2405,7 @@ fn resolve_typing_cell_paragraph(
     // A paragraph whose only controls are fields (a 상호 참조 put in a cell, 12-17) is typed
     // around them too (`cell_fields`).
     if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) && !only_inline_marks(paragraph)
-        && cell_fields::field_spans(paragraph).is_none()
+        && cell_fields::field_spans(paragraph).is_none() && !cell_page_numbers::holds(paragraph)
     {
         return Err(EditDocumentError::UnsupportedContent);
     }

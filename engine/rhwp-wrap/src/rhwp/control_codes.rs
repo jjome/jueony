@@ -325,6 +325,15 @@ impl EngineDocument {
     /// tables and equations) as one edit, later controls first so the others keep their places.
     /// A paragraph that also holds a field is refused, as the core cannot keep its range right.
     pub(crate) fn delete_body_objects(&mut self, objects: &[crate::BodyObjectAddress]) -> Result<AppliedEdit, EditDocumentError> {
+        let (inner, objects): (Vec<_>, Vec<_>) = objects.iter().copied().partition(|object| object.is_inner());
+        if let Some(first) = inner.first().map(|object| object.anchor) {
+            // Objects in cells and boxes first: the way to them goes through the body ones.
+            self.atomic_edit(|core| {
+                let all: Vec<_> = inner.iter().chain(&objects).copied().collect();
+                super::inner_address::remove_inner(core, &all)
+            })?;
+            return Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: None });
+        }
         let mut targets: Vec<(BodyParagraph, usize)> = objects.iter().map(|object| (object.anchor, object.control)).collect();
         targets.sort_by_key(|(at, control)| (at.section, at.paragraph, *control));
         targets.dedup();

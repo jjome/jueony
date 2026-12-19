@@ -108,11 +108,26 @@ fn same_cell(left: CellParagraph, right: CellParagraph) -> bool {
 }
 
 impl EngineDocument {
+    /// Whether one of the cell's paragraphs from `first` to `last` holds a 쪽 번호.
+    fn cell_holds_page_numbers(&self, first: CellParagraph, last: usize) -> bool {
+        (first.paragraph..=last).any(|paragraph| {
+            super::cell_notes::cell_paragraph(&self.core, CellParagraph { paragraph, ..first })
+                .is_ok_and(|(_, paragraph)| cell_page_numbers::holds(paragraph))
+        })
+    }
+
     /// Enter in a cell: the caret's paragraph is split there and the caret goes to the start of
     /// the new paragraph after it. A 덧말 at the caret goes along unless the caret is on its back
     /// side (`after_ruby`).
     pub(crate) fn split_cell_paragraph(&mut self, at: CellTextPosition, after_ruby: bool) -> Result<CellTextPosition, EditDocumentError> {
         let target = at.paragraph;
+        if self.cell_holds_page_numbers(target, target.paragraph) {
+            let (_, paragraph) = super::cell_notes::cell_paragraph(&self.core, target)?;
+            let scalar = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
+            let place = cell_page_numbers::cell_place(&self.core, target)?;
+            self.atomic_edit(|core| cell_page_numbers::split(core, &place, scalar).map(drop))?;
+            return Ok(CellTextPosition { paragraph: CellParagraph { paragraph: target.paragraph + 1, ..target }, byte: 0 });
+        }
         let PlainCell { index: cell_index, texts, rubies, marks, fields } = plain_cell(&self.core, target)?;
         let text = &texts[target.paragraph];
         let head = text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.to_owned();
@@ -186,6 +201,18 @@ impl EngineDocument {
         }
         if start.paragraph == end.paragraph {
             return self.replace_cell_text(CellTextRange { paragraph: start.paragraph, bytes: start.byte..end.byte }, replacement);
+        }
+        if self.cell_holds_page_numbers(start.paragraph, end.paragraph.paragraph) {
+            let scalar = |core: &DocumentCore, at: CellTextPosition| -> Result<usize, EditDocumentError> {
+                let (_, paragraph) = super::cell_notes::cell_paragraph(core, at.paragraph)?;
+                Ok(paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count())
+            };
+            let (from, to) = (scalar(&self.core, start)?, scalar(&self.core, end)?);
+            let place = cell_page_numbers::cell_place(&self.core, start.paragraph)?;
+            self.atomic_edit(|core| cell_page_numbers::join(core, &place, from, end.paragraph.paragraph, to, replacement))?;
+            return Ok(AppliedCellEdit {
+                changed: true, caret: CellTextPosition { paragraph: start.paragraph, byte: start.byte + replacement.len() },
+            });
         }
         self.atomic_edit(|core| Self::replace_cell_span_in(core, start, end, replacement))
     }

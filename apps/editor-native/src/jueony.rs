@@ -2370,6 +2370,11 @@ impl Jueony {
         self.host.hidden_comments_in(version, paragraph)
     }
 
+    /// Where the caret before `byte` of a paragraph in the body, a cell, a text box or a note is drawn.
+    pub fn place_caret_rect(&self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize) -> Option<crate::BodyCaretRect> {
+        self.host.place_caret_rect(version, place, byte)
+    }
+
     /// 입력 > 주석 > 숨은 설명 at `byte` of a body, table cell (merged or in a table inside a
     /// cell), text box, 머리말/꼬리말 or note paragraph, as Hangul 2024 puts one there (12-17), as
     /// one undo step. Gives the new version and the comment's control index.

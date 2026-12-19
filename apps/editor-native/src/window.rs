@@ -572,6 +572,9 @@ mod window_typed_recovery;
 #[path = "window_note_screens.rs"]
 mod window_note_screens;
 
+#[path = "window_text_boxes.rs"]
+mod window_text_boxes;
+
 #[path = "window_print_output.rs"]
 mod window_print_output;
 
@@ -1328,6 +1331,8 @@ unsafe extern "system" fn window_proc(
         WM_SETCURSOR if state.table_pointer(hwnd, wparam, lparam) => return LRESULT(1),
         // Ctrl down or up shows or takes away the hand over an object's link at once (12-19).
         WM_KEYDOWN | windows::Win32::UI::WindowsAndMessaging::WM_KEYUP if state.refresh_link_pointer(hwnd, message, wparam, lparam) => {}
+        // A click beside the text box being edited goes back to the document first.
+        WM_LBUTTONDOWN if state.leave_text_box_on_click(hwnd, lparam) => {}
         WM_LBUTTONDOWN if state.begin_drawn_text_box(hwnd, lparam) => {}
         WM_MOUSEMOVE if state.extend_drawn_text_box(hwnd, lparam) => {}
         WM_LBUTTONUP if state.end_drawn_text_box(hwnd, lparam) => {}
@@ -1421,13 +1426,15 @@ unsafe extern "system" fn window_proc(
                 preview.has_read_only_body_span() || preview.has_read_only_direct_objects()
             })
                 && (window_special_input::special_character(message, wparam).is_some()
-                    || window_paragraph_measure::measure_shortcut(message, wparam).is_some()
-                    || window_body_size::body_size_shortcut(message, wparam).is_some()
-                    || window_body_size::body_script_shortcut(message, wparam)
-                    || window_body_size::direct_body_format_shortcut(message, wparam).is_some()
+                    || (state.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_direct_objects())
+                        && (window_paragraph_measure::measure_shortcut(message, wparam).is_some()
+                            || window_body_size::body_size_shortcut(message, wparam).is_some()
+                            || window_body_size::body_script_shortcut(message, wparam)
+                            || window_body_size::direct_body_format_shortcut(message, wparam).is_some()))
                     || window_paste_choice::paste_choice_shortcut(message, wparam)) => (),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
         message if state.handle_paste_choice(hwnd, message, wparam, lparam) => (),
+        window_box_format::BOX_FORMAT => state.format_from_box(hwnd, wparam, lparam),
         message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
         message if state.handle_body_size(hwnd, message, wparam) => (),
         message if state.handle_body_script(hwnd, message, wparam, lparam) => (),
@@ -1605,6 +1612,8 @@ fn confirm_text_import(hwnd: HWND, title: PCWSTR, message: &str) -> bool {
 
 #[path = "window_body_notes.rs"]
 mod window_body_notes;
+#[path = "window_box_format.rs"]
+pub(crate) mod window_box_format;
 
 #[path = "window_file_commands.rs"]
 mod window_file_commands;

@@ -18,6 +18,14 @@ impl Jueony {
         self.host.insert_page_number_text(version, at, what, format)
     }
 
+    /// [`Self::insert_page_number_text`] in a table cell, a nested cell or a text box; gives the
+    /// byte after what went in.
+    pub fn insert_page_number_in(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, what: crate::PageNumberText, format: u8,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_page_number_in(version, place, byte, what, format)
+    }
+
     /// Whether 줄 번호 leaves the body paragraph out (현재 문단 건너뜀).
     pub fn paragraph_skips_line_numbers(&self, version: DocumentVersion, at: Paragraph) -> Result<bool, DocumentError> {
         self.host.paragraph_skips_line_numbers(version, at)

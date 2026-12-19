@@ -10,6 +10,11 @@ pub(crate) enum CellAggregate {
     Product,
 }
 
+/// How far a cell stands along the way to the left (`left`) or to the right, for picking the next.
+fn beside(region: &jueony_editor_native::TableCellRegion, left: bool) -> f64 {
+    if left { -(region.bounds.x + region.bounds.width) } else { region.bounds.x }
+}
+
 /// A cell's text as a number, with thousands separators and spaces ignored.
 fn cell_number(text: &str) -> Option<f64> {
     let plain: String = text.chars().filter(|ch| !matches!(ch, ',' | ' ' | '\t')).collect();
@@ -187,9 +192,6 @@ impl Preview {
         })
     }
 
-    /// ↑/↓ through a top-level table as Hangul's caret goes: from the body into the cell under the
-    /// caret, a line within the cell, then the cell above or below, and out of the table after its
-    /// first or last row. None when no table is involved; the body move handles that.
     /// 표 빠져나가기 (Shift+Esc): from a cell or a cell block of a top-level table the caret goes
     /// just after the table, at the end of the paragraph that holds it, as in Hangul.
     pub(crate) fn leave_table(&mut self) -> bool {
@@ -210,6 +212,37 @@ impl Preview {
         false
     }
 
+    /// Puts the caret in the cell `region` coming from the right (`left`) or the left of it at the
+    /// height `y`.
+    fn enter_cell_beside(&mut self, region: &jueony_editor_native::TableCellRegion, y: f64, left: bool) -> Option<BodyCaretRect> {
+        let bounds = region.bounds;
+        let y = y.clamp(bounds.y + 1.0, (bounds.y + bounds.height - 1.0).max(bounds.y + 1.0));
+        let x = if left { bounds.x + bounds.width - 2.0 } else { bounds.x + 2.0 };
+        let caret = self.cell_hit(x, y).or_else(|| self.cell_hit(bounds.x + bounds.width / 2.0, y)).unwrap_or(CellTextPosition {
+            paragraph: CellParagraph { table: region.table, row: region.row, column: region.column, paragraph: 0 }, byte: 0,
+        });
+        self.set_cell_selection(caret, caret.byte)?;
+        let rect = self.editor.cell_caret_rect(self.version, caret).ok()?;
+        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height, turned: rect.turned })
+    }
+
+    /// Out of the table in paragraph `anchor`: to the start of the paragraph after it or the end of
+    /// the one before.
+    fn leave_table_for_body(&mut self, anchor: Paragraph, down: bool) -> Option<BodyCaretRect> {
+        let index = if down { anchor.index.checked_add(1)? } else { anchor.index.checked_sub(1)? };
+        let paragraph = Paragraph { index, ..anchor };
+        let text = self.editor.paragraph(self.version, paragraph).ok()?;
+        let target = TextPosition { paragraph, byte: if down { 0 } else { text.len() } };
+        self.cell_focus = None;
+        self.set_body_selection(target, target, true)?;
+        self.clear_wrapped_line_end();
+        self.editor.caret_rect(self.version, target).ok()
+    }
+
+    /// ↑/↓ through a top-level table as Hangul's caret goes: from the body into the cell under the
+    /// caret, a line within the cell, then the cell above or below, and out of the table after its
+    /// first or last row. In vertical text `down` is to the left, to the next line. None when no
+    /// table is involved; the body move handles that.
     pub(crate) fn move_vertical_through_table(&mut self, down: bool) -> Option<BodyCaretRect> {
         let page = self.page.as_ref()?.clone();
         // A merged cell is a cell of the table for ↑/↓ too (12-17).
@@ -237,6 +270,18 @@ impl Preview {
                 let line = self.editor.cell_caret_rect(self.version, next).ok()?;
                 return Some(BodyCaretRect { page_index: line.page_index, x: line.x, y: line.y, height: line.height, turned: line.turned });
             }
+            // In vertical cells the next line is to the left: so is the next cell.
+            if rect.turned {
+                let y = rect.y.clamp(bounds.y, bounds.y + bounds.height - 0.5);
+                let neighbour = regions.iter().filter(|region| {
+                    region.table == current.table && region.bounds.y <= y && y < region.bounds.y + region.bounds.height
+                        && if down { region.bounds.x + region.bounds.width <= bounds.x + 0.5 } else { region.bounds.x >= bounds.x + bounds.width - 0.5 }
+                }).min_by(|a, b| beside(a, down).total_cmp(&beside(b, down))).cloned();
+                if let Some(region) = neighbour {
+                    return self.enter_cell_beside(&region, y, down);
+                }
+                return self.leave_table_for_body(current.table.anchor, down);
+            }
             // Then the cell above or below in the same column.
             let column_x = if rect.turned { bounds.x + bounds.width / 2.0 } else { rect.x };
             let neighbour = regions.iter().filter(|region| {
@@ -250,15 +295,7 @@ impl Preview {
                 return enter(self, &region, column_x);
             }
             // Out of the table: the paragraph after or before the one that holds it.
-            let anchor = current.table.anchor;
-            let index = if down { anchor.index.checked_add(1)? } else { anchor.index.checked_sub(1)? };
-            let paragraph = Paragraph { index, ..anchor };
-            let text = self.editor.paragraph(self.version, paragraph).ok()?;
-            let target = TextPosition { paragraph, byte: if down { 0 } else { text.len() } };
-            self.cell_focus = None;
-            self.set_body_selection(target, target, true)?;
-            self.clear_wrapped_line_end();
-            return self.editor.caret_rect(self.version, target).ok();
+            return self.leave_table_for_body(current.table.anchor, down);
         }
         if !self.plain_body_caret() || self.selection.anchor().is_some_and(|anchor| anchor != self.caret) {
             return None;
@@ -268,9 +305,28 @@ impl Preview {
         if rect.page_index != page.index {
             return None;
         }
-        // Vertical text passes the tables in it: they stand among its lines, not between them.
+        // Vertical text meets a table standing to the left of its line on the way to the next one.
         if rect.turned {
-            return None;
+            let next_body = self.body_line_neighbour(self.caret, rect.y, down)
+                .and_then(|next| self.editor.caret_rect(self.version, next).ok())
+                .filter(|next| next.page_index == page.index);
+            let between = |region: &&jueony_editor_native::TableCellRegion| {
+                let (left, right) = (region.bounds.x, region.bounds.x + region.bounds.width);
+                if down {
+                    right <= rect.x + 0.5 && next_body.is_none_or(|next| right > next.x + next.height + 0.5)
+                } else {
+                    left >= rect.x + rect.height - 0.5 && next_body.is_none_or(|next| left < next.x - 0.5)
+                }
+            };
+            let nearest = regions.iter().filter(between).min_by(|a, b| beside(a, down).total_cmp(&beside(b, down)))?.clone();
+            // The cell of that column the caret stands beside, or the nearest one.
+            let distance = |region: &jueony_editor_native::TableCellRegion| {
+                let (top, bottom) = (region.bounds.y, region.bounds.y + region.bounds.height);
+                if rect.y < top { top - rect.y } else if rect.y > bottom { rect.y - bottom } else { 0.0 }
+            };
+            let cell = regions.iter().filter(|region| region.table == nearest.table && (beside(region, down) - beside(&nearest, down)).abs() < 0.5)
+                .min_by(|a, b| distance(a).total_cmp(&distance(b)))?.clone();
+            return self.enter_cell_beside(&cell, rect.y, down);
         }
         let x = rect.x;
         let next_body = self.body_line_neighbour(self.caret, x, down)
@@ -415,9 +471,45 @@ impl Preview {
         self.editor.caret_rect(self.version, target).ok()
     }
 
-    /// Whether the caret is in a plain cell of a body table, where 표 안에 표 만들기 puts a table.
+    /// Whether the caret is in a cell (a merged one or one of a table in a cell too), where 표 안에
+    /// 표 만들기 puts a table.
     pub(crate) fn can_insert_table_in_cell(&self) -> bool {
+        self.body_cell_caret() || self.inserts_in_cell()
+    }
+
+    fn body_cell_caret(&self) -> bool {
         self.cell_focus.is_some() && !self.cell_view_active() && self.merged_cell.is_none()
+    }
+
+    /// A table at the caret of any cell, at any depth; the caret goes to its first cell.
+    fn insert_table_in_any_cell(&mut self, rows: u16, columns: u16) -> Result<(), DocumentError> {
+        use jueony_editor_native::view_preferences::NestedTableOwner;
+        let (place, byte) = self.cell_insertion_point().ok_or(DocumentError::Unsupported)?;
+        let (root, mut owners, cell) = match (self.active_cell_view(), self.cell_focus) {
+            (Some(view), _) => match view.location {
+                CellViewLocation::Caret { cell, .. } => (view.path.root(), view.path.owners().to_vec(), cell),
+                CellViewLocation::Block { .. } => return Err(DocumentError::Unsupported),
+            },
+            (None, Some(focus)) => {
+                let at = focus.caret.paragraph;
+                (at.table, Vec::new(), CellCoordinate { row: at.row, column: at.column })
+            }
+            (None, None) => return Err(DocumentError::Unsupported),
+        };
+        let object = jueony_editor_native::text_format::StoryObject::Table { rows, columns };
+        let (version, paragraph) = self.editor.insert_in_story(self.version, &place, byte, &object)?;
+        self.cancel_pending_input();
+        owners.push(NestedTableOwner { cell, paragraph: u32::try_from(paragraph).map_err(|_| DocumentError::InvalidRange)?, control: 0 });
+        self.cell_view = None;
+        self.cell_focus = None;
+        self.refresh_story_page(version);
+        let path = CellTablePath::new(root, &owners).map_err(|_| DocumentError::InvalidRange)?;
+        let first = CellViewLocation::Caret { cell: CellCoordinate { row: 0, column: 0 }, paragraph: 0, byte: 0 };
+        if self.set_cell_view(path, first).is_none() {
+            self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: root.anchor, byte: 0 } }));
+            self.show_notice("표를 만들었지만 새 표로 캐럿을 옮기지 못했습니다.");
+        }
+        Ok(())
     }
 
     /// 표 안에 표 만들기 (Ctrl+N,T in a cell): a table in the caret's cell, split at the caret as
@@ -426,9 +518,16 @@ impl Preview {
         if !self.can_insert_table_in_cell() {
             return Err(DocumentError::Unsupported);
         }
+        if !self.body_cell_caret() {
+            return self.insert_table_in_any_cell(rows, columns);
+        }
         let here = self.cell_focus.ok_or(DocumentError::Unsupported)?.caret.paragraph;
         let at = CellTextPosition { paragraph: here, byte: self.active_byte() };
-        let (version, holder) = self.editor.insert_table_in_cell(self.version, at, rows, columns)?;
+        let (version, holder) = match self.editor.insert_table_in_cell(self.version, at, rows, columns) {
+            // A merged cell, or a paragraph with objects or fields in it.
+            Err(DocumentError::Unsupported) => return self.insert_table_in_any_cell(rows, columns),
+            made => made?,
+        };
         self.cancel_pending_input();
         self.version = version;
         let owner = jueony_editor_native::view_preferences::NestedTableOwner {

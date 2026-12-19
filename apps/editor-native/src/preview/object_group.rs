@@ -22,6 +22,9 @@ impl Preview {
                 None => objects.push((owner, bounds)),
             }
         }
+        // Those in cells, text boxes and notes have addresses of their own.
+        objects.extend(page.drawings.objects.iter().filter(|object| object.owner.is_inner() && object.kind != jueony_editor_native::PageObjectKind::Form)
+            .map(|object| (object.owner, object.bounds)));
         objects.retain(|(_, bounds)| bounds.width > 0.0 && bounds.height > 0.0);
         objects
     }
@@ -35,6 +38,7 @@ impl Preview {
         focus(self.picture_focus)
             .or_else(|| focus(self.text_box_focus))
             .or_else(|| self.selected_rectangle().map(|(rectangle, _)| rectangle.owner))
+            .or_else(|| self.chosen_inner_object())
     }
 
     pub(super) fn boxed_owners(&self) -> Vec<BodyObjectAddress> {
@@ -77,7 +81,7 @@ impl Preview {
         let Some(index) = self.page().map(|page| page.index) else { return false };
         let Some(hit) = self.object_at(x, y) else { return false };
         let group = self.editor.page_drawing_objects(self.version, index).iter()
-            .any(|(object, _, group)| *group && *object == hit);
+            .any(|(object, _, group)| *group && *object == hit) || (hit.is_inner() && self.is_inner_group(hit));
         if !group || self.group_text_hit(x, y).is_some() || self.deep_group_hit_at(x, y).is_some() {
             return false;
         }
@@ -139,8 +143,13 @@ impl Preview {
     pub(crate) fn boxed_group(&self) -> Option<BodyObjectAddress> {
         let [owner] = self.boxed_owners()[..] else { return None };
         let page = self.page()?;
-        self.editor.page_drawing_objects(self.version, page.index).iter()
-            .any(|(object, _, group)| *group && *object == owner).then_some(owner)
+        (self.is_inner_group(owner) || self.editor.page_drawing_objects(self.version, page.index).iter()
+            .any(|(object, _, group)| *group && *object == owner)).then_some(owner)
+    }
+
+    fn is_inner_group(&self, owner: BodyObjectAddress) -> bool {
+        owner.is_inner() && self.page().is_some_and(|page| page.drawings.objects.iter()
+            .any(|object| object.owner == owner && object.kind == jueony_editor_native::PageObjectKind::Group))
     }
 
     /// 개체 묶기 (G): the objects in 개체 선택's box become one group, as one undo step, and the

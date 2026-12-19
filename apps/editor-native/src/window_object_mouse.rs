@@ -135,7 +135,8 @@ impl WindowState {
         let y = point.y as f32 * dip - self.tab_height.get() as f32 * dip;
         let sheet = self.preview.try_borrow().ok()?.sheet();
         let page = self.view.get().page(width, height, sheet);
-        Some((f64::from((x - page.left) / page.zoom), f64::from((y - page.top) / page.zoom)))
+        let at = (f64::from((x - page.left) / page.zoom), f64::from((y - page.top) / page.zoom));
+        Some(self.preview.try_borrow().ok()?.unturned_point(at))
     }
 
     fn in_document_view(&self, hwnd: HWND, lparam: LPARAM) -> bool {
@@ -162,7 +163,7 @@ impl WindowState {
 
     /// Where a connector may be fixed: the middle of each side of the page's objects.
     pub(super) fn joints(&self, preview: &Preview, without: Option<BodyObjectAddress>) -> Vec<(ConnectorEnd, Place)> {
-        preview.page_object_places().into_iter().filter(|(owner, _)| Some(*owner) != without && preview.object_geometry_of(*owner)
+        preview.page_object_places().into_iter().filter(|(owner, _)| !owner.is_inner() && Some(*owner) != without && preview.object_geometry_of(*owner)
             .is_some_and(|geometry| !matches!(geometry.kind, ObjectKind::Line | ObjectKind::Connector | ObjectKind::Table | ObjectKind::Equation)))
             .flat_map(|(object, bounds)| {
                 let (left, top, right, bottom) = box_of(bounds);
@@ -451,7 +452,7 @@ impl WindowState {
                 }).collect();
                 let (x, y) = units((dx, dy));
                 let staying = !control && !floating && inside(whole, at, 0.0);
-                let at = objects.iter().any(|object| object.geometry.inline).then(|| preview.text_position_at(at.0, at.1)).flatten();
+                let at = objects.iter().any(|object| object.geometry.inline).then(|| preview.text_place_at(at.0, at.1)).flatten();
                 let still = (x, y) == (0, 0) && page == held.page && !control;
                 let edit = (!still && !staying).then(|| ObjectEdit::Move {
                     objects: objects.iter().map(|object| object.owner).collect(), dx: x, dy: y,
@@ -604,7 +605,7 @@ impl WindowState {
                     if lost || !self.run_object_edit(hwnd, &edit, page, "이 자리로는 개체를 옮길 수 없습니다.") {
                         self.preview.borrow_mut().show_page_index(held.page);
                         if lost {
-                            self.set_notice(hwnd, "글자처럼 취급한 개체는 본문의 글자 사이로만 옮길 수 있습니다.");
+                            self.set_notice(hwnd, "글자처럼 취급한 개체는 본문이나 표 칸의 글자 사이로만 옮길 수 있습니다.");
                         }
                     }
                 } else if page != Some(held.page) {
@@ -862,7 +863,7 @@ impl WindowState {
         };
         let kind = object.geometry.kind;
         // An inline picture keeps its own key, which also keeps it inside the body.
-        if object.geometry.inline && kind == ObjectKind::Picture {
+        if object.geometry.inline && kind == ObjectKind::Picture && !object.owner.is_inner() {
             return false;
         }
         if matches!(kind, ObjectKind::Line | ObjectKind::Connector) {
@@ -900,6 +901,9 @@ impl WindowState {
 
     /// Enter or 두 번 누르기 on a text box: the caret goes into it.
     pub(super) fn enter_chosen_text_box(&self, hwnd: HWND) -> bool {
+        if self.open_chosen_text_box(hwnd) {
+            return true;
+        }
         if let Some(target) = self.rectangle_caret_target(hwnd) {
             self.enter_rectangle_caret(hwnd, target, 0);
             return true;

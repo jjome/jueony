@@ -54,11 +54,13 @@ impl Preview {
             return self.show_notice("문서가 바뀌어 문단 모양을 적용하지 않았습니다.");
         }
         let before = target.shape;
-        if self.apply_block_paragraph_shape(&before, after) {
-            return;
-        }
         if target.story {
-            return self.apply_story_paragraph_shape(&before, after, None, None, None);
+            // 확장 and 줄 나눔 too; over a block the plainer way is for what that one refuses.
+            self.apply_story_paragraph_shape(&before, after, None, None, None);
+            if self.version == target.version && self.notice.is_some() {
+                self.apply_block_paragraph_shape(&before, after);
+            }
+            return;
         }
         let mut version = self.version;
         let mut failed = false;

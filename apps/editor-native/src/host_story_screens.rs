@@ -1,7 +1,7 @@
 //! 바탕쪽 and 머리말/꼬리말 editing screens: host routing.
 
 use super::*;
-use crate::story_screens::{DocumentStories, EditedStory, MasterPageChange, MasterPageInfo, StoryScreen};
+use crate::story_screens::{DocumentStories, EditedStory, MasterPageChange, MasterPageInfo, StoryScreen, TextBoxPlace};
 
 impl Host {
     pub(crate) fn document_stories(&self, version: DocumentVersion) -> Result<DocumentStories, DocumentError> {
@@ -18,6 +18,14 @@ impl Host {
 
     pub(crate) fn story_screen(&self, version: DocumentVersion, story: EditedStory, page: u32) -> Result<StoryScreen, DocumentError> {
         self.engine().story_screen(self.current_document(version)?.engine_document(), story, page)
+    }
+
+    pub(crate) fn text_box_at(&self, version: DocumentVersion, page: u32, x: f64, y: f64) -> Result<Option<TextBoxPlace>, DocumentError> {
+        Ok(self.engine().text_box_at(self.current_document(version)?.engine_document(), page, x, y))
+    }
+
+    pub(crate) fn text_box_of(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Result<Option<TextBoxPlace>, DocumentError> {
+        Ok(self.engine().text_box_of(self.current_document(version)?.engine_document(), path))
     }
 
     pub(crate) fn note_screen(

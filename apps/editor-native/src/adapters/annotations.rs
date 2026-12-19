@@ -3,10 +3,10 @@ use super::*;
 use crate::annotations as app;
 
 fn app_place(place: rhwp_wrap::ControlPlace) -> app::ControlPlace {
-    app::ControlPlace { paragraph: app_paragraph_place(place.paragraph), control: place.control }
+    app::ControlPlace { paragraph: app_comment_paragraph(place.paragraph), control: place.control }
 }
 
-fn app_paragraph_place(paragraph: rhwp_wrap::CommentParagraph) -> crate::CommentParagraph {
+pub(super) fn app_comment_paragraph(paragraph: rhwp_wrap::CommentParagraph) -> crate::CommentParagraph {
     use rhwp_wrap::{CommentParagraph as Engine, StoryParagraph as Story};
     match paragraph {
         Engine::Body(anchor) => crate::CommentParagraph::Body(app_paragraph(anchor)),
@@ -25,15 +25,15 @@ fn app_paragraph_place(paragraph: rhwp_wrap::CommentParagraph) -> crate::Comment
             }).collect(),
         }),
         Engine::InnerBox { holder, control, paragraph } => crate::CommentParagraph::InnerBox {
-            holder: Box::new(app_paragraph_place(*holder)), control, paragraph,
+            holder: Box::new(app_comment_paragraph(*holder)), control, paragraph,
         },
-        Engine::Note(holder) => crate::CommentParagraph::Note(Box::new(app_paragraph_place(*holder))),
+        Engine::Note(holder) => crate::CommentParagraph::Note(Box::new(app_comment_paragraph(*holder))),
     }
 }
 
 pub(super) fn note_screen(document: &Document, place: &app::ControlPlace, page: u32, typed: Option<&[u8]>) -> Result<crate::StoryScreen, DocumentError> {
-    let rhwp_wrap::StoryScreen { document, backdrop, page, area } = document.note_screen(&engine_place(place), page, typed).map_err(edit_error)?;
-    Ok(crate::StoryScreen { document, backdrop, page, area })
+    let rhwp_wrap::StoryScreen { document, backdrop, page, area, frame, turn } = document.note_screen(&engine_place(place), page, typed).map_err(edit_error)?;
+    Ok(crate::StoryScreen { document, backdrop, page, area, frame, turn })
 }
 
 fn engine_place(place: &app::ControlPlace) -> rhwp_wrap::ControlPlace {
@@ -46,7 +46,7 @@ fn app_memo(memo: rhwp_wrap::MemoView) -> app::MemoView {
         shape: memo.shape.map(|shape| app::MemoShape {
             width: shape.width, line: shape.line, weight: shape.weight, edge: shape.edge, fill: shape.fill, active: shape.active,
         }),
-        tail: memo.tail.into_iter().map(|(paragraph, byte)| (app_paragraph_place(paragraph), byte)).collect(),
+        tail: memo.tail.into_iter().map(|(paragraph, byte)| (app_comment_paragraph(paragraph), byte)).collect(),
     }
 }
 

@@ -23,6 +23,16 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn insert_page_number_in(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize,
+        what: crate::PageNumberText, format: u8,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_page_number_in(document, place, byte, what, format))
+    }
+
     pub(crate) fn paragraph_skips_line_numbers(&self, document: &EngineDocument<E>, at: Paragraph) -> Result<bool, DocumentError> {
         self.engine.paragraph_skips_line_numbers(&document.document, at)
     }

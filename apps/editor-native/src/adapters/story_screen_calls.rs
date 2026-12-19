@@ -1,12 +1,17 @@
 //! 바탕쪽 and 머리말/꼬리말 editing screens: the wrapper's calls in Jueony's own values.
 
 use super::*;
-use crate::story_screens::{DocumentStories, EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen};
+use super::page_drawings::{app_path, engine_path};
+use crate::story_screens::{DocumentStories, EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen, TextBoxPlace};
 
 pub(super) fn engine_story(story: EditedStory) -> rhwp_wrap::EditedStory {
     match story {
         EditedStory::MasterPage { section, index } => rhwp_wrap::EditedStory::MasterPage { section, index },
         EditedStory::HeaderFooter(address) => rhwp_wrap::EditedStory::HeaderFooter(engine_footer(address)),
+        EditedStory::TextBox(place) => rhwp_wrap::EditedStory::TextBox(
+            // The same limits on both sides, so the place always fits.
+            rhwp_wrap::TextBoxPlace::new(&engine_path(&place.path()), place.children()).expect("a place made from the engine's"),
+        ),
     }
 }
 
@@ -14,7 +19,23 @@ pub(super) fn app_story(story: rhwp_wrap::EditedStory) -> EditedStory {
     match story {
         rhwp_wrap::EditedStory::MasterPage { section, index } => EditedStory::MasterPage { section, index },
         rhwp_wrap::EditedStory::HeaderFooter(address) => EditedStory::HeaderFooter(footer_address(address)),
+        rhwp_wrap::EditedStory::TextBox(place) => EditedStory::TextBox(app_box(place).expect("a place the engine made")),
     }
+}
+
+fn app_box(place: rhwp_wrap::TextBoxPlace) -> Option<TextBoxPlace> {
+    let path = rhwp_wrap::ObjectPath {
+        section: place.anchor.section, paragraph: place.anchor.paragraph, steps: place.steps().to_vec(), control: place.control,
+    };
+    TextBoxPlace::new(&app_path(&path), place.children())
+}
+
+pub(super) fn text_box_at(document: &Document, page: u32, x: f64, y: f64) -> Option<TextBoxPlace> {
+    document.text_box_at(page, x, y).and_then(app_box)
+}
+
+pub(super) fn text_box_of(document: &Document, path: &crate::ObjectPath) -> Option<TextBoxPlace> {
+    document.text_box_of(&engine_path(path)).and_then(app_box)
 }
 
 fn engine_kind(kind: MasterPageKind) -> rhwp_wrap::MasterPageKind {
@@ -65,8 +86,8 @@ pub(super) fn shown_header_footer(document: &Document, page: u32, kind: HeaderFo
 }
 
 pub(super) fn story_screen(document: &Document, story: EditedStory, page: u32) -> Result<StoryScreen, DocumentError> {
-    let rhwp_wrap::StoryScreen { document, backdrop, page, area } = document.story_screen(engine_story(story), page).map_err(edit_error)?;
-    Ok(StoryScreen { document, backdrop, page, area })
+    let rhwp_wrap::StoryScreen { document, backdrop, page, area, frame, turn } = document.story_screen(engine_story(story), page).map_err(edit_error)?;
+    Ok(StoryScreen { document, backdrop, page, area, frame, turn })
 }
 
 pub(super) fn change_master_pages(document: &mut Document, change: MasterPageChange) -> Result<Option<EditedStory>, DocumentError> {

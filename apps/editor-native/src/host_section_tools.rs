@@ -16,6 +16,13 @@ impl Host {
         self.editing.insert_page_number_text(document, version, at, what, format)
     }
 
+    pub(crate) fn insert_page_number_in(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, what: crate::PageNumberText, format: u8,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_page_number_in(document, version, place, byte, what, format)
+    }
+
     pub(crate) fn paragraph_skips_line_numbers(&self, version: DocumentVersion, at: Paragraph) -> Result<bool, DocumentError> {
         self.editing.paragraph_skips_line_numbers(self.current_document(version)?, at)
     }

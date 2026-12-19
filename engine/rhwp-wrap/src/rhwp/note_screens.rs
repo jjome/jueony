@@ -143,7 +143,7 @@ impl EngineDocument {
             Some(_) => Vec::new(),
         };
         let backdrop = shown.core.render_pages_pdf_native_omitting(&[page], 0).unwrap_or_default();
-        Ok(StoryScreen { document, backdrop, page, area })
+        Ok(StoryScreen { document, backdrop, page, area, frame: area.map(|value| value as i32), turn: 0 })
     }
 
     /// Closing the editing screen of the note that is control `control` of `holder`: it takes the

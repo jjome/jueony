@@ -343,6 +343,11 @@ pub(crate) fn clear_block() {
     APPLIED_BLOCK.with(|block| block.borrow_mut().take());
 }
 
+/// The box's text as it holds it and its block (UTF-16 ends).
+pub(crate) fn text_and_block(edit: HWND) -> (String, (usize, usize)) {
+    (String::from_utf16_lossy(&text(edit)), selection(edit))
+}
+
 /// Keeps the text and block of `edit` as its box applies, so that 편집 > 글자 바꾸기 can work on
 /// that block in the story afterwards (see `preview::story_conversion`).
 pub(crate) fn remember_block(edit: HWND) {
@@ -427,8 +432,17 @@ pub(crate) fn format_command(edit: HWND, word: WPARAM) -> Option<crate::document
         (true, false, true, b'R') => M::ParagraphRight,
         (true, false, true, b'M') => M::ParagraphJustify,
         (true, false, true, b'T') => M::ParagraphDistribute,
+        // Ctrl+], Ctrl+[, Alt+Shift+E and Alt+Shift+R: 글자 크게 and 작게.
+        (true, false, false, 0xDD) | (false, true, true, b'E') => M::BodySizeLarger,
+        (true, false, false, 0xDB) | (false, true, true, b'R') => M::BodySizeSmaller,
         _ => return None,
     };
+    // An open 머리말 or note box also takes character changes at its caret, for what is typed next.
+    if crate::window::window_box_format::formats_open_box()
+        && matches!(command, M::Bold | M::Italic | M::Underline | M::BodySizeLarger | M::BodySizeSmaller)
+    {
+        return Some(command);
+    }
     let (mut start, mut end) = (0_u32, 0_u32);
     unsafe {
         windows::Win32::UI::WindowsAndMessaging::SendMessageW(
@@ -452,6 +466,12 @@ pub(crate) fn run_on_owner(window: HWND, command: crate::document_menu::MenuComm
 /// was one of them.
 pub(crate) fn shortcut(edit: HWND, owner: HWND, key: WPARAM, busy: &std::cell::Cell<bool>) -> bool {
     if let Some(command) = format_command(edit, key) {
+        if crate::window::window_box_format::formats_open_box() {
+            busy.set(true);
+            crate::window::window_box_format::format_in_box(owner, edit, command);
+            busy.set(false);
+            return true;
+        }
         // The box applies and leaves its block; 서식's command then runs on that block.
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(

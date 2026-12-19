@@ -345,6 +345,42 @@ impl Flow {
         }
     }
 
+    /// Takes the 쪽 번호 whose blanks are among the characters `start..end` out and gives how many
+    /// went.
+    pub(super) fn take_numbers(&mut self, start: usize, end: usize) -> usize {
+        let (first, last) = (self.text_slot(start), self.text_slot(end));
+        let before = self.slots.len();
+        let mut index = 0;
+        self.slots.retain(|slot| {
+            let inside = (first..last).contains(&index);
+            index += 1;
+            !(inside && matches!(&slot.item, Item::Control { blank: true, item, .. } if super::cell_page_numbers::is_page_number(item)))
+        });
+        before - self.slots.len()
+    }
+
+    /// The row from `slot` on as one of its own; this one ends there.
+    pub(super) fn split_off(&mut self, slot: usize) -> Flow {
+        let slots = self.slots.split_off(slot.min(self.slots.len()));
+        let tail = Flow { slots, end_shape: self.end_shape, next_id: self.next_id, count_offset: self.count_offset };
+        self.end_shape = self.shape_near(self.slots.len());
+        tail
+    }
+
+    /// `other`'s row after this one, its controls numbered anew.
+    pub(super) fn append(&mut self, other: Flow) {
+        let moved = self.next_id;
+        self.next_id += other.next_id;
+        self.end_shape = other.end_shape;
+        self.slots.extend(other.slots.into_iter().map(|mut slot| {
+            match &mut slot.item {
+                Item::Control { id, .. } | Item::End { id, .. } => *id += moved,
+                _ => {}
+            }
+            slot
+        }));
+    }
+
     /// Takes the plain characters `start..end` out and puts `text` where they stood; controls
     /// between them stay. New characters take the first old one's shape (or the one before an
     /// insertion). Returns false when an 자동 번호 stands in the range.

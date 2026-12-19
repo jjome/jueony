@@ -58,6 +58,7 @@ impl Preview {
                 [only] => Some(*only),
                 _ => None,
             })
+            .or_else(|| self.chosen_inner_object())
     }
 
     /// The link command the chosen object carries, for 하이퍼링크 고치기.
@@ -83,6 +84,9 @@ impl Preview {
         }
         if let Some(chosen) = self.box_selection.as_mut().filter(|chosen| chosen.0 == version) {
             chosen.0 = updated;
+        }
+        if object.is_inner() {
+            self.choose_inner_object(object);
         }
         Ok(true)
     }

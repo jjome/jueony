@@ -9,7 +9,9 @@ impl WindowState {
             || pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0
             || self.file_prompt.get() || !self.canvas_context_ready(hwnd)
             || !self.document_read_input_ready() || self.paint_error.get().is_some()
-            || !self.preview.try_borrow().is_ok_and(|preview| preview.selected_text_box_for_edit().is_ok())
+            || !self.preview.try_borrow().is_ok_and(|preview| {
+                preview.selected_text_box_for_edit().is_ok() || preview.chosen_text_box_place().is_some()
+            })
         {
             return false;
         }

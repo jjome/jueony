@@ -7,7 +7,9 @@ use ::rhwp::model::shape::{DrawingObjAttr, TextBox};
 use ::rhwp::model::table::VerticalAlign;
 
 use super::object_look::{parts, ObjectKind, ObjectLook};
-use super::{body_paragraph, DocumentCore, EngineDocument};
+use super::inner_address::{object_control, object_control_mut, relayout_inner};
+use super::page_objects::{listed, path_paragraph};
+use super::{DocumentCore, EngineDocument};
 use crate::{AppliedEdit, BodyObjectAddress, EditDocumentError, ObjectOrder, Rect};
 
 /// HWPUNIT in one layout pixel.
@@ -30,16 +32,14 @@ pub enum ObjectAlignment {
 }
 
 fn drawing_at(core: &DocumentCore, object: BodyObjectAddress) -> Option<&DrawingObjAttr> {
-    match body_paragraph(core, object.anchor)?.controls.get(object.control)? {
+    match object_control(core, object)? {
         Control::Shape(shape) => shape.drawing(),
         _ => None,
     }
 }
 
 fn drawing_at_mut(core: &mut DocumentCore, object: BodyObjectAddress) -> Option<&mut DrawingObjAttr> {
-    let section = core.document_mut().sections.get_mut(object.anchor.section)?;
-    section.raw_stream = None;
-    match section.paragraphs.get_mut(object.anchor.paragraph)?.controls.get_mut(object.control)? {
+    match object_control_mut(core, object)? {
         Control::Shape(shape) => shape.drawing_mut(),
         _ => None,
     }
@@ -50,6 +50,9 @@ fn edited(object: BodyObjectAddress, changed: bool) -> AppliedEdit {
 }
 
 fn relayout(core: &mut DocumentCore, object: BodyObjectAddress, resized: bool) -> Result<(), EditDocumentError> {
+    if object.is_inner() {
+        return relayout_inner(core, object, resized);
+    }
     let place = (object.anchor.section, object.anchor.paragraph, object.control, false);
     core.relayout_changed_objects_native(&[place], false, resized).map_err(|_| EditDocumentError::EditFailed)
 }
@@ -59,12 +62,104 @@ fn is_empty(text_box: &TextBox) -> bool {
     text_box.paragraphs.iter().all(|paragraph| paragraph.text.is_empty() && paragraph.controls.is_empty())
 }
 
+/// Moves the chosen items of `stack` as `order` says, the others keeping theirs.
+fn arrange<Item>(stack: &mut [Item], order: ObjectOrder, chosen: &dyn Fn(&Item) -> bool) {
+    match order {
+        ObjectOrder::Front => stack.sort_by_key(|item| chosen(item)),
+        ObjectOrder::Back => stack.sort_by_key(|item| !chosen(item)),
+        ObjectOrder::Forward => for at in (1..stack.len()).rev() {
+            if chosen(&stack[at - 1]) && !chosen(&stack[at]) {
+                stack.swap(at - 1, at);
+            }
+        },
+        ObjectOrder::Backward => for at in 1..stack.len() {
+            if chosen(&stack[at]) && !chosen(&stack[at - 1]) {
+                stack.swap(at - 1, at);
+            }
+        },
+    }
+}
+
+/// The places keep their numbers; equal ones spread out so the order shows.
+fn spread_numbers(numbers: impl Iterator<Item = i32>) -> Result<Vec<i32>, EditDocumentError> {
+    let mut numbers: Vec<i32> = numbers.collect();
+    for at in 1..numbers.len() {
+        if numbers[at] <= numbers[at - 1] {
+            numbers[at] = numbers[at - 1].checked_add(1).ok_or(EditDocumentError::EditFailed)?;
+        }
+    }
+    Ok(numbers)
+}
+
+fn set_number(control: &mut Control, number: i32) {
+    match control {
+        Control::Shape(shape) => shape.common_mut().z_order = number,
+        Control::Picture(picture) => picture.common.z_order = number,
+        Control::Equation(equation) => equation.common.z_order = number,
+        Control::Table(table) if table.common.z_order != number => {
+            table.common.z_order = number;
+            // The stored header holds the number too (bytes 20 to 24).
+            if let Some(stored) = table.raw_ctrl_data.get_mut(20..24) {
+                stored.copy_from_slice(&number.to_le_bytes());
+            }
+            if table.raw_ctrl_seal.is_some() {
+                table.raw_ctrl_seal = Some(::rhwp::model::raw_provenance::record_digest(&table.common));
+            }
+        }
+        _ => {}
+    }
+}
+
 impl EngineDocument {
+    /// The same for objects in one cell, text box or note, among the objects there.
+    fn reorder_inner_objects(&mut self, objects: &[BodyObjectAddress], order: ObjectOrder) -> Result<AppliedEdit, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let first = *objects.first().ok_or(InvalidRange)?;
+        let mut path = first.path();
+        let mut stack: Vec<(i32, BodyObjectAddress)> = Vec::new();
+        for index in 0.. {
+            path.steps.last_mut().ok_or(UnsupportedContent)?.paragraph = index;
+            let Some(host) = path_paragraph(&self.core, &path) else { break };
+            for (control, item) in host.controls.iter().enumerate() {
+                let z_order = match item {
+                    Control::Table(table) => table.common.z_order,
+                    _ => match parts(item) {
+                        Some(parts) => parts.common.z_order,
+                        None => continue,
+                    },
+                };
+                path.control = control;
+                stack.push((z_order, path.address()));
+            }
+        }
+        stack.sort_by_key(|item| item.0);
+        let chosen = |item: &(i32, BodyObjectAddress)| objects.contains(&item.1);
+        if stack.iter().filter(|item| chosen(item)).count() != objects.len() {
+            return Err(UnsupportedContent);
+        }
+        let mut wanted = stack.clone();
+        arrange(&mut wanted, order, &chosen);
+        if wanted == stack {
+            return Ok(edited(first, false));
+        }
+        let numbers = spread_numbers(stack.iter().map(|item| item.0))?;
+        self.atomic_edit(|core| {
+            for ((_, object), number) in wanted.iter().zip(numbers) {
+                set_number(object_control_mut(core, *object).ok_or(EditFailed)?, number);
+            }
+            relayout_inner(core, first, false)
+        })?;
+        Ok(edited(first, true))
+    }
+
     /// 앞으로, 뒤로, 맨 앞으로, 맨 뒤로 for the chosen body objects together, keeping their own order.
     /// Not changed when they already stand at that end.
     pub(crate) fn reorder_objects(&mut self, objects: &[BodyObjectAddress], order: ObjectOrder) -> Result<AppliedEdit, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let first = *objects.first().ok_or(InvalidRange)?;
+        if objects.iter().any(|object| object.is_inner()) {
+            return self.reorder_inner_objects(objects, order);
+        }
         let section = first.anchor.section;
         if objects.iter().any(|object| object.anchor.section != section) {
             return Err(UnsupportedContent);
@@ -86,49 +181,15 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let mut wanted = stack.clone();
-        match order {
-            ObjectOrder::Front => wanted.sort_by_key(chosen),
-            ObjectOrder::Back => wanted.sort_by_key(|item| !chosen(item)),
-            ObjectOrder::Forward => for at in (1..wanted.len()).rev() {
-                if chosen(&wanted[at - 1]) && !chosen(&wanted[at]) {
-                    wanted.swap(at - 1, at);
-                }
-            },
-            ObjectOrder::Backward => for at in 1..wanted.len() {
-                if chosen(&wanted[at]) && !chosen(&wanted[at - 1]) {
-                    wanted.swap(at - 1, at);
-                }
-            },
-        }
+        arrange(&mut wanted, order, &chosen);
         if wanted == stack {
             return Ok(edited(first, false));
         }
-        // The places keep their numbers; equal ones spread out so the order shows.
-        let mut numbers: Vec<i32> = stack.iter().map(|item| item.0).collect();
-        for at in 1..numbers.len() {
-            if numbers[at] <= numbers[at - 1] {
-                numbers[at] = numbers[at - 1].checked_add(1).ok_or(EditFailed)?;
-            }
-        }
+        let numbers = spread_numbers(stack.iter().map(|item| item.0))?;
         self.atomic_edit(|core| {
             let host = core.document_mut().sections.get_mut(section).ok_or(EditFailed)?;
             for ((_, paragraph, control), number) in wanted.iter().zip(numbers) {
-                match host.paragraphs.get_mut(*paragraph).and_then(|host| host.controls.get_mut(*control)).ok_or(EditFailed)? {
-                    Control::Shape(shape) => shape.common_mut().z_order = number,
-                    Control::Picture(picture) => picture.common.z_order = number,
-                    Control::Equation(equation) => equation.common.z_order = number,
-                    Control::Table(table) if table.common.z_order != number => {
-                        table.common.z_order = number;
-                        // The stored header holds the number too (bytes 20 to 24).
-                        if let Some(stored) = table.raw_ctrl_data.get_mut(20..24) {
-                            stored.copy_from_slice(&number.to_le_bytes());
-                        }
-                        if table.raw_ctrl_seal.is_some() {
-                            table.raw_ctrl_seal = Some(::rhwp::model::raw_provenance::record_digest(&table.common));
-                        }
-                    }
-                    _ => {}
-                }
+                set_number(host.paragraphs.get_mut(*paragraph).and_then(|host| host.controls.get_mut(*control)).ok_or(EditFailed)?, number);
             }
             host.raw_stream = None;
             relayout(core, first, false)
@@ -157,7 +218,12 @@ impl EngineDocument {
     /// its placement as it was. Aligning goes by the box around them all, as Hangul does.
     pub(crate) fn align_objects(&mut self, page: u32, objects: &[BodyObjectAddress], how: ObjectAlignment) -> Result<AppliedEdit, EditDocumentError> {
         use EditDocumentError::{InvalidRange, UnsupportedContent};
-        let drawn = self.page_drawing_objects(page);
+        let mut drawn = self.page_drawing_objects(page);
+        if objects.iter().any(|object| object.is_inner()) {
+            if let Ok(tree) = self.core.build_page_render_tree(page) {
+                drawn.extend(listed(&self.core, &tree.root).into_iter().map(|object| (object.owner, object.bounds, false)));
+            }
+        }
         let mut items: Vec<(BodyObjectAddress, Rect, ObjectLook)> = Vec::with_capacity(objects.len());
         for object in objects {
             let look = self.object_look(*object).ok_or(UnsupportedContent)?;
@@ -167,7 +233,7 @@ impl EngineDocument {
             let bounds = drawn.iter().find(|(owner, _, _)| owner == object).map(|(_, bounds, _)| *bounds)
                 .or_else(|| self.equation_bounds(page, *object)).ok_or(InvalidRange)?;
             // A turned object is drawn from its own box; its frame shares the middle.
-            let frame = body_paragraph(&self.core, object.anchor).and_then(|host| host.controls.get(object.control)).and_then(parts)
+            let frame = object_control(&self.core, *object).and_then(parts)
                 .map(|parts| (f64::from(parts.common.width) / UNITS_PER_PIXEL, f64::from(parts.common.height) / UNITS_PER_PIXEL))
                 .filter(|_| look.width_basis == 4 && look.height_basis == 4).unwrap_or((bounds.width, bounds.height));
             let bounds = Rect {
@@ -229,8 +295,8 @@ impl EngineDocument {
     /// character shape of its anchor.
     pub(crate) fn add_shape_text_box(&mut self, object: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        let host = body_paragraph(&self.core, object.anchor).ok_or(InvalidRange)?;
-        let kind = host.controls.get(object.control).and_then(parts).map(|parts| parts.kind).ok_or(InvalidRange)?;
+        let host = path_paragraph(&self.core, &object.path()).ok_or(InvalidRange)?;
+        let kind = object_control(&self.core, object).and_then(parts).map(|parts| parts.kind).ok_or(InvalidRange)?;
         if !matches!(kind, ObjectKind::Rectangle | ObjectKind::Ellipse | ObjectKind::Polygon | ObjectKind::Curve | ObjectKind::Arc) {
             return Err(UnsupportedContent);
         }
@@ -282,7 +348,8 @@ impl EngineDocument {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let text_box = |object| drawing_at(&self.core, object).and_then(|drawing| drawing.text_box.as_ref()).ok_or(InvalidRange);
         let (source, target) = (text_box(from)?, text_box(to)?);
-        if from == to || from.anchor.section != to.anchor.section || !is_empty(target) || target.link() != (0, 0) || source.link().1 != 0 {
+        // Hangul links boxes that stand in the body.
+        if from.is_inner() || to.is_inner() || from == to || from.anchor.section != to.anchor.section || !is_empty(target) || target.link() != (0, 0) || source.link().1 != 0 {
             return Err(UnsupportedContent);
         }
         let used = linked_boxes(&self.core, from.anchor.section).iter().flat_map(|(_, (own, next))| [*own, *next]).max().unwrap_or(0);

@@ -25,6 +25,10 @@ impl Host {
         Ok(self.editing.cell_story_address(self.current_document(version)?, at))
     }
 
+    pub(crate) fn story_text_place(&self, version: DocumentVersion, at: &StoryAddress) -> Result<Option<crate::CommentParagraph>, DocumentError> {
+        Ok(self.editing.story_text_place(self.current_document(version)?, at))
+    }
+
     pub(crate) fn body_line_starts(&self, version: DocumentVersion) -> Result<Vec<TextPosition>, DocumentError> {
         Ok(self.editing.body_line_starts(self.current_document(version)?))
     }

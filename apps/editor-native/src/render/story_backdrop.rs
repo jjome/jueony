@@ -10,6 +10,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
+use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::preview::StoryBackdrop;
 
@@ -53,8 +54,29 @@ impl StoryBackdropPaint {
         self.bitmap = None;
     }
 
+    /// `view` with the text of a turned text box turned about the middle of its frame.
+    pub(super) fn turned(&self, view: Matrix3x2, paper: &D2D_RECT_F, zoom: f32) -> Matrix3x2 {
+        let Some(backdrop) = self.backdrop.as_ref().filter(|backdrop| backdrop.turn != 0.0) else { return view };
+        let (x, y) = backdrop.pivot();
+        Matrix3x2::rotation_around(backdrop.turn, Vector2::new(paper.left + x * zoom, paper.top + y * zoom)) * view
+    }
+
+    /// A caret of the text as it is seen, for the input method's window.
+    pub(super) fn seen(&self, bounds: D2D_RECT_F, paper: &D2D_RECT_F, zoom: f32) -> D2D_RECT_F {
+        let Some(backdrop) = self.backdrop.as_ref().filter(|backdrop| backdrop.turn != 0.0) else { return bounds };
+        let (x, y) = backdrop.pivot();
+        let (x, y) = (paper.left + x * zoom, paper.top + y * zoom);
+        let (dx, dy) = ((bounds.left + bounds.right) / 2.0 - x, (bounds.top + bounds.bottom) / 2.0 - y);
+        let (sin, cos) = backdrop.turn.to_radians().sin_cos();
+        let (x, y) = (x + dx * cos - dy * sin, y + dx * sin + dy * cos);
+        let (half_width, half_height) = ((bounds.right - bounds.left) / 2.0, (bounds.bottom - bounds.top) / 2.0);
+        D2D_RECT_F { left: x - half_width, top: y - half_height, right: x + half_width, bottom: y + half_height }
+    }
+
     /// Draws the dimmed page over `paper`, inside its clip.
-    pub(super) fn draw(&mut self, target: &ID2D1HwndRenderTarget, paper: &D2D_RECT_F, zoom: f32) -> Result<()> {
+    pub(super) fn draw(
+        &mut self, target: &ID2D1HwndRenderTarget, paper: &D2D_RECT_F, zoom: f32, view: Matrix3x2, text_view: Matrix3x2,
+    ) -> Result<()> {
         let Some(backdrop) = &self.backdrop else { return Ok(()) };
         if self.bitmap.is_none() && backdrop.width > 0 && backdrop.height > 0 {
             let properties = D2D1_BITMAP_PROPERTIES {
@@ -76,7 +98,9 @@ impl StoryBackdropPaint {
             let guide = D2D_RECT_F { left: paper.left + left, top: paper.top + top, right: paper.left + right, bottom: paper.top + bottom };
             unsafe {
                 let brush = target.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.87, g: 0.36, b: 0.36, a: 0.8 }, None)?;
+                target.SetTransform(&text_view);
                 target.DrawRectangle(&guide, &brush, 1.0, None::<&ID2D1StrokeStyle>);
+                target.SetTransform(&view);
             }
         }
         Ok(())

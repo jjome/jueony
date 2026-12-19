@@ -30,11 +30,14 @@ pub enum StoryObject<'a> {
     /// Linked text.
     Hyperlink { text: &'a str, uri: &'a str },
     Equation { script: &'a str },
+    /// A table in a paragraph of its own between the halves of the caret's; what is returned is
+    /// then that paragraph's place in the cell or box instead of a byte.
+    Table { rows: u16, columns: u16 },
 }
 
 /// `byte` of `paragraph` counted as the engine's split counts it: letters and the objects before
 /// that place.
-fn logical_offset(paragraph: &Paragraph, byte: usize) -> Option<usize> {
+pub(super) fn logical_offset(paragraph: &Paragraph, byte: usize) -> Option<usize> {
     let scalar = paragraph.text.get(..byte)?.chars().count();
     let objects = paragraph.controls.iter().zip(paragraph.control_text_positions())
         .filter(|(control, position)| {
@@ -51,6 +54,9 @@ impl EngineDocument {
         use EditDocumentError::{EditFailed, InvalidRange, ParagraphNotFound, RecoveryFailed, UnsupportedContent};
         if matches!(place, Place::Body(_)) {
             return Err(InvalidRange);
+        }
+        if let StoryObject::Table { rows, columns } = object {
+            return self.insert_table_in_story(place, byte, rows, columns);
         }
         let section = place.anchor().section;
         let target = place_paragraph(&self.core, place).ok_or(ParagraphNotFound)?;
@@ -101,7 +107,12 @@ impl EngineDocument {
     fn make_body_object(&mut self, at: TextPosition, object: StoryObject<'_>) -> Result<(), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         match object {
-            StoryObject::Png { width, height, bytes } => self.insert_inline_picture(at, width, height, bytes).map(|_| ()).map_err(|_| unsupported),
+            StoryObject::Table { .. } => Err(unsupported),
+            StoryObject::Png { width, height, bytes } => match self.insert_inline_picture(at, width, height, bytes) {
+                Ok(_) => Ok(()),
+                // Where the body's own rules do not take one (columns), a cell still does.
+                Err(_) => self.make_plain_picture(at.paragraph, (width.0, height.0), bytes),
+            },
             StoryObject::Ole { storage, width, height, icon, link } => {
                 self.insert_ole_object(at, storage, width, height)?;
                 let control = body_paragraph(&self.core, at.paragraph).and_then(|host| {
@@ -134,6 +145,20 @@ impl EngineDocument {
                     .map(|_| ()).map_err(|_| unsupported))
             }
         }
+    }
+
+    fn make_plain_picture(&mut self, at: BodyParagraph, (width, height): (u32, u32), bytes: &[u8]) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, UnsupportedContent};
+        let (format, natural_width, natural_height) = crate::PictureImageFormat::measure(bytes).map_err(|_| UnsupportedContent)?;
+        let BodyParagraph { section, paragraph } = at;
+        self.atomic_edit(|core| {
+            core.insert_picture_native(
+                section, paragraph, 0, &[], bytes, width.max(1), height.max(1), natural_width, natural_height, format.extension(), "", None, None,
+            ).map_err(|_| UnsupportedContent)?;
+            let control = body_paragraph(core, at).and_then(|host| host.controls.iter().position(|control| matches!(control, Control::Picture(_))))
+                .ok_or(EditFailed)?;
+            core.set_picture_properties_native(section, paragraph, control, r#"{"treatAsChar":true}"#).map(|_| ()).map_err(|_| EditFailed)
+        })
     }
 
     /// 글자처럼 취급 for the shape just made in `paragraph`: in a cell it then takes its own line

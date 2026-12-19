@@ -36,6 +36,10 @@ impl Editing<RhwpWrap> {
         RhwpWrap::cell_story_address(&document.document, at)
     }
 
+    pub(crate) fn story_text_place(&self, document: &EngineDocument<RhwpWrap>, at: &StoryAddress) -> Option<crate::CommentParagraph> {
+        RhwpWrap::story_text_place(&document.document, at)
+    }
+
     pub(crate) fn body_line_starts(&self, document: &EngineDocument<RhwpWrap>) -> Vec<TextPosition> {
         RhwpWrap::body_line_starts(&document.document)
     }

@@ -121,6 +121,7 @@ impl WindowState {
         let size = self.document_client_size(hwnd)?;
         let point = ClientPoint { x: screen.x.checked_sub(self.document_client_left(hwnd))?, y: screen.y };
         point.on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())
+            .map(|at| preview.unturned_point(at))
     }
 
     fn visible_context_equation<'a>(

@@ -79,6 +79,15 @@ impl WindowState {
             self.set_notice(hwnd, "복사를 제한한 배포용 문서의 내용은 AI에 보낼 수 없습니다.");
             return true;
         }
+        // Nor may another file be made of it.
+        if matches!(command, MenuCommand::SavePagesAsPictures | MenuCommand::SavePicture | MenuCommand::SaveAllPictures
+            | MenuCommand::SaveObjectAsPicture | MenuCommand::RegisterDrawingPiece | MenuCommand::SaveNotes
+            | MenuCommand::XmlDocumentSave | MenuCommand::BrailleDocument | MenuCommand::BrailleSelection | MenuCommand::DaisySave)
+            && self.preview.try_borrow().is_ok_and(|preview| preview.protection().distribution.is_some())
+        {
+            self.set_notice(hwnd, "배포용 문서는 다른 파일로 저장할 수 없습니다.");
+            return true;
+        }
         match command {
             // 도형 그리기, 연결선, 다각형 편집, 격자와 안내선.
             MenuCommand::ShapeRectangle | MenuCommand::ShapeEllipse | MenuCommand::ShapeLine | MenuCommand::ShapeArc
@@ -346,6 +355,21 @@ impl WindowState {
             MenuCommand::ViewTextBoxParagraphs => self.view_text_box_paragraphs(hwnd),
             MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
             MenuCommand::DeletePicture => self.run_file_command(hwnd, FileCommand::DeletePicture),
+            MenuCommand::ReplacePicture => self.replace_selected_picture(hwnd),
+            MenuCommand::SavePicture => self.save_selected_picture(hwnd),
+            MenuCommand::SaveAllPictures => self.save_all_pictures(hwnd),
+            MenuCommand::ReducePictures => self.reduce_pictures(hwnd),
+            MenuCommand::RefreshLinkedPictures => self.refresh_linked_pictures(hwnd),
+            MenuCommand::PictureInformation => self.picture_information(hwnd),
+            MenuCommand::InsertScreenShot => self.insert_screen_shot(hwnd),
+            MenuCommand::DrawingGallery => self.open_drawing_gallery(hwnd),
+            MenuCommand::RegisterDrawingPiece => self.register_drawing_piece(hwnd),
+            MenuCommand::SaveObjectAsPicture => self.save_object_as_picture(hwnd),
+            MenuCommand::InsertVideo => self.insert_video(hwnd),
+            MenuCommand::InsertSound => self.insert_sound(hwnd),
+            MenuCommand::PlayVideo => self.play_selected_video(hwnd),
+            MenuCommand::OleLinks => self.show_ole_links(hwnd),
+            MenuCommand::EmbedPicture => self.embed_selected_picture(hwnd),
             MenuCommand::InspectEquation => self.run_file_command(hwnd, FileCommand::InspectEquation),
             MenuCommand::EditEquation => self.run_file_command(hwnd, FileCommand::EditEquation),
             MenuCommand::DeleteEquation => self.run_file_command(hwnd, FileCommand::DeleteEquation),

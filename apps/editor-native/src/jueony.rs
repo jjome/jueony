@@ -1075,6 +1075,27 @@ impl Jueony {
         self.host.apply_line_break_rule(version)
     }
 
+    /// 그림 넣기·바꾸기·연결·용량 줄이기, 동영상 and 그리기마당, as one edit.
+    pub fn edit_pictures(&mut self, version: DocumentVersion, edit: &crate::picture_edits::PictureEdit) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_pictures(version, edit)
+    }
+
+    /// Every picture in the document, in order.
+    pub fn document_pictures(&self, version: DocumentVersion) -> Result<Vec<crate::picture_edits::DocumentPicture>, DocumentError> {
+        self.host.document_pictures(version)
+    }
+
+    pub fn picture_query(&self, version: DocumentVersion, query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        self.host.picture_query(version, query)
+    }
+
+    /// 연결 그림 새로 고침: reads linked files again; not an edit.
+    pub fn refresh_linked_pictures(
+        &mut self, version: DocumentVersion, folder: Option<&std::path::Path>, again: bool,
+    ) -> Result<(usize, Vec<String>), DocumentError> {
+        self.host.refresh_linked_pictures(version, folder, again)
+    }
+
     /// Every OLE object directly in the body, with its storage, size and display.
     pub fn body_ole_objects(&self, version: DocumentVersion) -> Result<Vec<crate::BodyOleObject>, DocumentError> {
         self.host.body_ole_objects(version)
@@ -1086,6 +1107,14 @@ impl Jueony {
         &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.replace_ole_object(version, owner, storage, width, height)
+    }
+
+    /// OLE 연결's 원본 변경 and 연결 끊기: another storage, linked or embedded, as one edit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn relink_ole_object(
+        &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32, icon: bool, link: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.relink_ole_object(version, owner, storage, width, height, icon, link)
     }
 
     /// 개체 속성: the OLE object at `owner` takes `width`×`height` HWP units, as one edit.

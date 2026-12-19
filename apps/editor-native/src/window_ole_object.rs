@@ -69,20 +69,113 @@ impl WindowState {
         }
     }
 
-    /// OLE 연결's 지금 갱신: every linked OLE object in the document takes the current picture of
-    /// its source file, each as one edit.
-    pub(super) fn update_ole_links(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() {
+    /// 편집 › OLE 연결: the linked objects with 지금 업데이트, 원본 열기, 원본 변경 and 연결 끊기. The
+    /// window comes back after each change until it is closed.
+    pub(super) fn show_ole_links(&self, hwnd: HWND) {
+        use crate::ole_link_dialog::OleLinkAction;
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let linked: Vec<_> = self.preview.borrow().body_ole_objects().into_iter().filter(|object| object.link).collect();
-        if linked.is_empty() {
-            return self.set_notice(hwnd, "이 문서에는 연결된 OLE 개체가 없습니다.");
+        let selected = self.preview.borrow().selected_ole_object().map(|object| object.owner);
+        let mut row = None;
+        loop {
+            let linked: Vec<_> = self.preview.borrow().body_ole_objects().into_iter().filter(|object| object.link).collect();
+            if linked.is_empty() {
+                if row.is_none() {
+                    self.set_notice(hwnd, "이 문서에는 연결된 OLE 개체가 없습니다.");
+                }
+                return;
+            }
+            let sources: Vec<String> = linked.iter()
+                .map(|object| crate::ole_insert::link_source(&object.storage).unwrap_or_else(|| "원본을 알 수 없음".to_owned())).collect();
+            let start = row.or_else(|| linked.iter().position(|object| Some(object.owner) == selected)).unwrap_or(0);
+            self.file_prompt.set(true);
+            let action = crate::ole_link_dialog::show(hwnd, &sources, start);
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            let Some(action) = action else { return };
+            let (chosen, changes) = match action {
+                OleLinkAction::Update(index) | OleLinkAction::Change(index) | OleLinkAction::Break(index) => (index, true),
+                OleLinkAction::Open(index) => (index, false),
+                OleLinkAction::UpdateAll => (start, true),
+            };
+            row = Some(chosen);
+            if changes && !self.active_document_allows_cell_edit() {
+                return self.set_notice(hwnd, "보호된 문서의 연결은 고칠 수 없습니다.");
+            }
+            let Some(object) = linked.get(chosen) else { return };
+            match action {
+                OleLinkAction::UpdateAll => self.update_ole_links(hwnd, linked.clone()),
+                OleLinkAction::Update(_) => self.update_ole_links(hwnd, vec![object.clone()]),
+                OleLinkAction::Open(_) => {
+                    if let Err(message) = crate::ole_insert::open_link(hwnd, &object.storage) {
+                        self.set_notice(hwnd, message);
+                    }
+                    return;
+                }
+                OleLinkAction::Change(_) => self.change_ole_source(hwnd, object),
+                OleLinkAction::Break(_) => self.break_ole_link(hwnd, object, &sources[chosen]),
+            }
         }
         let sources: Vec<String> = linked.iter().filter_map(|object| crate::ole_insert::link_source(&object.storage)).collect();
         if !self.security_allows(hwnd, crate::security_level::Act::OutsideObject, &sources.join("\n")) {
             return;
         }
+    }
+
+    /// 원본 변경: the object links to another file.
+    fn change_ole_source(&self, hwnd: HWND, object: &jueony_editor_native::BodyOleObject) {
+        self.file_prompt.set(true);
+        let path = crate::picture_files::choose_file(hwnd, "원본 바꾸기", &[("모든 파일 (*.*)", "*.*")]);
+        self.file_prompt.set(false);
+        let path = match path {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        let Ok(linked) = crate::ole_insert::link_file(&path) else {
+            return self.set_notice(hwnd, "이 파일에는 연결할 수 없습니다.");
+        };
+        // The file's own picture where its program gives one; its icon otherwise.
+        let fresh = if object.icon { None } else { crate::ole_insert::update_link(&linked.storage).ok().flatten() };
+        let (storage, icon) = fresh.map_or((linked.storage, true), |fresh| (fresh.storage, false));
+        let result = self.preview.borrow_mut().relink_ole_object(object, &storage, icon, true);
+        self.ole_link_changed(hwnd, result, format!("원본을 바꿨습니다: {}", path.display()));
+    }
+
+    /// 연결 끊기: the object keeps what its file holds now, or when the file is gone the picture it
+    /// shows, and follows the file no more.
+    fn break_ole_link(&self, hwnd: HWND, object: &jueony_editor_native::BodyOleObject, source: &str) {
+        self.file_prompt.set(true);
+        let agreed = crate::picture_form::confirm(hwnd, "연결 끊기", "연결을 끊으면 원본의 바뀐 내용이 이 문서에 더는 반영되지 않습니다. 끊을까요?");
+        self.file_prompt.set(false);
+        if !agreed {
+            return;
+        }
+        let path = std::path::Path::new(source);
+        let kept = path.is_file().then(|| crate::ole_insert::embed_file(path, object.icon).ok()).flatten().map(|embedded| embedded.storage)
+            .or_else(|| crate::ole_insert::static_copy(&object.storage));
+        let Some(storage) = kept else {
+            return self.set_notice(hwnd, "원본도 개체의 그림도 읽을 수 없어 연결을 끊지 않았습니다.");
+        };
+        let result = self.preview.borrow_mut().relink_ole_object(object, &storage, object.icon, false);
+        self.ole_link_changed(hwnd, result, "연결을 끊었습니다.".to_owned());
+    }
+
+    fn ole_link_changed(&self, hwnd: HWND, result: std::result::Result<(), DocumentError>, done: String) {
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+                self.set_notice(hwnd, done);
+            }
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "문서가 바뀌어 연결을 고치지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "이 개체의 연결은 고칠 수 없습니다."),
+        }
+    }
+
+    /// 지금 업데이트: each linked object takes the current picture of its source file, as one edit.
+    fn update_ole_links(&self, hwnd: HWND, linked: Vec<jueony_editor_native::BodyOleObject>) {
         let (mut updated, mut failed) = (0, 0);
         for object in linked {
             match crate::ole_insert::update_link(&object.storage) {

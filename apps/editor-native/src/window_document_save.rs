@@ -42,6 +42,7 @@ impl WindowState {
         let first_save = self.preview.borrow().file_path().is_none();
         // 저장할 때 자동 저장 of 문서 이력 관리.
         self.keep_version_on_save();
+        self.reduce_pictures_on_save();
         // Hangul 2024 fills an empty 문서 요약 날짜 with the moment it saves and an empty 제목 with the first body text (12-17).
         // The summary of a protected file can be read without its password, so no body text goes there.
         let protected = self.preview.borrow().protection().open_password;

@@ -215,6 +215,16 @@ mod new_document_fonts_dialog;
 mod common_snippet_dialog;
 #[cfg(windows)]
 mod picture_input;
+mod picture_files;
+mod picture_form;
+mod picture_info_dialog;
+mod picture_reduce;
+mod drawing_gallery;
+mod licence_mark;
+mod object_image;
+mod ole_link_dialog;
+mod screen_shot;
+mod video_insert;
 #[cfg(windows)]
 mod pointer;
 #[cfg(windows)]

@@ -40,6 +40,8 @@ pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget,
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::{DocumentInsertOptions, PageNumberText};
 pub use rhwp::{DocumentFont, DocumentPictureFile};
+pub use rhwp::svg_raster::{svg_outlines, svg_to_png, OutlineSegment, OutlineStep};
+pub use rhwp::{DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
 pub use rhwp::DocumentSummary;
 pub use rhwp::document_security::{DistributionLimits, DocumentScript, PrivateDetail, PrivateField, PrivatePlace, distribution_limits, open_distribution_document, open_password_document, release_distribution_document};
 pub use rhwp::{CopyPart, document_copy};
@@ -969,6 +971,11 @@ pub enum PictureImageFormat {
     Jpeg,
     Bmp,
     Tiff,
+    Gif,
+    WebP,
+    Svg,
+    Wmf,
+    Emf,
 }
 
 /// [NR-23 N038] One embedded PNG, JPEG, BMP or TIFF body picture, identified by its format,

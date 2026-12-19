@@ -1189,6 +1189,25 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 그림 넣기·바꾸기·연결·용량 줄이기, 동영상 and 그리기마당: one edit.
+    fn edit_pictures(&self, _document: &mut Self::Document, _edit: &crate::picture_edits::PictureEdit) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Every picture in the document, in order.
+    fn document_pictures(&self, _document: &Self::Document) -> Vec<crate::picture_edits::DocumentPicture> {
+        Vec::new()
+    }
+
+    fn picture_query(&self, _document: &Self::Document, _query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 연결 그림 새로 고침: reads linked files; not an edit. The pictures read and the paths not found.
+    fn refresh_linked_pictures(&self, _document: &mut Self::Document, _folder: Option<&std::path::Path>, _again: bool) -> (usize, Vec<String>) {
+        (0, Vec::new())
+    }
+
     /// Every OLE object directly in the body, with its storage, size and display.
     fn body_ole_objects(&self, _document: &Self::Document) -> Vec<crate::model::BodyOleObject> {
         Vec::new()

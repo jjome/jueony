@@ -6,6 +6,9 @@ mod fields;
 mod form_objects;
 mod hyperlinks;
 mod object_links;
+pub(crate) mod svg_raster;
+mod picture_tools;
+pub use picture_tools::{DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
 pub(crate) mod link_places;
 mod document_link;
 mod tracking;
@@ -287,6 +290,7 @@ impl EngineDocument {
         if !core.document().history_versions().is_empty() {
             core.document_mut().mirror_history();
         }
+        picture_tools::read_links_on_open(&mut core);
         // 금칙 문자 사용자 설정 reaches the lines the file stored, as in Hangul.
         core.reflow_custom_line_break_violations();
         Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(), track: Default::default() })

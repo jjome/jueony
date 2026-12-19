@@ -56,6 +56,8 @@ mod ole_objects;
 #[path = "preview/selected_object.rs"]
 mod selected_object;
 pub(crate) mod object_looks;
+#[path = "preview/pictures.rs"]
+mod pictures;
 pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
@@ -8236,6 +8238,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.saved_version = Some(version);
         self.file = Some(path);
         self.recovered_format = None;
+        self.read_pictures_beside_document();
         self.show_notice("문서를 열었습니다.");
         Ok(())
     }

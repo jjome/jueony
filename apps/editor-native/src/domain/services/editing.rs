@@ -1136,6 +1136,28 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn edit_pictures(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: &crate::picture_edits::PictureEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.edit_pictures(document, edit)).map(|(version, ())| version)
+    }
+
+    pub(crate) fn document_pictures(&self, document: &EngineDocument<E>) -> Vec<crate::picture_edits::DocumentPicture> {
+        self.engine.document_pictures(&document.document)
+    }
+
+    pub(crate) fn picture_query(&self, document: &EngineDocument<E>, query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        self.engine.picture_query(&document.document, query)
+    }
+
+    /// Not an edit: the version and history stay as they are.
+    pub(crate) fn refresh_linked_pictures(&self, document: &mut EngineDocument<E>, folder: Option<&std::path::Path>, again: bool) -> (usize, Vec<String>) {
+        self.engine.refresh_linked_pictures(&mut document.document, folder, again)
+    }
+
     pub(crate) fn body_ole_objects(&self, document: &EngineDocument<E>) -> Vec<crate::model::BodyOleObject> {
         self.engine.body_ole_objects(&document.document)
     }
@@ -1162,6 +1184,23 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_change(document, |engine, document| engine.replace_ole_object(document, owner, storage, width, height))
             .map(|(version, ())| version)
+    }
+
+    /// OLE 연결's 원본 변경 and 연결 끊기: the object takes another storage and says whether that is a
+    /// link, as one edit.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn relink_ole_object(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32,
+        icon: bool, link: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| {
+            engine.replace_ole_object(document, owner, storage, width, height)?;
+            engine.set_ole_object_icon(document, owner, icon)?;
+            engine.set_ole_object_link(document, owner, link)
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn resize_ole_object(

@@ -1143,6 +1143,27 @@ impl Host {
         self.editing.apply_line_break_rule(document, version)
     }
 
+    pub(crate) fn edit_pictures(&mut self, version: DocumentVersion, edit: &crate::picture_edits::PictureEdit) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_pictures(document, version, edit)
+    }
+
+    pub(crate) fn document_pictures(&self, version: DocumentVersion) -> Result<Vec<crate::picture_edits::DocumentPicture>, DocumentError> {
+        Ok(self.editing.document_pictures(self.current_document(version)?))
+    }
+
+    pub(crate) fn picture_query(&self, version: DocumentVersion, query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        self.editing.picture_query(self.current_document(version)?, query)
+    }
+
+    pub(crate) fn refresh_linked_pictures(
+        &mut self, version: DocumentVersion, folder: Option<&std::path::Path>, again: bool,
+    ) -> Result<(usize, Vec<String>), DocumentError> {
+        let document = self.documents.get_mut(&version.document).filter(|document| document.version() == version)
+            .ok_or(DocumentError::StaleVersion)?;
+        Ok(self.editing.refresh_linked_pictures(document, folder, again))
+    }
+
     pub(crate) fn body_ole_objects(&self, version: DocumentVersion) -> Result<Vec<crate::model::BodyOleObject>, DocumentError> {
         Ok(self.editing.body_ole_objects(self.current_document(version)?))
     }
@@ -1152,6 +1173,14 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_ole_object(document, version, owner, storage, width, height)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn relink_ole_object(
+        &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32, icon: bool, link: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.relink_ole_object(document, version, owner, storage, width, height, icon, link)
     }
 
     pub(crate) fn resize_ole_object(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, width: u32, height: u32) -> Result<DocumentVersion, DocumentError> {

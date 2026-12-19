@@ -719,7 +719,7 @@ impl WindowState {
     }
 
     /// Puts `text` over the selection or at the caret.
-    fn put_body_text(&self, hwnd: HWND, text: &str) {
+    pub(super) fn put_body_text(&self, hwnd: HWND, text: &str) {
         let target = self.preview.borrow().selected_body_range().map(|(range, _)| range)
             .or_else(|| self.preview.borrow().text_before_caret().map(|(caret, _)| jueony_editor_native::TextRange { paragraph: caret.paragraph, bytes: caret.byte..caret.byte }));
         let Some(range) = target else { return self.set_notice(hwnd, "본문에 커서를 놓은 뒤 상용구를 넣으세요.") };
@@ -1304,9 +1304,8 @@ impl WindowState {
         let chosen = crate::kogl_dialog::choose(hwnd);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        if let Some(text) = chosen {
-            self.put_body_text(hwnd, &text);
-            self.set_notice(hwnd, "공공누리 유형을 글자로 넣었습니다. 그림 표시는 넣지 않습니다.");
+        if let Some(choice) = chosen {
+            self.insert_licence(hwnd, &choice);
         }
     }
 
@@ -1319,9 +1318,8 @@ impl WindowState {
         let chosen = crate::ccl_dialog::choose(hwnd);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        if let Some(text) = chosen {
-            self.put_body_text(hwnd, &text);
-            self.set_notice(hwnd, &format!("{text} 표시를 글자로 넣었습니다. 그림 표시는 넣지 않습니다."));
+        if let Some(choice) = chosen {
+            self.insert_licence(hwnd, &choice);
         }
     }
 
@@ -1654,6 +1652,8 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        // With an object chosen, the new one goes in its paragraph, as in Hangul.
+        self.preview.borrow_mut().release_object_for_insertion();
         if !self.preview.borrow().inserts_in_cell() && !self.preview.borrow().can_insert_document() {
             return self.set_notice(hwnd, "OLE 개체는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
         }

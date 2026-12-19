@@ -1080,7 +1080,7 @@ impl WindowState {
                 }
             }
             LIST_COM_ADDINS => self.set_notice(owner, "COM 추가 기능은 지원하지 않아 설정할 것이 없습니다."),
-            LIST_OLE => self.update_ole_links(owner),
+            LIST_OLE => self.show_ole_links(owner),
 
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_document_file(owner),
@@ -1143,11 +1143,12 @@ impl WindowState {
             Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve, M::ShapeFreeLine, M::ShapeRoundRectangle, M::ShapePalette, M::DrawContinuously]),
             Sub("연결선(&Z)", &[M::ConnectorStraight, M::ConnectorStraightArrow, M::ConnectorStraightBoth, M::ConnectorBent, M::ConnectorBentArrow, M::ConnectorBentBoth,
                 M::ConnectorCurved, M::ConnectorCurvedArrow, M::ConnectorCurvedBoth]),
-            Sub("그림(&P)", &[M::InsertPng, M::InsertPictureByDrag, M::ResizePicture, M::DeletePicture]),
+            Sub("그림(&P)", &[M::InsertPng, M::InsertPictureByDrag, M::DrawingGallery, M::InsertScreenShot, M::ReplacePicture, M::SavePicture, M::SaveAllPictures, M::ReducePictures,
+                M::EmbedPicture, M::RefreshLinkedPictures, M::PictureInformation, M::RegisterDrawingPiece, M::SaveObjectAsPicture, M::ResizePicture, M::DeletePicture]),
             Sub("표(&T)", &[M::InsertTable, M::InsertTableGrid, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
                 M::InsertThousandsSeparators, M::RemoveThousandsSeparators]),
             Item("표/셀 속성(&2)...", M::TableProperties), Sub("셀 테두리(&3)", BORDERS), Sub("셀 배경(&4)", FILLS), Sub("셀 정렬(&5)", ALIGNS), Sub("표·셀 여백(&6)", MARGINS),
-            Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
+            Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), Sub("멀티미디어(&R)", &[M::InsertVideo, M::InsertSound, M::PlayVideo]),
             Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject, M::EditOleObject, M::OleObjectProperties]),
             Sub("캡션 넣기(&M)", CAPTIONS), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),

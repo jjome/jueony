@@ -10,6 +10,7 @@ fn app_place(place: rhwp_wrap::ControlPlace) -> app::ControlPlace {
         Engine::Story(Story::TextBox { owner, paragraph }) => crate::CommentParagraph::Story(crate::StoryParagraph::TextBox {
             owner: BodyObjectAddress { anchor: app_paragraph(owner.anchor), control: owner.control }, paragraph,
         }),
+        Engine::Whole(story) => crate::CommentParagraph::Whole(story_screen_calls::app_story(story)),
         // The engine lists nothing in 머리말/꼬리말 or inside notes.
         Engine::Story(Story::Note(note)) => crate::CommentParagraph::Body(app_paragraph(note.anchor)),
         Engine::Story(Story::HeaderFooter { owner, .. }) => crate::CommentParagraph::Body(app_paragraph(owner.anchor)),

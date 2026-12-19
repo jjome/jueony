@@ -615,7 +615,8 @@ impl<'a, 'input: 'a> Reader<'a, 'input> {
         }
         // A frame that only holds a picture and its caption shows the picture where it stands.
         self.flow.losses.insert(LOST_BOXES);
-        let outer = std::mem::replace(&mut self.width, width.clamp(1000, self.width.max(1000)));
+        let inner = width.clamp(1000, self.width.max(1000));
+        let outer = std::mem::replace(&mut self.width, inner);
         let mut blocks = Vec::new();
         for child in held {
             self.block(child, &mut blocks, None);

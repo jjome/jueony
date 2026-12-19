@@ -10,7 +10,7 @@ pub(super) fn engine_story(story: EditedStory) -> rhwp_wrap::EditedStory {
     }
 }
 
-fn app_story(story: rhwp_wrap::EditedStory) -> EditedStory {
+pub(super) fn app_story(story: rhwp_wrap::EditedStory) -> EditedStory {
     match story {
         rhwp_wrap::EditedStory::MasterPage { section, index } => EditedStory::MasterPage { section, index },
         rhwp_wrap::EditedStory::HeaderFooter(address) => EditedStory::HeaderFooter(footer_address(address)),

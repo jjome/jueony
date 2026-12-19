@@ -1219,12 +1219,6 @@ impl Preview {
         self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_size(version, cell, size))
     }
 
-    pub(crate) fn apply_table_cell_padding(
-        &mut self, target: TableCellTarget, padding: Option<[i16; 4]>,
-    ) -> Result<bool, DocumentError> {
-        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_padding(version, cell, padding))
-    }
-
     fn apply_table_geometry(
         &mut self, target: TableCellTarget,
         edit: impl FnOnce(&mut jueony_editor_native::Jueony, DocumentVersion, CellParagraph) -> Result<DocumentVersion, DocumentError>,

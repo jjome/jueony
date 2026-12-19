@@ -146,7 +146,20 @@ impl WindowState {
             MenuCommand::EditStoredTableFormula => self.run_stored_table_formula_edit(hwnd),
             MenuCommand::TableFormula => self.run_table_formula(hwnd),
             MenuCommand::SaveHwpSumCopy => self.run_hwp_sum_copy(hwnd),
-            command if crate::cell_menu::items().any(|(item, _)| *item == command) => self.run_cell_command(hwnd, command),
+            MenuCommand::CellBorderAll | MenuCommand::CellBorderOutside | MenuCommand::CellBorderInside | MenuCommand::CellBorderInsideHorizontal
+            | MenuCommand::CellBorderInsideVertical | MenuCommand::CellBorderTop | MenuCommand::CellBorderBottom | MenuCommand::CellBorderLeft
+            | MenuCommand::CellBorderRight | MenuCommand::CellDiagonalDown | MenuCommand::CellDiagonalUp | MenuCommand::CellBorderNone
+            | MenuCommand::CellLineKind | MenuCommand::CellLineWidth | MenuCommand::CellLineColour | MenuCommand::CellLookEach
+            | MenuCommand::CellLookAsOne | MenuCommand::CellFillDialog | MenuCommand::CellFillColour | MenuCommand::CellFillNone
+            | MenuCommand::CellShadeMore | MenuCommand::CellShadeLess | MenuCommand::CellAlignTopLeft | MenuCommand::CellAlignTopCentre
+            | MenuCommand::CellAlignTopRight | MenuCommand::CellAlignMiddleLeft | MenuCommand::CellAlignMiddleCentre | MenuCommand::CellAlignMiddleRight
+            | MenuCommand::CellAlignBottomLeft | MenuCommand::CellAlignBottomCentre | MenuCommand::CellAlignBottomRight | MenuCommand::CellVerticalTop
+            | MenuCommand::CellVerticalMiddle | MenuCommand::CellVerticalBottom | MenuCommand::CellMarginNone | MenuCommand::CellMarginNarrow
+            | MenuCommand::CellMarginNormal | MenuCommand::CellMarginWide | MenuCommand::CellMarginDialog | MenuCommand::TableInnerMarginDialog
+            | MenuCommand::TableMarginNone | MenuCommand::TableMarginNarrow | MenuCommand::TableMarginNormal | MenuCommand::TableMarginWide
+            | MenuCommand::TableMarginDialog | MenuCommand::CaptionTop | MenuCommand::CaptionBottom | MenuCommand::CaptionLeftTop
+            | MenuCommand::CaptionLeftMiddle | MenuCommand::CaptionLeftBottom | MenuCommand::CaptionRightTop | MenuCommand::CaptionRightMiddle
+            | MenuCommand::CaptionRightBottom | MenuCommand::CaptionNone | MenuCommand::CaptionNumber => self.run_cell_command(hwnd, command),
             MenuCommand::TableProperties => self.open_table_properties(hwnd, 0),
             MenuCommand::TableFlip => self.open_table_flip(hwnd),
             MenuCommand::InsertDocument => self.insert_document_file(hwnd),

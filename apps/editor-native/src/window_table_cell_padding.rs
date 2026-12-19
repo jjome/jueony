@@ -17,9 +17,3 @@ pub(super) fn parse_padding(value: &str) -> Option<Option<[i16; 4]>> {
     }
     fields.next().is_none().then_some(Some(margins))
 }
-
-#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-mod tests {
-    use super::*;
-    use super::super::window_tabs_test::{click_table_cell, drive_single_line_dialog, edit_menu_enabled, shortcut};
-    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};

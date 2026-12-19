@@ -1,7 +1,7 @@
 //! The cells and captions the 셀 테두리, 셀 배경, 셀 정렬, 여백, 표마당 and 캡션 commands work on.
 
 use super::*;
-use jueony_editor_native::BodyObjectAddress;
+use jueony_editor_native::{BodyObjectAddress, TableAddress};
 use jueony_editor_native::cell_looks::{CaptionEdit, CaptionPlace, CellsEdit, CellsOwner, CellsRange, CellsState};
 
 /// The cells, and the document version, a dialog was opened on.

@@ -74,7 +74,7 @@ pub(crate) const CAPTION_ITEMS: Items = &[
     (M::CaptionNumber, w!("캡션 번호 넣기(&M)")),
 ];
 
-pub(crate) const SUBMENUS: [(PCWSTR, Items); 5] = [
+pub(crate) const SUBMENUS: &[(PCWSTR, Items)] = &[
     (w!("셀 테두리"), BORDER_ITEMS), (w!("셀 배경"), FILL_ITEMS), (w!("셀 정렬"), ALIGN_ITEMS), (w!("표·셀 여백"), MARGIN_ITEMS),
     (w!("캡션"), CAPTION_ITEMS),
 ];

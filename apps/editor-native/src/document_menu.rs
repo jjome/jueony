@@ -1590,10 +1590,10 @@ fn create_menu_bar() -> Result<(OwnedMenu, HMENU)> {
             std::mem::forget(fonts);
             for (title, items) in crate::cell_menu::SUBMENUS {
                 let part = OwnedMenu(unsafe { CreatePopupMenu()? });
-                for (command, title) in items {
+                for (command, title) in *items {
                     unsafe { AppendMenuW(part.0, MF_STRING, *command as usize, *title)? };
                 }
-                unsafe { AppendMenuW(popup.0, MF_POPUP, part.0.0 as usize, title)? };
+                unsafe { AppendMenuW(popup.0, MF_POPUP, part.0.0 as usize, *title)? };
                 std::mem::forget(part);
             }
         }

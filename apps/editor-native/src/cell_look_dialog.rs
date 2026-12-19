@@ -86,7 +86,7 @@ const fn spin(id: u16, x: i32, y: i32) -> Control {
     c(id + SPIN, Kind::Spin, [x, y, 15, 25], "")
 }
 
-static CONTROLS: [Control; 92] = [
+static CONTROLS: [Control; 91] = [
     c(SET, Kind::DefaultButton, [463, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [463, 45, 80, 28], "취소"),
     c(SCOPE_LABEL, Kind::Label, [32, 570, 50, 24], "적용 범위"),

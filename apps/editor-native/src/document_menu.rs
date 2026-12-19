@@ -630,6 +630,18 @@ pub(crate) enum MenuCommand {
     NewWindow = 2510,
     /// 문서 정보 (Ctrl+Q,I · Ctrl+Q,D): 일반, 문서 요약 and 문서 통계.
     DocumentInfo = 2511,
+    /// 워터마크: 인쇄 on its 워터마크 tab.
+    PrintWatermark = 11500,
+    /// 그림으로 저장하기: pages as PNG, JPEG, BMP, GIF or TIFF files.
+    SavePagesAsPictures = 11501,
+    /// 저장 설정: 환경 설정's 파일 values on their own.
+    SaveSettings = 11502,
+    /// 문서 시작 도우미.
+    StartAssistant = 11503,
+    /// 도움말 (F1): Jueony's own help pages.
+    HelpPages = 11504,
+    /// Jueony 정보: version, build, engine and notices.
+    AboutJueony = 11505,
     /// 문서마당 (Ctrl+Alt+N): Jueony's templates and the active 업무's 기관 양식.
     DocumentMadang = 2512,
     /// 날짜/시간 문자열 (Ctrl+K,D): today in the last 날짜/시간 형식, with no dialog.
@@ -737,6 +749,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::NewWindow, w!("새 창에 새 문서\tAlt+N")),
         (MenuCommand::New, w!("새 문서\tCtrl+N")),
         (MenuCommand::DocumentMadang, w!("문서마당…\tCtrl+Alt+N")),
+        (MenuCommand::StartAssistant, w!("문서 시작 도우미…")),
         (MenuCommand::Open, w!("열기\tAlt+O")),
         (MenuCommand::NewTab, w!("새 문서 탭\tCtrl+Alt+T")),
         (MenuCommand::OpenInNewTab, w!("새 탭에서 열기")),
@@ -778,12 +791,15 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SectionOneColumn, w!("1단으로 되돌리기")),
         (MenuCommand::SectionColumnsDialog, w!("구역 단 설정...")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기")),
+        (MenuCommand::SavePagesAsPictures, w!("그림으로 저장하기…")),
+        (MenuCommand::SaveSettings, w!("저장 설정…")),
         (MenuCommand::FillBodyFormFields, w!("기관 양식 항목 채우기...")),
         (MenuCommand::ExportReviewBundle, w!("문서 검토 묶음 저장...")),
         (MenuCommand::OpenReviewBundle, w!("문서 검토 묶음 열기...")),
         (MenuCommand::OpenReviewBundleAttachment, w!("검토 묶음 붙임 열기...")),
         (MenuCommand::ArchiveReviewBundle, w!("문서 검토 묶음 보관...")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
+        (MenuCommand::PrintWatermark, w!("인쇄 워터마크…")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
         (MenuCommand::PrintFit, w!("인쇄 가능 영역에 맞춰 인쇄…")),
         (MenuCommand::PrintOrdered, w!("쪽 순서 지정 인쇄")),
@@ -1317,6 +1333,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelCitationRewrite, w!("OpenAI 인용으로 선택 본문 바꾸기…")),
     ]),
     (w!("도움말(&H)"), &[
+        (MenuCommand::HelpPages, w!("도움말…\tF1")),
+        (MenuCommand::AboutJueony, w!("Jueony 정보…")),
         (MenuCommand::ShowProductLicense, w!("Jueony 이용허락…")),
         (MenuCommand::ShowThirdPartyNotices, w!("제3자 소프트웨어 고지…")),
         (MenuCommand::ShowEngineNotices, w!("rhwp 엔진 라이선스와 고지…")),
@@ -1613,11 +1631,12 @@ mod tests {
         let (heading, items) = MENUS.last().unwrap();
         assert_eq!(unsafe { heading.to_string() }.unwrap(), "도움말(&H)");
         let expected = [
+            MenuCommand::HelpPages, MenuCommand::AboutJueony,
             MenuCommand::ShowProductLicense, MenuCommand::ShowThirdPartyNotices, MenuCommand::ShowEngineNotices,
             MenuCommand::ShowSvg2PdfNotices, MenuCommand::ShowRustCrateNotices, MenuCommand::ShowRustLibraryNotices,
         ];
         assert_eq!(items.iter().map(|(command, _)| *command).collect::<Vec<_>>(), expected);
-        assert_eq!(expected.len(), crate::license_notices::NoticeView::ALL.len());
+        assert_eq!(expected.len(), crate::license_notices::NoticeView::ALL.len() + 2);
         for command in expected {
             assert_eq!(MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command));
         }

@@ -91,19 +91,21 @@ impl Preview {
     /// 그림 정보's rows: every picture's name, format, pixel and shown size, and file size.
     pub(crate) fn picture_rows(&self) -> Vec<String> {
         self.editor.document_picture_files(self.version).unwrap_or_default().into_iter().map(|picture| {
-            let mut facts = vec![if picture.format.is_empty() { "형식 모름".to_owned() } else { picture.format }];
+            let mut kind = if picture.format.is_empty() { "형식 모름".to_owned() } else { picture.format };
             if picture.pixels.0 > 0 {
-                facts.push(format!("{}×{}픽셀", picture.pixels.0, picture.pixels.1));
+                kind.push_str(&format!(" {}×{}", picture.pixels.0, picture.pixels.1));
             }
+            let mut facts = vec![if picture.linked {
+                "연결됨".to_owned()
+            } else {
+                let size = crate::document_info::file_size(picture.bytes);
+                size.split(" (").next().unwrap_or_default().to_owned()
+            }];
             if picture.shown.0 > 0 {
                 let mm = |units: u32| f64::from(units) * 25.4 / 7200.0;
                 facts.push(format!("{:.1}×{:.1}mm", mm(picture.shown.0), mm(picture.shown.1)));
             }
-            facts.push(if picture.linked { "연결된 파일".to_owned() } else { crate::document_info::file_size(picture.bytes) });
-            if picture.uses != 1 {
-                facts.push(if picture.uses == 0 { "본문 밖에서 사용".to_owned() } else { format!("{}곳에서 사용", picture.uses) });
-            }
-            format!("{}\t{}", picture.name, facts.join(" · "))
+            format!("{}\t{kind}\t{}", picture.name, facts.join(" · "))
         }).collect()
     }
 

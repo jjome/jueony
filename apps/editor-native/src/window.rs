@@ -860,6 +860,8 @@ mod window_shift_space;
 
 #[path = "window_hangul_file.rs"]
 mod window_hangul_file;
+#[path = "window_output_commands.rs"]
+mod window_output_commands;
 
 #[path = "window_document_audit.rs"]
 mod window_document_audit;
@@ -870,7 +872,7 @@ mod window_document_open;
 fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
-        New | NewWindow | DocumentInfo | DocumentMadang | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy | ProtectOriginal
+        New | NewWindow | DocumentInfo | DocumentMadang | StartAssistant | PrintWatermark | SavePagesAsPictures | SaveSettings | HelpPages | AboutJueony | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy | ProtectOriginal
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
         | FillBodyFormFields | BusinessTemplates | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
@@ -945,7 +947,10 @@ impl Window {
 
     fn open_initial_document(&self, launch: LaunchArguments) {
         match launch {
-            LaunchArguments::Blank => self.state.restore_on_startup(self.hwnd),
+            LaunchArguments::Blank => {
+                self.state.restore_on_startup(self.hwnd);
+                self.state.offer_start_assistant(self.hwnd);
+            }
             LaunchArguments::NewWindow => self.state.start_new_window(self.hwnd),
             LaunchArguments::Open(path) => self.open_launch_document(path, None),
             LaunchArguments::OpenAt(path, place) => self.open_launch_document(path, Some(place)),

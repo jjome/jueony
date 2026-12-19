@@ -85,12 +85,28 @@ impl WindowState {
         };
         let listed: Vec<(String, String)> = templates.iter().map(madang_template_row).collect();
         let note = business.is_none().then(|| "업무를 고르면 그 업무의 기관 양식도 여기에 보입니다.".to_owned());
+        let recent = self.recent_documents_shown();
+        let (own, mine) = crate::madang_dialog::folder_templates();
+        let mut rows = madang_rows(workspace, &listed);
+        rows.extend(crate::madang_dialog::more_rows(&recent, &own, &mine));
         self.file_prompt.set(true);
-        let chosen = crate::madang_dialog::show(hwnd, madang_rows(workspace, &listed), note);
+        let chosen = crate::madang_dialog::show(hwnd, rows, note);
         self.file_prompt.set(false);
         match chosen {
             None => {}
             Some(MadangChoice::Manage) => self.run_file_command(hwnd, FileCommand::BusinessTemplates),
+            Some(MadangChoice::Folder) => {
+                self.file_prompt.set(true);
+                let picked = crate::folder_picker::pick_folder(hwnd);
+                self.file_prompt.set(false);
+                if let Ok(Some(folder)) = picked {
+                    crate::own_settings::save(&[(crate::madang_dialog::FOLDER_KEY, folder.to_string_lossy().into_owned())]);
+                }
+                self.open_document_madang(hwnd);
+            }
+            Some(MadangChoice::Open(MadangSource::Own(index))) => self.open_own_template(hwnd, index),
+            Some(MadangChoice::Open(MadangSource::Recent(index))) => self.open_template_file(hwnd, recent.get(index).cloned()),
+            Some(MadangChoice::Open(MadangSource::Folder(index))) => self.open_template_file(hwnd, mine.get(index).cloned()),
             Some(MadangChoice::Open(MadangSource::Blank)) => self.run_file_command(hwnd, FileCommand::NewTab),
             Some(MadangChoice::Open(MadangSource::PracticeLetter)) => {
                 let format = jueony_editor_native::DocumentFormat::Hwpx;
@@ -115,20 +131,25 @@ impl WindowState {
                     Ok(None) => return,
                     Err(error) => return show_file_error(hwnd, &error.to_string()),
                 };
-                let format = crate::file_dialog::document_format(&path);
-                match (std::fs::read(&path), format) {
-                    (Ok(bytes), Some(format)) => {
-                        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-                        self.open_template_copy(hwnd, &bytes, format, &name);
-                    }
-                    _ => show_file_error(hwnd, "서식 파일을 읽을 수 없습니다. HWP나 HWPX 파일을 고르세요."),
-                }
+                self.open_template_file(hwnd, Some(path));
             }
         }
     }
 
+    /// A document file used as a template.
+    fn open_template_file(&self, hwnd: HWND, path: Option<PathBuf>) {
+        let Some(path) = path else { return };
+        match (std::fs::read(&path), crate::file_dialog::document_format(&path)) {
+            (Ok(bytes), Some(format)) => {
+                let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                self.open_template_copy(hwnd, &bytes, format, &name);
+            }
+            _ => show_file_error(hwnd, "서식 파일을 읽을 수 없습니다. HWP나 HWPX 파일을 고르세요."),
+        }
+    }
+
     /// A template's content as a new untitled document in a tab of its own; the file is never written.
-    fn open_template_copy(&self, hwnd: HWND, bytes: &[u8], format: jueony_editor_native::DocumentFormat, name: &str) {
+    pub(super) fn open_template_copy(&self, hwnd: HWND, bytes: &[u8], format: jueony_editor_native::DocumentFormat, name: &str) {
         if self.tab_change_blocked(hwnd) {
             return;
         }

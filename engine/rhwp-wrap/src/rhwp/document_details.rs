@@ -246,7 +246,9 @@ impl EngineDocument {
         walk(document, &mut |paragraph| {
             let mut position = 0_u32;
             let mut run = 0;
-            for unit in paragraph.text.chars() {
+            for (index, unit) in paragraph.text.chars().enumerate() {
+                // Controls take places of their own between characters.
+                position = paragraph.char_offsets.get(index).copied().unwrap_or(position);
                 while paragraph.char_shapes.get(run + 1).is_some_and(|next| next.start_pos <= position) {
                     run += 1;
                 }

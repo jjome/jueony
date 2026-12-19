@@ -80,7 +80,7 @@ static LAYOUT: Layout = Layout {
     decor: &[Decor::Tabs { x: 26, y: 11, labels: &["일반", "문서 요약", "문서 통계", "글꼴 정보", "그림 정보", "사용자 지정"] }, Decor::Frame([15, 40, 499, 433])],
 };
 
-static CONTROLS: [Control; 61] = [
+static CONTROLS: [Control; 62] = [
     c(OK, Kind::DefaultButton, [526, 11, 80, 28], "확인(&D)"),
     c(CANCEL, Kind::Button, [526, 45, 80, 28], "취소"),
     general_label(0, GENERAL_LABELS[0]), general_value(0),

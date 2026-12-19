@@ -167,6 +167,7 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, false, true) if !system && key == VK_F6.0 => HangulAlias::Menu(MenuCommand::HancomDictionary),
         (false, false, false) if !system && key == VK_F12.0 => HangulAlias::Menu(MenuCommand::HancomDictionary),
         (true, false, false) if key == VK_F12.0 => HangulAlias::Menu(MenuCommand::Thesaurus),
+        (false, false, false) if !system && key == VK_F1.0 => HangulAlias::Menu(MenuCommand::HelpPages),
         (false, true, false) if system && key == VK_F1.0 => HangulAlias::Menu(MenuCommand::ShowKeyboardLayout),
         (false, true, false) if system && key == VK_F2.0 => HangulAlias::Menu(MenuCommand::ChangeKeyboardLayout),
         // 한글로 바꾸기 (Alt+F9) and 간체/번체 바꾸기 (Alt+Shift+F9), as in Hangul.

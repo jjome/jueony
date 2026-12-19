@@ -9,30 +9,6 @@ impl WindowState {
         )
     }
 
-    pub(super) fn export_pdf(&self, hwnd: HWND) {
-        // 한글 2024: printing (and its PDF) shows every 상호 참조 as its target is now.
-        self.refresh_cross_references(hwnd);
-        let scope = self.pdf_output_scope();
-        let path = match file_dialog::save_new_pdf(hwnd) {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        if self.pdf_output_scope() != scope {
-            return self.set_notice(hwnd, "PDF 저장 중 문서가 바뀌었습니다. 다시 시도하세요.");
-        }
-        let source_result = self.preview.borrow().hold_pdf_output_source();
-        let _source = match source_result {
-            Ok(source) => source,
-            Err(error) => return show_file_error(hwnd, file_error_message(error)),
-        };
-        let result = self.preview.borrow_mut().export_pdf(path);
-        match result {
-            Ok(()) => invalidate(hwnd),
-            Err(error) => show_file_error(hwnd, file_error_message(error)),
-        }
-    }
-
     pub(super) fn print_document(&self, hwnd: HWND, mode: NUpMode, choose_order: bool, scale: PrintScale) {
         if self.print_job.borrow().is_some() {
             return;

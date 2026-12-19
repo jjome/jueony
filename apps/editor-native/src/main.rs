@@ -187,6 +187,15 @@ mod print_dialog;
 mod print_preview;
 #[cfg(windows)]
 mod print_extras;
+mod form_dialog;
+mod pdf_save_dialog;
+mod page_picture_dialog;
+mod save_settings_dialog;
+mod start_dialog;
+mod own_templates;
+mod help_dialog;
+mod help_pages;
+mod about_dialog;
 mod print_watermark;
 mod own_settings;
 mod pdf_finish;

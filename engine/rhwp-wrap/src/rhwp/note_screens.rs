@@ -62,11 +62,6 @@ impl EngineDocument {
         }).collect()
     }
 
-    /// Whether `control` of the paragraph `holder` is a note.
-    pub(super) fn note_exists(&self, holder: &CommentParagraph, control: usize) -> bool {
-        locate(&self.core, holder).is_ok_and(|(_, paragraph)| note_in(paragraph, control).is_ok())
-    }
-
     /// Every note of the paragraph `holder`, as (the byte its mark stands at, its control).
     pub(super) fn notes_held(&self, holder: &CommentParagraph) -> Vec<(usize, usize)> {
         let Ok((_, paragraph)) = locate(&self.core, holder) else { return Vec::new() };

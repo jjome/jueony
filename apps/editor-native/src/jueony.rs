@@ -1754,6 +1754,31 @@ impl Jueony {
         self.host.set_document_summary(version, values)
     }
 
+    /// 문서 정보 › 글꼴 정보: every font the document names, the ones its text uses first.
+    pub fn document_fonts(&self, version: DocumentVersion) -> Result<Vec<crate::DocumentFont>, DocumentError> {
+        self.host.document_fonts(version)
+    }
+
+    /// 문서 정보 › 그림 정보: every picture file the document holds or links to.
+    pub fn document_picture_files(&self, version: DocumentVersion) -> Result<Vec<crate::DocumentPictureFile>, DocumentError> {
+        self.host.document_picture_files(version)
+    }
+
+    /// 문서 정보 › 사용자 지정: the document's own name and value pairs.
+    pub fn custom_properties(&self, version: DocumentVersion) -> Result<Vec<(String, String)>, DocumentError> {
+        self.host.custom_properties(version)
+    }
+
+    /// Replaces the 사용자 지정 pairs as one undo step; the version stays when they are the same.
+    pub fn set_custom_properties(&mut self, version: DocumentVersion, properties: &[(String, String)]) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_custom_properties(version, properties)
+    }
+
+    /// 한글 문서(*.hwp) 압축 저장 for the next HWP save; true when it changed. It records no edit.
+    pub fn set_hwp_compression(&mut self, version: DocumentVersion, compressed: bool) -> Result<bool, DocumentError> {
+        self.host.set_hwp_compression(version, compressed)
+    }
+
     /// 문서 요약 a document just made starts with (Hangul 2024 gives a new document 지은이 and the
     /// moment it was made). It records no edit: the version and history stay as they are.
     pub fn stamp_document_summary(&mut self, version: DocumentVersion, values: &[String; 6]) -> Result<(), DocumentError> {

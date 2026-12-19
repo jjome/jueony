@@ -121,6 +121,8 @@ mod text_to_table_tests;
 mod ole_object;
 mod ole_edit;
 pub use ole_object::BodyOleObject;
+mod document_details;
+pub use document_details::{DocumentFont, DocumentPictureFile};
 mod document_summary;
 pub use document_summary::DocumentSummary;
 pub use mail_merge::{MailMergeField, ADDRESS_BOOK_FIELDS as MAIL_MERGE_ADDRESS_FIELDS, address_book_command as mail_merge_address_command};

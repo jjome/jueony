@@ -1580,6 +1580,32 @@ impl Host {
         self.editing.set_document_summary(doc, version, values)
     }
 
+    pub(crate) fn document_fonts(&self, version: DocumentVersion) -> Result<Vec<crate::DocumentFont>, DocumentError> {
+        self.engine().document_fonts(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn document_picture_files(&self, version: DocumentVersion) -> Result<Vec<crate::DocumentPictureFile>, DocumentError> {
+        self.engine().document_picture_files(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn custom_properties(&self, version: DocumentVersion) -> Result<Vec<(String, String)>, DocumentError> {
+        self.engine().custom_properties(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn set_custom_properties(
+        &mut self, version: DocumentVersion, properties: &[(String, String)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_custom_properties(doc, version, properties)
+    }
+
+    /// 압축 저장 for the next save; not an edit.
+    pub(crate) fn set_hwp_compression(&mut self, version: DocumentVersion, compressed: bool) -> Result<bool, DocumentError> {
+        let document = self.documents.get_mut(&version.document).filter(|document| document.version() == version)
+            .ok_or(DocumentError::StaleVersion)?;
+        self.editing.set_hwp_compression(document, compressed)
+    }
+
     /// 문서 요약 a new document starts with; not an edit (see `EditingService::stamp_document_summary`).
     pub(crate) fn stamp_document_summary(&mut self, version: DocumentVersion, values: &[String; 6]) -> Result<(), DocumentError> {
         let document = self.documents.get_mut(&version.document).filter(|document| document.version() == version)

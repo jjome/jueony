@@ -4015,6 +4015,31 @@ impl DocumentEngine for RhwpWrap {
         document.set_document_summary(values).map(|applied| applied.changed).map_err(edit_error)
     }
 
+    fn document_fonts(&self, document: &Document) -> Result<Vec<crate::DocumentFont>, DocumentError> {
+        Ok(document.document_fonts().into_iter().map(|font| crate::DocumentFont {
+            name: font.name, substitute: font.substitute, used: font.used, embedded: font.embedded,
+        }).collect())
+    }
+
+    fn document_picture_files(&self, document: &Document) -> Result<Vec<crate::DocumentPictureFile>, DocumentError> {
+        Ok(document.document_picture_files().into_iter().map(|picture| crate::DocumentPictureFile {
+            name: picture.name, format: picture.format, bytes: picture.bytes, pixels: picture.pixels,
+            linked: picture.linked, uses: picture.uses, shown: picture.shown,
+        }).collect())
+    }
+
+    fn custom_properties(&self, document: &Document) -> Result<Vec<(String, String)>, DocumentError> {
+        Ok(document.custom_properties())
+    }
+
+    fn set_custom_properties(&self, document: &mut Document, properties: &[(String, String)]) -> Result<bool, DocumentError> {
+        document.set_custom_properties(properties).map(|applied| applied.changed).map_err(edit_error)
+    }
+
+    fn set_hwp_compression(&self, document: &mut Document, compressed: bool) -> Result<bool, DocumentError> {
+        Ok(document.set_hwp_compression(compressed))
+    }
+
     fn document_last_saved_by(&self, document: &Document) -> Result<String, DocumentError> {
         document.document_summary().map(|summary| summary.last_saved_by).ok_or(DocumentError::Unsupported)
     }

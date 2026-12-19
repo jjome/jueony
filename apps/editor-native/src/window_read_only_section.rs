@@ -44,6 +44,10 @@ impl WindowState {
                 self.release_read_only_section_selection(hwnd);
                 self.key(hwnd, input, flags);
             }
+        } else if key == VK_DELETE.0 || key == VK_BACK.0 || (control && [VK_C.0, VK_X.0].contains(&key))
+            || (section_view && control && [VK_V.0, VK_B.0, VK_I.0, VK_U.0].contains(&key))
+        {
+            self.key(hwnd, input, flags);
         } else if key == VK_LEFT.0 || key == VK_RIGHT.0 || key == VK_UP.0 || key == VK_DOWN.0
             || key == VK_PRIOR.0 || key == VK_NEXT.0
             || (control && (key == VK_TAB.0 || (section_view

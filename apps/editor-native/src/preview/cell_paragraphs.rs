@@ -25,7 +25,7 @@ fn same_cell(left: CellParagraph, right: CellParagraph) -> bool {
 }
 
 impl Preview {
-    fn cell_span_anchor(&self) -> Option<CellTextPosition> {
+    pub(super) fn cell_span_anchor(&self) -> Option<CellTextPosition> {
         let span = self.cell_span?;
         let focus = self.cell_focus?;
         (span.version == self.version && focus.caret == span.caret && focus.anchor.is_none()).then_some(span.anchor)

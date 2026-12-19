@@ -122,6 +122,7 @@ mod kogl_dialog;
 mod ruby_dialog;
 mod custom_skin;
 mod format_copy_dialog;
+mod paste_special_dialog;
 mod go_to_dialog;
 mod table_property_dialog;
 mod table_flip_dialog;

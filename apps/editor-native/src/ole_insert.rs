@@ -315,6 +315,104 @@ pub(crate) fn clipboard_picture() -> Option<Vec<u8>> {
     data_picture(&data)
 }
 
+/// The picture the clipboard offers as a metafile, as a PNG.
+pub(crate) fn clipboard_drawing() -> Option<Vec<u8>> {
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let data = unsafe { windows::Win32::System::Ole::OleGetClipboard() }.ok()?;
+    metafile_picture(&data_metafile(&data)?)
+}
+
+/// Whether the object on the clipboard is a piece of a Hangul document, told by its class.
+pub(crate) fn clipboard_is_hangul_object() -> bool {
+    use windows::Win32::System::Com::{CoTaskMemFree, ProgIDFromCLSID};
+    if !clipboard_has_object() {
+        return false;
+    }
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let Ok(data) = (unsafe { windows::Win32::System::Ole::OleGetClipboard() }) else { return false };
+    let Some(descriptor) = data_bytes(&data, w!("Object Descriptor")) else { return false };
+    // OBJECTDESCRIPTOR: its size, then the object's class.
+    let Some(class) = descriptor.get(4..20) else { return false };
+    let class = GUID {
+        data1: u32::from_le_bytes([class[0], class[1], class[2], class[3]]),
+        data2: u16::from_le_bytes([class[4], class[5]]),
+        data3: u16::from_le_bytes([class[6], class[7]]),
+        data4: [class[8], class[9], class[10], class[11], class[12], class[13], class[14], class[15]],
+    };
+    let Ok(name) = (unsafe { ProgIDFromCLSID(&class) }) else { return false };
+    let text = unsafe { name.to_string() }.unwrap_or_default();
+    unsafe { CoTaskMemFree(Some(name.0.cast())) };
+    text.to_ascii_lowercase().starts_with("hwp")
+}
+
+/// The HWP file in the storage of a Hangul object on the clipboard.
+pub(crate) fn hangul_object_document() -> Option<Vec<u8>> {
+    use windows::Win32::System::Com::TYMED_ISTORAGE;
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+    if !clipboard_is_hangul_object() {
+        return None;
+    }
+    let _serial = serial();
+    let data = unsafe { windows::Win32::System::Ole::OleGetClipboard() }.ok()?;
+    [w!("Embed Source"), w!("Embedded Object")].into_iter().find_map(|name| {
+        let format = FORMATETC {
+            cfFormat: unsafe { RegisterClipboardFormatW(name) } as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0 as u32,
+            lindex: -1, tymed: TYMED_ISTORAGE.0 as u32,
+        };
+        let mut medium = unsafe { data.GetData(&format) }.ok()?;
+        let copied = (medium.tymed == TYMED_ISTORAGE.0 as u32).then(|| {
+            let source: &Option<IStorage> = unsafe { &medium.u.pstg };
+            let (bytes, storage) = new_storage().ok()?;
+            unsafe { source.as_ref()?.CopyTo(None, None, &storage) }.ok()?;
+            unsafe { storage.Commit(windows::Win32::System::Com::STGC_DEFAULT.0 as u32) }.ok()?;
+            let header: Vec<u16> = "FileHeader\0".encode_utf16().collect();
+            has_stream(&storage, &header).then(|| storage_bytes(&bytes).ok())?
+        }).flatten();
+        unsafe { windows::Win32::System::Ole::ReleaseStgMedium(&mut medium) };
+        copied
+    })
+}
+
+/// The global memory `data` offers under a registered format name.
+fn data_bytes(data: &IDataObject, name: PCWSTR) -> Option<Vec<u8>> {
+    use windows::Win32::System::Com::TYMED_HGLOBAL;
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+    use windows::Win32::System::Memory::GlobalSize;
+    let format = FORMATETC {
+        cfFormat: unsafe { RegisterClipboardFormatW(name) } as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0 as u32,
+        lindex: -1, tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    let mut medium = unsafe { data.GetData(&format) }.ok()?;
+    let bytes = (medium.tymed == TYMED_HGLOBAL.0 as u32).then(|| unsafe { medium.u.hGlobal }).and_then(|memory| {
+        let address = unsafe { GlobalLock(memory) };
+        if address.is_null() {
+            return None;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(address.cast::<u8>(), GlobalSize(memory)) }.to_vec();
+        let _ = unsafe { GlobalUnlock(memory) };
+        Some(bytes)
+    });
+    unsafe { windows::Win32::System::Ole::ReleaseStgMedium(&mut medium) };
+    bytes
+}
+
+/// An EMF or WMF file drawn at its own size, as a PNG.
+pub(crate) fn any_metafile_picture(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.get(40..44) == Some(b" EMF") {
+        return metafile_picture(bytes);
+    }
+    // A placeable WMF starts with its key, then the frame and its units to an inch.
+    if let Some(head) = bytes.get(..22).filter(|head| head.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A])) {
+        let word = |at: usize| i32::from(i16::from_le_bytes([head[at], head[at + 1]]));
+        let inch = word(14).max(1);
+        let pixels = |units: i32| u32::try_from(units.abs() * 96 / inch).unwrap_or(1).max(1);
+        return jueony_editor_native::metafile_png(&bytes[22..], true, pixels(word(10) - word(6)), pixels(word(12) - word(8)));
+    }
+    matches!(bytes, [1 | 2, 0, 9, 0, ..]).then(|| jueony_editor_native::metafile_png(bytes, true, 400, 300)).flatten()
+}
+
 /// A new OLE object made from `data` (what a program put on the clipboard), in its own storage.
 fn object_from_data(data: &IDataObject) -> Result<(IOleObject, ILockBytes, IStorage), String> {
     let (bytes, storage) = new_storage().map_err(|error| error.message())?;

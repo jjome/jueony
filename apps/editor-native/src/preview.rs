@@ -185,6 +185,10 @@ use std::sync::Arc;
 pub(crate) mod body_font_menu;
 #[path = "preview/paste_choice.rs"]
 mod paste_choice;
+#[path = "preview/clip_piece.rs"]
+pub(crate) mod clip_piece;
+#[path = "preview/span_format.rs"]
+mod span_format;
 #[path = "preview/cell_block_span.rs"]
 mod cell_block_span;
 #[path = "preview/hangul_editing.rs"]
@@ -4748,14 +4752,16 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
         let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
         let page = if follow_caret || caret.paragraph != anchor.paragraph {
+            // A paragraph that only holds a table or picture may have no caret of its own.
             self.editor.caret_rect(self.version, caret).ok().map(|rect| rect.page_index)
+                .or_else(|| self.page().map(|page| page.index).filter(|_| caret.paragraph != anchor.paragraph))
         } else {
             None
         };
         let overlay = if caret.paragraph != anchor.paragraph {
             let span = selection.span(caret).ok()??;
             let page = page?;
-            if !follow_caret && page != self.editor.caret_rect(self.version, anchor).ok()?.page_index {
+            if !follow_caret && self.editor.caret_rect(self.version, anchor).is_ok_and(|rect| rect.page_index != page) {
                 return None;
             }
             let fragments = self.editor.body_span_fragments(self.version, page, span.start, span.end).ok()?;
@@ -5769,6 +5775,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub(crate) fn toggle_character_format(&mut self, command: CharacterCommand) {
+        if self.toggle_block_format(command) {
+            return;
+        }
         // With nothing selected Hangul switches the format for the text typed next at the caret.
         let empty = matches!(self.selected_bytes(), Ok(None)) || matches!(self.selected_bytes(), Ok(Some(ref bytes)) if bytes.is_empty());
         if empty && self.cell_focus.is_none() {
@@ -5820,6 +5829,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub(crate) fn align_body_paragraph(&mut self, alignment: ParagraphAlignment) {
         if self.cell_focus.is_some() {
             return self.show_notice("정렬할 일반 본문 문단에 캐럿을 놓으세요.");
+        }
+        if self.align_block(alignment) {
+            return;
         }
         match self.editor.set_paragraph_alignment(self.version, self.caret.paragraph, alignment) {
             Ok(version) if version != self.version => self.refresh_formatted_body(version),
@@ -6913,6 +6925,12 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             ClipboardCommand::Paste => self.paste(clipboard, &tab_unchanged),
         };
         if let Err(error) = result {
+            self.show_clipboard_error(error);
+        }
+    }
+
+    pub(crate) fn show_clipboard_error(&mut self, error: ClipboardError) {
+        {
             self.show_notice(match error {
                 ClipboardError::Busy => "다른 프로그램에서 클립보드를 사용 중입니다.",
                 ClipboardError::TransferFailed => "클립보드 내용을 전달하지 못했습니다.",
@@ -6937,6 +6955,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool, tab_unchanged: &impl Fn() -> bool)
         -> Result<(), ClipboardError>
     {
+        match self.copy_piece(clipboard, cut, tab_unchanged) {
+            Err(ClipboardError::UnsupportedFormat) => {}
+            done => return done,
+        }
         if let Some([MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second)]) = self.mixed_object_owners() {
             if cut {
                 return Err(ClipboardError::UnsupportedTarget);
@@ -7398,11 +7420,42 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok(())
     }
 
+    /// 붙이기 tries the clipboard's forms best first until one goes in.
     fn paste(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool) -> Result<(), ClipboardError> {
+        let mut failure = None;
+        for attempt in 0.. {
+            let Some(read) = clipboard.read_next_paste(attempt) else { break };
+            let version = self.version;
+            let Err(error) = read.and_then(|input| self.paste_input(input, tab_unchanged)) else { return Ok(()) };
+            if self.version != version || error == ClipboardError::Busy || !tab_unchanged() {
+                return Err(error);
+            }
+            failure.get_or_insert(error);
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn paste_input(&mut self, input: PasteInput, tab_unchanged: &impl Fn() -> bool) -> Result<(), ClipboardError> {
+        use jueony_editor_native::clip_model::ClipContent;
+        match &input {
+            PasteInput::Piece { document, cells } => return self.paste_content(ClipContent::Piece(document), *cells),
+            PasteInput::Document(document) => return self.paste_content(ClipContent::Document(document), false),
+            PasteInput::Markup(html) => return self.paste_content(ClipContent::Html(html), input.is_cells() && self.pastes_on_cells()),
+            PasteInput::Picture(picture) => return self.paste_picture_anywhere(picture),
+            PasteInput::Text(Some(text)) if !self.has_paste_target() || (self.cell_focus.is_some() && text.contains(['\r', '\n'])) => {
+                let text = text.clone();
+                return self.paste_text_anywhere(&text);
+            }
+            PasteInput::Png(png) if self.picture_insertion().is_err() || self.cell_focus.is_some() => return self.paste_picture_anywhere(png),
+            _ => {}
+        }
         if !self.has_paste_target() {
             return Err(ClipboardError::UnsupportedTarget);
         }
-        let input = match clipboard.read_paste()? {
+        let input = match input {
+            PasteInput::Piece { .. } | PasteInput::Document(_) | PasteInput::Markup(_) | PasteInput::Picture(_) => {
+                return Err(ClipboardError::UnsupportedFormat);
+            }
             PasteInput::Equation(script) => {
                 let (version, at) = self.equation_paste_insertion()?;
                 if !tab_unchanged() { return Err(ClipboardError::UnsupportedTarget); }
@@ -7471,6 +7524,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             let result = self.editor.paste_body(self.version, anchor, self.caret, &text);
             if result.is_ok() {
                 self.cancel_pending_input();
+            } else if self.paste_text_anywhere(&text).is_ok() {
+                return Ok(());
             }
             self.apply_edit(result);
         }
@@ -8498,6 +8553,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn committed_unit(&mut self, unit: u16) -> bool {
+        if unit == 8 && self.delete_chosen() {
+            return true;
+        }
         if self.has_ordered_object_selection() {
             return false;
         }
@@ -8628,6 +8686,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if let Some(done) = self.erase_in_nested_cell(true) {
             return done;
         }
+        if self.delete_chosen() {
+            return true;
+        }
         if self.delete_body_selection() || self.delete_cell_span() {
             return true;
         }
@@ -8713,6 +8774,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn delete(&mut self) {
+        if self.delete_chosen() {
+            return;
+        }
         if self.has_read_only_direct_objects() {
             return;
         }
@@ -8762,6 +8826,11 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     /// A character typed over a block that runs across paragraphs (Ctrl+A, Shift+↓) replaces the
     /// whole block in one edit, as in Hangul. Enter and read-only spans are left alone.
     fn type_over_body_span(&mut self, unit: u16) -> bool {
+        if self.has_read_only_body_span() && unit != 13 {
+            // A block over sections goes as a whole for the typed letter.
+            return self.decode_unit(unit).filter(|character| !character.is_control() || *character == '\t')
+                .is_some_and(|character| self.paste_text_anywhere(&character.to_string()).is_ok());
+        }
         if self.has_read_only_body_span() || unit == 13 || self.has_read_only_direct_objects() {
             return false;
         }
@@ -8774,6 +8843,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return false;
         }
         let result = self.editor.paste_body(self.version, anchor, self.caret, character.encode_utf8(&mut [0; 4]));
+        if result.is_err() && self.paste_text_anywhere(&character.to_string()).is_ok() {
+            return true;
+        }
         self.apply_edit(result);
         true
     }

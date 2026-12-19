@@ -408,6 +408,8 @@ enum StoryFormat {
     Bold,
 }
 
+#[path = "window_clip_piece.rs"]
+mod window_clip_piece;
 #[path = "window_edit_clipboard.rs"]
 mod window_edit_clipboard;
 

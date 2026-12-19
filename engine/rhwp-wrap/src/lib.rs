@@ -37,6 +37,7 @@ pub use rhwp::convert_characters;
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
+pub use rhwp::clip_piece::{ClipContent, ClipPiece, ClipPlace, ClipSource, ClipSpot, ClipTable, ShapeCopyParts, SpanFormat};
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 
 pub use rhwp::table_projection::{
@@ -5283,6 +5284,36 @@ impl Document {
     /// shapes; returns the position just after them. Nothing changes when the file cannot go in.
     pub fn insert_document(&mut self, at: TextPosition, bytes: &[u8]) -> Result<TextPosition, EditDocumentError> {
         self.inner.insert_document(at, bytes)
+    }
+
+    /// A copied piece of this document in every clipboard form; the document stays as it is.
+    pub fn clip_piece(&self, source: &ClipSource) -> Result<ClipPiece, EditDocumentError> {
+        self.inner.clip_piece(source)
+    }
+
+    /// Puts a copied piece, another document or HTML at `place`; returns the caret after it.
+    pub fn clip_paste(&mut self, content: ClipContent<'_>, place: &ClipPlace) -> Result<ClipSpot, EditDocumentError> {
+        self.inner.clip_paste(content, place)
+    }
+
+    /// Takes what `source` names out, with the objects and notes in it; returns the caret left.
+    pub fn clip_delete(&mut self, source: &ClipSource) -> Result<ClipSpot, EditDocumentError> {
+        self.inner.clip_delete(source)
+    }
+
+    /// Formats a body selection, whatever objects it holds, as one edit.
+    pub fn clip_format(&mut self, start: &ClipSpot, end: &ClipSpot, format: &SpanFormat) -> Result<(), EditDocumentError> {
+        self.inner.clip_format(start, end, format)
+    }
+
+    /// 모양 복사: a sample of the letter at `at`, with `cell` also of the cell around it.
+    pub fn clip_shape_sample(&self, at: &ClipSpot, cell: bool) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.clip_shape_sample(at, cell)
+    }
+
+    /// 모양 붙이기: puts the shapes of a sample on the text or cells of `target`.
+    pub fn clip_apply_shapes(&mut self, sample: &[u8], parts: ShapeCopyParts, target: &ClipSource) -> Result<bool, EditDocumentError> {
+        self.inner.clip_apply_shapes(sample, parts, target)
     }
 
     /// 표 뒤집기: mirrors or turns a simple body table as Hangul does; false when nothing moved.

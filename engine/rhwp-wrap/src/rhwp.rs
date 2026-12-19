@@ -90,6 +90,7 @@ mod table_caption_create;
 mod table_placement_edit;
 mod table_flip;
 mod document_insert;
+pub(super) mod clip_piece;
 mod table_border;
 pub use table_border::TableBorder;
 pub use cell_fill::TableGradient;

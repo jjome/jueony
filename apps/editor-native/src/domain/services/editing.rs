@@ -1054,6 +1054,21 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn clip_read(
+        &self, document: &EngineDocument<E>, read: crate::clip_model::ClipRead<'_>,
+    ) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        self.engine.clip_read(&document.document, read)
+    }
+
+    pub(crate) fn clip_edit(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: crate::clip_model::ClipEdit<'_>,
+    ) -> Result<(DocumentVersion, Option<crate::clip_model::ClipSpot>), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.clip_edit(document, edit))
+    }
+
     pub(crate) fn insert_ole_object(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool,
         link: bool,

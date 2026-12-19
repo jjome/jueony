@@ -121,9 +121,12 @@ impl Preview {
         if self.cell_focus.is_some() {
             return Err(DocumentError::Unsupported);
         }
-        // Without a selection the dialog still opens on the caret's shape, as in Hangul.
-        let bytes = self.selected_bytes()?.unwrap_or(self.caret.byte..self.caret.byte);
-        let range = TextRange { paragraph: self.caret.paragraph, bytes };
+        // Without a selection the dialog still opens on the caret's shape, as in Hangul. A block
+        // over paragraphs shows its first letter's.
+        let range = match self.block_first_letter() {
+            Some(at) => TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte + 1 },
+            None => TextRange { paragraph: self.caret.paragraph, bytes: self.selected_bytes()?.unwrap_or(self.caret.byte..self.caret.byte) },
+        };
         let at = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
         let format = self.editor.body_character_format_at(self.version, at)?;
         let color = self.editor.body_text_color_at(self.version, at)?;
@@ -158,6 +161,9 @@ impl Preview {
         if target.range.bytes.is_empty() {
             return self.show_notice("형광펜을 칠할 본문을 먼저 선택하세요.");
         }
+        if self.apply_block_character_shape(&target.shape, &CharacterShape { shade: Some(rgb), ..target.shape.clone() }) {
+            return;
+        }
         match self.editor.set_body_shade_color(self.version, target.range.clone(), rgb) {
             Ok(version) if version != self.version => self.refresh_formatted_body(version),
             Ok(_) => {}
@@ -171,6 +177,9 @@ impl Preview {
             return self.show_notice("문서가 바뀌어 글자 모양을 적용하지 않았습니다.");
         }
         let before = &target.shape;
+        if self.apply_block_character_shape(before, after) {
+            return;
+        }
         let range = target.range.clone();
         if range.bytes.is_empty() {
             // As in Hangul, a change with nothing selected applies to the text typed next here.

@@ -1094,6 +1094,17 @@ impl Host {
         self.editing.insert_document(document, version, at, bytes)
     }
 
+    pub(crate) fn clip_read(&self, version: DocumentVersion, read: crate::clip_model::ClipRead<'_>) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        self.editing.clip_read(self.current_document(version)?, read)
+    }
+
+    pub(crate) fn clip_edit(
+        &mut self, version: DocumentVersion, edit: crate::clip_model::ClipEdit<'_>,
+    ) -> Result<(DocumentVersion, Option<crate::clip_model::ClipSpot>), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.clip_edit(document, version, edit)
+    }
+
     pub(crate) fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool, link: bool) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_ole_object(document, version, at, storage, width, height, icon, link)

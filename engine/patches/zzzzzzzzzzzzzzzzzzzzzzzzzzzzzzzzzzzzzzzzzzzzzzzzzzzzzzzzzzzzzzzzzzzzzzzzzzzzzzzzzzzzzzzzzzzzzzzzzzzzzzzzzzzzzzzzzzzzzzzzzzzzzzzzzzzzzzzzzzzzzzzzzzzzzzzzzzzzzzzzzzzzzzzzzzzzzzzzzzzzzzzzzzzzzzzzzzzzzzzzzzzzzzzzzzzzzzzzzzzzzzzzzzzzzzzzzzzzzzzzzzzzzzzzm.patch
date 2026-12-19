@@ -3663,6 +3663,19 @@ index 13bc467f4..1f0eea123 100644
              PAGE_FOOTER_SLOT_PART => 8,
              _ => s.chars().map(hwpx_char_utf16_width).sum(),
          })
+diff --git a/src/renderer/selected_composition_observer127.rs b/src/renderer/selected_composition_observer127.rs
+index 58d2c5d23..4d97e1841 100644
+--- a/src/renderer/selected_composition_observer127.rs
++++ b/src/renderer/selected_composition_observer127.rs
+@@ -466,7 +466,7 @@ fn source_layout_supplement_scope161(paragraphs:&[Paragraph],h:&mut BoundedHash,
+    source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,native_origin_paint_input,completed_native_rows,
+    native_frame_observation:_,reset_flow_observation,range_tags:_,field_ranges:_,orphan_field_ends:_,field_end_full_ids:_,controls,
+    ctrl_data_records:_,char_count_msb:_,raw_header_extra:_,has_para_text:_,tab_extended:_,title_marks:_,markpen_marks:_,
+-   numbering_restart:_,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_}=p;
++   numbering_restart:_,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_,track:_}=p;
+   // native_frame_observation is an allocator OUTPUT, not a formatting input.
+   // It is changed by the very pass being observed. It confers no authority here.
+   write!(h,"origin-paint-input:{native_origin_paint_input:?};").ok()?;
 diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
 index 036e4163b..6a8c15880 100644
 --- a/src/serializer/body_text.rs

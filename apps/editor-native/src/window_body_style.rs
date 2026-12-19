@@ -1,6 +1,5 @@
 use std::{fmt::Write as _, fs::File, io::Read, path::{Path, PathBuf}};
 
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::{HWND, POINT, WindowState};
 use jueony_editor_native::{user_style_shortcuts::{AssignmentChange, ShortcutError, UserStyleShortcuts}, workspaces::WorkspaceStore};
@@ -161,9 +160,7 @@ pub(super) fn style_menu_position() -> Result<POINT, &'static str> {
     if let Some(position) = STYLE_TEST_ANCHOR.get() {
         return Ok(position);
     }
-    let mut point = POINT::default();
-    unsafe { GetCursorPos(&mut point) }.map_err(|_| "스타일 메뉴 위치를 확인할 수 없습니다.")?;
-    Ok(point)
+    Ok(super::window_chrome::list_point())
 }
 
 impl WindowState {

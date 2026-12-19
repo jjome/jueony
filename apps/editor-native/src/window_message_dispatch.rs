@@ -3,6 +3,9 @@ use super::*;
 impl Window {
     pub(super) fn dispatch_message(&self, message: &MSG) {
         self.state.watch_input(self.hwnd, message);
+        if self.state.route_ribbon_keys(self.hwnd, message) {
+            return;
+        }
         if self.state.route_customized_key(self.hwnd, message) || self.state.route_own_keyboard(self.hwnd, message) {
             return;
         }

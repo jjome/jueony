@@ -90,10 +90,7 @@ impl WindowState {
     }
 
     fn choose_highlight(&self, hwnd: HWND) {
-        let mut point = POINT::default();
-        if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) }.is_err() {
-            return;
-        }
+        let point = super::window_chrome::list_point();
         if let Some(rgb) = crate::color_palette::pick_colour(hwnd, point) {
             self.format_text_key(hwnd, |preview| preview.highlight_characters(rgb));
         }
@@ -218,6 +215,16 @@ impl WindowState {
         }
     }
 
+    /// A tile of the ribbon's style gallery: paragraph style `id` on the caret's or block's paragraphs.
+    pub(super) fn apply_gallery_style(&self, hwnd: HWND, id: u8) {
+        self.format_text_key(hwnd, |preview| {
+            if preview.apply_style_id(id).is_err() {
+                preview.show_notice("현재 선택 문단에 스타일을 적용할 수 없습니다.");
+            }
+        });
+        self.refresh_file_view(hwnd);
+    }
+
     /// Puts built-in style set `index` (of [`crate::style_madang_dialog::set_names`]) on the document.
     pub(super) fn apply_style_madang(&self, hwnd: HWND, index: usize) {
         let Some(entries) = crate::style_madang_dialog::set_entries(index) else { return };
@@ -232,8 +239,7 @@ impl WindowState {
     /// 표 만들기's grid under `anchor` (screen pixels; the pointer without one).
     pub(super) fn open_table_grid(&self, hwnd: HWND, anchor: Option<POINT>) {
         use crate::table_grid_popup::{GridPick, pick_size};
-        let mut point = POINT::default();
-        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) };
+        let point = super::window_chrome::list_point();
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }

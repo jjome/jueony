@@ -57,6 +57,8 @@ mod selected_object;
 pub(crate) mod object_looks;
 #[path = "preview/pictures.rs"]
 mod pictures;
+#[path = "preview/chart_art.rs"]
+pub(crate) mod chart_art;
 pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{ReferenceLead, SearchHit};
 #[path = "preview/track_changes.rs"]

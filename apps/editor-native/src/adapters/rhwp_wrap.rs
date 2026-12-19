@@ -17,6 +17,7 @@ use rhwp_wrap::{
 };
 use std::ops::Range;
 pub use rhwp_wrap::{InkCommand, InkPaint, InkSegment, InkStroke};
+pub use rhwp_wrap::{DrawnContent, TextArtLook, chart_spec};
 
 #[path = "page_drawings.rs"]
 mod page_drawings;
@@ -4846,6 +4847,25 @@ impl DocumentEngine for RhwpWrap {
 
     fn equation_script(&self, document: &Document, path: &crate::ObjectPath) -> Option<String> {
         document.equation_script(&page_drawings::engine_path(path)).map(str::to_owned)
+    }
+
+    fn insert_drawn_content(
+        &self, document: &mut Document, place: &crate::CommentParagraph, byte: usize, content: &DrawnContent, width: u32, height: u32,
+    ) -> Result<usize, DocumentError> {
+        let size = (rhwp_wrap::PageLength(width), rhwp_wrap::PageLength(height));
+        document.insert_drawn_content(&engine_comment_paragraph(place), byte, content, size.0, size.1).map_err(edit_error)
+    }
+
+    fn drawn_content(&self, document: &Document, path: &crate::ObjectPath) -> Option<DrawnContent> {
+        document.drawn_content(&page_drawings::engine_path(path))
+    }
+
+    fn set_drawn_content(&self, document: &mut Document, path: &crate::ObjectPath, content: &DrawnContent) -> Result<bool, DocumentError> {
+        document.set_drawn_content(&page_drawings::engine_path(path), content).map_err(edit_error)
+    }
+
+    fn cells_text(&self, document: &Document, at: &crate::cell_looks::CellsRange) -> Result<Vec<Vec<String>>, DocumentError> {
+        cell_looks::cells_text(document, at)
     }
 
     fn equations_at(&self, document: &Document, place: &crate::CommentParagraph, byte: usize) -> Vec<crate::ObjectPath> {

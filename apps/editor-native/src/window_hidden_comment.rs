@@ -124,7 +124,8 @@ pub(super) fn leaves_screen(command: &FileCommand) -> bool {
         | FileCommand::ArchiveReviewBundle | FileCommand::ExportPdf | FileCommand::Print(_) | FileCommand::PrintFit
         | FileCommand::PrintOrdered(_) | FileCommand::PrintPreview | FileCommand::Recover | FileCommand::Close
         | FileCommand::ImportDocxCopy | FileCommand::ImportPdfCopy | FileCommand::ImportPdfOcrCopy
-        | FileCommand::BusinessTemplates)
+        | FileCommand::BusinessTemplates | FileCommand::SectionMasterLine | FileCommand::SectionMasterPosition
+        | FileCommand::HeaderFooterDialog | FileCommand::EditStory(_) | FileCommand::CreateStory(_) | FileCommand::DeleteStory(_))
 }
 
 impl WindowState {

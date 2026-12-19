@@ -346,6 +346,9 @@ impl WindowState {
         if let Some((available, _)) = self.story_command_state(command) {
             return available;
         }
+        if command == MenuCommand::TranslateCancel {
+            return self.translation_running();
+        }
         if let Some(available) = self.object_tool_available(command).or_else(|| self.drawn_content_available(command)) {
             return available;
         }
@@ -1358,7 +1361,7 @@ impl WindowState {
         const TOOLS: &[FileEntry] = &[
             Item("맞춤법(&S)...", M::SpellingCheck), Item("한컴 사전(&H)...", M::HancomDictionary), Item("한자 사전(&J)...", M::HanjaDictionary), Item("유의어/반의어 사전(&T)...", M::Thesaurus),
             Item("낱말 사전(&W)...", M::WordDictionary),
-            Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
+            Sub("번역(&B)", &[M::TranslateText, M::TranslateParagraph, M::TranslateDocument, M::TranslateCancel, M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
             Item("업무 관리(&D)...", M::Workspaces), Sub("메일 머지(&M)", &[M::InsertMailMergeField, M::MakeMailMerge, M::FillBodyFormFields]),
             Sub("스크립트 매크로(&R)", &[M::DefineKeyMacro, M::RunKeyMacro, M::PauseKeyMacro, M::StopKeyMacro, M::DocumentMacros, M::MacroSecurityLevel, M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
             Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::RefreshAllContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography, M::CitationRefresh]),

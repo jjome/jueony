@@ -10,6 +10,18 @@ pub fn document_copy(bytes: &[u8], part: &crate::CopyPart, format: DocumentForma
     crate::contracts::DocumentEngine::document_copy(&RhwpWrap, bytes, part, format)
 }
 
+/// 번역: the text of every paragraph of the document in `bytes`, in the parts it goes back in between
+/// its objects, fields and 글자 모양.
+pub fn translation_texts(bytes: &[u8]) -> Option<Vec<Vec<String>>> {
+    rhwp_wrap::translation_texts(bytes)
+}
+
+/// The document in `bytes` as HWPX with `texts` in place of what [`translation_texts`] gave; with
+/// `on_new_line` a clipboard piece starts with a paragraph of its own.
+pub fn translated_document(bytes: &[u8], texts: &[Option<Vec<String>>], on_new_line: bool) -> Option<Vec<u8>> {
+    rhwp_wrap::translated_document(bytes, texts, on_new_line)
+}
+
 /// Whether opening a document reads the outside files its linked pictures name.
 pub fn read_linked_pictures_on_open(free: bool, forget: bool) {
     rhwp_wrap::read_linked_pictures_on_open(free, forget);

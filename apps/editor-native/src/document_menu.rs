@@ -586,6 +586,12 @@ pub(crate) enum MenuCommand {
     TranslateKorean = 2405,
     TranslateJapanese = 2406,
     TranslateChinese = 2407,
+    /// 번역...: the range, the languages and where the result goes; the two after it start with
+    /// 문단 and 문서 전체. 번역 취소 stops the one under way.
+    TranslateText = 12400,
+    TranslateParagraph = 12401,
+    TranslateDocument = 12402,
+    TranslateCancel = 12403,
     /// Hangul's 맞춤법 through the AI model.
     SpellingCheck = 2408,
     /// Hangul's 차트: a new chart from the 차트 dialog.
@@ -1683,6 +1689,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TranslateKorean, w!("한국어로 번역")),
         (MenuCommand::TranslateJapanese, w!("일본어로 번역")),
         (MenuCommand::TranslateChinese, w!("중국어로 번역")),
+        (MenuCommand::TranslateText, w!("번역(&T)...")),
+        (MenuCommand::TranslateParagraph, w!("문단 번역(&P)...")),
+        (MenuCommand::TranslateDocument, w!("문서 전체 번역(&D)...")),
+        (MenuCommand::TranslateCancel, w!("번역 취소(&C)")),
         (MenuCommand::SpellingCheck, w!("맞춤법 검사")),
         (MenuCommand::InsertChart, w!("차트 만들기(&C)...")),
         (MenuCommand::InsertChartFromTable, w!("표 내용으로 차트 만들기(&T)...")),

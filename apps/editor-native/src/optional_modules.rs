@@ -27,7 +27,7 @@ static MODULES: [Module; 11] = [
     module("work", "업무 관리", "업무 폴더와 문서 나무, 업무 서식, 검토 묶음입니다.",
         &["Workspaces", "WorkspaceNavigationPane", "BusinessTemplates", "ExportReviewBundle", "OpenReviewBundle", "ArchiveReviewBundle"]),
     module("spelling", "맞춤법 검사", "선택한 글의 맞춤법을 검사합니다.", &["SpellingCheck"]),
-    module("translate", "번역", "선택한 글을 다른 나라 말로 옮깁니다.", &["Translate"]),
+    module("translate", "번역", "고른 글, 문단이나 문서 전체를 다른 나라 말로 옮깁니다.", &["Translate"]),
     module("dictionary", "사전", "한자 사전, 낱말 사전, 한컴 사전과 유의어/반의어 사전 창입니다.",
         &["HanjaDictionary", "HancomDictionary", "Thesaurus", "WordDictionary", "PaneDictionary"]),
     module("mail-merge", "메일 머지", "자료 파일로 여러 사람의 문서를 만듭니다.", &["InsertMailMergeField", "MakeMailMerge"]),

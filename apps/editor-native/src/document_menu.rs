@@ -604,6 +604,66 @@ pub(crate) enum MenuCommand {
     GoTo = 2492,
     /// 표/셀 속성: the table's margins, caption, fill, page breaks and padding.
     TableProperties = 2493,
+    /// 셀 테두리: the line last chosen on the cells' edges ([`crate::cell_menu`]).
+    CellBorderAll = 10500,
+    CellBorderOutside = 10501,
+    CellBorderInside = 10502,
+    CellBorderInsideHorizontal = 10503,
+    CellBorderInsideVertical = 10504,
+    CellBorderTop = 10505,
+    CellBorderBottom = 10506,
+    CellBorderLeft = 10507,
+    CellBorderRight = 10508,
+    CellDiagonalDown = 10509,
+    CellDiagonalUp = 10510,
+    CellBorderNone = 10511,
+    CellLineKind = 10512,
+    CellLineWidth = 10513,
+    CellLineColour = 10514,
+    /// 셀 테두리/배경: 각 셀마다 적용 (L), 하나의 셀처럼 적용 (B) and its 배경 tab (C).
+    CellLookEach = 10515,
+    CellLookAsOne = 10516,
+    CellFillDialog = 10517,
+    CellFillColour = 10518,
+    CellFillNone = 10519,
+    CellShadeMore = 10520,
+    CellShadeLess = 10521,
+    /// 셀 정렬.
+    CellAlignTopLeft = 10522,
+    CellAlignTopCentre = 10523,
+    CellAlignTopRight = 10524,
+    CellAlignMiddleLeft = 10525,
+    CellAlignMiddleCentre = 10526,
+    CellAlignMiddleRight = 10527,
+    CellAlignBottomLeft = 10528,
+    CellAlignBottomCentre = 10529,
+    CellAlignBottomRight = 10530,
+    CellVerticalTop = 10531,
+    CellVerticalMiddle = 10532,
+    CellVerticalBottom = 10533,
+    /// 셀 안 여백 and 표 바깥 여백 presets and dialogs.
+    CellMarginNone = 10534,
+    CellMarginNarrow = 10535,
+    CellMarginNormal = 10536,
+    CellMarginWide = 10537,
+    CellMarginDialog = 10538,
+    TableInnerMarginDialog = 10539,
+    TableMarginNone = 10540,
+    TableMarginNarrow = 10541,
+    TableMarginNormal = 10542,
+    TableMarginWide = 10543,
+    TableMarginDialog = 10544,
+    /// 캡션 넣기 at its eight places, 캡션 없음 and 캡션 번호 넣기.
+    CaptionTop = 10545,
+    CaptionBottom = 10546,
+    CaptionLeftTop = 10547,
+    CaptionLeftMiddle = 10548,
+    CaptionLeftBottom = 10549,
+    CaptionRightTop = 10550,
+    CaptionRightMiddle = 10551,
+    CaptionRightBottom = 10552,
+    CaptionNone = 10553,
+    CaptionNumber = 10554,
     /// 표 뒤집기: mirror or turn the table.
     TableFlip = 2494,
     /// 문서 끼워 넣기 (Ctrl+O): another HWP or HWPX file's body goes in at the caret.
@@ -1402,7 +1462,7 @@ impl MenuCommand {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;
         }
-        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).find_map(|(command, _)| {
+        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items()).find_map(|(command, _)| {
             (*command as usize == wparam.0).then_some(*command)
         })
     }
@@ -1410,7 +1470,7 @@ impl MenuCommand {
 
 /// The command title shown in the classic menu table, with any shortcut after the tab removed.
 pub(crate) fn command_title(command: MenuCommand) -> Option<String> {
-    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS)
+    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items())
         .find(|(candidate, _)| *candidate == command)
         .and_then(|(_, title)| unsafe { title.to_string() }.ok())
         .map(|title| title.split('\t').next().unwrap_or_default().to_owned())
@@ -1418,7 +1478,7 @@ pub(crate) fn command_title(command: MenuCommand) -> Option<String> {
 
 /// The shortcut text after the tab of a classic menu title, if any.
 pub(crate) fn command_shortcut(command: MenuCommand) -> Option<String> {
-    MENUS.iter().flat_map(|(_, items)| items.iter())
+    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(crate::cell_menu::items())
         .find(|(candidate, _)| *candidate == command)
         .and_then(|(_, title)| unsafe { title.to_string() }.ok())
         .and_then(|title| title.split_once('\t').map(|(_, keys)| keys.to_owned()))
@@ -1549,11 +1609,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::DeleteTableColumn.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(false)));
     MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
     MenuCommand::EditMergedPrimaryFieldText.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
-    let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
-    MenuCommand::TableCellPadding.set_available(menu, padding_available);
-    MenuCommand::TableOuterMargin.set_available(menu, preview.is_some_and(|preview| preview.table_outer_margin_target().is_some()));
-    MenuCommand::TableGallery.set_available(menu, preview.is_some_and(|preview| preview.single_table_cell_target().is_some()));
-    MenuCommand::TableDefaultPadding.set_available(menu, preview.is_some_and(|preview| preview.table_default_padding_target().is_some()));
+    crate::cell_menu::refresh(menu, preview, true);
 }
 
 struct OwnedMenu(HMENU);
@@ -1594,6 +1650,14 @@ fn create_menu_bar() -> Result<(OwnedMenu, HMENU)> {
             }
             unsafe { AppendMenuW(popup.0, MF_POPUP | MF_GRAYED, fonts.0.0 as usize, w!("글꼴 선택"))? };
             std::mem::forget(fonts);
+            for (title, items) in crate::cell_menu::SUBMENUS {
+                let part = OwnedMenu(unsafe { CreatePopupMenu()? });
+                for (command, title) in *items {
+                    unsafe { AppendMenuW(part.0, MF_STRING, *command as usize, *title)? };
+                }
+                unsafe { AppendMenuW(popup.0, MF_POPUP, part.0.0 as usize, *title)? };
+                std::mem::forget(part);
+            }
         }
         unsafe { AppendMenuW(menu.0, MF_POPUP, popup.0.0 as usize, *heading)? };
         std::mem::forget(popup);

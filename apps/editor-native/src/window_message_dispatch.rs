@@ -53,6 +53,7 @@ impl Window {
         if self.state.route_text_box_enter(self.hwnd, message)
             || self.state.route_cell_block_edit_key(self.hwnd, message)
             || self.state.route_table_equal_size_shortcut(self.hwnd, message)
+            || self.state.route_cell_look_key(self.hwnd, message)
             || self.state.route_clipboard_alias_shortcut(self.hwnd, message)
             || self.state.route_tsf_key(message) || self.state.route_object_properties_key(self.hwnd, message)
         {

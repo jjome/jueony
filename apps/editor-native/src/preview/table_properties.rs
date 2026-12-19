@@ -134,7 +134,7 @@ impl Preview {
     }
 
     /// Chooses `table` with 개체 선택 again after an edit, as Hangul keeps it chosen.
-    fn choose_table_again(&mut self, table: TableAddress) {
+    pub(super) fn choose_table_again(&mut self, table: TableAddress) {
         let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
         let Some(page) = self.page() else { return };
         let index = page.index;
@@ -254,7 +254,8 @@ impl Preview {
                 version = self.editor.set_table_border(version, table, border)?;
             }
             if after.caption && !before.caption {
-                version = self.editor.create_table_caption(version, table, "")?;
+                version = self.editor.edit_caption(version, BodyObjectAddress { anchor: table.anchor, control: table.control },
+                    &jueony_editor_native::cell_looks::CaptionEdit::Place(1))?;
             }
             if let (Some(will), Some(was)) = (after.protection, before.protection) {
                 if will != (was.0 && will.0, was.1 && will.1) {
@@ -263,7 +264,9 @@ impl Preview {
             }
             Ok::<(), DocumentError>(())
         })();
-        if version != self.version {
+        if version != self.version && matches!(self.cell_view_location(), Some((_, CellViewLocation::Block { .. }))) {
+            self.show_cells_again(version, table);
+        } else if version != self.version {
             // As in Hangul, the table stays chosen, or the caret stays in its cell.
             let chosen = self.boxed_table().is_some();
             let cell = self.cell_focus.map(|focus| focus.caret);

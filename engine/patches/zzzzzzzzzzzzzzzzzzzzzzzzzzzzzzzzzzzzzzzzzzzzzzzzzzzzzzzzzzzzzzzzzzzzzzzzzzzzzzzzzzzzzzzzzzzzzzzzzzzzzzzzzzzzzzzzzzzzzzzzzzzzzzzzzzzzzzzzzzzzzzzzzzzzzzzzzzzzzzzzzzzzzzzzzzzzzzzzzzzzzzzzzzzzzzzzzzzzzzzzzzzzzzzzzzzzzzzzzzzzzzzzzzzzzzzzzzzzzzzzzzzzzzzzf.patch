@@ -1,0 +1,177 @@
+diff --git a/src/document_core/commands/cell_looks.rs b/src/document_core/commands/cell_looks.rs
+new file mode 100644
+index 0000000..e710a5b
+--- /dev/null
++++ b/src/document_core/commands/cell_looks.rs
+@@ -0,0 +1,42 @@
++//! [Jueony] 셀 속성(테두리·배경·여백·정렬)을 모델에서 바꾼 뒤 파생 상태를 다시 맞춘다.
++//! 셀 경로로 닿으므로 최상위 표와 중첩 표가 같은 길을 쓴다.
++
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++
++impl DocumentCore {
++    /// `path` 의 마지막 항목이 가리키는 표에서 `reflow` 셀들의 줄을 다시 나누고, 스타일과
++    /// 바깥 표의 측정값, 쪽 배치를 새로 만든다.
++    pub fn refresh_cells_native(
++        &mut self,
++        section: usize,
++        paragraph: usize,
++        path: &[(usize, usize, usize)],
++        reflow: &[usize],
++    ) -> Result<(), HwpError> {
++        let (Some(&(root, _, _)), Some(&(control, _, _))) = (path.first(), path.last()) else {
++            return Err(HwpError::RenderError("경로가 비어있습니다".to_string()));
++        };
++        self.rebuild_resolved_styles();
++        let depth = path.len() - 1;
++        let mut leaf = path.to_vec();
++        for &cell in reflow {
++            let count = self
++                .resolve_table_mut_by_cell_path(section, paragraph, path)?
++                .cells
++                .get(cell)
++                .map_or(0, |cell| cell.paragraphs.len());
++            for inner in 0..count {
++                leaf[depth] = (control, cell, inner);
++                self.reflow_cell_paragraph_by_path(section, paragraph, &leaf, inner);
++            }
++            if count > 0 {
++                leaf[depth] = (control, cell, 0);
++                self.recalculate_cell_paragraph_vpos_by_path(section, paragraph, &leaf, 0, None);
++            }
++        }
++        self.mark_cell_control_dirty(section, paragraph, root);
++        self.document.sections[section].raw_stream = None;
++        self.remeasure_resized_table_native(section, paragraph, root)
++    }
++}
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index 30a2d82..72220e9 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -1,5 +1,6 @@
+ // [#6840] 발췌 산출물에서 참조 없는 BinData 를 버린다 — 쪽을 잘라도 파일이 줄지 않던 문제.
+ pub(crate) mod bin_data_prune;
++mod cell_looks;
+ mod clipboard;
+ pub use clipboard::{ClipCell, ClipPieceData, ClipPoint, ClipShapeParts};
+ mod clone_identity;
+diff --git a/src/model/style.rs b/src/model/style.rs
+index e41d990..6b87d5f 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -734,6 +734,10 @@ pub struct Style {
+     pub lock_form: bool,
+ }
+ 
++/// [Jueony] `BorderFill::attr` 안의 "자동으로 나뉜 표의 경계선 설정"(HWPX `breakCellSeparateLine`)
++/// 표시. 표의 테두리/배경에 서면 나뉜 자리의 가로선을 대각선 자리의 선으로 긋는다.
++pub const BREAK_LINE_FLAG: u16 = 1 << 15;
++
+ /// 테두리/배경 (HWPTAG_BORDER_FILL)
+ #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+ pub struct BorderFill {
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+index 1501797..2c329b8 100644
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -1673,6 +1673,11 @@ fn parse_border_fill(
+                 }
+             }
+             // Preserve shadow before page-style validation or any subsequent export.
++            // [Jueony] 자동으로 나뉜 표의 경계선 설정.
++            b"breakCellSeparateLine" => {
++                if parse_bool(&attr) { bf.attr |= crate::model::style::BREAK_LINE_FLAG; }
++                else { bf.attr &= !crate::model::style::BREAK_LINE_FLAG; }
++            }
+             b"shadow" => {
+                 if parse_bool(&attr) { bf.attr |= 1 << 1; }
+                 else { bf.attr &= !(1 << 1); }
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+index f76309d..f2d318d 100644
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -1276,7 +1276,7 @@ pub(crate) fn populate_link_image_paths(doc: &mut Document) {
+ 
+ /// 문서 내 모든 AutoNumber 컨트롤에 번호를 할당한다.
+ /// NewNumber 컨트롤을 만나면 해당 종류의 카운터를 리셋한다.
+-pub(crate) fn assign_auto_numbers(doc: &mut Document) {
++pub fn assign_auto_numbers(doc: &mut Document) {
+     use crate::model::control::AutoNumberType;
+ 
+     // 번호 종류별 카운터 — DocProperties 시작번호로 초기화
+diff --git a/src/renderer/layout/border_rendering.rs b/src/renderer/layout/border_rendering.rs
+index 182e64b..161f1c9 100644
+--- a/src/renderer/layout/border_rendering.rs
++++ b/src/renderer/layout/border_rendering.rs
+@@ -1106,7 +1106,7 @@ fn create_editor_only_line(
+         .collect()
+ }
+ 
+-fn border_line_type_from_code(code: u8) -> BorderLineType {
++pub(super) fn border_line_type_from_code(code: u8) -> BorderLineType {
+     match code {
+         0 => BorderLineType::None,
+         1 => BorderLineType::Solid,
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+index 8b60433..f31d829 100644
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -5722,6 +5722,29 @@ impl LayoutEngine {
+             }
+         }
+ 
++        // [Jueony] 자동으로 나뉜 표의 경계선 설정: 앞 조각의 밑선과 이어진 조각의 윗선을
++        // 표 테두리/배경에 둔 선으로 긋는다.
++        if let Some(style) = table.border_fill_id.checked_sub(1)
++            .and_then(|id| styles.border_styles.get(usize::from(id)))
++            .filter(|style| style.diagonal_attr & crate::model::style::BREAK_LINE_FLAG != 0)
++        {
++            let line = Some(BorderLine {
++                line_type: super::border_rendering::border_line_type_from_code(style.diagonal.diagonal_type),
++                width: style.diagonal.width,
++                color: style.diagonal.color,
++            });
++            if !is_last_part {
++                if let Some(edge) = h_edges.last_mut() {
++                    edge.fill(line);
++                }
++            }
++            if is_continuation {
++                if let Some(edge) = h_edges.first_mut() {
++                    edge.fill(line);
++                }
++            }
++        }
++
+         // A recovered terminal Square-flow line also owns the final frame edge.
+         // Keep the paginator's consumed height separate from this paint-only expansion.
+         if self.profile.get().hwp5_stored_pagination_layout()
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+index 3361e3d..bdebfcc 100644
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -552,7 +552,8 @@ fn image_fill_mode_to_u8(mode: ImageFillMode) -> u8 {
+ 
+ pub fn serialize_border_fill(bf: &BorderFill) -> Vec<u8> {
+     let mut w = ByteWriter::new();
+-    let mut attr = bf.attr;
++    // [Jueony] HWP 쪽 자리가 확인되지 않은 나뉜 표 경계선 표시는 HWPX에만 쓴다.
++    let mut attr = bf.attr & !crate::model::style::BREAK_LINE_FLAG;
+     let center_line = if bf.center_line != CenterLine::None {
+         bf.center_line
+     } else {
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+index 15fbc03..29e8ba3 100644
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -379,7 +379,7 @@ fn write_border_fill<W: Write>(
+             ("threeD", three_d),
+             ("shadow", shadow),
+             ("centerLine", center_line_type(bf)),
+-            ("breakCellSeparateLine", "0"),
++            ("breakCellSeparateLine", bool01(attr & crate::model::style::BREAK_LINE_FLAG != 0)),
+         ],
+     )?;
+ 

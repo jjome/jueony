@@ -9,7 +9,7 @@ use super::{EngineDocument, body_table};
 use crate::{DocumentFormat, EditDocumentError, TableAddress};
 
 /// Hangul's 종류 list for a border line, in its order.
-const KINDS: [BorderLineType; 18] = [
+pub(super) const KINDS: [BorderLineType; 18] = [
     BorderLineType::None, BorderLineType::Solid, BorderLineType::Dash, BorderLineType::Dot, BorderLineType::DashDot,
     BorderLineType::DashDotDot, BorderLineType::LongDash, BorderLineType::Circle, BorderLineType::Double,
     BorderLineType::ThinThickDouble, BorderLineType::ThickThinDouble, BorderLineType::ThinThickThinTriple,

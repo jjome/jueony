@@ -1207,29 +1207,6 @@ impl Preview {
         Some((target, size))
     }
 
-    pub(crate) fn table_outer_margin_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
-        let target = self.single_table_cell_target()?;
-        let margin = self.editor.table_outer_margin(self.version, target.cell.table).ok()?;
-        Some((target, margin))
-    }
-
-    pub(crate) fn apply_table_outer_margin(
-        &mut self, target: TableCellTarget, margin: [i16; 4],
-    ) -> Result<bool, DocumentError> {
-        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_outer_margin(version, cell.table, margin))
-    }
-
-    /// 표마당: gives the whole table of `target` a look.
-    pub(crate) fn apply_table_look(&mut self, target: TableCellTarget, look: [Option<[u8; 3]>; 4]) -> Result<bool, DocumentError> {
-        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_look(version, cell.table, look))
-    }
-
-    pub(crate) fn table_default_padding_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
-        let target = self.single_table_cell_target()?;
-        let padding = self.editor.table_default_padding(self.version, target.cell.table).ok()?;
-        Some((target, padding))
-    }
-
     pub(crate) fn table_cell_padding_target(&self) -> Option<(TableCellTarget, jueony_editor_native::CellPadding)> {
         let target = self.single_table_cell_target()?;
         let padding = self.editor.table_cell_padding(self.version, target.cell).ok()?;
@@ -1240,18 +1217,6 @@ impl Preview {
         &mut self, target: TableCellTarget, size: (PageLength, PageLength),
     ) -> Result<bool, DocumentError> {
         self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_size(version, cell, size))
-    }
-
-    pub(crate) fn apply_table_cell_padding(
-        &mut self, target: TableCellTarget, padding: Option<[i16; 4]>,
-    ) -> Result<bool, DocumentError> {
-        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_padding(version, cell, padding))
-    }
-
-    pub(crate) fn apply_table_default_padding(
-        &mut self, target: TableCellTarget, padding: [i16; 4],
-    ) -> Result<bool, DocumentError> {
-        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_default_padding(version, cell.table, padding))
     }
 
     fn apply_table_geometry(

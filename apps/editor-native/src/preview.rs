@@ -59,6 +59,9 @@ pub(crate) mod drawn_text_box;
 pub(crate) mod column_block;
 #[path = "preview/page_border.rs"]
 mod page_border;
+#[path = "preview/cell_looks.rs"]
+mod cell_looks;
+pub(crate) use cell_looks::CellsTarget;
 #[path = "preview/table_properties.rs"]
 mod table_properties;
 pub(crate) use table_properties::TableProperties;

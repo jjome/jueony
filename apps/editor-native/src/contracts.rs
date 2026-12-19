@@ -1181,6 +1181,28 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// What a rectangle of cells looks like, and its looks, settings, margins and 표마당 as one edit.
+    fn cells_state(&self, _: &Self::Document, _: &crate::cell_looks::CellsRange) -> Result<crate::cell_looks::CellsState, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn edit_cells(
+        &self, _: &mut Self::Document, _: &crate::cell_looks::CellsRange, _: &[crate::cell_looks::CellsEdit],
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A body object's caption: its place and paragraphs, and every change to it.
+    fn caption_state(
+        &self, _: &Self::Document, _: BodyObjectAddress,
+    ) -> Result<Option<(crate::cell_looks::CaptionPlace, Vec<String>)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn edit_caption(&self, _: &mut Self::Document, _: BodyObjectAddress, _: &crate::cell_looks::CaptionEdit) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 캡션 넣기: a caption reading `text` under a body table that has none.
     fn create_table_caption(&self, _: &mut Self::Document, _: TableAddress, _: &str) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

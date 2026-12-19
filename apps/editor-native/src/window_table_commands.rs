@@ -208,18 +208,64 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         let captured = self.preview.borrow().table_properties();
-        let Some((target, before)) = captured else {
+        let Some((target, strict)) = captured else {
             return self.set_notice(hwnd, "속성을 볼 본문 표를 고르거나 표 안에 캐럿을 두세요.");
+        };
+        let (cells, caption) = {
+            let preview = self.preview.borrow();
+            let cells = preview.cells_target().and_then(|cells| preview.cells_state(&cells).map(|state| (cells, state)));
+            (cells, preview.caption_state().flatten().map(|(place, _)| place))
+        };
+        // P on a cell block opens 셀, whose settings go to the block.
+        let tab = if tab == 0 && cells.as_ref().is_some_and(|(cells, _)| cells.block) { 5 } else { tab };
+        // Margins the table's own editor does not take go with the cells' edits.
+        let margins = cells.as_ref().map(|(_, state)| state.margins).unwrap_or_default();
+        let before = crate::preview::TableProperties {
+            outer: strict.outer.or(margins.outer), padding: strict.padding.or(margins.inner), ..strict
         };
         let document = self.active_document_tab();
         self.file_prompt.set(true);
         let description = self.preview.borrow().table_description(target);
-        let chosen = crate::table_property_dialog::edit(hwnd, tab, before, description);
+        let chosen = crate::table_property_dialog::edit(
+            hwnd, tab, before, description, caption, cells.as_ref().map(|(_, state)| state.clone()),
+        );
         self.file_prompt.set(false);
-        let Some((after, description, picture)) = chosen else { return };
+        let Some(crate::table_property_dialog::Edited { properties: mut after, description, picture, caption, cells: mut edits }) = chosen else { return };
         if self.active_document_tab() != document {
             return self.set_notice(hwnd, "문서가 바뀌어 표 속성을 적용하지 않았습니다.");
         }
+        let margins = jueony_editor_native::cell_looks::TableMargins {
+            inner: after.padding.filter(|_| strict.padding.is_none() && after.padding != before.padding),
+            outer: after.outer.filter(|_| strict.outer.is_none() && after.outer != before.outer),
+        };
+        if margins != Default::default() {
+            edits.push(jueony_editor_native::cell_looks::CellsEdit::Margins(margins));
+            after.outer = if margins.outer.is_some() { before.outer } else { after.outer };
+            after.padding = if margins.inner.is_some() { before.padding } else { after.padding };
+        }
+        // The cells go first, while the cell block they were read from is still there; a refused
+        // part leaves the rest alone, as the table's own settings do.
+        let refused = Cell::new(false);
+        if let Some((cells, _)) = cells.filter(|_| !edits.is_empty()) {
+            self.run_edit_key(hwnd, |preview| if let Err(error) = preview.edit_cells(&cells, &edits) {
+                refused.set(true);
+                preview.show_notice(if error == jueony_editor_native::DocumentError::InvalidRange {
+                    "셀 크기나 안 여백이 쓸 수 있는 범위를 벗어나 적용하지 않았습니다."
+                } else {
+                    "이 셀에는 고른 속성을 적용할 수 없습니다."
+                });
+            });
+        }
+        if let Some(caption) = caption.filter(|_| !refused.get()) {
+            self.run_edit_key(hwnd, |preview| if preview.edit_caption(&caption).is_err() {
+                refused.set(true);
+                preview.show_notice("이 표의 캡션은 바꿀 수 없습니다.");
+            });
+        }
+        if refused.get() {
+            return;
+        }
+        let Some((target, _)) = self.preview.borrow().table_properties() else { return };
         self.run_edit_key(hwnd, |preview| match preview.apply_table_properties(target, before, after) {
             Ok(true) => preview.show_notice("표 속성을 적용했습니다."),
             Ok(false) => {}

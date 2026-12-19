@@ -1508,6 +1508,8 @@ mod window_object_commands;
 
 #[path = "window_ole_object.rs"]
 mod window_ole_object;
+#[path = "window_pictures.rs"]
+mod window_pictures;
 
 #[path = "window_table_commands.rs"]
 mod window_table_commands;

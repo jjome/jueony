@@ -349,6 +349,9 @@ impl WindowState {
             return;
         }
         // 두 번 누르기 on an OLE object opens it in its program, as in Hangul.
+        if self.double_click_video(hwnd) {
+            return;
+        }
         if self.double_click_ole_object(hwnd) {
             return;
         }

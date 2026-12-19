@@ -2,17 +2,9 @@ use super::*;
 
 impl WindowState {
     pub(super) fn insert_png(&self, hwnd: HWND) {
-        let insertion = self.preview.borrow().picture_insertion();
-        let Ok((version, at, setup)) = insertion else {
-            return self.set_notice(hwnd, "본문에 캐럿을 놓고 그림을 넣으세요.");
-        };
-        // NR-23 4차: the picture command takes PNG, JPEG, BMP and TIFF files.
-        let path = match crate::image_file_dialog::open_picture(hwnd) {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
-            Err(error) => return show_file_error(hwnd, &error.to_string()),
-        };
-        self.apply_png_path(hwnd, (version, at, setup), &path);
+        // 그림 넣기 runs its own prompt, which ends before a size is dragged on the page.
+        self.file_prompt.set(false);
+        self.insert_picture_files(hwnd);
     }
 
     /// 차트: asks for labelled values, draws a bar chart and inserts it as a picture.

@@ -40,6 +40,7 @@ impl WindowState {
             return false;
         }
         let first_save = self.preview.borrow().file_path().is_none();
+        self.reduce_pictures_on_save();
         // Hangul 2024 fills an empty 문서 요약 날짜 with the moment it saves and an empty 제목 with the first body text (12-17).
         if matches!(self.preview.borrow_mut().fill_empty_summary(&crate::document_info_dialog::now_summary_date()), Ok(true)) {
             self.sync_active_tsf(&mut self.preview.borrow_mut());

@@ -129,6 +129,36 @@ pub(crate) enum MenuCommand {
     ParagraphStyleCreate = 1515,
     ResizePicture = 1516,
     DeletePicture = 1942,
+    /// 그림 바꾸기: another file in the chosen picture's frame.
+    ReplacePicture = 11400,
+    /// 삽입 그림 저장하기.
+    SavePicture = 11401,
+    /// 모든 삽입 그림 저장하기.
+    SaveAllPictures = 11402,
+    /// 용량 줄이기 설정.
+    ReducePictures = 11403,
+    /// 연결 그림 새로 고침.
+    RefreshLinkedPictures = 11404,
+    /// 그림 정보: the pictures with their links.
+    PictureInformation = 11405,
+    /// 스크린 샷.
+    InsertScreenShot = 11406,
+    /// 그리기마당.
+    DrawingGallery = 11407,
+    /// 그리기마당에 등록.
+    RegisterDrawingPiece = 11408,
+    /// 그림 파일로 저장: the chosen object as a picture file.
+    SaveObjectAsPicture = 11409,
+    /// 동영상 넣기.
+    InsertVideo = 11410,
+    /// 소리 넣기.
+    InsertSound = 11411,
+    /// 동영상 재생.
+    PlayVideo = 11412,
+    /// 편집 › OLE 연결.
+    OleLinks = 11413,
+    /// 문서에 포함 on a linked picture.
+    EmbedPicture = 11414,
     SectionColumnsDialog = 1517,
     SectionMasterLine = 1518,
     EditFootnote = 1550,
@@ -898,7 +928,22 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::CapturePngBodyPage, w!("현재 본문 쪽 복사 (텍스트와 PNG)")),
         (MenuCommand::AppendPngBodyPage, w!("본문과 PNG를 문서 끝에 새 쪽으로 붙이기...")),
         (MenuCommand::InsertDocument, w!("문서 끼워 넣기...\tCtrl+O")),
-        (MenuCommand::InsertPng, w!("PNG 그림 넣기\tCtrl+N,I")),
+        (MenuCommand::InsertPng, w!("그림 넣기(&I)...\tCtrl+N,I")),
+        (MenuCommand::DrawingGallery, w!("그리기마당(&C)...")),
+        (MenuCommand::InsertScreenShot, w!("스크린 샷(&N)...")),
+        (MenuCommand::ReplacePicture, w!("그림 바꾸기(&R)...")),
+        (MenuCommand::SavePicture, w!("삽입 그림 저장하기(&S)...")),
+        (MenuCommand::SaveAllPictures, w!("모든 삽입 그림 저장하기(&A)...")),
+        (MenuCommand::ReducePictures, w!("용량 줄이기 설정(&D)...")),
+        (MenuCommand::EmbedPicture, w!("문서에 포함(&E)")),
+        (MenuCommand::RefreshLinkedPictures, w!("연결 그림 새로 고침(&F)")),
+        (MenuCommand::PictureInformation, w!("그림 정보(&T)...")),
+        (MenuCommand::RegisterDrawingPiece, w!("그리기마당에 등록(&G)...")),
+        (MenuCommand::SaveObjectAsPicture, w!("그림 파일로 저장(&V)...")),
+        (MenuCommand::InsertVideo, w!("동영상(&M)...")),
+        (MenuCommand::InsertSound, w!("소리(&U)...")),
+        (MenuCommand::PlayVideo, w!("동영상 재생(&P)")),
+        (MenuCommand::OleLinks, w!("OLE 연결(&L)...")),
         (MenuCommand::ResizePicture, w!("그림 크기 속성")),
         (MenuCommand::DeletePicture, w!("선택 그림 삭제…")),
         (MenuCommand::InsertEquation, w!("수식…\tCtrl+N,M")),

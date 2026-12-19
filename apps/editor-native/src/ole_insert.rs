@@ -388,7 +388,6 @@ pub(crate) fn embed_file(path: &std::path::Path, icon: bool) -> Result<OleEmbedd
 
 /// 연결 without the dialog or the file's program: OLE's link object for the file at `path`, shown
 /// as the file's icon (it keeps no picture of the file itself).
-#[cfg(test)]
 pub(crate) fn link_file(path: &std::path::Path) -> Result<OleEmbedding, String> {
     let _serial = serial();
     let _ = unsafe { OleInitialize(None) };
@@ -424,6 +423,37 @@ pub(crate) fn link_source(data: &[u8]) -> Option<String> {
     unsafe { CoTaskMemFree(Some(name.0.cast_const().cast())) };
     let _ = unsafe { object.Close(OLECLOSE_NOSAVE) };
     text.filter(|text| !text.is_empty())
+}
+
+/// 연결 끊기 without the source file: a still picture object, holding the metafile a linked object
+/// (`data`) shows, as Windows keeps one (the enhanced metafile class).
+pub(crate) fn static_copy(data: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::System::Com::StructuredStorage::WriteClassStg;
+    const ENHANCED_METAFILE: GUID = GUID::from_u128(0x00000319_0000_0000_c000_000000000046);
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let (_bytes, storage) = open_storage(data).ok()?;
+    let (emf, cx, cy) = (0..10).find_map(|index| {
+        let name = presentation_name(index);
+        let stream = unsafe { storage.OpenStream(PCWSTR(name.as_ptr()), None, STGM_READ | STGM_SHARE_EXCLUSIVE, 0) }.ok()?;
+        let mut stat = STATSTG::default();
+        unsafe { stream.Stat(&mut stat, STATFLAG_NONAME) }.ok()?;
+        let length = u32::try_from(stat.cbSize).ok().filter(|length| *length <= 32 * 1024 * 1024)?;
+        let mut bytes = vec![0_u8; length as usize];
+        unsafe { stream.Read(bytes.as_mut_ptr().cast(), length, None) }.ok().ok()?;
+        // The layout `write_presentation` writes: the EMF's clipboard format, then the sizes.
+        let word = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+        if (word(0)?, word(4)?) != (u32::MAX, 14) {
+            return None;
+        }
+        let emf = bytes.get(40..)?.to_vec();
+        (emf.get(40..44) == Some(b" EMF")).then_some((emf, word(28)? as i32, word(32)? as i32))
+    })?;
+    let (bytes, storage) = new_storage().ok()?;
+    unsafe { WriteClassStg(&storage, &ENHANCED_METAFILE) }.ok()?;
+    write_presentation(&storage, &emf, cx, cy, DVASPECT_CONTENT.0 as u32).ok()?;
+    unsafe { storage.Commit(STGC_DEFAULT.0 as u32) }.ok()?;
+    storage_bytes(&bytes).ok()
 }
 
 /// 두 번 누르기 on a linked object: its file opens in the program Windows opens it with, as

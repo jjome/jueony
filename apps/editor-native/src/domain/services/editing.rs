@@ -1133,6 +1133,23 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// OLE 연결's 원본 변경 and 연결 끊기: the object takes another storage and says whether that is a
+    /// link, as one edit.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn relink_ole_object(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32,
+        icon: bool, link: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| {
+            engine.replace_ole_object(document, owner, storage, width, height)?;
+            engine.set_ole_object_icon(document, owner, icon)?;
+            engine.set_ole_object_link(document, owner, link)
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn resize_ole_object(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::BodyObjectAddress, width: u32, height: u32,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -1070,6 +1070,14 @@ impl Jueony {
         self.host.replace_ole_object(version, owner, storage, width, height)
     }
 
+    /// OLE 연결's 원본 변경 and 연결 끊기: another storage, linked or embedded, as one edit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn relink_ole_object(
+        &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32, icon: bool, link: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.relink_ole_object(version, owner, storage, width, height, icon, link)
+    }
+
     /// 개체 속성: the OLE object at `owner` takes `width`×`height` HWP units, as one edit.
     pub fn resize_ole_object(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, width: u32, height: u32) -> Result<DocumentVersion, DocumentError> {
         self.host.resize_ole_object(version, owner, width, height)

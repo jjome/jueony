@@ -1134,6 +1134,14 @@ impl Host {
         self.editing.replace_ole_object(document, version, owner, storage, width, height)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn relink_ole_object(
+        &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32, icon: bool, link: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.relink_ole_object(document, version, owner, storage, width, height, icon, link)
+    }
+
     pub(crate) fn resize_ole_object(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, width: u32, height: u32) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.resize_ole_object(document, version, owner, width, height)

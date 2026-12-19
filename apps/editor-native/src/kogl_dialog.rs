@@ -1,6 +1,6 @@
 //! Hangul 2024's 공공누리 넣기 dialog: whether commercial use and changes are allowed, the
-//! language and how the mark is shown. Jueony puts the type in as text; the picture forms
-//! are greyed.
+//! language and how the mark is shown: Jueony's own plain mark (`licence_mark`), the type's
+//! name, or both.
 
 use std::cell::Cell;
 
@@ -38,8 +38,8 @@ static CONTROLS: [Control; 17] = [
     c(0, Kind::Label, [42, 194, 52, 20], "언어 설정"),
     c(LANGUAGE, Kind::Combo, [95, 192, 224, 23], ""),
     c(0, Kind::Section, [32, 225, 300, 16], "유형 표시 방법"),
-    off(SHOW, Kind::Radio, [42, 246, 170, 20], "그림과 글자 함께 표시"),
-    off(SHOW + 1, Kind::Radio, [42, 270, 120, 20], "그림만 표시"),
+    c(SHOW, Kind::Radio, [42, 246, 170, 20], "그림과 글자 함께 표시(&G)"),
+    c(SHOW + 1, Kind::Radio, [42, 270, 120, 20], "그림만 표시(&P)"),
     c(SHOW + 2, Kind::Radio, [42, 294, 120, 20], "글자만 표시(&T)"),
     off(0, Kind::Label, [42, 321, 78, 20], "그림 표시 형태"),
     off(3979, Kind::Combo, [120, 319, 199, 23], ""),
@@ -75,18 +75,27 @@ pub(crate) fn licence(commercial: bool, changes: bool, english: bool) -> String 
     }
 }
 
-/// Shows 공공누리 넣기; returns the text to put in.
-pub(crate) fn choose(owner: HWND) -> Option<String> {
-    let state: Cell<Option<(bool, bool, bool)>> = Cell::new(None);
+/// Shows 공공누리 넣기; returns the type to put in.
+pub(crate) fn choose(owner: HWND) -> Option<crate::licence_mark::LicenceChoice> {
+    let state: Cell<Option<(bool, bool, bool, u8)>> = Cell::new(None);
     let template = hd::template("공공누리 넣기", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
         DialogBoxIndirectParamW(
             Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
-            Some(dialog_proc), LPARAM((&state as *const Cell<Option<(bool, bool, bool)>>) as isize),
+            Some(dialog_proc), LPARAM((&state as *const Cell<Option<(bool, bool, bool, u8)>>) as isize),
         )
     };
-    state.get().map(|(commercial, changes, english)| licence(commercial, changes, english))
+    state.get().map(|(commercial, changes, english, show)| {
+        let text = licence(commercial, changes, english);
+        crate::licence_mark::LicenceChoice {
+            show,
+            // The mark's label is the name without the conditions, which it draws.
+            label: text.split(" (").next().unwrap_or_default().to_owned(),
+            terms: crate::licence_mark::kogl_terms(commercial, changes, english),
+            text,
+        }
+    })
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
@@ -96,11 +105,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         hd::place(window, owner, &LAYOUT);
         let _ = unsafe { CheckRadioButton(window, i32::from(COMMERCIAL), i32::from(COMMERCIAL + 1), i32::from(COMMERCIAL)) };
         let _ = unsafe { CheckRadioButton(window, i32::from(CHANGES), i32::from(CHANGES + 1), i32::from(CHANGES)) };
-        let _ = unsafe { CheckRadioButton(window, i32::from(SHOW), i32::from(SHOW + 2), i32::from(SHOW + 2)) };
+        let _ = unsafe { CheckRadioButton(window, i32::from(SHOW), i32::from(SHOW + 2), i32::from(SHOW)) };
         hd::fill_combo(window, LANGUAGE, &["한국어", "영어"], 0);
         return 1;
     }
-    let Some(state) = (unsafe { (GetWindowLongPtrW(window, STATE) as *const Cell<Option<(bool, bool, bool)>>).as_ref() }) else { return 0 };
+    let Some(state) = (unsafe { (GetWindowLongPtrW(window, STATE) as *const Cell<Option<(bool, bool, bool, u8)>>).as_ref() }) else { return 0 };
     if let Some(result) = hd::handle(window, message, word, parameter) {
         return result;
     }
@@ -122,8 +131,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (id @ CHANGES..=3973, 0) => {
             let _ = unsafe { CheckRadioButton(window, i32::from(CHANGES), i32::from(CHANGES + 1), i32::from(id)) };
         }
+        (id @ SHOW..=3977, 0) => {
+            let _ = unsafe { CheckRadioButton(window, i32::from(SHOW), i32::from(SHOW + 2), i32::from(id)) };
+        }
         (INSERT, 0) => {
-            state.set(Some((checked(COMMERCIAL), checked(CHANGES), hd::combo_selection(window, LANGUAGE) == Some(1))));
+            let show = if checked(SHOW) { 0 } else if checked(SHOW + 1) { 1 } else { 2 };
+            state.set(Some((checked(COMMERCIAL), checked(CHANGES), hd::combo_selection(window, LANGUAGE) == Some(1), show)));
             let _ = unsafe { EndDialog(window, INSERT as isize) };
         }
         _ => return 0,

@@ -1046,10 +1046,7 @@ impl WindowState {
             }
             LIST_RUBY => self.insert_body_ruby(owner),
             LIST_CCL => self.insert_body_ccl(owner),
-            LIST_PASSWORD_CHANGE => {
-                self.set_notice(owner, "암호를 바꾸거나 풀 문서를 고르세요. 암호 입력 창에서 암호 변경과 암호 없는 사본 저장을 고를 수 있습니다.");
-                self.change_or_remove_document_password(owner);
-            }
+
             LIST_KOGL => self.insert_body_kogl(owner),
             LIST_DROP_CAP => {
                 if let Some(lines) = crate::look_dialogs::show_drop_cap(owner) {
@@ -1071,7 +1068,7 @@ impl WindowState {
             }
             LIST_COM_ADDINS => self.set_notice(owner, "COM 추가 기능은 지원하지 않아 설정할 것이 없습니다."),
             LIST_OLE => self.update_ole_links(owner),
-            LIST_DISTRIBUTED => self.set_notice(owner, "지금 문서는 배포용 문서가 아닙니다. 배포용 문서로 저장한 뒤에 쓸 수 있습니다."),
+
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
             LIST_EDIT_OBJECT => self.modify_control(owner),
@@ -1158,11 +1155,12 @@ impl WindowState {
             Item("원고지(&A)...", M::ManuscriptDocument), Sub("라벨(&L)", &[M::LabelDocument, M::LabelAddPage]),
         ];
         const SECURITY: &[FileEntry] = &[
-            Item("문서 암호 설정(&W)...", M::ProtectOriginal), List("문서 암호 변경/해제(&R)...", LIST_PASSWORD_CHANGE), Separator,
-            Item("배포용 문서로 저장(&B)...", M::SavePasswordCopy), List("배포용 문서 편집(&I)...", LIST_DISTRIBUTED),
-            List("배포용 문서 암호 변경/해제(&H)...", LIST_DISTRIBUTED), Separator,
-            Sub("개인 정보 보호(&P)", &[M::PrivacyProtect, M::PrivacyRelease, M::PrivacyPasswordChange]), Separator,
-            Item("문서 보안 설정(&S)...", M::ResolveInterruptedConversions),
+            Item("문서 암호 설정(&W)...", M::ProtectOriginal), Item("문서 암호 변경/해제(&R)...", M::ChangeDocumentPassword),
+            Item("쓰기 암호 입력(&K)...", M::UnlockWriting), Separator,
+            Item("배포용 문서로 저장(&B)...", M::SaveDistribution), Item("배포용 문서 편집(&I)...", M::EditDistribution),
+            Item("배포용 문서 암호 변경/해제(&H)...", M::ChangeDistributionPassword), Separator,
+            Sub("개인 정보 보호(&P)", &[M::PrivacyProtect, M::PrivacyProtectSelection, M::PrivacyRelease, M::PrivacyPasswordChange]), Separator,
+            Item("문서 보안 설정(&S)...", M::DocumentSecurityLevel),
         ];
         const REVIEW: &[FileEntry] = &[
             Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace]), Separator,
@@ -1175,7 +1173,7 @@ impl WindowState {
             Item("낱말 사전(&W)...", M::WordDictionary),
             Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
             Item("업무 관리(&D)...", M::Workspaces), Sub("메일 머지(&M)", &[M::InsertMailMergeField, M::MakeMailMerge, M::FillBodyFormFields]),
-            Sub("스크립트 매크로(&R)", &[M::DefineKeyMacro, M::RunKeyMacro, M::StopKeyMacro, M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
+            Sub("스크립트 매크로(&R)", &[M::DefineKeyMacro, M::RunKeyMacro, M::PauseKeyMacro, M::StopKeyMacro, M::DocumentMacros, M::MacroSecurityLevel, M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
             Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography]),
             Sub("블록 계산(&L)", &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues]),
             List("문서 찾기(&F)...", LIST_FIND_DOCUMENT), Sub("개인 정보 바꾸기(&E)", &[M::PrivacyReplaceNow, M::PrivacyFindReplace]), Separator,
@@ -1744,13 +1742,11 @@ const LIST_MEMO_SHAPE: usize = 0xE116;
 const LIST_SKIN: usize = 0xE117;
 pub(super) const LIST_RUBY: usize = 0xE118;
 const LIST_CCL: usize = 0xE119;
-const LIST_PASSWORD_CHANGE: usize = 0xE11A;
 const LIST_KOGL: usize = 0xE11B;
 const LIST_DROP_CAP: usize = 0xE11C;
 const LIST_MOBILE_SAVE: usize = 0xE11D;
 const LIST_COM_ADDINS: usize = 0xE11E;
 const LIST_OLE: usize = 0xE11F;
-const LIST_DISTRIBUTED: usize = 0xE120;
 /// 서식 › 문단 번호·글머리표 적용/해제: toggled straight away, as Hangul's Ctrl+Shift+Insert and Ctrl+Shift+Delete.
 const LIST_NUMBER_TOGGLE: usize = 0xE1F0;
 const LIST_BULLET_TOGGLE: usize = 0xE1F1;

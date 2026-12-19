@@ -45,6 +45,8 @@ pub(crate) mod save;
 #[cfg(windows)]
 #[path = "host_protected_conversion.rs"]
 pub(crate) mod protected_conversion;
+#[path = "host_security.rs"]
+pub(crate) mod security;
 #[cfg(test)]
 #[path = "host_a001_test.rs"]
 mod a001_tests;
@@ -59,6 +61,7 @@ pub enum PreparedFileOpen {
 pub struct PreparedPlainFile {
     file: FileBinding,
     document: <RhwpWrap as DocumentEngine>::Document,
+    distribution: Option<crate::document_security::DistributionLimits>,
 }
 
 #[cfg(windows)]
@@ -80,6 +83,7 @@ pub(crate) struct Host {
     editing: Editing<RhwpWrap>,
     documents: HashMap<DocumentId, EngineDocument>,
     files: HashMap<DocumentId, FileBinding>,
+    security: HashMap<DocumentId, security::DocumentSecurity>,
 }
 
 impl Host {
@@ -161,6 +165,7 @@ impl Host {
             editing: Editing::new(factory::give()),
             documents: HashMap::new(),
             files: HashMap::new(),
+            security: HashMap::new(),
         }
     }
 
@@ -777,26 +782,32 @@ impl Host {
     pub(crate) fn prepare_file_open(&self, path: PathBuf) -> Result<PreparedFileOpen, FileError> {
         let (file, bytes) = FileBinding::open_existing(path)?;
         match self.engine().open(&bytes) {
-            Ok(document) => Ok(PreparedFileOpen::Plain(PreparedPlainFile { file, document })),
+            Ok(document) => Ok(PreparedFileOpen::Plain(PreparedPlainFile { file, document, distribution: None })),
             Err(DocumentError::ProtectedDocument) if self.engine().is_password_protected(&bytes) =>
                 Ok(PreparedFileOpen::Protected(crate::ProtectedFileOpen::from_bound(file))),
+            Err(error @ DocumentError::ProtectedDocument) => self.prepare_distribution(file, &bytes, error),
             Err(error) => Err(FileError::Document(error)),
         }
     }
 
     #[cfg(windows)]
     pub(crate) fn attach_prepared_file(&mut self, prepared: PreparedPlainFile) -> Result<DocumentVersion, FileError> {
-        let PreparedPlainFile { file, document } = prepared;
+        let PreparedPlainFile { file, document, distribution } = prepared;
         let _source = file.hold_verified_source()?;
         let version = self.register(|editing, id| editing.create_from(id, document)).map_err(FileError::Document)?;
         self.files.insert(version.document, file);
+        self.note_protection(version, distribution);
         Ok(version)
     }
 
     pub(crate) fn open_file(&mut self, path: PathBuf) -> Result<DocumentVersion, FileError> {
         let (file, bytes) = FileBinding::open_existing(path)?;
-        let version = self.open_document(&bytes).map_err(FileError::Document)?;
+        let version = match self.open_document(&bytes) {
+            Err(error @ DocumentError::ProtectedDocument) => return self.open_distribution_file(file, &bytes, error),
+            opened => opened.map_err(FileError::Document)?,
+        };
         self.files.insert(version.document, file);
+        self.note_protection(version, None);
         Ok(version)
     }
 
@@ -1538,6 +1549,7 @@ impl Host {
     }
 
     pub(crate) fn export_html(&self, version: DocumentVersion, title: &str) -> Option<String> {
+        self.check_export(version).ok()?;
         self.engine().export_html(self.current_document(version).ok()?.engine_document(), title)
     }
 
@@ -3996,6 +4008,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
+        self.check_export(version)?;
         let doc = self.current_document(version)?;
         self.editing.encode(doc, format)
     }
@@ -4473,10 +4486,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
+        self.check_export(version)?;
         self.editing.pdf(self.current_document(version)?, pages)
     }
 
     pub(crate) fn print_pdf(&self, version: DocumentVersion, pages: Range<u32>, omit: u8) -> Result<Vec<u8>, DocumentError> {
+        self.check_print(version)?;
         self.editing.print_pdf(self.current_document(version)?, pages, omit)
     }
 
@@ -4487,6 +4502,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn preview_pdf_pages(
         &self, version: DocumentVersion, pages: &[u32],
     ) -> Result<Vec<u8>, DocumentError> {
+        self.check_print(version)?;
         self.editing.preview_pdf_pages(self.current_document(version)?, pages)
     }
 
@@ -4777,6 +4793,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.current_document(version)?;
         self.documents.remove(&version.document);
         self.files.remove(&version.document);
+        self.security.remove(&version.document);
         Ok(())
     }
 }

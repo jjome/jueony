@@ -144,16 +144,28 @@ impl WindowState {
             return false;
         };
         if let Some(path) = path {
-            if let Err(error) = preview.open_file(path) {
-                show_file_error(hwnd, file_error_message(error));
-                return false;
+            match preview.open_file(path.clone()) {
+                Ok(()) => {}
+                Err(FileError::Document(DocumentError::ProtectedDocument)) => {
+                    let Some(opened) = self.protected_file_for_tab(hwnd, path) else { return false };
+                    preview = opened;
+                }
+                Err(error) => {
+                    show_file_error(hwnd, file_error_message(error));
+                    return false;
+                }
             }
         }
+        let protection = preview.protection();
         if !self.drain_tsf(hwnd, true) {
             return false;
         }
         self.persist_document_view_before_transition(hwnd);
-        self.publish_document_tab(hwnd, preview)
+        let published = self.publish_document_tab(hwnd, preview);
+        if published && (protection.write_locked || protection.distribution.is_some()) {
+            self.after_protected_open(hwnd);
+        }
+        published
     }
 
     pub(super) fn restore_recovery_document_tab(&self, hwnd: HWND, draft: ClaimedRecoveryDraft) {
@@ -161,6 +173,9 @@ impl WindowState {
             self.set_notice(hwnd, "새 탭의 문서를 준비할 수 없습니다.");
             return;
         };
+        if !self.ask_draft_password(hwnd, &draft.snapshot, &mut preview) {
+            return;
+        }
         if preview.restore_claimed_untitled(draft).is_err() {
             self.set_notice(hwnd, "선택한 자동 복구 초안을 열 수 없습니다.");
             return;

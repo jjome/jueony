@@ -68,6 +68,13 @@ impl WindowState {
             }
             self.release_read_only_section_selection(hwnd);
         }
+        // 복사 제한 of a 배포용 문서 covers every command that takes its content out.
+        let copy_allowed = self.preview.try_borrow().is_ok_and(|preview| preview.copy_allowed());
+        crate::clipboard::set_copy_blocked(!copy_allowed);
+        if !copy_allowed && format!("{command:?}").starts_with("Model") {
+            self.set_notice(hwnd, "복사를 제한한 배포용 문서의 내용은 AI에 보낼 수 없습니다.");
+            return true;
+        }
         match command {
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
             MenuCommand::NewWindow => self.open_new_window(hwnd),
@@ -80,7 +87,14 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::SavePasswordCopy => self.run_file_command(hwnd, FileCommand::SavePasswordCopy),
-            MenuCommand::ProtectOriginal => self.protect_original(hwnd),
+            MenuCommand::ProtectOriginal => self.set_document_password(hwnd),
+            MenuCommand::ChangeDocumentPassword => self.change_document_password(hwnd),
+            MenuCommand::UnlockWriting => self.ask_write_password(hwnd),
+            MenuCommand::SaveDistribution => self.save_distribution_document(hwnd),
+            MenuCommand::EditDistribution => self.edit_distribution_document(hwnd),
+            MenuCommand::ChangeDistributionPassword => self.change_distribution_password(hwnd),
+            MenuCommand::DocumentSecurityLevel => self.change_security_level(hwnd, false),
+            MenuCommand::MacroSecurityLevel => self.change_security_level(hwnd, true),
             MenuCommand::ExportReviewBundle => self.run_file_command(hwnd, FileCommand::ExportReviewBundle),
             MenuCommand::OpenReviewBundle => self.run_file_command(hwnd, FileCommand::OpenReviewBundle),
             MenuCommand::OpenReviewBundleAttachment => self.run_file_command(hwnd, FileCommand::OpenReviewBundleAttachment),
@@ -359,6 +373,8 @@ impl WindowState {
             MenuCommand::DefineKeyMacro => self.define_key_macro(hwnd),
             MenuCommand::RunKeyMacro => self.run_key_macro(hwnd),
             MenuCommand::StopKeyMacro => self.stop_key_macro(hwnd),
+            MenuCommand::PauseKeyMacro => self.pause_key_macro(hwnd),
+            MenuCommand::DocumentMacros => self.open_document_macros(hwnd),
             MenuCommand::RomanizeSelection => self.romanize_body_selection(hwnd),
             MenuCommand::InputHelperPhrases => self.open_body_phrases(hwnd),
             MenuCommand::ExpandPhrase => self.expand_body_phrase(hwnd),
@@ -372,6 +388,7 @@ impl WindowState {
             MenuCommand::IndexMake => self.make_index(hwnd),
             MenuCommand::IndexMark => self.mark_index_word(hwnd),
             MenuCommand::PrivacyProtect => self.open_privacy_protect(hwnd),
+            MenuCommand::PrivacyProtectSelection => self.protect_selected_text(hwnd),
             MenuCommand::PrivacyRelease => self.release_privacy(hwnd),
             MenuCommand::PrivacyPasswordChange => self.change_privacy_password(hwnd),
             MenuCommand::WordDictionary => self.open_word_dictionary(hwnd),

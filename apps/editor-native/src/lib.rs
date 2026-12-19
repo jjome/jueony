@@ -22,6 +22,7 @@ pub mod bookmark_editing;
 pub mod floating_picture_editing;
 mod contracts;
 pub mod document_compare;
+pub mod document_security;
 pub mod document_context;
 pub mod document_read_loop;
 #[cfg(windows)]

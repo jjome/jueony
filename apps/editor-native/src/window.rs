@@ -855,6 +855,10 @@ mod window_key_input;
 
 #[path = "window_key_macro.rs"]
 mod window_key_macro;
+#[path = "window_security.rs"]
+mod window_security;
+#[path = "window_privacy_protection.rs"]
+mod window_privacy_protection;
 #[path = "window_shift_space.rs"]
 mod window_shift_space;
 
@@ -870,7 +874,8 @@ mod window_document_open;
 fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
-        New | NewWindow | DocumentInfo | DocumentMadang | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy | ProtectOriginal
+        New | NewWindow | DocumentInfo | DocumentMadang | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy | ProtectOriginal | ChangeDocumentPassword | UnlockWriting | SaveDistribution
+        | EditDistribution | ChangeDistributionPassword | DocumentSecurityLevel | MacroSecurityLevel | DocumentMacros
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
         | FillBodyFormFields | BusinessTemplates | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent

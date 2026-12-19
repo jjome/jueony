@@ -64,6 +64,19 @@ pub enum PasteInput {
     Png(Vec<u8>),
 }
 
+thread_local! {
+    /// 복사 제한: the document in view is a 배포용 문서 whose content may not be copied.
+    static COPY_BLOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn set_copy_blocked(blocked: bool) {
+    COPY_BLOCKED.set(blocked);
+}
+
+fn check_copy_allowed() -> Result<(), ClipboardError> {
+    if COPY_BLOCKED.get() { Err(ClipboardError::UnsupportedTarget) } else { Ok(()) }
+}
+
 pub trait TextClipboard {
     fn read(&mut self) -> Result<Option<String>, ClipboardError>;
     fn write(&mut self, text: &str) -> Result<(), ClipboardError>;
@@ -522,6 +535,7 @@ struct OwnedMemory(HGLOBAL);
 
 impl OwnedMemory {
     fn from_bytes(bytes: &[u8]) -> Result<Self, ClipboardError> {
+        check_copy_allowed()?;
         let memory = Self(unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) }
             .map_err(|_| ClipboardError::TransferFailed)?);
         {
@@ -532,6 +546,7 @@ impl OwnedMemory {
     }
 
     fn from_text(text: &str) -> Result<Self, ClipboardError> {
+        check_copy_allowed()?;
         let units = encode(text)?;
         let size = units.len().checked_mul(size_of::<u16>()).ok_or(ClipboardError::InvalidText)?;
         let memory = Self(unsafe { GlobalAlloc(GMEM_MOVEABLE, size) }.map_err(|_| ClipboardError::TransferFailed)?);

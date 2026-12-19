@@ -160,6 +160,31 @@ pub(crate) fn grouped(value: u64) -> String {
     out
 }
 
+/// The local year, month and day of `time`.
+pub(crate) fn local_day(time: SystemTime) -> Option<(u16, u16, u16)> {
+    let shown = local_time(time);
+    let mut numbers = shown.split(|ch: char| !ch.is_ascii_digit()).filter(|part| !part.is_empty()).map(str::parse::<u16>);
+    Some((numbers.next()?.ok()?, numbers.next()?.ok()?, numbers.next()?.ok()?))
+}
+
+/// A time stored as `2026-12-20T05:04:03Z` (with or without a fraction) in local time; None for
+/// other text.
+pub(crate) fn stored_time(text: &str) -> Option<String> {
+    let (date, clock) = text.strip_suffix('Z')?.split_once('T')?;
+    let mut date = date.split('-').map(str::parse::<i64>);
+    let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
+    let mut clock = clock.split(':');
+    let (hour, minute) = (clock.next()?.parse::<i64>().ok()?, clock.next()?.parse::<i64>().ok()?);
+    let second = clock.next()?.split('.').next()?.parse::<i64>().ok()?;
+    // Days from 1970-01-01 in the Gregorian calendar, the year counted from March.
+    let (year, month) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    let era = year.div_euclid(400);
+    let of_era = year.rem_euclid(400);
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + (153 * month + 2) / 5 + day - 1 - 719_468;
+    let seconds = u64::try_from(days * 86_400 + hour * 3_600 + minute * 60 + second).ok()?;
+    Some(local_time(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds))).filter(|shown| !shown.is_empty())
+}
+
 /// "2026년 12월 12일 토요일 오후 3:01:40" in local time.
 #[cfg(windows)]
 fn local_time(time: SystemTime) -> String {

@@ -214,6 +214,14 @@ impl Preview {
         self.marks_in_area().into_iter().filter(|mark| mark.control.is_field).collect()
     }
 
+    /// Every field of the document.
+    pub(crate) fn document_fields(&self) -> Vec<MarkPlace> {
+        let infos = self.editor.story_paragraphs(self.version).unwrap_or_default();
+        infos.iter().flat_map(|info| {
+            info.controls.iter().filter(|control| control.is_field).map(|control| MarkPlace { info: info.clone(), control: control.clone() })
+        }).collect()
+    }
+
     /// Whether a block or an object limits what is taken out.
     pub(crate) fn has_marked_area(&self) -> bool {
         self.text_table_selection().is_some() || self.focused_object().is_some()

@@ -221,60 +221,6 @@ impl WindowState {
         }
     }
 
-    /// Hangul's 인용 > 참고 문헌 추가하기: saves a new source and cites it at the caret.
-    pub(super) fn add_citation(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        let mut sources = crate::citations::load();
-        self.file_prompt.set(true);
-        let added = crate::citations_dialog::add_source(hwnd, sources.clone());
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(source) = added else { return };
-        sources.push(source.clone());
-        if !crate::citations::save(&sources) {
-            self.set_notice(hwnd, "참고 문헌을 저장하지 못했습니다.");
-        }
-        self.put_body_text(hwnd, &crate::citations::citation(&source, sources.len(), crate::citations::style()));
-    }
-
-    /// Hangul's 인용 > 참고 문헌 관리: cite a saved source at the caret, or remove sources.
-    pub(super) fn manage_citations(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        self.file_prompt.set(true);
-        let chosen = crate::citations_dialog::manage_sources(hwnd);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(source) = chosen else { return };
-        let number = crate::citations::load().iter().position(|other| other.tag == source.tag).map_or(1, |index| index + 1);
-        self.put_body_text(hwnd, &crate::citations::citation(&source, number, crate::citations::style()));
-    }
-
-    /// 참고 문헌 목록: every saved source as a line in the current style, at the caret.
-    pub(super) fn insert_bibliography(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        let sources = crate::citations::load();
-        if sources.is_empty() {
-            return self.set_notice(hwnd, "참고 문헌이 없습니다. 인용 > 참고 문헌 추가하기로 먼저 등록하세요.");
-        }
-        let style = crate::citations::style();
-        let lines: Vec<String> = sources.iter().enumerate().map(|(index, source)| crate::citations::entry(source, index + 1, style)).collect();
-        let result = self.preview.borrow_mut().insert_lines(&lines);
-        match result {
-            Ok(count) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("참고 문헌 {count}개로 목록을 넣었습니다."));
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 목록을 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),
-        }
-    }
-
     /// Hangul's 상호 참조: puts a reference field to a 표, 그림, 수식, 각주, 미주, 개요 heading or
     /// 책갈피 at the caret, as one undo step.
     pub(super) fn insert_cross_reference(&self, hwnd: HWND) {
@@ -314,72 +260,6 @@ impl WindowState {
         if changed {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
             self.refresh_file_view(hwnd);
-        }
-    }
-
-    /// Hangul's 제목 차례 > 차례 만들기: lists the outline paragraphs with their pages at the caret.
-    pub(super) fn make_body_contents(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        self.file_prompt.set(true);
-        let choice = crate::contents_dialog::choose_contents(hwnd);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(choice) = choice else { return };
-        let entries = self.gather_contents(choice);
-        if entries.is_empty() {
-            return self.set_notice(hwnd, if choice.objects == [false; 3] {
-                "차례로 모을 제목이 없습니다. 제목 문단에 개요 수준을 정하거나 제목 차례 표시를 넣으세요."
-            } else {
-                "차례로 모을 제목이나 표·그림·수식이 없습니다."
-            });
-        }
-        let result = self.preview.borrow_mut().insert_contents(&entries, choice.leader);
-        match result {
-            Ok(count) => {
-                remember_contents(choice, &entries);
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("항목 {count}개로 차례를 만들었습니다."));
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 차례를 넣을 수 없습니다. 본문 문단에 커서를 놓으세요."),
-        }
-    }
-
-    fn gather_contents(&self, choice: crate::contents_dialog::Choice) -> Vec<(u8, String, u32)> {
-        let preview = self.preview.borrow();
-        let mut entries = if choice.levels.is_some() || choice.codes { preview.contents_entries(choice.levels, choice.codes) } else { Vec::new() };
-        for kind in 0..3 {
-            if choice.objects[kind] {
-                entries.extend(preview.object_contents_entries(kind));
-            }
-        }
-        entries
-    }
-
-    /// 차례 새로 고침: the list made last is gathered again where it stands.
-    pub(super) fn refresh_body_contents(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        let Some((choice, old)) = LAST_CONTENTS.with(|last| last.borrow().clone()) else {
-            return self.set_notice(hwnd, "새로 고칠 차례가 없습니다. 차례 만들기로 먼저 차례를 만드세요.");
-        };
-        let entries = self.gather_contents(choice);
-        if entries.is_empty() {
-            return self.set_notice(hwnd, "차례로 모을 제목이 없어 그대로 두었습니다.");
-        }
-        let result = self.preview.borrow_mut().refresh_contents(&old, &entries, choice.leader);
-        match result {
-            Ok(Some(count)) => {
-                remember_contents(choice, &entries);
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("항목 {count}개로 차례를 새로 고쳤습니다."));
-                self.refresh_file_view(hwnd);
-            }
-            Ok(None) => self.set_notice(hwnd, "만든 차례를 고친 뒤에는 새로 고칠 수 없습니다. 차례 만들기를 다시 실행하세요."),
-            Err(_) => self.set_notice(hwnd, "차례를 새로 고치지 못했습니다."),
         }
     }
 
@@ -840,26 +720,6 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "이 위치에서는 상용구를 넣을 수 없습니다."),
-        }
-    }
-
-    /// Hangul's 입력 도우미 > 로마자로 바꾸기: the selected Hangul in the Revised Romanization.
-    pub(super) fn romanize_body_selection(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        let Some((range, text)) = self.preview.borrow().selected_body_range().filter(|(_, text)| crate::romanize::has_hangul(text)) else {
-            return self.set_notice(hwnd, "로마자로 바꿀 한글을 먼저 선택하세요.");
-        };
-        let romanized = crate::romanize::romanize_registered(&text, &crate::phrases::load_romans());
-        let result = self.preview.borrow_mut().replace_body_range(range, &romanized);
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("{text} → {romanized}"));
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "선택한 글자는 로마자로 바꿀 수 없습니다."),
         }
     }
 
@@ -1612,67 +1472,6 @@ impl WindowState {
         }
     }
 
-    /// Hangul's 입력 도우미 > 로마자 등록: saves the spelling 로마자로 바꾸기 uses for a word.
-    pub(super) fn register_body_romanization(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        let selection = self.preview.borrow().selected_body_text().unwrap_or_default();
-        let selection = selection.trim();
-        let start = if crate::romanize::has_hangul(selection) { format!("{selection}=") } else { String::new() };
-        self.file_prompt.set(true);
-        let typed = crate::story_dialog::edit_single_line(hwnd, "로마자 등록", "한글=로마자 (예: 서울=Seoul)", &start);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Ok(Some(typed)) = typed else { return };
-        let Some((word, roman)) = typed.split_once('=').map(|(word, roman)| (word.trim(), roman.trim()))
-            .filter(|(word, roman)| crate::romanize::has_hangul(word) && !roman.is_empty())
-        else {
-            return self.set_notice(hwnd, "한글=로마자 꼴로 넣으세요. 예: 서울=Seoul");
-        };
-        let mut romans = crate::phrases::load_romans();
-        crate::phrases::upsert(&mut romans, word, roman);
-        if crate::phrases::save_romans(&romans) {
-            self.set_notice(hwnd, &format!("{word} → {roman} 등록했습니다. 로마자로 바꾸기에 쓰입니다."));
-        } else {
-            self.set_notice(hwnd, "로마자 등록을 저장하지 못했습니다.");
-        }
-    }
-
-    /// Hangul's 입력 도우미 > 외래어 표기: the selected foreign word becomes the Hangul spelling
-    /// the user gives it, which is kept for the next time.
-    pub(super) fn convert_body_loanword(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        let Some((range, text)) = self.preview.borrow().selected_body_range().filter(|(_, text)| !text.trim().is_empty()) else {
-            return self.set_notice(hwnd, "한글 표기로 바꿀 외래어를 먼저 선택하세요.");
-        };
-        let key = text.trim().to_lowercase();
-        let mut loanwords = crate::phrases::load_loanwords();
-        let known = loanwords.iter().find(|entry| entry.short == key).map(|entry| entry.text.clone()).unwrap_or_default();
-        self.file_prompt.set(true);
-        let typed = crate::story_dialog::edit_single_line(hwnd, "외래어 표기", &format!("'{}'의 한글 표기", text.trim()), &known);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Ok(Some(typed)) = typed else { return };
-        let spelling = typed.trim();
-        if spelling.is_empty() {
-            return;
-        }
-        crate::phrases::upsert(&mut loanwords, &key, spelling);
-        let _ = crate::phrases::save_loanwords(&loanwords);
-        let result = self.preview.borrow_mut().replace_body_range(range, spelling);
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("{} → {spelling}", text.trim()));
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "선택한 글자는 바꿀 수 없습니다."),
-        }
-    }
-
     /// Hangul's 한자 입력 (F9): picks a Hanja for the syllable before the caret or the selected one.
     pub(super) fn convert_body_hanja(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
@@ -1917,36 +1716,6 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "보호된 개체를 해제할 수 없습니다."),
-        }
-    }
-
-    /// Hangul's 조판 부호 지우기: removes the chosen control codes from the selection, or from the
-    /// whole document when nothing is selected.
-    pub(super) fn remove_body_control_codes(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        self.file_prompt.set(true);
-        let kinds = crate::control_codes_dialog::choose_control_codes(hwnd);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(kinds) = kinds else { return };
-        let result = self.preview.borrow_mut().remove_control_codes(kinds);
-        match result {
-            Ok((0, 0)) => self.set_notice(hwnd, "지울 조판 부호가 없습니다."),
-            Ok((removed, 0)) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("조판 부호 {removed}개를 지웠습니다."));
-                self.refresh_file_view(hwnd);
-            }
-            Ok((removed, kept)) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!(
-                    "조판 부호 {removed}개를 지웠습니다. 하이퍼링크와 개체가 함께 있는 문단의 {kept}개는 남겼습니다."
-                ));
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "조판 부호를 지울 수 없습니다. 본문에서 다시 시도하세요."),
         }
     }
 
@@ -2263,16 +2032,6 @@ impl WindowState {
             Err(_) => self.set_notice(hwnd, "현재 누름틀에 이 값을 적용할 수 없습니다."),
         }
     }
-}
-
-thread_local! {
-    /// The 차례 made last in this session: what was asked for and the lines that went in.
-    static LAST_CONTENTS: std::cell::RefCell<Option<(crate::contents_dialog::Choice, Vec<String>)>> = const { std::cell::RefCell::new(None) };
-}
-
-fn remember_contents(choice: crate::contents_dialog::Choice, entries: &[(u8, String, u32)]) {
-    let lines = entries.iter().map(|(level, text, page)| crate::preview::contents_line(*level, text, *page)).collect();
-    LAST_CONTENTS.with(|last| *last.borrow_mut() = Some((choice, lines)));
 }
 
 /// Jueony's question before Delete takes a 색인 표시 or a 숨은 설명 (Hangul 2024: "[색인 표시] 를

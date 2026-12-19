@@ -241,7 +241,8 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_K, key) if key == VK_E.0 => ChordAction::Menu(MenuCommand::FieldInput),
         (LEAD_K, key) if key == VK_O.0 => ChordAction::List(super::window_chrome::LIST_OUTLINE_SHAPE),
         // 차례 새로 고침·모든 차례 새로 고침, 제목 차례 표시, 차례 숨기기, 색인 표시 달기
-        (LEAD_K, key) if key == VK_U.0 || key == VK_A.0 => ChordAction::Menu(MenuCommand::RefreshContents),
+        (LEAD_K, key) if key == VK_U.0 => ChordAction::Menu(MenuCommand::RefreshContents),
+        (LEAD_K, key) if key == VK_A.0 => ChordAction::Menu(MenuCommand::RefreshAllContents),
         (LEAD_K, key) if key == VK_T.0 => ChordAction::Menu(MenuCommand::MarkContentsTitle),
         (LEAD_K, key) if key == VK_S.0 => ChordAction::Menu(MenuCommand::HideContents),
         (LEAD_K, key) if key == VK_I.0 => ChordAction::Menu(MenuCommand::IndexMark),
@@ -1038,7 +1039,7 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_K, VK_E.0), menu(MenuCommand::FieldInput));
         assert_eq!(chord_action(LEAD_K, VK_O.0), Some(ChordAction::List(super::super::window_chrome::LIST_OUTLINE_SHAPE)));
         assert_eq!(chord_action(LEAD_K, VK_U.0), menu(MenuCommand::RefreshContents));
-        assert_eq!(chord_action(LEAD_K, VK_A.0), menu(MenuCommand::RefreshContents));
+        assert_eq!(chord_action(LEAD_K, VK_A.0), menu(MenuCommand::RefreshAllContents));
         // The menu labels already promised these three.
         assert_eq!(chord_action(LEAD_K, VK_T.0), menu(MenuCommand::MarkContentsTitle));
         assert_eq!(chord_action(LEAD_K, VK_S.0), menu(MenuCommand::HideContents));

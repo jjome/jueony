@@ -645,29 +645,6 @@ impl Preview {
         Ok(before)
     }
 
-    /// 조판 부호 지우기 over the selection in one paragraph, or the whole body when nothing is
-    /// selected. Returns how many marks went and how many of the chosen kinds remain.
-    pub(crate) fn remove_control_codes(&mut self, kinds: u8) -> Result<(usize, usize), DocumentError> {
-        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
-            return Err(DocumentError::InvalidRange);
-        }
-        let version = self.text_snapshot()?.version;
-        let paragraph = self.caret.paragraph;
-        let range = self.selected_bytes()?.filter(|bytes| !bytes.is_empty()).map(|bytes| {
-            (TextPosition { paragraph, byte: bytes.start }, TextPosition { paragraph, byte: bytes.end })
-        });
-        let chosen = |counts: [usize; 6]| counts.iter().enumerate().filter(|(kind, _)| kinds & (1 << kind) != 0).map(|(_, count)| count).sum::<usize>();
-        let before = chosen(self.editor.control_code_counts(version)?);
-        let updated = self.editor.remove_control_codes(version, range, kinds)?;
-        let after = chosen(self.editor.control_code_counts(updated)?);
-        if updated != version {
-            self.cancel_pending_input();
-            let caret = self.caret;
-            self.apply_edit(Ok(EditReceipt { version: updated, caret }));
-        }
-        Ok((before.saturating_sub(after), after))
-    }
-
     /// The body block 글자 바꾸기 works on (Hangul runs it only on a block).
     pub(crate) fn character_conversion_span(&self) -> Option<(TextPosition, TextPosition)> {
         self.text_table_selection()

@@ -506,6 +506,8 @@ pub(crate) enum MenuCommand {
     InsertNewNumber = 2426,
     /// Hangul's 조판 부호 지우기: removes chosen control codes.
     RemoveControlCodes = 2427,
+    /// 필드 지우기: fields with or without their text.
+    RemoveFields = 11810,
     /// Hangul's 개체 선택 and 개체 보호 menus.
     SelectObjectMode = 2428,
     ProtectObject = 2429,
@@ -516,6 +518,20 @@ pub(crate) enum MenuCommand {
     /// Hangul's 입력 도우미 menu: 로마자로 바꾸기 and the items not offered yet.
     RomanizeSelection = 2433,
     InputHelperPhrases = 2434,
+    /// Hangul's 상용구 항목 and 문서 속성 삽입.
+    ItemPageNumber = 11820,
+    ItemPageCount = 11821,
+    ItemPageOfCount = 11822,
+    ItemAuthor = 11823,
+    ItemTitle = 11824,
+    ItemLastSavedBy = 11825,
+    ItemCreated = 11826,
+    ItemLastSaved = 11827,
+    ItemLastPrinted = 11828,
+    ItemFileName = 11829,
+    ItemFilePath = 11830,
+    ItemAuthorPageDate = 11831,
+    InsertDocumentProperty = 11835,
     InputHelperOverlap = 2435,
     InputHelperLoanword = 2436,
     InputHelperRomanRegister = 2437,
@@ -531,6 +547,8 @@ pub(crate) enum MenuCommand {
     /// Hangul's 제목 차례 menu.
     MakeContents = 2441,
     RefreshContents = 2442,
+    /// 모든 차례 새로 고침 (Ctrl+K,A).
+    RefreshAllContents = 11811,
     MarkContentsTitle = 2443,
     HideContents = 2444,
     /// Hangul's 상호 참조.
@@ -539,6 +557,8 @@ pub(crate) enum MenuCommand {
     CitationAdd = 2446,
     CitationManage = 2447,
     CitationBibliography = 2448,
+    /// 참고 문헌 새로 고침.
+    CitationRefresh = 11812,
     /// Hangul's 색인 menu.
     IndexMake = 2449,
     IndexMark = 2450,
@@ -596,8 +616,17 @@ pub(crate) enum MenuCommand {
     Preferences = 2490,
     /// 문서 연결: the document this one goes on into when printed.
     DocumentLink = 2491,
-    /// 찾아가기 (Alt+G): the start of a page or section, or a bookmark.
+    /// 찾아가기 (Alt+G): a page, section, line, style, 조판 부호 or bookmark.
     GoTo = 2492,
+    /// The scroll bar's 이전·다음 찾아가기 buttons and what they move by.
+    BrowsePrevious = 11800,
+    BrowseNext = 11801,
+    BrowseByPage = 11802,
+    BrowseBySection = 11803,
+    BrowseByLine = 11804,
+    BrowseByStyle = 11805,
+    BrowseByCode = 11806,
+    BrowseByBookmark = 11807,
     /// 표/셀 속성: the table's margins, caption, fill, page breaks and padding.
     TableProperties = 2493,
     /// 표 뒤집기: mirror or turn the table.
@@ -873,6 +902,14 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+F2 / Ctrl+Q,A / Ctrl+H")),
         (MenuCommand::FindNext, w!("다음 찾기\tCtrl+L")),
         (MenuCommand::GoTo, w!("찾아가기...\tAlt+G")),
+        (MenuCommand::BrowsePrevious, w!("이전 찾아가기")),
+        (MenuCommand::BrowseNext, w!("다음 찾아가기")),
+        (MenuCommand::BrowseByPage, w!("쪽 단위로 찾아가기")),
+        (MenuCommand::BrowseBySection, w!("구역 단위로 찾아가기")),
+        (MenuCommand::BrowseByLine, w!("줄 단위로 찾아가기")),
+        (MenuCommand::BrowseByStyle, w!("스타일로 찾아가기...")),
+        (MenuCommand::BrowseByCode, w!("조판 부호로 찾아가기...")),
+        (MenuCommand::BrowseByBookmark, w!("책갈피로 찾아가기")),
         (MenuCommand::PreviousCaretPosition, w!("이전 커서 위치\tCtrl+=")),
         (MenuCommand::NextCaretPosition, w!("다음 커서 위치\tCtrl+Shift+=")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
@@ -1010,6 +1047,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::HyperlinkForward, w!("하이퍼링크 다음\tCtrl+Q,R")),
         (MenuCommand::InsertNewNumber, w!("새 번호로 시작...")),
         (MenuCommand::RemoveControlCodes, w!("조판 부호 지우기...")),
+        (MenuCommand::RemoveFields, w!("필드 지우기...")),
         (MenuCommand::EditRuby, w!("덧말 고치기(&E)...")),
         (MenuCommand::RemoveRuby, w!("덧말 지우기(&J)")),
         (MenuCommand::InsertHiddenComment, w!("숨은 설명")),
@@ -1039,21 +1077,36 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::StopKeyMacro, w!("스크립트 매크로 중지(&S)\tAlt+Shift+X")),
         (MenuCommand::ToggleHanjaReading, w!("한자 발음 표시(&H)")),
         (MenuCommand::InputHelperPhrases, w!("상용구(&Q)...")),
+        (MenuCommand::ItemPageNumber, w!("현재 쪽 번호")),
+        (MenuCommand::ItemPageCount, w!("전체 쪽수")),
+        (MenuCommand::ItemPageOfCount, w!("현재 쪽/전체 쪽수")),
+        (MenuCommand::ItemAuthor, w!("만든 사람")),
+        (MenuCommand::ItemTitle, w!("문서 제목")),
+        (MenuCommand::ItemLastSavedBy, w!("마지막 저장한 사람")),
+        (MenuCommand::ItemCreated, w!("만든 날짜")),
+        (MenuCommand::ItemLastSaved, w!("마지막 저장한 날짜")),
+        (MenuCommand::ItemLastPrinted, w!("마지막 인쇄한 날짜")),
+        (MenuCommand::ItemFileName, w!("파일 이름")),
+        (MenuCommand::ItemFilePath, w!("파일 이름과 경로")),
+        (MenuCommand::ItemAuthorPageDate, w!("만든 사람, 현재 쪽, 작성 날짜")),
+        (MenuCommand::InsertDocumentProperty, w!("문서 속성 삽입...")),
         (MenuCommand::InputHelperOverlap, w!("글자 겹치기(&W)...")),
         (MenuCommand::InputHelperLoanword, w!("외래어 표기(&G)...")),
-        (MenuCommand::RomanizeSelection, w!("로마자로 바꾸기(&R)")),
+        (MenuCommand::RomanizeSelection, w!("로마자로 바꾸기(&R)...")),
         (MenuCommand::InputHelperRomanRegister, w!("로마자 등록(&I)...")),
         (MenuCommand::ExpandPhrase, w!("상용구 넣기	Alt+I")),
         (MenuCommand::PrivacyReplaceNow, w!("바로 바꾸기(&A)")),
         (MenuCommand::PrivacyFindReplace, w!("찾아서 바꾸기(&S)...")),
         (MenuCommand::MakeContents, w!("차례 만들기(&T)...")),
-        (MenuCommand::RefreshContents, w!("차례 새로 고침(&R)")),
+        (MenuCommand::RefreshContents, w!("차례 새로 고침(&R)\tCtrl+K,U")),
+        (MenuCommand::RefreshAllContents, w!("모든 차례 새로 고침(&A)\tCtrl+K,A")),
         (MenuCommand::MarkContentsTitle, w!("제목 차례 표시(&C)	Ctrl+K,T")),
         (MenuCommand::HideContents, w!("차례 숨기기(&H)	Ctrl+K,S")),
         (MenuCommand::InsertCrossReference, w!("상호 참조...")),
         (MenuCommand::CitationAdd, w!("참고 문헌 추가하기(&A)...")),
         (MenuCommand::CitationManage, w!("참고 문헌 관리(&M)...")),
         (MenuCommand::CitationBibliography, w!("참고 문헌 목록 넣기")),
+        (MenuCommand::CitationRefresh, w!("참고 문헌 새로 고침(&R)")),
         (MenuCommand::IndexMake, w!("색인 만들기(&M)...")),
         (MenuCommand::IndexMark, w!("색인 표시(&I)...	Ctrl+K,I")),
         (MenuCommand::PrivacyProtect, w!("개인 정보 찾아서 보호(&P)...")),
@@ -1427,11 +1480,11 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
         MenuCommand::ProofMarkThinking, MenuCommand::ProofMarkPraise, MenuCommand::ProofMarkLine] {
         command.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
     }
-    for command in [MenuCommand::RefreshContents, MenuCommand::MarkContentsTitle, MenuCommand::HideContents] {
-        command.set_available(menu, false);
+    for command in [MenuCommand::RefreshContents, MenuCommand::RefreshAllContents, MenuCommand::MarkContentsTitle, MenuCommand::HideContents] {
+        command.set_available(menu, preview.is_some());
     }
     for command in [MenuCommand::InputHelperOverlap, MenuCommand::InputHelperLoanword, MenuCommand::InputHelperRomanRegister] {
-        command.set_available(menu, false);
+        command.set_available(menu, preview.is_some());
     }
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
     let calendar = preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok());

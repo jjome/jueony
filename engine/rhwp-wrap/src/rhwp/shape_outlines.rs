@@ -27,7 +27,77 @@ fn round_rectangle(bounds: BoundingBox, radius: f64) -> Corners {
         return vec![(left, top), (right, top), (right, bottom), (left, bottom)];
     }
     let mut points = Vec::with_capacity(36);
-    for (cx, cy,     // The line's last stretch before each end, past points that stand on the end itself.
+    for (cx, cy, from) in [
+        (right - radius, top + radius, -90.0_f64), (right - radius, bottom - radius, 0.0),
+        (left + radius, bottom - radius, 90.0), (left + radius, top + radius, 180.0),
+    ] {
+        for step in 0..=8 {
+            let (sin, cos) = (from + f64::from(step) * 90.0 / 8.0).to_radians().sin_cos();
+            points.push((cx + radius * cos, cy + radius * sin));
+        }
+    }
+    points
+}
+
+fn ellipse(bounds: BoundingBox) -> Corners {
+    let (cx, cy) = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+    (0..64).map(|step| {
+        let (sin, cos) = (f64::from(step) * 360.0 / 64.0).to_radians().sin_cos();
+        (cx + bounds.width / 2.0 * cos, cy + bounds.height / 2.0 * sin)
+    }).collect()
+}
+
+/// The points mirrored and turned about the middle of `bounds` as the engine draws them.
+fn turned(mut points: Corners, transform: ShapeTransform, bounds: BoundingBox) -> Corners {
+    if !transform.has_transform() {
+        return points;
+    }
+    let (cx, cy) = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+    let (sin, cos) = transform.rotation.to_radians().sin_cos();
+    for point in &mut points {
+        let x = (point.0 - cx) * if transform.horz_flip { -1.0 } else { 1.0 };
+        let y = (point.1 - cy) * if transform.vert_flip { -1.0 } else { 1.0 };
+        *point = (cx + x * cos - y * sin, cy + x * sin + y * cos);
+    }
+    points
+}
+
+/// A line end's mark at `tip`, coming from `from`: its closed outline and whether it is filled.
+fn arrow_head(arrow: ArrowStyle, size: u8, width: f64, from: (f64, f64), tip: (f64, f64)) -> Option<(Corners, bool)> {
+    let length = ((tip.0 - from.0).powi(2) + (tip.1 - from.1).powi(2)).sqrt();
+    if arrow == ArrowStyle::None || length < 0.01 {
+        return None;
+    }
+    // Sizes 0 to 8: 작은, 중간, 큰 across × the same along.
+    let part = |level: u8| match level { 0 => 2.0, 1 => 3.0, _ => 5.0 };
+    let half = (width * part(size / 3)).max(4.0) / 2.0;
+    let along = (width * part(size % 3)).max(4.0).min(length);
+    let (ux, uy) = ((tip.0 - from.0) / length, (tip.1 - from.1) / length);
+    // `back` from the tip along the line and `side` across it.
+    let at = |back: f64, side: f64| (tip.0 - ux * back - uy * side, tip.1 - uy * back + ux * side);
+    Some(match arrow {
+        ArrowStyle::None => return None,
+        ArrowStyle::Arrow => (vec![at(0.0, 0.0), at(along, half), at(along, -half)], true),
+        ArrowStyle::ConcaveArrow => (vec![at(0.0, 0.0), at(along, half), at(along * 0.7, 0.0), at(along, -half)], true),
+        ArrowStyle::Diamond | ArrowStyle::OpenDiamond => (
+            vec![at(-along / 2.0, 0.0), at(0.0, half), at(along / 2.0, 0.0), at(0.0, -half)], arrow == ArrowStyle::Diamond,
+        ),
+        ArrowStyle::Square | ArrowStyle::OpenSquare => (
+            vec![at(-along / 2.0, half), at(along / 2.0, half), at(along / 2.0, -half), at(-along / 2.0, -half)], arrow == ArrowStyle::Square,
+        ),
+        ArrowStyle::Circle | ArrowStyle::OpenCircle => (
+            (0..16).map(|step| {
+                let (sin, cos) = (f64::from(step) * 22.5).to_radians().sin_cos();
+                at(along / 2.0 * cos, half * sin)
+            }).collect(),
+            arrow == ArrowStyle::Circle,
+        ),
+    })
+}
+
+fn add_arrows(page: &mut Page, owner: BodyObjectAddress, style: &LineStyle, points: &[(f64, f64)]) {
+    let Some(color) = solid(Some(style.color)) else { return };
+    // The line's last stretch before each end, past points that stand on the end itself.
     let apart = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() + (a.1 - b.1).abs() > 0.5;
     let (Some(&first), Some(&last)) = (points.first(), points.last()) else { return };
     let ends = [

@@ -70,7 +70,19 @@ impl WindowState {
         }
         match command {
             // 도형 그리기, 연결선, 다각형 편집, 격자와 안내선.
-            command if self.object_tool_command(hwnd, command) => {}
+            MenuCommand::ShapeRectangle | MenuCommand::ShapeEllipse | MenuCommand::ShapeLine | MenuCommand::ShapeArc
+            | MenuCommand::ShapePolygon | MenuCommand::ShapeCurve | MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeFreeLine
+            | MenuCommand::ShapeRoundRectangle | MenuCommand::ShapePalette | MenuCommand::DrawContinuously
+            | MenuCommand::ConnectorStraight | MenuCommand::ConnectorStraightArrow | MenuCommand::ConnectorStraightBoth
+            | MenuCommand::ConnectorBent | MenuCommand::ConnectorBentArrow | MenuCommand::ConnectorBentBoth
+            | MenuCommand::ConnectorCurved | MenuCommand::ConnectorCurvedArrow | MenuCommand::ConnectorCurvedBoth
+            | MenuCommand::ConnectorToStraight | MenuCommand::ConnectorToBent | MenuCommand::ConnectorToCurved
+            | MenuCommand::ConnectorNoArrow | MenuCommand::ConnectorOneArrow | MenuCommand::ConnectorTwoArrows
+            | MenuCommand::EditPolygonPoints | MenuCommand::TogglePolygonClosed | MenuCommand::NextObject | MenuCommand::PreviousObject
+            | MenuCommand::GridSettings | MenuCommand::ToggleDrawingGuides | MenuCommand::ToggleObjectGuides
+            | MenuCommand::ObjectGuideSettings | MenuCommand::InsertPictureByDrag => {
+                self.object_tool_command(hwnd, command);
+            }
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
             MenuCommand::NewWindow => self.open_new_window(hwnd),
             MenuCommand::DocumentInfo => self.open_document_info(hwnd),

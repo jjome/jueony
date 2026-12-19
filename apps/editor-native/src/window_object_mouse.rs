@@ -585,14 +585,17 @@ impl WindowState {
                     }
                 }
             }
-            Drag::Move { copy_click, .. } if !held.moved => {
+            Drag::Move { copy_click, objects, .. } if !held.moved => {
                 // A plain Ctrl+클릭 on an object still follows its link.
                 if copy_click {
                     if let Some((x, y)) = self.page_point(hwnd, lparam) {
                         self.follow_object_link(hwnd, x, y);
                     }
-                } else {
-                    self.double_click_word(hwnd, lparam);
+                } else if objects.len() > 1 {
+                    // A click without a drag on one of several chosen objects chooses only that one.
+                    if let Some(object) = objects.iter().rev().find(|object| inside(box_of(object.bounds), held.start, 0.0)) {
+                        self.preview.borrow_mut().choose_owners(&[object.owner]);
+                    }
                 }
             }
             Drag::Move { .. } => {

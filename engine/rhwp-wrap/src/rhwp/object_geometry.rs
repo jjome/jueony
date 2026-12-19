@@ -1,5 +1,4 @@
-let ends = points.first().zip(points.last()).is_some_and(|(a, b)| (a.x, a.y) == (b.x, b.y));
-        if points.len() < 4 || !ends {//! 마우스와 키보드로 본문 개체를 다루는 편집: 옮기기, 크기 바꾸기, 돌리기, 끌어서 그리기,
+//! 마우스와 키보드로 본문 개체를 다루는 편집: 옮기기, 크기 바꾸기, 돌리기, 끌어서 그리기,
 //! 다각형 점 고치기, 연결선. 모든 길이는 HWPUNIT, 자리는 종이 왼쪽 위에서 잰다.
 //!
 //! 엔진 패치 `…-zzzzzzi`의 `geometry.rs`가 개체를 다른 문단으로 옮기고 복사하며 다시 조판한다.
@@ -995,7 +994,8 @@ fn finish_drawing(
         common.ctrl_id = 0x2463_7572;
         common.description = "곡선입니다.".to_string();
         drawing.shape_attr.ctrl_id = 0x2463_7572;
-        if points.len() < 4 || points.first() != points.last() {
+        let closed = points.first().zip(points.last()).is_some_and(|(a, b)| (a.x, a.y) == (b.x, b.y));
+        if points.len() < 4 || !closed {
             no_fill(&mut drawing.fill);
         }
         let segment_types = vec![0; points.len().saturating_sub(1)];

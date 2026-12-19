@@ -52,6 +52,7 @@ pub(super) fn draw(
     target: &ID2D1HwndRenderTarget, factory: &ID2D1Factory, text: &ID2D1SolidColorBrush, paint: &ID2D1SolidColorBrush,
     span: &TextSpan, run: &PageTextRun, page: &Page,
 ) {
+    let _turned = super::vertical_text::turn(target, span.vertical);
     let pen = |color: [u8; 3]| {
         let color = crate::hangul_chrome::view_ink(color);
         if color == [0, 0, 0] {

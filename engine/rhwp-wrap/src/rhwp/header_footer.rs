@@ -333,7 +333,7 @@ impl EngineDocument {
         let document = self.core.document();
         let [section] = document.sections.as_slice() else { return Err(unsupported); };
         let ordinary = |definition: &::rhwp::model::document::SectionDef| {
-            definition.text_direction == 0 && definition.master_pages.is_empty()
+            definition.master_pages.is_empty()
                 && definition.extra_child_records.is_empty()
                 && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)
         };
@@ -390,7 +390,7 @@ impl EngineDocument {
         let document = self.core.document();
         let [section] = document.sections.as_slice() else { return Err(unsupported); };
         let plain_definition = |definition: &::rhwp::model::document::SectionDef| {
-            definition.text_direction == 0 && definition.master_pages.is_empty()
+            definition.master_pages.is_empty()
                 && definition.extra_child_records.is_empty()
                 && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)
         };
@@ -719,7 +719,7 @@ fn page_marker(pages: HeaderFooterPages) -> u8 {
 fn supports_story_creation(section: &Section) -> bool {
     let Some(owner) = section.paragraphs.first() else { return false };
     let definition = &section.section_def;
-    if definition.text_direction != 0 || !definition.master_pages.is_empty()
+    if !definition.master_pages.is_empty()
         || !definition.extra_child_records.is_empty() || has_unmapped_annotations(owner)
         || owner.text.chars().any(char::is_control)
         || owner.ctrl_data_records.len() > owner.controls.len()
@@ -800,7 +800,7 @@ fn supported_story_character_shape(
     let document = core.document();
     let section = &document.sections[index];
     let shape = document.doc_info.char_shapes.get(run.char_shape_id as usize).ok_or(HeaderFooterError::UnsupportedContent)?;
-    if document.header.distribution || document.header.encrypted || section.section_def.text_direction != 0
+    if document.header.distribution || document.header.encrypted
         || shape.raw_data.as_deref().is_some_and(|raw| raw != serialize_char_shape(shape))
     {
         return Err(HeaderFooterError::UnsupportedContent);
@@ -819,7 +819,7 @@ fn supported_story_shape(
     let section = &document.sections[index];
     let shape = document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
         .ok_or(HeaderFooterError::UnsupportedContent)?;
-    if document.header.distribution || document.header.encrypted || section.section_def.text_direction != 0
+    if document.header.distribution || document.header.encrypted
         || matches!(shape.hwpx_text_direction, Some(ParagraphTextDirection::Rtl | ParagraphTextDirection::Unknown(_)))
         || !raw_shape_can_rebuild(shape)
     {

@@ -95,7 +95,7 @@ fn section(document: &Document) -> Result<&Section, EditDocumentError> {
     };
     if !supported_page_count
         || core.document().doc_properties.page_start_num != 1 || section.section_def.page_num > 1
-        || section.section_def.text_direction != 0 || !section.section_def.master_pages.is_empty()
+        || !section.section_def.master_pages.is_empty()
         || !section.section_def.extra_child_records.is_empty()
         || section.paragraphs.iter().any(|paragraph| {
             has_unmapped_annotations(paragraph) || paragraph.text.chars().any(char::is_control)

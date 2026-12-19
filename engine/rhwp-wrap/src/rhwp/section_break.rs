@@ -42,7 +42,6 @@ impl EngineDocument {
         let setup = self.section_page_setup(section).map_err(|_| unsupported)?;
         if (prefix.is_empty() && at.paragraph.paragraph == 0) || suffix.is_empty()
             || !super::page_setup::valid_geometry(setup)
-            || original.section_def.text_direction != 0
             || original.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
                 !matches!(control, Control::SectionDef(_) | Control::Footnote(_) | Control::Endnote(_))
                     && !matches!(control, Control::ColumnDef(columns) if columns.column_count == 1)

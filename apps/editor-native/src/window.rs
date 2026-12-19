@@ -1720,6 +1720,8 @@ fn screen_caret(caret: DrawnCaret, viewport: RECT, dpi: u32) -> Option<CaretRect
     Some(CaretRect { position: caret.position, screen, clipped })
 }
 
+#[path = "window_text_direction.rs"]
+mod window_text_direction;
 #[path = "window_section_structure.rs"]
 mod window_section_structure;
 

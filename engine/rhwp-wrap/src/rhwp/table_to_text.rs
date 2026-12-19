@@ -55,8 +55,7 @@ impl EngineDocument {
         let document = self.core.document();
         let section = &document.sections[anchor.section];
         let owner = body_paragraph(&self.core, anchor).ok_or(InvalidRange)?;
-        if section.section_def.text_direction != 0
-            || !simple_table_anchor(&self.core, address) || address.control + 1 != owner.controls.len()
+        if !simple_table_anchor(&self.core, address) || address.control + 1 != owner.controls.len()
             || owner.numbering_restart.is_some()
             || owner.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
             || !raw_section_can_rebuild(section, &copy_section_model(section))

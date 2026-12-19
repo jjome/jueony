@@ -228,7 +228,7 @@ impl EngineDocument {
         let document = self.core.document();
         let original = &document.sections[index];
         let def = &original.section_def;
-        if def.hide_fill || def.text_direction != 0 || !def.master_pages.is_empty() || !def.extra_child_records.is_empty()
+        if def.hide_fill || !def.master_pages.is_empty() || !def.extra_child_records.is_empty()
             || !original.paragraphs.iter().all(supports_plain_body_edit)
             || original.paragraphs.iter().flat_map(|p| &p.controls).any(|c| {
                 matches!(c, Control::ColumnDef(columns) if columns.column_count != 1)

@@ -40,6 +40,7 @@ mod page_background_png;
 pub(super) mod page_border_policy;
 pub(super) mod section_settings;
 mod section_selection;
+mod text_direction;
 mod numbering_preview;
 mod page_break;
 mod column_break;
@@ -392,7 +393,7 @@ impl EngineDocument {
     ) -> Result<AppliedCellEdit, EditDocumentError> {
         let target = range.paragraph;
         let resolved = resolve_typing_cell_paragraph(core, target)?;
-        if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() || resolved.cell.text_direction != 0 {
+        if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() {
             return Err(EditDocumentError::UnsupportedContent);
         }
         if cell_fields::is_field_paragraph(resolved.paragraph) {
@@ -1606,7 +1607,7 @@ impl EngineDocument {
 
     fn check_encode_format(&self, format: DocumentFormat) -> Result<(), EncodeDocumentError> {
         if format == DocumentFormat::Hwp && self.core.document().sections.iter().any(|section| {
-            section.section_def.line_numbers != Default::default()
+            section.section_def.line_numbers != Default::default() || section.section_def.vertical_header
         }) {
             return Err(EncodeDocumentError::ContentLoss);
         }
@@ -1964,6 +1965,11 @@ fn parse_body_caret_rect(response: &str) -> Option<CaretRect> {
     let x: f64 = scalar_json_field(fields.next()?, "\"x\"")?;
     let y: f64 = scalar_json_field(fields.next()?, "\"y\"")?;
     let height: f64 = scalar_json_field(fields.next()?, "\"height\"")?;
+    // A caret of vertical text says so after the four.
+    let turned = match fields.next() {
+        Some(field) => scalar_json_field::<bool>(field, "\"turned\"")?,
+        None => false,
+    };
     if fields.next().is_some()
         || !x.is_finite()
         || !y.is_finite()
@@ -1972,7 +1978,7 @@ fn parse_body_caret_rect(response: &str) -> Option<CaretRect> {
     {
         return None;
     }
-    Some(CaretRect { page_index, x, y, height })
+    Some(CaretRect { page_index, x, y, height, turned })
 }
 
 fn scalar_json_field<T: std::str::FromStr>(field: &str, expected_name: &str) -> Option<T> {
@@ -2718,9 +2724,8 @@ fn collect_preview(
     let mut story = None;
     let mut rotated_story = None;
     match &node.node_type {
-        // Vertical text comes one upright character per run, placed in its own box, so it is
-        // drawn like any other run; rotated characters are left out.
-        RenderNodeType::TextRun(run) if include_content && run.rotation == 0.0 => {
+        // Vertical text comes one character per run, each in its place in the column.
+        RenderNodeType::TextRun(run) if include_content && (run.rotation == 0.0 || run.is_vertical) => {
             let text = run.display_or_text();
             if let Some(overlap) = run.char_overlap.as_ref().filter(|_| !run.text.is_empty() && page.simple_shapes.len() < 4096) {
                 // 글자 겹치기: its shape under the letters, each letter where Hangul draws it.

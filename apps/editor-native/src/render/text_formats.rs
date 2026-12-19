@@ -289,7 +289,7 @@ mod tests {
         let mut view = View::fit();
         view.actual_size();
         let page = example_page(sheet);
-        let caret = BodyCaretRect { page_index: 0, x: 91.0, y: 190.0, height: 15.0 };
+        let caret = BodyCaretRect { page_index: 0, x: 91.0, y: 190.0, height: 15.0, turned: false };
         let frame = |view| Frame {
             view, sheet, document_page: Some(&page), notice: None, focused: true,
             caret: Some(TextCaret { position: 5, source: caret }), anchor: None, preedit: None, search: &[], cell_block: &[],

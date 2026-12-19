@@ -96,7 +96,7 @@ impl EngineDocument {
         let document = self.core.document();
         let [section] = document.sections.as_slice() else { return Err(UNSUPPORTED); };
         let plain_section = |definition: &::rhwp::model::document::SectionDef| {
-            definition.text_direction == 0 && definition.master_pages.is_empty()
+            definition.master_pages.is_empty()
                 && definition.extra_child_records.is_empty()
                 && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)
         };

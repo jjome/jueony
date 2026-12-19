@@ -749,6 +749,21 @@ impl Jueony {
         self.host.set_selected_sections_settings(version, first, last, settings)
     }
 
+    /// 글자 방향 of a target, and whether its headers and footers are vertical with it.
+    pub fn text_direction(
+        &self, version: DocumentVersion, target: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        self.host.text_direction(version, target)
+    }
+
+    /// 글자 방향: writes a section, cells or a text box across or down the page. Returns also the
+    /// start of the section made for it, if one was.
+    pub fn set_text_direction(
+        &mut self, version: DocumentVersion, target: &crate::TextDirectionTarget, direction: crate::TextDirection, vertical_headers: bool,
+    ) -> Result<(DocumentVersion, Option<TextPosition>), DocumentError> {
+        self.host.set_text_direction(version, target, direction, vertical_headers)
+    }
+
     /// 구역 설정의 적용 범위 '선택된 문자열': 블록 `start..end`만의 구역을 만들어 설정을 쓴다.
     /// 캐럿은 그 구역의 처음이다.
     pub fn set_selected_text_section_settings(

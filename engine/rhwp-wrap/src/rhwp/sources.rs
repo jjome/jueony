@@ -171,7 +171,6 @@ pub(super) fn supports_table_sources(host: &Paragraph) -> bool {
 
 pub(super) fn supports_cell_source(cell: &Cell) -> bool {
     !cell.cell_protect() && !cell.editable_in_form() && cell.field_name.is_none()
-        && cell.text_direction == 0
 }
 
 pub(super) fn supports_cell_paragraph_source(paragraph: &Paragraph) -> bool {

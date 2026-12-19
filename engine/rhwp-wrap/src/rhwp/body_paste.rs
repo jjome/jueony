@@ -15,7 +15,7 @@ impl EngineDocument {
             ClipboardTextRange::Cell(range) => {
                 let target = resolve_cell_paragraph(&self.core, range.paragraph)?;
                 if target.cell.cell_protect() || target.cell.field_name.is_some()
-                    || target.cell.text_direction != 0 || has_unmapped_annotations(target.paragraph)
+                    || has_unmapped_annotations(target.paragraph)
                 {
                     return Err(unsupported);
                 }
@@ -113,7 +113,6 @@ impl EngineDocument {
             if !doc_info_can_rebuild(document)
                 || document.sections.len() != 1 || address.section != 0
                 || document.provenance.hwp3_lineage
-                || document.sections[0].section_def.text_direction != 0
                 || !document.sections[0].paragraphs.iter().all(|paragraph| {
                     supports_plain_body_edit(paragraph)
                         && !paragraph.controls.iter().any(|control| {
@@ -217,7 +216,6 @@ impl EngineDocument {
         let target = caret.paragraph;
         let paragraph = structurally_editable_paragraph(&self.core, target)?;
         if model.sections.len() != 1
-            || model.sections[0].section_def.text_direction != 0
             || model.sections[0].paragraphs.len().checked_sub(1) != Some(target.paragraph)
             || paragraph.text.is_empty() || caret.byte != paragraph.text.len()
             || lines.iter().any(|line| line.is_empty() || line.chars().any(char::is_control))
@@ -241,7 +239,7 @@ impl EngineDocument {
         let sections = &self.core.document().sections;
         let first = evidence.target;
         let second = BodyParagraph { paragraph: first.paragraph + 1, ..first };
-        if sections.len() != 1 || sections[0].section_def.text_direction != 0
+        if sections.len() != 1
             || sections[0].paragraphs.len() != second.paragraph + 1
         {
             return Err(mismatch);

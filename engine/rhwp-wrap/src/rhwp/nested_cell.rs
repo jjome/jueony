@@ -8,7 +8,7 @@ impl EngineDocument {
         let model = self.core.document();
         let [section] = model.sections.as_slice() else { return Err(STYLE_UNSUPPORTED); };
         let plain_section = |def: &::rhwp::model::document::SectionDef| {
-            def.text_direction == 0 && def.master_pages.is_empty() && def.extra_child_records.is_empty()
+            def.master_pages.is_empty() && def.extra_child_records.is_empty()
                 && def.raw_ctrl_extra.iter().all(|&byte| byte == 0)
         };
         if model.header.encrypted || model.header.distribution || self.core.page_count() != 1
@@ -129,7 +129,7 @@ impl EngineDocument {
         let shape = model.doc_info.para_shapes.get(usize::from(style.para_shape_id)).ok_or(STYLE_UNSUPPORTED)?;
         if address.anchor.section != 0 || address.path.len() != 2 || id == 0
             || model.header.encrypted || model.header.distribution || self.opened_format.is_none()
-            || self.core.page_count() != 1 || section.section_def.text_direction != 0
+            || self.core.page_count() != 1
             || !section.section_def.master_pages.is_empty() || !section.section_def.extra_child_records.is_empty()
             || style.style_type != 0 || target.style_id != id || target.para_shape_id != style.para_shape_id
             || target.text.is_empty() || target.line_segs.len() != 1 || target.line_segs[0].line_height <= 0

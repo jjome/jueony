@@ -296,7 +296,7 @@ pub(super) fn valid_geometry(setup: SectionPageSetup) -> bool {
 
 fn supports_page_edit(section: &Section, current: SectionPageSetup, setup: SectionPageSetup) -> bool {
     let definition = &section.section_def;
-    if definition.text_direction != 0 || !definition.extra_child_records.is_empty()
+    if !definition.extra_child_records.is_empty()
         || !definition.master_pages.is_empty()
         || !section.paragraphs.iter().all(supports_plain_body_edit)
     {

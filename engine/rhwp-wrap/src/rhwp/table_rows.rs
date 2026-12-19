@@ -42,7 +42,7 @@ impl EngineDocument {
             || table.cells.iter().zip([(0, 0, 3), (0, 1, 1), (1, 1, 1), (2, 1, 1)]).any(|(cell, expected)| {
                 (cell.row, cell.col, cell.row_span) != expected || cell.col_span != 1
                     || cell.cell_protect() || cell.editable_in_form() || cell.is_header
-                    || cell.field_name.is_some() || cell.text_direction != 0 || cell.line_wrap != 0
+                    || cell.field_name.is_some() || cell.line_wrap != 0
                     || cell.paragraphs.is_empty() || cell.paragraphs.iter().any(|p|
                         !p.controls.is_empty() || has_unmapped_annotations(p) || p.text.chars().any(char::is_control))
             })
@@ -95,7 +95,7 @@ impl EngineDocument {
             || merged.height != table.common.height
             || table.get_raw_row_heights() != [upper.height, lower.height]
             || table.cells.iter().any(|cell| cell.editable_in_form() || cell.cell_protect()
-                || cell.field_name.is_some() || cell.is_header || cell.text_direction != 0
+                || cell.field_name.is_some() || cell.is_header
                 || cell.line_wrap != 0 || cell.paragraphs.is_empty()
                 || cell.paragraphs.iter().any(|paragraph| !paragraph.controls.is_empty()
                     || has_unmapped_annotations(paragraph) || paragraph.text.chars().any(char::is_control)))
@@ -1306,7 +1306,7 @@ pub(super) fn supports_simple_table_grid(table: &Table) -> bool {
             && cell.width != 0 && cell.width == widths[column]
             && cell.height != 0 && cell.height == heights[row]
             && !cell.cell_protect() && cell.field_name.is_none() && !cell.is_header
-            && cell.text_direction == 0 && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
+            && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
             && cell.paragraphs.iter().all(|paragraph| {
                 paragraph.controls.is_empty() && !has_unmapped_annotations(paragraph)
                     && !paragraph.text.chars().any(char::is_control)
@@ -1395,7 +1395,7 @@ fn later_body_span(table: &Table, boundary: u16) -> Option<u16> {
         || span.row.checked_add(1) != Some(table.row_count)
         || (span.col, span.row_span, span.col_span) != (0, 1, 2)
         || span.width != table.common.width || span.is_header || span.cell_protect() || span.editable_in_form()
-        || span.field_name.is_some() || span.text_direction != 0 || span.line_wrap != 0
+        || span.field_name.is_some() || span.line_wrap != 0
         || span.paragraphs.is_empty() || span.paragraphs.iter().any(|paragraph| {
             !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)
                 || paragraph.text.chars().any(char::is_control)

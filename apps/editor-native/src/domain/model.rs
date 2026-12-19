@@ -762,6 +762,32 @@ pub struct PageCaretRect {
     pub x: f64,
     pub y: f64,
     pub height: f64,
+    /// A caret of vertical text: a level bar from (`x`, `y`) `height` long.
+    pub turned: bool,
+}
+
+/// A caret's place by the lines of its text: in vertical text a line runs down the page and
+/// the next one stands to its left, so `along` grows downward and `line` grows leftward.
+impl PageCaretRect {
+    /// How far the caret is along its line.
+    pub fn along(&self) -> f64 {
+        if self.turned { self.y } else { self.x }
+    }
+
+    /// Where its line begins; a later line of the story has a larger one.
+    pub fn line(&self) -> f64 {
+        if self.turned { -(self.x + self.height) } else { self.y }
+    }
+
+    /// The page point `along` the lines of this caret's text and at `line` across them.
+    pub fn point(&self, along: f64, line: f64) -> (f64, f64) {
+        if self.turned { (-line, along) } else { (along, line) }
+    }
+
+    /// The middle of the caret.
+    pub fn middle(&self) -> (f64, f64) {
+        self.point(self.along(), self.line() + self.height / 2.0)
+    }
 }
 
 pub type BodyCaretRect = PageCaretRect;
@@ -1471,6 +1497,9 @@ pub struct RunEffects {
     pub lines: Vec<RunStroke>,
     /// 강조점.
     pub marks: Vec<RunMark>,
+    /// A character of vertical text, whose `bounds` are its place in the column: 1 upright, 2
+    /// lying on its side (turned a quarter to the right). Its middle is the place's middle.
+    pub vertical: u8,
 }
 
 /// One line of 밑줄 or 취소선: 0 실선, 1~6 the dashed kinds in their order, 11 물결선.

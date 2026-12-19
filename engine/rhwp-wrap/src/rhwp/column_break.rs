@@ -64,7 +64,6 @@ impl EngineDocument {
         let Ok(paragraph) = structurally_editable_paragraph(&self.core, at.paragraph) else { return false };
         let section = &self.core.document().sections[at.paragraph.section];
         paragraph.column_type == ColumnBreakType::None && paragraph.raw_break_type & 0x0F == 0
-            && section.section_def.text_direction == 0
             && self.section_page_setup(at.paragraph.section).is_ok_and(super::page_setup::valid_geometry)
             && raw_section_can_rebuild(section, &copy_section_model(section))
     }
@@ -111,7 +110,7 @@ impl EngineDocument {
         let section_index = at.paragraph.section;
         let section = &self.core.document().sections[section_index];
         let setup = self.section_page_setup(section_index).map_err(|_| EditDocumentError::UnsupportedContent)?;
-        if !super::page_setup::valid_geometry(setup) || section.section_def.text_direction != 0 {
+        if !super::page_setup::valid_geometry(setup) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let plan = ColumnBreak { at, offset };

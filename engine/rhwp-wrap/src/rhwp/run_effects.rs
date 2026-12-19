@@ -47,6 +47,7 @@ pub(super) fn of_run(node: &RenderNode, run: &TextRunNode, text: &str) -> RunEff
         shift: engine::letter_shift(style, size),
         outline: engine::outline_pen(style, size),
         lines_underline: style.underline != UnderlineType::None,
+        vertical: if !run.is_vertical { 0 } else if run.rotation == 0.0 { 1 } else { 2 },
         ..RunEffects::default()
     };
     let lines = engine::run_lines(style, size);

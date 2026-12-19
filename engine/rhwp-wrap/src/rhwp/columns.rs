@@ -38,8 +38,7 @@ impl EngineDocument {
         if current == (count, gap) && same {
             return Ok(false);
         }
-        if section.section_def.text_direction != 0
-            || !section.paragraphs.iter().all(supports_plain_body_edit)
+        if !section.paragraphs.iter().all(supports_plain_body_edit)
         {
             return Err(unsupported);
         }
@@ -108,7 +107,7 @@ impl EngineDocument {
         if line.is_some() && count < 2 {
             return Err(PageSetupError::InvalidGeometry);
         }
-        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+        if !section.paragraphs.iter().all(supports_plain_body_edit) {
             return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
@@ -190,7 +189,7 @@ impl EngineDocument {
         if count < 2 {
             return Err(PageSetupError::InvalidGeometry);
         }
-        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+        if !section.paragraphs.iter().all(supports_plain_body_edit) {
             return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
@@ -277,7 +276,7 @@ impl EngineDocument {
         if count < 2 {
             return Err(PageSetupError::InvalidGeometry);
         }
-        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+        if !section.paragraphs.iter().all(supports_plain_body_edit) {
             return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
@@ -399,7 +398,7 @@ impl EngineDocument {
         if !current.same_width && column_dimensions(current, count, gap, body).is_ok_and(|have| close(&have)) {
             return Ok(false);
         }
-        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+        if !section.paragraphs.iter().all(supports_plain_body_edit) {
             return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| geometry)?;

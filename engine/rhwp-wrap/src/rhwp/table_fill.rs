@@ -200,7 +200,7 @@ pub(super) fn resolve_fill_cell(
 ) -> Result<ResolvedCellParagraph<'_>, EditDocumentError> {
     let cell = resolve_cell_paragraph(core, target)?;
     if cell.cell.cell_protect() || cell.cell.paragraphs.len() != 1
-        || cell.cell.field_name.is_some() || cell.cell.text_direction != 0
+        || cell.cell.field_name.is_some()
         || has_unmapped_annotations(cell.paragraph)
     {
         return Err(EditDocumentError::UnsupportedContent);
@@ -225,7 +225,7 @@ pub(super) fn resolve_fill_target(
     }
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(ParagraphNotFound)?;
     if !paragraph.controls.is_empty() || cell.cell_protect() || cell.paragraphs.len() != 1
-        || cell.field_name.is_some() || cell.text_direction != 0 || has_unmapped_annotations(paragraph)
+        || cell.field_name.is_some() || has_unmapped_annotations(paragraph)
     {
         return Err(UnsupportedContent);
     }

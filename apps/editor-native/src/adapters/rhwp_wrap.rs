@@ -18,6 +18,8 @@ use rhwp_wrap::{
 use std::ops::Range;
 
 #[cfg(windows)]
+#[path = "text_direction.rs"]
+mod text_direction;
 #[path = "cell_view.rs"]
 mod cell_view;
 #[cfg(windows)]
@@ -963,7 +965,11 @@ pub(crate) fn read_direct_cell_endnote(
 }
 
 fn app_caret(rect: rhwp_wrap::CaretRect) -> PageCaretRect {
-    PageCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height }
+    PageCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height, turned: rect.turned }
+}
+
+fn engine_caret(caret: PageCaretRect) -> rhwp_wrap::CaretRect {
+    rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height, turned: caret.turned }
 }
 
 fn cell_geometry_error(error: rhwp_wrap::CellGeometryError) -> DocumentError {
@@ -1653,6 +1659,18 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, first: usize, last: usize, settings: crate::SectionSettings,
     ) -> Result<bool, DocumentError> {
         document.set_selected_sections_settings(first, last, engine_section_settings(settings)).map_err(edit_error)
+    }
+
+    fn text_direction(
+        &self, document: &Document, target: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        text_direction::read(document, target)
+    }
+
+    fn set_text_direction(
+        &self, document: &mut Document, target: &crate::TextDirectionTarget, direction: crate::TextDirection, vertical_headers: bool,
+    ) -> Result<(bool, Option<TextPosition>), DocumentError> {
+        text_direction::write(document, target, direction, vertical_headers)
     }
 
     fn set_selected_text_section_settings(
@@ -3588,7 +3606,7 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn char_overlap_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
-        let engine = rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height };
+        let engine = engine_caret(caret);
         document.char_overlap_caret_sides(engine).map(|(before, after)| (app_caret(before), app_caret(after)))
     }
 
@@ -4477,7 +4495,7 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn note_mark_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
-        let engine = rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height };
+        let engine = engine_caret(caret);
         document.note_mark_caret_sides(engine).map(|(before, after)| (app_caret(before), app_caret(after)))
     }
 
@@ -5220,7 +5238,7 @@ fn run_effects(effects: rhwp_wrap::RunEffects) -> crate::RunEffects {
         lines: effects.lines.into_iter().map(|line| crate::RunStroke {
             from: line.from, to: line.to, y: line.y, width: line.width, shape: line.shape, color: line.color,
         }).collect(),
-        marks: effects.marks.into_iter().map(|mark| crate::RunMark { ch: mark.ch, x: mark.x, y: mark.y, size: mark.size }).collect(),
+        marks: effects.marks.into_iter().map(|mark| crate::RunMark { ch: mark.ch, x: mark.x, y: mark.y, size: mark.size }).collect(), vertical: effects.vertical,
     }
 }
 

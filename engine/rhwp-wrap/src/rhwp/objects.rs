@@ -613,7 +613,7 @@ pub(super) fn verified_group_run(
     let [entry] = context.path.as_slice() else { return None; };
     if !context.in_textbox || context.parent_para_index != owner.anchor.paragraph
         || entry.control_index != owner.control || entry.cell_index != 0
-        || entry.cell_para_index != 0 || entry.text_direction != 0
+        || entry.cell_para_index != 0
     {
         return None;
     }
@@ -704,7 +704,7 @@ impl EngineDocument {
         let model = self.core.document();
         let [section] = model.sections.as_slice() else { return Err(unsupported); };
         let plain_section = |def: &::rhwp::model::document::SectionDef| {
-            def.text_direction == 0 && def.master_pages.is_empty() && def.extra_child_records.is_empty()
+            def.master_pages.is_empty() && def.extra_child_records.is_empty()
                 && def.raw_ctrl_extra.iter().all(|&byte| byte == 0)
         };
         if self.core.page_count() != 1 || model.header.encrypted || model.header.distribution

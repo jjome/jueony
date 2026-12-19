@@ -1144,7 +1144,7 @@ impl WindowState {
             List("개체 속성(&P)...", LIST_OBJECT_PROPERTIES),
         ];
         const PAGE: &[FileEntry] = &[
-            Item("편집 용지(&J)...", M::PageSetup), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
+            Item("편집 용지(&J)...", M::PageSetup), Item("글자 방향(&C)...", M::TextDirectionSettings),
             Item("쪽 테두리/배경(&B)...", M::PageBorderDialog), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
             Item("머리말/꼬리말(&H)...", M::HeaderFooterDialog), Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
             Item("새 번호로 시작(&W)...", M::InsertNewNumber), Item("현재 쪽만 감추기(&I)...", M::HideBodyPage),
@@ -1506,25 +1506,6 @@ impl WindowState {
     }
 
     /// Hangul's 안내선 menu: show or hide the drawing guides and the object-moving guides.
-    /// Hangul's 글자 방향 list. Sections here are written across the page, so 가로쓰기 is the
-    /// checked choice; the two 세로쓰기 layouts are shown greyed until the engine can lay them out.
-    fn chrome_text_direction_list(&self, source: HWND, anchor: POINT) {
-        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};
-        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-        let items = [("가로쓰기(&H)", MF_STRING | MF_CHECKED), ("세로쓰기 - 영문 눕힘(&V)", MF_STRING | MF_GRAYED),
-            ("세로쓰기 - 영문 세움(&U)", MF_STRING | MF_GRAYED)];
-        for (index, (label, flags)) in items.into_iter().enumerate() {
-            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
-            let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
-        }
-        let mut point = anchor;
-        let _ = unsafe { ClientToScreen(source, &mut point) };
-        let _ = unsafe {
-            TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
-        };
-        let _ = unsafe { DestroyMenu(menu) };
-        self.refresh_chrome();
-    }
 
     fn chrome_guide_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};

@@ -180,6 +180,8 @@ use std::sync::Arc;
 pub(crate) mod body_font_menu;
 #[path = "preview/paste_choice.rs"]
 mod paste_choice;
+#[path = "preview/text_direction.rs"]
+mod text_direction;
 #[path = "preview/cell_block_span.rs"]
 mod cell_block_span;
 #[path = "preview/hangul_editing.rs"]
@@ -7922,7 +7924,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
         let location = CellViewLocation::Block { anchor: cell, focus: cell };
         let bounds = [region.x, region.x + region.width].map(|x| BodyCaretRect {
-            page_index: owner_page, x, y: region.y, height: region.height,
+            page_index: owner_page, x, y: region.y, height: region.height, turned: false
         });
         Some((CellViewFocus {
             version, path, location, text_anchor: None, page: owner_page, caret: None, block, input_field: None,

@@ -34,7 +34,7 @@ impl EngineDocument {
             .filter(|control| matches!(control, super::Control::Table(_))).count();
         if (!hwp && self.opened_format != Some(DocumentFormat::Hwpx))
             || document.sections.len() != 1
-            || self.core.page_count() != 1 || section.section_def.text_direction != 0
+            || self.core.page_count() != 1
             || (if hwp { !(1..=2).contains(&table_count) } else { table_count != 1 })
             || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
                 .any(|control| matches!(control, super::Control::ColumnDef(columns) if columns.column_count > 1))

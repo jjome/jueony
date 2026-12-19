@@ -9,7 +9,8 @@ impl Preview {
         match self.edit_selected_body_size(delta) {
             Ok(version) if version != self.version => self.refresh_formatted_body(version),
             Ok(_) => {}
-            Err(_) => self.show_notice("글자 크기를 바꿀 한 문단의 동일한 글자 모양 범위를 선택하세요."),
+            // Several shapes, several paragraphs or a story: each run steps from its own size.
+            Err(_) => self.step_story_size(delta),
         }
     }
 
@@ -46,7 +47,7 @@ impl Preview {
         }
         match self.edit_selected_body_script(requested) {
             Ok(version) => self.refresh_formatted_body(version),
-            Err(_) => self.show_notice("첨자를 바꿀 한 문단의 동일한 글자 모양 범위를 선택하세요."),
+            Err(_) => self.toggle_script(requested.unwrap_or(BodyScript::Superscript)),
         }
     }
 

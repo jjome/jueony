@@ -50,6 +50,8 @@ pub mod table_ops;
 #[path = "domain/services/editing.rs"]
 mod editing;
 mod factory;
+/// Character and paragraph shapes, new lists and inserted objects in any story.
+pub mod text_format;
 pub mod field_editing;
 #[cfg(windows)]
 #[path = "adapters/protected_file.rs"]

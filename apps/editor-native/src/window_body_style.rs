@@ -16,6 +16,12 @@ const DEFAULT_STYLE_KEYS: [&str; 10] = ["개요 8", "바탕글", "본문", "개�
 
 /// What 스타일's 단축키 column shows for a style name.
 pub(super) fn default_style_key_label(name: &str) -> String {
+    // Ctrl+Alt+1 on applies 스타일 목록's 11th style on: 개요 9 and 개요 10 come first there.
+    match name {
+        "개요 9" => return "Ctrl+Alt+1".to_owned(),
+        "개요 10" => return "Ctrl+Alt+2".to_owned(),
+        _ => {}
+    }
     DEFAULT_STYLE_KEYS.iter().position(|key| *key == name).map_or_else(|| "-".to_owned(), |digit| format!("Ctrl+{digit}"))
 }
 
@@ -1254,6 +1260,12 @@ impl WindowState {
     pub(super) fn choose_body_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
+        }
+        let story = self.preview.borrow().story_format_target().is_some_and(|target| {
+            !matches!(target, jueony_editor_native::text_format::FormatTarget::Body { .. })
+        });
+        if story {
+            return self.choose_story_style(hwnd);
         }
         let captured = self.preview.borrow().capture_body_style_application();
         let Ok(captured) = captured else {

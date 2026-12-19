@@ -1664,6 +1664,65 @@ impl Jueony {
         self.host.replace_story_characters(version, replacements)
     }
 
+    /// The character and paragraph shape where `target` starts, in the body or any other story.
+    pub fn text_look(
+        &self, version: DocumentVersion, target: &crate::text_format::FormatTarget,
+    ) -> Result<crate::text_format::TextLook, DocumentError> {
+        self.host.text_look(version, target)
+    }
+
+    /// Every paragraph a target reaches, with the bytes taken.
+    pub fn format_places(
+        &self, version: DocumentVersion, target: &crate::text_format::FormatTarget,
+    ) -> Result<Vec<(crate::ConversionPlace, std::ops::Range<usize>)>, DocumentError> {
+        self.host.format_places(version, target)
+    }
+
+    /// Every run of highlighted text in the body and in body tables' cells, in text order.
+    pub fn highlighted_runs(&self, version: DocumentVersion) -> Vec<(crate::DocumentSourceLocation, std::ops::Range<usize>)> {
+        self.host.highlighted_runs(version)
+    }
+
+    /// 탭 넣기 (`add`) or 탭 빼기 at the start of every paragraph, as one undo step.
+    pub fn tab_paragraphs(
+        &mut self, version: DocumentVersion, places: &[crate::ConversionPlace], add: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.tab_paragraphs(version, places, add)
+    }
+
+    /// 스타일마당: puts a set of paragraph styles over the document's, as one undo step.
+    pub fn apply_style_set(
+        &mut self, version: DocumentVersion, entries: &[crate::text_format::StyleSetEntry],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.apply_style_set(version, entries)
+    }
+
+    /// The first seven levels of a numbering the document defines (ids count from 1).
+    pub fn numbering_spec(&self, version: DocumentVersion, id: u16) -> Option<crate::text_format::NumberingSpec> {
+        self.host.numbering_spec(version, id)
+    }
+
+    /// The document's picture bullets: each one's id and its stored picture.
+    pub fn picture_bullets(&self, version: DocumentVersion) -> Vec<(u16, Vec<u8>)> {
+        self.host.picture_bullets(version)
+    }
+
+    /// Changes the shapes of everything a request reaches, as one undo step; the version stays the
+    /// same when nothing changed.
+    pub fn format_text(
+        &mut self, version: DocumentVersion, request: &crate::text_format::FormatRequest,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.format_text(version, request)
+    }
+
+    /// Puts a picture, shape, form object or field in a paragraph outside the body (a table's
+    /// cell, a text box, a 머리말/꼬리말 or a note), as one undo step; returns the byte after it.
+    pub fn insert_in_story(
+        &mut self, version: DocumentVersion, place: &crate::ConversionPlace, byte: usize, object: &crate::text_format::StoryObject,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_in_story(version, place, byte, object)
+    }
+
     /// 개체 선택's 지우기: removes the body objects at `objects` (pictures, drawings, text boxes,
     /// tables, equations) as one undo step.
     pub fn delete_body_objects(&mut self, version: DocumentVersion, objects: &[BodyObjectAddress]) -> Result<DocumentVersion, DocumentError> {

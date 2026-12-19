@@ -79,6 +79,13 @@ impl Preview {
         still.then(|| (block.owner, block.text.clone(), block.range))
     }
 
+    /// Keeps the story block over the version just shown, in which its text stayed the same.
+    pub(super) fn renew_story_block(&mut self) {
+        if let Some(block) = self.story_block.as_mut() {
+            block.version = self.version;
+        }
+    }
+
     /// 글자 바꾸기 on the story block: `convert` gets the story's text in UTF-16 and the block's
     /// ends and gives the block's replacement, or None when nothing in it changes. One undo
     /// step; the block stays over the changed characters. Ok(false) when nothing changes.

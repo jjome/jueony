@@ -410,10 +410,58 @@ fn run(edit: HWND, owner: HWND, item: Item) {
     let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(edit)) };
 }
 
+/// The 서식 command a key gives in a story box holding a block: 진하게 (Ctrl+B), 기울임 (Ctrl+I), 밑줄
+/// (Ctrl+U), 글자 모양 (Alt+L), 문단 모양 (Alt+T) and the Ctrl+Shift 정렬 keys, as in the body.
+pub(crate) fn format_command(edit: HWND, word: WPARAM) -> Option<crate::document_menu::MenuCommand> {
+    use crate::document_menu::MenuCommand as M;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+    let down = |key: u16| unsafe { GetKeyState(i32::from(key)) } < 0;
+    let command = match (down(VK_CONTROL.0), down(VK_MENU.0), down(VK_SHIFT.0), word.0 as u8) {
+        (true, false, false, b'B') => M::Bold,
+        (true, false, false, b'I') => M::Italic,
+        (true, false, false, b'U') => M::Underline,
+        (false, true, false, b'L') => M::CharacterShapeDialog,
+        (false, true, false, b'T') => M::ParagraphShapeDialog,
+        (true, false, true, b'L') => M::ParagraphLeft,
+        (true, false, true, b'C') => M::ParagraphCenter,
+        (true, false, true, b'R') => M::ParagraphRight,
+        (true, false, true, b'M') => M::ParagraphJustify,
+        (true, false, true, b'T') => M::ParagraphDistribute,
+        _ => return None,
+    };
+    let (mut start, mut end) = (0_u32, 0_u32);
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+            edit, windows::Win32::UI::Controls::EM_GETSEL,
+            Some(WPARAM(&mut start as *mut u32 as usize)), Some(LPARAM(&mut end as *mut u32 as isize)),
+        )
+    };
+    (start != end).then_some(command)
+}
+
+/// Posts `command` to the window the box `window` belongs to; it runs once the box has closed.
+pub(crate) fn run_on_owner(window: HWND, command: crate::document_menu::MenuCommand) {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow, PostMessageW, WM_COMMAND};
+    if let Ok(owner) = unsafe { GetWindow(window, GW_OWNER) } {
+        let _ = unsafe { PostMessageW(Some(owner), WM_COMMAND, WPARAM(command as usize), LPARAM(0)) };
+    }
+}
+
 /// WM_KEYDOWN or WM_SYSKEYDOWN of a box's edit control: F9 runs 한자로 바꾸기, Alt+F9 한글로 바꾸기
 /// and Alt+Shift+F9 간체/번체 바꾸기 on the box, as those keys do in the body. True when the key
 /// was one of them.
 pub(crate) fn shortcut(edit: HWND, owner: HWND, key: WPARAM, busy: &std::cell::Cell<bool>) -> bool {
+    if let Some(command) = format_command(edit, key) {
+        // The box applies and leaves its block; 서식's command then runs on that block.
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(owner), windows::Win32::UI::WindowsAndMessaging::WM_COMMAND,
+                WPARAM(windows::Win32::UI::WindowsAndMessaging::IDOK.0 as usize), LPARAM(0),
+            );
+        }
+        run_on_owner(owner, command);
+        return true;
+    }
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_F9, VK_MENU, VK_SHIFT};
     let down = |key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { GetKeyState(i32::from(key.0)) } < 0;
     if key.0 != usize::from(VK_F9.0) || down(VK_CONTROL) {

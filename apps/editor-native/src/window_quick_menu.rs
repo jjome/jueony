@@ -618,18 +618,6 @@ impl WindowState {
             // 셀 블록의 복사는 표 전체 선택에서만 클립보드에 쓴다.
             MenuCommand::Copy.set_available(popup.0, preview.selected_whole_table_for_copy().is_some());
         }
-        if preview.cell_has_focus() {
-            // 셀 캐럿의 정렬은 그 셀의 첫 문단에 왼쪽·가운데·오른쪽만 적용한다(N021).
-            let target = preview.editable_cell_margin_target().is_some();
-            for command in [MenuCommand::ParagraphLeft, MenuCommand::ParagraphCenter, MenuCommand::ParagraphRight] {
-                if !target {
-                    command.set_available(popup.0, false);
-                }
-            }
-            for command in [MenuCommand::ParagraphJustify, MenuCommand::ParagraphDistribute, MenuCommand::ParagraphSplit] {
-                command.set_available(popup.0, false);
-            }
-        }
         for (command, available) in self.hangul_edit_item_states(Some(&*preview)) {
             if !available {
                 command.set_available(popup.0, false);

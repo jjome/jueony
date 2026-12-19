@@ -37,6 +37,7 @@ pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_forma
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.
 pub use rhwp::convert_characters;
+pub use rhwp::{CharacterChange, CharacterLook, FormatTarget, NewList, NumberingSpec, ParagraphChange, ParagraphHead, ParagraphLook, StoryObject, StyleSetEntry, NUMBER_FORMAT_COUNT};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -4469,6 +4470,65 @@ impl Document {
     /// 머리말/꼬리말 and 각주/미주 whose controls the block holds, whole (measured 12-16).
     pub fn conversion_paragraphs(&self, scope: &ConversionScope) -> Result<Vec<ConversionParagraph>, EditDocumentError> {
         self.inner.conversion_paragraphs(scope)
+    }
+
+    /// The character shape where `target` starts, in any story.
+    pub fn character_look(&self, target: &FormatTarget) -> Result<CharacterLook, EditDocumentError> {
+        self.inner.character_look(target)
+    }
+
+    /// The paragraph shape where `target` starts, in any story.
+    pub fn paragraph_look(&self, target: &FormatTarget) -> Result<ParagraphLook, EditDocumentError> {
+        self.inner.paragraph_look(target)
+    }
+
+    /// Every paragraph `target` reaches, with the bytes taken.
+    pub fn format_places(&self, target: &FormatTarget) -> Result<Vec<(ConversionPlace, Range<usize>)>, EditDocumentError> {
+        self.inner.format_places(target)
+    }
+
+    /// Changes the character and paragraph settings of everything `target` reaches, as one edit;
+    /// false when nothing was left to change.
+    pub fn change_format(
+        &mut self, target: &FormatTarget, characters: &CharacterChange, paragraphs: &ParagraphChange,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.change_format(target, characters, paragraphs)
+    }
+
+    /// Every run of highlighted text in the body and in the cells of body tables, in text order.
+    pub fn highlighted_runs(&self) -> Vec<(DocumentSourceLocation, Range<usize>)> {
+        self.inner.highlighted_runs()
+    }
+
+    /// 탭 넣기 (`add`) or 탭 빼기 at the start of every paragraph of `places`, as one edit.
+    pub fn tab_paragraphs(&mut self, places: &[ConversionPlace], add: bool) -> Result<bool, EditDocumentError> {
+        self.inner.tab_paragraphs(places, add)
+    }
+
+    /// Adds a new numbering or bullet and puts it on every paragraph `target` reaches, as one edit.
+    pub fn give_new_list(&mut self, target: &FormatTarget, list: &NewList) -> Result<bool, EditDocumentError> {
+        self.inner.give_new_list(target, list)
+    }
+
+    /// 스타일마당: puts a set of paragraph styles over the document's, as one edit.
+    pub fn apply_style_set(&mut self, entries: &[StyleSetEntry]) -> Result<bool, EditDocumentError> {
+        self.inner.apply_style_set(entries)
+    }
+
+    /// The seven first levels of numbering `id` (1-based).
+    pub fn numbering_spec(&self, id: u16) -> Option<NumberingSpec> {
+        self.inner.numbering_spec(id)
+    }
+
+    /// The document's picture bullets: each one's number (1-based) and the stored picture.
+    pub fn picture_bullets(&self) -> Vec<(u16, Vec<u8>)> {
+        self.inner.picture_bullets()
+    }
+
+    /// Puts a picture, shape, form object or field in a paragraph outside the body (a table's
+    /// cell, a text box, a 머리말/꼬리말 or a note), as one edit; returns the byte after it.
+    pub fn insert_in_story(&mut self, place: &ConversionPlace, byte: usize, object: StoryObject<'_>) -> Result<usize, EditDocumentError> {
+        self.inner.insert_in_story(place, byte, object)
     }
 
     /// Each cell's (row, column, [left, right, top, bottom] has a border line) of a body table.

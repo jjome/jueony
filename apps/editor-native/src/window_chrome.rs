@@ -1143,7 +1143,7 @@ impl WindowState {
             Sub("연결선(&Z)", &[M::ConnectorStraight, M::ConnectorStraightArrow, M::ConnectorStraightBoth, M::ConnectorBent, M::ConnectorBentArrow, M::ConnectorBentBoth,
                 M::ConnectorCurved, M::ConnectorCurvedArrow, M::ConnectorCurvedBoth]),
             Sub("그림(&P)", &[M::InsertPng, M::InsertPictureByDrag, M::ResizePicture, M::DeletePicture]),
-            Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
+            Sub("표(&T)", &[M::InsertTable, M::InsertTableGrid, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
                 M::InsertThousandsSeparators, M::RemoveThousandsSeparators]),
             Item("표/셀 속성(&2)...", M::TableProperties), Sub("셀 테두리(&3)", BORDERS), Sub("셀 배경(&4)", FILLS), Sub("셀 정렬(&5)", ALIGNS), Sub("표·셀 여백(&6)", MARGINS),
             Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
@@ -1160,11 +1160,17 @@ impl WindowState {
         ];
         const FORMAT: &[FileEntry] = &[
             Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), List("문단 첫 글자 장식(&D)...", LIST_DROP_CAP), Separator,
+            Sub("글자 서식(&H)", &[M::Bold, M::Italic, M::Underline, M::Strikethrough, M::BodySuperscript, M::BodySubscript, M::CharacterBorder, M::NormalCharacterShape,
+                M::BodySizeLarger, M::BodySizeSmaller, M::NarrowerSpacing, M::WiderSpacing, M::NarrowerRatio, M::WiderRatio]),
+            Sub("글자 색(&J)", &[M::TextColourBlack, M::TextColourRed, M::TextColourBlue, M::TextColourPurple, M::TextColourGreen, M::TextColourYellow, M::TextColourCyan, M::TextColourWhite]),
+            Sub("형광펜(&K)", &[M::HighlightText, M::HighlightColour, M::PreviousHighlight, M::NextHighlight, M::RemoveHighlight]),
+            Sub("문단 서식(&G)", &[M::SingleLineInput, M::KeepWithNextParagraph, M::ProtectParagraph, M::QuickHangingIndent, M::InsertLineTabs, M::RemoveLineTabs]), Separator,
             Item("문단 번호 모양(&N)...", M::NumberBulletDialog), List("문단 번호 적용/해제(&U)\tCtrl+Shift+Insert", LIST_NUMBER_TOGGLE),
-            List("글머리표 적용/해제(&B)\tCtrl+Shift+Delete", LIST_BULLET_TOGGLE), Separator,
+            List("글머리표 적용/해제(&B)\tCtrl+Shift+Delete", LIST_BULLET_TOGGLE), Item("그림 글머리표 적용/해제(&E)", M::TogglePictureBullet),
+            Item("글머리표 모양(&F)...", M::BulletDialog), Item("그림 글머리표 모양(&I)...", M::PictureBulletDialog), Separator,
             List("개요 번호 모양(&T)...", LIST_OUTLINE_SHAPE), List("개요 적용/해제(&O)\tCtrl+Insert", LIST_OUTLINE_TOGGLE), Separator,
             List("한 수준 증가(&A)\tCtrl+Num -", LIST_OUTLINE_SHALLOWER), List("한 수준 감소(&C)\tCtrl+Num +", LIST_OUTLINE_DEEPER), Separator,
-            Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::PreviewStyleGallery), Separator,
+            Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::StyleMadang), Separator,
             List("개체 속성(&P)...", LIST_OBJECT_PROPERTIES),
         ];
         const PAGE: &[FileEntry] = &[
@@ -1592,11 +1598,7 @@ impl WindowState {
         let mut point = anchor;
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
-        let target = match self.preview.try_borrow().map(|preview| preview.character_shape_target()) {
-            Ok(Ok(target)) => target,
-            _ => return self.set_notice(owner, "형광펜을 칠할 본문을 선택하세요."),
-        };
-        self.run_edit_key(owner, |preview| preview.apply_highlight(&target, colour));
+        self.run_edit_key(owner, |preview| preview.highlight_characters(colour));
         self.refresh_chrome();
     }
 

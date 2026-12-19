@@ -35,6 +35,8 @@ mod section_tools;
 pub(crate) use section_tools::MarginPreset;
 #[path = "preview/story_conversion.rs"]
 mod story_conversion;
+pub(crate) mod text_format;
+mod cell_insertion;
 pub(crate) use story_conversion::StoryBlockOwner;
 #[path = "preview/cell_paragraphs.rs"]
 mod cell_paragraphs;
@@ -3730,6 +3732,16 @@ impl Preview {
         Ok((version, caret, setup))
     }
 
+    /// [`Self::picture_insertion`], or the same for a caret in a cell, where the position is the
+    /// table's paragraph.
+    pub(crate) fn picture_or_cell_insertion(&self) -> Result<(DocumentVersion, TextPosition, SectionPageSetup), DocumentError> {
+        if !self.inserts_in_cell() {
+            return self.picture_insertion();
+        }
+        let setup = self.editor.section_page_setup(self.version, self.active_section())?;
+        Ok((self.version, self.caret, setup))
+    }
+
     pub(crate) fn preview_final_two_line_macro(
         &self, target: jueony_editor_native::final_two_line_approval::FinalTwoLineTarget, lines: [&str; 2],
     ) -> Result<(jueony_editor_native::final_two_line_approval::FinalTwoLineReview, String), DocumentError> {
@@ -5819,6 +5831,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if self.toggle_block_format(command) {
             return;
         }
+        if self.story_format_target().is_some() {
+            return self.toggle_story_character(command);
+        }
         // With nothing selected Hangul switches the format for the text typed next at the caret.
         let empty = matches!(self.selected_bytes(), Ok(None)) || matches!(self.selected_bytes(), Ok(Some(ref bytes)) if bytes.is_empty());
         if empty && self.cell_focus.is_none() {
@@ -5863,13 +5878,15 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         };
         match result {
             Ok(version) => self.refresh_formatted_body(version),
-            Err(_) => self.show_notice("선택 범위의 글자 서식을 바꿀 수 없습니다."),
+            Err(_) => self.toggle_story_character(command),
         }
     }
 
     pub(crate) fn align_body_paragraph(&mut self, alignment: ParagraphAlignment) {
-        if self.cell_focus.is_some() {
-            return self.show_notice("정렬할 일반 본문 문단에 캐럿을 놓으세요.");
+        let change = jueony_editor_native::text_format::ParagraphChange { alignment: Some(alignment), ..Default::default() };
+        if self.story_format_target().is_some() {
+            self.change_paragraphs(change);
+            return;
         }
         if self.align_block(alignment) {
             return;
@@ -5877,7 +5894,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         match self.editor.set_paragraph_alignment(self.version, self.caret.paragraph, alignment) {
             Ok(version) if version != self.version => self.refresh_formatted_body(version),
             Ok(_) => self.show_notice("현재 문단에 같은 정렬이 적용되어 있습니다."),
-            Err(_) => self.show_notice("현재 문단의 정렬을 바꿀 수 없습니다."),
+            Err(_) => {
+                self.change_paragraphs(change);
+            }
         }
     }
 
@@ -5898,6 +5917,14 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub(crate) fn adjust_body_paragraph_measure(&mut self, left: i32, right: i32, indent: i32) {
+        if (self.cell_focus.is_some() || self.cell_view_active() || self.text_box_focus.is_some() || self.chosen_merged_cell().is_some())
+            && self.story_format_target().is_some()
+        {
+            self.change_paragraphs(jueony_editor_native::text_format::ParagraphChange {
+                measure_step: (left, right, indent), ..Default::default()
+            });
+            return;
+        }
         if self.block_selection_active() || self.has_picture_focus() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
             || self.pending_high_surrogate.is_some()
@@ -7617,6 +7644,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 replacement: &edit.replacement,
             });
             self.apply_cell_edit(result, Some(edit.caret));
+            self.give_pending_shape(edit.bytes.start);
             self.restore_tsf_anchor(&edit);
             return;
         }
@@ -8678,7 +8706,11 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return false;
         }
         self.cancel_pending_input();
+        let nested_start = self.nested_typing_start();
         if let Some(typed) = self.type_in_nested_cell(character.encode_utf8(&mut [0; 4])) {
+            if let Some(start) = nested_start {
+                self.give_pending_shape(start);
+            }
             return typed;
         }
         let at = self.active_byte();

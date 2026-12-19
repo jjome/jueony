@@ -98,6 +98,10 @@ impl Preview {
     /// 줄 간격 넓게·좁게 (Alt+Shift+Z / Alt+Shift+A): `delta` percent on the caret's paragraph, or
     /// on each paragraph of a selection, kept between 0% and 500% as in Hangul. Returns whether one changed.
     pub(crate) fn step_body_line_spacing(&mut self, delta: i32) -> Result<bool, DocumentError> {
+        if let Some(target) = self.story_format_target() {
+            let paragraphs = jueony_editor_native::text_format::ParagraphChange { line_spacing_step: delta, ..Default::default() };
+            return self.apply_format(&jueony_editor_native::text_format::FormatRequest::paragraphs(target, paragraphs));
+        }
         if self.cell_focus.is_some() || self.cell_view_active() || self.has_picture_focus() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.has_read_only_body_span()
         {
@@ -671,6 +675,10 @@ impl Preview {
 
     /// 필드 입력 (Ctrl+K,E): the chosen field at the caret, which then follows its text.
     pub(crate) fn insert_field_input(&mut self, spec: &jueony_editor_native::FieldInputSpec, editable: bool) -> Result<(), DocumentError> {
+        let object = |_: &Self| jueony_editor_native::text_format::StoryObject::Field { spec: spec.clone(), editable };
+        if let Some(done) = self.put_in_cell(object) {
+            return done;
+        }
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);
         }
@@ -683,6 +691,9 @@ impl Preview {
     /// OLE 개체 삽입: the object goes in at the caret, placed 어울림 as in Hangul, and the caret
     /// follows it.
     pub(crate) fn insert_ole_object(&mut self, storage: &[u8], width: u32, height: u32, icon: bool, link: bool) -> Result<(), DocumentError> {
+        if let Some(done) = self.insert_cell_ole(storage, (width, height), icon, link) {
+            return done;
+        }
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);
         }

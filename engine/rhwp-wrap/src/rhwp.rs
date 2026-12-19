@@ -56,6 +56,14 @@ mod parallel_columns;
 #[cfg(test)]
 mod parallel_objects;
 mod plain_character_shape;
+mod text_format;
+pub use text_format::{CharacterChange, CharacterLook, FormatTarget, ParagraphChange, ParagraphHead, ParagraphLook};
+mod style_set;
+pub use style_set::StyleSetEntry;
+mod list_definition;
+pub use list_definition::{NewList, NumberingSpec, NUMBER_FORMAT_COUNT};
+mod story_object;
+pub use story_object::StoryObject;
 mod notes;
 mod cell_endnote_view;
 pub(super) mod line_numbers;
@@ -2294,7 +2302,9 @@ fn only_rubies(paragraph: &Paragraph) -> bool {
 fn only_inline_marks(paragraph: &Paragraph) -> bool {
     !paragraph.controls.is_empty()
         && paragraph.controls.iter().all(|control| matches!(control,
-            Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_) | Control::HiddenComment(_) | Control::Footnote(_) | Control::Endnote(_)))
+            Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_) | Control::HiddenComment(_) | Control::Footnote(_) | Control::Endnote(_)
+                // Objects put in a cell: the core keeps each at its place as text changes beside it.
+                | Control::Picture(_) | Control::Shape(_) | Control::Equation(_) | Control::Form(_)))
 }
 
 /// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell

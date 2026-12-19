@@ -1505,6 +1505,58 @@ impl Host {
         self.editing.replace_story_characters(doc, version, replacements)
     }
 
+    pub(crate) fn text_look(
+        &self, version: DocumentVersion, target: &crate::text_format::FormatTarget,
+    ) -> Result<crate::text_format::TextLook, DocumentError> {
+        self.editing.text_look(self.current_document(version)?, target)
+    }
+
+    pub(crate) fn format_places(
+        &self, version: DocumentVersion, target: &crate::text_format::FormatTarget,
+    ) -> Result<Vec<(crate::ConversionPlace, std::ops::Range<usize>)>, DocumentError> {
+        self.editing.format_places(self.current_document(version)?, target)
+    }
+
+    pub(crate) fn highlighted_runs(&self, version: DocumentVersion) -> Vec<(crate::DocumentSourceLocation, std::ops::Range<usize>)> {
+        self.current_document(version).map(|document| self.editing.highlighted_runs(document)).unwrap_or_default()
+    }
+
+    pub(crate) fn tab_paragraphs(
+        &mut self, version: DocumentVersion, places: &[crate::ConversionPlace], add: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.tab_paragraphs(doc, version, places, add)
+    }
+
+    pub(crate) fn apply_style_set(
+        &mut self, version: DocumentVersion, entries: &[crate::text_format::StyleSetEntry],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_style_set(doc, version, entries)
+    }
+
+    pub(crate) fn numbering_spec(&self, version: DocumentVersion, id: u16) -> Option<crate::text_format::NumberingSpec> {
+        self.editing.numbering_spec(self.current_document(version).ok()?, id)
+    }
+
+    pub(crate) fn picture_bullets(&self, version: DocumentVersion) -> Vec<(u16, Vec<u8>)> {
+        self.current_document(version).map(|document| self.editing.picture_bullets(document)).unwrap_or_default()
+    }
+
+    pub(crate) fn format_text(
+        &mut self, version: DocumentVersion, request: &crate::text_format::FormatRequest,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.format_text(doc, version, request)
+    }
+
+    pub(crate) fn insert_in_story(
+        &mut self, version: DocumentVersion, place: &crate::ConversionPlace, byte: usize, object: &crate::text_format::StoryObject,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_in_story(doc, version, place, byte, object)
+    }
+
     pub(crate) fn delete_body_objects(&mut self, version: DocumentVersion, objects: &[BodyObjectAddress]) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_body_objects(doc, version, objects)

@@ -549,7 +549,7 @@ impl EngineDocument {
     }
 
     /// HWP before 5.1 has no numbering levels 8 to 10; HWPX always has them.
-    fn stores_extended_numbering_levels(&self) -> bool {
+    pub(super) fn stores_extended_numbering_levels(&self) -> bool {
         let version = &self.core.document().header.version;
         (version.major, version.minor, version.build, version.revision) >= (5, 1, 0, 0)
     }

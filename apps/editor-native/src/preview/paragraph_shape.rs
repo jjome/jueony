@@ -20,15 +20,25 @@ pub(crate) struct ParagraphShape {
 pub(crate) struct ParagraphShapeTarget {
     version: DocumentVersion,
     paragraph: Paragraph,
+    /// Whether it is no single body paragraph: a cell, an F5 block, a text box or several paragraphs.
+    pub(crate) story: bool,
     pub(crate) shape: ParagraphShape,
 }
 
 impl Preview {
     pub(crate) fn paragraph_shape_target(&self) -> Result<ParagraphShapeTarget, DocumentError> {
+        let paragraph = self.caret.paragraph;
+        if let Some(target) = self.story_format_target() {
+            let look = self.look_at(&target)?;
+            let shape = ParagraphShape {
+                alignment: look.alignment, geometry: look.geometry, line_spacing: look.line_spacing,
+                breaking: Some(look.breaking), options: Some(look.options),
+            };
+            return Ok(ParagraphShapeTarget { version: self.version, paragraph, story: true, shape });
+        }
         if self.cell_focus.is_some() {
             return Err(DocumentError::Unsupported);
         }
-        let paragraph = self.caret.paragraph;
         let shape = ParagraphShape {
             alignment: self.editor.paragraph_alignment(self.version, paragraph)?,
             geometry: self.editor.paragraph_geometry(self.version, paragraph)?,
@@ -36,7 +46,7 @@ impl Preview {
             breaking: self.editor.paragraph_breaking(self.version, paragraph).ok(),
             options: self.editor.paragraph_options(self.version, paragraph).ok(),
         };
-        Ok(ParagraphShapeTarget { version: self.version, paragraph, shape })
+        Ok(ParagraphShapeTarget { version: self.version, paragraph, story: false, shape })
     }
 
     pub(crate) fn apply_paragraph_shape(&mut self, target: &ParagraphShapeTarget, after: &ParagraphShape) {
@@ -46,6 +56,9 @@ impl Preview {
         let before = target.shape;
         if self.apply_block_paragraph_shape(&before, after) {
             return;
+        }
+        if target.story {
+            return self.apply_story_paragraph_shape(&before, after, None, None, None);
         }
         let mut version = self.version;
         let mut failed = false;
@@ -83,7 +96,9 @@ impl Preview {
             self.refresh_formatted_body(version);
         }
         if failed {
-            self.show_notice("일부 문단 모양은 이 문단에 적용할 수 없습니다.");
+            // What the one-paragraph edits refuse goes through the edit every story uses.
+            self.apply_story_paragraph_shape(&before, after, None, None, None);
+            return;
         }
     }
 }

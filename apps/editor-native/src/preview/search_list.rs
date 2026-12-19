@@ -132,6 +132,10 @@ impl Preview {
 
     /// 누름틀 넣기: an empty input field at the body caret, shown with `guide` until filled.
     pub(crate) fn insert_input_field(&mut self, guide: &str) -> Result<(), DocumentError> {
+        let object = |_: &Self| jueony_editor_native::text_format::StoryObject::InputField { guide: guide.to_owned() };
+        if let Some(done) = self.put_in_cell(object) {
+            return done;
+        }
         let (version, at) = self.body_insertion()?;
         let updated = self.editor.insert_input_field(version, at, guide)?;
         self.cancel_pending_input();
@@ -1170,6 +1174,11 @@ impl Preview {
     }
 
     fn put_hyperlink(&mut self, display: &str, uri: &str, ahead: bool) -> Result<(), DocumentError> {
+        if !display.is_empty() && !display.contains(['\r', '\n']) && self.inserts_in_cell() {
+            let (text, uri) = (display.to_owned(), uri.to_owned());
+            return self.put_in_cell(|_| jueony_editor_native::text_format::StoryObject::Hyperlink { text, uri })
+                .unwrap_or(Err(DocumentError::Unsupported));
+        }
         if display.is_empty() || display.contains(['\r', '\n']) || self.cell_focus.is_some() || self.active_cell_view().is_some() {
             return Err(DocumentError::InvalidRange);
         }
@@ -1377,6 +1386,9 @@ impl Preview {
     /// 도형: a 가로 글상자 (kind 0) or 직사각형 (kind 1) in front of the text, its corner at the
     /// body caret. Hangul draws it by dragging; a click there gives its default size.
     pub(crate) fn insert_shape(&mut self, kind: u8, text: &str) -> Result<(), DocumentError> {
+        if let Some(done) = self.insert_cell_shape(kind, text) {
+            return done;
+        }
         let (version, at) = self.body_insertion()?;
         // 문단 띠 (8) is Hangul's band: a black bar 100% of the paragraph wide and 300 HWPUNIT
         // (1.06 mm) tall at the paragraph's top left corner. The engine keeps the body width it
@@ -1447,6 +1459,9 @@ impl Preview {
 
     /// 양식 개체 menu: a form object of `kind` (Hangul's menu order) at the body caret.
     pub(crate) fn insert_form_object(&mut self, kind: u8) -> Result<(), DocumentError> {
+        if let Some(done) = self.put_in_cell(|_| jueony_editor_native::text_format::StoryObject::Form { kind }) {
+            return done;
+        }
         let (version, at) = self.body_insertion()?;
         let updated = self.editor.insert_form_object(version, at, kind)?;
         self.cancel_pending_input();

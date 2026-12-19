@@ -1836,6 +1836,53 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The character and paragraph shape where `target` starts, in the body or any other story.
+    fn text_look(&self, _document: &Self::Document, _target: &crate::text_format::FormatTarget) -> Result<crate::text_format::TextLook, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Changes the shapes of everything a request reaches, as one edit; false when nothing changed.
+    fn format_text(&self, _document: &mut Self::Document, _request: &crate::text_format::FormatRequest) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Every paragraph a target reaches, with the bytes taken.
+    fn format_places(&self, _document: &Self::Document, _target: &crate::text_format::FormatTarget) -> Result<Vec<(ConversionPlace, Range<usize>)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Every run of highlighted text in the body and in body tables' cells, in text order.
+    fn highlighted_runs(&self, _document: &Self::Document) -> Vec<(crate::DocumentSourceLocation, Range<usize>)> {
+        Vec::new()
+    }
+
+    /// 탭 넣기 (`add`) or 탭 빼기 at the start of every paragraph, as one edit; false when none changed.
+    fn tab_paragraphs(&self, _document: &mut Self::Document, _places: &[ConversionPlace], _add: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 스타일마당: puts a set of paragraph styles over the document's, as one edit.
+    fn apply_style_set(&self, _document: &mut Self::Document, _entries: &[crate::text_format::StyleSetEntry]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The first seven levels of a numbering the document defines (ids count from 1).
+    fn numbering_spec(&self, _document: &Self::Document, _id: u16) -> Option<crate::text_format::NumberingSpec> {
+        None
+    }
+
+    /// The document's picture bullets: each one's id and its stored picture.
+    fn picture_bullets(&self, _document: &Self::Document) -> Vec<(u16, Vec<u8>)> {
+        Vec::new()
+    }
+
+    /// Puts an object or field in a paragraph outside the body, as one edit; the byte after it.
+    fn insert_in_story(
+        &self, _document: &mut Self::Document, _place: &ConversionPlace, _byte: usize, _object: &crate::text_format::StoryObject,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 개체 선택's 지우기: removes the body objects at `objects` as one edit.
     fn delete_body_objects(&self, _document: &mut Self::Document, _objects: &[BodyObjectAddress]) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)

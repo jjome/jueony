@@ -110,6 +110,13 @@ impl Preview {
             .collect())
     }
 
+    /// Whether a list command acts outside the body: in a cell, an F5 block or a text box.
+    fn list_in_story(&self) -> bool {
+        self.story_format_target().is_some_and(|target| {
+            !matches!(target, jueony_editor_native::text_format::FormatTarget::Body { .. })
+        })
+    }
+
     /// Whether the caret stands in plain body text, where Hangul's list keys act.
     fn list_key_target(&self) -> bool {
         self.cell_focus.is_none() && !self.cell_view_active() && self.merged_cell.is_none()
@@ -130,6 +137,9 @@ impl Preview {
     /// 1) …) starts. A bullet is the one above, or the document's filled circle. The whole block is
     /// one edit, undone in one step as in Hangul.
     pub(crate) fn toggle_body_list(&mut self, list: BodyList) -> Result<ListToggled, DocumentError> {
+        if self.list_in_story() {
+            return self.toggle_story_list(list);
+        }
         let paragraphs = self.list_key_paragraphs()?;
         let first = paragraphs[0];
         let has = match list {
@@ -150,6 +160,9 @@ impl Preview {
     /// whose following paragraphs of the same list continue from it. Hangul copies the paragraph's
     /// numbering into a new definition; a paragraph without a number takes a new 1. list.
     pub(crate) fn restart_body_numbering(&mut self) -> Result<(), DocumentError> {
+        if self.list_in_story() {
+            return self.restart_story_numbering();
+        }
         let paragraph = *self.list_key_paragraphs()?.first().ok_or(DocumentError::Unsupported)?;
         let change = self.body_list_change(BodyList::Numbering, paragraph, true)?;
         self.cancel_pending_input();
@@ -161,6 +174,9 @@ impl Preview {
     /// last level: the tenth with Hangul 2024's ten-level numbering, the seventh with a definition
     /// that stores seven (HWP before 5.1), which the engine refuses.
     pub(crate) fn step_body_numbering_level(&mut self, step: i8) -> Result<Option<u8>, DocumentError> {
+        if self.list_in_story() {
+            return self.step_story_level(step);
+        }
         let paragraph = *self.list_key_paragraphs()?.first().ok_or(DocumentError::Unsupported)?;
         let Some(current) = self.editor.paragraph_numbering(self.version, paragraph).ok().flatten() else {
             return Ok(None);

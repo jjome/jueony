@@ -98,24 +98,9 @@ impl Preview {
         }
     }
 
-    /// 선택한 한 문단 본문의 진하게·기울임·밑줄·취소선·첨자를 끈다(Alt+Shift+C).
+    /// 보통 모양(Alt+Shift+C): 블록의 글자 속성을 모두 끄고, 블록이 없으면 다음에 칠 글자에 적용한다.
     pub(crate) fn set_plain_selected_character_shape(&mut self) {
-        if self.cell_focus.is_some() || self.cell_view_active() || self.block_selection_active()
-            || self.has_picture_focus() || self.has_rectangle_focus() || self.equation_focus.is_some()
-            || self.text_box_focus.is_some() || self.merged_cell.is_some() || self.pending_high_surrogate.is_some()
-        {
-            return self.show_notice("보통 모양으로 바꿀 한 문단의 본문을 선택하세요.");
-        }
-        let bytes = match self.selected_bytes() {
-            Ok(Some(bytes)) => bytes,
-            _ => return self.show_notice("보통 모양으로 바꿀 한 문단의 본문을 선택하세요."),
-        };
-        let range = TextRange { paragraph: self.caret.paragraph, bytes };
-        match self.editor.set_plain_body_character_shape(self.version, range) {
-            Ok(version) if version != self.version => self.refresh_formatted_body(version),
-            Ok(_) => self.show_notice("선택 범위가 이미 보통 모양입니다."),
-            Err(_) => self.show_notice("선택 범위의 글자 모양을 보통 모양으로 바꿀 수 없습니다."),
-        }
+        self.make_characters_plain();
     }
 
     pub(crate) fn can_quick_hanging_indent(&self) -> bool {
@@ -125,22 +110,24 @@ impl Preview {
     /// 첫 줄의 캐럿 위치를 기준으로 둘째 줄부터 내어 쓴다(Shift+Tab).
     pub(crate) fn quick_hanging_indent(&mut self) {
         let Some(offset) = self.quick_hanging_indent_offset() else {
-            return self.show_notice("문단 첫 줄에서 둘째 줄을 맞출 위치에 캐럿을 놓으세요.");
+            return self.show_notice("둘째 줄부터 맞출 위치에 캐럿을 놓으세요.");
         };
-        self.apply_body_paragraph_measure(
-            |geometry| {
-                // 첫 줄 시작은 그대로 두고 나머지 줄을 캐럿 위치로 옮긴다.
-                let first_line = geometry.margin_left.checked_add(geometry.indent.max(0)).ok_or(DocumentError::Unsupported)?;
-                if !(0..=MEASURE_LIMIT).contains(&first_line) || !(1..=MEASURE_LIMIT).contains(&offset) {
-                    return Err(DocumentError::Unsupported);
-                }
-                geometry.margin_left = first_line;
-                geometry.indent = -offset;
-                Ok(())
-            },
-            "현재 문단은 이미 그 위치에서 내어 쓰고 있습니다.",
-            "현재 문단의 내어쓰기를 바꿀 수 없습니다.",
-        );
+        let Ok(before) = self.format_look().map(|look| look.geometry) else {
+            return self.show_notice("현재 문단의 내어쓰기를 바꿀 수 없습니다.");
+        };
+        // 첫 줄 시작은 그대로 두고 나머지 줄을 캐럿 위치로 옮긴다.
+        let first_line = before.margin_left.saturating_add(before.indent.max(0));
+        if !(0..=MEASURE_LIMIT).contains(&first_line) || !(1..=MEASURE_LIMIT).contains(&offset) {
+            return self.show_notice("현재 문단의 내어쓰기를 바꿀 수 없습니다.");
+        }
+        let after = jueony_editor_native::ParagraphGeometry { margin_left: first_line, indent: -offset, ..before };
+        if after == before {
+            return self.show_notice("현재 문단은 이미 그 위치에서 내어 쓰고 있습니다.");
+        }
+        // The paragraph's lines and the paragraphs after it are laid out again at once.
+        self.change_paragraphs(jueony_editor_native::text_format::ParagraphChange {
+            geometry: Some((before, after)), ..Default::default()
+        });
     }
 
     /// 첫 줄의 시작과 캐럿 사이 거리(문단 거리 단위). 첫 줄이 아니거나 선택이 있으면 `None`.
@@ -155,8 +142,12 @@ impl Preview {
         }
         let start = self.editor.caret_rect(self.version, TextPosition { byte: 0, ..self.caret }).ok()?;
         let caret = self.editor.caret_rect(self.version, self.caret).ok()?;
-        if start.page_index != caret.page_index || (start.y - caret.y).abs() > 0.5 || caret.x <= start.x {
+        if caret.x <= start.x {
             return None;
+        }
+        if start.page_index != caret.page_index || (start.y - caret.y).abs() > 0.5 {
+            // From a later line the second line on moves to the caret too.
+            return hanging_indent_units(caret.x - start.x);
         }
         // Caret rectangles round x to 0.1 DIP (15 units here); the layout's own glyph positions
         // give the width Hangul stores (12-13: "가나다 " -6832, the rounded carets -6825).

@@ -1242,15 +1242,15 @@ mod tests {
         }
         // 오른쪽 단 아래 set on the 각 단 아래 file breaks the columns again: both notes go under
         // the right column where Hangul draws them and only that column is shortened (33 lines
-        // as in Hangul). The zones now start 1134 HWPUNIT apart as in Hangul (12-16), but the fit on
-        // the file's stored lines keeps its 4 px drift margin, so the left column still holds 35
-        // lines where Hangul's holds 36 (3 px to spare).
+        // as in Hangul). The zones now start 1134 HWPUNIT apart as in Hangul (12-16), and since
+        // 12-19 (-zzzzzt) the lines laid out again fill the left column without the 4 px drift
+        // margin: 36 lines as in Hangul (3 px to spare).
         let mut document = open_document(files[0].0).unwrap();
         let mut shape = document.note_shape(0, false).unwrap();
         shape.placement = 2;
         assert!(document.set_note_shape(None, false, &shape).unwrap().changed);
         let pages = column_pages(&document);
-        assert_eq!(pages[0].columns, [(1, 5), (6, 40), (41, 73)], "zones, each → right: {pages:?}");
+        assert_eq!(pages[0].columns, [(1, 5), (6, 41), (42, 74)], "zones, each → right: {pages:?}");
         let areas: Vec<_> = pages[0].areas.iter().map(|area| (area.0.round(), area.1.round(), area.2.round(), area.3.len())).collect();
         assert_eq!(areas, [(412.0, 973.0, 189.0, 2)], "zones, each → right: {pages:?}");
     }

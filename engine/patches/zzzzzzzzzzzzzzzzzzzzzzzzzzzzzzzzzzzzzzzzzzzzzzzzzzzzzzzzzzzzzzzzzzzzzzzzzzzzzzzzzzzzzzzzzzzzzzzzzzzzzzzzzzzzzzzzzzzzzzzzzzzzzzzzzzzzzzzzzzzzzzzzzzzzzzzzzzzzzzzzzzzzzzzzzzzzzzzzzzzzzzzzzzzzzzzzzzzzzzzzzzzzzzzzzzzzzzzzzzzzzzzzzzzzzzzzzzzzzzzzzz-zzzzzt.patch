@@ -1,0 +1,275 @@
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -5884,16 +5884,26 @@
+ /// [Jueony] The band (top, bottom; HWPUNIT) of a paragraph's own 자리 차지 pictures and drawing
+ /// objects placed from the top of the paragraph at `para_top`, with their outer margins, and the
+ /// band of those among them that may not be overlapped (겹침 허용 off).
+-fn own_float_band_hu(para: &Paragraph, para_top: i32) -> Option<((i32, i32), Option<(i32, i32)>)> {
++fn own_float_band_hu(
++    para: &Paragraph,
++    para_top: i32,
++    switches: &crate::model::compatible_document::LayoutSwitches,
++    with_tables: bool,
++) -> Option<((i32, i32), Option<(i32, i32)>)> {
+     use crate::model::shape::{TextWrap, VertAlign, VertRelTo};
+     let join = |band: Option<(i32, i32)>, top: i32, bottom: i32| {
+         Some(band.map_or((top, bottom), |(t, b)| (t.min(top), b.max(bottom))))
+     };
+     let (mut band, mut refusing) = (None, None);
+     for control in &para.controls {
+-        let common = match control {
+-            Control::Picture(picture) => &picture.common,
+-            Control::Shape(shape) => shape.common(),
++        // [Jueony -zzzzzt] A table in an empty paragraph takes its line like a picture (Hangul 2024,
++        // 12-19: the line of no width, the next paragraph at the table's bottom, 10104). Only the
++        // question whether the line is taken counts it: where a table over pages or columns leaves
++        // the flow keeps the table's own path.
++        let (common, margins) = match control {
++            Control::Picture(picture) => (&picture.common, (picture.common.margin.top as i32, picture.common.margin.bottom as i32)),
++            Control::Shape(shape) => (shape.common(), (shape.common().margin.top as i32, shape.common().margin.bottom as i32)),
++            Control::Table(table) if with_tables => (&table.common, (i32::from(table.outer_margin_top), i32::from(table.outer_margin_bottom))),
+             _ => continue,
+         };
+         if common.treat_as_char
+@@ -5903,8 +5913,8 @@
+         {
+             continue;
+         }
+-        let top = para_top + crate::renderer::float_placement::topbottom_flow_vertical_offset_hu(common);
+-        let bottom = top + common.margin.top as i32 + common.height.min(i32::MAX as u32) as i32 + common.margin.bottom as i32;
++        let top = para_top + crate::renderer::float_placement::own_float_vertical_offset_hu(common, switches);
++        let bottom = top + margins.0 + common.height.min(i32::MAX as u32) as i32 + margins.1;
+         band = join(band, top, bottom);
+         if !common.allow_overlap {
+             refusing = join(refusing, top, bottom);
+@@ -5930,7 +5940,7 @@
+     if switches.empty_anchor_line_kept || has_visible_text(para) {
+         return false;
+     }
+-    let Some((_, Some((top, bottom)))) = own_float_band_hu(para, 0) else {
++    let Some((_, Some((top, bottom)))) = own_float_band_hu(para, 0, switches, true) else {
+         return false;
+     };
+     top < spacing_before + line_height.max(1) && bottom > spacing_before
+@@ -5948,7 +5958,7 @@
+     spacing_before: i32,
+     switches: &crate::model::compatible_document::LayoutSwitches,
+ ) -> OwnFloatFlow {
+-    let Some(((top, bottom), _)) = own_float_band_hu(para, para_top) else {
++    let Some(((top, bottom), _)) = own_float_band_hu(para, para_top, switches, false) else {
+         return OwnFloatFlow::None;
+     };
+     let Some(index) = para
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -135,6 +135,22 @@
+     signed_hwpunit(common.vertical_offset).max(0)
+ }
+ 
++/// [Jueony -zzzzzt] The offset (HWPUNIT) from its paragraph's top of a 자리 차지 object that stands
++/// in the way of that paragraph's lines: under `extendVertLimitToPageMargins` (MS 워드 호환 and
++/// 훈민정음 문서) a negative offset raises the object, otherwise it counts as 0 (Hangul 2024, 12-19:
++/// a 10000 rectangle at -500 in an empty MS Word paragraph puts the line at 12208 under a top at
++/// 2708, 12708 in the same set less that switch alone; the other 34 switches change nothing).
++pub(crate) fn own_float_vertical_offset_hu(
++    common: &CommonObjAttr,
++    switches: &crate::model::compatible_document::LayoutSwitches,
++) -> i32 {
++    if switches.objects_reach_page_margins {
++        signed_hwpunit(common.vertical_offset)
++    } else {
++        topbottom_flow_vertical_offset_hu(common)
++    }
++}
++
+ /// 원본 HWPX noAdjust 셀의 완전한 저장 줄 프레임이 점유하는 끝점.
+ /// 여백을 이미 계상하는 중첩/TAC의 relaxed-pad 경로에서 줄 사이 저장 공간을
+ /// 재사용한다. noAdjust 자체는 본문 표의 안 여백을 지울 근거가 아니다.
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -1168,6 +1168,7 @@
+     para_top: f64,
+     col_area: &LayoutRect,
+     dpi: f64,
++    switches: &crate::model::compatible_document::LayoutSwitches,
+ ) -> Option<(f64, f64)> {
+     let mut band: Option<(f64, f64)> = None;
+     for ctrl in &para.controls {
+@@ -1185,7 +1186,7 @@
+             continue;
+         }
+         let top = para_top
+-            + hwpunit_to_px(crate::renderer::float_placement::topbottom_flow_vertical_offset_hu(common), dpi);
++            + hwpunit_to_px(crate::renderer::float_placement::own_float_vertical_offset_hu(common, switches), dpi);
+         let bottom = top
+             + hwpunit_to_px(common.margin.top as i32, dpi)
+             + hwpunit_to_px(common.height as i32, dpi)
+@@ -5172,7 +5173,7 @@
+         // [Jueony] The band of this paragraph's own 자리 차지 drawing objects, taken from the
+         // paragraph's top before its spacing (where the objects stand).
+         let own_float_band = if cell_ctx.is_none() && start_line == 0 && has_para_topbottom_float {
+-            para.and_then(|p| own_topbottom_float_band(p, y, col_area, self.dpi))
++            para.and_then(|p| own_topbottom_float_band(p, y, col_area, self.dpi, &styles.layout_switches))
+         } else {
+             None
+         };
+@@ -5185,11 +5186,22 @@
+         // [#5601] 셀 저장-앵커 스냅 문단 — 호출자가 para_y 에서 spacing_before 를
+         // 미리 뺐으므로 column-top 트림과 무관하게 전량 재가산해야 vpos 와 맞는다.
+         let reapply_snap_spacing_before = self.reapply_snap_anchored_spacing_before.replace(false);
++        // [Jueony] A paragraph laid out again (no saved line record) that the flow sent to the
++        // top of the next page or column keeps its spacing before, as the typesetter counts it
++        // (Hangul 2024, 12-19: a paragraph with spacing before 2000 moved to the next page stands
++        // its line at 2000, in a 한글 문서 and an MS 워드 호환 문서 alike).
++        let keep_relaid_page_top_spacing = is_column_top
++            && cell_ctx.is_none()
++            && para_index > 0
++            && para.is_some_and(|p| {
++                matches!(p.column_type, crate::model::paragraph::ColumnBreakType::None)
++                    && p.line_segs.first().is_some_and(|seg| seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0)
++            });
+         if let Some(spacing) = vertical_spacing {
+             // 같은 선택 문단에서 확정한 앞 간격을 한 번만 소비한다.
+             y += spacing.before;
+         } else if start_line == 0 && spacing_before > 0.0 {
+-            if !is_column_top || keep_continuation_spacing_before || reapply_snap_spacing_before {
++            if !is_column_top || keep_continuation_spacing_before || reapply_snap_spacing_before || keep_relaid_page_top_spacing {
+                 y += spacing_before;
+             } else if para_index == 0 && !suppress_column_top_vpos_fallback {
+                 let vpos0_px = para
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -1649,7 +1649,7 @@
+         if para.controls.iter().any(|control| matches!(control, Control::Table(_))) {
+             return None;
+         }
+-        let (band_top, band_bottom) = paragraph_layout::own_topbottom_float_band(para, y_offset, col_area, self.dpi)?;
++        let (band_top, band_bottom) = paragraph_layout::own_topbottom_float_band(para, y_offset, col_area, self.dpi, &styles.layout_switches)?;
+         let style = styles.para_styles.get(style_id.unwrap_or(para.para_shape_id as usize));
+         let (before, after) = style.map_or((0.0, 0.0), |style| (style.spacing_before, style.spacing_after));
+         let line = hwpunit_to_px(seg.line_height + seg.line_spacing, self.dpi);
+@@ -1714,6 +1714,73 @@
+     }
+ }
+ 
++impl LayoutEngine {
++    /// [Jueony -zzzzzt] The flow past an empty paragraph laid out again (no saved line record)
++    /// that holds only 자리 차지 tables placed from its top, as Hangul 2024 places its line (12-19,
++    /// like pictures in `empty_own_float_host_flow`): a 한글 문서 takes the line into the band of a
++    /// table that may not be overlapped and the next paragraph starts at the table's bottom with
++    /// its spacing taken up (10104 under a table 8504 high at 1600, 13104 with an offset of
++    /// 3000); a line that runs into a table it may overlap, or any such line in an MS 워드 호환
++    /// 문서, goes below the table (the next paragraph 1600 + 2000 under it, in MS Word after the
++    /// line's spacing before). `y_offset` is the paragraph's top; `None` leaves the table's path.
++    fn empty_own_table_host_flow(
++        &self,
++        para_index: usize,
++        paragraphs: &[Paragraph],
++        styles: &ResolvedStyleSet,
++        y_offset: f64,
++    ) -> Option<f64> {
++        use crate::model::shape::{TextWrap, VertAlign, VertRelTo};
++        let para = paragraphs.get(para_index)?;
++        let [seg] = para.line_segs.as_slice() else {
++            return None;
++        };
++        if seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++            || para.text.chars().any(|c| c > '\u{001F}' && c != '\u{FFFC}')
++        {
++            return None;
++        }
++        let mut band: Option<(i32, i32)> = None;
++        for control in &para.controls {
++            let Control::Table(table) = control else {
++                return None;
++            };
++            let common = &table.common;
++            if common.treat_as_char
++                || !matches!(common.text_wrap, TextWrap::TopAndBottom)
++                || !matches!(common.vert_rel_to, VertRelTo::Para)
++                || !matches!(common.vert_align, VertAlign::Top)
++            {
++                return None;
++            }
++            let top = crate::renderer::float_placement::own_float_vertical_offset_hu(common, &styles.layout_switches);
++            let bottom = top
++                + i32::from(table.outer_margin_top)
++                + common.height.min(i32::MAX as u32) as i32
++                + i32::from(table.outer_margin_bottom);
++            band = Some(band.map_or((top, bottom), |(t, b)| (t.min(top), b.max(bottom))));
++        }
++        let (band_top, band_bottom) = band?;
++        let switches = &styles.layout_switches;
++        let style = |p: &Paragraph| styles.para_styles.get(p.para_shape_id as usize);
++        let (before, after) = style(para).map_or((0.0, 0.0), |style| (style.spacing_before, style.spacing_after));
++        let before_hu = crate::renderer::px_to_hwpunit(before, self.dpi);
++        let line = hwpunit_to_px(seg.line_height + seg.line_spacing, self.dpi);
++        let taken = crate::renderer::composer::empty_line_taken_into_own_floats(para, before_hu, seg.line_height, switches);
++        let runs_into = before_hu < band_bottom && before_hu + seg.line_height.max(1) > band_top;
++        if runs_into && !taken {
++            let spacing = if switches.prev_spacing_beneath_object { before } else { 0.0 };
++            return Some(y_offset + hwpunit_to_px(band_bottom, self.dpi) + spacing + line + after);
++        }
++        let next_before = if switches.prev_spacing_beneath_object || switches.empty_anchor_line_kept {
++            0.0
++        } else {
++            paragraphs.get(para_index + 1).and_then(style).map_or(0.0, |style| style.spacing_before)
++        };
++        Some((y_offset + before + line + after).max(y_offset + hwpunit_to_px(band_bottom, self.dpi) - next_before))
++    }
++}
++
+ /// [#6860] 자리차지 개체의 **앵커 줄** 상단 — 그 개체의 제어 문자가 실린 저장 줄이다.
+ ///
+ /// 한글은 `vertOffset` 을 문단 첫 줄이 아니라 앵커 줄 기준으로 잰다. 3067979 문단 1523
+@@ -12837,6 +12904,11 @@
+                     y_offset,
+                 );
+                 self.table_push_floor.set(None);
++                // [Jueony -zzzzzt] An empty paragraph laid out again holding only its 자리 차지
++                // tables moves the flow as Hangul 2024 places its line (12-19).
++                if let Some(end) = self.empty_own_table_host_flow(*para_index, paragraphs, styles, y_offset) {
++                    return (end, out.1);
++                }
+                 return out;
+             }
+             PageItem::PartialTable {
+diff --git a/src/renderer/typeset/paragraph.rs b/src/renderer/typeset/paragraph.rs
+--- a/src/renderer/typeset/paragraph.rs
++++ b/src/renderer/typeset/paragraph.rs
+@@ -689,9 +689,19 @@
+     // 줄은 0.6px 틈으로 들어간다 — 4px 어긋남 여유를 두면 그 줄이 다음 쪽으로 밀린다).
+     // 다시 접은 여러 단 존(줄 상자로 흐름을 세는 존)도 한글처럼 바닥까지 채운다(12-16: 다섯 줄
+     // 아래 두 단 존의 단마다 36줄 — 남는 틈 3px).
++    // [Jueony] A paragraph of text alone laid out again after one laid out again (no saved line
++    // records, the layout draws the lines the typesetter counts) fills the page to its bottom as
++    // Hangul 2024 does (12-19: a line 1000 high at 64504 of a 65762 body stays on the page, and a
++    // column of 36 such lines beside notes; the 4 px safety sent the last line on). Paragraphs
++    // holding tables or objects keep the safety.
++    let relaid = |p: &Paragraph| {
++        p.line_segs.first().is_some_and(|seg| seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0)
++    };
++    let relaid_flow = para.controls.is_empty() && relaid(para) && para_idx.checked_sub(1).and_then(|index| paragraphs.get(index)).map_or(true, relaid);
+     let layout_drift_safety_px =
+         if (st.footnotes_reserved_exactly() && st.current_footnote_height > 0.0)
+             || (st.col_count > 1 && flow_advance_col_count(st, paragraphs, para_idx) == 1)
++            || relaid_flow
+         {
+             0.0
+         } else {
+diff --git a/src/renderer/typeset/section/controls.rs b/src/renderer/typeset/section/controls.rs
+--- a/src/renderer/typeset/section/controls.rs
++++ b/src/renderer/typeset/section/controls.rs
+@@ -706,7 +706,7 @@
+             continue;
+         }
+         first.get_or_insert(index);
+-        let top = crate::renderer::float_placement::topbottom_flow_vertical_offset_hu(common);
++        let top = crate::renderer::float_placement::own_float_vertical_offset_hu(common, &styles.layout_switches);
+         let bottom = top + common.margin.top as i32 + common.height.min(i32::MAX as u32) as i32 + common.margin.bottom as i32;
+         band = Some(band.map_or((top, bottom), |(t, b)| (t.min(top), b.max(bottom))));
+     }

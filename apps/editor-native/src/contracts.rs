@@ -276,7 +276,7 @@ pub(crate) trait DocumentEngine {
     /// 각주 or 미주 at byte `at` of a nested table's cell paragraph (Hangul 2024, 12-18); gives the
     /// caret byte, in front of the mark.
     fn add_nested_cell_note(
-        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize, _kind: BodyNoteKind,
+        &self, _document: &mut Self::Document, _address: &crate::NestedCellAddress, _at: usize, _kind: BodyNoteKind, _after_overlap: bool,
     ) -> Result<usize, DocumentError> {
         Err(DocumentError::Unsupported)
     }

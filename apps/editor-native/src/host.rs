@@ -2429,10 +2429,10 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn add_nested_cell_note(
-        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind,
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind, after_overlap: bool,
     ) -> Result<(DocumentVersion, usize), DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.add_nested_cell_note(document, version, address, at, kind)
+        self.editing.add_nested_cell_note(document, version, address, at, kind, after_overlap)
     }
 
     pub(crate) fn type_after_nested_cell_note(

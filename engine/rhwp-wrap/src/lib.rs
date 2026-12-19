@@ -3172,6 +3172,15 @@ impl Document {
         self.inner.add_nested_cell_note(address, at, kind)
     }
 
+    /// [`Self::add_nested_cell_note`] with the caret on the back (`after_overlap`) or front side
+    /// of a 글자 겹치기 standing at `at`: the note goes after it or in front of it, as Hangul 2024
+    /// puts it there (12-19).
+    pub fn add_nested_cell_note_beside(
+        &mut self, address: &NestedCellAddress, at: usize, kind: BodyNoteKind, after_overlap: bool,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.add_nested_cell_note_beside(address, at, kind, after_overlap)
+    }
+
     /// Text typed at byte `at` of a nested cell paragraph with the caret on the back side of the
     /// 각주/미주 mark there: it goes after the mark, as one edit. Gives the caret byte after it.
     pub fn type_after_nested_cell_note(&mut self, address: &NestedCellAddress, at: usize, text: &str) -> Result<usize, EditDocumentError> {

@@ -2700,12 +2700,12 @@ impl<E: DocumentEngine> Editing<E> {
 
     /// 각주 or 미주 at a nested table cell caret byte, as one history entry.
     pub(crate) fn add_nested_cell_note(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind, after_overlap: bool,
     ) -> Result<(DocumentVersion, usize), DocumentError> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_change(document, |engine, document| engine.add_nested_cell_note(document, address, at, kind))
+        self.record_change(document, |engine, document| engine.add_nested_cell_note(document, address, at, kind, after_overlap))
     }
 
     /// Typing on the back side of a 각주/미주 mark in a nested table cell, as one history entry.
@@ -4272,7 +4272,8 @@ impl<E: DocumentEngine> Editing<E> {
 
     /// Enter in a cell of text paragraphs: one edit that takes away the ordered block from `start`
     /// to `end` (none when they are the same) and splits the paragraph there, one undo step as in
-    /// Hangul 2024 (12-17). Where the paragraph cannot split, the block still goes.
+    /// Hangul 2024 (12-17). Where the paragraph cannot split, the block still goes. With a block,
+    /// `after_ruby` says it was begun on the back side of a 각주/미주 mark, which then stays.
     pub(crate) fn split_cell_paragraph(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         start: CellTextPosition, end: CellTextPosition, after_ruby: bool,
@@ -4283,6 +4284,14 @@ impl<E: DocumentEngine> Editing<E> {
         let (version, caret) = self.record_optional_change(document, |engine, document| {
             if start == end {
                 return engine.split_cell_paragraph(document, start, after_ruby).map(|caret| (caret, true));
+            }
+            // A block of one paragraph begun on a 각주/미주 mark's back side (`after_ruby`) goes
+            // without the mark, which stays in front of the split (12-19, as a nested cell's).
+            if after_ruby && start.paragraph == end.paragraph && start.byte < end.byte {
+                let range = CellTextRange { paragraph: start.paragraph, bytes: start.byte..end.byte };
+                let (at, _) = engine.replace_cell_text_after_marks(document, range, "")?;
+                let _ = engine.refresh_formulas_reading(document, start.paragraph);
+                return Ok((engine.split_cell_paragraph(document, at, true).unwrap_or(at), true));
             }
             let at = engine.replace_cell_span(document, start, end, "")?;
             let _ = engine.refresh_formulas_reading(document, start.paragraph);

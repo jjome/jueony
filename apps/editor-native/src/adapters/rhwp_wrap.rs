@@ -4435,9 +4435,9 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn add_nested_cell_note(
-        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind,
+        &self, document: &mut Document, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind, after_overlap: bool,
     ) -> Result<usize, DocumentError> {
-        document.add_nested_cell_note(&engine_nested_cell(address), at, engine_note_kind(kind)).map_err(edit_error)
+        document.add_nested_cell_note_beside(&engine_nested_cell(address), at, engine_note_kind(kind), after_overlap).map_err(edit_error)
     }
 
     fn type_after_nested_cell_note(

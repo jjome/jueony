@@ -266,6 +266,17 @@ mod tests {
                     assert_ne!(edited[3], saved[3], "grow {grow}");
                 }
                 assert_eq!(edited[2..4], whole[2..4], "grow {grow}");
+                // Each row is drawn from its first piece: beside the object or from the column.
+                let body_left = drawn_pieces(&document, 0)[0].2[0].0;
+                for index in [2, 3] {
+                    let lefts: Vec<i64> = edited[index].iter().map(|row| i64::from(row[0].0)).collect();
+                    let drawn: Vec<i64> = drawn_lefts(&document, index, body_left).iter().map(|row| row[0]).collect();
+                    assert!(
+                        drawn.len() == lefts.len() && drawn.iter().zip(&lefts).all(|(a, b)| (a - b).abs() <= 40),
+                        "grow {grow} P{index}: rows {lefts:?} drawn {drawn:?} ({:?})",
+                        document.inner.core.document().sections[0].paragraphs[index].line_segs.iter().map(|seg| (seg.vertical_pos, seg.column_start, seg.segment_width, seg.tag)).collect::<Vec<_>>()
+                    );
+                }
             }
         }
     }

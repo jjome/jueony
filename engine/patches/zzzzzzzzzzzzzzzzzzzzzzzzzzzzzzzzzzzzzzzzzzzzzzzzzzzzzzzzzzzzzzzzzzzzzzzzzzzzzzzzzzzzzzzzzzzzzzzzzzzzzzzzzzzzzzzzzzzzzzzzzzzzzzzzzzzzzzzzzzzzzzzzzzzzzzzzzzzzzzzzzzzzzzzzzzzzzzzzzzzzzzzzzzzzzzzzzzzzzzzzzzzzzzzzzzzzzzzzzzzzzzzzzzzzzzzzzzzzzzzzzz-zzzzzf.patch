@@ -35,7 +35,7 @@ diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/comm
          // 본문: 열 상자를 그대로 넘긴다. 이 자리가 대화형 편집의 관문이고,
          // 종전에 두 끝점을 버려 `column_start=0` 을 발행했던 지점이다.
          reflow_line_segs(
-@@ -1873,14 +1874,30 @@ impl DocumentCore {
+@@ -1873,14 +1874,41 @@ impl DocumentCore {
              self.dpi,
          );
          // [Jueony] 어울림 objects narrow its lines beside them (Hangul 2024, 12-19).
@@ -57,13 +57,24 @@ diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/comm
 +            let next_anchor = (para_idx + 1..paragraphs.len())
 +                .find(|&index| crate::renderer::composer::holds_square_floats(&paragraphs[index]))
 +                .unwrap_or(paragraphs.len());
-+            crate::renderer::composer::wrap_paragraphs_around_square_floats(
++            let moved = crate::renderer::composer::wrap_paragraphs_around_square_floats(
 +                &mut self.document.sections[section_idx].paragraphs,
 +                &|index| para_idx <= index && index < next_anchor,
 +                &wrap_page,
 +                &default_tab_styles,
 +                self.dpi,
 +            );
++            // Their composed lines follow their new pieces (they were drawn at the old ones).
++            let aligned = self.composed.get(section_idx)
++                .is_some_and(|composed| composed.len() == self.document.sections[section_idx].paragraphs.len());
++            if aligned {
++                let mut moved = moved;
++                moved.sort_unstable();
++                moved.dedup();
++                for index in moved.into_iter().filter(|&index| index != para_idx) {
++                    self.recompose_paragraph(section_idx, index);
++                }
++            }
 +        }
          // [Jueony] 줄 격자 and 호환 문서 (MS 워드): the paragraph laid out again stands on the
          // section's line grid and keeps the room of its bordered block, as laying the whole

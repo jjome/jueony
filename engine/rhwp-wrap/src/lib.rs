@@ -1049,6 +1049,11 @@ pub enum CommentParagraph {
     /// No paragraph but a whole 바탕쪽 or 머리말/꼬리말, edited on a screen as a 숨은 설명 is: it is its
     /// own only "comment", control 0.
     Whole(EditedStory),
+    /// A paragraph of a text box inside a cell paragraph (or inside another text box).
+    InnerBox { holder: Box<CommentParagraph>, control: usize, paragraph: usize },
+    /// No paragraph but the 각주 or 미주 that is the control named beside it, of the paragraph
+    /// inside: edited on a screen as a 숨은 설명 is.
+    Note(Box<CommentParagraph>),
 }
 
 /// A table directly inside a paragraph of an unmerged body-table cell.
@@ -3802,6 +3807,24 @@ impl Document {
     /// Every 각주 and 미주 of the body, table cells and text boxes, in reading order.
     pub fn note_views(&self) -> Vec<NoteView> {
         self.inner.note_views()
+    }
+
+    /// The 각주 and 미주 drawn on a page, each with the room it has there: from its first line to
+    /// the next note's, over the width of its column.
+    pub fn page_notes(&self, page_index: u32) -> Vec<PlacedControl> {
+        self.inner.page_notes(page_index)
+    }
+
+    /// The editing screen of the note `place`, with page `page_index` behind it when the note is
+    /// drawn there, or else the page it is on. With `typed` (what its open screen holds now)
+    /// there is no new document: the page and the note's place are as they become with that.
+    pub fn note_screen(&self, place: &ControlPlace, page_index: u32, typed: Option<&[u8]>) -> Result<StoryScreen, EditDocumentError> {
+        self.inner.note_screen(place, page_index, typed)
+    }
+
+    /// Moves the body of an editing screen's document to `area` ([`StoryScreen::area`]). No edit.
+    pub fn set_story_area(&mut self, area: [u32; 4]) -> Result<(), EditDocumentError> {
+        self.inner.set_story_area(area)
     }
 
     /// Every 양식 개체 of the body, table cells and text boxes, in reading order.

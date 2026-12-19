@@ -3,8 +3,12 @@ use super::*;
 use crate::annotations as app;
 
 fn app_place(place: rhwp_wrap::ControlPlace) -> app::ControlPlace {
+    app::ControlPlace { paragraph: app_paragraph_place(place.paragraph), control: place.control }
+}
+
+fn app_paragraph_place(paragraph: rhwp_wrap::CommentParagraph) -> crate::CommentParagraph {
     use rhwp_wrap::{CommentParagraph as Engine, StoryParagraph as Story};
-    let paragraph = match place.paragraph {
+    match paragraph {
         Engine::Body(anchor) => crate::CommentParagraph::Body(app_paragraph(anchor)),
         Engine::Story(Story::Cell(cell)) => crate::CommentParagraph::Story(crate::StoryParagraph::Cell(app_cell(cell))),
         Engine::Story(Story::TextBox { owner, paragraph }) => crate::CommentParagraph::Story(crate::StoryParagraph::TextBox {
@@ -20,8 +24,16 @@ fn app_place(place: rhwp_wrap::ControlPlace) -> app::ControlPlace {
                 control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
             }).collect(),
         }),
-    };
-    app::ControlPlace { paragraph, control: place.control }
+        Engine::InnerBox { holder, control, paragraph } => crate::CommentParagraph::InnerBox {
+            holder: Box::new(app_paragraph_place(*holder)), control, paragraph,
+        },
+        Engine::Note(holder) => crate::CommentParagraph::Note(Box::new(app_paragraph_place(*holder))),
+    }
+}
+
+pub(super) fn note_screen(document: &Document, place: &app::ControlPlace, page: u32, typed: Option<&[u8]>) -> Result<crate::StoryScreen, DocumentError> {
+    let rhwp_wrap::StoryScreen { document, backdrop, page, area } = document.note_screen(&engine_place(place), page, typed).map_err(edit_error)?;
+    Ok(crate::StoryScreen { document, backdrop, page, area })
 }
 
 fn engine_place(place: &app::ControlPlace) -> rhwp_wrap::ControlPlace {
@@ -34,6 +46,7 @@ fn app_memo(memo: rhwp_wrap::MemoView) -> app::MemoView {
         shape: memo.shape.map(|shape| app::MemoShape {
             width: shape.width, line: shape.line, weight: shape.weight, edge: shape.edge, fill: shape.fill, active: shape.active,
         }),
+        tail: memo.tail.into_iter().map(|(paragraph, byte)| (app_paragraph_place(paragraph), byte)).collect(),
     }
 }
 
@@ -72,6 +85,7 @@ pub(super) fn page_annotations(document: &Document, page: u32) -> app::PageAnnot
     app::PageAnnotations {
         memos: document.page_memos(page).into_iter().map(|(memo, boxes)| (app_memo(memo), boxes.into_iter().map(page_box).collect())).collect(),
         forms: document.page_forms(page).into_iter().map(|form| (app_place(form.place), page_box(form.bounds))).collect(),
+        notes: document.page_notes(page).into_iter().map(|note| (app_place(note.place), page_box(note.bounds))).collect(),
     }
 }
 
@@ -83,8 +97,9 @@ pub(super) fn edit(document: &mut Document, edit: &app::AnnotationEdit) -> Resul
     use app::AnnotationEdit as App;
     use rhwp_wrap::AnnotationEdit as Engine;
     let edit = match edit {
-        App::InsertMemo { paragraph, bytes, word, text, author, created } => Engine::InsertMemo {
-            paragraph: engine_comment_paragraph(paragraph), bytes: bytes.clone(), word: *word, text: text.clone(), author: author.clone(), created: *created,
+        App::InsertMemo { paragraph, bytes, last, word, text, author, created } => Engine::InsertMemo {
+            paragraph: engine_comment_paragraph(paragraph), bytes: bytes.clone(), last: *last, word: *word, text: text.clone(),
+            author: author.clone(), created: *created,
         },
         App::SetMemo { place, text } => Engine::SetMemo { place: engine_place(place), text: text.clone() },
         App::DeleteMemo(place) => Engine::DeleteMemo(engine_place(place)),

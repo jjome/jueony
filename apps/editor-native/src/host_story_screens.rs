@@ -20,6 +20,23 @@ impl Host {
         self.engine().story_screen(self.current_document(version)?.engine_document(), story, page)
     }
 
+    pub(crate) fn note_screen(
+        &self, version: DocumentVersion, place: &crate::annotations::ControlPlace, page: u32, typed: Option<&[u8]>,
+    ) -> Result<StoryScreen, DocumentError> {
+        self.engine().note_screen(self.current_document(version)?.engine_document(), place, page, typed)
+    }
+
+    pub(crate) fn set_story_area(&mut self, version: DocumentVersion, area: [u32; 4]) -> Result<(), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_story_area(document, version, area)
+    }
+
+    /// Which step of the document's history it stands at, and the step 다시 실행 would do: steps
+    /// keep their numbers through undo and redo, and no two in any document share one.
+    pub(crate) fn history_place(&self, version: DocumentVersion) -> Result<(u64, Option<u64>), DocumentError> {
+        Ok(self.current_document(version)?.history_place())
+    }
+
     pub(crate) fn change_master_pages(&mut self, version: DocumentVersion, change: MasterPageChange) -> Result<(DocumentVersion, Option<EditedStory>), DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.change_master_pages(document, version, change)

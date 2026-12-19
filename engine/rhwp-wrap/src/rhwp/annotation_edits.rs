@@ -1,6 +1,6 @@
 //! Changes to memos, 각주/미주 and 양식 개체 wherever they are ([`AnnotationEdit`]), each one edit.
 
-use ::rhwp::document_core::queries::field_query::FieldLocation;
+use ::rhwp::document_core::queries::field_query::{FieldLocation, NestedEntry};
 use ::rhwp::model::control::{AutoNumber, AutoNumberType, Control, FormObject};
 use ::rhwp::model::footnote::{Endnote, Footnote};
 use ::rhwp::model::paragraph::Paragraph;
@@ -17,7 +17,21 @@ const REFUSED: EditDocumentError = EditDocumentError::UnsupportedContent;
 impl EngineDocument {
     pub(crate) fn edit_annotation(&mut self, edit: &AnnotationEdit) -> Result<(), EditDocumentError> {
         self.atomic_edit(|core| match edit {
-            AnnotationEdit::InsertMemo { paragraph, bytes, word, text, author, created } => {
+            AnnotationEdit::InsertMemo { paragraph, bytes, last: Some((after, end)), text, author, created, .. } if *after > 0 => {
+                let location = location_of(core, paragraph).ok_or(MISSING)?;
+                let mut ending = location.clone();
+                match ending.nested_path.last_mut() {
+                    None => ending.para_index += after,
+                    Some(NestedEntry::TableCell { para_index, .. } | NestedEntry::TextBox { para_index, .. }) => *para_index += after,
+                }
+                let scalar = |core: &DocumentCore, location: &FieldLocation, byte: usize| core.paragraph_at(location)
+                    .and_then(|holder| holder.text.get(..byte)).map(|before| before.chars().count());
+                let (Some(start), Some(end)) = (scalar(core, &location, bytes.start), scalar(core, &ending, *end)) else {
+                    return Err(EditDocumentError::InvalidRange);
+                };
+                core.memo_insert_over(&location, start, *after, end, text, author, *created).map(drop).map_err(|_| REFUSED)
+            }
+            AnnotationEdit::InsertMemo { paragraph, bytes, word, text, author, created, .. } => {
                 let location = location_of(core, paragraph).ok_or(MISSING)?;
                 let holder = core.paragraph_at(&location).ok_or(FAILED)?;
                 let scalar = |byte: usize| holder.text.get(..byte).map(|before| before.chars().count());

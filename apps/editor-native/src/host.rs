@@ -1858,6 +1858,13 @@ impl Host {
         self.editing.insert_section_break_with_page_border(doc, version, at, setting)
     }
 
+    pub(crate) fn insert_section_break_with_memo_shape(
+        &mut self, version: DocumentVersion, at: TextPosition, shape: crate::annotations::MemoShape,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_section_break_with_memo_shape(doc, version, at, shape)
+    }
+
     pub(crate) fn insert_section_break_with_note_shapes(
         &mut self, version: DocumentVersion, at: TextPosition, footnote: &crate::NoteShape, endnote: &crate::NoteShape,
     ) -> Result<EditReceipt, DocumentError> {

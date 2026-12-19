@@ -731,6 +731,10 @@ fn engine_comment_paragraph(paragraph: &crate::CommentParagraph) -> rhwp_wrap::C
         crate::CommentParagraph::Story(story) => rhwp_wrap::CommentParagraph::Story(engine_story_paragraph(*story)),
         crate::CommentParagraph::NestedCell(address) => rhwp_wrap::CommentParagraph::NestedCell(engine_nested_cell(address)),
         crate::CommentParagraph::Whole(story) => rhwp_wrap::CommentParagraph::Whole(story_screen_calls::engine_story(*story)),
+        crate::CommentParagraph::InnerBox { holder, control, paragraph } => rhwp_wrap::CommentParagraph::InnerBox {
+            holder: Box::new(engine_comment_paragraph(holder)), control: *control, paragraph: *paragraph,
+        },
+        crate::CommentParagraph::Note(holder) => rhwp_wrap::CommentParagraph::Note(Box::new(engine_comment_paragraph(holder))),
     }
 }
 
@@ -4070,6 +4074,16 @@ impl DocumentEngine for RhwpWrap {
 
     fn story_screen(&self, document: &Document, story: crate::EditedStory, page: u32) -> Result<crate::StoryScreen, DocumentError> {
         story_screen_calls::story_screen(document, story, page)
+    }
+
+    fn note_screen(
+        &self, document: &Document, place: &crate::annotations::ControlPlace, page: u32, typed: Option<&[u8]>,
+    ) -> Result<crate::StoryScreen, DocumentError> {
+        annotation_calls::note_screen(document, place, page, typed)
+    }
+
+    fn set_story_area(&self, document: &mut Document, area: [u32; 4]) -> Result<(), DocumentError> {
+        document.set_story_area(area).map_err(edit_error)
     }
 
     fn change_master_pages(&self, document: &mut Document, change: crate::MasterPageChange) -> Result<Option<crate::EditedStory>, DocumentError> {

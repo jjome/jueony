@@ -132,7 +132,7 @@ fn finish_masters(section: &mut Section) {
     finish_definition(section);
 }
 
-fn finish_definition(section: &mut Section) {
+pub(super) fn finish_definition(section: &mut Section) {
     let definition = section.section_def.clone();
     for control in section.paragraphs.iter_mut().flat_map(|paragraph| paragraph.controls.iter_mut()) {
         if let Control::SectionDef(kept) = control {
@@ -152,7 +152,7 @@ fn empty_paragraph(document: &Model) -> Paragraph {
     paragraph
 }
 
-fn paper(page: &PageDef) -> (u32, u32) {
+pub(super) fn paper(page: &PageDef) -> (u32, u32) {
     if page.landscape { (page.height, page.width) } else { (page.width, page.height) }
 }
 
@@ -167,6 +167,23 @@ fn apply_marker(pages: HeaderFooterPages) -> u8 {
         HeaderFooterPages::Even => 1,
         HeaderFooterPages::Odd => 2,
     }
+}
+
+/// A section like `around` for a story alone on a page numbered `number`: the same paper without
+/// 바탕쪽, page borders or hidden empty lines.
+pub(super) fn story_ground(around: &SectionDef, number: u32) -> Section {
+    let mut definition = around.clone();
+    definition.master_pages.clear();
+    drop_stored_masters(&mut definition);
+    definition.flags &= !KIND_FLAGS;
+    definition.page_border_fill = Default::default();
+    definition.extra_page_border_fills.clear();
+    definition.hide_empty_line = false;
+    definition.flags &= !0x0008_0000;
+    definition.page_num = u16::try_from(number).unwrap_or(1);
+    definition.page_num_type = 0;
+    definition.flags &= !0x0030_0000;
+    Section { section_def: definition, paragraphs: Vec::new(), raw_stream: None, raw_provenance: None }
 }
 
 fn paragraphs_of(model: &Model, story: EditedStory) -> Option<&Vec<Paragraph>> {
@@ -216,7 +233,7 @@ impl EngineDocument {
     }
 
     /// The section of page `page` and the number shown on it.
-    fn page_place(&self, page: u32) -> Option<(usize, u32)> {
+    pub(super) fn page_place(&self, page: u32) -> Option<(usize, u32)> {
         if page >= self.core.page_count() {
             return None;
         }
@@ -499,18 +516,8 @@ impl EngineDocument {
     /// area on a page numbered `number`. Also that area.
     fn story_section(&self, story: EditedStory, number: u32) -> Result<(Section, [u32; 4]), EditDocumentError> {
         let around = self.core.document().sections.get(story.section()).ok_or(EditDocumentError::InvalidRange)?;
-        let mut definition = around.section_def.clone();
-        definition.master_pages.clear();
-        drop_stored_masters(&mut definition);
-        definition.flags &= !KIND_FLAGS;
-        definition.page_border_fill = Default::default();
-        definition.extra_page_border_fills.clear();
-        definition.hide_empty_line = false;
-        definition.flags &= !0x0008_0000;
-        definition.page_num = u16::try_from(number).unwrap_or(1);
-        definition.page_num_type = 0;
-        definition.flags &= !0x0030_0000;
-        let page = &mut definition.page_def;
+        let mut ground = story_ground(&around.section_def, number);
+        let page = &mut ground.section_def.page_def;
         let areas = PageAreas::from_page_def_for_page(page, number);
         let (width, height) = paper(page);
         let whole = match story {
@@ -536,7 +543,7 @@ impl EngineDocument {
         page.binding = BindingMethod::SingleSided;
         // The binding's bits, beside the paper's direction.
         page.attr &= !0x6;
-        Ok((Section { section_def: definition, paragraphs: Vec::new(), raw_stream: None, raw_provenance: None }, area))
+        Ok((ground, area))
     }
 
     pub(crate) fn story_screen(&self, story: EditedStory, page: u32) -> Result<StoryScreen, EditDocumentError> {
@@ -630,7 +637,7 @@ impl EngineDocument {
 
 /// The lines of `paragraphs` at the places they had on the screen, whose first paragraph starts
 /// at the story's top: putting them in below another paragraph moved them.
-fn restore_places(paragraphs: &mut [Paragraph], screen: &[u8]) {
+pub(super) fn restore_places(paragraphs: &mut [Paragraph], screen: &[u8]) {
     let Ok(screen) = ::rhwp::DocumentCore::from_bytes(screen) else { return };
     let Some(section) = screen.document().sections.first() else { return };
     let matches = section.paragraphs.len() == paragraphs.len()

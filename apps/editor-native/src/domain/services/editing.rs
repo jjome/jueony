@@ -115,6 +115,11 @@ impl<D, C> OpenDocument<D, C> {
         )
     }
 
+    /// [`crate::Jueony::history_place`].
+    pub(crate) fn history_place(&self) -> (u64, Option<u64>) {
+        self.history.place()
+    }
+
     pub(crate) fn document(&self) -> &D { &self.document }
 
     /// Records what the edit from `before` to the current revision did to the text. Nothing is
@@ -2312,6 +2317,26 @@ impl<E: DocumentEngine> Editing<E> {
                 return Err(DocumentError::EngineFailure);
             }
             engine.set_note_shapes(document, &shapes)?;
+            caret = Some(moved);
+            Ok(true)
+        }, || Ok::<(), std::convert::Infallible>(()))?.unwrap_or_else(|never| match never {});
+        Ok(EditReceipt { version, caret: caret.expect("successful split records a caret") })
+    }
+
+    /// 메모 모양's 새 구역으로, as one history entry: splits the section at `at` and gives the new
+    /// one's memos `shape`. The receipt's caret is at the start of the new section.
+    pub(crate) fn insert_section_break_with_memo_shape(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, shape: crate::annotations::MemoShape,
+    ) -> Result<EditReceipt, DocumentError> {
+        let new_section = at.paragraph.section.checked_add(1).ok_or(DocumentError::InvalidRange)?;
+        let edit = crate::annotations::AnnotationEdit::MemoShape { shape, section: Some(new_section) };
+        let mut caret = None;
+        let version = self.publish_recorded_edit(document, version, |engine, document| {
+            let moved = engine.insert_section_break(document, at)?;
+            if moved.paragraph.section != new_section || moved.paragraph.index != 0 || moved.byte != 0 {
+                return Err(DocumentError::EngineFailure);
+            }
+            engine.edit_annotation(document, &edit)?;
             caret = Some(moved);
             Ok(true)
         }, || Ok::<(), std::convert::Infallible>(()))?.unwrap_or_else(|never| match never {});

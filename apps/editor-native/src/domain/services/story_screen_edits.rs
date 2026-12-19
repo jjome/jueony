@@ -4,6 +4,16 @@ use super::*;
 use crate::story_screens::{EditedStory, MasterPageChange};
 
 impl<E: DocumentEngine> Editing<E> {
+    /// Moves an editing screen's body. Not an edit: the version and the history stay.
+    pub(crate) fn set_story_area(
+        &self, document: &mut OpenDocument<E::Document, E::Checkpoint>, version: DocumentVersion, area: [u32; 4],
+    ) -> Result<(), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.engine.set_story_area(&mut document.document, area)
+    }
+
     pub(crate) fn change_master_pages(
         &self, document: &mut OpenDocument<E::Document, E::Checkpoint>, version: DocumentVersion, change: MasterPageChange,
     ) -> Result<(DocumentVersion, Option<EditedStory>), DocumentError> {

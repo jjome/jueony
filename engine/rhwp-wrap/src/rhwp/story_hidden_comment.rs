@@ -65,12 +65,19 @@ pub(super) fn locate<'a>(core: &'a DocumentCore, place: &CommentParagraph) -> Re
             Ok((Located { section, parent, steps: vec![(control, cell, row)] }, paragraph))
         }
         CommentParagraph::NestedCell(address) => resolve_nested(core, address),
-        CommentParagraph::Whole(_) => Err(EditDocumentError::InvalidRange),
+        CommentParagraph::InnerBox { holder, control, paragraph } => {
+            let (mut located, host) = locate(core, holder)?;
+            let inner = host.controls.get(*control).and_then(super::char_overlap_story::text_box_paragraphs)
+                .and_then(|paragraphs| paragraphs.get(*paragraph)).ok_or(EditDocumentError::ParagraphNotFound)?;
+            located.steps.push((*control, 0, *paragraph));
+            Ok((located, inner))
+        }
+        CommentParagraph::Whole(_) | CommentParagraph::Note(_) => Err(EditDocumentError::InvalidRange),
     }
 }
 
 /// The paragraph at `located` in `model`, to change.
-fn paragraph_mut<'a>(model: &'a mut Model, located: &Located) -> Option<&'a mut Paragraph> {
+pub(super) fn paragraph_mut<'a>(model: &'a mut Model, located: &Located) -> Option<&'a mut Paragraph> {
     let mut paragraph = model.sections.get_mut(located.section)?.paragraphs.get_mut(located.parent)?;
     for &(control, cell, row) in &located.steps {
         let next = match paragraph.controls.get_mut(control)? {
@@ -193,6 +200,9 @@ impl EngineDocument {
         if let CommentParagraph::Whole(story) = place {
             return if self.edited_story_exists(*story) { vec![(0, 0)] } else { Vec::new() };
         }
+        if let CommentParagraph::Note(holder) = place {
+            return self.notes_held(holder);
+        }
         let Ok((_, paragraph)) = locate(&self.core, place) else { return Vec::new() };
         comment_scalars(paragraph).into_iter()
             .map(|(index, scalar)| (paragraph.text.char_indices().nth(scalar).map_or(paragraph.text.len(), |(byte, _)| byte), index))
@@ -237,6 +247,9 @@ impl EngineDocument {
         if let CommentParagraph::Whole(story) = place {
             return self.delete_edited_story(*story);
         }
+        if let CommentParagraph::Note(holder) = place {
+            return self.edit_annotation(&crate::AnnotationEdit::DeleteNote(crate::ControlPlace { paragraph: (**holder).clone(), control }));
+        }
         let (located, paragraph) = locate(&self.core, place)?;
         comment_in(paragraph, control)?;
         let (text, count) = (paragraph.text.clone(), paragraph.controls.len());
@@ -259,6 +272,9 @@ impl EngineDocument {
         if let CommentParagraph::Whole(story) = place {
             return self.story_screen(*story, 0).map(|screen| screen.document);
         }
+        if let CommentParagraph::Note(holder) = place {
+            return self.note_screen(&crate::ControlPlace { paragraph: (**holder).clone(), control }, 0, None).map(|screen| screen.document);
+        }
         let (located, paragraph) = locate(&self.core, place)?;
         let paragraphs = comment_in(paragraph, control)?.to_vec();
         self.comment_screen(paragraphs, located.section)
@@ -273,6 +289,9 @@ impl EngineDocument {
         }
         if let CommentParagraph::Whole(target) = place {
             return self.set_edited_story(*target, story);
+        }
+        if let CommentParagraph::Note(holder) = place {
+            return self.set_note_story(holder, control, story);
         }
         let (located, paragraph) = locate(&self.core, place)?;
         comment_in(paragraph, control)?;

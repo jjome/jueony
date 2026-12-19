@@ -330,10 +330,15 @@ impl WindowState {
             Ok(source) => source,
             Err(error) => return show_file_error(hwnd, file_error_message(error)),
         };
-        let pdf = self.preview.borrow().print_preview_pdf(&all);
-        drop(source);
-        let Ok(pdf) = pdf else {
+        let Ok(job) = self.preview.borrow().pdf_pages_job(&all) else {
             return self.set_notice(hwnd, "프레젠테이션으로 보일 쪽을 만들 수 없습니다.");
+        };
+        let made = crate::long_work::run(hwnd, "프레젠테이션", "화면에 보일 쪽을 만드는 중입니다.", move |_| job());
+        drop(source);
+        let pdf = match made {
+            Ok(Ok(pdf)) => pdf,
+            Ok(Err(_)) => return self.set_notice(hwnd, "프레젠테이션으로 보일 쪽을 만들 수 없습니다."),
+            Err(stopped) => return self.set_notice(hwnd, stopped.notice()),
         };
         self.file_prompt.set(true);
         let result = crate::presentation::run(hwnd, pdf, pages, show_sections, first);

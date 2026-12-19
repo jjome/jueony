@@ -5453,6 +5453,15 @@ impl DocumentEngine for RhwpWrap {
         document.preview_pdf_pages(pages).map_err(pdf_export_error)
     }
 
+    fn pdf_pages_job(&self, document: &Document, pages: Vec<u32>) -> Result<crate::PagesJob, DocumentError> {
+        let job = document.pdf_pages_job(pages);
+        Ok(Box::new(move || job().map_err(pdf_export_error)))
+    }
+
+    fn conversion_job(&self, document: &Document) -> Option<crate::ConversionJob> {
+        Some(Box::new(document.conversion_job()))
+    }
+
     fn caret_rect(&self, document: &Document, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {
         let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
         let rect = document.caret_rect(at).map_err(|error| match error {

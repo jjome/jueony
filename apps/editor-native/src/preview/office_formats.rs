@@ -13,18 +13,30 @@ impl Preview {
         Ok(preview)
     }
 
+    /// What makes the document's HWPX on another thread, and the name its copies go by.
+    pub(crate) fn conversion_work(&self) -> Option<(jueony_editor_native::ConversionJob, String)> {
+        // Tests keep to the one document they made.
+        if cfg!(test) {
+            let (bytes, title) = self.conversion_source()?;
+            return Some((Box::new(move || Some(bytes)), title));
+        }
+        if self.protection().distribution.is_some() {
+            return None;
+        }
+        Some((self.editor.conversion_job(self.version)?, self.copy_title()))
+    }
+
+    fn copy_title(&self) -> String {
+        self.file_path().and_then(Path::file_stem).map_or_else(|| "빈 문서".to_owned(), |stem| stem.to_string_lossy().into_owned())
+    }
+
     /// The document as HWPX and the name its copies go by.
     pub(crate) fn conversion_source(&self) -> Option<(Vec<u8>, String)> {
         // No other file is made from a 배포용 문서.
         if self.protection().distribution.is_some() {
             return None;
         }
-        let title = self.file_path().and_then(Path::file_stem).map_or_else(|| "빈 문서".to_owned(), |stem| stem.to_string_lossy().into_owned());
-        Some((self.editor.conversion_hwpx(self.version)?, title))
-    }
-
-    pub(crate) fn document_copy(&self, bytes: &[u8], part: &CopyPart, format: DocumentFormat) -> Option<Vec<u8>> {
-        self.editor.document_copy(bytes, part, format)
+        Some((self.editor.conversion_hwpx(self.version)?, self.copy_title()))
     }
 
     /// The selected block as a copy of its own, when it is of a kind [`Self::selected_part`] does

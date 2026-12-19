@@ -7193,6 +7193,24 @@ impl Document {
     }
 
     /// Render zero-based document pages in the supplied order.
+    /// The same pages made elsewhere: the job may run on another thread while the document is
+    /// looked at or changed.
+    pub fn pdf_pages_job(&self, pages: Vec<u32>) -> impl FnOnce() -> Result<Vec<u8>, PdfExportError> + Send + 'static {
+        let mut copy = self.inner.output_copy();
+        move || {
+            if !copy.lay_out_output_copy() {
+                return Err(PdfExportError::RenderFailed);
+            }
+            copy.preview_pdf_pages(&pages)
+        }
+    }
+
+    /// The document as an HWPX file, also when HWPX cannot hold all of it, made on any thread.
+    pub fn conversion_job(&self) -> impl FnOnce() -> Option<Vec<u8>> + Send + 'static {
+        let mut copy = self.inner.output_copy();
+        move || copy.lay_out_output_copy().then(|| copy.conversion_hwpx()).flatten()
+    }
+
     pub fn preview_pdf_pages(&self, pages: &[u32]) -> Result<Vec<u8>, PdfExportError> {
         self.inner.preview_pdf_pages(pages)
     }

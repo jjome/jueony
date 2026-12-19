@@ -8551,6 +8551,15 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.editor.printed_page_numbers(self.version)
     }
 
+    /// [`Self::print_preview_pdf`] as a job for another thread.
+    pub(crate) fn pdf_pages_job(&self, pages: &[u32]) -> Result<jueony_editor_native::PagesJob, DocumentError> {
+        if cfg!(test) {
+            let made = self.print_preview_pdf(pages);
+            return Ok(Box::new(move || made));
+        }
+        self.editor.pdf_pages_job(self.version, pages.to_vec())
+    }
+
     pub fn print_preview_pdf(&self, pages: &[u32]) -> Result<Vec<u8>, DocumentError> {
         self.editor.preview_pdf_pages(self.version, pages)
     }

@@ -5,6 +5,11 @@
 
 use super::*;
 
+/// `part` of the document in `bytes` as a file of its own; on any thread.
+pub fn document_copy(bytes: &[u8], part: &crate::CopyPart, format: DocumentFormat) -> Option<Vec<u8>> {
+    crate::contracts::DocumentEngine::document_copy(&RhwpWrap, bytes, part, format)
+}
+
 /// Whether opening a document reads the outside files its linked pictures name.
 pub fn read_linked_pictures_on_open(free: bool, forget: bool) {
     rhwp_wrap::read_linked_pictures_on_open(free, forget);

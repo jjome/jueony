@@ -3006,6 +3006,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// `preview_pdf_pages` as a job for another thread.
+    fn pdf_pages_job(&self, _document: &Self::Document, _pages: Vec<u32>) -> Result<crate::PagesJob, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// `conversion_hwpx` as a job for another thread.
+    fn conversion_job(&self, _document: &Self::Document) -> Option<crate::ConversionJob> {
+        None
+    }
+
     fn page_number_placement(&self, _: &Self::Document) -> Result<Option<crate::PageNumberPlacement>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

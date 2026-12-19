@@ -423,6 +423,25 @@ impl EngineDocument {
         }
     }
 
+    /// A document of its own that draws what this one shows, made ready by `lay_out` on the
+    /// thread that will draw it.
+    pub(crate) fn output_copy(&self) -> Self {
+        Self {
+            core: self.core.output_copy(),
+            checkpoints: Vec::new(),
+            opened_format: self.opened_format,
+            page_hide_identity: Arc::new(()),
+            bound_hwpx_body_ids: None,
+            bound_hwpx_column_ids: None,
+            reference_folder: Default::default(),
+            track: TrackState::default(),
+        }
+    }
+
+    pub(crate) fn lay_out_output_copy(&mut self) -> bool {
+        self.core.lay_out_output_copy()
+    }
+
     /// The document to save while a view hides a part of it.
     pub(crate) fn detached_whole(&self) -> Option<Self> {
         self.track.full.as_deref().map(|full| self.detached(full))

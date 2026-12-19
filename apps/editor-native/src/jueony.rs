@@ -1873,6 +1873,16 @@ impl Jueony {
         self.host.export_html(version, title)
     }
 
+    /// [`Self::conversion_hwpx`] as a job for another thread, of the document as it is now.
+    pub fn conversion_job(&self, version: DocumentVersion) -> Option<crate::ConversionJob> {
+        self.host.conversion_job(version)
+    }
+
+    /// [`Self::preview_pdf_pages`] as a job for another thread, of the document as it is now.
+    pub fn pdf_pages_job(&self, version: DocumentVersion, pages: Vec<u32>) -> Result<crate::PagesJob, DocumentError> {
+        self.host.pdf_pages_job(version, pages)
+    }
+
     /// The document as HWPX for a copy in another format, also when HWPX cannot hold all of it.
     pub fn conversion_hwpx(&self, version: DocumentVersion) -> Option<Vec<u8>> {
         self.host.conversion_hwpx(version)

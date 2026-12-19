@@ -43,6 +43,23 @@ fn write_new(path: &Path, bytes: &[u8]) -> Made<()> {
     Ok(())
 }
 
+/// Makes a file from the document on a thread of its own; Err(None) after 취소, which is told.
+fn convert_apart<T: Send + 'static>(
+    state: &WindowState, hwnd: HWND, text: &str, work: impl FnOnce() -> Made<T> + Send + 'static,
+) -> std::result::Result<T, Option<&'static str>> {
+    let held = state.file_prompt.replace(true);
+    let outcome = crate::long_work::run(hwnd, "문서 변환", text, move |_| work());
+    state.file_prompt.set(held);
+    match outcome {
+        Ok(Ok(made)) => Ok(made),
+        Ok(Err(message)) => Err(Some(message)),
+        Err(stopped) => {
+            state.set_notice(hwnd, stopped.notice());
+            Err(None)
+        }
+    }
+}
+
 /// The pointer shows that the window is at work until this is dropped.
 struct Busy(HCURSOR);
 
@@ -103,10 +120,18 @@ impl WindowState {
         if !self.plain_copy_allowed(hwnd) {
             return false;
         }
-        let made = {
-            let _busy = Busy::new();
-            let source = self.preview.borrow().conversion_source();
-            source.ok_or(NOT_MADE).and_then(|(bytes, title)| office_formats::export(&bytes, &title, format))
+        let source = self.preview.borrow().conversion_work();
+        let Some((job, title)) = source else {
+            show_file_error(hwnd, NOT_MADE);
+            return false;
+        };
+        let made = convert_apart(self, hwnd, &format!("{} 형식으로 바꾸는 중입니다.", format.label()), move || {
+            office_formats::export(&job().ok_or(NOT_MADE)?, &title, format)
+        });
+        let made = match made {
+            Ok(made) => Ok(made),
+            Err(Some(message)) => Err(message),
+            Err(None) => return false,
         };
         self.write_office_copy(hwnd, path, format, made, KEPT)
     }
@@ -184,21 +209,31 @@ impl WindowState {
             None if file_dialog::document_format(path) == Some(DocumentFormat::Hwp) => DocumentFormat::Hwp,
             _ => DocumentFormat::Hwpx,
         };
-        let made = {
-            let _busy = Busy::new();
-            let preview = self.preview.borrow();
-            preview.conversion_source().and_then(|(bytes, title)| {
-                Some((preview.document_copy(piece.as_deref().unwrap_or(&bytes), part, native)?, title))
-            })
-        };
-        let Some((bytes, title)) = made else {
-            return show_file_error(hwnd, "고른 블록을 따로 저장할 수 없습니다.");
+        const NO_BLOCK: &str = "고른 블록을 따로 저장할 수 없습니다.";
+        let source = self.preview.borrow().conversion_work();
+        let Some((job, title)) = source else { return show_file_error(hwnd, NO_BLOCK) };
+        let part = part.clone();
+        let made = convert_apart(self, hwnd, "블록을 저장하는 중입니다.", move || {
+            let source = match piece {
+                Some(piece) => piece,
+                None => job().ok_or(NO_BLOCK)?,
+            };
+            let bytes = jueony_editor_native::document_copy(&source, &part, native).ok_or(NO_BLOCK)?;
+            match format {
+                Some(format) => office_formats::export(&bytes, &title, format),
+                None => Ok(Converted { bytes, losses: Vec::new() }),
+            }
+        });
+        let made = match made {
+            Ok(made) => made,
+            Err(Some(message)) => return show_file_error(hwnd, message),
+            Err(None) => return,
         };
         if let Some(format) = format {
-            self.write_office_copy(hwnd, path, format, office_formats::export(&bytes, &title, format), DONE);
+            self.write_office_copy(hwnd, path, format, Ok(made), DONE);
             return;
         }
-        match write_new(path, &bytes) {
+        match write_new(path, &made.bytes) {
             Ok(()) => self.set_notice(hwnd, format!("블록을 저장했습니다. {DONE}")),
             Err(message) => show_file_error(hwnd, message),
         }
@@ -215,14 +250,18 @@ impl WindowState {
         match file_dialog::office_formats::save_phone_copy(hwnd) {
             Ok(Some(path)) => {
                 let format = file_dialog::document_format(&path).unwrap_or(DocumentFormat::Hwpx);
-                let made = {
-                    let _busy = Busy::new();
-                    let preview = self.preview.borrow();
-                    preview.conversion_source().and_then(|(bytes, _)| preview.document_copy(&bytes, &PHONE, format))
+                const NO_PHONE: &str = "이 문서는 모바일 화면에 맞출 수 없습니다.";
+                let source = self.preview.borrow().conversion_work();
+                let made = match source {
+                    Some((job, _)) => convert_apart(self, hwnd, "모바일 화면에 맞추는 중입니다.", move || {
+                        jueony_editor_native::document_copy(&job().ok_or(NO_PHONE)?, &PHONE, format).ok_or(NO_PHONE)
+                    }),
+                    None => Err(Some(NO_PHONE)),
                 };
-                match made.ok_or("이 문서는 모바일 화면에 맞출 수 없습니다.").and_then(|bytes| write_new(&path, &bytes)) {
+                match made.and_then(|bytes| write_new(&path, &bytes).map_err(Some)) {
                     Ok(()) => self.set_notice(hwnd, format!("휴대 전화 화면 크기의 한 단 문서로 저장했습니다. {KEPT}")),
-                    Err(message) => show_file_error(hwnd, message),
+                    Err(Some(message)) => show_file_error(hwnd, message),
+                    Err(None) => {}
                 }
             }
             Ok(None) => {}
@@ -246,7 +285,7 @@ impl WindowState {
 
     fn convert_files(
         &self, hwnd: HWND, choose: impl FnOnce() -> std::result::Result<Option<Vec<PathBuf>>, file_dialog::FileDialogError>,
-        convert: impl FnOnce(&[Vec<u8>], &str, bool) -> Made<Converted>,
+        convert: impl FnOnce(&[Vec<u8>], &str, bool) -> Made<Converted> + Send + 'static,
     ) {
         if !self.begin_file_prompt(hwnd) {
             return;
@@ -256,9 +295,15 @@ impl WindowState {
             let Some(target) = file_dialog::office_formats::save_converted(hwnd).map_err(|error| error.to_string())? else { return Ok(None) };
             let title = target.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
             let word = OfficeFormat::of(&target) == Some(OfficeFormat::Docx);
-            let _busy = Busy::new();
-            let files = sources.iter().map(|source| read_file(source)).collect::<Made<Vec<_>>>()?;
-            let made = convert(&files, &title, word)?;
+            let made = convert_apart(self, hwnd, "파일을 바꾸는 중입니다.", move || {
+                let files = sources.iter().map(|source| read_file(source)).collect::<Made<Vec<_>>>()?;
+                convert(&files, &title, word)
+            });
+            let made = match made {
+                Ok(made) => made,
+                Err(Some(message)) => return Err(message.to_owned()),
+                Err(None) => return Ok(None),
+            };
             write_new(&target, &made.bytes)?;
             Ok(Some((target, made.losses)))
         })();
@@ -288,24 +333,31 @@ impl WindowState {
         if !older && (matches!(format, None | Some(OfficeFormat::Text)) || source_shown) {
             return false;
         }
-        let opened = (|| -> Made<(Preview, Vec<&'static str>)> {
-            let _busy = Busy::new();
-            let mut bytes = read_file(path)?;
-            // HTML 읽기 › 지정: the code chosen there goes before what the page says.
-            if let Some(code) = crate::phrases::html_read_code().filter(|_| format == Some(OfficeFormat::Html))
+        // HTML 읽기 › 지정: the code chosen there goes before what the page says.
+        let code = crate::phrases::html_read_code().filter(|_| format == Some(OfficeFormat::Html));
+        let source = path.to_path_buf();
+        let made = convert_apart(self, hwnd, "다른 프로그램의 문서를 읽는 중입니다.", move || {
+            let mut bytes = read_file(&source)?;
+            if let Some(code) = code
                 && let Some((text, _)) = crate::text_import::decode(&bytes, code)
             {
                 bytes = format!("\u{FEFF}{text}").into_bytes();
             }
-            let made = if older {
-                let hwpx = self.preview.borrow().document_copy(&bytes, &CopyPart::Whole, DocumentFormat::Hwpx);
-                Converted { bytes: hwpx.ok_or("한글 97 문서를 읽을 수 없습니다. 암호가 걸렸거나 손상된 문서입니다.")?, losses: Vec::new() }
+            if older {
+                let hwpx = jueony_editor_native::document_copy(&bytes, &CopyPart::Whole, DocumentFormat::Hwpx);
+                Ok(Converted { bytes: hwpx.ok_or("한글 97 문서를 읽을 수 없습니다. 암호가 걸렸거나 손상된 문서입니다.")?, losses: Vec::new() })
             } else {
-                office_formats::import(&bytes, path)?
-            };
-            let preview = Preview::new_converted(&made.bytes).map_err(|_| "바꾼 문서를 열 수 없습니다.")?;
-            Ok((preview, made.losses))
-        })();
+                office_formats::import(&bytes, &source)
+            }
+        });
+        let opened = match made {
+            Ok(made) => {
+                let _busy = Busy::new();
+                Preview::new_converted(&made.bytes).map(|preview| (preview, made.losses)).map_err(|_| "바꾼 문서를 열 수 없습니다.")
+            }
+            Err(Some(message)) => Err(message),
+            Err(None) => return true,
+        };
         match opened {
             Ok((preview, losses)) => {
                 if self.publish_document_tab(hwnd, preview) {

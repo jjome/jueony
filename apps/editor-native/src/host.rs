@@ -1517,6 +1517,21 @@ impl Host {
             .unwrap_or_default()
     }
 
+    pub(crate) fn edit_object_geometry(
+        &mut self, version: DocumentVersion, edit: &crate::object_geometry::ObjectEdit,
+    ) -> Result<(DocumentVersion, Vec<BodyObjectAddress>), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_object_geometry(doc, version, edit)
+    }
+
+    pub(crate) fn object_geometry(&self, version: DocumentVersion, object: BodyObjectAddress) -> Option<crate::object_geometry::ObjectGeometry> {
+        self.engine().object_geometry(self.current_document(version).ok()?.document(), object)
+    }
+
+    pub(crate) fn object_points(&self, version: DocumentVersion, object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        self.engine().object_points(self.current_document(version).ok()?.document(), object)
+    }
+
     pub(crate) fn set_object_lock(
         &mut self, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,
     ) -> Result<DocumentVersion, DocumentError> {

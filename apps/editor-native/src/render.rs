@@ -35,6 +35,7 @@ pub(crate) use self::picture::tests::sample_page_background;
 use self::picture::PictureCache;
 mod amd_display;
 mod equation;
+pub(crate) mod object_overlay;
 mod page_gradient;
 mod run_effects;
 pub(crate) mod story_backdrop;
@@ -743,25 +744,7 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
-                if let Some([left, top, right, bottom]) = body_margins.filter(|_| crate::hangul_chrome::view_flag("격자")) {
-                    // 보기 > 격자: grey dots over the body, 6 mm across and 5 mm down, as Hangul shows.
-                    const ACROSS: f32 = 6.0 * 96.0 / 25.4;
-                    const DOWN: f32 = 5.0 * 96.0 / 25.4;
-                    self.paper.SetColor(&rgb(150, 150, 150));
-                    let (l, t) = (paper.left + left * page.zoom, paper.top + top * page.zoom);
-                    let (r, b) = (paper.right - right * page.zoom, paper.bottom - bottom * page.zoom);
-                    let mut y = t;
-                    while y <= b {
-                        let mut x = l;
-                        while x <= r {
-                            let dot = D2D_RECT_F { left: x.round(), top: y.round(), right: x.round() + 1.0, bottom: y.round() + 1.0 };
-                            self.target.FillRectangle(&dot, &self.paper);
-                            x += ACROSS * page.zoom;
-                        }
-                        y += DOWN * page.zoom;
-                    }
-                    self.paper.SetColor(&rgb(255, 255, 255));
-                }
+                object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, false);
                 if !self.change_marks.inserted.is_empty() || !self.change_marks.deleted.is_empty() {
                     // 변경 내용 추적: inserted text is underlined in blue, removed text leaves a red mark.
                     // 변경 내용 표시 설정 picks the colours, a double line and whether removals show.
@@ -1324,7 +1307,10 @@ impl Surface {
                                 &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>,
                             );
                         }
-                        jueony_editor_native::PageSimpleShape::Path { points, closed, stroke, .. } => {
+                        jueony_editor_native::PageSimpleShape::Path { points, closed, fill, stroke } => {
+                            if let Some(fill) = *fill {
+                                let _ = object_overlay::fill_figure(&self.factory, &self.target, &self.paper, &page, points, fill);
+                            }
                             // Stroked as joined segments; a closed figure also joins its ends.
                             if let Some(([r, g, b], width)) = *stroke {
                                 self.paper.SetColor(&rgb(r, g, b));
@@ -1470,6 +1456,8 @@ impl Surface {
                         }
                     }
                 }
+                object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, true);
+                object_overlay::draw(&self.target, &self.paper, &page);
                 self.target.PopAxisAlignedClip();
                 if clipped_viewport.is_some() {
                     self.target.PopAxisAlignedClip();

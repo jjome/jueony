@@ -172,7 +172,9 @@ pub(crate) fn paragraph_holds_notes(paragraph: &Paragraph) -> bool {
 }
 pub(crate) mod cross_reference;
 mod note_shape;
+pub(super) mod object_geometry;
 mod object_group;
+mod shape_outlines;
 
 use ::rhwp::model::{
     control::Control,
@@ -1434,6 +1436,7 @@ impl EngineDocument {
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
         trim_tab_leaders(&mut page.text);
         if include_content {
+            shape_outlines::draw_remaining(&self.core, &tree.root, &mut page);
             // Cell text boxes may lie under table cells, where the hit clip above stops.
             cell_text_box::collect_cell_text_boxes(&self.core, &tree.root, size, 0, &mut page.cell_text_boxes);
         }

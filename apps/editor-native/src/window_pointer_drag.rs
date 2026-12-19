@@ -352,6 +352,10 @@ impl WindowState {
         if self.double_click_ole_object(hwnd) {
             return;
         }
+        // 두 번 누르기 enters a text box and starts 다각형 편집.
+        if self.double_click_object(hwnd) {
+            return;
+        }
         // 두 번 누르기 on a 덧말 opens 덧말 고치기, as in Hangul.
         if self.double_click_ruby(hwnd, lparam) {
             return;
@@ -457,6 +461,15 @@ thread_local! {
     static OBJECT_BOX_START: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
 }
 
+/// Whether 개체 선택 is on, and where its box began.
+pub(super) fn object_box_mode() -> bool {
+    OBJECT_BOX_MODE.get()
+}
+
+pub(super) fn object_box_start() -> Option<(f64, f64)> {
+    OBJECT_BOX_START.get()
+}
+
 impl WindowState {
     /// A mouse position as a point on the shown page, in page DIPs.
     pub(super) fn page_point(&self, hwnd: HWND, lparam: LPARAM) -> Option<(f64, f64)> {
@@ -504,6 +517,7 @@ impl WindowState {
     /// Ends a box: chooses the objects in it as 일부분 선택만으로 개체 전체 선택 says.
     pub(super) fn end_object_box(&self, hwnd: HWND, lparam: LPARAM) -> bool {
         let Some(start) = OBJECT_BOX_START.take() else { return false };
+        crate::render::object_overlay::end_drag();
         let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture() };
         let Some(end) = self.page_point(hwnd, lparam) else { return true };
         let partial = crate::phrases::preference(crate::phrases::PARTIAL_OBJECT_SELECT);

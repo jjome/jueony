@@ -68,6 +68,7 @@ mod object_box;
 mod object_group;
 #[path = "preview/object_links.rs"]
 mod object_links;
+pub(crate) mod object_mouse;
 #[path = "preview/drawn_text_box.rs"]
 pub(crate) mod drawn_text_box;
 #[path = "preview/column_block.rs"]

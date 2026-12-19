@@ -26,6 +26,11 @@ fn node_control(node: &RenderNode) -> Option<(usize, usize, usize)> {
         RenderNodeType::Path(item) => (item.section_index, item.para_index, item.control_index, item.cell_index),
         RenderNodeType::Image(item) => (item.section_index, item.para_index, item.control_index, item.cell_index),
         RenderNodeType::Group(item) => (item.section_index, item.para_index, item.control_index, None),
+        // OLE objects and charts are drawn as pictures of their own.
+        RenderNodeType::RawSvg(item) if item.cell_context.is_none() => {
+            let owner = item.control_ref.as_ref()?;
+            (Some(owner.section_index), Some(owner.para_index), Some(owner.control_index), None)
+        }
         _ => return None,
     };
     if cell.is_some() {

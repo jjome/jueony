@@ -721,6 +721,10 @@ impl WindowState {
         if !matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
             return false;
         }
+        // Keys of a chosen object, a drag under way or a drawing tool come first.
+        if message.message == WM_KEYDOWN && message.hwnd == hwnd && self.object_key(hwnd, message.wParam, message.lParam) {
+            return true;
+        }
         let control = pressed(VK_CONTROL.0);
         let alt = pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
         if control && alt && pressed(VK_RMENU.0) {

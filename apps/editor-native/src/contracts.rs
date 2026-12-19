@@ -1857,6 +1857,21 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// What a body object is for the pointer: its kind, size, turn and what may be done to it.
+    fn object_geometry(&self, _document: &Self::Document, _object: BodyObjectAddress) -> Option<crate::object_geometry::ObjectGeometry> {
+        None
+    }
+
+    /// The points of an unturned line, 연결선, 다각형 or 곡선 on the paper, and whether it is closed.
+    fn object_points(&self, _document: &Self::Document, _object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        None
+    }
+
+    /// One move, resize, turn, reshape or drawing of body objects; the objects to choose after it.
+    fn edit_object_geometry(&self, _document: &mut Self::Document, _edit: &crate::object_geometry::ObjectEdit) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 개체 보호하기 on one object, or with None (and `locked` false) every protected object.
     fn set_object_lock(&self, _document: &mut Self::Document, _object: Option<BodyObjectAddress>, _locked: bool) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)

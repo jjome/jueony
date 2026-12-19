@@ -1064,6 +1064,29 @@ impl Jueony {
         self.host.set_ole_object_frame(version, owner, frame)
     }
 
+    /// 개체 속성 of the drawing object, picture, group, equation or OLE object at `owner`.
+    pub fn object_look(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Result<crate::ObjectLook, DocumentError> {
+        self.host.object_look(version, owner)
+    }
+
+    /// The picture the shape at `owner` is filled with.
+    pub fn object_fill_picture(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Option<Vec<u8>> {
+        self.host.object_fill_picture(version, owner)
+    }
+
+    /// 이전 글상자 and 다음 글상자 the text box at `owner` is linked to.
+    pub fn linked_text_boxes(
+        &self, version: DocumentVersion, owner: crate::BodyObjectAddress,
+    ) -> Result<(Option<crate::BodyObjectAddress>, Option<crate::BodyObjectAddress>), DocumentError> {
+        self.host.linked_text_boxes(version, owner)
+    }
+
+    /// Applies one change to body objects (개체 속성, 순서, 맞춤, 글상자) as one edit; the same version
+    /// back when nothing changed.
+    pub fn change_objects(&mut self, version: DocumentVersion, change: &crate::ObjectChange) -> Result<DocumentVersion, DocumentError> {
+        self.host.change_objects(version, change)
+    }
+
     /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`, as one edit.
     pub fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {
         self.host.insert_mail_merge_field(version, at, name)

@@ -215,6 +215,12 @@ impl PlainTableFragment {
     }
 }
 
+/// 개체 속성 is plain numbers, the same in the wrapper and the app.
+pub use rhwp_wrap::{
+    ObjectAlignment, ObjectEquation, ObjectFill, ObjectGradient, ObjectKind, ObjectLine, ObjectLook, ObjectPicture, ObjectShadow,
+    ObjectTextBox, PictureGlowLook, PictureReflectionLook, PictureShadowLook,
+};
+
 /// An opaque, validated clipboard fragment for a plain body rectangle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlainRectangleFragment(rhwp_wrap::PlainRectangleFragment);
@@ -1064,6 +1070,10 @@ fn table_calculation_error(error: rhwp_wrap::TableCalculationError) -> DocumentE
         rhwp_wrap::TableCalculationError::InvalidFormula => DocumentError::InvalidTableFormula,
         rhwp_wrap::TableCalculationError::Edit(error) => edit_error(error),
     }
+}
+
+fn linked_body_object(owner: rhwp_wrap::BodyObjectAddress) -> BodyObjectAddress {
+    BodyObjectAddress { anchor: Paragraph { section: owner.anchor.section, index: owner.anchor.paragraph }, control: owner.control }
 }
 
 fn engine_body_object(owner: BodyObjectAddress) -> rhwp_wrap::BodyObjectAddress {
@@ -3316,6 +3326,41 @@ impl DocumentEngine for RhwpWrap {
         document.set_ole_object_frame(engine_body_object(owner), &frame).map_err(edit_error)
     }
 
+    fn object_look(&self, document: &Document, owner: BodyObjectAddress) -> Result<ObjectLook, DocumentError> {
+        document.object_look(engine_body_object(owner)).ok_or(DocumentError::InvalidRange)
+    }
+
+    fn object_fill_picture(&self, document: &Document, owner: BodyObjectAddress) -> Option<Vec<u8>> {
+        document.object_fill_picture(engine_body_object(owner))
+    }
+
+    fn linked_text_boxes(&self, document: &Document, owner: BodyObjectAddress) -> (Option<BodyObjectAddress>, Option<BodyObjectAddress>) {
+        let (before, after) = document.linked_text_boxes(engine_body_object(owner));
+        (before.map(linked_body_object), after.map(linked_body_object))
+    }
+
+    fn change_objects(&self, document: &mut Document, change: &crate::ObjectChange) -> Result<bool, DocumentError> {
+        use crate::{ObjectChange as Change, ObjectOrder as Order};
+        let owners = |objects: &[BodyObjectAddress]| objects.iter().copied().map(engine_body_object).collect::<Vec<_>>();
+        match change {
+            Change::Looks(looks) => {
+                let looks: Vec<_> = looks.iter().map(|(owner, look)| (engine_body_object(*owner), look.clone())).collect();
+                document.set_object_looks(&looks)
+            }
+            Change::Order(objects, order) => document.reorder_objects(&owners(objects), match order {
+                Order::Forward => rhwp_wrap::ObjectOrder::Forward,
+                Order::Backward => rhwp_wrap::ObjectOrder::Backward,
+                Order::Front => rhwp_wrap::ObjectOrder::Front,
+                Order::Back => rhwp_wrap::ObjectOrder::Back,
+            }),
+            Change::Align { page, objects, how } => document.align_objects(*page, &owners(objects), *how),
+            Change::AddTextBox(owner) => document.add_shape_text_box(engine_body_object(*owner)),
+            Change::RemoveTextBox(owner) => document.remove_shape_text_box(engine_body_object(*owner)),
+            Change::LinkTextBoxes(from, to) => document.link_text_boxes(engine_body_object(*from), engine_body_object(*to)),
+            Change::UnlinkTextBox(owner) => document.unlink_text_box(engine_body_object(*owner)),
+        }.map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn set_ole_object_icon(&self, document: &mut Document, owner: BodyObjectAddress, icon: bool) -> Result<(), DocumentError> {
         document.set_ole_object_icon(engine_body_object(owner), icon).map_err(edit_error)
     }
@@ -3484,8 +3529,17 @@ impl DocumentEngine for RhwpWrap {
     fn insert_shape(&self, document: &mut Document, at: TextPosition, kind: u8, size: (PageLength, PageLength), offset: (PageLength, PageLength), text: &str) -> Result<(), DocumentError> {
         let length = |value: PageLength| rhwp_wrap::PageLength(value.0);
         document.apply(DocumentEdit::InsertShape { at: engine_position(at), kind, size: (length(size.0), length(size.1)), offset: (length(offset.0), length(offset.1)), text })
-            .map(|_| ())
-            .map_err(edit_error)
+            .map_err(edit_error)?;
+        // 새 그리기 속성: a drawn shape takes the line, fill and shadow set for new ones, in the same edit.
+        if kind < 8 && crate::has_new_object_look() {
+            if let Some(object) = document.front_object(at.paragraph.section) {
+                if let Some(mut look) = document.object_look(object) {
+                    crate::apply_new_object_look(&mut look);
+                    document.set_object_looks(&[(object, look)]).map_err(edit_error)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn insert_form_object(&self, document: &mut Document, at: TextPosition, kind: u8) -> Result<(), DocumentError> {

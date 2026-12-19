@@ -73,6 +73,10 @@ mod key_macro_dialog;
 mod document_info;
 mod document_info_dialog;
 mod ole_property_dialog;
+#[cfg(windows)]
+mod object_property_dialog;
+#[cfg(windows)]
+mod object_commands;
 mod madang_dialog;
 mod romanize;
 mod phrases;

@@ -84,6 +84,14 @@ mod body_format_copy;
 mod cell_format_copy;
 mod ole_frame;
 pub use ole_frame::OleFrame;
+mod object_look;
+pub use object_look::{
+    ObjectEquation, ObjectFill, ObjectGradient, ObjectKind, ObjectLine, ObjectLook, ObjectPicture, ObjectShadow, ObjectTextBox,
+    PictureGlowLook, PictureReflectionLook, PictureShadowLook,
+};
+mod object_geometry;
+mod object_arrange;
+pub use object_arrange::ObjectAlignment;
 mod table_caption_create;
 mod table_placement_edit;
 mod table_flip;

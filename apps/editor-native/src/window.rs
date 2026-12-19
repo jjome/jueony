@@ -1506,6 +1506,9 @@ fn file_error_message(error: FileError) -> &'static str {
 #[path = "window_object_commands.rs"]
 mod window_object_commands;
 
+#[path = "window_object_looks.rs"]
+mod window_object_looks;
+
 #[path = "window_ole_object.rs"]
 mod window_ole_object;
 

@@ -1137,6 +1137,33 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn object_look(&self, document: &EngineDocument<E>, owner: crate::BodyObjectAddress) -> Result<crate::ObjectLook, DocumentError> {
+        self.engine.object_look(&document.document, owner)
+    }
+
+    pub(crate) fn object_fill_picture(&self, document: &EngineDocument<E>, owner: crate::BodyObjectAddress) -> Option<Vec<u8>> {
+        self.engine.object_fill_picture(&document.document, owner)
+    }
+
+    pub(crate) fn linked_text_boxes(
+        &self, document: &EngineDocument<E>, owner: crate::BodyObjectAddress,
+    ) -> (Option<crate::BodyObjectAddress>, Option<crate::BodyObjectAddress>) {
+        self.engine.linked_text_boxes(&document.document, owner)
+    }
+
+    /// One change to body objects, recorded as one edit when it changed anything.
+    pub(crate) fn change_objects(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, change: &crate::ObjectChange,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.change_objects(document, change)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_mail_merge_field(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, name: &str,
     ) -> Result<EditReceipt, DocumentError> {

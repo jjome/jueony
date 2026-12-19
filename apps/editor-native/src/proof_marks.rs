@@ -13,7 +13,16 @@ pub(crate) enum ProofShape {
     Text([f32; 4], String),
 }
 
-/// The strokes of 교정 부호 `kind` (0 뺌표 … 13 줄 비움표) over text in `[left, top, right, bottom]`;
+/// The label of a mark whose label is lengths in page DIPs (the two-part marks and 자리 옮김표),
+/// with them `scale` times as long; other labels stay.
+pub(crate) fn scaled_label(kind: u8, label: &str, scale: f32) -> String {
+    if !matches!(kind, 15..=19) {
+        return label.to_owned();
+    }
+    label.split(',').map(|part| format!("{}", part.parse::<f32>().unwrap_or(0.0) * scale)).collect::<Vec<_>>().join(",")
+}
+
+/// The strokes of 교정 부호 `kind` (0 뺌표 … 13 줄 비움표, 14 메모 고침표 … 20 자료 연결) over text in `[left, top, right, bottom]`;
 /// `unit` is one screen pixel in these coordinates, so the small parts keep their size.
 pub(crate) fn proof_shapes(kind: u8, [left, top, right, bottom]: [f32; 4], label: &str, unit: f32) -> Vec<ProofShape> {
     use ProofShape::{Line, Ring, Rounded, Text};
@@ -79,6 +88,68 @@ pub(crate) fn proof_shapes(kind: u8, [left, top, right, bottom]: [f32; 4], label
         7 => vec![Ring([left + u(3.0), bottom + u(2.0)], u(3.0))],
         // 줄표: a straight line under the text.
         8 => vec![line((left, bottom + u(1.0)), (right, bottom + u(1.0)))],
+        // 메모 고침표: a box round the text with the wording hung from a line at its right.
+        14 => vec![
+            Rounded([left, top, right, bottom]),
+            line((right, top), (right + u(6.0), top - u(6.0))),
+            Text([right + u(6.0), top - u(15.0), right + u(206.0), top], label.to_owned()),
+        ],
+        // 줄 이음표: from the end of the first line back to the start of the last.
+        15 => {
+            let height = label.parse::<f32>().unwrap_or(bottom - top).min(bottom - top);
+            let (first, last) = (top + height / 2.0, bottom - height / 2.0);
+            let turn = (first + last) / 2.0;
+            vec![
+                line((right - u(4.0), first), (right + u(3.0), first)),
+                line((right + u(3.0), first), (right + u(3.0), turn)),
+                line((right + u(3.0), turn), (left - u(3.0), turn)),
+                line((left - u(3.0), turn), (left - u(3.0), last)),
+                line((left - u(3.0), last), (left + u(4.0), last)),
+            ]
+        }
+        // 자리 바꿈표: an S round the two parts, over the first and under the second.
+        16 => {
+            let split = left + label.parse::<f32>().unwrap_or((right - left) / 2.0);
+            vec![
+                line((left, bottom), (left, top)),
+                line((left, top), (split, top)),
+                line((split, top), (split, bottom)),
+                line((split, bottom), (right, bottom)),
+                line((right, bottom), (right, top)),
+            ]
+        }
+        // 줄 서로 바꿈표: the same on its side, left of the first line and right of the second.
+        17 => {
+            let split = top + label.parse::<f32>().unwrap_or((bottom - top) / 2.0);
+            let split = split.min((top + bottom) / 2.0).max(top);
+            vec![
+                line((right, top), (left, top)),
+                line((left, top), (left, split)),
+                line((left, split), (right, split)),
+                line((right, split), (right, bottom)),
+                line((right, bottom), (left, bottom)),
+            ]
+        }
+        // 자리 옮김표: a bracket at the side the text goes to, and an arrow as long as the move.
+        18 | 19 => {
+            let mut numbers = label.split(',').map(|part| part.parse::<f32>().unwrap_or(0.0));
+            let (from, distance) = (numbers.next().unwrap_or(0.0), numbers.next().unwrap_or(0.0));
+            let (start, end) = if kind == 18 { (left + from, left + from + distance) } else { (left + from, left + from - distance) };
+            let head = if kind == 18 { -u(4.0) } else { u(4.0) };
+            vec![
+                line((start, top), (start, bottom)),
+                line((start, middle), (end, middle)),
+                line((end, middle), (end + head, middle - u(3.0))),
+                line((end, middle), (end + head, middle + u(3.0))),
+                line((end, top), (end, bottom)),
+            ]
+        }
+        // 자료 연결: a double line under the text and where it leads.
+        20 => vec![
+            line((left, bottom), (right, bottom)),
+            line((left, bottom + u(2.0)), (right, bottom + u(2.0))),
+            Text([left, top - u(15.0), right + u(200.0), top], label.to_owned()),
+        ],
         // Caret marks, drawn at the caret point.
         _ => {
             let x = (left + right) / 2.0;
@@ -114,7 +185,7 @@ mod tests {
     #[test]
     fn every_mark_has_strokes_and_scales_its_small_parts() {
         let bounds = [10.0, 20.0, 50.0, 30.0];
-        for kind in 0..=13 {
+        for kind in 0..=20 {
             assert!(!proof_shapes(kind, bounds, "고침", 1.0).is_empty(), "kind {kind}");
         }
         assert_eq!(proof_shapes(7, bounds, "", 1.0), vec![ProofShape::Ring([13.0, 32.0], 3.0)]);

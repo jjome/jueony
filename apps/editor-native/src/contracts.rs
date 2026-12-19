@@ -426,6 +426,78 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// 변경 내용 추적: whether edits are recorded and how changes are shown.
+    fn track_status(&self, _document: &Self::Document) -> crate::tracked_changes::TrackStatus {
+        Default::default()
+    }
+
+    /// Carries tracked changes over the edit made since `checkpoint` and records it while tracking
+    /// is on. On an error the document is as it was at the checkpoint.
+    fn record_tracked_edit(&self, _document: &mut Self::Document, _checkpoint: &Self::Checkpoint) -> Result<(), DocumentError> {
+        Ok(())
+    }
+
+    fn set_tracking(&self, _document: &mut Self::Document, _on: bool) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_track_view(&self, _document: &mut Self::Document, _view: crate::tracked_changes::TrackView) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_track_password(&self, _document: &mut Self::Document, _password: Option<&str>) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn track_password_matches(&self, _document: &Self::Document, _password: &str) -> bool {
+        false
+    }
+
+    fn resolve_tracked(&self, _document: &mut Self::Document, _choice: &crate::tracked_changes::TrackChoice, _apply: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn tracked_changes(&self, _document: &Self::Document) -> Vec<crate::tracked_changes::TrackedChange> {
+        Vec::new()
+    }
+
+    /// The byte past the shown deletion right behind (`back`) or in front of a caret.
+    fn past_tracked_deletion(&self, _document: &Self::Document, _at: DocumentSourceLocation, _byte: usize, _back: bool) -> Option<usize> {
+        None
+    }
+
+    /// 문서 비교: every difference from `old` to `new`.
+    fn document_differences(&self, _old: &Self::Document, _new: &Self::Document) -> Vec<crate::tracked_changes::DocumentDifference> {
+        Vec::new()
+    }
+
+    /// The lines the characters `start..end` of the paragraph at `place` cover.
+    fn place_boxes(&self, _document: &Self::Document, _place: &[usize], _start: usize, _end: usize) -> Vec<crate::tracked_changes::LineBox> {
+        Vec::new()
+    }
+
+    /// 문서 이력: the versions kept inside the document, oldest first.
+    fn kept_versions(&self, _document: &Self::Document) -> Vec<crate::tracked_changes::KeptVersion> {
+        Vec::new()
+    }
+
+    fn keep_version(&self, _document: &mut Self::Document, _version: &crate::tracked_changes::KeptVersion, _format: DocumentFormat) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn remove_version(&self, _document: &mut Self::Document, _number: u32) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_version_auto_save(&self, _document: &mut Self::Document, _on: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A kept version as an HWP or HWPX file.
+    fn version_bytes(&self, _document: &Self::Document, _number: u32) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn form_marks(&self, _document: &Self::Document, _page: u32) -> Vec<([f32; 4], u8, String, bool)> {
         Vec::new()
     }

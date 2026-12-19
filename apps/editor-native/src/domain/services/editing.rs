@@ -45,6 +45,9 @@ mod security_edits;
 // 문단 번호, 글머리표 and 개요 over a block as one edit.
 #[path = "paragraph_list_edits.rs"]
 mod paragraph_list_edits;
+// 변경 내용 추적 and the versions kept in the document.
+#[path = "tracking_edits.rs"]
+mod tracking_edits;
 
 const MAX_BODY_MATCHES: usize = 4096;
 
@@ -979,6 +982,7 @@ impl<E: DocumentEngine> Editing<E> {
             DocumentSourceLocation::Body(request.range.paragraph), request.range.bytes.clone(), request.replacement.len(),
         );
         let previous = self.engine.replace_with_checkpoint(&mut document.document, request.range, request.replacement)?;
+        self.engine.record_tracked_edit(&mut document.document, &previous)?;
         document.history.record_edit(previous);
         document.version = next;
         document.describe_edit(before, vec![change]);
@@ -1044,6 +1048,7 @@ impl<E: DocumentEngine> Editing<E> {
                 return Err(error);
             }
         }
+        self.engine.record_tracked_edit(&mut document.document, &previous)?;
         let projection = match project(&document.document) {
             Ok(value) => value,
             Err(error) => {
@@ -4366,6 +4371,7 @@ impl<E: DocumentEngine> Editing<E> {
         let previous = self.engine.checkpoint(&mut document.document)?;
         let edit = crate::model::TableSpanEdit::Split { cell: (cell.row, cell.column) };
         let result = self.engine.edit_table_span(&mut document.document, cell.table, edit)
+            .and_then(|()| self.engine.record_tracked_edit(&mut document.document, &previous))
             .and_then(|()| self.engine.layout(&document.document, page..end))
             .and_then(|layout| validate(layout, page));
         match result {
@@ -4631,6 +4637,7 @@ impl<E: DocumentEngine> Editing<E> {
         let previous = self.engine.checkpoint(&mut document.document)?;
         let (result, changed) = change(&self.engine, &mut document.document)?;
         if changed {
+            self.engine.record_tracked_edit(&mut document.document, &previous)?;
             document.history.record_edit(previous);
             document.version = next;
         }
@@ -4815,6 +4822,7 @@ impl<E: DocumentEngine> Editing<E> {
         if !changed {
             return Ok((version, None));
         }
+        self.engine.record_tracked_edit(&mut document.document, &previous)?;
         let projection = match project(&document.document) {
             Ok(projection) => projection,
             Err(error) => {
@@ -5098,6 +5106,7 @@ impl<E: DocumentEngine> Editing<E> {
         if !changed {
             return Ok(Ok(version));
         }
+        self.engine.record_tracked_edit(&mut document.document, &previous)?;
         if let Err(error) = publish() {
             self.engine.restore(&mut document.document, &previous)?;
             return Ok(Err(error));

@@ -1,35 +1,62 @@
-//! 변경 내용 추적: body paragraph text saved when tracking starts, the marks for text changed
-//! since, and putting changed paragraphs back (적용 안 함).
+//! 변경 내용 추적 on the shown page: where tracked changes are, moving between them, applying or
+//! refusing them, and changing the view.
 
 use super::*;
+use std::rc::Rc;
 
-/// What changed in one paragraph since the baseline: inserted text and where text was removed.
+use jueony_editor_native::tracked_changes::{TrackChoice, TrackStatus, TrackedChange, TrackedKind};
+
+/// A stretch of text on the shown page: left, top, right, height in page DIPs, and whose it is
+/// (the author's place among the document's).
+pub(crate) type ChangeLine = ([f32; 4], usize);
+
+/// One 변경 안내문 beside the page.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct ChangeMarks {
-    /// Underline segments for inserted text: (left x, right x, line top y, line height) in page DIPs.
-    pub(crate) inserted: Vec<[f32; 4]>,
-    /// Points where text was deleted: (x, line top y, line height).
-    pub(crate) deleted: Vec<[f32; 3]>,
+pub(crate) struct ChangeNote {
+    /// Where its line starts: x, line top and line height in page DIPs.
+    pub(crate) anchor: [f32; 3],
+    pub(crate) title: String,
+    pub(crate) text: String,
+    pub(crate) author: usize,
 }
 
-/// Byte ranges that differ: the changed part of `before` and of `after`, at char boundaries.
-pub(crate) fn changed_ranges(before: &str, after: &str) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
-    if before == after {
-        return None;
+/// What is drawn for the tracked changes of the shown page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ChangeMarks {
+    pub(crate) inserted: Vec<ChangeLine>,
+    /// Struck-out text; a box without width is a place where text went.
+    pub(crate) deleted: Vec<ChangeLine>,
+    pub(crate) formats: Vec<ChangeLine>,
+    /// Changed lines, top and bottom in page DIPs, for the bar beside them.
+    pub(crate) bars: Vec<[f32; 2]>,
+    pub(crate) notes: Vec<ChangeNote>,
+}
+
+/// Which kinds of change the chosen view points out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShownChanges {
+    /// 삽입 및 삭제.
+    pub(crate) text: bool,
+    /// 서식.
+    pub(crate) formats: bool,
+    /// 안내문에 표시.
+    pub(crate) notes: bool,
+}
+
+thread_local! {
+    /// The changes of the revision last asked for.
+    static CHANGES: std::cell::RefCell<Option<(DocumentVersion, Rc<Vec<TrackedChange>>)>> = const { std::cell::RefCell::new(None) };
+    /// The change last stepped to.
+    static CURRENT: std::cell::Cell<Option<(DocumentVersion, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+fn kind_name(kind: TrackedKind) -> &'static str {
+    match kind {
+        TrackedKind::Inserted => "삽입",
+        TrackedKind::Deleted => "삭제",
+        TrackedKind::CharacterShape => "글자 모양",
+        TrackedKind::ParagraphShape => "문단 모양",
     }
-    let prefix = before.char_indices().zip(after.chars())
-        .find(|((_, old), new)| old != new)
-        .map_or(before.len().min(after.len()), |((byte, _), _)| byte);
-    // Shrink the common prefix to a char boundary of `after` as well.
-    let prefix = (0..=prefix).rev().find(|&byte| after.is_char_boundary(byte) && before.is_char_boundary(byte)).unwrap_or(0);
-    let mut suffix = 0;
-    for (old, new) in before[prefix..].chars().rev().zip(after[prefix..].chars().rev()) {
-        if old != new {
-            break;
-        }
-        suffix += old.len_utf8();
-    }
-    Some((prefix..before.len() - suffix, prefix..after.len() - suffix))
 }
 
 impl Preview {
@@ -52,129 +79,237 @@ impl Preview {
         texts
     }
 
-    /// Marks for the shown page: inserted text underlined line by line, deletions as points.
-    pub(crate) fn change_marks(&self, baseline: &[(Paragraph, String)]) -> ChangeMarks {
+    pub(crate) fn track_status(&self) -> TrackStatus {
+        self.editor.track_status(self.version).unwrap_or_default()
+    }
+
+    pub(crate) fn tracked_changes(&self) -> Rc<Vec<TrackedChange>> {
+        let version = self.version;
+        if let Some(known) = CHANGES.with_borrow(|known| known.as_ref().filter(|(at, _)| *at == version).map(|(_, changes)| changes.clone())) {
+            return known;
+        }
+        let changes = Rc::new(self.editor.tracked_changes(version).unwrap_or_default());
+        CHANGES.set(Some((version, changes.clone())));
+        changes
+    }
+
+    /// What to draw for the shown page.
+    pub(crate) fn change_marks(&self, shown: ShownChanges) -> ChangeMarks {
         let mut marks = ChangeMarks::default();
-        let Some(shown) = self.page().map(|page| page.index) else { return marks };
-        for (paragraph, text) in self.body_paragraph_texts() {
-            let before = baseline.iter().find(|(old, _)| *old == paragraph).map_or("", |(_, text)| text.as_str());
-            let Some((removed, inserted)) = changed_ranges(before, &text) else { continue };
-            let rect_at = |byte: usize| self.editor.caret_rect(self.version, TextPosition { paragraph, byte }).ok();
-            if !removed.is_empty() {
-                if let Some(rect) = rect_at(inserted.start).filter(|rect| rect.page_index == shown) {
-                    marks.deleted.push([rect.x as f32, rect.y as f32, rect.height as f32]);
-                }
-            }
-            if inserted.is_empty() {
+        let status = self.track_status();
+        let Some(page) = self.page().map(|page| page.index) else { return marks };
+        if !status.tracked || status.view.plain {
+            return marks;
+        }
+        let changes = self.tracked_changes();
+        let mut authors: Vec<&str> = Vec::new();
+        for change in changes.iter() {
+            let author = authors.iter().position(|name| *name == change.author).unwrap_or_else(|| {
+                authors.push(&change.author);
+                authors.len() - 1
+            });
+            let format = matches!(change.kind, TrackedKind::CharacterShape | TrackedKind::ParagraphShape);
+            if if format { !shown.formats } else { !shown.text } {
                 continue;
             }
-            // Walk the inserted characters and start a new segment whenever the line changes.
-            let mut segment: Option<[f32; 4]> = None;
-            let boundaries = text[inserted.clone()].char_indices().map(|(offset, _)| inserted.start + offset)
-                .chain(std::iter::once(inserted.end)).take(600);
-            for byte in boundaries {
-                let Some(rect) = rect_at(byte).filter(|rect| rect.page_index == shown) else { continue };
-                let (x, y, height) = (rect.x as f32, rect.y as f32, rect.height as f32);
-                match segment.as_mut() {
-                    Some(current) if (current[2] - y).abs() < 0.5 => current[1] = x,
-                    _ => {
-                        if let Some(done) = segment.take() {
-                            marks.inserted.push(done);
-                        }
-                        segment = Some([x, x, y, height]);
-                    }
+            let lines: Vec<[f32; 4]> = change.boxes.iter().filter(|(at, _)| *at == page).map(|(_, line)| *line).collect();
+            for &[_, top, _, height] in &lines {
+                let bar = [top, top + height];
+                if marks.bars.last() != Some(&bar) {
+                    marks.bars.push(bar);
                 }
             }
-            marks.inserted.extend(segment.filter(|segment| segment[1] > segment[0]));
+            if !change.hidden {
+                let target = match change.kind {
+                    TrackedKind::Inserted => &mut marks.inserted,
+                    TrackedKind::Deleted => &mut marks.deleted,
+                    _ => &mut marks.formats,
+                };
+                // A paragraph's own change has no text to mark; its bar and 안내문 show it.
+                if change.kind != TrackedKind::ParagraphShape {
+                    target.extend(lines.iter().map(|line| (*line, author)));
+                }
+            }
+            let first = change.boxes.first().filter(|(at, _)| *at == page);
+            if let (true, true, Some((_, [left, top, right, height]))) = (shown.notes, change.hidden || format, first) {
+                let text = if format { change.note.clone() } else { change.text.trim_end_matches('\n').replace('\n', "↵ ") };
+                let text = if text.is_empty() { "문단 나누기".to_owned() } else { text };
+                let [_, month, day, hour, minute] = change.time;
+                marks.notes.push(ChangeNote {
+                    anchor: [if change.hidden { *left } else { *right }, *top, *height],
+                    title: format!("{} · {} {month}/{day} {hour:02}:{minute:02}", kind_name(change.kind), change.author),
+                    text,
+                    author,
+                });
+            }
         }
         marks
     }
 
-    /// The paragraph holding the caret, for accepting or rejecting one change.
-    pub(crate) fn caret_paragraph(&self) -> Paragraph {
-        self.caret.paragraph
-    }
-
-    /// 적용 안 함 for one paragraph: puts its baseline text back. Ok(false) when unchanged.
-    pub(crate) fn reject_paragraph_change(
-        &mut self, baseline: &[(Paragraph, String)], paragraph: Paragraph,
+    /// Runs a tracking change that makes a new revision; the caret stays where it can. False when
+    /// nothing changed.
+    pub(crate) fn change_tracking(
+        &mut self, change: impl FnOnce(&mut Jueony, DocumentVersion) -> Result<DocumentVersion, DocumentError>,
     ) -> Result<bool, DocumentError> {
-        let then = baseline.iter().find(|(old, _)| *old == paragraph).map(|(_, text)| text.as_str())
-            .ok_or(DocumentError::Unsupported)?;
-        let now = self.editor.paragraph(self.version, paragraph)?.to_owned();
-        if now == then {
+        let version = change(&mut self.editor, self.version)?;
+        if version == self.version {
             return Ok(false);
         }
-        let start = TextPosition { paragraph, byte: 0 };
-        let end = TextPosition { paragraph, byte: now.len() };
-        let receipt = self.editor.paste_body(self.version, start, end, then)?;
+        let mut caret = self.caret;
+        while self.editor.paragraph(version, caret.paragraph).is_err() && caret.paragraph.index > 0 {
+            caret = TextPosition { paragraph: Paragraph { index: caret.paragraph.index - 1, ..caret.paragraph }, byte: usize::MAX };
+        }
+        caret.byte = match self.editor.paragraph(version, caret.paragraph) {
+            Ok(text) => {
+                let byte = caret.byte.min(text.len());
+                (0..=byte).rev().find(|byte| text.is_char_boundary(*byte)).unwrap_or(0)
+            }
+            Err(_) => 0,
+        };
         self.cancel_pending_input();
-        self.apply_edit(Ok(receipt));
+        self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(true)
     }
 
-    /// 이전/다음 변경 내용: selects the changed text of the next changed paragraph after (or
-    /// before) the caret's, wrapping around, and returns its bounds for scrolling.
-    pub(crate) fn select_tracked_change(
-        &mut self, baseline: &[(Paragraph, String)], forward: bool,
-    ) -> Option<[BodyCaretRect; 2]> {
-        let changes: Vec<TextRange> = self.body_paragraph_texts().into_iter().filter_map(|(paragraph, text)| {
-            let before = baseline.iter().find(|(old, _)| *old == paragraph).map_or("", |(_, text)| text.as_str());
-            changed_ranges(before, &text).map(|(_, inserted)| TextRange { paragraph, bytes: inserted })
-        }).collect();
-        let here = (self.caret.paragraph.section, self.caret.paragraph.index);
-        let key = |range: &TextRange| (range.paragraph.section, range.paragraph.index);
-        let target = if forward {
-            changes.iter().find(|range| key(range) > here).or_else(|| changes.first())
-        } else {
-            changes.iter().rev().find(|range| key(range) < here).or_else(|| changes.last())
-        }?.clone();
-        let bounds = self.select_search_range(&target, true).ok()?;
-        self.show_notice(format!("변경 내용 {}개 중 {}번째입니다.", changes.len(),
-            changes.iter().position(|range| *range == target).map_or(1, |index| index + 1)));
+    /// The same for a change that is no edit of the document: a saved document stays saved.
+    pub(crate) fn change_track_view(&mut self, view: jueony_editor_native::tracked_changes::TrackView) {
+        let saved = !self.has_unsaved_changes();
+        if self.change_tracking(|editor, version| editor.set_track_view(version, view)) == Ok(true) && saved {
+            self.saved_version = Some(self.version);
+        }
+    }
+
+    /// The caret's line on its page.
+    fn caret_line(&self) -> Option<(u32, f32, f32, f32)> {
+        if let Some(cell) = self.cell_focus {
+            let rect = self.editor.cell_caret_rect(self.version, cell.caret).ok()?;
+            return Some((rect.page_index, rect.x as f32, rect.y as f32, rect.height as f32));
+        }
+        let rect = self.editor.caret_rect(self.version, self.caret).ok()?;
+        Some((rect.page_index, rect.x as f32, rect.y as f32, rect.height as f32))
+    }
+
+    /// The change stepped to last, or the one the caret touches.
+    pub(crate) fn change_at_caret(&self) -> Option<u32> {
+        if let Some((_, id)) = CURRENT.get().filter(|(version, _)| *version == self.version) {
+            return Some(id);
+        }
+        let (page, x, y, height) = self.caret_line()?;
+        let changes = self.tracked_changes();
+        changes.iter().find(|change| change.boxes.iter().any(|(at, [left, top, right, _])| {
+            *at == page && (*top - y).abs() < height / 2.0 && *left - 1.5 <= x && x <= *right + 1.5
+        })).map(|change| change.id)
+    }
+
+    /// 이전/다음 변경 내용: shows and selects the neighbouring change, going round at the ends.
+    /// `None` without changes; the bounds are there for changes in the body.
+    pub(crate) fn step_tracked_change(&mut self, forward: bool) -> Option<Option<[BodyCaretRect; 2]>> {
+        let changes = self.tracked_changes();
+        // One stop for each change, at its first stretch.
+        let mut stops: Vec<&TrackedChange> = Vec::new();
+        for change in changes.iter() {
+            if !stops.iter().any(|stop| stop.id == change.id) {
+                stops.push(change);
+            }
+        }
+        if stops.is_empty() {
+            return None;
+        }
+        let current = CURRENT.get().filter(|(version, _)| *version == self.version)
+            .and_then(|(_, id)| stops.iter().position(|stop| stop.id == id));
+        let caret = (vec![self.caret.paragraph.section, self.caret.paragraph.index],
+            self.editor.paragraph(self.version, self.caret.paragraph).ok()
+                .and_then(|text| text.get(..self.caret.byte)).map_or(0, |text| text.chars().count()));
+        let index = match (current, forward) {
+            (Some(index), true) => (index + 1) % stops.len(),
+            (Some(index), false) => (index + stops.len() - 1) % stops.len(),
+            (None, true) => stops.iter().position(|stop| (stop.place.clone(), stop.start) >= caret).unwrap_or(0),
+            (None, false) => stops.iter().rposition(|stop| (stop.place.clone(), stop.start) < caret).unwrap_or(stops.len() - 1),
+        };
+        let stop = stops[index];
+        let (id, place, start, end) = (stop.id, stop.place.clone(), stop.start, stop.end);
+        let page = stop.boxes.first().map(|(page, _)| *page);
+        let notice = format!("변경 내용 {}개 중 {}번째입니다. {} · {}", stops.len(), index + 1, kind_name(stop.kind), stop.author);
+        let bounds = match place.as_slice() {
+            [section, paragraph] => {
+                let paragraph = Paragraph { section: *section, index: *paragraph };
+                let range = self.editor.paragraph(self.version, paragraph).ok().map(|text| {
+                    let byte = |at: usize| text.char_indices().nth(at).map_or(text.len(), |(byte, _)| byte);
+                    TextRange { paragraph, bytes: byte(start)..byte(end) }
+                });
+                range.and_then(|range| self.select_search_range(&range, true).ok())
+            }
+            _ => {
+                if let Some(page) = page
+                    && self.page().is_none_or(|shown| shown.index != page)
+                    && let Ok(shown) = document_page(&self.editor, self.version, page)
+                {
+                    self.page = Some(shown);
+                }
+                None
+            }
+        };
+        self.show_notice(notice);
+        CURRENT.set(Some((self.version, id)));
         Some(bounds)
     }
 
-    /// 적용 안 함: puts each changed paragraph's text back as in the baseline. Paragraphs added
-    /// or removed since then cannot be put back this way.
-    pub(crate) fn reject_changes(&mut self, baseline: &[(Paragraph, String)]) -> Result<usize, DocumentError> {
-        let current = self.body_paragraph_texts();
-        if current.len() != baseline.len() || current.iter().zip(baseline).any(|((now, _), (then, _))| now != then) {
-            return Err(DocumentError::Unsupported);
-        }
-        let mut version = self.version;
-        let mut last = None;
-        let mut restored = 0;
-        for ((paragraph, now), (_, then)) in current.iter().zip(baseline) {
-            if now == then {
-                continue;
-            }
-            let start = TextPosition { paragraph: *paragraph, byte: 0 };
-            let end = TextPosition { paragraph: *paragraph, byte: now.len() };
-            let receipt = self.editor.paste_body(version, start, end, then)?;
-            version = receipt.version;
-            last = Some(receipt);
-            restored += 1;
-        }
-        if let Some(receipt) = last {
-            self.cancel_pending_input();
-            self.apply_edit(Ok(receipt));
-        }
-        Ok(restored)
+    /// 적용 or 적용 안 함 for `choice`. False when there was nothing to change.
+    pub(crate) fn resolve_tracked(&mut self, choice: &TrackChoice, apply: bool) -> Result<bool, DocumentError> {
+        CURRENT.set(None);
+        self.change_tracking(|editor, version| editor.resolve_tracked(version, choice, apply))
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::changed_ranges;
+    /// Before Delete or BackSpace: the caret leaves deleted text that is still shown, so the key
+    /// reaches the next text that is not.
+    pub(crate) fn leave_tracked_deletion(&mut self, back: bool) {
+        if !self.track_status().tracked {
+            return;
+        }
+        if let Some(cell) = self.cell_focus {
+            if cell.anchor.is_some_and(|anchor| anchor != cell.caret.byte) {
+                return;
+            }
+            let at = DocumentSourceLocation::Cell(cell.caret.paragraph);
+            if let Some(byte) = self.editor.past_tracked_deletion(self.version, at, cell.caret.byte, back) {
+                self.cell_focus = Some(CellFocus { caret: CellTextPosition { byte, ..cell.caret }, anchor: None });
+            }
+            return;
+        }
+        if self.selection.anchor().is_some_and(|anchor| anchor != self.caret) {
+            return;
+        }
+        let at = DocumentSourceLocation::Body(self.caret.paragraph);
+        if let Some(byte) = self.editor.past_tracked_deletion(self.version, at, self.caret.byte, back) {
+            self.caret.byte = byte;
+            self.selection.clear();
+        }
+    }
 
-    #[test]
-    fn changed_ranges_cover_only_the_edited_middle() {
-        assert_eq!(changed_ranges("같은 글", "같은 글"), None);
-        assert_eq!(changed_ranges("가나다", "가XY다"), Some((3..6, 3..5)));
-        assert_eq!(changed_ranges("abc", "abcd"), Some((3..3, 3..4)));
-        assert_eq!(changed_ranges("abcd", "ad"), Some((1..3, 1..1)));
-        assert_eq!(changed_ranges("", "새 글"), Some((0..0, 0.."새 글".len())));
-        assert_eq!(changed_ranges("한글", "한굴"), Some((3..6, 3..6)));
+    /// The document with every change applied, for 최종본 함께 저장.
+    pub(crate) fn final_copy_bytes(&self) -> Option<Vec<u8>> {
+        let format = self.preferred_format();
+        let bytes = self.editor.encode_document(self.version, format).ok()?;
+        let mut copy = jueony_editor_native::open();
+        let version = copy.open_document(&bytes).ok()?;
+        let version = copy.resolve_tracked(version, &TrackChoice::All, true).ok()?;
+        copy.encode_document(version, format).ok()
+    }
+
+    pub(crate) fn tracking_password_matches(&self, password: &str) -> bool {
+        self.editor.track_password_matches(self.version, password).unwrap_or(false)
+    }
+
+    pub(crate) fn kept_versions(&self) -> Vec<jueony_editor_native::tracked_changes::KeptVersion> {
+        self.editor.kept_versions(self.version).unwrap_or_default()
+    }
+
+    pub(crate) fn kept_version_bytes(&self, number: u32) -> Option<Vec<u8>> {
+        self.editor.version_bytes(self.version, number).ok()
+    }
+
+    /// The document as a file of its own format, for 문서 비교 and 버전 비교.
+    pub(crate) fn document_bytes(&self) -> Option<Vec<u8>> {
+        self.editor.encode_document(self.version, self.preferred_format()).ok()
     }
 }

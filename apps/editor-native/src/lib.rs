@@ -93,6 +93,7 @@ mod text_direction;
 pub use text_direction::{TextDirection, TextDirectionTarget};
 #[path = "domain/text_change.rs"]
 mod text_change;
+pub mod tracked_changes;
 pub use text_change::{StoryPosition, TextChange};
 pub mod clip_model;
 #[cfg(windows)]

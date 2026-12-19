@@ -58,6 +58,9 @@ mod text_format_calls;
 mod engine_queries;
 #[path = "engine_security.rs"]
 mod engine_security;
+// 변경 내용 추적, 문서 비교 and versions kept in the document.
+#[path = "tracking_calls.rs"]
+mod tracking;
 
 pub(crate) struct RhwpWrap;
 
@@ -4466,6 +4469,76 @@ impl DocumentEngine for RhwpWrap {
 
     fn body_proof_marks(&self, document: &Document, paragraph: Paragraph) -> Vec<(std::ops::Range<usize>, u8, String)> {
         document.body_proof_marks(engine_position(TextPosition { paragraph, byte: 0 }).paragraph)
+    }
+
+    fn track_status(&self, document: &Document) -> crate::tracked_changes::TrackStatus {
+        tracking::status(document)
+    }
+
+    fn record_tracked_edit(&self, document: &mut Document, checkpoint: &DocumentCheckpoint) -> Result<(), DocumentError> {
+        tracking::record(document, checkpoint)
+    }
+
+    fn set_tracking(&self, document: &mut Document, on: bool) -> Result<(), DocumentError> {
+        document.set_tracking(on);
+        Ok(())
+    }
+
+    fn set_track_view(&self, document: &mut Document, view: crate::tracked_changes::TrackView) -> Result<(), DocumentError> {
+        tracking::set_view(document, view)
+    }
+
+    fn set_track_password(&self, document: &mut Document, password: Option<&str>) -> Result<(), DocumentError> {
+        document.set_tracking_password(password).map_err(edit_error)
+    }
+
+    fn track_password_matches(&self, document: &Document, password: &str) -> bool {
+        document.tracking_password_matches(password)
+    }
+
+    fn resolve_tracked(&self, document: &mut Document, choice: &crate::tracked_changes::TrackChoice, apply: bool) -> Result<bool, DocumentError> {
+        tracking::resolve(document, choice, apply)
+    }
+
+    fn tracked_changes(&self, document: &Document) -> Vec<crate::tracked_changes::TrackedChange> {
+        tracking::changes(document)
+    }
+
+    fn past_tracked_deletion(&self, document: &Document, at: DocumentSourceLocation, byte: usize, back: bool) -> Option<usize> {
+        match at {
+            DocumentSourceLocation::Body(paragraph) => document.past_tracked_deletion(
+                rhwp_wrap::TextPosition { paragraph: body_paragraph(paragraph), byte }, back),
+            DocumentSourceLocation::Cell(paragraph) => document.past_tracked_cell_deletion(
+                rhwp_wrap::CellTextPosition { paragraph: engine_cell(paragraph), byte }, back),
+        }
+    }
+
+    fn document_differences(&self, old: &Document, new: &Document) -> Vec<crate::tracked_changes::DocumentDifference> {
+        tracking::differences(old, new)
+    }
+
+    fn place_boxes(&self, document: &Document, place: &[usize], start: usize, end: usize) -> Vec<crate::tracked_changes::LineBox> {
+        tracking::line_boxes(document.place_boxes(place, start, end))
+    }
+
+    fn kept_versions(&self, document: &Document) -> Vec<crate::tracked_changes::KeptVersion> {
+        tracking::versions(document)
+    }
+
+    fn keep_version(&self, document: &mut Document, version: &crate::tracked_changes::KeptVersion, format: DocumentFormat) -> Result<(), DocumentError> {
+        tracking::keep_version(document, version, format)
+    }
+
+    fn remove_version(&self, document: &mut Document, number: u32) -> Result<bool, DocumentError> {
+        Ok(document.remove_version(number))
+    }
+
+    fn set_version_auto_save(&self, document: &mut Document, on: bool) -> Result<bool, DocumentError> {
+        Ok(document.set_version_auto_save(on))
+    }
+
+    fn version_bytes(&self, document: &Document, number: u32) -> Result<Vec<u8>, DocumentError> {
+        document.version_bytes(number).ok_or(DocumentError::HistoryUnavailable)
     }
 
     fn form_marks(&self, document: &Document, page: u32) -> Vec<([f32; 4], u8, String, bool)> {

@@ -571,6 +571,28 @@ pub(crate) enum MenuCommand {
     RejectChangeAtCaret = 2417,
     PreviousTrackedChange = 2418,
     NextTrackedChange = 2419,
+    /// 변경 내용 보기: 삽입 및 삭제, 서식, 안내문에 표시 and 메모, each on its own.
+    TrackShowText = 11200,
+    TrackShowFormats = 11201,
+    TrackShowNotes = 11202,
+    TrackShowMemos = 11222,
+    /// 사용자 이름 변경 and 변경 내용 보호.
+    TrackUserName = 11203,
+    TrackProtection = 11204,
+    /// 적용하고 다음/이전으로 이동, 적용 안 하고 다음/이전으로 이동.
+    AcceptChangeNext = 11205,
+    AcceptChangePrevious = 11206,
+    RejectChangeNext = 11207,
+    RejectChangePrevious = 11208,
+    /// 표시된 변경 내용 모두 적용 and 적용 안 함.
+    AcceptShownChanges = 11209,
+    RejectShownChanges = 11210,
+    /// Posted by the window to itself when a document is not in the chosen view.
+    TrackSyncView = 11219,
+    /// 문서 이력 관리: the versions kept inside the document.
+    DocumentVersions = 11220,
+    /// 문서 비교: two documents side by side.
+    CompareDocuments = 11221,
     /// Hangul's 양식 개체 menu: 명령 단추, 선택 상자, 콤보 상자, 라디오 단추, 입력 상자.
     InsertFormPushButton = 2420,
     InsertFormCheckBox = 2421,
@@ -691,6 +713,16 @@ pub(crate) enum MenuCommand {
     ProofMarkSymbol = 2476,
     ProofMarkLineBreak = 2477,
     ProofMarkLineSpace = 2478,
+    /// The marks with two parts, 자리 옮김표, 줄 이음표, 메모 고침표 and 자료 연결 (engine kinds 14 to 20).
+    ProofMarkMemo = 11211,
+    ProofMarkLineLink = 11212,
+    ProofMarkTransfer = 11213,
+    ProofMarkLineTransfer = 11214,
+    ProofMarkRightMove = 11215,
+    ProofMarkLeftMove = 11216,
+    ProofMarkDataLink = 11217,
+    /// 보기 > 교정 부호.
+    ToggleProofMarks = 11218,
     /// Hangul's 편집 화면 나누기 menu.
     SplitNone = 2479,
     SplitHorizontal = 2480,
@@ -1467,8 +1499,22 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ShowOriginalText, w!("원본")),
         (MenuCommand::ShowFinalWithChanges, w!("최종본 및 변경 내용")),
         (MenuCommand::ShowFinalText, w!("최종본")),
-        (MenuCommand::AcceptChangeAtCaret, w!("현재 문단 변경 내용 적용")),
-        (MenuCommand::RejectChangeAtCaret, w!("현재 문단 변경 내용 적용 안 함")),
+        (MenuCommand::TrackShowText, w!("삽입 및 삭제(&I)")),
+        (MenuCommand::TrackShowFormats, w!("서식(&F)")),
+        (MenuCommand::TrackShowNotes, w!("안내문에 표시(&N)")),
+        (MenuCommand::TrackShowMemos, w!("메모(&M)")),
+        (MenuCommand::TrackUserName, w!("사용자 이름 변경(&U)...")),
+        (MenuCommand::TrackProtection, w!("변경 내용 보호(&P)...")),
+        (MenuCommand::AcceptChangeNext, w!("적용하고 다음으로 이동")),
+        (MenuCommand::AcceptChangePrevious, w!("적용하고 이전으로 이동")),
+        (MenuCommand::RejectChangeNext, w!("적용 안 하고 다음으로 이동")),
+        (MenuCommand::RejectChangePrevious, w!("적용 안 하고 이전으로 이동")),
+        (MenuCommand::AcceptShownChanges, w!("표시된 변경 내용 모두 적용")),
+        (MenuCommand::RejectShownChanges, w!("표시된 변경 내용 모두 적용 안 함")),
+        (MenuCommand::DocumentVersions, w!("문서 이력 관리(&V)...")),
+        (MenuCommand::CompareDocuments, w!("문서 비교(&D)...")),
+        (MenuCommand::AcceptChangeAtCaret, w!("변경 내용 적용")),
+        (MenuCommand::RejectChangeAtCaret, w!("변경 내용 적용 안 함")),
         (MenuCommand::PreviousTrackedChange, w!("이전 변경 내용")),
         (MenuCommand::NextTrackedChange, w!("다음 변경 내용")),
         (MenuCommand::InsertFormPushButton, w!("명령 단추")),
@@ -1601,6 +1647,14 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ProofMarkSymbol, w!("부호 넣음표...")),
         (MenuCommand::ProofMarkLineBreak, w!("줄 바꿈표")),
         (MenuCommand::ProofMarkLineSpace, w!("줄 비움표")),
+        (MenuCommand::ProofMarkMemo, w!("메모 고침표...")),
+        (MenuCommand::ProofMarkLineLink, w!("줄 이음표")),
+        (MenuCommand::ProofMarkTransfer, w!("자리 바꿈표")),
+        (MenuCommand::ProofMarkLineTransfer, w!("줄 서로 바꿈표")),
+        (MenuCommand::ProofMarkRightMove, w!("오른 자리 옮김표...")),
+        (MenuCommand::ProofMarkLeftMove, w!("왼 자리 옮김표...")),
+        (MenuCommand::ProofMarkDataLink, w!("자료 연결...")),
+        (MenuCommand::ToggleProofMarks, w!("교정 부호 보기")),
         (MenuCommand::SplitNone, w!("나누지 않음(&N)")),
         (MenuCommand::SplitHorizontal, w!("가로로 나누기(&H)")),
         (MenuCommand::SplitVertical, w!("세로로 나누기(&V)")),
@@ -1873,6 +1927,10 @@ impl MenuCommand {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;
         }
+        // Only the window itself sends this one; no menu lists it.
+        if wparam.0 == MenuCommand::TrackSyncView as usize {
+            return Some(MenuCommand::TrackSyncView);
+        }
         MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items()).chain(crate::object_commands::ITEMS).find_map(|(command, _)| {
             (*command as usize == wparam.0).then_some(*command)
         })
@@ -1957,7 +2015,10 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::PrivacyReplaceNow.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
     for command in [MenuCommand::ProofMarkClipping, MenuCommand::ProofMarkChange, MenuCommand::ProofMarkErase,
         MenuCommand::ProofMarkAttach, MenuCommand::ProofMarkLineAttach, MenuCommand::ProofMarkSawtooth,
-        MenuCommand::ProofMarkThinking, MenuCommand::ProofMarkPraise, MenuCommand::ProofMarkLine] {
+        MenuCommand::ProofMarkThinking, MenuCommand::ProofMarkPraise, MenuCommand::ProofMarkLine,
+        MenuCommand::ProofMarkMemo, MenuCommand::ProofMarkLineLink, MenuCommand::ProofMarkTransfer,
+        MenuCommand::ProofMarkLineTransfer, MenuCommand::ProofMarkRightMove, MenuCommand::ProofMarkLeftMove,
+        MenuCommand::ProofMarkDataLink] {
         command.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
     }
     for command in [MenuCommand::RefreshContents, MenuCommand::MarkContentsTitle, MenuCommand::HideContents] {

@@ -41,6 +41,9 @@ mod recipe_extension;
 mod cell_looks;
 #[path = "jueony_section_tools.rs"]
 mod section_tools;
+// 변경 내용 추적, 문서 비교 and the versions kept in a document.
+#[path = "jueony_tracking.rs"]
+mod tracking;
 #[path = "jueony_form_fill.rs"]
 mod form_fill;
 #[path = "jueony_story_screens.rs"]

@@ -40,6 +40,8 @@ impl WindowState {
             return false;
         }
         let first_save = self.preview.borrow().file_path().is_none();
+        // 저장할 때 자동 저장 of 문서 이력 관리.
+        self.keep_version_on_save();
         // Hangul 2024 fills an empty 문서 요약 날짜 with the moment it saves and an empty 제목 with the first body text (12-17).
         // The summary of a protected file can be read without its password, so no body text goes there.
         let protected = self.preview.borrow().protection().open_password;
@@ -154,11 +156,11 @@ impl WindowState {
                     self.set_notice(hwnd, "임시 폴더에 저장했습니다. 임시 폴더의 파일은 정리될 때 지워질 수 있으니 다른 폴더에도 저장해 두세요.");
                 }
                 if self.tracking_changes() && crate::phrases::preference(crate::phrases::FINAL_COPY) {
-                    // 변경 내용 저장 시 최종본 함께 저장: the changes are already in the saved text, so
-                    // the 최종본 is that file under its own name.
+                    // 변경 내용 저장 시 최종본 함께 저장: the document with every change applied, under
+                    // its own name beside the one that keeps the changes.
                     let saved = self.preview.borrow().file_path().map(Path::to_path_buf);
                     let copied = saved.as_deref().and_then(final_copy_path).is_some_and(|target| {
-                        saved.as_deref().is_some_and(|saved| std::fs::copy(saved, &target).is_ok())
+                        self.preview.borrow().final_copy_bytes().is_some_and(|bytes| std::fs::write(&target, bytes).is_ok())
                     });
                     if !copied {
                         self.set_notice(hwnd, "최종본을 함께 저장하지 못했습니다.");

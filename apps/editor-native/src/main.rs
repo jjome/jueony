@@ -70,6 +70,8 @@ mod mail_merge_records;
 mod ole_insert;
 mod keyboard_macro;
 mod key_macro_dialog;
+mod macro_code_dialog;
+mod macro_script;
 mod document_info;
 mod document_info_dialog;
 mod ole_property_dialog;

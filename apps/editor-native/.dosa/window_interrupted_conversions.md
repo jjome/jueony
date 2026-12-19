@@ -1,6 +1,6 @@
 # 중단된 암호 전환 기록 정리
 
-이 문서는 `apps/editor-native/src/window_interrupted_conversions.rs`와 대응한다. 파일 메뉴의 "중단된 암호 전환 기록 정리…"(`MenuCommand::ResolveInterruptedConversions = 1855`)가 원본을 확인할 수 없어 멈춘 암호 전환 기록을 보여 주고, 기록마다 버리거나 그대로 두게 한다. [자동 복구 저장소 범위 고정](adapters/recovery_scope.md) · [원본에 암호 걸기 창 명령](window_protected_original.md)
+이 문서는 `apps/editor-native/src/window_interrupted_conversions.rs`와 대응한다. 파일 메뉴의 "중단된 암호 전환 기록 정리…"(`MenuCommand::ResolveInterruptedConversions = 1855`)가 원본을 확인할 수 없어 멈춘 암호 전환 기록을 보여 주고, 기록마다 버리거나 그대로 두게 한다. [자동 복구 저장소 범위 고정](adapters/recovery_scope.md) · [문서 보안 창 명령](window_security.md)
 
 ## 자기 계약과 사용 계약
 

@@ -39,7 +39,7 @@ impl WindowState {
                 return true;
             }
         }
-        if !keyboard_macro::is_modifier(vk) {
+        if !keyboard_macro::is_modifier(vk) && !self.key_macro_paused.get() {
             if let Ok(mut recording) = self.key_macro.try_borrow_mut() {
                 if let Some((_, slot)) = recording.as_mut() {
                     let key = MacroKey {
@@ -61,6 +61,9 @@ impl WindowState {
     /// 스크립트 매크로 정의 (Alt+Shift+H): pick a slot, then the keys pressed are recorded until
     /// Alt+Shift+X.
     pub(super) fn define_key_macro(&self, hwnd: HWND) {
+        if self.macro_run.borrow().is_some() {
+            return self.set_notice(hwnd, "매크로를 실행하는 중입니다. 멈추려면 Alt+Shift+X를 누르세요.");
+        }
         if self.key_macro.borrow().is_some() {
             return self.set_notice(hwnd, "매크로를 정의하는 중입니다. 끝내려면 Alt+Shift+X를 누르세요.");
         }
@@ -72,14 +75,20 @@ impl WindowState {
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some(MacroChoice::Define { slot, name, description }) = chosen else { return };
-        *self.key_macro.borrow_mut() = Some((slot, MacroSlot { name, description, keys: Vec::new() }));
+        *self.key_macro.borrow_mut() = Some((slot, MacroSlot { name, description, keys: Vec::new(), script: None }));
+        self.key_macro_paused.set(false);
         self.set_notice(hwnd, &format!("매크로 정의를 시작했습니다({}). 끝낼 때는 Alt+Shift+X를 누르세요.", keyboard_macro::slot_shortcut(slot)));
     }
 
-    /// 스크립트 매크로 중지 (Alt+Shift+X): ends a definition and keeps it in its slot.
+    /// 스크립트 매크로 중지 (Alt+Shift+X): ends the running macro, or a definition, which is kept in
+    /// its slot.
     pub(super) fn stop_key_macro(&self, hwnd: HWND) {
+        if self.stop_running_macro(hwnd) {
+            return;
+        }
+        self.key_macro_paused.set(false);
         let Some((index, slot)) = self.key_macro.borrow_mut().take() else {
-            return self.set_notice(hwnd, "정의 중인 매크로가 없습니다.");
+            return self.set_notice(hwnd, "정의하거나 실행하는 매크로가 없습니다.");
         };
         let mut slots = keyboard_macro::load();
         let shortcut = keyboard_macro::slot_shortcut(index);
@@ -102,6 +111,11 @@ impl WindowState {
         let _ = unsafe { SetFocus(Some(hwnd)) };
         match chosen {
             Some(MacroChoice::Run { slot, times }) => self.play_key_macro(hwnd, slot, times),
+            Some(MacroChoice::EditCode { slot }) => {
+                // 코드 편집 comes back to the list, as it is opened from there.
+                self.edit_macro_code(hwnd, slot);
+                self.run_key_macro(hwnd);
+            }
             Some(MacroChoice::Delete { slot }) => {
                 let mut slots = keyboard_macro::load();
                 slots[slot] = MacroSlot::default();
@@ -113,19 +127,4 @@ impl WindowState {
         }
     }
 
-    /// Plays slot `slot` back `times` times through Windows' input queue.
-    pub(super) fn play_key_macro(&self, hwnd: HWND, slot: usize, times: u32) {
-        if self.key_macro.borrow().is_some() {
-            return self.set_notice(hwnd, "매크로를 정의하는 동안에는 다른 매크로를 실행할 수 없습니다.");
-        }
-        let slots = keyboard_macro::load();
-        let Some(chosen) = slots.get(slot).filter(|chosen| !chosen.is_empty()) else {
-            return self.set_notice(hwnd, &format!("{}에 정의된 매크로가 없습니다.", keyboard_macro::slot_shortcut(slot)));
-        };
-        let held = [pressed(VK_CONTROL.0), pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0), pressed(VK_SHIFT.0)];
-        let events = keyboard_macro::playback(&chosen.keys, times, held);
-        if keyboard_macro::send(&events) != events.len() {
-            self.set_notice(hwnd, "매크로를 끝까지 실행하지 못했습니다.");
-        }
-    }
 }

@@ -718,6 +718,9 @@ struct WindowState {
     group_text_highlight: RefCell<Option<GroupTextHighlight>>,
     /// 매크로 정의 in progress: the slot being recorded and what it has so far.
     key_macro: RefCell<Option<(usize, crate::keyboard_macro::MacroSlot)>>,
+    /// 일시 중지 of the macro being defined, and the macro being run.
+    key_macro_paused: Cell<bool>,
+    macro_run: RefCell<Option<window_macro_run::MacroRun>>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
     rectangle_caret_acp: Cell<u32>,
     rectangle_caret_undo: Cell<Option<(crate::render::SelectedTextBoxFrame, DocumentVersion, u32)>>,
@@ -855,6 +858,8 @@ mod window_key_input;
 
 #[path = "window_key_macro.rs"]
 mod window_key_macro;
+#[path = "window_macro_run.rs"]
+mod window_macro_run;
 #[path = "window_security.rs"]
 mod window_security;
 #[path = "window_privacy_protection.rs"]
@@ -1021,6 +1026,8 @@ impl Window {
             group_paint_frame: Cell::new(None),
             group_text_highlight: RefCell::new(None),
             key_macro: RefCell::new(None),
+            key_macro_paused: Cell::new(false),
+            macro_run: RefCell::new(None),
             rectangle_caret: Cell::new(None),
             rectangle_caret_acp: Cell::new(0),
             rectangle_caret_undo: Cell::new(None),
@@ -1364,6 +1371,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
+        WM_TIMER if wparam.0 == window_macro_run::MACRO_TIMER => state.macro_tick(hwnd),
         WM_TIMER if wparam.0 == BODY_DRAG_EDGE_TIMER => state.scroll_body_drag_edge(hwnd),
         WM_TIMER if wparam.0 == window_page_number_position::PAGE_NUMBER_PREFIX_TIMER => state.expire_page_number_prefix(hwnd),
         WM_TIMER if wparam.0 == window_history_summary::SUMMARY_TIMER => state.check_history_summary(hwnd, true),

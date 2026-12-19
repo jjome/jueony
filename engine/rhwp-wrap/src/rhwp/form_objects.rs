@@ -108,11 +108,11 @@ impl EngineDocument {
 pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragraph) -> bool {
     use ::rhwp::model::control::FieldType;
     paragraph.controls.iter().any(|control| {
-        matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink
+        matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink
             || super::hyperlinks::is_proof_mark(&field.command))
     })
         && paragraph.controls.iter().all(|control| {
-            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_))
         })
 }
 

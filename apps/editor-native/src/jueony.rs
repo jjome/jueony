@@ -37,6 +37,8 @@ pub mod workspace_history_restore;
 mod recipe_extension;
 #[path = "jueony_form_fill.rs"]
 mod form_fill;
+#[path = "jueony_story_screens.rs"]
+mod story_screens;
 // N012: public API for a named character style's stored link.
 #[path = "jueony_character_style_definition.rs"]
 mod character_style_definition;

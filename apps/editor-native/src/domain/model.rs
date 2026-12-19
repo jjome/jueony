@@ -702,6 +702,8 @@ pub enum CommentParagraph {
     Body(Paragraph),
     Story(StoryParagraph),
     NestedCell(crate::NestedCellAddress),
+    /// No paragraph but a whole 바탕쪽 or 머리말/꼬리말, edited on a screen as a 숨은 설명 is.
+    Whole(crate::EditedStory),
 }
 
 /// A 숨은 설명: the paragraph holding it, its control index there and the byte the caret stands
@@ -714,6 +716,11 @@ pub struct HiddenCommentAddress {
 }
 
 impl HiddenCommentAddress {
+    /// A whole 바탕쪽 or 머리말/꼬리말, edited on a screen of its own as a 숨은 설명 is.
+    pub fn of_story(story: crate::EditedStory) -> Self {
+        Self { paragraph: CommentParagraph::Whole(story), control: 0, byte: 0 }
+    }
+
     /// The 숨은 설명 a body 고치기 target names.
     pub fn of_body(target: &ModifyTarget) -> Self {
         Self { paragraph: CommentParagraph::Body(target.object.anchor), control: target.object.control, byte: target.at.byte }

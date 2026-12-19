@@ -329,6 +329,10 @@ impl WindowState {
             }
             MenuCommand::DeleteHiddenComment => self.delete_hidden_comment_from_screen(hwnd),
             MenuCommand::InsertHiddenComment => self.insert_hidden_comment(hwnd),
+            command @ (MenuCommand::MasterPageEdit | MenuCommand::MasterPageKinds | MenuCommand::MasterKindBoth | MenuCommand::MasterKindOdd | MenuCommand::MasterKindEven | MenuCommand::MasterKindLast | MenuCommand::MasterKindPage
+            | MenuCommand::MasterPreviousSection | MenuCommand::MasterNextSection | MenuCommand::MasterPrevious | MenuCommand::MasterNext | MenuCommand::MasterDelete | MenuCommand::MasterDeleteSection | MenuCommand::MasterDeleteAll
+            | MenuCommand::MasterToFront | MenuCommand::MasterHideFirst | MenuCommand::MasterImport | MenuCommand::MasterLinkPrevious | MenuCommand::MasterOverlap | MenuCommand::MasterNewSection | MenuCommand::MasterShowMargins
+            | MenuCommand::StoryScreenClose | MenuCommand::HeaderFooterPrevious | MenuCommand::HeaderFooterNext | MenuCommand::HeaderFooterDelete | MenuCommand::InsertPageNumberField | MenuCommand::InsertPageCountField) => self.run_story_command(hwnd, command),
             MenuCommand::ConvertCase => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Case),
             MenuCommand::ConvertWidth => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Width),
             MenuCommand::ConvertKana => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Kana),

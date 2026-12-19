@@ -307,6 +307,9 @@ impl WindowState {
     }
 
     pub(super) fn chrome_available(&self, command: MenuCommand) -> bool {
+        if let Some((available, _)) = self.story_command_state(command) {
+            return available;
+        }
         let Ok(preview) = self.preview.try_borrow() else { return true };
         match command {
             MenuCommand::Undo => preview.history_menu_availability().0,
@@ -534,7 +537,7 @@ impl WindowState {
                         available: &available,
                         marks: format_marks,
                         alignment: format_alignment,
-                        hidden_comment: self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.is_some()),
+                        hidden_comment: self.hidden_comment_shown(),
                         landscape: self.preview.try_borrow().ok().and_then(|preview| preview.current_page_setup().ok())
                             .is_some_and(|(_, _, setup)| setup.orientation == jueony_editor_native::PageOrientation::Landscape),
                     })
@@ -1145,8 +1148,15 @@ impl WindowState {
         ];
         const PAGE: &[FileEntry] = &[
             Item("편집 용지(&J)...", M::PageSetup), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
-            Item("쪽 테두리/배경(&B)...", M::PageBorderDialog), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
-            Item("머리말/꼬리말(&H)...", M::HeaderFooterDialog), Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
+            Item("쪽 테두리/배경(&B)...", M::PageBorderDialog), Item("바탕쪽(&F)...", M::MasterPageEdit),
+            Sub("바탕쪽 편집(&Q)", &[M::MasterPageKinds, M::MasterKindBoth, M::MasterKindOdd, M::MasterKindEven, M::MasterKindLast, M::MasterKindPage,
+                M::MasterPreviousSection, M::MasterNextSection, M::MasterPrevious, M::MasterNext, M::MasterDelete, M::MasterDeleteSection, M::MasterDeleteAll,
+                M::MasterToFront, M::MasterHideFirst, M::MasterImport, M::MasterLinkPrevious, M::MasterOverlap, M::MasterNewSection, M::MasterShowMargins,
+                M::StoryScreenClose, M::SectionMasterLine, M::SectionMasterPosition]), Separator,
+            Item("머리말/꼬리말(&H)...", M::HeaderFooterDialog),
+            Sub("머리말/꼬리말 편집(&V)", &[M::EditHeader, M::EditFooter, M::HeaderFooterPrevious, M::HeaderFooterNext, M::HeaderFooterDelete,
+                M::MasterShowMargins, M::StoryScreenClose]),
+            Sub("쪽 번호 넣기(&Z)", &[M::InsertPageNumberField, M::InsertPageCountField]), Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
             Item("새 번호로 시작(&W)...", M::InsertNewNumber), Item("현재 쪽만 감추기(&I)...", M::HideBodyPage),
             Sub("줄 번호(&M)", &[M::SectionLineNumbers]), Separator,
             Item("쪽 나누기(&P)", M::InsertPageBreak), Item("단 나누기(&D)", M::InsertColumnBreak), Separator,

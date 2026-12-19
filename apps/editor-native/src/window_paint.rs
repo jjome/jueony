@@ -183,6 +183,7 @@ impl WindowState {
                 } else {
                     Vec::new()
                 });
+                renderer.set_story_backdrop(preview.story_backdrop());
                 renderer.set_quick_marks(self.quick_bookmark_marks(&preview));
                 renderer.set_field_guides(if self.chrome_attached() { preview.field_guide_marks() } else { Vec::new() });
                 renderer.set_form_marks(preview.form_marks());

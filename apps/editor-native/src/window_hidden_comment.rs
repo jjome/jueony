@@ -37,6 +37,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use jueony_editor_native::{DocumentVersion, HiddenCommentAddress, ModifyTarget};
 
 use super::document_tab_session::TabDocument;
+use super::window_story_screens::{is_comment, screen_notice};
 use super::{FileCommand, WindowState};
 use crate::document_tabs::DocumentTabId;
 use crate::preview::Preview;
@@ -129,6 +130,33 @@ pub(super) fn leaves_screen(command: &FileCommand) -> bool {
 impl WindowState {
     pub(super) fn hidden_comment_screen_open(&self) -> bool {
         self.hidden_comment_screen.try_borrow().map_or(true, |screen| screen.is_some())
+    }
+
+    /// Whether the screen shown is a 숨은 설명's (its tab is there then).
+    pub(super) fn hidden_comment_shown(&self) -> bool {
+        self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.as_ref().is_some_and(|screen| is_comment(&screen.target)))
+    }
+
+    /// What the outermost open screen edits: the one right over the document.
+    pub(super) fn outermost_screen_target(&self) -> Option<HiddenCommentAddress> {
+        let screen = self.hidden_comment_screen.try_borrow().ok()?;
+        let mut screen = screen.as_ref()?;
+        while let Some(outer) = &screen.outer {
+            screen = outer;
+        }
+        Some(screen.target.clone())
+    }
+
+    /// Reads the document itself, which waits aside while a screen is open.
+    pub(super) fn waiting_document<T>(&self, read: impl FnOnce(&Preview) -> T) -> Option<T> {
+        let screen = self.hidden_comment_screen.try_borrow().ok()?;
+        let Some(mut screen) = screen.as_ref() else {
+            return self.preview.try_borrow().ok().map(|preview| read(&preview));
+        };
+        while let Some(outer) = &screen.outer {
+            screen = outer;
+        }
+        Some(read(&screen.body.preview))
     }
 
     /// How many 숨은 설명 screens are open, one in another (0: the document is shown).
@@ -252,8 +280,15 @@ impl WindowState {
         let Ok(screen) = story.and_then(|story| Preview::new_hidden_comment_screen(&story)) else {
             return false;
         };
+        self.show_story_screen(hwnd, screen, target);
+        true
+    }
+
+    /// `screen`, the editing screen of `target`, takes the document's place. False when the
+    /// document has to stay for now.
+    pub(super) fn show_story_screen(&self, hwnd: HWND, screen: Preview, target: HiddenCommentAddress) -> bool {
         if self.tab_change_blocked(hwnd) || !self.drain_tsf(hwnd, true) {
-            return true;
+            return false;
         }
         self.forget_hidden_comment_screens();
         self.enter_hidden_comment_screen(hwnd, TabDocument { preview: screen, view: self.view.get(), recovery: None, document_view: None }, target, None);
@@ -262,12 +297,13 @@ impl WindowState {
     }
 
     fn enter_hidden_comment_screen(&self, hwnd: HWND, mut screen: TabDocument, target: HiddenCommentAddress, redo: Option<Vec<u8>>) {
-        screen.preview.show_notice(SCREEN_NOTICE);
+        screen.preview.show_notice(screen_notice(&target));
+        let comment = is_comment(&target);
         self.persist_document_view_before_transition(hwnd);
         let body = self.exchange_tab(screen);
         let outer = self.hidden_comment_screen.borrow_mut().take().map(Box::new);
         *self.hidden_comment_screen.borrow_mut() = Some(HiddenCommentScreen { body, target, redo, outer, from_box: false });
-        self.show_hidden_comment_tab(true);
+        self.show_hidden_comment_tab(comment);
     }
 
     /// The kept screens no longer match the document's history.
@@ -304,7 +340,11 @@ impl WindowState {
             Err(_) => {
                 let version = self.preview.borrow().document_version();
                 self.preview.borrow_mut().return_to_hidden_comment(&target, version);
-                self.set_notice(hwnd, "숨은 설명 편집 화면의 내용을 숨은 설명에 넣지 못했습니다. 숨은 설명은 그대로입니다.");
+                self.set_notice(hwnd, if is_comment(&target) {
+                    "숨은 설명 편집 화면의 내용을 숨은 설명에 넣지 못했습니다. 숨은 설명은 그대로입니다."
+                } else {
+                    "편집 화면의 내용을 문서에 넣지 못했습니다. 바탕쪽·머리말·꼬리말은 그대로입니다."
+                });
             }
         }
         self.show_screen_change(hwnd);
@@ -331,7 +371,7 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Err(_) => self.set_notice(hwnd, "이 숨은 설명은 지울 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, if is_comment(target) { "이 숨은 설명은 지울 수 없습니다." } else { "이 머리말·꼬리말은 지울 수 없습니다." }),
         }
     }
 
@@ -378,11 +418,12 @@ impl WindowState {
             self.refresh_file_view(hwnd);
             return true;
         }
+        let notice = screen_notice(&closed.target);
         self.enter_hidden_comment_screen(hwnd, closed.screen, closed.target, Some(closed.story));
         {
             let mut screen = self.preview.borrow_mut();
             screen.restore_history(false);
-            screen.show_notice(SCREEN_NOTICE);
+            screen.show_notice(notice);
         }
         self.show_screen_change(hwnd);
         true
@@ -452,11 +493,12 @@ impl WindowState {
         if !self.preview.borrow().hidden_comment_exists(&left.target) {
             return false;
         }
+        let notice = screen_notice(&left.target);
         self.enter_hidden_comment_screen(hwnd, left.screen, left.target, left.redo);
         {
             let mut screen = self.preview.borrow_mut();
             screen.restore_history(true);
-            screen.show_notice(SCREEN_NOTICE);
+            screen.show_notice(notice);
         }
         self.show_screen_change(hwnd);
         true
@@ -503,11 +545,12 @@ impl WindowState {
         let HiddenCommentScreen { body, target, redo, outer, .. } = self.hidden_comment_screen.borrow_mut().take()?;
         let story = self.preview.borrow().hidden_comment_screen_story();
         let screen = self.exchange_tab(body);
-        let nested = outer.is_some();
+        let nested = outer.as_ref().map(|outer| (screen_notice(&outer.target), is_comment(&outer.target)));
         *self.hidden_comment_screen.borrow_mut() = outer.map(|outer| *outer);
-        if nested {
-            // The outer comment's screen is back: it keeps its notice and tab.
-            self.preview.borrow_mut().show_notice(SCREEN_NOTICE);
+        if let Some((notice, comment)) = nested {
+            // The outer screen is back with its notice and tab.
+            self.preview.borrow_mut().show_notice(notice);
+            self.show_hidden_comment_tab(comment);
         } else {
             self.show_hidden_comment_tab(false);
         }

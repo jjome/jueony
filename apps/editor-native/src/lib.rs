@@ -55,6 +55,8 @@ mod host;
 mod history;
 mod jueony;
 pub mod note_editing;
+mod story_screens;
+pub use story_screens::{DocumentStories, EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen};
 pub mod layout_audit;
 pub mod macro_recipe;
 pub mod macro_replay;

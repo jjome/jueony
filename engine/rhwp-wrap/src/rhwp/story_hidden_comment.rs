@@ -65,6 +65,7 @@ fn locate<'a>(core: &'a DocumentCore, place: &CommentParagraph) -> Result<(Locat
             Ok((Located { section, parent, steps: vec![(control, cell, row)] }, paragraph))
         }
         CommentParagraph::NestedCell(address) => resolve_nested(core, address),
+        CommentParagraph::Whole(_) => Err(EditDocumentError::InvalidRange),
     }
 }
 
@@ -189,6 +190,9 @@ impl EngineDocument {
     /// Each 숨은 설명 of the paragraph `place`: the byte the caret stands at right after it and
     /// its control index.
     pub(crate) fn hidden_comments_in(&self, place: &CommentParagraph) -> Vec<(usize, usize)> {
+        if let CommentParagraph::Whole(story) = place {
+            return if self.edited_story_exists(*story) { vec![(0, 0)] } else { Vec::new() };
+        }
         let Ok((_, paragraph)) = locate(&self.core, place) else { return Vec::new() };
         comment_scalars(paragraph).into_iter()
             .map(|(index, scalar)| (paragraph.text.char_indices().nth(scalar).map_or(paragraph.text.len(), |(byte, _)| byte), index))
@@ -230,6 +234,9 @@ impl EngineDocument {
             comment_in(body_paragraph(&self.core, *paragraph).ok_or(EditDocumentError::ParagraphNotFound)?, control)?;
             return self.delete_marked_control(*paragraph, control);
         }
+        if let CommentParagraph::Whole(story) = place {
+            return self.delete_edited_story(*story);
+        }
         let (located, paragraph) = locate(&self.core, place)?;
         comment_in(paragraph, control)?;
         let (text, count) = (paragraph.text.clone(), paragraph.controls.len());
@@ -249,6 +256,9 @@ impl EngineDocument {
 
     /// 숨은 설명's editing screen for the comment that is control `control` of `place`.
     pub(crate) fn hidden_comment_story_in(&self, place: &CommentParagraph, control: usize) -> Result<Vec<u8>, EditDocumentError> {
+        if let CommentParagraph::Whole(story) = place {
+            return self.story_screen(*story, 0).map(|screen| screen.document);
+        }
         let (located, paragraph) = locate(&self.core, place)?;
         let paragraphs = comment_in(paragraph, control)?.to_vec();
         self.comment_screen(paragraphs, located.section)
@@ -260,6 +270,9 @@ impl EngineDocument {
         use EditDocumentError::{EditFailed, InvalidRange};
         if let CommentParagraph::Body(paragraph) = place {
             return self.set_hidden_comment_story(*paragraph, control, story);
+        }
+        if let CommentParagraph::Whole(target) = place {
+            return self.set_edited_story(*target, story);
         }
         let (located, paragraph) = locate(&self.core, place)?;
         comment_in(paragraph, control)?;

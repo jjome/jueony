@@ -13,6 +13,11 @@ pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 mod search_list;
 #[path = "preview/ruby_editing.rs"]
 mod ruby_editing;
+#[cfg(windows)]
+#[path = "preview/story_screens.rs"]
+mod story_screens;
+#[cfg(windows)]
+pub(crate) use story_screens::StoryBackdrop;
 #[path = "preview/story_conversion.rs"]
 mod story_conversion;
 pub(crate) use story_conversion::StoryBlockOwner;
@@ -390,6 +395,9 @@ pub struct Preview {
     draft_text_box: Option<(DocumentVersion, u32, DraftTextBoxSelection)>,
     /// The block a 머리말/꼬리말, 각주/미주 or 글상자 box held when it applied, for 편집 > 글자 바꾸기.
     story_block: Option<story_conversion::StoryBlock>,
+    /// On a 바탕쪽 or 머리말/꼬리말 editing screen: the page behind it.
+    #[cfg(windows)]
+    story_backdrop: Option<Arc<StoryBackdrop>>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -666,6 +674,8 @@ impl Preview {
             text_box_focus: None,
             draft_text_box: None,
             story_block: None,
+            #[cfg(windows)]
+            story_backdrop: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,

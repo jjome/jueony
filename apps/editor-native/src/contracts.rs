@@ -1647,6 +1647,44 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Every 바탕쪽 and 머리말/꼬리말 of the document.
+    fn document_stories(&self, _document: &Self::Document) -> crate::DocumentStories {
+        Default::default()
+    }
+
+    /// The 바탕쪽 drawn on a page (from 0), its section's own or one it goes on with.
+    fn page_master(&self, _document: &Self::Document, _page: u32) -> Option<crate::MasterPageInfo> {
+        None
+    }
+
+    /// The 머리말 or 꼬리말 drawn on a page, whatever it holds.
+    fn shown_header_footer(&self, _document: &Self::Document, _page: u32, _kind: crate::HeaderFooterKind) -> Option<crate::HeaderFooterAddress> {
+        None
+    }
+
+    /// The editing screen of a whole 바탕쪽 or 머리말/꼬리말.
+    fn story_screen(&self, _document: &Self::Document, _story: crate::EditedStory, _page: u32) -> Result<crate::StoryScreen, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// One change of the document's 바탕쪽; gives the one it made or changed.
+    fn change_master_pages(&self, _document: &mut Self::Document, _change: crate::MasterPageChange) -> Result<Option<crate::EditedStory>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A new 머리말/꼬리말 in one of the 마당 layouts, whatever else its section holds.
+    fn create_story_header_footer(
+        &self, _document: &mut Self::Document, _section: usize, _kind: crate::HeaderFooterKind, _pages: crate::HeaderFooterPages,
+        _template: crate::HeaderFooterTemplate,
+    ) -> Result<crate::HeaderFooterAddress, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 쪽 번호 넣기 (or 전체 쪽수) at a body caret; gives the caret after it.
+    fn insert_page_number(&self, _document: &mut Self::Document, _at: TextPosition, _total: bool) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피.
     fn cross_reference_targets(&self, _document: &Self::Document) -> Vec<crate::CrossReferenceTarget> {
         Vec::new()

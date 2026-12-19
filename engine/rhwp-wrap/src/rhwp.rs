@@ -35,6 +35,8 @@ pub use header_footer::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFo
 pub(crate) mod header_footer_view;
 pub(crate) mod story_evidence;
 mod master_page;
+mod story_screens;
+mod page_number_field;
 mod page_background;
 mod page_background_png;
 pub(super) mod page_border_policy;
@@ -507,6 +509,9 @@ impl EngineDocument {
     }
 
     pub(super) fn apply(&mut self, edit: DocumentEdit<'_>) -> Result<AppliedEdit, EditDocumentError> {
+        if let Some(done) = self.apply_beside_page_numbers(&edit) {
+            return done;
+        }
         match edit {
             DocumentEdit::ReplaceText { range, replacement } => {
                 self.replace_text(range, replacement)
@@ -2414,7 +2419,7 @@ fn typable_paragraph<'a>(
     let only_fields = paragraph.controls.iter().all(|control| {
         // A 숨은 설명 takes no room on the line: text is typed beside it as beside a 글자 겹치기.
         matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)
-            | Control::HiddenComment(_))
+            | Control::HiddenComment(_) | Control::AutoNumber(_))
     });
     let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
     let (Some(start), Some(end)) = (scalar(bytes.start), scalar(bytes.end)) else {
@@ -2442,7 +2447,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
         Err(EditDocumentError::UnsupportedContent) => {
             let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
             let marked = paragraph.controls.iter().all(|control| {
-                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
+                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_))
             }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t');
             marked.then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
         }

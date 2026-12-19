@@ -40,6 +40,23 @@ pub(crate) enum Icon {
     // Dialogs.
     BindOne, BindTwo, BindTop, OutlineGlyph, ShadowGlyph, EmbossGlyph, EngraveGlyph, PlainGlyph, SuperBox, SubBox,
     RubyAbove, RubyBelow,
+    // Lines, fills and places of objects.
+    LineColour, LineWidth, LineKind, Arrowhead, FillColour, ShadeUp, ShadeDown, ObjectShadow, TurnObject, AlignObjects, AsCharacter,
+    WrapSquare, WrapTopBottom, InFront, BehindText, Forward, Backward, GroupObjects, Caption, TextBox, PolygonEdit, Connector, ObjectLook,
+    ObjectProperties, ObjectNote,
+    // Pictures.
+    Crop, PictureReset, Brightness, Contrast, Tone, Reflection, Glow, SoftEdge, PictureMargin, ReducePicture, ReplacePicture,
+    Video, Sound,
+    // Tables.
+    RowAbove, RowBelow, ColumnLeft, ColumnRight, DeleteStrip, SplitCell, MergeCell, EqualHeight, EqualWidth, SplitTable, JoinTable,
+    FlipTable, CellBorder, CellFill, CellAlign, DrawTable, EraseTable, TableDesign, Formula, Thousands, AutoFill, TableBreak, TableSize,
+    // 바탕쪽, 머리말/꼬리말, 주석, 메모, 양식 개체 and XML.
+    MasterBoth, MasterOdd, MasterEven, MasterLast, MasterPage1, PreviousItem, NextItem, DeleteItem, CloseScreen, Link, Overlap, Import,
+    ConvertNotes, MemoGuide, MemoPane, PushButton, CheckBox, ComboBox, ListBox, RadioButton, EditBox, FormScroll, FormDesign, RadioGroup,
+    XmlDocument, XmlField, XmlGroup, Validate,
+    // Text.
+    Calendar, Phrase, CharSpacing, CharWidth, CharBorder, ParagraphOptions, LineTabs, StyleMadang, PageCopy, PagePaste, Toolbars, Pages,
+    ZoomLock, MailMerge, AddIn,
 }
 
 /// Pen draws in a 24-unit grid placed at (x, y) and scaled to `size` pixels.
@@ -917,6 +934,510 @@ pub(crate) fn draw_inked(canvas: &Canvas<'_>, icon: Icon, x: f32, y: f32, size: 
             for (x, y) in [(7.0, 5.0), (7.0, 12.0), (7.0, 19.0), (15.0, 5.0), (15.0, 12.0)] {
                 p.circle(x, y, 2.3, INK, true);
             }
+        }
+        LineColour => {
+            p.thick(4.0, 17.0, 15.0, 4.0, INK, 2.0);
+            p.fill(3.0, 19.0, 21.0, 22.0, BLUE);
+        }
+        LineWidth => {
+            p.thick(3.0, 5.0, 21.0, 5.0, INK, 1.0);
+            p.thick(3.0, 11.0, 21.0, 11.0, INK, 2.5);
+            p.thick(3.0, 18.5, 21.0, 18.5, INK, 4.5);
+        }
+        LineKind => {
+            p.line(3.0, 5.0, 21.0, 5.0, INK);
+            for start in [3.0, 10.0, 17.0] {
+                p.thick(start, 12.0, start + 4.0, 12.0, INK, 1.6);
+            }
+            for dot in [4.0, 8.0, 12.0, 16.0, 20.0] {
+                p.circle(dot, 19.0, 1.1, INK, true);
+            }
+        }
+        Arrowhead => {
+            p.line(3.0, 19.0, 16.0, 8.0, INK);
+            p.poly(&[(21.0, 4.0), (12.5, 7.0), (17.5, 13.0)], BLUE, true);
+        }
+        FillColour | CellFill => {
+            if icon == CellFill {
+                p.boxed(3.0, 3.0, 21.0, 16.0, YELLOW, INK);
+                p.line(12.0, 3.0, 12.0, 16.0, INK);
+            } else {
+                p.poly(&[(10.0, 3.0), (19.0, 11.0), (11.0, 17.0), (4.0, 10.0)], SKY, true);
+                p.poly(&[(10.0, 3.0), (19.0, 11.0), (11.0, 17.0), (4.0, 10.0)], INK, false);
+            }
+            p.fill(3.0, 19.0, 21.0, 22.0, ORANGE);
+        }
+        ShadeUp | ShadeDown => {
+            p.boxed(3.0, 5.0, 13.0, 19.0, if icon == ShadeUp { INK } else { PAPER }, INK);
+            p.line(18.0, 7.0, 18.0, 17.0, BLUE);
+            let (tip, wing) = if icon == ShadeUp { (7.0, 10.0) } else { (17.0, 14.0) };
+            p.open(&[(15.0, wing), (18.0, tip), (21.0, wing)], BLUE);
+        }
+        ObjectShadow => {
+            p.fill(7.0, 8.0, 21.0, 21.0, INK);
+            p.boxed(3.0, 4.0, 17.0, 17.0, PAPER, INK);
+        }
+        TurnObject => {
+            p.frame(3.0, 9.0, 14.0, 21.0, INK);
+            p.open(&[(8.0, 5.0), (14.0, 3.0), (19.0, 7.0), (20.0, 14.0)], BLUE);
+            p.open(&[(17.0, 11.0), (20.0, 14.0), (22.5, 10.5)], BLUE);
+        }
+        AlignObjects => {
+            p.line(3.0, 2.0, 3.0, 22.0, BLUE);
+            p.boxed(5.0, 4.0, 19.0, 10.0, SKY, BLUE);
+            p.boxed(5.0, 14.0, 13.0, 20.0, ORANGE, INK);
+        }
+        AsCharacter => {
+            p.label("가", 0.0, 6.0, 10.0, 20.0, INK, Font::Label);
+            p.boxed(10.0, 8.0, 21.0, 18.0, SKY, BLUE);
+            p.line(2.0, 20.5, 22.0, 20.5, INK);
+        }
+        WrapSquare => {
+            p.lines(2.0, 4.0, 22.0, 6, 3.2, INK);
+            p.boxed(7.0, 7.0, 17.0, 17.0, SKY, BLUE);
+        }
+        WrapTopBottom => {
+            p.lines(2.0, 3.0, 22.0, 2, 3.0, INK);
+            p.boxed(7.0, 8.5, 17.0, 15.5, SKY, BLUE);
+            p.lines(2.0, 18.0, 22.0, 2, 3.0, INK);
+        }
+        InFront | BehindText => {
+            if icon == BehindText {
+                p.boxed(6.0, 6.0, 18.0, 18.0, SKY, BLUE);
+            }
+            p.lines(2.0, 4.0, 22.0, 6, 3.2, INK);
+            if icon == InFront {
+                p.boxed(6.0, 6.0, 18.0, 18.0, SKY, BLUE);
+            }
+        }
+        Forward => {
+            p.boxed(3.0, 3.0, 14.0, 14.0, PAPER, INK);
+            p.boxed(9.0, 9.0, 21.0, 21.0, SKY, BLUE);
+        }
+        Backward => {
+            p.boxed(9.0, 9.0, 21.0, 21.0, SKY, BLUE);
+            p.boxed(3.0, 3.0, 14.0, 14.0, PAPER, INK);
+        }
+        GroupObjects => {
+            p.boxed(5.0, 5.0, 13.0, 12.0, SKY, BLUE);
+            p.boxed(11.0, 11.0, 19.0, 19.0, ORANGE, INK);
+            p.frame(2.0, 2.0, 22.0, 22.0, INK);
+        }
+        Caption => {
+            p.boxed(4.0, 3.0, 20.0, 14.0, SKY, BLUE);
+            p.label("그림 1", 1.0, 14.0, 23.0, 23.0, INK, Font::Ruler);
+        }
+        TextBox => {
+            p.boxed(3.0, 4.0, 21.0, 20.0, PAPER, INK);
+            p.label("가", 3.0, 4.0, 21.0, 20.0, BLUE, Font::Label);
+        }
+        PolygonEdit => {
+            let points = [(4.0, 18.0), (8.0, 5.0), (20.0, 8.0), (17.0, 20.0)];
+            p.poly(&points, INK, false);
+            for (x, y) in points {
+                p.boxed(x - 2.0, y - 2.0, x + 2.0, y + 2.0, PAPER, BLUE);
+            }
+        }
+        Connector => {
+            p.boxed(2.0, 2.0, 9.0, 9.0, PAPER, INK);
+            p.boxed(15.0, 15.0, 22.0, 22.0, PAPER, INK);
+            p.open(&[(9.0, 5.5), (18.5, 5.5), (18.5, 15.0)], BLUE);
+        }
+        ObjectLook => {
+            p.boxed(3.0, 3.0, 13.0, 13.0, SKY, BLUE);
+            p.boxed(10.0, 12.0, 21.0, 16.0, ORANGE, INK);
+            p.thick(15.5, 16.0, 15.5, 22.0, INK, 2.0);
+        }
+        ObjectProperties => {
+            p.boxed(3.0, 3.0, 15.0, 15.0, SKY, BLUE);
+            p.boxed(9.0, 9.0, 22.0, 22.0, PAPER, INK);
+            p.lines(12.0, 13.0, 19.0, 3, 3.0, INK);
+        }
+        ObjectNote => {
+            p.boxed(2.0, 3.0, 13.0, 14.0, SKY, BLUE);
+            p.lines(6.0, 17.0, 22.0, 2, 3.5, INK);
+            p.lines(16.0, 6.0, 22.0, 3, 3.5, INK);
+        }
+        Crop => {
+            p.open(&[(6.0, 2.0), (6.0, 18.0), (22.0, 18.0)], INK);
+            p.open(&[(2.0, 6.0), (18.0, 6.0), (18.0, 22.0)], BLUE);
+        }
+        PictureReset => {
+            p.boxed(2.0, 8.0, 17.0, 21.0, SKY, BLUE);
+            p.open(&[(21.0, 13.0), (20.0, 5.0), (12.0, 4.0)], INK);
+            p.open(&[(15.0, 1.5), (12.0, 4.0), (15.0, 7.0)], INK);
+        }
+        Brightness => {
+            p.circle(12.0, 12.0, 4.5, YELLOW, true);
+            p.circle(12.0, 12.0, 4.5, ORANGE, false);
+            for (x1, y1, x2, y2) in [(12.0, 2.0, 12.0, 5.0), (12.0, 19.0, 12.0, 22.0), (2.0, 12.0, 5.0, 12.0), (19.0, 12.0, 22.0, 12.0),
+                (5.0, 5.0, 7.0, 7.0), (17.0, 17.0, 19.0, 19.0), (5.0, 19.0, 7.0, 17.0), (17.0, 7.0, 19.0, 5.0)] {
+                p.line(x1, y1, x2, y2, ORANGE);
+            }
+        }
+        Contrast => {
+            p.poly(&[(12.0, 3.0), (18.0, 5.5), (21.0, 12.0), (18.0, 18.5), (12.0, 21.0)], INK, true);
+            p.circle(12.0, 12.0, 9.0, INK, false);
+        }
+        Tone => {
+            p.boxed(2.0, 4.0, 12.0, 20.0, SKY, BLUE);
+            p.boxed(12.0, 4.0, 22.0, 20.0, RULER_EDGE, INK);
+            p.poly(&[(2.0, 20.0), (8.0, 11.0), (12.0, 16.0), (12.0, 20.0)], GREEN, true);
+            p.poly(&[(12.0, 16.0), (16.0, 12.0), (22.0, 20.0), (12.0, 20.0)], INK, true);
+        }
+        Reflection => {
+            p.boxed(4.0, 2.0, 20.0, 11.0, SKY, BLUE);
+            p.line(2.0, 12.5, 22.0, 12.5, INK);
+            p.frame(4.0, 14.0, 20.0, 22.0, SKY);
+        }
+        Glow => {
+            p.frame(2.0, 2.0, 22.0, 22.0, YELLOW);
+            p.frame(4.0, 4.0, 20.0, 20.0, ORANGE);
+            p.boxed(7.0, 7.0, 17.0, 17.0, SKY, BLUE);
+        }
+        SoftEdge => {
+            p.frame(3.0, 3.0, 21.0, 21.0, SEPARATOR);
+            p.frame(5.0, 5.0, 19.0, 19.0, RULER_EDGE);
+            p.fill(7.0, 7.0, 17.0, 17.0, SKY);
+        }
+        PictureMargin => {
+            p.frame(2.0, 2.0, 22.0, 22.0, RED);
+            p.boxed(6.0, 6.0, 18.0, 18.0, SKY, BLUE);
+        }
+        ReducePicture => {
+            p.frame(2.0, 2.0, 22.0, 22.0, INK);
+            p.boxed(3.0, 12.0, 12.0, 21.0, SKY, BLUE);
+            p.line(20.0, 4.0, 14.0, 10.0, INK);
+            p.open(&[(14.0, 6.0), (14.0, 10.0), (18.0, 10.0)], INK);
+        }
+        ReplacePicture => {
+            p.boxed(2.0, 2.0, 14.0, 12.0, SKY, BLUE);
+            p.boxed(10.0, 12.0, 22.0, 22.0, YELLOW, ORANGE);
+            p.open(&[(17.0, 4.0), (20.0, 4.0), (20.0, 10.0)], INK);
+            p.open(&[(4.0, 14.0), (4.0, 19.0), (8.0, 19.0)], INK);
+        }
+        Video => {
+            p.boxed(2.0, 5.0, 22.0, 19.0, PAPER, INK);
+            p.poly(&[(9.0, 8.0), (16.0, 12.0), (9.0, 16.0)], BLUE, true);
+        }
+        Sound => {
+            p.poly(&[(3.0, 9.0), (7.0, 9.0), (12.0, 4.0), (12.0, 20.0), (7.0, 15.0), (3.0, 15.0)], INK, true);
+            p.open(&[(15.0, 8.0), (17.0, 12.0), (15.0, 16.0)], BLUE);
+            p.open(&[(18.0, 5.0), (21.0, 12.0), (18.0, 19.0)], BLUE);
+        }
+        RowAbove | RowBelow => {
+            let (new, old) = if icon == RowAbove { (3.0, 12.0) } else { (14.0, 3.0) };
+            p.boxed(3.0, old, 21.0, old + 9.0, PAPER, INK);
+            p.line(12.0, old, 12.0, old + 9.0, INK);
+            p.boxed(3.0, new, 21.0, new + 7.0, SKY, BLUE);
+        }
+        ColumnLeft | ColumnRight => {
+            let (new, old) = if icon == ColumnLeft { (3.0, 12.0) } else { (14.0, 3.0) };
+            p.boxed(old, 3.0, old + 9.0, 21.0, PAPER, INK);
+            p.line(old, 12.0, old + 9.0, 12.0, INK);
+            p.boxed(new, 3.0, new + 7.0, 21.0, SKY, BLUE);
+        }
+        DeleteStrip => {
+            p.boxed(2.0, 3.0, 20.0, 17.0, PAPER, INK);
+            p.line(2.0, 10.0, 20.0, 10.0, INK);
+            p.line(11.0, 3.0, 11.0, 17.0, INK);
+            p.badge_x(18.0, 18.0);
+        }
+        SplitCell => {
+            p.boxed(2.0, 5.0, 22.0, 19.0, PAPER, INK);
+            p.line(12.0, 5.0, 12.0, 19.0, BLUE);
+            p.line(2.0, 12.0, 22.0, 12.0, BLUE);
+        }
+        MergeCell => {
+            p.boxed(2.0, 5.0, 22.0, 19.0, PAPER, INK);
+            p.arrow_right(4.0, 12.0, 10.0, BLUE);
+            p.line(14.0, 12.0, 20.0, 12.0, BLUE);
+            p.open(&[(17.0, 9.0), (14.0, 12.0), (17.0, 15.0)], BLUE);
+        }
+        EqualHeight => {
+            p.boxed(2.0, 4.0, 15.0, 20.0, PAPER, INK);
+            p.line(2.0, 12.0, 15.0, 12.0, INK);
+            p.open(&[(17.0, 6.0), (19.0, 4.0), (21.0, 6.0)], BLUE);
+            p.line(19.0, 4.0, 19.0, 20.0, BLUE);
+            p.open(&[(17.0, 18.0), (19.0, 20.0), (21.0, 18.0)], BLUE);
+        }
+        EqualWidth => {
+            p.boxed(4.0, 2.0, 20.0, 15.0, PAPER, INK);
+            p.line(12.0, 2.0, 12.0, 15.0, INK);
+            p.open(&[(6.0, 17.0), (4.0, 19.0), (6.0, 21.0)], BLUE);
+            p.line(4.0, 19.0, 20.0, 19.0, BLUE);
+            p.open(&[(18.0, 17.0), (20.0, 19.0), (18.0, 21.0)], BLUE);
+        }
+        SplitTable | JoinTable => {
+            let gap = if icon == SplitTable { 3.0 } else { 0.5 };
+            p.boxed(3.0, 2.0, 21.0, 12.0 - gap, PAPER, INK);
+            p.boxed(3.0, 12.0 + gap, 21.0, 22.0, PAPER, INK);
+            p.line(12.0, 2.0, 12.0, 12.0 - gap, INK);
+            p.line(12.0, 12.0 + gap, 12.0, 22.0, INK);
+            p.line(1.0, 12.0, 23.0, 12.0, BLUE);
+        }
+        FlipTable => {
+            p.boxed(2.0, 4.0, 10.0, 20.0, SKY, BLUE);
+            p.boxed(14.0, 4.0, 22.0, 20.0, PAPER, INK);
+            p.line(12.0, 2.0, 12.0, 22.0, RED);
+            p.line(2.0, 12.0, 10.0, 12.0, BLUE);
+            p.line(14.0, 12.0, 22.0, 12.0, INK);
+        }
+        CellBorder => {
+            p.frame(3.0, 3.0, 21.0, 21.0, BLUE);
+            p.frame(4.0, 4.0, 20.0, 20.0, BLUE);
+            p.line(12.0, 4.0, 12.0, 20.0, FIELD_EDGE);
+            p.line(4.0, 12.0, 20.0, 12.0, FIELD_EDGE);
+        }
+        CellAlign => {
+            p.boxed(2.0, 3.0, 22.0, 21.0, PAPER, INK);
+            p.line(7.0, 9.0, 17.0, 9.0, BLUE);
+            p.line(5.0, 12.0, 19.0, 12.0, BLUE);
+            p.line(8.0, 15.0, 16.0, 15.0, BLUE);
+        }
+        DrawTable | EraseTable => {
+            p.boxed(2.0, 3.0, 17.0, 17.0, PAPER, INK);
+            p.line(2.0, 10.0, 17.0, 10.0, INK);
+            p.line(9.5, 3.0, 9.5, 17.0, INK);
+            if icon == DrawTable {
+                p.thick(12.0, 21.0, 21.0, 11.0, ORANGE, 3.0);
+            } else {
+                p.poly(&[(12.0, 18.0), (18.0, 11.0), (22.0, 15.0), (16.0, 22.0)], RED, true);
+            }
+        }
+        TableDesign => {
+            p.boxed(2.0, 4.0, 22.0, 20.0, PAPER, BLUE);
+            p.fill(2.0, 4.0, 22.0, 9.0, BLUE);
+            p.fill(3.0, 13.0, 21.0, 16.5, SKY);
+            p.line(9.0, 9.0, 9.0, 20.0, BLUE);
+            p.line(15.0, 9.0, 15.0, 20.0, BLUE);
+        }
+        Formula => {
+            p.boxed(2.0, 3.0, 22.0, 21.0, PAPER, INK);
+            p.label("fx", 2.0, 3.0, 22.0, 21.0, BLUE, Font::GlyphItalic);
+        }
+        Thousands => {
+            p.label("1,0", 0.0, 4.0, 24.0, 18.0, INK, Font::Label);
+            p.line(4.0, 20.0, 20.0, 20.0, BLUE);
+        }
+        AutoFill => {
+            p.boxed(3.0, 2.0, 15.0, 22.0, PAPER, INK);
+            p.label("1", 3.0, 2.0, 15.0, 9.0, INK, Font::Ruler);
+            p.label("2", 3.0, 8.5, 15.0, 15.5, INK, Font::Ruler);
+            p.label("3", 3.0, 15.0, 15.0, 22.0, INK, Font::Ruler);
+            p.line(19.0, 4.0, 19.0, 19.0, BLUE);
+            p.open(&[(16.5, 16.5), (19.0, 19.0), (21.5, 16.5)], BLUE);
+        }
+        TableBreak => {
+            p.boxed(3.0, 2.0, 21.0, 10.0, PAPER, INK);
+            p.boxed(3.0, 14.0, 21.0, 22.0, PAPER, INK);
+            for start in [2.0, 8.0, 14.0, 20.0] {
+                p.line(start, 12.0, start + 3.0, 12.0, RED);
+            }
+        }
+        TableSize => {
+            p.boxed(2.0, 2.0, 16.0, 16.0, PAPER, INK);
+            p.line(2.0, 9.0, 16.0, 9.0, INK);
+            p.line(9.0, 2.0, 9.0, 16.0, INK);
+            p.line(17.0, 17.0, 22.0, 22.0, BLUE);
+            p.open(&[(22.0, 18.0), (22.0, 22.0), (18.0, 22.0)], BLUE);
+        }
+        MasterBoth => {
+            p.boxed(2.0, 4.0, 11.5, 20.0, YELLOW, INK);
+            p.boxed(12.5, 4.0, 22.0, 20.0, YELLOW, INK);
+        }
+        MasterOdd | MasterEven => {
+            let left = if icon == MasterEven { YELLOW } else { PAPER };
+            let right = if icon == MasterOdd { YELLOW } else { PAPER };
+            p.boxed(2.0, 4.0, 11.5, 20.0, left, INK);
+            p.boxed(12.5, 4.0, 22.0, 20.0, right, INK);
+            let (l, r) = if icon == MasterEven { (2.0, 11.5) } else { (12.5, 22.0) };
+            p.label(if icon == MasterEven { "2" } else { "1" }, l, 4.0, r, 20.0, INK, Font::Ruler);
+        }
+        MasterLast | MasterPage1 => {
+            p.boxed(3.0, 2.0, 16.0, 18.0, PAPER, INK);
+            p.boxed(8.0, 6.0, 21.0, 22.0, YELLOW, INK);
+            p.label(if icon == MasterLast { "끝" } else { "n" }, 8.0, 6.0, 21.0, 22.0, INK, Font::Ruler);
+        }
+        PreviousItem => p.open(&[(15.0, 4.0), (7.0, 12.0), (15.0, 20.0)], BLUE),
+        NextItem => p.open(&[(9.0, 4.0), (17.0, 12.0), (9.0, 20.0)], BLUE),
+        DeleteItem => {
+            p.page(3.0, 2.0, 17.0, 20.0, 4);
+            p.badge_x(18.0, 18.0);
+        }
+        CloseScreen => {
+            p.boxed(3.0, 3.0, 21.0, 21.0, PAPER, INK);
+            p.thick(8.0, 8.0, 16.0, 16.0, RED, 1.8);
+            p.thick(16.0, 8.0, 8.0, 16.0, RED, 1.8);
+        }
+        Link => {
+            p.circle(8.0, 14.0, 5.0, INK, false);
+            p.circle(16.0, 10.0, 5.0, BLUE, false);
+        }
+        Overlap => {
+            p.boxed(3.0, 3.0, 15.0, 17.0, YELLOW, INK);
+            p.frame(9.0, 7.0, 21.0, 21.0, BLUE);
+        }
+        Import => {
+            p.boxed(3.0, 8.0, 21.0, 21.0, PAPER, INK);
+            p.line(12.0, 2.0, 12.0, 15.0, BLUE);
+            p.open(&[(8.0, 11.0), (12.0, 15.0), (16.0, 11.0)], BLUE);
+        }
+        ConvertNotes => {
+            p.boxed(2.0, 3.0, 11.0, 15.0, PAPER, INK);
+            p.fill(3.0, 11.0, 10.0, 14.0, GREEN);
+            p.boxed(13.0, 9.0, 22.0, 21.0, PAPER, INK);
+            p.label("[1]", 13.0, 9.0, 22.0, 17.0, INK, Font::Ruler);
+            p.arrow_right(4.0, 19.0, 11.0, BLUE);
+        }
+        MemoGuide => {
+            p.lines(2.0, 5.0, 10.0, 4, 4.5, INK);
+            p.boxed(14.0, 4.0, 22.0, 14.0, YELLOW, ORANGE);
+            p.open(&[(10.0, 18.5), (12.5, 18.5), (12.5, 9.0), (14.0, 9.0)], ORANGE);
+        }
+        MemoPane => {
+            p.boxed(2.0, 2.0, 22.0, 22.0, PAPER, INK);
+            p.boxed(2.0, 13.0, 22.0, 22.0, YELLOW, ORANGE);
+            p.lines(5.0, 16.0, 19.0, 2, 3.0, INK);
+        }
+        PushButton => {
+            p.canvas.round_outline(p.r(2.0, 6.0, 22.0, 18.0), 3.0, p.c(INK), p.w());
+            p.label("확인", 2.0, 6.0, 22.0, 18.0, INK, Font::Ruler);
+        }
+        CheckBox => {
+            p.boxed(4.0, 4.0, 20.0, 20.0, PAPER, INK);
+            p.open(&[(7.0, 12.0), (11.0, 16.0), (17.0, 8.0)], BLUE);
+        }
+        ComboBox => {
+            p.boxed(2.0, 7.0, 22.0, 17.0, PAPER, INK);
+            p.line(15.0, 7.0, 15.0, 17.0, INK);
+            p.open(&[(16.5, 11.0), (18.5, 13.5), (20.5, 11.0)], BLUE);
+        }
+        ListBox => {
+            p.boxed(3.0, 3.0, 21.0, 21.0, PAPER, INK);
+            p.fill(4.0, 8.0, 20.0, 12.0, SKY);
+            p.lines(6.0, 6.0, 18.0, 4, 4.0, INK);
+        }
+        RadioButton => {
+            p.circle(12.0, 12.0, 8.5, INK, false);
+            p.circle(12.0, 12.0, 4.0, BLUE, true);
+        }
+        EditBox => {
+            p.boxed(2.0, 7.0, 22.0, 17.0, PAPER, INK);
+            p.label("가", 2.0, 7.0, 12.0, 17.0, INK, Font::Ruler);
+            p.line(13.0, 9.0, 13.0, 15.0, BLUE);
+        }
+        FormScroll => {
+            p.boxed(8.0, 2.0, 16.0, 22.0, PAPER, INK);
+            p.fill(9.5, 9.0, 14.5, 15.0, BLUE);
+            p.open(&[(10.0, 6.5), (12.0, 4.5), (14.0, 6.5)], INK);
+            p.open(&[(10.0, 17.5), (12.0, 19.5), (14.0, 17.5)], INK);
+        }
+        FormDesign => {
+            p.poly(&[(3.0, 20.0), (3.0, 4.0), (19.0, 20.0)], SKY, true);
+            p.poly(&[(3.0, 20.0), (3.0, 4.0), (19.0, 20.0)], BLUE, false);
+            p.thick(12.0, 11.0, 20.0, 3.0, ORANGE, 2.6);
+        }
+        RadioGroup => {
+            for y in [6.0, 12.0, 18.0] {
+                p.circle(7.0, y, 2.2, if y == 6.0 { BLUE } else { INK }, y == 6.0);
+                p.line(12.0, y, 19.0, y, INK);
+            }
+            p.frame(2.0, 2.0, 22.0, 22.0, INK);
+        }
+        XmlDocument => {
+            p.page(3.0, 2.0, 19.0, 22.0, 0);
+            p.label("</>", 2.0, 8.0, 20.0, 19.0, BLUE, Font::Ruler);
+        }
+        XmlField => {
+            p.open(&[(7.0, 5.0), (2.0, 12.0), (7.0, 19.0)], BLUE);
+            p.open(&[(17.0, 5.0), (22.0, 12.0), (17.0, 19.0)], BLUE);
+            p.line(9.0, 14.0, 15.0, 14.0, INK);
+        }
+        XmlGroup => {
+            p.open(&[(6.0, 2.0), (2.0, 2.0), (2.0, 22.0), (6.0, 22.0)], BLUE);
+            p.open(&[(18.0, 2.0), (22.0, 2.0), (22.0, 22.0), (18.0, 22.0)], BLUE);
+            p.lines(7.0, 7.0, 17.0, 3, 5.0, INK);
+        }
+        Validate => {
+            p.page(3.0, 2.0, 18.0, 22.0, 2);
+            p.thick(9.0, 15.0, 13.0, 19.0, GREEN, 2.2);
+            p.thick(13.0, 19.0, 22.0, 9.0, GREEN, 2.2);
+        }
+        Calendar => {
+            p.boxed(3.0, 4.0, 21.0, 21.0, PAPER, INK);
+            p.fill(3.0, 4.0, 21.0, 9.0, RED);
+            p.label("31", 3.0, 9.0, 21.0, 21.0, INK, Font::Ruler);
+        }
+        Phrase => {
+            p.boxed(2.0, 4.0, 22.0, 16.0, PAPER, INK);
+            p.poly(&[(6.0, 16.0), (6.0, 21.0), (11.0, 16.0)], INK, true);
+            p.lines(5.0, 8.0, 19.0, 2, 4.0, BLUE);
+        }
+        CharSpacing => {
+            p.label("가", 0.0, 2.0, 11.0, 15.0, INK, Font::Label);
+            p.label("가", 13.0, 2.0, 24.0, 15.0, INK, Font::Label);
+            p.line(6.0, 19.0, 18.0, 19.0, BLUE);
+            p.open(&[(8.0, 17.0), (6.0, 19.0), (8.0, 21.0)], BLUE);
+            p.open(&[(16.0, 17.0), (18.0, 19.0), (16.0, 21.0)], BLUE);
+        }
+        CharWidth => {
+            p.boxed(3.0, 4.0, 21.0, 16.0, PAPER, FIELD_EDGE);
+            p.label("가", 3.0, 3.0, 21.0, 16.0, INK, Font::Glyph);
+            p.arrow_right(4.0, 20.0, 20.0, BLUE);
+        }
+        CharBorder => {
+            p.frame(4.0, 3.0, 20.0, 21.0, BLUE);
+            p.label("가", 4.0, 3.0, 20.0, 21.0, INK, Font::Glyph);
+        }
+        ParagraphOptions => {
+            p.lines(3.0, 5.0, 21.0, 3, 3.5, INK);
+            p.lock(17.0, 17.0, ORANGE);
+        }
+        LineTabs => {
+            p.arrow_right(3.0, 7.0, 13.0, BLUE);
+            p.line(14.0, 4.0, 14.0, 10.0, BLUE);
+            p.lines(3.0, 14.0, 21.0, 3, 3.5, INK);
+        }
+        StyleMadang => {
+            for (l, t, colour) in [(2.0, 3.0, BLUE), (13.0, 3.0, GREEN), (2.0, 13.0, ORANGE), (13.0, 13.0, RED)] {
+                p.boxed(l, t, l + 9.0, t + 8.0, PAPER, colour);
+                p.fill(l + 2.0, t + 2.0, l + 7.0, t + 4.0, colour);
+            }
+        }
+        PageCopy => {
+            p.page(3.0, 2.0, 14.0, 17.0, 0);
+            p.page(9.0, 6.0, 21.0, 22.0, 4);
+        }
+        PagePaste => {
+            p.boxed(3.0, 3.0, 17.0, 20.0, YELLOW, ORANGE);
+            p.boxed(7.0, 1.5, 13.0, 5.0, PAPER, INK);
+            p.page(9.0, 8.0, 21.0, 22.0, 3);
+        }
+        Toolbars => {
+            p.boxed(2.0, 3.0, 22.0, 21.0, PAPER, INK);
+            p.fill(3.0, 4.0, 21.0, 10.0, SKY);
+            for x in [5.0, 10.0, 15.0] {
+                p.fill(x, 5.5, x + 3.0, 8.5, BLUE);
+            }
+        }
+        Pages => {
+            for (l, t) in [(3.0, 2.0), (13.0, 2.0), (3.0, 13.0), (13.0, 13.0)] {
+                p.boxed(l, t, l + 8.0, t + 9.0, PAPER, INK);
+            }
+        }
+        ZoomLock => {
+            p.magnifier(9.0, 9.0, 6.0);
+            p.lock(18.0, 17.0, ORANGE);
+        }
+        MailMerge => {
+            p.boxed(2.0, 6.0, 22.0, 19.0, PAPER, INK);
+            p.open(&[(2.0, 6.0), (12.0, 14.0), (22.0, 6.0)], INK);
+        }
+        AddIn => {
+            p.boxed(4.0, 8.0, 16.0, 20.0, SKY, BLUE);
+            p.circle(10.0, 7.0, 3.0, SKY, true);
+            p.circle(17.0, 14.0, 3.0, SKY, true);
         }
     }
 }

@@ -42,6 +42,11 @@ fn set_pointer(shape: PCWSTR) -> bool {
     true
 }
 
+/// Whether 표 그리기 or 표 지우개 is on, for its button.
+pub(super) fn table_tool_on(tool: TableTool) -> bool {
+    TOOL.get() == Some(tool)
+}
+
 impl WindowState {
     /// Whether a command may open its window or change the document now.
     fn table_command_ready(&self, hwnd: HWND) -> bool {

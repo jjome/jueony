@@ -2367,6 +2367,28 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.set_equation_script(document, version, path, script)
     }
 
+    pub(crate) fn insert_drawn_content(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, content: &crate::DrawnContent, size: (u32, u32),
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_drawn_content(document, version, place, byte, content, size)
+    }
+
+    pub(crate) fn set_drawn_content(
+        &mut self, version: DocumentVersion, path: &crate::ObjectPath, content: &crate::DrawnContent,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_drawn_content(document, version, path, content)
+    }
+
+    pub(crate) fn drawn_content(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Option<crate::DrawnContent> {
+        self.engine().drawn_content(self.current_document(version).ok()?.engine_document(), path)
+    }
+
+    pub(crate) fn cells_text(&self, version: DocumentVersion, at: &crate::cell_looks::CellsRange) -> Result<Vec<Vec<String>>, DocumentError> {
+        self.engine().cells_text(self.current_document(version)?.engine_document(), at)
+    }
+
     pub(crate) fn equation_script(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Option<String> {
         self.engine().equation_script(self.current_document(version).ok()?.engine_document(), path)
     }

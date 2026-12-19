@@ -149,6 +149,13 @@ const OBJECT_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::GroupObjects, w!("개체 묶기\tG"))),
     Some((MenuCommand::UngroupObjects, w!("개체 풀기\tU"))),
     None,
+    Some((MenuCommand::EditChartData, w!("차트 데이터 편집…"))),
+    Some((MenuCommand::ChangeChartKind, w!("차트 종류 변경…"))),
+    Some((MenuCommand::ChartParts, w!("차트 구성 요소…"))),
+    Some((MenuCommand::ChartDesign, w!("차트 레이아웃과 스타일…"))),
+    Some((MenuCommand::ChartFormat, w!("차트 요소 서식…"))),
+    Some((MenuCommand::EditTextArt, w!("글맵시 고치기…"))),
+    None,
     Some((MenuCommand::EditPolygonPoints, w!("다각형 편집"))),
     Some((MenuCommand::TogglePolygonClosed, w!("다각형 열기/닫기"))),
     None,
@@ -600,6 +607,10 @@ impl WindowState {
         for command in [MenuCommand::EditPolygonPoints, MenuCommand::TogglePolygonClosed, MenuCommand::ConnectorToStraight,
             MenuCommand::ConnectorToBent, MenuCommand::ConnectorToCurved] {
             command.set_available(popup.0, facts.editable && self.object_tool_available(command).unwrap_or(true));
+        }
+        for command in [MenuCommand::EditChartData, MenuCommand::ChangeChartKind, MenuCommand::ChartParts, MenuCommand::ChartDesign,
+            MenuCommand::ChartFormat, MenuCommand::EditTextArt] {
+            command.set_available(popup.0, facts.editable && self.drawn_content_available(command).unwrap_or(true));
         }
         if context == QuickContext::CellBlock {
             // 셀 블록의 복사는 표 전체 선택에서만 클립보드에 쓴다.

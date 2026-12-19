@@ -49,6 +49,8 @@ mod presentation_settings_test;
 mod ole_objects;
 #[path = "preview/selected_object.rs"]
 mod selected_object;
+#[path = "preview/chart_art.rs"]
+pub(crate) mod chart_art;
 pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]

@@ -2629,6 +2629,25 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.insert_equation_in(document, place, byte, script))
     }
 
+    /// A new 차트 or 글맵시 as one history entry; its control index.
+    pub(crate) fn insert_drawn_content(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize,
+        content: &crate::DrawnContent, (width, height): (u32, u32),
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        self.record_change(document, |engine, document| engine.insert_drawn_content(document, place, byte, content, width, height))
+    }
+
+    /// The 차트 or 글맵시 at `path` changed, as one history entry.
+    pub(crate) fn set_drawn_content(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, path: &crate::ObjectPath, content: &crate::DrawnContent,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_drawn_content(document, path, content).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     /// The equation at `path` changed or, with `None`, taken away, as one history entry.
     pub(crate) fn set_equation_script(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, path: &crate::ObjectPath, script: Option<&str>,

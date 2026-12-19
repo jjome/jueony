@@ -132,6 +132,8 @@ mod text_to_table_tests;
 mod ole_object;
 mod page_objects;
 mod equation_edit;
+mod drawn_content;
+mod ink_metafile;
 mod ole_edit;
 pub use ole_object::BodyOleObject;
 mod document_summary;
@@ -248,6 +250,7 @@ impl EngineDocument {
             return Err(OpenDocumentError::ProtectedDocument);
         }
         ole_edit::normalize_ole_aspects(&mut core);
+        core.fold_hwpx_charts();
         // 금칙 문자 사용자 설정 reaches the lines the file stored, as in Hangul.
         core.reflow_custom_line_break_violations();
         Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default() })
@@ -1697,7 +1700,8 @@ pub(super) fn password_protected_page(
 pub(super) fn authenticated_document(
     bytes: &[u8], format: DocumentFormat, password: &[u8],
 ) -> Result<EngineDocument, OpenDocumentError> {
-    let core = reopen_password_protected_copy(bytes, format, password)?;
+    let mut core = reopen_password_protected_copy(bytes, format, password)?;
+    core.fold_hwpx_charts();
     Ok(EngineDocument {
         core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
         bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(),

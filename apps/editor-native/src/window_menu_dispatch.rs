@@ -338,7 +338,22 @@ impl WindowState {
             MenuCommand::TranslateJapanese => self.translate_selection(hwnd, "일본어"),
             MenuCommand::TranslateChinese => self.translate_selection(hwnd, "중국어"),
             MenuCommand::SpellingCheck => self.check_selection_spelling(hwnd),
-            MenuCommand::InsertChart => self.insert_chart(hwnd),
+            MenuCommand::InsertChart | MenuCommand::InsertChartFromTable | MenuCommand::EditChartData | MenuCommand::ChartTurnRows
+            | MenuCommand::ChangeChartKind | MenuCommand::ChartParts | MenuCommand::ChartDesign | MenuCommand::ChartFormat
+            | MenuCommand::ChartTitle | MenuCommand::ChartAxisTitles | MenuCommand::ChartLabels | MenuCommand::ChartGridLines
+            | MenuCommand::ChartLegendNone | MenuCommand::ChartLegendRight | MenuCommand::ChartLegendLeft | MenuCommand::ChartLegendTop
+            | MenuCommand::ChartLegendBottom | MenuCommand::ChartLayout1 | MenuCommand::ChartLayout2 | MenuCommand::ChartLayout3
+            | MenuCommand::ChartLayout4 | MenuCommand::ChartLayout5 | MenuCommand::ChartLayout6 | MenuCommand::ChartLayout7
+            | MenuCommand::ChartLayout8 | MenuCommand::ChartColours1 | MenuCommand::ChartColours2 | MenuCommand::ChartColours3
+            | MenuCommand::ChartColours4 | MenuCommand::ChartColours5 | MenuCommand::ChartColours6 | MenuCommand::ChartColours7
+            | MenuCommand::ChartColours8 | MenuCommand::ChartColours9 | MenuCommand::ChartStyle1 | MenuCommand::ChartStyle2
+            | MenuCommand::ChartStyle3 | MenuCommand::ChartStyle4 | MenuCommand::ChartStyle5 | MenuCommand::ChartStyle6
+            | MenuCommand::ChartStyle7 | MenuCommand::ChartStyle8 | MenuCommand::InsertTextArt | MenuCommand::EditTextArt
+            | MenuCommand::TextArtLeft | MenuCommand::TextArtRight | MenuCommand::TextArtCenter | MenuCommand::TextArtJustify
+            | MenuCommand::TextArtDistribute | MenuCommand::TextArtShadowNone | MenuCommand::TextArtShadowApart
+            | MenuCommand::TextArtShadowJoined => {
+                self.drawn_content_command(hwnd, command);
+            }
             MenuCommand::TrackChangesToggle => self.toggle_track_changes(hwnd),
             MenuCommand::AcceptChangeAtCaret => self.accept_change_at_caret(hwnd),
             MenuCommand::RejectChangeAtCaret => self.reject_change_at_caret(hwnd),

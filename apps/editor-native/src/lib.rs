@@ -21,6 +21,8 @@ pub use adapters::{PlainRectangleFragment, PlainTableFragment};
 pub mod cell_looks;
 /// Painted outlines and pictures of drawing objects, shared with the engine without copying.
 pub use adapters::{InkCommand, InkPaint, InkSegment, InkStroke};
+/// 차트 and 글맵시 as their dialogs show and change them.
+pub use adapters::{DrawnContent, TextArtLook, chart_spec};
 pub use model::{ObjectPath, ObjectStep, PageDrawing, PageDrawings, PageObject, PageObjectKind};
 pub mod bookmark_editing;
 pub mod floating_picture_editing;

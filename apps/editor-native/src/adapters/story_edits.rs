@@ -27,6 +27,10 @@ impl RhwpWrap {
         document.body_line_starts().into_iter().map(|(paragraph, byte)| TextPosition { paragraph: app_paragraph(paragraph), byte }).collect()
     }
 
+    pub(crate) fn document_properties(document: &Document) -> Vec<(String, String)> {
+        document.document_properties()
+    }
+
     pub(crate) fn story_styles(document: &Document) -> Vec<(u8, String, bool)> {
         document.story_styles()
     }

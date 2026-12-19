@@ -5300,6 +5300,11 @@ impl Document {
         self.inner.body_line_starts()
     }
 
+    /// 문서 속성's names and values; times are UTC.
+    pub fn document_properties(&self) -> Vec<(String, String)> {
+        self.inner.document_properties()
+    }
+
     /// The styles in number order: (number, name, whether it is a character style).
     pub fn story_styles(&self) -> Vec<(u8, String, bool)> {
         self.inner.story_styles()

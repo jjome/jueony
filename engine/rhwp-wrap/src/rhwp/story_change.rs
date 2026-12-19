@@ -9,13 +9,37 @@ use ::rhwp::model::style::{Alignment, CharShapeMods, LineSpacingType, ParaShapeM
 use ::rhwp::DocumentCore;
 
 use super::story_edit::{
-    byte_scalar, field_text_stays, StoryCharacterFormat, StoryEditOutcome, StoryField, StoryFormat, StoryParagraphFormat,
+    byte_scalar, field_text_stays, StoryCharacterFormat, StoryEdit, StoryEditOutcome, StoryField, StoryFormat, StoryParagraphFormat,
     BIBLIOGRAPHY_ID, CITATION_ID, CONTENTS_ID, MAX_DEPTH, TITLE_SLOT,
 };
+use super::story_block as block;
 use super::story_flow::{Flow, Item, Slot};
 use crate::EditDocumentError;
 
 pub(super) type Outcome = Result<StoryEditOutcome, EditDocumentError>;
+
+/// Makes `edit` in the model.
+pub(super) fn apply(core: &mut DocumentCore, edit: &StoryEdit) -> Outcome {
+    match edit {
+        StoryEdit::Replace { changes, format } => replace(core, changes, format),
+        StoryEdit::RemoveControls { targets, keep_text } => remove_controls(core, targets, *keep_text),
+        StoryEdit::InsertPageNumber { at, total } => insert_page_number(core, at, *total),
+        StoryEdit::InsertField { at, field, shown } => insert_field(core, at, field, shown),
+        StoryEdit::InsertBlock { at, field, lines, tabs } => block::insert_block(core, at, field.as_ref(), lines, *tabs),
+        StoryEdit::SetBlock { at, command, lines } => block::set_block(core, at, command.as_deref(), lines),
+        StoryEdit::SetFields { fields } => set_fields(core, fields),
+        StoryEdit::Many(edits) => {
+            let mut all = StoryEditOutcome::default();
+            for edit in edits {
+                let one = apply(core, edit)?;
+                all.changed += one.changed;
+                all.kept += one.kept;
+                all.after = one.after.or(all.after);
+            }
+            Ok(all)
+        }
+    }
+}
 
 pub(super) fn index_in_list(place: &StoryPlace) -> usize {
     place.steps.last().map_or(place.root, |step| step.2)

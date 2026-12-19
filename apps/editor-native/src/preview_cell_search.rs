@@ -4,10 +4,16 @@ use jueony_editor_native::{
     CellReplacementReceipt, CellSearchFragment, CellSearchLocation, CellTextMatch, NestedCellTextMatch,
 };
 
+// 서식 찾기 and the searches outside the body and cells.
+#[path = "preview/story_search.rs"]
+mod story_search;
+pub(crate) use story_search::place_name;
+
 #[derive(Clone, PartialEq)]
 enum Match {
     Direct(CellTextMatch),
     Nested(NestedCellTextMatch),
+    Story(jueony_editor_native::story_edits::StoryAddress, Range<usize>),
 }
 
 impl Match {
@@ -15,6 +21,7 @@ impl Match {
         match self {
             Self::Direct(found) => (CellSearchLocation::Direct(found.range().paragraph), found.range().bytes.clone()),
             Self::Nested(found) => (CellSearchLocation::Nested(found.address()), found.bytes()),
+            Self::Story(..) => unreachable!("a story search marks its place itself"),
         }
     }
 }
@@ -46,6 +53,9 @@ impl Preview {
     pub(crate) fn find_in_scope(
         &mut self, scope: FindScope, query: &str, direction: FindDirection,
     ) -> Option<[BodyCaretRect; 2]> {
+        if Self::searches_stories(scope, query) {
+            return self.find_story(scope, query, direction);
+        }
         if scope == FindScope::Body {
             self.clear_cell_search();
             return self.find_body(query, direction);
@@ -55,7 +65,7 @@ impl Preview {
                 .map(|result| result.matches.into_iter().map(Match::Direct).collect()),
             FindScope::NestedCells => self.editor.find_nested_cell_text(self.version, query)
                 .map(|result| result.matches.into_iter().map(Match::Nested).collect()),
-            FindScope::Body => unreachable!(),
+            _ => unreachable!("the body and the stories have their own searches"),
         };
         let Ok(matches) = found else {
             self.show_notice("표 셀을 검색하지 못했습니다.");
@@ -114,6 +124,9 @@ impl Preview {
     pub(crate) fn replace_in_scope(
         &mut self, scope: FindScope, query: &str, replacement: &str,
     ) -> Option<[BodyCaretRect; 2]> {
+        if Self::searches_stories(scope, query) {
+            return self.replace_story(scope, query, replacement);
+        }
         if scope == FindScope::Body {
             self.clear_cell_search();
             return self.replace_search_match(query, replacement);
@@ -124,12 +137,16 @@ impl Preview {
         let result = match search.selected.clone() {
             Match::Direct(found) => self.editor.replace_cell_match(found, query, replacement),
             Match::Nested(found) => self.editor.replace_nested_cell_match(found, query, replacement),
+            Match::Story(..) => return self.replace_story(scope, query, replacement),
         };
         self.apply_cell_search_edit(result);
         None
     }
 
     pub(crate) fn replace_all_in_scope(&mut self, scope: FindScope, query: &str, replacement: &str) {
+        if Self::searches_stories(scope, query) {
+            return self.replace_all_stories(scope, query, replacement);
+        }
         let result = match scope {
             FindScope::Body => {
                 self.clear_cell_search();
@@ -137,6 +154,7 @@ impl Preview {
             }
             FindScope::DirectCells => self.editor.replace_all_cell_text(self.version, query, replacement),
             FindScope::NestedCells => self.editor.replace_all_nested_cell_text(self.version, query, replacement),
+            _ => return,
         };
         self.apply_cell_search_edit(result);
     }

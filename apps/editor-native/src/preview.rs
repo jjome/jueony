@@ -11,6 +11,11 @@ mod character_shape;
 pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 #[path = "preview/search_list.rs"]
 mod search_list;
+#[path = "preview/story_tools.rs"]
+mod story_tools;
+#[path = "preview/story_lists.rs"]
+mod story_lists;
+pub(crate) use story_tools::{BrowseBy, ItemPart, MarkPlace};
 #[path = "preview/ruby_editing.rs"]
 mod ruby_editing;
 #[path = "preview/story_conversion.rs"]
@@ -28,7 +33,7 @@ mod presentation_settings_test;
 #[path = "preview/ole_objects.rs"]
 mod ole_objects;
 pub(crate) use go_to::CellAggregate;
-pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
+pub(crate) use search_list::{ReferenceLead, SearchHit};
 #[path = "preview/track_changes.rs"]
 mod track_changes;
 #[path = "preview/document_info.rs"]

@@ -63,6 +63,8 @@ pub struct StoryParagraphInfo {
     pub text: String,
     pub style: u8,
     pub controls: Vec<StoryControl>,
+    /// How many fields begun in earlier paragraphs end here.
+    pub ends: usize,
     /// The cell of a body table it stands directly in: (anchor, control, row, column).
     pub cell: Option<(BodyParagraph, usize, u16, u16)>,
 }
@@ -162,6 +164,8 @@ pub enum StoryEdit {
     SetBlock { at: (StoryAddress, usize), command: Option<String>, lines: Vec<StoryLine> },
     /// New texts (and commands) for fields inside one paragraph.
     SetFields { fields: Vec<(StoryAddress, usize, String, Option<String>)> },
+    /// Several edits as one, each on the document the one before left.
+    Many(Vec<StoryEdit>),
 }
 
 /// What a [`StoryEdit`] did.
@@ -440,7 +444,7 @@ impl EngineDocument {
                 _ => None,
             };
             found.push(StoryParagraphInfo {
-                place, kind, text: paragraph.text.clone(), style: paragraph.style_id, controls: controls_of(paragraph), cell,
+                place, kind, text: paragraph.text.clone(), style: paragraph.style_id, controls: controls_of(paragraph), ends: paragraph.orphan_field_ends.len(), cell,
             });
         };
         for (index, section) in self.core.document().sections.iter().enumerate() {
@@ -550,6 +554,26 @@ impl EngineDocument {
             .map(|(id, style)| (id as u8, style.local_name.clone(), style.style_type == 1)).collect()
     }
 
+    /// 문서 속성: each property's name and value, as 문서 속성 삽입 offers them: the six of 문서 요약,
+    /// 마지막 저장한 사람, the stored times (UTC, as 2026-12-20T05:04:03Z) and the document's own others.
+    pub(crate) fn document_properties(&self) -> Vec<(String, String)> {
+        let mut found: Vec<(String, String)> = Vec::new();
+        if let Some(summary) = self.document_summary() {
+            for (name, value) in ["제목", "주제", "지은이", "키워드", "기타", "날짜"].into_iter().zip(&summary.values) {
+                found.push((name.to_owned(), value.clone()));
+            }
+            found.push(("마지막 저장한 사람".to_owned(), summary.last_saved_by));
+        }
+        let times: serde_json::Value = serde_json::from_str(&self.core.get_document_stored_information_native()).unwrap_or_default();
+        for (name, key) in [("만든 날짜", "created"), ("마지막 저장한 날짜", "modified"), ("마지막 인쇄한 날짜", "lastPrinted")] {
+            let stored = times[key].as_object().and_then(|value| value.values().filter_map(serde_json::Value::as_str).find(|text| text.ends_with('Z')));
+            found.push((name.to_owned(), stored.unwrap_or("").to_owned()));
+        }
+        let package = self.core.document().hwpx_aux_entry("Contents/content.hpf").map(String::from_utf8_lossy);
+        found.extend(package.map(|xml| own_properties(&xml)).unwrap_or_default());
+        found
+    }
+
     /// Makes `edit` as one change; nothing changes when it fails.
     pub(crate) fn apply_story_edit(&mut self, edit: &StoryEdit) -> Result<StoryEditOutcome, EditDocumentError> {
         let checkpoint = self.checkpoint().map_err(|_| EditDocumentError::EditFailed)?;
@@ -562,15 +586,7 @@ impl EngineDocument {
     }
 
     fn make_story_edit(&mut self, edit: &StoryEdit) -> Result<StoryEditOutcome, EditDocumentError> {
-        let outcome = self.atomic_edit(|core| match edit {
-            StoryEdit::Replace { changes, format } => change::replace(core, changes, format),
-            StoryEdit::RemoveControls { targets, keep_text } => change::remove_controls(core, targets, *keep_text),
-            StoryEdit::InsertPageNumber { at, total } => change::insert_page_number(core, at, *total),
-            StoryEdit::InsertField { at, field, shown } => change::insert_field(core, at, field, shown),
-            StoryEdit::InsertBlock { at, field, lines, tabs } => change::insert_block(core, at, field.as_ref(), lines, *tabs),
-            StoryEdit::SetBlock { at, command, lines } => change::set_block(core, at, command.as_deref(), lines),
-            StoryEdit::SetFields { fields } => change::set_fields(core, fields),
-        })?;
+        let outcome = self.atomic_edit(|core| change::apply(core, edit))?;
         // What goes in or out as structure must read back from both formats.
         if outcome.changed == 0 || matches!(edit, StoryEdit::Replace { .. }) {
             return Ok(outcome);
@@ -597,4 +613,21 @@ impl EngineDocument {
     pub(crate) fn story_is_editable(&self, place: &StoryAddress) -> bool {
         change::paragraph_at(&self.core, place).is_some_and(|paragraph| Flow::read(paragraph).is_some())
     }
+}
+
+/// The `<opf:meta name="…">` properties of an HWPX package that 문서 요약 does not show.
+fn own_properties(xml: &str) -> Vec<(String, String)> {
+    const KNOWN: [&str; 8] = ["subject", "creator", "keyword", "description", "date", "lastsaveby", "CreatedDate", "ModifiedDate"];
+    let plain = |text: &str| text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
+    let mut found = Vec::new();
+    for element in xml.split("<opf:meta ").skip(1) {
+        let Some((attributes, rest)) = element.split_once('>') else { continue };
+        let quoted = |name: &str| attributes.split_once(&format!("{name}=\"")).and_then(|(_, value)| value.split_once('"')).map(|(value, _)| plain(value));
+        let Some(name) = quoted("name").filter(|name| !KNOWN.contains(&name.as_str())) else { continue };
+        // The value is the element's text, or its `content` when that is not only the type's name.
+        let text = if attributes.ends_with('/') { String::new() } else { plain(rest.split('<').next().unwrap_or("")) };
+        let value = if text.is_empty() { quoted("content").filter(|value| value != "text").unwrap_or_default() } else { text };
+        found.push((name, value));
+    }
+    found
 }

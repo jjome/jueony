@@ -29,6 +29,10 @@ impl Host {
         Ok(self.editing.body_line_starts(self.current_document(version)?))
     }
 
+    pub(crate) fn document_properties(&self, version: DocumentVersion) -> Result<Vec<(String, String)>, DocumentError> {
+        Ok(self.editing.document_properties(self.current_document(version)?))
+    }
+
     pub(crate) fn story_styles(&self, version: DocumentVersion) -> Result<Vec<(u8, String, bool)>, DocumentError> {
         Ok(self.editing.story_styles(self.current_document(version)?))
     }

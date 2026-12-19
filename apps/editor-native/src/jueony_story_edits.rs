@@ -33,6 +33,11 @@ impl Jueony {
         self.host.body_line_starts(version)
     }
 
+    /// 문서 속성's names and values, the document's own ones included; times are UTC.
+    pub fn document_properties(&self, version: DocumentVersion) -> Result<Vec<(String, String)>, DocumentError> {
+        self.host.document_properties(version)
+    }
+
     /// The styles: (number, name, whether it is a character style).
     pub fn story_styles(&self, version: DocumentVersion) -> Result<Vec<(u8, String, bool)>, DocumentError> {
         self.host.story_styles(version)

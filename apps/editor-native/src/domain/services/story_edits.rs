@@ -40,6 +40,10 @@ impl Editing<RhwpWrap> {
         RhwpWrap::body_line_starts(&document.document)
     }
 
+    pub(crate) fn document_properties(&self, document: &EngineDocument<RhwpWrap>) -> Vec<(String, String)> {
+        RhwpWrap::document_properties(&document.document)
+    }
+
     pub(crate) fn story_styles(&self, document: &EngineDocument<RhwpWrap>) -> Vec<(u8, String, bool)> {
         RhwpWrap::story_styles(&document.document)
     }

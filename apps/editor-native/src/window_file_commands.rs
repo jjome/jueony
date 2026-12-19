@@ -114,6 +114,7 @@ impl WindowState {
             FileCommand::EditEquation => self.change_selected_equation(hwnd, false),
             FileCommand::DeleteEquation => self.change_selected_equation(hwnd, true),
             FileCommand::InspectRectangle => self.inspect_selected_rectangle(hwnd),
+            FileCommand::ObjectProperties => self.open_chosen_object_properties(hwnd),
             FileCommand::OleObjectProperties => self.edit_selected_ole_size(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind, false),
             FileCommand::HeaderFooterDialog => self.create_header_footer(hwnd, HeaderFooterKind::Header, true),

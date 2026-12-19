@@ -27,7 +27,7 @@ mod presentation_settings;
 mod presentation_settings_test;
 #[path = "preview/ole_objects.rs"]
 mod ole_objects;
-mod object_looks;
+pub(crate) mod object_looks;
 pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
@@ -4352,6 +4352,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
         self.clear_pointer_object_focus();
         let version = self.version;
+        if self.finish_text_box_link(x, y) {
+            return Some(TextDrag { version: self.version, anchor: PointerPosition::Picture });
+        }
         // A click on a group chooses the whole group, as Hangul does (개체 풀기 then applies).
         if self.choose_group_at(x, y) {
             return Some(TextDrag { version, anchor: PointerPosition::Picture });

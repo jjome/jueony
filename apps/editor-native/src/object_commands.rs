@@ -125,3 +125,22 @@ pub(crate) const PICTURE: &[M] = &[
 pub(crate) fn is_object_command(command: M) -> bool {
     ITEMS.iter().any(|(known, _)| *known == command)
 }
+
+/// What P and 고치기 open, for the command map.
+pub(crate) const PROPERTIES: &[M] = &[
+    M::ObjectProperties, M::ResizePicture, M::InspectEquation, M::EditTextBox, M::OleObjectProperties,
+];
+/// The remaining direct commands, for the command map.
+pub(crate) const DRAWING: &[M] = &[
+    M::ObjectLineProperties, M::ObjectFillProperties, M::ObjectShadowProperties, M::ObjectTextBoxProperties, M::PictureEffectProperties,
+    M::ObjectLineColour, M::ObjectLineWidth, M::ObjectLineKind, M::ObjectArrowKind, M::ObjectFillColour, M::ObjectNoFill, M::ObjectPattern,
+    M::ObjectGradation, M::ObjectShadeDarker, M::ObjectShadeLighter, M::ObjectShadowKind, M::ObjectShadowColour, M::ObjectShadowLeft,
+    M::ObjectShadowRight, M::ObjectShadowUp, M::ObjectShadowDown, M::TextBoxMargins, M::TextBoxAlignTop, M::TextBoxAlignMiddle,
+    M::TextBoxAlignBottom, M::ObjectSameWidth, M::ObjectSameHeight, M::ObjectSameSize, M::ObjectAlignTop, M::ObjectAlignMiddle,
+    M::ObjectAlignBottom, M::ObjectAlignLeft, M::ObjectAlignCenter, M::ObjectAlignRight, M::ObjectSpreadAcross, M::ObjectSpreadDown,
+    M::ObjectRotateRight, M::ObjectRotateLeft, M::ObjectRotateAngle, M::ObjectFlipHorizontal, M::ObjectFlipVertical, M::ObjectSkewLeft,
+    M::ObjectSkewRight, M::ObjectSkewUp, M::ObjectSkewDown, M::ObjectTurnReset, M::CopyObjectLook, M::PasteObjectLook, M::SetNewObjectLook,
+    M::ShapeAddText, M::RemoveTextBox, M::LinkTextBoxes, M::UnlinkTextBoxes, M::PreviousTextBox, M::NextTextBox, M::PictureStyle,
+    M::PictureCrop, M::PictureOriginal, M::PictureBrightness, M::PictureContrast, M::PictureGrayscale, M::PictureBlackWhite,
+    M::PictureWatermark, M::PictureTransparency, M::PictureShadow, M::PictureReflection, M::PictureGlow, M::PictureSoftEdge, M::PictureMargins,
+];

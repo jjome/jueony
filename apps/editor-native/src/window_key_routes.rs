@@ -44,6 +44,9 @@ impl WindowState {
             if preview.selected_ole_object().is_some() {
                 return Some(FileCommand::OleObjectProperties);
             }
+            if !preview.chosen_objects().is_empty() {
+                return Some(FileCommand::ObjectProperties);
+            }
             match (
                 preview.picture_selection_bounds().is_some(),
                 preview.selected_equation().is_some(),

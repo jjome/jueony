@@ -392,6 +392,8 @@ enum FileCommand {
     EditEquation,
     DeleteEquation,
     InspectRectangle,
+    /// 개체 속성 of the chosen drawing objects, pictures, groups or equations.
+    ObjectProperties,
     /// 개체 속성 of the chosen OLE object.
     OleObjectProperties,
     CreateStory(HeaderFooterKind),

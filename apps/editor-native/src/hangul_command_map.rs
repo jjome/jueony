@@ -606,20 +606,20 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         "최상위 표 셀 블록에서 표시 중인 쪽의 줄 전체를 잡는다."),
     mapped(173, A::Shortcut, "셀 이동·표 안 탭", "Tab / Shift+Tab / Ctrl+Tab", X::Table, &[], "Tab / Shift+Tab", C::TableCell,
         V::KeyOnly, "Ctrl+Tab은 문서 탭 전환에 쓴다."),
-    mapped(174, A::Shortcut, "개체 속성", "P", X::Object, &[M::ResizePicture, M::InspectEquation, M::EditTextBox, M::OleObjectProperties], "P",
+    mapped(174, A::Shortcut, "개체 속성", "P", X::Object, crate::object_commands::PROPERTIES, "P",
         C::ObjectSelected, V::Full, ""),
     mapped(175, A::Shortcut, "개체 묶기·풀기", "G / U", X::Object, &[M::GroupObjects, M::UngroupObjects], "G / U",
         C::ObjectSelected, V::Partial,
         "개체 선택 상자나 Shift+클릭으로 고른 같은 쪽의 떠 있는 그리기 개체·그림을 묶고, 상자로 고른 묶음 하나를 한 단계 푼다. \
          다른 기준 위치를 가진 개체는 첫 개체의 기준 위치로 묶는다(한글은 새 그리기 속성의 기준을 따름)."),
-    mapped(176, A::Shortcut, "개체 순서", "Shift+PageUp / Shift+PageDown", X::Object, &[],
+    mapped(176, A::Shortcut, "개체 순서", "Shift+PageUp / Shift+PageDown", X::Object, crate::object_commands::PLACE,
         "Shift+PageUp / Shift+PageDown", C::ObjectSelected, V::KeyOnly,
         "떠 있는 PNG를 같은 구역의 도형·그림 사이에서 한 단계 앞·뒤로 옮긴다. 사각형·글상자·수식은 아직 받지 않는다."),
     mapped(177, A::Shortcut, "개체 배치 앞·뒤", "Shift+Home / Shift+End", X::Object, &[],
         "Shift+Home / Shift+End, Ctrl+Shift+Home / Ctrl+Shift+End", C::ObjectSelected, V::KeyOnly,
         "떠 있는 PNG만 받는다. Shift+Home/End는 맨 앞·맨 뒤, Ctrl+Shift+Home/End는 글 앞·글 뒤 배치로 둔다. \
          한글 2024의 정확한 키 배정은 설치본에서 확인해야 한다."),
-    mapped(178, A::Shortcut, "개체 크기·위치", "화살표 / Shift+화살표", X::Object, &[], "화살표 / Shift+화살표", C::ObjectSelected,
+    mapped(178, A::Shortcut, "개체 크기·위치", "화살표 / Shift+화살표", X::Object, crate::object_commands::DRAWING, "화살표 / Shift+화살표", C::ObjectSelected,
         V::Partial, "글자처럼 놓인 PNG의 너비·높이를 Shift+화살표로, 떠 있는 PNG의 위치를 화살표로 1mm씩 바꾼다. \
          다른 개체 종류와 Alt+화살표의 미세 이동은 없다."),
     mapped(179, A::Shortcut, "메뉴 키팁", "Alt / F10", X::Document, &[], "Alt / F10", C::Always, V::KeyOnly,

@@ -293,6 +293,31 @@ impl WindowState {
             Err(_) => false,
         }
     }
+
+    /// Ctrl or Shift pressed or let go: the pointer changes at once over an object's link (a
+    /// hand while Ctrl is held) without waiting for the mouse to move. Never takes the key.
+    pub(super) fn refresh_link_pointer(&self, hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SendMessageW, WM_MOUSEMOVE, WM_SETCURSOR, WindowFromPoint};
+        if !refreshes_link_pointer(message, wparam.0, lparam.0) || self.file_prompt.get() {
+            return false;
+        }
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_err() || unsafe { WindowFromPoint(point) } != hwnd {
+            return false;
+        }
+        const HTCLIENT: isize = 1;
+        let _ = unsafe { SendMessageW(hwnd, WM_SETCURSOR, Some(WPARAM(hwnd.0 as usize)), Some(LPARAM(HTCLIENT | ((WM_MOUSEMOVE as isize) << 16)))) };
+        false
+    }
+}
+
+/// Whether key `message` for virtual key `key` changes which pointer a link wants: Ctrl or Shift
+/// going down (not its auto-repeat, bit 30 of `lparam`) or up.
+pub(super) fn refreshes_link_pointer(message: u32, key: usize, lparam: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::WM_KEYUP;
+    let modifier = key == usize::from(VK_CONTROL.0) || key == usize::from(VK_SHIFT.0);
+    modifier && (message == WM_KEYUP || (message == WM_KEYDOWN && lparam & (1 << 30) == 0))
 }
 
 /// Whether a click at `at` and `time` is the second of a double click, as Windows counts them.

@@ -77,7 +77,9 @@ impl WindowState {
         }
         self.check_candidate_dispatch_target(Some(id));
         self.show_candidate_progress(hwnd, id);
+        self.show_translation_progress(hwnd, id);
         let Some(ModelCompletion { result, provider_receipt, cancellation, edit, recording, source, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
+        self.end_translation_progress(id);
         let receipt = provider_receipt.as_ref().map(|receipt| (id, receipt));
         let read_scope = self.read_suggestion_scope.borrow_mut().take();
         if candidate_invalidated || edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
@@ -126,6 +128,10 @@ impl WindowState {
             _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             _ if stale_paragraph_reply => self.set_notice(hwnd, "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 응답을 표시하지 않았습니다."),
+            Ok(Ok(ModelOutput::Translation(done))) => {
+                self.file_prompt.set(false);
+                self.finish_translation(hwnd, *done);
+            }
             Ok(Ok(ModelOutput::StaleBodyCandidates)) => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             Ok(Ok(ModelOutput::BodyCandidatePolicyBlocked(error))) => self.set_notice(hwnd, error.to_string()),
             Ok(Ok(ModelOutput::BodyCandidateOutputOverrun)) => self.set_notice(hwnd, "공급자가 요청 한도보다 많은 출력 토큰을 보고해 후보 생성을 중지했습니다."),

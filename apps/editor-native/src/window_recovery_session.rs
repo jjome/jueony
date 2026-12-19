@@ -104,9 +104,10 @@ impl WindowState {
         let Ok(mut recovery) = self.recovery.try_borrow_mut() else { return };
         let Some(recovery) = recovery.as_mut() else { return };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
-        let state = recovery.poll_with_schedule(now, preview.dirty_version(), schedule, |version| {
-            preview.recovery_snapshot(version)
-        });
+        // What is typed in a memo or form box goes into the copy too.
+        let (boxed, typed) = self.typed_in_box(&preview);
+        let dirty = preview.dirty_version().or_else(|| (typed != 0 && !preview.content_read_only()).then(|| preview.document_version()));
+        let state = recovery.poll_typed(now, dirty, typed, schedule, |version| preview.recovery_snapshot_with(version, boxed.as_slice()));
         match state {
             RecoveryUpdate::Failed => {
                 preview.show_notice(RECOVERY_FAILED);

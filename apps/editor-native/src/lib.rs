@@ -36,7 +36,7 @@ pub use model::{ObjectPath, ObjectStep, PageDrawing, PageDrawings, PageObject, P
 pub mod picture_edits;
 /// Every paragraph of a document and the changes 찾아 바꾸기, 조판 부호 지우기 and 차례 make to them.
 pub use adapters::story_edits;
-pub use adapters::engine_calls::{document_copy, read_linked_pictures_on_open};
+pub use adapters::engine_calls::{document_copy, read_linked_pictures_on_open, translated_document, translation_texts};
 /// Makes a PDF of chosen pages, on any thread.
 pub type PagesJob = Box<dyn FnOnce() -> Result<Vec<u8>, DocumentError> + Send>;
 /// Makes the HWPX a conversion starts from, on any thread.
@@ -185,6 +185,7 @@ pub use file_storage::{observe_next_save_final_probe, observe_next_save_publish,
 pub use protected_file::{PasswordChangeError, PasswordCopyError, PreparedUnprotectedCopy, ProtectedCopyEditSession, ProtectedFileOpen, ProtectedFileReadSession};
 #[cfg(windows)]
 pub use host::{PreparedFileOpen, PreparedPlainFile};
+pub use host::security::CopyPassword;
 #[cfg(windows)]
 #[doc(hidden)]
 pub use file_storage::pdf_file::write_new_pdf;
@@ -197,7 +198,7 @@ pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeight
 #[cfg(windows)]
 pub use jueony::HwpSumCopyApproval;
 pub use jueony::set_line_break_forbidden;
-pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftSourceOrigin, DraftTextBoxSelection, SCOPED_DRAFT_SCHEMA};
+pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftSourceOrigin, DraftTextBoxSelection, TypedStory, SCOPED_DRAFT_SCHEMA};
 #[cfg(windows)]
 pub use recovery::{DraftDiscardApproval, DraftRestoreClaim};
 pub use model::{

@@ -450,6 +450,10 @@ impl WindowState {
             MenuCommand::TranslateKorean => self.translate_selection(hwnd, "한국어"),
             MenuCommand::TranslateJapanese => self.translate_selection(hwnd, "일본어"),
             MenuCommand::TranslateChinese => self.translate_selection(hwnd, "중국어"),
+            MenuCommand::TranslateText => self.open_translation(hwnd, None),
+            MenuCommand::TranslateParagraph => self.open_translation(hwnd, Some(crate::translation::Unit::Paragraph)),
+            MenuCommand::TranslateDocument => self.open_translation(hwnd, Some(crate::translation::Unit::Document)),
+            MenuCommand::TranslateCancel => self.cancel_translation(hwnd),
             MenuCommand::SpellingCheck => self.check_selection_spelling(hwnd),
             MenuCommand::InsertChart | MenuCommand::InsertChartFromTable | MenuCommand::EditChartData | MenuCommand::ChartTurnRows
             | MenuCommand::ChangeChartKind | MenuCommand::ChartParts | MenuCommand::ChartDesign | MenuCommand::ChartFormat

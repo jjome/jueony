@@ -53,19 +53,36 @@ pub(super) const SCREEN_NOTICE: &str = "<<숨은 설명>> 편집 화면입니다
 
 /// The document waiting while its 숨은 설명 is edited, and that comment.
 pub(super) struct HiddenCommentScreen {
-    body: TabDocument,
-    target: HiddenCommentAddress,
+    pub(super) body: TabDocument,
+    pub(super) target: HiddenCommentAddress,
     /// The 닫기 step under the screen that put what was edited here in, when the screen was opened
     /// again by undoing it.
     redo: Option<ClosingStep>,
     /// The screen of the comment this one is in, waiting under it (Hangul 2024 puts a 숨은 설명
     /// inside the one being edited, 12-17); `body` is then that screen's document.
-    outer: Option<Box<HiddenCommentScreen>>,
+    pub(super) outer: Option<Box<HiddenCommentScreen>>,
     /// Opened from a 머리말/꼬리말 or 각주/미주 box: 닫기 opens that box again with the caret right
     /// after the comment, as Hangul's caret goes back into the header or note (12-18).
     from_box: bool,
 }
 
+impl HiddenCommentScreen {
+    fn document_mut(&mut self) -> &mut TabDocument {
+        match &mut self.outer {
+            Some(outer) => outer.document_mut(),
+            None => &mut self.body,
+        }
+    }
+
+    /// The document's recovery job, out of it while the screens are read.
+    pub(super) fn take_recovery(&mut self) -> Option<crate::auto_recovery::AutoRecovery> {
+        self.document_mut().recovery.take()
+    }
+
+    pub(super) fn put_recovery(&mut self, recovery: crate::auto_recovery::AutoRecovery) {
+        self.document_mut().recovery = Some(recovery);
+    }
+}
 
 /// A 닫기 step: its number in the document's history (or the outer screen's), and the step the
 /// screen's own history stood at when it closed.
@@ -327,22 +344,6 @@ impl WindowState {
         let outer = self.hidden_comment_screen.borrow_mut().take().map(Box::new);
         *self.hidden_comment_screen.borrow_mut() = Some(HiddenCommentScreen { body, target, redo, outer, from_box: false });
         self.show_hidden_comment_tab(comment);
-    }
-
-    /// While a screen is open the document waits aside: its unsaved changes still go to the
-    /// automatic recovery copies.
-    pub(super) fn poll_waiting_recovery(&self, now: std::time::Instant) {
-        let schedule = self.auto_recovery_schedule.get();
-        let Ok(mut screen) = self.hidden_comment_screen.try_borrow_mut() else { return };
-        let Some(mut screen) = screen.as_mut() else { return };
-        while screen.outer.is_some() {
-            let Some(outer) = screen.outer.as_mut() else { return };
-            screen = outer;
-        }
-        let TabDocument { preview, recovery, .. } = &mut screen.body;
-        if let Some(recovery) = recovery.as_mut() {
-            let _ = recovery.poll_with_schedule(now, preview.dirty_version(), schedule, |version| preview.recovery_snapshot(version));
-        }
     }
 
     /// 닫기 (Shift+Esc): what the screen holds goes into the comment as one undo step and the

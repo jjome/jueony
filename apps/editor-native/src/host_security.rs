@@ -7,7 +7,7 @@
 //! sealed as a read-only document is, so the editing, saving and recovery ports refuse it.
 use super::save::save_to_binding;
 use super::{EngineDocument, Host, PreparedPlainFile, allocate_document_id, save};
-use crate::contracts::{DocumentError, DocumentFormat, DocumentSecurityEngine, FileError, SaveReceipt};
+use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat, DocumentSecurityEngine, FileError, SaveReceipt};
 use crate::document_security::{DistributionLimits, DocumentProtection, DocumentScript, PrivateDetail, PrivateField};
 use crate::editing::Editing;
 use crate::model::DocumentVersion;
@@ -23,6 +23,10 @@ pub(crate) struct DocumentSecurity {
     distribution: Option<DistributionLimits>,
 }
 
+/// An 열기 암호 on its way to a document made from the one it protects. It can only be given to
+/// [`Host::protect_copy`]; nothing reads or shows it.
+pub struct CopyPassword(Zeroizing<Vec<u8>>);
+
 /// The bytes a save writes: encrypted when the document has an 열기 암호.
 pub(super) fn encode_secured(
     editing: &Editing<crate::adapters::RhwpWrap>, document: &EngineDocument, format: DocumentFormat,
@@ -34,6 +38,36 @@ pub(super) fn encode_secured(
     match security.and_then(|security| security.password.as_ref()) {
         Some(password) => editing.engine().encode_protected(document.engine_document(), format, password),
         None => editing.encode(document, format),
+    }
+}
+
+/// Whether what `story` goes into is at the same place in `copy` as in `live`.
+fn same_place(
+    engine: &crate::adapters::RhwpWrap, live: &<crate::adapters::RhwpWrap as DocumentEngine>::Document,
+    copy: &<crate::adapters::RhwpWrap as DocumentEngine>::Document, story: &crate::TypedStory,
+) -> bool {
+    use crate::annotations::AnnotationEdit;
+    use crate::{CommentParagraph, TypedStory};
+    match story {
+        TypedStory::Screen { target, .. } => match (&target.paragraph, target.note()) {
+            (CommentParagraph::Whole(crate::EditedStory::TextBox(place)), _) =>
+                engine.text_box_of(live, &place.path()) == engine.text_box_of(copy, &place.path()),
+            (CommentParagraph::Whole(_), _) => engine.document_stories(live) == engine.document_stories(copy),
+            (_, Some(place)) => {
+                let note = |document| engine.annotations(document).notes.into_iter().find(|note| note.place == place);
+                note(live).is_some_and(|here| note(copy).is_some_and(|there| (here.kind, here.byte, here.text) == (there.kind, there.byte, there.text)))
+            }
+            _ => engine.hidden_comments_in(live, &target.paragraph) == engine.hidden_comments_in(copy, &target.paragraph),
+        },
+        TypedStory::Box(AnnotationEdit::SetMemo { place, .. }) => {
+            let memo = |document| engine.annotations(document).memos.into_iter().find(|memo| memo.place == *place);
+            memo(live).is_some_and(|here| memo(copy).is_some_and(|there| (here.bytes, here.text) == (there.bytes, there.text)))
+        }
+        TypedStory::Box(AnnotationEdit::SetForms(forms)) => {
+            let listed = engine.annotations(copy).forms;
+            forms.iter().all(|(place, form)| listed.iter().any(|there| there.place == *place && there.data.name == form.name))
+        }
+        TypedStory::Box(_) => false,
     }
 }
 
@@ -178,6 +212,46 @@ impl Host {
     /// The bytes of a recovery draft: encrypted under the document's own password.
     pub(crate) fn encode_draft(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         encode_secured(&self.editing, self.current_document(version)?, format, self.security.get(&version.document))
+    }
+
+    /// As [`Self::encode_draft`] with what is being typed outside the document (`typed`) put into a
+    /// copy of it. The open document, its history and its version stay as they are.
+    pub(crate) fn encode_typed_draft(
+        &self, version: DocumentVersion, format: DocumentFormat, typed: &[crate::TypedStory],
+    ) -> Result<Vec<u8>, DocumentError> {
+        let document = self.current_document(version)?;
+        let security = self.security.get(&version.document);
+        if security.is_some_and(|security| security.write_locked || security.distribution.is_some()) {
+            return Err(DocumentError::ProtectedDocument);
+        }
+        let engine = self.engine();
+        let live = document.engine_document();
+        let mut copy = engine.open(&engine.encode(live, format)?)?;
+        for story in typed {
+            // The place must name the same thing in the copy, read back from its own bytes.
+            if !same_place(engine, live, &copy, story) {
+                return Err(DocumentError::EngineFailure);
+            }
+            match story {
+                crate::TypedStory::Screen { target, story } => engine.set_hidden_comment_story_in(&mut copy, target, story)?,
+                crate::TypedStory::Box(edit) => engine.edit_annotation(&mut copy, edit)?,
+            }
+        }
+        match security.and_then(|security| security.password.as_ref()) {
+            Some(password) => engine.encode_protected(&copy, format, password),
+            None => engine.encode(&copy, format),
+        }
+    }
+
+    /// The 열기 암호 of `version` for a document made from it ([`Self::protect_copy`]); none when it
+    /// has none.
+    pub(crate) fn password_for_copy(&self, version: DocumentVersion) -> Option<CopyPassword> {
+        self.security.get(&version.document)?.password.clone().map(CopyPassword)
+    }
+
+    /// Puts a document made from a protected one under the same 열기 암호, for its saves and drafts.
+    pub(crate) fn protect_copy(&mut self, version: DocumentVersion, password: &CopyPassword) -> Result<(), DocumentError> {
+        self.set_document_passwords(version, Some(Some(password.0.clone())), None)
     }
 
     /// The bytes of another file of the same document (동시 저장): under the same password.

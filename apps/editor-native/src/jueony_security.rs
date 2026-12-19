@@ -49,6 +49,20 @@ impl Jueony {
         self.host.encode_draft(version, format)
     }
 
+    /// As [`Self::encode_draft`] with what is being typed on an editing screen or in a memo box put in.
+    pub fn encode_typed_draft(&self, version: DocumentVersion, format: DocumentFormat, typed: &[crate::TypedStory]) -> Result<Vec<u8>, DocumentError> {
+        self.host.encode_typed_draft(version, format, typed)
+    }
+
+    /// The 열기 암호 of `version`, to put a document made from it under too.
+    pub fn password_for_copy(&self, version: DocumentVersion) -> Option<crate::CopyPassword> {
+        self.host.password_for_copy(version)
+    }
+
+    pub fn protect_copy(&mut self, version: DocumentVersion, password: &crate::CopyPassword) -> Result<(), DocumentError> {
+        self.host.protect_copy(version, password)
+    }
+
     /// Bytes for another file of the same document, under the same password.
     pub fn encode_companion(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         self.host.encode_companion(version, format)

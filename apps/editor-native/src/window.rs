@@ -567,6 +567,8 @@ mod window_hidden_comment;
 
 #[path = "window_story_screens.rs"]
 mod window_story_screens;
+#[path = "window_typed_recovery.rs"]
+mod window_typed_recovery;
 #[path = "window_note_screens.rs"]
 mod window_note_screens;
 
@@ -1705,6 +1707,9 @@ mod window_header_footer;
 
 #[path = "window_model_requests.rs"]
 mod window_model_requests;
+#[path = "window_translation.rs"]
+mod window_translation;
+pub(crate) use window_translation::TranslationTarget;
 
 fn read_range_policy_snapshot() -> Option<Option<(PathBuf, [u8; 32])>> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]

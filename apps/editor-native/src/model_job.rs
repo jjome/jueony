@@ -122,6 +122,8 @@ pub(crate) enum ModelOutput {
     AnthropicRewrite(Vec<u8>),
     GeminiRewrite(Vec<u8>),
     HyperClovaRewrite(Vec<u8>),
+    /// 번역: the answers to its pieces.
+    Translation(Box<translation::Translated>),
 }
 
 pub(crate) enum BodyParagraphEdit {
@@ -336,6 +338,9 @@ pub(crate) mod chatgpt_account;
 
 #[path = "model_port_router.rs"]
 pub(crate) mod ports;
+
+#[path = "model_job_translation.rs"]
+pub(crate) mod translation;
 
 pub(crate) fn remember_key(provider: ProviderId, key: &ApiKey) -> Result<(), Box<dyn std::error::Error>> {
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;

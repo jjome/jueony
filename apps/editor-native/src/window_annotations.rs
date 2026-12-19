@@ -91,6 +91,35 @@ unsafe extern "system" fn edit_proc(window: HWND, message: u32, word: WPARAM, pa
     unsafe { DefSubclassProc(window, message, word, parameter) }
 }
 
+/// The text in a box, with the document's line ends.
+fn box_text(edit: HWND) -> String {
+    let length = unsafe { GetWindowTextLengthW(edit) }.max(0) as usize;
+    let mut buffer = vec![0_u16; length + 1];
+    let length = unsafe { GetWindowTextW(edit, &mut buffer) }.max(0) as usize;
+    String::from_utf16_lossy(&buffer[..length]).replace("\r\n", "\n")
+}
+
+/// What closing the open box would change in `shown`, and the text in it; none when no box is open
+/// or nothing was typed there. The box stays as it is.
+pub(super) fn typed_box_edit(shown: &crate::preview::Preview) -> Option<(jueony_editor_native::annotations::AnnotationEdit, String)> {
+    use jueony_editor_native::annotations::AnnotationEdit;
+    EDITOR.with_borrow(|editor| {
+        let editor = editor.as_ref()?;
+        let text = box_text(editor.edit);
+        if text == editor.original {
+            return None;
+        }
+        let edit = match &editor.typed {
+            Typed::Memo(field) => AnnotationEdit::SetMemo { place: shown.memo_of(*field)?.place, text: text.clone() },
+            Typed::Form(place) => {
+                let form = super::window_forms::typed_form(shown, place, &text)?;
+                AnnotationEdit::SetForms(vec![(form.place, form.data)])
+            }
+        };
+        Some((edit, text))
+    })
+}
+
 impl WindowState {
     // ---- the box text is typed in ---------------------------------------------------------------
 
@@ -133,10 +162,7 @@ impl WindowState {
     pub(super) fn finish_box_editor(&self, hwnd: HWND) {
         let Some(editor) = EDITOR.take() else { return };
         marks::set_typed_memo(None);
-        let length = unsafe { GetWindowTextLengthW(editor.edit) }.max(0) as usize;
-        let mut buffer = vec![0_u16; length + 1];
-        let length = unsafe { GetWindowTextW(editor.edit, &mut buffer) }.max(0) as usize;
-        let text = String::from_utf16_lossy(&buffer[..length]).replace("\r\n", "\n");
+        let text = box_text(editor.edit);
         let focused = unsafe { GetFocus() } == editor.edit;
         unsafe {
             let _ = DestroyWindow(editor.edit);

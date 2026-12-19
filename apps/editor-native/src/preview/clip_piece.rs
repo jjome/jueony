@@ -8,6 +8,9 @@ use jueony_editor_native::clip_model::{ClipContent, ClipEdit, ClipPiece, ClipPla
 use jueony_editor_native::view_preferences::{CellTablePath, CellViewLocation, NestedTableOwner, CellCoordinate};
 use jueony_editor_native::CellPathStep;
 
+#[path = "translation.rs"]
+pub(crate) mod translation;
+
 /// 셀 붙이기: what copied cells do to the cells they are pasted on.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum CellPaste {

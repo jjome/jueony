@@ -135,6 +135,8 @@ pub use object_caption::{CaptionEdit, CaptionPlace};
 pub use document_insert::DocumentInsertOptions;
 mod document_copies;
 pub use document_copies::{CopyPart, document_copy};
+mod document_translation;
+pub use document_translation::{translated_document, translation_texts};
 mod table_border;
 pub use table_border::TableBorder;
 pub use cell_fill::TableGradient;

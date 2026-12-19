@@ -35,6 +35,7 @@ pub(crate) struct AutoRecovery {
     location: ProfileDirectory,
     observed: Option<ObservedDraft>,
     published: Option<(DocumentVersion, DraftId)>,
+    published_typed: u64,
     sent: Option<PublishJob>,
     retry_after: Option<Instant>,
     activation: Option<(u64, u64)>,
@@ -45,12 +46,15 @@ pub(crate) struct AutoRecovery {
 #[derive(Clone, Copy)]
 struct ObservedDraft {
     version: DocumentVersion,
+    /// What is typed outside the document itself (an editing screen or a memo box); 0 for nothing.
+    typed: u64,
     first_pending: Instant,
     last_edit: Instant,
 }
 
 struct PublishJob {
     version: DocumentVersion,
+    typed: u64,
     captured_at: Instant,
     /// `Err(Some(_))` when the original's pinned recovery scope refused the draft.
     worker: JoinHandle<Result<DraftId, Option<RecoveryScopeError>>>,
@@ -96,7 +100,7 @@ impl AutoRecovery {
     }
 
     fn with_activation(location: ProfileDirectory, activation: Option<(u64, u64)>) -> Self {
-        Self { location, observed: None, published: None, sent: None, retry_after: None, activation,
+        Self { location, observed: None, published: None, published_typed: 0, sent: None, retry_after: None, activation,
             #[cfg(test)]
             after_v3: None,
         }
@@ -145,19 +149,33 @@ impl AutoRecovery {
         schedule: AutoRecoverySchedule,
         capture: impl FnOnce(DocumentVersion) -> Result<DraftSnapshot, DocumentError>,
     ) -> RecoveryUpdate {
+        self.poll_typed(now, dirty, 0, schedule, capture)
+    }
+
+    /// [`Self::poll_with_schedule`] with a stamp of what is being typed outside the document itself:
+    /// another stamp is another draft of the same version.
+    pub(crate) fn poll_typed(
+        &mut self, now: Instant, dirty: Option<DocumentVersion>, typed: u64, schedule: AutoRecoverySchedule,
+        capture: impl FnOnce(DocumentVersion) -> Result<DraftSnapshot, DocumentError>,
+    ) -> RecoveryUpdate {
         let update = self.finish(now);
+        if dirty.is_none() && self.published_typed != 0 && self.sent.is_none() {
+            // What was typed was taken back or is saved with the document.
+            self.discard_published();
+            self.published_typed = 0;
+        }
         let dirty = dirty.filter(|_| schedule.enabled());
-        if self.observed.map(|observed| observed.version) != dirty {
+        if self.observed.map(|observed| (observed.version, observed.typed)) != dirty.map(|version| (version, typed)) {
             self.observed = dirty.map(|version| {
                 let first_pending = self.observed.filter(|observed| {
                     observed.version.document == version.document
-                        && self.published.as_ref().is_none_or(|(saved, _)| *saved != observed.version)
+                        && self.published.as_ref().is_none_or(|(saved, _)| *saved != observed.version || self.published_typed != observed.typed)
                 }).map_or(now, |observed| observed.first_pending);
-                ObservedDraft { version, first_pending, last_edit: now }
+                ObservedDraft { version, typed, first_pending, last_edit: now }
             });
             self.retry_after = None;
         }
-        let Some(ObservedDraft { version, first_pending, last_edit }) = self.observed else { return update };
+        let Some(ObservedDraft { version, typed, first_pending, last_edit }) = self.observed else { return update };
         let periodic_due = schedule.periodic_minutes().is_some_and(|minutes| {
             now.saturating_duration_since(first_pending) >= Duration::from_secs(u64::from(minutes) * 60)
         });
@@ -167,7 +185,7 @@ impl AutoRecovery {
         if !(periodic_due || idle_due)
             || self.sent.is_some()
             || self.retry_after.is_some_and(|retry| now < retry)
-            || self.published.as_ref().is_some_and(|(saved, _)| *saved == version)
+            || self.published.as_ref().is_some_and(|(saved, _)| *saved == version && self.published_typed == typed)
         {
             return update;
         }
@@ -183,6 +201,9 @@ impl AutoRecovery {
         let previous = self.published.as_ref()
             .filter(|(saved, _)| saved.document == version.document)
             .map(|(_, id)| id.clone());
+        // The store never overwrites a version with other bytes: what is typed outside the document
+        // goes into a new draft, which then takes the place of the one before it.
+        let same_version = self.published.as_ref().is_some_and(|(saved, _)| *saved == version);
         let location = self.location.clone();
         let activation = self.activation;
         #[cfg(test)]
@@ -197,8 +218,14 @@ impl AutoRecovery {
                     io.map(std::io::Error::kind), io.and_then(std::io::Error::raw_os_error));
             }).map_err(|()| None::<RecoveryScopeError>)?;
             let store = DraftRecovery::open(&directory).map_err(log_recovery_error).map_err(|()| None::<RecoveryScopeError>)?;
-            let publish = || match store.publish(previous.as_ref(), &snapshot) {
+            let publish = || match store.publish(previous.as_ref().filter(|_| !same_version), &snapshot) {
                 Err(error) if error.is_missing_entry() => store.publish(None, &snapshot),
+                Ok(id) if same_version => {
+                    if let Some(previous) = &previous {
+                        let _ = store.discard(previous);
+                    }
+                    Ok(id)
+                }
                 result => result,
             }.map_err(log_recovery_error).map_err(|()| None::<RecoveryScopeError>);
             // A draft of a saved original is published only inside that original's pinned
@@ -229,7 +256,7 @@ impl AutoRecovery {
         });
         match worker {
             Ok(worker) => {
-                self.sent = Some(PublishJob { version, captured_at: now, worker });
+                self.sent = Some(PublishJob { version, typed, captured_at: now, worker });
                 update
             }
             Err(_) => {
@@ -251,8 +278,9 @@ impl AutoRecovery {
             }
             Ok(Ok(id)) => {
                 self.published = Some((job.version, id));
+                self.published_typed = job.typed;
                 if let Some(observed) = self.observed.as_mut()
-                    && observed.version.document == job.version.document && observed.version != job.version
+                    && observed.version.document == job.version.document && (observed.version, observed.typed) != (job.version, job.typed)
                 {
                     observed.first_pending = observed.first_pending.max(job.captured_at);
                 }

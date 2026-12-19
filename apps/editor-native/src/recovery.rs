@@ -73,6 +73,16 @@ impl fmt::Display for DraftRecoveryError {
 
 impl std::error::Error for DraftRecoveryError {}
 
+/// What is being typed outside the document itself, for a draft that holds it too. The open document
+/// does not change.
+#[derive(Clone, Debug)]
+pub enum TypedStory {
+    /// An editing screen (바탕쪽, 머리말/꼬리말, 각주/미주, 숨은 설명): what it edits and holds now.
+    Screen { target: crate::HiddenCommentAddress, story: Vec<u8> },
+    /// A memo or form box being typed in.
+    Box(crate::annotations::AnnotationEdit),
+}
+
 pub struct DraftSnapshot(RecoverySnapshot, RecoveryReadEvidence, Option<(u32, DraftTextBoxSelection)>);
 
 /// Opaque file identity and content generation verified against the saved source at capture.
@@ -397,7 +407,14 @@ impl DraftSnapshot {
         version: DocumentVersion,
         format: DocumentFormat,
     ) -> Result<Self, DocumentError> {
-        let bytes = editor.encode_draft(version, format)?;
+        Self::capture_typed(editor, version, format, &[])
+    }
+
+    /// [`Self::capture`] with what is being typed outside the document put into the draft.
+    pub fn capture_typed(
+        editor: &Jueony, version: DocumentVersion, format: DocumentFormat, typed: &[TypedStory],
+    ) -> Result<Self, DocumentError> {
+        let bytes = if typed.is_empty() { editor.encode_draft(version, format)? } else { editor.encode_typed_draft(version, format, typed)? };
         // An encrypted draft holds no plain content, so it names no original for a conversion.
         #[cfg(windows)]
         if editor.document_protection(version).open_password {

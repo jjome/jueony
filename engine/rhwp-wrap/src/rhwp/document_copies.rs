@@ -443,7 +443,7 @@ fn fit_shape(shape: &mut ShapeObject, room: u32) {
 
 /// Takes out what belongs to the source file: its raw records and the places of its lines, which
 /// are worked out again when the copy is opened.
-fn prepare(model: &mut EngineModel) {
+pub(super) fn prepare(model: &mut EngineModel) {
     model.doc_info.raw_stream = None;
     model.doc_info.raw_provenance = None;
     model.doc_properties.raw_data = None;

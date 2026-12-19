@@ -138,6 +138,8 @@ mod presentation;
 #[cfg(windows)]
 mod presentation_dialog;
 mod presentation_range_dialog;
+mod translation;
+mod translation_dialog;
 mod font_search_dialog;
 mod font_list_dialog;
 mod xml_schema;

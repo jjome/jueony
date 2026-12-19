@@ -26,7 +26,9 @@ use windows::Win32::Graphics::Gdi::HDC;
 use windows::core::{Result, w};
 use windows_numerics::Vector2;
 
+pub(crate) mod context_commands;
 pub(crate) mod icons;
+pub(crate) mod items;
 pub(crate) mod ribbon;
 
 /// Height of the drawn title row that replaces the Windows caption.

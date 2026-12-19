@@ -581,7 +581,6 @@ impl WindowState {
     }
 
     pub(super) fn change_paragraph_bullet(&self, hwnd: HWND) {
-        use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
 
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -598,10 +597,7 @@ impl WindowState {
         if choices.len() == 1 {
             return self.set_notice(hwnd, "문서에 저장된 문자 글머리표가 없습니다.");
         }
-        let mut point = POINT::default();
-        if unsafe { GetCursorPos(&mut point) }.is_err() {
-            return self.set_notice(hwnd, "글머리표 메뉴 위치를 확인할 수 없습니다.");
-        }
+        let point = super::window_chrome::list_point();
         self.file_prompt.set(true);
         let selected = crate::preview::body_font_menu::choose_declaration(
             hwnd, point.x, point.y, &choices, Some(current.unwrap_or(0)),

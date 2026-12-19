@@ -30,6 +30,8 @@ pub use adapters::{PlainRectangleFragment, PlainTableFragment};
 pub mod cell_looks;
 /// Painted outlines and pictures of drawing objects, shared with the engine without copying.
 pub use adapters::{InkCommand, InkPaint, InkSegment, InkStroke};
+/// 차트 and 글맵시 as their dialogs show and change them.
+pub use adapters::{DrawnContent, TextArtLook, chart_spec};
 pub use model::{ObjectPath, ObjectStep, PageDrawing, PageDrawings, PageObject, PageObjectKind};
 pub mod picture_edits;
 /// Every paragraph of a document and the changes 찾아 바꾸기, 조판 부호 지우기 and 차례 make to them.

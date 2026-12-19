@@ -50,6 +50,11 @@ pub(super) fn drawing() -> bool {
     TOOL.with_borrow(Option::is_some)
 }
 
+/// Whether 연속해서 그리기 is on.
+pub(super) fn drawing_continuously() -> bool {
+    CONTINUOUS.get()
+}
+
 fn by_clicks(tool: &Tool) -> bool {
     matches!(tool, Tool::Polygon | Tool::Curve)
 }

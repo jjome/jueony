@@ -285,3 +285,36 @@ fn rectangle(segments: &[InkSegment]) -> Option<D2D_RECT_F> {
         left: a[0].min(c[0]), top: a[1].min(c[1]), right: a[0].max(c[0]), bottom: a[1].max(c[1]),
     })
 }
+
+/// Paints `ink`, in 96-DPI pixels from the top left of `area`, on a device context: the live
+/// previews of the 차트 and 글맵시 dialogs. `scale` is device pixels to a pixel of the ink.
+pub(crate) fn paint_ink(
+    dc: windows::Win32::Graphics::Gdi::HDC, area: windows::Win32::Foundation::RECT, ink: &Arc<Vec<InkCommand>>, scale: f32,
+) -> Result<()> {
+    use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT};
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1CreateFactory,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    let bounds = jueony_editor_native::PageRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+    let item = PageDrawing { owner: None, plane: 1, clip: None, bounds, picture: false, native: false, ink: ink.clone() };
+    let page = Page { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0, zoom: scale, fit: false };
+    unsafe {
+        let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        let properties = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let target = factory.CreateDCRenderTarget(&properties)?;
+        target.BindDC(dc, &area)?;
+        let brush = target.CreateSolidColorBrush(&rgb(255, 255, 255), None)?;
+        target.BeginDraw();
+        target.Clear(Some(&rgb(255, 255, 255)));
+        let drawn = ObjectInks::default().draw(&target, &factory, &brush, &page, Matrix3x2::identity(), &item);
+        target.EndDraw(None, None)?;
+        drawn
+    }
+}

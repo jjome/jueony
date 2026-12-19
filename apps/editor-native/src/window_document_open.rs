@@ -219,6 +219,7 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
                 self.after_protected_open(hwnd);
+                self.ask_linked_pictures(hwnd);
                 if crate::phrases::preference(crate::phrases::FONT_WARNING) {
                     // 주의 글꼴 알림: fonts the text uses that this computer lacks.
                     let missing = crate::font_check::missing_fonts(self.preview.borrow().used_font_names());

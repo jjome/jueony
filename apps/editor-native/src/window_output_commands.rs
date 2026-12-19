@@ -70,7 +70,7 @@ impl WindowState {
 
     /// 그림으로 저장하기: the chosen pages as picture files.
     pub(super) fn save_pages_as_pictures(&self, hwnd: HWND) {
-        if !self.begin_file_prompt(hwnd) {
+        if !self.plain_copy_allowed(hwnd) || !self.begin_file_prompt(hwnd) {
             return;
         }
         self.save_pages_as_pictures_now(hwnd);

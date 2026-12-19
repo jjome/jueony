@@ -8123,6 +8123,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub(crate) fn prepare_file_open(&self, path: PathBuf) -> Result<jueony_editor_native::PreparedFileOpen, FileError> {
+        crate::security_level::follow_for_linked_pictures();
         self.editor.prepare_file_open(path)
     }
 
@@ -8226,6 +8227,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), FileError> {
+        crate::security_level::follow_for_linked_pictures();
         let version = self.editor.open_file(path.clone())?;
         self.activate_open_file(version, path)
     }

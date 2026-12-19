@@ -5,6 +5,11 @@
 
 use super::*;
 
+/// Whether opening a document reads the outside files its linked pictures name.
+pub fn read_linked_pictures_on_open(free: bool, forget: bool) {
+    rhwp_wrap::read_linked_pictures_on_open(free, forget);
+}
+
 /// A blank document that only resolves new-document defaults: its paper and its font declarations.
 pub(crate) struct BlankTemplate(Document);
 

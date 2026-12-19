@@ -122,7 +122,19 @@ pub(crate) fn save(levels: Levels) -> bool {
         TEST_LEVELS.with(|kept| kept.set(levels));
         return true;
     }
-    crate::phrases::named_file(FILE).is_some_and(|path| std::fs::write(path, render(levels)).is_ok())
+    let saved = crate::phrases::named_file(FILE).is_some_and(|path| std::fs::write(path, render(levels)).is_ok());
+    if saved {
+        // The files allowed under the old level are asked about again.
+        jueony_editor_native::read_linked_pictures_on_open(levels.decide(Act::OutsideObject) == Decision::Allow, true);
+    }
+    saved
+}
+
+/// Before a document opens: its linked pictures are read by themselves only at 낮음.
+pub(crate) fn follow_for_linked_pictures() {
+    if !cfg!(test) {
+        jueony_editor_native::read_linked_pictures_on_open(levels().decide(Act::OutsideObject) == Decision::Allow, false);
+    }
 }
 
 thread_local! {

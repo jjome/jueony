@@ -86,7 +86,7 @@ fn losses_notice(losses: &[&str]) -> String {
 impl WindowState {
     /// Whether a plain copy may leave this document: never from a 배포용 문서, and from one with an
     /// 열기 암호 only once the user knows the copy has none.
-    fn plain_copy_allowed(&self, hwnd: HWND) -> bool {
+    pub(super) fn plain_copy_allowed(&self, hwnd: HWND) -> bool {
         let protection = self.preview.borrow().protection();
         if protection.distribution.is_some() {
             show_file_error(hwnd, "배포용 문서는 다른 파일로 저장할 수 없습니다.");

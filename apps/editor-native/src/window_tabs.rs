@@ -170,6 +170,9 @@ impl WindowState {
         if published && (protection.write_locked || protection.distribution.is_some()) {
             self.after_protected_open(hwnd);
         }
+        if published {
+            self.ask_linked_pictures(hwnd);
+        }
         published
     }
 

@@ -354,6 +354,9 @@ impl WindowState {
                 _ => return,
             }
         }
+        if !self.plain_copy_allowed(hwnd) {
+            return;
+        }
         let path = match self.with_dialog(hwnd, || save_exchange_file(hwnd, ExchangeFile::Xml)) {
             Ok(Some(path)) => path,
             Ok(None) => return,

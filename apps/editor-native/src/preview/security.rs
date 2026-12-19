@@ -128,20 +128,23 @@ impl Preview {
         self.editor.document_scripts(self.version).unwrap_or_default()
     }
 
-    /// 개인 정보 찾아서 보호: every match in the body and in the cells of its tables, in order.
+    /// 개인 정보 찾아서 보호: every match anywhere in the document, in order.
     pub(crate) fn privacy_details(&self, kinds: &[crate::privacy::Kind], other: Option<&str>) -> Vec<FoundDetail> {
-        let Ok(locations) = self.editor.source_locations(self.version) else { return Vec::new() };
+        use jueony_editor_native::story_edits::StoryKind;
+        let Ok(infos) = self.editor.story_paragraphs(self.version) else { return Vec::new() };
         let mut found = Vec::new();
-        for location in locations {
-            let (place, text) = match location {
-                DocumentSourceLocation::Body(paragraph) =>
-                    (PrivatePlace::Body(paragraph), self.editor.paragraph(self.version, paragraph)),
-                DocumentSourceLocation::Cell(cell) =>
-                    (PrivatePlace::Cell(cell), self.editor.cell_paragraph(self.version, cell)),
+        for info in infos {
+            let root = Paragraph { section: info.place.section, index: info.place.root };
+            let place = match (info.kind, info.cell) {
+                (StoryKind::Body, _) => PrivatePlace::Body(root),
+                (_, Some((_, control, row, column))) => PrivatePlace::Cell(jueony_editor_native::CellParagraph {
+                    table: jueony_editor_native::TableAddress { anchor: root, control }, row, column,
+                    paragraph: info.place.steps.last().map_or(0, |step| step.2),
+                }),
+                _ => PrivatePlace::Story(info.place.clone()),
             };
-            let Ok(text) = text else { continue };
-            found.extend(crate::privacy::find(text, kinds, other).into_iter()
-                .map(|bytes| FoundDetail { place, text: text[bytes.clone()].to_owned(), bytes }));
+            found.extend(crate::privacy::find(&info.text, kinds, other).into_iter()
+                .map(|bytes| FoundDetail { place: place.clone(), text: info.text[bytes.clone()].to_owned(), bytes }));
         }
         found
     }
@@ -184,20 +187,30 @@ impl Preview {
     /// The found detail after the caret, wrapping to the first one.
     pub(crate) fn next_detail(&self, found: &[FoundDetail]) -> Option<FoundDetail> {
         let caret = (self.caret.paragraph.section, self.caret.paragraph.index, self.caret.byte);
-        found.iter().find(|detail| match detail.place {
+        found.iter().find(|detail| match &detail.place {
             PrivatePlace::Body(paragraph) => (paragraph.section, paragraph.index, detail.bytes.start) >= caret,
             PrivatePlace::Cell(cell) => (cell.table.anchor.section, cell.table.anchor.index) > (caret.0, caret.1),
+            PrivatePlace::Story(place) => (place.section, place.root) > (caret.0, caret.1),
         }).or_else(|| found.first()).cloned()
     }
 
-    /// Shows a found detail: selected in the body, or the caret before it in its cell.
+    /// Shows a found detail: selected in the body, the caret before it in its cell, or marked on
+    /// the page anywhere else.
     pub(crate) fn show_detail(&mut self, detail: &FoundDetail) {
-        match detail.place {
+        match &detail.place {
             PrivatePlace::Body(paragraph) => {
-                self.select_found_range(&TextRange { paragraph, bytes: detail.bytes.clone() });
+                self.select_found_range(&TextRange { paragraph: *paragraph, bytes: detail.bytes.clone() });
             }
             PrivatePlace::Cell(paragraph) =>
-                self.publish_cell_caret(self.version, CellTextPosition { paragraph, byte: detail.bytes.start }),
+                self.publish_cell_caret(self.version, CellTextPosition { paragraph: *paragraph, byte: detail.bytes.start }),
+            PrivatePlace::Story(place) => {
+                let info = self.editor.story_paragraphs(self.version).ok()
+                    .and_then(|infos| infos.into_iter().find(|info| info.place == *place));
+                if let Some(info) = info {
+                    let fragments = self.show_story_place(&info, &detail.bytes, true).map_or_else(Vec::new, |(_, fragments)| fragments);
+                    self.mark_found(place, detail.bytes.clone(), fragments);
+                }
+            }
         }
     }
 

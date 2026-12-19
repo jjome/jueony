@@ -41,6 +41,7 @@ pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQU
 pub use rhwp::{DocumentInsertOptions, PageNumberText};
 pub use rhwp::{DocumentFont, DocumentPictureFile};
 pub use rhwp::svg_raster::{svg_outlines, svg_to_png, OutlineSegment, OutlineStep};
+pub use rhwp::read_linked_pictures_on_open;
 pub use rhwp::{DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
 pub use rhwp::DocumentSummary;
 pub use rhwp::document_security::{DistributionLimits, DocumentScript, PrivateDetail, PrivateField, PrivatePlace, distribution_limits, open_distribution_document, open_password_document, release_distribution_document};

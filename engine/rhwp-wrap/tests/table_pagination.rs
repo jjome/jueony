@@ -80,7 +80,9 @@ fn repeated_heading_deletion_keeps_a_body_row_and_preserves_the_heading() {
 #[test]
 fn page_modes_and_heading_rows_survive_both_formats() {
     let (mut document, table) = sample();
-    let malformed = TablePagination { page_break: TablePageBreak::Row, header_rows: 0, repeat_header: true };
+    // Every row a title leaves nothing to repeat it over; repeating with no title row is kept, as
+    // Hangul 2024 makes new tables (12-13).
+    let malformed = TablePagination { page_break: TablePageBreak::Row, header_rows: 12, repeat_header: true };
     let before = FORMATS.map(|format| document.encode(format).unwrap());
     assert_eq!(document.set_table_pagination(table, malformed), Err(TableStructureError::UnsupportedContent));
     assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), before);

@@ -227,7 +227,8 @@ fn g099_cell_footnotes_beside_plain_cell_paragraphs_in_both_formats() {
         for column in [0, 1] {
             let plain = CellParagraph { table, row: 0, column, paragraph: 1 };
             assert_eq!(document.cell_paragraph_text(plain).ok(), Some(CELL_TEXT), "{format:?}");
-            assert!(document.cell_paragraph_text(CellParagraph { paragraph: 0, ..plain }).is_err());
+            // The paragraph holding the note takes the caret too since 12-18 (its mark is no text).
+            assert!(document.cell_paragraph_text(CellParagraph { paragraph: 0, ..plain }).is_ok());
         }
         assert_eq!(document.encode(format).unwrap(), before);
         export_fixture(&format!("cell-pair-notes-with-text.{extension}"), &before);

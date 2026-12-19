@@ -37,6 +37,7 @@ mod amd_display;
 mod equation;
 pub(crate) mod object_overlay;
 mod object_ink;
+pub(crate) use object_ink::paint_ink;
 mod page_gradient;
 pub(crate) mod page_tiles;
 mod run_effects;

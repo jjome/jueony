@@ -2849,6 +2849,32 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.set_equation_script(version, path, script)
     }
 
+    /// A new 차트 or 글맵시 of `size` (width and height in HWPUNIT) where text goes, as one undo
+    /// step. The new version and the object's control index.
+    pub fn insert_drawn_content(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, content: &crate::DrawnContent, size: (u32, u32),
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_drawn_content(version, place, byte, content, size)
+    }
+
+    /// The 차트 or 글맵시 at `path` becomes `content`, as one undo step; what does not differ stays
+    /// as the program that made it wrote it.
+    pub fn set_drawn_content(
+        &mut self, version: DocumentVersion, path: &crate::ObjectPath, content: &crate::DrawnContent,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_drawn_content(version, path, content)
+    }
+
+    /// The 차트 or 글맵시 at `path`.
+    pub fn drawn_content(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Option<crate::DrawnContent> {
+        self.host.drawn_content(version, path)
+    }
+
+    /// The text of a rectangle of cells by row and column.
+    pub fn cells_text(&self, version: DocumentVersion, at: &crate::cell_looks::CellsRange) -> Result<Vec<Vec<String>>, DocumentError> {
+        self.host.cells_text(version, at)
+    }
+
     pub fn equation_script(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Option<String> {
         self.host.equation_script(version, path)
     }

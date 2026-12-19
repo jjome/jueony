@@ -118,6 +118,49 @@ fn picture_styles() -> Choices {
     ]
 }
 
+/// A tile of the 도형 스타일 gallery: fill and line set together, Jueony's own.
+pub(super) struct ShapeStyle {
+    colour: &'static str,
+    kind: &'static str,
+    pub(super) fill: Option<[u8; 3]>,
+    pub(super) line: Option<[u8; 3]>,
+    /// 선 굵기 in hundredths of a millimetre.
+    pub(super) width: i32,
+}
+
+impl ShapeStyle {
+    pub(super) fn name(&self) -> String {
+        format!("{} - {}", self.kind, self.colour)
+    }
+}
+
+const fn shape_style(
+    kind: &'static str, colour: &'static str, fill: Option<[u8; 3]>, line: Option<[u8; 3]>, width: i32,
+) -> ShapeStyle {
+    ShapeStyle { colour, kind, fill, line, width }
+}
+
+const FULL: &str = "채우기";
+const PALE: &str = "옅은 채우기와 선";
+const EDGE: &str = "굵은 선";
+
+pub(super) static SHAPE_STYLES: [ShapeStyle; 18] = [
+    shape_style(FULL, "먹색", Some([64, 64, 64]), None, 12), shape_style(FULL, "파랑", Some([31, 78, 140]), None, 12),
+    shape_style(FULL, "초록", Some([46, 110, 62]), None, 12), shape_style(FULL, "주황", Some([214, 112, 38]), None, 12),
+    shape_style(FULL, "자주", Some([118, 48, 110]), None, 12), shape_style(FULL, "청록", Some([18, 110, 116]), None, 12),
+    shape_style(PALE, "먹색", Some([237, 237, 237]), Some([64, 64, 64]), 12), shape_style(PALE, "파랑", Some([224, 236, 248]), Some([31, 78, 140]), 12),
+    shape_style(PALE, "초록", Some([228, 242, 229]), Some([46, 110, 62]), 12), shape_style(PALE, "주황", Some([253, 236, 220]), Some([190, 90, 24]), 12),
+    shape_style(PALE, "자주", Some([244, 230, 242]), Some([118, 48, 110]), 12), shape_style(PALE, "청록", Some([222, 241, 242]), Some([18, 110, 116]), 12),
+    shape_style(EDGE, "먹색", None, Some([64, 64, 64]), 70), shape_style(EDGE, "파랑", None, Some([31, 78, 140]), 70),
+    shape_style(EDGE, "초록", None, Some([46, 110, 62]), 70), shape_style(EDGE, "주황", None, Some([214, 112, 38]), 70),
+    shape_style(EDGE, "자주", None, Some([118, 48, 110]), 70), shape_style(EDGE, "청록", None, Some([18, 110, 116]), 70),
+];
+
+/// 그림 스타일's names, in the order of its list.
+pub(super) fn picture_style_names() -> Vec<String> {
+    picture_styles().into_iter().map(|(name, _)| name).collect()
+}
+
 /// The list `command` opens.
 fn choices(command: M) -> Option<Choices> {
     let mut list: Choices = Vec::new();
@@ -534,6 +577,46 @@ impl WindowState {
         }
     }
 
+    /// Puts a tile of a ribbon gallery on the chosen objects.
+    fn apply_object_tile(&self, hwnd: HWND, change: Change) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "현재 문서의 개체를 바꿀 수 없습니다.");
+        }
+        self.change_chosen_objects(hwnd, |preview| preview.change_chosen_looks(|look| change(look)));
+    }
+
+    /// Tile `index` of 도형 스타일.
+    pub(super) fn apply_shape_style(&self, hwnd: HWND, index: usize) {
+        let Some(style) = SHAPE_STYLES.get(index) else { return };
+        let (new_fill, new_line, width) = (style.fill, style.line, mm100(style.width));
+        self.apply_object_tile(hwnd, Box::new(move |look: &mut ObjectLook| {
+            if let Some(fill) = look.fill.as_mut() {
+                match new_fill {
+                    Some(colour) => (fill.kind, fill.color, fill.pattern) = (1, colour, 0),
+                    None => fill.kind = 0,
+                }
+            }
+            // A line or connector has nothing to fill: it keeps its line and takes the colour.
+            let filled = look.fill.is_some();
+            if let Some(line) = look.line.as_mut() {
+                match new_line.or(if filled { None } else { new_fill }) {
+                    Some(colour) => (line.kind, line.color, line.width) = (line.kind.max(1), colour, width),
+                    None => line.kind = 0,
+                }
+            }
+        }));
+    }
+
+    /// Tile `index` of 그림 스타일.
+    pub(super) fn apply_picture_style(&self, hwnd: HWND, index: usize) {
+        if let Some((_, change)) = picture_styles().into_iter().nth(index) {
+            self.apply_object_tile(hwnd, change);
+        }
+    }
+
     /// 개체 속성 (P, 고치기) with its first tab.
     pub(super) fn open_chosen_object_properties(&self, hwnd: HWND) {
         let last = self.preview.borrow().chosen_looks().pop();
@@ -543,8 +626,7 @@ impl WindowState {
     }
 
     fn colour_chosen_objects(&self, hwnd: HWND, apply: fn(&mut ObjectLook, [u8; 3])) {
-        let mut at = POINT::default();
-        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) };
+        let at = super::window_chrome::list_point();
         self.file_prompt.set(true);
         let chosen = crate::color_palette::pick_colour(hwnd, at);
         self.file_prompt.set(false);
@@ -580,8 +662,7 @@ impl WindowState {
 
     /// A list at the pointer; the chosen entry.
     fn object_choice(&self, hwnd: HWND, names: &[String]) -> Option<usize> {
-        let mut at = POINT::default();
-        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) };
+        let mut at = super::window_chrome::list_point();
         let _ = unsafe { windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut at) };
         self.file_prompt.set(true);
         let chosen = self.chrome_choice(hwnd, at, names, None);

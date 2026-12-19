@@ -204,6 +204,18 @@ fn dialog_length(text: &str) -> Option<PageLength> {
         .map(|value| PageLength(value.round() as u32))
 }
 
+/// A typed 높이: Hangul 2024 drops the part of a HWPUNIT a length in millimetres leaves (12-19:
+/// 40.0 mm makes an 11338 table, 11338.58 units).
+fn dialog_height(text: &str) -> Option<PageLength> {
+    let units = if crate::phrases::shown_unit().is_none() {
+        parse_mm(text)?;
+        text.trim().parse::<f64>().ok()? * 7200.0 / 25.4
+    } else {
+        crate::phrases::parse_length(text, "mm")?
+    };
+    (units >= 0.0 && units < f64::from(u32::MAX)).then(|| PageLength((units + 1e-6).floor() as u32))
+}
+
 fn parse_axis(text: &str) -> Option<u16> {
     let text = text.trim();
     if !text.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -309,7 +321,7 @@ fn is_checked(window: HWND, id: u16) -> bool {
 fn with_height(options: InsertTableOptions, height: Option<&str>) -> Result<InsertTableOptions, (u16, PCWSTR)> {
     let Some(text) = height else { return Ok(options) };
     let rows = u32::from(options.dimensions.rows);
-    let height = dialog_length(text.trim()).filter(|height| height.0 >= rows * 283)
+    let height = dialog_height(text.trim()).filter(|height| height.0 >= rows * 283)
         .ok_or((HEIGHT, w!("높이는 줄마다 1mm 이상이 되도록 입력하세요.")))?;
     Ok(InsertTableOptions { height: Some(height), ..options })
 }
@@ -354,7 +366,10 @@ mod tests {
         let base = options(Some(5), Some(5), Some("")).unwrap();
         assert_eq!(with_height(base, None).unwrap().height, None);
         let tall = with_height(base, Some(" 22.6 ")).unwrap().height.unwrap();
-        assert_eq!(Some(tall), parse_mm("22.6"));
+        assert_eq!(tall, PageLength(6_406));
+        // Hangul 2024 (12-19): 40.0 mm → 11338, 50.0 mm → 14173 (the part of a unit dropped).
+        assert_eq!(with_height(base, Some("40.0")).unwrap().height, Some(PageLength(11_338)));
+        assert_eq!(with_height(base, Some("50")).unwrap().height, Some(PageLength(14_173)));
         for invalid in ["", "4.9", "높이", "-3"] {
             assert_eq!(with_height(base, Some(invalid)).unwrap_err().0, HEIGHT, "{invalid:?}");
         }

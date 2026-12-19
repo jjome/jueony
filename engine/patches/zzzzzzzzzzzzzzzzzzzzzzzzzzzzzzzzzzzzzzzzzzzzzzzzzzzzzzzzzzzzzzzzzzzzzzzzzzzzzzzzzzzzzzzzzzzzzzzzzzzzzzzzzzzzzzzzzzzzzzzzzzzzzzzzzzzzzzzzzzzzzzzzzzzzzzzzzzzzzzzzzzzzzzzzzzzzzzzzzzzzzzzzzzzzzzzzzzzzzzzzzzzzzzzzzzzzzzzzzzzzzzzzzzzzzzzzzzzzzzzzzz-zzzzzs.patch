@@ -1,0 +1,210 @@
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -657,6 +657,21 @@
+         char_offset: usize,
+         endnote: bool,
+     ) -> Result<usize, HwpError> {
++        self.insert_note_in_cell_by_path_side_native(section, parent, path, char_offset, endnote, false)
++    }
++
++    /// [jueony -zzzzzs] [`Self::insert_note_in_cell_by_path_native`] 에서 `front` 면 같은 글자 자리의
++    /// 다른 컨트롤(글자 겹치기) 앞에 넣는다. 한/글 2024 는 글자 겹치기 앞의 캐럿에서 넣은 각주를
++    /// 겹치기 앞에, 뒤의 캐럿에서 넣은 각주를 뒤에 둔다(12-19 실측).
++    pub fn insert_note_in_cell_by_path_side_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        char_offset: usize,
++        endnote: bool,
++        front: bool,
++    ) -> Result<usize, HwpError> {
+         if let &[(control, cell, para)] = path {
+             return self.insert_note_in_cell(section, parent, control, cell, para, char_offset, endnote);
+         }
+@@ -671,7 +686,7 @@
+         }
+         let insert_idx = crate::document_core::helpers::find_control_text_positions(paragraph)
+             .iter()
+-            .position(|&position| position > char_offset)
++            .position(|&position| if front { position >= char_offset } else { position > char_offset })
+             .unwrap_or(paragraph.controls.len());
+         paragraph.align_ctrl_data_records();
+         paragraph.controls.insert(insert_idx, note);
+diff --git a/src/renderer/typeset/notes.rs b/src/renderer/typeset/notes.rs
+--- a/src/renderer/typeset/notes.rs
++++ b/src/renderer/typeset/notes.rs
+@@ -42,29 +42,18 @@
+         }
+     }
+     // [jueony -zzzze] 표 안의 표 칸 각주는 칸 각주 큐에 들지 않으므로 표를 놓은 쪽에 늘 등록한다.
+-    // [jueony -zzzzu] 여러 쪽에 걸친 표면 각주는 그 칸의 바깥 행을 그린 쪽 아래에 둔다(한/글
+-    // 2024 는 각주를 그 각주가 든 행의 쪽에 그린다). 지금 쪽이 아니면 그 쪽에 바로 적는다.
++    // [jueony -zzzzzs] 여러 쪽에 걸친 표도 그렇다: 한/글 2024 는 표 칸·표 안의 표 칸 각주를 모두
++    // 표가 끝나는 쪽 아래에 그린다(12-19 실측, 130줄 표의 1·61·130째 줄 각주가 셋째 쪽에). 그
++    // 쪽의 표 조각은 조각을 잴 때 각주 높이만큼 줄인다(`table_notes_height_on_last_fragment`).
+     for (path, index, footnote) in crate::renderer::pagination::nested_table_footnotes(table, ctrl_idx) {
+-        let row = path
+-            .first()
+-            .and_then(|&(_, cell, _)| table.cells.get(cell))
+-            .map(|cell| usize::from(cell.row));
+-        let source = FootnoteSource::NestedTableCell {
+-            para_index: para_idx,
+-            path,
+-            cell_control_index: index,
+-        };
+-        match row.and_then(|row| st.earlier_page_of_table_row(para_idx, ctrl_idx, row)) {
+-            Some((page, column)) => st.record_footnote_on_page(
+-                page,
+-                column,
+-                crate::renderer::pagination::FootnoteRef {
+-                    number: footnote.number,
+-                    source,
+-                    fragment: None,
+-                },
+-            ),
+-            None => register(st, footnote, source),
+-        }
++        register(
++            st,
++            footnote,
++            FootnoteSource::NestedTableCell {
++                para_index: para_idx,
++                path,
++                cell_control_index: index,
++            },
++        );
+     }
+ }
+diff --git a/src/renderer/typeset/state/notes.rs b/src/renderer/typeset/state/notes.rs
+--- a/src/renderer/typeset/state/notes.rs
++++ b/src/renderer/typeset/state/notes.rs
+@@ -46,51 +46,6 @@
+         self.add_footnote_fragment_height(height, true);
+     }
+ 
+-    /// [jueony -zzzzu] 여러 쪽에 걸친 표 (`para`, `ctrl`) 의 `row` 행을 그린, 지금 쪽보다 앞의 쪽과
+-    /// 그 단. 지금 쪽에 그렸거나 쪽을 넘지 않은 표면 `None`.
+-    pub(in crate::renderer::typeset) fn earlier_page_of_table_row(
+-        &self,
+-        para: usize,
+-        ctrl: usize,
+-        row: usize,
+-    ) -> Option<(usize, u16)> {
+-        let holds = |item: &crate::renderer::typeset::PageItem| {
+-            matches!(item, crate::renderer::typeset::PageItem::PartialTable {
+-                para_index, control_index, start_row, end_row, ..
+-            } if *para_index == para && *control_index == ctrl && *start_row <= row && row < *end_row)
+-        };
+-        let last = self.data.pages.len().checked_sub(1)?;
+-        self.data.pages[..last].iter().enumerate().find_map(|(index, page)| {
+-            page.column_contents
+-                .iter()
+-                .find(|column| column.items.iter().any(holds))
+-                .map(|column| (index, column.column_index))
+-        })
+-    }
+-
+-    /// [jueony -zzzzu] 이미 넘긴 쪽 `page` 에 각주를 번호 차례 자리에 적는다(단 `column`).
+-    pub(in crate::renderer::typeset) fn record_footnote_on_page(
+-        &mut self,
+-        page: usize,
+-        column: u16,
+-        note: FootnoteRef,
+-    ) {
+-        let Some(content) = self.data.pages.get_mut(page) else {
+-            return;
+-        };
+-        let at = content
+-            .footnotes
+-            .iter()
+-            .position(|placed| placed.number > note.number)
+-            .unwrap_or(content.footnotes.len());
+-        content
+-            .layout
+-            .footnote_columns
+-            .resize(content.footnotes.len(), u16::MAX);
+-        content.footnotes.insert(at, note);
+-        content.layout.footnote_columns.insert(at, column);
+-    }
+-
+     /// 지금 쪽에 이미 각주가 있는가. 한글 2024 는 각주가 있는 단 모양(존) 뒤에 같은 쪽에서
+     /// 새 존(다단 설정 나누기)을 잇지 않고 다음 쪽에서 시작한다(12-16 실측: 각주 하나가 든
+     /// 다섯 줄 한 단 존 뒤의 한 단·두 단 존이 모두 2쪽에서 시작, 각주가 없으면 같은 쪽).
+diff --git a/src/renderer/typeset/table/continuation/fragment.rs b/src/renderer/typeset/table/continuation/fragment.rs
+--- a/src/renderer/typeset/table/continuation/fragment.rs
++++ b/src/renderer/typeset/table/continuation/fragment.rs
+@@ -119,7 +119,22 @@
+         }
+ 
+         let budget = self.prepare_table_fragment_budget(st, input);
+-        let scan = self.scan_table_fragment(st, input, &budget, profile);
++        let mut scan = self.scan_table_fragment(st, input, &budget, profile);
++        // [jueony -zzzzzs] 표 칸·표 안의 표 칸 각주는 모두 표가 끝나는 쪽 아래에 놓이므로(한/글
++        // 2024, 12-19 실측), 이어지는 쪽에서 표를 끝내는 조각은 그 각주 높이만큼 줄여 다시 잰다.
++        // 줄인 조각이 표를 끝내지 못하면 남은 행과 각주가 다음 쪽으로 간다.
++        let mut budget = budget;
++        let needed = self.table_notes_height_on_last_fragment(st, input, &scan);
++        if needed > 0.5 {
++            let mut reduced = budget;
++            reduced.avail_for_rows = (budget.avail_for_rows - needed).max(0.0);
++            let rescan = self.scan_table_fragment(st, input, &reduced, profile);
++            // 행 하나도 들지 않으면 예전처럼 둔다(빈 쪽을 되풀이하지 않게).
++            if rescan.end_row > cursor_row || rescan.consumed > 0.0 {
++                budget = reduced;
++                scan = rescan;
++            }
++        }
+         if scan.end_row == cursor_row && scan.consumed == 0.0 {
+             // 캡션 종료 예산 때문에 마지막 유닛 전체를 이월했다.
+             // 현재 조각에서는 내용이나 물리 높이를 소비하지 않았다.
+@@ -129,3 +144,48 @@
+         self.emit_table_fragment(st, continuation, input, &budget, scan)
+     }
+ }
++
++impl TypesetEngine {
++    /// [jueony -zzzzzs] 이어지는 쪽에서 표를 끝내는 조각(`scan`) 이 그 쪽 아래에 둘 표 칸·표 안의
++    /// 표 칸 각주 높이(구분선 포함). 표는 끝난 뒤에 각주를 그 쪽에 등록한다. 표를 끝내지 않는
++    /// 조각, 첫 조각(표 전체 각주를 이미 예약함), 조각 큐가 각주를 맡는 표(저장 배치)는 0 이다.
++    fn table_notes_height_on_last_fragment(
++        &self,
++        st: &TypesetState,
++        input: FragmentInput<'_>,
++        scan: &crate::renderer::typeset::BlockTableRowScan,
++    ) -> f64 {
++        use crate::model::control::Control;
++        let table = input.source.table;
++        let ends_table = scan.end_row >= input.prepared.row_count
++            && scan.split_end_limit <= 0.0
++            && scan.split_end_cut.is_empty();
++        if !ends_table
++            || !input.start.is_continuation
++            || input.prepared.queue_table_footnotes
++            || input.row_cursor_is_nested
++        {
++            return 0.0;
++        }
++        let mut height = 0.0;
++        let mut count = 0usize;
++        for cell in &table.cells {
++            for paragraph in &cell.paragraphs {
++                for control in &paragraph.controls {
++                    if let Control::Footnote(note) = control {
++                        height += crate::renderer::pagination::estimate_footnote_note_height(note, self.dpi);
++                        count += 1;
++                    }
++                }
++            }
++        }
++        for (_, _, note) in crate::renderer::pagination::nested_table_footnotes(table, input.source.control_index) {
++            height += crate::renderer::pagination::estimate_footnote_note_height(note, self.dpi);
++            count += 1;
++        }
++        if count == 0 {
++            return 0.0;
++        }
++        (st.projected_footnote_height(height, count) - st.projected_footnote_height(0.0, 0)).max(0.0)
++    }
++}

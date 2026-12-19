@@ -73,12 +73,19 @@ pub enum ParagraphHead {
     Bullet(u16),
 }
 
-/// A numbering of 사용자 정의: each level's text (`^1` is level 1's number) with its number kind
+/// A numbering of 사용자 정의: each of ten levels' text (`^1` is level 1's number, `^:` level 10's) with its number kind
 /// (0 to 14: 1 ① I i A a Ⓐ ⓐ 가 ㉮ ㄱ ㉠ 일 一 ㊀).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberingSpec {
-    pub levels: [(String, u8); 7],
+    pub levels: [(String, u8); 10],
     pub start: u16,
+}
+
+impl NumberingSpec {
+    /// Seven levels from 1, the last three blank as in Hangul's own numberings.
+    pub fn of_seven(levels: [(&str, u8); 7]) -> Self {
+        Self { levels: std::array::from_fn(|level| levels.get(level).map_or((String::new(), 0), |(text, code)| ((*text).to_owned(), *code))), start: 1 }
+    }
 }
 
 /// A list the document does not have yet.

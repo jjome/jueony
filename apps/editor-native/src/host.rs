@@ -2095,6 +2095,10 @@ impl Host {
         Ok(self.engine().hidden_comments_in(self.current_document(version)?.engine_document(), paragraph))
     }
 
+    pub(crate) fn place_caret_rect(&self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize) -> Option<crate::BodyCaretRect> {
+        self.engine().place_caret_rect(self.current_document(version).ok()?.engine_document(), place, byte)
+    }
+
     pub(crate) fn insert_hidden_comment_in(
         &mut self, version: DocumentVersion, paragraph: &crate::CommentParagraph, byte: usize,
     ) -> Result<(DocumentVersion, usize), DocumentError> {

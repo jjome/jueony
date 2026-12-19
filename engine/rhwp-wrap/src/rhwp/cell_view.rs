@@ -369,11 +369,7 @@ impl EngineDocument {
         path.push((control, index, position.paragraph));
         let anchor = position.root.anchor;
         let in_text = self.core.inner_cursor_rect_native(anchor.section, anchor.paragraph, &path, scalar).ok()
-            .and_then(|reply| serde_json::from_str::<serde_json::Value>(&reply).ok())
-            .and_then(|reply| Some(CaretRect {
-                page_index: u32::try_from(reply["pageIndex"].as_u64()?).ok()?, x: reply["x"].as_f64()?, y: reply["y"].as_f64()?,
-                height: reply["height"].as_f64().filter(|height| *height > 0.0)?, turned: reply["turned"].as_bool().unwrap_or(false),
-            }));
+            .and_then(|reply| super::inner_address::caret_of(&reply));
         if in_text.is_some() {
             return in_text;
         }

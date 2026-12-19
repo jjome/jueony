@@ -4040,6 +4040,10 @@ impl DocumentEngine for RhwpWrap {
         document.hidden_comments_in(&engine_comment_paragraph(paragraph))
     }
 
+    fn place_caret_rect(&self, document: &Document, place: &crate::CommentParagraph, byte: usize) -> Option<crate::BodyCaretRect> {
+        document.place_caret_rect(&engine_comment_paragraph(place), byte).map(app_caret)
+    }
+
     fn insert_hidden_comment_in(&self, document: &mut Document, paragraph: &crate::CommentParagraph, byte: usize) -> Result<usize, DocumentError> {
         document.insert_hidden_comment_in(&engine_comment_paragraph(paragraph), byte).map_err(edit_error)
     }

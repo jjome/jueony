@@ -1,6 +1,6 @@
-//! 문단 번호 사용자 정의 모양: the text and number kind of each of a numbering's seven levels and
-//! the number its first level starts from. `^1` to `^7` in a level's text stand for the numbers
-//! of levels 1 to 7, as Hangul 2024 writes them.
+//! 문단 번호 사용자 정의 모양: the text and number kind of each of a numbering's ten levels and the
+//! number its first level starts from. `^1` to `^9` in a level's text stand for the numbers of
+//! levels 1 to 9 and `^:` for level 10's, as Hangul 2024 writes them.
 
 use std::cell::{Cell, RefCell};
 
@@ -21,7 +21,7 @@ const LEVEL: u16 = 2101;
 const TEXT: u16 = 2102;
 const NUMBER: u16 = 2103;
 const START: u16 = 2104;
-/// The seven lines of 미리 보기.
+/// The ten lines of 미리 보기.
 const SHOWN: u16 = 2110;
 const CBN_SELCHANGE: u16 = 1;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
@@ -34,12 +34,12 @@ pub(crate) const NUMBER_KINDS: [&str; 15] = [
 
 static LAYOUT: Layout = Layout {
     width: 470,
-    height: 336,
+    height: 392,
     controls: &CONTROLS,
-    decor: &[Decor::Frame([16, 11, 340, 314])],
+    decor: &[Decor::Frame([16, 11, 340, 370])],
 };
 
-static CONTROLS: [Control; 20] = [
+static CONTROLS: [Control; 23] = [
     c(SET, Kind::DefaultButton, [372, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [372, 45, 80, 28], "취소"),
     c(0, Kind::Section, [32, 24, 308, 16], "수준별 번호"),
@@ -60,6 +60,9 @@ static CONTROLS: [Control; 20] = [
     c(SHOWN + 4, Kind::Label, [90, 264, 242, 18], ""),
     c(SHOWN + 5, Kind::Label, [102, 282, 230, 18], ""),
     c(SHOWN + 6, Kind::Label, [114, 300, 218, 18], ""),
+    c(SHOWN + 7, Kind::Label, [126, 318, 206, 18], ""),
+    c(SHOWN + 8, Kind::Label, [138, 336, 194, 18], ""),
+    c(SHOWN + 9, Kind::Label, [150, 354, 182, 18], ""),
 ];
 
 struct State {
@@ -85,7 +88,7 @@ pub(crate) fn shown_level(spec: &NumberingSpec, level: usize) -> String {
     let mut shown = String::new();
     let mut chars = spec.levels[level].0.chars().peekable();
     while let Some(ch) = chars.next() {
-        let named = chars.peek().filter(|_| ch == '^').and_then(|next| next.to_digit(10)).filter(|digit| (1..=7).contains(digit));
+        let named = chars.peek().filter(|_| ch == '^').and_then(|next| if *next == ':' { Some(10) } else { next.to_digit(10).filter(|digit| *digit > 0) });
         match named {
             Some(digit) => {
                 chars.next();
@@ -141,7 +144,7 @@ fn show_level(window: HWND, state: &State) {
 fn show_preview(window: HWND, state: &State) {
     let lines: Vec<String> = {
         let spec = state.spec.borrow();
-        (0..7).map(|level| shown_level(&spec, level)).collect()
+        (0..10).map(|level| shown_level(&spec, level)).collect()
     };
     for (line, shown) in lines.iter().enumerate() {
         set_text(window, SHOWN + line as u16, &format!("{shown} {}수준", line + 1));
@@ -153,7 +156,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &LAYOUT);
-        hd::fill_combo(window, LEVEL, &["1 수준", "2 수준", "3 수준", "4 수준", "5 수준", "6 수준", "7 수준"], 0);
+        hd::fill_combo(window, LEVEL, &["1 수준", "2 수준", "3 수준", "4 수준", "5 수준", "6 수준", "7 수준", "8 수준", "9 수준", "10 수준"], 0);
         hd::fill_combo(window, NUMBER, &NUMBER_KINDS, 0);
         if let Some(state) = unsafe { (parameter.0 as *const State).as_ref() } {
             // Writing the field reports its change at once, which borrows the numbering again.
@@ -180,7 +183,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let _ = unsafe { EndDialog(window, CANCEL as isize) };
         }
         (LEVEL, CBN_SELCHANGE) => {
-            state.level.set(hd::combo_selection(window, LEVEL).unwrap_or(0).min(6));
+            state.level.set(hd::combo_selection(window, LEVEL).unwrap_or(0).min(9));
             show_level(window, state);
         }
         (NUMBER, CBN_SELCHANGE) => {
@@ -222,14 +225,14 @@ mod tests {
 
     #[test]
     fn a_level_shows_the_numbers_it_names() {
-        let spec = NumberingSpec {
-            levels: [("제^1장", 0), ("^1.^2", 8), ("^3", 1), ("^4)", 5), ("", 0), ("^^6", 0), ("^9", 0)].map(|(text, code)| (text.to_owned(), code)),
-            start: 3,
-        };
+        let levels = [("제^1장", 0), ("^1.^2", 8), ("^3", 1), ("^4)", 5), ("", 0), ("^^6", 0), ("^0", 0)];
+        let mut spec = NumberingSpec { start: 3, ..NumberingSpec::of_seven(levels) };
+        spec.levels[9] = ("^:)".to_owned(), 4);
         assert_eq!(shown_level(&spec, 0), "제3장");
         assert_eq!(shown_level(&spec, 1), "3.가");
         assert_eq!(shown_level(&spec, 2), "①");
         assert_eq!(shown_level(&spec, 4), "");
-        assert_eq!(shown_level(&spec, 6), "^9");
+        assert_eq!(shown_level(&spec, 6), "^0");
+        assert_eq!(shown_level(&spec, 9), "A)");
     }
 }

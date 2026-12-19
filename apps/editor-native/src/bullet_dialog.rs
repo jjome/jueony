@@ -204,9 +204,7 @@ pub(crate) fn number_cells(existing: &[(u16, String)], new: &[BasicNumberingPatt
 /// numberings; the paragraph's own numbering keeps its cell.
 pub(crate) fn number_grid(existing: &[(u16, String)], new: &[BasicNumberingPattern], current: Option<u16>) -> Vec<Number> {
     let schemes = [0, 2, 3, 4, 5, 8].into_iter().filter_map(crate::outline_number_dialog::engine_levels).map(|levels| {
-        Number::Scheme(jueony_editor_native::text_format::NumberingSpec {
-            levels: levels.map(|(text, code)| (text.to_owned(), code)), start: 1,
-        })
+        Number::Scheme(jueony_editor_native::text_format::NumberingSpec::of_seven(levels))
     });
     let mut cells = vec![Number::None];
     cells.extend(new.iter().map(|pattern| Number::New(*pattern)));
@@ -218,9 +216,11 @@ pub(crate) fn number_grid(existing: &[(u16, String)], new: &[BasicNumberingPatte
     cells
 }
 
-/// The pixels of a PNG as StretchDIBits takes them, on white; None for another format.
+/// The pixels of a stored picture (PNG, JPEG, BMP and the rest Windows reads) as StretchDIBits
+/// takes them, on white.
 fn pixels(bytes: &[u8]) -> Option<(i32, i32, Vec<u8>)> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let bytes = crate::clipboard::as_png(bytes)?;
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes.as_slice()));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().ok()?;
     let mut buffer = vec![0; reader.output_buffer_size().filter(|size| *size <= 64 * 1024 * 1024)?];

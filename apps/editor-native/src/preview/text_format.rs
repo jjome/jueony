@@ -499,7 +499,7 @@ impl Preview {
 
     /// The document's newest 문단 번호 with Hangul's own levels, or that numbering to add.
     fn default_numbering(&self) -> std::result::Result<ParagraphHead, NewList> {
-        let spec = NumberingSpec { levels: DEFAULT_LEVELS.map(|(text, code)| (text.to_owned(), code)), start: 1 };
+        let spec = NumberingSpec::of_seven(DEFAULT_LEVELS);
         let known = self.editor.paragraph_numbering_previews(self.version).unwrap_or_default().into_iter().rev()
             .find(|(id, _)| self.editor.numbering_spec(self.version, *id).as_ref() == Some(&spec));
         known.map(|(id, _)| ParagraphHead::Number(id, 0)).ok_or(NewList::Numbering { spec, level: 0 })
@@ -643,8 +643,8 @@ impl Preview {
     /// 문단 번호 새 번호로 시작 in a story: the paragraph's numbering again as a new list from 1.
     pub(super) fn restart_story_numbering(&mut self) -> Result<(), DocumentError> {
         let (spec, level) = match self.format_look()?.head {
-            ParagraphHead::Number(id, level) => (self.numbering_spec(id).ok_or(DocumentError::Unsupported)?, level.min(6)),
-            _ => (NumberingSpec { levels: DEFAULT_LEVELS.map(|(text, code)| (text.to_owned(), code)), start: 1 }, 0),
+            ParagraphHead::Number(id, level) => (self.numbering_spec(id).ok_or(DocumentError::Unsupported)?, level.min(9)),
+            _ => (NumberingSpec::of_seven(DEFAULT_LEVELS), 0),
         };
         self.apply_new_list(NewList::Numbering { spec: NumberingSpec { start: 1, ..spec }, level })
     }

@@ -3195,6 +3195,11 @@ impl Document {
         self.inner.page_drawing_objects(page)
     }
 
+    /// Where the caret before `byte` of a paragraph in the body, a cell, a text box or a note is drawn.
+    pub fn place_caret_rect(&self, place: &CommentParagraph, byte: usize) -> Option<CaretRect> {
+        self.inner.place_caret_rect(place, byte)
+    }
+
     /// What the object at `path` is; `None` when there is none.
     pub fn object_kind(&self, path: &ObjectPath) -> Option<PageObjectKind> {
         self.inner.object_kind(path)

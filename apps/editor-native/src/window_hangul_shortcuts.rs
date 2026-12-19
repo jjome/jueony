@@ -867,7 +867,9 @@ impl WindowState {
             HangulAlias::BlockSplit
                 if !preview.cell_has_focus() && (preview.table_block_active() || preview.chosen_merged_cell().is_some()) =>
                     MenuCommand::SplitTableCells,
-            HangulAlias::QuickIndent if preview.can_quick_hanging_indent() => MenuCommand::QuickHangingIndent,
+            // In a cell Shift+Tab goes to the cell before, unless 환경 설정 leaves Tab to the text.
+            HangulAlias::QuickIndent if preview.can_quick_hanging_indent()
+                && !(preview.cell_has_focus() && crate::phrases::preference(crate::phrases::TABLE_TAB)) => MenuCommand::QuickHangingIndent,
             HangulAlias::ColumnBreak if !preview.cell_has_focus() && !preview.cell_view_active() =>
                 MenuCommand::InsertColumnBreak,
             HangulAlias::MultiColumnBreak if !preview.cell_has_focus() && !preview.cell_view_active() =>

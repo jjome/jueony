@@ -75,6 +75,28 @@ pub(super) fn relayout_inner(core: &mut DocumentCore, object: BodyObjectAddress,
         .map_err(|_| EditDocumentError::EditFailed)
 }
 
+impl super::EngineDocument {
+    /// Where the caret before `byte` of a paragraph anywhere is drawn.
+    pub(crate) fn place_caret_rect(&self, place: &crate::CommentParagraph, byte: usize) -> Option<crate::CaretRect> {
+        if let crate::CommentParagraph::Body(paragraph) = place {
+            return self.caret_rect(crate::TextPosition { paragraph: *paragraph, byte }).ok();
+        }
+        let (located, paragraph) = super::story_hidden_comment::locate(&self.core, place).ok()?;
+        let scalar = paragraph.text.get(..byte)?.chars().count();
+        let reply = self.core.inner_cursor_rect_native(located.section, located.parent, &located.steps, scalar).ok()?;
+        caret_of(&reply)
+    }
+}
+
+/// The caret an engine reply names.
+pub(super) fn caret_of(reply: &str) -> Option<crate::CaretRect> {
+    let reply: serde_json::Value = serde_json::from_str(reply).ok()?;
+    Some(crate::CaretRect {
+        page_index: u32::try_from(reply["pageIndex"].as_u64()?).ok()?, x: reply["x"].as_f64()?, y: reply["y"].as_f64()?,
+        height: reply["height"].as_f64().filter(|height| *height > 0.0)?, turned: reply["turned"].as_bool().unwrap_or(false),
+    })
+}
+
 /// Takes the objects out wherever they are, the later ones of a paragraph first, and lays their
 /// paragraphs out again. An object inside another chosen one goes with it.
 pub(super) fn remove_inner(core: &mut DocumentCore, objects: &[BodyObjectAddress]) -> Result<(), EditDocumentError> {

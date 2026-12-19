@@ -104,15 +104,50 @@ impl Preview {
     }
 
     pub(crate) fn can_quick_hanging_indent(&self) -> bool {
-        self.quick_hanging_indent_offset().is_some()
+        self.quick_hanging_indent_offset().is_some() || self.story_hanging_indent().is_some()
+    }
+
+    /// The caret's paragraph and the width up to the caret, when it is in a cell (merged and nested
+    /// ones too) or a text box.
+    fn story_hanging_indent(&self) -> Option<(jueony_editor_native::text_format::FormatTarget, i32)> {
+        use jueony_editor_native::text_format::FormatTarget;
+        use jueony_editor_native::{CellConversionSpan, CellTextRange, CommentParagraph, ConversionPlace, StoryParagraph};
+        if self.pending_high_surrogate.is_some() || self.block_selection_active()
+            || self.active_cell_view().is_some_and(|view| view.text_anchor.is_some())
+        {
+            return None;
+        }
+        let (place, byte) = self.hidden_comment_place()?.ok()?;
+        if byte == 0 {
+            return None;
+        }
+        let start = self.editor.place_caret_rect(self.version, &place, 0)?;
+        let caret = self.editor.place_caret_rect(self.version, &place, byte)?;
+        let width = if start.turned { caret.y - start.y } else { caret.x - start.x };
+        let offset = hanging_indent_units(width)?;
+        let bytes = byte..byte;
+        let target = match place {
+            CommentParagraph::Story(StoryParagraph::Cell(paragraph)) => FormatTarget::Cell(CellConversionSpan::Text(CellTextRange { paragraph, bytes })),
+            CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph }) => FormatTarget::Places(vec![(
+                ConversionPlace::Story { anchor: owner.anchor, path: vec![(owner.control, 0, paragraph)] }, bytes,
+            )]),
+            CommentParagraph::NestedCell(address) => FormatTarget::Cell(CellConversionSpan::NestedText { address, bytes }),
+            _ => return None,
+        };
+        Some((target, offset))
     }
 
     /// 첫 줄의 캐럿 위치를 기준으로 둘째 줄부터 내어 쓴다(Shift+Tab).
     pub(crate) fn quick_hanging_indent(&mut self) {
-        let Some(offset) = self.quick_hanging_indent_offset() else {
+        let story = self.story_hanging_indent();
+        let Some(offset) = story.as_ref().map(|(_, offset)| *offset).or_else(|| self.quick_hanging_indent_offset()) else {
             return self.show_notice("둘째 줄부터 맞출 위치에 캐럿을 놓으세요.");
         };
-        let Ok(before) = self.format_look().map(|look| look.geometry) else {
+        let look = match &story {
+            Some((target, _)) => self.look_at(target),
+            None => self.format_look(),
+        };
+        let Ok(before) = look.map(|look| look.geometry) else {
             return self.show_notice("현재 문단의 내어쓰기를 바꿀 수 없습니다.");
         };
         // 첫 줄 시작은 그대로 두고 나머지 줄을 캐럿 위치로 옮긴다.
@@ -123,6 +158,13 @@ impl Preview {
         let after = jueony_editor_native::ParagraphGeometry { margin_left: first_line, indent: -offset, ..before };
         if after == before {
             return self.show_notice("현재 문단은 이미 그 위치에서 내어 쓰고 있습니다.");
+        }
+        if let Some((target, _)) = story {
+            let change = jueony_editor_native::text_format::ParagraphChange { geometry: Some((before, after)), ..Default::default() };
+            if self.apply_format(&jueony_editor_native::text_format::FormatRequest::paragraphs(target, change)).is_err() {
+                self.show_notice("현재 문단의 내어쓰기를 바꿀 수 없습니다.");
+            }
+            return;
         }
         // The paragraph's lines and the paragraphs after it are laid out again at once.
         self.change_paragraphs(jueony_editor_native::text_format::ParagraphChange {

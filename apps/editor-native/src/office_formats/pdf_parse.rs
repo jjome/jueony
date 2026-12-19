@@ -152,7 +152,7 @@ impl<'a> Lexer<'a> {
                 let mut found = Dictionary::new();
                 loop {
                     self.skip();
-                    if self.data.get(self.at..self.at + 2) == Some(b">>") {
+                    if self.data.get(self.at..self.at + 2) == Some(&b">>"[..]) {
                         self.at += 2;
                         break;
                     }
@@ -350,7 +350,7 @@ impl<'a> File<'a> {
             at = lexer.at;
             lexer.skip();
             let object = match object {
-                Object::Dictionary(dictionary) if data.get(lexer.at..lexer.at + 6) == Some(b"stream") => {
+                Object::Dictionary(dictionary) if data.get(lexer.at..lexer.at + 6) == Some(&b"stream"[..]) => {
                     let mut start = lexer.at + 6;
                     if data.get(start) == Some(&b'\r') {
                         start += 1;

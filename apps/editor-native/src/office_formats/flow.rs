@@ -705,7 +705,7 @@ pub fn image_extension(data: &[u8]) -> Option<&'static str> {
         [b'B', b'M', ..] => "bmp",
         [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => "tif",
         [0xD7, 0xCD, 0xC6, 0x9A, ..] | [1, 0, 9, 0, ..] => "wmf",
-        [1, 0, 0, 0, ..] if data.get(40..44) == Some(b" EMF") => "emf",
+        [1, 0, 0, 0, ..] if data.get(40..44) == Some(&b" EMF"[..]) => "emf",
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
         _ => return None,
     })

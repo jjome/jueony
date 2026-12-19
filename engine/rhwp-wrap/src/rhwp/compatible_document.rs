@@ -1212,9 +1212,9 @@ mod layout_tests {
         ] {
             let saved = open_document(bytes).unwrap();
             let paragraphs = &saved.inner.core.document().sections[0].paragraphs;
-            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.line_segs.iter().map(|seg| i64::from(seg.vertical_pos))).take(8).collect();
+            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.persisted_line_segs().iter().map(|seg| i64::from(seg.vertical_pos)).collect::<Vec<_>>()).take(8).collect();
             // Without the grid the first line's baseline stands its baseline distance under the body top (9920).
-            let plain = 9920 + i64::from(paragraphs[0].line_segs[0].baseline_distance);
+            let plain = 9920 + i64::from(paragraphs[0].persisted_line_segs()[0].baseline_distance);
             let mut engine = open_document(bytes).unwrap();
             engine.inner.core.relayout_for_compatible_document();
             let (total, lines) = first_baselines(&engine, 8);
@@ -1296,7 +1296,7 @@ mod layout_tests {
         ] {
             let saved = open_document(bytes).unwrap();
             let paragraphs = &saved.inner.core.document().sections[0].paragraphs;
-            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.line_segs.iter().map(|seg| i64::from(seg.vertical_pos))).take(8).collect();
+            let hangul: Vec<i64> = paragraphs.iter().flat_map(|para| para.persisted_line_segs().iter().map(|seg| i64::from(seg.vertical_pos)).collect::<Vec<_>>()).take(8).collect();
             let (_, lines) = first_baselines(&saved, 8);
             for index in 1..8 {
                 assert!(((lines[index] - lines[0]) - (hangul[index] - hangul[0])).abs() <= 1, "line {index}: {lines:?} against {hangul:?}");
@@ -1375,7 +1375,7 @@ mod layout_tests {
             let saved = open_document(bytes).unwrap();
             let pitches = |height: i64| (height + grid - 1) / grid * grid;
             let expected: Vec<i64> = saved.inner.core.document().sections[0].paragraphs.iter().enumerate().map(|(index, para)| {
-                let seg = &para.line_segs[0];
+                let seg = &para.persisted_line_segs()[0];
                 let plain = i64::from(seg.line_height + seg.line_spacing);
                 let room = if off_grid.contains(&index) { 0 } else { (pitches(plain) - plain) / 2 };
                 9920 + i64::from(seg.vertical_pos + seg.baseline_distance) + room
@@ -1874,6 +1874,117 @@ mod layout_tests {
         assert_eq!(first_line_top(&document, 19, 119), Some(9920 + 12166));
     }
 
+    /// Where body paragraph `para` is drawn: (page, top in HWPUNIT from the page top) of its
+    /// first text line on each page, and of its tables.
+    fn text_and_table_pages(document: &Document, para: usize) -> (Vec<(u32, i64)>, Vec<(u32, i64)>) {
+        use ::rhwp::renderer::render_tree::RenderNodeType;
+        let (mut text, mut tables) = (Vec::new(), Vec::new());
+        for page in 0..document.inner.core.page_count() {
+            let tree = document.inner.core.build_page_render_tree(page).unwrap();
+            let mut lines = Vec::new();
+            let mut stack = vec![&tree.root];
+            while let Some(node) = stack.pop() {
+                let top = (node.bbox.y * 75.0).round() as i64;
+                match &node.node_type {
+                    RenderNodeType::TextLine(line) if line.para_index == Some(para) => lines.push(top),
+                    RenderNodeType::Table(table) => {
+                        if table.para_index == Some(para) {
+                            tables.push((page, top));
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+                stack.extend(node.children.iter());
+            }
+            if let Some(top) = lines.into_iter().min() {
+                text.push((page, top));
+            }
+        }
+        (text, tables)
+    }
+
+    fn near(found: &[(u32, i64)], page: u32, top: i64) -> bool {
+        found.len() == 1 && found[0].0 == page && (found[0].1 - top).abs() <= 3
+    }
+
+    #[test]
+    fn a_page_end_table_not_kept_with_its_anchor_moves_alone_in_a_hangul_document() {
+        // 12-18 (Hangul 2024 page images and line records of the overlap fixture saved as a 한글
+        // 문서): a 2×2 자리 차지 table of 10000 (outer margins 283) anchored in the text paragraph
+        // after 34 lines does not fit. Not kept with its anchor (H1 81, H4 192 placed 1000 below
+        // its anchor) and not to be split, it goes alone to the top of the next page (offset
+        // dropped) and the anchor line and the next paragraph stay at 56000 and 57600; the next
+        // paragraph's page break opens yet another page. Kept with its anchor (H2 118), the anchor
+        // line goes with it, 10566 below the top. (A splittable table, H6 266, Hangul also moves
+        // whole with its anchor line; Jueony splits it as before.)
+        let mut document = open_document(OVERLAP_HANGUL).unwrap();
+        document.inner.core.relayout_for_compatible_document();
+        for (para, page) in [(81usize, 16u32), (192, 22)] {
+            let (text, tables) = text_and_table_pages(&document, para);
+            assert!(near(&text, page, 9920 + 56000), "paragraph {para}: text {text:?}");
+            assert!(near(&tables, page + 1, 9920 + 283), "paragraph {para}: table {tables:?}");
+            let (next, _) = text_and_table_pages(&document, para + 1);
+            assert!(near(&next, page, 9920 + 57600), "paragraph {}: {next:?}", para + 1);
+            let (start, _) = text_and_table_pages(&document, para + 2);
+            assert!(near(&start, page + 2, 9920), "paragraph {}: {start:?}", para + 2);
+        }
+        let (text, tables) = text_and_table_pages(&document, 118);
+        assert!(near(&text, 19, 9920 + 10566), "paragraph 118: text {text:?}");
+        assert!(near(&tables, 19, 9920 + 283), "paragraph 118: table {tables:?}");
+    }
+
+    const TABLE_ANCHOR_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-table-anchor-word.hwpx");
+    const TABLE_ANCHOR_WORD_HELD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-table-anchor-word-held.hwp");
+
+    #[test]
+    fn a_page_end_table_stays_and_its_anchor_line_moves_under_do_not_hold_anchor_of_table() {
+        // 12-18: an MS 워드 호환 문서 (Hangul 2024 saved it; lines of 2708, body 9920..75682)
+        // with a 10000 자리 차지 table anchored in the paragraph after 20 lines (H1 22, kept with
+        // its anchor H2 45, 1000 below it H4 91). With `doNotHoldAnchorOfTable` the table stays at
+        // 56868 (+ offset + 283) running into the bottom margin and the anchor line goes to the
+        // top of the next page, the next paragraph 2708 below it. The same HWP less the switch
+        // moves the table to the next page and its anchor line below it (10566; 11566 for the table
+        // placed 1000 below its anchor, not followed yet).
+        let mut word = open_document(TABLE_ANCHOR_WORD).unwrap();
+        word.inner.core.relayout_for_compatible_document();
+        let mut held = open_document(TABLE_ANCHOR_WORD_HELD).unwrap();
+        held.inner.core.relayout_for_compatible_document();
+        for (para, offset) in [(22usize, 0i64), (45, 0), (91, 1000)] {
+            let (text, tables) = text_and_table_pages(&word, para);
+            assert_eq!(tables.len(), 1, "paragraph {para}: table {tables:?}");
+            let page = tables[0].0;
+            assert!(near(&tables, page, 9920 + 56868 + offset + 283), "paragraph {para}: table {tables:?}");
+            assert!(near(&text, page + 1, 9920), "paragraph {para}: text {text:?}");
+            let (next, _) = text_and_table_pages(&word, para + 1);
+            assert!(near(&next, page + 1, 9920 + 2708), "paragraph {}: {next:?}", para + 1);
+            if offset != 0 {
+                // Not followed yet: the engine draws this table on both pages (Hangul: 1000 below
+                // the top of the next page, the anchor line at 11566).
+                continue;
+            }
+            let (text, tables) = text_and_table_pages(&held, para);
+            assert_eq!(tables.len(), 1, "held paragraph {para}: table {tables:?}");
+            let page = tables[0].0;
+            assert!(near(&tables, page, 9920 + offset + 283), "held paragraph {para}: table {tables:?}");
+            assert!(near(&text, page, 9920 + 10566 + offset), "held paragraph {para}: text {text:?}");
+        }
+    }
+
+    #[test]
+    fn typing_in_an_hwp_table_anchor_keeps_its_line_below_the_table() {
+        // An HWP file edited in this session: typing into the anchor paragraph of a 자리 차지 table
+        // lays it out again; its line stands under the table (12-18) and is drawn, where before
+        // the edit session drew no line at all.
+        let mut held = open_document(TABLE_ANCHOR_WORD_HELD).unwrap();
+        held.inner.core.relayout_for_compatible_document();
+        held.inner.core.insert_text_native(0, 22, 0, "가").unwrap();
+        let (text, tables) = text_and_table_pages(&held, 22);
+        assert_eq!(tables.len(), 1, "table {tables:?}");
+        let (page, top) = tables[0];
+        assert!(near(&text, page, top - 283 + 10566), "text {text:?} under {tables:?}");
+    }
+
     #[test]
     fn a_paragraph_off_the_grid_gaining_a_line_moves_the_next_one_at_once() {
         // 12-18: paragraph 7 of the spacing fixtures is off the grid and paragraph 8 on it (500
@@ -2176,5 +2287,118 @@ mod layout_tests {
             }
         }
     }
-}
 
+    #[test]
+    fn a_footnote_cut_inside_a_paragraph_stands_on_the_grid_on_the_next_page() {
+        // 12-19 -zzzzzc: the long footnote of the split fixture as nine paragraphs of five lines
+        // (the second, fifth and eighth with 500 before and 350 after) on 2000, saved by Hangul
+        // 2024 (page images at 150 dpi). The first page holds four paragraphs and the first line
+        // of the fifth; the next page goes on with the other four lines of the fifth at 0, 2000,
+        // 4000, 6000, then 10000 (350 after), 20000, 32000 (500 before) and 44000 for the next
+        // paragraphs.
+        let document = open_document(include_bytes!("../../tests/fixtures/hangul-grid-footnote-split-inside-2000-hangul.hwpx")).unwrap();
+        let notes = |page: u32| baselines_of(&document, page, &["주주"]);
+        let first = notes(0);
+        assert_eq!(first.len(), 21, "{first:?}");
+        let second = notes(1);
+        let mut tops: Vec<i64> = vec![0, 2000, 4000, 6000];
+        for start in [10000, 20000, 32000, 44000] {
+            tops.extend((0..5).map(|line| start + line * 2000));
+        }
+        assert_eq!(second.len(), tops.len(), "{second:?}");
+        for (ours, hangul) in second.iter().zip(&tops) {
+            assert!(((ours - second[0]) - hangul).abs() <= 2, "second page: {second:?} against {tops:?}");
+        }
+        // The notes stand at the bottom of the body (Hangul's separator 21072..21168 from the
+        // page top, 850 under the area's top), and the one-line second footnote of the same line,
+        // which no longer fits under them (the area was squeezed up to the body top before), goes
+        // on to the page after.
+        let tree = document.inner.core.build_page_render_tree(1).unwrap();
+        let area = tree.root.children.iter()
+            .find(|node| matches!(node.node_type, ::rhwp::renderer::render_tree::RenderNodeType::FootnoteArea))
+            .map(|node| node.bbox.y * 7200.0 / 96.0)
+            .unwrap();
+        assert!((area - 20270.0).abs() <= 60.0, "note area at {area}");
+        assert!(baselines_of(&document, 1, &["둘째 주"]).is_empty());
+        assert_eq!(baselines_of(&document, 2, &["둘째 주"]).len(), 1);
+        // As in Hangul, the page holding only the rest of the notes holds no body text: the body
+        // goes on from 가이 on the page after.
+        assert!(baselines_of(&document, 1, &["가이", "비삼"]).is_empty());
+        assert_eq!(baselines_of(&document, 2, &["가이"]).len(), 1);
+    }
+
+    /// The records of every body paragraph as a file keeps them (vertical position, height,
+    /// text height, baseline, spacing per line).
+    fn persisted(document: &Document) -> Vec<Vec<(i32, i32, i32, i32, i32)>> {
+        document.inner.core.document().sections[0].paragraphs.iter()
+            .map(|para| para.persisted_line_segs().iter().map(|seg| (seg.vertical_pos, seg.line_height, seg.text_height, seg.baseline_distance, seg.line_spacing)).collect())
+            .collect()
+    }
+
+    #[test]
+    fn grid_lines_go_to_files_as_hangul_saves_them_and_come_back_in_place() {
+        // 12-19 -zzzzzc: Hangul 2024 keeps the plain line in the records of a 줄 격자 document
+        // (1000 + 600, baseline 850) and only its top on the grid (the spacing fixtures saved by
+        // Hangul as HWPX and as HWP). Jueony folds the grid's share into the lines it lays out
+        // and into the lines it reads, and writes the plain lines back: a file read and saved
+        // again keeps Hangul's records, lines laid out again or edited go out in Hangul's form,
+        // and every line read back stands where it stood.
+        let mut problems = Vec::new();
+        for (source, bytes, grid) in [
+            ("2000 hwp", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwp")[..], 2000),
+            ("2000 hwpx", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx")[..], 2000),
+            ("1500 hwp", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwp")[..], 1500),
+            ("1500 hwpx", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwpx")[..], 1500),
+        ] {
+            let read = open_document(bytes).unwrap();
+            let hangul = persisted(&read);
+            let (_, read_lines) = first_baselines(&read, 11);
+            // Hangul's records: plain lines.
+            assert!(hangul[1..].iter().flatten().all(|line| line.1 == 1000 && line.3 == 850), "{source}: {hangul:?}");
+            for mode in ["read", "edit", "relayout"] {
+                let mut document = open_document(bytes).unwrap();
+                match mode {
+                    "edit" => {
+                        document.inner.core.insert_text_native(0, 1, 0, "가나").unwrap();
+                    }
+                    "relayout" => document.inner.core.relayout_for_compatible_document(),
+                    _ => {}
+                }
+                let (_, before) = first_baselines(&document, 11);
+                if mode != "relayout" && before != read_lines {
+                    problems.push(format!("{source} {mode}: lines {before:?} against {read_lines:?} as read"));
+                }
+                let records = persisted(&document);
+                // The plain lines go out with their tops on the grid (paragraphs 3, 6 and 7 are
+                // off it), as Hangul's own records.
+                for (index, lines) in records.iter().enumerate().skip(1) {
+                    for line in lines {
+                        if line.1 != 1000 || line.3 != 850 || line.4 != 600 {
+                            problems.push(format!("{source} {mode}: paragraph {index} line {line:?}"));
+                        }
+                    }
+                    if mode != "relayout" && lines.iter().map(|line| line.0).collect::<Vec<_>>() != hangul[index].iter().map(|line| line.0).collect::<Vec<_>>() {
+                        problems.push(format!("{source} {mode}: paragraph {index} at {lines:?}, Hangul {:?}", hangul[index]));
+                    }
+                    if mode == "relayout" && ![3, 6, 7].contains(&index) && lines.iter().any(|line| (line.0 - records[1][0].0) % grid != 0) {
+                        problems.push(format!("{source} {mode}: paragraph {index} off the grid {lines:?}"));
+                    }
+                }
+                for (format, saved) in [
+                    ("hwp", document.inner.core.export_hwp_with_adapter().unwrap()),
+                    ("hwpx", document.inner.core.export_hwpx_native().unwrap()),
+                ] {
+                    let reopened = open_document(&saved).unwrap();
+                    let (_, lines) = first_baselines(&reopened, 11);
+                    if lines.len() < 11 || (1..11).any(|index| ((lines[index] - lines[1]) - (before[index] - before[1])).abs() > 1) {
+                        problems.push(format!("{source} {mode} → {format}: lines {lines:?} against {before:?}"));
+                    }
+                    if mode == "read" && persisted(&reopened)[1..] != hangul[1..] {
+                        problems.push(format!("{source} {mode} → {format}: records {:?} against {hangul:?}", persisted(&reopened)));
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+}

@@ -1,1455 +1,2019 @@
-diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
-index 9954f11..6bb0ac5 100644
---- a/src/document_core/commands/object_ops/char_overlap_story.rs
-+++ b/src/document_core/commands/object_ops/char_overlap_story.rs
-@@ -30,6 +30,21 @@ fn missing(what: &str) -> HwpError {
-     HwpError::RenderError(format!("글자 겹치기를 넣을 {what}이 없음"))
- }
- 
-+impl DocumentCore {
-+    /// [Jueony] Takes the control `index` out of a paragraph (an empty `path` for a body one) with
-+    /// the place it took in the text; the caller lays the paragraph out again.
-+    pub fn take_control_native(
-+        &mut self, section: usize, para: usize, path: &[(usize, usize, usize)], index: usize,
-+    ) -> Option<Control> {
-+        let paragraph = if path.is_empty() {
-+            self.document.sections.get_mut(section)?.paragraphs.get_mut(para)?
-+        } else {
-+            self.get_cell_paragraph_mut_by_path(section, para, path).ok()?
-+        };
-+        remove_control_slot(paragraph, index)
-+    }
-+}
-+
- /// 문단의 컨트롤 `index` 를 빼고 그 여덟 칸을 닫는다 (`delete_control_native` 와 같은 규칙에
- /// 글자 모양·줄 시작·영역 태그·형광펜 자리와 필드 범위의 컨트롤 번호까지 함께 당긴다).
- fn remove_control_slot(para: &mut Paragraph, index: usize) -> Option<Control> {
-diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
-index 2c5acf7..78559b1 100644
---- a/src/document_core/queries/field_query.rs
-+++ b/src/document_core/queries/field_query.rs
-@@ -4,6 +4,8 @@
- 
- #[path = "table_formula_field.rs"]
- mod table_formula_field;
-+#[path = "memo_ops.rs"]
-+pub mod memo_ops;
- 
- use crate::document_core::DocumentCore;
- use crate::error::HwpError;
-diff --git a/src/document_core/queries/form_query.rs b/src/document_core/queries/form_query.rs
-index ecea81b..4309742 100644
---- a/src/document_core/queries/form_query.rs
-+++ b/src/document_core/queries/form_query.rs
-@@ -210,7 +210,7 @@ impl DocumentCore {
-                 let props_json = format!("{{{}}}", props.join(","));
- 
-                 // ComboBox: 스크립트에서 InsertString 항목 추출
--                let items_json = if f.form_type == FormType::ComboBox {
-+                let items_json = if matches!(f.form_type, FormType::ComboBox | FormType::ListBox) {
-                     let items =
-                         extract_combobox_items_from_script(&self.document.extra_streams, &f.name);
-                     if items.is_empty() {
-@@ -303,6 +303,8 @@ fn form_type_to_str(ft: FormType) -> &'static str {
-         FormType::ComboBox => "ComboBox",
-         FormType::RadioButton => "RadioButton",
-         FormType::Edit => "Edit",
-+        FormType::ListBox => "ListBox",
-+        FormType::ScrollBar => "ScrollBar",
-     }
- }
- 
-@@ -340,7 +342,7 @@ fn decode_hwp_script(extra_streams: &[(String, Vec<u8>)]) -> Option<String> {
- /// 스크립트에서 ComboBox InsertString 패턴을 추출하여 항목 목록을 반환한다.
- ///
- /// 패턴: `컨트롤이름.InsertString("항목텍스트", 인덱스);`
--fn extract_combobox_items_from_script(
-+pub(crate) fn extract_combobox_items_from_script(
-     extra_streams: &[(String, Vec<u8>)],
-     control_name: &str,
- ) -> Vec<String> {
-diff --git a/src/document_core/queries/memo_ops.rs b/src/document_core/queries/memo_ops.rs
+diff --git a/src/document_core/commands/object_ops/mod.rs b/src/document_core/commands/object_ops/mod.rs
+index 726e327..c316369 100644
+--- a/src/document_core/commands/object_ops/mod.rs
++++ b/src/document_core/commands/object_ops/mod.rs
+@@ -15,6 +15,7 @@ mod equation;
+ /// [Jueony] 개체 옮기기·복사·표 크기와 도형 편집 뒤의 재조판.
+ mod geometry;
+ mod note;
++mod object_look;
+ mod object_order;
+ mod picture;
+ mod shape;
+diff --git a/src/document_core/commands/object_ops/object_look.rs b/src/document_core/commands/object_ops/object_look.rs
 new file mode 100644
-index 0000000..8ec6756
+index 0000000..73622f4
 --- /dev/null
-+++ b/src/document_core/queries/memo_ops.rs
-@@ -0,0 +1,453 @@
-+//! [Jueony] Memos the way Hangul 2024 keeps them: a field over the text it belongs to (a single
-+//! point when there was none), in the body, a table cell or a text box, with its paragraphs in
-+//! the memo list. Also where each memo's text lies on a page, and laying a paragraph out again
-+//! after one of its controls changed.
++++ b/src/document_core/commands/object_ops/object_look.rs
+@@ -0,0 +1,157 @@
++//! [Jueony] 개체 속성을 모델에 바로 바꾼 뒤의 다시 조판.
++//!
++//! 래퍼의 개체 속성 설정은 크기·배치·회전·글상자 여백 등을 한 번에 모델에 쓴다. 여기서는 글상자
++//! 안 글줄을 새 폭으로 나누고, 글 흐름에 닿는 변경이면 개체를 품은 문단부터 본문 줄을 다시
++//! 세운 뒤 구역을 다시 조판한다.
 +
-+use super::*;
-+use crate::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++use crate::model::control::Control;
++use crate::model::shape::TextWrap;
++use crate::renderer::composer::{
++    holds_square_floats, paragraph_flow_end, push_lines_below_own_floats, recalculate_section_vpos,
++    square_wrap_row_count, wrap_paragraphs_around_square_floats, SquareWrapPage,
++};
++use crate::renderer::page_layout::PageLayoutInfo;
++use crate::renderer::px_to_hwpunit;
++use crate::renderer::textbox_link::reflow_box_paragraphs;
 +
-+/// `%%me`, which Hangul writes as a memo's `fieldid`.
-+const MEMO_FIELD_ID: u32 = 0x2525_6d65;
-+/// FILETIME units from 1601 to 1970.
-+const EPOCH: u64 = 116_444_736_000_000_000;
-+
-+#[derive(Debug, Clone)]
-+pub struct MemoRecord {
-+    pub location: FieldLocation,
-+    pub control: usize,
-+    pub field_id: u32,
-+    pub number: u32,
-+    pub author: String,
-+    /// When it was made, as a Windows FILETIME.
-+    pub created: Option<u64>,
-+    pub text: String,
-+    /// The scalars of its paragraph the memo is over; the same twice for a memo at a point.
-+    pub start: usize,
-+    pub end: usize,
-+}
-+
-+pub fn is_memo(field: &Field) -> bool {
-+    field.field_type == FieldType::Memo || (field.field_type == FieldType::Unknown && field.command.starts_with("MEMO/"))
-+}
-+
-+fn command_time(command: &str) -> Option<u64> {
-+    let mut parts = command.split('/').skip(3);
-+    let low: u32 = parts.next()?.parse().ok()?;
-+    let high: u32 = parts.next()?.parse().ok()?;
-+    let time = u64::from(high) << 32 | u64::from(low);
-+    // From 1990 to 2200; older Jueony memos wrote the field's number here.
-+    (122_755_680_000_000_000..189_000_000_000_000_000).contains(&time).then_some(time)
-+}
-+
-+/// `CreateDateTime` of a memo's command, as HWPX writes it.
-+pub fn memo_created_text(command: &str) -> Option<String> {
-+    let seconds = (command_time(command)? - EPOCH) / 10_000_000;
-+    let (days, left) = ((seconds / 86_400) as i64, seconds % 86_400);
-+    // Days to a civil date.
-+    let z = days + 719_468;
-+    let era = z.div_euclid(146_097);
-+    let doe = z.rem_euclid(146_097);
-+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-+    let mp = (5 * doy + 2) / 153;
-+    let day = doy - (153 * mp + 2) / 5 + 1;
-+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-+    let year = yoe + era * 400 + i64::from(month <= 2);
-+    Some(format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", left / 3600, left / 60 % 60, left % 60))
-+}
-+
-+fn path_of(location: &FieldLocation) -> Vec<(usize, usize, usize)> {
-+    location.nested_path.iter().map(|entry| match entry {
-+        NestedEntry::TableCell { control_index, cell_index, para_index } => (*control_index, *cell_index, *para_index),
-+        NestedEntry::TextBox { control_index, para_index } => (*control_index, 0, *para_index),
-+    }).collect()
-+}
-+
-+fn refused(reason: &str) -> HwpError {
-+    HwpError::InvalidField(reason.into())
++/// 본문 글줄을 밀거나 좁히는 배치인지.
++fn moves_text(control: &Control) -> bool {
++    let common = match control {
++        Control::Shape(shape) => shape.common(),
++        Control::Picture(picture) => &picture.common,
++        Control::Equation(equation) => &equation.common,
++        _ => return false,
++    };
++    common.treat_as_char || !matches!(common.text_wrap, TextWrap::InFrontOfText | TextWrap::BehindText)
 +}
 +
 +impl DocumentCore {
-+    /// Every memo of the document in reading order.
-+    pub fn memo_records(&self) -> Vec<MemoRecord> {
-+        self.collect_all_fields().into_iter().filter(|info| is_memo(&info.field)).filter_map(|info| {
-+            let para = para_at_location(self, &info.location)?;
-+            let range = para.field_ranges.get(info.field_range_index)?;
-+            Some(MemoRecord {
-+                control: range.control_idx,
-+                field_id: info.field.field_id,
-+                number: info.field.memo_index,
-+                author: memo_author(&info.field.command).unwrap_or("").to_string(),
-+                created: command_time(&info.field.command),
-+                text: info.field.memo_paragraphs.iter().map(|para| para.text.as_str()).collect::<Vec<_>>().join("\n"),
-+                start: range.start_char_idx,
-+                end: range.end_char_idx.max(range.start_char_idx),
-+                location: info.location,
-+            })
-+        }).collect()
-+    }
-+
-+    /// Puts a memo over `start..end` of the paragraph at `location`; returns its field id.
-+    pub fn memo_insert(
-+        &mut self, location: &FieldLocation, start: usize, end: usize, text: &str, author: &str, created: u64,
-+    ) -> Result<u32, HwpError> {
-+        let author: String = author.chars().filter(|ch| !ch.is_control() && !matches!(ch, '/' | '\\' | ';')).take(128).collect();
-+        let field_id = self.next_click_here_field_id();
-+        let number = self.memo_records().iter().map(|memo| memo.number).max().unwrap_or(0) + 1;
-+        let (shape, style) = self.memo_paragraph_look();
-+        let para = self.get_para_mut_at_location(location)?;
-+        let length = para.text.chars().count();
-+        if start > end || end > length
-+            || para.field_ranges.iter().any(|range| {
-+                (range.start_char_idx < start && range.end_char_idx > start && range.end_char_idx < end)
-+                    || (range.start_char_idx > start && range.start_char_idx < end && range.end_char_idx > end)
-+            })
-+        {
-+            return Err(refused("메모를 달 수 없는 범위입니다."));
-+        }
-+        insert_memo_field_in_para(para, start, field_id, number, "메모", "Jueony")?;
-+        if end > start {
-+            widen_point_field(para, field_id, end)?;
-+        }
-+        let field = para.controls.iter_mut().find_map(|control| match control {
-+            Control::Field(field) if field.field_id == field_id => Some(field),
-+            _ => None,
-+        }).ok_or_else(|| refused("삽입한 메모 필드를 찾을 수 없습니다."))?;
-+        field.command = format!("MEMO/65535/{number}/{}/{}/{author}/\\;;", created as u32, (created >> 32) as u32);
-+        field.instance_id = Some(MEMO_FIELD_ID);
-+        if let Some(memo) = field.memo_paragraphs.first_mut() {
-+            if let Some((para_shape, char_shape, style)) = shape.map(|(para, chars)| (para, chars, style)) {
-+                memo.para_shape_id = para_shape;
-+                memo.style_id = style;
-+                memo.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: char_shape }];
++    /// 본문 개체 `(구역, 문단, 컨트롤, 자리가 바뀌었는지)` 들의 속성을 모델에서 바꾼 뒤 부른다. `flow` 는 바꾸기 전
++    /// 배치도 글줄에 닿았는지이고, 지금 배치는 여기서 본다.
++    pub fn relayout_changed_objects_native(
++        &mut self,
++        objects: &[(usize, usize, usize, bool)],
++        flow: bool,
++        resized: bool,
++    ) -> Result<(), HwpError> {
++        let mut hosts: Vec<(usize, usize)> = Vec::new();
++        let mut sections: Vec<usize> = Vec::new();
++        for &(section_idx, para_idx, control_idx, moved) in objects {
++            let styles = self.styles.for_section(section_idx);
++            let dpi = self.dpi;
++            let control = self
++                .document
++                .sections
++                .get_mut(section_idx)
++                .and_then(|section| section.paragraphs.get_mut(para_idx))
++                .and_then(|para| para.controls.get_mut(control_idx))
++                .ok_or_else(|| HwpError::RenderError(format!("개체 {section_idx}/{para_idx}/{control_idx} 범위 초과")))?;
++            let touches = moves_text(control);
++            let mut captioned = false;
++            match control {
++                Control::Shape(shape) => {
++                    Self::sync_common_obj_attr_known_bits(shape.common_mut());
++                    let fallback = (shape.common().width, shape.common().height);
++                    if let Some(drawing) = shape.drawing_mut() {
++                        captioned = drawing.caption.is_some();
++                        let attr = &drawing.shape_attr;
++                        let wide = if attr.current_width > 0 { attr.current_width } else { fallback.0 } as i32;
++                        let tall = if attr.current_height > 0 { attr.current_height } else { fallback.1 } as i32;
++                        if let Some(text_box) = drawing.text_box.as_mut().filter(|_| resized) {
++                            let width = if text_box.list_attr & 0x07 == 0 {
++                                wide - i32::from(text_box.margin_left) - i32::from(text_box.margin_right)
++                            } else {
++                                tall - i32::from(text_box.margin_top) - i32::from(text_box.margin_bottom)
++                            };
++                            reflow_box_paragraphs(text_box, width, &styles, dpi);
++                        }
++                    }
++                }
++                Control::Picture(picture) => {
++                    Self::sync_common_obj_attr_known_bits(&mut picture.common);
++                    captioned = picture.caption.is_some();
++                }
++                Control::Equation(equation) => captioned = equation.caption.is_some(),
++                _ => {}
++            }
++            if captioned && resized {
++                self.reflow_object_host_native(section_idx, para_idx, control_idx)?;
++            }
++            if moved && (touches || flow) && !hosts.contains(&(section_idx, para_idx)) {
++                hosts.push((section_idx, para_idx));
++            }
++            if !sections.contains(&section_idx) {
++                sections.push(section_idx);
 +            }
 +        }
-+        set_memo_text(field, text);
-+        self.relayout_location(location);
-+        Ok(field_id)
-+    }
-+
-+    /// The look of Hangul's 메모 style, when the document has it.
-+    fn memo_paragraph_look(&self) -> (Option<(u16, u32)>, u8) {
-+        self.document.doc_info.styles.iter().enumerate()
-+            .find(|(_, style)| style.style_type == 0 && (style.local_name == "메모" || style.english_name == "Memo"))
-+            .map_or((None, 0), |(index, style)| {
-+                (Some((style.para_shape_id as _, style.char_shape_id as _)), index as u8)
-+            })
-+    }
-+
-+    fn memo_field_mut(&mut self, location: &FieldLocation, control: usize) -> Result<&mut Field, HwpError> {
-+        match self.get_para_mut_at_location(location)?.controls.get_mut(control) {
-+            Some(Control::Field(field)) if is_memo(field) => Ok(field),
-+            _ => Err(refused("메모를 찾을 수 없습니다.")),
++        hosts.sort_unstable();
++        for (section_idx, para_idx) in hosts {
++            self.reflow_body_around_object(section_idx, para_idx);
 +        }
-+    }
-+
-+    /// Gives a memo new text; each line becomes a paragraph with the look the memo had.
-+    pub fn memo_replace_text(&mut self, location: &FieldLocation, control: usize, text: &str) -> Result<(), HwpError> {
-+        let field = self.memo_field_mut(location, control)?;
-+        set_memo_text(field, text);
-+        if let Some(section) = self.document.sections.get_mut(location.section_index) {
-+            section.raw_stream = None;
++        for section_idx in sections {
++            self.document.sections[section_idx].raw_stream = None;
++            self.recompose_section(section_idx);
 +        }
-+        self.mark_section_dirty(location.section_index);
++        self.paginate_if_needed();
 +        self.invalidate_page_tree_cache();
 +        Ok(())
 +    }
 +
-+    /// Takes a memo away; the text it is over stays.
-+    pub fn memo_remove(&mut self, location: &FieldLocation, control: usize) -> Result<(), HwpError> {
-+        self.memo_field_mut(location, control)?;
-+        let para = self.get_para_mut_at_location(location)?;
-+        remove_field_marks(para, control)?;
-+        self.relayout_location(location);
-+        Ok(())
-+    }
-+
-+    /// Lays out again the paragraph at `location` after a control in it changed.
-+    pub fn relayout_location(&mut self, location: &FieldLocation) {
-+        let (section, para) = (location.section_index, location.para_index);
-+        if let Some(section) = self.document.sections.get_mut(section) {
-+            section.raw_stream = None;
++    /// 개체를 품은 문단과, 그 개체 옆으로 흐르던 뒤 문단들의 줄을 다시 세운다.
++    fn reflow_body_around_object(&mut self, section_idx: usize, para_idx: usize) {
++        let stored_end = paragraph_flow_end(&self.document.sections[section_idx].paragraphs[para_idx]);
++        self.reflow_paragraph(section_idx, para_idx);
++        let styles = self.styles.for_section(section_idx);
++        let section = &self.document.sections[section_idx];
++        let column_def = Self::find_column_def_for_paragraph(&section.paragraphs, para_idx);
++        let layout = PageLayoutInfo::from_page_def(&section.section_def.page_def, &column_def, self.dpi);
++        let wrap_page = SquareWrapPage::from_layout(&layout, self.dpi);
++        let count = section.paragraphs.len();
++        let next_anchor = (para_idx + 1..count)
++            .find(|&index| holds_square_floats(&section.paragraphs[index]))
++            .unwrap_or(count);
++        // 앞서 좁혀졌던 줄은 먼저 온 폭으로 되돌린다. 한 쪽 남짓만 본다.
++        let narrowed: Vec<usize> = (para_idx + 1..next_anchor.min(para_idx + 80))
++            .filter(|&index| {
++                let lines = &self.document.sections[section_idx].paragraphs[index].line_segs;
++                lines.len() != square_wrap_row_count(&self.document.sections[section_idx].paragraphs[index])
++                    || lines.windows(2).any(|pair| pair[0].segment_width != pair[1].segment_width || pair[0].column_start != pair[1].column_start)
++            })
++            .collect();
++        for index in narrowed {
++            self.reflow_paragraph(section_idx, index);
 +        }
-+        let path = path_of(location);
-+        if let Some(&(control, _, inner)) = path.first() {
-+            let inner = path.last().map_or(inner, |step| step.2);
-+            self.reflow_cell_paragraph_by_path(section, para, &path, inner);
-+            self.recalculate_cell_paragraph_vpos_by_path(section, para, &path, inner, None);
-+            self.mark_cell_control_dirty(section, para, control);
-+            self.mark_section_dirty(section);
-+        } else {
-+            let Some(host) = self.document.sections.get(section).and_then(|section| section.paragraphs.get(para)) else { return };
-+            let stored_end = crate::renderer::composer::paragraph_flow_end(host);
-+            self.reflow_paragraph(section, para);
-+            let hwp3_layout = self.document.layout_profile().hwp3_layout();
-+            crate::renderer::composer::recalculate_section_vpos(
-+                &mut self.document.sections[section].paragraphs, para, None, stored_end, &self.styles, self.dpi, hwp3_layout,
-+            );
-+        }
-+        self.recompose_section(section);
-+        self.paginate();
-+        self.invalidate_page_tree_cache();
-+    }
-+
-+    /// Every paragraph of the body with those its tables and text boxes hold, in reading order.
-+    pub fn visit_places<'a>(&'a self, each: &mut dyn FnMut(&FieldLocation, &'a Paragraph)) {
-+        for (section_index, section) in self.document.sections.iter().enumerate() {
-+            for (para_index, para) in section.paragraphs.iter().enumerate() {
-+                visit_place(&mut FieldLocation { section_index, para_index, nested_path: Vec::new() }, para, each);
-+            }
-+        }
-+    }
-+
-+    pub fn paragraph_at(&self, location: &FieldLocation) -> Option<&Paragraph> {
-+        para_at_location(self, location)
-+    }
-+
-+    /// The paragraph at `location`, to be changed; [`Self::relayout_location`] must follow.
-+    pub fn paragraph_at_mut(&mut self, location: &FieldLocation) -> Option<&mut Paragraph> {
-+        self.get_para_mut_at_location(location).ok()
-+    }
-+
-+    /// Takes a control out of its paragraph; [`Self::relayout_location`] must follow.
-+    pub fn take_control_at(&mut self, location: &FieldLocation, control: usize) -> Option<Control> {
-+        self.take_control_native(location.section_index, location.para_index, &path_of(location), control)
-+    }
-+
-+    /// The character shape a form object gets for 양식 글자 모양: `base` in this font, size and weight.
-+    pub fn form_character_shape(&mut self, base: u32, font: &str, size: i32, bold: bool, italic: bool) -> u32 {
-+        let font = u16::try_from(self.find_or_create_font_id_native(font)).ok();
-+        let id = self.document.find_or_create_char_shape(base, &crate::model::style::CharShapeMods {
-+            font_id: font, base_size: Some(size), bold: Some(bold), italic: Some(italic), ..Default::default()
-+        });
-+        self.document.doc_info.raw_stream = None;
-+        self.styles = crate::renderer::style_resolver::resolve_styles(&self.document.doc_info, self.dpi);
-+        id
-+    }
-+
-+    /// The items a document script gives a 콤보 상자 or 목록 상자, as older HWP files do.
-+    pub fn form_script_items(&self, name: &str) -> Vec<String> {
-+        crate::document_core::queries::form_query::extract_combobox_items_from_script(&self.document.extra_streams, name)
-+    }
-+
-+    /// Gives the 각주 or 미주 at `control` its section's 주석 모양, as a new one gets.
-+    pub fn apply_note_shape_at(&mut self, location: &FieldLocation, control: usize) {
-+        let path = path_of(location);
-+        if path.is_empty() {
-+            self.apply_section_note_shape_to_new_note(location.section_index, location.para_index, control);
-+        } else {
-+            self.apply_section_note_shape_to_path_note(location.section_index, location.para_index, &path, control);
-+        }
-+    }
-+
-+    /// Where the text of each of `memos` lies on a page: the memo's place in the list and its
-+    /// boxes, one a line. A memo at a point has one box without width.
-+    pub fn memo_page_boxes(&self, page: u32, memos: &[MemoRecord]) -> Vec<(usize, Vec<BoundingBox>)> {
-+        let Ok(tree) = self.build_page_render_tree(page) else { return Vec::new() };
-+        let mut found: Vec<(usize, Vec<BoundingBox>)> = Vec::new();
-+        collect_boxes(&tree.root, memos, &mut found);
-+        found.sort_by_key(|(index, _)| *index);
-+        found
-+    }
-+}
-+
-+fn collect_boxes(node: &RenderNode, memos: &[MemoRecord], found: &mut Vec<(usize, Vec<BoundingBox>)>) {
-+    if !node.visible {
-+        return;
-+    }
-+    if let RenderNodeType::TextRun(run) = &node.node_type {
-+        if let (Some(section), Some(start)) = (run.section_index, run.char_start) {
-+            let count = run.text.chars().count();
-+            for (index, memo) in memos.iter().enumerate() {
-+                let here = memo.location.section_index == section && match &run.cell_context {
-+                    None => memo.location.nested_path.is_empty() && run.para_index == Some(memo.location.para_index),
-+                    Some(context) => {
-+                        let path = path_of(&memo.location);
-+                        memo.location.para_index == context.parent_para_index && path.len() == context.path.len()
-+                            && path.iter().zip(&context.path).all(|(step, entry)| {
-+                                (step.0, step.1, step.2) == (entry.control_index, entry.cell_index, entry.cell_para_index)
-+                            })
-+                    }
-+                };
-+                let (from, to) = (memo.start.max(start), memo.end.min(start + count));
-+                if !here || from > to || (from == to && memo.start != memo.end) {
-+                    continue;
-+                }
-+                let known = found.iter().position(|(other, _)| *other == index);
-+                // A point between two runs belongs to the first of them.
-+                if memo.start == memo.end && known.is_some() {
-+                    continue;
-+                }
-+                let positions = run.replay_positions_for(&run.text);
-+                let at = |scalar: usize| positions.get(scalar - start).copied().unwrap_or(node.bbox.width);
-+                let (left, right) = (at(from), at(to));
-+                let bounds = if run.is_vertical {
-+                    node.bbox
-+                } else {
-+                    BoundingBox::new(node.bbox.x + left, node.bbox.y, (right - left).max(0.0), node.bbox.height)
-+                };
-+                let boxes = match known {
-+                    Some(known) => &mut found[known].1,
-+                    None => {
-+                        found.push((index, Vec::new()));
-+                        &mut found.last_mut().expect("just added").1
-+                    }
-+                };
-+                match boxes.last_mut().filter(|last| !run.is_vertical && (last.y - bounds.y).abs() < 1.0
-+                    && (last.x + last.width - bounds.x).abs() < 1.0)
-+                {
-+                    Some(last) => last.width = bounds.x + bounds.width - last.x,
-+                    None => boxes.push(bounds),
++        wrap_paragraphs_around_square_floats(
++            &mut self.document.sections[section_idx].paragraphs,
++            &|index| para_idx <= index && index < next_anchor,
++            &wrap_page,
++            &styles,
++            self.dpi,
++        );
++        let first_lines = self.document.sections[section_idx].paragraphs[..para_idx].iter().all(|para| para.line_segs.is_empty());
++        if first_lines {
++            // 구역 첫 문단은 이을 앞 줄이 없어 자리 차지 개체 아래로 여기서 직접 내린다.
++            let para = &mut self.document.sections[section_idx].paragraphs[para_idx];
++            let before = styles.para_styles.get(para.para_shape_id as usize)
++                .map_or(0, |style| px_to_hwpunit(style.spacing_before, self.dpi));
++            if let Some(shift) = para.line_segs.first().map(|seg| seg.vertical_pos).filter(|top| *top > before) {
++                for seg in &mut para.line_segs {
++                    seg.vertical_pos -= shift - before.min(shift);
 +                }
 +            }
++            push_lines_below_own_floats(para, 0, before, &styles.layout_switches);
++        }
++        let hwp3_layout = self.document.layout_profile().hwp3_layout();
++        recalculate_section_vpos(
++            &mut self.document.sections[section_idx].paragraphs,
++            para_idx,
++            None,
++            stored_end,
++            &styles,
++            self.dpi,
++            hwp3_layout,
++        );
++    }
++}
+diff --git a/src/document_core/commands/object_ops/picture.rs b/src/document_core/commands/object_ops/picture.rs
+index 40e55a3..c9e1bdb 100644
+--- a/src/document_core/commands/object_ops/picture.rs
++++ b/src/document_core/commands/object_ops/picture.rs
+@@ -471,8 +471,8 @@ impl DocumentCore {
+             horz_rel, horz_align,
+             c.vertical_offset as i32, c.horizontal_offset as i32,
+             text_wrap, drop_cap_style, c.flow_with_text, c.allow_overlap, c.size_protect,
+-            pic.image_attr.brightness,
+-            pic.image_attr.contrast,
++            pic.display_tone().0,
++            pic.display_tone().1,
+             effect,
+             pic.image_attr.clamped_transparency(),
+             desc_escaped,
+@@ -1114,10 +1114,12 @@ impl DocumentCore {
+ 
+         // 이미지 속성
+         if let Some(v) = json_i32(props_json, "brightness") {
+-            pic.image_attr.brightness = v as i8;
++            let contrast = pic.display_tone().1;
++            pic.set_display_tone(v as i8, contrast);
+         }
+         if let Some(v) = json_i32(props_json, "contrast") {
+-            pic.image_attr.contrast = v as i8;
++            let bright = pic.display_tone().0;
++            pic.set_display_tone(bright, v as i8);
+         }
+         if let Some(v) = json_i32(props_json, "transparency") {
+             pic.image_attr.transparency = v.clamp(0, 100) as u8;
+diff --git a/src/document_core/commands/paragraph_block/validation/support.rs b/src/document_core/commands/paragraph_block/validation/support.rs
+index 3003922..001f4ec 100644
+--- a/src/document_core/commands/paragraph_block/validation/support.rs
++++ b/src/document_core/commands/paragraph_block/validation/support.rs
+@@ -195,7 +195,9 @@ impl<'a> Scan<'a, '_> {
+     }
+     fn picture(&mut self, p: &'a Picture) -> Result<(), Error> {
+         self.common(&p.common, &[])?;
+-        if !matches!(p.raw_picture_extra.len(), 0 | 5 | 17 | 18) {
++        if !matches!(p.raw_picture_extra.len(), 0 | 5 | 17 | 18)
++            && crate::serializer::picture_effects::decode(&p.raw_picture_extra).is_none_or(|(_, length)| length <= 4)
++         {
+             return Err(self.unsupported("picture raw extension"));
+         }
+         self.caption(p.caption.as_ref())
+diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
+index c96d07d..e96fd7d 100644
+--- a/src/document_core/converters/hwpx_to_hwp.rs
++++ b/src/document_core/converters/hwpx_to_hwp.rs
+@@ -896,11 +896,15 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+             pic.raw_picture_extra
+                 .extend_from_slice(&pic.instance_id.to_le_bytes());
+             pic.raw_picture_extra
+-                .extend_from_slice(&0_u32.to_le_bytes());
+-            pic.raw_picture_extra
+-                .extend_from_slice(&0_u32.to_le_bytes());
+-            pic.raw_picture_extra
+-                .extend_from_slice(&0_u32.to_le_bytes());
++                .extend_from_slice(&crate::serializer::picture_effects::encode(&pic.effects));
++            // [Jueony] 묶이지 않은 그림을 잘랐으면 자르기의 기준 크기도 남긴다(없으면 다시 열 때 배율을 모른다).
++            let cut = pic.shape_attr.group_level == 0
++                && pic.img_dim.0 > 0 && pic.img_dim.1 > 0
++                && (pic.crop.left, pic.crop.top, pic.crop.right, pic.crop.bottom)
++                    != (0, 0, pic.img_dim.0 as i32, pic.img_dim.1 as i32);
++            let (wide, tall) = if cut { pic.img_dim } else { (0, 0) };
++            pic.raw_picture_extra.extend_from_slice(&wide.to_le_bytes());
++            pic.raw_picture_extra.extend_from_slice(&tall.to_le_bytes());
+             pic.raw_picture_extra
+                 .push(pic.image_attr.transparency_alpha_byte());
+         }
+diff --git a/src/model/image.rs b/src/model/image.rs
+index 7ea89f0..feffc05 100644
+--- a/src/model/image.rs
++++ b/src/model/image.rs
+@@ -63,6 +63,35 @@ pub struct Picture {
+ }
+ 
+ impl Picture {
++    /// [Jueony] 그릴 그림 효과. 없으면 `None`.
++    pub fn ink_effects(&self) -> Option<Box<PictureEffects>> {
++        let effects = &self.effects;
++        (effects.shadow.is_some() || effects.glow.is_some() || effects.soft_edge.is_some() || effects.reflection.is_some())
++            .then(|| Box::new(effects.clone()))
++    }
++
++    /// [Jueony] 화면의 (밝기, 대비). HWP 는 SC_PICTURE 의 두 칸을 (대비, 밝기) 순서로 담고,
++    /// HWP 에서 왔거나 HWP 로 바꾼 그림만 `raw_picture_extra` 가 있다(`hwpx_to_hwp` 의 맞바꿈 참고).
++    pub fn display_tone(&self) -> (i8, i8) {
++        let (first, second) = (self.image_attr.brightness, self.image_attr.contrast);
++        if self.raw_picture_extra.is_empty() {
++            (first, second)
++        } else {
++            (second, first)
 +        }
 +    }
-+    for child in &node.children {
-+        collect_boxes(child, memos, found);
++
++    /// [Jueony] 화면의 밝기·대비를 저장 순서에 맞게 넣는다.
++    pub fn set_display_tone(&mut self, brightness: i8, contrast: i8) {
++        let (first, second) = if self.raw_picture_extra.is_empty() {
++            (brightness, contrast)
++        } else {
++            (contrast, brightness)
++        };
++        self.image_attr.brightness = first;
++        self.image_attr.contrast = second;
++    }
++
+     /// 저장된 자르기 폭이 있으면 높이가 비어 있어도 그 선택을 보존한다.
+     /// 빈 선택을 자르기 없음으로 바꾸면 한컴이 그리지 않는 원본 전체가 나타난다.
+     pub fn render_crop_rect(&self) -> Option<(i32, i32, i32, i32)> {
+@@ -112,6 +141,37 @@ pub struct ImageAttr {
+ #[derive(Debug, Clone, Default, serde::Serialize)]
+ pub struct PictureEffects {
+     pub shadow: Option<PictureShadow>,
++    /// [Jueony] 네온 (`hp:glow`).
++    pub glow: Option<PictureGlow>,
++    /// [Jueony] 옅은 테두리 (`hp:softEdge`): 크기.
++    pub soft_edge: Option<String>,
++    /// [Jueony] 반사 (`hp:reflection`).
++    pub reflection: Option<PictureReflection>,
++}
++
++/// [Jueony] 그림 네온 효과 (`hp:glow`).
++#[derive(Debug, Clone, Default, serde::Serialize)]
++pub struct PictureGlow {
++    pub alpha: Option<String>,
++    pub radius: Option<String>,
++    pub color: Option<EffectColor>,
++}
++
++/// [Jueony] 그림 반사 효과 (`hp:reflection`).
++#[derive(Debug, Clone, Default, serde::Serialize)]
++pub struct PictureReflection {
++    pub align_style: Option<String>,
++    pub radius: Option<String>,
++    pub direction: Option<String>,
++    pub distance: Option<String>,
++    pub rotation_style: Option<String>,
++    pub fade_direction: Option<String>,
++    pub skew: Option<EffectPoint>,
++    pub scale: Option<EffectPoint>,
++    /// `hp:alpha` 의 시작·끝 투명도.
++    pub alpha: (Option<String>, Option<String>),
++    /// `hp:pos` 의 시작·끝 위치.
++    pub pos: (Option<String>, Option<String>),
+ }
+ 
+ /// HWPX 그림 그림자 효과 (`hp:shadow`).
+diff --git a/src/model/shape.rs b/src/model/shape.rs
+index f7f6695..bdb895d 100644
+--- a/src/model/shape.rs
++++ b/src/model/shape.rs
+@@ -371,6 +371,31 @@ pub struct TextBox {
+     pub paragraphs: Vec<Paragraph>,
+ }
+ 
++impl TextBox {
++    /// [Jueony] 글상자 연결: (이 글상자의 번호, 다음 글상자의 번호). 0 이면 없다. LIST_HEADER 의
++    /// 추가 바이트 앞 8바이트, HWPX `linkListIDRef`·`linkListNextIDRef`.
++    pub fn link(&self) -> (u32, u32) {
++        let word = |at: usize| {
++            self.raw_list_header_extra
++                .get(at..at + 4)
++                .map_or(0, |bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
++        };
++        (word(0), word(4))
++    }
++
++    /// [Jueony] 글상자 연결 번호를 넣는다.
++    pub fn set_link(&mut self, own: u32, next: u32) {
++        if self.link() == (own, next) {
++            return;
++        }
++        if self.raw_list_header_extra.len() < 13 {
++            self.raw_list_header_extra.resize(13, 0);
++        }
++        self.raw_list_header_extra[..4].copy_from_slice(&own.to_le_bytes());
++        self.raw_list_header_extra[4..8].copy_from_slice(&next.to_le_bytes());
 +    }
 +}
 +
-+fn set_memo_text(field: &mut Field, text: &str) {
-+    let mut template = field.memo_paragraphs.first().cloned().unwrap_or_default();
-+    template.controls.clear();
-+    template.ctrl_data_records.clear();
-+    template.field_ranges.clear();
-+    template.range_tags.clear();
-+    template.markpen_marks.clear();
-+    template.title_marks.clear();
-+    template.tab_extended.clear();
-+    template.orphan_field_ends.clear();
-+    template.line_segs.clear();
-+    template.control_mask = 0;
-+    template.raw_header_extra = Vec::new();
-+    let shape = template.char_shapes.first().map_or(0, |shape| shape.char_shape_id);
-+    template.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: shape }];
-+    field.memo_paragraphs = text.replace('\r', "").split('\n').map(|line| {
-+        let line: String = line.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
-+        let mut units = 0u32;
-+        let mut para = template.clone();
-+        para.char_offsets = line.chars().map(|ch| {
-+            let at = units;
-+            units += ch.len_utf16() as u32;
-+            at
-+        }).collect();
-+        para.char_count = units + 1;
-+        para.has_para_text = !line.is_empty();
-+        para.text = line;
-+        para.invalidate_layout_inputs();
-+        para
-+    }).collect();
-+    field.memo_text_direction.get_or_insert_with(|| "HORIZONTAL".to_string());
-+}
-+
-+/// Moves the end mark of the empty field `field_id` behind scalar `end - 1`.
-+fn widen_point_field(para: &mut Paragraph, field_id: u32, end: usize) -> Result<(), HwpError> {
-+    let control = para.controls.iter().position(|control| matches!(control, Control::Field(field) if field.field_id == field_id))
-+        .ok_or_else(invalid_raw_slots)?;
-+    let range = para.field_ranges.iter().position(|range| range.control_idx == control).ok_or_else(invalid_raw_slots)?;
-+    let start = para.field_ranges[range].start_char_idx;
-+    let last = para.text.chars().nth(end - 1).ok_or_else(invalid_raw_slots)?;
-+    let first_unit = *para.char_offsets.get(start).ok_or_else(invalid_raw_slots)?;
-+    let last_end = para.char_offsets[end - 1] + if last == '\t' { 8 } else { last.len_utf16() as u32 };
-+    let shift = |position: &mut u32| {
-+        if *position >= first_unit && *position < last_end {
-+            *position -= 8;
+ /// 그리기 개체 종류
+ #[derive(Debug, Clone, serde::Serialize)]
+ pub enum ShapeObject {
+diff --git a/src/parser/control/shape.rs b/src/parser/control/shape.rs
+index ec73275..bca30c1 100644
+--- a/src/parser/control/shape.rs
++++ b/src/parser/control/shape.rs
+@@ -1012,13 +1012,17 @@ fn parse_picture(common: CommonObjAttr, shape_attr: ShapeComponentAttr, data: &[
+         // 적재 — HWPX `hp:imgDim` 대응 필드. 종전에는 HWP5 파스가 이를 읽지 않아
+         // HWPX→HWP5 왕복에서 imgDim 이 (0,0) 으로 소실됐다 (직렬화기 non-raw
+         // 경로가 기록해도 재파스가 버림).
+-        if pic.raw_picture_extra.len() >= 17 {
+-            let e = &pic.raw_picture_extra;
++        // [Jueony] 그림 효과가 있으면 크기는 효과 블록 뒤에 있다.
++        let sizes = crate::serializer::picture_effects::size_offset(&pic.raw_picture_extra);
++        if let Some(e) = pic.raw_picture_extra.get(sizes..sizes + 8) {
+             pic.img_dim = (
+-                u32::from_le_bytes([e[9], e[10], e[11], e[12]]),
+-                u32::from_le_bytes([e[13], e[14], e[15], e[16]]),
++                u32::from_le_bytes([e[0], e[1], e[2], e[3]]),
++                u32::from_le_bytes([e[4], e[5], e[6], e[7]]),
+             );
+         }
++        if let Some((effects, _)) = crate::serializer::picture_effects::decode(&pic.raw_picture_extra) {
++            pic.effects = effects;
 +        }
+     }
+ 
+     pic
+diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
+index 0ff0412..cb33020 100644
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -18,6 +18,7 @@ pub mod header;
+ pub(crate) mod raw_namespace;
+ pub(crate) mod caret;
+ pub use caret::saved_body_caret;
++mod picture_effects;
+ pub mod reader;
+ pub mod section;
+ pub mod utils;
+diff --git a/src/parser/hwpx/picture_effects.rs b/src/parser/hwpx/picture_effects.rs
+new file mode 100644
+index 0000000..a30b92b
+--- /dev/null
++++ b/src/parser/hwpx/picture_effects.rs
+@@ -0,0 +1,84 @@
++//! [Jueony] HWPX `hp:effects` 의 네온·옅은 테두리·반사 읽기 (그림자는 `section.rs`).
++
++use quick_xml::events::{BytesStart, Event};
++use quick_xml::Reader;
++
++use super::section::{parse_effect_color, parse_effect_color_attrs, parse_effect_point};
++use super::utils::{attr_str, local_name};
++use super::HwpxError;
++use crate::model::image::{PictureEffects, PictureGlow, PictureReflection};
++
++/// `<hp:glow>`·`<hp:softEdge>`·`<hp:reflection>` 하나를 읽는다. 다른 요소면 아무 일도 없다.
++pub(super) fn read_effect(
++    e: &BytesStart<'_>, reader: &mut Reader<&[u8]>, closed: bool, effects: &mut PictureEffects,
++) -> Result<(), HwpxError> {
++    let value = |key: &[u8]| {
++        e.attributes().flatten().find(|attr| attr.key.as_ref().as_bytes() == key).map(|attr| attr_str(&attr))
 +    };
-+    para.char_offsets.iter_mut().for_each(shift);
-+    para.char_shapes.iter_mut().for_each(|shape| shift(&mut shape.start_pos));
-+    for tag in &mut para.range_tags {
-+        shift(&mut tag.start);
-+        shift(&mut tag.end);
-+    }
-+    for mark in &mut para.markpen_marks {
-+        if let Some(position) = &mut mark.utf16_pos {
-+            shift(position);
++    match local_name(e.name().as_ref()) {
++        b"softEdge" => effects.soft_edge = value(b"radius"),
++        b"glow" => {
++            let mut glow = PictureGlow { alpha: value(b"alpha"), radius: value(b"radius"), color: None };
++            if !closed {
++                children(reader, b"glow", |child, reader, child_closed| {
++                    if local_name(child.name().as_ref()) == b"effectsColor" {
++                        glow.color = Some(if child_closed {
++                            parse_effect_color_attrs(child)
++                        } else {
++                            parse_effect_color(child, reader)?
++                        });
++                    }
++                    Ok(())
++                })?;
++            }
++            effects.glow = Some(glow);
 +        }
++        b"reflection" => {
++            let mut reflection = PictureReflection {
++                align_style: value(b"alignStyle"),
++                radius: value(b"radius"),
++                direction: value(b"direction"),
++                distance: value(b"distance"),
++                rotation_style: value(b"rotationStyle"),
++                fade_direction: value(b"fadeDirection"),
++                ..Default::default()
++            };
++            if !closed {
++                children(reader, b"reflection", |child, _, _| {
++                    let part = |key: &[u8]| {
++                        child.attributes().flatten().find(|attr| attr.key.as_ref().as_bytes() == key).map(|attr| attr_str(&attr))
++                    };
++                    match local_name(child.name().as_ref()) {
++                        b"skew" => reflection.skew = Some(parse_effect_point(child)),
++                        b"scale" => reflection.scale = Some(parse_effect_point(child)),
++                        b"alpha" => reflection.alpha = (part(b"start"), part(b"end")),
++                        b"pos" => reflection.pos = (part(b"start"), part(b"end")),
++                        _ => {}
++                    }
++                    Ok(())
++                })?;
++            }
++            effects.reflection = Some(reflection);
++        }
++        _ => {}
 +    }
-+    para.field_ranges[range].end_char_idx = end;
-+    para.invalidate_layout_inputs();
 +    Ok(())
 +}
 +
-+/// Takes out the field at `control` with both of its marks and leaves its text.
-+fn remove_field_marks(para: &mut Paragraph, control: usize) -> Result<(), HwpError> {
-+    let gaps = raw_slot_gaps(para)?;
-+    let index = para.field_ranges.iter().position(|range| range.control_idx == control).ok_or_else(invalid_raw_slots)?;
-+    let (start, end) = (para.field_ranges[index].start_char_idx, para.field_ranges[index].end_char_idx);
-+    let total = gaps[gaps.len() - 1].1.checked_sub(16).ok_or_else(invalid_raw_slots)?;
-+    // The begin mark is the last slot before the text (the first of the pair at a point), the
-+    // end mark the first slot after it.
-+    let begin_at = gaps[start].1.checked_sub(if start == end { 16 } else { 8 }).filter(|at| *at >= gaps[start].0)
-+        .ok_or_else(invalid_raw_slots)?;
-+    let end_at = if start == end { begin_at + 8 } else { gaps[end].0 };
-+    if end_at + 8 > gaps[end].1 {
-+        return Err(invalid_raw_slots());
-+    }
-+    let shift = |position: &mut u32| {
-+        let old = *position;
-+        for mark in [begin_at, end_at] {
-+            if old > mark {
-+                *position -= (old - mark).min(8);
-+            }
-+        }
-+    };
-+    para.field_ranges.remove(index);
-+    para.char_offsets.iter_mut().for_each(shift);
-+    para.char_shapes.iter_mut().for_each(|shape| shift(&mut shape.start_pos));
-+    for tag in &mut para.range_tags {
-+        shift(&mut tag.start);
-+        shift(&mut tag.end);
-+    }
-+    for mark in &mut para.markpen_marks {
-+        if let Some(position) = &mut mark.utf16_pos {
-+            shift(position);
-+        }
-+    }
-+    // Where two looks now start at one place, the later one is the text's.
-+    let shapes = std::mem::take(&mut para.char_shapes);
-+    for shape in shapes {
-+        if para.char_shapes.last().is_some_and(|last| last.start_pos == shape.start_pos) {
-+            para.char_shapes.pop();
-+        }
-+        para.char_shapes.push(shape);
-+    }
-+    para.char_count = total + 1;
-+    para.controls.remove(control);
-+    if control < para.ctrl_data_records.len() {
-+        para.ctrl_data_records.remove(control);
-+    }
-+    for range in &mut para.field_ranges {
-+        if range.control_idx > control {
-+            range.control_idx -= 1;
-+        }
-+    }
-+    para.invalidate_layout_inputs();
-+    Ok(())
-+}
-+
-+fn visit_place<'a>(location: &mut FieldLocation, para: &'a Paragraph, each: &mut dyn FnMut(&FieldLocation, &'a Paragraph)) {
-+    each(location, para);
-+    for (control_index, control) in para.controls.iter().enumerate() {
-+        match control {
-+            Control::Table(table) => {
-+                for (cell_index, cell) in table.cells.iter().enumerate() {
-+                    for (para_index, inner) in cell.paragraphs.iter().enumerate() {
-+                        location.nested_path.push(NestedEntry::TableCell { control_index, cell_index, para_index });
-+                        visit_place(location, inner, each);
-+                        location.nested_path.pop();
-+                    }
-+                }
-+            }
-+            Control::Shape(shape) => {
-+                let Some(text_box) = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()) else { continue };
-+                for (para_index, inner) in text_box.paragraphs.iter().enumerate() {
-+                    location.nested_path.push(NestedEntry::TextBox { control_index, para_index });
-+                    visit_place(location, inner, each);
-+                    location.nested_path.pop();
-+                }
-+            }
++fn children(
++    reader: &mut Reader<&[u8]>, end: &[u8],
++    mut visit: impl FnMut(&BytesStart<'_>, &mut Reader<&[u8]>, bool) -> Result<(), HwpxError>,
++) -> Result<(), HwpxError> {
++    let mut buf = Vec::new();
++    loop {
++        match reader.read_event_into(&mut buf) {
++            Ok(Event::Start(ref child)) => visit(child, reader, false)?,
++            Ok(Event::Empty(ref child)) => visit(child, reader, true)?,
++            Ok(Event::End(ref close)) if local_name(close.name().as_ref()) == end => return Ok(()),
++            Ok(Event::Eof) => return Ok(()),
++            Err(error) => return Err(HwpxError::XmlError(format!("effects: {error}"))),
 +            _ => {}
 +        }
++        buf.clear();
 +    }
 +}
-diff --git a/src/model/control.rs b/src/model/control.rs
-index 2737e7f..1b9e070 100644
---- a/src/model/control.rs
-+++ b/src/model/control.rs
-@@ -1159,6 +1159,10 @@ pub enum FormType {
-     RadioButton,
-     /// 입력 상자
-     Edit,
-+    /// 목록 상자 [Jueony]
-+    ListBox,
-+    /// 스크롤 막대 [Jueony]
-+    ScrollBar,
- }
- 
- /// 양식 개체 ('form' 컨트롤, ctrl_id=0x666f726d)
-diff --git a/src/paint/json.rs b/src/paint/json.rs
-index 4e86f72..0944c99 100644
---- a/src/paint/json.rs
-+++ b/src/paint/json.rs
-@@ -3207,6 +3207,8 @@ fn form_type_str(value: FormType) -> &'static str {
-         FormType::RadioButton => "radioButton",
-         FormType::ComboBox => "comboBox",
-         FormType::Edit => "edit",
-+        FormType::ListBox => "listBox",
-+        FormType::ScrollBar => "scrollBar",
-     }
- }
- 
-diff --git a/src/parser/body_text/memo_tail.rs b/src/parser/body_text/memo_tail.rs
-index dbb74c4..183029c 100644
---- a/src/parser/body_text/memo_tail.rs
-+++ b/src/parser/body_text/memo_tail.rs
-@@ -62,6 +62,12 @@ pub(super) fn attach(body: &mut [Paragraph], carrier: &Paragraph, records: &[Rec
-                             if !resolve(&cell.paragraphs, lists, targets) { return false; }
-                         }
-                     }
-+                    // [Jueony] Memos in text boxes.
-+                    Control::Shape(shape) => {
-+                        let mut kept = true;
-+                        crate::serializer::memo_shapes::visit(shape, &mut |paragraphs| kept = kept && resolve(paragraphs, lists, targets));
-+                        if !kept { return false; }
-+                    }
-                     _ => {}
-                 }
-             }
-@@ -89,6 +95,7 @@ pub(super) fn attach(body: &mut [Paragraph], carrier: &Paragraph, records: &[Rec
-                     Control::Table(table) => {
-                         for cell in &mut table.cells { assign(&mut cell.paragraphs, lists); }
-                     }
-+                    Control::Shape(shape) => crate::serializer::memo_shapes::visit_mut(shape, &mut |paragraphs| assign(paragraphs, lists)),
-                     _ => {}
-                 }
-             }
-diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 5e5fd74..d3d690c 100644
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -1064,6 +1064,9 @@ fn parse_form_control(ctrl_data: &[u8], child_records: &[Record]) -> Control {
-                 b"boc+" => FormType::ComboBox,
-                 b"tbr+" => FormType::RadioButton,
-                 b"tde+" => FormType::Edit,
-+                // [Jueony] Hangul 2024's 목록 상자 and 스크롤 막대.
-+                b"bsl+" => FormType::ListBox,
-+                b"rcs+" => FormType::ScrollBar,
-                 _ => FormType::PushButton,
-             };
- 
-@@ -1080,6 +1083,17 @@ fn parse_form_control(ctrl_data: &[u8], child_records: &[Record]) -> Control {
-         }
-     }
- 
-+    // [Jueony] The list of a 콤보 상자 or 목록 상자, which HWP's property string has no room for.
-+    if let Some(items) = child_records.iter()
-+        .find(|r| r.tag_id == tags::HWPTAG_CTRL_DATA)
-+        .and_then(|r| crate::serializer::form_items::read(&r.data))
-+    {
-+        for (index, (value, display)) in items.into_iter().enumerate() {
-+            form.properties.insert(format!("listItem{index}"), value);
-+            form.properties.insert(format!("listItemDisplay{index}"), display);
-+        }
-+    }
-+
-     Control::Form(Box::new(form))
- }
- 
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 4f15932..b0b2970 100644
+index 6994dd6..afbe7bc 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
-@@ -897,6 +897,16 @@ fn parse_paragraph_body(
-                         text_parts.push("\u{0002}".to_string());
-                         para.controls.push(ctrl);
+@@ -3109,6 +3109,7 @@ fn parse_picture(
+     let mut img_dim: (u32, u32) = (0, 0); // [#1389] hp:imgDim 원본 이미지 픽셀 크기
+     let mut href: Option<String> = None;
+     let mut picture_instance_id = 0;
++    let mut border_line = ShapeBorderLine::default(); // [Jueony] 그림 테두리
+     let mut effects = PictureEffects::default();
+     let mut reverse = false;
+     let mut lock = false;
+@@ -3461,6 +3462,7 @@ fn parse_picture(
+                     b"rotationInfo" => {
+                         parse_shape_rotation_info(ce, &mut shape_attr);
                      }
-+                    b"listBox" => {
-+                        let ctrl = parse_form_object(FormType::ListBox, ce, reader)?;
-+                        text_parts.push("\u{0002}".to_string());
-+                        para.controls.push(ctrl);
-+                    }
-+                    b"scrollBar" => {
-+                        let ctrl = parse_form_object(FormType::ScrollBar, ce, reader)?;
-+                        text_parts.push("\u{0002}".to_string());
-+                        para.controls.push(ctrl);
-+                    }
++                    b"lineShape" => border_line = parse_line_shape_attr(ce),
                      _ => {}
                  }
              }
-@@ -7280,6 +7290,19 @@ fn parse_form_object(
-             // [Task #TBD] value 는 UNCHECKED/CHECKED/INDETERMINATE 3상태 열거형
-             // (OWPML AbstractButtonObjectType). INDETERMINATE 를 UNCHECKED 로
-             // 뭉개면 라운드트립 시 tri-state 체크박스의 중간 상태가 유실된다.
-+            // [Jueony] 스크롤 막대 and 목록 상자.
-+            b"value" if form_type == FormType::ScrollBar => form.value = attr_str(&attr).parse().unwrap_or(0),
-+            b"delay" | b"largeChange" | b"smallChange" | b"min" | b"max" | b"page" | b"type" | b"itemHeight" | b"topIdx" => {
-+                let key = match attr.key.as_ref().as_bytes() {
-+                    b"delay" => "Delay", b"largeChange" => "LargeChange", b"smallChange" => "SmallChange",
-+                    b"min" => "Min", b"max" => "Max", b"page" => "Page", b"type" => "Type", b"itemHeight" => "ItemHeight",
-+                    _ => "TopIndex",
-+                };
-+                let value = attr_str(&attr);
-+                // 4294967295 is -1: no item is at the top.
-+                let value = if key == "TopIndex" && value == "4294967295" { "-1".to_string() } else { value };
-+                form.properties.insert(key.to_string(), value);
-+            }
-             b"value" => {
-                 form.value = match attr_str(&attr).as_str() {
-                     "CHECKED" => 1,
-diff --git a/src/renderer/form_appearance.rs b/src/renderer/form_appearance.rs
-index 0826858..d6ed889 100644
---- a/src/renderer/form_appearance.rs
-+++ b/src/renderer/form_appearance.rs
-@@ -60,6 +60,7 @@ impl FormAppearance {
-         let caption = display_form_caption(&form.caption);
-         let label = match form.form_type {
-             FormType::PushButton | FormType::CheckBox | FormType::RadioButton => caption.as_ref(),
-+            FormType::ListBox | FormType::ScrollBar => "",
-             _ => display.as_deref().unwrap_or(&form.text),
-         };
-         Self {
-@@ -116,9 +117,20 @@ pub struct FormLabel {
- pub struct FormDrawing {
-     pub primitives: Vec<FormPrimitive>,
-     pub label: Option<FormLabel>,
-+    /// [Jueony] 목록 상자's visible items.
-+    #[serde(skip_serializing_if = "Vec::is_empty")]
-+    pub items: Vec<FormLabel>,
+@@ -3494,6 +3496,9 @@ fn parse_picture(
+     pic.border_y = border_y;
+     pic.instance_id = picture_instance_id;
+     pic.effects = effects;
++    pic.border_color = border_line.color;
++    pic.border_width = border_line.width;
++    pic.border_attr = border_line;
+     pic.caption = caption;
+     pic.img_dim = img_dim;
+     pic.reverse = reverse;
+@@ -3514,6 +3519,9 @@ fn parse_picture_effects(reader: &mut Reader<&[u8]>) -> Result<PictureEffects, H
+             Ok(Event::Empty(ref e)) if local_name(e.name().as_ref()) == b"shadow" => {
+                 effects.shadow = Some(parse_picture_shadow_attrs(e));
+             }
++            // [Jueony] 네온·옅은 테두리·반사.
++            Ok(Event::Start(ref e)) => super::picture_effects::read_effect(e, reader, false, &mut effects)?,
++            Ok(Event::Empty(ref e)) => super::picture_effects::read_effect(e, reader, true, &mut effects)?,
+             Ok(Event::End(ref e)) if local_name(e.name().as_ref()) == b"effects" => break,
+             Ok(Event::Eof) => break,
+             Err(e) => return Err(HwpxError::XmlError(format!("effects: {}", e))),
+@@ -3588,7 +3596,7 @@ fn parse_picture_shadow_attrs(e: &quick_xml::events::BytesStart<'_>) -> PictureS
+     shadow
  }
  
--fn rect(out: &mut Vec<FormPrimitive>, b: BoundingBox, color: &str) {
-+/// [Jueony] The items of a 콤보 상자 or 목록 상자 as they show: the display text, or the value.
-+pub fn list_items(form: &FormObject) -> Vec<String> {
-+    (0..).map_while(|index| {
-+        let value = form.properties.get(&format!("listItem{index}"))?;
-+        Some(form.properties.get(&format!("listItemDisplay{index}")).filter(|shown| !shown.is_empty()).unwrap_or(value).clone())
-+    }).filter(|item| !item.is_empty()).collect()
+-fn parse_effect_point(e: &quick_xml::events::BytesStart<'_>) -> EffectPoint {
++pub(super) fn parse_effect_point(e: &quick_xml::events::BytesStart<'_>) -> EffectPoint {
+     let mut point = EffectPoint::default();
+     for attr in e.attributes().flatten() {
+         match attr.key.as_ref().as_bytes() {
+@@ -3600,7 +3608,7 @@ fn parse_effect_point(e: &quick_xml::events::BytesStart<'_>) -> EffectPoint {
+     point
+ }
+ 
+-fn parse_effect_color(
++pub(super) fn parse_effect_color(
+     e: &quick_xml::events::BytesStart<'_>,
+     reader: &mut Reader<&[u8]>,
+ ) -> Result<EffectColor, HwpxError> {
+@@ -3623,7 +3631,7 @@ fn parse_effect_color(
+     Ok(color)
+ }
+ 
+-fn parse_effect_color_attrs(e: &quick_xml::events::BytesStart<'_>) -> EffectColor {
++pub(super) fn parse_effect_color_attrs(e: &quick_xml::events::BytesStart<'_>) -> EffectColor {
+     let mut color = EffectColor::default();
+     for attr in e.attributes().flatten() {
+         match attr.key.as_ref().as_bytes() {
+@@ -4651,6 +4659,17 @@ fn parse_draw_text_body(
+                                     // — serializer 역방출용 (list_attr 만으로는 구분 불가).
+                                     text_box.vertical_all = dir == "VERTICALALL";
+                                 }
++                                // [Jueony] 글상자 연결과 한 줄로 입력.
++                                b"linkListIDRef" => text_box.set_link(parse_u32(&attr), text_box.link().1),
++                                b"linkListNextIDRef" => text_box.set_link(text_box.link().0, parse_u32(&attr)),
++                                b"lineWrap" => {
++                                    let code: u32 = match attr_str(&attr).as_str() {
++                                        "SQUEEZE" => 1,
++                                        "KEEP" => 2,
++                                        _ => 0,
++                                    };
++                                    text_box.list_attr = (text_box.list_attr & !(0b11 << 3)) | (code << 3);
++                                }
+                                 _ => {}
+                             }
+                         }
+diff --git a/src/renderer/canvas.rs b/src/renderer/canvas.rs
+index b01ef6d..f4ec6f4 100644
+--- a/src/renderer/canvas.rs
++++ b/src/renderer/canvas.rs
+@@ -720,6 +720,7 @@ mod tests {
+             rotation: 15.0,
+             horz_flip: true,
+             vert_flip: false,
++            ..Default::default()
+         };
+         tree.root.children.push(RenderNode::new(
+             1,
+@@ -740,6 +741,7 @@ mod tests {
+             rotation: 45.0,
+             horz_flip: false,
+             vert_flip: true,
++            ..Default::default()
+         };
+         tree.root.children.push(RenderNode::new(
+             2,
+diff --git a/src/renderer/image_resolver.rs b/src/renderer/image_resolver.rs
+index e20d28b..70f894a 100644
+--- a/src/renderer/image_resolver.rs
++++ b/src/renderer/image_resolver.rs
+@@ -1118,6 +1118,19 @@ pub fn is_displayable_image_data(data: &[u8]) -> bool {
+     }
+ }
+ 
++/// [Jueony] 그림 하나의 픽셀 (PNG·JPEG·BMP·TIFF).
++pub(crate) fn decode_for_ink(data: &[u8]) -> Option<image::RgbaImage> {
++    let format = image::guess_format(data).ok()?;
++    if format == image::ImageFormat::Tiff {
++        let png = tiff_bytes_to_png_bytes(data)?;
++        return decode_image_with_format_limited(&png, image::ImageFormat::Png).map(|image| image.to_rgba8());
++    }
++    matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::Bmp)
++        .then(|| decode_image_with_format_limited(data, format))
++        .flatten()
++        .map(|image| image.to_rgba8())
 +}
 +
-+pub(super) fn rect(out: &mut Vec<FormPrimitive>, b: BoundingBox, color: &str) {
-     if b.width > 0.0 && b.height > 0.0 {
-         out.push(FormPrimitive::Rect {
-             bbox: b,
-@@ -128,7 +140,7 @@ fn rect(out: &mut Vec<FormPrimitive>, b: BoundingBox, color: &str) {
- }
+ fn decode_image_with_format_limited(
+     data: &[u8],
+     format: image::ImageFormat,
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 3fa89db..ac54452 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4629,6 +4629,8 @@ mod table_partial;
+ mod text_measurement;
+ mod utils;
  
- /// 두 겹 명암: 솟은 프레임의 좌상 밝음/우하 어두움, 들어간 프레임은 그 반대.
--fn bevel(out: &mut Vec<FormPrimitive>, b: BoundingBox, s: f64, raised: bool) {
-+pub(super) fn bevel(out: &mut Vec<FormPrimitive>, b: BoundingBox, s: f64, raised: bool) {
-     let colors = if raised {
-         ["#fafafa", "#404040", "#f6f6f6", "#a0a0a0"]
-     } else {
-@@ -169,8 +181,12 @@ pub fn form_drawing(form: &FormObjectNode, b: BoundingBox) -> FormDrawing {
-         return FormDrawing {
-             primitives: out,
-             label: None,
-+            items: Vec::new(),
++pub use utils::shape_skew;
++pub(crate) use utils::unrotated_share;
+ pub(crate) use paragraph_layout::ensure_min_baseline;
+ pub(crate) use paragraph_layout::{assign_numbering_markers, list_marker_geometry, shape_text_boxes};
+ pub(crate) use table_layout::border_style_has_diagonal;
+@@ -17080,8 +17082,10 @@ impl LayoutEngine {
+                                     crop,
+                                     original_size_hu,
+                                     effect: pic.image_attr.effect,
+-                                    brightness: pic.image_attr.brightness,
+-                                    contrast: pic.image_attr.contrast,
++                                    brightness: pic.display_tone().0,
++                                    contrast: pic.display_tone().1,
++                                    effects: pic.ink_effects(),
++                                    content_share: crate::renderer::layout::unrotated_share(pic),
+                                     opacity: pic.image_attr.opacity(),
+                                     transform: utils::extract_shape_transform(&pic.shape_attr),
+                                     // [Issue #1167] wrap 모드 보존 — SVG plane multi-pass z-order
+@@ -18222,7 +18226,9 @@ impl LayoutEngine {
+         }
+         shape_render_items.sort_by_key(|item| item.0);
+ 
+-        let overflow_map = self.scan_textbox_overflow(paragraphs, &shape_render_items);
++        let mut overflow_map = self.scan_textbox_overflow(paragraphs, &shape_render_items);
++        // [Jueony] 연결된 글상자는 번호로 잇는다.
++        overflow_map.extend(crate::renderer::textbox_link::linked_parts(paragraphs, styles, self.dpi));
+ 
+         for (_, para_index, control_index, para_y, alignment) in shape_render_items {
+             let ctrl = paragraphs
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 8daacb9..528d8e3 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -11061,8 +11061,10 @@ fn make_picture_image_node(
+             crop,
+             original_size_hu,
+             effect: pic.image_attr.effect,
+-            brightness: pic.image_attr.brightness,
+-            contrast: pic.image_attr.contrast,
++            brightness: pic.display_tone().0,
++            contrast: pic.display_tone().1,
++            effects: pic.ink_effects(),
++            content_share: crate::renderer::layout::unrotated_share(pic),
+             opacity: pic.image_attr.opacity(),
+             // Inline glyphs stay in flow even if the saved object retains a
+             // floating wrap mode. Otherwise a textbox fill covers its pictures.
+diff --git a/src/renderer/layout/picture_footnote.rs b/src/renderer/layout/picture_footnote.rs
+index a884821..1e74e28 100644
+--- a/src/renderer/layout/picture_footnote.rs
++++ b/src/renderer/layout/picture_footnote.rs
+@@ -538,8 +538,10 @@ impl LayoutEngine {
+                 crop,
+                 original_size_hu,
+                 effect: picture.image_attr.effect,
+-                brightness: picture.image_attr.brightness,
+-                contrast: picture.image_attr.contrast,
++                brightness: picture.display_tone().0,
++                contrast: picture.display_tone().1,
++                effects: picture.ink_effects(),
++                content_share: crate::renderer::layout::unrotated_share(picture),
+                 opacity: picture.image_attr.opacity(),
+                 text_wrap: Some(picture.common.text_wrap),
+                 transform: extract_shape_transform(&picture.shape_attr),
+@@ -879,8 +881,10 @@ impl LayoutEngine {
+                 crop,
+                 original_size_hu,
+                 effect: picture.image_attr.effect,
+-                brightness: picture.image_attr.brightness,
+-                contrast: picture.image_attr.contrast,
++                brightness: picture.display_tone().0,
++                contrast: picture.display_tone().1,
++                effects: picture.ink_effects(),
++                content_share: crate::renderer::layout::unrotated_share(picture),
+                 opacity: picture.image_attr.opacity(),
+                 text_wrap: Some(picture.common.text_wrap),
+                 transform: extract_shape_transform(&picture.shape_attr),
+@@ -2232,10 +2236,19 @@ impl LayoutEngine {
+             shadow: None,
          };
-     }
-+    if matches!(form.form_type, FormType::ListBox | FormType::ScrollBar) {
-+        return super::form_list_scroll::drawing(form, b);
-+    }
-     let a = &form.appearance;
-     let s = a.pixel_scale;
-     let cy = b.y + b.height / 2.0;
-@@ -181,6 +197,7 @@ pub fn form_drawing(form: &FormObjectNode, b: BoundingBox) -> FormDrawing {
-         _ => form.display_or_text(),
-     };
-     match form.form_type {
-+        FormType::ListBox | FormType::ScrollBar => {}
-         FormType::PushButton => {
-             rect(&mut out, b, &form.back_color);
-             if a.draw_frame {
-@@ -313,5 +330,6 @@ pub fn form_drawing(form: &FormObjectNode, b: BoundingBox) -> FormDrawing {
-     FormDrawing {
-         primitives: out,
-         label,
-+        items: Vec::new(),
-     }
- }
-diff --git a/src/renderer/form_list_scroll.rs b/src/renderer/form_list_scroll.rs
-new file mode 100644
-index 0000000..bb4b9fd
---- /dev/null
-+++ b/src/renderer/form_list_scroll.rs
-@@ -0,0 +1,83 @@
-+//! [Jueony] How a 목록 상자 and a 스크롤 막대 look: the sunken list with its items, and the bar
-+//! with its two arrow buttons and thumb.
-+use super::form_appearance::{bevel, rect, FormDrawing, FormLabel, FormPrimitive};
-+use super::render_tree::{BoundingBox, FormObjectNode};
-+use crate::model::control::FormType;
-+
-+pub(super) fn drawing(form: &FormObjectNode, b: BoundingBox) -> FormDrawing {
-+    let mut out = Vec::new();
-+    let mut items = Vec::new();
-+    let s = form.appearance.pixel_scale;
-+    rect(&mut out, b, &form.back_color);
-+    if form.form_type == FormType::ListBox {
-+        if form.appearance.draw_frame {
-+            bevel(&mut out, b, s, false);
+         let border_id = tree.next_id();
++        let mut rectangle = RectangleNode::new(0.0, style, None);
++        let mut bbox = BoundingBox::new(x, y, w, h);
++        // [Jueony] 테두리도 그림과 함께 돌고 기운다.
++        rectangle.transform = extract_shape_transform(&picture.shape_attr);
++        if rectangle.transform.has_transform() && picture.shape_attr.current_width > 0 && picture.shape_attr.current_height > 0 {
++            let cw = hwpunit_to_px(picture.shape_attr.current_width as i32, self.dpi);
++            let ch = hwpunit_to_px(picture.shape_attr.current_height as i32, self.dpi);
++            bbox = BoundingBox::new(x + (w - cw) / 2.0, y + (h - ch) / 2.0, cw, ch);
 +        }
-+        let font = form.appearance.font_size;
-+        let row = font * 1.3;
-+        let top = b.y + 2.0 * s;
-+        for (index, item) in form.display_or_text().split('\n').enumerate() {
-+            let y = top + row * index as f64;
-+            if item.is_empty() || y + row > b.y + b.height - s {
-+                break;
+         let border_node = RenderNode::new(
+             border_id,
+-            RenderNodeType::Rectangle(RectangleNode::new(0.0, style, None)),
+-            BoundingBox::new(x, y, w, h),
++            RenderNodeType::Rectangle(rectangle),
++            bbox,
+         );
+         parent.children.push(border_node);
+     }
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+index ad47a8e..6062e2d 100644
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -1213,7 +1213,7 @@ impl LayoutEngine {
+                 );
+                 parent.children.push(node);
+             }
+-            ShapeObject::Rectangle(rect) => {
++            ShapeObject::Rectangle(rect) if rect.drawing.text_box.is_none() && rect.round_rate == 0 => {
+                 // 회전된 사각형: 4꼭짓점을 아핀 변환하여 다각형으로 렌더링
+                 let ow = sa.original_width as f64;
+                 let oh = sa.original_height as f64;
+@@ -1250,14 +1250,46 @@ impl LayoutEngine {
+                 );
+                 parent.children.push(node);
+             }
+-            _ => {
+-                // 그 외 도형(타원, 호, 그림 등): 기본 AABB 방식 폴백
++            ShapeObject::Group(_) => {
++                // [Jueony] 안쪽 묶음의 자식 행렬도 바깥 묶음 좌표계로 합성되어 있다.
+                 let (p0x, p0y) = transform_pt(0.0, 0.0);
+                 let (p1x, p1y) = transform_pt(sa.original_width as f64, sa.original_height as f64);
+-                let child_x = p0x.min(p1x);
+-                let child_y = p0y.min(p1y);
+-                let child_w = (p1x - p0x).abs();
+-                let child_h = (p1y - p0y).abs();
++                let empty_map = std::collections::HashMap::new();
++                self.layout_shape_object_with_group_origin(
++                    tree,
++                    parent,
++                    child,
++                    p0x.min(p1x),
++                    p0y.min(p1y),
++                    (p1x - p0x).abs(),
++                    (p1y - p0y).abs(),
++                    section_index,
++                    para_index,
++                    control_index,
++                    styles,
++                    bin_data_content,
++                    &empty_map,
++                    parent_cell_path,
++                    None,
++                    true,
++                    Some((group_origin_x, group_origin_y)),
++                );
 +            }
-+            let chosen = !form.text.is_empty() && form.text == item;
-+            if chosen {
-+                rect(&mut out, BoundingBox::new(b.x + 2.0 * s, y, b.width - 4.0 * s, row), "#0078d7");
-+            }
-+            items.push(FormLabel {
-+                text: item.to_string(),
-+                x: b.x + 4.0 * s,
-+                baseline: y + font,
-+                font_family: form.appearance.font_family.clone(),
-+                font_size: font,
-+                bold: form.appearance.bold,
-+                italic: form.appearance.italic,
-+                color: if chosen {
-+                    "#ffffff".into()
-+                } else if form.enabled {
-+                    form.fore_color.clone()
++            _ => {
++                // [Jueony] 그 외 도형(타원, 호, 그림 등): 회전 전 크기로 가운데에 놓고 행렬의
++                // 회전·대칭을 노드 변환으로 건다.
++                let (ow, oh) = (sa.original_width as f64, sa.original_height as f64);
++                let (center_x, center_y) = transform_pt(ow / 2.0, oh / 2.0);
++                let child_w = hwpunit_to_px((ow * a.hypot(c)) as i32, self.dpi);
++                let child_h = hwpunit_to_px((oh * b.hypot(d)) as i32, self.dpi);
++                let turned = if a * d - b * c < 0.0 {
++                    ShapeTransform { rotation: (-c).atan2(-a).to_degrees(), horz_flip: true, ..Default::default() }
 +                } else {
-+                    "#a0a0a0".into()
-+                },
-+            });
-+        }
-+    } else {
-+        scroll_bar(form, b, s, &mut out);
++                    ShapeTransform { rotation: c.atan2(a).to_degrees(), ..Default::default() }
++                };
++                let child_x = center_x - child_w / 2.0;
++                let child_y = center_y - child_h / 2.0;
++                let first = parent.children.len();
+                 let empty_map = std::collections::HashMap::new();
+                 self.layout_shape_object(
+                     tree,
+@@ -1277,6 +1309,18 @@ impl LayoutEngine {
+                     None, // [Task #1138] TODO: layout_group_child_affine 에 cell ctx propagate (별도 후속)
+                     true,
+                 );
++                for node in &mut parent.children[first..] {
++                    match &mut node.node_type {
++                        RenderNodeType::Ellipse(item) => item.transform = turned,
++                        RenderNodeType::Path(item) => item.transform = turned,
++                        RenderNodeType::Rectangle(item) => item.transform = turned,
++                        RenderNodeType::Image(item) => {
++                            item.transform = turned;
++                            item.content_share = Some((1.0, 1.0));
++                        }
++                        _ => {}
++                    }
++                }
+             }
+         }
+     }
+@@ -2320,8 +2364,10 @@ impl LayoutEngine {
+                         crop,
+                         original_size_hu,
+                         effect: pic.image_attr.effect,
+-                        brightness: pic.image_attr.brightness,
+-                        contrast: pic.image_attr.contrast,
++                        brightness: pic.display_tone().0,
++                        contrast: pic.display_tone().1,
++                        effects: pic.ink_effects(),
++                        content_share: crate::renderer::layout::unrotated_share(pic),
+                         opacity: pic.image_attr.opacity(),
+                         text_wrap: Some(pic.common.text_wrap),
+                         external_path: pic.image_attr.external_path.clone(),
+diff --git a/src/renderer/layout/table_cell_content.rs b/src/renderer/layout/table_cell_content.rs
+index 808efca..a39e3f4 100644
+--- a/src/renderer/layout/table_cell_content.rs
++++ b/src/renderer/layout/table_cell_content.rs
+@@ -1276,8 +1276,10 @@ impl LayoutEngine {
+                                     crop,
+                                     original_size_hu,
+                                     effect: pic.image_attr.effect,
+-                                    brightness: pic.image_attr.brightness,
+-                                    contrast: pic.image_attr.contrast,
++                                    brightness: pic.display_tone().0,
++                                    contrast: pic.display_tone().1,
++                                    effects: pic.ink_effects(),
++                                    content_share: crate::renderer::layout::unrotated_share(pic),
+                                     opacity: pic.image_attr.opacity(),
+                                     text_wrap: None,
+                                     external_path: pic.image_attr.external_path.clone(),
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index ed8506a..fa1542d 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -119,6 +119,22 @@ pub(crate) fn wrap_float_picture(
+     }
+ }
+ 
++/// [Jueony] 돌리거나 기울인 그림의 회전 전 크기를 개체 틀(`common`)에 대한 비율로. 90°·270° 회전만 있으면
++/// 페인터가 틀을 뒤집으므로 `None`.
++pub(crate) fn unrotated_share(picture: &Picture) -> Option<(f64, f64)> {
++    let sa = &picture.shape_attr;
++    let skewed = shape_skew(sa) != (0.0, 0.0);
++    if (!skewed && sa.rotation_angle.rem_euclid(90) == 0) || sa.group_level != 0
++        || [sa.current_width, sa.current_height, picture.common.width, picture.common.height].contains(&0)
++    {
++        return None;
 +    }
-+    FormDrawing { primitives: out, label: None, items }
++    Some((
++        f64::from(sa.current_width) / f64::from(picture.common.width),
++        f64::from(sa.current_height) / f64::from(picture.common.height),
++    ))
 +}
 +
-+fn scroll_bar(form: &FormObjectNode, b: BoundingBox, s: f64, out: &mut Vec<FormPrimitive>) {
-+    let numbers: Vec<f64> = form.display_or_text().split(' ').filter_map(|part| part.parse().ok()).collect();
-+    let [sideways, min, max, page] = numbers[..] else { return };
-+    let sideways = sideways != 0.0;
-+    let (length, across) = if sideways { (b.width, b.height) } else { (b.height, b.width) };
-+    let arrow = across.min(length / 2.0);
-+    let part = |from: f64, size: f64| if sideways {
-+        BoundingBox::new(b.x + from, b.y, size, b.height)
-+    } else {
-+        BoundingBox::new(b.x, b.y + from, b.width, size)
+ pub(crate) fn picture_display_size_hu(picture: &Picture) -> (i32, i32) {
+     if picture.shape_attr.rotation_angle.rem_euclid(360) != 0
+         && picture.common.width > 0
+@@ -368,14 +384,44 @@ pub(crate) fn format_page_number(
+     }
+ }
+ 
++/// [Jueony] 기울이기 각도 (가로, 세로; 도). 한글은 기울이기를 렌더링 행렬에만 담으므로, 묶이지 않은
++/// 개체의 행렬에서 회전각과 크기 비율을 덜어 낸 나머지 전단을 읽는다. 전단이라고 확인되지 않으면 (0, 0).
++pub fn shape_skew(sa: &crate::model::shape::ShapeComponentAttr) -> (f64, f64) {
++    if sa.group_level != 0 || (sa.render_b.abs() < 1e-6 && sa.render_c.abs() < 1e-6) {
++        return (0.0, 0.0);
++    }
++    let ratio = |current: u32, original: u32| {
++        if current > 0 && original > 0 { f64::from(current) / f64::from(original) } else { 1.0 }
 +    };
-+    rect(out, b, "#f6f6f6");
-+    let track = (length - 2.0 * arrow).max(0.0);
-+    let span = (max - min).max(1.0);
-+    let thumb = if page > 0.0 { (track * page / (span + page)).max(8.0 * s) } else { across }.min(track);
-+    let at = ((f64::from(form.value) - min) / span).clamp(0.0, 1.0) * (track - thumb);
-+    for (from, size) in [(0.0, arrow), (length - arrow, arrow), (arrow + at, thumb)] {
-+        let button = part(from, size);
-+        rect(out, button, "#f0f0f0");
-+        bevel(out, button, s, true);
++    let (sx, sy) = (ratio(sa.current_width, sa.original_width), ratio(sa.current_height, sa.original_height));
++    let (sin, cos) = f64::from(sa.rotation_angle).to_radians().sin_cos();
++    let (a, b) = (sa.render_sx / sx, sa.render_b / sy);
++    let (c, d) = (sa.render_c / sx, sa.render_sy / sy);
++    let (m00, m01) = (cos * a + sin * c, cos * b + sin * d);
++    let (m10, m11) = (cos * c - sin * a, cos * d - sin * b);
++    if (m00.abs() - 1.0).abs() > 2e-3 || (m11.abs() - 1.0).abs() > 2e-3 {
++        return (0.0, 0.0);
 +    }
-+    for (from, way) in [(0.0, -1.0), (length - arrow, 1.0)] {
-+        let button = part(from, arrow);
-+        let (cx, cy) = (button.x + button.width / 2.0, button.y + button.height / 2.0);
-+        let d = (arrow * 0.18).min(4.0 * s);
-+        let points = if sideways {
-+            vec![[cx - d * way, cy - 2.0 * d], [cx - d * way, cy + 2.0 * d], [cx + d * way, cy]]
-+        } else {
-+            vec![[cx - 2.0 * d, cy - d * way], [cx + 2.0 * d, cy - d * way], [cx, cy + d * way]]
-+        };
-+        out.push(FormPrimitive::Polyline { points, color: "#000000".into(), width: 0.0, closed: true });
++    let (kx, ky) = (m01 * m00.signum(), m10 * m11.signum());
++    // 회전각을 도 단위로 줄인 나머지는 부호가 반대인 같은 크기로 남는다.
++    if (kx + ky).abs() < 0.01 && kx.abs() < 0.05 {
++        return (0.0, 0.0);
 +    }
++    let degrees = |slope: f64| (slope.atan().to_degrees() * 100.0).round() / 100.0;
++    (degrees(kx), degrees(ky))
 +}
++
+ /// ShapeComponentAttr에서 ShapeTransform을 추출한다.
+ pub(crate) fn extract_shape_transform(
+     sa: &crate::model::shape::ShapeComponentAttr,
+ ) -> ShapeTransform {
++    let (skew_x, skew_y) = shape_skew(sa);
+     ShapeTransform {
+         rotation: sa.rotation_angle as f64,
+         horz_flip: sa.horz_flip,
+         vert_flip: sa.vert_flip,
++        skew_x,
++        skew_y,
+     }
+ }
+ 
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index e924605..d9ffa9b 100644
+index d4cbb4a..bd16171 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -30,6 +30,7 @@ pub(crate) mod font_rule_layout_metric_projection;
- #[path = "font_rule_projections/layout_name.rs"]
- pub(crate) mod font_rule_layout_name_projection;
- pub mod form_appearance;
-+mod form_list_scroll;
- pub(crate) mod form_caption;
- pub mod hyperlinks;
- // [gym_gpu_raster] GPU 가속 SVG 래스터화(vello/wgpu). 네이티브 + gpu feature 전용 —
-diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
-index ba1bf72..5a9222d 100644
---- a/src/renderer/render_tree.rs
-+++ b/src/renderer/render_tree.rs
-@@ -754,6 +754,15 @@ impl FormObjectNode {
-                 .filter(|display| !display.is_empty());
-             return shown.or(chosen.filter(|_| form.text.is_empty())).cloned();
-         }
-+        // [Jueony] A 목록 상자 shows its items, one a line; a 스크롤 막대 carries what its thumb needs.
-+        if form.form_type == crate::model::control::FormType::ListBox {
-+            return Some(super::form_appearance::list_items(form).join("\n"));
+@@ -51,6 +51,7 @@ pub mod layout;
+ pub(crate) mod layout_frame;
+ pub mod page_layout;
+ pub mod page_number;
++pub mod picture_effects;
+ pub mod pagination;
+ #[cfg(any(target_arch = "wasm32", test))]
+ pub(crate) mod partial_replay;
+@@ -87,6 +88,7 @@ pub mod svg;
+ pub mod svg_fragment;
+ pub mod svg_layer;
+ pub(crate) mod text_decoration;
++pub(crate) mod textbox_link;
+ pub mod typeset;
+ pub mod run_effects;
+ pub mod vertical_writing;
+diff --git a/src/renderer/picture_effects.rs b/src/renderer/picture_effects.rs
+new file mode 100644
+index 0000000..c9c8f07
+--- /dev/null
++++ b/src/renderer/picture_effects.rs
+@@ -0,0 +1,331 @@
++//! [Jueony] 그림을 화면에 보이는 대로 픽셀로 굽기: 자르기, 회색조·흑백, 밝기·대비, 워터마크,
++//! 투명도와 그림 효과(그림자·반사·네온·옅은 테두리).
++//!
++//! 미리 보기·인쇄(SVG → PDF)와 편집 화면이 같은 그림을 쓰도록 여기서 한 번만 만든다.
++
++use std::cell::RefCell;
++use std::hash::{Hash, Hasher};
++use std::io::Cursor;
++
++use image::{imageops, RgbaImage};
++
++use super::render_tree::{BoundingBox, ImageNode, LEGACY_IMAGE_WATERMARK_OPACITY, REAL_PICTURE_WATERMARK_FILL_OPACITY};
++use crate::model::image::{ImageEffect, PictureEffects};
++use crate::serializer::picture_effects::{color_rgb, number};
++
++/// 굽는 해상도: 96dpi 화면 픽셀의 두 배.
++const SCALE: f64 = 2.0;
++const MAX_SIDE: f64 = 1800.0;
++const MAX_KEPT: usize = 24;
++
++type Ink = (Vec<u8>, BoundingBox);
++
++thread_local! {
++    static KEPT: RefCell<Vec<(u64, Option<(Vec<u8>, [f64; 4])>)>> = const { RefCell::new(Vec::new()) };
++}
++
++/// 효과 수치(HWPUNIT)를 96dpi 픽셀로.
++fn units(value: Option<&String>, default: f32) -> f64 {
++    f64::from(number(value, default)).clamp(0.0, 72_000.0) / 75.0
++}
++
++/// 0~1 투명도. 100 분율로 적은 값도 받는다.
++fn share(value: Option<&String>, default: f32) -> f32 {
++    let value = number(value, default);
++    if value > 1.0 { (value / 100.0).clamp(0.0, 1.0) } else { value.clamp(0.0, 1.0) }
++}
++
++/// `img` 를 `bbox`(회전·대칭 전의 그릴 자리)에 보이는 대로 구운 PNG 와 그 PNG 를 놓을 자리.
++/// 효과가 자리 밖으로 번지면 자리도 그만큼 넓다. 해독하지 못하는 그림이면 `None`.
++pub fn picture_ink(img: &ImageNode, bbox: &BoundingBox) -> Option<Ink> {
++    let data = img.data.as_deref().filter(|data| !data.is_empty())?;
++    if !(bbox.width > 0.0 && bbox.height > 0.0) || img.crop.is_some_and(|(l, t, r, b)| r <= l || b <= t) {
++        return None;
++    }
++    let mut hasher = std::collections::hash_map::DefaultHasher::new();
++    data.hash(&mut hasher);
++    for value in [bbox.width, bbox.height, img.opacity] {
++        value.to_bits().hash(&mut hasher);
++    }
++    (img.crop, img.original_size_hu, img.brightness, img.contrast, img.effect as u8).hash(&mut hasher);
++    format!("{:?}", img.effects).hash(&mut hasher);
++    let key = hasher.finish();
++    let placed = |[left, top, right, bottom]: [f64; 4]| {
++        BoundingBox::new(bbox.x - left, bbox.y - top, bbox.width + left + right, bbox.height + top + bottom)
++    };
++    if let Some(kept) = KEPT.with_borrow(|kept| kept.iter().find(|(known, _)| *known == key).map(|(_, ink)| ink.clone())) {
++        return kept.map(|(png, margins)| (png, placed(margins)));
++    }
++    let made = bake(img, data, bbox);
++    KEPT.with_borrow_mut(|kept| {
++        if kept.len() >= MAX_KEPT {
++            kept.remove(0);
 +        }
-+        if form.form_type == crate::model::control::FormType::ScrollBar {
-+            let number = |key: &str, default: i32| form.properties.get(key).and_then(|v| v.parse::<i32>().ok()).unwrap_or(default);
-+            let sideways = form.properties.get("Type").is_some_and(|kind| kind == "1" || kind == "HORIZONTAL");
-+            return Some(format!("{} {} {} {}", u8::from(sideways), number("Min", 0), number("Max", 100), number("Page", 0)));
++        kept.push((key, made.clone()));
++    });
++    made.map(|(png, margins)| (png, placed(margins)))
++}
++
++fn bake(img: &ImageNode, data: &[u8], bbox: &BoundingBox) -> Option<(Vec<u8>, [f64; 4])> {
++    let scale = SCALE.min(MAX_SIDE / bbox.width.max(bbox.height));
++    let size = |length: f64| (length * scale).round().clamp(1.0, MAX_SIDE) as u32;
++    let mut picture = shown_pixels(img, data, (size(bbox.width), size(bbox.height)))?;
++    let Some(effects) = img.effects.as_deref() else { return Some((encode(&picture)?, [0.0; 4])) };
++    let (canvas, margins) = with_effects(&mut picture, effects, scale);
++    Some((encode(&canvas)?, margins))
++}
++
++fn encode(image: &RgbaImage) -> Option<Vec<u8>> {
++    let mut out = Vec::new();
++    image.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
++    Some(out)
++}
++
++/// 자르고 색을 맞춘 그림의 픽셀.
++fn shown_pixels(img: &ImageNode, data: &[u8], size: (u32, u32)) -> Option<RgbaImage> {
++    let toned = img.is_real_picture_watermark_tone_preset()
++        .then(|| super::image_resolver::real_picture_watermark_fill_bytes_to_hancom_tone_png_bytes(data)).flatten();
++    let whole = super::image_resolver::decode_for_ink(toned.as_deref().unwrap_or(data))?;
++    let (width, height) = (f64::from(whole.width()), f64::from(whole.height()));
++    let cropped = match img.crop {
++        Some(crop) => {
++            let (x, y, w, h) = super::svg::compute_image_crop_src(crop, img.original_size_hu, width, height);
++            let (x, y) = (x.clamp(0.0, width - 1.0), y.clamp(0.0, height - 1.0));
++            let (w, h) = (w.min(width - x).max(1.0), h.min(height - y).max(1.0));
++            imageops::crop_imm(&whole, x.round() as u32, y.round() as u32, w.round() as u32, h.round() as u32).to_image()
 +        }
-         if form.form_type != crate::model::control::FormType::Edit {
-             return None;
-         }
-diff --git a/src/renderer/skia/renderer.rs b/src/renderer/skia/renderer.rs
-index 11df32a..a2ad10d 100644
---- a/src/renderer/skia/renderer.rs
-+++ b/src/renderer/skia/renderer.rs
-@@ -1619,7 +1619,7 @@ impl SkiaLayerRenderer {
-                 }
-             }
-         }
--        if let Some(label) = drawing.label {
-+        for label in drawing.label.into_iter().chain(drawing.items) {
-             let style = FontStyle::new(
-                 if label.bold {
-                     skia_safe::font_style::Weight::BOLD
-diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
-index 4892708..70fb9f6 100644
---- a/src/renderer/svg.rs
-+++ b/src/renderer/svg.rs
-@@ -2893,7 +2893,7 @@ impl SvgRenderer {
-                 }
-             }
-         }
--        if let Some(label) = drawing.label {
-+        for label in drawing.label.into_iter().chain(drawing.items) {
-             if self.font_embed_mode != FontEmbedMode::None {
-                 self.font_codepoints
-                     .entry(label.font_family.clone())
-diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
-index 70b3533..e6ffe2b 100644
---- a/src/renderer/web_canvas.rs
-+++ b/src/renderer/web_canvas.rs
-@@ -2079,7 +2079,7 @@ impl WebCanvasRenderer {
-                 }
-             }
-         }
--        if let Some(label) = drawing.label {
-+        for label in drawing.label.into_iter().chain(drawing.items) {
-             let family = label.font_family.replace('\\', "\\\\").replace('\'', "\\'");
-             self.ctx.set_font(&format!(
-                 "{} {} {}px '{}'",
-diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
-index e7bbbd4..0fd2918 100644
---- a/src/serializer/body_text.rs
-+++ b/src/serializer/body_text.rs
-@@ -227,6 +227,8 @@ fn collect_memo_lists(section: &Section) -> Vec<(u32, Vec<Paragraph>)> {
-                     Control::Table(table) => {
-                         for cell in &table.cells { collect(&cell.paragraphs, memo_lists); }
-                     }
-+                    // [Jueony] Memos in text boxes.
-+                    Control::Shape(shape) => super::memo_shapes::visit(shape, &mut |paragraphs| collect(paragraphs, memo_lists)),
-                     _ => {}
-                 }
-             }
-diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index d729d4b..9b70103 100644
---- a/src/serializer/control.rs
-+++ b/src/serializer/control.rs
-@@ -207,7 +207,15 @@ pub fn serialize_control(
-             }
-         }
-         // [Task #852 Stage 2.4] 양식 개체 직렬화 — CTRL_HEADER + HWPTAG_FORM_OBJECT
--        Control::Form(form) => serialize_form_control(form, level, records),
-+        Control::Form(form) => {
-+            serialize_form_control(form, level, records);
-+            if ctrl_data_record.is_none() {
-+                if let Some(data) = super::form_items::write(form) {
-+                    records.push(Record { tag_id: tags::HWPTAG_CTRL_DATA, level: level + 1, size: data.len() as u32, data });
++        None => whole,
++    };
++    let mut shown = if (cropped.width(), cropped.height()) == size {
++        cropped
++    } else {
++        imageops::resize(&cropped, size.0, size.1, imageops::FilterType::Triangle)
++    };
++    let preset = img.is_real_picture_watermark_tone_preset();
++    let mut opacity = img.opacity.clamp(0.0, 1.0);
++    if preset {
++        opacity *= REAL_PICTURE_WATERMARK_FILL_OPACITY;
++    } else if img.is_watermark() {
++        opacity *= LEGACY_IMAGE_WATERMARK_OPACITY;
++    }
++    let slope = (100.0 + f64::from(img.contrast.clamp(-100, 100))) / 100.0;
++    let shift = (0.5 - 0.5 * slope + f64::from(img.brightness.clamp(-100, 100)) / 100.0) * 255.0;
++    let (width, _) = shown.dimensions();
++    for (at, pixel) in shown.pixels_mut().enumerate() {
++        let [r, g, b, a] = pixel.0;
++        let grey = 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b);
++        let rgb = match img.effect {
++            ImageEffect::RealPic => [f64::from(r), f64::from(g), f64::from(b)],
++            ImageEffect::GrayScale => [grey; 3],
++            ImageEffect::BlackWhite => [if grey >= 128.0 { 255.0 } else { 0.0 }; 3],
++            ImageEffect::Pattern8x8 => {
++                // 8×8 점 무늬: 화면 픽셀마다 정해진 문턱과 견준다.
++                const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
++                let (x, y) = (at as u32 % width, at as u32 / width);
++                let threshold = (f64::from(BAYER[(y / 2 % 4) as usize][(x / 2 % 4) as usize]) + 0.5) * 16.0;
++                [if grey >= threshold { 255.0 } else { 0.0 }; 3]
++            }
++        };
++        let tone = |value: f64| {
++            let value = if preset { value } else { value * slope + shift };
++            value.round().clamp(0.0, 255.0) as u8
++        };
++        pixel.0 = [tone(rgb[0]), tone(rgb[1]), tone(rgb[2]), (f64::from(a) * opacity).round() as u8];
++    }
++    Some(shown)
++}
++
++/// 한 면의 알파(0~1)를 상자 흐림 세 번으로 번지게 한다. `radius` 는 픽셀.
++fn blur(plane: &mut Vec<f32>, width: usize, height: usize, radius: f64) {
++    let half = (radius / 3.0).round() as usize;
++    if half == 0 || width == 0 || height == 0 {
++        return;
++    }
++    let span = (2 * half + 1) as f32;
++    let mut out = vec![0.0_f32; plane.len()];
++    for _ in 0..3 {
++        for (lines, length, step, stride) in [(height, width, 1, width), (width, height, width, 1)] {
++            for line in 0..lines {
++                let start = line * stride;
++                let at = |index: usize| start + index * step;
++                let mut sum: f32 = (0..=half.min(length - 1)).map(|index| plane[at(index)]).sum();
++                for index in 0..length {
++                    out[at(index)] = sum / span;
++                    if index + half + 1 < length {
++                        sum += plane[at(index + half + 1)];
++                    }
++                    if index >= half {
++                        sum -= plane[at(index - half)];
++                    }
 +                }
 +            }
++            std::mem::swap(plane, &mut out);
 +        }
++    }
++}
 +
-         // [#4397] 덧말('tdut') — CTRL_HEADER 에 스펙 표 151 payload 를 온전히 싣는다.
-         // #4677 은 짝(제어문자↔헤더)만 맞춰 한글의 본문 폐기를 막았고, 여기서
-         // 내용(mainText/subText/위치/크기비율/옵션/스타일/정렬)까지 옮겨 왕복
-@@ -3220,6 +3228,8 @@ fn serialize_form_control(form: &FormObject, level: u16, records: &mut Vec<Recor
-         FormType::ComboBox => b"boc+",
-         FormType::RadioButton => b"tbr+",
-         FormType::Edit => b"tde+",
-+        FormType::ListBox => b"bsl+",
-+        FormType::ScrollBar => b"rcs+",
-     };
-     let prop_str = build_form_prop_str(form, order);
-     let wchars: Vec<u16> = prop_str.encode_utf16().collect();
-@@ -3248,7 +3258,8 @@ fn default_border_type(ft: FormType) -> i32 {
-         FormType::CheckBox => 0,
-         FormType::RadioButton => 0,
-         FormType::ComboBox => 5,
--        FormType::Edit => 5,
-+        FormType::Edit | FormType::ListBox => 5,
-+        FormType::ScrollBar => 4,
++/// `under` 위에 색 `rgb`·덮임 `alpha` 를 얹는다.
++fn over(under: [u8; 4], rgb: [f32; 3], alpha: f32) -> [u8; 4] {
++    let below = f32::from(under[3]) / 255.0;
++    let total = alpha + below * (1.0 - alpha);
++    if total <= 0.0 {
++        return [0; 4];
++    }
++    let mix = |top: f32, bottom: u8| {
++        ((top * alpha + f32::from(bottom) * below * (1.0 - alpha)) / total).round().clamp(0.0, 255.0) as u8
++    };
++    [mix(rgb[0], under[0]), mix(rgb[1], under[1]), mix(rgb[2], under[2]), (total * 255.0).round() as u8]
++}
++
++/// 효과를 입힌 그림과, 그림 자리 밖으로 번진 길이 [왼쪽, 위, 오른쪽, 아래](96dpi 픽셀).
++fn with_effects(picture: &mut RgbaImage, effects: &PictureEffects, scale: f64) -> (RgbaImage, [f64; 4]) {
++    let (width, height) = (picture.width() as usize, picture.height() as usize);
++    if let Some(radius) = &effects.soft_edge {
++        // 옅은 테두리: 가장자리에서 크기만큼 안쪽까지 점점 또렷해진다.
++        let reach = (units(Some(radius), 0.0) * scale).min(width.min(height) as f64 / 2.0);
++        if reach >= 1.0 {
++            for (x, y, pixel) in picture.enumerate_pixels_mut() {
++                let near = |at: u32, length: usize| (f64::from(at) + 0.5).min(length as f64 - f64::from(at) - 0.5);
++                let t = (near(x, width) / reach).min(1.0) * (near(y, height) / reach).min(1.0);
++                pixel.0[3] = (f64::from(pixel.0[3]) * t * t * (3.0 - 2.0 * t)).round() as u8;
++            }
++        }
++    }
++    // 바깥 그림자, 네온, 반사가 번지는 길이(굽는 픽셀).
++    let shadow = effects.shadow.as_ref().map(|shadow| {
++        let angle = f64::from(number(shadow.direction.as_ref(), 45.0)).to_radians();
++        let distance = units(shadow.distance.as_ref(), 300.0) * scale;
++        let grow = |point: Option<&String>| f64::from(number(point, 1.0)).abs().clamp(0.05, 4.0);
++        let skew = |point: Option<&String>| f64::from(number(point, 0.0)).clamp(-80.0, 80.0).to_radians().tan();
++        (
++            shadow.style.as_deref() == Some("INSIDE"),
++            (distance * angle.cos(), distance * angle.sin()),
++            units(shadow.radius.as_ref(), 300.0) * scale,
++            1.0 - share(shadow.alpha.as_ref(), 0.5),
++            color_rgb(shadow.color.as_ref()).map(f32::from),
++            (grow(shadow.scale.as_ref().and_then(|scale| scale.x.as_ref())), grow(shadow.scale.as_ref().and_then(|scale| scale.y.as_ref()))),
++            (skew(shadow.skew.as_ref().and_then(|skew| skew.x.as_ref())), skew(shadow.skew.as_ref().and_then(|skew| skew.y.as_ref()))),
++        )
++    });
++    let mut margins = [0.0_f64; 4];
++    let mut spread = |sides: [f64; 4]| {
++        for (margin, side) in margins.iter_mut().zip(sides) {
++            *margin = margin.max(side.ceil());
++        }
++    };
++    if let Some((false, (dx, dy), radius, _, _, (gx, gy), (sx, sy))) = shadow {
++        let wide = width as f64 * (gx - 1.0).max(0.0) / 2.0 + sx.abs() * height as f64 / 2.0 + radius;
++        let tall = height as f64 * (gy - 1.0).max(0.0) / 2.0 + sy.abs() * width as f64 / 2.0 + radius;
++        spread([wide - dx, tall - dy, wide + dx, tall + dy].map(|side| side.max(0.0)));
++    }
++    let glow = effects.glow.as_ref().map(|glow| {
++        let radius = units(glow.radius.as_ref(), 500.0) * scale;
++        (radius, 1.0 - share(glow.alpha.as_ref(), 0.4), color_rgb(glow.color.as_ref()).map(f32::from))
++    });
++    if let Some((radius, _, _)) = glow {
++        spread([radius * 1.5; 4]);
++    }
++    let reflection = effects.reflection.as_ref().map(|reflection| {
++        let gap = units(reflection.distance.as_ref(), 0.0) * scale;
++        let end = share(reflection.pos.1.as_ref(), 0.5).max(0.01);
++        (gap, share(reflection.pos.0.as_ref(), 0.0), end, share(reflection.alpha.0.as_ref(), 0.5), share(reflection.alpha.1.as_ref(), 1.0),
++            units(reflection.radius.as_ref(), 0.0) * scale)
++    });
++    if let Some((gap, _, end, _, _, radius)) = reflection {
++        spread([radius, 0.0, radius, gap + height as f64 * f64::from(end) + radius]);
++    }
++    let limit = MAX_SIDE * 1.5;
++    let margins = margins.map(|margin| margin.min(limit));
++    let [left, top, right, bottom] = margins.map(|margin| margin as usize);
++    let (wide, tall) = (width + left + right, height + top + bottom);
++    let mut canvas = RgbaImage::new(wide as u32, tall as u32);
++    let paint = |canvas: &mut RgbaImage, plane: &[f32], strength: f32, rgb: [f32; 3]| {
++        for (pixel, alpha) in canvas.pixels_mut().zip(plane) {
++            if *alpha > 0.0 {
++                pixel.0 = over(pixel.0, rgb, (alpha * strength).clamp(0.0, 1.0));
++            }
++        }
++    };
++    let alpha_at = |picture: &RgbaImage, x: f64, y: f64| {
++        if x < 0.0 || y < 0.0 || x >= width as f64 || y >= height as f64 {
++            0.0
++        } else {
++            f32::from(picture.get_pixel(x as u32, y as u32).0[3]) / 255.0
++        }
++    };
++    if let Some((false, (dx, dy), radius, strength, rgb, (gx, gy), (sx, sy))) = shadow {
++        let mut plane = vec![0.0_f32; wide * tall];
++        let (cx, cy) = (width as f64 / 2.0, height as f64 / 2.0);
++        let det = 1.0 - sx * sy;
++        let det = if det.abs() < 0.05 { 0.05 } else { det };
++        for (index, value) in plane.iter_mut().enumerate() {
++            let x = (index % wide) as f64 + 0.5 - left as f64 - dx - cx;
++            let y = (index / wide) as f64 + 0.5 - top as f64 - dy - cy;
++            let (ux, uy) = ((x - sx * y) / det, (y - sy * x) / det);
++            *value = alpha_at(picture, ux / gx + cx, uy / gy + cy);
++        }
++        blur(&mut plane, wide, tall, radius);
++        paint(&mut canvas, &plane, strength, rgb);
++    }
++    if let Some((radius, strength, rgb)) = glow {
++        let mut plane = vec![0.0_f32; wide * tall];
++        for (index, value) in plane.iter_mut().enumerate() {
++            *value = alpha_at(picture, (index % wide) as f64 - left as f64, (index / wide) as f64 - top as f64);
++        }
++        blur(&mut plane, wide, tall, radius);
++        // 흐린 뒤 키워 그림 둘레가 가장 짙다.
++        for value in &mut plane {
++            *value = (*value * 2.0).min(1.0);
++        }
++        paint(&mut canvas, &plane, strength, rgb);
++    }
++    if let Some((gap, start, end, start_alpha, end_alpha, radius)) = reflection {
++        let rows = (height as f64 * f64::from(end)).round() as usize;
++        let mut mirrored = RgbaImage::new(width as u32, rows.max(1) as u32);
++        for (x, y, pixel) in mirrored.enumerate_pixels_mut() {
++            let from = (height as u32).saturating_sub(1).saturating_sub(y);
++            let place = (y as f32 + 0.5) / height as f32;
++            let t = ((place - start) / (end - start).max(0.01)).clamp(0.0, 1.0);
++            let shown = 1.0 - (start_alpha + (end_alpha - start_alpha) * t);
++            let source = picture.get_pixel(x, from).0;
++            pixel.0 = [source[0], source[1], source[2], (f32::from(source[3]) * shown.clamp(0.0, 1.0)).round() as u8];
++        }
++        if radius >= 1.0 {
++            mirrored = imageops::blur(&mirrored, (radius / 2.0) as f32);
++        }
++        let first = top + height + gap.round() as usize;
++        for (x, y, pixel) in mirrored.enumerate_pixels() {
++            let (px, py) = (left as u32 + x, first as u32 + y);
++            if px < canvas.width() && py < canvas.height() && pixel.0[3] > 0 {
++                let under = canvas.get_pixel(px, py).0;
++                canvas.get_pixel_mut(px, py).0 =
++                    over(under, [pixel.0[0], pixel.0[1], pixel.0[2]].map(f32::from), f32::from(pixel.0[3]) / 255.0);
++            }
++        }
++    }
++    for (x, y, pixel) in picture.enumerate_pixels() {
++        if pixel.0[3] > 0 {
++            let at = canvas.get_pixel_mut(left as u32 + x, top as u32 + y);
++            at.0 = over(at.0, [pixel.0[0], pixel.0[1], pixel.0[2]].map(f32::from), f32::from(pixel.0[3]) / 255.0);
++        }
++    }
++    if let Some((true, (dx, dy), radius, strength, rgb, _, _)) = shadow {
++        // 안쪽 그림자: 옮긴 그림이 덮지 않는 안쪽 가장자리가 어둡다.
++        let mut plane = vec![0.0_f32; width * height];
++        for (index, value) in plane.iter_mut().enumerate() {
++            *value = 1.0 - alpha_at(picture, (index % width) as f64 - dx, (index / width) as f64 - dy);
++        }
++        // 테두리 밖도 그림자 쪽이므로 흐릴 때 바깥을 1로 본다.
++        for value in &mut plane {
++            *value = 1.0 - *value;
++        }
++        blur(&mut plane, width, height, radius);
++        for (index, value) in plane.iter().enumerate() {
++            let (x, y) = ((index % width) as u32, (index / width) as u32);
++            let inside = f32::from(picture.get_pixel(x, y).0[3]) / 255.0;
++            let at = canvas.get_pixel_mut(left as u32 + x, top as u32 + y);
++            at.0 = over(at.0, rgb, ((1.0 - value) * strength * inside).clamp(0.0, 1.0));
++        }
++    }
++    (canvas, margins.map(|margin| margin.floor() / scale))
++}
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index d068086..44805d5 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -1267,12 +1267,41 @@ pub struct ShapeTransform {
+     pub horz_flip: bool,
+     /// 상하 대칭
+     pub vert_flip: bool,
++    /// [Jueony] 기울이기 (도): 가로(아래로 갈수록 오른쪽으로)와 세로(오른쪽으로 갈수록 아래로).
++    #[serde(skip_serializing_if = "is_zero_angle")]
++    pub skew_x: f64,
++    #[serde(skip_serializing_if = "is_zero_angle")]
++    pub skew_y: f64,
++}
++
++fn is_zero_angle(angle: &f64) -> bool {
++    *angle == 0.0
+ }
+ 
+ impl ShapeTransform {
+     /// 변환이 필요한지 여부
+     pub fn has_transform(&self) -> bool {
+-        self.rotation != 0.0 || self.horz_flip || self.vert_flip
++        self.rotation != 0.0 || self.horz_flip || self.vert_flip || self.has_skew()
++    }
++
++    /// [Jueony] 기울어졌는지.
++    pub fn has_skew(&self) -> bool {
++        self.skew_x != 0.0 || self.skew_y != 0.0
++    }
++
++    /// [Jueony] `bbox` 가운데를 축으로 그릴 점을 옮기는 행렬 [a, b, c, d, e, f] (SVG `matrix` 순서).
++    /// SVG 렌더러의 `open_shape_transform` 과 같은 변환이다.
++    pub fn matrix(&self, bbox: &BoundingBox) -> [f64; 6] {
++        let (cx, cy) = (bbox.x + bbox.width / 2.0, bbox.y + bbox.height / 2.0);
++        let turn = if self.horz_flip ^ self.vert_flip { -self.rotation } else { self.rotation }.to_radians();
++        let (sin, cos) = turn.sin_cos();
++        let (kx, ky) = (self.skew_x.to_radians().tan(), self.skew_y.to_radians().tan());
++        let (a, b) = (cos - sin * ky, sin + cos * ky);
++        let (c, d) = (cos * kx - sin, sin * kx + cos);
++        let sx = if self.horz_flip { -1.0 } else { 1.0 };
++        let sy = if self.vert_flip { -1.0 } else { 1.0 };
++        let (a, b, c, d) = (a * sx, b * sy, c * sx, d * sy);
++        [a, b, c, d, cx - a * cx - c * cy, cy - b * cx - d * cy]
      }
+ 
+     /// 그림 노드 한정: 회전각 90°/270° (±1° 톨러런스) 일 때 bbox extent 만 swap.
+@@ -1603,6 +1632,12 @@ pub struct ImageNode {
+     /// 그 문단이고 `control_index` 는 없다.
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub bullet: bool,
++    /// [Jueony] 그림 효과(그림자·네온·옅은 테두리·반사). 없으면 `None`.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub effects: Option<Box<crate::model::image::PictureEffects>>,
++    /// [Jueony] 돌리거나 기울인 그림의 회전 전 크기를 틀에 대한 비율로. 90°·270° 는 `None`(틀을 뒤집는다).
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub content_share: Option<(f64, f64)>,
  }
  
-@@ -3256,7 +3267,7 @@ fn default_border_type(ft: FormType) -> i32 {
- fn prop_int(form: &FormObject, key: &str, fallback: i32) -> i32 {
-     form.properties
-         .get(key)
--        .and_then(|v| v.parse::<i32>().ok())
-+        .and_then(|v| v.parse::<i32>().ok().or_else(|| super::form_items::code(key, v)))
-         .unwrap_or(fallback)
- }
- 
-@@ -3435,6 +3446,31 @@ fn build_type_set(form: &FormObject) -> (&'static str, String) {
-                 ),
-             )
+ /// [Task #825] 머리말/꼬리말 안 그림의 outer 위치 + 종류.
+@@ -1661,6 +1696,19 @@ impl ImageNode {
+             cell_context: None,
+             content_inset: None,
+             bullet: false,
++            effects: None,
++            content_share: None,
++        }
++    }
++
++    /// [Jueony] 회전·대칭을 걸기 전에 그림이 놓일 자리 (틀에서 안쪽 여백과 회전 여유를 뺀다).
++    pub fn drawn_bbox(&self, frame: &BoundingBox) -> BoundingBox {
++        match self.content_share {
++            Some((wide, tall)) => {
++                let (w, h) = (frame.width * wide, frame.height * tall);
++                BoundingBox::new(frame.x + (frame.width - w) / 2.0, frame.y + (frame.height - h) / 2.0, w, h)
++            }
++            None => self.transform.effective_image_bbox(&self.paint_bbox(frame)),
          }
-+        FormType::ListBox => (
-+            "ListBoxSet",
-+            format!(
-+                "Text:wstring:{}:{} ItemHeight:int:{} TopIndex:int:{} ",
-+                form.text.chars().count(),
-+                form.text,
-+                prop_int(form, "ItemHeight", 0),
-+                prop_int(form, "TopIndex", -1),
-+            ),
-+        ),
-+        FormType::ScrollBar => (
-+            "ScrollBarSet",
-+            format!(
-+                "Delay:int:{} LargeChange:int:{} SmallChange:int:{} Min:int:{} Max:int:{} Page:int:{} \
-+                 Value:int:{} Type:int:{} ",
-+                prop_int(form, "Delay", 500),
-+                prop_int(form, "LargeChange", 10),
-+                prop_int(form, "SmallChange", 1),
-+                prop_int(form, "Min", 0),
-+                prop_int(form, "Max", 100),
-+                prop_int(form, "Page", 0),
-+                form.value,
-+                prop_int(form, "Type", 0),
-+            ),
-+        ),
      }
- }
  
-diff --git a/src/serializer/form_items.rs b/src/serializer/form_items.rs
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index 831ce82..5d96de0 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -921,6 +921,7 @@ impl SvgRenderer {
+                 );
+             }
+             RenderNodeType::Line(line) => {
++                self.draw_line_shadow(node, line);
+                 self.open_shape_transform(&line.transform, &node.bbox);
+                 self.draw_line(line.x1, line.y1, line.x2, line.y2, &line.style);
+             }
+@@ -953,9 +954,7 @@ impl SvgRenderer {
+             RenderNodeType::Image(img) => {
+                 // [shot 05] 회전 90/270° 시 bbox extent swap — 이중회전 방지.
+                 // [#7193] 그림은 틀(node.bbox)에서 안쪽 여백을 뺀 자리에 그린다.
+-                let eff_bbox = img
+-                    .transform
+-                    .effective_image_bbox(&img.paint_bbox(&node.bbox));
++                let eff_bbox = img.drawn_bbox(&node.bbox);
+                 self.open_shape_transform(&img.transform, &eff_bbox);
+                 self.render_image_node(img, &eff_bbox);
+             }
+@@ -1371,6 +1370,23 @@ impl SvgRenderer {
+         Some((painted, "</g>\n"))
+     }
+ 
++    /// [Jueony] 선 그림자: 같은 선을 그림자 색으로 옮겨 아래에 그린다. (다른 도형의 그림자는 `open_shape_shadow`.)
++    fn draw_line_shadow(&mut self, node: &RenderNode, line: &super::render_tree::LineNode) {
++        let Some(shadow) = line.style.shadow.clone() else { return };
++        let shown = 1.0 - f64::from(shadow.alpha) / 255.0;
++        if shown <= 0.0 {
++            return;
++        }
++        self.output.push_str(&format!(
++            "<g transform=\"translate({},{})\" opacity=\"{shown:.3}\">\n", shadow.offset_x, shadow.offset_y,
++        ));
++        self.open_shape_transform(&line.transform, &node.bbox);
++        let style = LineStyle { color: shadow.color & 0x00FF_FFFF, shadow: None, ..line.style.clone() };
++        self.draw_line(line.x1, line.y1, line.x2, line.y2, &style);
++        self.close_shape_transform(&node.node_type);
++        self.output.push_str("</g>\n");
++    }
++
+     /// 도형 변환(회전/대칭)이 있으면 `<g transform="...">` 래퍼를 연다.
+     fn open_shape_transform(&mut self, transform: &ShapeTransform, bbox: &BoundingBox) {
+         if !transform.has_transform() {
+@@ -1398,6 +1414,13 @@ impl SvgRenderer {
+             };
+             parts.push(format!("rotate({},{},{})", effective_rotation, cx, cy));
+         }
++        if transform.has_skew() {
++            // [Jueony] 기울이기: 개체 가운데를 축으로 민다.
++            parts.push(format!(
++                "translate({cx},{cy}) matrix(1 {} {} 1 0 0) translate({},{})",
++                transform.skew_y.to_radians().tan(), transform.skew_x.to_radians().tan(), -cx, -cy,
++            ));
++        }
+         self.output
+             .push_str(&format!("<g transform=\"{}\">\n", parts.join(" ")));
+     }
+@@ -2133,6 +2156,16 @@ impl SvgRenderer {
+         if img.crop.is_some_and(|(l, t, r, b)| r <= l || b <= t) {
+             return;
+         }
++        // [Jueony] 그림 효과는 편집 화면과 같은 구운 그림으로 그린다.
++        if img.effects.is_some() {
++            if let Some((png, at)) = super::picture_effects::picture_ink(img, bbox) {
++                self.output.push_str(&format!(
++                    "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" href=\"data:image/png;base64,{}\"/>\n",
++                    at.x, at.y, at.width, at.height, base64::engine::general_purpose::STANDARD.encode(&png),
++                ));
++                return;
++            }
++        }
+         // [Task #741] 빈 binary 데이터 (외부 file path 그림 등) 도 placeholder 처리.
+         // 한컴 한글 2024 viewer 정합 — 외부 file 못 찾는 경우 점선 사각형 + 깨진 image 아이콘.
+         let data = match img.data {
+diff --git a/src/renderer/textbox_link.rs b/src/renderer/textbox_link.rs
 new file mode 100644
-index 0000000..cf13655
+index 0000000..255743a
 --- /dev/null
-+++ b/src/serializer/form_items.rs
-@@ -0,0 +1,72 @@
-+//! [Jueony] The items of a 콤보 상자 or 목록 상자 in HWP, and the names HWPX gives the numbers
-+//! HWP stores for a form object's choices.
-+//!
-+//! HWPX lists the items as `hp:listItem`; HWP's property string has no place for them (Hangul
-+//! fills them from a document script). They are kept in a CTRL_DATA parameter set of the same
-+//! shape Hangul uses for an object's name, under an item number of Jueony's own, so a document
-+//! saved as HWP opens again with its lists.
-+use crate::model::control::FormObject;
++++ b/src/renderer/textbox_link.rs
+@@ -0,0 +1,126 @@
++//! [Jueony] 연결된 글상자: 글은 첫 글상자가 모두 갖고, 한 글상자에 다 들어가지 않는 줄은 다음
++//! 글상자에 이어 그린다 (`TextBox::link`).
 +
-+const SET: u16 = 0x021b;
-+const ITEMS: u16 = 0x4f4a;
-+const TEXT: u16 = 1;
++use std::collections::HashMap;
 +
-+pub(crate) fn write(form: &FormObject) -> Option<Vec<u8>> {
-+    let mut lines = Vec::new();
-+    for index in 0.. {
-+        let Some(value) = form.properties.get(&format!("listItem{index}")) else { break };
-+        let display = form.properties.get(&format!("listItemDisplay{index}")).map_or("", |text| text.as_str());
-+        lines.push(format!("{}\t{}", plain(value), plain(display)));
-+    }
-+    if lines.iter().all(|line| line == "\t") {
-+        return None;
-+    }
-+    let text: Vec<u16> = lines.join("\n").encode_utf16().collect();
-+    let length = u16::try_from(text.len()).ok()?;
-+    let mut data = Vec::with_capacity(12 + text.len() * 2);
-+    data.extend_from_slice(&SET.to_le_bytes());
-+    data.extend_from_slice(&1u32.to_le_bytes());
-+    data.extend_from_slice(&ITEMS.to_le_bytes());
-+    data.extend_from_slice(&TEXT.to_le_bytes());
-+    data.extend_from_slice(&length.to_le_bytes());
-+    text.iter().for_each(|unit| data.extend_from_slice(&unit.to_le_bytes()));
-+    Some(data)
-+}
++use super::composer::{reflow_line_segs, ParagraphBox};
++use super::style_resolver::ResolvedStyleSet;
++use super::{hwpunit_to_px, px_to_hwpunit};
++use crate::model::control::Control;
++use crate::model::paragraph::Paragraph;
++use crate::model::shape::{DrawingObjAttr, TextBox};
 +
-+pub(crate) fn read(data: &[u8]) -> Option<Vec<(String, String)>> {
-+    let word = |at: usize| Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]));
-+    if word(0)? != SET || word(6)? != ITEMS || word(8)? != TEXT {
-+        return None;
-+    }
-+    let bytes = data.get(12..12 + usize::from(word(10)?) * 2)?;
-+    let text = String::from_utf16_lossy(&bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>());
-+    Some(text.split('\n').map(|line| {
-+        let (value, display) = line.split_once('\t').unwrap_or((line, ""));
-+        (value.to_string(), display.to_string())
-+    }).collect())
-+}
-+
-+fn plain(text: &str) -> String {
-+    text.replace(['\t', '\n', '\r'], " ")
-+}
-+
-+fn names(key: &str) -> &'static [&'static str] {
-+    match key {
-+        "BackStyle" => &["TRANSPARENT", "OPAQUE"],
-+        "ScrollBars" => &["NONE", "VERTICAL", "HORIZONTAL", "BOTH"],
-+        "TabKeyBehavior" => &["NEXT_OBJECT", "INSERT_TAB"],
-+        "AlignText" => &["LEFT", "CENTER", "RIGHT"],
-+        "Type" => &["VERTICAL", "HORIZONTAL"],
-+        _ => &[],
++/// 문단들의 줄을 폭 `width`(HWPUNIT)로 다시 나누고 줄 위치를 위에서부터 잇는다.
++fn reflow_paragraphs(paragraphs: &mut [Paragraph], width: i32, styles: &ResolvedStyleSet, dpi: f64) {
++    let width_px = hwpunit_to_px(width.max(1), dpi);
++    let mut top = 0_i32;
++    let mut after = 0_i32;
++    for (index, para) in paragraphs.iter_mut().enumerate() {
++        let style = styles.para_styles.get(para.para_shape_id as usize);
++        reflow_line_segs(para, ParagraphBox::body_for_style(width_px, style, dpi), styles, dpi);
++        if index > 0 {
++            top += after + style.map_or(0, |style| px_to_hwpunit(style.spacing_before, dpi));
++        }
++        for seg in &mut para.line_segs {
++            seg.vertical_pos = top;
++            top += seg.line_height.max(seg.text_height) + seg.line_spacing;
++        }
++        after = style.map_or(0, |style| px_to_hwpunit(style.spacing_after, dpi));
 +    }
 +}
 +
-+/// The number HWP stores for an HWPX name.
-+pub(crate) fn code(key: &str, value: &str) -> Option<i32> {
-+    names(key).iter().position(|name| *name == value).and_then(|at| i32::try_from(at).ok())
++/// 글상자 안 글줄을 폭 `width`(HWPUNIT)로 다시 나눈다.
++pub(crate) fn reflow_box_paragraphs(text_box: &mut TextBox, width: i32, styles: &ResolvedStyleSet, dpi: f64) {
++    reflow_paragraphs(&mut text_box.paragraphs, width, styles, dpi);
 +}
 +
-+/// The name HWPX uses for a number read from HWP.
-+pub(crate) fn name(key: &str, value: &str) -> Option<&'static str> {
-+    names(key).get(value.parse::<usize>().ok()?).copied()
++/// 글상자 안쪽 (줄이 흐르는 폭, 줄이 쌓이는 높이). HWPUNIT.
++fn inner_size(drawing: &DrawingObjAttr, text_box: &TextBox) -> (i32, i32) {
++    let wide = drawing.shape_attr.current_width as i32 - i32::from(text_box.margin_left) - i32::from(text_box.margin_right);
++    let tall = drawing.shape_attr.current_height as i32 - i32::from(text_box.margin_top) - i32::from(text_box.margin_bottom);
++    if text_box.list_attr & 0x07 == 0 { (wide, tall) } else { (tall, wide) }
 +}
-diff --git a/src/serializer/hwpx/form.rs b/src/serializer/hwpx/form.rs
-index 5cfd561..eff0fa6 100644
---- a/src/serializer/hwpx/form.rs
-+++ b/src/serializer/hwpx/form.rs
-@@ -48,6 +48,8 @@ fn form_tag(form_type: FormType) -> &'static str {
-         FormType::RadioButton => "hp:radioBtn",
-         FormType::ComboBox => "hp:comboBox",
-         FormType::Edit => "hp:edit",
-+        FormType::ListBox => "hp:listBox",
-+        FormType::ScrollBar => "hp:scrollBar",
-     }
- }
++
++/// 구역 안에서 이어진 글상자마다 그릴 문단들, 열쇠는 (문단, 컨트롤). 첫 글상자에 글이 다 들어가면
++/// 그 묶음은 담지 않는다.
++pub(crate) fn linked_parts(
++    paragraphs: &[Paragraph], styles: &ResolvedStyleSet, dpi: f64,
++) -> HashMap<(usize, usize), Vec<Paragraph>> {
++    struct Linked<'a> {
++        at: (usize, usize),
++        drawing: &'a DrawingObjAttr,
++        text_box: &'a TextBox,
++        own: u32,
++        next: u32,
++    }
++    let mut boxes: Vec<Linked<'_>> = Vec::new();
++    for (pi, para) in paragraphs.iter().enumerate() {
++        for (ci, control) in para.controls.iter().enumerate() {
++            let Control::Shape(shape) = control else { continue };
++            let Some(drawing) = shape.drawing() else { continue };
++            let Some(text_box) = &drawing.text_box else { continue };
++            let (own, next) = text_box.link();
++            if own != 0 || next != 0 {
++                boxes.push(Linked { at: (pi, ci), drawing, text_box, own, next });
++            }
++        }
++    }
++    let mut parts = HashMap::new();
++    for head in boxes.iter().filter(|item| item.next != 0 && !boxes.iter().any(|other| other.next == item.own && item.own != 0)) {
++        let mut chain = vec![head];
++        while let Some(next) = chain.last().and_then(|last| {
++            boxes.iter().find(|item| last.next != 0 && item.own == last.next)
++        }) {
++            if chain.iter().any(|item| item.at == next.at) {
++                break;
++            }
++            chain.push(next);
++        }
++        if chain.len() < 2 {
++            continue;
++        }
++        let mut rest: Vec<Paragraph> = head.text_box.paragraphs.clone();
++        let last = chain.len() - 1;
++        for (index, item) in chain.iter().enumerate() {
++            let (width, height) = inner_size(item.drawing, item.text_box);
++            if index > 0 || rest.iter().any(|para| para.line_segs.is_empty()) {
++                reflow_paragraphs(&mut rest, width, styles, dpi);
++            }
++            let next_part = if index == last { Vec::new() } else { cut_at(&mut rest, height) };
++            if index == 0 && next_part.is_empty() {
++                break;
++            }
++            parts.insert(item.at, std::mem::replace(&mut rest, next_part));
++        }
++    }
++    parts
++}
++
++/// 높이 `height` 안에 드는 줄만 남기고 나머지를 떼어 낸다. 첫 줄은 언제나 남는다.
++fn cut_at(paragraphs: &mut Vec<Paragraph>, height: i32) -> Vec<Paragraph> {
++    for index in 0..paragraphs.len() {
++        let over = paragraphs[index].line_segs.iter()
++            .position(|seg| seg.vertical_pos + seg.line_height.max(seg.text_height) > height);
++        let Some(line) = over else { continue };
++        if index == 0 && line == 0 {
++            if paragraphs[0].line_segs.len() < 2 {
++                return paragraphs.split_off(1.min(paragraphs.len()));
++            }
++        }
++        let line = if index == 0 { line.max(1) } else { line };
++        if line == 0 {
++            return paragraphs.split_off(index);
++        }
++        let start = paragraphs[index].line_segs[line].text_start;
++        let chars = paragraphs[index].char_offsets.iter().position(|offset| *offset >= start)
++            .unwrap_or(paragraphs[index].char_offsets.len());
++        let mut rest = paragraphs.split_off(index);
++        let tail = rest[0].split_at(chars);
++        let mut kept = rest.remove(0);
++        kept.line_segs.truncate(line);
++        paragraphs.push(kept);
++        rest.insert(0, tail);
++        return rest;
++    }
++    Vec::new()
++}
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+index 4315a82..c5a705b 100644
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -1322,8 +1322,10 @@ fn serialize_picture_data(pic: &Picture) -> Vec<u8> {
+     w.write_i16(pic.padding.bottom).unwrap();
  
-@@ -62,7 +64,8 @@ fn color_to_hex(color: u32) -> String {
- fn prop<'a>(form: &'a FormObject, key: &str, default: &'a str) -> &'a str {
-     form.properties
-         .get(key)
--        .map(|s| s.as_str())
-+        // [Jueony] A value read from HWP is a number where HWPX writes a name.
-+        .map(|s| crate::serializer::form_items::name(key, s).unwrap_or(s.as_str()))
-         .unwrap_or(default)
- }
+     // 이미지 속성
+-    w.write_i8(pic.image_attr.brightness).unwrap();
+-    w.write_i8(pic.image_attr.contrast).unwrap();
++    // [Jueony] SC_PICTURE 의 두 칸은 (대비, 밝기) 순서다(`Picture::display_tone`).
++    let (bright, contrast) = pic.display_tone();
++    w.write_i8(contrast).unwrap();
++    w.write_i8(bright).unwrap();
+     let effect_val: u8 = match pic.image_attr.effect {
+         ImageEffect::RealPic => 0,
+         ImageEffect::GrayScale => 1,
+@@ -1341,7 +1343,7 @@ fn serialize_picture_data(pic: &Picture) -> Vec<u8> {
+         // border_opacity(1) + instance_id(4) + image_effect(4) = 9바이트
+         w.write_u8(pic.border_opacity).unwrap();
+         w.write_u32(pic.instance_id).unwrap();
+-        w.write_u32(0).unwrap(); // image_effect_extra
++        w.write_bytes(&crate::serializer::picture_effects::encode(&pic.effects)).unwrap(); // image_effect_extra
+                                  // 원본 이미지 크기(HWPUNIT) + 플래그(1): 한컴 호환 추가 9바이트
+                                  // [#1929] IR img_dim(HWPX hp:imgDim 대응)이 있으면 우선 기록 —
+                                  // 종전 crop 폴백만으로는 HWPX→HWP5 왕복에서 imgDim 소실.
+@@ -1361,8 +1363,11 @@ fn serialize_picture_data(pic: &Picture) -> Vec<u8> {
  
-@@ -90,6 +93,7 @@ pub fn write_form<W: Write>(w: &mut Writer<W>, form: &FormObject) -> Result<(),
-         _ => "UNCHECKED",
+ fn picture_raw_extra_with_transparency(pic: &Picture) -> Vec<u8> {
+     let transparency = pic.image_attr.transparency_alpha_byte();
+-    let mut extra = pic.raw_picture_extra.clone();
+-    if extra.len() >= 18 {
++    let mut extra = crate::serializer::picture_effects::changed_extra(pic)
++        .unwrap_or_else(|| pic.raw_picture_extra.clone());
++    // [Jueony] 효과 블록 뒤의 크기 8바이트와 투명도.
++    let whole = crate::serializer::picture_effects::size_offset(&extra) + 9;
++    if extra.len() >= 18 && extra.len() >= whole {
+         if let Some(last) = extra.last_mut() {
+             *last = transparency;
+         }
+diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
+index b6c7b43..90bfb0f 100644
+--- a/src/serializer/hwpx/mod.rs
++++ b/src/serializer/hwpx/mod.rs
+@@ -20,6 +20,7 @@ pub mod header;
+ pub mod master_page;
+ pub mod package_check;
+ pub mod picture;
++mod picture_effects;
+ pub mod roundtrip;
+ pub mod section;
+ pub mod shape;
+diff --git a/src/serializer/hwpx/picture.rs b/src/serializer/hwpx/picture.rs
+index 564e62e..3acbfc4 100644
+--- a/src/serializer/hwpx/picture.rs
++++ b/src/serializer/hwpx/picture.rs
+@@ -109,6 +109,10 @@ pub fn write_picture<W: Write>(
+     // [#1501] 그룹 자식 pic 의 transMatrix(render_tx/sx) 보존 — 종전 identity 고정 출력은
+     // 그룹 내 자식을 원점·고유크기로 붕괴시켰다. shape.rs 의 raw_rendering 디코더 공유.
+     super::shape::write_rendering_info(w, &pic.shape_attr)?;
++    // [Jueony] 그림 테두리: 한컴은 imgRect 앞에 lineShape 로 둔다.
++    if pic.border_attr.attr & 0x3F != 0 {
++        super::shape::write_line_shape(w, &pic.border_attr)?;
++    }
+     write_img_rect(w, pic)?;
+     write_img_clip(w, pic)?;
+     write_in_margin(w, pic)?;
+@@ -286,8 +290,8 @@ fn write_img<W: Write>(
+         }
      };
  
-+    let value = form.value.to_string();
-     // 공통 속성 (모든 폼 타입). 순서는 한컴 산출물을 따른다.
-     let mut attrs: Vec<(&str, &str)> = Vec::new();
- 
-@@ -124,6 +128,21 @@ pub fn write_form<W: Write>(w: &mut Writer<W>, form: &FormObject) -> Result<(),
-             attrs.push(("readOnly", prop(form, "ReadOnly", "0")));
-             attrs.push(("alignText", prop(form, "AlignText", "LEFT")));
-         }
-+        FormType::ListBox => {
-+            attrs.push(("itemHeight", prop(form, "ItemHeight", "0")));
-+            attrs.push(("topIdx", match prop(form, "TopIndex", "4294967295") { "-1" => "4294967295", at => at }));
-+            attrs.push(("selectedValue", &form.text));
-+        }
-+        FormType::ScrollBar => {
-+            attrs.push(("delay", prop(form, "Delay", "500")));
-+            attrs.push(("largeChange", prop(form, "LargeChange", "10")));
-+            attrs.push(("smallChange", prop(form, "SmallChange", "1")));
-+            attrs.push(("min", prop(form, "Min", "0")));
-+            attrs.push(("max", prop(form, "Max", "100")));
-+            attrs.push(("page", prop(form, "Page", "0")));
-+            attrs.push(("value", &value));
-+            attrs.push(("type", prop(form, "Type", "VERTICAL")));
-+        }
+-    let bright = p.image_attr.brightness.to_string();
+-    let contrast = p.image_attr.contrast.to_string();
++    let bright = p.display_tone().0.to_string();
++    let contrast = p.display_tone().1.to_string();
+     let effect = image_effect_str(p.image_attr.effect);
+     let alpha = picture_alpha_str(p.image_attr.clamped_transparency());
+     empty_tag(
+@@ -312,6 +316,7 @@ fn write_effects<W: Write>(w: &mut Writer<W>, pic: &Picture) -> Result<(), Seria
+     if let Some(shadow) = &pic.effects.shadow {
+         write_shadow(w, shadow)?;
      }
++    crate::serializer::hwpx::picture_effects::write_more_effects(w, &pic.effects)?;
+     end_tag(w, "hp:effects")?;
+     Ok(())
+ }
+@@ -344,7 +349,7 @@ fn write_shadow<W: Write>(w: &mut Writer<W>, shadow: &PictureShadow) -> Result<(
+     Ok(())
+ }
  
-     // 공통 속성 (AbstractFormObjectType)
-@@ -143,7 +162,8 @@ pub fn write_form<W: Write>(w: &mut Writer<W>, form: &FormObject) -> Result<(),
-     start_tag_attrs(w, tag, &attrs)?;
+-fn write_effect_point<W: Write>(
++pub(super) fn write_effect_point<W: Write>(
+     w: &mut Writer<W>,
+     name: &str,
+     point: &EffectPoint,
+@@ -355,7 +360,7 @@ fn write_effect_point<W: Write>(
+     empty_tag(w, name, &attrs)
+ }
  
-     // 자식: formCharPr → (listItem*/text) → sz → pos → outMargin (한컴 순서)
--    empty_tag(
-+    // [Jueony] Hangul's 스크롤 막대 has no text, so no formCharPr.
-+    if form.form_type != FormType::ScrollBar { empty_tag(
+-fn write_effect_color<W: Write>(
++pub(super) fn write_effect_color<W: Write>(
+     w: &mut Writer<W>,
+     color: &EffectColor,
+ ) -> Result<(), SerializeError> {
+@@ -383,7 +388,7 @@ fn write_effect_rgb<W: Write>(w: &mut Writer<W>, rgb: &EffectRgb) -> Result<(),
+     empty_tag(w, "hp:rgb", &attrs)
+ }
+ 
+-fn push_opt_attr<'a>(
++pub(super) fn push_opt_attr<'a>(
+     attrs: &mut Vec<(&'static str, &'a str)>,
+     key: &'static str,
+     value: Option<&'a str>,
+@@ -894,6 +899,7 @@ mod tests {
+                     }),
+                 }),
+             }),
++            ..Default::default()
+         };
+ 
+         let xml = serialize(&pic, &mut ctx);
+diff --git a/src/serializer/hwpx/picture_effects.rs b/src/serializer/hwpx/picture_effects.rs
+new file mode 100644
+index 0000000..c2f09e0
+--- /dev/null
++++ b/src/serializer/hwpx/picture_effects.rs
+@@ -0,0 +1,50 @@
++//! [Jueony] HWPX `hp:effects` 의 네온·옅은 테두리·반사 쓰기 (그림자는 `picture.rs`).
++
++use std::io::Write;
++
++use quick_xml::Writer;
++
++use super::picture::{push_opt_attr, write_effect_color, write_effect_point};
++use super::utils::{empty_tag, end_tag, start_tag_attrs};
++use super::SerializeError;
++use crate::model::image::PictureEffects;
++
++pub(super) fn write_more_effects<W: Write>(w: &mut Writer<W>, effects: &PictureEffects) -> Result<(), SerializeError> {
++    if let Some(glow) = &effects.glow {
++        let mut attrs = Vec::new();
++        push_opt_attr(&mut attrs, "alpha", glow.alpha.as_deref());
++        push_opt_attr(&mut attrs, "radius", glow.radius.as_deref());
++        start_tag_attrs(w, "hp:glow", &attrs)?;
++        if let Some(color) = &glow.color {
++            write_effect_color(w, color)?;
++        }
++        end_tag(w, "hp:glow")?;
++    }
++    if let Some(radius) = &effects.soft_edge {
++        empty_tag(w, "hp:softEdge", &[("radius", radius)])?;
++    }
++    if let Some(reflection) = &effects.reflection {
++        let mut attrs = Vec::new();
++        push_opt_attr(&mut attrs, "alignStyle", reflection.align_style.as_deref());
++        push_opt_attr(&mut attrs, "radius", reflection.radius.as_deref());
++        push_opt_attr(&mut attrs, "direction", reflection.direction.as_deref());
++        push_opt_attr(&mut attrs, "distance", reflection.distance.as_deref());
++        push_opt_attr(&mut attrs, "rotationStyle", reflection.rotation_style.as_deref());
++        push_opt_attr(&mut attrs, "fadeDirection", reflection.fade_direction.as_deref());
++        start_tag_attrs(w, "hp:reflection", &attrs)?;
++        if let Some(skew) = &reflection.skew {
++            write_effect_point(w, "hp:skew", skew)?;
++        }
++        if let Some(scale) = &reflection.scale {
++            write_effect_point(w, "hp:scale", scale)?;
++        }
++        for (name, (start, end)) in [("hp:alpha", &reflection.alpha), ("hp:pos", &reflection.pos)] {
++            let mut attrs = Vec::new();
++            push_opt_attr(&mut attrs, "start", start.as_deref());
++            push_opt_attr(&mut attrs, "end", end.as_deref());
++            empty_tag(w, name, &attrs)?;
++        }
++        end_tag(w, "hp:reflection")?;
++    }
++    Ok(())
++}
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+index 216b9cb..184d211 100644
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -581,6 +581,14 @@ pub fn write_draw_text<W: Write>(
+     ctx: &mut SerializeContext,
+ ) -> Result<(), SerializeError> {
+     let lw = tb.max_width.to_string();
++    // [Jueony] 글상자 연결과 한 줄로 입력.
++    let (own_link, next_link) = tb.link();
++    let (own_link, next_link) = (own_link.to_string(), next_link.to_string());
++    let line_wrap = match (tb.list_attr >> 3) & 0b11 {
++        1 => "SQUEEZE",
++        2 => "KEEP",
++        _ => "BREAK",
++    };
+     start_tag_attrs(
          w,
-         "hp:formCharPr",
+         "hp:drawText",
+@@ -609,10 +617,10 @@ pub fn write_draw_text<W: Write>(
          &[
-@@ -152,10 +172,10 @@ pub fn write_form<W: Write>(w: &mut Writer<W>, form: &FormObject) -> Result<(),
-             ("autoSz", prop(form, "AutoSize", "0")),
-             ("wordWrap", prop(form, "WordWrap", "0")),
-         ],
--    )?;
-+    )?; }
- 
-     match form.form_type {
--        FormType::ComboBox => {
-+        FormType::ComboBox | FormType::ListBox => {
-             for (i, item) in combo_items(form).into_iter().enumerate() {
-                 let display_key = format!("listItemDisplay{}", i);
-                 let display = prop(form, &display_key, "");
-diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index cde50bb..3de0bc2 100644
---- a/src/serializer/hwpx/section.rs
-+++ b/src/serializer/hwpx/section.rs
-@@ -2839,18 +2839,22 @@ fn generated_field_parameters(field: &Field) -> Option<String> {
-         let shape = tokens.get(1).copied().unwrap_or("65535");
-         let number = tokens.get(2).copied().unwrap_or("1");
-         let author = tokens.get(5).copied().unwrap_or("");
-+        // [Jueony] Hangul also writes when the memo was made, which the command holds.
-+        let created = crate::document_core::queries::field_query::memo_ops::memo_created_text(&field.command);
-+        let count = if created.is_some() { 7 } else { 6 };
-+        let created = created.map(|time| format!(r#"<hp:stringParam name="CreateDateTime">{time}</hp:stringParam>"#)).unwrap_or_default();
-         return Some(format!(
-             concat!(
--                r#"<hp:parameters cnt="6" name="">"#,
-+                r#"<hp:parameters cnt="{}" name="">"#,
-                 r#"<hp:integerParam name="Prop">0</hp:integerParam>"#,
-                 r#"<hp:stringParam name="Command">{}</hp:stringParam>"#,
-                 r#"<hp:stringParam name="ID">memo{}</hp:stringParam>"#,
-                 r#"<hp:integerParam name="Number">{}</hp:integerParam>"#,
-                 r#"<hp:stringParam name="Author">{}</hp:stringParam>"#,
--                r#"<hp:stringParam name="MemoShapeIDRef">{}</hp:stringParam></hp:parameters>"#,
-+                r#"<hp:stringParam name="MemoShapeIDRef">{}</hp:stringParam>{}</hp:parameters>"#,
-             ),
--            xml_escape(&field.command), xml_escape(number), xml_escape(number),
--            xml_escape(author), xml_escape(shape),
-+            count, xml_escape(&field.command), xml_escape(number), xml_escape(number),
-+            xml_escape(author), xml_escape(shape), created,
-         ));
-     }
-     Some(format!(
-diff --git a/src/serializer/memo_shapes.rs b/src/serializer/memo_shapes.rs
-new file mode 100644
-index 0000000..6151fe1
---- /dev/null
-+++ b/src/serializer/memo_shapes.rs
-@@ -0,0 +1,19 @@
-+//! [Jueony] The paragraphs text boxes hold, for the memos in them: HWP keeps a memo's text in
-+//! the section's memo list wherever its field is.
-+use crate::model::{paragraph::Paragraph, shape::ShapeObject};
-+
-+pub(crate) fn visit<'a>(shape: &'a ShapeObject, each: &mut dyn FnMut(&'a [Paragraph])) {
-+    if let ShapeObject::Group(group) = shape {
-+        group.children.iter().for_each(|child| visit(child, each));
-+    } else if let Some(text_box) = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()) {
-+        each(&text_box.paragraphs);
-+    }
-+}
-+
-+pub(crate) fn visit_mut(shape: &mut ShapeObject, each: &mut dyn FnMut(&mut [Paragraph])) {
-+    if let ShapeObject::Group(group) = shape {
-+        group.children.iter_mut().for_each(|child| visit_mut(child, each));
-+    } else if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
-+        each(&mut text_box.paragraphs);
-+    }
-+}
+             ("id", ""),
+             ("textDirection", text_direction),
+-            ("lineWrap", "BREAK"),
++            ("lineWrap", line_wrap),
+             ("vertAlign", vert_align),
+-            ("linkListIDRef", "0"),
+-            ("linkListNextIDRef", "0"),
++            ("linkListIDRef", &own_link),
++            ("linkListNextIDRef", &next_link),
+             ("textWidth", "0"),
+             ("textHeight", "0"),
+             ("hasTextRef", "0"),
 diff --git a/src/serializer/mod.rs b/src/serializer/mod.rs
-index 5ca2e1d..0a4e004 100644
+index 0a4e004..6607a89 100644
 --- a/src/serializer/mod.rs
 +++ b/src/serializer/mod.rs
-@@ -1,129 +1,131 @@
--//! HWP 문서 직렬화 모듈
--//!
--//! Document IR을 HWP 5.0 바이너리 파일로 변환하는 기능을 제공한다.
--//! `parser` 모듈의 역방향으로 동작한다.
--
--pub mod body_text;
--pub mod byte_writer;
--pub mod cfb_writer;
--pub(crate) mod char_shape;
--pub mod content_loss;
--pub mod control;
--pub mod doc_info;
--mod form_identity;
--mod paragraph_metadata_loss;
--mod native_computed_rows;
--pub mod header;
--pub mod hml;
--pub mod hwpx;
--pub mod mini_cfb;
--/// [#4100] 중첩 OLE CFB 의 스트림 교체 — 루트 CLSID 와 나머지 스트림을 보존한다.
--pub mod ole_container;
--pub mod record_writer;
--
--pub use cfb_writer::{
--    serialize_hwp, serialize_hwp_with_password, serialize_hwp_with_password_and_report,
--    serialize_hwp_with_report,
--};
--pub use content_loss::{
--    ContentLoss, ContentLossCode, ContentLossReason, ContentLossReport, ContentLossSubject,
--    SerializedDocument, SerializedFormat,
--};
--pub use hml::serialize_hml;
--pub use hwpx::{
--    serialize_hwpx, serialize_hwpx_with_password, serialize_hwpx_with_password_and_report,
--    serialize_hwpx_with_report,
--};
--
--/// 직렬화 에러 (HWP + HWPX 공용)
--#[derive(Debug)]
--pub enum SerializeError {
--    /// CFB 생성/쓰기 실패 (HWP)
--    CfbError(String),
--    /// 압축 실패 (HWP/HWPX 공용)
--    CompressError(String),
--    /// ZIP 생성/쓰기 실패 (HWPX)
--    ZipError(String),
--    /// XML 생성 실패 (HWPX)
--    XmlError(String),
--    /// 지원하지 않는 입력 (예: HWP 소스를 HWPX 직렬화기에 넘긴 경우)
--    UnsupportedInput(String),
--    /// 비밀번호 보호 패키지 생성 실패
--    CryptoError(String),
--}
--
--impl std::fmt::Display for SerializeError {
--    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
--        match self {
--            SerializeError::CfbError(e) => write!(f, "CFB 쓰기 실패: {}", e),
--            SerializeError::CompressError(e) => write!(f, "압축 실패: {}", e),
--            SerializeError::ZipError(e) => write!(f, "ZIP 쓰기 실패: {}", e),
--            SerializeError::XmlError(e) => write!(f, "XML 쓰기 실패: {}", e),
--            SerializeError::UnsupportedInput(e) => write!(f, "지원하지 않는 입력: {}", e),
--            SerializeError::CryptoError(e) => write!(f, "비밀번호 암호화 실패: {}", e),
--        }
--    }
--}
--
--impl std::error::Error for SerializeError {}
--
--use crate::model::document::Document;
--
--// ---------------------------------------------------------------------------
--// Trait 추상화: DocumentSerializer
--// ---------------------------------------------------------------------------
--
--/// 문서 직렬화 trait — Document IR을 바이트로 변환
--pub trait DocumentSerializer {
--    fn serialize(&self, doc: &Document) -> Result<Vec<u8>, SerializeError>;
--}
--
--/// HWP 5.0 바이너리 직렬화
--pub struct HwpSerializer;
--
--impl DocumentSerializer for HwpSerializer {
--    fn serialize(&self, doc: &Document) -> Result<Vec<u8>, SerializeError> {
--        serialize_hwp(doc)
--    }
--}
--
--/// HWPX(ZIP+XML) 직렬화
--pub struct HwpxSerializer;
--
--impl DocumentSerializer for HwpxSerializer {
--    fn serialize(&self, doc: &Document) -> Result<Vec<u8>, SerializeError> {
--        serialize_hwpx(doc)
--    }
--}
--
--/// 현재 지원 포맷(HWP)으로 직렬화
--pub fn serialize_document(doc: &Document) -> Result<Vec<u8>, SerializeError> {
--    HwpSerializer.serialize(doc)
--}
--
--/// 현재 지원 HWP 형식으로 직렬화하고, 성공한 산출물의 내용 손실을 값으로 돌려준다.
--pub fn serialize_document_with_report(
--    doc: &Document,
--) -> Result<SerializedDocument, SerializeError> {
--    serialize_hwp_with_report(doc)
--}
--
--#[cfg(test)]
--mod tests {
--    use super::*;
--
--    struct MockSerializer;
--    impl DocumentSerializer for MockSerializer {
--        fn serialize(&self, _doc: &Document) -> Result<Vec<u8>, SerializeError> {
--            Ok(vec![0xDE, 0xAD])
--        }
--    }
--
--    #[test]
--    fn test_mock_serializer() {
--        let doc = Document::default();
--        assert_eq!(MockSerializer.serialize(&doc).unwrap(), vec![0xDE, 0xAD]);
--    }
--}
--
--mod numbering_extension_loss;
-+//! HWP 문서 직렬화 모듈
+@@ -21,6 +21,7 @@ pub mod hwpx;
+ pub mod mini_cfb;
+ /// [#4100] 중첩 OLE CFB 의 스트림 교체 — 루트 CLSID 와 나머지 스트림을 보존한다.
+ pub mod ole_container;
++pub mod picture_effects;
+ pub mod record_writer;
+ 
+ pub use cfb_writer::{
+diff --git a/src/serializer/picture_effects.rs b/src/serializer/picture_effects.rs
+new file mode 100644
+index 0000000..2d18924
+--- /dev/null
++++ b/src/serializer/picture_effects.rs
+@@ -0,0 +1,235 @@
++//! [Jueony] 그림 효과(그림자·네온·옅은 테두리·반사)의 HWP 저장 형식.
 +//!
-+//! Document IR을 HWP 5.0 바이너리 파일로 변환하는 기능을 제공한다.
-+//! `parser` 모듈의 역방향으로 동작한다.
++//! `SHAPE_COMPONENT_PICTURE` 꼬리는 테두리 투명도(1), 인스턴스 ID(4), 그림 효과, 원본 폭·높이(8),
++//! 투명도(1) 순서다. 그림 효과는 u32 비트(0 그림자, 1 네온, 2 옅은 테두리, 3 반사)와, 켜진 효과마다
++//! i32·f32 값들이다(한글 문서 파일 구조 5.0 표 108~115). 값은 HWPX `hp:effects` 속성과 같은
++//! 수로 나른다.
 +
-+pub mod body_text;
-+pub mod byte_writer;
-+pub mod cfb_writer;
-+pub(crate) mod char_shape;
-+pub mod content_loss;
-+pub mod control;
-+pub mod doc_info;
-+mod form_identity;
-+pub(crate) mod form_items;
-+pub(crate) mod memo_shapes;
-+mod paragraph_metadata_loss;
-+mod native_computed_rows;
-+pub mod header;
-+pub mod hml;
-+pub mod hwpx;
-+pub mod mini_cfb;
-+/// [#4100] 중첩 OLE CFB 의 스트림 교체 — 루트 CLSID 와 나머지 스트림을 보존한다.
-+pub mod ole_container;
-+pub mod record_writer;
-+
-+pub use cfb_writer::{
-+    serialize_hwp, serialize_hwp_with_password, serialize_hwp_with_password_and_report,
-+    serialize_hwp_with_report,
-+};
-+pub use content_loss::{
-+    ContentLoss, ContentLossCode, ContentLossReason, ContentLossReport, ContentLossSubject,
-+    SerializedDocument, SerializedFormat,
-+};
-+pub use hml::serialize_hml;
-+pub use hwpx::{
-+    serialize_hwpx, serialize_hwpx_with_password, serialize_hwpx_with_password_and_report,
-+    serialize_hwpx_with_report,
++use crate::model::image::{
++    EffectColor, EffectPoint, EffectRgb, Picture, PictureEffects, PictureGlow, PictureReflection,
++    PictureShadow,
 +};
 +
-+/// 직렬화 에러 (HWP + HWPX 공용)
-+#[derive(Debug)]
-+pub enum SerializeError {
-+    /// CFB 생성/쓰기 실패 (HWP)
-+    CfbError(String),
-+    /// 압축 실패 (HWP/HWPX 공용)
-+    CompressError(String),
-+    /// ZIP 생성/쓰기 실패 (HWPX)
-+    ZipError(String),
-+    /// XML 생성 실패 (HWPX)
-+    XmlError(String),
-+    /// 지원하지 않는 입력 (예: HWP 소스를 HWPX 직렬화기에 넘긴 경우)
-+    UnsupportedInput(String),
-+    /// 비밀번호 보호 패키지 생성 실패
-+    CryptoError(String),
++/// 투명도와 인스턴스 ID 뒤, 효과가 시작하는 자리.
++const EFFECTS_AT: usize = 5;
++
++const ALIGNS: [&str; 9] = [
++    "TOP_LEFT", "TOP", "TOP_RIGHT", "LEFT", "CENTER", "RIGHT", "BOTTOM_LEFT", "BOTTOM",
++    "BOTTOM_RIGHT",
++];
++const SHADOW_STYLES: [&str; 2] = ["OUTSIDE", "INSIDE"];
++
++struct Reader<'a> {
++    data: &'a [u8],
++    at: usize,
 +}
 +
-+impl std::fmt::Display for SerializeError {
-+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-+        match self {
-+            SerializeError::CfbError(e) => write!(f, "CFB 쓰기 실패: {}", e),
-+            SerializeError::CompressError(e) => write!(f, "압축 실패: {}", e),
-+            SerializeError::ZipError(e) => write!(f, "ZIP 쓰기 실패: {}", e),
-+            SerializeError::XmlError(e) => write!(f, "XML 쓰기 실패: {}", e),
-+            SerializeError::UnsupportedInput(e) => write!(f, "지원하지 않는 입력: {}", e),
-+            SerializeError::CryptoError(e) => write!(f, "비밀번호 암호화 실패: {}", e),
++impl Reader<'_> {
++    fn word(&mut self) -> Option<[u8; 4]> {
++        let bytes = self.data.get(self.at..self.at + 4)?.try_into().ok()?;
++        self.at += 4;
++        Some(bytes)
++    }
++    fn int(&mut self) -> Option<i32> {
++        self.word().map(i32::from_le_bytes)
++    }
++    fn number(&mut self) -> Option<String> {
++        let value = f32::from_le_bytes(self.word()?);
++        value.is_finite().then(|| format!("{value}"))
++    }
++    fn point(&mut self) -> Option<EffectPoint> {
++        Some(EffectPoint { x: Some(self.number()?), y: Some(self.number()?) })
++    }
++    fn color(&mut self) -> Option<EffectColor> {
++        if self.int()? != 0 {
++            return None;
 +        }
-+    }
-+}
-+
-+impl std::error::Error for SerializeError {}
-+
-+use crate::model::document::Document;
-+
-+// ---------------------------------------------------------------------------
-+// Trait 추상화: DocumentSerializer
-+// ---------------------------------------------------------------------------
-+
-+/// 문서 직렬화 trait — Document IR을 바이트로 변환
-+pub trait DocumentSerializer {
-+    fn serialize(&self, doc: &Document) -> Result<Vec<u8>, SerializeError>;
-+}
-+
-+/// HWP 5.0 바이너리 직렬화
-+pub struct HwpSerializer;
-+
-+impl DocumentSerializer for HwpSerializer {
-+    fn serialize(&self, doc: &Document) -> Result<Vec<u8>, SerializeError> {
-+        serialize_hwp(doc)
-+    }
-+}
-+
-+/// HWPX(ZIP+XML) 직렬화
-+pub struct HwpxSerializer;
-+
-+impl DocumentSerializer for HwpxSerializer {
-+    fn serialize(&self, doc: &Document) -> Result<Vec<u8>, SerializeError> {
-+        serialize_hwpx(doc)
-+    }
-+}
-+
-+/// 현재 지원 포맷(HWP)으로 직렬화
-+pub fn serialize_document(doc: &Document) -> Result<Vec<u8>, SerializeError> {
-+    HwpSerializer.serialize(doc)
-+}
-+
-+/// 현재 지원 HWP 형식으로 직렬화하고, 성공한 산출물의 내용 손실을 값으로 돌려준다.
-+pub fn serialize_document_with_report(
-+    doc: &Document,
-+) -> Result<SerializedDocument, SerializeError> {
-+    serialize_hwp_with_report(doc)
-+}
-+
-+#[cfg(test)]
-+mod tests {
-+    use super::*;
-+
-+    struct MockSerializer;
-+    impl DocumentSerializer for MockSerializer {
-+        fn serialize(&self, _doc: &Document) -> Result<Vec<u8>, SerializeError> {
-+            Ok(vec![0xDE, 0xAD])
++        let [r, g, b, _] = self.word()?;
++        // 색 변형(밝게·어둡게 등)은 종류와 값의 짝이다.
++        if self.int()? != 0 {
++            return None;
 +        }
-+    }
-+
-+    #[test]
-+    fn test_mock_serializer() {
-+        let doc = Document::default();
-+        assert_eq!(MockSerializer.serialize(&doc).unwrap(), vec![0xDE, 0xAD]);
++        Some(rgb_color([r, g, b]))
 +    }
 +}
 +
-+mod numbering_extension_loss;
++/// 효과에 쓰는 RGB 색.
++pub fn rgb_color([r, g, b]: [u8; 3]) -> EffectColor {
++    let none = || Some("-1".to_string());
++    EffectColor {
++        color_type: Some("RGB".to_string()),
++        scheme_idx: none(),
++        system_idx: none(),
++        preset_idx: none(),
++        rgb: Some(EffectRgb { r: Some(r.to_string()), g: Some(g.to_string()), b: Some(b.to_string()) }),
++    }
++}
++
++/// 효과 색의 RGB (없으면 검정).
++pub fn color_rgb(color: Option<&EffectColor>) -> [u8; 3] {
++    let Some(rgb) = color.and_then(|color| color.rgb.as_ref()) else { return [0; 3] };
++    [&rgb.r, &rgb.g, &rgb.b].map(|part| part.as_deref().and_then(|text| text.trim().parse().ok()).unwrap_or(0))
++}
++
++/// 효과 수치 (없거나 읽지 못하면 `default`).
++pub fn number(value: Option<&String>, default: f32) -> f32 {
++    value.and_then(|text| text.trim().parse::<f32>().ok()).filter(|value| value.is_finite()).unwrap_or(default)
++}
++
++fn named(names: &[&str], index: i32) -> Option<String> {
++    usize::try_from(index).ok().and_then(|index| names.get(index)).map(|name| (*name).to_string())
++}
++
++fn index_of(names: &[&str], name: Option<&String>) -> i32 {
++    name.and_then(|name| names.iter().position(|known| known == name)).unwrap_or(0) as i32
++}
++
++/// SC_PICTURE 꼬리의 효과와 효과가 차지한 바이트 수. 모르는 색 종류 등은 `None` — 원본 바이트를 그대로 둔다.
++pub(crate) fn decode(extra: &[u8]) -> Option<(PictureEffects, usize)> {
++    let mut reader = Reader { data: extra, at: EFFECTS_AT };
++    let kinds = reader.int()? as u32;
++    if kinds & !0xF != 0 {
++        return None;
++    }
++    let mut effects = PictureEffects::default();
++    if kinds & 1 != 0 {
++        effects.shadow = Some(PictureShadow {
++            style: named(&SHADOW_STYLES, reader.int()?),
++            alpha: Some(reader.number()?),
++            radius: Some(reader.number()?),
++            direction: Some(reader.number()?),
++            distance: Some(reader.number()?),
++            align_style: named(&ALIGNS, reader.int()?),
++            skew: Some(reader.point()?),
++            scale: Some(reader.point()?),
++            rotation_style: Some(reader.int()?.to_string()),
++            color: Some(reader.color()?),
++        });
++    }
++    if kinds & 2 != 0 {
++        effects.glow = Some(PictureGlow {
++            alpha: Some(reader.number()?),
++            radius: Some(reader.number()?),
++            color: Some(reader.color()?),
++        });
++    }
++    if kinds & 4 != 0 {
++        effects.soft_edge = Some(reader.number()?);
++    }
++    if kinds & 8 != 0 {
++        let align_style = named(&ALIGNS, reader.int()?);
++        let (radius, direction, distance) = (reader.number()?, reader.number()?, reader.number()?);
++        let (skew, scale) = (reader.point()?, reader.point()?);
++        let rotation_style = reader.int()?.to_string();
++        let (start_alpha, start_pos) = (reader.number()?, reader.number()?);
++        let (end_alpha, end_pos) = (reader.number()?, reader.number()?);
++        effects.reflection = Some(PictureReflection {
++            align_style,
++            radius: Some(radius),
++            direction: Some(direction),
++            distance: Some(distance),
++            rotation_style: Some(rotation_style),
++            fade_direction: Some(reader.number()?),
++            skew: Some(skew),
++            scale: Some(scale),
++            alpha: (Some(start_alpha), Some(end_alpha)),
++            pos: (Some(start_pos), Some(end_pos)),
++        });
++    }
++    Some((effects, reader.at - EFFECTS_AT))
++}
++
++/// 효과 블록의 바이트.
++pub(crate) fn encode(effects: &PictureEffects) -> Vec<u8> {
++    fn int(out: &mut Vec<u8>, value: i32) {
++        out.extend_from_slice(&value.to_le_bytes());
++    }
++    fn real(out: &mut Vec<u8>, value: Option<&String>, default: f32) {
++        out.extend_from_slice(&number(value, default).to_le_bytes());
++    }
++    fn point(out: &mut Vec<u8>, value: Option<&EffectPoint>, default: f32) {
++        real(out, value.and_then(|point| point.x.as_ref()), default);
++        real(out, value.and_then(|point| point.y.as_ref()), default);
++    }
++    fn color(out: &mut Vec<u8>, value: Option<&EffectColor>) {
++        let [r, g, b] = color_rgb(value);
++        int(out, 0);
++        out.extend_from_slice(&[r, g, b, 0]);
++        int(out, 0);
++    }
++    let kinds = u32::from(effects.shadow.is_some())
++        | u32::from(effects.glow.is_some()) << 1
++        | u32::from(effects.soft_edge.is_some()) << 2
++        | u32::from(effects.reflection.is_some()) << 3;
++    let mut out = kinds.to_le_bytes().to_vec();
++    let turn = |style: Option<&String>| style.and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(0);
++    if let Some(shadow) = &effects.shadow {
++        int(&mut out, index_of(&SHADOW_STYLES, shadow.style.as_ref()));
++        real(&mut out, shadow.alpha.as_ref(), 0.0);
++        real(&mut out, shadow.radius.as_ref(), 0.0);
++        real(&mut out, shadow.direction.as_ref(), 0.0);
++        real(&mut out, shadow.distance.as_ref(), 0.0);
++        int(&mut out, index_of(&ALIGNS, shadow.align_style.as_ref()));
++        point(&mut out, shadow.skew.as_ref(), 0.0);
++        point(&mut out, shadow.scale.as_ref(), 1.0);
++        int(&mut out, turn(shadow.rotation_style.as_ref()));
++        color(&mut out, shadow.color.as_ref());
++    }
++    if let Some(glow) = &effects.glow {
++        real(&mut out, glow.alpha.as_ref(), 0.0);
++        real(&mut out, glow.radius.as_ref(), 0.0);
++        color(&mut out, glow.color.as_ref());
++    }
++    if let Some(radius) = &effects.soft_edge {
++        real(&mut out, Some(radius), 0.0);
++    }
++    if let Some(reflection) = &effects.reflection {
++        int(&mut out, index_of(&ALIGNS, reflection.align_style.as_ref()));
++        real(&mut out, reflection.radius.as_ref(), 0.0);
++        real(&mut out, reflection.direction.as_ref(), 90.0);
++        real(&mut out, reflection.distance.as_ref(), 0.0);
++        point(&mut out, reflection.skew.as_ref(), 0.0);
++        point(&mut out, reflection.scale.as_ref(), 1.0);
++        int(&mut out, turn(reflection.rotation_style.as_ref()));
++        real(&mut out, reflection.alpha.0.as_ref(), 0.5);
++        real(&mut out, reflection.pos.0.as_ref(), 0.0);
++        real(&mut out, reflection.alpha.1.as_ref(), 1.0);
++        real(&mut out, reflection.pos.1.as_ref(), 0.5);
++        real(&mut out, reflection.fade_direction.as_ref(), 90.0);
++    }
++    out
++}
++
++/// 효과가 저장된 꼬리와 달라졌으면 새 효과를 담은 꼬리. 같거나 원본을 해석하지 못하면 `None`.
++pub(crate) fn changed_extra(pic: &Picture) -> Option<Vec<u8>> {
++    let extra = &pic.raw_picture_extra;
++    if extra.len() < EFFECTS_AT {
++        return None;
++    }
++    let wanted = encode(&pic.effects);
++    let (tail_at, same) = match decode(extra) {
++        Some((stored, length)) => (EFFECTS_AT + length, encode(&stored) == wanted),
++        // 효과 칸 없이 끝난 꼬리.
++        None if extra.len() < EFFECTS_AT + 4 => (extra.len(), wanted == [0; 4]),
++        None => return None,
++    };
++    if same {
++        return None;
++    }
++    let mut out = extra[..EFFECTS_AT].to_vec();
++    out.extend_from_slice(&wanted);
++    let tail = extra.get(tail_at..).unwrap_or(&[]);
++    if tail.len() >= 9 {
++        out.extend_from_slice(tail);
++    } else {
++        out.extend_from_slice(&pic.img_dim.0.to_le_bytes());
++        out.extend_from_slice(&pic.img_dim.1.to_le_bytes());
++        out.push(pic.image_attr.transparency_alpha_byte());
++    }
++    Some(out)
++}
++
++/// 꼬리에서 원본 폭이 시작하는 자리 (효과 블록의 다음).
++pub fn size_offset(extra: &[u8]) -> usize {
++    EFFECTS_AT + decode(extra).map_or(4, |(_, length)| length)
++}

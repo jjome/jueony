@@ -1,731 +1,87 @@
-diff --git a/src/document_core/commands/header_footer_ops.rs b/src/document_core/commands/header_footer_ops.rs
-index 79728e2..04786e7 100644
---- a/src/document_core/commands/header_footer_ops.rs
-+++ b/src/document_core/commands/header_footer_ops.rs
-@@ -1616,7 +1616,7 @@ pub(crate) fn lower_header_footer_field_markers(
- /// 마커와 공백은 둘 다 1바이트·1유닛이라 제자리에서 바꾼다. 지우고 다시 넣으면 바로 뒤에
- /// 이미 바꾼 파일 이름 필드의 시작 슬롯이 그 자리에 붙고, `insert_text_at` 은 필드 시작
- /// 앞을 가리지 않아 공백이 필드 안으로 들어간다.
--fn insert_auto_number_placeholder(para: &mut Paragraph, idx: usize) {
-+pub(super) fn insert_auto_number_placeholder(para: &mut Paragraph, idx: usize) {
-     const EXTRA: u32 = 7;
-     let Some((byte, _)) = para.text.char_indices().nth(idx) else {
-         return;
-diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index 809a892..4ef04c1 100644
---- a/src/document_core/commands/mod.rs
-+++ b/src/document_core/commands/mod.rs
-@@ -44,3 +44,5 @@ mod multi_column_break;
- pub(crate) mod section_raw_journal;
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index cc3906e..c188b9a 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2205,6 +2205,49 @@ impl DocumentCore {
+         self.restart_relaid_lines_on_pages(section_idx..section_idx + 1);
+     }
  
- mod style_references;
-+// [Jueony] 바탕쪽·머리말 편집 화면.
-+pub mod story_screens;
-diff --git a/src/document_core/commands/story_screens.rs b/src/document_core/commands/story_screens.rs
-new file mode 100644
-index 0000000..e1b223f
---- /dev/null
-+++ b/src/document_core/commands/story_screens.rs
-@@ -0,0 +1,208 @@
-+//! [Jueony] What the 바탕쪽 and 머리말/꼬리말 editing screens need of the core: the stories with
-+//! their field marks as the controls Hangul writes, and 쪽 번호 넣기 with the typing beside it.
-+
-+use crate::document_core::DocumentCore;
-+use crate::error::HwpError;
-+use crate::model::control::{AutoNumber, AutoNumberType, Control};
-+use crate::model::document::Document;
-+use crate::model::paragraph::Paragraph;
-+
-+/// A number's own slot is eight units, of which its one blank letter counts one.
-+const EXTRA: u32 = 7;
-+
-+/// An edit of body paragraphs that hold 쪽 번호 or 전체 쪽수.
-+#[derive(Debug, Clone)]
-+pub enum PageNumberEdit {
-+    /// Letters `start..start + count` become `text`; numbers among them go.
-+    Replace { start: usize, count: usize, text: String },
-+    Split { at: usize },
-+    /// The next paragraph goes onto this one's end.
-+    Join,
-+    /// A new number at letter `at`.
-+    Insert { at: usize, total: bool },
-+}
-+
-+fn fail(message: &str) -> HwpError {
-+    HwpError::RenderError(message.into())
-+}
-+
-+fn marker(kind: AutoNumberType) -> Option<char> {
-+    match kind {
-+        AutoNumberType::Page => Some('\u{0015}'),
-+        AutoNumberType::TotalPage => Some('\u{0016}'),
-+        _ => None,
-+    }
-+}
-+
-+fn is_marker(ch: char) -> bool {
-+    matches!(ch, '\u{0015}' | '\u{0016}')
-+}
-+
-+/// Every 쪽 번호 and 전체 쪽수 of `para` becomes one letter, so that text edits move it as they
-+/// move text. The numbers come back in order, for [`lower`].
-+fn lift(para: &mut Paragraph) -> Option<Vec<AutoNumber>> {
-+    if para.text.chars().any(is_marker) {
-+        return None;
-+    }
-+    let length = para.text.chars().count();
-+    let mut found = Vec::new();
-+    for (index, position) in para.control_text_positions().into_iter().enumerate() {
-+        let Control::AutoNumber(number) = &para.controls[index] else { continue };
-+        let Some(letter) = marker(number.number_type) else { continue };
-+        // One at the paragraph's end is reported after its own blank.
-+        let mut at = position;
-+        if at >= length || para.text.chars().nth(at) != Some(' ') {
-+            at = at.checked_sub(1)?;
++    /// [Jueony -zzzzzze] 글자·문단 모양을 바꾼 본문 문단들(`paragraphs`, 오름차순)의 줄을 새로
++    /// 조판하고, 줄 수·높이·문단 간격이 바뀐 만큼 뒤 문단의 세로 위치를 다시 잇는다. 모양 ID 는
++    /// 호출자가 먼저 문단에 적어 둔다.
++    pub fn relayout_formatted_body_paragraphs_native(&mut self, section_idx: usize, paragraphs: &[usize]) {
++        if section_idx >= self.document.sections.len() {
++            return;
 +        }
-+        if para.text.chars().nth(at) != Some(' ') {
-+            return None;
-+        }
-+        found.push((index, at, letter, number.clone()));
-+    }
-+    for (index, at, letter, _) in found.iter().rev() {
-+        let (byte, _) = para.text.char_indices().nth(*at)?;
-+        para.text.replace_range(byte..byte + 1, letter.encode_utf8(&mut [0; 4]));
-+        let slot = para.char_offsets.get(*at).copied().unwrap_or(0);
-+        for offset in para.char_offsets.iter_mut().skip(at + 1) {
-+            *offset = offset.saturating_sub(EXTRA);
-+        }
-+        for run in &mut para.char_shapes {
-+            if run.start_pos > slot {
-+                run.start_pos = run.start_pos.saturating_sub(EXTRA).max(slot);
-+            }
-+        }
-+        for line in &mut para.line_segs {
-+            if line.text_start > slot {
-+                line.text_start = line.text_start.saturating_sub(EXTRA).max(slot);
-+            }
-+        }
-+        para.char_count = para.char_count.saturating_sub(EXTRA);
-+        para.align_ctrl_data_records();
-+        para.controls.remove(*index);
-+        para.ctrl_data_records.remove(*index);
-+        for range in &mut para.field_ranges {
-+            if range.control_idx > *index {
-+                range.control_idx -= 1;
-+            }
-+        }
-+    }
-+    Some(found.into_iter().map(|(_, _, _, number)| number).collect())
-+}
-+
-+/// The letters [`lift`] left become `numbers` again, in order.
-+fn lower(para: &mut Paragraph, numbers: &[AutoNumber]) {
-+    let marks: Vec<(usize, char)> = para.text.chars().enumerate().filter(|(_, ch)| is_marker(*ch)).collect();
-+    for (order, (at, letter)) in marks.into_iter().enumerate().rev() {
-+        let index = para.control_text_positions().into_iter().filter(|position| *position <= at).count();
-+        for range in &mut para.field_ranges {
-+            if range.control_idx >= index {
-+                range.control_idx += 1;
-+            }
-+        }
-+        super::header_footer_ops::insert_auto_number_placeholder(para, at);
-+        para.align_ctrl_data_records();
-+        let number = numbers.get(order).cloned().unwrap_or_else(|| AutoNumber {
-+            number_type: if letter == '\u{0015}' { AutoNumberType::Page } else { AutoNumberType::TotalPage },
-+            number: 1,
-+            assigned_number: 1,
-+            ..Default::default()
-+        });
-+        para.controls.insert(index, Control::AutoNumber(number));
-+        para.ctrl_data_records.insert(index, None);
-+        para.control_mask |= 1u32 << 0x0012;
-+        para.has_para_text = true;
-+    }
-+}
-+
-+fn numbers_in(text: impl Iterator<Item = char>) -> usize {
-+    text.filter(|ch| is_marker(*ch)).count()
-+}
-+
-+impl DocumentCore {
-+    /// The document with the field marks of its 머리말/꼬리말 as the controls Hangul writes, as
-+    /// saving makes it: its stories can be shown and edited as body paragraphs.
-+    pub fn document_with_story_fields_native(&self, hwpx: bool) -> Document {
-+        let mut document = self.document.clone();
-+        super::header_footer_ops::lower_header_footer_field_markers(&mut document, &self.file_name, hwpx);
-+        document
-+    }
-+
-+    /// One edit of a body paragraph that holds 쪽 번호 or 전체 쪽수 (or puts one in): the numbers
-+    /// move with the text around them, and one whose letter is taken out goes.
-+    pub fn edit_beside_page_numbers_native(&mut self, section_idx: usize, para_idx: usize, edit: PageNumberEdit) -> Result<(), HwpError> {
-+        let section = self.document.sections.get_mut(section_idx).ok_or_else(|| fail("구역 범위 초과"))?;
-+        let para = section.paragraphs.get(para_idx).ok_or_else(|| fail("문단 범위 초과"))?;
-+        let stored_end = crate::renderer::composer::paragraph_flow_end(para);
-+        let mut first = para.clone();
-+        let mut numbers = lift(&mut first).ok_or_else(|| fail("쪽 번호의 자리를 읽을 수 없습니다"))?;
-+        let mut second = None;
-+        match edit {
-+            PageNumberEdit::Replace { start, count, text } => {
-+                if start + count > first.text.chars().count() || text.chars().any(is_marker) {
-+                    return Err(fail("글자 범위 초과"));
-+                }
-+                let before = numbers_in(first.text.chars().take(start));
-+                let gone = numbers_in(first.text.chars().skip(start).take(count));
-+                numbers.drain(before..before + gone);
-+                first.delete_text_at(start, count);
-+                first.insert_text_at(start, &text);
-+                lower(&mut first, &numbers);
-+            }
-+            PageNumberEdit::Insert { at, total } => {
-+                if at > first.text.chars().count() {
-+                    return Err(fail("글자 범위 초과"));
-+                }
-+                let before = numbers_in(first.text.chars().take(at));
-+                first.insert_text_at(at, if total { "\u{0016}" } else { "\u{0015}" });
-+                numbers.insert(before, AutoNumber {
-+                    number_type: if total { AutoNumberType::TotalPage } else { AutoNumberType::Page },
-+                    number: 1,
-+                    assigned_number: 1,
-+                    ..Default::default()
-+                });
-+                lower(&mut first, &numbers);
-+            }
-+            PageNumberEdit::Split { at } => {
-+                let kept = numbers_in(first.text.chars().take(at));
-+                let mut rest = first.split_at(at);
-+                let moved = numbers.split_off(kept);
-+                lower(&mut first, &numbers);
-+                lower(&mut rest, &moved);
-+                second = Some(rest);
-+            }
-+            PageNumberEdit::Join => {
-+                let mut next = section.paragraphs.get(para_idx + 1).cloned().ok_or_else(|| fail("다음 문단이 없습니다"))?;
-+                numbers.extend(lift(&mut next).ok_or_else(|| fail("쪽 번호의 자리를 읽을 수 없습니다"))?);
-+                first.merge_from(&next);
-+                lower(&mut first, &numbers);
-+                section.paragraphs.remove(para_idx + 1);
-+            }
-+        }
-+        first.invalidate_layout_inputs();
-+        section.paragraphs[para_idx] = first;
-+        section.raw_stream = None;
-+        let split = second.is_some();
-+        if let Some(mut rest) = second {
-+            rest.invalidate_layout_inputs();
-+            section.paragraphs.insert(para_idx + 1, rest);
-+        }
-+        self.reflow_paragraph(section_idx, para_idx);
-+        if split {
-+            self.reflow_paragraph(section_idx, para_idx + 1);
-+        }
++        self.rebuild_resolved_styles();
++        let styles = self.resolve_render_styles_for_section(section_idx);
 +        let hwp3_layout = self.document.layout_profile().hwp3_layout();
-+        crate::renderer::composer::recalculate_section_vpos(
-+            &mut self.document.sections[section_idx].paragraphs,
-+            para_idx,
-+            split.then_some(para_idx + 1..para_idx + 2),
-+            if split { None } else { stored_end },
-+            &self.styles,
-+            self.dpi,
-+            hwp3_layout,
-+        );
-+        self.recompose_section(section_idx);
-+        self.paginate();
-+        self.invalidate_page_tree_cache();
-+        Ok(())
-+    }
-+}
-diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
-index dd8a381..641d2f3 100644
---- a/src/document_core/converters/hwpx_to_hwp.rs
-+++ b/src/document_core/converters/hwpx_to_hwp.rs
-@@ -1913,10 +1913,9 @@ fn materialize_single_master_page_flags(section_def: &mut SectionDef, report: &m
-     let single_master = &section_def.master_pages[0];
-     let master_page_flags = match single_master.apply_to {
-         crate::model::header_footer::HeaderFooterApply::Odd => HANCOM_SINGLE_ODD_MASTER_PAGE_FLAGS,
--        crate::model::header_footer::HeaderFooterApply::Both
--        | crate::model::header_footer::HeaderFooterApply::Even => {
--            HANCOM_SINGLE_BOTH_MASTER_PAGE_FLAGS
--        }
-+        // [Jueony] A single 짝수 쪽 keeps its own bit, or it would come back as 양쪽.
-+        crate::model::header_footer::HeaderFooterApply::Even => 0x4000_0000,
-+        crate::model::header_footer::HeaderFooterApply::Both => HANCOM_SINGLE_BOTH_MASTER_PAGE_FLAGS,
-     };
-     let expected = (section_def.flags & !MASTER_PAGE_FLAGS_MASK) | master_page_flags;
-     if section_def.flags != expected {
-@@ -1933,7 +1932,14 @@ fn materialize_multi_master_page_flags(section_def: &mut SectionDef, report: &mu
-         return;
-     }
- 
--    let expected = (section_def.flags & !MASTER_PAGE_FLAGS_MASK) | HANCOM_MULTI_MASTER_PAGE_FLAGS;
-+    // [Jueony] One 홀수 쪽 or 짝수 쪽 beside 마지막·임의 쪽 keeps its own bit.
-+    let mut bases = section_def.master_pages.iter().filter(|page| !page.is_extension);
-+    let master_page_flags = match (bases.next().map(|page| page.apply_to), bases.next()) {
-+        (Some(crate::model::header_footer::HeaderFooterApply::Odd), None) => 0x8000_0000,
-+        (Some(crate::model::header_footer::HeaderFooterApply::Even), None) => 0x4000_0000,
-+        _ => HANCOM_MULTI_MASTER_PAGE_FLAGS,
-+    };
-+    let expected = (section_def.flags & !MASTER_PAGE_FLAGS_MASK) | master_page_flags;
-     if section_def.flags != expected {
-         section_def.flags = expected;
-         report.section_def_multi_master_page_flags_materialized += 1;
-diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
-index ff7b785..509154a 100644
---- a/src/document_core/mod.rs
-+++ b/src/document_core/mod.rs
-@@ -17,6 +17,7 @@ pub(crate) mod nested_tac_spacing;
- mod ordinary_tac_successor;
- pub use canvas_metric_requests::{CanvasMetricBatch, CanvasMetricReply, CanvasMetricRequest};
- mod commands;
-+pub use commands::story_screens::PageNumberEdit;
- 
- /// One-call provenance witness, minted only inside document_core.
- pub(crate) struct A021BodyRow<'a> {
-diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
-index f14b951..c5489f5 100644
---- a/src/document_core/queries/rendering.rs
-+++ b/src/document_core/queries/rendering.rs
-@@ -867,10 +867,9 @@ fn assign_master_pages_for_section(
-         page.extra_master_pages.clear();
-     }
- 
-+    // [Jueony] A section without a 바탕쪽 of its own goes on with the one before it, as every kind it
-+    // lacks does (Hangul 2024: 앞 구역 바탕쪽 연결).
-     let mps = &section.section_def.master_pages;
--    if mps.is_empty() {
--        return;
--    }
- 
-     let base_mp_indices: Vec<usize> = mps
-         .iter()
-@@ -942,13 +941,23 @@ fn assign_master_pages_for_section(
-         };
-         page.active_master_page = selected;
- 
--        if is_last && !ext_mp_indices.is_empty() {
--            let replace_exts: Vec<usize> = ext_mp_indices
-+        // [Jueony] 구역 마지막 쪽 goes on the section's last page, 구역 임의 쪽 on the page of the
-+        // section its number names (one without a number is taken as the last page's).
-+        let page_exts: Vec<usize> = ext_mp_indices
-+            .iter()
-+            .copied()
-+            .filter(|&i| match mps[i].hwpx_page_number.filter(|number| *number > 0 && mps[i].ext_flags & 0x04 != 0) {
-+                Some(number) => usize::from(number) == page_idx_in_section + 1,
-+                None => is_last,
-+            })
-+            .collect();
-+        if !page_exts.is_empty() {
-+            let replace_exts: Vec<usize> = page_exts
-                 .iter()
-                 .filter(|&&i| !mps[i].overlap || mps[i].replace_base)
-                 .copied()
-                 .collect();
--            let overlap_exts: Vec<usize> = ext_mp_indices
-+            let overlap_exts: Vec<usize> = page_exts
-                 .iter()
-                 .filter(|&&i| mps[i].overlap && !mps[i].replace_base)
-                 .copied()
-@@ -961,28 +970,8 @@ fn assign_master_pages_for_section(
-                 });
-             }
- 
--            let active_apply = page
--                .active_master_page
--                .as_ref()
--                .and_then(|mp_ref| {
--                    if mp_ref.section_index == section_index {
--                        mps.get(mp_ref.master_page_index)
--                    } else {
--                        None
--                    }
--                })
--                .map(|m| m.apply_to);
--            let mut remaining_overlap_exts: Vec<usize> = Vec::new();
--            for &i in &overlap_exts {
--                if Some(mps[i].apply_to) == active_apply {
--                    page.active_master_page = Some(MasterPageRef {
--                        section_index,
--                        master_page_index: i,
--                    });
--                } else {
--                    remaining_overlap_exts.push(i);
--                }
--            }
-+            // 기존 바탕쪽과 겹치게: these are drawn over the page's own 바탕쪽.
-+            let remaining_overlap_exts = overlap_exts;
-             if !remaining_overlap_exts.is_empty() {
-                 page.extra_master_pages = remaining_overlap_exts
-                     .iter()
-@@ -8244,6 +8233,11 @@ impl DocumentCore {
-         // build 직후 1회만 적용 — 모든 렌더러(SVG/Canvas/Skia/HTML/Layer) 공통.
-         self.append_line_numbers(&mut tree, page_num);
-         tree.clip_overlapping_same_bin_images();
-+        // [Jueony] A 바탕쪽 sent to the top is painted last.
-+        tree.root.children.sort_by_key(|node| {
-+            matches!(node.node_type, crate::renderer::render_tree::RenderNodeType::MasterPage)
-+                && node.layer.is_some_and(|layer| layer.master_front)
-+        });
-         Ok(tree)
-     }
- 
-diff --git a/src/paint/replay_order.rs b/src/paint/replay_order.rs
-index 398fe14..ba494e8 100644
---- a/src/paint/replay_order.rs
-+++ b/src/paint/replay_order.rs
-@@ -80,7 +80,9 @@ fn cap_master_page_plane(
-     plane: PaintReplayPlane,
-     layer: Option<RenderLayerInfo>,
- ) -> PaintReplayPlane {
--    if plane != PaintReplayPlane::Background && layer.is_some_and(|layer| layer.master_page) {
-+    if plane != PaintReplayPlane::Background && layer.is_some_and(|layer| layer.master_front) {
-+        PaintReplayPlane::InFrontOfText
-+    } else if plane != PaintReplayPlane::Background && layer.is_some_and(|layer| layer.master_page) {
-         PaintReplayPlane::BehindText
-     } else {
-         plane
-diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
-index cbe6252..efdc9c9 100644
---- a/src/parser/body_text.rs
-+++ b/src/parser/body_text.rs
-@@ -1077,6 +1077,9 @@ fn parse_master_pages_from_raw(raw_records: &[RawRecord], section_flags: u32) ->
-         // 단독으로는 ext_flags=0x03 같은 케이스(첫 등록 + 확장 표시)를 놓침.
-         // 비트 + 휴리스틱 OR 조합으로 보강.
-         let overlap = ext_flags & 0x01 != 0;
-+        // [Jueony] 구역 임의 쪽 (bit 2) keeps its page number after the flags; bit 3 is 맨 위로
-+        // 보내기 and bit 4 an overlap asked for by 겹치게 하기 (bit 0 is set on every extension).
-+        let page_number = r.read_u16().unwrap_or(0);
-         let is_extension = (ext_flags & 0x02 != 0)
-             || master_pages
-                 .iter()
-@@ -1109,16 +1112,16 @@ fn parse_master_pages_from_raw(raw_records: &[RawRecord], section_flags: u32) ->
-             apply_to,
-             is_extension,
-             overlap,
--            replace_base: is_extension,
-+            replace_base: is_extension && ext_flags & 0x10 == 0,
-             ext_flags,
--            page_front: false, // HWP5 바이너리 바탕쪽엔 pageFront 개념 없음
-+            page_front: ext_flags & 0x08 != 0,
-             text_direction: 0, // HWP5 바이너리 바탕쪽엔 textDirection 개념 없음
-             paragraphs,
-             text_width,
-             text_height,
-             text_ref,
-             num_ref,
--            hwpx_page_number: None,
-+            hwpx_page_number: (is_extension && ext_flags & 0x04 != 0 && page_number > 0).then_some(page_number),
-             raw_list_header,
-         });
-     }
-@@ -1134,10 +1137,24 @@ fn master_page_apply_to(
-     const MASTER_PAGE_FLAGS_MASK: u32 = 0xe000_0000;
-     const HANCOM_SINGLE_ODD_MASTER_PAGE_FLAGS: u32 = 0x8000_0000;
- 
--    (list_header_count == 1
-+    if list_header_count == 1
-         && master_page_index == 0
--        && section_flags & MASTER_PAGE_FLAGS_MASK == HANCOM_SINGLE_ODD_MASTER_PAGE_FLAGS)
--        .then_some(HeaderFooterApply::Odd)
-+        && section_flags & MASTER_PAGE_FLAGS_MASK == HANCOM_SINGLE_ODD_MASTER_PAGE_FLAGS
-+    {
-+        return Some(HeaderFooterApply::Odd);
-+    }
-+    // [Jueony] The three bits name the kinds stored, in their order: 양쪽, 짝수 쪽, 홀수 쪽
-+    // (Hancom writes 0xC0000000 for an even and an odd one, the even one first).
-+    let kinds: Vec<HeaderFooterApply> = [
-+        (0x2000_0000, HeaderFooterApply::Both),
-+        (0x4000_0000, HeaderFooterApply::Even),
-+        (0x8000_0000, HeaderFooterApply::Odd),
-+    ]
-+    .into_iter()
-+    .filter(|(bit, _)| section_flags & bit != 0)
-+    .map(|(_, kind)| kind)
-+    .collect();
-+    (kinds.len() == list_header_count).then(|| kinds[master_page_index])
- }
- 
- /// 단 정의 파싱 ('cold' 컨트롤)
-diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 676df69..c0c29d3 100644
---- a/src/parser/hwpx/section.rs
-+++ b/src/parser/hwpx/section.rs
-@@ -401,8 +401,14 @@ fn build_hwpx_master_page_list_header(master_page: &MasterPage) -> Vec<u8> {
-     bytes.extend_from_slice(&master_page.text_height.to_le_bytes());
-     bytes.push(master_page.text_ref);
-     bytes.push(master_page.num_ref);
--    bytes.extend_from_slice(&master_page.ext_flags.to_le_bytes());
--    bytes.extend_from_slice(&[0u8; 14]);
-+    // [Jueony] The same bits the HWP reader takes: 맨 위로 보내기, an asked-for overlap and the
-+    // page number of 구역 임의 쪽.
-+    let front = if master_page.page_front { 0x08 } else { 0 };
-+    let overlap = if master_page.is_extension && !master_page.replace_base { 0x10 } else { 0 };
-+    bytes.extend_from_slice(&(master_page.ext_flags | front | overlap).to_le_bytes());
-+    let number = if master_page.is_extension { master_page.hwpx_page_number.unwrap_or(0) } else { 0 };
-+    bytes.extend_from_slice(&number.to_le_bytes());
-+    bytes.extend_from_slice(&[0u8; 12]);
-     bytes
- }
- 
-diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 674dbbb..f2d5aca 100644
---- a/src/renderer/layout.rs
-+++ b/src/renderer/layout.rs
-@@ -7190,6 +7190,13 @@ impl LayoutEngine {
-                     height: layout.page_height,
-                 };
-                 let body_area = &layout.body_area;
-+                // [Jueony] A 바탕쪽 made by Hangul holds its text in the body area (its text width
-+                // is the body's); one as wide as the paper (Jueony's 바탕쪽 문구) starts at the
-+                // paper's corner.
-+                let paper_wide = hwpunit_to_px(mp.text_width as i32, self.dpi) + 1.0 >= layout.page_width;
-+                let story_area = if paper_wide { paper_area } else { *body_area };
-+                // Inline objects are found again by this section key, as 머리말's are.
-+                let story_section = usize::MAX - 1 - usize::from(mp.is_extension);
-                 // HWP/HWPX에서 `PAGE` 기준은 물리 용지(PAPER)가 아니라 본문 영역 기준이다.
-                 // 바탕쪽은 본문보다 먼저 렌더링되므로 표 위치 계산용 현재 페이지 context를
-                 // 여기서 명시적으로 채워야 `vertRelTo=PAGE`, `horzRelTo=PAGE`가 올바르게 동작한다.
-@@ -7208,21 +7215,76 @@ impl LayoutEngine {
-                 );
-                 // 바탕쪽 그룹에 provenance layer 부여 (#2318): layer 없는 자식(텍스트 라인 등)이
-                 // 상속받아 replay plane 분류에서 BehindText 상한이 적용된다.
--                mp_node.layer = Some(RenderLayerInfo::new(None, 0, 0).for_master_page());
-+                // [Jueony] 인쇄할 때 맨 위로 보내기: the whole 바탕쪽 lies over the body.
-+                mp_node.layer = Some(if mp.page_front {
-+                    RenderLayerInfo::new(Some(TextWrap::InFrontOfText), i32::MAX, 0).for_master_page().in_front_of_body()
-+                } else {
-+                    RenderLayerInfo::new(None, 0, 0).for_master_page()
-+                });
-                 // 바탕쪽 문단 렌더링: 컨트롤(표/도형/그림)은 compute_object_position으로 배치,
-                 // 텍스트 문단은 layout_paragraph로 배치
--                let mut mp_y_offset = paper_area.y;
-+                let mut mp_y_offset = story_area.y;
-                 for (pi, para) in mp.paragraphs.iter().enumerate() {
--                    let has_controls = !para.controls.is_empty();
--                    if has_controls {
--                        for (ci, ctrl) in para.controls.iter().enumerate() {
-+                    // LINE_SEG vpos로 문단 시작 y 결정 (빈 문단 건너뜀 보상). The paragraph adds its
-+                    // spacing before itself, which the stored position already holds.
-+                    let before = styles
-+                        .para_styles
-+                        .get(para.para_shape_id as usize)
-+                        .map_or(0.0, |style| style.spacing_before.max(0.0));
-+                    if let Some(first_ls) = para.line_segs.first() {
-+                        let stored = story_area.y + hwpunit_to_px(first_ls.vertical_pos, self.dpi)
-+                            - if paper_wide { 0.0 } else { before };
-+                        mp_y_offset = mp_y_offset.max(stored);
-+                    }
-+                    let anchor_y = if paper_wide { paper_area.y } else { mp_y_offset + before };
-+                    // Objects treated as letters stand in the paragraph's lines.
-+                    let inline = para.controls.iter().any(|ctrl| match ctrl {
-+                        Control::Shape(shape) => shape.common().treat_as_char,
-+                        Control::Picture(picture) => picture.common.treat_as_char,
-+                        Control::Equation(equation) => equation.common.treat_as_char,
-+                        _ => false,
-+                    });
-+                    let text_top = mp_y_offset;
-+                    if inline || !para.text.is_empty() {
-+                        let mut comp = self.compose_header_footer_paragraph(para, page_number, styles);
-+                        // 바탕쪽 탭은 레이아웃 위치 지정용이므로 탭 리더를 그리지 않음
-+                        comp.tab_extended.clear();
-+                        mp_y_offset = self.layout_paragraph(
-+                            tree.frame_mut(),
-+                            &mut mp_node,
-+                            para,
-+                            Some(&comp),
-+                            styles,
-+                            &story_area,
-+                            text_top,
-+                            if inline { story_section } else { 0 },
-+                            if inline { pi } else { usize::MAX - pi },
-+                            None,
-+                            inline.then_some(bin_data_content),
-+                            None, // 바탕쪽 컨텍스트 — wrap zone 무관
-+                        );
-+                    } else if let Some(first_ls) = para.line_segs.first() {
-+                        // 빈 문단: LINE_SEG vpos로 y 위치 갱신
-+                        let vpos_y = story_area.y + hwpunit_to_px(first_ls.vertical_pos, self.dpi);
-+                        let lh = hwpunit_to_px(first_ls.line_height, self.dpi);
-+                        let ls = hwpunit_to_px(first_ls.line_spacing, self.dpi);
-+                        mp_y_offset = (vpos_y + lh + ls).max(mp_y_offset);
-+                    }
-+                    for (ci, ctrl) in para.controls.iter().enumerate() {
-+                            // Pictures and equations in a line were drawn with it.
-+                            if matches!(ctrl, Control::Picture(picture) if picture.common.treat_as_char)
-+                                || matches!(ctrl, Control::Equation(equation) if equation.common.treat_as_char)
-+                            {
-+                                continue;
-+                            }
-                             let layer = self.render_layer_from_master_control(
-                                 ctrl,
-                                 pi,
-                                 ci,
-                                 &paper_area,
-                                 body_area,
--                            );
-+                            )
-+                            .map(|layer| if mp.page_front { layer.in_front_of_body() } else { layer });
-                             let mut temp_parent = layer.map(|_| {
-                                 RenderNode::new(
-                                     0,
-@@ -7246,9 +7308,9 @@ impl LayoutEngine {
-                                     // 직접 쓰므로 이 값에 영향받지 않는다.
-                                     let master_col_area = LayoutRect {
-                                         x: body_area.x,
--                                        y: paper_area.y,
-+                                        y: story_area.y,
-                                         width: body_area.width,
--                                        height: paper_area.height,
-+                                        height: story_area.height,
-                                     };
-                                     self.layout_shape(
-                                         tree.frame_mut(),
-@@ -7256,12 +7318,12 @@ impl LayoutEngine {
-                                         &mp.paragraphs,
-                                         pi,
-                                         ci,
--                                        section_index,
-+                                        if inline { story_section } else { section_index },
-                                         styles,
-                                         &master_col_area,
-                                         body_area,
-                                         &paper_area,
--                                        paper_area.y,
-+                                        anchor_y,
-                                         Alignment::Left,
-                                         bin_data_content,
-                                         &std::collections::HashMap::new(),
-@@ -7279,11 +7341,11 @@ impl LayoutEngine {
-                                         &pic.common,
-                                         pic_w,
-                                         pic_h,
--                                        &paper_area,
--                                        &paper_area,
-+                                        &story_area,
-+                                        &story_area,
-                                         body_area,
-                                         &paper_area,
--                                        paper_area.y,
-+                                        anchor_y,
-                                         Alignment::Left,
-                                     );
-                                     let pic_area = super::layout::LayoutRect {
-@@ -7332,8 +7394,8 @@ impl LayoutEngine {
-                                         section_index,
-                                         styles,
-                                         0,
--                                        &paper_area,
--                                        0.0,
-+                                        &story_area,
-+                                        anchor_y,
-                                         bin_data_content,
-                                         None,
-                                         0,
-@@ -7367,45 +7429,6 @@ impl LayoutEngine {
-                                     layer,
-                                 );
-                             }
--                        }
--                    } else if !para.text.is_empty() {
--                        // 컨트롤 없는 텍스트 문단: vpos 기반 y 위치 사용
--                        let mut comp =
--                            crate::renderer::composer::compose_paragraph_in_context(para, styles);
--                        self.substitute_hf_field_markers(&mut comp, page_number);
--                        // 바탕쪽 탭은 레이아웃 위치 지정용이므로 탭 리더를 그리지 않음
--                        comp.tab_extended.clear();
--                        // LINE_SEG vpos로 문단 시작 y 결정 (빈 문단 건너뜀 보상)
--                        if let Some(first_ls) = para.line_segs.first() {
--                            let vpos_y =
--                                paper_area.y + hwpunit_to_px(first_ls.vertical_pos, self.dpi);
--                            if vpos_y > mp_y_offset {
--                                mp_y_offset = vpos_y;
--                            }
--                        }
--                        mp_y_offset = self.layout_paragraph(
--                            tree.frame_mut(),
--                            &mut mp_node,
--                            para,
--                            Some(&comp),
--                            styles,
--                            &paper_area,
--                            mp_y_offset,
--                            0,
--                            usize::MAX - pi,
--                            None,
--                            None,
--                            None, // 바탕쪽 컨텍스트 — wrap zone 무관
--                        );
--                    } else {
--                        // 빈 문단: LINE_SEG vpos로 y 위치 갱신
--                        if let Some(first_ls) = para.line_segs.first() {
--                            let vpos_y =
--                                paper_area.y + hwpunit_to_px(first_ls.vertical_pos, self.dpi);
--                            let lh = hwpunit_to_px(first_ls.line_height, self.dpi);
--                            let ls = hwpunit_to_px(first_ls.line_spacing, self.dpi);
--                            mp_y_offset = (vpos_y + lh + ls).max(mp_y_offset);
--                        }
-                     }
-                 }
-                 // Hancom prepares master-page furniture through object order, not raw XML
-diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
-index aa5c683..4e0b9ab 100644
---- a/src/renderer/render_tree.rs
-+++ b/src/renderer/render_tree.rs
-@@ -121,6 +121,9 @@ pub struct RenderLayerInfo {
-     /// 분류는 이 플래그로 BehindText 상한을 적용한다 (#2318, SVG node_z_plane 계약).
-     #[serde(skip_serializing_if = "std::ops::Not::not")]
-     pub master_page: bool,
-+    /// [Jueony] 바탕쪽 `인쇄할 때 맨 위로 보내기` (HWPX `pageFront`): drawn over the body.
-+    #[serde(skip_serializing_if = "std::ops::Not::not")]
-+    pub master_front: bool,
- }
- 
- impl RenderLayerInfo {
-@@ -130,9 +133,16 @@ impl RenderLayerInfo {
-             z_order,
-             stable_index,
-             master_page: false,
-+            master_front: false,
-         }
-     }
- 
-+    /// [Jueony] The same layer for a 바탕쪽 sent over the body.
-+    pub fn in_front_of_body(mut self) -> Self {
-+        self.master_front = true;
-+        self
++        for &para_idx in paragraphs {
++            if para_idx >= self.document.sections[section_idx].paragraphs.len()
++                || self.keeps_uncached_hwpx_body(section_idx, para_idx)
++            {
++                continue;
++            }
++            let para = &self.document.sections[section_idx].paragraphs[para_idx];
++            let stored_end = crate::renderer::composer::paragraph_flow_end(para);
++            let first = para.line_segs.first().map_or(0, |line| line.vertical_pos);
++            let paragraph_box = body_paragraph_box_for_para_shape(self, section_idx, para.para_shape_id, &styles);
++            let dpi = self.dpi;
++            let paragraphs = &mut self.document.sections[section_idx].paragraphs;
++            paragraphs[para_idx].line_segs.clear();
++            reflow_line_segs(&mut paragraphs[para_idx], paragraph_box, &styles, dpi);
++            let moved = first - paragraphs[para_idx].line_segs.first().map_or(first, |line| line.vertical_pos);
++            for line in &mut paragraphs[para_idx].line_segs {
++                line.vertical_pos += moved;
++            }
++            crate::renderer::compat_line_metrics::snap_paragraph_to_grid(paragraphs, para_idx, &styles, dpi);
++            crate::renderer::composer::recalculate_section_vpos(
++                paragraphs,
++                para_idx,
++                None,
++                stored_end,
++                &styles,
++                dpi,
++                hwp3_layout,
++            );
++        }
++        self.document.sections[section_idx].raw_stream = None;
++        self.rebuild_section(section_idx);
 +    }
 +
-     /// 바탕쪽 유래 표시를 부여한 사본을 반환한다 (#2318).
-     pub fn for_master_page(mut self) -> Self {
-         self.master_page = true;
-diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
-index 145d05c..01e2486 100644
---- a/src/renderer/svg.rs
-+++ b/src/renderer/svg.rs
-@@ -618,7 +618,8 @@ impl SvgRenderer {
-             return 0;
-         }
-         if matches!(&node.node_type, RenderNodeType::MasterPage) {
--            return 1;
-+            // [Jueony] 인쇄할 때 맨 위로 보내기 draws it over everything else.
-+            return if node.layer.is_some_and(|layer| layer.master_front) { 4 } else { 1 };
-         }
-         if let Some(layer) = node.layer {
-             if let Some(text_wrap) = layer.text_wrap {
-diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index b2b73bf..794bc35 100644
---- a/src/serializer/control.rs
-+++ b/src/serializer/control.rs
-@@ -437,7 +437,12 @@ fn serialize_section_def(
-     let has_raw_master_page_records = sd
-         .extra_child_records
-         .iter()
--        .any(|raw| raw.tag_id == tags::HWPTAG_LIST_HEADER && raw.level == level + 1);
-+        .any(|raw| {
-+            // [Jueony] A list without a size is not a 바탕쪽.
-+            raw.tag_id == tags::HWPTAG_LIST_HEADER
-+                && raw.level == level + 1
-+                && raw.data.get(8..16).is_none_or(|size| size.iter().any(|byte| *byte != 0))
-+        });
-     if !has_raw_master_page_records {
-         for master_page in sd.master_pages.iter().filter(|mp| !mp.is_extension) {
-             serialize_master_page(master_page, level + 1, records);
+     pub fn relayout_for_compatible_document(&mut self) {
+         self.rebuild_resolved_styles();
+         for section_idx in 0..self.document.sections.len() {
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index acb5cae..ed8506a 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -258,6 +258,9 @@ pub(crate) fn expand_numbering_format(
+         } else {
+             start
+         };
++        if let Some(mark) = circled_number(num, fmt_code) {
++            return mark.to_string();
++        }
+         let num_fmt = numbering_format_to_number_format(fmt_code);
+         format_number(num as u16, num_fmt)
+     };
+@@ -299,6 +302,18 @@ pub(crate) fn expand_numbering_format(
+     result
+ }
+ 
++/// [Jueony -zzzzzze] 원 안의 번호 형식(표 41의 6 Ⓐ, 7 ⓐ, 11 ㉠, 14 ㊀). 원 문자가 없는 번호는 `None`.
++fn circled_number(number: u32, code: u8) -> Option<char> {
++    let (first, count) = match code {
++        6 => (0x24B6, 26),
++        7 => (0x24D0, 26),
++        11 => (0x3260, 14),
++        14 => (0x3280, 10),
++        _ => return None,
++    };
++    number.checked_sub(1).filter(|index| *index < count).and_then(|index| char::from_u32(first + index))
++}
++
+ /// HWP 표 41 번호 형식 코드 → NumberFormat 변환
+ pub(crate) fn numbering_format_to_number_format(code: u8) -> NumFmt {
+     match code {

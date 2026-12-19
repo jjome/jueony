@@ -1,177 +1,260 @@
-diff --git a/src/document_core/commands/cell_looks.rs b/src/document_core/commands/cell_looks.rs
+diff --git a/src/document_core/commands/object_ops/geometry.rs b/src/document_core/commands/object_ops/geometry.rs
 new file mode 100644
-index 0000000..e710a5b
+index 0000000..305b1ce
 --- /dev/null
-+++ b/src/document_core/commands/cell_looks.rs
-@@ -0,0 +1,42 @@
-+//! [Jueony] 셀 속성(테두리·배경·여백·정렬)을 모델에서 바꾼 뒤 파생 상태를 다시 맞춘다.
-+//! 셀 경로로 닿으므로 최상위 표와 중첩 표가 같은 길을 쓴다.
++++ b/src/document_core/commands/object_ops/geometry.rs
+@@ -0,0 +1,241 @@
++//! [Jueony] 마우스로 개체를 다룰 때 쓰는 명령: 개체를 다른 문단으로 옮기기·복사하기,
++//! 표 전체 크기 바꾸기, 도형 모형을 직접 고친 뒤의 재조판.
 +
 +use crate::document_core::DocumentCore;
 +use crate::error::HwpError;
++use crate::model::control::Control;
++use crate::model::paragraph::Paragraph;
++use crate::model::shape::CommonObjAttr;
++
++fn missing(what: &str) -> HwpError {
++    HwpError::RenderError(format!("{what} 범위 초과"))
++}
++
++/// 개체의 공통 속성 (표·그림·도형·수식).
++fn object_common(control: &Control) -> Option<&CommonObjAttr> {
++    match control {
++        Control::Table(table) => Some(&table.common),
++        Control::Picture(picture) => Some(&picture.common),
++        Control::Shape(shape) => Some(shape.common()),
++        Control::Equation(equation) => Some(&equation.common),
++        _ => None,
++    }
++}
++
++/// `controls[index]` 가 차지한 8유닛을 문단에서 걷어 낸다.
++fn take_control(para: &mut Paragraph, index: usize) -> (Control, Option<Vec<u8>>) {
++    let chars: Vec<char> = para.text.chars().collect();
++    let (mut seen, mut end, mut gap) = (0usize, 0u32, None);
++    'text: for (at, ch) in chars.iter().enumerate() {
++        let offset = para.char_offsets.get(at).copied().unwrap_or(end);
++        while end + 8 <= offset && seen < para.controls.len() {
++            if seen == index {
++                gap = Some(end);
++                break 'text;
++            }
++            seen += 1;
++            end += 8;
++        }
++        end = offset + match *ch {
++            '\t' => 8,
++            other => other.len_utf16() as u32,
++        };
++    }
++    let threshold = gap.unwrap_or(end + 8 * (index.saturating_sub(seen)) as u32) + 8;
++    for offset in &mut para.char_offsets {
++        if *offset >= threshold {
++            *offset -= 8;
++        }
++    }
++    para.align_ctrl_data_records();
++    let control = para.controls.remove(index);
++    let record = para.ctrl_data_records.remove(index);
++    for range in &mut para.field_ranges {
++        if range.control_idx > index {
++            range.control_idx -= 1;
++        }
++    }
++    para.char_count = para.char_count.saturating_sub(8);
++    para.invalidate_layout_inputs();
++    (control, record)
++}
++
++/// 문단의 `char_offset` 글자 앞에 개체를 넣고 그 번호를 돌려준다.
++fn put_control(para: &mut Paragraph, char_offset: usize, control: Control, record: Option<Vec<u8>>) -> usize {
++    let positions = crate::document_core::helpers::find_control_text_positions(para);
++    let index = positions.iter().position(|position| *position > char_offset).unwrap_or(para.controls.len());
++    para.align_ctrl_data_records();
++    para.controls.insert(index, control);
++    para.ctrl_data_records.insert(index, record);
++    para.shift_for_inline_control_insert(index, char_offset);
++    para.char_count += 8;
++    para.control_mask |= 1 << 11;
++    para.has_para_text = true;
++    para.invalidate_layout_inputs();
++    index
++}
 +
 +impl DocumentCore {
-+    /// `path` 의 마지막 항목이 가리키는 표에서 `reflow` 셀들의 줄을 다시 나누고, 스타일과
-+    /// 바깥 표의 측정값, 쪽 배치를 새로 만든다.
-+    pub fn refresh_cells_native(
++    /// 한 구역의 개체를 다른 문단(같은 문서의 본문)의 `char_offset` 글자 앞으로 옮긴다.
++    /// 옮긴 뒤의 개체 번호를 돌려준다.
++    pub fn move_body_object_native(
++        &mut self,
++        from: (usize, usize, usize),
++        to: (usize, usize, usize),
++    ) -> Result<usize, HwpError> {
++        let (section, paragraph, control) = from;
++        let source = self.document.sections.get(section)
++            .and_then(|section| section.paragraphs.get(paragraph)).ok_or_else(|| missing("문단"))?;
++        let inline = source.controls.get(control).and_then(object_common)
++            .ok_or_else(|| missing("개체"))?.treat_as_char;
++        if self.document.sections.get(to.0).and_then(|section| section.paragraphs.get(to.1)).is_none() {
++            return Err(missing("옮길 문단"));
++        }
++        let (item, record) = take_control(&mut self.document.sections[section].paragraphs[paragraph], control);
++        let index = put_control(&mut self.document.sections[to.0].paragraphs[to.1], to.2, item, record);
++        self.relayout_objects_native(&[(section, paragraph), (to.0, to.1)], inline);
++        Ok(index)
++    }
++
++    /// 본문 개체들을 저마다의 문단에 한 번 더 놓는다. 새 개체의 (구역, 문단, 번호)를 돌려준다.
++    /// 복사한 개체끼리의 연결선은 복사본끼리 이어진다.
++    pub fn copy_body_objects_native(
++        &mut self,
++        objects: &[(usize, usize, usize)],
++    ) -> Result<Vec<(usize, usize, usize)>, HwpError> {
++        let mut staged = Paragraph::default();
++        let mut places = Vec::with_capacity(objects.len());
++        let mut inline = false;
++        for &(section, paragraph, control) in objects {
++            let source = self.document.sections.get(section)
++                .and_then(|section| section.paragraphs.get(paragraph)).ok_or_else(|| missing("문단"))?;
++            let item = source.controls.get(control).ok_or_else(|| missing("개체"))?;
++            inline |= object_common(item).ok_or_else(|| missing("개체"))?.treat_as_char;
++            let position = crate::document_core::helpers::find_control_text_positions(source)
++                .get(control).copied().unwrap_or(0);
++            staged.controls.push(item.clone());
++            staged.ctrl_data_records.push(source.ctrl_data_records.get(control).cloned().flatten());
++            places.push((section, paragraph, position));
++        }
++        super::super::clone_identity::reidentify_clipboard(&self.document, std::slice::from_mut(&mut staged))?;
++        let mut made: Vec<(usize, usize, usize)> = Vec::with_capacity(places.len());
++        let records = std::mem::take(&mut staged.ctrl_data_records);
++        for ((mut item, record), (section, paragraph, position)) in
++            std::mem::take(&mut staged.controls).into_iter().zip(records).zip(places)
++        {
++            let top = self.top_z_order_in_section(section) + 1;
++            match &mut item {
++                Control::Picture(picture) => picture.common.z_order = top,
++                Control::Shape(shape) => shape.common_mut().z_order = top,
++                Control::Table(table) => {
++                    table.common.z_order = top;
++                    if let Some(bytes) = table.raw_ctrl_data.get_mut(crate::model::shape::common_obj_offsets::Z_ORDER) {
++                        bytes.copy_from_slice(&top.to_le_bytes());
++                    }
++                }
++                _ => {}
++            }
++            let index = put_control(&mut self.document.sections[section].paragraphs[paragraph], position, item, record);
++            for earlier in &mut made {
++                if (earlier.0, earlier.1) == (section, paragraph) && earlier.2 >= index {
++                    earlier.2 += 1;
++                }
++            }
++            made.push((section, paragraph, index));
++        }
++        let touched: Vec<(usize, usize)> = made.iter().map(|place| (place.0, place.1)).collect();
++        self.relayout_objects_native(&touched, inline);
++        Ok(made)
++    }
++
++    fn top_z_order_in_section(&self, section: usize) -> i32 {
++        self.document.sections[section].paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
++            .filter_map(object_common).map(|common| common.z_order).max().unwrap_or(0)
++    }
++
++    /// 본문 표의 칸 폭과 줄 높이를 전체 크기가 `width`×`height` 가 되도록 고르게 늘이거나 줄인다.
++    pub fn scale_table_native(
 +        &mut self,
 +        section: usize,
 +        paragraph: usize,
-+        path: &[(usize, usize, usize)],
-+        reflow: &[usize],
++        control: usize,
++        width: u32,
++        height: u32,
 +    ) -> Result<(), HwpError> {
-+        let (Some(&(root, _, _)), Some(&(control, _, _))) = (path.first(), path.last()) else {
-+            return Err(HwpError::RenderError("경로가 비어있습니다".to_string()));
++        let Some(Control::Table(table)) = self.document.sections.get_mut(section)
++            .and_then(|section| section.paragraphs.get_mut(paragraph))
++            .and_then(|paragraph| paragraph.controls.get_mut(control))
++        else {
++            return Err(missing("표"));
 +        };
-+        self.rebuild_resolved_styles();
-+        let depth = path.len() - 1;
-+        let mut leaf = path.to_vec();
-+        for &cell in reflow {
-+            let count = self
-+                .resolve_table_mut_by_cell_path(section, paragraph, path)?
-+                .cells
-+                .get(cell)
-+                .map_or(0, |cell| cell.paragraphs.len());
-+            for inner in 0..count {
-+                leaf[depth] = (control, cell, inner);
-+                self.reflow_cell_paragraph_by_path(section, paragraph, &leaf, inner);
-+            }
-+            if count > 0 {
-+                leaf[depth] = (control, cell, 0);
-+                self.recalculate_cell_paragraph_vpos_by_path(section, paragraph, &leaf, 0, None);
++        let scale = |lengths: &[u32], wanted: u32| -> Vec<u32> {
++            let total: u64 = lengths.iter().map(|length| u64::from(*length)).sum::<u64>().max(1);
++            lengths.iter().map(|length| ((u64::from(*length) * u64::from(wanted) + total / 2) / total).max(200) as u32).collect()
++        };
++        let widths = scale(&table.get_column_widths(), width);
++        let heights = scale(&table.get_row_heights(), height);
++        for cell in &mut table.cells {
++            let from = usize::from(cell.row);
++            let to = (from + usize::from(cell.row_span)).min(heights.len());
++            if from < to {
++                cell.height = heights[from..to].iter().sum();
 +            }
 +        }
-+        self.mark_cell_control_dirty(section, paragraph, root);
-+        self.document.sections[section].raw_stream = None;
-+        self.remeasure_resized_table_native(section, paragraph, root)
++        table.set_column_widths(&widths).map_err(HwpError::RenderError)?;
++        let cells: Vec<(usize, usize)> = table.cells.iter().enumerate()
++            .map(|(index, cell)| (index, cell.paragraphs.len())).collect();
++        self.reflow_table_cell_paragraphs(section, paragraph, control, &cells);
++        self.relayout_objects_native(&[(section, paragraph)], false);
++        Ok(())
++    }
++
++    /// 크기가 바뀐 글상자의 글을 새 폭에 맞춰 줄을 다시 나눈다.
++    pub fn reflow_text_box_native(&mut self, section: usize, paragraph: usize, control: usize) {
++        let count = match self.document.sections.get(section)
++            .and_then(|section| section.paragraphs.get(paragraph))
++            .and_then(|paragraph| paragraph.controls.get(control))
++        {
++            Some(Control::Shape(shape)) => shape.drawing().and_then(|drawing| drawing.text_box.as_ref())
++                .map_or(0, |text_box| text_box.paragraphs.len()),
++            _ => 0,
++        };
++        for index in 0..count {
++            self.reflow_cell_paragraph(section, paragraph, control, 0, index);
++        }
++    }
++
++    /// 개체 모형을 직접 고친 뒤 그 문단과 구역을 다시 조판한다. `inline` 이면 글자처럼 취급한
++    /// 개체의 줄도 다시 나눈다.
++    pub fn relayout_objects_native(&mut self, places: &[(usize, usize)], inline: bool) {
++        let mut sections: Vec<usize> = Vec::new();
++        for &(section, paragraph) in places {
++            if self.document.sections.get(section).is_none_or(|section| section.paragraphs.len() <= paragraph) {
++                continue;
++            }
++            self.document.sections[section].paragraphs[paragraph].invalidate_layout_inputs();
++            if inline {
++                let stored_end = crate::renderer::composer::paragraph_flow_end(
++                    &self.document.sections[section].paragraphs[paragraph],
++                );
++                self.reflow_paragraph(section, paragraph);
++                let hwp3 = self.document.layout_profile().hwp3_layout();
++                crate::renderer::composer::recalculate_section_vpos(
++                    &mut self.document.sections[section].paragraphs, paragraph, None, stored_end,
++                    &self.styles, self.dpi, hwp3,
++                );
++            } else {
++                // 어울림 개체의 배제 밴드에 감긴 줄을 새 자리에 맞춘다. 밴드가 없으면 하는 일이 없다.
++                let _ = self.apply_body_edit_through_picture_band(section, paragraph, |_| {});
++            }
++            if !sections.contains(&section) {
++                sections.push(section);
++            }
++        }
++        for section in sections {
++            self.document.sections[section].raw_stream = None;
++            self.recompose_section(section);
++        }
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
 +    }
 +}
-diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index 30a2d82..72220e9 100644
---- a/src/document_core/commands/mod.rs
-+++ b/src/document_core/commands/mod.rs
-@@ -1,5 +1,6 @@
- // [#6840] 발췌 산출물에서 참조 없는 BinData 를 버린다 — 쪽을 잘라도 파일이 줄지 않던 문제.
- pub(crate) mod bin_data_prune;
-+mod cell_looks;
- mod clipboard;
- pub use clipboard::{ClipCell, ClipPieceData, ClipPoint, ClipShapeParts};
- mod clone_identity;
-diff --git a/src/model/style.rs b/src/model/style.rs
-index e41d990..6b87d5f 100644
---- a/src/model/style.rs
-+++ b/src/model/style.rs
-@@ -734,6 +734,10 @@ pub struct Style {
-     pub lock_form: bool,
- }
- 
-+/// [Jueony] `BorderFill::attr` 안의 "자동으로 나뉜 표의 경계선 설정"(HWPX `breakCellSeparateLine`)
-+/// 표시. 표의 테두리/배경에 서면 나뉜 자리의 가로선을 대각선 자리의 선으로 긋는다.
-+pub const BREAK_LINE_FLAG: u16 = 1 << 15;
-+
- /// 테두리/배경 (HWPTAG_BORDER_FILL)
- #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
- pub struct BorderFill {
-diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
-index 1501797..2c329b8 100644
---- a/src/parser/hwpx/header.rs
-+++ b/src/parser/hwpx/header.rs
-@@ -1673,6 +1673,11 @@ fn parse_border_fill(
-                 }
-             }
-             // Preserve shadow before page-style validation or any subsequent export.
-+            // [Jueony] 자동으로 나뉜 표의 경계선 설정.
-+            b"breakCellSeparateLine" => {
-+                if parse_bool(&attr) { bf.attr |= crate::model::style::BREAK_LINE_FLAG; }
-+                else { bf.attr &= !crate::model::style::BREAK_LINE_FLAG; }
-+            }
-             b"shadow" => {
-                 if parse_bool(&attr) { bf.attr |= 1 << 1; }
-                 else { bf.attr &= !(1 << 1); }
-diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index f76309d..f2d318d 100644
---- a/src/parser/mod.rs
-+++ b/src/parser/mod.rs
-@@ -1276,7 +1276,7 @@ pub(crate) fn populate_link_image_paths(doc: &mut Document) {
- 
- /// 문서 내 모든 AutoNumber 컨트롤에 번호를 할당한다.
- /// NewNumber 컨트롤을 만나면 해당 종류의 카운터를 리셋한다.
--pub(crate) fn assign_auto_numbers(doc: &mut Document) {
-+pub fn assign_auto_numbers(doc: &mut Document) {
-     use crate::model::control::AutoNumberType;
- 
-     // 번호 종류별 카운터 — DocProperties 시작번호로 초기화
-diff --git a/src/renderer/layout/border_rendering.rs b/src/renderer/layout/border_rendering.rs
-index 182e64b..161f1c9 100644
---- a/src/renderer/layout/border_rendering.rs
-+++ b/src/renderer/layout/border_rendering.rs
-@@ -1106,7 +1106,7 @@ fn create_editor_only_line(
-         .collect()
- }
- 
--fn border_line_type_from_code(code: u8) -> BorderLineType {
-+pub(super) fn border_line_type_from_code(code: u8) -> BorderLineType {
-     match code {
-         0 => BorderLineType::None,
-         1 => BorderLineType::Solid,
-diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
-index 8b60433..f31d829 100644
---- a/src/renderer/layout/table_partial.rs
-+++ b/src/renderer/layout/table_partial.rs
-@@ -5722,6 +5722,29 @@ impl LayoutEngine {
-             }
-         }
- 
-+        // [Jueony] 자동으로 나뉜 표의 경계선 설정: 앞 조각의 밑선과 이어진 조각의 윗선을
-+        // 표 테두리/배경에 둔 선으로 긋는다.
-+        if let Some(style) = table.border_fill_id.checked_sub(1)
-+            .and_then(|id| styles.border_styles.get(usize::from(id)))
-+            .filter(|style| style.diagonal_attr & crate::model::style::BREAK_LINE_FLAG != 0)
-+        {
-+            let line = Some(BorderLine {
-+                line_type: super::border_rendering::border_line_type_from_code(style.diagonal.diagonal_type),
-+                width: style.diagonal.width,
-+                color: style.diagonal.color,
-+            });
-+            if !is_last_part {
-+                if let Some(edge) = h_edges.last_mut() {
-+                    edge.fill(line);
-+                }
-+            }
-+            if is_continuation {
-+                if let Some(edge) = h_edges.first_mut() {
-+                    edge.fill(line);
-+                }
-+            }
-+        }
-+
-         // A recovered terminal Square-flow line also owns the final frame edge.
-         // Keep the paginator's consumed height separate from this paint-only expansion.
-         if self.profile.get().hwp5_stored_pagination_layout()
-diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
-index 3361e3d..bdebfcc 100644
---- a/src/serializer/doc_info.rs
-+++ b/src/serializer/doc_info.rs
-@@ -552,7 +552,8 @@ fn image_fill_mode_to_u8(mode: ImageFillMode) -> u8 {
- 
- pub fn serialize_border_fill(bf: &BorderFill) -> Vec<u8> {
-     let mut w = ByteWriter::new();
--    let mut attr = bf.attr;
-+    // [Jueony] HWP 쪽 자리가 확인되지 않은 나뉜 표 경계선 표시는 HWPX에만 쓴다.
-+    let mut attr = bf.attr & !crate::model::style::BREAK_LINE_FLAG;
-     let center_line = if bf.center_line != CenterLine::None {
-         bf.center_line
-     } else {
-diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
-index 15fbc03..29e8ba3 100644
---- a/src/serializer/hwpx/header.rs
-+++ b/src/serializer/hwpx/header.rs
-@@ -379,7 +379,7 @@ fn write_border_fill<W: Write>(
-             ("threeD", three_d),
-             ("shadow", shadow),
-             ("centerLine", center_line_type(bf)),
--            ("breakCellSeparateLine", "0"),
-+            ("breakCellSeparateLine", bool01(attr & crate::model::style::BREAK_LINE_FLAG != 0)),
-         ],
-     )?;
- 
+diff --git a/src/document_core/commands/object_ops/mod.rs b/src/document_core/commands/object_ops/mod.rs
+index 5aea66b..726e327 100644
+--- a/src/document_core/commands/object_ops/mod.rs
++++ b/src/document_core/commands/object_ops/mod.rs
+@@ -12,6 +12,8 @@ mod ruby_cell;
+ mod char_overlap_story;
+ mod connector;
+ mod equation;
++/// [Jueony] 개체 옮기기·복사·표 크기와 도형 편집 뒤의 재조판.
++mod geometry;
+ mod note;
+ mod object_order;
+ mod picture;

@@ -1,0 +1,569 @@
+diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
+index f5399be..c227ba9 100644
+--- a/src/document_core/commands/foreign_paste.rs
++++ b/src/document_core/commands/foreign_paste.rs
+@@ -491,9 +491,11 @@ impl BinPool {
+         record.storage_id = self.next_storage_id;
+         self.next_storage_id = self.next_storage_id.saturating_add(1);
+ 
++        // [jueony zo] 연결 항목의 내용 자리는 id 0 이다(저장하지 않는다).
++        let content_id = if record.data_type == BinDataType::Link { 0 } else { new_id };
+         self.list.push(record);
+         self.content.push(BinDataContent {
+-            id: new_id,
++            id: content_id,
+             data: src.data.clone(),
+             extension: src.extension.clone(),
+         });
+@@ -815,6 +817,9 @@ impl RemapCtx<'_> {
+         picture.image_attr.bin_data_id = self
+             .pool
+             .map_id(self.foreign, picture.image_attr.bin_data_id);
++        if let Some(crate::model::image::PictureVideo::Local(file)) = &mut picture.video {
++            *file = self.pool.map_id(self.foreign, *file);
++        }
+         if let Some(caption) = &mut picture.caption {
+             self.paragraphs(&mut caption.paragraphs);
+         }
+diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
+index 294dab5..5195f8d 100644
+--- a/src/document_core/converters/hwpx_to_hwp.rs
++++ b/src/document_core/converters/hwpx_to_hwp.rs
+@@ -665,6 +665,9 @@ fn collect_bin_order_from_control(
+     match ctrl {
+         Control::Picture(pic) => {
+             push_bin_order(pic.image_attr.bin_data_id, bin_count, order, seen);
++            if let Some(crate::model::image::PictureVideo::Local(file)) = pic.video {
++                push_bin_order(file, bin_count, order, seen);
++            }
+             // [#2736] 그림 캡션 문단도 순회한다. 표 캡션(아래 arm)·도형 캡션
+             // (collect_bin_order_from_shape)은 이미 방문하는데 그림 캡션만 빠져 있어,
+             // 같은 캡션 컨테이너인데 소유 개체 종류에 따라 순회 여부가 갈렸다.
+@@ -709,6 +712,9 @@ fn collect_bin_order_from_shape(
+     match shape {
+         ShapeObject::Picture(pic) => {
+             push_bin_order(pic.image_attr.bin_data_id, bin_count, order, seen);
++            if let Some(crate::model::image::PictureVideo::Local(file)) = pic.video {
++                push_bin_order(file, bin_count, order, seen);
++            }
+         }
+         ShapeObject::Ole(ole) => {
+             if let Ok(id) = u16::try_from(ole.bin_data_id) {
+@@ -761,6 +767,9 @@ fn remap_bin_refs_in_control(ctrl: &mut Control, remap: &[u16]) {
+     match ctrl {
+         Control::Picture(pic) => {
+             pic.image_attr.bin_data_id = remap_bin_ref(pic.image_attr.bin_data_id, remap);
++            if let Some(crate::model::image::PictureVideo::Local(file)) = &mut pic.video {
++                *file = remap_bin_ref(*file, remap);
++            }
+             // [#2736] 그림 캡션 문단 안의 그림도 리맵해야 한다. 미방문 시 캡션 안 그림의
+             // bin_data_id 가 재정렬 이전 번호로 남아 엉뚱한 이미지로 해석된다 —
+             // 표 캡션에 대한 동형 결함이 이미 table_caption_picture_bin_ref_is_remapped
+@@ -798,6 +807,9 @@ fn remap_bin_refs_in_shape(shape: &mut ShapeObject, remap: &[u16]) {
+     match shape {
+         ShapeObject::Picture(pic) => {
+             pic.image_attr.bin_data_id = remap_bin_ref(pic.image_attr.bin_data_id, remap);
++            if let Some(crate::model::image::PictureVideo::Local(file)) = &mut pic.video {
++                *file = remap_bin_ref(*file, remap);
++            }
+             // [#2767] 그룹 내부 그림(ShapeObject::Picture)은 drawing_mut()이 항상
+             // None 이라(모델상 DrawingObjAttr 를 갖지 않음) 아래 공통 캡션 remap
+             // 경로를 타지 않는다. Picture 자신의 caption 필드를 직접 재귀해야 한다.
+diff --git a/src/model/bin_data.rs b/src/model/bin_data.rs
+index 242c015..1e15285 100644
+--- a/src/model/bin_data.rs
++++ b/src/model/bin_data.rs
+@@ -86,6 +86,37 @@ pub enum BinDataStatus {
+     Ignored,
+ }
+ 
++impl BinDataContent {
++    /// [jueony zo] 연결(Link) 항목의 자리인가. `id` 0 은 저장되는 스트림이 없다는 뜻이며,
++    /// 목록과 내용의 위치를 맞추고 화면에 그릴 바이트만 잠시 들고 있다. 저장하지 않는다.
++    pub fn is_link_slot(&self) -> bool {
++        self.id == 0
++    }
++}
++
++/// [jueony zo] 연결 항목마다 내용 목록의 같은 자리에 빈 자리를 둔다. 그림은 위치 번호로
++/// 내용을 찾으므로, 자리가 없으면 연결 뒤의 포함 그림이 한 칸씩 어긋난다. 포함 항목이
++/// 모두 실려 있을 때만 한다(빠진 스트림이 있으면 종전 번호를 그대로 둔다).
++pub(crate) fn align_link_slots(list: &[BinData], content: &mut Vec<BinDataContent>) {
++    let links = list.iter().filter(|item| item.data_type == BinDataType::Link).count();
++    let stored = content.iter().filter(|item| item.extension != "ooxml_chart").count();
++    if links == 0 || links + stored != list.len() || content.iter().any(BinDataContent::is_link_slot) {
++        return;
++    }
++    for (index, item) in list.iter().enumerate() {
++        if item.data_type == BinDataType::Link {
++            let path = item.abs_path.as_deref().filter(|path| !path.is_empty()).or(item.rel_path.as_deref()).unwrap_or("");
++            let name = path.rsplit(['/', '\\']).next().unwrap_or("");
++            let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
++            content.insert(index.min(content.len()), BinDataContent {
++                id: 0,
++                data: BinDataBytes::Loaded(Vec::new()),
++                extension: extension.to_ascii_lowercase(),
++            });
++        }
++    }
++}
++
+ /// BinData 스토리지에서 로드된 실제 데이터
+ #[derive(Debug, Clone)]
+ pub struct BinDataContent {
+diff --git a/src/model/image.rs b/src/model/image.rs
+index feffc05..1866a0d 100644
+--- a/src/model/image.rs
++++ b/src/model/image.rs
+@@ -57,6 +57,10 @@ pub struct Picture {
+     /// `InsertPicture`의 `reverse` 옵션과 동일 개념). 파서가 읽지 않고 직렬화기가
+     /// 항상 "0"을 방출해 `reverse="1"`로 저장된 그림이 왕복 시 반전이 풀린다.
+     pub reverse: bool,
++    /// [jueony zo] 동영상 개체의 대표 그림이면 그 동영상. `None` 은 보통 그림이다.
++    /// HWP 는 `$vid` + HWPTAG_VIDEO_DATA, HWPX 는 `<hp:video>` 로 쓴다.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub video: Option<PictureVideo>,
+     /// HWPX `<hp:pic lock="...">` 값 — 개체 잠금(보호) 여부. 파서가 읽지 않고
+     /// 직렬화기가 항상 "0"을 방출해 lock="1"로 저장된 그림이 왕복 시 잠금 해제됐다.
+     pub lock: bool,
+@@ -108,6 +112,15 @@ impl Picture {
+     }
+ }
+ 
++/// [jueony zo] 동영상 개체가 가리키는 동영상.
++#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
++pub enum PictureVideo {
++    /// 로컬 동영상: BinData 번호(포함 또는 연결). 그림의 `bin_data_id` 와 같은 번호 체계.
++    Local(u16),
++    /// 웹 동영상: 붙여 넣은 태그.
++    Web(String),
++}
++
+ /// 자르기 정보
+ #[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+ pub struct CropInfo {
+diff --git a/src/parser/control/shape.rs b/src/parser/control/shape.rs
+index bca30c1..139e0b4 100644
+--- a/src/parser/control/shape.rs
++++ b/src/parser/control/shape.rs
+@@ -99,6 +99,7 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+             | tags::HWPTAG_SHAPE_COMPONENT_CURVE
+             | tags::HWPTAG_SHAPE_COMPONENT_TEXTART
+             | tags::HWPTAG_SHAPE_COMPONENT_PICTURE
++            | tags::HWPTAG_VIDEO_DATA
+                 if record.level <= base_level + 1 =>
+             {
+                 shape_tag_id = Some(record.tag_id);
+@@ -223,6 +224,13 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+         return Control::Shape(Box::new(ShapeObject::Ole(Box::new(ole))));
+     }
+ 
++    // [jueony zo] 동영상 개체 — 대표 그림에 동영상을 단 그림으로 다룬다.
++    if shape_tag_id == Some(tags::HWPTAG_VIDEO_DATA) {
++        let mut picture = parse_video_picture(common, drawing.shape_attr.clone(), shape_tag_data);
++        picture.caption = drawing.caption;
++        return Control::Picture(Box::new(picture));
++    }
++
+     // 그림 개체
+     if shape_tag_id == Some(tags::HWPTAG_SHAPE_COMPONENT_PICTURE) {
+         let mut picture = parse_picture(common, drawing.shape_attr.clone(), shape_tag_data);
+@@ -776,7 +784,8 @@ fn parse_container_children(child_records: &[Record], depth: u32) -> Vec<ShapeOb
+                 | tags::HWPTAG_SHAPE_COMPONENT_POLYGON
+                 | tags::HWPTAG_SHAPE_COMPONENT_CURVE
+                 | tags::HWPTAG_SHAPE_COMPONENT_TEXTART
+-                | tags::HWPTAG_SHAPE_COMPONENT_PICTURE => {
++                | tags::HWPTAG_SHAPE_COMPONENT_PICTURE
++                | tags::HWPTAG_VIDEO_DATA => {
+                     shape_tag_id = Some(record.tag_id);
+                     shape_tag_data = &record.data;
+                     break;
+@@ -908,6 +917,15 @@ fn parse_container_children(child_records: &[Record], depth: u32) -> Vec<ShapeOb
+                 parse_curve_shape_data(shape_tag_data, &mut curve);
+                 ShapeObject::Curve(curve)
+             }
++            Some(tags::HWPTAG_VIDEO_DATA) => {
++                let mut picture = parse_video_picture(
++                    CommonObjAttr::default(),
++                    child_drawing.shape_attr.clone(),
++                    shape_tag_data,
++                );
++                picture.href = picture.shape_attr.href.take();
++                ShapeObject::Picture(Box::new(picture))
++            }
+             Some(tags::HWPTAG_SHAPE_COMPONENT_PICTURE) => {
+                 let mut picture = parse_picture(
+                     CommonObjAttr::default(),
+@@ -934,6 +952,30 @@ fn parse_container_children(child_records: &[Record], depth: u32) -> Vec<ShapeOb
+     children
+ }
+ 
++/// [jueony zo] 동영상 개체 파싱 (HWPTAG_VIDEO_DATA): 종류 INT32(0 로컬, 1 웹), 로컬이면
++/// 동영상 BinData UINT16, 웹이면 태그(길이 WORD + WCHAR), 끝에 대표 그림 BinData UINT16.
++fn parse_video_picture(common: CommonObjAttr, shape_attr: ShapeComponentAttr, data: &[u8]) -> Picture {
++    use crate::model::image::PictureVideo;
++    let mut pic = Picture::default();
++    let (width, height) = (
++        shape_attr.current_width.max(common.width) as i32,
++        shape_attr.current_height.max(common.height) as i32,
++    );
++    pic.border_x = [0, 0, width, 0];
++    pic.border_y = [width, height, 0, height];
++    pic.common = common;
++    pic.shape_attr = shape_attr;
++    let mut r = ByteReader::new(data);
++    let web = r.read_u32().unwrap_or(0) == 1;
++    pic.video = Some(if web {
++        PictureVideo::Web(r.read_hwp_string().unwrap_or_default())
++    } else {
++        PictureVideo::Local(r.read_u16().unwrap_or(0))
++    });
++    pic.image_attr.bin_data_id = r.read_u16().unwrap_or(0);
++    pic
++}
++
+ /// 그림 개체 파싱
+ fn parse_picture(common: CommonObjAttr, shape_attr: ShapeComponentAttr, data: &[u8]) -> Picture {
+     let mut pic = Picture::default();
+diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
+index ac9da2b..6097453 100644
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -316,7 +316,13 @@ fn canonicalize_bin_item_refs(xml: &str, bin_data_items: &[content::PackageItem]
+     }
+     // [jueony -tz] 프레젠테이션 효과음(`soundIDRef`)도 같은 위치 번호로 고친다.
+     let xml = canonicalize_ref_key(xml, &canonical, "binaryItemIDRef=\"");
+-    canonicalize_ref_key(&xml, &canonical, "soundIDRef=\"")
++    let xml = canonicalize_ref_key(&xml, &canonical, "soundIDRef=\"");
++    // [jueony zo] 동영상 개체의 동영상과 대표 그림.
++    if !xml.contains("<hp:video ") {
++        return xml;
++    }
++    let xml = canonicalize_ref_key(&xml, &canonical, " fileIDRef=\"");
++    canonicalize_ref_key(&xml, &canonical, " imageIDRef=\"")
+ }
+ 
+ fn canonicalize_ref_key(xml: &str, canonical: &HashMap<&str, String>, key: &str) -> String {
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index 978c996..2bffdae 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -769,6 +769,12 @@ fn parse_paragraph_body(
+                         push_object_slot_placeholder(&mut text_parts);
+                         para.controls.push(pic);
+                     }
++                    b"video" => {
++                        // [jueony zo] 동영상 — 대표 그림에 동영상을 단 그림으로 다룬다.
++                        let video = parse_video(ce, reader)?;
++                        push_object_slot_placeholder(&mut text_parts);
++                        para.controls.push(video);
++                    }
+                     b"switch" => {
+                         // <hp:switch> — OOXML 차트 또는 OLE fallback
+                         // 구조: <hp:switch>
+@@ -3161,6 +3167,34 @@ fn parse_table_cell(
+ 
+ // ─── Picture ───
+ 
++/// [jueony zo] `<hp:video videotype fileIDRef imageIDRef tag>`: 배치 자식은 그림과 같다.
++fn parse_video(
++    e: &quick_xml::events::BytesStart,
++    reader: &mut Reader<&[u8]>,
++) -> Result<Control, HwpxError> {
++    use crate::model::image::PictureVideo;
++    let (mut web, mut file, mut image, mut tag) = (false, 0u16, 0u16, String::new());
++    let number = |value: &str| value.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0);
++    for attr in e.attributes().flatten() {
++        match attr.key.as_ref().as_bytes() {
++            b"videotype" => web = attr_str(&attr).eq_ignore_ascii_case("web"),
++            b"fileIDRef" => file = number(&attr_str(&attr)),
++            b"imageIDRef" => image = number(&attr_str(&attr)),
++            b"tag" => tag = attr_str(&attr),
++            _ => {}
++        }
++    }
++    let mut control = parse_picture(e, reader)?;
++    if let Control::Picture(pic) = &mut control {
++        pic.image_attr.bin_data_id = image;
++        pic.video = Some(if web { PictureVideo::Web(tag) } else { PictureVideo::Local(file) });
++        let (width, height) = (pic.common.width as i32, pic.common.height as i32);
++        pic.border_x = [0, 0, width, 0];
++        pic.border_y = [width, height, 0, height];
++    }
++    Ok(control)
++}
++
+ fn parse_picture(
+     e: &quick_xml::events::BytesStart,
+     reader: &mut Reader<&[u8]>,
+@@ -3535,7 +3569,7 @@ fn parse_picture(
+             }
+             Ok(Event::End(ref ee)) => {
+                 let eename = ee.name();
+-                if local_name(eename.as_ref()) == b"pic" {
++                if matches!(local_name(eename.as_ref()), b"pic" | b"video") {
+                     break;
+                 }
+             }
+@@ -5293,6 +5327,12 @@ fn parse_container_body(
+                             children.push(ShapeObject::Picture(pic));
+                         }
+                     }
++                    b"video" if !self_closing => {
++                        let child = parse_video(ce, reader)?;
++                        if let Control::Picture(pic) = child {
++                            children.push(ShapeObject::Picture(pic));
++                        }
++                    }
+                     b"rect" | b"ellipse" | b"line" | b"connectLine" | b"arc" | b"polygon"
+                     | b"curve" | b"textart"
+                         if !self_closing =>
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+index fa12d70..8797346 100644
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -1249,6 +1249,7 @@ pub(crate) fn populate_link_image_paths(doc: &mut Document) {
+     use crate::model::shape::ShapeObject;
+ 
+     let bin_data = doc.doc_info.bin_data_list.clone();
++    crate::model::bin_data::align_link_slots(&bin_data, &mut doc.bin_data_content);
+     for section in &mut doc.sections {
+         for para in &mut section.paragraphs {
+             for ctrl in &mut para.controls {
+diff --git a/src/parser/tags.rs b/src/parser/tags.rs
+index 92467f2..0c3aac9 100644
+--- a/src/parser/tags.rs
++++ b/src/parser/tags.rs
+@@ -106,6 +106,8 @@ pub const HWPTAG_MEMO_LIST: u16 = HWPTAG_BEGIN + 77;
+ pub const HWPTAG_FORBIDDEN_CHAR: u16 = HWPTAG_BEGIN + 78;
+ /// 차트 데이터
+ pub const HWPTAG_CHART_DATA: u16 = HWPTAG_BEGIN + 79;
++/// [jueony zo] 동영상 (HWP 5.0 문서 파일 구조: HWPTAG_VIDEO_DATA)
++pub const HWPTAG_VIDEO_DATA: u16 = HWPTAG_BEGIN + 82;
+ 
+ // ============================================================
+ // 인라인 컨트롤 코드 (텍스트 내 특수 문자)
+@@ -150,6 +152,8 @@ pub const CTRL_EQUATION: u32 = ctrl_id(b"eqed");
+ pub const CTRL_GEN_SHAPE: u32 = ctrl_id(b"gso ");
+ /// 그림 도형 (SHAPE_COMPONENT 내부 ctrl_id)
+ pub const SHAPE_PICTURE_ID: u32 = ctrl_id(b"$pic");
++/// [jueony zo] 동영상 도형 (SHAPE_COMPONENT 내부 ctrl_id)
++pub const SHAPE_VIDEO_ID: u32 = ctrl_id(b"$vid");
+ /// OLE 도형 (SHAPE_COMPONENT 내부 ctrl_id)
+ pub const SHAPE_OLE_ID: u32 = ctrl_id(b"$ole");
+ /// 사각형 (SHAPE_COMPONENT 내부 ctrl_id)
+diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
+index 58d8c64..59ded7d 100644
+--- a/src/serializer/cfb_writer.rs
++++ b/src/serializer/cfb_writer.rs
+@@ -421,7 +421,7 @@ fn write_hwp_cfb(
+     // 4. /BinData/BIN{XXXX}.{ext}
+     // BinData는 개별 압축 속성에 따라 재압축
+     const CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+-    for content in bin_data_content {
++    for content in bin_data_content.iter().filter(|content| !content.is_link_slot()) {
+         let (storage_id, ext, mut should_compress) =
+             find_bin_data_info_with_compress(bin_data_list, content, compressed);
+         if password.is_some() {
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+index c5a705b..7d8aab4 100644
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -1272,7 +1272,7 @@ fn serialize_picture_control(
+         tag_id: tags::HWPTAG_SHAPE_COMPONENT,
+         level: level + 1,
+         size: 0,
+-        data: serialize_shape_component(tags::SHAPE_PICTURE_ID, &pic.shape_attr, true),
++        data: serialize_shape_component(picture_component_id(pic), &picture_component_attr(pic), true),
+     });
+ 
+     // CTRL_DATA: SHAPE_COMPONENT 자식으로 배치 (level+2)
+@@ -1286,12 +1286,47 @@ fn serialize_picture_control(
+     }
+ 
+     // SHAPE_COMPONENT_PICTURE (SHAPE_COMPONENT의 자식)
+-    records.push(Record {
+-        tag_id: tags::HWPTAG_SHAPE_COMPONENT_PICTURE,
+-        level: level + 2,
+-        size: 0,
+-        data: serialize_picture_data(pic),
+-    });
++    records.push(picture_type_record(pic, level + 2));
++}
++
++/// [jueony zo] 그림 또는 동영상 개체의 SHAPE_COMPONENT ctrl_id.
++fn picture_component_id(pic: &Picture) -> u32 {
++    if pic.video.is_some() { tags::SHAPE_VIDEO_ID } else { tags::SHAPE_PICTURE_ID }
++}
++
++/// [jueony zo] 그림이었던 개체가 동영상이 되면(또는 그 반대) 저장된 ctrl_id 를 따라가지 않는다.
++fn picture_component_attr(pic: &Picture) -> ShapeComponentAttr {
++    let mut attr = pic.shape_attr.clone();
++    if pic.video.is_some() || attr.ctrl_id == tags::SHAPE_VIDEO_ID {
++        attr.ctrl_id = picture_component_id(pic);
++    }
++    attr
++}
++
++/// [jueony zo] 그림은 SHAPE_COMPONENT_PICTURE, 동영상은 VIDEO_DATA 레코드로 쓴다.
++fn picture_type_record(pic: &Picture, level: u16) -> Record {
++    use crate::model::image::PictureVideo;
++    let Some(video) = &pic.video else {
++        return Record {
++            tag_id: tags::HWPTAG_SHAPE_COMPONENT_PICTURE,
++            level,
++            size: 0,
++            data: serialize_picture_data(pic),
++        };
++    };
++    let mut w = ByteWriter::new();
++    match video {
++        PictureVideo::Local(file) => {
++            w.write_u32(0).unwrap();
++            w.write_u16(*file).unwrap();
++        }
++        PictureVideo::Web(tag) => {
++            w.write_u32(1).unwrap();
++            w.write_hwp_string(tag).unwrap();
++        }
++    }
++    w.write_u16(pic.image_attr.bin_data_id).unwrap();
++    Record { tag_id: tags::HWPTAG_VIDEO_DATA, level, size: 0, data: w.into_bytes() }
+ }
+ 
+ fn serialize_picture_data(pic: &Picture) -> Vec<u8> {
+@@ -1891,7 +1926,7 @@ fn group_container_component_data(
+             // (serialize_group_child 의 Group arm). 'gso ' 로 선언하면
+             // 한컴이 자식 트리를 세우지 못해 문서를 열지 못한다.
+             ShapeObject::Group(_) => tags::SHAPE_CONTAINER_ID,
+-            ShapeObject::Picture(_) => tags::SHAPE_PICTURE_ID,
++            ShapeObject::Picture(pic) => picture_component_id(pic),
+             ShapeObject::Chart(c) => c.drawing.shape_attr.ctrl_id,
+             ShapeObject::Ole(o) => {
+                 if o.drawing.shape_attr.ctrl_id != 0 {
+@@ -2150,14 +2185,9 @@ fn serialize_group_child_records(
+                 tag_id: tags::HWPTAG_SHAPE_COMPONENT,
+                 level: comp_level,
+                 size: 0,
+-                data: serialize_shape_component(tags::SHAPE_PICTURE_ID, &pic.shape_attr, false),
+-            });
+-            records.push(Record {
+-                tag_id: tags::HWPTAG_SHAPE_COMPONENT_PICTURE,
+-                level: type_level,
+-                size: 0,
+-                data: serialize_picture_data(pic),
++                data: serialize_shape_component(picture_component_id(pic), &picture_component_attr(pic), false),
+             });
++            records.push(picture_type_record(pic, type_level));
+         }
+         ShapeObject::Chart(chart) => {
+             // Task #195 단계 2: 그룹 내 차트는 raw_chart_data로 라운드트립
+diff --git a/src/serializer/hwpx/context.rs b/src/serializer/hwpx/context.rs
+index e62c0a1..472eb64 100644
+--- a/src/serializer/hwpx/context.rs
++++ b/src/serializer/hwpx/context.rs
+@@ -303,7 +303,7 @@ impl SerializeContext {
+         // binaryItemIDRef 의 숫자를 그대로 bin_data_id 로 파싱하므로(숫자 불변식),
+         // 순번(i+1) 명명은 링크 항목으로 id 에 구멍이 있는 문서(#1891 73504)에서
+         // 이름과 id 가 어긋나 재파스 그림 참조가 엉킨다.
+-        for bd in doc.bin_data_content.iter() {
++        for bd in doc.bin_data_content.iter().filter(|bd| !bd.is_link_slot()) {
+             // [#3546] OOXML 차트 파트(HWPX 파서가 60000+N 으로 주입)는 BinData 가
+             // 아니다 — 원본은 Chart/chartN.xml 이고 content.hpf 도 나열하지 않는다.
+             // manifest 등록 없이 원형 경로로 별도 방출한다.
+@@ -321,7 +321,10 @@ impl SerializeContext {
+             // (`BinData/image13.` 등, OLE·미상 임베드)를 담은 경우 라운드트립 확장자
+             // 멀티셋이 `bin` vs `""` 로 어긋나 PKG_FAIL 이 났다. 원본 형태를 보존한다.
+             // [jueony -tz] 한글처럼 소리(프레젠테이션 효과음)는 `audio{id}`로 이름 짓는다.
+-            let manifest_id = if bd.extension.eq_ignore_ascii_case("wav") {
++            let manifest_id = if mime_from_ext(&bd.extension).starts_with("video/") {
++                // [jueony zo] 동영상 개체의 동영상.
++                format!("video{}", bd.id)
++            } else if bd.extension.eq_ignore_ascii_case("wav") {
+                 format!("audio{}", bd.id)
+             } else {
+                 format!("image{}", bd.id)
+@@ -715,6 +718,15 @@ fn mime_from_ext(ext: &str) -> &'static str {
+         "tif" | "tiff" => "image/tiff",
+         "svg" => "image/svg+xml",
+         "wav" => "audio/wav",
++
++        "mp4" | "m4v" => "video/mp4",
++        "mpg" | "mpeg" => "video/mpeg",
++        "avi" => "video/x-msvideo",
++        "wmv" => "video/x-ms-wmv",
++        "asf" => "video/x-ms-asf",
++        "mov" => "video/quicktime",
++        "mkv" => "video/x-matroska",
++        "webm" => "video/webm",
+         _ => "application/octet-stream",
+     }
+ }
+diff --git a/src/serializer/hwpx/package_check.rs b/src/serializer/hwpx/package_check.rs
+index 9db38e0..4904301 100644
+--- a/src/serializer/hwpx/package_check.rs
++++ b/src/serializer/hwpx/package_check.rs
+@@ -172,6 +172,7 @@ pub fn check_package(hwpx_bytes: &[u8], doc: &Document) -> PackageCheckReport {
+     let (ir_chart, ir_bin): (Vec<_>, Vec<_>) = doc
+         .bin_data_content
+         .iter()
++        .filter(|b| !b.is_link_slot())
+         .partition(|b| b.extension == "ooxml_chart");
+     let zip_bin: Vec<&String> = names.iter().filter(|n| n.starts_with("BinData/")).collect();
+     if zip_bin.len() != ir_bin.len() {
+diff --git a/src/serializer/hwpx/picture.rs b/src/serializer/hwpx/picture.rs
+index 3acbfc4..8848015 100644
+--- a/src/serializer/hwpx/picture.rs
++++ b/src/serializer/hwpx/picture.rs
+@@ -75,6 +75,51 @@ pub fn write_picture<W: Write>(
+     // 그룹 내 그림 개체의 중첩 레벨이 저장 시 유실됐다(shape.rs rect/line 경로는 이미 보존).
+     let group_level = pic.shape_attr.group_level.to_string();
+ 
++    // [jueony zo] 동영상 개체 — `<hp:video videotype fileIDRef imageIDRef tag>`.
++    if let Some(video) = &pic.video {
++        use crate::model::image::PictureVideo;
++        let image = ctx.resolve_bin_id(pic.image_attr.bin_data_id).unwrap_or("").to_string();
++        let (kind, file, tag) = match video {
++            PictureVideo::Local(file) => ("Local", ctx.resolve_bin_id(*file).unwrap_or("").to_string(), ""),
++            PictureVideo::Web(tag) => ("Web", String::new(), tag.as_str()),
++        };
++        start_tag_attrs(
++            w,
++            "hp:video",
++            &[
++                ("id", &id_str),
++                ("zOrder", &z_order),
++                ("numberingType", &numbering_type),
++                ("textWrap", tw),
++                ("textFlow", tf),
++                ("lock", lock),
++                ("dropcapstyle", super::shape::drop_cap_style_str(pic.common.drop_cap_style)),
++                ("href", href),
++                ("groupLevel", &group_level),
++                ("instid", &instid),
++                ("videotype", kind),
++                ("fileIDRef", &file),
++                ("imageIDRef", &image),
++                ("tag", tag),
++            ],
++        )?;
++        super::shape::write_offset(w, &pic.shape_attr)?;
++        write_org_sz(w, &pic.shape_attr)?;
++        write_cur_sz(w, pic)?;
++        write_flip(w, &pic.shape_attr)?;
++        write_rotation_info(w, &pic.shape_attr)?;
++        super::shape::write_rendering_info(w, &pic.shape_attr)?;
++        write_sz(w, &pic.common)?;
++        write_pos(w, &pic.common)?;
++        write_out_margin(w, &pic.common)?;
++        if let Some(cap) = &pic.caption {
++            write_caption(w, cap, ctx)?;
++        }
++        super::shape::write_shape_comment(w, &pic.common)?;
++        end_tag(w, "hp:video")?;
++        return Ok(());
++    }
++
+     start_tag_attrs(
+         w,
+         "hp:pic",

@@ -1783,7 +1783,7 @@ index 0000000..0ddfdb7
 +    }
 +}
 diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
-index 46c967e..a7e3fff 100644
+index 4a0ede6..00b73d5 100644
 --- a/src/document_core/commands/clipboard.rs
 +++ b/src/document_core/commands/clipboard.rs
 @@ -12,6 +12,10 @@ use crate::model::control::Control;
@@ -1798,7 +1798,7 @@ index 46c967e..a7e3fff 100644
  /// 약 2mm (1mm = 7200/25.4 ≈ 283.46 HWPUNIT). 한컴 정합은 작업지시자 시각 대조로 미세조정.
  const PASTE_CASCADE_STEP_HU: u32 = 567;
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index fb2adba..6aa1961 100644
+index ff300a5..98f1ecd 100644
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
 @@ -15,7 +15,7 @@ use crate::model::paragraph::{CharShapeRef, Paragraph};
@@ -2125,7 +2125,7 @@ index fb2adba..6aa1961 100644
  fn next_free_field_id(doc: &Document) -> u32 {
      let mut max_id = 0u32;
 diff --git a/src/document_core/commands/html_import/inline_content.rs b/src/document_core/commands/html_import/inline_content.rs
-index 954c404..2366d66 100644
+index c3f8683..f61b96a 100644
 --- a/src/document_core/commands/html_import/inline_content.rs
 +++ b/src/document_core/commands/html_import/inline_content.rs
 @@ -282,6 +282,15 @@ impl DocumentCore {
@@ -2212,7 +2212,7 @@ index 954c404..2366d66 100644
      pub(crate) fn find_font_id(&self, name: &str) -> Option<u16> {
          let name_lower = name.to_lowercase();
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index 4ef04c1..30a2d82 100644
+index 694e469..3e23d94 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
 @@ -1,6 +1,7 @@
@@ -2224,7 +2224,7 @@ index 4ef04c1..30a2d82 100644
  // [#5769] 삭제의 참 역연산 — 조각 저장소. DeleteFragment 타입이 DocumentCore
  // 필드로 쓰이므로 pub(crate).
 diff --git a/src/document_core/helpers.rs b/src/document_core/helpers.rs
-index 77eb73b..71afd87 100644
+index a1f3778..2f5349a 100644
 --- a/src/document_core/helpers.rs
 +++ b/src/document_core/helpers.rs
 @@ -1178,8 +1178,7 @@ pub(crate) fn css_color_to_hwp_bgr(css: &str) -> Option<u32> {
@@ -2248,7 +2248,7 @@ index 77eb73b..71afd87 100644
  
  /// HTML 태그를 제거하고 텍스트만 추출한다.
 diff --git a/src/document_core/html_table_import.rs b/src/document_core/html_table_import.rs
-index 75d2f7f..3a24d8d 100644
+index e4b1f84..13ca5d6 100644
 --- a/src/document_core/html_table_import.rs
 +++ b/src/document_core/html_table_import.rs
 @@ -12,7 +12,7 @@ impl DocumentCore {
@@ -2270,7 +2270,7 @@ index 75d2f7f..3a24d8d 100644
              let mut row_cells: Vec<ParsedCell> = Vec::new();
  
 diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
-index 509154a..52c84a3 100644
+index 1a9d017..73b2d0f 100644
 --- a/src/document_core/mod.rs
 +++ b/src/document_core/mod.rs
 @@ -50,7 +50,7 @@ pub use commands::paragraph_block::{

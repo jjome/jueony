@@ -1,111 +1,2031 @@
-diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
-index 013b586..b5bcd32 100644
---- a/src/document_core/commands/table_ops.rs
-+++ b/src/document_core/commands/table_ops.rs
-@@ -1,6 +1,7 @@
- //! 표/셀 CRUD + 속성 조회·수정 관련 native 메서드
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+index 885b92d..c05416a 100644
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -341,6 +341,146 @@ impl DocumentCore {
+     }
+ }
  
- mod subdivision_grid;
-+mod restructure;
- mod nested_caption_attach;
- 
- use super::super::helpers::{
-diff --git a/src/document_core/commands/table_ops/restructure.rs b/src/document_core/commands/table_ops/restructure.rs
-new file mode 100644
-index 0000000..f362901
---- /dev/null
-+++ b/src/document_core/commands/table_ops/restructure.rs
-@@ -0,0 +1,78 @@
-+//! [Jueony -zzzzzzg] Puts a table back after its rows, columns or cells were rebuilt outside the
-+//! engine (줄/칸 추가·지우기, 셀 나누기, 크기 조절, 표 그리기·지우개), and measures its rows.
-+use super::{DocumentCore, HwpError};
-+use crate::model::style::BorderFill;
-+use crate::model::table::Table;
-+use crate::renderer::height_measurer::HeightMeasurer;
-+
++/// [jueony -zzzzzzb] 수식을 본문과 그 안 어디에나: 표 칸·표 안의 표 칸·글상자·머리말/꼬리말·
++/// 각주/미주. `path` 는 본문 문단 `parent` 에서 안으로 가는 [(컨트롤, 칸, 문단), ...] 이고, 본문
++/// 문단 자신이면 비운다.
 +impl DocumentCore {
-+    /// Replaces the table at `path` (control, cell, paragraph steps; the last step names the table
-+    /// by its control) with `table`, adds `fills` to the document's border list, and lays the
-+    /// text of the cells in `reflow` out again at their new widths.
-+    pub fn replace_table_model_native(
++    fn equation_paragraph_mut(
 +        &mut self,
 +        section: usize,
-+        paragraph: usize,
++        parent: usize,
 +        path: &[(usize, usize, usize)],
-+        table: Table,
-+        reflow: &[usize],
-+        fills: Vec<BorderFill>,
-+    ) -> Result<(), HwpError> {
-+        let Some(&(control, _, _)) = path.last() else {
-+            return Err(HwpError::RenderError("경로가 비어있습니다".to_string()));
-+        };
-+        let counts: Vec<(usize, usize)> = reflow
-+            .iter()
-+            .filter_map(|&index| Some((index, table.cells.get(index)?.paragraphs.len())))
-+            .collect();
-+        *self.resolve_table_mut_by_cell_path(section, paragraph, path)? = table;
-+        if !fills.is_empty() {
-+            self.document.doc_info.border_fills.extend(fills);
-+            self.document.doc_info.raw_stream_dirty = true;
-+            self.rebuild_resolved_styles();
-+        }
-+        if path.len() == 1 {
-+            let metrics = Self::table_cell_reflow_metrics(self.get_table_mut(section, paragraph, control)?);
-+            self.reflow_table_cell_paragraphs_after_split(section, paragraph, control, &counts, &metrics);
-+            for &(index, _) in &counts {
-+                self.rebuild_table_cell_vpos_ladder_native(section, paragraph, control, index);
++    ) -> Result<(Option<Host>, &mut Paragraph), HwpError> {
++        match path {
++            [] => {
++                let paragraph = self
++                    .document
++                    .sections
++                    .get_mut(section)
++                    .and_then(|section| section.paragraphs.get_mut(parent))
++                    .ok_or_else(|| missing("문단"))?;
++                Ok((None, paragraph))
 +            }
-+        } else {
-+            let depth = path.len() - 1;
-+            let mut inner = path.to_vec();
-+            for (index, paragraphs) in counts {
-+                for at in 0..paragraphs {
-+                    inner[depth] = (control, index, at);
-+                    self.reflow_cell_paragraph_by_path(section, paragraph, &inner, at);
-+                }
-+                inner[depth] = (control, index, 0);
-+                self.recalculate_cell_paragraph_vpos_by_path(section, paragraph, &inner, 0, None);
++            &[(control, cell, para)] => {
++                let (host, paragraph) =
++                    self.char_overlap_story_paragraph_mut(section, parent, control, cell, para)?;
++                Ok((Some(host), paragraph))
 +            }
++            path => Ok((None, self.get_cell_paragraph_mut_by_path(section, parent, path)?)),
 +        }
-+        self.invalidate_table_geometry_measurement(section, paragraph, path[0].0);
-+        self.document.sections[section].raw_stream = None;
-+        self.recompose_section(section);
-+        self.paginate_if_needed();
-+        Ok(())
 +    }
 +
-+    /// The heights the rows of `table` take on the page, in HWPUNIT: at least what their cells
-+    /// store, and more where the text needs it.
-+    pub fn measure_table_rows_native(&self, section: usize, table: &Table) -> Option<Vec<u32>> {
-+        let profile = self.effective_layout_profile();
-+        let measurer = HeightMeasurer::new(self.dpi)
-+            .with_native_hwp5(profile.native_hwp5_layout())
-+            .with_hwpx_stored_layout(profile.hwpx_stored_layout())
-+            .with_session_edited(profile.session_edited())
-+            .with_render_normalization(std::sync::Arc::clone(&self.render_normalization.overlay));
-+        let styles = self.styles.for_section(section);
-+        let measured = measurer.measure_table(table, 0, 0, &styles);
-+        if measured.row_heights.len() != usize::from(table.row_count) {
-+            return None;
++    fn finish_equation_edit(
++        &mut self,
++        host: Option<Host>,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++    ) -> Result<(), HwpError> {
++        match (host, path) {
++            (Some(host), &[(control, cell, para)]) => {
++                self.finish_char_overlap_story_edit(host, section, parent, control, cell, para)
++            }
++            (_, []) => {
++                let stored_end = crate::renderer::composer::paragraph_flow_end(
++                    &self.document.sections[section].paragraphs[parent],
++                );
++                self.reflow_paragraph(section, parent);
++                let hwp3_layout = self.document.layout_profile().hwp3_layout();
++                crate::renderer::composer::recalculate_section_vpos(
++                    &mut self.document.sections[section].paragraphs,
++                    parent,
++                    None,
++                    stored_end,
++                    &self.styles,
++                    self.dpi,
++                    hwp3_layout,
++                );
++                self.document.sections[section].raw_stream = None;
++                self.recompose_section(section);
++                self.paginate_if_needed();
++                self.invalidate_page_tree_cache();
++                Ok(())
++            }
++            (_, path) => self.finish_char_overlap_path_edit(section, parent, path),
 +        }
-+        measured.row_heights.iter().map(|height| {
-+            let units = height * 7200.0 / self.dpi;
-+            (units.is_finite() && units >= 0.0 && units < f64::from(i32::MAX)).then(|| units.round() as u32)
-+        }).collect()
++    }
++
++    /// 새 수식을 그 문단의 `char_offset` 자리에 글자처럼 넣고 컨트롤 번호를 돌려준다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn insert_equation_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        char_offset: usize,
++        script: &str,
++        font_size: u32,
++        color: u32,
++    ) -> Result<usize, HwpError> {
++        if section >= self.document.sections.len() {
++            return Err(missing("구역"));
++        }
++        let equation = self.inline_equation(section, script, font_size, color)?;
++        let (host, paragraph) = self.equation_paragraph_mut(section, parent, path)?;
++        if char_offset > paragraph.text.chars().count() {
++            return Err(HwpError::RenderError(format!("글자 위치 {} 범위 초과", char_offset)));
++        }
++        let insert_idx = crate::document_core::helpers::find_control_text_positions(paragraph)
++            .iter()
++            .position(|&position| position > char_offset)
++            .unwrap_or(paragraph.controls.len());
++        paragraph.align_ctrl_data_records();
++        paragraph
++            .controls
++            .insert(insert_idx, Control::Equation(Box::new(equation)));
++        paragraph.ctrl_data_records.insert(insert_idx, None);
++        paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++        paragraph.char_count += SLOT;
++        paragraph.control_mask |= 1u32 << 11;
++        paragraph.has_para_text = true;
++        self.finish_equation_edit(host, section, parent, path)?;
++        Ok(insert_idx)
++    }
++
++    /// 그 문단의 수식 `control_idx` 를 `props_json` 대로 고친다. 크기를 주지 않으면 스크립트에
++    /// 맞춘 크기가 된다.
++    pub fn set_equation_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control_idx: usize,
++        props_json: &str,
++    ) -> Result<(), HwpError> {
++        let dpi = self.dpi;
++        let (host, paragraph) = self.equation_paragraph_mut(section, parent, path)?;
++        let Some(Control::Equation(equation)) = paragraph.controls.get_mut(control_idx) else {
++            return Err(HwpError::RenderError("수식 컨트롤이 아님".to_string()));
++        };
++        Self::apply_equation_properties(equation, dpi, props_json);
++        paragraph.invalidate_layout_inputs();
++        self.finish_equation_edit(host, section, parent, path)
++    }
++
++    /// 그 문단의 수식 `control_idx` 를 지운다.
++    pub fn delete_equation_by_path_native(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control_idx: usize,
++    ) -> Result<(), HwpError> {
++        let (host, paragraph) = self.equation_paragraph_mut(section, parent, path)?;
++        if !matches!(paragraph.controls.get(control_idx), Some(Control::Equation(_))) {
++            return Err(HwpError::RenderError("수식 컨트롤이 아님".to_string()));
++        }
++        remove_control_slot(paragraph, control_idx);
++        paragraph.invalidate_layout_inputs();
++        self.finish_equation_edit(host, section, parent, path)
 +    }
 +}
-diff --git a/src/model/table/witnessed_tracks.rs b/src/model/table/witnessed_tracks.rs
-index 7e57d8b..f79fffb 100644
---- a/src/model/table/witnessed_tracks.rs
-+++ b/src/model/table/witnessed_tracks.rs
-@@ -6,8 +6,8 @@ impl Table {
-     /// when no cell spans that track alone. Never interpolate a hidden line.
-     pub(crate) fn witnessed_track_edges(&self, rows: bool) -> Option<Vec<u32>> {
-         let count = usize::from(if rows { self.row_count } else { self.col_count });
--        if count == 0 || usize::from(self.row_count) * usize::from(self.col_count) > 200
--            || self.cells.len() > 200 { return None; }
-+        if count == 0 || usize::from(self.row_count) * usize::from(self.col_count) > 4000
-+            || self.cells.len() > 4000 { return None; }
-         let mut graph = vec![Vec::new(); count + 1];
-         for cell in &self.cells {
-             let (start, span, length) = if rows {
++
+ /// [jueony -zzo] 문단의 `char_offset` 자리에 숨은 설명 컨트롤을 넣고 그 번호를 돌려준다 (본문의
+ /// `insert_hidden_comment_native` 와 같은 규칙: 8 유닛 자리, 컨트롤 마스크 0x000F).
+ fn put_hidden_comment(
+diff --git a/src/document_core/commands/object_ops/equation.rs b/src/document_core/commands/object_ops/equation.rs
+index bf54bdf..3b89d34 100644
+--- a/src/document_core/commands/object_ops/equation.rs
++++ b/src/document_core/commands/object_ops/equation.rs
+@@ -31,6 +31,35 @@ fn not_an_equation_error(ctrl: &Control) -> HwpError {
+     HwpError::RenderError("지정된 컨트롤이 수식이 아닙니다".to_string())
+ }
+ 
++/// [Jueony] 문서 안 모든 수식의 instance ID (표 칸·글상자·주석·머리말 안까지).
++fn equation_instance_ids(document: &crate::model::document::Document) -> std::collections::HashSet<u32> {
++    fn walk(paragraphs: &[crate::model::paragraph::Paragraph], found: &mut std::collections::HashSet<u32>) {
++        for control in paragraphs.iter().flat_map(|paragraph| &paragraph.controls) {
++            match control {
++                Control::Equation(equation) => {
++                    found.insert(equation.common.instance_id);
++                }
++                Control::Table(table) => table.cells.iter().for_each(|cell| walk(&cell.paragraphs, found)),
++                Control::Shape(shape) => {
++                    if let Some(text_box) = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()) {
++                        walk(&text_box.paragraphs, found);
++                    }
++                }
++                Control::Footnote(note) => walk(&note.paragraphs, found),
++                Control::Endnote(note) => walk(&note.paragraphs, found),
++                Control::Header(story) => walk(&story.paragraphs, found),
++                Control::Footer(story) => walk(&story.paragraphs, found),
++                _ => {}
++            }
++        }
++    }
++    let mut found = std::collections::HashSet::new();
++    for section in &document.sections {
++        walk(&section.paragraphs, &mut found);
++    }
++    found
++}
++
+ impl DocumentCore {
+     /// 레거시 `hwpeq5X` OLE 수식을 native equation으로 승격한다.
+     ///
+@@ -521,10 +550,6 @@ impl DocumentCore {
+         font_size: u32,
+         color: u32,
+     ) -> Result<String, HwpError> {
+-        use crate::model::control::Equation;
+-        use crate::model::shape::{CommonObjAttr, HorzRelTo, TextWrap, VertRelTo};
+-        use crate::parser::tags::CTRL_EQUATION;
+-
+         if section_idx >= self.document.sections.len() {
+             return Err(HwpError::RenderError(format!(
+                 "구역 인덱스 {} 범위 초과",
+@@ -537,6 +562,68 @@ impl DocumentCore {
+                 para_idx
+             )));
+         }
++        let equation = self.inline_equation(section_idx, script, font_size, color)?;
++
++        self.document.sections[section_idx].raw_stream = None;
++        let paragraph = &mut self.document.sections[section_idx].paragraphs[para_idx];
++
++        let insert_idx = {
++            let positions = crate::document_core::helpers::find_control_text_positions(paragraph);
++            let mut idx = paragraph.controls.len();
++            for (i, &pos) in positions.iter().enumerate() {
++                if pos > char_offset {
++                    idx = i;
++                    break;
++                }
++            }
++            idx
++        };
++
++        // [#3214] controls 기준 인덱스를 ctrl_data_records 에 그대로 쓰기 전에 정렬한다.
++        paragraph.align_ctrl_data_records();
++        paragraph
++            .controls
++            .insert(insert_idx, Control::Equation(Box::new(equation)));
++        paragraph.ctrl_data_records.insert(insert_idx, None);
++
++        paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++        paragraph.char_count += 8;
++        paragraph.control_mask |= 1u32 << 11;
++        paragraph.has_para_text = true;
++        self.shift_active_field_for_control_insert(section_idx, para_idx, insert_idx);
++
++        // 본문 문단 리플로우
++        // 본문 문단의 상자는 쪽 폭이 아니라 **열** 폭에서 나온다. 직접 계산하면
++        // ColumnDef(다단)·margin_gutter·가로 용지·양면 짝수쪽 여백 교환·손상
++        // PageDef 의 A4 폴백을 모두 놓친다 — 그리고 그 결과가 디스크로 나간다.
++        // 대화형 편집의 관문과 같은 한 곳을 쓴다.
++        self.reflow_paragraph(section_idx, para_idx);
++
++        self.recompose_section(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++
++        self.event_log.push(DocumentEvent::PictureInserted {
++            section: section_idx,
++            para: para_idx,
++        });
++        Ok(format!(
++            "{{\"ok\":true,\"paraIdx\":{},\"controlIdx\":{}}}",
++            para_idx, insert_idx
++        ))
++    }
++
++    /// [Jueony] 글자처럼 취급하는 새 수식 (한컴 저장본의 인라인 수식 계약).
++    pub(super) fn inline_equation(
++        &self,
++        section_idx: usize,
++        script: &str,
++        font_size: u32,
++        color: u32,
++    ) -> Result<crate::model::control::Equation, HwpError> {
++        use crate::model::control::Equation;
++        use crate::model::shape::{CommonObjAttr, HorzRelTo, TextWrap, VertRelTo};
++        use crate::parser::tags::CTRL_EQUATION;
+ 
+         let (width, height) = crate::renderer::equation::intrinsic_size_hwp(script, font_size);
+         let equation_order = self.document.sections[section_idx]
+@@ -562,8 +649,13 @@ impl DocumentCore {
+             .ok_or_else(|| {
+                 HwpError::RenderError("수식 instance ID를 더 이상 배정할 수 없습니다.".to_string())
+             })?;
+-        let instance_id = 0x4400_0000 | equation_instance_sequence;
+-        let equation = Equation {
++        let mut instance_id = 0x4400_0000 | equation_instance_sequence;
++        // [Jueony] 표 칸·글상자·주석 안 수식은 위 셈에 없으므로 쓰이는 번호는 건너뛴다.
++        let used = equation_instance_ids(&self.document);
++        while used.contains(&instance_id) && instance_id < 0x47ff_ffff {
++            instance_id += 1;
++        }
++        Ok(Equation {
+             common: CommonObjAttr {
+                 ctrl_id: CTRL_EQUATION,
+                 // 한컴 저장본의 인라인 수식 계약: 문단 기준 위치, 절대 크기,
+@@ -595,55 +687,7 @@ impl DocumentCore {
+             version_info: "Equation Version 60".to_string(),
+             font_name: "HYhwpEQ".to_string(),
+             ..Default::default()
+-        };
+-
+-        self.document.sections[section_idx].raw_stream = None;
+-        let paragraph = &mut self.document.sections[section_idx].paragraphs[para_idx];
+-
+-        let insert_idx = {
+-            let positions = crate::document_core::helpers::find_control_text_positions(paragraph);
+-            let mut idx = paragraph.controls.len();
+-            for (i, &pos) in positions.iter().enumerate() {
+-                if pos > char_offset {
+-                    idx = i;
+-                    break;
+-                }
+-            }
+-            idx
+-        };
+-
+-        // [#3214] controls 기준 인덱스를 ctrl_data_records 에 그대로 쓰기 전에 정렬한다.
+-        paragraph.align_ctrl_data_records();
+-        paragraph
+-            .controls
+-            .insert(insert_idx, Control::Equation(Box::new(equation)));
+-        paragraph.ctrl_data_records.insert(insert_idx, None);
+-
+-        paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
+-        paragraph.char_count += 8;
+-        paragraph.control_mask |= 1u32 << 11;
+-        paragraph.has_para_text = true;
+-        self.shift_active_field_for_control_insert(section_idx, para_idx, insert_idx);
+-
+-        // 본문 문단 리플로우
+-        // 본문 문단의 상자는 쪽 폭이 아니라 **열** 폭에서 나온다. 직접 계산하면
+-        // ColumnDef(다단)·margin_gutter·가로 용지·양면 짝수쪽 여백 교환·손상
+-        // PageDef 의 A4 폴백을 모두 놓친다 — 그리고 그 결과가 디스크로 나간다.
+-        // 대화형 편집의 관문과 같은 한 곳을 쓴다.
+-        self.reflow_paragraph(section_idx, para_idx);
+-
+-        self.recompose_section(section_idx);
+-        self.paginate_if_needed();
+-        self.invalidate_page_tree_cache();
+-
+-        self.event_log.push(DocumentEvent::PictureInserted {
+-            section: section_idx,
+-            para: para_idx,
+-        });
+-        Ok(format!(
+-            "{{\"ok\":true,\"paraIdx\":{},\"controlIdx\":{}}}",
+-            para_idx, insert_idx
+-        ))
++        })
+     }
+ }
+ 
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+index 83afd07..ba00bd2 100644
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -1732,6 +1732,7 @@ impl DocumentCore {
+                 round_rate: 0,
+                 x_coords: [0, w_i, w_i, 0],
+                 y_coords: [0, 0, h_i, h_i],
++                text_art: None,
+             }),
+         };
+ 
+diff --git a/src/model/mod.rs b/src/model/mod.rs
+index 74406c7..66e7382 100644
+--- a/src/model/mod.rs
++++ b/src/model/mod.rs
+@@ -25,6 +25,7 @@ pub mod raw_provenance;
+ pub mod shape;
+ pub mod style;
+ pub mod table;
++pub mod text_art;
+ 
+ /// HWP 내부 단위 (1/7200 인치, 부호 없음)
+ pub type HwpUnit = u32;
+diff --git a/src/model/shape.rs b/src/model/shape.rs
+index ab0e96a..f7f6695 100644
+--- a/src/model/shape.rs
++++ b/src/model/shape.rs
+@@ -626,6 +626,9 @@ pub struct RectangleShape {
+     pub x_coords: [i32; 4],
+     /// 꼭짓점 Y 좌표 (4개)
+     pub y_coords: [i32; 4],
++    /// [Jueony] 글맵시: 사각형처럼 저장되고 글을 외곽선으로 그린다.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub text_art: Option<Box<super::text_art::TextArt>>,
+ }
+ 
+ /// 사각형 기하의 구조적 컨트롤 종류. 글자·그림·채움·선 속성과 독립적이다.
+diff --git a/src/model/text_art.rs b/src/model/text_art.rs
+new file mode 100644
+index 0000000..30043d4
+--- /dev/null
++++ b/src/model/text_art.rs
+@@ -0,0 +1,137 @@
++//! [Jueony] 글맵시: text drawn as outlines bent into a box.
++//!
++//! A text art object is stored like a rectangle (four corners, line, fill, shadow) whose own
++//! record is SHAPE_COMPONENT_TEXTART (`$tat`) in HWP and `<hp:textart>` in HWPX, so the model
++//! keeps it as a `RectangleShape` with this part filled in.
++use crate::parser::byte_reader::ByteReader;
++use crate::serializer::byte_writer::ByteWriter;
++
++
++
++#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
++pub struct TextArt {
++    pub text: String,
++    pub font_name: String,
++    pub font_style: String,
++    /// 1 TTF, 2 HFT; 0 when the file does not say.
++    pub font_type: u32,
++    /// 글맵시 모양, in the order of `SHAPE_NAMES`.
++    pub shape: u32,
++    /// 줄 간격 and 글자 간격 in percent.
++    pub line_spacing: i32,
++    pub char_spacing: i32,
++    /// 0 왼쪽, 1 오른쪽, 2 가운데, 3 양쪽, 4 배분.
++    pub align: u32,
++    /// 0 없음, 1 비연속, 2 연속.
++    pub shadow_type: u32,
++    pub shadow_color: u32,
++    /// Percent of the box.
++    pub shadow_offset_x: i32,
++    pub shadow_offset_y: i32,
++    pub shadow_alpha: u8,
++    pub outline: Vec<[i32; 2]>,
++    /// Bytes of the HWP record after the known fields.
++    pub raw_trailing: Vec<u8>,
++}
++
++/// HWPX `textShape` names; a name's place is its HWP code.
++pub const SHAPE_NAMES: [&str; 55] = [
++    "PARALLELOGRAM", "INVERTED_PARALLELOGRAM", "INVERTED_UPWARD_CASCADE", "INVERTED_DOWNWARD_CASCADE",
++    "UPWARD_CASCADE", "DOWNWARD_CASCADE", "REDUCE_RIGHT", "REDUCE_LEFT", "ISOSCELES_TRAPEZOID",
++    "INVERTED_ISOSCELES_TRAPEZOID", "TOP_RIBBON_RECTANGLE", "BOTTOM_RIBBON_RECTANGLE", "CHEVRON",
++    "REVERSE_CHEVRON", "BOW_TIE", "HEXAGON", "WAVE1", "WAVE2", "WAVE3", "WAVE4",
++    "LEFT_TILT_CYLINDER", "RIGHT_TILT_CYLINDER", "BOTTOM_WIDE_CYLINDER", "TOP_WIDE_CYLINDER",
++    "THIN_CURVE_UP1", "THIN_CURVE_UP2", "THIN_CURVE_DOWN1", "THIN_CURVE_DOWN2", "INVERSED_FINGERNAIL",
++    "FINGERNAIL", "GINKO_LEAF1", "GINKO_LEAF2", "INFLATE_RIGHT", "INFLATE_LEFT", "INFLATE_UP_CONVEX",
++    "INFLATE_BOTTOM_CONVEX", "DEFLATE_TOP", "DEFLATE_BOTTOM", "DEFLATE", "INFLATE", "INFLATE_TOP",
++    "INFLATE_BOTTOM", "RECTANGLE", "LEFT_CYLINDER", "CYLINDER", "RIGHT_CYLINDER", "CIRCLE",
++    "CURVE_DOWN", "ARCH_UP", "ARCH_DOWN", "SINGLE_LINE_CIRCLE1", "SINGLE_LINE_CIRCLE2",
++    "TRIPLE_LINE_CIRCLE1", "TRIPLE_LINE_CIRCLE2", "DOUBLE_LINE_CIRCLE",
++];
++/// HWPX `align` names; a name's place is its HWP code.
++pub const ALIGN_NAMES: [&str; 5] = ["LEFT", "RIGHT", "CENTER", "FULL", "TABLE"];
++pub const SHADOW_NAMES: [&str; 3] = ["NONE", "PARALLEL", "CONTINUOUS"];
++
++/// The name of `code` in `names`, or the first one.
++pub fn name_of(names: &[&'static str], code: u32) -> &'static str {
++    names.get(code as usize).copied().unwrap_or(names[0])
++}
++
++/// The code of `name` in `names`, or 0.
++pub fn code_of(names: &[&str], name: &str) -> u32 {
++    names.iter().position(|known| known.eq_ignore_ascii_case(name)).unwrap_or(0) as u32
++}
++
++impl TextArt {
++    /// Reads the HWP record: the four corners, then the text art itself.
++    pub fn read(data: &[u8]) -> Option<(Self, [i32; 4], [i32; 4])> {
++        let mut r = ByteReader::new(data);
++        let (mut x, mut y) = ([0; 4], [0; 4]);
++        for corner in 0..4 {
++            x[corner] = r.read_i32().ok()?;
++            y[corner] = r.read_i32().ok()?;
++        }
++        let mut art = Self {
++            text: r.read_hwp_string().ok()?,
++            font_name: r.read_hwp_string().ok()?,
++            font_style: r.read_hwp_string().ok()?,
++            line_spacing: 120,
++            char_spacing: 100,
++            ..Self::default()
++        };
++        art.read_numbers(&mut r);
++        if r.remaining() > 0 {
++            art.raw_trailing = r.read_bytes(r.remaining()).unwrap_or_default();
++        }
++        Some((art, x, y))
++    }
++
++    fn read_numbers(&mut self, r: &mut ByteReader) -> Option<()> {
++        self.font_type = r.read_u32().ok()?;
++        self.shape = r.read_u32().ok()?;
++        self.line_spacing = r.read_i32().ok()?;
++        self.char_spacing = r.read_i32().ok()?;
++        self.align = r.read_u32().ok()?;
++        self.shadow_type = r.read_u32().ok()?;
++        self.shadow_offset_x = r.read_i32().ok()?;
++        self.shadow_offset_y = r.read_i32().ok()?;
++        self.shadow_color = r.read_color_ref().ok()?;
++        let count = r.read_u32().ok()? as usize;
++        if count <= r.remaining() / 8 {
++            for _ in 0..count {
++                self.outline.push([r.read_i32().ok()?, r.read_i32().ok()?]);
++            }
++        }
++        Some(())
++    }
++
++    /// The HWP record for this text art with its corners.
++    pub fn record(&self, x: &[i32; 4], y: &[i32; 4]) -> Vec<u8> {
++        let mut w = ByteWriter::new();
++        let _ = (|| -> std::io::Result<()> {
++            for corner in 0..4 {
++                w.write_i32(x[corner])?;
++                w.write_i32(y[corner])?;
++            }
++            w.write_hwp_string(&self.text)?;
++            w.write_hwp_string(&self.font_name)?;
++            w.write_hwp_string(&self.font_style)?;
++            w.write_u32(self.font_type)?;
++            w.write_u32(self.shape)?;
++            w.write_i32(self.line_spacing)?;
++            w.write_i32(self.char_spacing)?;
++            w.write_u32(self.align)?;
++            w.write_u32(self.shadow_type)?;
++            w.write_i32(self.shadow_offset_x)?;
++            w.write_i32(self.shadow_offset_y)?;
++            w.write_color_ref(self.shadow_color)?;
++            w.write_u32(self.outline.len() as u32)?;
++            for &[x, y] in &self.outline {
++                w.write_i32(x)?;
++                w.write_i32(y)?;
++            }
++            w.write_bytes(&self.raw_trailing)
++        })();
++        w.into_bytes()
++    }
++}
+diff --git a/src/parser/control/shape.rs b/src/parser/control/shape.rs
+index c35ab94..ec73275 100644
+--- a/src/parser/control/shape.rs
++++ b/src/parser/control/shape.rs
+@@ -97,6 +97,7 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+             | tags::HWPTAG_SHAPE_COMPONENT_ARC
+             | tags::HWPTAG_SHAPE_COMPONENT_POLYGON
+             | tags::HWPTAG_SHAPE_COMPONENT_CURVE
++            | tags::HWPTAG_SHAPE_COMPONENT_TEXTART
+             | tags::HWPTAG_SHAPE_COMPONENT_PICTURE
+                 if record.level <= base_level + 1 =>
+             {
+@@ -291,6 +292,9 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+             let mut rect = RectangleShape::default();
+             rect.common = common;
+             rect.drawing = drawing;
++            if shape_tag_id == Some(tags::HWPTAG_SHAPE_COMPONENT_TEXTART) {
++                parse_text_art_shape_data(shape_tag_data, &mut rect);
++            }
+             Control::Shape(Box::new(ShapeObject::Rectangle(rect)))
+         }
+     }
+@@ -771,6 +775,7 @@ fn parse_container_children(child_records: &[Record], depth: u32) -> Vec<ShapeOb
+                 | tags::HWPTAG_SHAPE_COMPONENT_ARC
+                 | tags::HWPTAG_SHAPE_COMPONENT_POLYGON
+                 | tags::HWPTAG_SHAPE_COMPONENT_CURVE
++                | tags::HWPTAG_SHAPE_COMPONENT_TEXTART
+                 | tags::HWPTAG_SHAPE_COMPONENT_PICTURE => {
+                     shape_tag_id = Some(record.tag_id);
+                     shape_tag_data = &record.data;
+@@ -916,6 +921,9 @@ fn parse_container_children(child_records: &[Record], depth: u32) -> Vec<ShapeOb
+             _ => {
+                 let mut rect = RectangleShape::default();
+                 rect.drawing = child_drawing;
++                if shape_tag_id == Some(tags::HWPTAG_SHAPE_COMPONENT_TEXTART) {
++                    parse_text_art_shape_data(shape_tag_data, &mut rect);
++                }
+                 ShapeObject::Rectangle(rect)
+             }
+         };
+@@ -1084,6 +1092,15 @@ fn parse_rect_shape_data(data: &[u8], rect: &mut RectangleShape) {
+     }
+ }
+ 
++/// [Jueony] 글맵시 데이터 파싱.
++fn parse_text_art_shape_data(data: &[u8], rect: &mut RectangleShape) {
++    if let Some((art, x, y)) = crate::model::text_art::TextArt::read(data) {
++        rect.x_coords = x;
++        rect.y_coords = y;
++        rect.text_art = Some(Box::new(art));
++    }
++}
++
+ /// 타원 도형 데이터 파싱 (60바이트)
+ fn parse_ellipse_shape_data(data: &[u8], ellipse: &mut EllipseShape) {
+     let mut r = ByteReader::new(data);
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index e47b61d..d41e219 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -822,7 +822,7 @@ fn parse_paragraph_body(
+                         parse_lineseg_array(reader, &mut para)?;
+                     }
+                     b"rect" | b"ellipse" | b"line" | b"connectLine" | b"arc" | b"polygon"
+-                    | b"curve" => {
++                    | b"curve" | b"textart" => {
+                         // 그리기 객체 파싱
+                         let shape = parse_shape_object(local, ce, reader)?;
+                         push_object_slot_placeholder(&mut text_parts);
+@@ -4681,6 +4681,57 @@ fn parse_draw_text_body(
+     Ok(())
+ }
+ 
++// ─── [Jueony] 글맵시 ───
++
++fn parse_text_art_attrs(e: &quick_xml::events::BytesStart) -> crate::model::text_art::TextArt {
++    let mut art = crate::model::text_art::TextArt {
++        line_spacing: 120,
++        char_spacing: 100,
++        ..Default::default()
++    };
++    for attr in e.attributes().flatten() {
++        if attr.key.as_ref().as_bytes() == b"text" {
++            art.text = attr_str(&attr);
++        }
++    }
++    art
++}
++
++fn parse_text_art_pr(e: &quick_xml::events::BytesStart, art: &mut crate::model::text_art::TextArt) {
++    use crate::model::text_art::{code_of, ALIGN_NAMES, SHAPE_NAMES};
++    for attr in e.attributes().flatten() {
++        match attr.key.as_ref().as_bytes() {
++            b"fontName" => art.font_name = attr_str(&attr),
++            b"fontStyle" => art.font_style = attr_str(&attr),
++            b"fontType" => {
++                art.font_type = match attr_str(&attr).as_str() {
++                    "TTF" => 1,
++                    "HFT" => 2,
++                    _ => 0,
++                }
++            }
++            b"textShape" => art.shape = code_of(&SHAPE_NAMES, &attr_str(&attr)),
++            b"lineSpacing" => art.line_spacing = parse_i32(&attr),
++            b"charSpacing" => art.char_spacing = parse_i32(&attr),
++            b"align" => art.align = code_of(&ALIGN_NAMES, &attr_str(&attr)),
++            _ => {}
++        }
++    }
++}
++
++fn parse_text_art_shadow(e: &quick_xml::events::BytesStart, art: &mut crate::model::text_art::TextArt) {
++    let (_, color, x, y, alpha) = parse_shape_shadow_attr(e);
++    for attr in e.attributes().flatten() {
++        if attr.key.as_ref().as_bytes() == b"type" {
++            art.shadow_type = crate::model::text_art::code_of(&crate::model::text_art::SHADOW_NAMES, &attr_str(&attr));
++        }
++    }
++    art.shadow_color = color;
++    art.shadow_offset_x = x;
++    art.shadow_offset_y = y;
++    art.shadow_alpha = alpha;
++}
++
+ // ─── 그리기 객체 파싱 (rect, ellipse, line, arc, polygon, curve) ───
+ 
+ /// `<hp:rect>`, `<hp:ellipse>` 등 그리기 객체를 파싱하여 `Control::Shape`를 반환한다.
+@@ -4725,6 +4776,9 @@ fn parse_shape_object(
+     let mut connect_end_subject_id = 0_u32;
+     let mut connect_end_subject_index = 0_u32;
+     let mut connect_control_points = Vec::new();
++    // [Jueony] `<hp:textart>`: 글과 글맵시 속성. 안의 shadow 는 도형 그림자와 따로다.
++    let mut text_art = (shape_type == b"textart").then(|| Box::new(parse_text_art_attrs(e)));
++    let mut in_text_art_pr = false;
+ 
+     let tag_name = String::from_utf8_lossy(shape_type).to_string();
+     let mut caption: Option<crate::model::shape::Caption> = None;
+@@ -4895,6 +4949,17 @@ fn parse_shape_object(
+                             fill = parse_shape_fill_brush(reader)?;
+                         }
+                     }
++                    b"textartPr" => {
++                        if let Some(art) = &mut text_art {
++                            parse_text_art_pr(ce, art);
++                            in_text_art_pr = !self_closing;
++                        }
++                    }
++                    b"shadow" if in_text_art_pr => {
++                        if let Some(art) = &mut text_art {
++                            parse_text_art_shadow(ce, art);
++                        }
++                    }
+                     b"shadow" => {
+                         shadow_acc = Some(parse_shape_shadow_attr(ce));
+                     }
+@@ -4903,6 +4968,9 @@ fn parse_shape_object(
+             }
+             Ok(Event::End(ref ee)) => {
+                 let eename = ee.name();
++                if local_name(eename.as_ref()) == b"textartPr" {
++                    in_text_art_pr = false;
++                }
+                 if local_name(eename.as_ref()) == shape_type {
+                     break;
+                 }
+@@ -4914,6 +4982,10 @@ fn parse_shape_object(
+         buf.clear();
+     }
+ 
++    if let Some(art) = &mut text_art {
++        art.outline = polygon_points.iter().map(|point| [point.x, point.y]).collect();
++    }
++
+     let storage_kind = if text_box.is_some() {
+         ShapeStorageKind::TextBoxDrawing
+     } else {
+@@ -4945,6 +5017,7 @@ fn parse_shape_object(
+             round_rate: object_ids.round_rate,
+             x_coords,
+             y_coords,
++            text_art,
+         }),
+         b"ellipse" => ShapeObject::Ellipse(EllipseShape {
+             common,
+@@ -5030,6 +5103,7 @@ fn parse_shape_object(
+             round_rate: object_ids.round_rate,
+             x_coords,
+             y_coords,
++            text_art,
+         }),
+     };
+ 
+@@ -5120,7 +5194,7 @@ fn parse_container_body(
+                         }
+                     }
+                     b"rect" | b"ellipse" | b"line" | b"connectLine" | b"arc" | b"polygon"
+-                    | b"curve"
++                    | b"curve" | b"textart"
+                         if !self_closing =>
+                     {
+                         // 자식 그리기 객체
+diff --git a/src/parser/tags.rs b/src/parser/tags.rs
+index f4ffb97..92467f2 100644
+--- a/src/parser/tags.rs
++++ b/src/parser/tags.rs
+@@ -154,6 +154,8 @@ pub const SHAPE_PICTURE_ID: u32 = ctrl_id(b"$pic");
+ pub const SHAPE_OLE_ID: u32 = ctrl_id(b"$ole");
+ /// 사각형 (SHAPE_COMPONENT 내부 ctrl_id)
+ pub const SHAPE_RECT_ID: u32 = ctrl_id(b"$rec");
++/// [Jueony] 글맵시 (SHAPE_COMPONENT 내부 ctrl_id)
++pub const SHAPE_TEXTART_ID: u32 = ctrl_id(b"$tat");
+ /// 직선 (SHAPE_COMPONENT 내부 ctrl_id)
+ pub const SHAPE_LINE_ID: u32 = ctrl_id(b"$lin");
+ /// 타원 (SHAPE_COMPONENT 내부 ctrl_id)
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+index c20cbe1..d2e2c94 100644
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -1478,6 +1478,31 @@ impl LayoutEngine {
+         };
+ 
+         match shape {
++            // [Jueony] 글맵시: 글 외곽선을 상자에 맞춰 휜 패스.
++            #[cfg(not(target_arch = "wasm32"))]
++            ShapeObject::Rectangle(rect) if rect.text_art.is_some() => {
++                let Some(art) = rect.text_art.as_deref() else { return };
++                let (style, gradient) = drawing_to_shape_style(&rect.drawing);
++                let frame = BoundingBox::new(render_x, render_y, render_w, render_h);
++                for (commands, style, gradient) in
++                    super::super::pdf::text_art_figures(art, &frame, style, gradient)
++                {
++                    let mut path_node = PathNode::new(commands, style, gradient);
++                    path_node.section_index = Some(section_index);
++                    path_node.para_index = Some(para_index);
++                    path_node.control_index = Some(control_index);
++                    path_node.transform = transform;
++                    path_node.cell_index = cell_index;
++                    path_node.cell_para_index = cell_para_index;
++                    path_node.outer_table_control_index = outer_table_control_index;
++                    let node_id = tree.next_id();
++                    parent.children.push(RenderNode::new(
++                        node_id,
++                        RenderNodeType::Path(path_node),
++                        frame,
++                    ));
++                }
++            }
+             ShapeObject::Rectangle(rect) => {
+                 let (mut style, gradient) = drawing_to_shape_style(&rect.drawing);
+                 // 기존 글상자 보정만 적용한다. 일반 사각형의 선은 원본 스타일을 따른다.
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index d1d9637..e1b0ef0 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -54,9 +54,13 @@ pub mod pagination;
+ #[cfg(any(target_arch = "wasm32", test))]
+ pub(crate) mod partial_replay;
+ #[cfg(not(target_arch = "wasm32"))]
++pub mod object_ink;
++#[cfg(not(target_arch = "wasm32"))]
+ pub mod pdf;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod pdf_raster_fidelity;
++#[cfg(not(target_arch = "wasm32"))]
++pub mod text_art;
+ pub mod pua_oldhangul;
+ pub mod render_normalization;
+ pub mod render_tree;
+diff --git a/src/renderer/object_ink.rs b/src/renderer/object_ink.rs
+new file mode 100644
+index 0000000..5f59c8a
+--- /dev/null
++++ b/src/renderer/object_ink.rs
+@@ -0,0 +1,530 @@
++//! [Jueony] Drawing objects as a flat list of painted paths and pictures.
++//!
++//! The editing view paints with its own canvas. It gets every drawing object (equations, charts,
++//! groups, text art, shapes and placed pictures) from the same SVG writer and the same fonts as
++//! the PDF and the print preview, resolved here into plain outlines in page pixels.
++use std::collections::VecDeque;
++use std::hash::{Hash, Hasher};
++use std::sync::{Arc, Mutex};
++
++use usvg::tiny_skia_path::{PathSegment, Transform};
++
++use super::render_tree::{BoundingBox, PageNode, PageRenderTree, RenderNode, RenderNodeType};
++use super::svg::SvgRenderer;
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub enum InkSegment {
++    Move([f32; 2]),
++    Line([f32; 2]),
++    Cubic([f32; 6]),
++    Close,
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub enum InkPaint {
++    Solid { color: [u8; 3], opacity: f32 },
++    /// A gradient in its own space; `transform` (a b c d e f) takes it to the page. `spread` is
++    /// 0 pad, 1 reflect, 2 repeat. Each stop is its offset, colour and opacity.
++    Linear { from: [f32; 2], to: [f32; 2], transform: [f32; 6], spread: u8, stops: Vec<(f32, [u8; 3], f32)> },
++    Radial { center: [f32; 2], focus: [f32; 2], radius: f32, transform: [f32; 6], spread: u8, stops: Vec<(f32, [u8; 3], f32)> },
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct InkStroke {
++    pub paint: InkPaint,
++    pub width: f32,
++    /// Lengths of the drawn and skipped pieces in page pixels; empty for a solid line.
++    pub dashes: Vec<f32>,
++    pub dash_offset: f32,
++    /// 0 butt, 1 round, 2 square.
++    pub cap: u8,
++    /// 0 miter, 1 round, 2 bevel.
++    pub join: u8,
++    pub miter: f32,
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub enum InkCommand {
++    Path { segments: Vec<InkSegment>, even_odd: bool, fill: Option<InkPaint>, stroke: Option<InkStroke> },
++    /// A PNG of `width`×`height` units put on the page by `transform` (a b c d e f).
++    Image { png: Arc<Vec<u8>>, width: f32, height: f32, transform: [f32; 6], opacity: f32 },
++    PushClip { segments: Vec<InkSegment>, even_odd: bool },
++    PopClip,
++}
++
++const MAX_COMMANDS: usize = 40_000;
++const MAX_TILES: usize = 10_000;
++const CACHED_OBJECTS: usize = 256;
++
++/// The order a node's children are painted in: page background, master page, behind the text,
++/// with the text, in front of it; then the stored order.
++pub fn paint_order(node: &RenderNode) -> (u8, i32, u32) {
++    SvgRenderer::node_z_sort_key(node)
++}
++
++/// Whether any child of `node` is painted out of the stored order.
++pub fn reorders_children(node: &RenderNode) -> bool {
++    SvgRenderer::children_need_plane_reorder(node)
++}
++
++fn is_text(node: &RenderNode) -> bool {
++    matches!(node.node_type, RenderNodeType::TextRun(_) | RenderNodeType::FootnoteMarker(_))
++}
++
++/// The node without its text, which the editing view paints itself.
++fn without_text(node: &RenderNode) -> RenderNode {
++    let mut copy = RenderNode::new(node.id, node.node_type.clone(), node.bbox);
++    copy.layer = node.layer;
++    copy.visible = node.visible;
++    copy.editor_only = node.editor_only;
++    copy.children = node.children.iter().filter(|child| !is_text(child)).map(without_text).collect();
++    copy
++}
++
++/// A picture's bytes by length and samples, so a large one is not read whole on every page build.
++fn hash_pictures(node: &RenderNode, state: &mut impl Hasher) {
++    if let RenderNodeType::Image(image) = &node.node_type {
++        if let Some(data) = &image.data {
++            data.len().hash(state);
++            let step = (data.len() / 4096).max(1);
++            for at in (0..data.len()).step_by(step) {
++                state.write_u8(data[at]);
++            }
++            data[data.len().saturating_sub(256)..].hash(state);
++        }
++    }
++    for child in &node.children {
++        hash_pictures(child, state);
++    }
++}
++
++/// The node as the page builder described it. Node ids are left out: they are given anew on
++/// every build and only name clips and gradients.
++fn node_key(node: &RenderNode, size: (f64, f64), with_text: bool) -> Option<(u64, u64)> {
++    let described = serde_json::to_string(node).ok()?;
++    let mut first = std::collections::hash_map::DefaultHasher::new();
++    let mut second = std::collections::hash_map::DefaultHasher::new();
++    second.write_u64(0x9E37_79B9_7F4A_7C15);
++    for state in [&mut first, &mut second] {
++        (size.0.to_bits(), size.1.to_bits(), with_text).hash(state);
++        for (index, part) in described.split("\"id\":").enumerate() {
++            let part = if index == 0 { part } else { part.trim_start_matches(|c: char| c.is_ascii_digit()) };
++            part.hash(state);
++        }
++        hash_pictures(node, state);
++    }
++    Some((first.finish(), second.finish()))
++}
++
++type InkCache = VecDeque<((u64, u64), Arc<Vec<InkCommand>>)>;
++
++/// What the drawing object at `node` paints on a page of `size` pixels. Its text is left out
++/// unless `with_text`. `None` when it cannot be drawn.
++pub fn object_ink(node: &RenderNode, size: (f64, f64), with_text: bool) -> Option<Arc<Vec<InkCommand>>> {
++    static CACHE: Mutex<InkCache> = Mutex::new(VecDeque::new());
++    let key = node_key(node, size, with_text)?;
++    if let Ok(cache) = CACHE.lock() {
++        if let Some((_, ink)) = cache.iter().find(|(known, _)| *known == key) {
++            return Some(ink.clone());
++        }
++    }
++    let content = if with_text { node.clone() } else { without_text(node) };
++    let svg = node_svg(content, size);
++    let tree = super::pdf::screen_svg_tree(&svg).ok()?;
++    let mut commands = Vec::new();
++    push_group(tree.root(), Transform::identity(), 1.0, &[], &mut commands, 0);
++    let ink = Arc::new(commands);
++    if let Ok(mut cache) = CACHE.lock() {
++        cache.push_back((key, ink.clone()));
++        while cache.len() > CACHED_OBJECTS {
++            cache.pop_front();
++        }
++    }
++    Some(ink)
++}
++
++fn node_svg(mut node: RenderNode, (width, height): (f64, f64)) -> String {
++    // The object's own plane was decided by the caller.
++    node.layer = None;
++    let mut tree = PageRenderTree::new(0, width, height);
++    tree.root = RenderNode::new(
++        0,
++        RenderNodeType::Page(PageNode { page_index: 0, width, height, section_index: 0 }),
++        BoundingBox::new(0.0, 0.0, width, height),
++    );
++    tree.root.children.push(node);
++    let mut renderer = SvgRenderer::new();
++    renderer.show_missing_picture_placeholder = true;
++    renderer.render_tree(&tree);
++    renderer.output().to_owned()
++}
++
++fn matrix(t: Transform) -> [f32; 6] {
++    [t.sx, t.ky, t.kx, t.sy, t.tx, t.ty]
++}
++
++fn map(t: Transform, x: f32, y: f32) -> [f32; 2] {
++    [t.sx * x + t.kx * y + t.tx, t.ky * x + t.sy * y + t.ty]
++}
++
++fn scale_of(t: Transform) -> f32 {
++    (t.sx * t.sy - t.kx * t.ky).abs().sqrt()
++}
++
++fn path_segments(path: &usvg::tiny_skia_path::Path, t: Transform) -> Vec<InkSegment> {
++    let mut out = Vec::new();
++    let mut at = (0.0_f32, 0.0_f32);
++    for segment in path.segments() {
++        match segment {
++            PathSegment::MoveTo(p) => {
++                at = (p.x, p.y);
++                out.push(InkSegment::Move(map(t, p.x, p.y)));
++            }
++            PathSegment::LineTo(p) => {
++                at = (p.x, p.y);
++                out.push(InkSegment::Line(map(t, p.x, p.y)));
++            }
++            PathSegment::QuadTo(c, p) => {
++                let first = map(t, at.0 + (c.x - at.0) * 2.0 / 3.0, at.1 + (c.y - at.1) * 2.0 / 3.0);
++                let second = map(t, p.x + (c.x - p.x) * 2.0 / 3.0, p.y + (c.y - p.y) * 2.0 / 3.0);
++                let end = map(t, p.x, p.y);
++                out.push(InkSegment::Cubic([first[0], first[1], second[0], second[1], end[0], end[1]]));
++                at = (p.x, p.y);
++            }
++            PathSegment::CubicTo(a, b, p) => {
++                let (first, second, end) = (map(t, a.x, a.y), map(t, b.x, b.y), map(t, p.x, p.y));
++                out.push(InkSegment::Cubic([first[0], first[1], second[0], second[1], end[0], end[1]]));
++                at = (p.x, p.y);
++            }
++            PathSegment::Close => out.push(InkSegment::Close),
++        }
++    }
++    out
++}
++
++fn stops(gradient: &usvg::BaseGradient, opacity: f32) -> Vec<(f32, [u8; 3], f32)> {
++    gradient.stops().iter().map(|stop| {
++        let color = stop.color();
++        (stop.offset().get(), [color.red, color.green, color.blue], stop.opacity().get() * opacity)
++    }).collect()
++}
++
++fn spread(gradient: &usvg::BaseGradient) -> u8 {
++    match gradient.spread_method() {
++        usvg::SpreadMethod::Pad => 0,
++        usvg::SpreadMethod::Reflect => 1,
++        usvg::SpreadMethod::Repeat => 2,
++    }
++}
++
++/// A paint that needs no tiles; a pattern is painted by `push_pattern` instead.
++fn plain_paint(paint: &usvg::Paint, opacity: f32, t: Transform) -> Option<InkPaint> {
++    Some(match paint {
++        usvg::Paint::Color(color) => InkPaint::Solid { color: [color.red, color.green, color.blue], opacity },
++        usvg::Paint::LinearGradient(gradient) => InkPaint::Linear {
++            from: [gradient.x1(), gradient.y1()],
++            to: [gradient.x2(), gradient.y2()],
++            transform: matrix(t.pre_concat(gradient.transform())),
++            spread: spread(gradient),
++            stops: stops(gradient, opacity),
++        },
++        usvg::Paint::RadialGradient(gradient) => InkPaint::Radial {
++            center: [gradient.cx(), gradient.cy()],
++            focus: [gradient.fx(), gradient.fy()],
++            radius: gradient.r().get(),
++            transform: matrix(t.pre_concat(gradient.transform())),
++            spread: spread(gradient),
++            stops: stops(gradient, opacity),
++        },
++        usvg::Paint::Pattern(_) => return None,
++    })
++}
++
++fn push_pattern(
++    pattern: &usvg::Pattern, path: &usvg::Path, even_odd: bool, opacity: f32, t: Transform,
++    out: &mut Vec<InkCommand>, depth: usize,
++) {
++    let bounds = path.data().bounds();
++    let cell = pattern.rect();
++    let space = pattern.transform();
++    let Some(back) = space.invert() else { return };
++    // The path's box in the pattern's own space.
++    let corners = [
++        map(back, bounds.left(), bounds.top()), map(back, bounds.right(), bounds.top()),
++        map(back, bounds.left(), bounds.bottom()), map(back, bounds.right(), bounds.bottom()),
++    ];
++    let low = |axis: usize| corners.iter().map(|corner| corner[axis]).fold(f32::INFINITY, f32::min);
++    let high = |axis: usize| corners.iter().map(|corner| corner[axis]).fold(f32::NEG_INFINITY, f32::max);
++    let (first_x, last_x) = (((low(0) - cell.x()) / cell.width()).floor() as i64, ((high(0) - cell.x()) / cell.width()).ceil() as i64);
++    let (first_y, last_y) = (((low(1) - cell.y()) / cell.height()).floor() as i64, ((high(1) - cell.y()) / cell.height()).ceil() as i64);
++    let tiles = ((last_x - first_x).max(0) as usize).saturating_mul((last_y - first_y).max(0) as usize);
++    if tiles == 0 || tiles > MAX_TILES {
++        return;
++    }
++    out.push(InkCommand::PushClip { segments: path_segments(path.data(), t), even_odd });
++    for row in first_y..last_y {
++        for column in first_x..last_x {
++            let shift = Transform::from_translate(cell.x() + column as f32 * cell.width(), cell.y() + row as f32 * cell.height());
++            push_group(pattern.root(), t.pre_concat(space).pre_concat(shift), opacity, &[], out, depth + 1);
++        }
++    }
++    out.push(InkCommand::PopClip);
++}
++
++fn stroke_of(stroke: &usvg::Stroke, opacity: f32, t: Transform) -> Option<InkStroke> {
++    let scale = scale_of(t);
++    Some(InkStroke {
++        paint: plain_paint(stroke.paint(), opacity * stroke.opacity().get(), t)?,
++        width: stroke.width().get() * scale,
++        dashes: stroke.dasharray().map(|dashes| dashes.iter().map(|dash| dash * scale).collect()).unwrap_or_default(),
++        dash_offset: stroke.dashoffset() * scale,
++        cap: match stroke.linecap() {
++            usvg::LineCap::Butt => 0,
++            usvg::LineCap::Round => 1,
++            usvg::LineCap::Square => 2,
++        },
++        join: match stroke.linejoin() {
++            usvg::LineJoin::Round => 1,
++            usvg::LineJoin::Bevel => 2,
++            _ => 0,
++        },
++        miter: stroke.miterlimit().get(),
++    })
++}
++
++fn clip_segments(group: &usvg::Group, t: Transform, out: &mut Vec<InkSegment>, even_odd: &mut bool) {
++    let t = t.pre_concat(group.transform());
++    for node in group.children() {
++        match node {
++            usvg::Node::Group(child) => clip_segments(child, t, out, even_odd),
++            usvg::Node::Path(path) => {
++                *even_odd |= path.fill().is_some_and(|fill| fill.rule() == usvg::FillRule::EvenOdd);
++                out.extend(path_segments(path.data(), t));
++            }
++            usvg::Node::Text(text) => clip_segments(text.flattened(), t, out, even_odd),
++            usvg::Node::Image(_) => {}
++        }
++    }
++}
++
++fn push_clip(clip: &usvg::ClipPath, t: Transform, out: &mut Vec<InkCommand>) -> usize {
++    let pushed = clip.clip_path().map_or(0, |outer| push_clip(outer, t, out));
++    let (mut segments, mut even_odd) = (Vec::new(), false);
++    clip_segments(clip.root(), t.pre_concat(clip.transform()), &mut segments, &mut even_odd);
++    out.push(InkCommand::PushClip { segments, even_odd });
++    pushed + 1
++}
++
++fn push_group(
++    group: &usvg::Group, t: Transform, opacity: f32, filters: &[Arc<usvg::filter::Filter>],
++    out: &mut Vec<InkCommand>, depth: usize,
++) {
++    if depth > 32 || out.len() > MAX_COMMANDS {
++        return;
++    }
++    let t = t.pre_concat(group.transform());
++    let opacity = opacity * group.opacity().get();
++    if opacity <= 0.0 {
++        return;
++    }
++    // An inner filter applies before the ones around it.
++    let filters: Vec<_> = group.filters().iter().chain(filters).cloned().collect();
++    let clips = group.clip_path().map_or(0, |clip| push_clip(clip, t, out));
++    for node in group.children() {
++        match node {
++            usvg::Node::Group(child) => push_group(child, t, opacity, &filters, out, depth + 1),
++            usvg::Node::Path(path) if path.is_visible() => push_path(path, t, opacity, out, depth),
++            usvg::Node::Path(_) => {}
++            usvg::Node::Text(text) => push_group(text.flattened(), t, opacity, &filters, out, depth + 1),
++            usvg::Node::Image(image) if image.is_visible() => push_image(image, t, opacity, &filters, out, depth),
++            usvg::Node::Image(_) => {}
++        }
++    }
++    for _ in 0..clips {
++        out.push(InkCommand::PopClip);
++    }
++}
++
++fn push_path(path: &usvg::Path, t: Transform, opacity: f32, out: &mut Vec<InkCommand>, depth: usize) {
++    let even_odd = path.fill().is_some_and(|fill| fill.rule() == usvg::FillRule::EvenOdd);
++    let mut fill = None;
++    if let Some(source) = path.fill() {
++        let opacity = opacity * source.opacity().get();
++        match source.paint() {
++            usvg::Paint::Pattern(pattern) => push_pattern(pattern, path, even_odd, opacity, t, out, depth),
++            paint => fill = plain_paint(paint, opacity, t),
++        }
++    }
++    let stroke = path.stroke().and_then(|stroke| stroke_of(stroke, opacity, t)).filter(|stroke| stroke.width > 0.0);
++    if fill.is_none() && stroke.is_none() {
++        return;
++    }
++    let segments = path_segments(path.data(), t);
++    if fill.is_some() && stroke.is_some() && path.paint_order() == usvg::PaintOrder::StrokeAndFill {
++        out.push(InkCommand::Path { segments: segments.clone(), even_odd, fill: None, stroke });
++        out.push(InkCommand::Path { segments, even_odd, fill, stroke: None });
++    } else {
++        out.push(InkCommand::Path { segments, even_odd, fill, stroke });
++    }
++}
++
++fn push_image(
++    image: &usvg::Image, t: Transform, opacity: f32, filters: &[Arc<usvg::filter::Filter>],
++    out: &mut Vec<InkCommand>, depth: usize,
++) {
++    let data = match image.kind() {
++        usvg::ImageKind::SVG(tree) => return push_group(tree.root(), t, opacity, filters, out, depth + 1),
++        usvg::ImageKind::PNG(data) | usvg::ImageKind::JPEG(data)
++        | usvg::ImageKind::GIF(data) | usvg::ImageKind::WEBP(data) => data,
++    };
++    let Some(png) = screen_png(data, filters) else { return };
++    out.push(InkCommand::Image {
++        png, width: image.size().width(), height: image.size().height(), transform: matrix(t), opacity,
++    });
++}
++
++/// The most pixels on a side the screen takes.
++const MAX_SIDE: u32 = 4096;
++/// A picture that has to be encoded again keeps this many.
++const REENCODED_SIDE: u32 = 2048;
++
++type PngCache = VecDeque<((u64, usize), Option<Arc<Vec<u8>>>)>;
++
++/// The picture as a PNG the screen can show, with the picture effects applied.
++fn screen_png(data: &Arc<Vec<u8>>, filters: &[Arc<usvg::filter::Filter>]) -> Option<Arc<Vec<u8>>> {
++    static CACHE: Mutex<PngCache> = Mutex::new(VecDeque::new());
++    let steps = pixel_steps(filters);
++    let mut state = std::collections::hash_map::DefaultHasher::new();
++    data.hash(&mut state);
++    format!("{steps:?}").hash(&mut state);
++    let key = (state.finish(), data.len());
++    if let Ok(cache) = CACHE.lock() {
++        if let Some((_, png)) = cache.iter().find(|(known, _)| *known == key) {
++            return png.clone();
++        }
++    }
++    let png = encode_screen_png(data, &steps);
++    if let Ok(mut cache) = CACHE.lock() {
++        cache.push_back((key, png.clone()));
++        while cache.len() > 32 {
++            cache.pop_front();
++        }
++    }
++    png
++}
++
++fn encode_screen_png(data: &Arc<Vec<u8>>, steps: &[PixelStep]) -> Option<Arc<Vec<u8>>> {
++    if data.starts_with(&[0x89, b'P', b'N', b'G']) && steps.is_empty() {
++        let size = image::ImageReader::new(std::io::Cursor::new(data.as_slice())).with_guessed_format().ok()
++            .and_then(|reader| reader.into_dimensions().ok());
++        if size.is_some_and(|(width, height)| width <= MAX_SIDE && height <= MAX_SIDE) {
++            return Some(data.clone());
++        }
++    }
++    let mut picture = image::load_from_memory(data).ok()?;
++    if picture.width() > REENCODED_SIDE || picture.height() > REENCODED_SIDE {
++        picture = picture.resize(REENCODED_SIDE, REENCODED_SIDE, image::imageops::FilterType::Triangle);
++    }
++    let mut pixels = picture.to_rgba8();
++    if !steps.is_empty() {
++        for pixel in pixels.pixels_mut() {
++            let mut value = pixel.0.map(|channel| f32::from(channel) / 255.0);
++            for step in steps {
++                step.apply(&mut value);
++            }
++            pixel.0 = value.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
++        }
++    }
++    let mut bytes = Vec::new();
++    pixels.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).ok()?;
++    Some(Arc::new(bytes))
++}
++
++#[derive(Debug, Clone)]
++enum PixelStep {
++    Matrix { values: Vec<f32>, linear: bool },
++    Transfer { functions: [usvg::filter::TransferFunction; 4], linear: bool },
++}
++
++fn to_linear(value: f32) -> f32 {
++    if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
++}
++
++fn from_linear(value: f32) -> f32 {
++    if value <= 0.003_130_8 { value * 12.92 } else { 1.055 * value.powf(1.0 / 2.4) - 0.055 }
++}
++
++impl PixelStep {
++    fn apply(&self, value: &mut [f32; 4]) {
++        let linear = match self {
++            Self::Matrix { linear, .. } | Self::Transfer { linear, .. } => *linear,
++        };
++        if linear {
++            for channel in &mut value[..3] {
++                *channel = to_linear(*channel);
++            }
++        }
++        match self {
++            Self::Matrix { values, .. } => {
++                let source = *value;
++                for (row, target) in value.iter_mut().enumerate() {
++                    let line = &values[row * 5..row * 5 + 5];
++                    *target = (line[0] * source[0] + line[1] * source[1] + line[2] * source[2] + line[3] * source[3] + line[4])
++                        .clamp(0.0, 1.0);
++                }
++            }
++            Self::Transfer { functions, .. } => {
++                for (function, channel) in functions.iter().zip(value.iter_mut()) {
++                    *channel = transfer(function, *channel).clamp(0.0, 1.0);
++                }
++            }
++        }
++        if linear {
++            for channel in &mut value[..3] {
++                *channel = from_linear(*channel);
++            }
++        }
++    }
++}
++
++fn transfer(function: &usvg::filter::TransferFunction, value: f32) -> f32 {
++    use usvg::filter::TransferFunction as F;
++    match function {
++        F::Identity => value,
++        F::Table(table) if table.len() > 1 => {
++            let last = table.len() - 1;
++            let at = (value * last as f32).clamp(0.0, last as f32);
++            let index = (at.floor() as usize).min(last - 1);
++            table[index] + (at - index as f32) * (table[index + 1] - table[index])
++        }
++        F::Table(table) => table.first().copied().unwrap_or(value),
++        F::Discrete(table) if !table.is_empty() => table[((value * table.len() as f32) as usize).min(table.len() - 1)],
++        F::Discrete(_) => value,
++        F::Linear { slope, intercept } => slope * value + intercept,
++        F::Gamma { amplitude, exponent, offset } => amplitude * value.powf(*exponent) + offset,
++    }
++}
++
++/// The colour changes among `filters`, in the order they apply; blurs and shadows are left out.
++fn pixel_steps(filters: &[Arc<usvg::filter::Filter>]) -> Vec<PixelStep> {
++    use usvg::filter::{ColorMatrixKind, Kind};
++    let mut steps = Vec::new();
++    for primitive in filters.iter().flat_map(|filter| filter.primitives()) {
++        let linear = primitive.color_interpolation() == usvg::filter::ColorInterpolation::LinearRGB;
++        match primitive.kind() {
++            Kind::ColorMatrix(change) => {
++                if let ColorMatrixKind::Matrix(values) = change.kind() {
++                    if values.len() == 20 {
++                        steps.push(PixelStep::Matrix { values: values.clone(), linear });
++                    }
++                }
++            }
++            Kind::ComponentTransfer(change) => steps.push(PixelStep::Transfer {
++                functions: [change.func_r().clone(), change.func_g().clone(), change.func_b().clone(), change.func_a().clone()],
++                linear,
++            }),
++            _ => {}
++        }
++    }
++    steps
++}
+diff --git a/src/renderer/pdf.rs b/src/renderer/pdf.rs
+index 463fb85..99afbae 100644
+--- a/src/renderer/pdf.rs
++++ b/src/renderer/pdf.rs
+@@ -1184,6 +1184,81 @@ pub fn svgs_to_pdf_with_options(
+ /// 는 그래서 PDF 에서 빈칸이 됐다(hwp3-sample14 그림 13장 전부). 페이지 SVG 와 하위 SVG 를
+ /// 모두 rhwp 가 만들므로 하위 SVG 를 같은 옵션으로 파싱해 이미지를 유지한다. 다른 mime 은
+ /// usvg 기본 리졸버가 처리한다.
++#[cfg(not(target_arch = "wasm32"))]
++fn svg_options(export_options: &PdfExportOptions) -> usvg::Options<'static> {
++    let mut options = usvg::Options::default();
++    options.fontdb = std::sync::Arc::new(create_fontdb(export_options));
++    options.font_resolver.select_fallback = pdf_font_fallback_selector_with_limits(
++        PDF_FONT_FALLBACK_INDEX_MAX_CHARS,
++        PDF_FONT_FALLBACK_INDEX_MAX_FACE_SLOTS,
++    );
++    options.image_href_resolver = pdf_image_href_resolver();
++    options
++}
++
++/// [Jueony] The PDF's fonts and picture readers for drawing on the screen, read once.
++#[cfg(not(target_arch = "wasm32"))]
++fn screen_options() -> &'static usvg::Options<'static> {
++    static OPTIONS: std::sync::OnceLock<usvg::Options<'static>> = std::sync::OnceLock::new();
++    OPTIONS.get_or_init(|| svg_options(&PdfExportOptions::default()))
++}
++
++/// [Jueony] A page SVG resolved as the PDF resolves it.
++#[cfg(not(target_arch = "wasm32"))]
++pub(crate) fn screen_svg_tree(svg: &str) -> Result<usvg::Tree, String> {
++    let options = screen_options();
++    let svg = apply_pdf_font_options(svg, &PdfExportOptions::default());
++    let (svg, _) = prepare_svg_with_synthetic_bold(&svg, options)?;
++    parse_svg_with_synthetic_italic(&svg, options).map(|(tree, _)| tree)
++}
++
++/// [Jueony] What a 글맵시 paints in `frame`, its shadow first.
++#[cfg(not(target_arch = "wasm32"))]
++pub(crate) fn text_art_figures(
++    art: &crate::model::text_art::TextArt,
++    frame: &crate::renderer::render_tree::BoundingBox,
++    style: crate::renderer::ShapeStyle,
++    gradient: Option<Box<crate::renderer::GradientFillInfo>>,
++) -> Vec<(
++    Vec<crate::renderer::PathCommand>,
++    crate::renderer::ShapeStyle,
++    Option<Box<crate::renderer::GradientFillInfo>>,
++)> {
++    use super::text_art::{commands, moved};
++    let figure = commands(
++        art,
++        &screen_options().fontdb,
++        (frame.x, frame.y, frame.width, frame.height),
++    );
++    let mut out = Vec::new();
++    if art.shadow_type > 0 {
++        let dx = frame.width * f64::from(art.shadow_offset_x) / 100.0;
++        let dy = frame.height * f64::from(art.shadow_offset_y) / 100.0;
++        // 연속 fills the way from the text to its shadow.
++        let copies = if art.shadow_type == 2 {
++            (dx.hypot(dy).ceil() as usize).clamp(1, 24)
++        } else {
++            1
++        };
++        let mut shadow = Vec::new();
++        for copy in 0..copies {
++            let part = 1.0 - copy as f64 / copies as f64;
++            shadow.extend(moved(&figure, dx * part, dy * part));
++        }
++        out.push((
++            shadow,
++            crate::renderer::ShapeStyle {
++                fill_color: Some(art.shadow_color),
++                opacity: 1.0 - f64::from(art.shadow_alpha) / 255.0,
++                ..Default::default()
++            },
++            None,
++        ));
++    }
++    out.push((figure, style, gradient));
++    out
++}
++
+ #[cfg(not(target_arch = "wasm32"))]
+ fn pdf_image_href_resolver() -> usvg::ImageHrefResolver<'static> {
+     let default_data = usvg::ImageHrefResolver::default_data_resolver();
+@@ -1259,14 +1334,7 @@ where
+     use pdf_writer::{Finish, Pdf, Ref};
+     use std::collections::HashMap;
+ 
+-    let fontdb = create_fontdb(export_options);
+-    let mut options = usvg::Options::default();
+-    options.fontdb = std::sync::Arc::new(fontdb);
+-    options.font_resolver.select_fallback = pdf_font_fallback_selector_with_limits(
+-        PDF_FONT_FALLBACK_INDEX_MAX_CHARS,
+-        PDF_FONT_FALLBACK_INDEX_MAX_FACE_SLOTS,
+-    );
+-    options.image_href_resolver = pdf_image_href_resolver();
++    let options = svg_options(export_options);
+ 
+     let mut alloc = Ref::new(1);
+     let catalog_ref = alloc.bump();
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index 0a9719c..7a2f7d7 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -744,8 +744,15 @@ impl FormObjectNode {
+     pub(crate) fn form_display_text(form: &crate::model::control::FormObject) -> Option<String> {
+         // 한컴 ComboBox의 빈 selectedValue는 첫 목록 값을 표시한다.
+         // HWP serializer의 ComboBox Text 규칙과 동일하며, 모델의 선택값은 유지한다.
+-        if form.form_type == crate::model::control::FormType::ComboBox && form.text.is_empty() {
+-            return form.properties.get("listItem0").cloned();
++        // [Jueony] 값과 다른 표시 글(displayText)이 있는 항목은 그 글을 보인다.
++        if form.form_type == crate::model::control::FormType::ComboBox {
++            let item = |index: usize| form.properties.get(&format!("listItem{index}"));
++            let chosen = if form.text.is_empty() { item(0) } else { Some(&form.text) };
++            let shown = (0..).map_while(|index| item(index).map(|value| (index, value)))
++                .find(|(_, value)| Some(*value) == chosen)
++                .and_then(|(index, _)| form.properties.get(&format!("listItemDisplay{index}")))
++                .filter(|display| !display.is_empty());
++            return shown.or(chosen.filter(|_| form.text.is_empty())).cloned();
+         }
+         if form.form_type != crate::model::control::FormType::Edit {
+             return None;
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index 62fb50d..e005f36 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -888,6 +888,20 @@ impl SvgRenderer {
+                 ));
+             }
+             RenderNodeType::Rectangle(rect) => {
++                if let Some((style, close)) = self.open_shape_shadow(&rect.style, rect.gradient.is_some(), node) {
++                    self.open_shape_transform(&rect.transform, &node.bbox);
++                    self.draw_rect_with_gradient(
++                        node.bbox.x,
++                        node.bbox.y,
++                        node.bbox.width,
++                        node.bbox.height,
++                        rect.corner_radius,
++                        &style,
++                        None,
++                    );
++                    self.close_shape_transform(&node.node_type);
++                    self.output.push_str(close);
++                }
+                 self.open_shape_transform(&rect.transform, &node.bbox);
+                 self.draw_rect_with_gradient(
+                     node.bbox.x,
+@@ -904,9 +918,22 @@ impl SvgRenderer {
+                 self.draw_line(line.x1, line.y1, line.x2, line.y2, &line.style);
+             }
+             RenderNodeType::Ellipse(ellipse) => {
+-                self.open_shape_transform(&ellipse.transform, &node.bbox);
+                 let cx = node.bbox.x + node.bbox.width / 2.0;
+                 let cy = node.bbox.y + node.bbox.height / 2.0;
++                if let Some((style, close)) = self.open_shape_shadow(&ellipse.style, ellipse.gradient.is_some(), node) {
++                    self.open_shape_transform(&ellipse.transform, &node.bbox);
++                    self.draw_ellipse_with_gradient(
++                        cx,
++                        cy,
++                        node.bbox.width / 2.0,
++                        node.bbox.height / 2.0,
++                        &style,
++                        None,
++                    );
++                    self.close_shape_transform(&node.node_type);
++                    self.output.push_str(close);
++                }
++                self.open_shape_transform(&ellipse.transform, &node.bbox);
+                 self.draw_ellipse_with_gradient(
+                     cx,
+                     cy,
+@@ -926,6 +953,12 @@ impl SvgRenderer {
+                 self.render_image_node(img, &eff_bbox);
+             }
+             RenderNodeType::Path(path) => {
++                if let Some((style, close)) = self.open_shape_shadow(&path.style, path.gradient.is_some(), node) {
++                    self.open_shape_transform(&path.transform, &node.bbox);
++                    self.draw_path_with_gradient(&path.commands, &style, None);
++                    self.close_shape_transform(&node.node_type);
++                    self.output.push_str(close);
++                }
+                 self.open_shape_transform(&path.transform, &node.bbox);
+                 self.draw_path_with_gradient(&path.commands, &path.style, path.gradient.as_deref());
+                 self.draw_path_arrow_markers(path);
+@@ -1299,6 +1332,38 @@ impl SvgRenderer {
+         }
+     }
+ 
++    /// [Jueony] 도형 그림자: 같은 모양을 그림자 색으로 옮겨 그릴 `<g>` 를 열고 그 스타일과
++    /// 닫는 태그를 돌려준다.
++    fn open_shape_shadow(
++        &mut self,
++        style: &ShapeStyle,
++        gradient: bool,
++        node: &RenderNode,
++    ) -> Option<(ShapeStyle, &'static str)> {
++        let shadow = style.shadow.as_ref()?;
++        let filled = gradient
++            || style.fill_color.is_some()
++            || style.pattern.is_some()
++            || node.children.iter().any(|child| matches!(child.node_type, RenderNodeType::Image(_)));
++        let opacity = 1.0 - f64::from(shadow.alpha) / 255.0;
++        if opacity <= 0.0 || (!filled && style.stroke_color.is_none()) {
++            return None;
++        }
++        self.output.push_str(&format!(
++            "<g transform=\"translate({},{})\" opacity=\"{:.3}\">\n",
++            shadow.offset_x, shadow.offset_y, opacity,
++        ));
++        let painted = ShapeStyle {
++            fill_color: filled.then_some(shadow.color),
++            pattern: None,
++            stroke_color: style.stroke_color.map(|_| shadow.color),
++            opacity: 1.0,
++            shadow: None,
++            ..style.clone()
++        };
++        Some((painted, "</g>\n"))
++    }
++
+     /// 도형 변환(회전/대칭)이 있으면 `<g transform="...">` 래퍼를 연다.
+     fn open_shape_transform(&mut self, transform: &ShapeTransform, bbox: &BoundingBox) {
+         if !transform.has_transform() {
+@@ -1778,6 +1843,9 @@ impl SvgRenderer {
+         let mut attrs = format!("d=\"{}\"", d.trim());
+ 
+         attrs.push_str(&self.build_fill_attr(style, gradient, path_bbox(commands)));
++        if style.opacity < 1.0 {
++            attrs.push_str(&format!(" opacity=\"{:.3}\"", style.opacity));
++        }
+ 
+         if let Some(stroke) = style.stroke_color {
+             attrs.push_str(&format!(
+diff --git a/src/renderer/text_art.rs b/src/renderer/text_art.rs
+new file mode 100644
+index 0000000..1a1f9b2
+--- /dev/null
++++ b/src/renderer/text_art.rs
+@@ -0,0 +1,281 @@
++//! [Jueony] 글맵시 as outlines: the text laid out on its lines, then bent into the stored shape.
++//!
++//! WAVE2 follows a Hangul 2024 page image (12-20): a sine of one sixth of the height, up at a
++//! quarter of the width, with the letters keeping two thirds of it. The other shapes follow their
++//! names the same way.
++use ttf_parser::{Face, GlyphId, OutlineBuilder};
++
++use super::PathCommand;
++use crate::model::text_art::TextArt;
++
++/// A closed figure in unit coordinates of its line: x along the whole line width 0..1, y down
++/// the line 0..1.
++struct Line {
++    figures: Vec<Vec<(f64, f64)>>,
++}
++
++struct Outline {
++    figures: Vec<Vec<(f64, f64)>>,
++    at: (f64, f64),
++}
++
++const CURVE_STEPS: usize = 8;
++
++impl OutlineBuilder for Outline {
++    fn move_to(&mut self, x: f32, y: f32) {
++        self.at = (f64::from(x), f64::from(y));
++        self.figures.push(vec![self.at]);
++    }
++
++    fn line_to(&mut self, x: f32, y: f32) {
++        self.at = (f64::from(x), f64::from(y));
++        if let Some(figure) = self.figures.last_mut() {
++            figure.push(self.at);
++        }
++    }
++
++    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
++        let (from, control, to) = (self.at, (f64::from(x1), f64::from(y1)), (f64::from(x), f64::from(y)));
++        for step in 1..=CURVE_STEPS {
++            let t = step as f64 / CURVE_STEPS as f64;
++            let u = 1.0 - t;
++            let point = (
++                u * u * from.0 + 2.0 * u * t * control.0 + t * t * to.0,
++                u * u * from.1 + 2.0 * u * t * control.1 + t * t * to.1,
++            );
++            self.line_to(point.0 as f32, point.1 as f32);
++        }
++        self.at = to;
++    }
++
++    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
++        let from = self.at;
++        let (a, b) = ((f64::from(x1), f64::from(y1)), (f64::from(x2), f64::from(y2)));
++        let to = (f64::from(x), f64::from(y));
++        for step in 1..=CURVE_STEPS {
++            let t = step as f64 / CURVE_STEPS as f64;
++            let u = 1.0 - t;
++            let mix = |p: f64, q: f64, r: f64, s: f64| u * u * u * p + 3.0 * u * u * t * q + 3.0 * u * t * t * r + t * t * t * s;
++            self.line_to(mix(from.0, a.0, b.0, to.0) as f32, mix(from.1, a.1, b.1, to.1) as f32);
++        }
++        self.at = to;
++    }
++
++    fn close(&mut self) {}
++}
++
++/// The outline and advance of `ch` in em units, y down from the top of the em box.
++fn glyph(fonts: &usvg::fontdb::Database, families: &[&str], bold: bool, italic: bool, ch: char) -> Option<(Vec<Vec<(f64, f64)>>, f64)> {
++    use usvg::fontdb::{Family, Query, Style, Weight};
++    families.iter().find_map(|family| {
++        let id = fonts.query(&Query {
++            families: &[Family::Name(family)],
++            weight: if bold { Weight::BOLD } else { Weight::NORMAL },
++            style: if italic { Style::Italic } else { Style::Normal },
++            ..Query::default()
++        })?;
++        fonts.with_face_data(id, |data, index| {
++            let face = Face::parse(data, index).ok()?;
++            let id: GlyphId = face.glyph_index(ch)?;
++            let em = f64::from(face.units_per_em());
++            // The em box Hangul lays a letter in: its baseline 0.85 down.
++            let mut outline = Outline { figures: Vec::new(), at: (0.0, 0.0) };
++            let _ = face.outline_glyph(id, &mut outline);
++            let figures = outline.figures.into_iter().map(|figure| {
++                figure.into_iter().map(|(x, y)| (x / em, 0.85 - y / em)).collect()
++            }).collect();
++            Some((figures, f64::from(face.glyph_hor_advance(id).unwrap_or(face.units_per_em())) / em))
++        })?
++    })
++}
++
++fn lines(art: &TextArt, fonts: &usvg::fontdb::Database) -> Vec<Line> {
++    let bold = ["굵", "진하", "Bold", "bold"].iter().any(|word| art.font_style.contains(word));
++    let italic = ["기울", "Italic", "italic"].iter().any(|word| art.font_style.contains(word));
++    let families = [art.font_name.as_str(), "함초롬바탕", "HCR Batang", "바탕", "Batang", "맑은 고딕", "Malgun Gothic"];
++    let spacing = if art.char_spacing > 0 { f64::from(art.char_spacing) / 100.0 } else { 1.0 };
++    let text = art.text.replace("\r\n", "\n").replace('\r', "\n");
++    let mut made: Vec<(Vec<Vec<(f64, f64)>>, f64, usize)> = text.split('\n').map(|line| {
++        let (mut figures, mut x, mut last) = (Vec::new(), 0.0, 0.0);
++        for ch in line.chars() {
++            let (outline, advance) = glyph(fonts, &families, bold, italic, ch)
++                .unwrap_or((Vec::new(), if ch.is_ascii() { 0.5 } else { 1.0 }));
++            figures.extend(outline.into_iter().map(|figure| figure.into_iter().map(|(px, py)| (px + x, py)).collect::<Vec<_>>()));
++            last = advance * (spacing - 1.0);
++            x += advance * spacing;
++        }
++        (figures, x - last, line.chars().count())
++    }).collect();
++    while made.len() > 1 && made.last().is_some_and(|(_, _, count)| *count == 0) {
++        made.pop();
++    }
++    let widest = made.iter().map(|(_, width, _)| *width).fold(0.0, f64::max).max(1e-6);
++    made.into_iter().map(|(figures, width, _)| {
++        let (scale, shift) = match art.align {
++            1 => (1.0, widest - width),
++            2 => (1.0, (widest - width) / 2.0),
++            3 | 4 if width > 1e-6 => (widest / width, 0.0),
++            _ => (1.0, 0.0),
++        };
++        Line {
++            figures: figures.into_iter().map(|figure| {
++                figure.into_iter().map(|(x, y)| ((x * scale + shift) / widest, y)).collect()
++            }).collect(),
++        }
++    }).collect()
++}
++
++/// Where the point `u` along and `v` down the whole text goes in the unit box.
++fn warp(shape: u32, u: f64, v: f64) -> (f64, f64) {
++    use std::f64::consts::PI;
++    // 0 at both ends and 1 in the middle, round and pointed.
++    let bow = 4.0 * u * (1.0 - u);
++    let peak = 1.0 - (2.0 * u - 1.0).abs();
++    let wave = |cycles: f64| (2.0 * PI * cycles * u).sin();
++    let round = bow.max(0.0).sqrt();
++    // Most shapes keep x and place y between an upper and a lower edge.
++    let between = |top: f64, bottom: f64| (u, top + v * (bottom - top));
++    let shifted = |top: f64, height: f64| (u, top + v * height);
++    let sided = |side: f64, (_, y): (f64, f64)| (side + u * (1.0 - 2.0 * side), y);
++    let ramp = |from: f64, to: f64| ((u - from) / (to - from)).clamp(0.0, 1.0);
++    let ribbon = ramp(0.25, 0.32) - ramp(0.68, 0.75);
++    match shape {
++        0 => shifted(0.4 * (1.0 - u), 0.6),
++        1 => shifted(0.4 * u, 0.6),
++        2 => between(0.3 * (1.0 - u), 1.0 - 0.55 * u),
++        3 => between(0.3 * u, 0.45 + 0.55 * u),
++        4 => between(0.55 * (1.0 - u), 1.0 - 0.3 * u),
++        5 => between(0.55 * u, 0.7 + 0.3 * u),
++        6 => between(0.3 * u, 1.0 - 0.3 * u),
++        7 => between(0.3 * (1.0 - u), 0.7 + 0.3 * u),
++        8 => sided(0.25 * (1.0 - v), (u, v)),
++        9 => sided(0.25 * v, (u, v)),
++        10 => shifted(0.2 * (1.0 - ribbon), 0.8),
++        11 => shifted(0.2 * ribbon, 0.8),
++        12 => shifted(0.3 * (1.0 - peak), 0.7),
++        13 => shifted(0.3 * peak, 0.7),
++        14 => between(0.3 * peak, 1.0 - 0.3 * peak),
++        15 => between(0.3 * (1.0 - peak), 0.7 + 0.3 * peak),
++        16 => shifted((1.0 + wave(1.0)) / 6.0, 2.0 / 3.0),
++        17 => shifted((1.0 - wave(1.0)) / 6.0, 2.0 / 3.0),
++        18 => shifted((1.0 + wave(2.0)) / 6.0, 2.0 / 3.0),
++        19 => shifted((1.0 - wave(2.0)) / 6.0, 2.0 / 3.0),
++        20 => shifted(0.15 * bow + 0.25 * u, 0.6),
++        21 => shifted(0.15 * bow + 0.25 * (1.0 - u), 0.6),
++        22 => sided(0.12 * (1.0 - v), shifted(0.25 * bow, 0.75)),
++        23 => sided(0.12 * v, shifted(0.25 * bow, 0.75)),
++        24 => shifted(0.35 * (1.0 - bow), 0.65),
++        25 => between(0.35 * (1.0 - bow), 1.0 - 0.15 * bow),
++        26 => shifted(0.35 * bow, 0.65),
++        27 => between(0.15 * bow, 0.65 + 0.35 * bow),
++        28 => between(0.15 * round, 0.6 + 0.4 * round),
++        29 => between(0.4 * (1.0 - round), 1.0 - 0.15 * round),
++        30 => sided(0.25 * v, between(0.3 * (1.0 - round), 1.0 - 0.2 * round)),
++        31 => sided(0.25 * (1.0 - v), between(0.2 * round, 0.7 + 0.3 * round)),
++        32 => between(0.3 * (1.0 - (u * PI / 2.0).sin()), 0.7 + 0.3 * (u * PI / 2.0).sin()),
++        33 => between(0.3 * (1.0 - (u * PI / 2.0).cos()), 0.7 + 0.3 * (u * PI / 2.0).cos()),
++        34 => between(0.4 * (1.0 - bow), 1.0 - 0.2 * bow),
++        35 => between(0.2 * bow, 0.6 + 0.4 * bow),
++        36 => between(0.4 * bow, 1.0),
++        37 => between(0.0, 1.0 - 0.4 * bow),
++        38 => between(0.25 * bow, 1.0 - 0.25 * bow),
++        39 => between(0.25 * (1.0 - bow), 0.75 + 0.25 * bow),
++        40 => between(0.4 * (1.0 - bow), 1.0),
++        41 => between(0.0, 0.6 + 0.4 * bow),
++        43 => between(0.25 * u * u, 1.0 - 0.25 * (1.0 - u) * (1.0 - u)),
++        44 => shifted(0.25 * bow, 0.75),
++        45 => between(0.25 * (1.0 - u) * (1.0 - u), 1.0 - 0.25 * u * u),
++        46 => between(0.5 - 0.5 * round, 0.5 + 0.5 * round),
++        47 => shifted(0.4 * bow, 0.6),
++        48 => arch(u, 1.0 - 0.5 * v, true, (1.0, 1.0)),
++        49 => arch(u, 0.5 + 0.5 * v, false, (1.0, 0.0)),
++        50 => ring(u, 1.0 - 0.4 * v, true),
++        51 => ring(u, 0.6 + 0.4 * v, false),
++        _ => (u, v),
++    }
++}
++
++/// A half circle from left to right at `radius`, over (`up`) or under the box's centre line.
++/// `height` is how much of the box's height the half circle spans and where its flat side is.
++fn arch(u: f64, radius: f64, up: bool, (height, flat): (f64, f64)) -> (f64, f64) {
++    let angle = std::f64::consts::PI * (1.0 - u);
++    let rise = radius * angle.sin() * height;
++    (0.5 + 0.5 * radius * angle.cos(), if up { flat - rise } else { flat + rise })
++}
++
++/// A full circle at `radius`: clockwise from the bottom reading outwards, or the other way round
++/// reading inwards.
++fn ring(u: f64, radius: f64, outward: bool) -> (f64, f64) {
++    let turn = 2.0 * std::f64::consts::PI * u;
++    if outward {
++        (0.5 - 0.5 * radius * turn.sin(), 0.5 + 0.5 * radius * turn.cos())
++    } else {
++        (0.5 - 0.5 * radius * turn.sin(), 0.5 - 0.5 * radius * turn.cos())
++    }
++}
++
++/// The circle shapes give each line its own band: over the circle, across it and under it.
++fn banded(shape: u32, line: usize, count: usize, u: f64, v: f64) -> Option<(f64, f64)> {
++    let (inner, middle) = match shape {
++        52 => (0.6, true),
++        53 => (0.7, true),
++        54 => (0.5, false),
++        _ => return None,
++    };
++    let band = 1.0 - inner;
++    let last = count.saturating_sub(1);
++    Some(if line == 0 {
++        arch(u, 1.0 - band * v, true, (0.5, 0.5))
++    } else if line == last && (count > 1 || !middle) {
++        arch(u, inner + band * v, false, (0.5, 0.5))
++    } else {
++        // The lines between share the space inside the ring.
++        let rows = (count - 2).max(1) as f64;
++        let place = ((line - 1) as f64 + v) / rows;
++        let half = inner * 0.45;
++        (0.5 + (u - 0.5) * inner * 0.9, 0.5 - half + place * 2.0 * half)
++    })
++}
++
++/// The figures of `art` in the box at (`x`, `y`) of `width`×`height` pixels.
++pub fn commands(art: &TextArt, fonts: &usvg::fontdb::Database, (x, y, width, height): (f64, f64, f64, f64)) -> Vec<PathCommand> {
++    let lines = lines(art, fonts);
++    let count = lines.len();
++    let step = if art.line_spacing > 0 { f64::from(art.line_spacing) / 100.0 } else { 1.2 };
++    let total = 1.0 + step * count.saturating_sub(1) as f64;
++    let mut out = Vec::new();
++    for (index, line) in lines.iter().enumerate() {
++        let place = |u: f64, v: f64| -> (f64, f64) {
++            let (px, py) = banded(art.shape, index, count, u, v)
++                .unwrap_or_else(|| warp(art.shape, u, (index as f64 * step + v) / total));
++            (x + px * width, y + py * height)
++        };
++        for figure in &line.figures {
++            let Some(&first) = figure.first() else { continue };
++            let (px, py) = place(first.0, first.1);
++            out.push(PathCommand::MoveTo(px, py));
++            let mut from = first;
++            for &to in figure.iter().skip(1).chain(std::iter::once(&first)) {
++                // Long straight pieces are cut so that they bend with the shape.
++                let pieces = (((to.0 - from.0).abs() * 80.0).max((to.1 - from.1).abs() * 12.0).ceil() as usize).clamp(1, 64);
++                for piece in 1..=pieces {
++                    let t = piece as f64 / pieces as f64;
++                    let (px, py) = place(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
++                    out.push(PathCommand::LineTo(px, py));
++                }
++                from = to;
++            }
++            out.push(PathCommand::ClosePath);
++        }
++    }
++    out
++}
++
++/// `commands` moved by (`dx`, `dy`).
++pub fn moved(commands: &[PathCommand], dx: f64, dy: f64) -> Vec<PathCommand> {
++    commands.iter().map(|command| match *command {
++        PathCommand::MoveTo(x, y) => PathCommand::MoveTo(x + dx, y + dy),
++        PathCommand::LineTo(x, y) => PathCommand::LineTo(x + dx, y + dy),
++        other => other,
++    }).collect()
++}
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+index aa773e9..411ce39 100644
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -1551,7 +1551,7 @@ fn serialize_shape_control(
+                 tag_id: tags::HWPTAG_SHAPE_COMPONENT,
+                 level: level + 1,
+                 size: 0,
+-                data: serialize_drawing_shape_component(tags::SHAPE_RECT_ID, &rect.drawing, true),
++                data: serialize_drawing_shape_component(rectangle_component_id(rect), &rect.drawing, true),
+             });
+             emit_ctrl_data(records);
+             // 글상자(텍스트) 내용 직렬화
+@@ -1562,12 +1562,7 @@ fn serialize_shape_control(
+                 w.write_i32(rect.x_coords[i]).unwrap();
+                 w.write_i32(rect.y_coords[i]).unwrap();
+             }
+-            records.push(Record {
+-                tag_id: tags::HWPTAG_SHAPE_COMPONENT_RECTANGLE,
+-                level: level + 2,
+-                size: 0,
+-                data: w.into_bytes(),
+-            });
++            records.push(rectangle_record(rect, level + 2, w.into_bytes()));
+         }
+         ShapeObject::Ellipse(ellipse) => {
+             records.push(make_ctrl_record(
+@@ -1831,6 +1826,26 @@ fn serialize_shape_control(
+ 
+ /// 그룹('$con') SHAPE_COMPONENT 데이터: 공통 component + 자식 수(u16) +
+ /// 자식 ctrl_id 목록(u32[]) + instance_id (한컴 호환). 최상위/중첩 그룹 공용.
++/// [Jueony] 사각형으로 담은 글맵시는 자기 SHAPE_COMPONENT id 와 레코드로 쓴다.
++fn rectangle_component_id(rect: &crate::model::shape::RectangleShape) -> u32 {
++    if rect.text_art.is_some() {
++        tags::SHAPE_TEXTART_ID
++    } else {
++        tags::SHAPE_RECT_ID
++    }
++}
++
++fn rectangle_record(rect: &crate::model::shape::RectangleShape, level: u16, rectangle: Vec<u8>) -> Record {
++    let (tag_id, data) = match &rect.text_art {
++        Some(art) => (
++            tags::HWPTAG_SHAPE_COMPONENT_TEXTART,
++            art.record(&rect.x_coords, &rect.y_coords),
++        ),
++        None => (tags::HWPTAG_SHAPE_COMPONENT_RECTANGLE, rectangle),
++    };
++    Record { tag_id, level, size: 0, data }
++}
++
+ fn group_container_component_data(
+     group: &crate::model::shape::GroupShape,
+     top_level: bool,
+@@ -1853,7 +1868,7 @@ fn group_container_component_data(
+                     tags::SHAPE_LINE_ID
+                 }
+             }
+-            ShapeObject::Rectangle(_) => tags::SHAPE_RECT_ID,
++            ShapeObject::Rectangle(rect) => rectangle_component_id(rect),
+             ShapeObject::Ellipse(_) => tags::SHAPE_ELLIPSE_ID,
+             ShapeObject::Arc(_) => tags::SHAPE_ARC_ID,
+             ShapeObject::Polygon(_) => tags::SHAPE_POLYGON_ID,
+@@ -1973,7 +1988,7 @@ fn serialize_group_child_records(
+                 tag_id: tags::HWPTAG_SHAPE_COMPONENT,
+                 level: comp_level,
+                 size: 0,
+-                data: serialize_drawing_shape_component(tags::SHAPE_RECT_ID, &rect.drawing, false),
++                data: serialize_drawing_shape_component(rectangle_component_id(rect), &rect.drawing, false),
+             });
+             serialize_text_box_if_present(&rect.drawing, type_level, records);
+             let mut w = ByteWriter::new();
+@@ -1982,12 +1997,7 @@ fn serialize_group_child_records(
+                 w.write_i32(rect.x_coords[i]).unwrap();
+                 w.write_i32(rect.y_coords[i]).unwrap();
+             }
+-            records.push(Record {
+-                tag_id: tags::HWPTAG_SHAPE_COMPONENT_RECTANGLE,
+-                level: type_level,
+-                size: 0,
+-                data: w.into_bytes(),
+-            });
++            records.push(rectangle_record(rect, type_level, w.into_bytes()));
+         }
+         ShapeObject::Ellipse(ellipse) => {
+             records.push(Record {
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+index 5a5276a..24af930 100644
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -61,9 +61,14 @@ pub fn write_rect<W: Write>(
+     .to_string();
+     let ratio = rect.round_rate.to_string();
+ 
++    let tag = if rect.text_art.is_some() { "hp:textart" } else { "hp:rect" };
++    let last = match &rect.text_art {
++        Some(art) => ("text", art.text.as_str()),
++        None => ("ratio", ratio.as_str()),
++    };
+     start_tag_attrs(
+         w,
+-        "hp:rect",
++        tag,
+         &[
+             ("id", &id_str),
+             ("zOrder", &z_order),
+@@ -76,7 +81,7 @@ pub fn write_rect<W: Write>(
+             ("href", sa.href.as_deref().unwrap_or("")),
+             ("groupLevel", &group_level),
+             ("instid", &instid),
+-            ("ratio", &ratio),
++            last,
+         ],
+     )?;
+ 
+@@ -100,6 +105,9 @@ pub fn write_rect<W: Write>(
+ 
+     // 꼭짓점 4점 (hc: 접두어)
+     write_rect_pts(w, &rect.x_coords, &rect.y_coords)?;
++    if let Some(art) = &rect.text_art {
++        write_text_art_pr(w, art)?;
++    }
+ 
+     write_sz(w, c)?;
+     write_pos(w, c)?;
+@@ -110,7 +118,53 @@ pub fn write_rect<W: Write>(
+     }
+     write_shape_comment(w, c)?;
+ 
+-    end_tag(w, "hp:rect")?;
++    end_tag(w, tag)?;
++    Ok(())
++}
++
++/// [Jueony] 글맵시 속성, 한글 2024 가 쓰는 자리(꼭짓점 뒤, sz 앞)에.
++fn write_text_art_pr<W: Write>(
++    w: &mut Writer<W>,
++    art: &crate::model::text_art::TextArt,
++) -> Result<(), SerializeError> {
++    use crate::model::text_art::{name_of, ALIGN_NAMES, SHADOW_NAMES, SHAPE_NAMES};
++    let line_spacing = art.line_spacing.to_string();
++    let char_spacing = art.char_spacing.to_string();
++    start_tag_attrs(
++        w,
++        "hp:textartPr",
++        &[
++            ("fontName", &art.font_name),
++            ("fontStyle", &art.font_style),
++            ("fontType", if art.font_type == 2 { "HFT" } else { "TTF" }),
++            ("textShape", name_of(&SHAPE_NAMES, art.shape)),
++            ("lineSpacing", &line_spacing),
++            ("charSpacing", &char_spacing),
++            ("align", name_of(&ALIGN_NAMES, art.align)),
++        ],
++    )?;
++    let x = art.shadow_offset_x.to_string();
++    let y = art.shadow_offset_y.to_string();
++    let alpha = fill_alpha_str(art.shadow_alpha);
++    empty_tag(
++        w,
++        "hp:shadow",
++        &[
++            ("type", name_of(&SHADOW_NAMES, art.shadow_type)),
++            ("color", &color_to_hex(art.shadow_color)),
++            ("offsetX", &x),
++            ("offsetY", &y),
++            ("alpha", &alpha),
++        ],
++    )?;
++    end_tag(w, "hp:textartPr")?;
++    if !art.outline.is_empty() {
++        start_tag(w, "hp:outline")?;
++        for &[x, y] in &art.outline {
++            empty_tag(w, "hc:pt", &[("x", &x.to_string()), ("y", &y.to_string())])?;
++        }
++        end_tag(w, "hp:outline")?;
++    }
+     Ok(())
+ }
+ 

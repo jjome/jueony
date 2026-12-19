@@ -1,2838 +1,1203 @@
-diff --git a/src/document_core/commands/agent_header_footer.rs b/src/document_core/commands/agent_header_footer.rs
-index c61c773..287cca3 100644
---- a/src/document_core/commands/agent_header_footer.rs
-+++ b/src/document_core/commands/agent_header_footer.rs
-@@ -93,7 +93,7 @@ impl DocumentCore{
-             // The story node's bbox expands to its children, including overflowing lines.
-             // Compare against the paper's original header/footer band for this page instead.
-             let page_def = &self.document.sections[page.section_index].section_def.page_def;
--            let areas = PageAreas::from_page_def_for_page(page_def, page.page_number);
-+            let areas = PageAreas::from_page_def_for_page(&crate::renderer::vertical_writing::seen_page(page_def), page.page_number);
-             let band = if header { &areas.header_area } else { &areas.footer_area };
-             let band = LayoutRect::from_hwpunit_rect(band, self.dpi);
-             let area = BoundingBox::new(band.x, band.y, band.width, band.height);
-diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index 471dffa..67560b2 100644
---- a/src/document_core/commands/document.rs
-+++ b/src/document_core/commands/document.rs
-@@ -252,6 +252,7 @@ impl DocumentCore {
+diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
+index c05416a..f2dfa4f 100644
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -30,6 +30,21 @@ fn missing(what: &str) -> HwpError {
+     HwpError::RenderError(format!("글자 겹치기를 넣을 {what}이 없음"))
+ }
  
-         // [#4813] 손상 입력 DoS 방어 — 파싱 직후, compose/pagination/layout 이 저장
-         // line_seg 를 소비하기 전에 물리적으로 불가능한 과다 line_seg 배열을 제거한다.
-+        crate::renderer::vertical_writing::sync_document(&mut document);
-         Self::drop_corrupt_oversized_linesegs(&mut document);
++impl DocumentCore {
++    /// [Jueony] Takes the control `index` out of a paragraph (an empty `path` for a body one) with
++    /// the place it took in the text; the caller lays the paragraph out again.
++    pub fn take_control_native(
++        &mut self, section: usize, para: usize, path: &[(usize, usize, usize)], index: usize,
++    ) -> Option<Control> {
++        let paragraph = if path.is_empty() {
++            self.document.sections.get_mut(section)?.paragraphs.get_mut(para)?
++        } else {
++            self.get_cell_paragraph_mut_by_path(section, para, path).ok()?
++        };
++        remove_control_slot(paragraph, index)
++    }
++}
++
+ /// 문단의 컨트롤 `index` 를 빼고 그 여덟 칸을 닫는다 (`delete_control_native` 와 같은 규칙에
+ /// 글자 모양·줄 시작·영역 태그·형광펜 자리와 필드 범위의 컨트롤 번호까지 함께 당긴다).
+ fn remove_control_slot(para: &mut Paragraph, index: usize) -> Option<Control> {
+diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
+index d8999f3..033bf74 100644
+--- a/src/document_core/queries/field_query.rs
++++ b/src/document_core/queries/field_query.rs
+@@ -4,6 +4,8 @@
  
-         // [#2279 실험 전용] 본문 저장 lineseg 전면 무시 → fresh 재계산.
-@@ -391,6 +392,8 @@ impl DocumentCore {
-             header_footer_preview_tree_cache: RefCell::new(None),
-             layer_tree_json_cache: RefCell::new(Vec::new()),
-             page_layer_tree_cache: RefCell::new(Vec::new()),
-+            lying_pages: std::cell::Cell::new(false),
-+            lying_page_cache: RefCell::new(None),
-             bin_data_epoch: 0,
-             batch_mode: false,
-             pending_cell_format_vpos: false,
-diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 6b4fdc0..6aac826 100644
---- a/src/document_core/commands/footnote_ops.rs
-+++ b/src/document_core/commands/footnote_ops.rs
-@@ -319,7 +319,7 @@ impl DocumentCore {
-             let section = &self.document.sections[section_idx];
-             let page_def = &section.section_def.page_def;
-             let text_width =
--                page_def.width as i32 - page_def.margin_left as i32 - page_def.margin_right as i32;
-+                crate::renderer::vertical_writing::flow_width(page_def);
-             hwpunit_to_px(text_width, self.dpi)
-         };
+ #[path = "table_formula_field.rs"]
+ mod table_formula_field;
++#[path = "memo_ops.rs"]
++pub mod memo_ops;
  
-diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index 72220e9..e61bab9 100644
---- a/src/document_core/commands/mod.rs
-+++ b/src/document_core/commands/mod.rs
-@@ -17,6 +17,7 @@ mod formatting;
- mod formatting_runs;
- mod header_footer_ops;
- mod master_pages;
-+mod text_direction;
- mod line_numbers;
- mod agent_header_footer;
- mod agent_paragraph_tabs;
-diff --git a/src/document_core/commands/object_ops/note.rs b/src/document_core/commands/object_ops/note.rs
-index 1574069..c7b03bb 100644
---- a/src/document_core/commands/object_ops/note.rs
-+++ b/src/document_core/commands/object_ops/note.rs
-@@ -880,7 +880,7 @@ mod char_shape_inherit_tests {
+ use crate::document_core::DocumentCore;
+ use crate::error::HwpError;
+diff --git a/src/document_core/queries/form_query.rs b/src/document_core/queries/form_query.rs
+index 2e6f601..521c56b 100644
+--- a/src/document_core/queries/form_query.rs
++++ b/src/document_core/queries/form_query.rs
+@@ -210,7 +210,7 @@ impl DocumentCore {
+                 let props_json = format!("{{{}}}", props.join(","));
  
-         let page_text_width_hwp = {
-             let page_def = &core.document.sections[0].section_def.page_def;
--            page_def.width as i32 - page_def.margin_left as i32 - page_def.margin_right as i32
-+            crate::renderer::vertical_writing::flow_width(page_def)
-         };
+                 // ComboBox: 스크립트에서 InsertString 항목 추출
+-                let items_json = if f.form_type == FormType::ComboBox {
++                let items_json = if matches!(f.form_type, FormType::ComboBox | FormType::ListBox) {
+                     let items =
+                         extract_combobox_items_from_script(&self.document.extra_streams, &f.name);
+                     if items.is_empty() {
+@@ -303,6 +303,8 @@ fn form_type_to_str(ft: FormType) -> &'static str {
+         FormType::ComboBox => "ComboBox",
+         FormType::RadioButton => "RadioButton",
+         FormType::Edit => "Edit",
++        FormType::ListBox => "ListBox",
++        FormType::ScrollBar => "ScrollBar",
+     }
+ }
  
-         core.insert_footnote_native(0, 0, 10).unwrap();
-diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
-index 3b842c9..c1f89fa 100644
---- a/src/document_core/commands/object_ops/shape.rs
-+++ b/src/document_core/commands/object_ops/shape.rs
-@@ -274,8 +274,8 @@ impl DocumentCore {
-                 crate::model::table::VerticalAlign::Center => "Center",
-                 crate::model::table::VerticalAlign::Bottom => "Bottom",
-             };
--            let direction = if tb.list_attr & 0x07 == 1 {
--                if tb.vertical_all {
-+            let direction = if tb.list_attr & 0x07 != 0 {
-+                if tb.vertical_all || tb.list_attr & 0x07 == 2 {
-                     "VerticalAll"
-                 } else {
-                     "Vertical"
-@@ -613,7 +613,7 @@ impl DocumentCore {
-                             tb.vertical_all = false;
-                         }
-                         "VerticalAll" => {
--                            tb.list_attr = (tb.list_attr & !0x07) | 1;
-+                            tb.list_attr = (tb.list_attr & !0x07) | 2;
-                             tb.vertical_all = true;
-                         }
-                         _ => {}
-@@ -862,8 +862,8 @@ impl DocumentCore {
-                 crate::model::table::VerticalAlign::Center => "Center",
-                 crate::model::table::VerticalAlign::Bottom => "Bottom",
-             };
--            let direction = if tb.list_attr & 0x07 == 1 {
--                if tb.vertical_all {
-+            let direction = if tb.list_attr & 0x07 != 0 {
-+                if tb.vertical_all || tb.list_attr & 0x07 == 2 {
-                     "VerticalAll"
-                 } else {
-                     "Vertical"
-@@ -1165,7 +1165,7 @@ impl DocumentCore {
-                             tb.vertical_all = false;
-                         }
-                         "VerticalAll" => {
--                            tb.list_attr = (tb.list_attr & !0x07) | 1;
-+                            tb.list_attr = (tb.list_attr & !0x07) | 2;
-                             tb.vertical_all = true;
-                         }
-                         _ => {}
-diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
-index 0c6ddae..013b586 100644
---- a/src/document_core/commands/table_ops.rs
-+++ b/src/document_core/commands/table_ops.rs
-@@ -2963,7 +2963,7 @@ impl DocumentCore {
- 
-         // 본문(텍스트) 폭 = 페이지 본문 영역 폭 − 표 바깥 좌우 여백.
-         let page_def = &self.document.sections[section_idx].section_def.page_def;
--        let body = crate::model::page::PageAreas::from_page_def(page_def).body_area;
-+        let body = crate::model::page::PageAreas::from_page_def(&crate::renderer::vertical_writing::seen_page(page_def)).body_area;
-         let body_w = (body.right - body.left).max(0) as u32;
-         let target = body_w.saturating_sub(outer_lr);
- 
-diff --git a/src/document_core/commands/text_direction.rs b/src/document_core/commands/text_direction.rs
+@@ -340,7 +342,7 @@ fn decode_hwp_script(extra_streams: &[(String, Vec<u8>)]) -> Option<String> {
+ /// 스크립트에서 ComboBox InsertString 패턴을 추출하여 항목 목록을 반환한다.
+ ///
+ /// 패턴: `컨트롤이름.InsertString("항목텍스트", 인덱스);`
+-fn extract_combobox_items_from_script(
++pub(crate) fn extract_combobox_items_from_script(
+     extra_streams: &[(String, Vec<u8>)],
+     control_name: &str,
+ ) -> Vec<String> {
+diff --git a/src/document_core/queries/memo_ops.rs b/src/document_core/queries/memo_ops.rs
 new file mode 100644
-index 0000000..847fa7b
+index 0000000..8ec6756
 --- /dev/null
-+++ b/src/document_core/commands/text_direction.rs
-@@ -0,0 +1,132 @@
-+//! [Jueony -zzzzzzk] 글자 방향: 구역, 셀, 글상자의 가로쓰기·세로쓰기(영문 눕힘, 영문 세움).
++++ b/src/document_core/queries/memo_ops.rs
+@@ -0,0 +1,453 @@
++//! [Jueony] Memos the way Hangul 2024 keeps them: a field over the text it belongs to (a single
++//! point when there was none), in the body, a table cell or a text box, with its paragraphs in
++//! the memo list. Also where each memo's text lies on a page, and laying a paragraph out again
++//! after one of its controls changed.
 +
-+use crate::document_core::helpers::{get_textbox_from_shape, get_textbox_from_shape_mut};
-+use crate::document_core::DocumentCore;
-+use crate::error::HwpError;
-+use crate::model::control::Control;
-+use crate::model::paragraph::Paragraph;
-+use crate::renderer::vertical_writing;
++use super::*;
++use crate::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
 +
-+fn fail(message: &str) -> HwpError {
-+    HwpError::RenderError(message.into())
++/// `%%me`, which Hangul writes as a memo's `fieldid`.
++const MEMO_FIELD_ID: u32 = 0x2525_6d65;
++/// FILETIME units from 1601 to 1970.
++const EPOCH: u64 = 116_444_736_000_000_000;
++
++#[derive(Debug, Clone)]
++pub struct MemoRecord {
++    pub location: FieldLocation,
++    pub control: usize,
++    pub field_id: u32,
++    pub number: u32,
++    pub author: String,
++    /// When it was made, as a Windows FILETIME.
++    pub created: Option<u64>,
++    pub text: String,
++    /// The scalars of its paragraph the memo is over; the same twice for a memo at a point.
++    pub start: usize,
++    pub end: usize,
++}
++
++pub fn is_memo(field: &Field) -> bool {
++    field.field_type == FieldType::Memo || (field.field_type == FieldType::Unknown && field.command.starts_with("MEMO/"))
++}
++
++fn command_time(command: &str) -> Option<u64> {
++    let mut parts = command.split('/').skip(3);
++    let low: u32 = parts.next()?.parse().ok()?;
++    let high: u32 = parts.next()?.parse().ok()?;
++    let time = u64::from(high) << 32 | u64::from(low);
++    // From 1990 to 2200; older Jueony memos wrote the field's number here.
++    (122_755_680_000_000_000..189_000_000_000_000_000).contains(&time).then_some(time)
++}
++
++/// `CreateDateTime` of a memo's command, as HWPX writes it.
++pub fn memo_created_text(command: &str) -> Option<String> {
++    let seconds = (command_time(command)? - EPOCH) / 10_000_000;
++    let (days, left) = ((seconds / 86_400) as i64, seconds % 86_400);
++    // Days to a civil date.
++    let z = days + 719_468;
++    let era = z.div_euclid(146_097);
++    let doe = z.rem_euclid(146_097);
++    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
++    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
++    let mp = (5 * doy + 2) / 153;
++    let day = doy - (153 * mp + 2) / 5 + 1;
++    let month = if mp < 10 { mp + 3 } else { mp - 9 };
++    let year = yoe + era * 400 + i64::from(month <= 2);
++    Some(format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", left / 3600, left / 60 % 60, left % 60))
++}
++
++fn path_of(location: &FieldLocation) -> Vec<(usize, usize, usize)> {
++    location.nested_path.iter().map(|entry| match entry {
++        NestedEntry::TableCell { control_index, cell_index, para_index } => (*control_index, *cell_index, *para_index),
++        NestedEntry::TextBox { control_index, para_index } => (*control_index, 0, *para_index),
++    }).collect()
++}
++
++fn refused(reason: &str) -> HwpError {
++    HwpError::InvalidField(reason.into())
 +}
 +
 +impl DocumentCore {
-+    /// The section's 글자 방향 (0 가로, 1 영문 눕힘, 2 영문 세움) and 머리말/꼬리말에 세로쓰기 적용.
-+    pub fn section_text_direction(&self, section: usize) -> Option<(u8, bool)> {
-+        let definition = &self.document.sections.get(section)?.section_def;
-+        Some((definition.text_direction, definition.vertical_header))
++    /// Every memo of the document in reading order.
++    pub fn memo_records(&self) -> Vec<MemoRecord> {
++        self.collect_all_fields().into_iter().filter(|info| is_memo(&info.field)).filter_map(|info| {
++            let para = para_at_location(self, &info.location)?;
++            let range = para.field_ranges.get(info.field_range_index)?;
++            Some(MemoRecord {
++                control: range.control_idx,
++                field_id: info.field.field_id,
++                number: info.field.memo_index,
++                author: memo_author(&info.field.command).unwrap_or("").to_string(),
++                created: command_time(&info.field.command),
++                text: info.field.memo_paragraphs.iter().map(|para| para.text.as_str()).collect::<Vec<_>>().join("\n"),
++                start: range.start_char_idx,
++                end: range.end_char_idx.max(range.start_char_idx),
++                location: info.location,
++            })
++        }).collect()
 +    }
 +
-+    /// Writes the section in `direction`; its body lines are laid out again along the new line
-+    /// length and its objects keep their own direction.
-+    pub fn set_section_text_direction_native(
-+        &mut self, section: usize, direction: u8, vertical_header: bool,
-+    ) -> Result<(), HwpError> {
-+        if direction > vertical_writing::UPRIGHT_LATIN {
-+            return Err(fail("글자 방향 값이 잘못되었습니다."));
-+        }
-+        let target = self.document.sections.get_mut(section).ok_or_else(|| fail("구역 범위 초과"))?;
-+        let definition = &mut target.section_def;
-+        definition.text_direction = direction;
-+        definition.vertical_header = vertical_header && direction != 0;
-+        definition.flags = (definition.flags & !0x0007_0000) | (u32::from(direction) << 16);
-+        vertical_writing::sync_section(definition);
-+        let (header, flags, writing) = (definition.vertical_header, definition.flags, definition.page_def.writing);
-+        for control in target.paragraphs.iter_mut().take(1).flat_map(|paragraph| &mut paragraph.controls) {
-+            if let Control::SectionDef(copy) = control {
-+                copy.text_direction = direction;
-+                copy.vertical_header = header;
-+                copy.flags = flags;
-+                copy.page_def.writing = writing;
-+                break;
-+            }
-+        }
-+        target.raw_stream = None;
-+        self.reflow_body_paragraphs_in_section(section);
-+        self.recompose_all_with_horizontal_shaping();
-+        self.mark_all_sections_dirty();
-+        self.paginate();
-+        Ok(())
-+    }
-+
-+    fn story_paragraphs<'a>(
-+        &'a self, section: usize, paragraph: usize, path: &[(usize, usize, usize)],
-+    ) -> Option<(&'a Control, usize, &'a [Paragraph])> {
-+        let mut host = self.document.sections.get(section)?.paragraphs.get(paragraph)?;
-+        for (depth, &(control, cell, inner)) in path.iter().enumerate() {
-+            let control = host.controls.get(control)?;
-+            let story: &[Paragraph] = match control {
-+                Control::Table(table) if cell == 65534 => &table.caption.as_ref()?.paragraphs,
-+                Control::Table(table) => &table.cells.get(cell)?.paragraphs,
-+                Control::Shape(shape) => &get_textbox_from_shape(shape)?.paragraphs,
-+                Control::Picture(picture) => &picture.caption.as_ref()?.paragraphs,
-+                _ => return None,
-+            };
-+            if depth + 1 == path.len() {
-+                return Some((control, cell, story));
-+            }
-+            host = story.get(inner)?;
-+        }
-+        None
-+    }
-+
-+    /// The 글자 방향 of the cell or text box at the end of `path`; 0 for captions and bodies.
-+    pub fn story_text_direction(&self, section: usize, paragraph: usize, path: &[(usize, usize, usize)]) -> u8 {
-+        match self.story_paragraphs(section, paragraph, path) {
-+            Some((Control::Table(table), cell, _)) => table.cells.get(cell).map_or(0, |cell| cell.text_direction),
-+            Some((Control::Shape(shape), _, _)) => {
-+                get_textbox_from_shape(shape).map_or(0, |text_box| (text_box.list_attr & 0x07) as u8)
-+            }
-+            _ => 0,
-+        }
-+    }
-+
-+    /// Writes the cell or text box at the end of `path` in `direction`.
-+    pub fn set_story_text_direction_native(
-+        &mut self, section: usize, paragraph: usize, path: &[(usize, usize, usize)], direction: u8,
-+    ) -> Result<(), HwpError> {
-+        if direction > vertical_writing::UPRIGHT_LATIN {
-+            return Err(fail("글자 방향 값이 잘못되었습니다."));
-+        }
-+        let count = self.story_paragraphs(section, paragraph, path)
-+            .ok_or_else(|| fail("글자 방향을 바꿀 셀이나 글상자가 없습니다."))?.2.len();
-+        let last = path.len() - 1;
++    /// Puts a memo over `start..end` of the paragraph at `location`; returns its field id.
++    pub fn memo_insert(
++        &mut self, location: &FieldLocation, start: usize, end: usize, text: &str, author: &str, created: u64,
++    ) -> Result<u32, HwpError> {
++        let author: String = author.chars().filter(|ch| !ch.is_control() && !matches!(ch, '/' | '\\' | ';')).take(128).collect();
++        let field_id = self.next_click_here_field_id();
++        let number = self.memo_records().iter().map(|memo| memo.number).max().unwrap_or(0) + 1;
++        let (shape, style) = self.memo_paragraph_look();
++        let para = self.get_para_mut_at_location(location)?;
++        let length = para.text.chars().count();
++        if start > end || end > length
++            || para.field_ranges.iter().any(|range| {
++                (range.start_char_idx < start && range.end_char_idx > start && range.end_char_idx < end)
++                    || (range.start_char_idx > start && range.start_char_idx < end && range.end_char_idx > end)
++            })
 +        {
-+            let mut host = self.document.sections[section].paragraphs.get_mut(paragraph).ok_or_else(|| fail("문단 범위 초과"))?;
-+            for (depth, &(control, cell, inner)) in path.iter().enumerate() {
-+                let control = host.controls.get_mut(control).ok_or_else(|| fail("컨트롤 범위 초과"))?;
-+                match control {
-+                    Control::Table(table) => {
-+                        if depth == last {
-+                            // 보존한 원본 높이·칸 배치는 그대로 두고 글자 방향만 바꾼다.
-+                            let target = table.cells.get_mut(cell).ok_or_else(|| fail("셀 범위 초과"))?;
-+                            target.text_direction = direction;
-+                            break;
-+                        }
-+                        host = table.cells.get_mut(cell).and_then(|cell| cell.paragraphs.get_mut(inner))
-+                            .ok_or_else(|| fail("셀 문단 범위 초과"))?;
-+                    }
-+                    Control::Shape(shape) => {
-+                        let text_box = get_textbox_from_shape_mut(shape).ok_or_else(|| fail("글상자가 아닙니다."))?;
-+                        if depth == last {
-+                            text_box.list_attr = (text_box.list_attr & !0x07) | u32::from(direction);
-+                            text_box.vertical_all = direction == vertical_writing::UPRIGHT_LATIN;
-+                            break;
-+                        }
-+                        host = text_box.paragraphs.get_mut(inner).ok_or_else(|| fail("글상자 문단 범위 초과"))?;
-+                    }
-+                    _ => return Err(fail("글자 방향을 바꿀 셀이나 글상자가 없습니다.")),
-+                }
++            return Err(refused("메모를 달 수 없는 범위입니다."));
++        }
++        insert_memo_field_in_para(para, start, field_id, number, "메모", "Jueony")?;
++        if end > start {
++            widen_point_field(para, field_id, end)?;
++        }
++        let field = para.controls.iter_mut().find_map(|control| match control {
++            Control::Field(field) if field.field_id == field_id => Some(field),
++            _ => None,
++        }).ok_or_else(|| refused("삽입한 메모 필드를 찾을 수 없습니다."))?;
++        field.command = format!("MEMO/65535/{number}/{}/{}/{author}/\\;;", created as u32, (created >> 32) as u32);
++        field.instance_id = Some(MEMO_FIELD_ID);
++        if let Some(memo) = field.memo_paragraphs.first_mut() {
++            if let Some((para_shape, char_shape, style)) = shape.map(|(para, chars)| (para, chars, style)) {
++                memo.para_shape_id = para_shape;
++                memo.style_id = style;
++                memo.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: char_shape }];
 +            }
 +        }
-+        for index in 0..count {
-+            self.reflow_cell_paragraph_by_path(section, paragraph, path, index);
++        set_memo_text(field, text);
++        self.relayout_location(location);
++        Ok(field_id)
++    }
++
++    /// The look of Hangul's 메모 style, when the document has it.
++    fn memo_paragraph_look(&self) -> (Option<(u16, u32)>, u8) {
++        self.document.doc_info.styles.iter().enumerate()
++            .find(|(_, style)| style.style_type == 0 && (style.local_name == "메모" || style.english_name == "Memo"))
++            .map_or((None, 0), |(index, style)| {
++                (Some((style.para_shape_id as _, style.char_shape_id as _)), index as u8)
++            })
++    }
++
++    fn memo_field_mut(&mut self, location: &FieldLocation, control: usize) -> Result<&mut Field, HwpError> {
++        match self.get_para_mut_at_location(location)?.controls.get_mut(control) {
++            Some(Control::Field(field)) if is_memo(field) => Ok(field),
++            _ => Err(refused("메모를 찾을 수 없습니다.")),
 +        }
-+        self.recalculate_cell_paragraph_vpos_by_path(section, paragraph, path, 0, None);
-+        self.document.sections[section].raw_stream = None;
-+        self.recompose_section(section);
-+        self.paginate_if_needed();
++    }
++
++    /// Gives a memo new text; each line becomes a paragraph with the look the memo had.
++    pub fn memo_replace_text(&mut self, location: &FieldLocation, control: usize, text: &str) -> Result<(), HwpError> {
++        let field = self.memo_field_mut(location, control)?;
++        set_memo_text(field, text);
++        if let Some(section) = self.document.sections.get_mut(location.section_index) {
++            section.raw_stream = None;
++        }
++        self.mark_section_dirty(location.section_index);
++        self.invalidate_page_tree_cache();
 +        Ok(())
 +    }
-+}
-diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
-index 27ee33c..821007f 100644
---- a/src/document_core/commands/text_editing.rs
-+++ b/src/document_core/commands/text_editing.rs
-@@ -3522,6 +3522,9 @@ impl DocumentCore {
-     ) {
-         use crate::renderer::hwpunit_to_px;
- 
-+        let _scope = crate::renderer::vertical_writing::measure_in(
-+            self.story_text_direction(section_idx, parent_para_idx, &[(control_idx, cell_idx, cell_para_idx)]),
-+        );
-         let styles = self.resolve_render_styles_for_section(section_idx);
-         // These inputs are already integer HWPUNIT, so retain their exact
-         // subtraction through the edit frame. Converting each operand to px
-@@ -3860,6 +3863,10 @@ impl DocumentCore {
-             .zip(table.paragraph_frame_owner_widths())
-             .map(|(cell, width)| {
-                 let padding = cell.paragraph_frame_padding(&table.padding);
-+                // [Jueony -zzzzzzk] 세로쓰기 셀의 줄은 셀 높이만큼 내려간다.
-+                if cell.text_direction != 0 {
-+                    return (cell.height as i32, padding.top, padding.bottom);
-+                }
-                 (width, padding.left, padding.right)
-             })
-             .collect()
-@@ -3882,12 +3889,18 @@ impl DocumentCore {
-                     let owner_widths = table.paragraph_frame_owner_widths();
-                     let width = *owner_widths.get(cell_idx)?;
-                     let padding = cell.paragraph_frame_padding(&table.padding);
-+                    if cell.text_direction != 0 {
-+                        return Some((cell.height as i32, padding.top, padding.bottom));
-+                    }
-                     Some((width, padding.left, padding.right))
-                 }
-             }
-             Control::Shape(shape) => {
-                 let tb = super::super::helpers::get_textbox_from_shape(shape)?;
-                 let common = shape.common();
-+                if tb.list_attr & 0x07 != 0 {
-+                    return Some((common.height as i32, tb.margin_top, tb.margin_bottom));
-+                }
-                 Some((common.width as i32, tb.margin_left, tb.margin_right))
-             }
-             Control::Picture(pic) => Some((pic.common.width as i32, 0, 0)),
-@@ -3946,6 +3959,9 @@ impl DocumentCore {
-         else {
-             return;
-         };
-+        let _scope = crate::renderer::vertical_writing::measure_in(
-+            self.story_text_direction(section_idx, parent_para_idx, path),
-+        );
-         let styles = self.resolve_render_styles_for_section(section_idx);
-         let dpi = self.dpi;
-         let available_units = cell_width.saturating_sub(i32::from(pad_left))
-diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
-index 52c84a3..26306ee 100644
---- a/src/document_core/mod.rs
-+++ b/src/document_core/mod.rs
-@@ -294,6 +294,10 @@ pub struct DocumentCore {
-     /// page render tree와 같은 세대에서 무효화하며, 페이지당 최근 변형 4개로 제한한다.
-     /// `ResourceArena`의 font bytes는 `Arc<[u8]>`라 캐시 hit clone이 payload를 복제하지 않는다.
-     pub(crate) page_layer_tree_cache: RefCell<Vec<Vec<(u16, PageLayerTree)>>>,
-+    /// [Jueony -zzzzzzk] 세로쓰기 구역의 쪽을 돌리기 전(옆으로 눕힌) 모습으로 묻는 중인지와,
-+    /// 그렇게 만든 마지막 쪽.
-+    pub(crate) lying_pages: std::cell::Cell<bool>,
-+    pub(crate) lying_page_cache: RefCell<Option<(u32, PageRenderTree)>>,
-     /// 그림 신원 키(`imageKey`)의 문서 단위 세대 번호 (Task #3315).
-     ///
-     /// `bin_data_id` 는 append-only 라 세션 중 id→바이트가 안정하지만, undo 스냅샷
-@@ -593,6 +597,8 @@ impl DocumentCore {
-             header_footer_preview_tree_cache: RefCell::new(None),
-             layer_tree_json_cache: RefCell::new(Vec::new()),
-             page_layer_tree_cache: RefCell::new(Vec::new()),
-+            lying_pages: std::cell::Cell::new(false),
-+            lying_page_cache: RefCell::new(None),
-             bin_data_epoch: 0,
-             batch_mode: false,
-             pending_cell_format_vpos: false,
-diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
-index 1f6afb7..6da2cff 100644
---- a/src/document_core/queries/cursor_rect.rs
-+++ b/src/document_core/queries/cursor_rect.rs
-@@ -437,6 +437,11 @@ impl DocumentCore {
-         };
-         use crate::renderer::render_tree::{RenderNode, RenderNodeType};
- 
-+        // [Jueony -zzzzzzk] 세로쓰기 구역: 눕힌 쪽에서 찾아 세운다.
-+        if !self.lying_pages.get() && self.section_is_vertical(section_idx) {
-+            let json = self.on_lying_pages(|core| core.get_cursor_rect_native(section_idx, para_idx, char_offset))?;
-+            return self.turned_caret_json(&json);
-+        }
-         // 문단이 포함된 페이지 찾기 — [#4179] 텍스트가 렌더될 수 없는
-         // 순수-중간 연속 컷 페이지는 후보에서 제외 (스캔 순서·결과 좌표 불변)
-         let pages = self.find_text_scan_pages_for_paragraph(section_idx, para_idx)?;
-@@ -1589,6 +1594,17 @@ impl DocumentCore {
-         use crate::renderer::layout::{CellContext, CellPathEntry};
-         use crate::renderer::render_tree::{RenderNode, RenderNodeType};
- 
-+        // [Jueony -zzzzzzk] 세로 셀·글상자와 세로쓰기 본문.
-+        if !self.lying_pages.get() {
-+            if let Some(json) = self.vertical_story_hit(page_num, x, y)
-+                .and_then(|hit| super::vertical_pages::story_hit_json(&hit, page_num))
-+            {
-+                return Ok(json);
-+            }
-+            if let Some(json) = self.vertical_body_hit(page_num, x, y)? {
-+                return Ok(json);
-+            }
-+        }
-         let tree = self.build_page_tree_cached(page_num)?;
- 
-         // 문자 위치를 미리 계산한 TextRun 정보
-@@ -2899,6 +2915,12 @@ impl DocumentCore {
-         cell_para_idx: usize,
-         char_offset: usize,
-     ) -> Result<String, HwpError> {
-+        // [Jueony -zzzzzzk] 세로쓰기 셀의 캐럿은 누운 막대다.
-+        if let Some((page, caret)) = self.vertical_story_caret_anywhere(
-+            section_idx, parent_para_idx, &[(control_idx, cell_idx, cell_para_idx)], char_offset,
-+        ) {
-+            return Ok(super::vertical_pages::caret_json(page, caret));
-+        }
-         if let Some(json) = self.cursor_rect_in_cell_fast(
-             section_idx,
-             parent_para_idx,
-@@ -3657,6 +3679,9 @@ impl DocumentCore {
-             self.resolve_paragraph_by_path(section_idx, parent_para_idx, &path)?;
-         }
- 
-+        if let Some((page, caret)) = self.vertical_story_caret_anywhere(section_idx, parent_para_idx, &path, char_offset) {
-+            return Ok(super::vertical_pages::caret_json(page, caret));
-+        }
-         // 커서 좌표를 렌더 트리에서 찾기 ([#2021] 힌트 페이지 우선 탐색)
-         // [#4128] 바깥 표 셀 기준으로 후보를 좁힌다. depth 1 이면 char_offset 까지,
-         // 중첩 표(depth > 1)면 바깥 셀 행/블록 겹침 수준까지만.
-diff --git a/src/document_core/queries/font_metric_coverage.rs b/src/document_core/queries/font_metric_coverage.rs
-index 9fc015e..42135b6 100644
---- a/src/document_core/queries/font_metric_coverage.rs
-+++ b/src/document_core/queries/font_metric_coverage.rs
-@@ -444,6 +444,7 @@ fn classify_decision(
-         | "figureSpace"
-         | "hwpPuaFiller"
-         | "inlineObjectPlaceholder"
-+        | "verticalUpright"
-         | "tabAdvance" => {
-             if decision.character_match != "notApplicable" || metric_entry.is_some() {
-                 return Err(coverage_error(format!(
-diff --git a/src/document_core/queries/mod.rs b/src/document_core/queries/mod.rs
-index 4698c6d..4ea0c51 100644
---- a/src/document_core/queries/mod.rs
-+++ b/src/document_core/queries/mod.rs
-@@ -14,6 +14,7 @@ mod font_metric_coverage;
- mod form_query;
- pub mod hwpctrl_sets;
- pub mod hyperlink_geometry;
-+pub mod vertical_pages;
- pub mod rendering;
- // [#3283] `grep` 이 같은 매칭 규칙(find_matches)을 쓰도록 크레이트 내부 공개.
- /// [프롬프트 주입 방패] 문서 본문을 nonce 격벽으로 감싸 LLM 에 안전하게 넘긴다 — 읽기 전용.
-diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
-index c5489f5..912f4c7 100644
---- a/src/document_core/queries/rendering.rs
-+++ b/src/document_core/queries/rendering.rs
-@@ -1229,6 +1229,9 @@ impl DocumentCore {
-     /// Reuse an already-built page tree for the current layout when present.
-     pub fn reuse_cached_page_render_tree(&self, page_num: u32) -> Result<PageRenderTree, HwpError> {
-         self.require_portable_metrics()?;
-+        if let Some(tree) = self.lying_page_tree(page_num)? {
-+            return Ok(tree);
-+        }
-         let existing = self.page_tree_cache.borrow().get(page_num as usize).and_then(Clone::clone);
-         let tree = match existing {
-             Some(tree) => tree,
-@@ -2985,7 +2988,14 @@ impl DocumentCore {
-         // 맞쪽 제본의 짝수 쪽에서는 좌우가 뒤바뀌므로(model/page.rs), 그리기·히트테스트가
-         // 쓸 값은 해석된 결과여야 한다. 규칙이 사는 곳은 PageAreas 하나뿐이므로 여기서
-         // 다시 유도하지 않고 그대로 물어본다.
--        let areas = PageAreas::from_page_def_for_page(page_def, page_content.page_number);
-+        let seen_page = crate::renderer::vertical_writing::seen_page(page_def);
-+        let areas = PageAreas::from_page_def_for_page(&seen_page, page_content.page_number);
-+        let upright_layout;
-+        let seen_layout = if page_def.writing != 0 {
-+            upright_layout = crate::renderer::vertical_writing::upright_layout(page_def, page_content.page_number, self.dpi);
-+            &upright_layout
-+        } else { &page_content.layout };
-+        let seen_height = seen_layout.page_height;
-         let body_left = hwpunit_to_px(areas.body_area.left, self.dpi);
-         let body_right = hwpunit_to_px(areas.body_area.right, self.dpi);
-         let header_x = hwpunit_to_px(areas.header_area.left, self.dpi);
-@@ -3012,9 +3022,9 @@ impl DocumentCore {
-             header_y.clamp(0.0, body_top)
-         } else { body_top };
-         let border_bottom = if page_border_fill.attr & 4 != 0 {
--            (footer_y + footer_height).clamp(body_bottom, page_content.layout.page_height)
-+            (footer_y + footer_height).clamp(body_bottom, seen_height)
-         } else { body_bottom };
--        let body_bottom_margin = page_content.layout.page_height - border_bottom;
-+        let body_bottom_margin = seen_height - border_bottom;
-         let visual_outsets = if matches!(page_border_fill.basis, PageBorderBasis::BodyBased)
-             && page_border_fill.border_fill_id > 0
-         {
-@@ -3046,8 +3056,7 @@ impl DocumentCore {
-                 ),
-             };
-         // 단별 영역 정보
--        let cols_json: String = page_content
--            .layout
-+        let cols_json: String = seen_layout
-             .column_areas
-             .iter()
-             .map(|ca| format!("{{\"x\":{:.1},\"width\":{:.1}}}", ca.x, ca.width))
-@@ -3067,8 +3076,8 @@ impl DocumentCore {
-             // 문서가 매기는 쪽번호 — `쪽 > 새 번호로 시작`(NewNumber)을 반영한 값이다.
-             // 물리 순번(pageIndex + 1)과 다를 수 있고, 상태 표시줄·인쇄물이 보여야 할 숫자는 이쪽이다.
-             page_content.page_number,
--            page_content.layout.page_width,
--            page_content.layout.page_height,
-+            seen_layout.page_width,
-+            seen_layout.page_height,
-             page_content.section_index,
-             ml,
-             mr,
-@@ -5191,6 +5200,7 @@ impl DocumentCore {
-     }
- 
-     fn paginate_pass(&mut self, force_breaks: &[std::collections::HashSet<usize>]) {
-+        crate::renderer::vertical_writing::sync_document(&mut self.document);
-         // A Native raw-stream edit changes the document-wide layout profile,
-         // including untouched sections. Reusing their former allocation would
-         // retain a pass made with a different real input. Never relabel its key:
-@@ -5395,6 +5405,7 @@ impl DocumentCore {
-                 continue;
-             }
- 
-+            let _writing_scope = crate::renderer::vertical_writing::measure_in(section.section_def.page_def.writing);
-             // [#2004] render-전용 정규화본(부동 이미지 스택 인라인 재분류) 우선. 원본 무손상.
-             // 직접 필드 접근으로 disjoint-borrow 유지(이후 self.measured_* 가변 대입과 공존).
-             let source_revision = self.render_normalization.section_revisions[idx];
-@@ -6087,6 +6098,25 @@ impl DocumentCore {
-             let section = &self.document.sections[idx];
-             let default_tab_styles = self.styles.for_section(idx);
-             let pd = &section.section_def.page_def;
-+            // [Jueony -zzzzzzk] 세로쓰기 구역: 개체는 폭과 높이를 바꾼 자리표로 흐름에 들어간다.
-+            if pd.writing != 0 {
-+                let base = self.composed.get(idx);
-+                let mut paragraphs = section.paragraphs.clone();
-+                let composed = paragraphs.iter_mut().enumerate().map(|(i, paragraph)| {
-+                    if crate::renderer::vertical_writing::has_turned_objects(paragraph) {
-+                        crate::renderer::vertical_writing::turn_objects(paragraph, pd);
-+                    } else if let Some(composed) = base.and_then(|composed| composed.get(i)) {
-+                        return composed.clone();
-+                    }
-+                    crate::renderer::composer::compose_paragraph_in_context(paragraph, &default_tab_styles)
-+                }).collect();
-+                out.push(Some(super::super::RenderNormalizedSection {
-+                    source_revision,
-+                    paragraphs: std::sync::Arc::new(paragraphs),
-+                    composed: std::sync::Arc::new(composed),
-+                }));
-+                continue;
-+            }
-             let body_area = PageAreas::from_page_def(pd).body_area;
-             let body_h_hu = body_area.height();
-             let body_bottom_hu = body_area.bottom;
-@@ -6221,8 +6251,14 @@ impl DocumentCore {
-         section_idx: usize,
-         para_idx: usize,
-     ) {
--        let source_para = self.document.sections[section_idx].paragraphs[para_idx].clone();
--        let source_composed = self.composed[section_idx][para_idx].clone();
-+        let mut source_para = self.document.sections[section_idx].paragraphs[para_idx].clone();
-+        let mut source_composed = self.composed[section_idx][para_idx].clone();
-+        let page = &self.document.sections[section_idx].section_def.page_def;
-+        if page.writing != 0 && crate::renderer::vertical_writing::has_turned_objects(&source_para) {
-+            crate::renderer::vertical_writing::turn_objects(&mut source_para, page);
-+            source_composed = crate::renderer::composer::compose_paragraph_in_context(
-+                &source_para, &self.styles.for_section(section_idx));
-+        }
-         let Some(Some(section)) = self.render_normalization.sections.get_mut(section_idx) else {
-             return;
-         };
-@@ -7299,6 +7335,7 @@ impl DocumentCore {
- 
-     /// 페이지 렌더 트리 캐시 무효화 (from_page 이상 페이지만 무효화).
-     pub(crate) fn invalidate_page_tree_cache_from(&self, from_page: u32) {
-+        self.lying_page_cache.borrow_mut().take();
-         let mut cache = self.page_tree_cache.borrow_mut();
-         let from = from_page as usize;
-         for i in from..cache.len() {
-@@ -7320,6 +7357,7 @@ impl DocumentCore {
- 
-     /// 한 페이지의 렌더 트리와 그 파생 표현을 함께 무효화한다.
-     pub(crate) fn invalidate_page_tree_cache_page(&self, page_num: u32) {
-+        self.lying_page_cache.borrow_mut().take();
-         let idx = page_num as usize;
-         if let Some(slot) = self.page_tree_cache.borrow_mut().get_mut(idx) {
-             *slot = None;
-@@ -7607,6 +7645,7 @@ impl DocumentCore {
- 
-     /// 페이지 렌더 트리 캐시 전체 무효화.
-     pub(crate) fn invalidate_page_tree_cache(&self) {
-+        self.lying_page_cache.borrow_mut().take();
-         self.page_tree_cache.borrow_mut().clear();
-         self.header_footer_preview_tree_cache.borrow_mut().take();
-         self.layer_tree_json_cache.borrow_mut().clear();
-@@ -7618,6 +7657,9 @@ impl DocumentCore {
- 
-     /// 캐시된 페이지 렌더 트리를 반환한다 (캐시 미스 시 빌드 후 캐시).
-     pub(crate) fn build_page_tree_cached(&self, page_num: u32) -> Result<PageRenderTree, HwpError> {
-+        if let Some(tree) = self.lying_page_tree(page_num)? {
-+            return Ok(tree);
-+        }
-         let idx = page_num as usize;
- 
-         // 캐시 크기 확보 + 히트 확인
-@@ -7655,6 +7697,9 @@ impl DocumentCore {
-         page_num: u32,
-         build: impl FnOnce(&PageRenderTree) -> Result<T, HwpError>,
-     ) -> Result<T, HwpError> {
-+        if let Some(tree) = self.lying_page_tree(page_num)? {
-+            return build(&tree);
-+        }
-         let idx = page_num as usize;
-         let cached = self
-             .page_tree_cache
-@@ -7907,6 +7952,11 @@ impl DocumentCore {
-                 )
-             }));
-         let (base_page_content, paragraphs, composed) = self.find_page(page_num)?;
-+        // [Jueony -zzzzzzk] 세로쓰기 구역은 옆으로 눕힌 쪽에 조판한 뒤 세운다.
-+        let writing = self.document.sections.get(base_page_content.section_index)
-+            .map_or(0, |section| section.section_def.page_def.writing);
-+        crate::renderer::vertical_writing::set_body_writing(writing);
-+        let _writing_scope = crate::renderer::vertical_writing::measure_in(writing);
-         let mut default_tab_styles = self.styles.for_section(base_page_content.section_index);
-         if page_num == 0 && self.page_count() == 1 && header_footer_override.is_none() {
-             default_tab_styles.nested_tac_spacing =
-@@ -8160,6 +8210,20 @@ impl DocumentCore {
-             hidden.hide_fill |= section_hidden.hide_fill;
-             &first_content
-         } else {page_content};
-+        let upright_content = render_content;
-+        let mut lying_content;
-+        let render_content = if writing == 0 { render_content } else {
-+            lying_content = render_content.clone();
-+            let turn_headers = writing & crate::renderer::vertical_writing::TURN_HEADERS != 0;
-+            let hidden = lying_content.page_hide.get_or_insert_with(Default::default);
-+            hidden.hide_master_page = true;
-+            hidden.hide_border = true;
-+            hidden.hide_fill = true;
-+            hidden.hide_header |= !turn_headers;
-+            hidden.hide_footer |= !turn_headers;
-+            hidden.hide_page_num |= !turn_headers;
-+            &lying_content
-+        };
-         let current_frame_candidate=if self.computed_row_resources_supported(){
-             self.pagination.get(sec_idx).and_then(|result|crate::renderer::current_frame_rows_plan::CurrentFrameCandidate::from_current(
-                 &self.document,self.source_format,result,&default_tab_styles,
-@@ -8215,6 +8279,22 @@ impl DocumentCore {
-             return Err(HwpError::RenderError("current suffix formatter row/width binding failed; legacy repaint refused".into()));
-         }
-         if tree.invalid_native_origin_paint {return Err(HwpError::RenderError("known native-origin paint input has no current measured allocation".into()));}
-+        if writing != 0 {
-+            if self.lying_pages.get() {
-+                return Ok(tree);
-+            }
-+            return Ok(self.turn_page(tree, crate::document_core::queries::vertical_pages::UprightPage {
-+                content: upright_content,
-+                header_paragraphs,
-+                footer_paragraphs,
-+                styles: &default_tab_styles,
-+                footnote_shape,
-+                master_page: active_mp,
-+                extra_master_pages: &extra_mps,
-+                page_border_fill,
-+                outline_numbering_id: outline_num_id,
-+            }));
-+        }
-         // 확장 바탕쪽 추가 렌더링
-         for ext_mp in &extra_mps {
-             self.layout_engine.build_master_page_into(
-diff --git a/src/document_core/queries/vertical_pages.rs b/src/document_core/queries/vertical_pages.rs
-new file mode 100644
-index 0000000..c06a601
---- /dev/null
-+++ b/src/document_core/queries/vertical_pages.rs
-@@ -0,0 +1,419 @@
-+//! [Jueony -zzzzzzk] 세로쓰기 구역의 쪽, 그 본문의 캐럿과 눌린 자리, 세로 셀·글상자의 캐럿.
-+//!
-+//! The body of a vertical section is laid out on the page lying on its side
-+//! (`renderer::vertical_writing`). Body questions are asked of that lying page, where every
-+//! line runs left to right as in a horizontal section, and the answers are turned upright. A
-+//! turned caret is a level bar: `x`, `y` is its left end and `height` its length.
 +
-+use crate::document_core::DocumentCore;
-+use crate::error::HwpError;
-+use crate::model::control::Control;
-+use crate::model::page::PageDef;
-+use crate::model::paragraph::Paragraph;
-+use crate::renderer::composer::ComposedParagraph;
-+use crate::renderer::layout::CellContext;
-+use crate::renderer::pagination::{ColumnContent, PageContent, PageItem};
-+use crate::renderer::render_tree::{PageRenderTree, RenderNode, RenderNodeType};
-+use crate::renderer::style_resolver::ResolvedStyleSet;
-+use crate::renderer::vertical_writing::{self, Turner};
-+
-+/// What the upright part of a vertical page is drawn from.
-+pub(crate) struct UprightPage<'a> {
-+    pub content: &'a PageContent,
-+    pub header_paragraphs: &'a [Paragraph],
-+    pub footer_paragraphs: &'a [Paragraph],
-+    pub styles: &'a ResolvedStyleSet,
-+    pub footnote_shape: &'a crate::model::footnote::FootnoteShape,
-+    pub master_page: Option<&'a crate::model::header_footer::MasterPage>,
-+    pub extra_master_pages: &'a [&'a crate::model::header_footer::MasterPage],
-+    pub page_border_fill: Option<&'a crate::model::page::PageBorderFill>,
-+    pub outline_numbering_id: u16,
-+}
-+
-+/// A caret or a hit in vertical text.
-+#[derive(Debug, Clone, Copy, PartialEq)]
-+pub struct VerticalCaret {
-+    pub x: f64,
-+    pub y: f64,
-+    /// The length of the level bar.
-+    pub length: f64,
-+}
-+
-+/// A position in a vertical cell or text box.
-+#[derive(Debug, Clone, PartialEq)]
-+pub struct VerticalStoryHit {
-+    pub section: usize,
-+    /// The body paragraph the outermost object is in.
-+    pub paragraph: usize,
-+    /// (control, cell, paragraph) from the outermost object in; a text box is cell 0.
-+    pub path: Vec<(usize, usize, usize)>,
-+    pub in_text_box: bool,
-+    pub char_offset: usize,
-+    pub caret: VerticalCaret,
-+}
-+
-+struct StoryRun<'a> {
-+    node: &'a RenderNode,
-+    start: usize,
-+    count: usize,
-+    context: &'a CellContext,
-+    section: usize,
-+}
-+
-+impl StoryRun<'_> {
-+    fn path(&self) -> Vec<(usize, usize, usize)> {
-+        self.context.path.iter().map(|step| (step.control_index, step.cell_index, step.cell_para_index)).collect()
++    /// Takes a memo away; the text it is over stays.
++    pub fn memo_remove(&mut self, location: &FieldLocation, control: usize) -> Result<(), HwpError> {
++        self.memo_field_mut(location, control)?;
++        let para = self.get_para_mut_at_location(location)?;
++        remove_field_marks(para, control)?;
++        self.relayout_location(location);
++        Ok(())
 +    }
 +
-+    /// The character's place across the whole column (고리점 and 모점 fill only its right half).
-+    fn place(&self) -> crate::renderer::render_tree::BoundingBox {
-+        let mut bbox = self.node.bbox;
-+        if let RenderNodeType::TextRun(run) = &self.node.node_type {
-+            if bbox.width < run.style.font_size * 0.75 {
-+                bbox.x -= run.style.font_size - bbox.width;
-+                bbox.width = run.style.font_size;
-+            }
++    /// Lays out again the paragraph at `location` after a control in it changed.
++    pub fn relayout_location(&mut self, location: &FieldLocation) {
++        let (section, para) = (location.section_index, location.para_index);
++        if let Some(section) = self.document.sections.get_mut(section) {
++            section.raw_stream = None;
 +        }
-+        bbox
++        let path = path_of(location);
++        if let Some(&(control, _, inner)) = path.first() {
++            let inner = path.last().map_or(inner, |step| step.2);
++            self.reflow_cell_paragraph_by_path(section, para, &path, inner);
++            self.recalculate_cell_paragraph_vpos_by_path(section, para, &path, inner, None);
++            self.mark_cell_control_dirty(section, para, control);
++            self.mark_section_dirty(section);
++        } else {
++            let Some(host) = self.document.sections.get(section).and_then(|section| section.paragraphs.get(para)) else { return };
++            let stored_end = crate::renderer::composer::paragraph_flow_end(host);
++            self.reflow_paragraph(section, para);
++            let hwp3_layout = self.document.layout_profile().hwp3_layout();
++            crate::renderer::composer::recalculate_section_vpos(
++                &mut self.document.sections[section].paragraphs, para, None, stored_end, &self.styles, self.dpi, hwp3_layout,
++            );
++        }
++        self.recompose_section(section);
++        self.paginate();
++        self.invalidate_page_tree_cache();
 +    }
 +
-+    fn at(&self, offset: usize) -> VerticalCaret {
-+        let bbox = self.place();
-+        let part = if self.count == 0 { 0.0 } else { (offset - self.start).min(self.count) as f64 / self.count as f64 };
-+        VerticalCaret { x: bbox.x, y: bbox.y + bbox.height * part, length: bbox.width }
++    /// Every paragraph of the body with those its tables and text boxes hold, in reading order.
++    pub fn visit_places<'a>(&'a self, each: &mut dyn FnMut(&FieldLocation, &'a Paragraph)) {
++        for (section_index, section) in self.document.sections.iter().enumerate() {
++            for (para_index, para) in section.paragraphs.iter().enumerate() {
++                visit_place(&mut FieldLocation { section_index, para_index, nested_path: Vec::new() }, para, each);
++            }
++        }
++    }
++
++    pub fn paragraph_at(&self, location: &FieldLocation) -> Option<&Paragraph> {
++        para_at_location(self, location)
++    }
++
++    /// The paragraph at `location`, to be changed; [`Self::relayout_location`] must follow.
++    pub fn paragraph_at_mut(&mut self, location: &FieldLocation) -> Option<&mut Paragraph> {
++        self.get_para_mut_at_location(location).ok()
++    }
++
++    /// Takes a control out of its paragraph; [`Self::relayout_location`] must follow.
++    pub fn take_control_at(&mut self, location: &FieldLocation, control: usize) -> Option<Control> {
++        self.take_control_native(location.section_index, location.para_index, &path_of(location), control)
++    }
++
++    /// The character shape a form object gets for 양식 글자 모양: `base` in this font, size and weight.
++    pub fn form_character_shape(&mut self, base: u32, font: &str, size: i32, bold: bool, italic: bool) -> u32 {
++        let font = u16::try_from(self.find_or_create_font_id_native(font)).ok();
++        let id = self.document.find_or_create_char_shape(base, &crate::model::style::CharShapeMods {
++            font_id: font, base_size: Some(size), bold: Some(bold), italic: Some(italic), ..Default::default()
++        });
++        self.document.doc_info.raw_stream = None;
++        self.styles = crate::renderer::style_resolver::resolve_styles(&self.document.doc_info, self.dpi);
++        id
++    }
++
++    /// The items a document script gives a 콤보 상자 or 목록 상자, as older HWP files do.
++    pub fn form_script_items(&self, name: &str) -> Vec<String> {
++        crate::document_core::queries::form_query::extract_combobox_items_from_script(&self.document.extra_streams, name)
++    }
++
++    /// Gives the 각주 or 미주 at `control` its section's 주석 모양, as a new one gets.
++    pub fn apply_note_shape_at(&mut self, location: &FieldLocation, control: usize) {
++        let path = path_of(location);
++        if path.is_empty() {
++            self.apply_section_note_shape_to_new_note(location.section_index, location.para_index, control);
++        } else {
++            self.apply_section_note_shape_to_path_note(location.section_index, location.para_index, &path, control);
++        }
++    }
++
++    /// Where the text of each of `memos` lies on a page: the memo's place in the list and its
++    /// boxes, one a line. A memo at a point has one box without width.
++    pub fn memo_page_boxes(&self, page: u32, memos: &[MemoRecord]) -> Vec<(usize, Vec<BoundingBox>)> {
++        let Ok(tree) = self.build_page_render_tree(page) else { return Vec::new() };
++        let mut found: Vec<(usize, Vec<BoundingBox>)> = Vec::new();
++        collect_boxes(&tree.root, memos, &mut found);
++        found.sort_by_key(|(index, _)| *index);
++        found
 +    }
 +}
 +
-+fn story_runs<'a>(node: &'a RenderNode, out: &mut Vec<StoryRun<'a>>) {
++fn collect_boxes(node: &RenderNode, memos: &[MemoRecord], found: &mut Vec<(usize, Vec<BoundingBox>)>) {
 +    if !node.visible {
 +        return;
 +    }
 +    if let RenderNodeType::TextRun(run) = &node.node_type {
-+        if let (true, Some(context), Some(start), Some(section)) =
-+            (run.is_vertical, run.cell_context.as_ref(), run.char_start, run.section_index)
-+        {
-+            out.push(StoryRun { node, start, count: run.text.chars().count(), context, section });
++        if let (Some(section), Some(start)) = (run.section_index, run.char_start) {
++            let count = run.text.chars().count();
++            for (index, memo) in memos.iter().enumerate() {
++                let here = memo.location.section_index == section && match &run.cell_context {
++                    None => memo.location.nested_path.is_empty() && run.para_index == Some(memo.location.para_index),
++                    Some(context) => {
++                        let path = path_of(&memo.location);
++                        memo.location.para_index == context.parent_para_index && path.len() == context.path.len()
++                            && path.iter().zip(&context.path).all(|(step, entry)| {
++                                (step.0, step.1, step.2) == (entry.control_index, entry.cell_index, entry.cell_para_index)
++                            })
++                    }
++                };
++                let (from, to) = (memo.start.max(start), memo.end.min(start + count));
++                if !here || from > to || (from == to && memo.start != memo.end) {
++                    continue;
++                }
++                let known = found.iter().position(|(other, _)| *other == index);
++                // A point between two runs belongs to the first of them.
++                if memo.start == memo.end && known.is_some() {
++                    continue;
++                }
++                let positions = run.replay_positions_for(&run.text);
++                let at = |scalar: usize| positions.get(scalar - start).copied().unwrap_or(node.bbox.width);
++                let (left, right) = (at(from), at(to));
++                let bounds = if run.is_vertical {
++                    node.bbox
++                } else {
++                    BoundingBox::new(node.bbox.x + left, node.bbox.y, (right - left).max(0.0), node.bbox.height)
++                };
++                let boxes = match known {
++                    Some(known) => &mut found[known].1,
++                    None => {
++                        found.push((index, Vec::new()));
++                        &mut found.last_mut().expect("just added").1
++                    }
++                };
++                match boxes.last_mut().filter(|last| !run.is_vertical && (last.y - bounds.y).abs() < 1.0
++                    && (last.x + last.width - bounds.x).abs() < 1.0)
++                {
++                    Some(last) => last.width = bounds.x + bounds.width - last.x,
++                    None => boxes.push(bounds),
++                }
++            }
 +        }
 +    }
 +    for child in &node.children {
-+        story_runs(child, out);
++        collect_boxes(child, memos, found);
 +    }
 +}
 +
-+struct LyingPages<'a>(&'a DocumentCore, bool);
-+
-+impl Drop for LyingPages<'_> {
-+    fn drop(&mut self) {
-+        self.0.lying_pages.set(self.1);
-+    }
++fn set_memo_text(field: &mut Field, text: &str) {
++    let mut template = field.memo_paragraphs.first().cloned().unwrap_or_default();
++    template.controls.clear();
++    template.ctrl_data_records.clear();
++    template.field_ranges.clear();
++    template.range_tags.clear();
++    template.markpen_marks.clear();
++    template.title_marks.clear();
++    template.tab_extended.clear();
++    template.orphan_field_ends.clear();
++    template.line_segs.clear();
++    template.control_mask = 0;
++    template.raw_header_extra = Vec::new();
++    let shape = template.char_shapes.first().map_or(0, |shape| shape.char_shape_id);
++    template.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: shape }];
++    field.memo_paragraphs = text.replace('\r', "").split('\n').map(|line| {
++        let line: String = line.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
++        let mut units = 0u32;
++        let mut para = template.clone();
++        para.char_offsets = line.chars().map(|ch| {
++            let at = units;
++            units += ch.len_utf16() as u32;
++            at
++        }).collect();
++        para.char_count = units + 1;
++        para.has_para_text = !line.is_empty();
++        para.text = line;
++        para.invalidate_layout_inputs();
++        para
++    }).collect();
++    field.memo_text_direction.get_or_insert_with(|| "HORIZONTAL".to_string());
 +}
 +
-+impl DocumentCore {
-+    /// Answers `question` from pages of vertical sections as they lie before turning.
-+    pub fn on_lying_pages<T>(&self, question: impl FnOnce(&Self) -> T) -> T {
-+        let _restore = LyingPages(self, self.lying_pages.replace(true));
-+        question(self)
++/// Moves the end mark of the empty field `field_id` behind scalar `end - 1`.
++fn widen_point_field(para: &mut Paragraph, field_id: u32, end: usize) -> Result<(), HwpError> {
++    let control = para.controls.iter().position(|control| matches!(control, Control::Field(field) if field.field_id == field_id))
++        .ok_or_else(invalid_raw_slots)?;
++    let range = para.field_ranges.iter().position(|range| range.control_idx == control).ok_or_else(invalid_raw_slots)?;
++    let start = para.field_ranges[range].start_char_idx;
++    let last = para.text.chars().nth(end - 1).ok_or_else(invalid_raw_slots)?;
++    let first_unit = *para.char_offsets.get(start).ok_or_else(invalid_raw_slots)?;
++    let last_end = para.char_offsets[end - 1] + if last == '\t' { 8 } else { last.len_utf16() as u32 };
++    let shift = |position: &mut u32| {
++        if *position >= first_unit && *position < last_end {
++            *position -= 8;
++        }
++    };
++    para.char_offsets.iter_mut().for_each(shift);
++    para.char_shapes.iter_mut().for_each(|shape| shift(&mut shape.start_pos));
++    for tag in &mut para.range_tags {
++        shift(&mut tag.start);
++        shift(&mut tag.end);
 +    }
-+
-+    fn section_page_def(&self, section: usize) -> Option<&PageDef> {
-+        self.document.sections.get(section).map(|section| &section.section_def.page_def)
++    for mark in &mut para.markpen_marks {
++        if let Some(position) = &mut mark.utf16_pos {
++            shift(position);
++        }
 +    }
-+
-+    pub(crate) fn section_is_vertical(&self, section: usize) -> bool {
-+        self.section_page_def(section).is_some_and(|page| page.writing != 0)
-+    }
-+
-+    /// The width of the upright page when its section is vertical: a point (x, y) of the page
-+    /// lies at (y, width - x) on the lying page.
-+    pub fn vertical_page_width(&self, page: u32) -> Option<f64> {
-+        let (content, _, _) = self.find_page(page).ok()?;
-+        let definition = self.section_page_def(content.section_index).filter(|page| page.writing != 0)?;
-+        Some(vertical_writing::upright_layout(definition, content.page_number, self.dpi).page_width)
-+    }
-+
-+    /// The page tree body questions are asked of: the lying page of a vertical section, the
-+    /// page itself otherwise.
-+    pub fn body_page_render_tree(&self, page: u32) -> Result<PageRenderTree, HwpError> {
-+        if self.vertical_page_width(page).is_none() {
-+            return self.reuse_cached_page_render_tree(page);
-+        }
-+        self.on_lying_pages(|core| core.build_page_tree_cached(page))
-+    }
-+
-+    /// The lying page while `on_lying_pages` asks for a page of a vertical section.
-+    pub(crate) fn lying_page_tree(&self, page: u32) -> Result<Option<PageRenderTree>, HwpError> {
-+        if !self.lying_pages.get() || self.vertical_page_width(page).is_none() {
-+            return Ok(None);
-+        }
-+        if let Some((cached, tree)) = self.lying_page_cache.borrow().as_ref() {
-+            if *cached == page {
-+                return Ok(Some(tree.clone()));
-+            }
-+        }
-+        let tree = self.build_page_tree(page)?;
-+        *self.lying_page_cache.borrow_mut() = Some((page, tree.clone()));
-+        Ok(Some(tree))
-+    }
-+
-+    /// Turns the finished lying page upright and adds what keeps its direction: the background,
-+    /// the header and footer (unless they are vertical too) and the objects of the body.
-+    pub(crate) fn turn_page(&self, lying: PageRenderTree, page: UprightPage<'_>) -> PageRenderTree {
-+        let section = page.content.section_index;
-+        let definition = &self.document.sections[section].section_def.page_def;
-+        let writing = definition.writing;
-+        let headers = writing & vertical_writing::TURN_HEADERS != 0;
-+        let layout = vertical_writing::upright_layout(definition, page.content.page_number, self.dpi);
-+        let _scope = vertical_writing::measure_in(writing);
-+        let mut last_id = 1_000_000_u32;
-+        let mut next_id = || {
-+            last_id += 1;
-+            last_id
-+        };
-+        let mut turner = Turner {
-+            page_width: layout.page_width,
-+            rotate_latin: writing & 3 == vertical_writing::ROTATED_LATIN,
-+            next_id: &mut next_id,
-+            section_index: section,
-+            objects: Vec::new(),
-+        };
-+        let mut turned = Vec::new();
-+        for node in lying.root.children {
-+            match node.node_type {
-+                RenderNodeType::PageBackground(_) | RenderNodeType::MasterPage => {}
-+                RenderNodeType::Header | RenderNodeType::Footer if !headers => {}
-+                _ => turner.turn(node, None, &mut turned),
-+            }
-+        }
-+        let objects = std::mem::take(&mut turner.objects);
-+        drop(_scope);
-+
-+        let _upright = vertical_writing::measure_in(vertical_writing::HORIZONTAL);
-+        vertical_writing::set_body_writing(vertical_writing::HORIZONTAL);
-+        let source = &self.document.sections[section].paragraphs;
-+        let mut paragraphs = vec![Paragraph::default(); source.len()];
-+        let mut items = Vec::new();
-+        let order = |control: &Control| match control {
-+            Control::Table(table) => table.common.z_order,
-+            Control::Picture(picture) => picture.common.z_order,
-+            Control::Shape(shape) => shape.common().z_order,
-+            _ => 0,
-+        };
-+        for ((paragraph, control), place) in objects {
-+            let Some(host) = source.get(paragraph) else { continue };
-+            let Some(original) = host.controls.get(control) else { continue };
-+            let Some(placed) = vertical_writing::place_object(original, place, self.dpi) else { continue };
-+            let shown = &mut paragraphs[paragraph];
-+            if shown.controls.is_empty() {
-+                shown.controls = host.controls.clone();
-+                shown.para_shape_id = host.para_shape_id;
-+                shown.char_shapes = host.char_shapes.iter().take(1).cloned().collect();
-+            }
-+            shown.controls[control] = placed;
-+            items.push((order(original), match original {
-+                Control::Table(_) => PageItem::Table { para_index: paragraph, control_index: control },
-+                _ => PageItem::Shape { para_index: paragraph, control_index: control },
-+            }));
-+        }
-+        items.sort_by_key(|(order, _)| *order);
-+        let mut content = page.content.clone();
-+        content.layout = layout;
-+        content.footnotes.clear();
-+        content.ladder_band_tables.clear();
-+        content.column_contents = if items.is_empty() { Vec::new() } else {
-+            vec![ColumnContent {
-+                paragraph_float_placements: Default::default(),
-+                inline_flow_plans: Default::default(),
-+                inline_placements: Default::default(),
-+                column_index: 0,
-+                start_height: 0.0,
-+                endnote_flow: false,
-+                items: items.into_iter().map(|(_, item)| item).collect(),
-+                zone_layout: None,
-+                zone_y_offset: 0.0,
-+                wrap_around_paras: Vec::new(),
-+                used_height: 0.0,
-+                wrap_anchors: Default::default(),
-+                overlay_continuations: Vec::new(),
-+                overlay_cuts: Vec::new(),
-+            }]
-+        };
-+        if headers {
-+            let hidden = content.page_hide.get_or_insert_with(Default::default);
-+            hidden.hide_header = true;
-+            hidden.hide_footer = true;
-+            hidden.hide_page_num = true;
-+        }
-+        let composed: Vec<ComposedParagraph> = paragraphs.iter()
-+            .map(|paragraph| crate::renderer::composer::compose_paragraph_in_context(paragraph, page.styles)).collect();
-+        let mut upright = self.layout_engine.build_render_tree(
-+            &content, &paragraphs, page.header_paragraphs, page.footer_paragraphs, &composed, page.styles,
-+            page.footnote_shape, &self.document.bin_data_content, page.master_page, &[], page.page_border_fill,
-+            page.outline_numbering_id, &[],
-+        );
-+        for master in page.extra_master_pages {
-+            self.layout_engine.build_master_page_into(
-+                &mut upright, Some(*master), &content.layout, &composed, page.styles,
-+                &self.document.bin_data_content, section, page.content.page_number,
-+            );
-+        }
-+        // The turned lines take the place of the upright page's own (empty) body; objects that
-+        // were laid out in it stay over them.
-+        let paper = upright.root.bbox;
-+        let at = upright.root.children.iter().position(|node| matches!(node.node_type, RenderNodeType::Body { .. }));
-+        let kept = at.map(|at| upright.root.children.remove(at).children).unwrap_or_default();
-+        let at = at.unwrap_or(upright.root.children.len());
-+        for node in &mut turned {
-+            if let RenderNodeType::Body { clip_rect } = &mut node.node_type {
-+                *clip_rect = Some(paper);
-+            }
-+        }
-+        if let Some(body) = turned.iter_mut().find(|node| matches!(node.node_type, RenderNodeType::Body { .. })) {
-+            body.children.extend(kept);
-+        }
-+        upright.root.children.splice(at..at, turned);
-+        upright.clip_overlapping_same_bin_images();
-+        upright
-+    }
-+
-+    /// `json`'s caret on the lying page `page` as a level bar on the upright page.
-+    pub(crate) fn turned_caret_json(&self, json: &str) -> Result<String, HwpError> {
-+        let failed = || HwpError::RenderError("세로쓰기 캐럿 자리를 읽지 못했습니다".into());
-+        let value: serde_json::Value = serde_json::from_str(json).map_err(|_| failed())?;
-+        let number = |name: &str| value.get(name).and_then(serde_json::Value::as_f64).ok_or_else(failed);
-+        let page = value.get("pageIndex").and_then(serde_json::Value::as_u64).ok_or_else(failed)? as u32;
-+        let (x, y, height) = (number("x")?, number("y")?, number("height")?);
-+        Ok(match self.vertical_page_width(page) {
-+            Some(width) => format!(
-+                "{{\"pageIndex\":{page},\"x\":{:.1},\"y\":{x:.1},\"height\":{height:.1},\"turned\":true}}", width - y - height,
-+            ),
-+            None => json.to_owned(),
-+        })
-+    }
-+
-+    /// Where a point of a vertical page falls in its body, in the same form as
-+    /// `hit_test_native`; `None` over an object, a header or a footer.
-+    pub(crate) fn vertical_body_hit(&self, page: u32, x: f64, y: f64) -> Result<Option<String>, HwpError> {
-+        let Some(width) = self.vertical_page_width(page) else { return Ok(None) };
-+        fn covered(node: &RenderNode, x: f64, y: f64) -> bool {
-+            let bbox = node.bbox;
-+            matches!(node.node_type, RenderNodeType::Table(_) | RenderNodeType::TextBox | RenderNodeType::Group(_)
-+                | RenderNodeType::Header | RenderNodeType::Footer | RenderNodeType::FootnoteArea)
-+                && x >= bbox.x && x < bbox.x + bbox.width && y >= bbox.y && y < bbox.y + bbox.height
-+                || node.children.iter().any(|child| covered(child, x, y))
-+        }
-+        if covered(&self.build_page_tree_cached(page)?.root, x, y) {
-+            return Ok(None);
-+        }
-+        let json = self.on_lying_pages(|core| core.hit_test_native(page, y, width - x))?;
-+        // The cursor rectangle in the answer is turned as well.
-+        let Some(start) = json.find("\"cursorRect\":") else { return Ok(Some(json)) };
-+        let start = start + "\"cursorRect\":".len();
-+        let Some(end) = json[start..].find('}').map(|end| start + end + 1) else { return Ok(Some(json)) };
-+        let caret = self.turned_caret_json(&json[start..end])?;
-+        Ok(Some(format!("{}{}{}", &json[..start], caret, &json[end..])))
-+    }
-+
-+    /// The caret at `char_offset` of the paragraph at the end of `path` when that cell or text
-+    /// box is vertical and on `page`.
-+    pub fn vertical_story_caret(
-+        &self, page: u32, section: usize, paragraph: usize, path: &[(usize, usize, usize)], char_offset: usize,
-+    ) -> Option<VerticalCaret> {
-+        if self.story_text_direction(section, paragraph, path) == 0 {
-+            return None;
-+        }
-+        let tree = self.build_page_tree_cached(page).ok()?;
-+        let mut runs = Vec::new();
-+        story_runs(&tree.root, &mut runs);
-+        runs.retain(|run| run.section == section && run.context.parent_para_index == paragraph && run.path() == path);
-+        runs.iter().find(|run| run.start == char_offset)
-+            .or_else(|| runs.iter().find(|run| run.start < char_offset && char_offset <= run.start + run.count))
-+            .map(|run| run.at(char_offset))
-+    }
-+
-+    /// The pages the paragraph's object reaches, then every page.
-+    pub fn vertical_story_caret_anywhere(
-+        &self, section: usize, paragraph: usize, path: &[(usize, usize, usize)], char_offset: usize,
-+    ) -> Option<(u32, VerticalCaret)> {
-+        if self.story_text_direction(section, paragraph, path) == 0 {
-+            return None;
-+        }
-+        let near = self.find_pages_for_paragraph(section, paragraph).unwrap_or_default();
-+        near.into_iter().chain(0..self.page_count()).find_map(|page| {
-+            self.vertical_story_caret(page, section, paragraph, path, char_offset).map(|caret| (page, caret))
-+        })
-+    }
-+
-+    /// The position under a point in the vertical cell or text box there: the nearest column,
-+    /// then the nearest edge between two characters down it.
-+    pub fn vertical_story_hit(&self, page: u32, x: f64, y: f64) -> Option<VerticalStoryHit> {
-+        fn innermost<'a>(node: &'a RenderNode, x: f64, y: f64, found: &mut Option<&'a RenderNode>) {
-+            let bbox = node.bbox;
-+            let inside = x >= bbox.x && x < bbox.x + bbox.width && y >= bbox.y && y < bbox.y + bbox.height;
-+            if inside && matches!(node.node_type, RenderNodeType::TableCell(_) | RenderNodeType::TextBox) {
-+                *found = Some(node);
-+            }
-+            for child in &node.children {
-+                innermost(child, x, y, found);
-+            }
-+        }
-+        let tree = self.build_page_tree_cached(page).ok()?;
-+        let mut story = None;
-+        innermost(&tree.root, x, y, &mut story);
-+        let story = story?;
-+        let mut runs = Vec::new();
-+        story_runs(story, &mut runs);
-+        // Only the runs of this story itself, not of a vertical one inside it.
-+        let depth = runs.iter().map(|run| run.context.path.len()).min()?;
-+        runs.retain(|run| run.context.path.len() == depth);
-+        if let RenderNodeType::TableCell(cell) = &story.node_type {
-+            if cell.text_direction == 0 {
-+                return None;
-+            }
-+        }
-+        let column = |run: &StoryRun<'_>| {
-+            let bbox = run.place();
-+            if x < bbox.x { bbox.x - x } else if x > bbox.x + bbox.width { x - bbox.x - bbox.width } else { 0.0 }
-+        };
-+        let nearest = runs.iter().map(column).min_by(f64::total_cmp)?;
-+        let run = runs.iter().filter(|run| column(run) <= nearest + 0.5).min_by(|a, b| {
-+            let distance = |run: &StoryRun<'_>| {
-+                let bbox = run.node.bbox;
-+                if y < bbox.y { bbox.y - y } else if y > bbox.y + bbox.height { y - bbox.y - bbox.height } else { 0.0 }
-+            };
-+            distance(a).total_cmp(&distance(b))
-+        })?;
-+        let bbox = run.node.bbox;
-+        let after = y > bbox.y + bbox.height / 2.0;
-+        let char_offset = run.start + if after { run.count } else { 0 };
-+        Some(VerticalStoryHit {
-+            section: run.section,
-+            paragraph: run.context.parent_para_index,
-+            path: run.path(),
-+            in_text_box: run.context.in_textbox,
-+            char_offset,
-+            caret: run.at(char_offset),
-+        })
-+    }
++    para.field_ranges[range].end_char_idx = end;
++    para.invalidate_layout_inputs();
++    Ok(())
 +}
 +
-+/// A `VerticalStoryHit` in the form `hit_test_native` answers in.
-+pub(crate) fn story_hit_json(hit: &VerticalStoryHit, page: u32) -> Option<String> {
-+    let &(control, cell, inner) = hit.path.first()?;
-+    let path: Vec<String> = hit.path.iter().map(|(control, cell, paragraph)| format!(
-+        "{{\"controlIndex\":{control},\"cellIndex\":{cell},\"cellParaIndex\":{paragraph}}}"
-+    )).collect();
-+    let own = hit.path.last()?.2;
-+    Some(format!(
-+        "{{\"sectionIndex\":{},\"paragraphIndex\":{own},\"charOffset\":{},\"parentParaIndex\":{},\"controlIndex\":{control},\
-+         \"cellIndex\":{cell},\"cellParaIndex\":{inner},\"cellPath\":[{}]{},\"cursorRect\":{}}}",
-+        hit.section, hit.char_offset, hit.paragraph, path.join(","),
-+        if hit.in_text_box { ",\"isTextBox\":true" } else { "" },
-+        caret_json(page, hit.caret),
-+    ))
++/// Takes out the field at `control` with both of its marks and leaves its text.
++fn remove_field_marks(para: &mut Paragraph, control: usize) -> Result<(), HwpError> {
++    let gaps = raw_slot_gaps(para)?;
++    let index = para.field_ranges.iter().position(|range| range.control_idx == control).ok_or_else(invalid_raw_slots)?;
++    let (start, end) = (para.field_ranges[index].start_char_idx, para.field_ranges[index].end_char_idx);
++    let total = gaps[gaps.len() - 1].1.checked_sub(16).ok_or_else(invalid_raw_slots)?;
++    // The begin mark is the last slot before the text (the first of the pair at a point), the
++    // end mark the first slot after it.
++    let begin_at = gaps[start].1.checked_sub(if start == end { 16 } else { 8 }).filter(|at| *at >= gaps[start].0)
++        .ok_or_else(invalid_raw_slots)?;
++    let end_at = if start == end { begin_at + 8 } else { gaps[end].0 };
++    if end_at + 8 > gaps[end].1 {
++        return Err(invalid_raw_slots());
++    }
++    let shift = |position: &mut u32| {
++        let old = *position;
++        for mark in [begin_at, end_at] {
++            if old > mark {
++                *position -= (old - mark).min(8);
++            }
++        }
++    };
++    para.field_ranges.remove(index);
++    para.char_offsets.iter_mut().for_each(shift);
++    para.char_shapes.iter_mut().for_each(|shape| shift(&mut shape.start_pos));
++    for tag in &mut para.range_tags {
++        shift(&mut tag.start);
++        shift(&mut tag.end);
++    }
++    for mark in &mut para.markpen_marks {
++        if let Some(position) = &mut mark.utf16_pos {
++            shift(position);
++        }
++    }
++    // Where two looks now start at one place, the later one is the text's.
++    let shapes = std::mem::take(&mut para.char_shapes);
++    for shape in shapes {
++        if para.char_shapes.last().is_some_and(|last| last.start_pos == shape.start_pos) {
++            para.char_shapes.pop();
++        }
++        para.char_shapes.push(shape);
++    }
++    para.char_count = total + 1;
++    para.controls.remove(control);
++    if control < para.ctrl_data_records.len() {
++        para.ctrl_data_records.remove(control);
++    }
++    for range in &mut para.field_ranges {
++        if range.control_idx > control {
++            range.control_idx -= 1;
++        }
++    }
++    para.invalidate_layout_inputs();
++    Ok(())
 +}
 +
-+pub(crate) fn caret_json(page: u32, caret: VerticalCaret) -> String {
-+    format!(
-+        "{{\"pageIndex\":{page},\"x\":{:.1},\"y\":{:.1},\"height\":{:.1},\"turned\":true}}", caret.x, caret.y, caret.length,
-+    )
++fn visit_place<'a>(location: &mut FieldLocation, para: &'a Paragraph, each: &mut dyn FnMut(&FieldLocation, &'a Paragraph)) {
++    each(location, para);
++    for (control_index, control) in para.controls.iter().enumerate() {
++        match control {
++            Control::Table(table) => {
++                for (cell_index, cell) in table.cells.iter().enumerate() {
++                    for (para_index, inner) in cell.paragraphs.iter().enumerate() {
++                        location.nested_path.push(NestedEntry::TableCell { control_index, cell_index, para_index });
++                        visit_place(location, inner, each);
++                        location.nested_path.pop();
++                    }
++                }
++            }
++            Control::Shape(shape) => {
++                let Some(text_box) = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()) else { continue };
++                for (para_index, inner) in text_box.paragraphs.iter().enumerate() {
++                    location.nested_path.push(NestedEntry::TextBox { control_index, para_index });
++                    visit_place(location, inner, each);
++                    location.nested_path.pop();
++                }
++            }
++            _ => {}
++        }
++    }
 +}
-diff --git a/src/model/document.rs b/src/model/document.rs
-index 8a04745..5fc417a 100644
---- a/src/model/document.rs
-+++ b/src/model/document.rs
-@@ -356,8 +356,11 @@ pub struct SectionDef {
-     pub first_page_fill: bool,
-     /// 빈 줄 감추기 (bit 19): 페이지 시작 부분의 빈 줄 2개까지 높이 0 처리
-     pub hide_empty_line: bool,
--    /// 텍스트 방향 (0: 가로, 1: 세로)
-+    /// 텍스트 방향 (0: 가로, 1: 세로 영문 눕힘, 2: 세로 영문 세움)
-     pub text_direction: u8,
-+    /// [Jueony -zzzzzzk] 머리말/꼬리말에 세로쓰기 적용 (HWPX `secPr@textVerticalWidthHead`).
-+    #[serde(skip)]
-+    pub vertical_header: bool,
-     /// 개요 번호 ID (SectionDef 바이트 14-15, Numbering 테이블 참조, 1-based)
-     pub outline_numbering_id: u16,
-     /// [#2779] 메모 모양 ID (HWPX `secPr@memoShapeIDRef`, header.xml `hh:memoPr@id` 참조).
-diff --git a/src/model/page.rs b/src/model/page.rs
-index 9dcfb1e..6a45cbb 100644
---- a/src/model/page.rs
-+++ b/src/model/page.rs
-@@ -32,6 +32,10 @@ pub struct PageDef {
-     pub landscape: bool,
-     /// 제책 방법
-     pub binding: BindingMethod,
-+    /// [Jueony -zzzzzzk] 구역 글자 방향(`renderer::vertical_writing`). 구역 정의에서 파생하며
-+    /// 저장하지 않는다. 0 이 아니면 본문 프레임은 옆으로 눕힌 쪽으로 계산한다.
-+    #[serde(skip)]
-+    pub writing: u8,
+diff --git a/src/model/control.rs b/src/model/control.rs
+index 41470d9..4edce6d 100644
+--- a/src/model/control.rs
++++ b/src/model/control.rs
+@@ -1159,6 +1159,10 @@ pub enum FormType {
+     RadioButton,
+     /// 입력 상자
+     Edit,
++    /// 목록 상자 [Jueony]
++    ListBox,
++    /// 스크롤 막대 [Jueony]
++    ScrollBar,
  }
  
- impl PageDef {
-@@ -223,6 +227,9 @@ impl PageAreas {
-     /// 짝수쪽은 좌우 여백을 교대한다. `page_number=0`은 아직 최종 쪽번호가
-     /// 확정되지 않은 상태로 보고 기존 방향을 유지한다.
-     pub fn from_page_def_for_page(page_def: &PageDef, page_number: u32) -> Self {
-+        if page_def.writing != 0 {
-+            return Self::from_page_def_for_page(&crate::renderer::vertical_writing::logical_page(page_def), page_number);
-+        }
-         // landscape=true면 width/height 교환
-         let (page_width, page_height) = if page_def.landscape {
-             (page_def.height, page_def.width)
-diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
-index b3f3147..3308f61 100644
---- a/src/parser/body_text.rs
-+++ b/src/parser/body_text.rs
-@@ -949,6 +949,7 @@ fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16
-     sd.first_page_border = sd.flags & 0x0100 != 0;
-     sd.first_page_fill = sd.flags & 0x0200 != 0;
-     sd.hide_empty_line = sd.flags & 0x00080000 != 0; // bit 19: 빈 줄 감추기
-+    sd.text_direction = ((sd.flags >> 16) & 0x07) as u8; // [Jueony -zzzzzzk] bit 16-18: 글자 방향
-     sd.page_num_type = ((sd.flags >> 20) & 0x03) as u8; // bit 20-21: 쪽 번호 종류 (0=이어서, 1=홀수, 2=짝수)
+ /// 양식 개체 ('form' 컨트롤, ctrl_id=0x666f726d)
+diff --git a/src/paint/json.rs b/src/paint/json.rs
+index fd2062a..ee18c41 100644
+--- a/src/paint/json.rs
++++ b/src/paint/json.rs
+@@ -3207,6 +3207,8 @@ fn form_type_str(value: FormType) -> &'static str {
+         FormType::RadioButton => "radioButton",
+         FormType::ComboBox => "comboBox",
+         FormType::Edit => "edit",
++        FormType::ListBox => "listBox",
++        FormType::ScrollBar => "scrollBar",
+     }
+ }
  
-     // 자식 레코드에서 PAGE_DEF, FOOTNOTE_SHAPE, PAGE_BORDER_FILL 파싱
+diff --git a/src/parser/body_text/memo_tail.rs b/src/parser/body_text/memo_tail.rs
+index e11b2ca..973126c 100644
+--- a/src/parser/body_text/memo_tail.rs
++++ b/src/parser/body_text/memo_tail.rs
+@@ -62,6 +62,12 @@ pub(super) fn attach(body: &mut [Paragraph], carrier: &Paragraph, records: &[Rec
+                             if !resolve(&cell.paragraphs, lists, targets) { return false; }
+                         }
+                     }
++                    // [Jueony] Memos in text boxes.
++                    Control::Shape(shape) => {
++                        let mut kept = true;
++                        crate::serializer::memo_shapes::visit(shape, &mut |paragraphs| kept = kept && resolve(paragraphs, lists, targets));
++                        if !kept { return false; }
++                    }
+                     _ => {}
+                 }
+             }
+@@ -89,6 +95,7 @@ pub(super) fn attach(body: &mut [Paragraph], carrier: &Paragraph, records: &[Rec
+                     Control::Table(table) => {
+                         for cell in &mut table.cells { assign(&mut cell.paragraphs, lists); }
+                     }
++                    Control::Shape(shape) => crate::serializer::memo_shapes::visit_mut(shape, &mut |paragraphs| assign(paragraphs, lists)),
+                     _ => {}
+                 }
+             }
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index b3be41c..d1b8801 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -1064,6 +1064,9 @@ fn parse_form_control(ctrl_data: &[u8], child_records: &[Record]) -> Control {
+                 b"boc+" => FormType::ComboBox,
+                 b"tbr+" => FormType::RadioButton,
+                 b"tde+" => FormType::Edit,
++                // [Jueony] Hangul 2024's 목록 상자 and 스크롤 막대.
++                b"bsl+" => FormType::ListBox,
++                b"rcs+" => FormType::ScrollBar,
+                 _ => FormType::PushButton,
+             };
+ 
+@@ -1080,6 +1083,17 @@ fn parse_form_control(ctrl_data: &[u8], child_records: &[Record]) -> Control {
+         }
+     }
+ 
++    // [Jueony] The list of a 콤보 상자 or 목록 상자, which HWP's property string has no room for.
++    if let Some(items) = child_records.iter()
++        .find(|r| r.tag_id == tags::HWPTAG_CTRL_DATA)
++        .and_then(|r| crate::serializer::form_items::read(&r.data))
++    {
++        for (index, (value, display)) in items.into_iter().enumerate() {
++            form.properties.insert(format!("listItem{index}"), value);
++            form.properties.insert(format!("listItemDisplay{index}"), display);
++        }
++    }
++
+     Control::Form(Box::new(form))
+ }
+ 
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 863d32b..4f15932 100644
+index 135536d..6994dd6 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
-@@ -385,7 +385,7 @@ fn parse_master_page_sub_list(e: &quick_xml::events::BytesStart, master_page: &m
-             // HORIZONTAL 로 고정 출력하지만 종전엔 파서가 미독 →
-             // textDirection="VERTICAL" 바탕쪽이 왕복 시 가로쓰기로 바뀌었다.
-             b"textDirection" => {
--                master_page.text_direction = if attr_str(&attr) == "VERTICAL" { 1 } else { 0 };
-+                master_page.text_direction = crate::renderer::vertical_writing::direction_from_name(&attr_str(&attr));
-             }
-             _ => {}
-         }
-@@ -419,7 +419,10 @@ fn parse_section_def_start(e: &quick_xml::events::BytesStart, sec_def: &mut Sect
-         match attr.key.as_ref().as_bytes() {
-             b"textDirection" => {
-                 let val = attr_str(&attr);
--                sec_def.text_direction = if val == "VERTICAL" { 1 } else { 0 };
-+                sec_def.text_direction = crate::renderer::vertical_writing::direction_from_name(&val);
-+            }
-+            b"textVerticalWidthHead" => {
-+                sec_def.vertical_header = parse_u32(&attr) != 0;
-             }
-             b"tabStop" => {
-                 sec_def.default_tab_spacing = parse_u32(&attr);
-@@ -2939,7 +2942,7 @@ fn parse_table_cell(
-                                 b"borderFillIDRef" => cell.border_fill_id = parse_u16(&attr),
-                                 b"textDirection" => {
-                                     let val = attr_str(&attr);
--                                    cell.text_direction = if val == "VERTICAL" { 1 } else { 0 };
-+                                    cell.text_direction = crate::renderer::vertical_writing::direction_from_name(&val);
-                                 }
-                                 b"vAlign" => {
-                                     cell.vertical_align = match attr_str(&attr).as_str() {
-@@ -2968,7 +2971,7 @@ fn parse_table_cell(
-                                 // 유실됐다(cellPr 경로는 serializer 가 방출하지 않음).
-                                 b"textDirection" => {
-                                     cell.text_direction =
--                                        if attr_str(&attr) == "VERTICAL" { 1 } else { 0 };
-+                                        crate::renderer::vertical_writing::direction_from_name(&attr_str(&attr));
-                                 }
-                                 // [#4898] 줄바꿈 방식. 종전엔 읽지 않아 HWP5 저장에서 항상
-                                 // BREAK(0)이 됐고, SQUEEZE 셀은 한글이 줄을 다시 나눠
-@@ -2990,7 +2993,7 @@ fn parse_table_cell(
-                                 b"borderFillIDRef" => cell.border_fill_id = parse_u16(&attr),
-                                 b"textDirection" => {
-                                     let val = attr_str(&attr);
--                                    cell.text_direction = if val == "VERTICAL" { 1 } else { 0 };
-+                                    cell.text_direction = crate::renderer::vertical_writing::direction_from_name(&val);
-                                 }
-                                 b"vAlign" => {
-                                     cell.vertical_align = match attr_str(&attr).as_str() {
-@@ -4628,7 +4631,8 @@ fn parse_draw_text_body(
-                                 b"textDirection" => {
-                                     let dir = attr_str(&attr);
-                                     let direction_code: u32 = match dir.as_str() {
--                                        "VERTICAL" | "VERTICALALL" => 1,
-+                                        "VERTICAL" => 1,
-+                                        "VERTICALALL" => 2,
-                                         _ => 0,
-                                     };
-                                     text_box.list_attr =
-diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index 98a1fb9..abaeed4 100644
---- a/src/renderer/composer/line_breaking.rs
-+++ b/src/renderer/composer/line_breaking.rs
-@@ -4956,6 +4956,14 @@ fn reflow_line_segs_impl(
-     split_stale_cell_reflow: bool,
-     object_line_font_basis: bool,
- ) -> bool {
-+    // [Jueony -zzzzzzk] 세로쓰기 구역의 본문: 개체는 폭과 높이를 바꿔 줄에 들어간다.
-+    if paragraph_box.writing() != 0 {
-+        let writing = paragraph_box.writing();
-+        let flat = paragraph_box.without_writing();
-+        return crate::renderer::vertical_writing::reflow_turned(para, writing, |para| {
-+            reflow_line_segs_impl(para, flat, styles, dpi, preserve_prefix_for_edit, split_stale_cell_reflow, object_line_font_basis)
-+        });
-+    }
-     // [Jueony] 글자 격자 only for paragraphs with 편집 용지의 줄 격자 사용.
-     let grid_styles = crate::renderer::compat_line_metrics::styles_for_char_grid(para, styles);
-     let styles: &ResolvedStyleSet = &grid_styles;
-diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index f2d5aca..acbe856 100644
---- a/src/renderer/layout.rs
-+++ b/src/renderer/layout.rs
-@@ -4639,7 +4639,7 @@ pub(crate) use text_measurement::{
-     estimate_text_width_unrounded, extract_tab_leaders_with_extended, find_next_tab_stop,
-     hancom_regenerated_space_width, is_cjk_char, is_halfwidth_cjk_quote, kopub_space_advance_em,
-     resolved_letter_spacing, resolved_to_text_style, split_into_clusters,
--    trace_char_width_decisions, CharWidthDecision,
-+    trace_char_width_decisions, CharWidthDecision, is_vertical_rotate_char, vertical_substitute_char,
- };
- // [#6060] forces_halfwidth_cjk_quote 는 통합 테스트
- // (tests/cases/issue_6060_cjk_quote_paint_measure_parity.rs) 에서 측정-페인트 정합을
-diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
-index d87670c..7923ff6 100644
---- a/src/renderer/layout/shape_layout.rs
-+++ b/src/renderer/layout/shape_layout.rs
-@@ -10,8 +10,10 @@ use super::super::style_resolver::ResolvedStyleSet;
- use super::super::{hwpunit_to_px, px_to_hwpunit, PathCommand, ShapeStyle, TextStyle};
- use super::paragraph_layout::trailing_space_width_after_last_inline_object;
- use super::text_measurement::{
--    estimate_text_width, is_cjk_char, is_vertical_rotate_char, resolved_to_text_style,
--    vertical_substitute_char,
-+    estimate_text_width, resolved_to_text_style,
-+};
-+use super::super::vertical_writing::{
-+    decorations, empty_column_run, glyph_box, glyph_style, vertical_advance, vertical_glyph,
- };
- use super::utils::{
-     drawing_to_line_style, drawing_to_shape_style, extract_shape_transform, find_bin_data,
-@@ -4086,6 +4088,7 @@ impl LayoutEngine {
- 
-         struct ColumnInfo {
-             start_idx: usize,
-+            cell_para_index: usize,
-             end_idx: usize,
-             col_width: f64, // line_height + line_spacing (px), 마지막 칼럼은 line_height만
-             col_spacing: f64, // 항상 0 (line_spacing이 col_width에 흡수됨)
-@@ -4094,9 +4097,27 @@ impl LayoutEngine {
-             absorbed_spacing: f64, // 흡수된 line_spacing (px) — 마지막 칼럼 후처리용
-         }
- 
-+        // [Jueony -zzzzzzk] 줄은 글상자 안쪽 높이를 넘지 않는다(셀과 같은 계약).
-+        let _upright_scope = crate::renderer::vertical_writing::measure_in(text_direction);
-         let composed_paras: Vec<_> = paragraphs
-             .iter()
--            .map(|p| crate::renderer::composer::compose_paragraph_in_context(p, styles))
-+            .map(|p| {
-+                let mut composed = crate::renderer::composer::compose_paragraph_in_context(p, styles);
-+                if !p.text.is_empty() {
-+                    crate::renderer::composer::recompose_cell_lines_in_frame(
-+                        &mut composed,
-+                        p,
-+                        ParagraphBox::content_width_px(inner_area.height, self.dpi),
-+                        styles,
-+                        self.dpi,
-+                        self.profile.get().legacy_hwp3_stored_geometry(),
-+                    );
-+                }
-+                self.substitute_auto_numbers_in_composed(
-+                    p, &mut composed, self.current_page_number.get(), self.total_pages.get(),
-+                );
-+                composed
-+            })
-             .collect();
- 
-         let get_alignment = |para_style_id: u16| -> Alignment {
-@@ -4122,6 +4143,7 @@ impl LayoutEngine {
-                     .map(|l| hwpunit_to_px(l.line_spacing, self.dpi))
-                     .unwrap_or(0.0);
-                 columns.push(ColumnInfo {
-+                    cell_para_index: cp_idx,
-                     start_idx: chars.len(),
-                     end_idx: chars.len(),
-                     col_width: ls
-@@ -4139,7 +4161,7 @@ impl LayoutEngine {
- 
-             let mut char_offset = 0usize;
-             for (line_idx, line) in composed.lines.iter().enumerate() {
--                let ls = para.line_segs.get(line_idx);
-+                let ls = para.line_segs.get(line_idx).or_else(|| para.line_segs.last());
-                 // 칼럼 너비 = line_height + line_spacing (전체 피치 흡수)
-                 let col_width = ls
-                     .map(|l| hwpunit_to_px(l.line_height.saturating_add(l.line_spacing), self.dpi))
-@@ -4154,21 +4176,16 @@ impl LayoutEngine {
- 
-                 for run in &line.runs {
-                     let text_style = run.text_style(styles);
--                    for ch in run.text.chars() {
-+                    // [Jueony -zzzzzzk] 쪽 번호 같은 필드는 보이는 글자로 놓는다.
-+                    let own_length = run.text.chars().count();
-+                    let run_start = char_offset;
-+                    let shown = run.display_text.as_deref().unwrap_or(&run.text);
-+                    for (shown_index, ch) in shown.chars().enumerate() {
-+                        char_offset = run_start + shown_index.min(own_length.saturating_sub(1));
-                         if ch == '\n' || ch == '\r' {
--                            char_offset += 1;
-                             continue;
-                         }
--                        let is_rotate = is_vertical_rotate_char(ch);
--                        let needs_rotation = is_rotate || (text_direction == 1 && !is_cjk_char(ch));
--                        // 세로쓰기에서 구두점/기호만 반칸 advance (영문/숫자는 캐릭터 높이)
--                        let half_advance =
--                            needs_rotation || (!is_cjk_char(ch) && !ch.is_ascii_alphanumeric());
--                        let advance = if half_advance {
--                            text_style.font_size * 0.5
--                        } else {
--                            text_style.font_size
--                        };
-+                        let advance = vertical_advance(ch, text_direction == 1, &text_style);
-                         chars.push(CharInfo {
-                             ch,
-                             style: text_style.clone(),
-@@ -4179,8 +4196,8 @@ impl LayoutEngine {
-                             is_para_end: false,
-                         });
-                         col_height += advance;
--                        char_offset += 1;
+@@ -897,6 +897,16 @@ fn parse_paragraph_body(
+                         text_parts.push("\u{0002}".to_string());
+                         para.controls.push(ctrl);
                      }
-+                    char_offset = run_start + own_length;
-                 }
- 
-                 if line_idx == composed.lines.len() - 1 {
-@@ -4192,6 +4209,7 @@ impl LayoutEngine {
-                 }
- 
-                 columns.push(ColumnInfo {
-+                    cell_para_index: cp_idx,
-                     start_idx: col_start,
-                     end_idx: chars.len(),
-                     col_width,
-@@ -4203,10 +4221,6 @@ impl LayoutEngine {
-             }
-         }
- 
--        if chars.is_empty() && columns.iter().all(|c| c.start_idx == c.end_idx) {
--            return;
--        }
--
-         // 마지막 칼럼은 뒤에 간격이 불필요하므로 흡수된 line_spacing분 제거
-         if let Some(last_col) = columns.last_mut() {
-             last_col.col_width -= last_col.absorbed_spacing;
-@@ -4240,6 +4254,7 @@ impl LayoutEngine {
- 
-         for col in &columns {
-             col_x -= col.col_width;
-+            let last_column = columns.last().is_some_and(|last| std::ptr::eq(last, col));
- 
-             let free_space = (inner_area.height - col.total_height).max(0.0);
-             let y_start = inner_area.y
-@@ -4251,43 +4266,45 @@ impl LayoutEngine {
-             let mut char_y = y_start;
-             let col_bottom = inner_area.y + inner_area.height;
- 
-+            if col.start_idx == col.end_idx {
-+                let spacing = if last_column { 0.0 } else { col.absorbed_spacing };
-+                let mut path = parent_cell_path.to_vec();
-+                path.push(CellPathEntry {
-+                    control_index,
-+                    cell_index: 0,
-+                    cell_para_index: col.cell_para_index,
-+                    text_direction,
-+                });
-+                let context = CellContext { in_textbox: true, parent_para_index: para_index, path };
-+                let id = tree.next_id();
-+                shape_node.children.push(empty_column_run(
-+                    paragraphs.get(col.cell_para_index), styles, section_index, col.cell_para_index,
-+                    Some(context), col_x + spacing + (col.col_width - spacing) / 2.0, y_start, id,
-+                ));
-+            }
-             for i in col.start_idx..col.end_idx {
-                 let ci = &chars[i];
--                let is_rotate = is_vertical_rotate_char(ci.ch);
--                let needs_rotation = is_rotate || (text_direction == 1 && !is_cjk_char(ci.ch));
--                // 세로쓰기에서 구두점/기호만 반칸 advance (영문/숫자는 캐릭터 높이)
--                let half_advance =
--                    needs_rotation || (!is_cjk_char(ci.ch) && !ci.ch.is_ascii_alphanumeric());
--                let advance = if half_advance {
--                    ci.style.font_size * 0.5
--                } else {
--                    ci.style.font_size
--                };
-+                let advance = vertical_advance(ci.ch, text_direction == 1, &ci.style);
- 
-                 // 열 높이 초과 시 렌더링 중단
-                 if char_y + advance > col_bottom + 0.5 {
-                     break;
-                 }
- 
--                let char_width = if is_cjk_char(ci.ch) || is_rotate {
--                    ci.style.font_size
--                } else if needs_rotation {
--                    ci.style.font_size
--                } else {
--                    ci.style.font_size * 0.5
--                };
--
--                let char_x = col_x + (col.col_width - char_width) / 2.0;
--                // 기호 대체: 세로 형태 Unicode가 있으면 대체 문자를 사용 (회전 불필요)
--                let (render_ch, rotation) = if needs_rotation {
--                    if let Some(sub) = vertical_substitute_char(ci.ch) {
--                        (sub, 0.0)
--                    } else {
--                        (ci.ch, 90.0)
--                    }
--                } else {
--                    (ci.ch, 0.0)
--                };
-+                let previous = (i > col.start_idx).then(|| chars[i - 1].ch);
-+                let next = (i + 1 < col.end_idx).then(|| chars[i + 1].ch);
-+                let glyph = vertical_glyph(ci.ch, previous, next, text_direction == 1);
-+                let rotation = glyph.rotation;
-+                // [Jueony -zzzzzzk] 줄 간격은 열의 왼쪽에 놓인다. 글자는 줄 높이의 가운데에 선다.
-+                let spacing = if last_column { 0.0 } else { col.absorbed_spacing };
-+                let middle = col_x + spacing + (col.col_width - spacing) / 2.0;
-+                let (glyph_bbox, glyph_baseline) =
-+                    glyph_box(&glyph, ci.style.font_size, middle, char_y, advance);
-+                let text = ci.ch.to_string();
-+                let display_text = (glyph.text != text).then_some(glyph.text);
-+                let (behind, over) = decorations(
-+                    &ci.style, ci.style.font_size, middle, char_y, advance, &mut || tree.next_id(),
-+                );
- 
-                 let cell_ctx = CellContext {
-                     in_textbox: true,
-@@ -4308,15 +4325,15 @@ impl LayoutEngine {
-                 let mut line_node = RenderNode::new(
-                     line_id,
-                     RenderNodeType::TextLine(TextLineNode::new(advance, advance * 0.85)),
--                    BoundingBox::new(char_x, char_y, char_width, advance),
-+                    BoundingBox::new(middle - ci.style.font_size / 2.0, char_y, ci.style.font_size, advance),
-                 );
- 
-                 let run_id = tree.next_id();
-                 let run_node = RenderNode::new(
-                     run_id,
-                     RenderNodeType::TextRun(TextRunNode {
--                        text: render_ch.to_string(),
--                        style: ci.style.clone(),
-+                        text,
-+                        style: glyph_style(&ci.style),
-                         char_shape_id: Some(ci.char_style_id),
-                         para_shape_id: Some(ci.para_style_id),
-                         section_index: Some(section_index),
-@@ -4333,15 +4350,19 @@ impl LayoutEngine {
-                             .get(ci.char_style_id as usize)
-                             .map(|cs| cs.border_fill_id)
-                             .unwrap_or(0),
--                        baseline: advance * 0.85,
-+                        baseline: glyph_baseline,
-                         field_marker: FieldMarkerType::None,
-                         layout_positions: None,
--                        display_text: None,
-+                        display_text,
-                     }),
--                    BoundingBox::new(char_x, char_y, char_width, advance),
-+                    glyph_bbox,
-                 );
- 
-+                line_node.children.extend(behind);
-+
-                 line_node.children.push(run_node);
-+
-+                line_node.children.extend(over);
-                 shape_node.children.push(line_node);
- 
-                 char_y += advance;
-diff --git a/src/renderer/layout/table_cell_content.rs b/src/renderer/layout/table_cell_content.rs
-index ca22022..27d9c90 100644
---- a/src/renderer/layout/table_cell_content.rs
-+++ b/src/renderer/layout/table_cell_content.rs
-@@ -10,7 +10,10 @@ use super::border_rendering::{
-     render_transparent_borders,
- };
- use super::text_measurement::{
--    is_cjk_char, is_vertical_rotate_char, resolved_to_text_style, vertical_substitute_char,
-+    resolved_to_text_style,
-+};
-+use super::super::vertical_writing::{
-+    decorations, empty_column_run, glyph_box, glyph_style, vertical_advance, vertical_glyph,
- };
- use super::utils::{extract_shape_transform, find_bin_data_bytes};
- use super::{CellContext, CellPathEntry, LayoutEngine};
-@@ -91,6 +94,7 @@ impl LayoutEngine {
- 
-         struct ColumnInfo {
-             start_idx: usize,
-+            cell_para_index: usize,
-             end_idx: usize,   // exclusive
-             col_width: f64,   // line_height + line_spacing (px), 마지막 칼럼은 line_height만
-             col_spacing: f64, // 항상 0 (line_spacing이 col_width에 흡수됨)
-@@ -118,6 +122,7 @@ impl LayoutEngine {
-         // 직함 27자 중 18자가 칸 밖으로 밀려 소실됐다(한글 2020 은 칸 높이
-         // ~113pt 한 열에 11자). 여기서 원문으로 다시 compose 해(저장 lineseg
-         // 의 열 구조 보존) 칸 **높이** measure 로만 재분할한다.
-+        let _upright_scope = crate::renderer::vertical_writing::measure_in(text_direction);
-         let height_recomposed: Vec<Option<ComposedParagraph>> = paragraphs
-             .iter()
-             .map(|para| {
-@@ -135,6 +140,9 @@ impl LayoutEngine {
-                         self.dpi,
-                         self.profile.get().legacy_hwp3_stored_geometry(),
-                     );
-+                    self.substitute_auto_numbers_in_composed(
-+                        para, &mut fresh, self.current_page_number.get(), self.total_pages.get(),
-+                    );
-                     Some(fresh)
-                 } else {
-                     None
-@@ -163,6 +171,7 @@ impl LayoutEngine {
-                     .map(|l| hwpunit_to_px(l.line_spacing, self.dpi))
-                     .unwrap_or(0.0);
-                 columns.push(ColumnInfo {
-+                    cell_para_index: cp_idx,
-                     start_idx: chars.len(),
-                     end_idx: chars.len(),
-                     col_width: ls
-@@ -178,7 +187,7 @@ impl LayoutEngine {
- 
-             let mut char_offset = 0usize;
-             for (line_idx, line) in composed.lines.iter().enumerate() {
--                let ls = para.and_then(|p| p.line_segs.get(line_idx));
-+                let ls = para.and_then(|p| p.line_segs.get(line_idx).or_else(|| p.line_segs.last()));
-                 // 칼럼 너비 = line_height + line_spacing (전체 피치 흡수)
-                 // 마지막 칼럼은 후처리로 line_spacing분 제거
-                 let col_width = ls
-@@ -194,21 +203,16 @@ impl LayoutEngine {
- 
-                 for run in &line.runs {
-                     let text_style = run.text_style(styles);
--                    for ch in run.text.chars() {
-+                    // [Jueony -zzzzzzk] 쪽 번호 같은 필드는 보이는 글자로 놓는다.
-+                    let own_length = run.text.chars().count();
-+                    let run_start = char_offset;
-+                    let shown = run.display_text.as_deref().unwrap_or(&run.text);
-+                    for (shown_index, ch) in shown.chars().enumerate() {
-+                        char_offset = run_start + shown_index.min(own_length.saturating_sub(1));
-                         if ch == '\n' || ch == '\r' {
--                            char_offset += 1;
-                             continue;
-                         }
--                        let is_rotate = is_vertical_rotate_char(ch);
--                        let needs_rotation = is_rotate || (text_direction == 1 && !is_cjk_char(ch));
--                        // 세로쓰기에서 구두점/기호만 반칸 advance (영문/숫자는 캐릭터 높이)
--                        let half_advance =
--                            needs_rotation || (!is_cjk_char(ch) && !ch.is_ascii_alphanumeric());
--                        let advance = if half_advance {
--                            text_style.font_size * 0.5
--                        } else {
--                            text_style.font_size
--                        };
-+                        let advance = vertical_advance(ch, text_direction == 1, &text_style);
-                         chars.push(CharInfo {
-                             ch,
-                             style: text_style.clone(),
-@@ -220,8 +224,8 @@ impl LayoutEngine {
-                             is_para_end: false,
-                         });
-                         col_height += advance;
--                        char_offset += 1;
-                     }
-+                    char_offset = run_start + own_length;
-                 }
- 
-                 // 문단의 마지막 줄이면 마지막 글자에 is_para_end 표시
-@@ -234,6 +238,7 @@ impl LayoutEngine {
-                 }
- 
-                 columns.push(ColumnInfo {
-+                    cell_para_index: cp_idx,
-                     start_idx: col_start,
-                     end_idx: chars.len(),
-                     col_width,
-@@ -245,10 +250,6 @@ impl LayoutEngine {
-             }
-         }
- 
--        if chars.is_empty() && columns.iter().all(|c| c.start_idx == c.end_idx) {
--            return;
--        }
--
-         // 마지막 칼럼은 뒤에 간격이 불필요하므로 흡수된 line_spacing분 제거
-         if let Some(last_col) = columns.last_mut() {
-             last_col.col_width -= last_col.absorbed_spacing;
-@@ -535,6 +536,7 @@ impl LayoutEngine {
- 
-         for col in &columns {
-             col_x -= col.col_width;
-+            let last_column = columns.last().is_some_and(|last| std::ptr::eq(last, col));
- 
-             let free_space = (inner_area.height - col.total_height).max(0.0);
-             let y_start = inner_area.y
-@@ -546,52 +548,72 @@ impl LayoutEngine {
-             let mut char_y = y_start;
-             let col_bottom = inner_area.y + inner_area.height;
- 
-+            if col.start_idx == col.end_idx {
-+                let spacing = if last_column { 0.0 } else { col.absorbed_spacing };
-+                let context = match enclosing_cell_ctx {
-+                    Some(ref ctx) => {
-+                        let mut ctx = ctx.clone();
-+                        if let Some(last) = ctx.path.last_mut() {
-+                            last.cell_index = cell_idx;
-+                            last.cell_para_index = col.cell_para_index;
-+                            last.text_direction = text_direction;
-+                        }
-+                        Some(ctx)
++                    b"listBox" => {
++                        let ctrl = parse_form_object(FormType::ListBox, ce, reader)?;
++                        text_parts.push("\u{0002}".to_string());
++                        para.controls.push(ctrl);
 +                    }
-+                    None => table_meta.map(|(para, control_index)| CellContext {
-+                        in_textbox: false,
-+                        parent_para_index: para,
-+                        path: vec![CellPathEntry {
-+                            control_index,
-+                            cell_index: cell_idx,
-+                            cell_para_index: col.cell_para_index,
-+                            text_direction: 0,
-+                        }],
-+                    }),
-+                };
-+                let id = tree.next_id();
-+                cell_node.children.push(empty_column_run(
-+                    paragraphs.get(col.cell_para_index), styles, section_index, col.cell_para_index,
-+                    context, col_x + spacing + (col.col_width - spacing) / 2.0, y_start, id,
-+                ));
-+            }
-             for i in col.start_idx..col.end_idx {
-                 let ci = &chars[i];
--                let is_rotate = is_vertical_rotate_char(ci.ch);
--                let needs_rotation = is_rotate || (text_direction == 1 && !is_cjk_char(ci.ch));
--                // 세로쓰기에서 구두점/기호만 반칸 advance (영문/숫자는 캐릭터 높이)
--                let half_advance =
--                    needs_rotation || (!is_cjk_char(ci.ch) && !ci.ch.is_ascii_alphanumeric());
--                let advance = if half_advance {
--                    ci.style.font_size * 0.5
--                } else {
--                    ci.style.font_size
--                };
-+                let advance = vertical_advance(ci.ch, text_direction == 1, &ci.style);
- 
-                 // 열 높이 초과 시 렌더링 중단
-                 if char_y + advance > col_bottom + 0.5 {
-                     break;
++                    b"scrollBar" => {
++                        let ctrl = parse_form_object(FormType::ScrollBar, ce, reader)?;
++                        text_parts.push("\u{0002}".to_string());
++                        para.controls.push(ctrl);
++                    }
+                     _ => {}
                  }
- 
--                // 세로쓰기: 모든 문자를 칼럼 중앙에 전각 배치 (영문눕힘과 동일)
--                let char_width = ci.style.font_size;
--
--                let char_x = col_x + (col.col_width - char_width) / 2.0;
--                // 기호 대체: 세로 형태 Unicode가 있으면 대체 문자를 사용 (회전 불필요)
--                let (render_ch, rotation) = if needs_rotation {
--                    if let Some(sub) = vertical_substitute_char(ci.ch) {
--                        (sub, 0.0)
--                    } else {
--                        (ci.ch, 90.0)
--                    }
--                } else {
--                    (ci.ch, 0.0)
--                };
-+                let previous = (i > col.start_idx).then(|| chars[i - 1].ch);
-+                let next = (i + 1 < col.end_idx).then(|| chars[i + 1].ch);
-+                let glyph = vertical_glyph(ci.ch, previous, next, text_direction == 1);
-+                let rotation = glyph.rotation;
-+                // [Jueony -zzzzzzk] 줄 간격은 열의 왼쪽에 놓인다. 글자는 줄 높이의 가운데에 선다.
-+                let spacing = if last_column { 0.0 } else { col.absorbed_spacing };
-+                let middle = col_x + spacing + (col.col_width - spacing) / 2.0;
-+                let (glyph_bbox, glyph_baseline) =
-+                    glyph_box(&glyph, ci.style.font_size, middle, char_y, advance);
-+                let text = ci.ch.to_string();
-+                let display_text = (glyph.text != text).then_some(glyph.text);
-+                let (behind, over) = decorations(
-+                    &ci.style, ci.style.font_size, middle, char_y, advance, &mut || tree.next_id(),
-+                );
- 
-                 let line_id = tree.next_id();
-                 let mut line_node = RenderNode::new(
-                     line_id,
-                     RenderNodeType::TextLine(TextLineNode::new(advance, advance * 0.85)),
--                    BoundingBox::new(char_x, char_y, char_width, advance),
-+                    BoundingBox::new(middle - ci.style.font_size / 2.0, char_y, ci.style.font_size, advance),
-                 );
- 
-                 let run_id = tree.next_id();
-                 let run_node = RenderNode::new(
-                     run_id,
-                     RenderNodeType::TextRun(TextRunNode {
--                        text: render_ch.to_string(),
--                        style: ci.style.clone(),
-+                        text,
-+                        style: glyph_style(&ci.style),
-                         char_shape_id: Some(ci.char_style_id),
-                         para_shape_id: Some(ci.para_style_id),
-                         section_index: Some(section_index),
-@@ -627,15 +649,19 @@ impl LayoutEngine {
-                             .get(ci.char_style_id as usize)
-                             .map(|cs| cs.border_fill_id)
-                             .unwrap_or(0),
--                        baseline: advance * 0.85,
-+                        baseline: glyph_baseline,
-                         field_marker: FieldMarkerType::None,
-                         layout_positions: None,
--                        display_text: None,
-+                        display_text,
-                     }),
--                    BoundingBox::new(char_x, char_y, char_width, advance),
-+                    glyph_bbox,
-                 );
- 
-+                line_node.children.extend(behind);
-+
-                 line_node.children.push(run_node);
-+
-+                line_node.children.extend(over);
-                 cell_node.children.push(line_node);
- 
-                 char_y += advance;
-diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 370f61c..21297e9 100644
---- a/src/renderer/layout/text_measurement.rs
-+++ b/src/renderer/layout/text_measurement.rs
-@@ -1620,6 +1620,20 @@ pub(crate) fn char_width_decision<'a>(
-             grid_room_px: 0.0,
+             }
+@@ -7280,6 +7290,19 @@ fn parse_form_object(
+             // [Task #TBD] value 는 UNCHECKED/CHECKED/INDETERMINATE 3상태 열거형
+             // (OWPML AbstractButtonObjectType). INDETERMINATE 를 UNCHECKED 로
+             // 뭉개면 라운드트립 시 tri-state 체크박스의 중간 상태가 유실된다.
++            // [Jueony] 스크롤 막대 and 목록 상자.
++            b"value" if form_type == FormType::ScrollBar => form.value = attr_str(&attr).parse().unwrap_or(0),
++            b"delay" | b"largeChange" | b"smallChange" | b"min" | b"max" | b"page" | b"type" | b"itemHeight" | b"topIdx" => {
++                let key = match attr.key.as_ref().as_bytes() {
++                    b"delay" => "Delay", b"largeChange" => "LargeChange", b"smallChange" => "SmallChange",
++                    b"min" => "Min", b"max" => "Max", b"page" => "Page", b"type" => "Type", b"itemHeight" => "ItemHeight",
++                    _ => "TopIndex",
++                };
++                let value = attr_str(&attr);
++                // 4294967295 is -1: no item is at the top.
++                let value = if key == "TopIndex" && value == "4294967295" { "-1".to_string() } else { value };
++                form.properties.insert(key.to_string(), value);
++            }
+             b"value" => {
+                 form.value = match attr_str(&attr).as_str() {
+                     "CHECKED" => 1,
+diff --git a/src/renderer/form_appearance.rs b/src/renderer/form_appearance.rs
+index 65e9022..399b7d3 100644
+--- a/src/renderer/form_appearance.rs
++++ b/src/renderer/form_appearance.rs
+@@ -60,6 +60,7 @@ impl FormAppearance {
+         let caption = display_form_caption(&form.caption);
+         let label = match form.form_type {
+             FormType::PushButton | FormType::CheckBox | FormType::RadioButton => caption.as_ref(),
++            FormType::ListBox | FormType::ScrollBar => "",
+             _ => display.as_deref().unwrap_or(&form.text),
          };
-     }
-+    if super::super::vertical_writing::takes_upright_em(c) {
-+        // [Jueony -zzzzzzk] 영문 세움: 글자마다 한 칸(전각)을 아래로 간다.
-+        return CharWidthDecision {
-+            width_source: "verticalUpright",
-+            base_width_px: font_size,
-+            final_width_px: font_size + letter_spacing + style.extra_char_spacing,
-+            integral_advance_hwp: None,
-+            metric: None,
-+            character_match: "notApplicable",
-+            dash_leader: false,
-+            negative_spacing_clamped: false,
-+            grid_room_px: 0.0,
-+        };
-+    }
-     if c == '\u{2007}' {
-         // [#6597] 고정폭 빈칸(HWP5 문자 컨트롤 31 → `U+2007`)의 전진폭은 **0.25em** 이다.
-         //
-diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
-index 62b25ee..517d625 100644
---- a/src/renderer/layout_frame.rs
-+++ b/src/renderer/layout_frame.rs
-@@ -81,6 +81,8 @@ fn snap_base_left(edge: i32, pitch: i32) -> i32 {
- pub struct ParagraphBox {
-     horizontal: Range<i32>,
-     origin_is_derivable: bool,
-+    /// [Jueony -zzzzzzk] the writing of the section this body box belongs to; 0 elsewhere.
-+    writing: u8,
+         Self {
+@@ -116,9 +117,20 @@ pub struct FormLabel {
+ pub struct FormDrawing {
+     pub primitives: Vec<FormPrimitive>,
+     pub label: Option<FormLabel>,
++    /// [Jueony] 목록 상자's visible items.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub items: Vec<FormLabel>,
  }
  
- impl ParagraphBox {
-@@ -90,6 +92,7 @@ impl ParagraphBox {
-         Self {
-             horizontal,
-             origin_is_derivable: true,
-+            writing: 0,
-         }
-     }
- 
-@@ -141,6 +144,19 @@ impl ParagraphBox {
-         let head_type = style.map(|s| s.head_type).unwrap_or(HeadType::None);
-         Self::body(column_width_px, margin_left, margin_right, dpi)
-             .with_derivable_origin(matches!(head_type, HeadType::None | HeadType::Outline))
-+            .in_body_writing()
-+    }
+-fn rect(out: &mut Vec<FormPrimitive>, b: BoundingBox, color: &str) {
++/// [Jueony] The items of a 콤보 상자 or 목록 상자 as they show: the display text, or the value.
++pub fn list_items(form: &FormObject) -> Vec<String> {
++    (0..).map_while(|index| {
++        let value = form.properties.get(&format!("listItem{index}"))?;
++        Some(form.properties.get(&format!("listItemDisplay{index}")).filter(|shown| !shown.is_empty()).unwrap_or(value).clone())
++    }).filter(|item| !item.is_empty()).collect()
++}
 +
-+    fn in_body_writing(self) -> Self {
-+        Self { writing: super::vertical_writing::body_writing(), ..self }
-+    }
-+
-+    pub(crate) fn writing(&self) -> u8 {
-+        self.writing
-+    }
-+
-+    pub(crate) fn without_writing(self) -> Self {
-+        Self { writing: 0, ..self }
-     }
++pub(super) fn rect(out: &mut Vec<FormPrimitive>, b: BoundingBox, color: &str) {
+     if b.width > 0.0 && b.height > 0.0 {
+         out.push(FormPrimitive::Rect {
+             bbox: b,
+@@ -128,7 +140,7 @@ fn rect(out: &mut Vec<FormPrimitive>, b: BoundingBox, color: &str) {
+ }
  
-     /// Declare whether this box's **origin** may be published, or only its width.
-@@ -214,6 +230,7 @@ impl ParagraphBox {
-         Self {
-             horizontal,
-             origin_is_derivable: true,
-+            writing: 0,
-         }
+ /// 두 겹 명암: 솟은 프레임의 좌상 밝음/우하 어두움, 들어간 프레임은 그 반대.
+-fn bevel(out: &mut Vec<FormPrimitive>, b: BoundingBox, s: f64, raised: bool) {
++pub(super) fn bevel(out: &mut Vec<FormPrimitive>, b: BoundingBox, s: f64, raised: bool) {
+     let colors = if raised {
+         ["#fafafa", "#404040", "#f6f6f6", "#a0a0a0"]
+     } else {
+@@ -169,8 +181,12 @@ pub fn form_drawing(form: &FormObjectNode, b: BoundingBox) -> FormDrawing {
+         return FormDrawing {
+             primitives: out,
+             label: None,
++            items: Vec::new(),
+         };
      }
- 
++    if matches!(form.form_type, FormType::ListBox | FormType::ScrollBar) {
++        return super::form_list_scroll::drawing(form, b);
++    }
+     let a = &form.appearance;
+     let s = a.pixel_scale;
+     let cy = b.y + b.height / 2.0;
+@@ -181,6 +197,7 @@ pub fn form_drawing(form: &FormObjectNode, b: BoundingBox) -> FormDrawing {
+         _ => form.display_or_text(),
+     };
+     match form.form_type {
++        FormType::ListBox | FormType::ScrollBar => {}
+         FormType::PushButton => {
+             rect(&mut out, b, &form.back_color);
+             if a.draw_frame {
+@@ -313,5 +330,6 @@ pub fn form_drawing(form: &FormObjectNode, b: BoundingBox) -> FormDrawing {
+     FormDrawing {
+         primitives: out,
+         label,
++        items: Vec::new(),
+     }
+ }
+diff --git a/src/renderer/form_list_scroll.rs b/src/renderer/form_list_scroll.rs
+new file mode 100644
+index 0000000..bb4b9fd
+--- /dev/null
++++ b/src/renderer/form_list_scroll.rs
+@@ -0,0 +1,83 @@
++//! [Jueony] How a 목록 상자 and a 스크롤 막대 look: the sunken list with its items, and the bar
++//! with its two arrow buttons and thumb.
++use super::form_appearance::{bevel, rect, FormDrawing, FormLabel, FormPrimitive};
++use super::render_tree::{BoundingBox, FormObjectNode};
++use crate::model::control::FormType;
++
++pub(super) fn drawing(form: &FormObjectNode, b: BoundingBox) -> FormDrawing {
++    let mut out = Vec::new();
++    let mut items = Vec::new();
++    let s = form.appearance.pixel_scale;
++    rect(&mut out, b, &form.back_color);
++    if form.form_type == FormType::ListBox {
++        if form.appearance.draw_frame {
++            bevel(&mut out, b, s, false);
++        }
++        let font = form.appearance.font_size;
++        let row = font * 1.3;
++        let top = b.y + 2.0 * s;
++        for (index, item) in form.display_or_text().split('\n').enumerate() {
++            let y = top + row * index as f64;
++            if item.is_empty() || y + row > b.y + b.height - s {
++                break;
++            }
++            let chosen = !form.text.is_empty() && form.text == item;
++            if chosen {
++                rect(&mut out, BoundingBox::new(b.x + 2.0 * s, y, b.width - 4.0 * s, row), "#0078d7");
++            }
++            items.push(FormLabel {
++                text: item.to_string(),
++                x: b.x + 4.0 * s,
++                baseline: y + font,
++                font_family: form.appearance.font_family.clone(),
++                font_size: font,
++                bold: form.appearance.bold,
++                italic: form.appearance.italic,
++                color: if chosen {
++                    "#ffffff".into()
++                } else if form.enabled {
++                    form.fore_color.clone()
++                } else {
++                    "#a0a0a0".into()
++                },
++            });
++        }
++    } else {
++        scroll_bar(form, b, s, &mut out);
++    }
++    FormDrawing { primitives: out, label: None, items }
++}
++
++fn scroll_bar(form: &FormObjectNode, b: BoundingBox, s: f64, out: &mut Vec<FormPrimitive>) {
++    let numbers: Vec<f64> = form.display_or_text().split(' ').filter_map(|part| part.parse().ok()).collect();
++    let [sideways, min, max, page] = numbers[..] else { return };
++    let sideways = sideways != 0.0;
++    let (length, across) = if sideways { (b.width, b.height) } else { (b.height, b.width) };
++    let arrow = across.min(length / 2.0);
++    let part = |from: f64, size: f64| if sideways {
++        BoundingBox::new(b.x + from, b.y, size, b.height)
++    } else {
++        BoundingBox::new(b.x, b.y + from, b.width, size)
++    };
++    rect(out, b, "#f6f6f6");
++    let track = (length - 2.0 * arrow).max(0.0);
++    let span = (max - min).max(1.0);
++    let thumb = if page > 0.0 { (track * page / (span + page)).max(8.0 * s) } else { across }.min(track);
++    let at = ((f64::from(form.value) - min) / span).clamp(0.0, 1.0) * (track - thumb);
++    for (from, size) in [(0.0, arrow), (length - arrow, arrow), (arrow + at, thumb)] {
++        let button = part(from, size);
++        rect(out, button, "#f0f0f0");
++        bevel(out, button, s, true);
++    }
++    for (from, way) in [(0.0, -1.0), (length - arrow, 1.0)] {
++        let button = part(from, arrow);
++        let (cx, cy) = (button.x + button.width / 2.0, button.y + button.height / 2.0);
++        let d = (arrow * 0.18).min(4.0 * s);
++        let points = if sideways {
++            vec![[cx - d * way, cy - 2.0 * d], [cx - d * way, cy + 2.0 * d], [cx + d * way, cy]]
++        } else {
++            vec![[cx - 2.0 * d, cy - d * way], [cx + 2.0 * d, cy - d * way], [cx, cy + d * way]]
++        };
++        out.push(FormPrimitive::Polyline { points, color: "#000000".into(), width: 0.0, closed: true });
++    }
++}
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index 187237a..e924605 100644
+index 3dc43ee..d4cbb4a 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -85,9 +85,10 @@ pub mod supplemental_metrics;
- pub mod svg;
- pub mod svg_fragment;
- pub mod svg_layer;
--pub mod run_effects;
- pub(crate) mod text_decoration;
- pub mod typeset;
-+pub mod run_effects;
-+pub mod vertical_writing;
- #[cfg(target_arch = "wasm32")]
- pub mod web_canvas;
- 
-diff --git a/src/renderer/page_layout.rs b/src/renderer/page_layout.rs
-index d4d3149..5c41dfa 100644
---- a/src/renderer/page_layout.rs
-+++ b/src/renderer/page_layout.rs
-@@ -72,6 +72,15 @@ impl PageLayoutInfo {
-         dpi: f64,
-         page_number: u32,
-     ) -> Self {
-+        // [Jueony -zzzzzzk] 세로쓰기 구역의 본문은 옆으로 눕힌 쪽에 놓는다.
-+        super::vertical_writing::set_body_writing(page_def.writing);
-+        let turned;
-+        let page_def = if page_def.writing != 0 {
-+            turned = super::vertical_writing::logical_page(page_def);
-+            &turned
-+        } else {
-+            page_def
-+        };
-         // landscape=true이면 width/height 교환
-         let (width_hwp, height_hwp) = if page_def.landscape {
-             (page_def.height, page_def.width)
-@@ -137,6 +146,9 @@ impl PageLayoutInfo {
-     /// 기준 x 이동량만 각 영역에 적용한다.
-     pub fn apply_page_number_margins(&mut self, page_def: &PageDef, page_number: u32) {
-         self.apply_column_page_number(page_number);
-+        if page_def.writing != 0 {
-+            return;
+@@ -30,6 +30,7 @@ pub(crate) mod font_rule_layout_metric_projection;
+ #[path = "font_rule_projections/layout_name.rs"]
+ pub(crate) mod font_rule_layout_name_projection;
+ pub mod form_appearance;
++mod form_list_scroll;
+ pub(crate) mod form_caption;
+ pub mod hyperlinks;
+ // [gym_gpu_raster] GPU 가속 SVG 래스터화(vello/wgpu). 네이티브 + gpu feature 전용 —
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index 7a2f7d7..d068086 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -754,6 +754,15 @@ impl FormObjectNode {
+                 .filter(|display| !display.is_empty());
+             return shown.or(chosen.filter(|_| form.text.is_empty())).cloned();
+         }
++        // [Jueony] A 목록 상자 shows its items, one a line; a 스크롤 막대 carries what its thumb needs.
++        if form.form_type == crate::model::control::FormType::ListBox {
++            return Some(super::form_appearance::list_items(form).join("\n"));
 +        }
-         let target_areas = PageAreas::from_page_def_for_page(page_def, page_number);
-         let target_header = LayoutRect::from_hwpunit_rect(&target_areas.header_area, self.dpi);
-         let target_body = LayoutRect::from_hwpunit_rect(&target_areas.body_area, self.dpi);
-diff --git a/src/renderer/run_effects.rs b/src/renderer/run_effects.rs
-index 0133c76..1fe3f7b 100644
---- a/src/renderer/run_effects.rs
-+++ b/src/renderer/run_effects.rs
-@@ -1,119 +1,119 @@
--//! [Jueony] What a text run draws besides its letters, for the screen renderer and the SVG/PDF
--//! writer: the passes of 그림자·양각·음각, the pen of 외곽선, the pieces of 밑줄·취소선 and 강조점.
--//!
--//! 양각·음각 were measured on Hangul 2024's page image (12-20, 10pt at 96 DPI): the letters
--//! stand one pixel up and left (양각) or down and right (음각) of their place, with the same
--//! letters in #999999 at the place itself.
--
--use super::{TextStyle, UnderlineType};
--use crate::model::ColorRef;
--
--const RELIEF_GREY: ColorRef = 0x0099_9999;
--
--/// The letters drawn under the run's own, each moved by (dx, dy), in drawing order.
--/// 양각·음각 take the place of a shadow, as in the canvas renderers.
--pub fn under_passes(style: &TextStyle, font_size: f64) -> Vec<(f64, f64, ColorRef)> {
--    if style.emboss || style.engrave {
--        return vec![(0.0, 0.0, RELIEF_GREY)];
--    }
--    if style.shadow_type == 0 {
--        return Vec::new();
--    }
--    let (dx, dy) = (style.shadow_offset_x, style.shadow_offset_y);
--    // 연속 그림자 runs from the letters to the shadow's place without a gap.
--    let steps = if style.shadow_type == 2 {
--        (dx.abs().max(dy.abs()) / (font_size * 0.04).max(0.5)).ceil().clamp(1.0, 24.0) as usize
--    } else {
--        1
--    };
--    (1..=steps)
--        .rev()
--        .map(|step| {
--            let part = step as f64 / steps as f64;
--            (dx * part, dy * part, style.shadow_color)
--        })
--        .collect()
--}
--
--/// How far the run's own letters stand from their place.
--pub fn letter_shift(style: &TextStyle, font_size: f64) -> (f64, f64) {
--    let shift = font_size * 0.07;
--    if style.emboss {
--        (-shift, -shift)
--    } else if style.engrave {
--        (shift, shift)
--    } else {
--        (0.0, 0.0)
--    }
--}
--
--/// 외곽선: the letters are paper white with a pen of this width in the text colour.
--pub fn outline_pen(style: &TextStyle, font_size: f64) -> Option<f64> {
--    (style.outline_type > 0 && !style.emboss && !style.engrave)
--        .then(|| (font_size / 25.0).max(0.5))
--}
--
--/// One line under, over or through a run.
--#[derive(Debug, Clone, Copy, PartialEq)]
--pub struct RunLine {
--    /// From the drawn baseline, down positive.
--    pub y: f64,
--    pub width: f64,
--    /// 0 실선, 1~6 the dashed kinds, 11 물결선.
--    pub shape: u8,
--    pub color: ColorRef,
--}
--
--fn shaped_line(y: f64, shape: u8, color: ColorRef) -> Vec<RunLine> {
--    let parts: &[(f64, f64, u8)] = match shape {
--        7 => &[(-1.0, 0.7, 0), (1.0, 0.7, 0)],
--        8 => &[(-1.2, 0.5, 0), (0.8, 1.2, 0)],
--        9 => &[(-0.8, 1.2, 0), (1.2, 0.5, 0)],
--        10 => &[(-1.5, 0.5, 0), (0.0, 0.5, 0), (1.5, 0.5, 0)],
--        11 => &[(0.0, 0.7, 11)],
--        12 => &[(-1.0, 0.5, 11), (1.0, 0.5, 11)],
--        _ => return vec![RunLine { y, width: 1.0, shape, color }],
--    };
--    parts
--        .iter()
--        .map(|&(dy, width, shape)| RunLine { y: y + dy, width, shape, color })
--        .collect()
--}
--
--/// The lines of 밑줄 and 취소선 at the places the SVG writer draws them.
--pub fn run_lines(style: &TextStyle, font_size: f64) -> Vec<RunLine> {
--    use super::text_decoration::{underline_multi_lines, UNDERLINE_BASELINE_RATIO};
--    let color = style.underline_color;
--    let mut lines = match (style.underline, underline_multi_lines(style.underline_shape)) {
--        (UnderlineType::None, _) => Vec::new(),
--        (UnderlineType::Top, _) => shaped_line(1.0 - font_size, style.underline_shape, color),
--        (_, None) => shaped_line(font_size * UNDERLINE_BASELINE_RATIO, style.underline_shape, color),
--        (_, Some(parts)) => parts
--            .iter()
--            .map(|&(dy, width)| RunLine {
--                y: font_size * dy,
--                width: (font_size * width).max(0.3),
--                shape: 0,
--                color,
--            })
--            .collect(),
--    };
--    if style.strikethrough {
--        let color = if style.strike_color != 0 { style.strike_color } else { style.color };
--        lines.extend(shaped_line(-font_size * 0.3, style.strike_shape, color));
--    }
--    lines
--}
--
--/// The mark of 강조점, drawn at 0.3 of the letters' size, 1.05 of it above the baseline.
--pub fn emphasis_mark(kind: u8) -> Option<char> {
--    match kind {
--        1 => Some('●'),
--        2 => Some('○'),
--        3 => Some('ˇ'),
--        4 => Some('˜'),
--        5 => Some('･'),
--        6 => Some('˸'),
--        _ => None,
--    }
--}
-+//! [Jueony] What a text run draws besides its letters, for the screen renderer and the SVG/PDF
-+//! writer: the passes of 그림자·양각·음각, the pen of 외곽선, the pieces of 밑줄·취소선 and 강조점.
-+//!
-+//! 양각·음각 were measured on Hangul 2024's page image (12-20, 10pt at 96 DPI): the letters
-+//! stand one pixel up and left (양각) or down and right (음각) of their place, with the same
-+//! letters in #999999 at the place itself.
-+
-+use super::{TextStyle, UnderlineType};
-+use crate::model::ColorRef;
-+
-+const RELIEF_GREY: ColorRef = 0x0099_9999;
-+
-+/// The letters drawn under the run's own, each moved by (dx, dy), in drawing order.
-+/// 양각·음각 take the place of a shadow, as in the canvas renderers.
-+pub fn under_passes(style: &TextStyle, font_size: f64) -> Vec<(f64, f64, ColorRef)> {
-+    if style.emboss || style.engrave {
-+        return vec![(0.0, 0.0, RELIEF_GREY)];
-+    }
-+    if style.shadow_type == 0 {
-+        return Vec::new();
-+    }
-+    let (dx, dy) = (style.shadow_offset_x, style.shadow_offset_y);
-+    // 연속 그림자 runs from the letters to the shadow's place without a gap.
-+    let steps = if style.shadow_type == 2 {
-+        (dx.abs().max(dy.abs()) / (font_size * 0.04).max(0.5)).ceil().clamp(1.0, 24.0) as usize
-+    } else {
-+        1
-+    };
-+    (1..=steps)
-+        .rev()
-+        .map(|step| {
-+            let part = step as f64 / steps as f64;
-+            (dx * part, dy * part, style.shadow_color)
-+        })
-+        .collect()
-+}
-+
-+/// How far the run's own letters stand from their place.
-+pub fn letter_shift(style: &TextStyle, font_size: f64) -> (f64, f64) {
-+    let shift = font_size * 0.07;
-+    if style.emboss {
-+        (-shift, -shift)
-+    } else if style.engrave {
-+        (shift, shift)
-+    } else {
-+        (0.0, 0.0)
-+    }
-+}
-+
-+/// 외곽선: the letters are paper white with a pen of this width in the text colour.
-+pub fn outline_pen(style: &TextStyle, font_size: f64) -> Option<f64> {
-+    (style.outline_type > 0 && !style.emboss && !style.engrave)
-+        .then(|| (font_size / 25.0).max(0.5))
-+}
-+
-+/// One line under, over or through a run.
-+#[derive(Debug, Clone, Copy, PartialEq)]
-+pub struct RunLine {
-+    /// From the drawn baseline, down positive.
-+    pub y: f64,
-+    pub width: f64,
-+    /// 0 실선, 1~6 the dashed kinds, 11 물결선.
-+    pub shape: u8,
-+    pub color: ColorRef,
-+}
-+
-+fn shaped_line(y: f64, shape: u8, color: ColorRef) -> Vec<RunLine> {
-+    let parts: &[(f64, f64, u8)] = match shape {
-+        7 => &[(-1.0, 0.7, 0), (1.0, 0.7, 0)],
-+        8 => &[(-1.2, 0.5, 0), (0.8, 1.2, 0)],
-+        9 => &[(-0.8, 1.2, 0), (1.2, 0.5, 0)],
-+        10 => &[(-1.5, 0.5, 0), (0.0, 0.5, 0), (1.5, 0.5, 0)],
-+        11 => &[(0.0, 0.7, 11)],
-+        12 => &[(-1.0, 0.5, 11), (1.0, 0.5, 11)],
-+        _ => return vec![RunLine { y, width: 1.0, shape, color }],
-+    };
-+    parts
-+        .iter()
-+        .map(|&(dy, width, shape)| RunLine { y: y + dy, width, shape, color })
-+        .collect()
-+}
-+
-+/// The lines of 밑줄 and 취소선 at the places the SVG writer draws them.
-+pub fn run_lines(style: &TextStyle, font_size: f64) -> Vec<RunLine> {
-+    use super::text_decoration::{underline_multi_lines, UNDERLINE_BASELINE_RATIO};
-+    let color = style.underline_color;
-+    let mut lines = match (style.underline, underline_multi_lines(style.underline_shape)) {
-+        (UnderlineType::None, _) => Vec::new(),
-+        (UnderlineType::Top, _) => shaped_line(1.0 - font_size, style.underline_shape, color),
-+        (_, None) => shaped_line(font_size * UNDERLINE_BASELINE_RATIO, style.underline_shape, color),
-+        (_, Some(parts)) => parts
-+            .iter()
-+            .map(|&(dy, width)| RunLine {
-+                y: font_size * dy,
-+                width: (font_size * width).max(0.3),
-+                shape: 0,
-+                color,
-+            })
-+            .collect(),
-+    };
-+    if style.strikethrough {
-+        let color = if style.strike_color != 0 { style.strike_color } else { style.color };
-+        lines.extend(shaped_line(-font_size * 0.3, style.strike_shape, color));
-+    }
-+    lines
-+}
-+
-+/// The mark of 강조점, drawn at 0.3 of the letters' size, 1.05 of it above the baseline.
-+pub fn emphasis_mark(kind: u8) -> Option<char> {
-+    match kind {
-+        1 => Some('●'),
-+        2 => Some('○'),
-+        3 => Some('ˇ'),
-+        4 => Some('˜'),
-+        5 => Some('･'),
-+        6 => Some('˸'),
-+        _ => None,
-+    }
-+}
++        if form.form_type == crate::model::control::FormType::ScrollBar {
++            let number = |key: &str, default: i32| form.properties.get(key).and_then(|v| v.parse::<i32>().ok()).unwrap_or(default);
++            let sideways = form.properties.get("Type").is_some_and(|kind| kind == "1" || kind == "HORIZONTAL");
++            return Some(format!("{} {} {} {}", u8::from(sideways), number("Min", 0), number("Max", 100), number("Page", 0)));
++        }
+         if form.form_type != crate::model::control::FormType::Edit {
+             return None;
+         }
+diff --git a/src/renderer/skia/renderer.rs b/src/renderer/skia/renderer.rs
+index 25294f8..702a749 100644
+--- a/src/renderer/skia/renderer.rs
++++ b/src/renderer/skia/renderer.rs
+@@ -1619,7 +1619,7 @@ impl SkiaLayerRenderer {
+                 }
+             }
+         }
+-        if let Some(label) = drawing.label {
++        for label in drawing.label.into_iter().chain(drawing.items) {
+             let style = FontStyle::new(
+                 if label.bold {
+                     skia_safe::font_style::Weight::BOLD
 diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
-index 4124614..4892708 100644
+index 8b0fa62..831ce82 100644
 --- a/src/renderer/svg.rs
 +++ b/src/renderer/svg.rs
-@@ -803,9 +803,16 @@ impl SvgRenderer {
-                     // [#6451] 장식선은 레이아웃 폭을 따른다 — 작성기 자체 측정과
-                     // 어긋나면 run 경계마다 실틈이 남는다.
-                     self.active_decoration_width = Some(node.bbox.width);
-+                    // [Jueony -zzzzzzk] 세로쓰기의 바로 선 글자는 열 가운데에 선다.
-+                    let x = if run.is_vertical {
-+                        let ink = super::layout::estimate_text_width_exact(run.display_or_text(), &run.style);
-+                        node.bbox.x + ((node.bbox.width - ink) / 2.0).max(0.0)
-+                    } else {
-+                        node.bbox.x
-+                    };
-                     self.draw_text_positioned(
-                         run.display_or_text(),
--                        node.bbox.x,
-+                        x,
-                         node.bbox.y + run.baseline,
-                         &run.style,
-                         run.validated_layout_positions_for(run.display_or_text()),
-diff --git a/src/renderer/vertical_writing.rs b/src/renderer/vertical_writing.rs
-new file mode 100644
-index 0000000..a34183b
---- /dev/null
-+++ b/src/renderer/vertical_writing.rs
-@@ -0,0 +1,651 @@
-+//! [Jueony -zzzzzzk] 세로쓰기 구역.
-+//!
-+//! Hangul 2024 keeps the lines of a vertical section in the same records as a horizontal one:
-+//! `horzsize` runs down the page and `vertpos` from the right edge to the left. A vertical
-+//! section is therefore laid out as a horizontal page lying on its side (the *logical* page:
-+//! width = paper height, height = paper width) and the finished page is turned upright, with
-+//! Hangul and Hanja upright, 영문 눕힘 rotated and 영문 세움 one em per letter.
-+//!
-+//! Measured in Hangul 2024 (12-20, A4, margins 30/30/20/15 mm, header and footer 15 mm): the
-+//! line starts 왼쪽 여백 + 머리말 below the paper's top, ends 오른쪽 여백 + 꼬리말 above its
-+//! bottom, and the first line stands 위쪽 여백 from the right edge.
-+
-+use std::cell::Cell;
-+
-+use crate::model::control::Control;
-+use crate::model::document::{Document, SectionDef};
-+use crate::model::image::Picture;
-+use crate::model::page::{BindingMethod, PageDef};
-+use crate::model::paragraph::Paragraph;
-+use crate::model::shape::{
-+    Caption, CaptionDirection, CommonObjAttr, HorzAlign, HorzRelTo, TextWrap, VertAlign, VertRelTo,
-+};
-+use crate::renderer::composer::CharOverlapInfo;
-+use crate::renderer::layout::{
-+    estimate_text_width_exact, is_cjk_char, is_vertical_rotate_char, split_into_clusters,
-+    vertical_substitute_char,
-+};
-+use crate::renderer::page_layout::PageLayoutInfo;
-+use crate::renderer::render_tree::{
-+    BoundingBox, FieldMarkerType, LineNode, RectangleNode, RenderNode, RenderNodeType, TextRunNode,
-+};
-+use crate::renderer::{LineStyle, ShapeStyle, TextStyle};
-+
-+/// 가로쓰기.
-+pub const HORIZONTAL: u8 = 0;
-+/// 세로쓰기(영문 눕힘), HWPX `VERTICAL`.
-+pub const ROTATED_LATIN: u8 = 1;
-+/// 세로쓰기(영문 세움), HWPX `VERTICALALL`.
-+pub const UPRIGHT_LATIN: u8 = 2;
-+/// 머리말/꼬리말에 세로쓰기 적용, added to either of the two.
-+pub const TURN_HEADERS: u8 = 4;
-+
-+thread_local! {
-+    /// The writing of the section whose page frame was computed last on this thread.
-+    static BODY: Cell<u8> = const { Cell::new(HORIZONTAL) };
-+    /// Whether letters and digits are measured one em each (영문 세움).
-+    static UPRIGHT: Cell<bool> = const { Cell::new(false) };
-+}
-+
-+pub(crate) fn set_body_writing(writing: u8) {
-+    BODY.with(|cell| cell.set(writing));
-+}
-+
-+pub(crate) fn body_writing() -> u8 {
-+    BODY.with(Cell::get)
-+}
-+
-+/// Measures text in `writing` until dropped.
-+pub(crate) struct MeasureScope(bool);
-+
-+pub(crate) fn measure_in(writing: u8) -> MeasureScope {
-+    MeasureScope(UPRIGHT.with(|cell| cell.replace(writing & 3 == UPRIGHT_LATIN)))
-+}
-+
-+impl Drop for MeasureScope {
-+    fn drop(&mut self) {
-+        UPRIGHT.with(|cell| cell.set(self.0));
-+    }
-+}
-+
-+/// Whether `ch` takes a whole em now: 영문 세움 letters and digits.
-+pub(crate) fn takes_upright_em(ch: char) -> bool {
-+    UPRIGHT.with(Cell::get) && ch.is_alphanumeric() && !is_cjk_char(ch)
-+}
-+
-+/// The page definition's writing from the section's 글자 방향.
-+pub fn sync_section(section: &mut SectionDef) {
-+    section.page_def.writing = match section.text_direction {
-+        0 => HORIZONTAL,
-+        direction => {
-+            (if direction == 1 { ROTATED_LATIN } else { UPRIGHT_LATIN })
-+                | if section.vertical_header { TURN_HEADERS } else { 0 }
-+        }
-+    };
-+}
-+
-+pub(crate) fn sync_document(document: &mut Document) {
-+    for section in &mut document.sections {
-+        sync_section(&mut section.section_def);
-+    }
-+}
-+
-+fn paper(page: &PageDef) -> (u32, u32) {
-+    let (width, height) = if page.landscape { (page.height, page.width) } else { (page.width, page.height) };
-+    if width == 0 || height == 0 { (59528, 84188) } else { (width, height) }
-+}
-+
-+/// The page lying on its side in which the body of a vertical section is laid out.
-+pub(crate) fn logical_page(page: &PageDef) -> PageDef {
-+    let (width, height) = paper(page);
-+    let turned = page.writing & TURN_HEADERS != 0;
-+    let outside = |margin: u32| if turned { 0 } else { margin };
-+    let inside = |margin: u32| if turned { margin } else { 0 };
-+    PageDef {
-+        width: height,
-+        height: width,
-+        margin_left: page.margin_left.saturating_add(page.margin_gutter).saturating_add(outside(page.margin_header)),
-+        margin_right: page.margin_right.saturating_add(outside(page.margin_footer)),
-+        margin_top: page.margin_top,
-+        margin_bottom: page.margin_bottom,
-+        margin_header: inside(page.margin_header),
-+        margin_footer: inside(page.margin_footer),
-+        margin_gutter: 0,
-+        landscape: false,
-+        binding: BindingMethod::SingleSided,
-+        writing: HORIZONTAL,
-+        ..page.clone()
-+    }
-+}
-+
-+/// The upright page the header, the footer, the background and the objects are placed on. Its
-+/// body is the paper's part the vertical lines fill.
-+pub(crate) fn upright_page(page: &PageDef) -> PageDef {
-+    let (width, height) = paper(page);
-+    let turned = page.writing & TURN_HEADERS != 0;
-+    let outside = |margin: u32| if turned { 0 } else { margin };
-+    let inside = |margin: u32| if turned { margin } else { 0 };
-+    PageDef {
-+        width,
-+        height,
-+        margin_left: page.margin_bottom.saturating_add(inside(page.margin_footer)),
-+        margin_right: page.margin_top.saturating_add(inside(page.margin_header)),
-+        margin_top: page.margin_left.saturating_add(page.margin_gutter),
-+        margin_bottom: page.margin_right,
-+        margin_header: outside(page.margin_header),
-+        margin_footer: outside(page.margin_footer),
-+        margin_gutter: 0,
-+        landscape: false,
-+        binding: BindingMethod::SingleSided,
-+        writing: HORIZONTAL,
-+        ..page.clone()
-+    }
-+}
-+
-+// ── Objects in the flow ─────────────────────────────────────────────
-+
-+/// What an object takes with its caption, in HWP units.
-+fn object_extent(common: &CommonObjAttr, caption: Option<&Caption>) -> (u32, u32) {
-+    let (mut width, mut height) = (common.width, common.height);
-+    if let Some(caption) = caption {
-+        let spacing = u32::try_from(caption.spacing).unwrap_or(0);
-+        match caption.direction {
-+            CaptionDirection::Left | CaptionDirection::Right => {
-+                width = width.saturating_add(caption.width).saturating_add(spacing);
-+            }
-+            CaptionDirection::Top | CaptionDirection::Bottom => {
-+                let lines: i32 = caption.paragraphs.iter().flat_map(|paragraph| &paragraph.line_segs)
-+                    .map(|line| line.line_height.max(0)).sum();
-+                height = height.saturating_add(lines.max(0) as u32).saturating_add(spacing);
-+            }
-+        }
-+    }
-+    (width, height)
-+}
-+
-+fn object_parts(control: &Control) -> Option<(&CommonObjAttr, Option<&Caption>)> {
-+    match control {
-+        Control::Table(table) => Some((&table.common, table.caption.as_ref())),
-+        Control::Picture(picture) => Some((&picture.common, picture.caption.as_ref())),
-+        Control::Shape(shape) => Some((
-+            shape.common(),
-+            shape.drawing().and_then(|drawing| drawing.caption.as_ref()),
-+        )),
-+        _ => None,
-+    }
-+}
-+
-+/// The object's place on the logical page: an object keeps its own direction and, when it
-+/// floats, its place on the paper, so its width and height change places in the flow.
-+fn turned_common(common: &CommonObjAttr, extent: (u32, u32), page: &PageDef) -> CommonObjAttr {
-+    let (width, height) = extent;
-+    let mut turned = common.clone();
-+    (turned.width, turned.height) = (height, width);
-+    turned.margin.left = common.margin.top;
-+    turned.margin.right = common.margin.bottom;
-+    turned.margin.top = common.margin.right;
-+    turned.margin.bottom = common.margin.left;
-+    if common.treat_as_char {
-+        return turned;
-+    }
-+    let (paper_width, _) = paper(page);
-+    let upright = upright_page(page);
-+    let reference = match common.horz_rel_to {
-+        HorzRelTo::Paper => paper_width,
-+        _ => paper_width.saturating_sub(upright.margin_left).saturating_sub(upright.margin_right),
-+    } as i32;
-+    let outer = width as i32 + i32::from(common.margin.left) + i32::from(common.margin.right);
-+    let offset = common.horizontal_offset as i32;
-+    let from_right = match common.horz_align {
-+        HorzAlign::Left | HorzAlign::Inside => reference - offset - outer,
-+        HorzAlign::Center => (reference - outer) / 2 - offset,
-+        HorzAlign::Right | HorzAlign::Outside => offset,
-+    };
-+    turned.vert_rel_to = if common.horz_rel_to == HorzRelTo::Paper { VertRelTo::Paper } else { VertRelTo::Page };
-+    turned.vert_align = VertAlign::Top;
-+    turned.vertical_offset = from_right as u32;
-+    turned.horz_rel_to = match common.vert_rel_to {
-+        VertRelTo::Paper => HorzRelTo::Paper,
-+        VertRelTo::Page => HorzRelTo::Page,
-+        VertRelTo::Para => HorzRelTo::Column,
-+    };
-+    turned.horz_align = match common.vert_align {
-+        VertAlign::Top | VertAlign::Inside => HorzAlign::Left,
-+        VertAlign::Center => HorzAlign::Center,
-+        VertAlign::Bottom | VertAlign::Outside => HorzAlign::Right,
-+    };
-+    turned.horizontal_offset = common.vertical_offset;
-+    turned
-+}
-+
-+fn turned_control(control: &Control, page: &PageDef) -> Option<Control> {
-+    if let Control::Equation(equation) = control {
-+        let mut turned = equation.clone();
-+        (turned.common.width, turned.common.height) = (equation.common.height, equation.common.width);
-+        return Some(Control::Equation(turned));
-+    }
-+    let (common, caption) = object_parts(control)?;
-+    Some(Control::Picture(Box::new(Picture {
-+        common: turned_common(common, object_extent(common, caption), page),
-+        ..Default::default()
-+    })))
-+}
-+
-+pub(crate) fn has_turned_objects(paragraph: &Paragraph) -> bool {
-+    paragraph.controls.iter().any(|control| {
-+        matches!(control, Control::Table(_) | Control::Shape(_) | Control::Picture(_) | Control::Equation(_))
-+    })
-+}
-+
-+/// Puts stand-ins of the turned size in place of the paragraph's objects.
-+pub(crate) fn turn_objects(paragraph: &mut Paragraph, page: &PageDef) {
-+    for control in &mut paragraph.controls {
-+        if let Some(turned) = turned_control(control, page) {
-+            *control = turned;
-+        }
-+    }
-+}
-+
-+/// Runs a line layout of a body paragraph of a vertical section: its objects take their turned
-+/// size meanwhile, and the line's baseline is its middle as Hangul saves it.
-+pub(crate) fn reflow_turned<T>(paragraph: &mut Paragraph, writing: u8, layout: impl FnOnce(&mut Paragraph) -> T) -> T {
-+    let _scope = measure_in(writing);
-+    let kept = has_turned_objects(paragraph).then(|| paragraph.controls.clone());
-+    if kept.is_some() {
-+        turn_objects(paragraph, &PageDef { writing, ..PageDef::a4_default() });
-+    }
-+    let result = layout(paragraph);
-+    if let Some(controls) = kept {
-+        paragraph.controls = controls;
-+    }
-+    for line in &mut paragraph.line_segs {
-+        line.baseline_distance = line.line_height / 2;
-+    }
-+    result
-+}
-+
-+/// An object found in the flow: (paragraph, control) and its box on the upright page.
-+pub(crate) type PlacedObject = ((usize, usize), BoundingBox);
-+
-+// ── Turning the finished page ───────────────────────────────────────
-+
-+/// How one character of vertical text is drawn.
-+pub(crate) struct VerticalGlyph {
-+    pub text: String,
-+    /// 90 for characters lying on their side.
-+    pub rotation: f64,
-+    /// 고리점 and 모점: drawn from the column's middle to the right, at the top of their place.
-+    pub corner: bool,
-+}
-+
-+/// 기호 대체 and 영문 눕힘: the shape of `ch` in vertical text between its neighbours.
-+pub(crate) fn vertical_glyph(ch: char, previous: Option<char>, next: Option<char>, rotate_latin: bool) -> VerticalGlyph {
-+    let upright = |text: char| VerticalGlyph { text: text.to_string(), rotation: 0.0, corner: false };
-+    let between = |test: fn(&char) -> bool| previous.as_ref().is_some_and(test) && next.as_ref().is_some_and(test);
-+    let in_number = between(char::is_ascii_digit);
-+    let in_word = between(char::is_ascii_alphabetic);
-+    let opens = previous.is_none_or(|before| before.is_whitespace() || matches!(before, '(' | '[' | '{' | '\u{3008}' | '\u{300A}'));
-+    match ch {
-+        // 마침표 and 쉼표 become 고리점 and 모점 in the column's upper right.
-+        '.' | '\u{3002}' if !in_number && !(rotate_latin && in_word) => {
-+            VerticalGlyph { text: '\u{3002}'.to_string(), rotation: 0.0, corner: true }
-+        }
-+        ',' | '\u{3001}' if !in_number => {
-+            VerticalGlyph { text: '\u{3001}'.to_string(), rotation: 0.0, corner: true }
-+        }
-+        // 작은따옴표 and 큰따옴표 become 낫표 and 겹낫표.
-+        '\u{2018}' => upright('\u{FE41}'),
-+        '\u{2019}' if !in_word => upright('\u{FE42}'),
-+        '\u{201C}' => upright('\u{FE43}'),
-+        '\u{201D}' => upright('\u{FE44}'),
-+        '\'' if !in_word => upright(if opens { '\u{FE41}' } else { '\u{FE42}' }),
-+        '"' => upright(if opens { '\u{FE43}' } else { '\u{FE44}' }),
-+        _ => {
-+            if is_vertical_rotate_char(ch) {
-+                match vertical_substitute_char(ch) {
-+                    Some(substitute) => upright(substitute),
-+                    None => VerticalGlyph { text: ch.to_string(), rotation: 90.0, corner: false },
-+                }
-+            } else if rotate_latin && !is_cjk_char(ch) && !is_wide_symbol(ch) {
-+                VerticalGlyph { text: ch.to_string(), rotation: 90.0, corner: false }
-+            } else {
-+                upright(ch)
-+            }
-+        }
-+    }
-+}
-+
-+/// Symbols that stand upright beside Hangul, as ○, ※ and ① do.
-+fn is_wide_symbol(ch: char) -> bool {
-+    matches!(u32::from(ch), 0x2100..=0x214F | 0x2460..=0x24FF | 0x25A0..=0x27BF | 0x3000..=0x30FF | 0x3200..=0x33FF | 0x203B)
-+}
-+
-+/// The length a character takes down the column in a cell or a text box.
-+pub(crate) fn vertical_advance(ch: char, rotate_latin: bool, style: &TextStyle) -> f64 {
-+    let _scope = measure_in(if rotate_latin { ROTATED_LATIN } else { UPRIGHT_LATIN });
-+    let advance = estimate_text_width_exact(&ch.to_string(), style);
-+    if advance > 0.0 { advance } else { style.font_size * 0.5 }
-+}
-+
-+/// The glyph's own style: one character at a time, so spacing and lines are drawn apart.
-+pub(crate) fn glyph_style(style: &TextStyle) -> TextStyle {
-+    let mut plain = style.clone();
-+    plain.letter_spacing = 0.0;
-+    plain.extra_char_spacing = 0.0;
-+    plain.extra_word_spacing = 0.0;
-+    plain.extra_dash_advance = 0.0;
-+    plain.line_x_offset = 0.0;
-+    plain.tab_stops.clear();
-+    plain.tab_leaders.clear();
-+    plain.inline_tabs.clear();
-+    plain.auto_tab_right = false;
-+    plain.right_tab_block_width_override = None;
-+    plain.underline = crate::model::style::UnderlineType::None;
-+    plain.strikethrough = false;
-+    plain.shade_color = crate::model::color::NONE;
-+    plain
-+}
-+
-+/// The box and baseline of a glyph in its slot: `middle` is the column's middle, the slot runs
-+/// from `top` for `advance`.
-+pub(crate) fn glyph_box(glyph: &VerticalGlyph, font_size: f64, middle: f64, top: f64, advance: f64) -> (BoundingBox, f64) {
-+    if glyph.corner {
-+        return (BoundingBox::new(middle, top, font_size / 2.0, advance), 0.35 * font_size);
-+    }
-+    (BoundingBox::new(middle - font_size / 2.0, top, font_size, advance), advance / 2.0 + 0.35 * font_size)
-+}
-+
-+pub(crate) struct Turner<'a> {
-+    /// The upright page's width.
-+    pub page_width: f64,
-+    pub rotate_latin: bool,
-+    pub next_id: &'a mut dyn FnMut() -> u32,
-+    pub section_index: usize,
-+    pub objects: Vec<PlacedObject>,
-+}
-+
-+impl Turner<'_> {
-+    fn turned_box(&self, rect: BoundingBox) -> BoundingBox {
-+        BoundingBox::new(self.page_width - rect.y - rect.height, rect.x, rect.height, rect.width)
-+    }
-+
-+    /// A box that keeps its own width and height about the middle of its turned place.
-+    fn kept_box(&self, rect: BoundingBox) -> BoundingBox {
-+        let place = self.turned_box(rect);
-+        BoundingBox::new(
-+            place.x + (place.width - rect.width) / 2.0,
-+            place.y + (place.height - rect.height) / 2.0,
-+            rect.width,
-+            rect.height,
-+        )
-+    }
-+
-+    fn object_at(&self, node: &RenderNode) -> Option<(usize, usize)> {
-+        let (section, paragraph, control) = match &node.node_type {
-+            RenderNodeType::Placeholder(placeholder) => {
-+                if placeholder.cell_context.is_some() {
-+                    return None;
-+                }
-+                let owner = placeholder.control_ref.as_ref()?;
-+                (owner.section_index, owner.para_index, owner.control_index)
-+            }
-+            RenderNodeType::Image(image) if image.cell_index.is_none() && image.header_footer_ref.is_none() && !image.bullet => {
-+                (image.section_index?, image.para_index?, image.control_index?)
-+            }
-+            _ => return None,
-+        };
-+        (section == self.section_index).then_some((paragraph, control))
-+    }
-+
-+    /// Turns `node` and everything in it; a text run becomes one run per character.
-+    pub(crate) fn turn(&mut self, mut node: RenderNode, line: Option<BoundingBox>, out: &mut Vec<RenderNode>) {
-+        if let Some(object) = self.object_at(&node) {
-+            let place = self.turned_box(node.bbox);
-+            self.objects.push((object, place));
-+            return;
-+        }
-+        let children = std::mem::take(&mut node.children);
-+        let logical = node.bbox;
-+        node.id = (self.next_id)();
-+        match &mut node.node_type {
-+            RenderNodeType::TextRun(run) if run.char_overlap.is_none() && !run.display_or_text().is_empty() => {
-+                let run = run.clone();
-+                self.turn_run(&node, &run, line.unwrap_or(logical), out);
-+                return;
-+            }
-+            RenderNodeType::TextRun(run) => {
-+                let kept = self.kept_box(logical);
-+                let height = logical.height;
-+                node.bbox = kept;
-+                run.is_vertical = run.text.is_empty();
-+                if run.is_vertical {
-+                    // An empty paragraph's caret run.
-+                    let place = self.turned_box(line.unwrap_or(logical));
-+                    node.bbox = BoundingBox::new(place.x, place.y, place.width, height.max(1.0));
-+                }
-+            }
-+            RenderNodeType::Line(rule) => {
-+                let turned = |x: f64, y: f64| (self.page_width - y, x);
-+                (rule.x1, rule.y1) = turned(rule.x1, rule.y1);
-+                (rule.x2, rule.y2) = turned(rule.x2, rule.y2);
-+                node.bbox = self.turned_box(logical);
-+            }
-+            RenderNodeType::Body { clip_rect } => {
-+                if let Some(clip) = clip_rect {
-+                    *clip = self.turned_box(*clip);
-+                }
-+                node.bbox = self.turned_box(logical);
-+            }
-+            RenderNodeType::Equation(equation) => {
-+                let (width, height) = (equation.layout_box.width, equation.layout_box.height);
-+                let place = self.turned_box(logical);
-+                node.bbox = BoundingBox::new(
-+                    place.x + (place.width - width) / 2.0, place.y + (place.height - height) / 2.0, width, height,
-+                );
-+            }
-+            RenderNodeType::Image(_) | RenderNodeType::FormObject(_) | RenderNodeType::FootnoteMarker(_)
-+            | RenderNodeType::RawSvg(_) | RenderNodeType::Placeholder(_) => node.bbox = self.kept_box(logical),
-+            _ => node.bbox = self.turned_box(logical),
-+        }
-+        let line = if matches!(node.node_type, RenderNodeType::TextLine(_)) { Some(logical) } else { line };
-+        let mut turned = Vec::with_capacity(children.len());
-+        for child in children {
-+            self.turn(child, line, &mut turned);
-+        }
-+        node.children = turned;
-+        out.push(node);
-+    }
-+
-+    fn turn_run(&mut self, source: &RenderNode, run: &TextRunNode, line: BoundingBox, out: &mut Vec<RenderNode>) {
-+        let shown = run.display_or_text().to_owned();
-+        let positions = run.replay_positions_for(&shown).into_owned();
-+        let same_text = run.display_text.is_none();
-+        let style = glyph_style(&run.style);
-+        let size = if style.font_size > 0.0 { style.font_size } else { 12.0 };
-+        // A superscript stands to the right of the column's middle and a subscript to the left.
-+        let script = if style.superscript { 0.2 * size } else if style.subscript { -0.2 * size } else { 0.0 };
-+        let middle = self.page_width - line.y - line.height / 2.0 + script;
-+        let chars: Vec<char> = shown.chars().collect();
-+        let start = source.bbox.x;
-+        let end = positions.last().copied().unwrap_or(source.bbox.width);
-+        let (behind, over) = decorations(&run.style, size, middle, start, end, &mut *self.next_id);
-+        out.extend(behind);
-+        let clusters = split_into_clusters(&shown);
-+        let count = clusters.len();
-+        for (index, (at, cluster)) in clusters.into_iter().enumerate() {
-+            let length = cluster.chars().count();
-+            let top = positions.get(at).copied().unwrap_or(end);
-+            let bottom = positions.get(at + length).copied().unwrap_or(end);
-+            let ch = chars[at];
-+            let previous = at.checked_sub(1).and_then(|before| chars.get(before)).copied();
-+            let next = chars.get(at + length).copied();
-+            let glyph = if length > 1 {
-+                VerticalGlyph { text: cluster.clone(), rotation: 0.0, corner: false }
-+            } else {
-+                vertical_glyph(ch, previous, next, self.rotate_latin)
-+            };
-+            let (bbox, baseline) = glyph_box(&glyph, size, middle, start + top, (bottom - top).max(0.0));
-+            let text = if same_text { cluster } else if index == 0 { run.text.clone() } else { String::new() };
-+            let display_text = (glyph.text != text).then_some(glyph.text);
-+            let id = (self.next_id)();
-+            let mut node = RenderNode::new(
-+                id,
-+                RenderNodeType::TextRun(TextRunNode {
-+                    text,
-+                    style: style.clone(),
-+                    char_start: run.char_start.map(|first| if same_text { first + at } else { first }),
-+                    is_para_end: run.is_para_end && index + 1 == count,
-+                    is_line_break_end: run.is_line_break_end && index + 1 == count,
-+                    rotation: glyph.rotation,
-+                    is_vertical: true,
-+                    char_overlap: None::<CharOverlapInfo>,
-+                    baseline,
-+                    field_marker: FieldMarkerType::None,
-+                    layout_positions: None,
-+                    display_text,
-+                    ..run.clone()
-+                }),
-+                bbox,
-+            );
-+            node.visible = source.visible;
-+            node.editor_only = source.editor_only;
-+            out.push(node);
-+        }
-+        out.extend(over);
-+    }
-+}
-+
-+/// 형광펜 behind vertical text, and its 밑줄 down the left of the column (below the line as it
-+/// is laid out) and 취소선 through the middle over it, from `top` for `length`.
-+pub(crate) fn decorations(
-+    style: &TextStyle, size: f64, middle: f64, top: f64, length: f64, next_id: &mut dyn FnMut() -> u32,
-+) -> (Option<RenderNode>, Vec<RenderNode>) {
-+    let behind = crate::model::color::char_shade(style.shade_color).map(|_| RenderNode::new(
-+        next_id(),
-+        RenderNodeType::Rectangle(RectangleNode::new(0.0, ShapeStyle {
-+            fill_color: Some(style.shade_color),
-+            opacity: 1.0,
-+            ..Default::default()
-+        }, None)),
-+        BoundingBox::new(middle - size / 2.0, top, size, length),
-+    ));
-+    let mut over = Vec::new();
-+    let mut rule = |x: f64, color: u32| {
-+        let width = (size / 15.0).max(0.7);
-+        over.push(RenderNode::new(
-+            next_id(),
-+            RenderNodeType::Line(LineNode::new(x, top, x, top + length, LineStyle { color, width, ..Default::default() })),
-+            BoundingBox::new(x - width / 2.0, top, width, length),
-+        ));
-+    };
-+    match style.underline {
-+        crate::model::style::UnderlineType::None => {}
-+        crate::model::style::UnderlineType::Top => rule(middle + size * 0.55, style.underline_color),
-+        _ => rule(middle - size * 0.55, style.underline_color),
-+    }
-+    if style.strikethrough {
-+        rule(middle, style.strike_color);
-+    }
-+    (behind, over)
-+}
-+
-+/// Where the objects of the flow go on the upright page: floating, from the paper's corner.
-+pub(crate) fn place_object(control: &Control, place: BoundingBox, dpi: f64) -> Option<Control> {
-+    let mut placed = control.clone();
-+    let common = match &mut placed {
-+        Control::Table(table) => &mut table.common,
-+        Control::Picture(picture) => &mut picture.common,
-+        Control::Shape(shape) => shape.common_mut(),
-+        _ => return None,
-+    };
-+    let units = |pixels: f64| crate::renderer::px_to_hwpunit(pixels, dpi) as u32;
-+    common.treat_as_char = false;
-+    common.flow_with_text = false;
-+    common.allow_overlap = true;
-+    common.horz_rel_to = HorzRelTo::Paper;
-+    common.vert_rel_to = VertRelTo::Paper;
-+    common.horz_align = HorzAlign::Left;
-+    common.vert_align = VertAlign::Top;
-+    common.horizontal_offset = units(place.x);
-+    common.vertical_offset = units(place.y);
-+    common.margin = Default::default();
-+    if common.text_wrap != TextWrap::BehindText {
-+        common.text_wrap = TextWrap::InFrontOfText;
-+    }
-+    Some(placed)
-+}
-+
-+/// The upright page's frame: one column as large as the body.
-+pub(crate) fn upright_layout(page: &PageDef, page_number: u32, dpi: f64) -> PageLayoutInfo {
-+    let upright = upright_page(page);
-+    PageLayoutInfo::from_page_def_for_page(&upright, &Default::default(), dpi, page_number)
-+}
-+
-+/// The page as the reader sees it: `page` itself unless its section is vertical.
-+pub(crate) fn seen_page(page: &PageDef) -> PageDef {
-+    if page.writing == HORIZONTAL { page.clone() } else { upright_page(page) }
-+}
-+
-+/// The 글자 방향 an HWPX `textDirection` names.
-+pub(crate) fn direction_from_name(name: &str) -> u8 {
-+    match name {
-+        "VERTICAL" => ROTATED_LATIN,
-+        "VERTICALALL" => UPRIGHT_LATIN,
-+        _ => HORIZONTAL,
-+    }
-+}
-+
-+/// The HWPX `textDirection` of a 글자 방향.
-+pub(crate) fn direction_name(direction: u8) -> &'static str {
-+    match direction {
-+        HORIZONTAL => "HORIZONTAL",
-+        ROTATED_LATIN => "VERTICAL",
-+        _ => "VERTICALALL",
-+    }
-+}
-+
-+/// The caret run of an empty paragraph's column in a cell or a text box: no text, as wide as
-+/// the column's line and one letter long.
-+pub(crate) fn empty_column_run(
-+    paragraph: Option<&Paragraph>, styles: &crate::renderer::style_resolver::ResolvedStyleSet, section_index: usize,
-+    cell_para_index: usize, cell_context: Option<crate::renderer::layout::CellContext>, middle: f64, top: f64, id: u32,
-+) -> RenderNode {
-+    let shape = paragraph.and_then(|paragraph| paragraph.char_shapes.first()).map_or(0, |shape| shape.char_shape_id);
-+    let style = glyph_style(&crate::renderer::layout::resolved_to_text_style(styles, shape, 0));
-+    let size = if style.font_size > 0.0 { style.font_size } else { 13.0 };
-+    RenderNode::new(
-+        id,
-+        RenderNodeType::TextRun(TextRunNode {
-+            text: String::new(),
-+            style,
-+            char_shape_id: Some(shape),
-+            para_shape_id: paragraph.map(|paragraph| paragraph.para_shape_id),
-+            section_index: Some(section_index),
-+            para_index: Some(cell_para_index),
-+            char_start: Some(0),
-+            cell_context,
-+            is_para_end: true,
-+            is_line_break_end: false,
-+            rotation: 0.0,
-+            is_vertical: true,
-+            char_overlap: None,
-+            border_fill_id: 0,
-+            baseline: size * 0.85,
-+            field_marker: FieldMarkerType::None,
-+            layout_positions: None,
-+            display_text: None,
-+        }),
-+        BoundingBox::new(middle - size / 2.0, top, size, size),
-+    )
-+}
-+
-+/// The paper's width less its side margins along which body and note lines run; the length of
-+/// the column in a vertical section.
-+pub(crate) fn flow_width(page: &PageDef) -> i32 {
-+    let turned;
-+    let page = if page.writing == HORIZONTAL { page } else {
-+        turned = logical_page(page);
-+        &turned
-+    };
-+    page.width as i32 - page.margin_left as i32 - page.margin_right as i32
-+}
+@@ -2893,7 +2893,7 @@ impl SvgRenderer {
+                 }
+             }
+         }
+-        if let Some(label) = drawing.label {
++        for label in drawing.label.into_iter().chain(drawing.items) {
+             if self.font_embed_mode != FontEmbedMode::None {
+                 self.font_codepoints
+                     .entry(label.font_family.clone())
+diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
+index 4b6fde7..5af5807 100644
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -2079,7 +2079,7 @@ impl WebCanvasRenderer {
+                 }
+             }
+         }
+-        if let Some(label) = drawing.label {
++        for label in drawing.label.into_iter().chain(drawing.items) {
+             let family = label.font_family.replace('\\', "\\\\").replace('\'', "\\'");
+             self.ctx.set_font(&format!(
+                 "{} {} {}px '{}'",
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+index 036e416..49d8101 100644
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -227,6 +227,8 @@ fn collect_memo_lists(section: &Section) -> Vec<(u32, Vec<Paragraph>)> {
+                     Control::Table(table) => {
+                         for cell in &table.cells { collect(&cell.paragraphs, memo_lists); }
+                     }
++                    // [Jueony] Memos in text boxes.
++                    Control::Shape(shape) => super::memo_shapes::visit(shape, &mut |paragraphs| collect(paragraphs, memo_lists)),
+                     _ => {}
+                 }
+             }
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index b4f6524..d729d4b 100644
+index 512b1ab..4315a82 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
-@@ -333,7 +333,8 @@ fn serialize_section_def(
-     // flags bit 20-21은 동기화하지 않는다. HWP5는 page_num_type을 별도 필드로
-     // 갖지 않고 flags bit 20-21로만 표현하므로, 여기서 반영하지 않으면 HWPX
-     // 출처 문서를 HWP5로 저장할 때 홀/짝 쪽번호 시작 설정이 유실된다.
--    let flags = (sd.flags & !0x0030_0000) | (((sd.page_num_type as u32) & 0x03) << 20);
-+    let flags = (sd.flags & !0x0037_0000) | (((sd.page_num_type as u32) & 0x03) << 20)
-+        | (((sd.text_direction as u32) & 0x07) << 16);
-     w.write_u32(flags).unwrap();
-     w.write_i16(sd.column_spacing).unwrap();
-     w.write_i16(sd.line_grid).unwrap();
+@@ -207,7 +207,15 @@ pub fn serialize_control(
+             }
+         }
+         // [Task #852 Stage 2.4] 양식 개체 직렬화 — CTRL_HEADER + HWPTAG_FORM_OBJECT
+-        Control::Form(form) => serialize_form_control(form, level, records),
++        Control::Form(form) => {
++            serialize_form_control(form, level, records);
++            if ctrl_data_record.is_none() {
++                if let Some(data) = super::form_items::write(form) {
++                    records.push(Record { tag_id: tags::HWPTAG_CTRL_DATA, level: level + 1, size: data.len() as u32, data });
++                }
++            }
++        }
++
+         // [#4397] 덧말('tdut') — CTRL_HEADER 에 스펙 표 151 payload 를 온전히 싣는다.
+         // #4677 은 짝(제어문자↔헤더)만 맞춰 한글의 본문 폐기를 막았고, 여기서
+         // 내용(mainText/subText/위치/크기비율/옵션/스타일/정렬)까지 옮겨 왕복
+@@ -3220,6 +3228,8 @@ fn serialize_form_control(form: &FormObject, level: u16, records: &mut Vec<Recor
+         FormType::ComboBox => b"boc+",
+         FormType::RadioButton => b"tbr+",
+         FormType::Edit => b"tde+",
++        FormType::ListBox => b"bsl+",
++        FormType::ScrollBar => b"rcs+",
+     };
+     let prop_str = build_form_prop_str(form, order);
+     let wchars: Vec<u16> = prop_str.encode_utf16().collect();
+@@ -3248,7 +3258,8 @@ fn default_border_type(ft: FormType) -> i32 {
+         FormType::CheckBox => 0,
+         FormType::RadioButton => 0,
+         FormType::ComboBox => 5,
+-        FormType::Edit => 5,
++        FormType::Edit | FormType::ListBox => 5,
++        FormType::ScrollBar => 4,
+     }
+ }
+ 
+@@ -3256,7 +3267,7 @@ fn default_border_type(ft: FormType) -> i32 {
+ fn prop_int(form: &FormObject, key: &str, fallback: i32) -> i32 {
+     form.properties
+         .get(key)
+-        .and_then(|v| v.parse::<i32>().ok())
++        .and_then(|v| v.parse::<i32>().ok().or_else(|| super::form_items::code(key, v)))
+         .unwrap_or(fallback)
+ }
+ 
+@@ -3435,6 +3446,31 @@ fn build_type_set(form: &FormObject) -> (&'static str, String) {
+                 ),
+             )
+         }
++        FormType::ListBox => (
++            "ListBoxSet",
++            format!(
++                "Text:wstring:{}:{} ItemHeight:int:{} TopIndex:int:{} ",
++                form.text.chars().count(),
++                form.text,
++                prop_int(form, "ItemHeight", 0),
++                prop_int(form, "TopIndex", -1),
++            ),
++        ),
++        FormType::ScrollBar => (
++            "ScrollBarSet",
++            format!(
++                "Delay:int:{} LargeChange:int:{} SmallChange:int:{} Min:int:{} Max:int:{} Page:int:{} \
++                 Value:int:{} Type:int:{} ",
++                prop_int(form, "Delay", 500),
++                prop_int(form, "LargeChange", 10),
++                prop_int(form, "SmallChange", 1),
++                prop_int(form, "Min", 0),
++                prop_int(form, "Max", 100),
++                prop_int(form, "Page", 0),
++                form.value,
++                prop_int(form, "Type", 0),
++            ),
++        ),
+     }
+ }
+ 
+diff --git a/src/serializer/form_items.rs b/src/serializer/form_items.rs
+new file mode 100644
+index 0000000..cf13655
+--- /dev/null
++++ b/src/serializer/form_items.rs
+@@ -0,0 +1,72 @@
++//! [Jueony] The items of a 콤보 상자 or 목록 상자 in HWP, and the names HWPX gives the numbers
++//! HWP stores for a form object's choices.
++//!
++//! HWPX lists the items as `hp:listItem`; HWP's property string has no place for them (Hangul
++//! fills them from a document script). They are kept in a CTRL_DATA parameter set of the same
++//! shape Hangul uses for an object's name, under an item number of Jueony's own, so a document
++//! saved as HWP opens again with its lists.
++use crate::model::control::FormObject;
++
++const SET: u16 = 0x021b;
++const ITEMS: u16 = 0x4f4a;
++const TEXT: u16 = 1;
++
++pub(crate) fn write(form: &FormObject) -> Option<Vec<u8>> {
++    let mut lines = Vec::new();
++    for index in 0.. {
++        let Some(value) = form.properties.get(&format!("listItem{index}")) else { break };
++        let display = form.properties.get(&format!("listItemDisplay{index}")).map_or("", |text| text.as_str());
++        lines.push(format!("{}\t{}", plain(value), plain(display)));
++    }
++    if lines.iter().all(|line| line == "\t") {
++        return None;
++    }
++    let text: Vec<u16> = lines.join("\n").encode_utf16().collect();
++    let length = u16::try_from(text.len()).ok()?;
++    let mut data = Vec::with_capacity(12 + text.len() * 2);
++    data.extend_from_slice(&SET.to_le_bytes());
++    data.extend_from_slice(&1u32.to_le_bytes());
++    data.extend_from_slice(&ITEMS.to_le_bytes());
++    data.extend_from_slice(&TEXT.to_le_bytes());
++    data.extend_from_slice(&length.to_le_bytes());
++    text.iter().for_each(|unit| data.extend_from_slice(&unit.to_le_bytes()));
++    Some(data)
++}
++
++pub(crate) fn read(data: &[u8]) -> Option<Vec<(String, String)>> {
++    let word = |at: usize| Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]));
++    if word(0)? != SET || word(6)? != ITEMS || word(8)? != TEXT {
++        return None;
++    }
++    let bytes = data.get(12..12 + usize::from(word(10)?) * 2)?;
++    let text = String::from_utf16_lossy(&bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>());
++    Some(text.split('\n').map(|line| {
++        let (value, display) = line.split_once('\t').unwrap_or((line, ""));
++        (value.to_string(), display.to_string())
++    }).collect())
++}
++
++fn plain(text: &str) -> String {
++    text.replace(['\t', '\n', '\r'], " ")
++}
++
++fn names(key: &str) -> &'static [&'static str] {
++    match key {
++        "BackStyle" => &["TRANSPARENT", "OPAQUE"],
++        "ScrollBars" => &["NONE", "VERTICAL", "HORIZONTAL", "BOTH"],
++        "TabKeyBehavior" => &["NEXT_OBJECT", "INSERT_TAB"],
++        "AlignText" => &["LEFT", "CENTER", "RIGHT"],
++        "Type" => &["VERTICAL", "HORIZONTAL"],
++        _ => &[],
++    }
++}
++
++/// The number HWP stores for an HWPX name.
++pub(crate) fn code(key: &str, value: &str) -> Option<i32> {
++    names(key).iter().position(|name| *name == value).and_then(|at| i32::try_from(at).ok())
++}
++
++/// The name HWPX uses for a number read from HWP.
++pub(crate) fn name(key: &str, value: &str) -> Option<&'static str> {
++    names(key).get(value.parse::<usize>().ok()?).copied()
++}
+diff --git a/src/serializer/hwpx/form.rs b/src/serializer/hwpx/form.rs
+index fe31600..85d406b 100644
+--- a/src/serializer/hwpx/form.rs
++++ b/src/serializer/hwpx/form.rs
+@@ -48,6 +48,8 @@ fn form_tag(form_type: FormType) -> &'static str {
+         FormType::RadioButton => "hp:radioBtn",
+         FormType::ComboBox => "hp:comboBox",
+         FormType::Edit => "hp:edit",
++        FormType::ListBox => "hp:listBox",
++        FormType::ScrollBar => "hp:scrollBar",
+     }
+ }
+ 
+@@ -62,7 +64,8 @@ fn color_to_hex(color: u32) -> String {
+ fn prop<'a>(form: &'a FormObject, key: &str, default: &'a str) -> &'a str {
+     form.properties
+         .get(key)
+-        .map(|s| s.as_str())
++        // [Jueony] A value read from HWP is a number where HWPX writes a name.
++        .map(|s| crate::serializer::form_items::name(key, s).unwrap_or(s.as_str()))
+         .unwrap_or(default)
+ }
+ 
+@@ -90,6 +93,7 @@ pub fn write_form<W: Write>(w: &mut Writer<W>, form: &FormObject) -> Result<(),
+         _ => "UNCHECKED",
+     };
+ 
++    let value = form.value.to_string();
+     // 공통 속성 (모든 폼 타입). 순서는 한컴 산출물을 따른다.
+     let mut attrs: Vec<(&str, &str)> = Vec::new();
+ 
+@@ -124,6 +128,21 @@ pub fn write_form<W: Write>(w: &mut Writer<W>, form: &FormObject) -> Result<(),
+             attrs.push(("readOnly", prop(form, "ReadOnly", "0")));
+             attrs.push(("alignText", prop(form, "AlignText", "LEFT")));
+         }
++        FormType::ListBox => {
++            attrs.push(("itemHeight", prop(form, "ItemHeight", "0")));
++            attrs.push(("topIdx", match prop(form, "TopIndex", "4294967295") { "-1" => "4294967295", at => at }));
++            attrs.push(("selectedValue", &form.text));
++        }
++        FormType::ScrollBar => {
++            attrs.push(("delay", prop(form, "Delay", "500")));
++            attrs.push(("largeChange", prop(form, "LargeChange", "10")));
++            attrs.push(("smallChange", prop(form, "SmallChange", "1")));
++            attrs.push(("min", prop(form, "Min", "0")));
++            attrs.push(("max", prop(form, "Max", "100")));
++            attrs.push(("page", prop(form, "Page", "0")));
++            attrs.push(("value", &value));
++            attrs.push(("type", prop(form, "Type", "VERTICAL")));
++        }
+     }
+ 
+     // 공통 속성 (AbstractFormObjectType)
+@@ -143,7 +162,8 @@ pub fn write_form<W: Write>(w: &mut Writer<W>, form: &FormObject) -> Result<(),
+     start_tag_attrs(w, tag, &attrs)?;
+ 
+     // 자식: formCharPr → (listItem*/text) → sz → pos → outMargin (한컴 순서)
+-    empty_tag(
++    // [Jueony] Hangul's 스크롤 막대 has no text, so no formCharPr.
++    if form.form_type != FormType::ScrollBar { empty_tag(
+         w,
+         "hp:formCharPr",
+         &[
+@@ -152,10 +172,10 @@ pub fn write_form<W: Write>(w: &mut Writer<W>, form: &FormObject) -> Result<(),
+             ("autoSz", prop(form, "AutoSize", "0")),
+             ("wordWrap", prop(form, "WordWrap", "0")),
+         ],
+-    )?;
++    )?; }
+ 
+     match form.form_type {
+-        FormType::ComboBox => {
++        FormType::ComboBox | FormType::ListBox => {
+             for (i, item) in combo_items(form).into_iter().enumerate() {
+                 let display_key = format!("listItemDisplay{}", i);
+                 let display = prop(form, &display_key, "");
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index f8ddc38..cde50bb 100644
+index e1b06e1..de190db 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
-@@ -131,15 +131,20 @@ fn replace_secpr_scalars(xml: &str, sd: &SectionDef) -> String {
-     // (parser/hwpx/section.rs) 직렬화기는 이 필드를 재출력하지 않아, 세로쓰기 구역이
-     // .hwpx 저장 시 HORIZONTAL 로 유실됐다. text_direction==1 일 때만 치환한다
-     // (기본 0 문서는 템플릿 HORIZONTAL 유지). 템플릿엔 secPr 에만 등장하므로 replacen(1) 안전.
--    let out = if sd.text_direction == 1 {
-+    let out = if sd.text_direction != 0 {
-         out.replacen(
-             r#"textDirection="HORIZONTAL""#,
--            r#"textDirection="VERTICAL""#,
-+            &format!(r#"textDirection="{}""#, crate::renderer::vertical_writing::direction_name(sd.text_direction)),
-             1,
-         )
-     } else {
-         out
-     };
-+    let out = if sd.vertical_header {
-+        out.replacen(r#"textVerticalWidthHead="0""#, r#"textVerticalWidthHead="1""#, 1)
-+    } else {
-+        out
-+    };
-     let out = out.replacen(
-         r#"outlineShapeIDRef="1""#,
-         &format!(r#"outlineShapeIDRef="{}""#, sd.outline_numbering_id),
-diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
-index f307819..d8db3cf 100644
---- a/src/serializer/hwpx/shape.rs
-+++ b/src/serializer/hwpx/shape.rs
-@@ -588,8 +588,8 @@ pub fn write_draw_text<W: Write>(
-     )?;
- 
-     // textDirection: list_attr bit 0~2 (1=세로쓰기), vertical_all 로 ALL 구분.
--    let text_direction = if tb.list_attr & 0x07 == 1 {
--        if tb.vertical_all {
-+    let text_direction = if tb.list_attr & 0x07 != 0 {
-+        if tb.vertical_all || tb.list_attr & 0x07 == 2 {
-             "VERTICALALL"
-         } else {
-             "VERTICAL"
-diff --git a/src/serializer/hwpx/table.rs b/src/serializer/hwpx/table.rs
-index d160e1e..e929053 100644
---- a/src/serializer/hwpx/table.rs
-+++ b/src/serializer/hwpx/table.rs
-@@ -322,11 +322,7 @@ fn write_sub_list<W: Write>(
-             ("id", ""),
-             (
-                 "textDirection",
--                if cell.text_direction == 1 {
--                    "VERTICAL"
--                } else {
--                    "HORIZONTAL"
--                },
-+                crate::renderer::vertical_writing::direction_name(cell.text_direction),
+@@ -2839,18 +2839,22 @@ fn generated_field_parameters(field: &Field) -> Option<String> {
+         let shape = tokens.get(1).copied().unwrap_or("65535");
+         let number = tokens.get(2).copied().unwrap_or("1");
+         let author = tokens.get(5).copied().unwrap_or("");
++        // [Jueony] Hangul also writes when the memo was made, which the command holds.
++        let created = crate::document_core::queries::field_query::memo_ops::memo_created_text(&field.command);
++        let count = if created.is_some() { 7 } else { 6 };
++        let created = created.map(|time| format!(r#"<hp:stringParam name="CreateDateTime">{time}</hp:stringParam>"#)).unwrap_or_default();
+         return Some(format!(
+             concat!(
+-                r#"<hp:parameters cnt="6" name="">"#,
++                r#"<hp:parameters cnt="{}" name="">"#,
+                 r#"<hp:integerParam name="Prop">0</hp:integerParam>"#,
+                 r#"<hp:stringParam name="Command">{}</hp:stringParam>"#,
+                 r#"<hp:stringParam name="ID">memo{}</hp:stringParam>"#,
+                 r#"<hp:integerParam name="Number">{}</hp:integerParam>"#,
+                 r#"<hp:stringParam name="Author">{}</hp:stringParam>"#,
+-                r#"<hp:stringParam name="MemoShapeIDRef">{}</hp:stringParam></hp:parameters>"#,
++                r#"<hp:stringParam name="MemoShapeIDRef">{}</hp:stringParam>{}</hp:parameters>"#,
              ),
-             // [#4898] 종전엔 상수 "BREAK" 였다 — 원본이 SQUEEZE 인 셀도 BREAK 로 굳어
-             // x2x 왕복에서 조용히 소실됐다(코퍼스 표본 3,019회). IR 값을 그대로 되돌린다.
+-            xml_escape(&field.command), xml_escape(number), xml_escape(number),
+-            xml_escape(author), xml_escape(shape),
++            count, xml_escape(&field.command), xml_escape(number), xml_escape(number),
++            xml_escape(author), xml_escape(shape), created,
+         ));
+     }
+     Some(format!(
+diff --git a/src/serializer/memo_shapes.rs b/src/serializer/memo_shapes.rs
+new file mode 100644
+index 0000000..6151fe1
+--- /dev/null
++++ b/src/serializer/memo_shapes.rs
+@@ -0,0 +1,19 @@
++//! [Jueony] The paragraphs text boxes hold, for the memos in them: HWP keeps a memo's text in
++//! the section's memo list wherever its field is.
++use crate::model::{paragraph::Paragraph, shape::ShapeObject};
++
++pub(crate) fn visit<'a>(shape: &'a ShapeObject, each: &mut dyn FnMut(&'a [Paragraph])) {
++    if let ShapeObject::Group(group) = shape {
++        group.children.iter().for_each(|child| visit(child, each));
++    } else if let Some(text_box) = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()) {
++        each(&text_box.paragraphs);
++    }
++}
++
++pub(crate) fn visit_mut(shape: &mut ShapeObject, each: &mut dyn FnMut(&mut [Paragraph])) {
++    if let ShapeObject::Group(group) = shape {
++        group.children.iter_mut().for_each(|child| visit_mut(child, each));
++    } else if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
++        each(&mut text_box.paragraphs);
++    }
++}
+diff --git a/src/serializer/mod.rs b/src/serializer/mod.rs
+index d82fb45..0a4e004 100644
+--- a/src/serializer/mod.rs
++++ b/src/serializer/mod.rs
+@@ -11,6 +11,8 @@ pub mod content_loss;
+ pub mod control;
+ pub mod doc_info;
+ mod form_identity;
++pub(crate) mod form_items;
++pub(crate) mod memo_shapes;
+ mod paragraph_metadata_loss;
+ mod native_computed_rows;
+ pub mod header;

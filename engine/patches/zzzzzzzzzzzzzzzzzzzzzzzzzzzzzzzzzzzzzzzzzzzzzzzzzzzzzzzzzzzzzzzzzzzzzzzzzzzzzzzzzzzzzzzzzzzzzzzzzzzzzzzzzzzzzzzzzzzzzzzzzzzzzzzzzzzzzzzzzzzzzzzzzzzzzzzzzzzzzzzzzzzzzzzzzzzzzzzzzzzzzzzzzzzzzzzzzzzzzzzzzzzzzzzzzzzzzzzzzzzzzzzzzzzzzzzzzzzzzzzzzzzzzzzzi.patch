@@ -1,346 +1,111 @@
-diff --git a/src/document_core/commands/object_ops/geometry.rs b/src/document_core/commands/object_ops/geometry.rs
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+index 50b1414..2e9e78b 100644
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -1,6 +1,7 @@
+ //! 표/셀 CRUD + 속성 조회·수정 관련 native 메서드
+ 
+ mod subdivision_grid;
++mod restructure;
+ mod nested_caption_attach;
+ 
+ use super::super::helpers::{
+diff --git a/src/document_core/commands/table_ops/restructure.rs b/src/document_core/commands/table_ops/restructure.rs
 new file mode 100644
-index 0000000..305b1ce
+index 0000000..f362901
 --- /dev/null
-+++ b/src/document_core/commands/object_ops/geometry.rs
-@@ -0,0 +1,241 @@
-+//! [Jueony] 마우스로 개체를 다룰 때 쓰는 명령: 개체를 다른 문단으로 옮기기·복사하기,
-+//! 표 전체 크기 바꾸기, 도형 모형을 직접 고친 뒤의 재조판.
-+
-+use crate::document_core::DocumentCore;
-+use crate::error::HwpError;
-+use crate::model::control::Control;
-+use crate::model::paragraph::Paragraph;
-+use crate::model::shape::CommonObjAttr;
-+
-+fn missing(what: &str) -> HwpError {
-+    HwpError::RenderError(format!("{what} 범위 초과"))
-+}
-+
-+/// 개체의 공통 속성 (표·그림·도형·수식).
-+fn object_common(control: &Control) -> Option<&CommonObjAttr> {
-+    match control {
-+        Control::Table(table) => Some(&table.common),
-+        Control::Picture(picture) => Some(&picture.common),
-+        Control::Shape(shape) => Some(shape.common()),
-+        Control::Equation(equation) => Some(&equation.common),
-+        _ => None,
-+    }
-+}
-+
-+/// `controls[index]` 가 차지한 8유닛을 문단에서 걷어 낸다.
-+fn take_control(para: &mut Paragraph, index: usize) -> (Control, Option<Vec<u8>>) {
-+    let chars: Vec<char> = para.text.chars().collect();
-+    let (mut seen, mut end, mut gap) = (0usize, 0u32, None);
-+    'text: for (at, ch) in chars.iter().enumerate() {
-+        let offset = para.char_offsets.get(at).copied().unwrap_or(end);
-+        while end + 8 <= offset && seen < para.controls.len() {
-+            if seen == index {
-+                gap = Some(end);
-+                break 'text;
-+            }
-+            seen += 1;
-+            end += 8;
-+        }
-+        end = offset + match *ch {
-+            '\t' => 8,
-+            other => other.len_utf16() as u32,
-+        };
-+    }
-+    let threshold = gap.unwrap_or(end + 8 * (index.saturating_sub(seen)) as u32) + 8;
-+    for offset in &mut para.char_offsets {
-+        if *offset >= threshold {
-+            *offset -= 8;
-+        }
-+    }
-+    para.align_ctrl_data_records();
-+    let control = para.controls.remove(index);
-+    let record = para.ctrl_data_records.remove(index);
-+    for range in &mut para.field_ranges {
-+        if range.control_idx > index {
-+            range.control_idx -= 1;
-+        }
-+    }
-+    para.char_count = para.char_count.saturating_sub(8);
-+    para.invalidate_layout_inputs();
-+    (control, record)
-+}
-+
-+/// 문단의 `char_offset` 글자 앞에 개체를 넣고 그 번호를 돌려준다.
-+fn put_control(para: &mut Paragraph, char_offset: usize, control: Control, record: Option<Vec<u8>>) -> usize {
-+    let positions = crate::document_core::helpers::find_control_text_positions(para);
-+    let index = positions.iter().position(|position| *position > char_offset).unwrap_or(para.controls.len());
-+    para.align_ctrl_data_records();
-+    para.controls.insert(index, control);
-+    para.ctrl_data_records.insert(index, record);
-+    para.shift_for_inline_control_insert(index, char_offset);
-+    para.char_count += 8;
-+    para.control_mask |= 1 << 11;
-+    para.has_para_text = true;
-+    para.invalidate_layout_inputs();
-+    index
-+}
++++ b/src/document_core/commands/table_ops/restructure.rs
+@@ -0,0 +1,78 @@
++//! [Jueony -zzzzzzg] Puts a table back after its rows, columns or cells were rebuilt outside the
++//! engine (줄/칸 추가·지우기, 셀 나누기, 크기 조절, 표 그리기·지우개), and measures its rows.
++use super::{DocumentCore, HwpError};
++use crate::model::style::BorderFill;
++use crate::model::table::Table;
++use crate::renderer::height_measurer::HeightMeasurer;
 +
 +impl DocumentCore {
-+    /// 한 구역의 개체를 다른 문단(같은 문서의 본문)의 `char_offset` 글자 앞으로 옮긴다.
-+    /// 옮긴 뒤의 개체 번호를 돌려준다.
-+    pub fn move_body_object_native(
-+        &mut self,
-+        from: (usize, usize, usize),
-+        to: (usize, usize, usize),
-+    ) -> Result<usize, HwpError> {
-+        let (section, paragraph, control) = from;
-+        let source = self.document.sections.get(section)
-+            .and_then(|section| section.paragraphs.get(paragraph)).ok_or_else(|| missing("문단"))?;
-+        let inline = source.controls.get(control).and_then(object_common)
-+            .ok_or_else(|| missing("개체"))?.treat_as_char;
-+        if self.document.sections.get(to.0).and_then(|section| section.paragraphs.get(to.1)).is_none() {
-+            return Err(missing("옮길 문단"));
-+        }
-+        let (item, record) = take_control(&mut self.document.sections[section].paragraphs[paragraph], control);
-+        let index = put_control(&mut self.document.sections[to.0].paragraphs[to.1], to.2, item, record);
-+        self.relayout_objects_native(&[(section, paragraph), (to.0, to.1)], inline);
-+        Ok(index)
-+    }
-+
-+    /// 본문 개체들을 저마다의 문단에 한 번 더 놓는다. 새 개체의 (구역, 문단, 번호)를 돌려준다.
-+    /// 복사한 개체끼리의 연결선은 복사본끼리 이어진다.
-+    pub fn copy_body_objects_native(
-+        &mut self,
-+        objects: &[(usize, usize, usize)],
-+    ) -> Result<Vec<(usize, usize, usize)>, HwpError> {
-+        let mut staged = Paragraph::default();
-+        let mut places = Vec::with_capacity(objects.len());
-+        let mut inline = false;
-+        for &(section, paragraph, control) in objects {
-+            let source = self.document.sections.get(section)
-+                .and_then(|section| section.paragraphs.get(paragraph)).ok_or_else(|| missing("문단"))?;
-+            let item = source.controls.get(control).ok_or_else(|| missing("개체"))?;
-+            inline |= object_common(item).ok_or_else(|| missing("개체"))?.treat_as_char;
-+            let position = crate::document_core::helpers::find_control_text_positions(source)
-+                .get(control).copied().unwrap_or(0);
-+            staged.controls.push(item.clone());
-+            staged.ctrl_data_records.push(source.ctrl_data_records.get(control).cloned().flatten());
-+            places.push((section, paragraph, position));
-+        }
-+        super::super::clone_identity::reidentify_clipboard(&self.document, std::slice::from_mut(&mut staged))?;
-+        let mut made: Vec<(usize, usize, usize)> = Vec::with_capacity(places.len());
-+        let records = std::mem::take(&mut staged.ctrl_data_records);
-+        for ((mut item, record), (section, paragraph, position)) in
-+            std::mem::take(&mut staged.controls).into_iter().zip(records).zip(places)
-+        {
-+            let top = self.top_z_order_in_section(section) + 1;
-+            match &mut item {
-+                Control::Picture(picture) => picture.common.z_order = top,
-+                Control::Shape(shape) => shape.common_mut().z_order = top,
-+                Control::Table(table) => {
-+                    table.common.z_order = top;
-+                    if let Some(bytes) = table.raw_ctrl_data.get_mut(crate::model::shape::common_obj_offsets::Z_ORDER) {
-+                        bytes.copy_from_slice(&top.to_le_bytes());
-+                    }
-+                }
-+                _ => {}
-+            }
-+            let index = put_control(&mut self.document.sections[section].paragraphs[paragraph], position, item, record);
-+            for earlier in &mut made {
-+                if (earlier.0, earlier.1) == (section, paragraph) && earlier.2 >= index {
-+                    earlier.2 += 1;
-+                }
-+            }
-+            made.push((section, paragraph, index));
-+        }
-+        let touched: Vec<(usize, usize)> = made.iter().map(|place| (place.0, place.1)).collect();
-+        self.relayout_objects_native(&touched, inline);
-+        Ok(made)
-+    }
-+
-+    fn top_z_order_in_section(&self, section: usize) -> i32 {
-+        self.document.sections[section].paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
-+            .filter_map(object_common).map(|common| common.z_order).max().unwrap_or(0)
-+    }
-+
-+    /// 본문 표의 칸 폭과 줄 높이를 전체 크기가 `width`×`height` 가 되도록 고르게 늘이거나 줄인다.
-+    pub fn scale_table_native(
++    /// Replaces the table at `path` (control, cell, paragraph steps; the last step names the table
++    /// by its control) with `table`, adds `fills` to the document's border list, and lays the
++    /// text of the cells in `reflow` out again at their new widths.
++    pub fn replace_table_model_native(
 +        &mut self,
 +        section: usize,
 +        paragraph: usize,
-+        control: usize,
-+        width: u32,
-+        height: u32,
++        path: &[(usize, usize, usize)],
++        table: Table,
++        reflow: &[usize],
++        fills: Vec<BorderFill>,
 +    ) -> Result<(), HwpError> {
-+        let Some(Control::Table(table)) = self.document.sections.get_mut(section)
-+            .and_then(|section| section.paragraphs.get_mut(paragraph))
-+            .and_then(|paragraph| paragraph.controls.get_mut(control))
-+        else {
-+            return Err(missing("표"));
++        let Some(&(control, _, _)) = path.last() else {
++            return Err(HwpError::RenderError("경로가 비어있습니다".to_string()));
 +        };
-+        let scale = |lengths: &[u32], wanted: u32| -> Vec<u32> {
-+            let total: u64 = lengths.iter().map(|length| u64::from(*length)).sum::<u64>().max(1);
-+            lengths.iter().map(|length| ((u64::from(*length) * u64::from(wanted) + total / 2) / total).max(200) as u32).collect()
-+        };
-+        let widths = scale(&table.get_column_widths(), width);
-+        let heights = scale(&table.get_row_heights(), height);
-+        for cell in &mut table.cells {
-+            let from = usize::from(cell.row);
-+            let to = (from + usize::from(cell.row_span)).min(heights.len());
-+            if from < to {
-+                cell.height = heights[from..to].iter().sum();
++        let counts: Vec<(usize, usize)> = reflow
++            .iter()
++            .filter_map(|&index| Some((index, table.cells.get(index)?.paragraphs.len())))
++            .collect();
++        *self.resolve_table_mut_by_cell_path(section, paragraph, path)? = table;
++        if !fills.is_empty() {
++            self.document.doc_info.border_fills.extend(fills);
++            self.document.doc_info.raw_stream_dirty = true;
++            self.rebuild_resolved_styles();
++        }
++        if path.len() == 1 {
++            let metrics = Self::table_cell_reflow_metrics(self.get_table_mut(section, paragraph, control)?);
++            self.reflow_table_cell_paragraphs_after_split(section, paragraph, control, &counts, &metrics);
++            for &(index, _) in &counts {
++                self.rebuild_table_cell_vpos_ladder_native(section, paragraph, control, index);
++            }
++        } else {
++            let depth = path.len() - 1;
++            let mut inner = path.to_vec();
++            for (index, paragraphs) in counts {
++                for at in 0..paragraphs {
++                    inner[depth] = (control, index, at);
++                    self.reflow_cell_paragraph_by_path(section, paragraph, &inner, at);
++                }
++                inner[depth] = (control, index, 0);
++                self.recalculate_cell_paragraph_vpos_by_path(section, paragraph, &inner, 0, None);
 +            }
 +        }
-+        table.set_column_widths(&widths).map_err(HwpError::RenderError)?;
-+        let cells: Vec<(usize, usize)> = table.cells.iter().enumerate()
-+            .map(|(index, cell)| (index, cell.paragraphs.len())).collect();
-+        self.reflow_table_cell_paragraphs(section, paragraph, control, &cells);
-+        self.relayout_objects_native(&[(section, paragraph)], false);
++        self.invalidate_table_geometry_measurement(section, paragraph, path[0].0);
++        self.document.sections[section].raw_stream = None;
++        self.recompose_section(section);
++        self.paginate_if_needed();
 +        Ok(())
 +    }
 +
-+    /// 크기가 바뀐 글상자의 글을 새 폭에 맞춰 줄을 다시 나눈다.
-+    pub fn reflow_text_box_native(&mut self, section: usize, paragraph: usize, control: usize) {
-+        let count = match self.document.sections.get(section)
-+            .and_then(|section| section.paragraphs.get(paragraph))
-+            .and_then(|paragraph| paragraph.controls.get(control))
-+        {
-+            Some(Control::Shape(shape)) => shape.drawing().and_then(|drawing| drawing.text_box.as_ref())
-+                .map_or(0, |text_box| text_box.paragraphs.len()),
-+            _ => 0,
-+        };
-+        for index in 0..count {
-+            self.reflow_cell_paragraph(section, paragraph, control, 0, index);
++    /// The heights the rows of `table` take on the page, in HWPUNIT: at least what their cells
++    /// store, and more where the text needs it.
++    pub fn measure_table_rows_native(&self, section: usize, table: &Table) -> Option<Vec<u32>> {
++        let profile = self.effective_layout_profile();
++        let measurer = HeightMeasurer::new(self.dpi)
++            .with_native_hwp5(profile.native_hwp5_layout())
++            .with_hwpx_stored_layout(profile.hwpx_stored_layout())
++            .with_session_edited(profile.session_edited())
++            .with_render_normalization(std::sync::Arc::clone(&self.render_normalization.overlay));
++        let styles = self.styles.for_section(section);
++        let measured = measurer.measure_table(table, 0, 0, &styles);
++        if measured.row_heights.len() != usize::from(table.row_count) {
++            return None;
 +        }
-+    }
-+
-+    /// 개체 모형을 직접 고친 뒤 그 문단과 구역을 다시 조판한다. `inline` 이면 글자처럼 취급한
-+    /// 개체의 줄도 다시 나눈다.
-+    pub fn relayout_objects_native(&mut self, places: &[(usize, usize)], inline: bool) {
-+        let mut sections: Vec<usize> = Vec::new();
-+        for &(section, paragraph) in places {
-+            if self.document.sections.get(section).is_none_or(|section| section.paragraphs.len() <= paragraph) {
-+                continue;
-+            }
-+            self.document.sections[section].paragraphs[paragraph].invalidate_layout_inputs();
-+            if inline {
-+                let stored_end = crate::renderer::composer::paragraph_flow_end(
-+                    &self.document.sections[section].paragraphs[paragraph],
-+                );
-+                self.reflow_paragraph(section, paragraph);
-+                let hwp3 = self.document.layout_profile().hwp3_layout();
-+                crate::renderer::composer::recalculate_section_vpos(
-+                    &mut self.document.sections[section].paragraphs, paragraph, None, stored_end,
-+                    &self.styles, self.dpi, hwp3,
-+                );
-+            } else {
-+                // 어울림 개체의 배제 밴드에 감긴 줄을 새 자리에 맞춘다. 밴드가 없으면 하는 일이 없다.
-+                let _ = self.apply_body_edit_through_picture_band(section, paragraph, |_| {});
-+            }
-+            if !sections.contains(&section) {
-+                sections.push(section);
-+            }
-+        }
-+        for section in sections {
-+            self.document.sections[section].raw_stream = None;
-+            self.recompose_section(section);
-+        }
-+        self.paginate_if_needed();
-+        self.invalidate_page_tree_cache();
++        measured.row_heights.iter().map(|height| {
++            let units = height * 7200.0 / self.dpi;
++            (units.is_finite() && units >= 0.0 && units < f64::from(i32::MAX)).then(|| units.round() as u32)
++        }).collect()
 +    }
 +}
-diff --git a/src/document_core/commands/object_ops/mod.rs b/src/document_core/commands/object_ops/mod.rs
-index dd5eeae..726e327 100644
---- a/src/document_core/commands/object_ops/mod.rs
-+++ b/src/document_core/commands/object_ops/mod.rs
-@@ -1,46 +1,48 @@
--//! 그림 속성/삽입/삭제 + 표 생성 + 셀 bbox 관련 native 메서드 — 도메인별 분할 (#1904).
--//!
--//! 종전 단일 파일(9,845줄, 7개 도메인 응집)을 도메인 모듈로 분할. 함수 이동만 —
--//! 로직/외부 인터페이스 무변경 (impl DocumentCore 분산, 메서드 경로 동일).
--
--/// [#4100] 차트 숫자 데이터 읽기·쓰기.
--mod chart;
--mod common;
--/// [Jueony] 표 셀 문단의 덧말 넣기·고치기·지우기.
--mod ruby_cell;
--/// [jueony -xo] 표 칸·글상자·머리말/꼬리말·각주/미주 문단의 글자 겹치기.
--mod char_overlap_story;
--mod connector;
--mod equation;
--mod note;
--mod object_order;
--mod picture;
--mod shape;
--mod table;
--mod table_creation;
--
--pub use table_creation::{TableColumnWidths, TableCreationOptions};
--
--/// 도형 최소 크기 (HWPUNIT).
--/// 0으로 내려가면 Rectangle은 x_coords=[0,0,0,0]이 되고,
--/// Group은 current/original 스케일이 0이 되어 자식이 전부 사라진다.
--/// table_ops의 MIN_CELL_SIZE와 동일한 기준을 사용한다.
--pub(crate) const MIN_SHAPE_SIZE: u32 = 200;
--
--/// [#6806] 크기 봉지의 최소 크기 판정 — **퇴화값 0 만** `MIN_SHAPE_SIZE` 로 올린다.
--///
--/// 클램프의 원 목적은 리사이즈 핸들을 반대편으로 넘길 때 studio 가 보내는 0 이다.
--/// 한컴 문서에는 200 미만 치수(가로선 높이 3·4 등)가 정당하게 저장되어 있으므로
--/// `max(MIN_SHAPE_SIZE)` 는 같은 값 되먹임·undo 봉지까지 부풀렸다.
--/// `current` 는 이 봉지가 적용되기 **전** 문서가 들고 있던 값이다.
--///
--/// 클램프는 «값을 0 으로 떨어뜨리는 편집»에만 건다. 문서가 이미 0 을 저장하고 있으면
--/// 떨어뜨린 것이 아니므로 그대로 둔다. `restore_stored_zero` 는 리사이즈 undo 가
--/// 확대 전 한컴 저장값 0 을 복원할 때만 넘긴다. 일반 드래그의 0 은 계속 보호한다.
--pub(crate) fn clamp_degenerate_size(v: u32, current: u32, restore_stored_zero: bool) -> u32 {
--    if v == 0 && current != 0 && !restore_stored_zero {
--        MIN_SHAPE_SIZE
--    } else {
--        v
--    }
--}
-+//! 그림 속성/삽입/삭제 + 표 생성 + 셀 bbox 관련 native 메서드 — 도메인별 분할 (#1904).
-+//!
-+//! 종전 단일 파일(9,845줄, 7개 도메인 응집)을 도메인 모듈로 분할. 함수 이동만 —
-+//! 로직/외부 인터페이스 무변경 (impl DocumentCore 분산, 메서드 경로 동일).
-+
-+/// [#4100] 차트 숫자 데이터 읽기·쓰기.
-+mod chart;
-+mod common;
-+/// [Jueony] 표 셀 문단의 덧말 넣기·고치기·지우기.
-+mod ruby_cell;
-+/// [jueony -xo] 표 칸·글상자·머리말/꼬리말·각주/미주 문단의 글자 겹치기.
-+mod char_overlap_story;
-+mod connector;
-+mod equation;
-+/// [Jueony] 개체 옮기기·복사·표 크기와 도형 편집 뒤의 재조판.
-+mod geometry;
-+mod note;
-+mod object_order;
-+mod picture;
-+mod shape;
-+mod table;
-+mod table_creation;
-+
-+pub use table_creation::{TableColumnWidths, TableCreationOptions};
-+
-+/// 도형 최소 크기 (HWPUNIT).
-+/// 0으로 내려가면 Rectangle은 x_coords=[0,0,0,0]이 되고,
-+/// Group은 current/original 스케일이 0이 되어 자식이 전부 사라진다.
-+/// table_ops의 MIN_CELL_SIZE와 동일한 기준을 사용한다.
-+pub(crate) const MIN_SHAPE_SIZE: u32 = 200;
-+
-+/// [#6806] 크기 봉지의 최소 크기 판정 — **퇴화값 0 만** `MIN_SHAPE_SIZE` 로 올린다.
-+///
-+/// 클램프의 원 목적은 리사이즈 핸들을 반대편으로 넘길 때 studio 가 보내는 0 이다.
-+/// 한컴 문서에는 200 미만 치수(가로선 높이 3·4 등)가 정당하게 저장되어 있으므로
-+/// `max(MIN_SHAPE_SIZE)` 는 같은 값 되먹임·undo 봉지까지 부풀렸다.
-+/// `current` 는 이 봉지가 적용되기 **전** 문서가 들고 있던 값이다.
-+///
-+/// 클램프는 «값을 0 으로 떨어뜨리는 편집»에만 건다. 문서가 이미 0 을 저장하고 있으면
-+/// 떨어뜨린 것이 아니므로 그대로 둔다. `restore_stored_zero` 는 리사이즈 undo 가
-+/// 확대 전 한컴 저장값 0 을 복원할 때만 넘긴다. 일반 드래그의 0 은 계속 보호한다.
-+pub(crate) fn clamp_degenerate_size(v: u32, current: u32, restore_stored_zero: bool) -> u32 {
-+    if v == 0 && current != 0 && !restore_stored_zero {
-+        MIN_SHAPE_SIZE
-+    } else {
-+        v
-+    }
-+}
+diff --git a/src/model/table/witnessed_tracks.rs b/src/model/table/witnessed_tracks.rs
+index 8fd1e7a..84994f9 100644
+--- a/src/model/table/witnessed_tracks.rs
++++ b/src/model/table/witnessed_tracks.rs
+@@ -6,8 +6,8 @@ impl Table {
+     /// when no cell spans that track alone. Never interpolate a hidden line.
+     pub(crate) fn witnessed_track_edges(&self, rows: bool) -> Option<Vec<u32>> {
+         let count = usize::from(if rows { self.row_count } else { self.col_count });
+-        if count == 0 || usize::from(self.row_count) * usize::from(self.col_count) > 200
+-            || self.cells.len() > 200 { return None; }
++        if count == 0 || usize::from(self.row_count) * usize::from(self.col_count) > 4000
++            || self.cells.len() > 4000 { return None; }
+         let mut graph = vec![Vec::new(); count + 1];
+         for cell in &self.cells {
+             let (start, span, length) = if rows {

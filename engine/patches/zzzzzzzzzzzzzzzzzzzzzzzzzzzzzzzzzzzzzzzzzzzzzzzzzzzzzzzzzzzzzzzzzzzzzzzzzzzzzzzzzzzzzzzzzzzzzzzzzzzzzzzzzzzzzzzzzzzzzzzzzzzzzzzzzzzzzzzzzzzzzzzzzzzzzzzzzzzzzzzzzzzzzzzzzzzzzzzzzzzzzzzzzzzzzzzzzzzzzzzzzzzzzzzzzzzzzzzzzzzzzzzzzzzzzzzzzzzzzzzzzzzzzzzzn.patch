@@ -1,0 +1,4003 @@
+diff --git a/src/diagnostics/ir_field_sweep.rs b/src/diagnostics/ir_field_sweep.rs
+index 8ffd6fd..36485f2 100644
+--- a/src/diagnostics/ir_field_sweep.rs
++++ b/src/diagnostics/ir_field_sweep.rs
+@@ -666,6 +666,7 @@ fn sweep_paragraph(base: &str, a: &Paragraph, b: &Paragraph, out: &mut Divergenc
+         layout_space_metrics: _,
+         numbering_marker: _,
+         grid_folds: _,
++        track: _,
+         native_source_synthetic_seal: _,
+         native_source_synthetic_context: _,
+         completed_native_rows: _,
+diff --git a/src/document_core/commands/foreign_sections.rs b/src/document_core/commands/foreign_sections.rs
+index 5c8ee73..1e93462 100644
+--- a/src/document_core/commands/foreign_sections.rs
++++ b/src/document_core/commands/foreign_sections.rs
+@@ -20,7 +20,7 @@ impl DocumentCore {
+         self.insert_section_break_native(section_idx, para_idx, char_offset)?;
+ 
+         let mut pool = BinPool::take(&mut self.document);
+-        let map = merge_foreign_doc_info(&mut self.document, &foreign, &mut pool);
++        let map = merge_foreign_doc_info(&mut self.document, &foreign, &mut pool, &super::ForeignUse::default());
+         let mut sections: Vec<Section> = foreign.sections.clone();
+         {
+             let mut context = RemapCtx {
+diff --git a/src/document_core/document_compare.rs b/src/document_core/document_compare.rs
+new file mode 100644
+index 0000000..0e8556a
+--- /dev/null
++++ b/src/document_core/document_compare.rs
+@@ -0,0 +1,537 @@
++//! [Jueony -zzzzzzm] 문서 비교: what differs between two documents, part by part — body, table
++//! cells, notes, headers and footers, text boxes and captions — in text, formatting and objects,
++//! with the place of every difference in both.
++
++use super::track_changes::{control_lists, TrackPlace};
++use super::DocumentCore;
++use crate::model::control::Control;
++use crate::model::document::{DocInfo, Document, Section};
++use crate::model::paragraph::Paragraph;
++use crate::model::shape::{CommonObjAttr, ShapeObject};
++
++/// What differs.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum DifferenceKind {
++    Inserted,
++    Deleted,
++    Changed,
++    CharacterFormat,
++    ParagraphFormat,
++    Object,
++}
++
++/// One side of a difference: the place and the characters of its paragraph.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct DifferenceSide {
++    pub place: TrackPlace,
++    pub start: usize,
++    pub end: usize,
++    pub text: String,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct DocumentDifference {
++    pub kind: DifferenceKind,
++    /// Where it is: 본문, 표, 각주 and so on.
++    pub part: &'static str,
++    pub old: DifferenceSide,
++    pub new: DifferenceSide,
++    /// A sentence about a format or object difference.
++    pub note: String,
++}
++
++const LIMIT: usize = 5000;
++
++struct Compare<'a> {
++    old: &'a DocInfo,
++    new: &'a DocInfo,
++    out: Vec<DocumentDifference>,
++}
++
++fn side(place: &[usize], start: usize, end: usize, paragraph: &Paragraph) -> DifferenceSide {
++    DifferenceSide {
++        place: place.to_vec(),
++        start,
++        end,
++        text: paragraph.text.chars().skip(start).take(end.saturating_sub(start).min(400)).collect(),
++    }
++}
++
++fn length(paragraph: &Paragraph) -> usize {
++    paragraph.text.chars().count()
++}
++
++fn within(prefix: &[usize], index: usize) -> TrackPlace {
++    let mut place = prefix.to_vec();
++    place.push(index);
++    place
++}
++
++/// Pairs the items of two lists that are equal, in order.
++fn pairs<T>(old: &[T], new: &[T], same: impl Fn(&T, &T) -> bool) -> Vec<(usize, usize)> {
++    let shared = old.len().min(new.len());
++    let head = (0..shared).take_while(|&index| same(&old[index], &new[index])).count();
++    let tail = (0..shared - head)
++        .take_while(|&index| same(&old[old.len() - 1 - index], &new[new.len() - 1 - index]))
++        .count();
++    let mut out: Vec<(usize, usize)> = (0..head).map(|index| (index, index)).collect();
++    let (rows, columns) = (old.len() - head - tail, new.len() - head - tail);
++    if rows > 0 && columns > 0 && rows.saturating_mul(columns) <= 16_000_000 {
++        let width = columns + 1;
++        let mut lengths = vec![0_u32; (rows + 1) * width];
++        for row in (0..rows).rev() {
++            for column in (0..columns).rev() {
++                lengths[row * width + column] = if same(&old[head + row], &new[head + column]) {
++                    lengths[(row + 1) * width + column + 1] + 1
++                } else {
++                    lengths[(row + 1) * width + column].max(lengths[row * width + column + 1])
++                };
++            }
++        }
++        let (mut row, mut column) = (0, 0);
++        while row < rows && column < columns {
++            if same(&old[head + row], &new[head + column]) {
++                out.push((head + row, head + column));
++                row += 1;
++                column += 1;
++            } else if lengths[(row + 1) * width + column] >= lengths[row * width + column + 1] {
++                row += 1;
++            } else {
++                column += 1;
++            }
++        }
++    }
++    out.extend((0..tail).rev().map(|index| (old.len() - 1 - index, new.len() - 1 - index)));
++    out
++}
++
++fn part_name(control: &Control) -> &'static str {
++    match control {
++        Control::Table(_) => "표",
++        Control::Shape(_) => "글상자",
++        Control::Picture(_) | Control::Equation(_) => "캡션",
++        Control::Header(_) => "머리말",
++        Control::Footer(_) => "꼬리말",
++        Control::Footnote(_) => "각주",
++        Control::Endnote(_) => "미주",
++        Control::HiddenComment(_) => "숨은 설명",
++        _ => "본문",
++    }
++}
++
++fn object_name(control: &Control) -> Option<&'static str> {
++    Some(match control {
++        Control::Table(_) => "표",
++        Control::Shape(_) => "그리기 개체",
++        Control::Picture(_) => "그림",
++        Control::Equation(_) => "수식",
++        Control::Header(_) => "머리말",
++        Control::Footer(_) => "꼬리말",
++        Control::Footnote(_) => "각주",
++        Control::Endnote(_) => "미주",
++        Control::HiddenComment(_) => "숨은 설명",
++        Control::Form(_) => "양식 개체",
++        Control::Bookmark(_) => "책갈피",
++        Control::CharOverlap(_) => "글자 겹침",
++        Control::Ruby(_) => "덧말",
++        Control::Field(_) | Control::Hyperlink(_) => "필드",
++        _ => return None,
++    })
++}
++
++fn common(control: &Control) -> Option<&CommonObjAttr> {
++    match control {
++        Control::Table(table) => Some(&table.common),
++        Control::Picture(picture) => Some(&picture.common),
++        Control::Equation(equation) => Some(&equation.common),
++        Control::Shape(shape) => Some(match shape.as_ref() {
++            ShapeObject::Group(group) => &group.common,
++            ShapeObject::Picture(picture) => &picture.common,
++            ShapeObject::Line(shape) => &shape.common,
++            ShapeObject::Rectangle(shape) => &shape.common,
++            ShapeObject::Ellipse(shape) => &shape.common,
++            ShapeObject::Arc(shape) => &shape.common,
++            ShapeObject::Polygon(shape) => &shape.common,
++            ShapeObject::Curve(shape) => &shape.common,
++            ShapeObject::Chart(shape) => &shape.common,
++            ShapeObject::Ole(shape) => &shape.common,
++        }),
++        _ => None,
++    }
++}
++
++fn objects(paragraph: &Paragraph) -> Vec<(usize, &Control)> {
++    paragraph.controls.iter().enumerate()
++        .filter(|(_, control)| !matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
++        .collect()
++}
++
++fn list_text(list: &[Paragraph]) -> String {
++    list.iter().map(|paragraph| paragraph.text.as_str()).collect::<Vec<_>>().join("\n")
++}
++
++fn font(info: &DocInfo, language: usize, id: u16) -> &str {
++    info.font_faces.get(language).and_then(|fonts| fonts.get(usize::from(id))).map_or("", |font| font.name.as_str())
++}
++
++/// The place in the other document beside something it does not have.
++fn neighbour(list: &[Paragraph], prefix: &[usize], index: usize) -> DifferenceSide {
++    let at = index.min(list.len().saturating_sub(1));
++    let offset = if index >= list.len() { list.last().map_or(0, length) } else { 0 };
++    DifferenceSide { place: within(prefix, at), start: offset, end: offset, text: String::new() }
++}
++
++impl Compare<'_> {
++    fn push(&mut self, kind: DifferenceKind, part: &'static str, old: DifferenceSide, new: DifferenceSide, note: String) {
++        if self.out.len() < LIMIT {
++            self.out.push(DocumentDifference { kind, part, old, new, note });
++        }
++    }
++
++    fn lists(&mut self, old: &[Paragraph], old_prefix: &[usize], new: &[Paragraph], new_prefix: &[usize], part: &'static str) {
++        let mut same = pairs(old, new, |one, other| {
++            one.text == other.text && one.controls.len() == other.controls.len()
++        });
++        same.push((old.len(), new.len()));
++        let (mut at_old, mut at_new) = (0, 0);
++        for (next_old, next_new) in same {
++            let paired = (next_old - at_old).min(next_new - at_new);
++            for step in 0..paired {
++                let (one, other) = (at_old + step, at_new + step);
++                self.changed(&old[one], &within(old_prefix, one), &new[other], &within(new_prefix, other), part);
++            }
++            for index in at_old + paired..next_old {
++                let here = side(&within(old_prefix, index), 0, length(&old[index]), &old[index]);
++                let there = neighbour(new, new_prefix, at_new + paired);
++                self.push(DifferenceKind::Deleted, part, here, there, String::new());
++            }
++            for index in at_new + paired..next_new {
++                let here = side(&within(new_prefix, index), 0, length(&new[index]), &new[index]);
++                let there = neighbour(old, old_prefix, at_old + paired);
++                self.push(DifferenceKind::Inserted, part, there, here, String::new());
++            }
++            if next_old < old.len() && next_new < new.len() {
++                let (one, other) = (within(old_prefix, next_old), within(new_prefix, next_new));
++                self.formats(&old[next_old], &one, &new[next_new], &other, part);
++                self.paragraph_shape(&old[next_old], &one, &new[next_new], &other, part);
++                self.controls(&old[next_old], &one, &new[next_new], &other);
++            }
++            at_old = next_old + 1;
++            at_new = next_new + 1;
++        }
++    }
++
++    fn changed(&mut self, old: &Paragraph, old_place: &[usize], new: &Paragraph, new_place: &[usize], part: &'static str) {
++        let one: Vec<char> = old.text.chars().collect();
++        let other: Vec<char> = new.text.chars().collect();
++        let same = pairs(&one, &other, |a, b| a == b);
++        // A lone character in common inside a change is no reason to cut it in two.
++        let mut kept: Vec<(usize, usize)> = Vec::with_capacity(same.len() + 1);
++        let mut start = 0;
++        while start < same.len() {
++            let mut end = start + 1;
++            while end < same.len() && same[end] == (same[end - 1].0 + 1, same[end - 1].1 + 1) {
++                end += 1;
++            }
++            let (first, last) = (same[start], same[end - 1]);
++            let at_edge = first == (0, 0) || (last.0 + 1 == one.len() && last.1 + 1 == other.len());
++            if end - start >= 2 || at_edge {
++                kept.extend_from_slice(&same[start..end]);
++            }
++            start = end;
++        }
++        kept.push((one.len(), other.len()));
++        let (mut at_old, mut at_new) = (0, 0);
++        for (next_old, next_new) in kept {
++            if next_old > at_old || next_new > at_new {
++                let kind = match (next_old > at_old, next_new > at_new) {
++                    (true, false) => DifferenceKind::Deleted,
++                    (false, true) => DifferenceKind::Inserted,
++                    _ => DifferenceKind::Changed,
++                };
++                let a = side(old_place, at_old, next_old, old);
++                let b = side(new_place, at_new, next_new, new);
++                self.push(kind, part, a, b, String::new());
++            }
++            at_old = next_old + 1;
++            at_new = next_new + 1;
++        }
++        self.paragraph_shape(old, old_place, new, new_place, part);
++        self.controls(old, old_place, new, new_place);
++    }
++
++    /// What differs between two character shapes, or nothing.
++    fn shape_note(&self, old: u32, new: u32) -> Option<String> {
++        let one = self.old.char_shapes.get(old as usize)?;
++        let other = self.new.char_shapes.get(new as usize)?;
++        let mut notes: Vec<String> = Vec::new();
++        for (language, (a, b)) in one.font_ids.iter().zip(&other.font_ids).enumerate() {
++            let (a, b) = (font(self.old, language, *a), font(self.new, language, *b));
++            if a != b {
++                notes.push(format!("글꼴 {a} → {b}"));
++                break;
++            }
++        }
++        if one.base_size != other.base_size {
++            notes.push(format!("크기 {}pt → {}pt", f64::from(one.base_size) / 100.0, f64::from(other.base_size) / 100.0));
++        }
++        let flags = [
++            ("진하게", one.bold != other.bold),
++            ("기울임", one.italic != other.italic),
++            ("밑줄", one.underline_type != other.underline_type || one.underline_color != other.underline_color),
++            ("취소선", one.strikethrough != other.strikethrough),
++            ("글자 색", one.text_color != other.text_color),
++            ("음영 색", one.shade_color != other.shade_color),
++            ("장평", one.ratios != other.ratios),
++            ("자간", one.spacings != other.spacings),
++            ("상대 크기", one.relative_sizes != other.relative_sizes),
++            ("글자 위치", one.char_offsets != other.char_offsets || one.superscript != other.superscript || one.subscript != other.subscript),
++            ("외곽선·그림자", one.outline_type != other.outline_type || one.shadow_type != other.shadow_type
++                || one.emboss != other.emboss || one.engrave != other.engrave),
++            ("강조점", one.emphasis_dot != other.emphasis_dot),
++        ];
++        notes.extend(flags.into_iter().filter(|(_, differs)| *differs).map(|(name, _)| name.to_owned()));
++        (!notes.is_empty()).then(|| format!("글자 모양: {}", notes.join(", ")))
++    }
++
++    /// Character formatting of two paragraphs with the same text.
++    fn formats(&mut self, old: &Paragraph, old_place: &[usize], new: &Paragraph, new_place: &[usize], part: &'static str) {
++        let count = length(old).min(length(new));
++        let mut known: Vec<((u32, u32), Option<String>)> = Vec::new();
++        let mut open: Option<(usize, String)> = None;
++        for index in 0..=count {
++            let note = if index == count {
++                None
++            } else {
++                let ids = (old.char_shape_id_at(index).unwrap_or(0), new.char_shape_id_at(index).unwrap_or(0));
++                match known.iter().find(|(pair, _)| *pair == ids) {
++                    Some((_, note)) => note.clone(),
++                    None => {
++                        let note = self.shape_note(ids.0, ids.1);
++                        known.push((ids, note.clone()));
++                        note
++                    }
++                }
++            };
++            if open.as_ref().map(|(_, text)| text) == note.as_ref() {
++                continue;
++            }
++            if let Some((start, text)) = open.take() {
++                let a = side(old_place, start, index, old);
++                let b = side(new_place, start, index, new);
++                self.push(DifferenceKind::CharacterFormat, part, a, b, text);
++            }
++            open = note.map(|text| (index, text));
++        }
++    }
++
++    fn paragraph_shape(&mut self, old: &Paragraph, old_place: &[usize], new: &Paragraph, new_place: &[usize], part: &'static str) {
++        let Some(one) = self.old.para_shapes.get(usize::from(old.para_shape_id)) else { return };
++        let Some(other) = self.new.para_shapes.get(usize::from(new.para_shape_id)) else { return };
++        let flags = [
++            ("정렬", one.alignment != other.alignment),
++            ("여백", one.margin_left != other.margin_left || one.margin_right != other.margin_right),
++            ("들여쓰기", one.indent != other.indent),
++            ("줄 간격", one.line_spacing != other.line_spacing || one.line_spacing_type != other.line_spacing_type),
++            ("문단 간격", one.spacing_before != other.spacing_before || one.spacing_after != other.spacing_after),
++            ("문단 종류", one.head_type != other.head_type || one.para_level != other.para_level),
++        ];
++        let notes: Vec<&str> = flags.into_iter().filter(|(_, differs)| *differs).map(|(name, _)| name).collect();
++        if !notes.is_empty() {
++            let a = side(old_place, 0, length(old), old);
++            let b = side(new_place, 0, length(new), new);
++            self.push(DifferenceKind::ParagraphFormat, part, a, b, format!("문단 모양: {}", notes.join(", ")));
++        }
++    }
++
++    fn controls(&mut self, old: &Paragraph, old_place: &[usize], new: &Paragraph, new_place: &[usize]) {
++        let one = objects(old);
++        let other = objects(new);
++        if one.is_empty() && other.is_empty() {
++            return;
++        }
++        let same = pairs(&one, &other, |a, b| std::mem::discriminant(a.1) == std::mem::discriminant(b.1));
++        let old_at = old.control_text_positions();
++        let new_at = new.control_text_positions();
++        for (position, &(index, control)) in one.iter().enumerate() {
++            let Some(name) = object_name(control) else { continue };
++            if same.iter().any(|(a, _)| *a == position) {
++                continue;
++            }
++            let a = old_at.get(index).copied().unwrap_or(0);
++            let b = a.min(length(new));
++            self.push(DifferenceKind::Deleted, name, side(old_place, a, a, old), side(new_place, b, b, new), format!("{name} 지움"));
++        }
++        for (position, &(index, control)) in other.iter().enumerate() {
++            let Some(name) = object_name(control) else { continue };
++            if same.iter().any(|(_, b)| *b == position) {
++                continue;
++            }
++            let b = new_at.get(index).copied().unwrap_or(0);
++            let a = b.min(length(old));
++            self.push(DifferenceKind::Inserted, name, side(old_place, a, a, old), side(new_place, b, b, new), format!("{name} 넣음"));
++        }
++        for (a, b) in same {
++            let (old_index, before) = one[a];
++            let (new_index, after) = other[b];
++            if let Some(note) = object_note(before, after) {
++                let x = old_at.get(old_index).copied().unwrap_or(0);
++                let y = new_at.get(new_index).copied().unwrap_or(0);
++                let name = object_name(before).unwrap_or("개체");
++                self.push(DifferenceKind::Object, name, side(old_place, x, x, old), side(new_place, y, y, new), note);
++            }
++            let old_lists = control_lists(before);
++            let new_lists = control_lists(after);
++            let lined: Vec<(usize, usize)> = if old_lists.len() == new_lists.len() {
++                (0..old_lists.len()).map(|index| (index, index)).collect()
++            } else {
++                let x: Vec<String> = old_lists.iter().map(|list| list_text(list)).collect();
++                let y: Vec<String> = new_lists.iter().map(|list| list_text(list)).collect();
++                pairs(&x, &y, |one, other| one == other)
++            };
++            for (x, y) in lined {
++                let mut old_prefix = old_place.to_vec();
++                old_prefix.extend([old_index, x]);
++                let mut new_prefix = new_place.to_vec();
++                new_prefix.extend([new_index, y]);
++                self.lists(old_lists[x], &old_prefix, new_lists[y], &new_prefix, part_name(before));
++            }
++        }
++    }
++}
++
++fn object_note(old: &Control, new: &Control) -> Option<String> {
++    let mut notes: Vec<String> = Vec::new();
++    if let (Control::Table(one), Control::Table(other)) = (old, new) {
++        if (one.row_count, one.col_count) != (other.row_count, other.col_count) {
++            notes.push(format!("줄·칸 {}×{} → {}×{}", one.row_count, one.col_count, other.row_count, other.col_count));
++        } else if one.cells.len() != other.cells.len() {
++            notes.push("셀 나누기·합치기".to_owned());
++        }
++    }
++    if let (Control::Equation(one), Control::Equation(other)) = (old, new) {
++        if one.script != other.script {
++            notes.push("수식 내용".to_owned());
++        }
++    }
++    if let (Some(one), Some(other)) = (common(old), common(new)) {
++        if one.width.abs_diff(other.width) > 20 || one.height.abs_diff(other.height) > 20 {
++            notes.push("크기".to_owned());
++        }
++        if one.treat_as_char != other.treat_as_char || one.text_wrap != other.text_wrap {
++            notes.push("배치".to_owned());
++        } else if !one.treat_as_char && (one.horizontal_offset != other.horizontal_offset || one.vertical_offset != other.vertical_offset) {
++            notes.push("위치".to_owned());
++        }
++    }
++    (!notes.is_empty()).then(|| format!("{}: {}", object_name(old).unwrap_or("개체"), notes.join(", ")))
++}
++
++/// The end of a document, beside which a section only the other one has is shown.
++fn document_end(sections: &[Section]) -> DifferenceSide {
++    let paragraphs = sections.last().map_or(&[][..], |section| section.paragraphs.as_slice());
++    let offset = paragraphs.last().map_or(0, length);
++    let place = vec![sections.len().saturating_sub(1), paragraphs.len().saturating_sub(1)];
++    DifferenceSide { place, start: offset, end: offset, text: String::new() }
++}
++
++/// Every difference from `old` to `new`, in reading order.
++pub fn compare_documents(old: &Document, new: &Document) -> Vec<DocumentDifference> {
++    let mut compare = Compare { old: &old.doc_info, new: &new.doc_info, out: Vec::new() };
++    let shared = old.sections.len().min(new.sections.len());
++    for index in 0..shared {
++        let (one, other) = (&old.sections[index], &new.sections[index]);
++        let (a, b) = (&one.section_def.page_def, &other.section_def.page_def);
++        if a.width != b.width || a.height != b.height || a.landscape != b.landscape
++            || a.margin_left != b.margin_left || a.margin_right != b.margin_right
++            || a.margin_top != b.margin_top || a.margin_bottom != b.margin_bottom
++        {
++            let start = DifferenceSide { place: vec![index, 0], start: 0, end: 0, text: String::new() };
++            compare.push(DifferenceKind::Object, "편집 용지", start.clone(), start, "편집 용지: 용지 크기·여백".to_owned());
++        }
++        compare.lists(&one.paragraphs, &[index], &other.paragraphs, &[index], "본문");
++    }
++    for (index, section) in old.sections.iter().enumerate().skip(shared) {
++        for (at, paragraph) in section.paragraphs.iter().enumerate() {
++            let here = side(&[index, at], 0, length(paragraph), paragraph);
++            compare.push(DifferenceKind::Deleted, "본문", here, document_end(&new.sections), String::new());
++        }
++    }
++    for (index, section) in new.sections.iter().enumerate().skip(shared) {
++        for (at, paragraph) in section.paragraphs.iter().enumerate() {
++            let here = side(&[index, at], 0, length(paragraph), paragraph);
++            compare.push(DifferenceKind::Inserted, "본문", document_end(&old.sections), here, String::new());
++        }
++    }
++    compare.out
++}
++
++/// A caret place on a page: page, x, y, height (page pixels).
++pub type PlaceRect = (u32, f64, f64, f64);
++
++/// A box on a page: page, left, top, right, height.
++pub type PlaceBox = (u32, f64, f64, f64, f64);
++
++impl DocumentCore {
++    fn paragraph_at_place(&self, place: &[usize]) -> Option<&Paragraph> {
++        let (&section, &paragraph) = (place.first()?, place.get(1)?);
++        let mut found = self.document.sections.get(section)?.paragraphs.get(paragraph)?;
++        for part in place[2..].chunks_exact(3) {
++            let lists = control_lists(found.controls.get(part[0])?);
++            found = lists.get(part[1])?.get(part[2])?;
++        }
++        Some(found)
++    }
++
++    /// Where the caret stands before character `offset` of the paragraph at `place`.
++    pub fn place_rect(&self, place: &[usize], offset: usize) -> Option<PlaceRect> {
++        let paragraph = self.paragraph_at_place(place)?;
++        let logical = super::text_to_logical_offset(paragraph, offset);
++        let (section, first) = (place[0], place[1]);
++        let path: Vec<&[usize]> = place[2..].chunks_exact(3).collect();
++        let json = match path.as_slice() {
++            [] => self.get_cursor_rect_native(section, first, logical),
++            [only] => match self.document.sections[section].paragraphs[first].controls.get(only[0])? {
++                Control::Footnote(_) | Control::Endnote(_) => {
++                    self.get_cursor_rect_in_note_native(section, first, only[0], only[2], logical)
++                }
++                Control::Header(header) => {
++                    let pages = header.apply_to as u8;
++                    self.get_cursor_rect_in_header_footer_native(section, true, pages, only[2], logical, -1)
++                }
++                Control::Footer(footer) => {
++                    let pages = footer.apply_to as u8;
++                    self.get_cursor_rect_in_header_footer_native(section, false, pages, only[2], logical, -1)
++                }
++                _ => self.get_cursor_rect_in_cell_native(section, first, only[0], only[1], only[2], logical),
++            },
++            all => {
++                let entries: Vec<String> = all.iter().map(|part| {
++                    format!("{{\"controlIndex\":{},\"cellIndex\":{},\"cellParaIndex\":{}}}", part[0], part[1], part[2])
++                }).collect();
++                self.get_cursor_rect_by_path_native(section, first, &format!("[{}]", entries.join(",")), logical)
++            }
++        };
++        let value: serde_json::Value = serde_json::from_str(&json.ok()?).ok()?;
++        let number = |name: &str| value.get(name).and_then(serde_json::Value::as_f64).filter(|number| number.is_finite());
++        let page = value.get("pageIndex").and_then(serde_json::Value::as_u64)? as u32;
++        Some((page, number("x")?, number("y")?, number("height")?))
++    }
++
++    /// The boxes the characters `start..end` at `place` cover, one per line. An empty stretch
++    /// gives one box without width.
++    pub fn place_boxes(&self, place: &[usize], start: usize, end: usize) -> Vec<PlaceBox> {
++        let mut out: Vec<PlaceBox> = Vec::new();
++        for offset in (start..=end.max(start)).take(2000) {
++            let Some((page, x, y, height)) = self.place_rect(place, offset) else { continue };
++            match out.last_mut() {
++                Some(last) if last.0 == page && (last.2 - y).abs() < 0.5 => last.3 = last.3.max(x),
++                _ => out.push((page, x, y, x, height)),
++            }
++        }
++        if out.len() > 1 {
++            out.retain(|found| found.3 > found.1);
++        }
++        out
++    }
++}
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index 4aeced3..981c692 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -58,6 +58,8 @@ pub mod hwpjson;
+ pub mod hyperlink;
+ pub mod queries;
+ pub mod table_calc;
++pub mod document_compare;
++pub mod track_changes;
+ pub mod text_security;
+ pub mod validation;
+ 
+diff --git a/src/document_core/track_changes.rs b/src/document_core/track_changes.rs
+new file mode 100644
+index 0000000..193dd5f
+--- /dev/null
++++ b/src/document_core/track_changes.rs
+@@ -0,0 +1,1558 @@
++//! [Jueony -zzzzzzm] 변경 내용 추적: recording what an edit changed, showing the document in one of
++//! the four views, and applying or refusing changes.
++//!
++//! Edits know nothing of tracking. After one, the document before and after are compared as
++//! streams of characters, controls and paragraph ends: what came in is marked as an insertion,
++//! what went away is put back right after it and marked as a deletion (text its own author had
++//! just inserted really goes), and a changed character or paragraph shape keeps the one it
++//! replaced. The same comparison carries existing marks over an edit made with tracking off.
++//!
++//! A view that hides insertions or deletions shows a document without them while the full one is
++//! kept beside it; the comparison then skips what the view hides, so an edit made there lands in
++//! the full document.
++
++use std::collections::HashSet;
++use std::mem::{discriminant, Discriminant};
++
++use super::DocumentCore;
++use crate::model::control::Control;
++use crate::model::document::Document;
++use crate::model::paragraph::Paragraph;
++use crate::model::shape::ShapeObject;
++use crate::model::track_change::{
++    TrackAuthor, TrackRecord, TrackSpan, CHAR_SHAPE, DELETE, HEADER_TRACKS, INSERT, PARA_SHAPE,
++};
++
++/// What a view leaves out.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++pub struct TrackView {
++    pub hide_inserted: bool,
++    pub hide_deleted: bool,
++    /// 원본: text and paragraphs have the shapes they had before.
++    pub old_shapes: bool,
++    /// Insertions with this number or above were made in this view and stay visible.
++    pub fresh: u32,
++}
++
++impl TrackView {
++    pub fn hides(&self) -> bool {
++        self.hide_inserted || self.hide_deleted || self.old_shapes
++    }
++
++    fn hidden(&self, mark: &Mark) -> bool {
++        (self.hide_deleted && mark.del != 0)
++            || (self.hide_inserted && mark.ins != 0 && mark.ins < self.fresh)
++    }
++}
++
++/// Who edits, when, and what is recorded.
++#[derive(Debug, Clone)]
++pub struct TrackSession {
++    pub author: String,
++    /// Local year, month, day, hour, minute.
++    pub now: [u16; 5],
++    pub recording: bool,
++    /// Character and paragraph shape changes are recorded too.
++    pub shapes: bool,
++    pub view: TrackView,
++}
++
++/// Where a change stands in the shown document: section, paragraph, then (control, list,
++/// paragraph) for each level inside tables, text boxes, notes and the like.
++pub type TrackPlace = Vec<usize>;
++
++/// One stretch of one change.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct TrackItem {
++    pub id: u32,
++    pub kind: u8,
++    /// Left out by the view; the place is where it would be.
++    pub hidden: bool,
++    pub place: TrackPlace,
++    /// Characters of the shown paragraph.
++    pub start: usize,
++    pub end: usize,
++    pub paragraph_end: bool,
++    /// The text it covers, with `\n` for a paragraph end and `□` for an object.
++    pub text: String,
++}
++
++/// Which changes to apply or refuse.
++#[derive(Debug, Clone)]
++pub enum TrackChoice {
++    All,
++    /// The changes the view shows: not those of the kinds listed.
++    Except(Vec<u8>),
++    Ids(Vec<u32>),
++}
++
++impl TrackChoice {
++    fn takes(&self, kind: u8, id: u32) -> bool {
++        match self {
++            Self::All => true,
++            Self::Except(kinds) => !kinds.contains(&kind),
++            Self::Ids(ids) => ids.contains(&id),
++        }
++    }
++}
++
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++struct Mark {
++    ins: u32,
++    del: u32,
++    shape: u32,
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum What {
++    Char(char),
++    Control(Discriminant<Control>),
++    End,
++}
++
++#[derive(Clone, Copy)]
++struct Token {
++    what: What,
++    at: u32,
++    /// Character or control index.
++    index: usize,
++}
++
++fn tokens(paragraph: &Paragraph) -> Vec<Token> {
++    let mut all = Vec::with_capacity(paragraph.char_offsets.len() + paragraph.controls.len() + 1);
++    let mut next = 0;
++    for (index, ch) in paragraph.text.chars().enumerate() {
++        let at = paragraph.char_offsets.get(index).copied().unwrap_or(next);
++        next = at + Paragraph::char_stream_len(ch);
++        all.push(Token { what: What::Char(ch), at, index });
++    }
++    if !paragraph.controls.is_empty() {
++        let places = paragraph.control_utf16_positions();
++        for (index, control) in paragraph.controls.iter().enumerate() {
++            let at = places.get(index).copied().unwrap_or(next);
++            all.push(Token { what: What::Control(discriminant(control)), at, index });
++        }
++        all.sort_by_key(|token| (token.at, matches!(token.what, What::Char(_))));
++    }
++    all.push(Token { what: What::End, at: paragraph.stream_end(), index: 0 });
++    all
++}
++
++fn marks(paragraph: &Paragraph, tokens: &[Token]) -> Vec<Mark> {
++    let mut marks = vec![Mark::default(); tokens.len()];
++    for span in &paragraph.track {
++        for (token, mark) in tokens.iter().zip(&mut marks) {
++            let end_mark = matches!(token.what, What::End);
++            let inside = if end_mark { span.end > token.at } else { span.start <= token.at && token.at < span.end };
++            if !inside {
++                continue;
++            }
++            match span.kind {
++                INSERT => mark.ins = span.id,
++                DELETE => mark.del = span.id,
++                CHAR_SHAPE if !end_mark => mark.shape = span.id,
++                _ => {}
++            }
++        }
++    }
++    marks
++}
++
++fn write_marks(paragraph: &mut Paragraph, marks: &[Mark], shape: u32) {
++    let tokens = tokens(paragraph);
++    let mut spans = Vec::new();
++    for kind in [INSERT, DELETE, CHAR_SHAPE] {
++        let mut open: Option<TrackSpan> = None;
++        for (index, (token, mark)) in tokens.iter().zip(marks).enumerate() {
++            let end_mark = matches!(token.what, What::End);
++            let id = match kind {
++                INSERT => mark.ins,
++                DELETE => mark.del,
++                _ if end_mark => 0,
++                _ => mark.shape,
++            };
++            let end = if end_mark { token.at + 1 } else { tokens.get(index + 1).map_or(token.at + 1, |next| next.at) };
++            match open.as_mut() {
++                Some(span) if span.id == id => span.end = end,
++                _ => {
++                    spans.extend(open.take());
++                    if id != 0 {
++                        open = Some(TrackSpan { kind, start: token.at, end, id });
++                    }
++                }
++            }
++        }
++        spans.extend(open);
++    }
++    if shape != 0 {
++        spans.push(TrackSpan { kind: PARA_SHAPE, start: 0, end: paragraph.stream_end() + 1, id: shape });
++    }
++    paragraph.track = spans;
++}
++
++fn para_shape_mark(paragraph: &Paragraph) -> u32 {
++    paragraph.track.iter().find(|span| span.kind == PARA_SHAPE).map_or(0, |span| span.id)
++}
++
++fn caption_list(caption: &Option<crate::model::shape::Caption>) -> Option<&Vec<Paragraph>> {
++    caption.as_ref().map(|caption| &caption.paragraphs)
++}
++
++fn caption_list_mut(caption: &mut Option<crate::model::shape::Caption>) -> Option<&mut Vec<Paragraph>> {
++    caption.as_mut().map(|caption| &mut caption.paragraphs)
++}
++
++fn shape_lists<'a>(shape: &'a ShapeObject, out: &mut Vec<&'a Vec<Paragraph>>) {
++    match shape {
++        ShapeObject::Group(group) => {
++            group.children.iter().for_each(|child| shape_lists(child, out));
++            out.extend(caption_list(&group.caption));
++        }
++        ShapeObject::Picture(picture) => out.extend(caption_list(&picture.caption)),
++        ShapeObject::Chart(chart) => out.extend(caption_list(&chart.caption)),
++        ShapeObject::Ole(ole) => out.extend(caption_list(&ole.caption)),
++        other => {
++            if let Some(drawing) = other.drawing() {
++                out.extend(drawing.text_box.as_ref().map(|text_box| &text_box.paragraphs));
++                out.extend(caption_list(&drawing.caption));
++            }
++        }
++    }
++}
++
++/// The paragraph lists a control holds: a table's cells then its caption, a drawing's text box
++/// then its caption, and the one list of the others.
++pub fn control_lists(control: &Control) -> Vec<&Vec<Paragraph>> {
++    let mut out = Vec::new();
++    match control {
++        Control::Table(table) => {
++            out.extend(table.cells.iter().map(|cell| &cell.paragraphs));
++            out.extend(caption_list(&table.caption));
++        }
++        Control::Shape(shape) => shape_lists(shape, &mut out),
++        Control::Picture(picture) => out.extend(caption_list(&picture.caption)),
++        Control::Equation(equation) => out.extend(caption_list(&equation.caption)),
++        Control::Header(header) => out.push(&header.paragraphs),
++        Control::Footer(footer) => out.push(&footer.paragraphs),
++        Control::Footnote(note) => out.push(&note.paragraphs),
++        Control::Endnote(note) => out.push(&note.paragraphs),
++        Control::HiddenComment(comment) => out.push(&comment.paragraphs),
++        _ => {}
++    }
++    out
++}
++
++fn shape_lists_mut<'a>(shape: &'a mut ShapeObject, out: &mut Vec<&'a mut Vec<Paragraph>>) {
++    match shape {
++        ShapeObject::Group(group) => {
++            group.children.iter_mut().for_each(|child| shape_lists_mut(child, out));
++            out.extend(caption_list_mut(&mut group.caption));
++        }
++        ShapeObject::Picture(picture) => out.extend(caption_list_mut(&mut picture.caption)),
++        ShapeObject::Chart(chart) => out.extend(caption_list_mut(&mut chart.caption)),
++        ShapeObject::Ole(ole) => out.extend(caption_list_mut(&mut ole.caption)),
++        other => {
++            if let Some(drawing) = other.drawing_mut() {
++                out.extend(drawing.text_box.as_mut().map(|text_box| &mut text_box.paragraphs));
++                out.extend(caption_list_mut(&mut drawing.caption));
++            }
++        }
++    }
++}
++
++fn control_lists_mut(control: &mut Control) -> Vec<&mut Vec<Paragraph>> {
++    let mut out = Vec::new();
++    match control {
++        Control::Table(table) => {
++            let table = table.as_mut();
++            out.extend(table.cells.iter_mut().map(|cell| &mut cell.paragraphs));
++            out.extend(caption_list_mut(&mut table.caption));
++        }
++        Control::Shape(shape) => shape_lists_mut(shape, &mut out),
++        Control::Picture(picture) => out.extend(caption_list_mut(&mut picture.caption)),
++        Control::Equation(equation) => out.extend(caption_list_mut(&mut equation.caption)),
++        Control::Header(header) => out.push(&mut header.paragraphs),
++        Control::Footer(footer) => out.push(&mut footer.paragraphs),
++        Control::Footnote(note) => out.push(&mut note.paragraphs),
++        Control::Endnote(note) => out.push(&mut note.paragraphs),
++        Control::HiddenComment(comment) => out.push(&mut comment.paragraphs),
++        _ => {}
++    }
++    out
++}
++
++fn same_shapes(before: &Paragraph, after: &Paragraph) -> bool {
++    before.para_shape_id == after.para_shape_id
++        && before.char_shapes.len() == after.char_shapes.len()
++        && before.char_shapes.iter().zip(&after.char_shapes)
++            .all(|(one, other)| one.start_pos == other.start_pos && one.char_shape_id == other.char_shape_id)
++}
++
++fn same_stream(before: &Paragraph, after: &Paragraph) -> bool {
++    before.text == after.text
++        && before.char_offsets == after.char_offsets
++        && before.controls.len() == after.controls.len()
++        && before.controls.iter().zip(&after.controls).all(|(one, other)| discriminant(one) == discriminant(other))
++}
++
++/// The text of every paragraph, to line tables up whose cells came or went.
++fn list_text(list: &[Paragraph]) -> Vec<&str> {
++    list.iter().map(|paragraph| paragraph.text.as_str()).collect()
++}
++
++/// Takes the paragraph's own shape, style and header tail from `source`.
++fn copy_shape(target: &mut Paragraph, source: &Paragraph) {
++    target.para_shape_id = source.para_shape_id;
++    target.style_id = source.style_id;
++    target.numbering_restart = source.numbering_restart;
++    target.raw_header_extra.clone_from(&source.raw_header_extra);
++}
++
++/// The offset `Paragraph::split_at` takes for the place before token `index`.
++fn split_offset(paragraph: &Paragraph, tokens: &[Token], index: usize) -> usize {
++    tokens[..index].iter().filter(|token| match token.what {
++        What::Char(_) => true,
++        What::Control(_) => Paragraph::is_split_movable_control(&paragraph.controls[token.index]),
++        What::End => false,
++    }).count()
++}
++
++/// Takes control `index` out together with its eight-unit place (and its field's end mark).
++fn remove_control(paragraph: &mut Paragraph, index: usize) {
++    let Some(at) = paragraph.control_utf16_positions().get(index).copied() else { return };
++    let field = paragraph.field_ranges.iter().position(|range| range.control_idx == index)
++        .map(|found| paragraph.field_ranges.remove(found));
++    let field_end = field.as_ref().and_then(|range| paragraph.char_offsets.get(range.end_char_idx).copied());
++    let shift = |position: u32| {
++        if position <= at {
++            return position;
++        }
++        let gone = if field_end.is_some_and(|end| position >= end) { 16 } else { 8 };
++        position.saturating_sub(gone).max(at)
++    };
++    for offset in &mut paragraph.char_offsets {
++        *offset = shift(*offset);
++    }
++    for shape in &mut paragraph.char_shapes {
++        shape.start_pos = shift(shape.start_pos);
++    }
++    paragraph.char_shapes.reverse();
++    paragraph.char_shapes.dedup_by_key(|shape| shape.start_pos);
++    paragraph.char_shapes.reverse();
++    for segment in &mut paragraph.line_segs {
++        segment.text_start = shift(segment.text_start);
++    }
++    for tag in &mut paragraph.range_tags {
++        tag.start = shift(tag.start);
++        tag.end = shift(tag.end);
++    }
++    for mark in &mut paragraph.markpen_marks {
++        mark.utf16_pos = mark.utf16_pos.map(shift);
++    }
++    for range in &mut paragraph.field_ranges {
++        if range.control_idx > index {
++            range.control_idx -= 1;
++        }
++    }
++    paragraph.controls.remove(index);
++    if index < paragraph.ctrl_data_records.len() {
++        paragraph.ctrl_data_records.remove(index);
++    }
++    let gone = if field.is_some() { 16 } else { 8 };
++    paragraph.char_count = paragraph.char_count.saturating_sub(gone).max(1);
++    paragraph.control_mask = Paragraph::compute_control_mask_for(&paragraph.text, &paragraph.controls, &paragraph.field_ranges);
++}
++
++/// Leaves only the kept tokens (`keep` is without the end mark). False when it did not come out so.
++fn strip(paragraph: &mut Paragraph, keep: &[bool]) -> bool {
++    let all = tokens(paragraph);
++    let wanted: Vec<What> = all.iter().enumerate()
++        .filter(|(index, _)| keep.get(*index).copied().unwrap_or(true))
++        .map(|(_, token)| token.what).collect();
++    if wanted.len() == all.len() {
++        return true;
++    }
++    let mut index = all.len() - 1;
++    while index > 0 {
++        index -= 1;
++        if keep.get(index).copied().unwrap_or(true) {
++            continue;
++        }
++        match all[index].what {
++            What::Control(_) => remove_control(paragraph, all[index].index),
++            What::Char(_) => {
++                let last = all[index].index;
++                while index > 0 && !keep[index - 1] && matches!(all[index - 1].what, What::Char(_)) {
++                    index -= 1;
++                }
++                let first = all[index].index;
++                paragraph.delete_text_at(first, last + 1 - first);
++            }
++            What::End => {}
++        }
++    }
++    if paragraph.text.is_empty() && paragraph.controls.is_empty() {
++        paragraph.has_para_text = !paragraph.title_marks.is_empty();
++        paragraph.char_shapes.truncate(1);
++        if let Some(shape) = paragraph.char_shapes.first_mut() {
++            shape.start_pos = 0;
++        }
++    }
++    paragraph.stored_text_partition_dirty = true;
++    tokens(paragraph).iter().map(|token| token.what).eq(wanted)
++}
++
++struct Work {
++    records: Vec<TrackRecord>,
++    authors: Vec<TrackAuthor>,
++    author: u16,
++    session: TrackSession,
++    /// Shape changes this edit made: (kind, new, old, number).
++    shapes: Vec<(u8, u32, u32, u32)>,
++    touched: Vec<TrackPlace>,
++    /// Text was put back, so the shown document needs laying out again.
++    rebuilt: bool,
++    failed: bool,
++}
++
++/// Where a token of the result comes from.
++#[derive(Clone, Copy, PartialEq)]
++enum Origin {
++    New,
++    /// Both documents have it.
++    Mapped(usize),
++    /// Only the document before has it.
++    Kept(usize),
++}
++
++struct Flat {
++    /// Paragraph and token.
++    tokens: Vec<(usize, Token)>,
++    marks: Vec<Mark>,
++}
++
++fn flatten(list: &[Paragraph], with_marks: bool) -> Flat {
++    let mut flat = Flat { tokens: Vec::new(), marks: Vec::new() };
++    for (index, paragraph) in list.iter().enumerate() {
++        let own = tokens(paragraph);
++        if with_marks {
++            flat.marks.extend(marks(paragraph, &own));
++        }
++        flat.tokens.extend(own.into_iter().map(|token| (index, token)));
++    }
++    flat
++}
++
++type Part = (std::ops::Range<usize>, std::ops::Range<usize>);
++
++/// The stretches of `before` and `after` that differ. One stretch from the first to the last
++/// difference; when both sides of it are long, the parts they share inside are kept apart.
++fn differences(before: &[What], after: &[What], deleted_already: impl Fn(usize) -> bool) -> Vec<Part> {
++    let shared = before.len().min(after.len());
++    let mut head = 0;
++    while head < shared && before[head] == after[head] {
++        head += 1;
++    }
++    let mut tail = 0;
++    while tail < shared - head && before[before.len() - 1 - tail] == after[after.len() - 1 - tail] {
++        tail += 1;
++    }
++    let (mut old, mut new) = (head..before.len() - tail, head..after.len() - tail);
++    if old.is_empty() && new.is_empty() {
++        return Vec::new();
++    }
++    if new.is_empty() {
++        // Deleting one of several equal characters: take the place not yet marked as deleted.
++        let length = old.len();
++        let cost = |start: usize| (start..start + length).filter(|&index| deleted_already(index)).count();
++        let (mut best, mut start, mut least) = (old.start, old.start, cost(old.start));
++        while least > 0 && start > 0 && old.start - start < 2000 && before[start - 1] == before[start - 1 + length] {
++            start -= 1;
++            let here = cost(start);
++            if here < least {
++                (best, least) = (start, here);
++            }
++        }
++        old = best..best + length;
++        new = best..best;
++    }
++    if old.len() > 8 && new.len() > 8 && old.len() * new.len() <= 4_000_000 {
++        return inner_differences(before, after, old, new);
++    }
++    vec![(old, new)]
++}
++
++fn inner_differences(before: &[What], after: &[What], old: std::ops::Range<usize>, new: std::ops::Range<usize>) -> Vec<Part> {
++    let (rows, columns) = (old.len(), new.len());
++    let width = columns + 1;
++    let mut lengths = vec![0_u16; (rows + 1) * width];
++    for row in (0..rows).rev() {
++        for column in (0..columns).rev() {
++            lengths[row * width + column] = if before[old.start + row] == after[new.start + column] {
++                lengths[(row + 1) * width + column + 1].saturating_add(1)
++            } else {
++                lengths[(row + 1) * width + column].max(lengths[row * width + column + 1])
++            };
++        }
++    }
++    // Shared runs of four or more tokens, or holding a paragraph end, divide the stretch.
++    let (mut row, mut column) = (0, 0);
++    let mut runs: Vec<(usize, usize, usize)> = Vec::new();
++    while row < rows && column < columns {
++        if before[old.start + row] == after[new.start + column] {
++            match runs.last_mut() {
++                Some((r, c, length)) if *r + *length == row && *c + *length == column => *length += 1,
++                _ => runs.push((row, column, 1)),
++            }
++            row += 1;
++            column += 1;
++        } else if lengths[(row + 1) * width + column] >= lengths[row * width + column + 1] {
++            row += 1;
++        } else {
++            column += 1;
++        }
++    }
++    runs.retain(|&(row, _, length)| {
++        length >= 4 || before[old.start + row..old.start + row + length].iter().any(|what| *what == What::End)
++    });
++    let mut out = Vec::new();
++    let (mut row, mut column) = (0, 0);
++    for (r, c, length) in runs.into_iter().chain([(rows, columns, 0)]) {
++        if r > row || c > column {
++            out.push((old.start + row..old.start + r, new.start + column..new.start + c));
++        }
++        (row, column) = (r + length, c + length);
++    }
++    out
++}
++
++impl Work {
++    fn new(document: &Document, session: TrackSession) -> Self {
++        let authors = document.doc_info.track_authors();
++        let author = authors.iter().position(|author| author.name == session.author).map_or(0, |index| index as u16 + 1);
++        Self {
++            records: document.doc_info.track_records(),
++            authors,
++            author,
++            session,
++            shapes: Vec::new(),
++            touched: Vec::new(),
++            rebuilt: false,
++            failed: false,
++        }
++    }
++
++    fn own(&self, id: u32) -> bool {
++        self.author != 0 && self.record(id).is_some_and(|record| record.author == self.author)
++    }
++
++    fn record(&self, id: u32) -> Option<&TrackRecord> {
++        self.records.get((id as usize).checked_sub(1)?)
++    }
++
++    fn add(&mut self, kind: u8, shape: u32, old_shape: u32) -> u32 {
++        if self.author == 0 {
++            self.authors.push(TrackAuthor { name: self.session.author.clone(), marked: true });
++            self.author = self.authors.len() as u16;
++        }
++        self.records.push(TrackRecord {
++            kind,
++            time: self.session.now,
++            author: self.author,
++            hidden: kind == DELETE,
++            shape,
++            old_shape,
++        });
++        self.records.len() as u32
++    }
++
++    /// The number for an insertion or deletion beside `neighbours`: one of this author's goes on.
++    fn change(&mut self, kind: u8, neighbours: [u32; 2]) -> u32 {
++        let view = self.session.view;
++        let usable = neighbours.into_iter().find(|&id| {
++            id != 0 && self.own(id) && !(kind == INSERT && view.hide_inserted && id < view.fresh)
++        });
++        usable.unwrap_or_else(|| self.add(kind, 0, 0))
++    }
++
++    fn shape_change(&mut self, kind: u8, new: u32, old: u32) -> u32 {
++        if let Some(&(_, _, _, id)) = self.shapes.iter().find(|(k, n, o, _)| (*k, *n, *o) == (kind, new, old)) {
++            return id;
++        }
++        let id = self.add(kind, new, old);
++        self.shapes.push((kind, new, old, id));
++        id
++    }
++
++    fn touch(&mut self, prefix: &[usize], paragraph: usize) {
++        let mut place = prefix.to_vec();
++        place.push(paragraph);
++        if self.touched.last() != Some(&place) {
++            self.touched.push(place);
++        }
++    }
++
++    fn plain(&self, paragraph: &Paragraph) -> bool {
++        paragraph.track.is_empty() || !self.session.view.hides()
++    }
++
++    fn merge_list(&mut self, before: &[Paragraph], after: &mut Vec<Paragraph>, prefix: &[usize]) {
++        let shared = before.len().min(after.len());
++        let mut head = 0;
++        while head < shared && self.plain(&before[head]) && same_stream(&before[head], &after[head]) {
++            head += 1;
++        }
++        let mut tail = 0;
++        while tail < shared - head
++            && self.plain(&before[before.len() - 1 - tail])
++            && same_stream(&before[before.len() - 1 - tail], &after[after.len() - 1 - tail])
++        {
++            tail += 1;
++        }
++        for index in 0..head {
++            self.merge_same(&before[index], &mut after[index], prefix, index);
++        }
++        let old = &before[head..before.len() - tail];
++        let to = after.len() - tail;
++        if !old.is_empty() || head < to {
++            let new: Vec<Paragraph> = after.drain(head..to).collect();
++            let merged = if old.len() == new.len() && old.iter().all(|paragraph| self.plain(paragraph)) {
++                let mut merged = Vec::with_capacity(new.len());
++                for (one, other) in old.iter().zip(new) {
++                    let at = head + merged.len();
++                    let part = self.merge_region(std::slice::from_ref(one), vec![other], prefix, at, tail == 0);
++                    merged.extend(part);
++                }
++                merged
++            } else {
++                self.merge_region(old, new, prefix, head, tail == 0)
++            };
++            after.splice(head..head, merged);
++        }
++        let from = after.len() - tail;
++        for index in 0..tail {
++            self.merge_same(&before[before.len() - tail + index], &mut after[from + index], prefix, from + index);
++        }
++    }
++
++    /// A paragraph whose text did not change: its marks, shapes and the lists inside it.
++    fn merge_same(&mut self, before: &Paragraph, after: &mut Paragraph, prefix: &[usize], index: usize) {
++        if !same_shapes(before, after) {
++            let taken = std::mem::take(after);
++            if let Some(merged) = self.merge_region(std::slice::from_ref(before), vec![taken], prefix, index, false).pop() {
++                *after = merged;
++            }
++            return;
++        }
++        if after.track != before.track {
++            after.track.clone_from(&before.track);
++        }
++        for (position, (one, other)) in before.controls.iter().zip(&mut after.controls).enumerate() {
++            self.merge_control(one, other, prefix, index, position);
++        }
++    }
++
++    fn merge_control(&mut self, before: &Control, after: &mut Control, prefix: &[usize], paragraph: usize, control: usize) {
++        let old = control_lists(before);
++        if old.is_empty() {
++            return;
++        }
++        let mut new = control_lists_mut(after);
++        let mut place = prefix.to_vec();
++        place.extend([paragraph, control, 0]);
++        let level = place.len() - 1;
++        if old.len() == new.len() {
++            for (index, (one, other)) in old.into_iter().zip(new).enumerate() {
++                place[level] = index;
++                self.merge_list(one, other, &place);
++            }
++            return;
++        }
++        // Cells came or went: those with the same text at the start and the end keep their marks.
++        let shared = old.len().min(new.len());
++        let head = (0..shared).take_while(|&index| list_text(old[index]) == list_text(new[index])).count();
++        let tail = (0..shared - head)
++            .take_while(|&index| list_text(old[old.len() - 1 - index]) == list_text(new[new.len() - 1 - index]))
++            .count();
++        let pairs: Vec<(usize, usize)> = (0..head).map(|index| (index, index))
++            .chain((0..tail).map(|index| (old.len() - 1 - index, new.len() - 1 - index)))
++            .collect();
++        for (from, to) in pairs {
++            place[level] = to;
++            self.merge_list(old[from], new[to], &place);
++        }
++    }
++
++    /// Merges a run of paragraphs. `first` is where the run starts in its list, `last` whether it
++    /// reaches the list's end (whose paragraph end no view can hide).
++    fn merge_region(
++        &mut self, before: &[Paragraph], mut after: Vec<Paragraph>, prefix: &[usize], first: usize, last: bool,
++    ) -> Vec<Paragraph> {
++        let old = flatten(before, true);
++        let new = flatten(&after, false);
++        let view = self.session.view;
++        let recording = self.session.recording;
++        let count = old.tokens.len();
++        let hidden: Vec<bool> = (0..count)
++            .map(|index| view.hidden(&old.marks[index]) && !(last && index + 1 == count))
++            .collect();
++        let visible: Vec<usize> = (0..count).filter(|&index| !hidden[index]).collect();
++        let old_what: Vec<What> = visible.iter().map(|&index| old.tokens[index].1.what).collect();
++        let new_what: Vec<What> = new.tokens.iter().map(|(_, token)| token.what).collect();
++        let parts = differences(&old_what, &new_what, |index| old.marks[visible[index]].del != 0);
++
++        let mut out: Vec<(Mark, Origin)> = Vec::with_capacity(new.tokens.len());
++        // Tokens of `before` to put in front of a token of `after`.
++        let mut inserts: Vec<(usize, Vec<usize>)> = Vec::new();
++        let mut overrides: Vec<(usize, usize, u32)> = Vec::new();
++        let (mut at_old, mut at_new, mut flat) = (0, 0, 0);
++        let finish = (visible.len()..visible.len(), new.tokens.len()..new.tokens.len());
++        for (old_part, new_part) in parts.into_iter().chain([finish]) {
++            while at_new < new_part.start {
++                let from = visible[at_old];
++                let kept: Vec<usize> = (flat..from).collect();
++                if !kept.is_empty() {
++                    out.extend(kept.iter().map(|&index| (old.marks[index], Origin::Kept(index))));
++                    inserts.push((at_new, kept));
++                }
++                let mut mark = old.marks[from];
++                let (old_paragraph, old_token) = old.tokens[from];
++                let (new_paragraph, new_token) = new.tokens[at_new];
++                if matches!(new_token.what, What::Char(_)) {
++                    let was = before[old_paragraph].char_shape_id_at(old_token.index).unwrap_or(0);
++                    let now = after[new_paragraph].char_shape_id_at(new_token.index).unwrap_or(0);
++                    let base = self.record(mark.shape).map(|record| record.old_shape);
++                    let seen = if view.old_shapes { base.unwrap_or(was) } else { was };
++                    if now == seen {
++                        if seen != was {
++                            overrides.push((new_paragraph, new_token.index, was));
++                        }
++                    } else if recording {
++                        let base = base.unwrap_or(was);
++                        let own_text = mark.ins != 0 && self.own(mark.ins);
++                        mark.shape = if now == base || !self.session.shapes || own_text {
++                            0
++                        } else {
++                            self.shape_change(CHAR_SHAPE, now, base)
++                        };
++                    }
++                }
++                out.push((mark, Origin::Mapped(from)));
++                flat = from + 1;
++                at_old += 1;
++                at_new += 1;
++            }
++            if !new_part.is_empty() {
++                let next = visible.get(old_part.end).map_or(0, |&index| old.marks[index].ins);
++                let previous = out.last().map_or(0, |(mark, _)| mark.ins);
++                let ins = if recording { self.change(INSERT, [previous, next]) } else { 0 };
++                out.extend(new_part.clone().map(|_| (Mark { ins, ..Mark::default() }, Origin::New)));
++                at_new = new_part.end;
++            }
++            let end = visible.get(old_part.end).copied().unwrap_or(count);
++            let next = old.marks.get(end).map_or(0, |mark| mark.del);
++            let mut kept = Vec::new();
++            for index in flat..end {
++                let mut mark = old.marks[index];
++                if !hidden[index] {
++                    let (source, token) = old.tokens[index];
++                    let structure = matches!(token.what, What::Control(_))
++                        && matches!(before[source].controls[token.index], Control::SectionDef(_) | Control::ColumnDef(_));
++                    if !recording || structure || (mark.ins != 0 && mark.del == 0 && self.own(mark.ins)) {
++                        continue;
++                    }
++                    if mark.del == 0 {
++                        let previous = out.last().map_or(0, |(mark, _)| mark.del);
++                        mark.del = self.change(DELETE, [previous, next]);
++                    }
++                }
++                kept.push(index);
++                out.push((mark, Origin::Kept(index)));
++            }
++            if !kept.is_empty() {
++                inserts.push((at_new, kept));
++            }
++            flat = end;
++            at_old = old_part.end;
++        }
++
++        for (paragraph, index, shape) in overrides {
++            after[paragraph].apply_char_shape_range(index, index + 1, shape);
++        }
++        let untouched = if inserts.is_empty() || view.hides() { Vec::new() } else { after.clone() };
++        // The paragraph of `before` whose end each paragraph of `after` has.
++        let mut ends: Vec<Option<usize>> = Vec::with_capacity(after.len());
++        let shown = out.iter().filter(|(_, origin)| !matches!(origin, Origin::Kept(_)));
++        for ((_, token), (_, origin)) in new.tokens.iter().zip(shown) {
++            if token.what == What::End {
++                ends.push(match origin {
++                    Origin::Mapped(index) => Some(old.tokens[*index].0),
++                    _ => None,
++                });
++            }
++        }
++        let mut whole = true;
++        for (at, kept) in inserts.into_iter().rev() {
++            whole = whole && put_back(&mut after, &new, at, before, &old, &kept, &ends);
++        }
++        if whole {
++            let result = flatten(&after, false);
++            whole = result.tokens.len() == out.len()
++                && result.tokens.iter().zip(&out).all(|((_, token), (_, origin))| match origin {
++                    Origin::New => true,
++                    Origin::Mapped(index) | Origin::Kept(index) => old.tokens[*index].1.what == token.what,
++                });
++        }
++        if !whole {
++            if view.hides() {
++                self.failed = true;
++                return after;
++            }
++            // What went away could not be put back: the edit stays, without that deletion.
++            if !untouched.is_empty() {
++                after = untouched;
++            }
++            out.retain(|(_, origin)| !matches!(origin, Origin::Kept(_)));
++        }
++
++        let mut at = 0;
++        for (index, paragraph) in after.iter_mut().enumerate() {
++            let own = tokens(paragraph);
++            let part = &out[at.min(out.len())..(at + own.len()).min(out.len())];
++            at += own.len();
++            let mut shape = 0;
++            match part.last().map(|(_, origin)| *origin) {
++                Some(Origin::Mapped(end)) => {
++                    let source = &before[old.tokens[end].0];
++                    shape = para_shape_mark(source);
++                    let base = self.record(shape).map(|record| record.old_shape);
++                    let (was, now) = (u32::from(source.para_shape_id), u32::from(paragraph.para_shape_id));
++                    let seen = if view.old_shapes { base.unwrap_or(was) } else { was };
++                    if now == seen {
++                        paragraph.para_shape_id = source.para_shape_id;
++                    } else if recording {
++                        let base = base.unwrap_or(was);
++                        shape = if now == base || !self.session.shapes { 0 } else { self.shape_change(PARA_SHAPE, now, base) };
++                    }
++                }
++                Some(Origin::Kept(end)) => shape = para_shape_mark(&before[old.tokens[end].0]),
++                _ => {}
++            }
++            let marks: Vec<Mark> = part.iter().map(|(mark, _)| *mark).collect();
++            write_marks(paragraph, &marks, shape);
++            if part.iter().any(|(_, origin)| matches!(origin, Origin::Kept(_))) {
++                paragraph.stored_text_partition_dirty = true;
++                self.rebuilt = true;
++                self.touch(prefix, first + index);
++            }
++            for (token, (_, origin)) in own.iter().zip(part) {
++                if let (What::Control(_), Origin::Mapped(from)) = (token.what, origin) {
++                    let (source, old_token) = old.tokens[*from];
++                    self.merge_control(
++                        &before[source].controls[old_token.index],
++                        &mut paragraph.controls[token.index],
++                        prefix, first + index, token.index,
++                    );
++                }
++            }
++        }
++        after
++    }
++}
++
++/// Puts the tokens `kept` of `before` in front of token `at` of `after` (as `new` lists it).
++fn put_back(
++    after: &mut Vec<Paragraph>, new: &Flat, at: usize, before: &[Paragraph], old: &Flat, kept: &[usize],
++    ends: &[Option<usize>],
++) -> bool {
++    // One piece per paragraph of `before`: which tokens, and whether its end is among them.
++    let mut pieces: Vec<(usize, Vec<usize>, bool)> = Vec::new();
++    for &index in kept {
++        let (paragraph, token) = old.tokens[index];
++        let end = token.what == What::End;
++        match pieces.last_mut() {
++            Some((source, own, ended)) if *source == paragraph && !*ended => {
++                if end {
++                    *ended = true;
++                } else {
++                    own.push(index);
++                }
++            }
++            _ => pieces.push((paragraph, if end { Vec::new() } else { vec![index] }, end)),
++        }
++    }
++    let cut = |paragraph: usize, own: &[usize]| -> Option<Paragraph> {
++        let start = old.tokens.partition_point(|(source, _)| *source < paragraph);
++        let mut piece = before[paragraph].clone();
++        let mut keep = vec![false; tokens(&piece).len() - 1];
++        for index in own {
++            *keep.get_mut(index - start)? = true;
++        }
++        strip(&mut piece, &keep).then_some(piece)
++    };
++    let Some(&(target, _)) = new.tokens.get(at) else {
++        // Behind the last paragraph.
++        for (paragraph, own, _) in pieces {
++            let Some(piece) = cut(paragraph, &own) else { return false };
++            after.push(piece);
++        }
++        return true;
++    };
++    let offset = at - new.tokens.partition_point(|(paragraph, _)| *paragraph < target);
++
++    if let [(source, own, false)] = pieces.as_slice() {
++        let chars: Vec<char> = own.iter().filter_map(|&index| match old.tokens[index].1.what {
++            What::Char(ch) => Some(ch),
++            _ => None,
++        }).collect();
++        if chars.len() == own.len() {
++            let mut host = after[target].clone();
++            let place = tokens(&host);
++            let index = place[..offset].iter().filter(|token| matches!(token.what, What::Char(_))).count();
++            let mut wanted: Vec<What> = place.iter().map(|token| token.what).collect();
++            wanted.splice(offset..offset, chars.iter().map(|ch| What::Char(*ch)));
++            let start = host.insert_text_at(index, &chars.iter().collect::<String>());
++            if tokens(&host).iter().map(|token| token.what).eq(wanted) {
++                for (position, &index) in own.iter().enumerate() {
++                    if let Some(shape) = before[*source].char_shape_id_at(old.tokens[index].1.index) {
++                        host.apply_char_shape_range(start + position, start + position + 1, shape);
++                    }
++                }
++                after[target] = host;
++                return true;
++            }
++        }
++    }
++
++    let mut host = after[target].clone();
++    let shape = ends.get(target).copied().flatten().map_or_else(|| host.clone(), |source| before[source].clone());
++    let place = tokens(&host);
++    let split = split_offset(&host, &place, offset);
++    let tail = host.split_at(split);
++    if tokens(&host).len() != offset + 1 {
++        return false;
++    }
++    let joined = pieces.iter().any(|(_, _, ended)| *ended);
++    let mut done = Vec::new();
++    for (index, (source, own, ended)) in pieces.iter().enumerate() {
++        let Some(piece) = cut(*source, own) else { return false };
++        if index == 0 {
++            host.merge_from(&piece);
++        } else {
++            host = piece;
++        }
++        if *ended {
++            copy_shape(&mut host, &before[*source]);
++            done.push(std::mem::take(&mut host));
++        }
++    }
++    if pieces.last().is_some_and(|(_, _, ended)| *ended) {
++        host = tail;
++    } else {
++        host.merge_from(&tail);
++    }
++    if joined {
++        copy_shape(&mut host, &shape);
++    }
++    host.stored_text_partition_dirty = true;
++    done.push(host);
++    after.splice(target..target + 1, done);
++    true
++}
++
++/// Takes out the tokens not kept (`keep` has each paragraph's end mark last), joining paragraphs
++/// whose end goes. `all` lets a paragraph at the end of the list go whole.
++fn remove_tokens(list: &mut Vec<Paragraph>, keep: &[Vec<bool>], marks: &mut Vec<Vec<Mark>>, all: bool) -> bool {
++    let mut whole = true;
++    for index in (0..list.len()).rev() {
++        let own = &keep[index];
++        if own.iter().all(|keep| *keep) {
++            continue;
++        }
++        let length = own.len() - 1;
++        whole &= strip(&mut list[index], &own[..length]);
++        let mut left: Vec<Mark> = marks[index].iter().zip(own).take(length)
++            .filter(|(_, keep)| **keep).map(|(mark, _)| *mark).collect();
++        let empty = left.is_empty() && list[index].controls.is_empty();
++        if own[length] {
++            left.push(marks[index][length]);
++            marks[index] = left;
++        } else if index + 1 < list.len() {
++            if empty {
++                list.remove(index);
++                marks.remove(index);
++            } else {
++                let next = list.remove(index + 1);
++                list[index].merge_from(&next);
++                copy_shape(&mut list[index], &next);
++                list[index].stored_text_partition_dirty = true;
++                left.extend(marks.remove(index + 1));
++                marks[index] = left;
++            }
++        } else if all && empty && index > 0 {
++            list.remove(index);
++            marks.remove(index);
++        } else {
++            left.push(if all { Mark::default() } else { marks[index][length] });
++            marks[index] = left;
++        }
++    }
++    whole
++}
++
++/// The paragraph-shape marks of the paragraphs that keep their end.
++fn kept_shapes(keep: &[Vec<bool>], shapes: &[u32]) -> Vec<u32> {
++    keep.iter().zip(shapes).filter(|(keep, _)| keep.last() == Some(&true)).map(|(_, shape)| *shape).collect()
++}
++
++/// What to do with the changes of a document.
++struct Resolve<'a> {
++    records: &'a [TrackRecord],
++    /// Apply (`true`) or refuse each change the choice takes.
++    apply: bool,
++    choice: &'a TrackChoice,
++    touched: Vec<TrackPlace>,
++    changed: bool,
++    failed: bool,
++}
++
++impl Resolve<'_> {
++    fn old_shape(&self, id: u32) -> Option<u32> {
++        self.records.get((id as usize).checked_sub(1)?).map(|record| record.old_shape)
++    }
++
++    fn list(&mut self, list: &mut Vec<Paragraph>, prefix: &[usize]) {
++        if list.iter().any(|paragraph| !paragraph.track.is_empty()) {
++            self.own_list(list, prefix);
++        }
++        for (index, paragraph) in list.iter_mut().enumerate() {
++            for (position, control) in paragraph.controls.iter_mut().enumerate() {
++                for (number, inner) in control_lists_mut(control).into_iter().enumerate() {
++                    let mut place = prefix.to_vec();
++                    place.extend([index, position, number]);
++                    self.list(inner, &place);
++                }
++            }
++        }
++    }
++
++    fn own_list(&mut self, list: &mut Vec<Paragraph>, prefix: &[usize]) {
++        let mut keep = Vec::with_capacity(list.len());
++        let mut kept_marks = Vec::with_capacity(list.len());
++        let mut shapes = Vec::with_capacity(list.len());
++        let mut changed = false;
++        for paragraph in list.iter_mut() {
++            let own = tokens(paragraph);
++            let mut own_marks = marks(paragraph, &own);
++            let mut shape = para_shape_mark(paragraph);
++            let mut own_keep = vec![true; own.len()];
++            let mut restore = Vec::new();
++            for ((token, mark), keep) in own.iter().zip(&mut own_marks).zip(&mut own_keep) {
++                if mark.ins != 0 && self.choice.takes(INSERT, mark.ins) {
++                    if self.apply {
++                        mark.ins = 0;
++                    } else {
++                        *keep = false;
++                    }
++                    changed = true;
++                }
++                if mark.del != 0 && self.choice.takes(DELETE, mark.del) {
++                    if self.apply {
++                        *keep = false;
++                    } else {
++                        mark.del = 0;
++                    }
++                    changed = true;
++                }
++                if mark.shape != 0 && self.choice.takes(CHAR_SHAPE, mark.shape) {
++                    if let (false, What::Char(_), Some(old)) = (self.apply, token.what, self.old_shape(mark.shape)) {
++                        restore.push((token.index, old));
++                    }
++                    mark.shape = 0;
++                    changed = true;
++                }
++            }
++            for (at, old) in restore {
++                paragraph.apply_char_shape_range(at, at + 1, old);
++                paragraph.stored_text_partition_dirty = true;
++            }
++            if shape != 0 && self.choice.takes(PARA_SHAPE, shape) {
++                if let (false, Some(old)) = (self.apply, self.old_shape(shape)) {
++                    paragraph.para_shape_id = old as u16;
++                    paragraph.stored_text_partition_dirty = true;
++                }
++                shape = 0;
++                changed = true;
++            }
++            keep.push(own_keep);
++            kept_marks.push(own_marks);
++            shapes.push(shape);
++        }
++        if !changed {
++            return;
++        }
++        self.changed = true;
++        let mut ends = kept_shapes(&keep, &shapes);
++        if !remove_tokens(list, &keep, &mut kept_marks, true) {
++            self.failed = true;
++            return;
++        }
++        ends.resize(list.len(), 0);
++        for (index, paragraph) in list.iter_mut().enumerate() {
++            let before = std::mem::take(&mut paragraph.track);
++            write_marks(paragraph, &kept_marks[index], ends[index]);
++            if paragraph.stored_text_partition_dirty || before != paragraph.track {
++                let mut place = prefix.to_vec();
++                place.push(index);
++                self.touched.push(place);
++            }
++        }
++    }
++}
++
++fn collect_ids(list: &[Paragraph], ids: &mut HashSet<u32>) {
++    for paragraph in list {
++        ids.extend(paragraph.track.iter().map(|span| span.id));
++        paragraph.controls.iter().flat_map(control_lists).for_each(|inner| collect_ids(inner, ids));
++    }
++}
++
++fn renumber(list: &mut [Paragraph], numbers: &[u32]) {
++    for paragraph in list {
++        for span in &mut paragraph.track {
++            span.id = numbers.get(span.id as usize).copied().unwrap_or(0);
++        }
++        for control in &mut paragraph.controls {
++            control_lists_mut(control).into_iter().for_each(|inner| renumber(inner, numbers));
++        }
++    }
++}
++
++/// Drops the records nothing refers to any more and numbers the others again.
++fn compact(document: &mut Document) {
++    let records = document.doc_info.track_records();
++    let mut used = HashSet::new();
++    document.sections.iter().for_each(|section| collect_ids(&section.paragraphs, &mut used));
++    let mut numbers = vec![0_u32; records.len() + 1];
++    let mut left = Vec::new();
++    for (index, record) in records.into_iter().enumerate() {
++        if used.contains(&(index as u32 + 1)) {
++            left.push(record);
++            numbers[index + 1] = left.len() as u32;
++        }
++    }
++    document.sections.iter_mut().for_each(|section| renumber(&mut section.paragraphs, &numbers));
++    let authors = if left.is_empty() { Vec::new() } else { document.doc_info.track_authors() };
++    document.header.set_property(HEADER_TRACKS, !left.is_empty());
++    document.doc_info.set_track_records(&left, &authors);
++}
++
++fn hide_list(
++    list: &mut Vec<Paragraph>, view: &TrackView, records: &[TrackRecord], prefix: &[usize], touched: &mut Vec<TrackPlace>,
++) -> bool {
++    let old_shape = |id: u32| records.get((id as usize).wrapping_sub(1)).map(|record| record.old_shape);
++    let mut whole = true;
++    if list.iter().any(|paragraph| !paragraph.track.is_empty()) {
++        let count = list.len();
++        let mut keep = Vec::with_capacity(count);
++        let mut kept_marks = Vec::with_capacity(count);
++        let mut shapes = Vec::with_capacity(count);
++        for (index, paragraph) in list.iter_mut().enumerate() {
++            let own = tokens(paragraph);
++            let own_marks = marks(paragraph, &own);
++            let mut own_keep: Vec<bool> = own_marks.iter().map(|mark| !view.hidden(mark)).collect();
++            if index + 1 == count {
++                own_keep[own.len() - 1] = true;
++            }
++            let shape = para_shape_mark(paragraph);
++            if view.old_shapes {
++                for (token, mark) in own.iter().zip(&own_marks) {
++                    if let (What::Char(_), Some(old)) = (token.what, old_shape(mark.shape)) {
++                        paragraph.apply_char_shape_range(token.index, token.index + 1, old);
++                        paragraph.stored_text_partition_dirty = true;
++                    }
++                }
++                if let Some(old) = old_shape(shape) {
++                    paragraph.para_shape_id = old as u16;
++                    paragraph.stored_text_partition_dirty = true;
++                }
++            }
++            keep.push(own_keep);
++            kept_marks.push(own_marks);
++            shapes.push(shape);
++        }
++        let ends = kept_shapes(&keep, &shapes);
++        whole &= remove_tokens(list, &keep, &mut kept_marks, false);
++        for (index, paragraph) in list.iter_mut().enumerate() {
++            let dirty = paragraph.stored_text_partition_dirty;
++            write_marks(paragraph, &kept_marks[index], ends.get(index).copied().unwrap_or(0));
++            if dirty {
++                let mut place = prefix.to_vec();
++                place.push(index);
++                touched.push(place);
++            }
++        }
++    }
++    for (index, paragraph) in list.iter_mut().enumerate() {
++        for (position, control) in paragraph.controls.iter_mut().enumerate() {
++            for (number, inner) in control_lists_mut(control).into_iter().enumerate() {
++                let mut place = prefix.to_vec();
++                place.extend([index, position, number]);
++                whole &= hide_list(inner, view, records, &place, touched);
++            }
++        }
++    }
++    whole
++}
++
++/// `full` as `view` shows it, with the places that need laying out; `None` when that is not possible.
++fn shown(full: &Document, view: &TrackView) -> Option<(Document, Vec<TrackPlace>)> {
++    let mut document = full.clone();
++    let records = full.doc_info.track_records();
++    let mut touched = Vec::new();
++    let mut whole = true;
++    for (index, section) in document.sections.iter_mut().enumerate() {
++        let before = touched.len();
++        whole &= hide_list(&mut section.paragraphs, view, &records, &[index], &mut touched);
++        if touched.len() != before {
++            section.raw_stream = None;
++        }
++    }
++    whole.then_some((document, touched))
++}
++
++/// Copies the marks of `source` to `target`, whose text and controls are the same.
++fn copy_marks(source: &[Paragraph], target: &mut [Paragraph]) {
++    for (from, to) in source.iter().zip(target) {
++        if to.track != from.track {
++            to.track.clone_from(&from.track);
++        }
++        for (one, other) in from.controls.iter().zip(&mut to.controls) {
++            for (inner, shown) in control_lists(one).into_iter().zip(control_lists_mut(other)) {
++                copy_marks(inner, shown);
++            }
++        }
++    }
++}
++
++fn same_list(one: &[Paragraph], other: &[Paragraph]) -> bool {
++    one.len() == other.len()
++        && one.iter().zip(other).all(|(one, other)| {
++            same_stream(one, other)
++                && one.para_shape_id == other.para_shape_id
++                && one.controls.iter().zip(&other.controls).all(|(a, b)| {
++                    let (a, b) = (control_lists(a), control_lists(b));
++                    a.len() == b.len() && a.into_iter().zip(b).all(|(a, b)| same_list(a, b))
++                })
++        })
++}
++
++struct Listing<'a> {
++    view: &'a TrackView,
++    items: Vec<TrackItem>,
++}
++
++impl Listing<'_> {
++    fn list(&mut self, list: &[Paragraph], prefix: &[usize]) {
++        let (mut paragraph_at, mut char_at, mut control_at) = (0, 0, 0);
++        for (index, paragraph) in list.iter().enumerate() {
++            let own = tokens(paragraph);
++            let own_marks = marks(paragraph, &own);
++            let tracked = !paragraph.track.is_empty();
++            let text_start = char_at;
++            let mut open: [Option<usize>; 3] = [None; 3];
++            for (token, mark) in own.iter().zip(&own_marks) {
++                let end = token.what == What::End;
++                let hidden = self.view.hidden(mark) && !(end && index + 1 == list.len());
++                let character = matches!(token.what, What::Char(_));
++                let stretches = [(INSERT, mark.ins), (DELETE, mark.del), (CHAR_SHAPE, mark.shape)];
++                for (slot, (kind, id)) in stretches.into_iter().enumerate().filter(|_| tracked) {
++                    if id == 0 || (end && kind == CHAR_SHAPE) {
++                        open[slot] = None;
++                        continue;
++                    }
++                    let going = open[slot].filter(|&at| self.items[at].id == id && self.items[at].hidden == hidden);
++                    let at = going.unwrap_or_else(|| {
++                        let mut place = prefix.to_vec();
++                        place.push(paragraph_at);
++                        self.items.push(TrackItem {
++                            id, kind, hidden, place, start: char_at, end: char_at, paragraph_end: false, text: String::new(),
++                        });
++                        self.items.len() - 1
++                    });
++                    open[slot] = Some(at);
++                    let item = &mut self.items[at];
++                    item.paragraph_end |= end;
++                    if item.text.len() < 600 {
++                        item.text.push(match token.what {
++                            What::Char(ch) => ch,
++                            What::Control(_) => '□',
++                            What::End => '\n',
++                        });
++                    }
++                    if character && !hidden {
++                        item.end = char_at + 1;
++                    }
++                }
++                if hidden {
++                    continue;
++                }
++                match token.what {
++                    What::Char(_) => char_at += 1,
++                    What::Control(_) => {
++                        for (number, inner) in control_lists(&paragraph.controls[token.index]).into_iter().enumerate() {
++                            let mut place = prefix.to_vec();
++                            place.extend([paragraph_at, control_at, number]);
++                            self.list(inner, &place);
++                        }
++                        control_at += 1;
++                    }
++                    What::End => {
++                        let shape = para_shape_mark(paragraph);
++                        if shape != 0 {
++                            let mut place = prefix.to_vec();
++                            place.push(paragraph_at);
++                            self.items.push(TrackItem {
++                                id: shape, kind: PARA_SHAPE, hidden: false, place,
++                                start: text_start.min(char_at), end: char_at, paragraph_end: true,
++                                text: paragraph.text.chars().take(60).collect(),
++                            });
++                        }
++                        (paragraph_at, char_at, control_at) = (paragraph_at + 1, 0, 0);
++                    }
++                }
++            }
++        }
++    }
++}
++
++/// Every stretch of change in `full`, placed in the document as `view` shows it.
++pub fn track_items(full: &Document, view: &TrackView) -> Vec<TrackItem> {
++    if !full.doc_info.has_track_records() {
++        return Vec::new();
++    }
++    let mut listing = Listing { view, items: Vec::new() };
++    for (index, section) in full.sections.iter().enumerate() {
++        listing.list(&section.paragraphs, &[index]);
++    }
++    listing.items
++}
++
++/// The records of the changes with their authors' names.
++pub fn track_record_list(document: &Document) -> Vec<(TrackRecord, String)> {
++    let authors = document.doc_info.track_authors();
++    document.doc_info.track_records().into_iter().map(|record| {
++        let author = authors.get((record.author as usize).wrapping_sub(1));
++        let name = author.map_or_else(String::new, |author| author.name.clone());
++        (record, name)
++    }).collect()
++}
++
++fn marked_places(list: &[Paragraph], prefix: &[usize], out: &mut Vec<TrackPlace>) {
++    for (index, paragraph) in list.iter().enumerate() {
++        if paragraph.stored_text_partition_dirty {
++            let mut place = prefix.to_vec();
++            place.push(index);
++            out.push(place);
++        }
++        for (position, control) in paragraph.controls.iter().enumerate() {
++            for (number, inner) in control_lists(control).into_iter().enumerate() {
++                let mut place = prefix.to_vec();
++                place.extend([index, position, number]);
++                marked_places(inner, &place, out);
++            }
++        }
++    }
++}
++
++impl DocumentCore {
++    /// Records the edit made since snapshot `snapshot`. `full` is the whole document before the
++    /// edit when the view hides a part of it; the whole document after the edit is returned then.
++    /// `Err` leaves the document for the caller to restore.
++    pub fn record_tracked_edit(
++        &mut self, snapshot: u32, full: Option<&Document>, session: TrackSession,
++    ) -> Result<Option<Document>, ()> {
++        let slot = self.snapshot_store.iter().position(|entry| entry.0 == snapshot).ok_or(())?;
++        let stored = std::mem::take(&mut self.snapshot_store[slot].1);
++        let result = self.record_tracked_edit_from(full.unwrap_or(&stored), full.is_some(), session);
++        if let Some(entry) = self.snapshot_store.iter_mut().find(|entry| entry.0 == snapshot) {
++            entry.1 = stored;
++        }
++        result
++    }
++
++    fn record_tracked_edit_from(
++        &mut self, before: &Document, hides: bool, session: TrackSession,
++    ) -> Result<Option<Document>, ()> {
++        let view = session.view;
++        let mut work = Work::new(before, session);
++        let known = work.records.len();
++        let mut after = if hides { self.document.clone() } else { std::mem::take(&mut self.document) };
++        let sections = before.sections.len().min(after.sections.len());
++        // Sections that came or went move the others; line them up from both ends.
++        let same = before.sections.len() == after.sections.len();
++        let head = if same {
++            sections
++        } else {
++            before.sections.iter().zip(&after.sections)
++                .take_while(|(one, other)| same_list(&one.paragraphs, &other.paragraphs)).count()
++        };
++        for index in 0..head {
++            work.merge_list(&before.sections[index].paragraphs, &mut after.sections[index].paragraphs, &[index]);
++        }
++        if !same {
++            let (old, new) = (before.sections.len(), after.sections.len());
++            let tail = (0..sections - head).take_while(|&index| {
++                same_list(&before.sections[old - 1 - index].paragraphs, &after.sections[new - 1 - index].paragraphs)
++            }).count();
++            for index in 0..tail {
++                let at = new - 1 - index;
++                work.merge_list(&before.sections[old - 1 - index].paragraphs, &mut after.sections[at].paragraphs, &[at]);
++            }
++        }
++        if work.records.len() != known || (hides && known != 0) {
++            after.doc_info.set_track_records(&work.records, &work.authors);
++            after.header.set_property(HEADER_TRACKS, true);
++        }
++        if !hides {
++            self.document = after;
++            if work.failed {
++                return Err(());
++            }
++            if work.rebuilt {
++                self.lay_out_tracked(&work.touched);
++            }
++            return Ok(None);
++        }
++        if work.failed {
++            return Err(());
++        }
++        let (now, touched) = shown(&after, &view).ok_or(())?;
++        let same = now.sections.len() == self.document.sections.len()
++            && now.sections.iter().zip(&self.document.sections)
++                .all(|(one, other)| same_list(&one.paragraphs, &other.paragraphs));
++        if same {
++            for (from, to) in now.sections.iter().zip(&mut self.document.sections) {
++                copy_marks(&from.paragraphs, &mut to.paragraphs);
++            }
++            self.document.doc_info.set_track_records(&work.records, &work.authors);
++        } else {
++            self.set_document(now);
++            self.lay_out_tracked(&touched);
++        }
++        Ok(Some(after))
++    }
++
++    /// Shows `full` in `view`; `full` comes back when the view hides a part of it.
++    pub fn show_tracked(&mut self, full: Document, view: &TrackView) -> Result<Option<Document>, Box<Document>> {
++        if !view.hides() || !full.doc_info.has_track_records() {
++            let mut touched = Vec::new();
++            for (index, section) in full.sections.iter().enumerate() {
++                marked_places(&section.paragraphs, &[index], &mut touched);
++            }
++            self.set_document(full);
++            self.lay_out_tracked(&touched);
++            return Ok(None);
++        }
++        let Some((now, touched)) = shown(&full, view) else { return Err(Box::new(full)) };
++        self.set_document(now);
++        self.lay_out_tracked(&touched);
++        Ok(Some(full))
++    }
++
++    /// Applies or refuses changes in `full`, or in the document itself. Whether anything changed;
++    /// a changed `full` still has to be shown with [`Self::show_tracked`].
++    pub fn resolve_tracked(&mut self, full: Option<&mut Document>, choice: &TrackChoice, apply: bool) -> Result<bool, ()> {
++        match full {
++            Some(document) => resolve_document(document, choice, apply).map(|(changed, _)| changed),
++            None => {
++                let mut document = std::mem::take(&mut self.document);
++                let result = resolve_document(&mut document, choice, apply);
++                self.document = document;
++                let (changed, touched) = result?;
++                if changed {
++                    self.lay_out_tracked(&touched);
++                }
++                Ok(changed)
++            }
++        }
++    }
++
++    /// A core of its own holding `full`, to write it to a file while a view hides a part of it.
++    pub fn detached_tracked(&self, full: &Document) -> Self {
++        let mut core = Self::new_empty();
++        core.source_format = self.source_format;
++
++        let _ = core.show_tracked(full.clone(), &TrackView::default());
++        core
++    }
++
++    /// Lays out the paragraphs at `places` again, then their sections.
++    fn lay_out_tracked(&mut self, places: &[TrackPlace]) {
++        let mut sections: Vec<(usize, usize)> = Vec::new();
++        for place in places {
++            let [section, paragraph, rest @ ..] = place.as_slice() else { continue };
++            let (section, paragraph) = (*section, *paragraph);
++            if self.document.sections.get(section).is_none_or(|found| paragraph >= found.paragraphs.len()) {
++                continue;
++            }
++            match sections.iter_mut().find(|(found, _)| *found == section) {
++                Some((_, first)) => *first = (*first).min(paragraph),
++                None => sections.push((section, paragraph)),
++            }
++            let path: Vec<(usize, usize, usize)> = rest.chunks_exact(3).map(|part| (part[0], part[1], part[2])).collect();
++            let Some(&(control, list, _)) = path.first() else {
++                self.reflow_paragraph(section, paragraph);
++                continue;
++            };
++            let inner = path[path.len() - 1].2;
++            match self.document.sections[section].paragraphs[paragraph].controls.get(control) {
++                Some(Control::Footnote(_) | Control::Endnote(_)) if path.len() == 1 => {
++                    self.reflow_footnote_paragraph(section, paragraph, control, inner);
++                }
++                Some(Control::Table(table)) if list < table.cells.len() => {
++                    self.reflow_cell_paragraph_by_path(section, paragraph, &path, inner);
++                    self.recalculate_cell_paragraph_vpos_by_path(section, paragraph, &path, 0, None);
++                }
++                Some(Control::Shape(_)) if list == 0 => {
++                    self.reflow_cell_paragraph_by_path(section, paragraph, &path, inner);
++                }
++                _ => {}
++            }
++        }
++        let hwp3 = self.document.layout_profile().hwp3_layout();
++        for (section, first) in sections {
++            let styles = self.styles.for_section(section);
++            let dpi = self.dpi;
++            let found = &mut self.document.sections[section];
++            found.raw_stream = None;
++            crate::renderer::composer::recalculate_section_vpos(
++                &mut found.paragraphs, first, None, None, &styles, dpi, hwp3,
++            );
++            self.measured_tables.clear();
++            self.measured_sections.clear();
++            self.invalidate_page_tree_cache();
++            self.rebuild_section(section);
++        }
++    }
++}
++
++fn resolve_document(document: &mut Document, choice: &TrackChoice, apply: bool) -> Result<(bool, Vec<TrackPlace>), ()> {
++    let records = document.doc_info.track_records();
++    let mut resolve = Resolve { records: &records, apply, choice, touched: Vec::new(), changed: false, failed: false };
++    for (index, section) in document.sections.iter_mut().enumerate() {
++        let before = resolve.touched.len();
++        resolve.list(&mut section.paragraphs, &[index]);
++        if resolve.touched.len() != before {
++            section.raw_stream = None;
++        }
++    }
++    let Resolve { touched, changed, failed, .. } = resolve;
++    if failed {
++        return Err(());
++    }
++    if changed {
++        compact(document);
++    }
++    Ok((changed, touched))
++}
+diff --git a/src/model/doc_history.rs b/src/model/doc_history.rs
+new file mode 100644
+index 0000000..75688ed
+--- /dev/null
++++ b/src/model/doc_history.rs
+@@ -0,0 +1,426 @@
++//! [Jueony -zzzzzzm] 문서 이력: the versions a document keeps inside itself.
++//!
++//! HWP keeps one raw-deflated stream per version, `DocHistory/VersionLog<n>`: records of a byte
++//! type, a u32 length and the data (start with flags, version number, SYSTEMTIME, writer,
++//! description, DiffML, end), and the newest version's whole HWPML in `DocHistory/HistoryLastDoc`.
++//! HWPX keeps `DocHistory/versionlog<n>.xml` (`hhs:history` with one `hhs:historyEntry`) and
++//! `DocHistory/historylastdoc.hml`. A version's difference leads from the next newer version back
++//! to it.
++//!
++//! Beside them Jueony keeps each version it makes whole, as the file it was (`JueonyVersion<n>`),
++//! because HWPML cannot hold everything a document can. Both containers hold the same versions, so
++//! a document keeps its history when it is saved in the other format.
++
++use super::document::Document;
++use super::track_change::HEADER_HISTORY;
++
++const STREAMS: &str = "/DocHistory/";
++const PARTS: &str = "DocHistory/";
++const LIMIT: usize = 256 * 1024 * 1024;
++
++/// One kept version.
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct HistoryVersion {
++    pub number: u32,
++    /// Local year, month, day of week, day, hour, minute, second, millisecond.
++    pub time: [u16; 8],
++    pub author: String,
++    pub description: String,
++    pub locked: bool,
++    /// Versions are kept on every save.
++    pub auto_save: bool,
++    /// The HMLDIFF that turns the next newer version's HWPML into this one's.
++    pub difference: Option<String>,
++    /// The version's own file, when Jueony kept it.
++    pub file: Option<Vec<u8>>,
++}
++
++fn inflate(data: &[u8]) -> Option<Vec<u8>> {
++    use std::io::Read;
++    let mut out = Vec::new();
++    flate2::read::DeflateDecoder::new(data).take(LIMIT as u64).read_to_end(&mut out).ok()?;
++    Some(out)
++}
++
++fn deflate(data: &[u8]) -> Vec<u8> {
++    use std::io::Write;
++    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
++    let _ = encoder.write_all(data);
++    encoder.finish().unwrap_or_default()
++}
++
++fn utf16(data: &[u8]) -> String {
++    let units: Vec<u16> = data.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
++    String::from_utf16_lossy(&units).trim_end_matches('\0').to_owned()
++}
++
++fn units(text: &str) -> Vec<u8> {
++    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
++}
++
++fn records(data: &[u8]) -> Vec<(u8, &[u8])> {
++    let mut out = Vec::new();
++    let mut at = 0;
++    while at + 5 <= data.len() {
++        let length = u32::from_le_bytes([data[at + 1], data[at + 2], data[at + 3], data[at + 4]]) as usize;
++        let Some(body) = data.get(at + 5..at.saturating_add(5).saturating_add(length)) else { break };
++        out.push((data[at], body));
++        at += 5 + length;
++    }
++    out
++}
++
++fn read_log(number: u32, data: &[u8]) -> HistoryVersion {
++    let mut version = HistoryVersion { number, ..Default::default() };
++    for (kind, body) in records(data) {
++        match kind {
++            0x10 => {
++                version.locked = body.first().is_some_and(|flags| flags & 0x40 != 0);
++                version.auto_save = body.get(2).is_some_and(|option| option & 1 != 0);
++            }
++            0x20 if body.len() >= 4 => version.number = u32::from_le_bytes([body[0], body[1], body[2], body[3]]),
++            0x21 => {
++                for (slot, part) in version.time.iter_mut().zip(body.chunks_exact(2)) {
++                    *slot = u16::from_le_bytes([part[0], part[1]]);
++                }
++            }
++            0x22 => version.author = utf16(body),
++            0x23 => version.description = utf16(body),
++            0x30 => version.difference = Some(utf16(body)),
++            _ => {}
++        }
++    }
++    version
++}
++
++fn write_log(version: &HistoryVersion) -> Vec<u8> {
++    let mut out = Vec::new();
++    let mut record = |kind: u8, body: &[u8]| {
++        out.push(kind);
++        out.extend((body.len() as u32).to_le_bytes());
++        out.extend(body);
++    };
++    let flags: u16 = 0x0f
++        | if version.difference.is_some() { 0x10 } else { 0 }
++        | if version.locked { 0x40 } else { 0 };
++    let mut start = flags.to_le_bytes().to_vec();
++    start.extend(u32::from(version.auto_save).to_le_bytes());
++    record(0x10, &start);
++    record(0x20, &version.number.to_le_bytes());
++    record(0x21, &version.time.iter().flat_map(|part| part.to_le_bytes()).collect::<Vec<u8>>());
++    record(0x22, &units(&version.author));
++    record(0x23, &units(&version.description));
++    if let Some(difference) = &version.difference {
++        record(0x30, &units(difference));
++    }
++    record(0x11, &[]);
++    out
++}
++
++fn attribute(element: &str, name: &str) -> Option<String> {
++    let key = format!(" {name}=\"");
++    let from = element.find(&key)? + key.len();
++    let value = &element[from..from + element[from..].find('"')?];
++    Some(quick_xml::escape::unescape(value).map_or_else(|_| value.to_owned(), |v| v.into_owned()))
++}
++
++/// HWPX writes the difference as `hhs` elements in lower case; HWP as HMLDIFF.
++const NAMES: [(&str, &str); 4] = [("UPDATE", "hhs:update"), ("INSERT", "hhs:insert"), ("DELETE", "hhs:delete"), ("POSITION", "hhs:position")];
++
++fn read_part(number: u32, xml: &str) -> Option<HistoryVersion> {
++    let start = xml.find("<hhs:historyEntry")?;
++    let open = &xml[start..start + xml[start..].find('>')? + 1];
++    let flag = |name: &str| matches!(attribute(open, name).as_deref(), Some("1" | "true"));
++    let date: Vec<u16> = attribute(open, "revisionDate").unwrap_or_default()
++        .split(|c: char| !c.is_ascii_digit()).filter_map(|part| part.parse().ok()).collect();
++    let part = |index: usize| date.get(index).copied().unwrap_or(0);
++    let mut inner = String::new();
++    for (section, name) in [("headDiff", "HEAD[1]"), ("bodyDiff", "BODY[1]"), ("tailDiff", "TAIL[1]")] {
++        let Some(from) = xml.find(&format!("<hhs:{section}")) else { continue };
++        let body = from + xml[from..].find('>')? + 1;
++        let Some(to) = xml[body..].find(&format!("</hhs:{section}>")) else { continue };
++        let mut text = xml[body..body + to].to_owned();
++        for (upper, lower) in NAMES {
++            text = text.replace(&format!("<{lower} path="), &format!("<{upper} PATH="))
++                .replace(&format!("</{lower}>"), &format!("</{upper}>"));
++        }
++        text = text.replace(" oldValue=", " OLD=");
++        if text.contains(&format!("PATH=\"{name}\"")) {
++            inner.push_str(&text);
++        } else {
++            inner.push_str(&format!("<UPDATE PATH=\"{name}\">{text}</UPDATE>"));
++        }
++    }
++    let difference = (!inner.is_empty()).then(|| format!("<HMLDIFF><UPDATE PATH=\"HWPML[1]\">{inner}</UPDATE></HMLDIFF>"));
++    Some(HistoryVersion {
++        number: attribute(open, "revisionNumber").and_then(|v| v.parse().ok()).unwrap_or(number),
++        time: [part(0), part(1), 0, part(2), part(3), part(4), part(5), part(6)],
++        author: attribute(open, "revisionAuthor").unwrap_or_default(),
++        description: attribute(open, "revisionDesc").unwrap_or_default(),
++        locked: flag("revisionLock"),
++        auto_save: flag("autoSave"),
++        difference,
++        file: None,
++    })
++}
++
++fn write_part(version: &HistoryVersion) -> String {
++    let [year, month, _, day, hour, minute, second, milli] = version.time;
++    let escape = |text: &str| quick_xml::escape::escape(text).into_owned();
++    let mut xml = format!(
++        concat!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>"#,
++            r#"<hhs:history xmlns:hhs="http://www.hancom.co.kr/hwpml/2011/history" version="1.0.0.1">"#,
++            r#"<hhs:historyEntry revisionNumber="{}" revisionDate="{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}" "#,
++            r#"revisionAuthor="{}" revisionDesc="{}" revisionLock="{}" autoSave="{}">"#),
++        version.number, year, month, day, hour, minute, second, milli,
++        escape(&version.author), escape(&version.description), u8::from(version.locked), u8::from(version.auto_save));
++    if let Some(difference) = &version.difference {
++        for (section, name) in [("headDiff", "HEAD[1]"), ("bodyDiff", "BODY[1]"), ("tailDiff", "TAIL[1]")] {
++            let open = format!("<UPDATE PATH=\"{name}\">");
++            let Some(from) = difference.find(&open) else { continue };
++            let Some(to) = super::hml_diff::element_end(&difference[from..]) else { continue };
++            let mut text = difference[from..from + to].to_owned();
++            for (upper, lower) in NAMES {
++                text = text.replace(&format!("<{upper} PATH="), &format!("<{lower} path="))
++                    .replace(&format!("</{upper}>"), &format!("</{lower}>"));
++            }
++            text = text.replace(" OLD=", " oldValue=");
++            xml.push_str(&format!("<hhs:{section}>{text}</hhs:{section}>"));
++        }
++    }
++    xml.push_str("</hhs:historyEntry></hhs:history>");
++    xml
++}
++
++fn numbered(name: &str, stem: &str) -> Option<u32> {
++    let lower = name.to_ascii_lowercase();
++    let rest = lower.strip_prefix(stem)?;
++    rest.split('.').next()?.parse().ok()
++}
++
++impl Document {
++    /// The versions kept in the document, oldest first.
++    pub fn history_versions(&self) -> Vec<HistoryVersion> {
++        let mut versions: Vec<HistoryVersion> = Vec::new();
++        let mut files: Vec<(u32, &Vec<u8>)> = Vec::new();
++        for (path, data) in &self.extra_streams {
++            let Some(name) = path.strip_prefix(STREAMS) else { continue };
++            if let Some(number) = numbered(name, "versionlog") {
++                let body = inflate(data).filter(|body| body.first() == Some(&0x10)).unwrap_or_else(|| data.clone());
++                versions.push(read_log(number, &body));
++            } else if let Some(number) = numbered(name, "jueonyversion") {
++                files.push((number, data));
++            }
++        }
++        if versions.is_empty() {
++            files.clear();
++            for (path, data) in &self.hwpx_aux_entries {
++                let Some(name) = path.strip_prefix(PARTS) else { continue };
++                if let Some(number) = numbered(name, "versionlog") {
++                    versions.extend(std::str::from_utf8(data).ok().and_then(|xml| read_part(number, xml)));
++                } else if let Some(number) = numbered(name, "jueonyversion") {
++                    files.push((number, data));
++                }
++            }
++        }
++        for version in &mut versions {
++            version.file = files.iter().find(|(number, _)| *number == version.number).map(|(_, data)| (*data).clone());
++        }
++        versions.sort_by_key(|version| version.number);
++        versions
++    }
++
++    /// The newest version's HWPML.
++    pub fn history_last_document(&self) -> Option<String> {
++        let stream = self.extra_streams.iter().find(|(path, _)| path.eq_ignore_ascii_case("/DocHistory/HistoryLastDoc"));
++        if let Some((_, data)) = stream {
++            let body = inflate(data).filter(|body| !body.is_empty()).unwrap_or_else(|| data.clone());
++            let body = records(&body).into_iter().find(|(kind, _)| *kind == 0x31).map_or(body.clone(), |(_, text)| text.to_vec());
++            let body = body.strip_prefix(&[0xff, 0xfe]).map_or(body.clone(), <[u8]>::to_vec);
++            return Some(if body.get(1) == Some(&0) { utf16(&body) } else { String::from_utf8_lossy(&body).into_owned() });
++        }
++        let part = self.hwpx_aux_entries.iter().find(|(path, _)| path.eq_ignore_ascii_case("DocHistory/historylastdoc.hml"))?;
++        let text = &part.1;
++        Some(match text.as_slice() {
++            [0xff, 0xfe, rest @ ..] => utf16(rest),
++            [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
++            all => String::from_utf8_lossy(all).into_owned(),
++        })
++    }
++
++    /// Keeps `versions` (and `last`, the newest one's HWPML) for both formats.
++    pub fn set_history_versions(&mut self, versions: &[HistoryVersion], last: Option<&str>) {
++        self.extra_streams.retain(|(path, _)| !path.starts_with(STREAMS));
++        self.hwpx_aux_entries.retain(|(path, _)| !path.starts_with(PARTS));
++        for version in versions {
++            let number = version.number;
++            self.extra_streams.push((format!("{STREAMS}VersionLog{number}"), deflate(&write_log(version))));
++            self.hwpx_aux_entries.push((format!("{PARTS}versionlog{number}.xml"), write_part(version).into_bytes()));
++            if let Some(file) = &version.file {
++                self.extra_streams.push((format!("{STREAMS}JueonyVersion{number}"), file.clone()));
++                self.hwpx_aux_entries.push((format!("{PARTS}jueonyversion{number}.bin"), file.clone()));
++            }
++        }
++        if let (Some(last), false) = (last, versions.is_empty()) {
++            let mut record = vec![0x31];
++            let body = units(last);
++            record.extend((body.len() as u32).to_le_bytes());
++            record.extend(body);
++            self.extra_streams.push((format!("{STREAMS}HistoryLastDoc"), deflate(&record)));
++            self.hwpx_aux_entries.push((format!("{PARTS}historylastdoc.hml"), last.as_bytes().to_vec()));
++        }
++        self.header.set_property(HEADER_HISTORY, !versions.is_empty());
++    }
++
++    /// Gives a document read from one format the other format's parts too, so saving it there
++    /// keeps the history.
++    pub fn mirror_history(&mut self) {
++        let hwp = self.extra_streams.iter().any(|(path, _)| path.starts_with(STREAMS));
++        let hwpx = self.hwpx_aux_entries.iter().any(|(path, _)| path.starts_with(PARTS));
++        if hwp == hwpx {
++            return;
++        }
++        let versions = self.history_versions();
++        let last = self.history_last_document();
++        let mut other = Document::default();
++        other.set_history_versions(&versions, last.as_deref());
++        if hwp {
++            self.hwpx_aux_entries.extend(other.hwpx_aux_entries);
++        } else {
++            self.extra_streams.extend(other.extra_streams);
++        }
++    }
++
++    /// The document as HWPML 2.91, when everything in it can be written that way.
++    fn as_hml(&self) -> Option<String> {
++        let metadata = crate::parser::HmlImportMetadata {
++            hwpml_version: None,
++            sub_version: Some("10.0.0.0".to_owned()),
++            style: Some("embed".to_owned()),
++            encoding: crate::parser::hml::HmlEncoding::Utf8,
++            resource_count: 0,
++            warnings: Vec::new(),
++            preserved_fragments: Vec::new(),
++        };
++        let bytes = crate::serializer::hml::serialize_hml(self, &metadata).ok()?;
++        String::from_utf8(bytes).ok()
++    }
++
++    /// The HWPML of each of `versions` (oldest first), worked back from the newest.
++    fn version_hmls(&self, versions: &[HistoryVersion]) -> Vec<Option<String>> {
++        let mut found = vec![None; versions.len()];
++        let mut newer = self.history_last_document();
++        for index in (0..versions.len()).rev() {
++            if index + 1 < versions.len() {
++                newer = match (&newer, &versions[index].difference) {
++                    (Some(newer), Some(difference)) => super::hml_diff::apply(newer, difference),
++                    _ => None,
++                };
++            }
++            found[index].clone_from(&newer);
++        }
++        found
++    }
++
++    /// Keeps `version` as the newest one, as the document is now.
++    pub fn keep_version(&mut self, mut version: HistoryVersion) {
++        let mut versions = self.history_versions();
++        let hml = self.without_history().as_hml();
++        if let Some(previous) = versions.last_mut() {
++            previous.difference = match (&hml, self.history_last_document()) {
++                (Some(hml), Some(last)) => super::hml_diff::difference(hml, &last),
++                _ => None,
++            };
++        }
++        version.number = versions.last().map_or(1, |last| last.number + 1);
++        version.difference = None;
++        for other in &mut versions {
++            other.auto_save = version.auto_save;
++        }
++        versions.push(version);
++        self.set_history_versions(&versions, hml.as_deref());
++    }
++
++    /// Takes version `number` away. The others keep theirs.
++    pub fn remove_version(&mut self, number: u32) -> bool {
++        let mut versions = self.history_versions();
++        let Some(index) = versions.iter().position(|version| version.number == number) else { return false };
++        let mut hmls = self.version_hmls(&versions);
++        versions.remove(index);
++        hmls.remove(index);
++        for index in 0..versions.len() {
++            versions[index].difference = match (hmls.get(index + 1).and_then(Option::as_deref), hmls[index].as_deref()) {
++                (Some(newer), Some(older)) => super::hml_diff::difference(newer, older),
++                _ => None,
++            };
++        }
++        let last = hmls.last().cloned().flatten();
++        self.set_history_versions(&versions, last.as_deref());
++        true
++    }
++
++    /// Version `number` as a file: the one kept whole, or HWPML worked out from the differences.
++    pub fn version_file(&self, number: u32) -> Option<Vec<u8>> {
++        let versions = self.history_versions();
++        let index = versions.iter().position(|version| version.number == number)?;
++        if let Some(file) = &versions[index].file {
++            return Some(file.clone());
++        }
++        self.version_hmls(&versions)[index].clone().map(String::into_bytes)
++    }
++
++    /// The document without its history, as a version keeps it.
++    pub fn without_history(&self) -> Self {
++        let mut copy = self.clone();
++        copy.extra_streams.retain(|(path, _)| !path.starts_with(STREAMS));
++        copy.hwpx_aux_entries.retain(|(path, _)| !path.starts_with(PARTS));
++        copy.header.set_property(HEADER_HISTORY, false);
++        copy
++    }
++}
++
++/// `content.hpf` with the history parts of `document` in its manifest.
++pub(crate) fn manifest_with_history(hpf: Vec<u8>, document: &Document) -> Vec<u8> {
++    let mut items = String::new();
++    for (path, _) in document.hwpx_aux_entries.iter().filter(|(path, _)| path.starts_with(PARTS)) {
++        let name = &path[PARTS.len()..];
++        let id = name.split('.').next().unwrap_or(name);
++        let kind = if name.ends_with(".hml") {
++            "application/hancomhml"
++        } else if name.ends_with(".xml") {
++            "application/xml"
++        } else {
++            "application/octet-stream"
++        };
++        items.push_str(&format!(r#"<opf:item id="{id}" href="{path}" media-type="{kind}"/>"#));
++    }
++    if items.is_empty() {
++        return hpf;
++    }
++    match String::from_utf8(hpf) {
++        Ok(text) => text.replacen("</opf:manifest>", &format!("{items}</opf:manifest>"), 1).into_bytes(),
++        Err(error) => error.into_bytes(),
++    }
++}
++
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn both_containers_give_the_same_versions_back() {
++        let version = HistoryVersion {
++            number: 1, time: [2026, 12, 0, 20, 10, 11, 12, 13], author: "가 & 나".into(), description: "첫 \"판\"".into(),
++            locked: true, auto_save: true,
++            difference: Some("<HMLDIFF><UPDATE PATH=\"HWPML[1]\"><UPDATE PATH=\"BODY[1]\"><INSERT PATH=\"SECTION[1]\"></INSERT></UPDATE></UPDATE></HMLDIFF>".into()),
++            file: Some(vec![1, 2, 3]),
++        };
++        let mut document = Document::default();
++        document.set_history_versions(std::slice::from_ref(&version), Some("<HWPML/>"));
++        assert_eq!(document.history_versions(), vec![version.clone()]);
++        document.extra_streams.clear();
++        assert_eq!(document.history_versions(), vec![version]);
++        assert_eq!(document.history_last_document().as_deref(), Some("<HWPML/>"));
++    }
++}
+diff --git a/src/model/hml_diff.rs b/src/model/hml_diff.rs
+new file mode 100644
+index 0000000..3450e1b
+--- /dev/null
++++ b/src/model/hml_diff.rs
+@@ -0,0 +1,282 @@
++//! [Jueony -zzzzzzm] HMLDIFF: the difference between two HWPML documents, as 문서 이력 keeps it.
++//!
++//! `<UPDATE PATH="NAME[n]">` goes into the n-th child of that name. Inside it `<INSERT
++//! PATH="NAME[n]"/>` names a child the newer document has and the older one does not, `<DELETE
++//! PATH="NAME[n]">` holds a child only the older one has at that place, and `<UPDATE PATH="@Name"
++//! OLD="…"/>` and `<UPDATE PATH="text()" OLD="…"/>` hold the older value of an attribute or of the
++//! element's text. Applying it to the newer document gives the older one.
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct Element {
++    name: String,
++    attributes: Vec<(String, String)>,
++    children: Vec<Node>,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++enum Node {
++    Element(Element),
++    Text(String),
++}
++
++fn read(node: roxmltree::Node<'_, '_>, depth: usize) -> Option<Element> {
++    if depth > 256 {
++        return None;
++    }
++    let name = |tag: roxmltree::ExpandedName<'_, '_>| tag.name().to_owned();
++    let mut children = Vec::new();
++    for child in node.children() {
++        if child.is_element() {
++            children.push(Node::Element(read(child, depth + 1)?));
++        } else if child.is_text() {
++            children.push(Node::Text(child.text().unwrap_or_default().to_owned()));
++        }
++    }
++    Some(Element {
++        name: name(node.tag_name()),
++        attributes: node.attributes().map(|a| (a.name().to_owned(), a.value().to_owned())).collect(),
++        children,
++    })
++}
++
++fn parse(xml: &str) -> Option<Element> {
++    let xml = xml.trim_start_matches('\u{feff}');
++    let options = roxmltree::ParsingOptions { allow_dtd: false, ..Default::default() };
++    let document = roxmltree::Document::parse_with_options(xml, options).ok()?;
++    read(document.root_element(), 0)
++}
++
++fn write(element: &Element, out: &mut String) {
++    out.push('<');
++    out.push_str(&element.name);
++    for (name, value) in &element.attributes {
++        out.push_str(&format!(" {name}=\"{}\"", quick_xml::escape::escape(value)));
++    }
++    if element.children.is_empty() {
++        out.push_str("/>");
++        return;
++    }
++    out.push('>');
++    for child in &element.children {
++        match child {
++            Node::Element(child) => write(child, out),
++            Node::Text(text) => out.push_str(&quick_xml::escape::escape(text)),
++        }
++    }
++    out.push_str(&format!("</{}>", element.name));
++}
++
++fn elements(element: &Element) -> Vec<&Element> {
++    element.children.iter().filter_map(|child| match child {
++        Node::Element(child) => Some(child),
++        Node::Text(_) => None,
++    }).collect()
++}
++
++fn own_text(element: &Element) -> String {
++    element.children.iter().filter_map(|child| match child {
++        Node::Text(text) => Some(text.as_str()),
++        Node::Element(_) => None,
++    }).collect()
++}
++
++/// `NAME[n]` of child `index`.
++fn path(children: &[&Element], index: usize) -> String {
++    let name = &children[index].name;
++    let order = children[..=index].iter().filter(|child| child.name == *name).count();
++    format!("{name}[{order}]")
++}
++
++/// What turns `new` into `old`, as the inside of an UPDATE; empty when they are equal.
++fn compare(new: &Element, old: &Element) -> String {
++    let mut out = String::new();
++    for (name, value) in &old.attributes {
++        if new.attributes.iter().find(|(other, _)| other == name).map(|(_, value)| value) != Some(value) {
++            out.push_str(&format!("<UPDATE PATH=\"@{name}\" OLD=\"{}\"></UPDATE>", quick_xml::escape::escape(value)));
++        }
++    }
++    for (name, _) in new.attributes.iter().filter(|(name, _)| !old.attributes.iter().any(|(other, _)| other == name)) {
++        out.push_str(&format!("<INSERT PATH=\"@{name}\"></INSERT>"));
++    }
++    let (new_children, old_children) = (elements(new), elements(old));
++    let (new_text, old_text) = (own_text(new), own_text(old));
++    if new_text != old_text {
++        out.push_str(&format!("<UPDATE PATH=\"text()\" OLD=\"{}\"></UPDATE>", quick_xml::escape::escape(&old_text)));
++    }
++    let shared = new_children.len().min(old_children.len());
++    let head = (0..shared).take_while(|&index| new_children[index] == old_children[index]).count();
++    let tail = (0..shared - head)
++        .take_while(|&index| new_children[new_children.len() - 1 - index] == old_children[old_children.len() - 1 - index])
++        .count();
++    let new_end = new_children.len() - tail;
++    let old_end = old_children.len() - tail;
++    let paired = (new_end - head).min(old_end - head);
++    for index in head..head + paired {
++        if new_children[index].name == old_children[index].name {
++            let inner = compare(new_children[index], old_children[index]);
++            if !inner.is_empty() {
++                out.push_str(&format!("<UPDATE PATH=\"{}\">{inner}</UPDATE>", path(&new_children, index)));
++            }
++        } else {
++            out.push_str(&format!("<INSERT PATH=\"{}\"></INSERT>", path(&new_children, index)));
++            push_deleted(&mut out, &old_children, index);
++        }
++    }
++    for index in head + paired..new_end {
++        out.push_str(&format!("<INSERT PATH=\"{}\"></INSERT>", path(&new_children, index)));
++    }
++    for index in head + paired..old_end {
++        push_deleted(&mut out, &old_children, index);
++    }
++    out
++}
++
++fn push_deleted(out: &mut String, children: &[&Element], index: usize) {
++    out.push_str(&format!("<DELETE PATH=\"{}\">", path(children, index)));
++    write(children[index], out);
++    out.push_str("</DELETE>");
++}
++
++/// The HMLDIFF that turns `new` into `old`.
++pub fn difference(new: &str, old: &str) -> Option<String> {
++    let (new, old) = (parse(new)?, parse(old)?);
++    (new.name == old.name).then(|| format!("<HMLDIFF><UPDATE PATH=\"{}[1]\">{}</UPDATE></HMLDIFF>", new.name, compare(&new, &old)))
++}
++
++/// Splits `NAME[n]`.
++fn split_path(path: &str) -> (&str, usize) {
++    match path.split_once('[') {
++        Some((name, order)) => (name, order.trim_end_matches(']').parse().unwrap_or(1)),
++        None => (path, 1),
++    }
++}
++
++fn find(element: &Element, path: &str) -> Option<usize> {
++    let (name, order) = split_path(path);
++    element.children.iter().enumerate()
++        .filter(|(_, child)| matches!(child, Node::Element(child) if child.name == name))
++        .nth(order.checked_sub(1)?).map(|(index, _)| index)
++}
++
++fn apply_to(element: &mut Element, change: &Element) -> Option<()> {
++    let value = |change: &Element, name: &str| change.attributes.iter().find(|(other, _)| other == name).map(|(_, value)| value.clone());
++    let mut removed: Vec<usize> = Vec::new();
++    let mut added: Vec<(String, Element)> = Vec::new();
++    for item in elements(change) {
++        let path = value(item, "PATH").unwrap_or_default();
++        match item.name.as_str() {
++            "UPDATE" => {
++                let old = value(item, "OLD");
++                if let Some(name) = path.strip_prefix('@') {
++                    let old = old?;
++                    match element.attributes.iter_mut().find(|(other, _)| other == name) {
++                        Some((_, value)) => *value = old,
++                        None => element.attributes.push((name.to_owned(), old)),
++                    }
++                } else if path.starts_with("text()") {
++                    element.children.retain(|child| matches!(child, Node::Element(_)));
++                    let old = old.unwrap_or_default();
++                    if !old.is_empty() {
++                        element.children.insert(0, Node::Text(old));
++                    }
++                } else if let Some(Node::Element(child)) = find(element, &path).and_then(|index| element.children.get_mut(index)) {
++                    if let (Some(old), true) = (old, elements(item).is_empty()) {
++                        child.children = vec![Node::Text(old)];
++                    } else {
++                        apply_to(child, item)?;
++                    }
++                } else {
++                    return None;
++                }
++            }
++            "INSERT" => {
++                if let Some(name) = path.strip_prefix('@') {
++                    element.attributes.retain(|(other, _)| other != name);
++                } else {
++                    removed.push(find(element, &path)?);
++                }
++            }
++            "DELETE" => {
++                for child in elements(item) {
++                    added.push((path.clone(), child.clone()));
++                }
++            }
++            _ => {}
++        }
++    }
++    removed.sort_unstable();
++    removed.dedup();
++    for index in removed.into_iter().rev() {
++        element.children.remove(index);
++    }
++    for (path, child) in added {
++        // The place counts children of that name in the older document.
++        let (name, order) = split_path(&path);
++        let at = find(element, &format!("{name}[{order}]")).unwrap_or_else(|| {
++            element.children.iter().rposition(|other| matches!(other, Node::Element(other) if other.name == name))
++                .map_or(element.children.len(), |index| index + 1)
++        });
++        element.children.insert(at, Node::Element(child));
++    }
++    Some(())
++}
++
++/// `new` with `difference` applied: the older HWPML.
++pub fn apply(new: &str, difference: &str) -> Option<String> {
++    let mut element = parse(new)?;
++    let difference = parse(difference)?;
++    let root = elements(&difference).into_iter().find(|item| item.name == "UPDATE")?.clone();
++    apply_to(&mut element, &root)?;
++    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>");
++    write(&element, &mut out);
++    Some(out)
++}
++
++/// Where the element at the start of `xml` ends.
++pub(crate) fn element_end(xml: &str) -> Option<usize> {
++    let name = xml.strip_prefix('<')?.split(|c: char| c == ' ' || c == '>' || c == '/').next()?;
++    let (open, close) = (format!("<{name}"), format!("</{name}>"));
++    let (mut depth, mut at) = (0_usize, 0);
++    loop {
++        let rest = &xml[at..];
++        let next_close = rest.find(&close);
++        let next_open = rest.match_indices(&open).map(|(found, _)| found)
++            .find(|found| rest[found + open.len()..].starts_with([' ', '>', '/']));
++        match (next_open, next_close) {
++            (Some(found), close_at) if close_at.is_none_or(|close_at| found < close_at) => {
++                let end = found + rest[found..].find('>')? + 1;
++                if rest[..end].ends_with("/>") {
++                    if depth == 0 {
++                        return Some(at + end);
++                    }
++                } else {
++                    depth += 1;
++                }
++                at += end;
++            }
++            (_, Some(close_at)) => {
++                at += close_at + close.len();
++                depth = depth.checked_sub(1)?;
++                if depth == 0 {
++                    return Some(at);
++                }
++            }
++            _ => return None,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_difference_leads_back_to_the_older_document() {
++        let old = "<HWPML Version=\"2.91\"><HEAD SecCnt=\"1\"/><BODY><SECTION Id=\"0\"><P><TEXT><CHAR>하나</CHAR></TEXT></P><P><TEXT><CHAR>둘</CHAR></TEXT></P></SECTION></BODY><TAIL/></HWPML>";
++        let new = "<HWPML Version=\"2.91\"><HEAD SecCnt=\"1\"/><BODY><SECTION Id=\"0\"><P><TEXT><CHAR>하나 &amp; 셋</CHAR></TEXT></P></SECTION></BODY><TAIL/></HWPML>";
++        for (one, other) in [(new, old), (old, new), (old, old)] {
++            let difference = difference(one, other).unwrap();
++            assert_eq!(parse(&apply(one, &difference).unwrap()), parse(other), "{difference}");
++        }
++    }
++}
+diff --git a/src/model/mod.rs b/src/model/mod.rs
+index 66e7382..5bde795 100644
+--- a/src/model/mod.rs
++++ b/src/model/mod.rs
+@@ -7,10 +7,12 @@ pub mod bin_data;
+ pub mod color;
+ pub mod compatible_document;
+ pub mod control;
++pub mod doc_history;
+ pub mod document;
+ pub mod event;
+ pub mod footnote;
+ pub mod header_footer;
++pub mod hml_diff;
+ pub mod hyperlink;
+ pub mod hyperlink_format;
+ pub mod line_number_store;
+@@ -26,6 +28,7 @@ pub mod shape;
+ pub mod style;
+ pub mod table;
+ pub mod text_art;
++pub mod track_change;
+ 
+ /// HWP 내부 단위 (1/7200 인치, 부호 없음)
+ pub type HwpUnit = u32;
+diff --git a/src/model/native_origin_paint139.rs b/src/model/native_origin_paint139.rs
+index 2339bcc..b7320c9 100644
+--- a/src/model/native_origin_paint139.rs
++++ b/src/model/native_origin_paint139.rs
+@@ -36,7 +36,7 @@ fn other(p:&Paragraph)->Option<[u8;32]>{
+  source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,completed_native_rows:_,
+  native_origin_paint_input:_,native_frame_observation:_,reset_flow_observation:_,range_tags,field_ranges,orphan_field_ends,field_end_full_ids:_,controls,
+  ctrl_data_records,char_count_msb,raw_header_extra,has_para_text,tab_extended,title_marks,markpen_marks,
+- numbering_restart,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_}=p;
++ numbering_restart,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_,track:_}=p;
+  let marker=match numbering_marker{NumberingMarker::Unresolved=>0u8,NumberingMarker::Absent=>1,NumberingMarker::Text(..)=>return None};
+  let table_seals=controls.iter().filter_map(|c|if let Control::Table(t)=c{Some(t.raw_ctrl_seal)}else{None}).collect::<Vec<_>>();
+  let mut children=vec![];
+diff --git a/src/model/native_tac_spacing_input126.rs b/src/model/native_tac_spacing_input126.rs
+index 8f400c4..c9ec37f 100644
+--- a/src/model/native_tac_spacing_input126.rs
++++ b/src/model/native_tac_spacing_input126.rs
+@@ -101,7 +101,7 @@ pub(super) fn input(index:usize,paragraph:&Paragraph,next:Option<&Paragraph>,con
+       source_line_seg_vertical_pos:_,native_source_synthetic_seal:_,native_source_synthetic_context:_,native_origin_paint_input:_,completed_native_rows:_,
+       native_frame_observation:_,reset_flow_observation:_,range_tags,field_ranges,orphan_field_ends,field_end_full_ids:_,controls,
+       ctrl_data_records,char_count_msb,raw_header_extra,has_para_text,tab_extended,title_marks,markpen_marks,
+-      numbering_restart,stored_text_partition_dirty:_,cell_format_vpos_dirty:_,cell_vpos_reset:_,numbering_marker:_,grid_folds:_}=paragraph;
++      numbering_restart,stored_text_partition_dirty:_,cell_format_vpos_dirty:_,cell_vpos_reset:_,numbering_marker:_,grid_folds:_,track:_}=paragraph;
+     // The table keeps its marker and native geometry. Only the detached note
+     // story is omitted from this spacing comparison. Export and reopen still
+     // verify the story itself independently of its owner's half-spacing.
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+index a086d39..230cc38 100644
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -186,6 +186,10 @@ pub struct Paragraph {
+     /// every line still matches its fold. Not file content.
+     #[serde(skip_serializing)]
+     pub grid_folds: Vec<GridFold>,
++    /// [Jueony -zzzzzzm] 변경 내용 추적 marks, apart from `range_tags` so edits that know nothing
++    /// of them still work; `document_core::track_changes` puts them right after every edit.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub track: Vec<super::track_change::TrackSpan>,
+ }
+ 
+ /// [Jueony -zzzzzc] One line laid on the 줄 격자 in the engine's form (`folded`) and in the form
+@@ -2141,6 +2145,7 @@ impl Paragraph {
+             // 번호는 문서 순서로 다시 계산해야 하는 파생값이다 (#7436).
+             numbering_marker: NumberingMarker::Unresolved,
+             grid_folds: Vec::new(),
++            track: Vec::new(),
+         }
+     }
+ 
+diff --git a/src/model/track_change.rs b/src/model/track_change.rs
+new file mode 100644
+index 0000000..b5133f0
+--- /dev/null
++++ b/src/model/track_change.rs
+@@ -0,0 +1,537 @@
++//! [Jueony -zzzzzzm] 변경 내용 추적: the records, authors, settings and paragraph marks of tracked
++//! changes, kept the same way for HWP and HWPX.
++//!
++//! HWP keeps one DocInfo record per change (`HWPTAG_BEGIN + 80`) and per author
++//! (`HWPTAG_BEGIN + 81`), and marks text with PARA_RANGE_TAG entries whose high byte is the kind
++//! (16 insertion, 17 deletion, 18 character shape, 19 paragraph shape) and whose low 24 bits are
++//! the 1-based number of the change. A span may reach over the paragraph's end mark. HWPX keeps
++//! the same in `<hh:trackChanges>`, `<hh:trackChangeAuthors>`, `<hp:insertBegin>` and its kin, and
++//! the run and paragraph attributes `charTcId` and `paraTcId`. The records are the model; the
++//! HWPX elements are read into them and written from them.
++
++use super::document::{DocInfo, Document, FileHeader, RawRecord};
++use super::paragraph::{Paragraph, RangeTag};
++use crate::parser::tags;
++
++pub const INSERT: u8 = 16;
++pub const DELETE: u8 = 17;
++pub const CHAR_SHAPE: u8 = 18;
++pub const PARA_SHAPE: u8 = 19;
++
++const CHANGE_RECORD: u16 = tags::HWPTAG_BEGIN + 80;
++const AUTHOR_RECORD: u16 = tags::HWPTAG_BEGIN + 81;
++
++/// `hh:trackchageConfig flags`: recording is on.
++pub const FLAG_ON: u32 = 1;
++/// The original is shown.
++pub const FLAG_ORIGINAL: u32 = 2;
++/// The final document is shown.
++pub const FLAG_FINAL: u32 = 4;
++/// The changes are shown in the document.
++pub const FLAG_SHOW: u32 = 32;
++pub const DEFAULT_FLAGS: u32 = 56;
++
++/// One mark: UTF-16 stream positions `[start, end)`; an end past the last character takes the
++/// paragraph's end mark in.
++#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
++pub struct TrackSpan {
++    pub kind: u8,
++    pub start: u32,
++    pub end: u32,
++    /// 1-based number of the change record.
++    pub id: u32,
++}
++
++/// One change record.
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct TrackRecord {
++    pub kind: u8,
++    /// Local year, month, day, hour, minute.
++    pub time: [u16; 5],
++    /// 1-based number of the author record.
++    pub author: u16,
++    pub hidden: bool,
++    /// The shape a shape change made, and the one it replaced.
++    pub shape: u32,
++    pub old_shape: u32,
++}
++
++impl TrackRecord {
++    pub fn is_shape(&self) -> bool {
++        self.kind == CHAR_SHAPE || self.kind == PARA_SHAPE
++    }
++
++    fn encode(&self) -> Vec<u8> {
++        let mut data = u32::from(self.kind).to_le_bytes().to_vec();
++        for part in self.time {
++            data.extend(part.to_le_bytes());
++        }
++        data.extend(self.author.to_le_bytes());
++        data.extend(0_u16.to_le_bytes());
++        data.extend(if self.is_shape() { 4_u32 } else { 0 }.to_le_bytes());
++        data.extend(if self.is_shape() { self.shape } else { u32::from(self.hidden) }.to_le_bytes());
++        if self.is_shape() {
++            data.extend(self.old_shape.to_le_bytes());
++        }
++        data
++    }
++
++    fn decode(data: &[u8]) -> Self {
++        let short = |at: usize| data.get(at..at + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
++        let long = |at: usize| data.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
++        let kind = long(0) as u8;
++        let shape = kind == CHAR_SHAPE || kind == PARA_SHAPE;
++        Self {
++            kind,
++            time: [short(4), short(6), short(8), short(10), short(12)],
++            author: short(14),
++            hidden: !shape && long(22) != 0,
++            shape: if shape { long(22) } else { 0 },
++            old_shape: if shape { long(26) } else { 0 },
++        }
++    }
++}
++
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct TrackAuthor {
++    pub name: String,
++    pub marked: bool,
++}
++
++/// The protection password as both formats keep it: base64 hash and salt.
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct TrackPassword {
++    pub hash: String,
++    pub salt: String,
++}
++
++const SPIN: u32 = 1024;
++
++impl TrackPassword {
++    pub fn new(password: &str) -> Option<Self> {
++        use base64::Engine as _;
++        let mut salt = [0_u8; 16];
++        getrandom::fill(&mut salt).ok()?;
++        let salt = base64::engine::general_purpose::STANDARD.encode(salt);
++        let hash = Self::digest(password, &salt)?;
++        Some(Self { hash, salt })
++    }
++
++    /// SHA-1 of the salt and the UTF-16LE password, then 1,024 rounds over the round number.
++    fn digest(password: &str, salt: &str) -> Option<String> {
++        use base64::Engine as _;
++        use sha1::{Digest, Sha1};
++        let engine = base64::engine::general_purpose::STANDARD;
++        let mut first = Sha1::new();
++        first.update(engine.decode(salt).ok()?);
++        first.update(password.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
++        let mut hash = first.finalize().to_vec();
++        for round in 0..SPIN {
++            let mut next = Sha1::new();
++            next.update(&hash);
++            next.update(round.to_le_bytes());
++            hash = next.finalize().to_vec();
++        }
++        Some(engine.encode(hash))
++    }
++
++    pub fn matches(&self, password: &str) -> bool {
++        Self::digest(password, &self.salt).is_some_and(|hash| hash == self.hash)
++    }
++}
++
++impl DocInfo {
++    pub fn track_records(&self) -> Vec<TrackRecord> {
++        self.extra_records.iter().filter(|r| r.tag_id == CHANGE_RECORD).map(|r| TrackRecord::decode(&r.data)).collect()
++    }
++
++    pub fn has_track_records(&self) -> bool {
++        self.extra_records.iter().any(|r| r.tag_id == CHANGE_RECORD)
++    }
++
++    pub fn track_authors(&self) -> Vec<TrackAuthor> {
++        self.extra_records.iter().filter(|r| r.tag_id == AUTHOR_RECORD).map(|r| {
++            let length = r.data.get(..4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
++            let end = 4 + length.min(4096) * 2;
++            let units: Vec<u16> = r.data.get(4..end).unwrap_or_default().chunks_exact(2)
++                .map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
++            let marked = r.data.get(end..end + 4).is_none_or(|b| b != [0; 4]);
++            TrackAuthor { name: String::from_utf16_lossy(&units), marked }
++        }).collect()
++    }
++
++    /// Replaces every change and author record; authors go first, as Hangul writes them, right
++    /// before the document settings.
++    pub fn set_track_records(&mut self, records: &[TrackRecord], authors: &[TrackAuthor]) {
++        self.extra_records.retain(|r| r.tag_id != CHANGE_RECORD && r.tag_id != AUTHOR_RECORD);
++        let at = self.extra_records.iter()
++            .position(|r| matches!(r.tag_id, tags::HWPTAG_DOC_DATA | tags::HWPTAG_FORBIDDEN_CHAR
++                | tags::HWPTAG_COMPATIBLE_DOCUMENT | tags::HWPTAG_LAYOUT_COMPATIBILITY | tags::HWPTAG_TRACKCHANGE))
++            .unwrap_or(self.extra_records.len());
++        let authors = authors.iter().map(|author| {
++            let units: Vec<u16> = author.name.encode_utf16().collect();
++            let mut data = (units.len() as u32).to_le_bytes().to_vec();
++            data.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
++            data.extend(u32::from(author.marked).to_le_bytes());
++            data.extend([0; 4]);
++            RawRecord { tag_id: AUTHOR_RECORD, level: 1, data }
++        });
++        let records = records.iter().map(|record| RawRecord { tag_id: CHANGE_RECORD, level: 1, data: record.encode() });
++        let added: Vec<RawRecord> = authors.chain(records).collect();
++        self.extra_records.splice(at..at, added);
++        self.raw_stream_dirty = true;
++        self.raw_stream = None;
++    }
++
++    fn track_setting(&self) -> Option<&RawRecord> {
++        self.extra_records.iter().find(|r| r.tag_id == tags::HWPTAG_TRACKCHANGE)
++    }
++
++    pub fn track_flags(&self) -> u32 {
++        self.track_setting().and_then(|r| r.data.get(..4))
++            .map_or(DEFAULT_FLAGS, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
++    }
++
++    /// The setting record: flags, 256 UTF-16 units of hash, as many of salt, and the algorithm.
++    pub fn track_password(&self) -> Option<TrackPassword> {
++        let data = &self.track_setting()?.data;
++        let text = |from: usize| {
++            let units: Vec<u16> = data.get(from..from + 512).unwrap_or_default().chunks_exact(2)
++                .map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|unit| *unit != 0).collect();
++            String::from_utf16_lossy(&units)
++        };
++        let password = TrackPassword { hash: text(4), salt: text(516) };
++        // Any bytes there that Jueony does not read as its own still mean protection.
++        (data.get(4..).is_some_and(|rest| rest.iter().any(|byte| *byte != 0))).then_some(password)
++    }
++
++    pub fn set_track_setting(&mut self, flags: u32, password: Option<&TrackPassword>) {
++        let mut data = vec![0_u8; 1032];
++        data[..4].copy_from_slice(&flags.to_le_bytes());
++        if let Some(password) = password {
++            for (text, from) in [(&password.hash, 4), (&password.salt, 516)] {
++                for (index, unit) in text.encode_utf16().take(255).enumerate() {
++                    data[from + index * 2..from + index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
++                }
++            }
++            data[1028..].copy_from_slice(&4_u32.to_le_bytes());
++        }
++        match self.extra_records.iter_mut().find(|r| r.tag_id == tags::HWPTAG_TRACKCHANGE) {
++            Some(record) if record.data == data => return,
++            Some(record) => record.data = data,
++            None => self.extra_records.push(RawRecord { tag_id: tags::HWPTAG_TRACKCHANGE, level: 1, data }),
++        }
++        self.raw_stream_dirty = true;
++        self.raw_stream = None;
++    }
++
++    pub fn set_track_flags(&mut self, flags: u32) {
++        if flags == self.track_flags() && self.track_setting().is_some() {
++            return;
++        }
++        if let Some(record) = self.extra_records.iter_mut().find(|r| r.tag_id == tags::HWPTAG_TRACKCHANGE && r.data.len() >= 4) {
++            record.data[..4].copy_from_slice(&flags.to_le_bytes());
++            self.raw_stream_dirty = true;
++            self.raw_stream = None;
++        } else {
++            self.set_track_setting(flags, None);
++        }
++    }
++}
++
++impl FileHeader {
++    /// Sets or clears property bits in the header and in its kept bytes.
++    pub fn set_property(&mut self, bit: u32, on: bool) {
++        let set = |flags: u32| if on { flags | bit } else { flags & !bit };
++        self.flags = set(self.flags);
++        if let Some(raw) = self.raw_data.as_mut().filter(|raw| raw.len() >= 40) {
++            let flags = set(u32::from_le_bytes([raw[36], raw[37], raw[38], raw[39]]));
++            raw[36..40].copy_from_slice(&flags.to_le_bytes());
++        }
++    }
++}
++
++/// FileHeader property: the document tracks changes.
++pub const HEADER_TRACKS: u32 = 1 << 14;
++/// FileHeader property: the document keeps its history.
++pub const HEADER_HISTORY: u32 = 1 << 6;
++
++impl Document {
++    /// Whether a saved HWP keeps its body in ViewText, as Hangul does for tracked changes.
++    pub fn saves_track_changes(&self) -> bool {
++        self.doc_info.has_track_records()
++    }
++}
++
++impl Paragraph {
++    /// Takes the tracked-change entries out of the range tags.
++    pub(crate) fn import_track_tags(&mut self) {
++        let is_track = |tag: u32| matches!((tag >> 24) as u8, INSERT..=PARA_SHAPE);
++        self.track.extend(self.range_tags.iter().filter(|r| is_track(r.tag)).map(|r| TrackSpan {
++            kind: (r.tag >> 24) as u8, start: r.start, end: r.end, id: r.tag & 0x00ff_ffff,
++        }));
++        self.range_tags.retain(|r| !is_track(r.tag));
++    }
++
++    /// The range tags a file gets: highlighters and others, then the tracked changes.
++    pub(crate) fn saved_range_tags(&self) -> Vec<RangeTag> {
++        let mut tags = self.effective_markpen_range_tags();
++        tags.extend(self.track.iter().map(|span| RangeTag {
++            start: span.start, end: span.end, tag: u32::from(span.kind) << 24 | (span.id & 0x00ff_ffff),
++        }));
++        tags
++    }
++
++    /// The end of the paragraph's text and control stream, before its end mark.
++    pub fn stream_end(&self) -> u32 {
++        let text_end = self.char_offsets.last().zip(self.text.chars().last())
++            .map_or(0, |(offset, ch)| offset + Self::char_stream_len(ch));
++        let control_end = self.control_utf16_positions().into_iter().map(|at| at + 8).max().unwrap_or(0);
++        // Field ends and 차례 표식 after the last character take a slot without a control.
++        let count = self.text.chars().count();
++        let hidden = self.field_ranges.iter().filter(|range| range.end_char_idx >= count).count()
++            + self.orphan_field_ends.iter().filter(|end| end.char_idx >= count).count()
++            + self.title_marks.iter().filter(|mark| mark.char_idx >= count).count();
++        text_end.max(control_end) + hidden as u32 * 8
++    }
++
++    /// `<hp:p>`'s `paraTcId`.
++    pub(crate) fn track_para_id(&self) -> Option<u32> {
++        self.track.iter().find(|span| span.kind == PARA_SHAPE).map(|span| span.id)
++    }
++
++    /// `<hp:run>`'s `charTcId` for a run starting at `position`.
++    pub(crate) fn track_char_id(&self, position: u32) -> Option<u32> {
++        self.track.iter().rev()
++            .find(|span| span.kind == CHAR_SHAPE && span.start <= position && position < span.end.max(span.start + 1))
++            .map(|span| span.id)
++    }
++
++    /// The insertion and deletion marks as `(position, XML)`, ends before beginnings.
++    pub(crate) fn track_marks_xml(&self) -> Vec<(u32, String)> {
++        let end = self.stream_end();
++        let mut marks = Vec::new();
++        for (index, span) in self.track.iter().enumerate().filter(|(_, span)| matches!(span.kind, INSERT | DELETE)) {
++            let name = if span.kind == INSERT { "insert" } else { "delete" };
++            let (number, id) = (index + 1, span.id);
++            let empty = u8::from(span.start >= span.end.min(end));
++            marks.push((span.start.min(end), 1_u8, format!(r#"<hp:{name}Begin Id="{number}" TcId="{id}"/>"#)));
++            marks.push((span.end.min(end), empty * 2,
++                format!(r#"<hp:{name}End Id="{number}" TcId="{id}" paraend="{}"/>"#, u8::from(span.end > end))));
++        }
++        marks.sort_by_key(|(at, order, _)| (*at, *order));
++        marks.into_iter().map(|(at, _, xml)| (at, xml)).collect()
++    }
++}
++
++/// Local (Korean) time as HWPX writes it, in UTC.
++fn utc(time: [u16; 5]) -> String {
++    let [year, month, day, hour, minute] = time.map(i64::from);
++    let minutes = days_from_civil(year, month, day) * 1440 + hour * 60 + minute - 540;
++    let (year, month, day) = civil_from_days(minutes.div_euclid(1440));
++    let rest = minutes.rem_euclid(1440);
++    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:00Z", rest / 60, rest % 60)
++}
++
++fn local(text: &str) -> [u16; 5] {
++    let numbers: Vec<i64> = text.split(|c: char| !c.is_ascii_digit()).filter_map(|part| part.parse().ok()).collect();
++    let [year, month, day, hour, minute] = std::array::from_fn(|index| numbers.get(index).copied().unwrap_or(0));
++    let mut minutes = days_from_civil(year.clamp(1, 9999), month.clamp(1, 12), day.clamp(1, 31)) * 1440 + hour * 60 + minute;
++    if text.trim_end().ends_with('Z') {
++        minutes += 540;
++    }
++    let (year, month, day) = civil_from_days(minutes.div_euclid(1440));
++    let rest = minutes.rem_euclid(1440);
++    [year, month, day, rest / 60, rest % 60].map(|part| part as u16)
++}
++
++fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
++    let year = if month <= 2 { year - 1 } else { year };
++    let era = year.div_euclid(400);
++    let of_era = year - era * 400;
++    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
++    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
++}
++
++fn civil_from_days(days: i64) -> (i64, i64, i64) {
++    let days = days + 719_468;
++    let era = days.div_euclid(146_097);
++    let of_era = days - era * 146_097;
++    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
++    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
++    let shifted = (5 * of_year + 2) / 153;
++    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
++    (year_of_era + era * 400 + i64::from(month <= 2), month, of_year - (153 * shifted + 2) / 5 + 1)
++}
++
++/// The value of `name` in the opening tag `element`, unescaped.
++fn attribute(element: &str, name: &str) -> Option<String> {
++    let key = format!(" {name}=\"");
++    let from = element.find(&key)? + key.len();
++    let value = &element[from..from + element[from..].find('"')?];
++    Some(quick_xml::escape::unescape(value).map_or_else(|_| value.to_owned(), |v| v.into_owned()))
++}
++
++/// Every opening tag `<hh:name ` in `xml`.
++fn elements<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
++    let open = format!("<hh:{name} ");
++    xml.match_indices(&open).filter_map(|(at, _)| Some(&xml[at..at + xml[at..].find('>')? + 1])).collect()
++}
++
++/// Reads `<hh:trackChanges>`, `<hh:trackChangeAuthors>` and `<hh:trackchageConfig>` of a HWPX
++/// head into the records.
++pub(crate) fn read_head(xml: &str, doc_info: &mut DocInfo) {
++    let number = |element: &str, name: &str| attribute(element, name).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
++    let mut records: Vec<(u32, TrackRecord)> = elements(xml, "trackChange").into_iter().filter_map(|element| {
++        let kind = match attribute(element, "type")?.as_str() {
++            "Insert" => INSERT,
++            "Delete" => DELETE,
++            "CharShape" => CHAR_SHAPE,
++            "ParaShape" => PARA_SHAPE,
++            _ => return None,
++        };
++        Some((number(element, "id"), TrackRecord {
++            kind,
++            time: local(&attribute(element, "date").unwrap_or_default()),
++            author: number(element, "authorID") as u16,
++            hidden: number(element, "hide") != 0,
++            shape: number(element, if kind == PARA_SHAPE { "parashapeID" } else { "charshapeID" }),
++            old_shape: number(element, "oldshapeID"),
++        }))
++    }).collect();
++    let authors: Vec<TrackAuthor> = elements(xml, "trackChangeAuthor").into_iter().map(|element| TrackAuthor {
++        name: attribute(element, "name").unwrap_or_default(),
++        marked: number(element, "mark") != 0,
++    }).collect();
++    if !records.is_empty() {
++        // Marks name a change by its id; keep the number a record gets equal to it.
++        let dense = records.iter().enumerate().all(|(index, (id, _))| *id as usize == index + 1);
++        if !dense {
++            records.sort_by_key(|(id, _)| *id);
++            let last = records.last().map_or(0, |(id, _)| *id).min(65_535) as usize;
++            let mut filled = vec![(0, TrackRecord { kind: INSERT, author: 1, ..Default::default() }); last];
++            for (id, record) in records {
++                if let Some(slot) = (id as usize).checked_sub(1).and_then(|index| filled.get_mut(index)) {
++                    *slot = (id, record);
++                }
++            }
++            records = filled;
++        }
++    }
++    if let Some((flags, password)) = read_setting(xml) {
++        if doc_info.track_setting().is_some() || flags != DEFAULT_FLAGS || password.is_some() {
++            doc_info.set_track_setting(flags, password.as_ref());
++        }
++    }
++    if !records.is_empty() || !authors.is_empty() {
++        let records: Vec<TrackRecord> = records.into_iter().map(|(_, record)| record).collect();
++        doc_info.set_track_records(&records, &authors);
++    }
++    doc_info.raw_stream_dirty = false;
++}
++
++/// `<hh:trackchageConfig>` in `xml` as a byte range.
++fn setting_span(xml: &str) -> Option<std::ops::Range<usize>> {
++    let start = xml.find("<hh:trackchageConfig")?;
++    let open = start + xml[start..].find('>')? + 1;
++    if xml[..open].ends_with("/>") {
++        return Some(start..open);
++    }
++    const CLOSE: &str = "</hh:trackchageConfig>";
++    Some(start..xml[start..].find(CLOSE)? + start + CLOSE.len())
++}
++
++fn read_setting(xml: &str) -> Option<(u32, Option<TrackPassword>)> {
++    let element = &xml[setting_span(xml)?];
++    let open = &element[..element.find('>')? + 1];
++    let flags = attribute(open, "flags").and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_FLAGS);
++    let item = |name: &str| {
++        let at = element.find(&format!("name=\"{name}\""))?;
++        let rest = &element[at..];
++        let from = rest.find('>')? + 1;
++        Some(rest[from..from + rest[from..].find('<')?].trim().to_owned())
++    };
++    let password = element.contains("TrackChangePasswordInfo").then(|| TrackPassword {
++        hash: item("hash").unwrap_or_default(),
++        salt: item("salt").unwrap_or_default(),
++    });
++    Some((flags, password))
++}
++
++/// The `<hh:trackchageConfig>` element of `doc_info`.
++pub(crate) fn setting_xml(doc_info: &DocInfo) -> String {
++    let flags = doc_info.track_flags();
++    match doc_info.track_password() {
++        None => format!(r#"<hh:trackchageConfig flags="{flags}"/>"#),
++        Some(password) => format!(
++            concat!(r#"<hh:trackchageConfig flags="{}"><config:config-item-set name="TrackChangePasswordInfo">"#,
++                r#"<config:config-item name="algorithm-name" type="string">SHA1</config:config-item>"#,
++                r#"<config:config-item name="hash" type="base64Binary">{}</config:config-item>"#,
++                r#"<config:config-item name="salt" type="base64Binary">{}</config:config-item>"#,
++                r#"<config:config-item name="spin-count" type="unsignedInt">{}</config:config-item>"#,
++                r#"</config:config-item-set></hh:trackchageConfig>"#),
++            flags, quick_xml::escape::escape(&password.hash), quick_xml::escape::escape(&password.salt), SPIN),
++    }
++}
++
++/// `tail` with its tracking setting as `doc_info` has it; unchanged when it says the same.
++pub(crate) fn tail_with_setting<'a>(tail: &'a str, doc_info: &DocInfo) -> std::borrow::Cow<'a, str> {
++    let same = match read_setting(tail) {
++        Some(stored) => stored == (doc_info.track_flags(), doc_info.track_password()),
++        None => doc_info.track_flags() == DEFAULT_FLAGS && doc_info.track_password().is_none(),
++    };
++    if same {
++        return std::borrow::Cow::Borrowed(tail);
++    }
++    let xml = setting_xml(doc_info);
++    std::borrow::Cow::Owned(match setting_span(tail) {
++        Some(span) => format!("{}{}{}", &tail[..span.start], xml, &tail[span.end..]),
++        None => format!("{tail}{xml}"),
++    })
++}
++
++/// The change and author lists for the end of `<hh:refList>`; empty without changes.
++pub(crate) fn lists_xml(doc_info: &DocInfo) -> String {
++    let records = doc_info.track_records();
++    let authors = doc_info.track_authors();
++    if records.is_empty() && authors.is_empty() {
++        return String::new();
++    }
++    let mut xml = String::new();
++    if !records.is_empty() {
++        xml.push_str(&format!(r#"<hh:trackChanges itemCnt="{}">"#, records.len()));
++        for (index, record) in records.iter().enumerate() {
++            let name = match record.kind { INSERT => "Insert", DELETE => "Delete", CHAR_SHAPE => "CharShape", _ => "ParaShape" };
++            let shape = match record.kind {
++                CHAR_SHAPE => format!(r#" charshapeID="{}" oldshapeID="{}""#, record.shape, record.old_shape),
++                PARA_SHAPE => format!(r#" parashapeID="{}" oldshapeID="{}""#, record.shape, record.old_shape),
++                _ => String::new(),
++            };
++            xml.push_str(&format!(r#"<hh:trackChange type="{name}" date="{}" authorID="{}"{shape} hide="{}" id="{}"/>"#,
++                utc(record.time), record.author, u8::from(record.hidden), index + 1));
++        }
++        xml.push_str("</hh:trackChanges>");
++    }
++    if !authors.is_empty() {
++        xml.push_str(&format!(r#"<hh:trackChangeAuthors itemCnt="{}">"#, authors.len()));
++        for (index, author) in authors.iter().enumerate() {
++            xml.push_str(&format!(r#"<hh:trackChangeAuthor name="{}" mark="{}" id="{}"/>"#,
++                quick_xml::escape::escape(&author.name), u8::from(author.marked), index + 1));
++        }
++        xml.push_str("</hh:trackChangeAuthors>");
++    }
++    xml
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn times_and_records_survive_both_notations() {
++        assert_eq!(utc([2026, 1, 1, 8, 30]), "2025-12-31T23:30:00Z");
++        assert_eq!(local("2025-12-31T23:30:00Z"), [2026, 1, 1, 8, 30]);
++        let record = TrackRecord { kind: CHAR_SHAPE, time: [2026, 12, 20, 9, 5], author: 1, hidden: false, shape: 7, old_shape: 3 };
++        assert_eq!(TrackRecord::decode(&record.encode()), record);
++    }
++}
+diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
+index 6713884..1d83f76 100644
+--- a/src/parser/body_text.rs
++++ b/src/parser/body_text.rs
+@@ -408,6 +408,7 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+         i += 1;
+     }
+ 
++    para.import_track_tags();
+     para.import_markpen_range_tags();
+     para.seal_native_source_synthetic_rows();
+     Ok(para)
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+index 34faa43..df859a5 100644
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -250,6 +250,7 @@ pub(super) fn parse_hwpx_header_with_plain_margin_units(
+         }
+     }
+     doc_info.memo_properties_xml = extract_memo_properties(xml);
++    crate::model::track_change::read_head(xml, &mut doc_info);
+ 
+     Ok((doc_info, doc_props))
+ }
+diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
+index cb33020..fe8919b 100644
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -455,7 +455,7 @@ pub fn parse_hwpx(data: &[u8]) -> Result<Document, HwpxError> {
+     let script_paths: Vec<String> = reader
+         .file_names()
+         .into_iter()
+-        .filter(|n| n.starts_with("Scripts/"))
++        .filter(|n| n.starts_with("Scripts/") || n.starts_with("DocHistory/"))
+         .collect();
+     for path in script_paths {
+         let entry = if path.to_ascii_lowercase().ends_with(".xml") {
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index afbe7bc..978c996 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -639,6 +639,9 @@ fn parse_paragraph_body(
+     // HWPX 의 id 값 ("0" 또는 "2147483648"=0x80000000) 이 한컴 정답지의 instance_id 패턴과
+     // 정확 일치. 누락 시 한컴편집기가 각주 추가 시 본문 다단계 목록 부여 (Task #1058 본질).
+     let mut hp_p_id: u32 = 0;
++    // [Jueony -zzzzzzm] 변경 내용 추적: `paraTcId`, and (position, `charTcId`) of each run.
++    let mut para_track_id: u32 = 0;
++    let mut run_track_ids: Vec<(u32, u32)> = Vec::new();
+     let mut has_column_break_attr = false;
+     let mut has_page_break_attr = false;
+     for attr in e.attributes().flatten() {
+@@ -650,6 +653,7 @@ fn parse_paragraph_body(
+             }
+             b"paraPrIDRef" => para.para_shape_id = parse_u16(&attr),
+             b"styleIDRef" => para.style_id = parse_u8(&attr),
++            b"paraTcId" => para_track_id = parse_u32(&attr),
+             b"columnBreak" => {
+                 if parse_u8(&attr) == 1 {
+                     has_column_break_attr = true;
+@@ -720,13 +724,17 @@ fn parse_paragraph_body(
+                     }
+                     b"run" => {
+                         // 런 시작: charPrIDRef 읽기
++                        let mut run_track_id = 0;
+                         for attr in ce.attributes().flatten() {
+                             if attr.key.as_ref().as_bytes() == b"charPrIDRef" {
+                                 current_char_shape_id = parse_u32(&attr);
++                            } else if attr.key.as_ref().as_bytes() == b"charTcId" {
++                                run_track_id = parse_u32(&attr);
+                             }
+                         }
+                         // 현재 UTF-16 위치에서 글자모양 변경 기록
+                         let utf16_pos = calc_utf16_len_from_parts(&text_parts);
++                        run_track_ids.push((utf16_pos, run_track_id));
+                         let template_sec_pr_handoff = preceding_run_had_sec_pr
+                             && preceding_run_char_shape_id == Some(current_char_shape_id);
+                         if !template_sec_pr_handoff {
+@@ -1032,6 +1040,8 @@ fn parse_paragraph_body(
+             // 텍스트에는 들어가지 않는다. fieldRange는 visual_text 좌표를 쓰므로 여기서
+             // 센티널 길이를 더하면 그 뒤 fieldBegin/fieldEnd가 두 글자 밀린다.
+             TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => {}
++            // Highlighter and tracked-change marks take no place in the text either.
++            p if p.starts_with('\u{0007}') => {}
+             _ => {
+                 visible_char_idx += part.chars().count();
+             }
+@@ -1055,6 +1065,7 @@ fn parse_paragraph_body(
+     let mut visual_text = String::new();
+     let mut char_offsets: Vec<u32> = Vec::new();
+     let mut utf16_pos: u32 = 0;
++    let mut track_marks: Vec<(u32, String)> = Vec::new();
+ 
+     for part in &text_parts {
+         match part.as_str() {
+@@ -1073,6 +1084,7 @@ fn parse_paragraph_body(
+                 });
+                 utf16_pos += 8;
+             }
++            p if p.starts_with(TRACK_PART_PREFIX) => track_marks.push((utf16_pos, p[TRACK_PART_PREFIX.len()..].to_string())),
+             // [#6956] 형광펜 표지 — 위치만 싣고 축은 건드리지 않는다.
+             p if p.starts_with(MARKPEN_BEGIN_PART_PREFIX) || p == MARKPEN_END_PART => {
+                 para.markpen_marks
+@@ -1103,6 +1115,7 @@ fn parse_paragraph_body(
+     para.text = visual_text;
+     para.char_offsets = char_offsets;
+     para.char_count = utf16_pos + 1; // +1 for 끝 마커
++    track_spans(&mut para, &track_marks, &run_track_ids, para_track_id, utf16_pos);
+ 
+     // [#5961] 저장 lineseg 가 HWP5 축보다 얼마나 짧은지 기록한다.
+     //
+@@ -2192,6 +2205,54 @@ fn parse_lineseg_element(e: &quick_xml::events::BytesStart) -> LineSeg {
+ /// 처럼 조각 하나를 통째로 차지하는 마커로 두고, 문단 조립 루프가 위치만 걷어 간다.
+ /// [#6956] 형광펜 여는 표지 sentinel 접두어. 뒤에 색 문자열이 붙는다.
+ const MARKPEN_BEGIN_PART_PREFIX: &str = "\u{0007}B";
++/// [Jueony -zzzzzzm] 변경 내용 추적 mark sentinel: kind letter, B or E, then `Id:TcId:paraend`.
++const TRACK_PART_PREFIX: &str = "\u{0007}T";
++
++fn track_part(local: &[u8], element: &quick_xml::events::BytesStart) -> String {
++    let (mut id, mut change, mut end) = (0, 0, 0);
++    for attr in element.attributes().flatten() {
++        match attr.key.as_ref().as_bytes() {
++            b"Id" => id = parse_u32(&attr),
++            b"TcId" => change = parse_u32(&attr),
++            b"paraend" => end = u32::from(matches!(attr_str(&attr).as_str(), "1" | "true")),
++            _ => {}
++        }
++    }
++    let kind = if local.starts_with(b"insert") { 'i' } else { 'd' };
++    let side = if local.ends_with(b"Begin") { 'B' } else { 'E' };
++    format!("{TRACK_PART_PREFIX}{kind}{side}{id}:{change}:{end}")
++}
++
++/// Pairs the marks of a paragraph by kind and `Id`, as Hangul does: an end without a beginning
++/// and a beginning without an end in the same paragraph mark nothing.
++fn track_spans(para: &mut Paragraph, marks: &[(u32, String)], runs: &[(u32, u32)], para_id: u32, stream_end: u32) {
++    use crate::model::track_change::{TrackSpan, CHAR_SHAPE, DELETE, INSERT, PARA_SHAPE};
++    let mut open: Vec<(u8, u32, u32, u32)> = Vec::new();
++    for (position, mark) in marks {
++        let kind = if mark.starts_with('i') { INSERT } else { DELETE };
++        let mut numbers = mark[2..].split(':').map(|part| part.parse::<u32>().unwrap_or(0));
++        let (number, change, at_end) = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0), numbers.next().unwrap_or(0));
++        if mark.as_bytes()[1] == b'B' {
++            open.push((kind, number, change, *position));
++        } else if let Some(at) = open.iter().position(|(k, n, _, _)| *k == kind && *n == number) {
++            let (_, _, change, start) = open.remove(at);
++            let end = if at_end != 0 { stream_end + 1 } else { *position };
++            if end > start {
++                para.track.push(TrackSpan { kind, start, end, id: change });
++            }
++        }
++    }
++    for (index, &(start, id)) in runs.iter().enumerate().filter(|(_, (_, id))| *id != 0) {
++        let end = runs.get(index + 1).map_or(stream_end, |(next, _)| *next);
++        if end > start {
++            para.track.push(TrackSpan { kind: CHAR_SHAPE, start, end, id });
++        }
++    }
++    if para_id != 0 {
++        para.track.push(TrackSpan { kind: PARA_SHAPE, start: 0, end: stream_end + 1, id: para_id });
++    }
++}
++
+ /// [#6956] 형광펜 닫는 표지 sentinel.
+ const MARKPEN_END_PART: &str = "\u{0007}E";
+ 
+@@ -2208,7 +2269,7 @@ fn read_text_content(reader: &mut Reader<&[u8]>) -> Result<String, HwpxError> {
+     Ok(parts
+         .into_iter()
+         .filter(|p| p != TITLE_MARK_PART_IGNORE && p != TITLE_MARK_PART_KEEP)
+-        .filter(|p| !p.starts_with(MARKPEN_BEGIN_PART_PREFIX) && p.as_str() != MARKPEN_END_PART)
++        .filter(|p| !p.starts_with('\u{0007}'))
+         .collect())
+ }
+ 
+@@ -2300,6 +2361,12 @@ fn read_text_content_with_tabs(
+                     // 소프트 하이픈 — 줄바꿈 자리에서만 보인다. 리터럴 '-' 와 구별해야
+                     // 저장 왕복에서 단어가 갈라지지 않는다(ParaList XML schema.xml:291).
+                     b"hyphen" => text.push('\u{00AD}'),
++                    b"insertBegin" | b"insertEnd" | b"deleteBegin" | b"deleteEnd" => {
++                        if !text.is_empty() {
++                            parts.push(std::mem::take(&mut text));
++                        }
++                        parts.push(track_part(local, ce));
++                    }
+                     // 제목 차례 표시 — 8유닛 슬롯이라 텍스트가 아니라 조각 마커로 끊는다.
+                     // 이걸 흘리면 저장본 축이 8유닛 짧아져 한글이 본문을 통째로 버린다.
+                     b"titleMark" => {
+@@ -7272,7 +7339,7 @@ fn calc_utf16_len_from_parts(parts: &[String]) -> u32 {
+             "\u{0002}" | "\u{0003}" | "\u{0004}" | "\u{0012}" => 8,
+             TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => 8,
+             // [#6956] 형광펜 표지는 글자 축을 소비하지 않는다.
+-            p if p.starts_with(MARKPEN_BEGIN_PART_PREFIX) || p == MARKPEN_END_PART => 0,
++            p if p.starts_with('\u{0007}') => 0,
+             PAGE_FOOTER_SLOT_PART => 8,
+             _ => s.chars().map(hwpx_char_utf16_width).sum(),
+         })
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index 31742b2..cf11360 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -4669,7 +4669,7 @@ pub mod lineseg_compare;
+ 
+ pub(crate) use line_breaking::{
+     is_line_end_forbidden, is_line_start_forbidden, layout_paragraph_in_frame, layout_picture_band,
+-    paragraph_flow_end, recalculate_section_vpos, recalculate_section_vpos_with_origin, reflow_line_segs,
++    paragraph_flow_end, push_lines_below_own_floats, recalculate_section_vpos, recalculate_section_vpos_with_origin, reflow_line_segs,
+     reflow_line_segs_after_cell_split, reflow_line_segs_after_cell_text_edit,
+     reflow_line_segs_in_stored_section, restamp_indentation, tokenize_paragraph, BreakToken,
+     StoredRowMissPolicy,
+diff --git a/src/renderer/selected_composition_observer127.rs b/src/renderer/selected_composition_observer127.rs
+index 58d2c5d..4d97e18 100644
+--- a/src/renderer/selected_composition_observer127.rs
++++ b/src/renderer/selected_composition_observer127.rs
+@@ -466,7 +466,7 @@ fn source_layout_supplement_scope161(paragraphs:&[Paragraph],h:&mut BoundedHash,
+    source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,native_origin_paint_input,completed_native_rows,
+    native_frame_observation:_,reset_flow_observation,range_tags:_,field_ranges:_,orphan_field_ends:_,field_end_full_ids:_,controls,
+    ctrl_data_records:_,char_count_msb:_,raw_header_extra:_,has_para_text:_,tab_extended:_,title_marks:_,markpen_marks:_,
+-   numbering_restart:_,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_}=p;
++   numbering_restart:_,stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_,track:_}=p;
+   // native_frame_observation is an allocator OUTPUT, not a formatting input.
+   // It is changed by the very pass being observed. It confers no authority here.
+   write!(h,"origin-paint-input:{native_origin_paint_input:?};").ok()?;
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+index 49d8101..1cc6cf7 100644
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -526,7 +526,7 @@ fn serialize_paragraph_with_msb(
+     }
+ 
+     // PARA_RANGE_TAG
+-    let range_tags = para.effective_markpen_range_tags();
++    let range_tags = para.saved_range_tags();
+     if !range_tags.is_empty() {
+         let data = serialize_para_range_tag(&range_tags);
+         records.push(Record {
+@@ -668,7 +668,7 @@ fn serialize_para_header_with_mask(
+ 
+     // count 필드는 실제 데이터 기반으로 항상 재생성 (편집 후 불일치 방지)
+     w.write_u16(num_char_shapes as u16).unwrap();
+-    w.write_u16(para.effective_markpen_range_tags().len() as u16)
++    w.write_u16(para.saved_range_tags().len() as u16)
+         .unwrap();
+     w.write_u16(num_line_segs as u16).unwrap();
+ 
+diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
+index 51b85c2..58d8c64 100644
+--- a/src/serializer/cfb_writer.rs
++++ b/src/serializer/cfb_writer.rs
+@@ -247,6 +247,25 @@ fn serialize_hwp_inner(
+     crate::model::opaque_native_row_archive::prepare_native(doc,password,&mut extra_streams)
+         .map_err(SerializeError::CfbError)?;
+     super::native_computed_rows::append(doc, &header_bytes, &doc_info_bytes, &section_bytes_list, password, &mut extra_streams, &mut content_loss);
++    // [Jueony -zzzzzzm] A document with tracked changes keeps its body in ViewText; BodyText holds
++    // a stand-in with each section's first paragraph and definitions, as Hangul writes it. One
++    // with a password keeps the whole body in BodyText, which is what its reader opens.
++    let stand_ins = if doc.saves_track_changes() && password.is_none() {
++        let stand_ins = doc.sections.iter().map(|section| {
++            let stand_in = track_change_stand_in(section);
++            serialize_section_for_version(&stand_in, output_version)
++        }).collect::<Vec<_>>();
++        (stand_ins.len() == section_bytes_list.len()).then_some(stand_ins)
++    } else {
++        None
++    };
++    if let Some(stand_ins) = stand_ins {
++        for (index, bytes) in section_bytes_list.iter().enumerate() {
++            let data = if compressed { compress_stream(bytes)? } else { bytes.clone() };
++            extra_streams.push((format!("/ViewText/Section{index}"), data));
++        }
++        section_bytes_list = stand_ins;
++    }
+     let bytes = write_hwp_cfb(
+         &header_bytes,
+         &doc_info_bytes,
+@@ -265,6 +284,35 @@ fn serialize_hwp_inner(
+     Ok(SerializedDocument::new(bytes, content_loss))
+ }
+ 
++/// The BodyText Hangul keeps beside ViewText: the first paragraph's section and column
++/// definitions without any text.
++fn track_change_stand_in(section: &crate::model::document::Section) -> crate::model::document::Section {
++    use crate::model::control::Control;
++    let mut first = crate::model::paragraph::Paragraph::new_empty();
++    if let Some(source) = section.paragraphs.first() {
++        first.para_shape_id = source.para_shape_id;
++        first.style_id = source.style_id;
++        first.char_shapes = source.char_shapes.first().cloned().into_iter().collect();
++        first.raw_break_type = source.raw_break_type;
++        first.column_type = source.column_type;
++        for (index, control) in source.controls.iter().enumerate() {
++            if matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)) {
++                first.controls.push(control.clone());
++                first.ctrl_data_records.push(source.ctrl_data_records.get(index).cloned().flatten());
++            }
++        }
++        first.control_mask = if first.controls.is_empty() { 0 } else { 1 << 2 };
++        first.char_count = first.controls.len() as u32 * 8 + 1;
++        first.has_para_text = !first.controls.is_empty();
++    }
++    crate::model::document::Section {
++        section_def: section.section_def.clone(),
++        paragraphs: vec![first],
++        raw_stream: None,
++        raw_provenance: None,
++    }
++}
++
+ /// PrvText 가 비었거나 placeholder 면 본문 텍스트로 채운다.
+ ///
+ /// 원본 미리보기가 실재하면 그대로 둔다 (라운드트립 보존).
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+index 695cfa2..bfae8c4 100644
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -232,8 +232,9 @@ pub fn serialize_id_mappings(doc_info: &DocInfo) -> Vec<u8> {
+     // 최근 한컴 생성 HWP는 ID_MAPPINGS 뒤쪽 reserved count 2개까지 포함한
+     // 18개 u32 테이블을 쓴다. HWPX에서 DocInfo를 새로 구성할 때도 이
+     // 길이를 맞춰 한컴의 DocInfo contract와 동일한 형태로 직렬화한다.
+-    w.write_u32(0).unwrap();
+-    w.write_u32(0).unwrap();
++    // [Jueony -zzzzzzm] They count the tracked changes and their authors.
++    w.write_u32(doc_info.track_records().len() as u32).unwrap();
++    w.write_u32(doc_info.track_authors().len() as u32).unwrap();
+ 
+     w.into_bytes()
+ }
+diff --git a/src/serializer/hwpx/current_frame_rows.rs b/src/serializer/hwpx/current_frame_rows.rs
+index 6cf86d7..6c60450 100644
+--- a/src/serializer/hwpx/current_frame_rows.rs
++++ b/src/serializer/hwpx/current_frame_rows.rs
+@@ -38,7 +38,7 @@ fn paragraph_supplements(p:&Paragraph,depth:usize,budget:&mut usize,out:&mut Vec
+   source_line_seg_vertical_pos,native_source_synthetic_seal,native_source_synthetic_context,native_origin_paint_input,completed_native_rows,
+   native_frame_observation,reset_flow_observation:_,range_tags:_,field_ranges:_,orphan_field_ends:_,field_end_full_ids:_,controls,ctrl_data_records:_,
+   char_count_msb:_,raw_header_extra:_,has_para_text:_,tab_extended:_,title_marks:_,markpen_marks:_,numbering_restart:_,
+-  stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_}=p;
++  stored_text_partition_dirty,cell_format_vpos_dirty,cell_vpos_reset,numbering_marker,grid_folds:_,track:_}=p;
+  if controls.len()>4096||(!captions&&completed_native_rows.is_some())||layout_space_metrics.len()>MAX_ROWS
+   ||source_line_seg_vertical_pos.as_ref().is_some_and(|v|v.len()>MAX_ROWS){return None;}
+  // Caption-only output binds existing body row owners as immutable inputs.
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+index 3ef58b4..2467aa9 100644
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -102,6 +102,9 @@ pub fn write_header(doc: &Document, ctx: &SerializeContext) -> Result<Vec<u8>, S
+             .write_all(memo_properties.as_bytes())
+             .map_err(|e| SerializeError::XmlError(format!("memoProperties splice: {e}")))?;
+     }
++    w.get_mut()
++        .write_all(crate::model::track_change::lists_xml(&doc.doc_info).as_bytes())
++        .map_err(|e| SerializeError::XmlError(format!("trackChanges: {e}")))?;
+     end_tag(&mut w, "hh:refList")?;
+ 
+     // 문서 설정 tail: 원본 HWPX 가 있으면 그대로 splice(compatibleDocument/
+@@ -113,6 +116,7 @@ pub fn write_header(doc: &Document, ctx: &SerializeContext) -> Result<Vec<u8>, S
+             // 문서 연결 and 호환 문서 are the parts of the tail an edit may change.
+             let tail = tail_with_link_path(tail, doc.doc_info.link_path.as_deref().unwrap_or(""));
+             let tail = crate::model::compatible_document::tail_with_setting(&tail, compatible);
++            let tail = crate::model::track_change::tail_with_setting(&tail, &doc.doc_info);
+             w.get_mut()
+                 .write_all(tail.as_bytes())
+                 .map_err(|e| SerializeError::XmlError(format!("head tail splice: {e}")))?;
+@@ -125,7 +129,13 @@ pub fn write_header(doc: &Document, ctx: &SerializeContext) -> Result<Vec<u8>, S
+                 None => write_compatible_document(&mut w)?,
+             }
+             write_doc_option(&mut w, doc.doc_info.link_path.as_deref().unwrap_or(""))?;
+-            write_track_change_config(&mut w, track_change_flags(&doc.doc_info))?;
++            if doc.doc_info.track_password().is_some() {
++                w.get_mut()
++                    .write_all(crate::model::track_change::setting_xml(&doc.doc_info).as_bytes())
++                    .map_err(|e| SerializeError::XmlError(format!("trackchageConfig: {e}")))?;
++            } else {
++                write_track_change_config(&mut w, track_change_flags(&doc.doc_info))?;
++            }
+         }
+     }
+ 
+diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
+index 90bfb0f..652af67 100644
+--- a/src/serializer/hwpx/mod.rs
++++ b/src/serializer/hwpx/mod.rs
+@@ -364,7 +364,7 @@ fn serialize_hwpx_with_checked_body_ids(
+     //      보존한 것을 그대로 되쓴다(content.hpf 참조는 write_content_hpf 의
+     //      원본 splice 가 담당).
+     for (path, bytes) in &doc.hwpx_aux_entries {
+-        if path.starts_with("Scripts/") {
++        if path.starts_with("Scripts/") || path.starts_with("DocHistory/") {
+             z.write_deflated(path, bytes)?;
+         }
+     }
+@@ -491,6 +491,7 @@ fn serialize_hwpx_with_checked_body_ids(
+         &master_items,
+         metadata_source.as_deref().or_else(||doc.hwpx_aux_entry("Contents/content.hpf")),
+     )?;
++    let content_hpf = crate::model::doc_history::manifest_with_history(content_hpf, doc);
+     z.write_deflated("Contents/content.hpf", &content_hpf)?;
+     if let Some(carrier) = crate::document_core::document_metadata::encode_summary_carrier(doc, &content_hpf).map_err(SerializeError::XmlError)? {
+         z.write_deflated(crate::document_core::document_metadata::SUMMARY_CARRIER_PATH, &carrier)?;
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+index de190db..6dc36db 100644
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -759,8 +759,9 @@ pub(crate) fn render_hp_p_open(p: &Paragraph, id: u32, style_id_ref: u8) -> Stri
+             0
+         };
+     format!(
+-        r#"<hp:p id="{}" paraPrIDRef="{}" styleIDRef="{}" pageBreak="{}" columnBreak="{}" merged="0">"#,
++        r#"<hp:p id="{}" paraPrIDRef="{}" styleIDRef="{}" pageBreak="{}" columnBreak="{}" merged="0"{}>"#,
+         id, p.para_shape_id, style_id_ref, page_break, column_break,
++        p.track_para_id().map_or(String::new(), |id| format!(r#" paraTcId="{id}""#)),
+     )
+ }
+ 
+@@ -1324,6 +1325,8 @@ struct RunSplitter {
+     segs: Vec<(u32, u32)>,
+     /// 다음 적용할 경계 인덱스.
+     next: usize,
++    /// [Jueony -zzzzzzm] `charTcId` of each run in `segs`; empty without tracked shape changes.
++    track_ids: Vec<Option<u32>>,
+     /// 완성된 run 시퀀스.
+     runs: String,
+     /// 현재 run 의 내부 콘텐츠 버퍼.
+@@ -1337,8 +1340,11 @@ impl RunSplitter {
+         if segs.is_empty() {
+             segs.push((0, 0)); // 규칙 3
+         }
++        let shaped = para.track.iter().any(|span| span.kind == crate::model::track_change::CHAR_SHAPE);
++        let track_ids = if shaped { segs.iter().map(|(start, _)| para.track_char_id(*start)).collect() } else { Vec::new() };
+         Self {
+             segs,
++            track_ids,
+             next: 1,
+             runs: String::new(),
+             content: String::new(),
+@@ -1376,10 +1382,14 @@ impl RunSplitter {
+ 
+     /// 현재 run 을 `<hp:run charPrIDRef>` 로 감싸 완성 목록에 추가.
+     fn close_run(&mut self) {
+-        self.runs.push_str(&format!(
+-            r#"<hp:run charPrIDRef="{}">"#,
+-            self.segs[self.next - 1].1
+-        ));
++        match self.track_ids.get(self.next - 1).copied().flatten() {
++            Some(id) => self.runs.push_str(&format!(
++                r#"<hp:run charPrIDRef="{}" charTcId="{id}">"#, self.segs[self.next - 1].1)),
++            None => self.runs.push_str(&format!(
++                r#"<hp:run charPrIDRef="{}">"#,
++                self.segs[self.next - 1].1
++            )),
++        }
+         if self.content.is_empty() {
+             // 규칙 5 — 빈 run 도 <hp:t></hp:t> 로 방출해 재파싱 시 entry 보존
+             self.runs.push_str("<hp:t></hp:t>");
+@@ -1596,12 +1606,13 @@ fn render_control_slot_tracked(
+ /// lineseg 방출을 억제해야 한다 — textpos 사다리와 어긋난 lineseg 는 한글이
+ /// 그 문단부터 본문을 통째 폐기하는 트리거다.
+ /// 문자와 개체 슬롯을 같은 UTF-16 축에서 보며, 형광펜 자체는 축을 소비하지 않는다.
+-struct PositionedMarkpens<'a> {
+-    marks: Vec<(u32, &'a crate::model::paragraph::MarkpenMark)>,
++/// [Jueony -zzzzzzm] 변경 내용 추적 marks go the same way, so each mark is its place and its XML.
++struct PositionedMarkpens {
++    marks: Vec<(u32, String)>,
+     next: usize,
+ }
+ 
+-impl PositionedMarkpens<'_> {
++impl PositionedMarkpens {
+     fn flush(
+         &mut self,
+         position: u32,
+@@ -1618,19 +1629,14 @@ impl PositionedMarkpens<'_> {
+             return;
+         }
+         flush_text_fragment(&mut splitter.content, text, &para.tab_extended, cursor);
+-        while let Some(&(pos, mark)) = self.marks.get(self.next) {
++        while let Some((pos, mark)) = self.marks.get(self.next) {
++            let pos = *pos;
+             if pos > position {
+                 break;
+             }
+             splitter.cut_before(pos);
+             splitter.content.push_str("<hp:t>");
+-            match &mark.color {
+-                Some(color) => splitter.content.push_str(&format!(
+-                    r#"<hp:markpenBegin color="{}"/>"#,
+-                    xml_escape(color)
+-                )),
+-                None => splitter.content.push_str("<hp:markpenEnd/>"),
+-            }
++            splitter.content.push_str(mark);
+             splitter.content.push_str("</hp:t>");
+             self.next += 1;
+         }
+@@ -1672,6 +1678,7 @@ fn render_runs_in_paragraph_scope(
+         // 표시만 있고 텍스트가 없는 문단도 8유닛을 점유한다 — 여기서 빠지면 축이 밀린다.
+         && para.title_marks.is_empty()
+         && para.markpen_marks.is_empty()
++        && para.track.is_empty()
+     {
+         // 방출할 것이 없는 문단 — 옮길 슬롯도 없으므로 위치 축은 그대로다.
+         return (String::new(), true, 0, Vec::new(), Vec::new());
+@@ -1805,6 +1812,7 @@ fn render_runs_in_paragraph_scope(
+     if slots.is_empty()
+         && para.field_ranges.is_empty()
+         && para.orphan_field_ends.is_empty()
++        && para.track.is_empty()
+         && splitter.single_run()
+     {
+         let t = render_hp_t_content(&para.text, &para.tab_extended, &mut cursor);
+@@ -1880,7 +1888,11 @@ fn render_runs_in_paragraph_scope(
+         marks: para
+             .markpen_marks
+             .iter()
+-            .map(|m| (m.stream_position(para), m))
++            .map(|m| (m.stream_position(para), match &m.color {
++                Some(color) => format!(r#"<hp:markpenBegin color="{}"/>"#, xml_escape(color)),
++                None => "<hp:markpenEnd/>".to_string(),
++            }))
++            .chain(para.track_marks_xml())
+             .collect(),
+         next: 0,
+     };

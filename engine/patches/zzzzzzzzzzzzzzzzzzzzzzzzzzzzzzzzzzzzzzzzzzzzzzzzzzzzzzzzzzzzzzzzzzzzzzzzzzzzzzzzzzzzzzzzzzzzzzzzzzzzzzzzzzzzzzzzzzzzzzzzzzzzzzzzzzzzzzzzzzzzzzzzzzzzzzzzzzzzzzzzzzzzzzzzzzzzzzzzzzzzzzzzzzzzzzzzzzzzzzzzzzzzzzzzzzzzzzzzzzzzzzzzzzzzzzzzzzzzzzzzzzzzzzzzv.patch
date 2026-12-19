@@ -28,7 +28,7 @@ index 0ddfdb7..f98eb38 100644
      /// `at` is in as a table of its own.
      pub fn clip_shape_sample_native(&self, at: &ClipPoint, cell: bool) -> Result<Vec<Paragraph>, HwpError> {
 diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
-index a1426c0..97f35d8 100644
+index dd229fe..6b31f54 100644
 --- a/src/document_core/commands/object_ops/char_overlap_story.rs
 +++ b/src/document_core/commands/object_ops/char_overlap_story.rs
 @@ -424,6 +424,17 @@ impl DocumentCore {
@@ -367,7 +367,7 @@ index 0000000..af18a99
 +    }
 +}
 diff --git a/src/document_core/commands/object_ops/mod.rs b/src/document_core/commands/object_ops/mod.rs
-index 12ce9a6..6bdbf5c 100644
+index 9a13d41..bd49173 100644
 --- a/src/document_core/commands/object_ops/mod.rs
 +++ b/src/document_core/commands/object_ops/mod.rs
 @@ -16,6 +16,8 @@ mod connector;

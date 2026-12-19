@@ -1,1294 +1,177 @@
-diff --git a/src/document_core/commands/document_insert.rs b/src/document_core/commands/document_insert.rs
-index fb8c6a4..ad35b3d 100644
---- a/src/document_core/commands/document_insert.rs
-+++ b/src/document_core/commands/document_insert.rs
-@@ -1,84 +1,282 @@
--//! Bounded file insertion: text, tables and pictures; no HTML downgrade.
-+//! 문서 끼워 넣기: another HWP/HWPX file's content at a body position, no HTML downgrade.
-+//! [Jueony -zzzzzzd] Any document (several sections, notes, fields, shapes, 머리말·꼬리말) with
-+//! Hangul 2024's options: 스타일의 글자 모양 유지, 스타일의 문단 모양 유지, 스타일 유지, 쪽 모양 유지.
- use crate::document_core::DocumentCore;
- use crate::error::HwpError;
- use crate::model::control::Control;
- use crate::model::document::Document;
- use crate::model::paragraph::Paragraph;
-+use crate::model::shape::ShapeObject;
-+use std::collections::HashMap;
- 
- fn refused(message: &str) -> HwpError { HwpError::RenderError(message.into()) }
- 
--fn validate_paragraphs(
--    paragraphs: &[Paragraph], document: &Document, depth: usize,
--    count: &mut usize, characters: &mut usize, cells: &mut usize,
--) -> Result<(), HwpError> {
--    if depth > 8 { return Err(refused("삽입 원본의 중첩 깊이가 한도를 넘습니다")); }
--    for paragraph in paragraphs {
--        *count += 1; *characters += paragraph.text.chars().count();
--        if *count > 5000 || *characters > 100000 {
--            return Err(refused("삽입 원본은 5,000문단 / 10만 문자 이내여야 합니다"));
--        }
--        if !paragraph.field_ranges.is_empty() {
--            return Err(refused("필드가 있는 문서 삽입은 아직 지원하지 않습니다"));
-+/// Runs `visit` on every paragraph of the tree, the ones inside tables, shapes and notes too.
-+fn each_paragraph(paragraphs: &mut [Paragraph], visit: &mut dyn FnMut(&mut Paragraph)) {
-+    fn shape(object: &mut ShapeObject, visit: &mut dyn FnMut(&mut Paragraph)) {
-+        match object {
-+            ShapeObject::Picture(picture) => {
-+                if let Some(caption) = &mut picture.caption { each_paragraph(&mut caption.paragraphs, visit); }
-+            }
-+            ShapeObject::Ole(ole) => {
-+                if let Some(caption) = &mut ole.caption { each_paragraph(&mut caption.paragraphs, visit); }
-+            }
-+            ShapeObject::Chart(chart) => {
-+                if let Some(caption) = &mut chart.caption { each_paragraph(&mut caption.paragraphs, visit); }
-+            }
-+            ShapeObject::Group(group) => {
-+                for child in &mut group.children { shape(child, visit); }
-+                if let Some(caption) = &mut group.caption { each_paragraph(&mut caption.paragraphs, visit); }
-+            }
-+            _ => {}
-         }
--        if paragraph.para_shape_id as usize >= document.doc_info.para_shapes.len()
--            || paragraph.style_id as usize >= document.doc_info.styles.len()
--            || paragraph.char_shapes.iter().any(|run| run.char_shape_id as usize >= document.doc_info.char_shapes.len()) {
--            return Err(refused("삽입 원본의 서식 참조가 유효하지 않습니다"));
-+        if let Some(drawing) = object.drawing_mut() {
-+            if let Some(text_box) = &mut drawing.text_box { each_paragraph(&mut text_box.paragraphs, visit); }
-+            if let Some(caption) = &mut drawing.caption { each_paragraph(&mut caption.paragraphs, visit); }
-         }
--        for control in &paragraph.controls {
-+    }
-+    for paragraph in paragraphs {
-+        visit(paragraph);
-+        for control in &mut paragraph.controls {
-             match control {
--                Control::SectionDef(_) | Control::ColumnDef(_) if depth == 0 => {},
-                 Control::Table(table) => {
--                    *cells += table.cells.len();
--                    if *cells > 1000 { return Err(refused("삽입 원본의 표는 총 1,000셀 이내여야 합니다")); }
--                    for cell in &table.cells {
--                        validate_paragraphs(&cell.paragraphs, document, depth + 1, count, characters, cells)?;
--                    }
--                    if let Some(caption) = &table.caption {
--                        validate_paragraphs(&caption.paragraphs, document, depth + 1, count, characters, cells)?;
--                    }
--                },
-+                    for cell in &mut table.cells { each_paragraph(&mut cell.paragraphs, visit); }
-+                    if let Some(caption) = &mut table.caption { each_paragraph(&mut caption.paragraphs, visit); }
-+                }
-                 Control::Picture(picture) => {
--                    if let Some(caption) = &picture.caption {
--                        validate_paragraphs(&caption.paragraphs, document, depth + 1, count, characters, cells)?;
--                    }
--                },
--                _ => return Err(refused("현재 문서 삽입은 본문·표·그림만 지원합니다. 머리말/각주/필드/도형 등은 제외됩니다")),
-+                    if let Some(caption) = &mut picture.caption { each_paragraph(&mut caption.paragraphs, visit); }
-+                }
-+                Control::Equation(equation) => {
-+                    if let Some(caption) = &mut equation.caption { each_paragraph(&mut caption.paragraphs, visit); }
-+                }
-+                Control::Shape(object) => shape(object, visit),
-+                Control::Header(story) => each_paragraph(&mut story.paragraphs, visit),
-+                Control::Footer(story) => each_paragraph(&mut story.paragraphs, visit),
-+                Control::Footnote(note) => each_paragraph(&mut note.paragraphs, visit),
-+                Control::Endnote(note) => each_paragraph(&mut note.paragraphs, visit),
-+                Control::HiddenComment(comment) => each_paragraph(&mut comment.paragraphs, visit),
-+                Control::Field(field) => each_paragraph(&mut field.memo_paragraphs, visit),
-+                _ => {}
-             }
-         }
-     }
--    Ok(())
-+}
-+
-+/// Every paragraph of a section, its 바탕쪽 included.
-+fn each_section_paragraph(section: &mut crate::model::document::Section, visit: &mut dyn FnMut(&mut Paragraph)) {
-+    each_paragraph(&mut section.paragraphs, visit);
-+    for page in &mut section.section_def.master_pages {
-+        each_paragraph(&mut page.paragraphs, visit);
-+    }
-+}
-+
-+/// `name` with 사본(숫자) after it, the first number no style has.
-+fn copy_name(name: &str, taken: &dyn Fn(&str) -> bool) -> String {
-+    (1..).map(|number| format!("{name} 사본({number})")).find(|name| !taken(name)).unwrap_or_default()
- }
- 
- impl DocumentCore {
--    /// Parse and validate before touching destination IDs/content.
-+    /// The file's content with the destination's page layout and the styles as they come.
-     pub fn insert_document_bytes_native(
-         &mut self, section_idx: usize, para_idx: usize, char_offset: usize, data: &[u8],
-     ) -> Result<String, HwpError> {
--        if data.is_empty() || data.len() > 32 * 1024 * 1024 {
--            return Err(refused("삽입 파일은 비어 있지 않은 32MiB 이하 HWP/HWPX여야 합니다"));
-+        self.insert_document_bytes_with_options_native(section_idx, para_idx, char_offset, data, [true, true, false, false])
-+    }
-+
-+    /// `keep`: 글자 모양, 문단 모양, 스타일, 쪽 모양 유지.
-+    /// Parses and checks before touching destination ids or content.
-+    pub fn insert_document_bytes_with_options_native(
-+        &mut self, section_idx: usize, para_idx: usize, char_offset: usize, data: &[u8], keep: [bool; 4],
-+    ) -> Result<String, HwpError> {
-+        let [keep_characters, keep_paragraphs, keep_styles, keep_pages] = keep;
-+        if data.is_empty() || data.len() > 256 * 1024 * 1024 {
-+            return Err(refused("삽입 파일은 비어 있지 않은 256MiB 이하 파일이어야 합니다"));
-         }
--        let section = self.document.sections.get(section_idx)
--            .ok_or_else(|| refused("대상 구역이 없습니다"))?;
--        let paragraph = section.paragraphs.get(para_idx)
-+        let paragraph = self.document.sections.get(section_idx)
-+            .ok_or_else(|| refused("대상 구역이 없습니다"))?
-+            .paragraphs.get(para_idx)
-             .ok_or_else(|| refused("대상 문단이 없습니다"))?;
--        if char_offset > paragraph.text.chars().count() {
-+        let logical_length = paragraph.text.chars().count()
-+            + paragraph.controls.iter().filter(|control| Paragraph::is_split_movable_control(control)).count();
-+        if char_offset > logical_length {
-             return Err(refused("대상 문자 위치가 문단 범위를 벗어났습니다"));
-         }
--        let source = DocumentCore::from_bytes(data)?.document;
--        if source.sections.len() != 1 {
--            return Err(refused("현재는 단일 구역 원본만 삽입할 수 있습니다"));
--        }
--        if source.sections[0].paragraphs.is_empty() {
-+        let mut source = DocumentCore::from_bytes(data)?.document;
-+        if source.sections.is_empty() || source.sections.iter().any(|section| section.paragraphs.is_empty()) {
-             return Err(refused("삽입 원본에 문단이 없습니다"));
-         }
--        if self.document.doc_info.styles.len() + source.doc_info.styles.len() > 256
--            || self.document.doc_info.para_shapes.len() + source.doc_info.para_shapes.len() > 65535 {
-+        self.prepare_source(&mut source, keep_styles)?;
-+        let styles_before = self.document.doc_info.styles.len();
-+
-+        let reply = if keep_pages {
-+            let (first, count) = self.insert_foreign_sections_native(section_idx, para_idx, char_offset, source)?;
-+            let sections = first..first + count;
-+            let changed = self.join_styles(styles_before, sections.clone(), None, keep_characters, keep_paragraphs, keep_styles);
-+            if changed {
-+                self.rebuild_resolved_styles();
-+                for section in sections { self.relay_inserted_section(section); }
-+                self.rebuild_derived_state();
-+                self.paginate_if_needed();
-+                self.invalidate_page_tree_cache();
-+            }
-+            serde_json::json!({ "ok": true, "sectionIdx": first + count, "paraIdx": 0, "charOffset": 0 }).to_string()
-+        } else {
-+            let reply = self.paste_foreign_document_content_native(section_idx, para_idx, char_offset, source, false)?;
-+            let last = serde_json::from_str::<serde_json::Value>(&reply).ok()
-+                .and_then(|value| value["paraIdx"].as_u64()).and_then(|value| usize::try_from(value).ok())
-+                .ok_or_else(|| refused("삽입 결과를 확인하지 못했습니다"))?;
-+            let changed = self.join_styles(
-+                styles_before, section_idx..section_idx + 1, Some(para_idx..=last), keep_characters, keep_paragraphs, keep_styles,
-+            );
-+            if changed {
-+                self.rebuild_resolved_styles();
-+                for index in para_idx..=last { self.reflow_paragraph(section_idx, index); }
-+                let hwp3_layout = self.document.layout_profile().hwp3_layout();
-+                crate::renderer::composer::recalculate_section_vpos(
-+                    &mut self.document.sections[section_idx].paragraphs, para_idx, Some(para_idx + 1..last + 1), None,
-+                    &self.styles, self.dpi, hwp3_layout,
-+                );
-+            }
-+            // Notes among the new text take their numbers in the order of the document.
-+            self.renumber_note_numbers(false);
-+            self.renumber_note_numbers(true);
-+            self.rebuild_section(section_idx);
-+            self.invalidate_page_tree_cache();
-+            let mut reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| refused("삽입 결과를 확인하지 못했습니다"))?;
-+            reply["sectionIdx"] = serde_json::json!(section_idx);
-+            reply.to_string()
-+        };
-+        self.document.doc_info.raw_stream_dirty = true;
-+        Ok(reply)
-+    }
-+
-+    /// References past the source's own tables point at its first entry, and with 스타일 유지 a
-+    /// style that differs from the destination's of the same name gets a name of its own.
-+    fn prepare_source(&self, source: &mut Document, keep_styles: bool) -> Result<(), HwpError> {
-+        let (shapes, styles, characters) =
-+            (source.doc_info.para_shapes.len(), source.doc_info.styles.len(), source.doc_info.char_shapes.len());
-+        if self.document.doc_info.para_shapes.len() + shapes > 65_535 {
-             return Err(refused("서식 참조 개수 한도를 넘어서 삽입하지 않았습니다"));
-         }
--        validate_paragraphs(&source.sections[0].paragraphs, &source, 0, &mut 0, &mut 0, &mut 0)?;
--        let result = self.paste_foreign_document_content_native(section_idx, para_idx, char_offset, source, false)?;
--        self.document.doc_info.raw_stream_dirty = true;
--        Ok(result)
-+        for section in &mut source.sections {
-+            each_section_paragraph(section, &mut |paragraph| {
-+                if usize::from(paragraph.para_shape_id) >= shapes { paragraph.para_shape_id = 0; }
-+                if usize::from(paragraph.style_id) >= styles { paragraph.style_id = 0; }
-+                for run in &mut paragraph.char_shapes {
-+                    if run.char_shape_id as usize >= characters { run.char_shape_id = 0; }
-+                }
-+            });
-+        }
-+        let own = &self.document.doc_info.styles;
-+        let fresh = source.doc_info.styles.iter().filter(|style| !own.iter().any(|mine| mine.local_name == style.local_name)).count();
-+        if own.len() + if keep_styles { styles } else { fresh } > 256 {
-+            return Err(refused("스타일 수가 256개를 넘어서 삽입하지 않았습니다"));
-+        }
-+        if keep_styles {
-+            let mut names: Vec<String> = own.iter().map(|style| style.local_name.clone())
-+                .chain(source.doc_info.styles.iter().map(|style| style.local_name.clone())).collect();
-+            let differs = |style: &crate::model::style::Style| {
-+                let Some(mine) = own.iter().find(|mine| mine.local_name == style.local_name) else { return false };
-+                let same_paragraph = self.document.doc_info.para_shapes.get(usize::from(mine.para_shape_id))
-+                    .zip(source.doc_info.para_shapes.get(usize::from(style.para_shape_id))).is_some_and(|(a, b)| a == b);
-+                let same_characters = self.document.doc_info.char_shapes.get(usize::from(mine.char_shape_id))
-+                    .zip(source.doc_info.char_shapes.get(usize::from(style.char_shape_id))).is_some_and(|(a, b)| a == b);
-+                !same_paragraph || !same_characters
-+            };
-+            let renamed: Vec<bool> = source.doc_info.styles.iter().map(differs).collect();
-+            for (style, renamed) in source.doc_info.styles.iter_mut().zip(renamed) {
-+                if renamed {
-+                    let name = copy_name(&style.local_name, &|name| names.iter().any(|taken| taken == name));
-+                    names.push(name.clone());
-+                    style.local_name = name;
-+                    style.raw_data = None;
-+                }
-+            }
-+        }
-+        Ok(())
-+    }
-+
-+    /// Points the new content at the destination's style of the same name. What the source's
-+    /// style itself said (its character or paragraph shape) becomes the destination style's
-+    /// unless it is kept; formatting put over the style always stays. The duplicate styles the
-+    /// transfer added go away. Returns whether a shape changed.
-+    fn join_styles(
-+        &mut self, styles_before: usize, sections: std::ops::Range<usize>, paragraphs: Option<std::ops::RangeInclusive<usize>>,
-+        keep_characters: bool, keep_paragraphs: bool, keep_styles: bool,
-+    ) -> bool {
-+        let styles = self.document.doc_info.styles.clone();
-+        let mut joined: HashMap<usize, usize> = HashMap::new();
-+        for (index, style) in styles.iter().enumerate().skip(styles_before) {
-+            if let Some(own) = styles[..styles_before].iter()
-+                .position(|own| own.local_name == style.local_name && own.style_type == style.style_type)
-+            {
-+                joined.insert(index, own);
-+            }
-+        }
-+        if joined.is_empty() {
-+            return false;
-+        }
-+        // The places of the styles that stay once the duplicates are gone.
-+        let mut place: HashMap<usize, u8> = HashMap::new();
-+        let mut kept = styles_before;
-+        for index in styles_before..styles.len() {
-+            if !joined.contains_key(&index) {
-+                place.insert(index, u8::try_from(kept).unwrap_or(0));
-+                kept += 1;
-+            }
-+        }
-+        let mut changed = false;
-+        let mut visit = |paragraph: &mut Paragraph| {
-+            let index = usize::from(paragraph.style_id);
-+            for control in &mut paragraph.controls {
-+                if let Control::Ruby(ruby) = control {
-+                    let index = usize::from(ruby.style_id_ref);
-+                    if let Some(own) = joined.get(&index) { ruby.style_id_ref = *own as u16; }
-+                    else if let Some(place) = place.get(&index) { ruby.style_id_ref = u16::from(*place); }
-+                }
-+            }
-+            if let Some(place) = place.get(&index) {
-+                paragraph.style_id = *place;
-+                return;
-+            }
-+            let Some(own) = joined.get(&index) else { return };
-+            let (from, to) = (&styles[index], &styles[*own]);
-+            if !keep_styles && !keep_paragraphs && paragraph.para_shape_id == from.para_shape_id
-+                && from.para_shape_id != to.para_shape_id
-+            {
-+                paragraph.para_shape_id = to.para_shape_id;
-+                changed = true;
-+            }
-+            if !keep_styles && !keep_characters && from.char_shape_id != to.char_shape_id {
-+                for run in &mut paragraph.char_shapes {
-+                    if run.char_shape_id == u32::from(from.char_shape_id) {
-+                        run.char_shape_id = u32::from(to.char_shape_id);
-+                        changed = true;
-+                    }
-+                }
-+            }
-+            paragraph.style_id = *own as u8;
-+        };
-+        for section in sections {
-+            let Some(section) = self.document.sections.get_mut(section) else { continue };
-+            match &paragraphs {
-+                Some(range) => {
-+                    let end = (*range.end() + 1).min(section.paragraphs.len());
-+                    each_paragraph(&mut section.paragraphs[*range.start()..end], &mut visit);
-+                }
-+                None => each_section_paragraph(section, &mut visit),
-+            }
-+        }
-+        let mut index = 0;
-+        self.document.doc_info.styles.retain(|_| {
-+            index += 1;
-+            !joined.contains_key(&(index - 1))
-+        });
-+        for style in self.document.doc_info.styles.iter_mut().skip(styles_before) {
-+            let next = usize::from(style.next_style_id);
-+            if let Some(own) = joined.get(&next) { style.next_style_id = *own as u8; }
-+            else if let Some(place) = place.get(&next) { style.next_style_id = *place; }
-+        }
-+        changed
-     }
- }
-diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index 6aa1961..02da45e 100644
---- a/src/document_core/commands/foreign_paste.rs
-+++ b/src/document_core/commands/foreign_paste.rs
-@@ -503,6 +503,10 @@ impl BinPool {
-     }
- }
- 
-+// [Jueony -zzzzzzd] 문서 끼워 넣기의 쪽 모양 유지: whole sections of another document.
-+#[path = "foreign_sections.rs"]
-+mod foreign_sections;
-+
- /// 외부 문서에서 1-based 참조로 바이너리를 찾는다(`find_bin_data_index` 와 같은 규칙).
- fn find_foreign_bin_content(foreign: &Document, id: u16) -> Option<&BinDataContent> {
-     if id == 0 {
-@@ -792,6 +796,11 @@ impl RemapCtx<'_> {
-                     *id = self.map.char_shape(*id);
-                 }
-             }
-+            Control::Equation(equation) => {
-+                if let Some(caption) = &mut equation.caption {
-+                    self.paragraphs(&mut caption.paragraphs);
-+                }
-+            }
-             // 덧말의 `styleIDRef` 는 스타일 표를 가리킨다(HWP5 컨트롤 데이터의 style id).
-             Control::Ruby(ruby) => {
-                 if let Ok(old) = u8::try_from(ruby.style_id_ref) {
-diff --git a/src/document_core/commands/foreign_sections.rs b/src/document_core/commands/foreign_sections.rs
+diff --git a/src/document_core/commands/cell_looks.rs b/src/document_core/commands/cell_looks.rs
 new file mode 100644
-index 0000000..facbd07
+index 0000000..5e69fa4
 --- /dev/null
-+++ b/src/document_core/commands/foreign_sections.rs
-@@ -0,0 +1,99 @@
-+//! [Jueony -zzzzzzd] 문서 끼워 넣기 with 쪽 모양 유지: the section is split at the caret and the
-+//! other document's sections go in between with their paper, columns, page borders and 바탕쪽.
-+use super::{merge_foreign_doc_info, next_free_field_id, BinPool, RemapCtx};
++++ b/src/document_core/commands/cell_looks.rs
+@@ -0,0 +1,42 @@
++//! [Jueony] 셀 속성(테두리·배경·여백·정렬)을 모델에서 바꾼 뒤 파생 상태를 다시 맞춘다.
++//! 셀 경로로 닿으므로 최상위 표와 중첩 표가 같은 길을 쓴다.
++
 +use crate::document_core::DocumentCore;
 +use crate::error::HwpError;
-+use crate::model::control::Control;
-+use crate::model::document::{Document, Section};
-+use crate::model::style::HeadType;
 +
 +impl DocumentCore {
-+    /// Splits the section at the caret and puts `foreign`'s sections between the two parts.
-+    /// Returns the index of the first section put in and how many there are.
-+    pub(in crate::document_core::commands) fn insert_foreign_sections_native(
-+        &mut self, section_idx: usize, para_idx: usize, char_offset: usize, foreign: Document,
-+    ) -> Result<(usize, usize), HwpError> {
-+        let count = foreign.sections.len();
-+        if self.document.sections.len() + count + 1 > u16::MAX as usize {
-+            return Err(HwpError::RenderError("구역 개수 제한을 초과합니다".into()));
-+        }
-+        self.insert_section_break_native(section_idx, para_idx, char_offset)?;
-+
-+        let mut pool = BinPool::take(&mut self.document);
-+        let map = merge_foreign_doc_info(&mut self.document, &foreign, &mut pool);
-+        let mut sections: Vec<Section> = foreign.sections.clone();
-+        {
-+            let mut context = RemapCtx {
-+                map: &map, foreign: &foreign, pool: &mut pool, next_field_id: next_free_field_id(&self.document),
-+            };
-+            for section in &mut sections {
-+                context.paragraphs(&mut section.paragraphs);
-+                let definition = &mut section.section_def;
-+                definition.page_border_fill.border_fill_id = map.border_fill_ref(definition.page_border_fill.border_fill_id);
-+                for fill in &mut definition.extra_page_border_fills {
-+                    fill.border_fill_id = map.border_fill_ref(fill.border_fill_id);
-+                }
-+                definition.outline_numbering_id = map.numbering_ref(definition.outline_numbering_id, HeadType::Outline);
-+                // The kept raw list still names the other document's shapes: the pages are written
-+                // from the model instead.
-+                if !definition.master_pages.is_empty() {
-+                    definition.extra_child_records.clear();
-+                    definition.raw_master_pages_seal = None;
-+                }
-+                for page in &mut definition.master_pages {
-+                    context.paragraphs(&mut page.paragraphs);
-+                }
-+                let definition = definition.clone();
-+                if let Some(owner) = section.paragraphs.first_mut() {
-+                    for control in &mut owner.controls {
-+                        if let Control::SectionDef(own) = control {
-+                            **own = definition;
-+                            break;
-+                        }
-+                    }
-+                }
-+                section.raw_stream = None;
-+                section.raw_provenance = None;
-+            }
-+        }
-+        let imported = pool.imported();
-+        pool.restore(&mut self.document);
-+        if imported {
-+            self.bump_bin_data_epoch();
-+        }
-+
-+        let first = section_idx + 1;
-+        for (index, section) in sections.into_iter().enumerate() {
-+            self.document.sections.insert(first + index, section);
-+        }
-+        self.document.doc_properties.section_count = self.document.sections.len() as u16;
-+        self.document.doc_properties.raw_data = None;
-+        self.document.doc_info.raw_stream_dirty = true;
-+        self.pending_pagination_job = None;
-+        self.deferred_pagination_descriptor = None;
-+        self.deferred_pagination_revision = self.deferred_pagination_revision.wrapping_add(1);
-+        self.para_column_map.clear();
++    /// `path` 의 마지막 항목이 가리키는 표에서 `reflow` 셀들의 줄을 다시 나누고, 스타일과
++    /// 바깥 표의 측정값, 쪽 배치를 새로 만든다.
++    pub fn refresh_cells_native(
++        &mut self,
++        section: usize,
++        paragraph: usize,
++        path: &[(usize, usize, usize)],
++        reflow: &[usize],
++    ) -> Result<(), HwpError> {
++        let (Some(&(root, _, _)), Some(&(control, _, _))) = (path.first(), path.last()) else {
++            return Err(HwpError::RenderError("경로가 비어있습니다".to_string()));
++        };
 +        self.rebuild_resolved_styles();
-+        // The stored lines were measured on another program's line axis: lay them out here.
-+        for section in first..first + count {
-+            self.relay_inserted_section(section);
++        let depth = path.len() - 1;
++        let mut leaf = path.to_vec();
++        for &cell in reflow {
++            let count = self
++                .resolve_table_mut_by_cell_path(section, paragraph, path)?
++                .cells
++                .get(cell)
++                .map_or(0, |cell| cell.paragraphs.len());
++            for inner in 0..count {
++                leaf[depth] = (control, cell, inner);
++                self.reflow_cell_paragraph_by_path(section, paragraph, &leaf, inner);
++            }
++            if count > 0 {
++                leaf[depth] = (control, cell, 0);
++                self.recalculate_cell_paragraph_vpos_by_path(section, paragraph, &leaf, 0, None);
++            }
 +        }
-+        self.rebuild_derived_state();
-+        self.renumber_note_numbers(false);
-+        self.renumber_note_numbers(true);
-+        self.paginate_if_needed();
-+        self.invalidate_page_tree_cache();
-+        Ok((first, count))
-+    }
-+
-+    /// Lays out a section's body lines again and joins their places into one flow.
-+    pub(in crate::document_core::commands) fn relay_inserted_section(&mut self, section: usize) {
-+        self.reflow_body_paragraphs_in_section(section);
-+        let hwp3_layout = self.document.layout_profile().hwp3_layout();
-+        let paragraphs = &mut self.document.sections[section].paragraphs;
-+        let count = paragraphs.len();
-+        crate::renderer::composer::recalculate_section_vpos(
-+            paragraphs, 0, Some(0..count), None, &self.styles, self.dpi, hwp3_layout,
-+        );
++        self.mark_cell_control_dirty(section, paragraph, root);
++        self.document.sections[section].raw_stream = None;
++        self.remeasure_resized_table_native(section, paragraph, root)
 +    }
 +}
-diff --git a/src/document_core/commands/line_numbers.rs b/src/document_core/commands/line_numbers.rs
-index 9cad4c8..a5cbd7f 100644
---- a/src/document_core/commands/line_numbers.rs
-+++ b/src/document_core/commands/line_numbers.rs
-@@ -1,72 +1,212 @@
-+//! 줄 번호: the settings of a section and the numbers beside its body lines.
-+//! [Jueony -zzzzzzd] Any body content: tables, text boxes and notes have no numbers of their own,
-+//! columns are numbered one after the other at their own left edge, and paragraphs whose shape
-+//! skips line numbers (현재 문단 건너뜀) are neither numbered nor counted, as in Hangul 2024.
- use crate::document_core::DocumentCore;
- use crate::error::HwpError;
--use crate::model::{control::Control,document::LineNumberSettings};
--use crate::renderer::render_tree::{PageRenderTree,RenderNode,RenderNodeType,TextRunNode,BoundingBox,FieldMarkerType};
-+use crate::model::{control::Control, document::LineNumberSettings};
-+use crate::renderer::render_tree::{BoundingBox, FieldMarkerType, PageRenderTree, RenderNode, RenderNodeType, TextRunNode};
- 
--fn fail(s:&str)->HwpError{HwpError::RenderError(s.into())}
--fn valid(n:&LineNumberSettings)->bool{(1..=3).contains(&n.restart_type)&&(1..=65535).contains(&n.count_by)&&(1..=65535).contains(&n.start_number)&&(0..=14173).contains(&n.distance)}
-+fn fail(message: &str) -> HwpError {
-+    HwpError::RenderError(message.into())
-+}
-+
-+fn valid(numbers: &LineNumberSettings) -> bool {
-+    (1..=3).contains(&numbers.restart_type)
-+        && (1..=65535).contains(&numbers.count_by)
-+        && (1..=65535).contains(&numbers.start_number)
-+        && (0..=14173).contains(&numbers.distance)
-+}
- 
- impl DocumentCore {
--    pub(crate) fn line_number_section_supported(&self,section:usize)->bool {
--        let Some(s)=self.document.sections.get(section) else{return false;};
--        if s.section_def.text_direction!=0||s.section_def.hide_empty_line{return false;}
--        s.paragraphs.iter().all(|p|!self.document.doc_info.para_shapes.get(p.para_shape_id as usize).is_some_and(|ps|ps.suppress_line_numbers)&&p.controls.iter().all(|c|match c {
--            Control::SectionDef(_)|Control::Header(_)|Control::Footer(_)|Control::PageNumCtrl(_)|Control::PageHide(_)|Control::NewNumber(_)=>true,
--            Control::ColumnDef(col)=>col.column_count==1,
--            _=>false
--        }))
-+    pub(crate) fn line_number_section_supported(&self, section: usize) -> bool {
-+        self.document.sections.get(section).is_some_and(|section| section.section_def.text_direction == 0)
-     }
--    pub fn get_line_number_settings_native(&self,section:usize)->Result<String,HwpError>{
--        let s=self.document.sections.get(section).ok_or_else(||fail("Invalid section"))?;let n=&s.section_def.line_numbers;
--        Ok(serde_json::json!({"ok":true,"enabled":n.enabled,"restartType":n.restart_type,"countBy":n.count_by,"distance":n.distance,"startNumber":n.start_number,"editable":self.line_number_section_supported(section)&&(!n.enabled||valid(n)),"formatSupport":"hwpx","suppressedStyles":self.document.doc_info.para_shapes.iter().enumerate().filter_map(|(i,ps)|if ps.suppress_line_numbers{Some(i)}else{None}).collect::<Vec<_>>()}).to_string())
-+
-+    pub fn get_line_number_settings_native(&self, section: usize) -> Result<String, HwpError> {
-+        let found = self.document.sections.get(section).ok_or_else(|| fail("Invalid section"))?;
-+        let numbers = &found.section_def.line_numbers;
-+        let suppressed: Vec<usize> = self.document.doc_info.para_shapes.iter().enumerate()
-+            .filter_map(|(index, shape)| shape.suppress_line_numbers.then_some(index)).collect();
-+        Ok(serde_json::json!({
-+            "ok": true, "enabled": numbers.enabled, "restartType": numbers.restart_type, "countBy": numbers.count_by,
-+            "distance": numbers.distance, "startNumber": numbers.start_number,
-+            "editable": self.line_number_section_supported(section) && (!numbers.enabled || valid(numbers)),
-+            "formatSupport": "hwp,hwpx", "suppressedStyles": suppressed,
-+        }).to_string())
-+    }
-+
-+    pub fn set_line_number_settings_native(&mut self, section: usize, json: &str) -> Result<String, HwpError> {
-+        let value: serde_json::Value = serde_json::from_str(json).map_err(|_| fail("Invalid line number JSON"))?;
-+        let unsigned = |name: &str| {
-+            value.get(name).and_then(|value| value.as_u64()).and_then(|value| u32::try_from(value).ok())
-+                .ok_or_else(|| fail("Invalid line number value"))
-+        };
-+        let numbers = LineNumberSettings {
-+            enabled: value.get("enabled").and_then(|value| value.as_bool()).ok_or_else(|| fail("Invalid enabled"))?,
-+            restart_type: unsigned("restartType")?,
-+            count_by: unsigned("countBy")?,
-+            distance: value.get("distance").and_then(|value| value.as_i64()).and_then(|value| i32::try_from(value).ok())
-+                .ok_or_else(|| fail("Invalid distance"))?,
-+            start_number: unsigned("startNumber")?,
-+        };
-+        if !valid(&numbers) {
-+            return Err(fail("줄 번호 값 범위를 확인하세요."));
-+        }
-+        let found = self.document.sections.get(section).ok_or_else(|| fail("Invalid section"))?;
-+        if numbers.enabled
-+            && (!self.line_number_section_supported(section) || numbers.distance as u32 >= found.section_def.page_def.margin_left)
-+        {
-+            return Err(fail("줄 번호는 가로쓰기 본문과 왼쪽 여백 안의 간격만 지원합니다."));
-+        }
-+        if numbers == found.section_def.line_numbers {
-+            return self.get_line_number_settings_native(section);
-+        }
-+        let found = &mut self.document.sections[section];
-+        for control in found.paragraphs.iter_mut().flat_map(|paragraph| &mut paragraph.controls) {
-+            if let Control::SectionDef(definition) = control {
-+                definition.line_numbers = numbers.clone();
-+            }
-+        }
-+        found.section_def.line_numbers = numbers;
-+        found.raw_stream = None;
-+        self.mark_section_dirty(section);
-+        self.paginate_if_needed();
-+        self.get_line_number_settings_native(section)
-     }
--    pub fn set_line_number_settings_native(&mut self,section:usize,json:&str)->Result<String,HwpError>{
--        let v:serde_json::Value=serde_json::from_str(json).map_err(|_|fail("Invalid line number JSON"))?;
--        let n=LineNumberSettings{enabled:v.get("enabled").and_then(|v|v.as_bool()).ok_or_else(||fail("Invalid enabled"))?,restart_type:v.get("restartType").and_then(|v|v.as_u64()).filter(|v|*v<=u32::MAX as u64).ok_or_else(||fail("Invalid restart"))? as u32,count_by:v.get("countBy").and_then(|v|v.as_u64()).filter(|v|*v<=u32::MAX as u64).ok_or_else(||fail("Invalid count"))? as u32,distance:v.get("distance").and_then(|v|v.as_i64()).filter(|v|*v>=i32::MIN as i64&&*v<=i32::MAX as i64).ok_or_else(||fail("Invalid distance"))? as i32,start_number:v.get("startNumber").and_then(|v|v.as_u64()).filter(|v|*v<=u32::MAX as u64).ok_or_else(||fail("Invalid start"))? as u32};
--        if !valid(&n){return Err(fail("줄 번호 값 범위를 확인하세요."));}
--        let s=self.document.sections.get(section).ok_or_else(||fail("Invalid section"))?;
--        if n.enabled&&(!self.line_number_section_supported(section)||n.distance as u32>=s.section_def.page_def.margin_left){return Err(fail("기본 줄 번호는 가로쓰기·한 단·일반 본문과 왼쪽 여백 안의 간격만 지원합니다."));}
--        if n==s.section_def.line_numbers{return self.get_line_number_settings_native(section);}
--        let s=&mut self.document.sections[section];s.section_def.line_numbers=n;
--        for p in &mut s.paragraphs{for c in &mut p.controls{if let Control::SectionDef(sd)=c{sd.line_numbers=s.section_def.line_numbers.clone();}}}
--        s.raw_stream=None;self.mark_section_dirty(section);self.paginate_if_needed();self.get_line_number_settings_native(section)
-+
-+    /// Whether the lines of a body paragraph are numbered and counted.
-+    fn counts_lines(&self, section: usize, paragraph: usize) -> bool {
-+        self.document.sections.get(section).and_then(|section| section.paragraphs.get(paragraph)).is_some_and(|paragraph| {
-+            !self.document.doc_info.para_shapes.get(paragraph.para_shape_id as usize).is_some_and(|shape| shape.suppress_line_numbers)
-+        })
-     }
--    fn prior_page_line_count(&self,section:usize,page:&crate::renderer::pagination::PageContent)->u64{
-+
-+    fn prior_page_line_count(&self, section: usize, page: &crate::renderer::pagination::PageContent) -> u64 {
-         use crate::renderer::pagination::PageItem;
--        page.column_contents.iter().flat_map(|c|&c.items).map(|item|match item{
--            PageItem::FullParagraph{para_index}=>self.composed.get(section).and_then(|c|c.get(*para_index)).map(|c|c.lines.len() as u64).unwrap_or(0),
--            PageItem::PartialParagraph{start_line,end_line,..}=>end_line.saturating_sub(*start_line) as u64,
--            _=>0
-+        page.column_contents.iter().flat_map(|column| &column.items).map(|item| match item {
-+            PageItem::FullParagraph { para_index } if self.counts_lines(section, *para_index) => {
-+                self.composed.get(section).and_then(|composed| composed.get(*para_index)).map_or(0, |found| found.lines.len() as u64)
-+            }
-+            PageItem::PartialParagraph { para_index, start_line, end_line } if self.counts_lines(section, *para_index) => {
-+                end_line.saturating_sub(*start_line) as u64
-+            }
-+            _ => 0,
-         }).sum()
-     }
--    pub(crate) fn line_number_markers(&self,tree:&PageRenderTree,page_num:u32)->Vec<(u64,f64,f64)> {
--        fn lines(node:&RenderNode,body:bool,out:&mut Vec<(f64,f64)>){
--            match &node.node_type{
--                RenderNodeType::Header|RenderNodeType::Footer|RenderNodeType::MasterPage|RenderNodeType::FootnoteArea|RenderNodeType::Table(_)|RenderNodeType::TextBox|RenderNodeType::Group(_)=>return,
--                RenderNodeType::TextLine(l) if body&&l.caption_owner.is_none()=>{out.push((node.bbox.x,node.bbox.y+l.baseline));return;},
--                _=>{}
-+
-+    pub(crate) fn line_number_markers(&self, tree: &PageRenderTree, page_num: u32) -> Vec<(u64, f64, f64)> {
-+        /// Each body line's left edge, baseline and paragraph.
-+        fn lines(node: &RenderNode, body: bool, out: &mut Vec<(f64, f64, Option<usize>)>) {
-+            match &node.node_type {
-+                RenderNodeType::Header | RenderNodeType::Footer | RenderNodeType::MasterPage | RenderNodeType::FootnoteArea
-+                | RenderNodeType::Table(_) | RenderNodeType::TextBox | RenderNodeType::Group(_) => return,
-+                RenderNodeType::TextLine(line) if body && line.caption_owner.is_none() => {
-+                    out.push((node.bbox.x, node.bbox.y + line.baseline, line.para_index));
-+                    return;
-+                }
-+                _ => {}
-             }
--            let body=body||matches!(node.node_type,RenderNodeType::Body{..});for c in &node.children{lines(c,body,out);}
-+            let body = body || matches!(node.node_type, RenderNodeType::Body { .. });
-+            for child in &node.children {
-+                lines(child, body, out);
-+            }
-+        }
-+        let mut next = 0_u64;
-+        let mut previous = None;
-+        let mut current = None;
-+        let mut index = 0;
-+        'pages: for (section, result) in self.pagination.iter().enumerate() {
-+            for page in &result.pages {
-+                let numbers = &self.document.sections[section].section_def.line_numbers;
-+                if numbers.enabled && valid(numbers) && self.line_number_section_supported(section) {
-+                    if previous.is_none() || numbers.restart_type == 1 || numbers.restart_type == 2 && previous != Some(section) {
-+                        next = u64::from(numbers.start_number);
-+                    }
-+                    previous = Some(section);
-+                    if index == page_num {
-+                        current = Some((section, numbers));
-+                        break 'pages;
-+                    }
-+                    next = next.saturating_add(self.prior_page_line_count(section, page));
-+                } else if index == page_num {
-+                    break 'pages;
-+                }
-+                index += 1;
-+            }
-+        }
-+        let Some((section, numbers)) = current else { return Vec::new() };
-+        let mut body = Vec::new();
-+        lines(&tree.root, false, &mut body);
-+        body.retain(|(_, _, paragraph)| paragraph.is_none_or(|paragraph| self.counts_lines(section, paragraph)));
-+        body.into_iter().enumerate().filter_map(|(at, (x, y, _))| {
-+            let value = next + at as u64;
-+            (value % u64::from(numbers.count_by) == 0)
-+                .then_some((value, x - f64::from(numbers.distance) * self.dpi / 7200.0, y))
-+        }).collect()
-+    }
-+
-+    pub(crate) fn append_line_numbers(&self, tree: &mut PageRenderTree, page_num: u32) {
-+        for (value, right, baseline) in self.line_number_markers(tree, page_num) {
-+            let style = crate::renderer::TextStyle { font_family: "함초롬바탕".into(), font_size: self.dpi * 8.0 / 72.0, ..Default::default() };
-+            let text = value.to_string();
-+            let width = crate::renderer::layout::compute_char_positions(&text, &style).last().copied().unwrap_or(0.0);
-+            let bbox = BoundingBox::new(right - width, baseline - style.font_size, width, style.font_size);
-+            let node = RenderNode::new(tree.next_id(), RenderNodeType::TextRun(TextRunNode {
-+                text, baseline: style.font_size, style, char_shape_id: None, para_shape_id: None, section_index: None,
-+                para_index: None, char_start: None, cell_context: None, is_para_end: false, is_line_break_end: false,
-+                rotation: 0.0, is_vertical: false, char_overlap: None, border_fill_id: 0,
-+                field_marker: FieldMarkerType::None, layout_positions: None, display_text: None,
-+            }), bbox);
-+            tree.root.children.push(node);
-         }
--        let mut next=0u64;let mut previous=None;let mut current=None;let mut index=0;
--        'pages:for (section,result) in self.pagination.iter().enumerate(){for page in &result.pages{
--            let n=&self.document.sections[section].section_def.line_numbers;
--            if n.enabled&&valid(n)&&self.line_number_section_supported(section){
--                if previous.is_none()||n.restart_type==1||n.restart_type==2&&previous!=Some(section){next=n.start_number as u64;}
--                previous=Some(section);
--                if index==page_num{current=Some(n);break 'pages;}
--                next=next.saturating_add(self.prior_page_line_count(section,page));
--            }else if index==page_num{break 'pages;}
--            index+=1;
--        }}
--        let Some(n)=current else{return Vec::new();};let mut body=Vec::new();lines(&tree.root,false,&mut body);
--        body.into_iter().enumerate().filter_map(|(i,(x,y))|{let value=next+i as u64;if value%n.count_by as u64==0{Some((value,x-n.distance as f64*self.dpi/7200.0,y))}else{None}}).collect()
-     }
--    pub(crate) fn append_line_numbers(&self,tree:&mut PageRenderTree,page_num:u32){
--        for (value,right,baseline) in self.line_number_markers(tree,page_num){
--            let style=crate::renderer::TextStyle{font_family:"함초롬바탕".into(),font_size:self.dpi*8.0/72.0,..Default::default()};let text=value.to_string();let width=crate::renderer::layout::compute_char_positions(&text,&style).last().copied().unwrap_or(0.0);
--            let bbox=BoundingBox::new(right-width,baseline-style.font_size,width,style.font_size);let node=RenderNode::new(tree.next_id(),RenderNodeType::TextRun(TextRunNode{text,baseline:style.font_size,style,char_shape_id:None,para_shape_id:None,section_index:None,para_index:None,char_start:None,cell_context:None,is_para_end:false,is_line_break_end:false,rotation:0.0,is_vertical:false,char_overlap:None,border_fill_id:0,field_marker:FieldMarkerType::None,layout_positions:None,display_text:None}),bbox);tree.root.children.push(node);
-+
-+    pub fn get_page_line_numbers_native(&self, page: u32) -> Result<String, HwpError> {
-+        let tree = self.build_page_tree(page)?;
-+        let markers: Vec<serde_json::Value> = self.line_number_markers(&tree, page).iter()
-+            .map(|(number, x, y)| serde_json::json!({ "number": number, "right": x, "baseline": y })).collect();
-+        Ok(serde_json::json!({ "ok": true, "markers": markers }).to_string())
-+    }
-+
-+    /// 현재 문단 건너뜀: body paragraphs whose lines have no number take a paragraph shape that
-+    /// says so, or the same shape without it.
-+    pub fn set_paragraph_skips_line_numbers_native(
-+        &mut self, section: usize, paragraphs: std::ops::RangeInclusive<usize>, skip: bool,
-+    ) -> Result<bool, HwpError> {
-+        let count = self.document.sections.get(section).ok_or_else(|| fail("Invalid section"))?.paragraphs.len();
-+        if paragraphs.is_empty() || *paragraphs.end() >= count {
-+            return Err(fail("Invalid paragraph"));
-+        }
-+        let mut changed = false;
-+        for index in paragraphs {
-+            let id = self.document.sections[section].paragraphs[index].para_shape_id;
-+            let shape = self.document.doc_info.para_shapes.get(id as usize).ok_or_else(|| fail("Invalid paragraph shape"))?;
-+            if shape.suppress_line_numbers == skip {
-+                continue;
-+            }
-+            let mut wanted = shape.clone();
-+            wanted.suppress_line_numbers = skip;
-+            let found = self.document.doc_info.para_shapes.iter().position(|shape| *shape == wanted);
-+            let next = match found {
-+                Some(next) => next,
-+                None => {
-+                    self.document.doc_info.para_shapes.push(wanted);
-+                    self.document.doc_info.raw_stream_dirty = true;
-+                    self.document.doc_info.para_shapes.len() - 1
-+                }
-+            };
-+            self.document.sections[section].paragraphs[index].para_shape_id =
-+                u16::try_from(next).map_err(|_| fail("Too many paragraph shapes"))?;
-+            changed = true;
-+        }
-+        if changed {
-+            self.document.sections[section].raw_stream = None;
-+            self.rebuild_resolved_styles();
-+            self.rebuild_section(section);
-+            self.mark_section_dirty(section);
-+            self.paginate_if_needed();
-         }
-+        Ok(changed)
-     }
--    pub fn get_page_line_numbers_native(&self,page:u32)->Result<String,HwpError>{let tree=self.build_page_tree(page)?;Ok(serde_json::json!({"ok":true,"markers":self.line_number_markers(&tree,page).iter().map(|(n,x,y)|serde_json::json!({"number":n,"right":x,"baseline":y})).collect::<Vec<_>>()}).to_string())}
- }
-diff --git a/src/document_core/commands/section_ops.rs b/src/document_core/commands/section_ops.rs
-index f8c8daa..c23a6fc 100644
---- a/src/document_core/commands/section_ops.rs
-+++ b/src/document_core/commands/section_ops.rs
-@@ -54,6 +54,95 @@ pub(crate) fn install_definitions(para: &mut Paragraph, definition: &SectionDef,
-     para.invalidate_layout_inputs();
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index 3e23d94..15c895d 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -1,5 +1,6 @@
+ // [#6840] 발췌 산출물에서 참조 없는 BinData 를 버린다 — 쪽을 잘라도 파일이 줄지 않던 문제.
+ pub(crate) mod bin_data_prune;
++mod cell_looks;
+ mod clipboard;
+ pub use clipboard::{ClipCell, ClipPieceData, ClipPoint, ClipShapeParts};
+ mod clone_identity;
+diff --git a/src/model/style.rs b/src/model/style.rs
+index e0b0e79..255ae49 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -734,6 +734,10 @@ pub struct Style {
+     pub lock_form: bool,
  }
  
-+/// [Jueony -zzzzzzd] `Paragraph::split_at`, with the controls it always leaves in the first half
-+/// (양식 개체, 책갈피, 덧말, 새 번호, 감추기, 머리말 …) going with the text after the split
-+/// when they sit after it, so each half keeps the slots its text counts.
-+fn split_with_marks(para: &mut Paragraph, char_offset: usize) -> Paragraph {
-+    let positions = para.control_text_positions();
-+    let kinds: Vec<(bool, usize)> = para
-+        .controls
-+        .iter()
-+        .enumerate()
-+        .map(|(index, control)| {
-+            let stays = !Paragraph::is_split_movable_control(control)
-+                && !matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_))
-+                && control.occupies_ctrl_char_slot();
-+            (stays, positions.get(index).copied().unwrap_or(usize::MAX))
-+        })
-+        .collect();
-+    let has_text = !para.char_offsets.is_empty();
-+    let before: Vec<Control> = if kinds.iter().any(|(stays, _)| *stays) { para.controls.clone() } else { Vec::new() };
-+    let data = para.ctrl_data_records.clone();
-+    let mut tail = para.split_at(char_offset);
-+    if before.is_empty() || !has_text {
-+        return tail;
-+    }
-+    let split = para.text.chars().count();
-+    // The order the controls had; which half each one is in now follows from its kind and place.
-+    let moved: Vec<usize> = kinds
-+        .iter()
-+        .enumerate()
-+        .filter(|(_, (stays, position))| *stays && *position > split)
-+        .map(|(index, _)| index)
-+        .collect();
-+    if moved.is_empty() {
-+        return tail;
-+    }
-+    let field_controls: Vec<usize> = tail.field_ranges.iter().map(|range| range.control_idx).collect();
-+    let mut in_tail: Vec<usize> = Vec::new();
-+    let (mut kept, mut kept_data) = (Vec::new(), Vec::new());
-+    let mut kept_next = 0usize;
-+    let mut tail_next = 0usize;
-+    let mut tail_controls: Vec<(usize, Control, Option<Vec<u8>>)> = Vec::new();
-+    let old_kept = std::mem::take(&mut para.controls);
-+    let old_tail = std::mem::take(&mut tail.controls);
-+    for (index, control) in before.into_iter().enumerate() {
-+        let record = data.get(index).cloned().flatten();
-+        if moved.contains(&index) {
-+            tail_controls.push((usize::MAX, control, record));
-+            in_tail.push(index);
-+            kept_next += 1;
-+            continue;
-+        }
-+        // Each half lists its controls in their old order: take from the half whose next
-+        // control this one is.
-+        let digest = crate::model::raw_provenance::record_digest(&control);
-+        let is_next = |list: &[Control], at: usize| {
-+            list.get(at).is_some_and(|next| crate::model::raw_provenance::record_digest(next) == digest)
-+        };
-+        let after = kinds[index].1 >= split && is_next(&old_tail, tail_next);
-+        if after {
-+            tail_controls.push((tail_next, old_tail[tail_next].clone(), record));
-+            tail_next += 1;
-+        } else if let Some(left) = old_kept.get(kept_next) {
-+            kept.push(left.clone());
-+            kept_data.push(record);
-+            kept_next += 1;
-+        }
-+    }
-+    let map = |old: usize| tail_controls.iter().position(|(from, _, _)| *from == old).unwrap_or(old);
-+    for (range, old) in tail.field_ranges.iter_mut().zip(field_controls) {
-+        range.control_idx = map(old);
-+    }
-+    // Left field ranges point into the list without the moved controls.
-+    for range in &mut para.field_ranges {
-+        let gone = moved.iter().filter(|index| **index < range.control_idx).count();
-+        range.control_idx -= gone.min(range.control_idx);
-+    }
-+    let units = moved.len() as u32 * 8;
-+    para.controls = kept;
-+    para.ctrl_data_records = kept_data;
-+    para.char_count = para.char_count.saturating_sub(units);
-+    tail.ctrl_data_records = tail_controls.iter().map(|(_, _, record)| record.clone()).collect();
-+    tail.controls = tail_controls.into_iter().map(|(_, control, _)| control).collect();
-+    tail.char_count = tail.char_count.saturating_add(units);
-+    tail.has_para_text = true;
-+    let mask = |para: &Paragraph| Paragraph::compute_control_mask_for(&para.text, &para.controls, &para.field_ranges);
-+    para.control_mask = mask(para);
-+    tail.control_mask = mask(&tail);
-+    tail
-+}
++/// [Jueony] `BorderFill::attr` 안의 "자동으로 나뉜 표의 경계선 설정"(HWPX `breakCellSeparateLine`)
++/// 표시. 표의 테두리/배경에 서면 나뉜 자리의 가로선을 대각선 자리의 선으로 긋는다.
++pub const BREAK_LINE_FLAG: u16 = 1 << 15;
 +
- impl DocumentCore {
-     /// Remove a body section boundary and retain the preceding section settings.
-     /// Boundary paragraph text is concatenated; the caller owns snapshot undo.
-@@ -78,72 +167,37 @@ impl DocumentCore {
-             .paragraphs
-             .first()
-             .ok_or_else(|| invalid("다음 구역에 본문 문단이 없습니다"))?;
-+        // [Jueony -zzzzzzd] objects, notes, fields, marks and 머리말·꼬리말 at the boundary stay
-+        // with their text: merge_from joins their controls and slots like any two paragraphs.
-         for paragraph in [left_boundary, right_boundary] {
-             if paragraph.char_offsets.len() != paragraph.text.chars().count()
--                || paragraph
--                    .char_offsets
--                    .last()
--                    .is_some_and(|pos| *pos >= paragraph.char_count)
--                || !paragraph.field_ranges.is_empty()
--                || !paragraph.range_tags.is_empty()
--                || !paragraph.title_marks.is_empty()
-                 || paragraph.tab_extended.len()
-                     > paragraph.text.chars().filter(|ch| *ch == '\t').count()
-             {
-                 return Err(invalid(
--                    "경계 문단의 필드·범위·문자 위치 정보는 병합을 지원하지 않습니다",
-+                    "경계 문단의 문자 위치 정보는 병합을 지원하지 않습니다",
-                 ));
+ /// 테두리/배경 (HWPTAG_BORDER_FILL)
+ #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+ pub struct BorderFill {
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+index c570ab2..34faa43 100644
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -1673,6 +1673,11 @@ fn parse_border_fill(
+                 }
              }
-         }
--        // merge_from can preserve leading left definitions and HF controls, but
--        // a right object or HF would acquire a new paragraph/section owner.
--        if left_boundary.controls.iter().any(|control| {
--            !matches!(
--                control,
--                Control::SectionDef(_)
--                    | Control::ColumnDef(_)
--                    | Control::Header(_)
--                    | Control::Footer(_)
--            )
--        }) || right_boundary
--            .controls
--            .iter()
--            .any(|control| !matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
--        {
-+        if !right_boundary.orphan_field_ends.is_empty() {
-             return Err(invalid(
--                "개체·필드·머리말·꼬리말이 있는 경계 문단은 병합을 지원하지 않습니다",
-+                "여러 문단에 걸친 필드가 있는 구역은 먼저 필드 범위를 정리해야 합니다",
-             ));
-         }
--        if [original_left, original_right].iter().any(|section| {
--            section
--                .paragraphs
-+        if original_right.paragraphs.iter().skip(1).any(|para| {
-+            para.controls
-                 .iter()
--                .any(|para| !para.orphan_field_ends.is_empty())
-+                .any(|control| matches!(control, Control::SectionDef(_)))
-         }) {
-             return Err(invalid(
--                "여러 문단에 걸친 필드가 있는 구역은 먼저 필드 범위를 정리해야 합니다",
-+                "다음 구역에 추가 구역 정의가 있어 병합할 수 없습니다",
-             ));
-         }
--        // Deleting a boundary keeps the preceding page/column/HF settings. An
--        // independent right HF or a later definition would silently replace
--        // those settings after a move, so leave that case untouched for now.
--        if original_right
--            .paragraphs
-+        let definitions = right_boundary
-+            .controls
-             .iter()
--            .enumerate()
--            .any(|(index, para)| {
--                para.controls.iter().any(|control| {
--                    matches!(control, Control::Header(_) | Control::Footer(_))
--                        || (index > 0
--                            && matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
--                })
--            })
--        {
--            return Err(invalid(
--                "다음 구역에 독립 머리말·꼬리말 또는 추가 구역·단 정의가 있어 병합할 수 없습니다",
--            ));
--        }
--        let definitions = right_boundary.controls.len();
-+            .take_while(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
-+            .count();
-         if definitions > 2
-             || right_boundary
-                 .controls
-@@ -160,7 +214,7 @@ impl DocumentCore {
-             || right_boundary
-                 .char_offsets
-                 .first()
--                .is_some_and(|pos| *pos != (definitions * 8) as u32)
-+                .is_some_and(|pos| *pos < (definitions * 8) as u32)
-         {
-             return Err(invalid(
-                 "다음 구역의 시작 정의 위치는 병합을 지원하지 않습니다",
-@@ -176,8 +230,12 @@ impl DocumentCore {
-         let mut left = original_left.clone();
-         let mut right = original_right.clone();
-         let mut tail = right.paragraphs.remove(0);
--        tail.controls.clear();
--        tail.ctrl_data_records.clear();
-+        tail.controls.drain(..definitions);
-+        let removed_data = definitions.min(tail.ctrl_data_records.len());
-+        tail.ctrl_data_records.drain(..removed_data);
-+        for range in &mut tail.field_ranges {
-+            range.control_idx = range.control_idx.saturating_sub(definitions);
-+        }
-         if tail.text.is_empty() {
-             // The generic release helper has no first text offset to inspect.
-             let released = (definitions * 8) as u32;
-@@ -193,6 +251,14 @@ impl DocumentCore {
-         tail.page_break_synthesized = false;
-         let merged = &mut left.paragraphs[left_para_idx];
-         let caret_offset = merged.text.chars().count();
-+        // [Jueony -zzzzzzd] An empty last paragraph (the one a break at the start of the text
-+        // leaves) takes the shape of the paragraph joined onto it.
-+        if merged.text.is_empty()
-+            && merged.controls.iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
-+        {
-+            merged.para_shape_id = tail.para_shape_id;
-+            merged.style_id = tail.style_id;
-+        }
-         let left_tab_count = merged.text.chars().filter(|ch| *ch == '\t').count();
-         let right_tab_count = tail.text.chars().filter(|ch| *ch == '\t').count();
-         // merge_from omits TAB extended data; reserve missing entries so a
-@@ -298,12 +364,12 @@ impl DocumentCore {
-             return Err(invalid("구역 개수 제한을 초과합니다"));
-         }
-         let length = paragraph.text.chars().count();
--        // [Jueony] 논리 위치에서 각주·미주는 한 글자씩 차지한다.
-+        // [Jueony] 논리 위치에서 각주·미주·개체는 한 글자씩 차지한다 (`Paragraph::split_at` 과 같다).
-         let logical_length = length
-             + paragraph
-                 .controls
-                 .iter()
--                .filter(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_)))
-+                .filter(|control| Paragraph::is_split_movable_control(control))
-                 .count();
-         if char_offset > logical_length {
-             return Err(invalid("본문 글자 위치가 범위를 벗어났습니다"));
-@@ -311,32 +377,20 @@ impl DocumentCore {
-         if paragraph.char_offsets.len() != length {
-             return Err(invalid("문단의 문자 위치 정보가 완전하지 않습니다"));
-         }
--        if !paragraph.field_ranges.is_empty()
--            || !paragraph.range_tags.is_empty()
--            || paragraph.controls.iter().any(|control| {
--                !matches!(
--                    control,
--                    Control::SectionDef(_)
--                        | Control::ColumnDef(_)
--                        | Control::Header(_)
--                        | Control::Footer(_)
--                        // [Jueony] 한글 2024 실측(12-14): 각주·미주가 있는 문단도 캐럿에서 나누고
--                        // 주석은 글자와 함께 앞·뒤 구역으로 간다(주석 모양의 새 구역으로).
--                        | Control::Footnote(_)
--                        | Control::Endnote(_)
--                )
--            })
--        {
--            return Err(invalid(
--                "개체·필드·범위 태그가 있는 문단에서는 구역을 나눌 수 없습니다",
--            ));
--        }
-+        // [Jueony] 한글 2024 실측(12-14): 각주·미주가 있는 문단도 캐럿에서 나누고 주석은 글자와
-+        // 함께 앞·뒤 구역으로 간다. [-zzzzzzd] 표·그림·도형·필드 같은 다른 개체도 같다.
-         // A field begun in one body paragraph and ended in another cannot cross
-         // two BodyText streams. Do not silently detach its original endpoint.
--        if original
--            .paragraphs
--            .iter()
--            .any(|para| !para.orphan_field_ends.is_empty())
-+        let open_field_before = original.paragraphs[..=para_idx].iter().any(|para| {
-+            para.controls.iter().enumerate().any(|(index, control)| {
-+                matches!(control, Control::Field(_))
-+                    && !para.field_ranges.iter().any(|range| range.control_idx == index)
-+            })
-+        });
-+        if open_field_before
-+            && original.paragraphs[para_idx..]
-+                .iter()
-+                .any(|para| !para.orphan_field_ends.is_empty())
-         {
-             return Err(invalid(
-                 "여러 문단에 걸친 필드가 있는 구역은 먼저 필드 범위를 정리해야 합니다",
-@@ -371,7 +425,7 @@ impl DocumentCore {
-             // Section0. Keep its definitions on a left empty paragraph instead
-             // of emitting an invalid section containing no paragraphs.
-             let original_tabs = left.paragraphs[para_idx].tab_extended.clone();
--            let mut tail = left.paragraphs[para_idx].split_at(char_offset);
-+            let mut tail = split_with_marks(&mut left.paragraphs[para_idx], char_offset);
-             let before_tabs = left.paragraphs[para_idx]
-                 .text
-                 .chars()
-diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
-index e8fe921..27ee33c 100644
---- a/src/document_core/commands/text_editing.rs
-+++ b/src/document_core/commands/text_editing.rs
-@@ -4740,6 +4740,7 @@ impl DocumentCore {
-             self.dpi,
-             doc_hwp3_layout,
-         );
-+        self.start_trailing_column_break_on_top(section_idx, para_idx);
-         self.recompose_section(section_idx);
-         self.paginate_if_needed();
-         self.invalidate_page_tree_cache();
-@@ -4808,6 +4809,7 @@ impl DocumentCore {
-             doc_hwp3_layout,
-         );
- 
-+        self.start_trailing_column_break_on_top(section_idx, new_para_idx);
-         self.recompose_section(section_idx);
-         self.paginate_if_needed();
-         self.invalidate_page_tree_cache();
-@@ -4823,6 +4825,24 @@ impl DocumentCore {
-         )))
-     }
- 
-+    /// [Jueony -zzzzzzd] The empty last paragraph of a one-column section that starts with a
-+    /// 단 나누기 stands at the top of the next page (a break in a new document): its line starts
-+    /// at 0 there, which is also how the typesetter tells it from the separator of old files.
-+    fn start_trailing_column_break_on_top(&mut self, section_idx: usize, para_idx: usize) {
-+        let section = &mut self.document.sections[section_idx];
-+        let single = Self::find_column_def_for_paragraph(&section.paragraphs, para_idx).column_count <= 1;
-+        if !single || para_idx == 0 || para_idx + 1 != section.paragraphs.len() {
-+            return;
-+        }
-+        let para = &mut section.paragraphs[para_idx];
-+        if para.text.trim().is_empty() && para.controls.is_empty() {
-+            let first = para.line_segs.first().map_or(0, |line| line.vertical_pos);
-+            for line in &mut para.line_segs {
-+                line.vertical_pos -= first;
+             // Preserve shadow before page-style validation or any subsequent export.
++            // [Jueony] 자동으로 나뉜 표의 경계선 설정.
++            b"breakCellSeparateLine" => {
++                if parse_bool(&attr) { bf.attr |= crate::model::style::BREAK_LINE_FLAG; }
++                else { bf.attr &= !crate::model::style::BREAK_LINE_FLAG; }
 +            }
-+        }
-+    }
-+
-     /// 다단 설정 변경
-     ///
-     /// 구역의 초기 ColumnDef 컨트롤을 찾아 수정한다.
-diff --git a/src/model/line_number_store.rs b/src/model/line_number_store.rs
-new file mode 100644
-index 0000000..a5a0d55
---- /dev/null
-+++ b/src/model/line_number_store.rs
-@@ -0,0 +1,110 @@
-+//! [Jueony -zzzzzzd] 줄 번호 in HWP files.
-+//!
-+//! The binary section record of HWP 5.0.4.0 and later ends in nine bytes after its earlier
-+//! fields, the size of the four numbers HWPX writes in `hp:lineNumberShape`
-+//! (restartType u8, countBy u16, distance i32, startNumber u16). Those bytes carry the numbers
-+//! of a shown line numbering. What the record has no known place for (a hidden numbering's
-+//! values, 현재 문단 건너뜀 of a paragraph shape) goes to a stream of our own, which Hangul
-+//! leaves alone, so a file reopens here with every setting.
-+use super::control::Control;
-+use super::document::{Document, LineNumberSettings, SectionDef};
-+use serde::{Deserialize, Serialize};
-+
-+pub const HWP_STREAM: &str = "/JueonyLineNumbers";
-+/// Where the nine bytes start in the bytes after the section record's known fields.
-+const TAIL_AT: usize = 10;
-+const TAIL_LEN: usize = 9;
-+
-+#[derive(Serialize, Deserialize)]
-+struct Envelope {
-+    version: u32,
-+    sections: Vec<(bool, u32, u32, i32, u32)>,
-+    skipped_shapes: Vec<usize>,
-+}
-+
-+fn valid(numbers: &LineNumberSettings) -> bool {
-+    (1..=3).contains(&numbers.restart_type)
-+        && (1..=65_535).contains(&numbers.count_by)
-+        && (1..=65_535).contains(&numbers.start_number)
-+        && (0..=14_173).contains(&numbers.distance)
-+}
-+
-+/// The numbers the record's last bytes hold; `None` when they are all zero or out of range.
-+pub fn read_tail(tail: &[u8]) -> Option<LineNumberSettings> {
-+    let bytes = tail.get(TAIL_AT..TAIL_AT + TAIL_LEN)?;
-+    let numbers = LineNumberSettings {
-+        enabled: true,
-+        restart_type: u32::from(bytes[0]),
-+        count_by: u32::from(u16::from_le_bytes([bytes[1], bytes[2]])),
-+        distance: i32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]),
-+        start_number: u32::from(u16::from_le_bytes([bytes[7], bytes[8]])),
-+    };
-+    valid(&numbers).then_some(numbers)
-+}
-+
-+/// `tail` with the section's line numbering in its last bytes. A tail that never held one and
-+/// has none to hold stays as it is.
-+pub fn write_tail(definition: &SectionDef, tail: &[u8]) -> Vec<u8> {
-+    let mut tail = tail.to_vec();
-+    let numbers = &definition.line_numbers;
-+    if numbers.enabled && valid(numbers) {
-+        if tail.len() < TAIL_AT + TAIL_LEN {
-+            tail.resize(TAIL_AT + TAIL_LEN, 0);
-+        }
-+        let place = &mut tail[TAIL_AT..TAIL_AT + TAIL_LEN];
-+        place[0] = numbers.restart_type as u8;
-+        place[1..3].copy_from_slice(&(numbers.count_by as u16).to_le_bytes());
-+        place[3..7].copy_from_slice(&numbers.distance.to_le_bytes());
-+        place[7..9].copy_from_slice(&(numbers.start_number as u16).to_le_bytes());
-+    } else if read_tail(&tail).is_some() {
-+        tail[TAIL_AT..TAIL_AT + TAIL_LEN].fill(0);
-+    }
-+    tail
-+}
-+
-+/// The stream, when the document has something the section records cannot say.
-+pub fn encode(document: &Document) -> Option<Vec<u8>> {
-+    let skipped_shapes: Vec<usize> = document.doc_info.para_shapes.iter().enumerate()
-+        .filter(|(_, shape)| shape.suppress_line_numbers)
-+        .map(|(index, _)| index)
-+        .collect();
-+    let hidden = document.sections.iter()
-+        .any(|section| !section.section_def.line_numbers.enabled && section.section_def.line_numbers != LineNumberSettings::default());
-+    if skipped_shapes.is_empty() && !hidden {
-+        return None;
-+    }
-+    let sections = document.sections.iter().map(|section| {
-+        let numbers = &section.section_def.line_numbers;
-+        (numbers.enabled, numbers.restart_type, numbers.count_by, numbers.distance, numbers.start_number)
-+    }).collect();
-+    serde_json::to_vec(&Envelope { version: 1, sections, skipped_shapes }).ok()
-+}
-+
-+pub fn decode(document: &mut Document, bytes: &[u8]) {
-+    // A damaged stream never keeps the document from opening.
-+    let Ok(data) = serde_json::from_slice::<Envelope>(bytes) else { return };
-+    if data.version != 1 {
-+        return;
-+    }
-+    for index in data.skipped_shapes {
-+        if let Some(shape) = document.doc_info.para_shapes.get_mut(index) {
-+            shape.suppress_line_numbers = true;
-+        }
-+    }
-+    if data.sections.len() != document.sections.len() {
-+        return;
-+    }
-+    for (section, (enabled, restart_type, count_by, distance, start_number)) in document.sections.iter_mut().zip(data.sections) {
-+        // A file Hangul saved again after us may show or hide its numbers: the record wins.
-+        if enabled || section.section_def.line_numbers.enabled {
-+            continue;
-+        }
-+        let numbers = LineNumberSettings { enabled, restart_type, count_by, distance, start_number };
-+        for control in section.paragraphs.iter_mut().flat_map(|paragraph| &mut paragraph.controls) {
-+            if let Control::SectionDef(definition) = control {
-+                definition.line_numbers = numbers.clone();
-+            }
-+        }
-+        section.section_def.line_numbers = numbers;
-+    }
-+}
-diff --git a/src/model/mod.rs b/src/model/mod.rs
-index 4ad6e92..8fc03e8 100644
---- a/src/model/mod.rs
-+++ b/src/model/mod.rs
-@@ -13,6 +13,7 @@ pub mod footnote;
- pub mod header_footer;
- pub mod hyperlink;
- pub mod hyperlink_format;
-+pub mod line_number_store;
- pub(crate) mod identity;
- pub mod image;
- pub mod page;
-diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
-index efdc9c9..b3f3147 100644
---- a/src/parser/body_text.rs
-+++ b/src/parser/body_text.rs
-@@ -933,6 +933,10 @@ fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16
-     if ctrl_data.len() > consumed {
-         sd.raw_ctrl_extra = ctrl_data[consumed..].to_vec();
-     }
-+    // [Jueony -zzzzzzd] 줄 번호
-+    if let Some(numbers) = crate::model::line_number_store::read_tail(&sd.raw_ctrl_extra) {
-+        sd.line_numbers = numbers;
-+    }
- 
-     // 숨기기 플래그 (flags에서 추출)
-     // HWP 5.0 spec table 119: bit 0..5 are first-page hide flags.
+             b"shadow" => {
+                 if parse_bool(&attr) { bf.attr |= 1 << 1; }
+                 else { bf.attr &= !(1 << 1); }
 diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index f2d318d..f16c16f 100644
+index ce48eec..ccf00cc 100644
 --- a/src/parser/mod.rs
 +++ b/src/parser/mod.rs
-@@ -622,6 +622,13 @@ fn parse_hwp_with_cfb(
-             crate::model::hyperlink_format::decode(&mut doc, &bytes);
-         }
-     }
-+    // [Jueony -zzzzzzd] 줄 번호 settings the section records cannot hold.
-+    if let Some(idx) = doc.extra_streams.iter().position(|(p, _)| p == crate::model::line_number_store::HWP_STREAM) {
-+        let (_, bytes) = doc.extra_streams.remove(idx);
-+        if bytes.len() <= 16 * 1024 * 1024 {
-+            crate::model::line_number_store::decode(&mut doc, &bytes);
-+        }
-+    }
-     // Only the canonical active stream can enter the existing exact decoder.
-     // A valid current owner may coexist with a distinct old passive payload.
-     native_computed_rows::restore(&mut doc, password);
-diff --git a/src/renderer/typeset/section/entry.rs b/src/renderer/typeset/section/entry.rs
-index a7b8353..df85864 100644
---- a/src/renderer/typeset/section/entry.rs
-+++ b/src/renderer/typeset/section/entry.rs
-@@ -58,7 +58,10 @@ impl TypesetEngine {
-                 .text
-                 .replace(|c: char| c.is_control(), "")
-                 .trim()
--                .is_empty();
-+                .is_empty()
-+            // [Jueony -zzzzzzd] 저장된 줄이 쪽 맨 위(0)면 한글이 다음 쪽에 둔 빈 문단이다
-+            // (새 문서의 단 나누기).
-+            && para.line_segs.first().is_none_or(|line| line.vertical_pos != 0);
-         if is_terminal_empty_column_break {
-             // 1단 구역 끝의 빈 단나누기 문단은 다음 단/밴드가 없으므로
-             // 별도 빈 페이지를 만들지 않는다.
-diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
-index 6450491..6975573 100644
---- a/src/serializer/cfb_writer.rs
-+++ b/src/serializer/cfb_writer.rs
-@@ -235,6 +235,10 @@ fn serialize_hwp_inner(
-     if let Some(bytes) = crate::model::hyperlink_format::encode(doc) {
-         extra_streams.push((crate::model::hyperlink_format::HWP_STREAM.into(), bytes));
-     }
-+    extra_streams.retain(|(path, _)| path != crate::model::line_number_store::HWP_STREAM);
-+    if let Some(bytes) = crate::model::line_number_store::encode(doc) {
-+        extra_streams.push((crate::model::line_number_store::HWP_STREAM.into(), bytes));
-+    }
-     crate::model::opaque_native_row_archive::prepare_native(doc,password,&mut extra_streams)
-         .map_err(SerializeError::CfbError)?;
-     super::native_computed_rows::append(doc, &header_bytes, &doc_info_bytes, &section_bytes_list, password, &mut extra_streams, &mut content_loss);
-diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 794bc35..5e5bab8 100644
---- a/src/serializer/control.rs
-+++ b/src/serializer/control.rs
-@@ -349,11 +349,11 @@ fn serialize_section_def(
-     // 한컴 정답지는 26 byte payload + 8 byte zero (확장 영역) = 34 byte payload + 4 byte ctrl_id = 38 byte CTRL_HEADER.
-     // 원본 추가 바이트 복원 (라운드트립용)
-     if !sd.raw_ctrl_extra.is_empty() {
--        w.write_bytes(&sd.raw_ctrl_extra).unwrap();
-+        w.write_bytes(&crate::model::line_number_store::write_tail(sd, &sd.raw_ctrl_extra)).unwrap();
-     } else {
--        // HWPX 출처: 한컴 default 10 byte (Language 0 + zero 8)
--        w.write_u16(0).unwrap(); // 대표Language = 0 (Application 지정)
--        w.write_bytes(&[0u8; 8]).unwrap(); // 추가 zero padding (관찰된 한컴 정답지 패턴)
-+        // HWPX 출처: 한컴 default 10 byte (Language 0 + zero 8): 대표Language = 0 (Application 지정)
-+        // 과 추가 zero padding (관찰된 한컴 정답지 패턴). 줄 번호가 있으면 그 자리까지 쓴다.
-+        w.write_bytes(&crate::model::line_number_store::write_tail(sd, &[0u8; 10])).unwrap();
-     }
+@@ -1276,7 +1276,7 @@ pub(crate) fn populate_link_image_paths(doc: &mut Document) {
  
-     records.push(make_ctrl_record(
+ /// 문서 내 모든 AutoNumber 컨트롤에 번호를 할당한다.
+ /// NewNumber 컨트롤을 만나면 해당 종류의 카운터를 리셋한다.
+-pub(crate) fn assign_auto_numbers(doc: &mut Document) {
++pub fn assign_auto_numbers(doc: &mut Document) {
+     use crate::model::control::AutoNumberType;
+ 
+     // 번호 종류별 카운터 — DocProperties 시작번호로 초기화
+diff --git a/src/renderer/layout/border_rendering.rs b/src/renderer/layout/border_rendering.rs
+index 517581a..c87e796 100644
+--- a/src/renderer/layout/border_rendering.rs
++++ b/src/renderer/layout/border_rendering.rs
+@@ -1106,7 +1106,7 @@ fn create_editor_only_line(
+         .collect()
+ }
+ 
+-fn border_line_type_from_code(code: u8) -> BorderLineType {
++pub(super) fn border_line_type_from_code(code: u8) -> BorderLineType {
+     match code {
+         0 => BorderLineType::None,
+         1 => BorderLineType::Solid,
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+index 96c897a..463eecd 100644
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -5722,6 +5722,29 @@ impl LayoutEngine {
+             }
+         }
+ 
++        // [Jueony] 자동으로 나뉜 표의 경계선 설정: 앞 조각의 밑선과 이어진 조각의 윗선을
++        // 표 테두리/배경에 둔 선으로 긋는다.
++        if let Some(style) = table.border_fill_id.checked_sub(1)
++            .and_then(|id| styles.border_styles.get(usize::from(id)))
++            .filter(|style| style.diagonal_attr & crate::model::style::BREAK_LINE_FLAG != 0)
++        {
++            let line = Some(BorderLine {
++                line_type: super::border_rendering::border_line_type_from_code(style.diagonal.diagonal_type),
++                width: style.diagonal.width,
++                color: style.diagonal.color,
++            });
++            if !is_last_part {
++                if let Some(edge) = h_edges.last_mut() {
++                    edge.fill(line);
++                }
++            }
++            if is_continuation {
++                if let Some(edge) = h_edges.first_mut() {
++                    edge.fill(line);
++                }
++            }
++        }
++
+         // A recovered terminal Square-flow line also owns the final frame edge.
+         // Keep the paginator's consumed height separate from this paint-only expansion.
+         if self.profile.get().hwp5_stored_pagination_layout()
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+index 4af99e4..695cfa2 100644
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -552,7 +552,8 @@ fn image_fill_mode_to_u8(mode: ImageFillMode) -> u8 {
+ 
+ pub fn serialize_border_fill(bf: &BorderFill) -> Vec<u8> {
+     let mut w = ByteWriter::new();
+-    let mut attr = bf.attr;
++    // [Jueony] HWP 쪽 자리가 확인되지 않은 나뉜 표 경계선 표시는 HWPX에만 쓴다.
++    let mut attr = bf.attr & !crate::model::style::BREAK_LINE_FLAG;
+     let center_line = if bf.center_line != CenterLine::None {
+         bf.center_line
+     } else {
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+index 17fa46b..3ef58b4 100644
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -379,7 +379,7 @@ fn write_border_fill<W: Write>(
+             ("threeD", three_d),
+             ("shadow", shadow),
+             ("centerLine", center_line_type(bf)),
+-            ("breakCellSeparateLine", "0"),
++            ("breakCellSeparateLine", bool01(attr & crate::model::style::BREAK_LINE_FLAG != 0)),
+         ],
+     )?;
+ 

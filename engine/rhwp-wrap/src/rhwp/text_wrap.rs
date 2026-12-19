@@ -72,7 +72,7 @@ mod tests {
     #[test]
     #[ignore]
     fn wrap_diagnostics() {
-        for (name, bytes) in [("hangul", HANGUL), ("word", WORD), ("gaps-hangul", GAPS_HANGUL), ("gaps-word", GAPS_WORD)] {
+        for (name, bytes) in [("hangul", HANGUL), ("word", WORD), ("gaps-hangul", GAPS_HANGUL), ("gaps-word", GAPS_WORD), ("place-hangul", PLACE_HANGUL), ("columns-hangul", COLUMNS_HANGUL)] {
             for relaid in [false, true] {
                 println!("######## {name} relaid={relaid}");
                 let mut document = open_document(bytes).unwrap();
@@ -119,7 +119,20 @@ mod tests {
         // Laid out again, every paragraph gets Hangul's pieces: lines whose box runs into the
         // object's box (with its margins, from its offset) break into the pieces beside it, a
         // piece narrower than 1440 (한글 문서) or 1 mm (MS 워드) taking no text.
-        for (name, bytes) in [("hangul", HANGUL), ("word", WORD), ("gaps-hangul", GAPS_HANGUL), ("gaps-word", GAPS_WORD)] {
+        // 12-19 `-zzzzzp`: the same for objects placed from the page or the paper (top with an
+        // offset, middle, bottom; across from the paper), two rectangles that may not overlap
+        // (the later goes below the earlier, in one paragraph and in the next), and objects in
+        // the second column of a 2-column section (from the column, the paper and the page).
+        for (name, bytes) in [
+            ("hangul", HANGUL),
+            ("word", WORD),
+            ("gaps-hangul", GAPS_HANGUL),
+            ("gaps-word", GAPS_WORD),
+            ("place-hangul", PLACE_HANGUL),
+            ("place-word", PLACE_WORD),
+            ("columns-hangul", COLUMNS_HANGUL),
+            ("columns-word", COLUMNS_WORD),
+        ] {
             let mut document = open_document(bytes).unwrap();
             let hangul = pieces(&document);
             document.inner.core.relayout_for_compatible_document();
@@ -159,13 +172,7 @@ mod tests {
             let body_left = drawn_pieces(&document, 0)[0].2[0].0;
             let body_top = drawn_pieces(&document, 0)[0].1;
             let mut wrong = Vec::new();
-            let mut after_table = false;
             for (index, para) in document.inner.core.document().sections[0].paragraphs.iter().enumerate().skip(1) {
-                if para.controls.iter().any(|control| matches!(control, ::rhwp::model::control::Control::Table(_))) {
-                    after_table = true;
-                } else if !para.controls.is_empty() {
-                    after_table = false;
-                }
                 if para.text.trim().is_empty() {
                     continue;
                 }
@@ -191,11 +198,9 @@ mod tests {
                     wrong.push(format!("P{index}: saved {expected:?} drawn {drawn:?}"));
                 }
                 // Each row stands at its saved position under the body's top (the head paragraph's
-                // line); not after a table anchored in a paragraph with text (the right table of
-                // the first two files, the left one with margins of the gap files), whose next
-                // lines are still pushed down.
-                let table_lane = after_table;
-                if !relaid && !table_lane {
+                // line), also after a table anchored in a paragraph with text (12-19 `-zzzzzp`:
+                // the second paragraph's second line was pushed down).
+                if !relaid {
                     let mut tops: Vec<i64> = (0..document.inner.core.page_count())
                         .flat_map(|page| drawn_pieces(&document, page))
                         .filter(|(at, _, _)| *at == index)
@@ -232,6 +237,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn paragraphs_moving_into_or_out_of_a_band_are_laid_out_again() {
+        // 12-19 `-zzzzzp`: typing a long text into the paragraph after the anchor of the left
+        // rectangle (paragraph 2) pushes the next paragraph out of the object's band, and
+        // deleting most of it pulls the next paragraph into the band. The paragraphs after it
+        // get the pieces laying the whole section out again gives them (Hangul 2024 lays them
+        // out again); Jueony kept their old pieces.
+        for (bytes, moves) in [(HANGUL, true), (WORD, false)] {
+            for grow in [true, false] {
+                let mut document = open_document(bytes).unwrap();
+                let saved = pieces(&document);
+                if grow {
+                    document.inner.core.insert_text_native(0, 2, 0, &"가나다라마바사아자차카타파하 ".repeat(6)).unwrap();
+                } else {
+                    document.inner.core.delete_text_native(0, 2, 0, 90).unwrap();
+                }
+                let edited = pieces(&document);
+                let mut relaid = open_document(bytes).unwrap();
+                if grow {
+                    relaid.inner.core.insert_text_native(0, 2, 0, &"가나다라마바사아자차카타파하 ".repeat(6)).unwrap();
+                } else {
+                    relaid.inner.core.delete_text_native(0, 2, 0, 90).unwrap();
+                }
+                relaid.inner.core.relayout_for_compatible_document();
+                let whole = pieces(&relaid);
+                if moves {
+                    assert_ne!(edited[3], saved[3], "grow {grow}");
+                }
+                assert_eq!(edited[2..4], whole[2..4], "grow {grow}");
+                // Each row is drawn from its first piece: beside the object or from the column.
+                let body_left = drawn_pieces(&document, 0)[0].2[0].0;
+                for index in [2, 3] {
+                    let lefts: Vec<i64> = edited[index].iter().map(|row| i64::from(row[0].0)).collect();
+                    let drawn: Vec<i64> = drawn_lefts(&document, index, body_left).iter().map(|row| row[0]).collect();
+                    assert!(
+                        drawn.len() == lefts.len() && drawn.iter().zip(&lefts).all(|(a, b)| (a - b).abs() <= 40),
+                        "grow {grow} P{index}: rows {lefts:?} drawn {drawn:?} ({:?})",
+                        document.inner.core.document().sections[0].paragraphs[index].line_segs.iter().map(|seg| (seg.vertical_pos, seg.column_start, seg.segment_width, seg.tag)).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+
+    const PLACE_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-text-wrap-place-hangul.hwpx");
+    const PLACE_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-text-wrap-place-word.hwpx");
+    const COLUMNS_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-text-wrap-columns-hangul.hwpx");
+    const COLUMNS_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-text-wrap-columns-word.hwpx");
     const HANGUL: &[u8] =include_bytes!("../../tests/fixtures/hangul-text-wrap-hangul.hwpx");
     const WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-text-wrap-word.hwpx");
     const GAPS_HANGUL: &[u8] = include_bytes!("../../tests/fixtures/hangul-text-wrap-gaps-hangul.hwpx");

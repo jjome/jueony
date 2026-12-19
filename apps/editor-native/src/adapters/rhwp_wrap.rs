@@ -5947,6 +5947,31 @@ mod tests {
         }
     }
 
+    /// 어울림 (Hangul 2024, 12-19 `-zzzzzp`): typing six more lines into the paragraph after the
+    /// anchor of the left rectangle pushes the next paragraph below the rectangle, where its lines
+    /// get the column's full width back (Jueony kept its first line beside the rectangle).
+    #[test]
+    fn a_paragraph_pushed_below_an_object_gets_the_full_width_back() {
+        let mut editor = crate::open();
+        let file = editor.open_document(include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-text-wrap-hangul.hwpx")).unwrap();
+        let typed = editor.replace_text(crate::ReplaceText {
+            version: file, range: crate::TextRange { paragraph: Paragraph { section: 0, index: 2 }, bytes: 0..0 }, replacement: &"가나다라마바사아자차카타파하 ".repeat(6),
+        }).unwrap();
+        let page = &editor.page_layout(typed, 1..2).unwrap().pages[0];
+        let runs: Vec<_> = page.text.iter().filter(|run| !run.text.trim().is_empty()).collect();
+        let left = runs.iter().map(|run| run.bounds.x * 75.0).fold(f64::MAX, f64::min);
+        let top = runs.iter().map(|run| run.bounds.y * 75.0).fold(f64::MAX, f64::min);
+        let mut lines: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
+        for run in runs.iter().filter(|run| run.bounds.y * 75.0 > top + 8504.0 + 10.0) {
+            let first = lines.entry((run.bounds.y * 75.0).round() as i64).or_insert(f64::MAX);
+            *first = first.min(run.bounds.x * 75.0);
+        }
+        assert!(lines.len() >= 4, "{lines:?}");
+        for (y, x) in lines {
+            assert!((x - left).abs() < 40.0, "line at {y} starts at {x} (column {left})");
+        }
+    }
+
     /// 평행 단 like Hangul 2024 (12-16): Ctrl+Shift+Enter after line 3 starts line 4 at the top of
     /// the same row in the second column; after line 8 in the last column it starts a new row
     /// 1134 HWPUNIT under the lowest line of the row (line 8). The kind survives saving.

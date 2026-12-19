@@ -2,90 +2,116 @@
 //!
 //! Hangul 2024 (12-19) gives a picture or drawing object a hyperlink when one is chosen and
 //! 입력-하이퍼링크 runs: the link command (`?갈피2;0;0;0;`, as a link on text stores it) goes on
-//! the object, HWPX as `<hp:pic href="…">` and HWP as the object's CTRL_DATA parameter set
-//! (`0x021b` holding set `0x026f` holding string item `0x0265`). Ctrl+click on the object follows
-//! it (a plain click chooses the object), measured in a Hangul window opened from the command
-//! line; its help says so too.
+//! the object, HWPX as `<hp:pic href="…">` or `<hp:rect href="…">` and HWP as the object's
+//! CTRL_DATA parameter set (`0x021b` holding set `0x026f` holding string item `0x0265`). On a
+//! chosen group every object in it takes the link and the group itself none. Ctrl+click on the
+//! object follows it (a plain click chooses the object), measured in a Hangul window opened from
+//! the command line; its help says so too.
 
 use ::rhwp::model::control::{Control, FieldType};
 use ::rhwp::model::hyperlink::LinkCommand;
+use ::rhwp::model::shape::ShapeObject;
 
 use super::EngineDocument;
-use crate::{BodyObjectAddress, TextPosition};
-
-/// The parameter set an object's CTRL_DATA keeps its link in, and the link's string item.
-const OBJECT_SET: u16 = 0x021b;
-const LINK_ITEM: u16 = 0x0265;
-const SET_TYPE: u16 = 0x8000;
-const STRING_TYPE: u16 = 0x0001;
+use crate::{AppliedEdit, BodyObjectAddress, BodyParagraph, EditDocumentError, TextPosition};
 
 /// The link command stored in an object's CTRL_DATA bytes, if any.
 pub(crate) fn ctrl_data_link(data: &[u8]) -> Option<String> {
-    let mut reader = Reader { data, at: 0 };
-    if reader.u16()? != OBJECT_SET {
-        return None;
-    }
-    reader.set_items()
-}
-
-struct Reader<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-
-impl Reader<'_> {
-    fn u16(&mut self) -> Option<u16> {
-        let bytes = self.data.get(self.at..self.at + 2)?;
-        self.at += 2;
-        Some(u16::from_le_bytes([bytes[0], bytes[1]]))
-    }
-
-    /// After a set's ID: its item count, a reserved word and the items. The first string item
-    /// `LINK_ITEM` found, in this set or a set inside it.
-    fn set_items(&mut self) -> Option<String> {
-        let count = self.u16()?;
-        self.u16()?;
-        for _ in 0..count {
-            let id = self.u16()?;
-            match self.u16()? {
-                SET_TYPE => {
-                    self.u16()?;
-                    if let Some(found) = self.set_items() {
-                        return Some(found);
-                    }
-                }
-                STRING_TYPE => {
-                    let length = usize::from(self.u16()?);
-                    let units = (0..length).map(|_| self.u16()).collect::<Option<Vec<u16>>>()?;
-                    if id == LINK_ITEM {
-                        return Some(String::from_utf16_lossy(&units));
-                    }
-                }
-                // Other item types have sizes this reader does not know.
-                _ => return None,
-            }
-        }
-        None
-    }
+    ::rhwp::model::hyperlink::object_link_from_ctrl_data(data)
 }
 
 /// A link on an object: where it leads (the command's target), its 대상 종류 and 여는 방법.
 pub(crate) type ObjectLink = (String, u32, u32);
 
+/// The link command a shape carries itself: a picture's `href`, another object's.
+fn own_link(shape: &ShapeObject) -> Option<&str> {
+    let link = match shape {
+        ShapeObject::Picture(picture) => picture.href.as_deref(),
+        _ => shape.shape_attr().href.as_deref(),
+    };
+    link.filter(|command| !command.trim().is_empty())
+}
+
+/// A shape's link: its own, or for a group without one the command every object in it shares.
+fn shape_link(shape: &ShapeObject) -> Option<String> {
+    if let Some(link) = own_link(shape) {
+        return Some(link.to_owned());
+    }
+    let ShapeObject::Group(group) = shape else { return None };
+    let mut links = group.children.iter().map(shape_link);
+    let first = links.next()??;
+    links.all(|link| link.as_deref() == Some(first.as_str())).then_some(first)
+}
+
+/// Puts `command` on a shape, or on every object of a group (the group itself keeps none).
+fn set_shape_link(shape: &mut ShapeObject, command: Option<&str>) {
+    match shape {
+        ShapeObject::Picture(picture) => picture.href = command.map(str::to_owned),
+        ShapeObject::Group(group) => {
+            group.shape_attr.href = None;
+            for child in &mut group.children {
+                set_shape_link(child, command);
+            }
+        }
+        _ => shape.shape_attr_mut().href = command.map(str::to_owned),
+    }
+}
+
 impl EngineDocument {
-    /// The hyperlink a body picture or drawing object carries; none without one.
-    pub(crate) fn body_object_link(&self, address: BodyObjectAddress) -> Option<ObjectLink> {
+    /// The link command on a body picture or drawing object, or on direct child `child` of a
+    /// body group; a CTRL_DATA link when the object has none of its own.
+    pub(crate) fn body_object_link_command(&self, address: BodyObjectAddress, child: Option<usize>) -> Option<String> {
         let paragraph = super::body_paragraph(&self.core, address.anchor)?;
-        let command = match paragraph.controls.get(address.control)? {
-            Control::Picture(picture) => picture.href.clone().filter(|href| !href.trim().is_empty()),
-            Control::Shape(_) => None,
+        let own = match (paragraph.controls.get(address.control)?, child) {
+            (Control::Picture(picture), None) => picture.href.clone().filter(|href| !href.trim().is_empty()),
+            (Control::Shape(shape), None) => shape_link(shape),
+            (Control::Shape(shape), Some(child)) => {
+                let ShapeObject::Group(group) = shape.as_ref() else { return None };
+                return shape_link(group.children.get(child)?);
+            }
             _ => return None,
         };
-        let command = command.or_else(|| {
-            paragraph.ctrl_data_records.get(address.control)?.as_deref().and_then(ctrl_data_link)
-        })?;
-        let link = LinkCommand::parse(&command)?;
+        own.or_else(|| paragraph.ctrl_data_records.get(address.control)?.as_deref().and_then(ctrl_data_link))
+    }
+
+    /// The hyperlink a body picture or drawing object carries; none without one.
+    pub(crate) fn body_object_link(&self, address: BodyObjectAddress) -> Option<ObjectLink> {
+        let link = LinkCommand::parse(&self.body_object_link_command(address, None)?)?;
         Some((link.target, link.target_type, link.open))
+    }
+
+    /// 하이퍼링크 on a chosen body picture or drawing object: `command` goes on it (on a group,
+    /// on every object in it), `None` takes the link away. A CTRL_DATA that held a link goes, so
+    /// an HWP save writes the new one.
+    pub(super) fn set_object_link(
+        &mut self, (at, control): (BodyParagraph, usize), command: Option<&str>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let command = command.map(str::trim).filter(|command| !command.is_empty());
+        let address = BodyObjectAddress { anchor: at, control };
+        let before = self.body_object_link_command(address, None);
+        if before.is_some() && before.as_deref() == command {
+            return Ok(AppliedEdit { changed: false, affected_from: at, insertion_end: None });
+        }
+        self.atomic_edit(|core| {
+            let section = core.document_mut().sections.get_mut(at.section).ok_or(EditDocumentError::ParagraphNotFound)?;
+            let paragraph = section.paragraphs.get_mut(at.paragraph).ok_or(EditDocumentError::ParagraphNotFound)?;
+            match paragraph.controls.get_mut(control) {
+                Some(Control::Picture(picture)) => picture.href = command.map(str::to_owned),
+                Some(Control::Shape(shape)) => set_shape_link(shape, command),
+                _ => return Err(EditDocumentError::UnsupportedContent),
+            }
+            if let Some(slot) = paragraph.ctrl_data_records.get_mut(control) {
+                let linked = slot.as_deref().is_some_and(|data| ctrl_data_link(data).is_some());
+                if linked || command.is_some() {
+                    *slot = None;
+                }
+            }
+            // Write the section from the model rather than its stored bytes.
+            section.raw_stream = None;
+            Ok(())
+        })?;
+        let changed = self.body_object_link_command(address, None) != before;
+        Ok(AppliedEdit { changed, affected_from: at, insertion_end: None })
     }
 
     /// Whether a link sits at body text position `at`: a 하이퍼링크's text or a 하이퍼링크로 연결
@@ -108,7 +134,88 @@ impl EngineDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BodyParagraph, DocumentFormat, NewDocument, PageLength};
+    use crate::{DocumentFormat, NewDocument, PageLength};
+
+    /// Hangul 2024 (12-19) put `?갈피2;0;0;0;` on a chosen rectangle, and `?갈피2;0;0;1;` on a
+    /// chosen group (two rectangles and a picture), saved as HWPX and HWP.
+    const RECT_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-object-link-rect.hwpx");
+    const RECT_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-object-link-rect.hwp");
+    const GROUP_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-object-link-group.hwpx");
+    const GROUP_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-object-link-group.hwp");
+
+    /// The first body drawing object of a document.
+    fn first_shape(document: &crate::Document) -> BodyObjectAddress {
+        for (section_index, section) in document.inner.core.document().sections.iter().enumerate() {
+            for (paragraph_index, paragraph) in section.paragraphs.iter().enumerate() {
+                if let Some(control) = paragraph.controls.iter().position(|control| matches!(control, Control::Shape(_))) {
+                    return BodyObjectAddress { anchor: BodyParagraph { section: section_index, paragraph: paragraph_index }, control };
+                }
+            }
+        }
+        panic!("no drawing object")
+    }
+
+    #[test]
+    fn hangul_s_links_on_a_rectangle_and_a_group_are_read_from_both_formats() {
+        for bytes in [RECT_HWPX, RECT_HWP] {
+            let document = crate::open_document(bytes).unwrap();
+            let rect = first_shape(&document);
+            assert_eq!(document.body_object_link_command(rect, None).as_deref(), Some("?갈피2;0;0;0;"));
+            assert_eq!(document.body_object_link(rect), Some(("?갈피2".to_owned(), 0, 0)));
+            assert_eq!(document.body_object_link_command(rect, Some(0)), None);
+        }
+        for bytes in [GROUP_HWPX, GROUP_HWP] {
+            let document = crate::open_document(bytes).unwrap();
+            let group = first_shape(&document);
+            // Each object in the group carries it; the group itself shows the one they share.
+            for child in 0..3 {
+                assert_eq!(document.body_object_link_command(group, Some(child)).as_deref(), Some("?갈피2;0;0;1;"), "{child}");
+            }
+            assert_eq!(document.body_object_link_command(group, Some(3)), None);
+            assert_eq!(document.body_object_link(group), Some(("?갈피2".to_owned(), 0, 1)));
+            // HWP keeps them under each object, not as the group's own CTRL_DATA.
+            let paragraph = super::super::body_paragraph(&document.inner.core, group.anchor).unwrap();
+            assert_eq!(paragraph.ctrl_data_records.get(group.control).cloned().flatten(), None);
+        }
+    }
+
+    #[test]
+    fn a_link_put_on_a_rectangle_or_a_group_saves_as_hangul_saves_it() {
+        // A rectangle: HWPX `href`, HWP Hangul's CTRL_DATA.
+        let mut document = crate::open_document(RECT_HWP).unwrap();
+        let rect = first_shape(&document);
+        let object = (rect.anchor, rect.control);
+        let changed = document.apply(crate::DocumentEdit::SetObjectLink { object, command: Some("http\\://example.com/a;1;0;2;") }).unwrap();
+        assert!(changed.changed);
+        assert_eq!(document.body_object_link(rect), Some(("http://example.com/a".to_owned(), 0, 2)));
+        for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_object_link_command(rect, None).as_deref(), Some("http\\://example.com/a;1;0;2;"), "{format:?}");
+        }
+        let hwp = crate::open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let paragraph = super::super::body_paragraph(&hwp.inner.core, rect.anchor).unwrap();
+        assert_eq!(paragraph.ctrl_data_records[rect.control].as_deref(), Some(::rhwp::model::hyperlink::object_link_ctrl_data("http\\://example.com/a;1;0;2;").as_slice()));
+        // The same link again is no change; 링크 지우기 takes it away in both formats.
+        assert!(!document.apply(crate::DocumentEdit::SetObjectLink { object, command: Some("http\\://example.com/a;1;0;2;") }).unwrap().changed);
+        assert!(document.apply(crate::DocumentEdit::SetObjectLink { object, command: None }).unwrap().changed);
+        for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_object_link_command(rect, None), None, "{format:?}");
+        }
+        // A group: every object in it takes the link, in HWPX as Hangul wrote it.
+        let mut document = crate::open_document(GROUP_HWPX).unwrap();
+        let group = first_shape(&document);
+        document.apply(crate::DocumentEdit::SetObjectLink { object: (group.anchor, group.control), command: Some("?갈피2;0;0;0;") }).unwrap();
+        for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+            let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            for child in 0..3 {
+                assert_eq!(reopened.body_object_link_command(group, Some(child)).as_deref(), Some("?갈피2;0;0;0;"), "{format:?} {child}");
+            }
+        }
+        // Text is no object.
+        let text = BodyObjectAddress { anchor: group.anchor, control: 99 };
+        assert!(document.apply(crate::DocumentEdit::SetObjectLink { object: (text.anchor, text.control), command: Some("?a;0;0;0;") }).is_err());
+    }
 
     const BODY: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
 

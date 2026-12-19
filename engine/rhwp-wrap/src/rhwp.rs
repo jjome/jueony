@@ -534,6 +534,7 @@ impl EngineDocument {
             DocumentEdit::ReplaceCharacters { replacements } => self.replace_characters(replacements),
             DocumentEdit::ReplaceStoryCharacters { replacements } => self.replace_story_characters(replacements),
             DocumentEdit::SetObjectLock { object, locked } => self.set_object_lock(object, locked),
+            DocumentEdit::SetObjectLink { object, command } => self.set_object_link(object, command),
             DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, &crate::TableDelimiter::Tab, false),
             DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, &crate::TableDelimiter::Tab),
             DocumentEdit::ConvertDelimitedText { start, end, delimiter, keep_delimiter } =>

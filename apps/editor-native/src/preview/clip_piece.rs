@@ -55,7 +55,7 @@ fn view_path(spot: &ClipSpot) -> Option<(CellTablePath, CellViewLocation)> {
 
 impl Preview {
     /// The body objects that are chosen, however they were chosen.
-    pub(crate) fn chosen_objects(&self) -> Vec<BodyObjectAddress> {
+    pub(crate) fn clip_owners(&self) -> Vec<BodyObjectAddress> {
         if let Some((_, _, chosen)) = self.box_selection.as_ref().filter(|_| self.has_box_selection()) {
             return chosen.iter().map(|(owner, _)| *owner).collect();
         }
@@ -82,13 +82,16 @@ impl Preview {
         if let Some((rectangle, _)) = self.selected_rectangle() {
             return vec![rectangle.owner];
         }
-        self.ole_focus.filter(|(version, _, _, caret)| *version == self.version && *caret == self.caret && !self.has_body_span())
-            .map(|(_, _, owner, _)| owner).into_iter().collect()
+        if let Some((_, _, owner, _)) = self.ole_focus.filter(|(version, _, _, caret)| *version == self.version && *caret == self.caret && !self.has_body_span()) {
+            return vec![owner];
+        }
+        // An ellipse, group, chart or 글맵시 chosen by a click.
+        if self.has_body_span() { Vec::new() } else { self.chosen_owners() }
     }
 
     /// What is selected, when it is something a copy takes.
     pub(crate) fn clip_source(&self) -> Option<ClipSource> {
-        let objects = self.chosen_objects();
+        let objects = self.clip_owners();
         if !objects.is_empty() {
             return Some(ClipSource::Objects(objects));
         }
@@ -237,7 +240,7 @@ impl Preview {
     fn object_drawing(&self) -> Option<Vec<u8>> {
         const DPI: u32 = 192;
         let page = self.page()?;
-        let chosen = self.chosen_objects();
+        let chosen = self.clip_owners();
         let bounds = self.box_page_objects().into_iter().filter(|(owner, _)| chosen.contains(owner)).map(|(_, bounds)| bounds)
             .reduce(object_box::union)?;
         let pdf = self.editor.pdf_bytes(self.version, page.index..page.index + 1).ok()?;

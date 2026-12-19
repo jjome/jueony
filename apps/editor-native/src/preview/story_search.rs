@@ -224,7 +224,7 @@ impl Preview {
         if !self.page().is_some_and(|page| page.index == fragment.page_index) {
             self.page = Some(document_page(&self.editor, self.version, fragment.page_index).ok()?);
         }
-        let start = BodyCaretRect { page_index: fragment.page_index, x: fragment.bounds.x, y: fragment.bounds.y, height: fragment.bounds.height };
+        let start = BodyCaretRect { page_index: fragment.page_index, x: fragment.bounds.x, y: fragment.bounds.y, height: fragment.bounds.height, turned: false };
         Some(([start, BodyCaretRect { x: start.x + fragment.bounds.width, ..start }], fragments))
     }
 

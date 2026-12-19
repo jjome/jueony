@@ -248,7 +248,7 @@ impl WindowState {
         let boxing = super::window_pointer_drag::object_box_mode();
         let Some(point) = self.page_point(hwnd, lparam) else { return false };
         let target = self.preview.try_borrow().ok().and_then(|preview| {
-            preview.table_edge_at(point.0, point.1, near).filter(|_| keys == 0)
+            preview.table_frame_at(point.0, point.1, near).filter(|_| keys == 0)
                 .or_else(|| preview.object_under_pointer(point.0, point.1).map(|(owner, _)| owner)
                     .filter(|_| (boxing && keys != MK_SHIFT) || (keys == MK_SHIFT && chosen.is_empty())))
         });
@@ -765,7 +765,7 @@ impl WindowState {
                     let movable = match on_chosen {
                         Some(object) => !object.geometry.locked && self.rectangle_caret.get().is_none(),
                         None => self.preview.try_borrow().is_ok_and(|preview| {
-                            preview.object_under_pointer(at.0, at.1).is_some() || preview.table_edge_at(at.0, at.1, near).is_some()
+                            preview.object_under_pointer(at.0, at.1).is_some() || preview.table_frame_at(at.0, at.1, near).is_some()
                         }),
                     };
                     movable.then(|| if on_chosen.is_some() && pressed(VK_CONTROL.0) { PCWSTR::null() } else { IDC_SIZEALL })
@@ -912,6 +912,11 @@ impl WindowState {
 
     /// 두 번 누르기 on a chosen text box enters it; on a 다각형 or 곡선 it starts 다각형 편집.
     pub(super) fn double_click_object(&self, hwnd: HWND) -> bool {
+        if self.double_click_drawn_content(hwnd) {
+            HELD.set(None);
+            self.finish_drag(hwnd);
+            return true;
+        }
         let Ok(chosen) = self.preview.try_borrow().map(|preview| preview.chosen_objects()) else { return false };
         let [object] = chosen.as_slice() else { return false };
         match object.geometry.kind {

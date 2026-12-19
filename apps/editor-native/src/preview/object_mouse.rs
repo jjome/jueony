@@ -104,7 +104,7 @@ impl Preview {
     }
 
     /// The table whose outer edge is within `near` of the point, from the outside.
-    pub(crate) fn table_edge_at(&self, x: f64, y: f64, near: f64) -> Option<BodyObjectAddress> {
+    pub(crate) fn table_frame_at(&self, x: f64, y: f64, near: f64) -> Option<BodyObjectAddress> {
         let page = self.page()?;
         self.page_object_places().into_iter().filter(|(owner, _)| {
             page.table_cells.iter().any(|cell| cell.table.anchor == owner.anchor && cell.table.control == owner.control)

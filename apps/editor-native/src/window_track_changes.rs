@@ -73,7 +73,7 @@ impl Versions for OpenVersions<'_> {
         self.state.preview.borrow().kept_versions()
     }
 
-    fn keep(&self, owner: HWND, auto_save: bool) -> Result<(), &'static str> {
+    fn keep(&self, owner: HWND, auto_save: bool) -> std::result::Result<(), &'static str> {
         let mut version = KeptVersion { time: local_time(), auto_save, ..KeptVersion::default() };
         let Some((name, description, locked)) = crate::review_dialogs::new_version(owner, &version.when(), &author()) else {
             return Ok(());
@@ -84,12 +84,12 @@ impl Versions for OpenVersions<'_> {
         self.state.keep_version(&version).map_err(|_| "이 문서는 지금 버전으로 저장할 수 없습니다.")
     }
 
-    fn remove(&self, number: u32) -> Result<(), &'static str> {
+    fn remove(&self, number: u32) -> std::result::Result<(), &'static str> {
         self.state.preview.borrow_mut().change_tracking(|editor, version| editor.remove_version(version, number))
             .map(|_| ()).map_err(|_| "버전을 지울 수 없습니다.")
     }
 
-    fn set_auto_save(&self, on: bool) -> Result<(), &'static str> {
+    fn set_auto_save(&self, on: bool) -> std::result::Result<(), &'static str> {
         self.state.preview.borrow_mut().change_tracking(|editor, version| editor.set_version_auto_save(version, on))
             .map(|_| ()).map_err(|_| "자동 저장을 바꿀 수 없습니다.")
     }
@@ -340,7 +340,7 @@ impl WindowState {
     }
 
 
-    fn keep_version(&self, version: &KeptVersion) -> Result<(), DocumentError> {
+    fn keep_version(&self, version: &KeptVersion) -> std::result::Result<(), DocumentError> {
         let format = self.preview.borrow().preferred_format();
         self.preview.borrow_mut().change_tracking(|editor, at| editor.keep_version(at, version, format)).map(|_| ())
     }
@@ -374,7 +374,7 @@ impl WindowState {
             Some(Action::Compare(first, second)) => {
                 let (old, new) = {
                     let preview = self.preview.borrow();
-                    let new = second.map_or_else(|| preview.document_bytes(), |number| preview.kept_version_bytes(number));
+                    let new = second.map_or_else(|| preview.own_document_bytes(), |number| preview.kept_version_bytes(number));
                     (preview.kept_version_bytes(first), new)
                 };
                 let newer = second.map_or_else(|| "현재 문서".to_owned(), |number| format!("버전 {number}"));
@@ -419,7 +419,7 @@ impl WindowState {
                 // The document in the window is compared as it is now, saved or not.
                 let read = |path: &Path| {
                     let preview = self.preview.borrow();
-                    if preview.file_path() == Some(path) { preview.document_bytes() } else { std::fs::read(path).ok() }
+                    if preview.file_path() == Some(path) { preview.own_document_bytes() } else { std::fs::read(path).ok() }
                 };
                 match (read(&old), read(&new)) {
                     (Some(left), Some(right)) => crate::compare_window::compare(

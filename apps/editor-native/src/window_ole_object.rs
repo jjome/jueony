@@ -104,6 +104,18 @@ impl WindowState {
                 return self.set_notice(hwnd, "보호된 문서의 연결은 고칠 수 없습니다.");
             }
             let Some(object) = linked.get(chosen) else { return };
+            // Reading or opening a source follows the document's security level.
+            let outside = match action {
+                OleLinkAction::UpdateAll => Some(sources.join("\n")),
+                OleLinkAction::Update(_) | OleLinkAction::Open(_) | OleLinkAction::Break(_) => Some(sources[chosen].clone()),
+                OleLinkAction::Change(_) => None,
+            };
+            if outside.as_ref().is_some_and(|source| !self.security_allows(hwnd, crate::security_level::Act::OutsideObject, source)) {
+                return;
+            }
+            if matches!(action, OleLinkAction::Open(_)) && crate::security_level::runs_when_opened(&sources[chosen]) {
+                return self.set_notice(hwnd, "보안을 위해 실행 파일로 연결된 개체는 열지 않습니다.");
+            }
             match action {
                 OleLinkAction::UpdateAll => self.update_ole_links(hwnd, linked.clone()),
                 OleLinkAction::Update(_) => self.update_ole_links(hwnd, vec![object.clone()]),
@@ -116,10 +128,6 @@ impl WindowState {
                 OleLinkAction::Change(_) => self.change_ole_source(hwnd, object),
                 OleLinkAction::Break(_) => self.break_ole_link(hwnd, object, &sources[chosen]),
             }
-        }
-        let sources: Vec<String> = linked.iter().filter_map(|object| crate::ole_insert::link_source(&object.storage)).collect();
-        if !self.security_allows(hwnd, crate::security_level::Act::OutsideObject, &sources.join("\n")) {
-            return;
         }
     }
 

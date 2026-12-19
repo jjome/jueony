@@ -90,7 +90,7 @@ impl WindowState {
         self.edit_page(hwnd, Preview::delete_page, "현재 쪽을 지우지 못했습니다. 원문은 유지됩니다.");
     }
 
-    fn edit_page(&self, hwnd: HWND, edit: fn(&mut Preview) -> Result<(), DocumentError>, failure: &str) {
+    fn edit_page(&self, hwnd: HWND, edit: fn(&mut Preview) -> std::result::Result<(), DocumentError>, failure: &str) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }

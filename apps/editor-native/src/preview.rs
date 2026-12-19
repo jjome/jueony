@@ -1,15 +1,3 @@
-current_section_line_numbers 1
-apply_section_line_numbers 1
-apply_section_columns 1
-section_column_separator 1
-section_column_direction 1
-set_section_column_separator 1
-set_section_column_direction 1
-section_column_kind 1
-set_section_column_kind 1
-section_column_widths 1
-set_section_column_widths 1
-set_captured_section_columns 1
 #[derive(Clone, Copy)]
 pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground, MasterPosition, SectionTabs, SectionLineNumbers, SectionColumns, SectionColumnsRemap, MasterLine }
 
@@ -69,6 +57,8 @@ mod selected_object;
 pub(crate) mod object_looks;
 #[path = "preview/pictures.rs"]
 mod pictures;
+#[path = "preview/chart_art.rs"]
+pub(crate) mod chart_art;
 pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{ReferenceLead, SearchHit};
 #[path = "preview/track_changes.rs"]
@@ -6932,7 +6922,6 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok(())
     }
 
-    #[cfg(test)]
     pub fn clipboard(&mut self, command: ClipboardCommand, clipboard: &mut impl TextClipboard) {
         self.clipboard_with_tab_guard(command, clipboard, || true);
     }

@@ -1784,6 +1784,41 @@ pub struct Page {
 }
 
 pub use ::rhwp::renderer::object_ink::{InkCommand, InkPaint, InkSegment, InkStroke};
+/// What a chart shows, its colours and lines.
+pub use ::rhwp::ooxml_chart::spec as chart_spec;
+
+/// What a 글맵시 says and how it looks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextArtLook {
+    /// Its lines, parted by `\n`.
+    pub text: String,
+    pub font: String,
+    pub bold: bool,
+    pub italic: bool,
+    /// 글맵시 모양, 0 to 54.
+    pub shape: u32,
+    /// 0 왼쪽, 1 오른쪽, 2 가운데, 3 양쪽, 4 배분.
+    pub align: u32,
+    /// 줄 간격 and 글자 간격 in percent.
+    pub line_spacing: i32,
+    pub char_spacing: i32,
+    /// `Auto` is a pattern or picture another program gave it.
+    pub fill: chart_spec::Paint,
+    pub line: chart_spec::Stroke,
+    /// 그림자: 0 없음, 1 비연속, 2 연속.
+    pub shadow: u8,
+    pub shadow_color: chart_spec::Rgb,
+    /// In percent of the box.
+    pub shadow_offset: (i32, i32),
+}
+
+/// An object made of data that its own dialog edits.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DrawnContent {
+    /// `source` is the stored part `spec` was read from; empty for a new chart.
+    Chart { spec: Box<chart_spec::ChartSpec>, source: Vec<u8> },
+    TextArt(Box<TextArtLook>),
+}
 
 /// One step down from a paragraph: the control, its cell (0 for a text box or note) and the
 /// paragraph in it.
@@ -5390,6 +5425,23 @@ impl Document {
         self.inner.set_equation_script(path, script)
     }
 
+    /// A new chart or 글맵시 of `width`×`height` at `byte` of a paragraph; its control index.
+    pub fn insert_drawn_content(
+        &mut self, place: &CommentParagraph, byte: usize, content: &DrawnContent, width: PageLength, height: PageLength,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.insert_drawn_content(place, byte, content, width, height)
+    }
+
+    /// The chart or 글맵시 at `path`, whatever program made it.
+    pub fn drawn_content(&self, path: &ObjectPath) -> Option<DrawnContent> {
+        self.inner.drawn_content(path)
+    }
+
+    /// The chart or 글맵시 at `path` becomes `content`. False when nothing changed.
+    pub fn set_drawn_content(&mut self, path: &ObjectPath, content: &DrawnContent) -> Result<bool, EditDocumentError> {
+        self.inner.set_drawn_content(path, content)
+    }
+
     /// The equations right at `byte` of the paragraph `place`, in order.
     pub fn equations_at(&self, place: &CommentParagraph, byte: usize) -> Vec<ObjectPath> {
         self.inner.equations_at(place, byte)
@@ -5427,6 +5479,11 @@ impl Document {
     /// What a rectangle of cells looks like and how it is set.
     pub fn cells_state(&self, at: &CellsAt) -> Result<CellsState, EditDocumentError> {
         self.inner.cells_state(at)
+    }
+
+    /// The text of a rectangle of cells by row and column.
+    pub fn cells_text(&self, at: &CellsAt) -> Result<Vec<Vec<String>>, EditDocumentError> {
+        self.inner.cells_text(at)
     }
 
     /// 셀 테두리/배경, 셀 속성, 셀 정렬, 여백 and 표마당 on a rectangle of cells; false when nothing changed.
@@ -5648,7 +5705,7 @@ impl Document {
 
     /// Every paragraph anywhere in the document with its 조판 부호, in document order.
     pub fn story_paragraphs(&self) -> Vec<StoryParagraphInfo> {
-        self.inner.story_paragraphs()
+        self.inner.listed_story_paragraphs()
     }
 
     /// Whether each range and its paragraph have `format` (찾을 글자 모양·문단 모양·스타일).

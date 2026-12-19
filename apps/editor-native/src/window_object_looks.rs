@@ -638,7 +638,7 @@ impl WindowState {
 
     /// The commands that need several chosen objects.
     fn change_several_objects(&self, hwnd: HWND, count: usize, change: impl FnOnce(&mut Preview) -> std::result::Result<bool, DocumentError>) {
-        let chosen = self.preview.borrow().chosen_objects().len();
+        let chosen = self.preview.borrow().look_owners().len();
         if chosen < count {
             let number = if count == 2 { "둘" } else { "셋" };
             return self.set_notice(hwnd, format!("개체를 {number} 이상 고르세요. Shift를 누른 채 누르면 더 고릅니다."));

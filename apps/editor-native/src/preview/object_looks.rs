@@ -51,7 +51,7 @@ fn carry(was: &ObjectLook, now: &ObjectLook, target: &mut ObjectLook) {
 impl Preview {
     /// The chosen drawing objects, pictures, groups, equations and OLE objects, the last one chosen
     /// last; none with a table or text chosen.
-    pub(crate) fn chosen_objects(&self) -> Vec<BodyObjectAddress> {
+    pub(crate) fn look_owners(&self) -> Vec<BodyObjectAddress> {
         if self.has_body_span() {
             return Vec::new();
         }
@@ -74,7 +74,7 @@ impl Preview {
 
     /// The look of each chosen object.
     pub(crate) fn chosen_looks(&self) -> Vec<(BodyObjectAddress, ObjectLook)> {
-        self.chosen_objects().into_iter()
+        self.look_owners().into_iter()
             .filter_map(|owner| Some((owner, self.editor.object_look(self.version, owner).ok()?))).collect()
     }
 
@@ -145,13 +145,13 @@ impl Preview {
 
     /// 앞으로, 뒤로, 맨 앞으로, 맨 뒤로.
     pub(crate) fn order_chosen_objects(&mut self, order: ObjectOrder) -> Result<bool, DocumentError> {
-        let owners = self.chosen_objects();
+        let owners = self.look_owners();
         self.change_objects(&owners, &ObjectChange::Order(owners.clone(), order))
     }
 
     /// 맞춤 and 간격 동일.
     pub(crate) fn align_chosen_objects(&mut self, how: ObjectAlignment) -> Result<bool, DocumentError> {
-        let owners = self.chosen_objects();
+        let owners = self.look_owners();
         let page = self.page().ok_or(DocumentError::InvalidRange)?.index;
         self.change_objects(&owners, &ObjectChange::Align { page, objects: owners.clone(), how })
     }
@@ -236,14 +236,14 @@ impl Preview {
 
     /// 도형 안에 글자 넣기 and 글상자 속성 없애기 on the one chosen shape.
     pub(crate) fn set_chosen_text_box(&mut self, text_box: bool) -> Result<bool, DocumentError> {
-        let [owner] = self.chosen_objects()[..] else { return Err(DocumentError::InvalidRange) };
+        let [owner] = self.look_owners()[..] else { return Err(DocumentError::InvalidRange) };
         self.change_objects(&[owner], &if text_box { ObjectChange::AddTextBox(owner) } else { ObjectChange::RemoveTextBox(owner) })
     }
 
     /// 글상자 연결: two chosen boxes are linked in the order they were chosen; with one, the next
     /// click on an empty text box links it. `None` while waiting for that click.
     pub(crate) fn link_chosen_text_boxes(&mut self) -> Result<Option<bool>, DocumentError> {
-        match self.chosen_objects()[..] {
+        match self.look_owners()[..] {
             [from, to] => self.change_objects(&[from, to], &ObjectChange::LinkTextBoxes(from, to)).map(Some),
             [from] if self.editor.object_look(self.version, from).is_ok_and(|look| look.text_box.is_some()) => {
                 LINK_FROM.set(Some((self.version, from)));
@@ -266,13 +266,13 @@ impl Preview {
 
     /// 글상자 연결 끊기 after the chosen box.
     pub(crate) fn unlink_chosen_text_box(&mut self) -> Result<bool, DocumentError> {
-        let [owner] = self.chosen_objects()[..] else { return Err(DocumentError::InvalidRange) };
+        let [owner] = self.look_owners()[..] else { return Err(DocumentError::InvalidRange) };
         self.change_objects(&[owner], &ObjectChange::UnlinkTextBox(owner))
     }
 
     /// 이전 글상자, 다음 글상자: chooses the linked box, on its page.
     pub(crate) fn go_to_linked_text_box(&mut self, next: bool) -> bool {
-        let [owner] = self.chosen_objects()[..] else { return false };
+        let [owner] = self.look_owners()[..] else { return false };
         let Ok((before, after)) = self.editor.linked_text_boxes(self.version, owner) else { return false };
         let Some(target) = (if next { after } else { before }) else { return false };
         self.box_selection = None;

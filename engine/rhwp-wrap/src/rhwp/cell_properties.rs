@@ -169,7 +169,7 @@ fn table_in(control: &Control) -> Option<&Table> {
 }
 
 /// The table `at` names, with the cell path the engine reaches it by.
-fn find_table<'a>(document: &'a EngineModel, at: &CellsAt) -> Option<(CellPath, &'a Table)> {
+pub(super) fn find_table<'a>(document: &'a EngineModel, at: &CellsAt) -> Option<(CellPath, &'a Table)> {
     let BodyParagraph { section, paragraph } = at.table.anchor;
     let host = document.sections.get(section)?.paragraphs.get(paragraph)?;
     let mut control = at.table.control;
@@ -202,7 +202,7 @@ fn table_mut<'a>(document: &'a mut EngineModel, anchor: BodyParagraph, path: &[(
 }
 
 /// The cells touching the rectangle, in table order.
-fn cells_in(table: &Table, at: &CellsAt) -> Vec<usize> {
+pub(super) fn cells_in(table: &Table, at: &CellsAt) -> Vec<usize> {
     let (top, bottom) = (at.rows.0.min(at.rows.1), at.rows.0.max(at.rows.1));
     let (left, right) = (at.columns.0.min(at.columns.1), at.columns.0.max(at.columns.1));
     table.cells.iter().enumerate().filter(|(_, cell)| {
@@ -211,7 +211,7 @@ fn cells_in(table: &Table, at: &CellsAt) -> Vec<usize> {
 }
 
 /// Rows and columns the cells cover, end exclusive: top, left, bottom, right.
-fn extent(table: &Table, cells: &[usize]) -> Option<(u16, u16, u16, u16)> {
+pub(super) fn extent(table: &Table, cells: &[usize]) -> Option<(u16, u16, u16, u16)> {
     let top = cells.iter().map(|&index| table.cells[index].row).min()?;
     let left = cells.iter().map(|&index| table.cells[index].col).min()?;
     let bottom = cells.iter().map(|&index| table.cells[index].row + table.cells[index].row_span.max(1)).max()?;

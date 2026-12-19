@@ -167,7 +167,7 @@ pub use model::{
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterTemplate, HeaderFooterPages, HeaderFooterReceipt, LineNumberRestart, PageCaretRect, PageLayout, PageLength,
-    PageBinding, PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
+    PageBinding, PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, RunEffects, RunMark, RunStroke, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
     SectionLineNumbers, SectionPageSetup, SectionPageStart, SectionSettings, BodyCharacterEffects, BodyCharacterMetrics, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TablePlacement, TablePosition, TableGradient, HyperlinkLook,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,

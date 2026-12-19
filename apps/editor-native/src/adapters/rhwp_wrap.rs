@@ -5198,6 +5198,32 @@ fn pdf_export_error(error: rhwp_wrap::PdfExportError) -> DocumentError {
     }
 }
 
+fn app_run(run: rhwp_wrap::PageTextRun) -> PageTextRun {
+    PageTextRun {
+        text: run.text,
+        bounds: page_rect(run.bounds),
+        baseline_y: run.baseline_y,
+        font_family: run.font_family,
+        font_size: run.font_size,
+        font_weight: app_weight(run.font_weight),
+        font_slant: app_slant(run.font_slant),
+        underline: app_underline(run.underline),
+        color: run.color, highlight: run.highlight, letter_spacing: run.letter_spacing, width_ratio: run.width_ratio,
+        effects: run_effects(run.effects),
+    }
+}
+
+fn run_effects(effects: rhwp_wrap::RunEffects) -> crate::RunEffects {
+    crate::RunEffects {
+        script: effects.script, under: effects.under, shift: effects.shift, outline: effects.outline,
+        lines_underline: effects.lines_underline,
+        lines: effects.lines.into_iter().map(|line| crate::RunStroke {
+            from: line.from, to: line.to, y: line.y, width: line.width, shape: line.shape, color: line.color,
+        }).collect(),
+        marks: effects.marks.into_iter().map(|mark| crate::RunMark { ch: mark.ch, x: mark.x, y: mark.y, size: mark.size }).collect(),
+    }
+}
+
 fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
             gradient_background: page.gradient_background.map(|gradient| crate::PageGradientPaint {
@@ -5212,17 +5238,8 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
             paragraph_backgrounds: page.paragraph_backgrounds.into_iter().map(|(bounds, color)| (page_rect(bounds), color)).collect(),
             paragraph_borders: page.paragraph_borders.into_iter().map(|(bounds, color, width)| (page_rect(bounds), color, width)).collect(),
             size: page_rect(page.size),
-            text: page.text.into_iter().map(|run| PageTextRun {
-                text: run.text,
-                bounds: page_rect(run.bounds),
-                baseline_y: run.baseline_y,
-                font_family: run.font_family,
-                font_size: run.font_size,
-                font_weight: app_weight(run.font_weight),
-                font_slant: app_slant(run.font_slant),
-                underline: app_underline(run.underline),
-                color: run.color, highlight: run.highlight, letter_spacing: run.letter_spacing, width_ratio: run.width_ratio,
-            }).collect(),
+            text: page.text.into_iter().map(app_run).collect(),
+            note_marks: page.note_marks.into_iter().map(app_run).collect(),
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
             merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),

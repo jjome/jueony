@@ -1677,6 +1677,8 @@ pub struct Page {
     pub size: Rect,
     /// Visible horizontal text runs for the current preview path.
     pub text: Vec<PageTextRun>,
+    /// 각주·미주 번호 in the text, which belong to no run.
+    pub note_marks: Vec<PageTextRun>,
     pub tables: Vec<Rect>,
     /// Visible regions of unmerged cells in top-level body tables.
     pub table_cells: Vec<TableCellRegion>,
@@ -1950,6 +1952,47 @@ pub struct PageTextRun {
     pub letter_spacing: f64,
     /// 장평: the glyphs' width as a share of their natural width (1.0 is 100 %).
     pub width_ratio: f64,
+    /// 첨자, 밑줄, 취소선, 강조점, 그림자, 외곽선, 양각 and 음각.
+    pub effects: RunEffects,
+}
+
+/// What a run draws besides its letters in their place. Lengths are DIPs; heights are from the
+/// run's baseline, down positive, and places along the run from its left edge.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunEffects {
+    /// 위 첨자·아래 첨자: the letters' size and how far their baseline stands from the run's.
+    pub script: Option<(f64, f64)>,
+    /// The same letters drawn under the run's own, moved by (x, y): 그림자, 양각, 음각.
+    pub under: Vec<(f64, f64, [u8; 3])>,
+    /// How far the run's own letters stand from their place (양각, 음각).
+    pub shift: (f64, f64),
+    /// 외곽선: white letters with a pen of this width in the text colour.
+    pub outline: Option<f64>,
+    /// The lines below hold the run's underline, so the text layout draws none.
+    pub lines_underline: bool,
+    pub lines: Vec<RunStroke>,
+    /// 강조점.
+    pub marks: Vec<RunMark>,
+}
+
+/// One line of 밑줄 or 취소선: 0 실선, 1~6 the dashed kinds in their order, 11 물결선.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunStroke {
+    pub from: f64,
+    pub to: f64,
+    pub y: f64,
+    pub width: f64,
+    pub shape: u8,
+    pub color: [u8; 3],
+}
+
+/// One 강조점, its middle at `x` and its baseline at `y`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunMark {
+    pub ch: char,
+    pub x: f64,
+    pub y: f64,
+    pub size: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

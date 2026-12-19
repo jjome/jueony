@@ -1,0 +1,509 @@
+diff --git a/src/document_core/queries/cursor_nav.rs b/src/document_core/queries/cursor_nav.rs
+index 9f80e857b..2629ade90 100644
+--- a/src/document_core/queries/cursor_nav.rs
++++ b/src/document_core/queries/cursor_nav.rs
+@@ -24,7 +24,7 @@ fn cursor_positions_for_render_run(run: &TextRunNode, bbox_width: f64) -> Vec<f6
+     if is_expanded_field_marker {
+         vec![0.0, bbox_width]
+     } else {
+-        run.replay_positions_for(&run.text).into_owned()
++        run.model_positions().into_owned()
+     }
+ }
+ 
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+index f43c941dd..706fbe9a6 100644
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -198,7 +198,7 @@ fn find_cursor_in_cell_node(
+                 let positions = if text_run.char_overlap.is_some() && char_count == 1 {
+                     vec![0.0, node.bbox.width]
+                 } else {
+-                    text_run.replay_positions_for(&text_run.text).into_owned()
++                    text_run.model_positions().into_owned()
+                 };
+                 let x_in_run = if local_offset < positions.len() {
+                     positions[local_offset]
+@@ -599,7 +599,7 @@ impl DocumentCore {
+                 {
+                     let para_chars: Vec<char> = para.text.chars().collect();
+                     let run_chars: Vec<char> = text_run.text.chars().collect();
+-                    let positions = text_run.replay_positions_for(&text_run.text).into_owned();
++                    let positions = text_run.model_positions().into_owned();
+                     let font_size = text_run.style.font_size;
+                     let ascent = font_size * 0.8;
+                     let caret_y = node.bbox.y + text_run.baseline - ascent;
+@@ -982,7 +982,7 @@ impl DocumentCore {
+                                     {
+                                         vec![0.0, node.bbox.width]
+                                     } else {
+-                                        text_run.replay_positions_for(&text_run.text).into_owned()
++                                        text_run.model_positions().into_owned()
+                                     };
+                                     let x_in_run = if local_offset < positions.len() {
+                                         positions[local_offset]
+@@ -1862,7 +1862,7 @@ impl DocumentCore {
+                         let positions = if text_run.char_overlap.is_some() && ecc == 1 {
+                             vec![0.0, node.bbox.width]
+                         } else {
+-                            text_run.replay_positions_for(&text_run.text).into_owned()
++                            text_run.model_positions().into_owned()
+                         };
+                         runs.push(RunInfo {
+                             section_index: si,
+@@ -3826,7 +3826,7 @@ impl DocumentCore {
+                         let positions = if tr.char_overlap.is_some() && cc == 1 {
+                             vec![0.0, node.bbox.width]
+                         } else {
+-                            tr.replay_positions_for(&tr.text).into_owned()
++                            tr.model_positions().into_owned()
+                         };
+                         let lo = offset - cs;
+                         let xr = if lo < positions.len() {
+@@ -4539,7 +4539,7 @@ impl DocumentCore {
+                             let positions = if text_run.char_overlap.is_some() && char_count == 1 {
+                                 vec![0.0, node.bbox.width]
+                             } else {
+-                                text_run.replay_positions_for(&text_run.text).into_owned()
++                                text_run.model_positions().into_owned()
+                             };
+                             let x_in_run = if local_offset < positions.len() {
+                                 positions[local_offset]
+@@ -5412,7 +5412,7 @@ impl DocumentCore {
+                         if let Some(cs) = text_run.char_start {
+                             // 본문 텍스트 TextRun
+                             let positions =
+-                                text_run.replay_positions_for(&text_run.text).into_owned();
++                                text_run.model_positions().into_owned();
+                             runs.push(FnRunInfo {
+                                 footnote_index: marker_section,
+                                 fn_para_idx,
+@@ -5609,7 +5609,7 @@ impl DocumentCore {
+                                 fn_para_idx,
+                                 char_start: cs,
+                                 char_count: tr.text.chars().count(),
+-                                char_positions: tr.replay_positions_for(&tr.text).into_owned(),
++                                char_positions: tr.model_positions().into_owned(),
+                                 bbox_x: node.bbox.x,
+                                 bbox_y: node.bbox.y,
+                                 bbox_w: node.bbox.width,
+@@ -5748,7 +5748,7 @@ impl DocumentCore {
+             if let RenderNodeType::TextRun(ref tr) = node.node_type {
+                 if tr.section_index == Some(section_idx) && tr.para_index == Some(para_idx) {
+                     if let Some(cs) = tr.char_start {
+-                        let positions = tr.replay_positions_for(&tr.text).into_owned();
++                        let positions = tr.model_positions().into_owned();
+                         runs.push(CursorRun {
+                             char_start: cs,
+                             char_count: effective_char_count(tr),
+@@ -6104,7 +6104,7 @@ impl DocumentCore {
+             ) else { continue; };
+             let Some((paragraph, trim, prefix)) = table_endnote_offset_basis(note, source.note_para_index)
+                 else { continue; };
+-            let positions = run.replay_positions_for(&run.text);
++            let positions = run.model_positions();
+             let count = run.text.chars().count();
+             if positions.len() != count + 1 {
+                 continue;
+@@ -6179,7 +6179,7 @@ impl DocumentCore {
+             if let RenderNodeType::TextRun(ref tr) = node.node_type {
+                 if tr.section_index == Some(target_section) && tr.para_index == Some(target_para) {
+                     if let Some(cs) = tr.char_start {
+-                        let positions = tr.replay_positions_for(&tr.text).into_owned();
++                        let positions = tr.model_positions().into_owned();
+                         runs.push(FnCursorRun {
+                             char_start: cs,
+                             char_count: tr.text.chars().count(),
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index b72672122..8daacb903 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -5000,6 +5000,9 @@ impl LayoutEngine {
+         vertical_spacing: Option<ParagraphVerticalSpacing>,
+         current_fresh_wrap_policy: Option<crate::renderer::current_suffix_wrap148::CurrentPlainWrap148>,
+     ) -> f64 {
++        // [Jueony] 현재 쪽·전체 쪽수 are drawn with the numbers of this page.
++        let numbered = self.with_page_auto_numbers(para, composed);
++        let composed = numbered.as_ref().unwrap_or(composed);
+         let mut y = y_start;
+         let end = end_line.min(composed.lines.len());
+         // Ownership is paragraph-wide and read-only; prove it once, not once per row.
+@@ -10929,6 +10932,14 @@ impl LayoutEngine {
+         // AutoNumber 컨트롤이 있는지 확인
+         for ctrl in &para.controls {
+             if let Control::AutoNumber(an) = ctrl {
++                // [Jueony] 현재 쪽·전체 쪽수 are filled in with the page (`with_page_auto_numbers`).
++                if matches!(
++                    an.number_type,
++                    crate::model::control::AutoNumberType::Page
++                        | crate::model::control::AutoNumberType::TotalPage
++                ) {
++                    continue;
++                }
+                 // 파싱 시점에 할당된 번호를 번호 형식에 맞게 변환 + 장식 문자 적용
+                 let num_fmt = NumFmt::from_hwp_format(an.format);
+                 let num_str = format_number(an.assigned_number, num_fmt);
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 4592861ad..ddbae85d5 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -6568,25 +6568,87 @@ impl LayoutEngine {
+             if value == 0 {
+                 continue;
+             }
+-            let value_str = value.to_string();
+-            let mut positions = self.auto_number_placeholder_positions(para, an_type);
+-            positions.sort_unstable();
+-            positions.dedup();
+-            replacements.extend(positions.into_iter().map(|pos| (pos, value_str.clone())));
++            replacements.extend(
++                self.auto_number_placeholder_positions(para, an_type)
++                    .into_iter()
++                    .map(|(pos, number)| (pos, Self::page_number_display(number, value))),
++            );
+         }
+         if replacements.is_empty() {
+             return;
+         }
++        // [Jueony] The number of a note or caption, put into the first line before this, moves
++        // the places after it on that line.
++        let first_end = comp.lines.get(1).map_or(para.text.chars().count(), |line| line.char_start);
++        let added = comp.lines.first().map_or(0, |line| {
++            let shown: usize = line.runs.iter().map(|run| run.text.chars().count()).sum();
++            shown.saturating_sub(first_end.saturating_sub(line.char_start))
++        });
++        for (pos, _) in replacements.iter_mut().filter(|(pos, _)| *pos < first_end) {
++            *pos += added;
++        }
+         replacements.sort_unstable_by_key(|(pos, _)| *pos);
+         replacements.dedup_by_key(|(pos, _)| *pos);
+         Self::replace_composed_chars_with_display(comp, &replacements);
+     }
+ 
+-    fn auto_number_placeholder_positions(
++    /// [Jueony] A page number or page count as its control writes it: 번호 모양 and the characters
++    /// around it.
++    fn page_number_display(number: &crate::model::control::AutoNumber, value: u32) -> String {
++        let text = match u16::try_from(value) {
++            Ok(value) => format_number(
++                value,
++                crate::renderer::NumberFormat::from_hwp_format(number.format),
++            ),
++            Err(_) => value.to_string(),
++        };
++        let mut out = String::new();
++        if number.prefix_char != '\0' {
++            out.push(number.prefix_char);
++        }
++        out.push_str(&text);
++        if number.suffix_char != '\0' {
++            out.push(number.suffix_char);
++        }
++        out
++    }
++
++    /// [Jueony] 현재 쪽·전체 쪽수 (상용구, 쪽 번호 넣기) in a paragraph of the body, a note, a split
++    /// table cell or any other story: the same composition with the numbers of the page being
++    /// laid out, or `None` when there is nothing to fill in. A paragraph whose caller already
++    /// filled them in (머리말, 바탕쪽, whole table cells) gets the same text again.
++    pub(crate) fn with_page_auto_numbers(
+         &self,
+-        para: &Paragraph,
++        para: Option<&Paragraph>,
++        composed: &ComposedParagraph,
++    ) -> Option<ComposedParagraph> {
++        use crate::model::control::AutoNumberType;
++        let para = para?;
++        let page = self.current_page_number.get();
++        let wanted = para.controls.iter().any(|control| {
++            matches!(control, Control::AutoNumber(number)
++                if matches!(number.number_type, AutoNumberType::Page | AutoNumberType::TotalPage))
++        });
++        // A run already showing something of its own (a filled-in number) stays as it is.
++        let filled = composed.lines.iter().flat_map(|line| &line.runs).any(|run| {
++            run.display_text.as_ref().is_some_and(|shown| {
++                run.text.contains([' ', '\u{0015}', '\u{0016}'])
++                    && Self::pua_display_for(&run.text).as_ref() != Some(shown)
++            })
++        });
++        if !wanted || page == 0 || filled {
++            return None;
++        }
++        let mut copy = composed.clone();
++        self.substitute_auto_numbers_in_composed(para, &mut copy, page, self.total_pages.get());
++        Some(copy)
++    }
++
++    fn auto_number_placeholder_positions<'a>(
++        &self,
++        para: &'a Paragraph,
+         an_type: crate::model::control::AutoNumberType,
+-    ) -> Vec<usize> {
++    ) -> Vec<(usize, &'a crate::model::control::AutoNumber)> {
+         let ctrl_positions = para.control_text_positions();
+         let text_chars: Vec<char> = para.text.chars().collect();
+         let mut positions = Vec::new();
+@@ -6625,7 +6687,7 @@ impl LayoutEngine {
+ 
+             if let Some(pos) = pos {
+                 if wanted {
+-                    positions.push(pos);
++                    positions.push((pos, an));
+                 }
+                 search_from = pos.saturating_add(1);
+             }
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index caffce1ca..d1d963707 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -81,6 +81,7 @@ pub mod supplemental_metrics;
+ pub mod svg;
+ pub mod svg_fragment;
+ pub mod svg_layer;
++pub mod run_effects;
+ pub(crate) mod text_decoration;
+ pub mod typeset;
+ #[cfg(target_arch = "wasm32")]
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index 4888c2a3d..1caa2927c 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -1105,6 +1105,37 @@ impl TextRunNode {
+         )
+     }
+ 
++    /// [Jueony] Where each character of the model text starts, and the run's end, as drawn. A
++    /// page number is one character in the model and its digits on the page.
++    pub(crate) fn model_positions(&self) -> std::borrow::Cow<'_, [f64]> {
++        let Some(shown) = self.display_text.as_deref().filter(|shown| {
++            *shown != self.text && shown.chars().count() > self.text.chars().count()
++        }) else {
++            return self.replay_positions_for(&self.text);
++        };
++        let drawn = self.replay_positions_for(shown).into_owned();
++        let shown: Vec<char> = shown.chars().collect();
++        let model: Vec<char> = self.text.chars().collect();
++        if drawn.len() != shown.len() + 1 || model.is_empty() {
++            return self.replay_positions_for(&self.text);
++        }
++        let mut positions = Vec::with_capacity(model.len() + 1);
++        let mut at = 0;
++        for (index, ch) in model.iter().enumerate() {
++            positions.push(drawn[at.min(shown.len())]);
++            let same = shown.get(at) == Some(ch);
++            at += 1;
++            if !same {
++                // The characters standing for this one end where the next one is.
++                while at < shown.len() && model.get(index + 1) != Some(&shown[at]) {
++                    at += 1;
++                }
++            }
++        }
++        positions.push(drawn[shown.len()]);
++        positions.into()
++    }
++
+     /// Bounded sidecar가 전체 positions를 복제하지 않고 검증된 prefix만 빌린다.
+     ///
+     /// `prefix_replay_text`가 실제 replay 문자열의 scalar prefix가 아니거나 전체
+diff --git a/src/renderer/run_effects.rs b/src/renderer/run_effects.rs
+new file mode 100644
+index 000000000..0133c7601
+--- /dev/null
++++ b/src/renderer/run_effects.rs
+@@ -0,0 +1,119 @@
++//! [Jueony] What a text run draws besides its letters, for the screen renderer and the SVG/PDF
++//! writer: the passes of 그림자·양각·음각, the pen of 외곽선, the pieces of 밑줄·취소선 and 강조점.
++//!
++//! 양각·음각 were measured on Hangul 2024's page image (12-20, 10pt at 96 DPI): the letters
++//! stand one pixel up and left (양각) or down and right (음각) of their place, with the same
++//! letters in #999999 at the place itself.
++
++use super::{TextStyle, UnderlineType};
++use crate::model::ColorRef;
++
++const RELIEF_GREY: ColorRef = 0x0099_9999;
++
++/// The letters drawn under the run's own, each moved by (dx, dy), in drawing order.
++/// 양각·음각 take the place of a shadow, as in the canvas renderers.
++pub fn under_passes(style: &TextStyle, font_size: f64) -> Vec<(f64, f64, ColorRef)> {
++    if style.emboss || style.engrave {
++        return vec![(0.0, 0.0, RELIEF_GREY)];
++    }
++    if style.shadow_type == 0 {
++        return Vec::new();
++    }
++    let (dx, dy) = (style.shadow_offset_x, style.shadow_offset_y);
++    // 연속 그림자 runs from the letters to the shadow's place without a gap.
++    let steps = if style.shadow_type == 2 {
++        (dx.abs().max(dy.abs()) / (font_size * 0.04).max(0.5)).ceil().clamp(1.0, 24.0) as usize
++    } else {
++        1
++    };
++    (1..=steps)
++        .rev()
++        .map(|step| {
++            let part = step as f64 / steps as f64;
++            (dx * part, dy * part, style.shadow_color)
++        })
++        .collect()
++}
++
++/// How far the run's own letters stand from their place.
++pub fn letter_shift(style: &TextStyle, font_size: f64) -> (f64, f64) {
++    let shift = font_size * 0.07;
++    if style.emboss {
++        (-shift, -shift)
++    } else if style.engrave {
++        (shift, shift)
++    } else {
++        (0.0, 0.0)
++    }
++}
++
++/// 외곽선: the letters are paper white with a pen of this width in the text colour.
++pub fn outline_pen(style: &TextStyle, font_size: f64) -> Option<f64> {
++    (style.outline_type > 0 && !style.emboss && !style.engrave)
++        .then(|| (font_size / 25.0).max(0.5))
++}
++
++/// One line under, over or through a run.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct RunLine {
++    /// From the drawn baseline, down positive.
++    pub y: f64,
++    pub width: f64,
++    /// 0 실선, 1~6 the dashed kinds, 11 물결선.
++    pub shape: u8,
++    pub color: ColorRef,
++}
++
++fn shaped_line(y: f64, shape: u8, color: ColorRef) -> Vec<RunLine> {
++    let parts: &[(f64, f64, u8)] = match shape {
++        7 => &[(-1.0, 0.7, 0), (1.0, 0.7, 0)],
++        8 => &[(-1.2, 0.5, 0), (0.8, 1.2, 0)],
++        9 => &[(-0.8, 1.2, 0), (1.2, 0.5, 0)],
++        10 => &[(-1.5, 0.5, 0), (0.0, 0.5, 0), (1.5, 0.5, 0)],
++        11 => &[(0.0, 0.7, 11)],
++        12 => &[(-1.0, 0.5, 11), (1.0, 0.5, 11)],
++        _ => return vec![RunLine { y, width: 1.0, shape, color }],
++    };
++    parts
++        .iter()
++        .map(|&(dy, width, shape)| RunLine { y: y + dy, width, shape, color })
++        .collect()
++}
++
++/// The lines of 밑줄 and 취소선 at the places the SVG writer draws them.
++pub fn run_lines(style: &TextStyle, font_size: f64) -> Vec<RunLine> {
++    use super::text_decoration::{underline_multi_lines, UNDERLINE_BASELINE_RATIO};
++    let color = style.underline_color;
++    let mut lines = match (style.underline, underline_multi_lines(style.underline_shape)) {
++        (UnderlineType::None, _) => Vec::new(),
++        (UnderlineType::Top, _) => shaped_line(1.0 - font_size, style.underline_shape, color),
++        (_, None) => shaped_line(font_size * UNDERLINE_BASELINE_RATIO, style.underline_shape, color),
++        (_, Some(parts)) => parts
++            .iter()
++            .map(|&(dy, width)| RunLine {
++                y: font_size * dy,
++                width: (font_size * width).max(0.3),
++                shape: 0,
++                color,
++            })
++            .collect(),
++    };
++    if style.strikethrough {
++        let color = if style.strike_color != 0 { style.strike_color } else { style.color };
++        lines.extend(shaped_line(-font_size * 0.3, style.strike_shape, color));
++    }
++    lines
++}
++
++/// The mark of 강조점, drawn at 0.3 of the letters' size, 1.05 of it above the baseline.
++pub fn emphasis_mark(kind: u8) -> Option<char> {
++    match kind {
++        1 => Some('●'),
++        2 => Some('○'),
++        3 => Some('ˇ'),
++        4 => Some('˜'),
++        5 => Some('･'),
++        6 => Some('˸'),
++        _ => None,
++    }
++}
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index 64ca0e575..b95c095d0 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -3248,7 +3248,9 @@ impl Renderer for SvgRenderer {
+         // 공통 스타일 속성 구성 (fill 제외 — 그림자/원본에서 각각 설정)
+         // [#7151] 합성 볼드는 굵기를 획으로 명시한다 — 색이 fill 과 같아야 하므로
+         // 속성 자체는 fill 을 아는 `attrs_for_cluster` 에서 붙인다.
+-        let faux_bold_stroke = faux_bold_stroke_width(style, font_size);
++        // [Jueony] 외곽선: white letters with a pen in the text colour, which is also the stroke.
++        let outline_pen = super::run_effects::outline_pen(style, font_size);
++        let faux_bold_stroke = faux_bold_stroke_width(style, font_size).filter(|_| outline_pen.is_none());
+         let mut base_attrs = format!("font-size=\"{}\"", font_size);
+         if faux_bold_stroke.is_none() {
+             if style.is_visually_bold() {
+@@ -3340,10 +3342,14 @@ impl Renderer for SvgRenderer {
+         // 낱글자별 짧은 획으로 그린다. 한 줄 전체를 밑줄로 대체하지 않는다.
+ 
+         // 그림자 렌더링 (원본 아래에 오프셋된 그림자색 텍스트)
+-        if !self.suppress_text_glyphs && style.shadow_type > 0 {
+-            let shadow_color = color_to_svg(style.shadow_color);
+-            let dx = style.shadow_offset_x;
+-            let dy = style.shadow_offset_y;
++        // [Jueony] 양각·음각 and 연속 그림자 take the same way (`run_effects::under_passes`).
++        let under_passes = if self.suppress_text_glyphs {
++            Vec::new()
++        } else {
++            super::run_effects::under_passes(style, font_size)
++        };
++        for (dx, dy, under_color) in under_passes {
++            let shadow_color = color_to_svg(under_color);
+             for (char_idx, cluster_str) in clusters.iter() {
+                 // 공백의 저장 전진폭·장식은 유지하되 글꼴의 잘못된 NBSP 윤곽선은 그리지 않는다.
+                 if cluster_str.chars().all(char::is_whitespace) {
+@@ -3395,6 +3401,9 @@ impl Renderer for SvgRenderer {
+         // 원본 텍스트 렌더링. Canonical decoration/leader sidecars reuse the exact
+         // positioning calculation below without repainting their TextRun mirror.
+         if !self.suppress_text_glyphs {
++            // [Jueony] 양각·음각 letters stand beside their place.
++            let (shift_x, shift_y) = super::run_effects::letter_shift(style, font_size);
++            let (x, y) = (x + shift_x, y + shift_y);
+             for (char_idx, cluster_str) in clusters.iter() {
+                 // 공백의 저장 전진폭·장식은 유지하되 글꼴의 잘못된 NBSP 윤곽선은 그리지 않는다.
+                 if cluster_str.chars().all(char::is_whitespace) {
+@@ -3495,7 +3504,15 @@ impl Renderer for SvgRenderer {
+                     script_advance_scale,
+                     ratio,
+                 );
+-                let common_attrs = attrs_for_cluster(cluster_str, &color);
++                let common_attrs = match outline_pen {
++                    Some(pen) => format!(
++                        "{} stroke=\"{}\" stroke-width=\"{:.3}\"",
++                        attrs_for_cluster(cluster_str, "#ffffff"),
++                        color,
++                        pen,
++                    ),
++                    None => attrs_for_cluster(cluster_str, &color),
++                };
+ 
+                 if has_ratio {
+                     self.output.push_str(&format!(
+@@ -3621,8 +3638,12 @@ impl Renderer for SvgRenderer {
+             if !dot_char.is_empty() {
+                 let dot_size = font_size * 0.3;
+                 let dot_y = y - font_size * 1.05;
+-                for &cx in &char_positions[..char_positions.len().saturating_sub(1)] {
+-                    let dot_x = x + cx + (font_size * style.ratio * 0.5);
++                // [Jueony] Over the middle of each letter, narrow ones too, and not over blanks.
++                for (ch, cell) in text.chars().zip(char_positions.windows(2)) {
++                    if ch.is_whitespace() {
++                        continue;
++                    }
++                    let dot_x = x + (cell[0] + cell[1]) / 2.0;
+                     self.output.push_str(&format!(
+                         "<text x=\"{}\" y=\"{}\" font-size=\"{}\" text-anchor=\"middle\" fill=\"{}\">{}</text>\n",
+                         dot_x, dot_y, dot_size, color, dot_char,

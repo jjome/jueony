@@ -375,13 +375,13 @@ mod tests {
     fn rect(x: f64, y: f64, width: f64, height: f64) -> PageRect { PageRect { x, y, width, height } }
 
     fn empty_page() -> DocumentPage {
-        DocumentPage { index: 7, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(), ole_objects: Vec::new(), cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(), paragraph_borders: Vec::new(), size: rect(0.0, 0.0, 100.0, 100.0), text: Vec::new(), tables: Vec::new(),
+        DocumentPage { index: 7, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(), ole_objects: Vec::new(), cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(), paragraph_borders: Vec::new(), size: rect(0.0, 0.0, 100.0, 100.0), text: Vec::new(), note_marks: Vec::new(), tables: Vec::new(),
             table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new(), text_boxes: Vec::new() }
     }
 
     fn run(bounds: PageRect, baseline_y: f64, font_family: &str) -> PageTextRun {
         PageTextRun { text: "private test payload".into(), bounds, baseline_y, font_family: font_family.into(),
-            font_size: 12.0, font_weight: FontWeight::Regular, font_slant: FontSlant::Upright, underline: BodyUnderline::Off, color: [0, 0, 0], highlight: None, letter_spacing: 0.0, width_ratio: 1.0 }
+            font_size: 12.0, font_weight: FontWeight::Regular, font_slant: FontSlant::Upright, underline: BodyUnderline::Off, color: [0, 0, 0], highlight: None, letter_spacing: 0.0, width_ratio: 1.0, effects: Default::default() }
     }
 
     fn cell(table: TableAddress, column: u16, bounds: PageRect) -> TableCellRegion {

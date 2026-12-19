@@ -483,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreproducible_binary_body_stream_is_rejected_before_editing() {
+    fn a_binary_body_stream_with_a_stray_tail_is_kept_until_an_edit_and_then_rewritten() {
         let mut document = EngineDocument::create(NewDocument::default()).unwrap();
         let section = &mut document.core.document_mut().sections[0];
         section.raw_stream.as_mut().unwrap().extend_from_slice(&[0x44, 0x51, 0x5A]);
@@ -492,8 +492,11 @@ mod tests {
         let mut reopened = EngineDocument::open(&before).unwrap();
         let mut updated = reopened.section_page_setup(0).unwrap();
         updated.orientation = PageOrientation::Landscape;
-        assert_eq!(reopened.set_section_page_setup(0, updated), Err(PageSetupError::UnsupportedContent));
-        assert_eq!(reopened.encode(DocumentFormat::Hwp).unwrap(), before);
+        assert_eq!(reopened.encode(DocumentFormat::Hwp).unwrap(), before, "nothing changed, so every byte stays");
+        // An edit rewrites the body stream, as typing does.
+        assert_eq!(reopened.set_section_page_setup(0, updated), Ok(true));
+        let again = EngineDocument::open(&reopened.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        assert_eq!(again.section_page_setup(0).unwrap().orientation, PageOrientation::Landscape);
     }
 
     #[test]

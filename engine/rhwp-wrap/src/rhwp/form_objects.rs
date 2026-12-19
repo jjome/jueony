@@ -59,7 +59,7 @@ fn default_properties(form_type: FormType) -> std::collections::HashMap<String, 
         FormType::Edit => &[("PasswordChar", "")],
         FormType::ListBox => &[("ItemHeight", "0"), ("TopIndex", "-1")],
         FormType::ScrollBar => &[
-            ("Delay", "500"), ("LargeChange", "10"), ("SmallChange", "1"), ("Min", "0"), ("Max", "100"), ("Page", "0"), ("Type", "0"),
+            ("Delay", "500"), ("LargeChange", "10"), ("SmallChange", "1"), ("Min", "0"), ("Max", "100"), ("Page", "0"), ("Type", "1"),
         ],
         _ => &[],
     };
@@ -177,17 +177,18 @@ mod tests {
         let mut document = new_document(NewDocument::default()).unwrap();
         let paragraph = BodyParagraph { section: 0, paragraph: 0 };
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: "양식 " }).unwrap();
-        for kind in 0..5 {
+        for kind in 0..7 {
             document.apply(DocumentEdit::InsertFormObject { at: TextPosition { paragraph, byte: "양식 ".len() }, kind }).unwrap();
         }
-        assert!(document.apply(DocumentEdit::InsertFormObject { at: TextPosition { paragraph, byte: 0 }, kind: 5 }).is_err());
+        assert!(document.apply(DocumentEdit::InsertFormObject { at: TextPosition { paragraph, byte: 0 }, kind: 7 }).is_err());
         let marks = document.form_marks(0);
-        assert_eq!(marks.iter().map(|mark| mark.kind).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
-        assert_eq!(marks.iter().map(|mark| mark.label.as_str()).collect::<Vec<_>>(), vec!["명령 단추1", "선택 상자1", "ComboBox1", "라디오 단추1", "Edit1"]);
-        assert!(marks[2].checked && marks[4].checked && !marks[0].checked);
-        assert!(marks.iter().all(|mark| mark.bounds.width > 20.0 && mark.bounds.height > 5.0));
+        assert_eq!(marks.iter().map(|mark| mark.kind).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4, 5, 6]);
+        // Buttons show their caption; a combo box and an edit box show their text, none yet.
+        assert_eq!(marks[..5].iter().map(|mark| mark.label.as_str()).collect::<Vec<_>>(), vec!["명령 단추1", "선택 상자1", "", "라디오 단추1", ""]);
+        assert!(!marks[0].checked && !marks[1].checked && !marks[3].checked);
+        assert!(marks.iter().all(|mark| mark.bounds.width > 15.0 && mark.bounds.height > 5.0));
         // Side by side on the text line, each to the right of the one before.
-        assert!(marks.windows(2).all(|pair| pair[1].bounds.x > pair[0].bounds.x));
+        assert!(marks[..5].windows(2).all(|pair| pair[1].bounds.x > pair[0].bounds.x));
         assert_eq!(document.paragraph_text(paragraph).unwrap(), "양식 ");
         // Typing goes on around the forms, and erasing the letter before them keeps them.
         let end = "양식 ".len();
@@ -196,7 +197,7 @@ mod tests {
         let space = "첫 양식".len();
         document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: space..space + 1 }, replacement: "" }).unwrap();
         assert_eq!(document.paragraph_text(paragraph).unwrap(), "첫 양식끝");
-        assert_eq!(document.form_marks(0).len(), 5);
+        assert_eq!(document.form_marks(0).len(), 7);
         assert!(document.caret_rect(TextPosition { paragraph, byte: "첫 양식".len() }).is_ok());
         let marks = document.form_marks(0);
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {

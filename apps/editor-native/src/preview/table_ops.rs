@@ -338,14 +338,18 @@ impl Preview {
     /// cells are crossed in one step.
     pub(super) fn step_block_focus(&self, path: &CellTablePath, focus: CellCoordinate, dx: i32, dy: i32) -> Option<CellCoordinate> {
         let grid = self.editor.table_grid(self.version, path).ok()?;
-        let cell = grid.cell(focus.row, focus.column)?;
+        let mut cell = grid.cell(focus.row, focus.column)?;
         let step = |at: u16, span: u16, by: i32| match by.signum() {
             1 => at.checked_add(span),
             -1 => at.checked_sub(1),
             _ => Some(at),
         };
-        let next = grid.cell(step(cell.row, cell.row_span, dy)?, step(cell.column, cell.column_span, dx)?)?;
-        Some(CellCoordinate { row: next.row, column: next.column })
+        // One cell at a time, so a merged cell counts as one.
+        for turn in 0..dx.abs().max(dy.abs()) {
+            let by = |distance: i32| if turn < distance.abs() { distance.signum() } else { 0 };
+            cell = grid.cell(step(cell.row, cell.row_span, by(dy))?, step(cell.column, cell.column_span, by(dx))?)?;
+        }
+        Some(CellCoordinate { row: cell.row, column: cell.column })
     }
 
     /// 칸 전체 블록 (F7) and 줄 전체 블록 (F8): from the table's first row or column to its last, on

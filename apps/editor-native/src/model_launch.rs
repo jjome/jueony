@@ -120,6 +120,14 @@ pub(crate) fn local_selection_summary(
     ModelJob::spawn_local_selection_summary(target, selection, prompt, consent)
 }
 
+/// 번역 of the confirmed pieces, one request after another.
+pub(crate) fn translation(
+    task: crate::model_job::translation::Task, target: crate::window::TranslationTarget, selection: ModelSelection,
+    consent: NetworkConsent, key: Arc<ApiKey>,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_translation(task, target, selection, consent, key)
+}
+
 /// Form field suggestions on the local model.
 pub(crate) fn local_form_suggestions(
     names: Vec<String>, selection: ModelSelection, prompt: String, consent: NetworkConsent,

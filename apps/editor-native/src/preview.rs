@@ -9544,7 +9544,7 @@ mod tests {
     }
 
     #[test]
-    fn body_clipboard_pastes_in_one_undo_step_and_rejects_unsupported_text_in_both_formats() {
+    fn body_clipboard_pastes_paragraphs_and_tabs_in_one_undo_step_in_both_formats() {
         let scratch = tempfile::tempdir().unwrap();
         for extension in ["hwp", "hwpx"] {
             let source = scratch.path().join(format!("source.{extension}"));
@@ -9561,9 +9561,13 @@ mod tests {
             let before = preview.version;
             let mut clipboard = TestClipboard { text: Some("거절\t문단\n둘".into()), reject_writes: false };
             preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
-            assert_eq!(preview.version, before);
-            assert_eq!(preview.selection.anchor(), Some(end));
-            assert_eq!(preview.paragraph_snapshot().unwrap().text, "앞📝뒤");
+            assert_eq!(preview.version.revision, before.revision + 1);
+            assert_eq!(preview.editor.paragraph(preview.version, START.paragraph).unwrap(), "앞거절\t문단");
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "둘뒤");
+            preview.restore_history(false);
+            assert_eq!(preview.editor.paragraph(preview.version, START.paragraph).unwrap(), "앞📝뒤");
+            preview.set_pointer_selection(start, end).unwrap();
+            let before = preview.version;
 
             clipboard.text = Some("한\r\n둘".into());
             preview.clipboard(ClipboardCommand::Paste, &mut clipboard);

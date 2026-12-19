@@ -2603,7 +2603,7 @@ mod tests {
         let mut ids = HashSet::new();
         for (group, (_, items)) in MENUS.iter().enumerate() {
             let popup = unsafe { GetSubMenu(menu.0, group as i32) };
-            let submenus = match group { 0 => 1, 1 => 2, _ => 0 };
+            let submenus = match group { 0 => 1, 1 => 2 + crate::cell_menu::SUBMENUS.len(), _ => 0 };
             assert_eq!(unsafe { GetMenuItemCount(Some(popup)) }, (items.len() + submenus) as i32);
             for (index, (command, _)) in items.iter().enumerate() {
                 let id = unsafe { GetMenuItemID(popup, index as i32) } as usize;

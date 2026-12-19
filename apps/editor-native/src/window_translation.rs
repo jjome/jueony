@@ -175,7 +175,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
-            let job = crate::model_job::ModelJob::spawn_translation(task, target, selection, consent, Arc::clone(&key));
+            let job = crate::model_launch::translation(task, target, selection, consent, Arc::clone(&key));
             if job.is_ok() {
                 RUNNING.set(Some((id, progress)));
                 self.provider_failure.replace(Some(window_model_completion::ProviderFailureDetails::new(id, tab, failure_chat)));

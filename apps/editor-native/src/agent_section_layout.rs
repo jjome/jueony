@@ -576,7 +576,17 @@ mod tests {
                 let drawn_at = |editor: &Jueony, version| editor.page_layout(version, 0..1).unwrap().pages[0].text.iter()
                     .find(|run| run.text == LINE).map(|run| run.bounds.x).expect("the master line is drawn");
                 assert!(drawn_at(reader, reopened) > drawn_at(source, original));
-                assert_eq!(reader.page_layout(reopened, 1..2), source.page_layout(original, 1..2));
+                // The next section has none of its own, so it goes on with this one (Hangul 2024, 12-20).
+                let next = |editor: &Jueony, version| {
+                    let page = editor.page_layout(version, 1..2).unwrap().pages.remove(0);
+                    let line = page.text.iter().find(|run| run.text == LINE).map(|run| run.bounds.x).expect("the next section goes on with it");
+                    let own: Vec<_> = page.text.into_iter().filter(|run| run.text != LINE).collect();
+                    (line, own)
+                };
+                let (moved, body) = next(reader, reopened);
+                let (before, same) = next(source, original);
+                assert!(moved > before);
+                assert_eq!(body, same, "its own text stays");
             });
     }
 }

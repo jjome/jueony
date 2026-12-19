@@ -110,7 +110,8 @@ pub(crate) fn exercise_line_number_wire_with(authorize: impl Fn(), confirm: impl
     let hwp = fixture.encode(rhwp_wrap::DocumentFormat::Hwp).unwrap();
     let legacy_version = legacy.open_document(&hwp).unwrap();
     let legacy_bytes = legacy.encode_document(legacy_version, DocumentFormat::Hwp).unwrap();
-    assert!(PendingLineNumbers::capture(&legacy, legacy_version, 0, SectionLineNumbers::default()).is_err());
+    // HWP holds line numbers too (12-20); a capture alone changes nothing.
+    assert!(PendingLineNumbers::capture(&legacy, legacy_version, 0, SectionLineNumbers::default()).is_ok());
     assert_eq!(legacy.encode_document(legacy_version, DocumentFormat::Hwp).unwrap(), legacy_bytes);
     let original = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
     let scratch = tempfile::tempdir().unwrap();
@@ -166,14 +167,16 @@ pub(crate) fn exercise_line_number_wire_with(authorize: impl Fn(), confirm: impl
     let reopened = other.open_file(output).unwrap();
     assert_eq!(other.section_line_numbers(reopened, 0), Ok(settings));
     assert_eq!(other.section_line_numbers(reopened, 1), Ok(neighbor));
-    assert_eq!(other.encode_document(reopened, DocumentFormat::Hwp), Err(jueony_editor_native::DocumentError::ContentLoss));
+    let hwp = other.encode_document(reopened, DocumentFormat::Hwp).unwrap();
+    let hwp = other.open_document(&hwp).unwrap();
+    assert_eq!(other.section_line_numbers(hwp, 0), Ok(settings));
     let undone = editor.undo(edited).unwrap();
     assert_eq!(editor.encode_document(undone, DocumentFormat::Hwpx).unwrap(), baseline);
     assert_eq!(std::fs::read(source).unwrap(), original);
 }
 
 #[test]
-fn g058_agent_line_number_target_queues_changed_fields_preflights_hwpx_and_refuses_hwp_and_columns() {
+fn g058_agent_line_number_target_queues_changed_fields_and_preflights_both_formats() {
     use crate::review_structure::{StructureKind, StructureOperation};
     use jueony_editor_native::{DocumentError, LineNumberRestart, PageLength};
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextPosition, TextRange};
@@ -184,10 +187,10 @@ fn g058_agent_line_number_target_queues_changed_fields_preflights_hwpx_and_refus
     }).unwrap();
     fixture.insert_section_break(TextPosition { paragraph, byte: "첫째".len() }).unwrap();
 
-    // HWP는 제외한다: 현재 줄 번호를 읽지 못하므로 제안 대상을 만들 수 없다.
+    // HWP도 줄 번호를 담는다(12-20).
     let mut editor = open();
     let hwp = editor.open_document(&fixture.encode(rhwp_wrap::DocumentFormat::Hwp).unwrap()).unwrap();
-    assert!(editor.section_line_numbers(hwp, 0).is_err());
+    assert_eq!(editor.section_line_numbers(hwp, 0), Ok(SectionLineNumbers::default()));
 
     let original = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
     let scratch = tempfile::tempdir().unwrap();
@@ -195,10 +198,10 @@ fn g058_agent_line_number_target_queues_changed_fields_preflights_hwpx_and_refus
     std::fs::write(&source, &original).unwrap();
     let base = editor.open_file(source.clone()).unwrap();
     let baseline = editor.encode_document(base, DocumentFormat::Hwpx).unwrap();
-    // 다단 구역도 제외한다(단일 단 일반 본문만).
+    // 다단 구역도 된다(12-20).
     let columns = editor.open_document(&original).unwrap();
     let columns = editor.set_section_columns(columns, 0, 2, PageLength(1200)).unwrap();
-    assert!(editor.section_line_numbers(columns, 0).is_err());
+    assert!(editor.section_line_numbers(columns, 0).is_ok());
 
     let before = editor.section_line_numbers(base, 0).unwrap();
     let neighbor = editor.section_line_numbers(base, 1).unwrap();
@@ -231,7 +234,10 @@ fn g058_agent_line_number_target_queues_changed_fields_preflights_hwpx_and_refus
     let reopened = other.open_file(output).unwrap();
     assert_eq!(other.section_line_numbers(reopened, 0), Ok(settings), "page restart reopens");
     assert_eq!(other.section_line_numbers(reopened, 1), Ok(neighbor), "the other section is unchanged");
-    assert_eq!(other.encode_document(reopened, DocumentFormat::Hwp), Err(DocumentError::ContentLoss), "HWP stays excluded");
+    let hwp = other.encode_document(reopened, DocumentFormat::Hwp).unwrap();
+    let hwp = other.open_document(&hwp).unwrap();
+    assert_eq!(other.section_line_numbers(hwp, 0), Ok(settings), "HWP holds them too");
+    assert_eq!(other.section_line_numbers(hwp, 1), Ok(neighbor));
     let undone = editor.undo(edited).unwrap();
     assert_eq!(editor.encode_document(undone, DocumentFormat::Hwpx).unwrap(), baseline);
     assert_eq!(std::fs::read(source).unwrap(), original);

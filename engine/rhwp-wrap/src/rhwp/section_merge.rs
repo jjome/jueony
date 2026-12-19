@@ -102,7 +102,7 @@ mod tests {
     /// 제목 줄 자동 반복 and no title cell as Hangul 2024's Ctrl+N,T table does (12-13), merges
     /// with the section before it; with a title row the table stays out.
     #[test]
-    fn section_with_a_new_body_table_merges_unless_it_has_a_title_row() {
+    fn section_with_a_new_body_table_merges_with_or_without_a_title_row() {
         let mut source = new_document(NewDocument::default()).unwrap();
         let core = &mut source.inner.core;
         core.insert_text_native(0, 0, 0, "앞뒤").unwrap();
@@ -125,9 +125,10 @@ mod tests {
             titled.set_table_pagination(table, crate::TablePagination {
                 page_break: crate::TablePageBreak::Row, header_rows: 1, repeat_header: true,
             }).unwrap();
-            let before = titled.encode(format).unwrap();
-            assert_eq!(titled.merge_section_boundary(1), Err(EditDocumentError::UnsupportedContent), "{format:?}");
-            assert!(titled.encode(format).unwrap() == before, "{format:?}");
+            titled.merge_section_boundary(1).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let merged = open_document(&titled.encode(format).unwrap()).unwrap();
+            let tables = merged.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).unwrap();
+            assert_eq!(merged.table_pagination(tables[0]).unwrap().header_rows, 1, "{format:?}: the title row stays");
         }
     }
 }

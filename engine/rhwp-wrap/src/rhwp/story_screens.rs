@@ -28,9 +28,10 @@ const MAX_SEARCHED_PAGES: u32 = 64;
 
 fn kind_of(page: &MasterPage) -> MasterPageKind {
     if page.is_extension {
-        return match page.hwpx_page_number.filter(|number| *number > 0 && page.ext_flags & 0x04 != 0) {
-            Some(number) => MasterPageKind::Page(number),
-            None => MasterPageKind::Last,
+        return if page.ext_flags & 0x04 != 0 {
+            MasterPageKind::Page(page.hwpx_page_number.unwrap_or(0))
+        } else {
+            MasterPageKind::Last
         };
     }
     match page.apply_to {
@@ -66,31 +67,12 @@ fn set_kind(page: &mut MasterPage, kind: MasterPageKind, overlap: bool) {
 
 /// The list header HWP keeps for `page`, from what it says now.
 fn seal(page: &mut MasterPage) {
-    let mut flags = 0u16;
-    if page.is_extension {
-        flags |= 0x03;
-        if page.hwpx_page_number.is_some_and(|number| number > 0) {
-            flags |= 0x04;
-        }
-        if !page.replace_base {
-            flags |= 0x10;
-        }
-    }
-    if page.page_front {
-        flags |= 0x08;
-    }
-    page.ext_flags = flags;
-    let mut header = Vec::with_capacity(34);
-    header.extend_from_slice(&(page.paragraphs.len() as u16).to_le_bytes());
-    header.extend_from_slice(&[0; 6]);
-    header.extend_from_slice(&page.text_width.to_le_bytes());
-    header.extend_from_slice(&page.text_height.to_le_bytes());
-    header.extend_from_slice(&[page.text_ref, page.num_ref]);
-    header.extend_from_slice(&flags.to_le_bytes());
-    let number = if page.is_extension { page.hwpx_page_number.unwrap_or(0) } else { 0 };
-    header.extend_from_slice(&number.to_le_bytes());
-    header.extend_from_slice(&[0; 12]);
-    page.raw_list_header = header;
+    page.ext_flags = match (page.is_extension, page.hwpx_page_number) {
+        (false, _) => 0,
+        (true, None) => 0x03,
+        (true, Some(_)) => 0x07,
+    };
+    page.raw_list_header = page.hwp_list_header();
 }
 
 /// Takes the stored lists of 바탕쪽 out of a section definition's records; what the model holds is
@@ -128,6 +110,11 @@ fn finish_masters(section: &mut Section) {
             HeaderFooterApply::Even => 0x4000_0000,
             HeaderFooterApply::Odd => 0x8000_0000,
         };
+    }
+    // The section record counts those for the last or a named page.
+    if definition.raw_ctrl_extra.len() >= 4 {
+        let count = MasterPage::extension_count(&definition.master_pages);
+        definition.raw_ctrl_extra[2..4].copy_from_slice(&count.to_le_bytes());
     }
     drop_stored_masters(definition);
     finish_definition(section);

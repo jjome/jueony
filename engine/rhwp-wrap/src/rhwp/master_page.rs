@@ -204,7 +204,7 @@ mod tests {
         let second = MasterPageText { text: "수정 바탕".into(), ..first.clone() };
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let mut document = open_document(&source.encode(format).unwrap()).unwrap();
-            let neighbor = document.inner.core.render_page_svg_native(1).unwrap();
+            let neighbor = document.layout(PageRange(1..2)).unwrap();
             assert_eq!(document.section_master_text(0), Ok(None));
             assert_eq!(document.set_section_master_text(0, Some(&first)), Ok(true), "{format:?}");
             let mut document = open_document(&document.encode(format).unwrap()).unwrap();
@@ -216,11 +216,12 @@ mod tests {
             assert_eq!(document.section_master_text(1), Ok(None));
             let layout = document.layout(PageRange(0..2)).unwrap();
             assert!(layout.pages[0].text.iter().any(|run| run.text == second.text && run.font_weight == FontWeight::Bold));
-            assert_eq!(document.inner.core.render_page_svg_native(1).unwrap(), neighbor);
+            // A section without a 바탕쪽 goes on with the one before it (seen in Hangul 2024, 12-20).
+            assert!(layout.pages[1].text.iter().any(|run| run.text == second.text));
             assert_eq!(document.set_section_master_text(0, None), Ok(true));
             let document = open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(document.section_master_text(0), Ok(None));
-            assert_eq!(document.inner.core.render_page_svg_native(1).unwrap(), neighbor);
+            assert_eq!(document.layout(PageRange(1..2)).unwrap(), neighbor);
         }
     }
 }

@@ -58,8 +58,19 @@ fn exercise_section_break_menu() {
         let mut editor = open();
         let original = editor.open_document(&bytes).unwrap();
         let old_layout = editor.page_layout(original, 0..3).unwrap();
+        // At the very start too, as in Hangul (12-20); undone, the document is as it was.
         invoke(menu_id);
-        assert!(window.state.preview.borrow().is_current_version(version));
+        assert_eq!(window.state.preview.borrow().current_page_setup().unwrap().0.revision, version.revision + 1);
+        invoke(MenuCommand::Undo as u32);
+        let version = {
+            let mut preview = window.state.preview.borrow_mut();
+            let undone = preview.current_page_setup().unwrap().0;
+            let undone = preview.recovery_snapshot(undone).unwrap().restore(&mut editor).unwrap();
+            assert_eq!(editor.page_layout(undone, 0..3).unwrap(), old_layout);
+            preview.open_file(input.clone()).unwrap();
+            window.state.sync_active_tsf(&mut preview);
+            preview.current_page_setup().unwrap().0
+        };
         {
             let mut preview = window.state.preview.borrow_mut();
             preview.move_horizontal(Direction::Right, false);

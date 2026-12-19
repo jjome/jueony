@@ -687,11 +687,11 @@ impl WindowState {
             }
             return;
         };
-        self.run_chrome_hit(owner, hwnd, part, hit, y);
+        self.run_chrome_hit(owner, hwnd, hit, y);
     }
 
     /// Does what a press on `hit` does; `y` is where it was pressed. Lists open under it.
-    fn run_chrome_hit(&self, owner: HWND, hwnd: HWND, part: Part, hit: Hit, y: f32) {
+    fn run_chrome_hit(&self, owner: HWND, hwnd: HWND, hit: Hit, y: f32) {
         let scale = dpi(owner).max(1) as f32 / 96.0;
         let anchor = POINT { x: (hit.rect.left * scale) as i32, y: (hit.rect.bottom * scale) as i32 };
         match hit.action {
@@ -1270,7 +1270,7 @@ impl WindowState {
             Sub("캡션 넣기(&M)", CAPTIONS), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("상용구 항목(&V)", &[M::ItemPageNumber, M::ItemPageCount, M::ItemPageOfCount, M::ItemAuthor, M::ItemTitle, M::ItemLastSavedBy, M::ItemCreated, M::ItemLastSaved, M::ItemLastPrinted, M::ItemFileName, M::ItemFilePath, M::ItemAuthorPageDate]),
-            Item("문서 속성 삽입(&W)...", M::InsertDocumentProperty),
+            Item("문서 속성 삽입(&7)...", M::InsertDocumentProperty),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
             Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape, M::PreviousNote, M::NextNote, M::DeleteNote, M::ConvertNote, M::ConvertFootnotes, M::ConvertEndnotes, M::ExchangeNotes, M::RestoreNoteNumber, M::SaveNotes, M::InsertHiddenComment]),
             Sub("양식 개체(&X)", &[M::InsertFormPushButton, M::InsertFormCheckBox, M::InsertFormComboBox, M::InsertFormListBox, M::InsertFormRadioButton, M::InsertFormEdit, M::InsertFormScrollBar, M::FormDesignMode, M::FormProperties, M::FormCharacterShape, M::FormRadioGroup]),

@@ -6,7 +6,8 @@ use std::cell::OnceCell;
 
 use jueony_editor_native::cell_looks::CellsState;
 use jueony_editor_native::text_format::{ParagraphHead, TextLook};
-use jueony_editor_native::{EditedStory, ObjectLook, PageObjectKind};
+use jueony_editor_native::chart_spec::LegendPlace;
+use jueony_editor_native::{DrawnContent, EditedStory, ObjectLook, PageObjectKind};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VSC_TO_VK, MapVirtualKeyW, VK_F4, VK_F10, VK_MENU, VK_PROCESSKEY, VK_RETURN, VK_SPACE,
 };
@@ -15,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::*;
+use crate::hangul_chrome::context_commands::CHART_STYLES;
 use crate::hangul_chrome::items::{self, Act, Gallery, TABS, TAB_KEYS};
 use crate::hangul_chrome::ribbon::{PictureLook, Tile, TileLook};
 
@@ -42,6 +44,7 @@ pub(super) struct ShownFacts<'a> {
     text: OnceCell<Option<TextLook>>,
     caption: OnceCell<Option<u8>>,
     landscape: OnceCell<bool>,
+    drawn: OnceCell<Option<DrawnContent>>,
 }
 
 impl ShownFacts<'_> {
@@ -69,6 +72,41 @@ impl ShownFacts<'_> {
     fn landscape(&self) -> bool {
         *self.landscape.get_or_init(|| self.window.preview.try_borrow().ok().and_then(|preview| preview.current_page_setup().ok())
             .is_some_and(|(_, _, setup)| setup.orientation == jueony_editor_native::PageOrientation::Landscape))
+    }
+
+    /// The chosen 차트 or 글맵시.
+    fn drawn(&self) -> Option<&DrawnContent> {
+        self.drawn.get_or_init(|| self.window.preview.try_borrow().ok()?.drawn_target().map(|target| target.content)).as_ref()
+    }
+
+    fn drawn_checked(&self, command: MenuCommand) -> bool {
+        use MenuCommand as M;
+        match self.drawn() {
+            Some(DrawnContent::Chart { spec, .. }) => match command {
+                M::ChartTitle => spec.title.shown,
+                M::ChartAxisTitles => spec.x_axis.title.shown && spec.y_axis.title.shown,
+                M::ChartLabels => spec.labels.shown(),
+                M::ChartGridLines => spec.y_axis.grid,
+                M::ChartLegendNone => spec.legend.is_none(),
+                M::ChartLegendRight => matches!(spec.legend, Some(LegendPlace::Right)),
+                M::ChartLegendLeft => matches!(spec.legend, Some(LegendPlace::Left)),
+                M::ChartLegendTop => matches!(spec.legend, Some(LegendPlace::Top)),
+                M::ChartLegendBottom => matches!(spec.legend, Some(LegendPlace::Bottom)),
+                _ => false,
+            },
+            Some(DrawnContent::TextArt(look)) => match command {
+                M::TextArtLeft => look.align == 0,
+                M::TextArtRight => look.align == 1,
+                M::TextArtCenter => look.align == 2,
+                M::TextArtJustify => look.align == 3,
+                M::TextArtDistribute => look.align == 4,
+                M::TextArtShadowNone => look.shadow == 0,
+                M::TextArtShadowApart => look.shadow == 1,
+                M::TextArtShadowJoined => look.shadow == 2,
+                _ => false,
+            },
+            None => false,
+        }
     }
 
     /// Whether `command` is on now.
@@ -134,6 +172,7 @@ impl ShownFacts<'_> {
             }
             M::CaptionTop | M::CaptionBottom | M::CaptionLeftTop | M::CaptionLeftMiddle | M::CaptionLeftBottom | M::CaptionRightTop
             | M::CaptionRightMiddle | M::CaptionRightBottom => self.caption() == Some((command as u16 - M::CaptionTop as u16) as u8),
+            _ if (M::ChartTitle as u16..=M::TextArtShadowJoined as u16).contains(&(command as u16)) => self.drawn_checked(command),
             _ => window.section_tool_checked(command) || window.story_command_state(command).is_some_and(|(_, on)| on)
                 || super::super::window_view_commands::checked(command) || super::super::window_track_changes::review_command_checked(command),
         }
@@ -148,10 +187,17 @@ const PICTURE_TILES: [(Option<[u8; 3]>, bool, PictureLook); 12] = [
     (None, false, PictureLook::Reflection), (Some([255; 3]), true, PictureLook::Reflection), (None, false, PictureLook::Glow),
 ];
 
+/// The grounds and grids of the 차트 스타일 tiles, in the order of `chart_designs::STYLES`.
+const CHART_TILES: [([u8; 3], [u8; 3]); 8] = [
+    ([255; 3], [217; 3]), ([255; 3], [227; 3]), ([240; 3], [200; 3]), ([43, 47, 54], [85, 91, 102]), ([251, 246, 234], [226, 214, 184]),
+    ([255; 3], [166; 3]), ([220, 232, 246], [197, 213, 234]), ([255; 3], [38; 3]),
+];
+
 impl WindowState {
     pub(super) fn shown_facts(&self) -> ShownFacts<'_> {
         ShownFacts {
             window: self, object: OnceCell::new(), cells: OnceCell::new(), text: OnceCell::new(), caption: OnceCell::new(), landscape: OnceCell::new(),
+            drawn: OnceCell::new(),
         }
     }
 
@@ -260,8 +306,9 @@ impl WindowState {
                 let (line, thick, effect) = PICTURE_TILES.get(index).copied().unwrap_or((None, false, PictureLook::Plain));
                 Tile { name, look: TileLook::Picture { line, thick, effect }, current: false }
             }).collect(),
-            // 차트 스타일: a tile with `TileLook::Colours` for each style, run in `run_tile`.
-            Gallery::ChartStyles => Vec::new(),
+            Gallery::ChartStyles => crate::chart_designs::STYLES.iter().zip(CHART_TILES).map(|(name, (ground, grid))| Tile {
+                name: (*name).to_owned(), look: TileLook::Chart { ground, grid }, current: false,
+            }).collect(),
         }
     }
 
@@ -288,7 +335,11 @@ impl WindowState {
             Gallery::TableDesigns => self.apply_table_design(owner, crate::table_look_dialog::look(index).1),
             Gallery::ShapeStyles => self.apply_shape_style(owner, index),
             Gallery::PictureStyles => self.apply_picture_style(owner, index),
-            Gallery::ChartStyles => {}
+            Gallery::ChartStyles => {
+                if let Some(command) = CHART_STYLES.get(index) {
+                    self.send_chrome_command(owner, *command);
+                }
+            }
         }
         self.refresh_chrome();
     }
@@ -412,7 +463,7 @@ impl WindowState {
         let chosen = self.choose_from(owner, source, menu, anchor);
         let _ = unsafe { DestroyMenu(menu) };
         if let Some(action) = chosen.checked_sub(1).and_then(|index| actions.get(index)) {
-            self.run_chrome_hit(owner, source, Part::Top, Hit { rect: hit.rect, action: *action }, hit.rect.bottom);
+            self.run_chrome_hit(owner, source, Hit { rect: hit.rect, action: *action }, hit.rect.bottom);
         }
     }
 
@@ -609,7 +660,7 @@ impl WindowState {
         }
         self.end_ribbon_keys();
         if let Some(handles) = self.chrome.windows.get() {
-            self.run_chrome_hit(owner, handles[Part::Top.index()], Part::Top, place, (place.rect.top + place.rect.bottom) / 2.0);
+            self.run_chrome_hit(owner, handles[Part::Top.index()], place, (place.rect.top + place.rect.bottom) / 2.0);
         }
     }
 }

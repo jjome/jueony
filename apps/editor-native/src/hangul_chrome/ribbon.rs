@@ -101,9 +101,8 @@ pub(crate) enum TileLook {
     Shape { fill: Option<[u8; 3]>, line: Option<[u8; 3]>, thick: bool },
     /// A picture with its line and the effect beside it.
     Picture { line: Option<[u8; 3]>, thick: bool, effect: PictureLook },
-    /// The colours of a chart's series, for the 차트 스타일 tiles.
-    #[allow(dead_code)]
-    Colours([[u8; 3]; 4]),
+    /// A chart on its ground, with the colour of its grid.
+    Chart { ground: [u8; 3], grid: [u8; 3] },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -751,14 +750,17 @@ fn paint_tile(canvas: &Canvas<'_>, cell: Rect, tile: &Tile) {
                 }
             }
         }
-        TileLook::Colours(series) => {
-            let wide = inner.width() / series.len() as f32;
-            for (index, shade) in series.iter().enumerate() {
-                let left = inner.left + index as f32 * wide;
-                let rise = [0.55, 0.9, 0.7, 0.4][index % 4];
-                canvas.fill(Rect::new(left + 1.0, inner.bottom - inner.height() * rise, left + wide - 1.0, inner.bottom), colour(*shade));
+        TileLook::Chart { ground, grid } => {
+            canvas.fill(inner, colour(*ground));
+            canvas.outline(inner, FIELD_EDGE, 1.0);
+            for step in [0.3, 0.6] {
+                canvas.hline(inner.left + 3.0, inner.right - 3.0, (inner.top + inner.height() * step).round(), colour(*grid));
             }
-            canvas.hline(inner.left, inner.right, inner.bottom, INK);
+            let wide = (inner.width() - 8.0) / 4.0;
+            for (index, (shade, rise)) in [(BLUE, 0.45), (ORANGE, 0.75), (SKY, 0.6), (GREEN, 0.3)].into_iter().enumerate() {
+                let left = inner.left + 4.0 + index as f32 * wide;
+                canvas.fill(Rect::new(left + 0.5, inner.bottom - 3.0 - inner.height() * rise, left + wide - 1.0, inner.bottom - 3.0), shade);
+            }
         }
     }
 }

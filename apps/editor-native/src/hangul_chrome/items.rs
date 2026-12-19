@@ -317,7 +317,7 @@ const INSERT: &[Item] = &[
     la(Icon::Picture, "그림", Split(M::InsertPng, PICTURE)),
     la(Icon::Table, "표", Split(M::InsertTable, TABLE)),
     la(Icon::Chart, "차트", Split(M::InsertChart, context::CHART_INSERT)),
-    la(Icon::Glyph, "글맵시", Menu(context::TEXT_ART_INSERT)),
+    l(Icon::Glyph, "글맵시", Cmd(M::InsertTextArt)),
     la(Icon::Equation, "수식", Split(M::InsertEquation, EQUATION)),
     la(Icon::Ole, "OLE\n개체", Split(M::InsertOleObject, OLE)),
     la(Icon::Video, "멀티\n미디어", Split(M::InsertVideo, MEDIA)),
@@ -668,15 +668,16 @@ const TABLE_LAYOUT: &[Item] = &[
     Item::Stack(TABLE_TEXT),
 ];
 
-// 차트 and 글맵시: their own commands come from `context_commands`.
 const CHART: &[Item] = &[
-    la(Icon::Chart, "차트\n종류 변경", Menu(context::CHART_KINDS)),
-    la(Icon::ShapeGallery, "차트\n구성 추가", Menu(context::CHART_PARTS)),
-    la(Icon::ViewPage, "차트\n레이아웃", Menu(context::CHART_LAYOUTS)),
+    l(Icon::Chart, "차트\n종류 변경", Cmd(M::ChangeChartKind)),
+    la(Icon::ShapeGallery, "차트\n구성 추가", Split(M::ChartParts, context::CHART_PARTS)),
+    la(Icon::ViewPage, "차트\n레이아웃", Split(M::ChartDesign, context::CHART_LAYOUTS)),
     la(Icon::DocumentColor, "계열색\n바꾸기", Menu(context::CHART_COLOURS)),
     Item::Gallery(Gallery::ChartStyles),
-    la(Icon::Table, "차트\n데이터", Menu(context::CHART_DATA)),
-    la(Icon::ObjectLook, "선택 영역\n서식", Menu(context::CHART_FORMAT)),
+    Item::Sep,
+    l(Icon::FlipTable, "행/열\n전환", Cmd(M::ChartTurnRows)),
+    l(Icon::Table, "차트\n데이터 편집", Cmd(M::EditChartData)),
+    l(Icon::ObjectLook, "선택 영역\n서식", Cmd(M::ChartFormat)),
     Item::Sep,
     l(Icon::ObjectProperties, "개체\n속성", Cmd(M::ObjectProperties)),
     Item::Stack(WRAP_IN),
@@ -687,15 +688,13 @@ const CHART: &[Item] = &[
 ];
 
 const TEXT_ART: &[Item] = &[
-    la(Icon::Glyph, "글맵시\n편집", Menu(context::TEXT_ART_EDIT)),
-    la(Icon::ShapeGallery, "글맵시\n모양", Menu(context::TEXT_ART_SHAPES)),
+    l(Icon::Glyph, "새\n글맵시", Cmd(M::InsertTextArt)),
+    Item::Sep,
+    l(Icon::EditBox, "내용\n편집", Cmd(M::EditTextArt)),
     la(Icon::ParaAlign, "문단\n정렬", Menu(context::TEXT_ART_ALIGN)),
-    la(Icon::FillColour, "글맵시\n채우기", Menu(context::TEXT_ART_FILL)),
+    la(Icon::ObjectShadow, "그림자\n모양", Menu(context::TEXT_ART_SHADOW)),
     Item::Sep,
     l(Icon::ObjectProperties, "개체\n속성", Cmd(M::ObjectProperties)),
-    Item::Stack(LINES),
-    la(Icon::ObjectShadow, "그림자", Menu(crate::object_commands::SHADOW)),
-    Item::Sep,
     Item::Stack(WRAP_IN),
     Item::Stack(WRAP_OVER),
     Item::Stack(ORDER),

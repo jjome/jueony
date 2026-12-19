@@ -35,6 +35,10 @@ use crate::{
 
 #[path = "print_preview_pdf.rs"]
 mod pdf_copy;
+#[path = "print_preview_view.rs"]
+mod view;
+pub(crate) use view::{PreviewOptions, PreviewOutcome};
+use view::{EXTRA_BUTTONS, PreviewLook};
 
 const PREVIOUS: u16 = 580;
 const NEXT: u16 = 581;
@@ -189,10 +193,20 @@ impl ApprovedPreviewLayout {
     }
 }
 
-/// PDF pages are stored in the same order as the zero-based original document indices.
+#[cfg(test)]
 pub(crate) fn show_print_preview(
     owner: HWND, pdf: Vec<u8>, document_pages: Vec<u32>,
 ) -> Result<Option<(Arc<Vec<u8>>, PrintSettings, ApprovedPreviewLayout)>, PrintPreviewError> {
+    show_preview(owner, pdf, document_pages, PreviewOptions::default()).map(|outcome| match outcome {
+        PreviewOutcome::Print(pdf, settings, layout, _) => Some((pdf, settings, layout)),
+        _ => None,
+    })
+}
+
+/// PDF pages are stored in the same order as the zero-based original document indices.
+pub(crate) fn show_preview(
+    owner: HWND, pdf: Vec<u8>, document_pages: Vec<u32>, options: PreviewOptions,
+) -> Result<PreviewOutcome, PrintPreviewError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -216,6 +230,11 @@ pub(crate) fn show_print_preview(
         export_notice: RefCell::new(None),
         saved_copy: RefCell::new(None),
         approved_print: RefCell::new(None),
+        look: Cell::new(view::kept_look()),
+        scroll: Cell::new((0, 0)),
+        drag: Cell::new(None),
+        page_size: Cell::new((794.0, 1123.0)),
+        options,
         #[cfg(test)]
         painted: Cell::new(None),
     };
@@ -232,8 +251,14 @@ pub(crate) fn show_print_preview(
         return Err(error);
     }
     match result {
-        result if result == CLOSE as isize => Ok(None),
-        result if result == PRINT_PREVIEW as isize => Ok(state.approved_print.into_inner().map(|(settings, layout)| (state.pdf, settings, layout))),
+        result if result == CLOSE as isize => Ok(PreviewOutcome::Closed),
+        result if result == PRINT_PREVIEW as isize => Ok(match state.approved_print.into_inner() {
+            Some((settings, layout)) => PreviewOutcome::Print(state.pdf, settings, layout, state.look.get().colours),
+            None => PreviewOutcome::Closed,
+        }),
+        result if result == view::PAGE_SETUP as isize => Ok(PreviewOutcome::PageSetup),
+        result if result == view::WATERMARK as isize => Ok(PreviewOutcome::Watermark),
+        result if result == view::SELECT_PRINT as isize => Ok(PreviewOutcome::OpenPrint),
         _ => Err(PrintPreviewError::Windows(Error::from_thread())),
     }
 }
@@ -262,6 +287,14 @@ struct PreviewState {
     export_notice: RefCell<Option<String>>,
     saved_copy: RefCell<Option<PathBuf>>,
     approved_print: RefCell<Option<(PrintSettings, ApprovedPreviewLayout)>>,
+    look: Cell<PreviewLook>,
+    /// How far an enlarged page is moved left and up, in pixels.
+    scroll: Cell<(i32, i32)>,
+    /// Where the hand took hold of the page and the scroll then, and whether it has moved.
+    drag: Cell<Option<((i32, i32), (i32, i32), bool)>>,
+    /// The shown pages' largest width and height in DIPs.
+    page_size: Cell<(f32, f32)>,
+    options: PreviewOptions,
     #[cfg(test)]
     painted: Cell<Option<u32>>,
 }
@@ -269,9 +302,17 @@ struct PreviewState {
 impl PreviewState {
     fn count(&self) -> u32 { self.document_pages.len() as u32 }
 
-    fn sheet_count(&self) -> u32 { self.count().div_ceil(self.mode.get().pages_per_sheet()) }
+    fn sheet_count(&self) -> u32 {
+        if self.mode.get() == NUpMode::One {
+            return self.look.get().arrange.sheets(self.count());
+        }
+        self.count().div_ceil(self.mode.get().pages_per_sheet())
+    }
 
     fn sheet_pages(&self, offset: u32) -> Range<u32> {
+        if self.mode.get() == NUpMode::One {
+            return self.look.get().arrange.pages(offset, self.count());
+        }
         let length = self.mode.get().pages_per_sheet();
         let first = offset * length;
         first..first.saturating_add(length).min(self.count())
@@ -280,12 +321,25 @@ impl PreviewState {
     fn request(&self, window: HWND, offset: u32, dpi: u32) -> Result<(), PrintPreviewError> {
         let pdf = self.pdf.clone();
         let pages = self.sheet_pages(offset).collect::<Vec<_>>();
-        self.bitmap.borrow_mut().take();
+        // The same pages stay on screen until they are drawn anew at another size or colour.
+        let same = self.bitmap.borrow().as_ref().is_some_and(|shown| shown.rasters.iter().map(|page| page.index).eq(pages.iter().copied()));
+        if !same {
+            self.bitmap.borrow_mut().take();
+        }
+        let extras = self.options.marks(self.look.get());
+        let numbers: Vec<u32> = pages.iter().map(|page| self.document_pages[*page as usize] + 1).collect();
+        let total = self.count();
         #[cfg(test)]
         self.painted.set(None);
         // The worker owns its input reference. It never retains or calls the window handle.
         let thread = thread::Builder::new().name("jueony-print-preview".into())
-            .spawn(move || render_sheet(&pdf, &pages, dpi))
+            .spawn(move || {
+                let mut rasters = render_sheet(&pdf, &pages, dpi)?;
+                for (raster, number) in rasters.iter_mut().zip(numbers) {
+                    extras.apply(raster, number, extras.page_total.max(total));
+                }
+                Ok(rasters)
+            })
             .map_err(PrintPreviewError::Worker)?;
         self.offset.set(offset);
         self.job.replace(Some(PageJob { dpi, thread }));
@@ -308,7 +362,7 @@ impl PreviewState {
             self.refresh(window)?;
         }
         let finished = self.job.borrow().as_ref().is_some_and(|job| job.thread.is_finished());
-        let desired_dpi = window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI);
+        let desired_dpi = self.desired_dpi(window);
         if finished {
             let job = self.job.borrow_mut().take().ok_or(PrintPreviewError::WorkerFailed)?;
             let rasters = job.thread.join().map_err(|_| PrintPreviewError::WorkerFailed)?
@@ -318,6 +372,8 @@ impl PreviewState {
             {
                 return Err(PrintPreviewError::Render(PrintRasterError::UnexpectedBitmap));
             }
+            self.note_page_size(&rasters);
+            let desired_dpi = self.desired_dpi(window);
             if job.dpi != desired_dpi {
                 drop(rasters);
                 return self.request(window, self.offset.get(), desired_dpi);
@@ -334,7 +390,7 @@ impl PreviewState {
         if self.job.borrow().is_some() || self.export.borrow().is_some() {
             return Ok(());
         }
-        let settings = match crate::print_dialog::select_printer(window, self.sheet_count()) {
+        let settings = match crate::print_dialog::select_printer(window, self.count().div_ceil(self.mode.get().pages_per_sheet())) {
             Ok(Some(settings)) => settings,
             Ok(None) => return Ok(()),
             Err(error) => {
@@ -388,7 +444,8 @@ impl PreviewState {
         let offset = if next { current.checked_add(1).filter(|&sheet| sheet < self.sheet_count()) } else { current.checked_sub(1) };
         if let Some(offset) = offset {
             self.export_notice.replace(None);
-            self.request(window, offset, window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI))?;
+            self.scroll.set((self.scroll.get().0, 0));
+            self.request(window, offset, self.desired_dpi(window))?;
         }
         Ok(())
     }
@@ -398,7 +455,9 @@ impl PreviewState {
         let first = self.sheet_pages(self.offset.get()).start;
         self.mode.set(mode);
         self.export_notice.replace(None);
-        self.request(window, first / mode.pages_per_sheet(), window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI))
+        arrange_toolbar(window, self);
+        let offset = if mode == NUpMode::One { self.look.get().arrange.sheet_of(first) } else { first / mode.pages_per_sheet() };
+        self.request(window, offset, self.desired_dpi(window))
     }
 
     fn change_stock(&self, window: HWND, stock: OutputSheet) -> Result<(), PrintPreviewError> {
@@ -427,7 +486,7 @@ impl PreviewState {
         let pages = &self.document_pages[range.start as usize..range.end as usize];
         let first = pages[0] + 1;
         let mut caption = match self.mode.get() {
-            NUpMode::One => format!("문서 {first}쪽 ({}/{})", offset + 1, self.count()),
+            NUpMode::One => self.look_caption(first, pages[pages.len() - 1] + 1, offset),
             mode => {
                 let range = pages.iter().map(|page| (page + 1).to_string()).collect::<Vec<_>>().join(", ") + "쪽";
                 format!("{} · {}쪽 모아 보기 · {}/{}장 · 문서 {range}",
@@ -455,6 +514,11 @@ impl PreviewState {
                 let selectable = !loading && !exporting && self.mode.get() != NUpMode::One && self.margin.get() != margin;
                 let _ = EnableWindow(control(window, id)?, selectable);
             }
+            for (id, _) in EXTRA_BUTTONS {
+                let button = control(window, id)?;
+                let _ = EnableWindow(button, !exporting);
+                let _ = InvalidateRect(Some(button), None, false);
+            }
             let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting);
             let _ = EnableWindow(control(window, PRINT_PREVIEW)?, !loading && !exporting);
             let _ = EnableWindow(control(window, SAVED_COPY)?, !exporting && self.saved_copy.borrow().is_some());
@@ -470,7 +534,11 @@ impl PreviewState {
         }
         let bitmap = self.bitmap.borrow();
         if let Some(page) = bitmap.as_ref() {
-            draw_sheet(item.hDC, item.rcItem, window_dpi(window), self.mode.get(), self.stock.get(), self.margin.get(), &page.rasters)?;
+            if self.mode.get() == NUpMode::One && !self.look.get().plain() {
+                self.draw_pages(item.hDC, item.rcItem, window_dpi(window), &page.rasters)?;
+            } else {
+                draw_sheet(item.hDC, item.rcItem, window_dpi(window), self.mode.get(), self.stock.get(), self.margin.get(), &page.rasters)?;
+            }
             #[cfg(test)]
             self.painted.set(Some(self.offset.get()));
         }
@@ -479,7 +547,7 @@ impl PreviewState {
 }
 
 fn render_sheet(pdf: &[u8], pages: &[u32], dpi: u32) -> Result<Vec<PrintRasterPage>, PrintRasterError> {
-    if pages.is_empty() || pages.len() > NUpMode::Four.pages_per_sheet() as usize {
+    if pages.is_empty() || pages.len() > view::MOST_PAGES {
         return Err(PrintRasterError::InvalidPageRange);
     }
     let mut rasters = Vec::with_capacity(pages.len());
@@ -608,7 +676,7 @@ fn control(window: HWND, id: u16) -> WinResult<HWND> { unsafe { GetDlgItem(Some(
 
 /// Hangul's 미리 보기 takes over the editor window: cover the owner, put the commands in a
 /// toolbar along the top with 닫기 at the right, and give the rest to the page.
-fn fill_owner(window: HWND) {
+fn fill_owner(window: HWND, state: &PreviewState) {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetClientRect, GetWindow, GetWindowRect, SWP_NOZORDER, SetWindowPos};
     let Ok(owner) = (unsafe { GetWindow(window, GW_OWNER) }) else { return };
@@ -637,22 +705,31 @@ fn fill_owner(window: HWND) {
                 SWP_NOZORDER | SWP_FRAMECHANGED)
         };
     }
+    for id in view::all_buttons().chain([CLOSE]) {
+        if let Ok(button) = control(window, id) {
+            use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongW, SetWindowLongW};
+            // BS_OWNERDRAW replaces the push button look.
+            let style = unsafe { GetWindowLongW(button, GWL_STYLE) };
+            unsafe { SetWindowLongW(button, GWL_STYLE, (style & !0xF) | 0xB) };
+            view::take_keys(button);
+        }
+    }
+    arrange_toolbar(window, state);
+}
+
+/// Places the buttons 모아 찍기's choice needs, hides the rest and gives what is left to the pages.
+fn arrange_toolbar(window: HWND, state: &PreviewState) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, SW_HIDE, SW_SHOW, SWP_NOZORDER, SetWindowPos, ShowWindow};
     let mut client = RECT::default();
     let _ = unsafe { GetClientRect(window, &mut client) };
     let dpi = window_dpi(window) as i32;
     let s = |value: i32| value * dpi / 96;
     // Hangul's preview ribbon: icon buttons with their label underneath on a white band.
     let (gap, height) = (s(2), s(62));
-    let mut ids: Vec<u16> = vec![PRINT_PREVIEW, PREVIOUS, NEXT, ONE_UP, TWO_UP, FOUR_UP];
-    ids.extend(STOCKS.iter().map(|(id, _)| *id));
-    ids.extend(MARGINS.iter().map(|(id, _, _)| *id));
-    ids.extend([SAVE_COPY, SAVED_COPY]);
-    for id in ids.iter().copied().chain([CLOSE]) {
+    let ids = view::toolbar_order(state.mode.get());
+    for id in view::all_buttons() {
         if let Ok(button) = control(window, id) {
-            use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongW, SetWindowLongW};
-            // BS_OWNERDRAW replaces the push button look.
-            let style = unsafe { GetWindowLongW(button, GWL_STYLE) };
-            unsafe { SetWindowLongW(button, GWL_STYLE, (style & !0xF) | 0xB) };
+            let _ = unsafe { ShowWindow(button, if ids.contains(&id) { SW_SHOW } else { SW_HIDE }) };
         }
     }
     let close_width = s(56);
@@ -665,7 +742,7 @@ fn fill_owner(window: HWND) {
         let read = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(button, &mut text) }.max(0) as usize;
         // Hangul syllables are about 12 pixels wide in the label font, Latin letters about 7.
         let label: i32 = String::from_utf16_lossy(&text[..read]).chars().map(|ch| if ch.is_ascii() { 7 } else { 12 }).sum();
-        let width = (s(16) + s(label)).max(s(46));
+        let width = (s(10) + s(label)).max(s(44));
         if x + width > right_limit && x > gap {
             x = gap;
             y += height + gap;
@@ -693,7 +770,7 @@ thread_local! {
 }
 
 /// One preview toolbar button in the ribbon's style: icon above, label below.
-fn draw_toolbar_button(window: HWND, item: &DRAWITEMSTRUCT) {
+fn draw_toolbar_button(window: HWND, item: &DRAWITEMSTRUCT, state: &PreviewState) {
     use crate::hangul_chrome::icons::{self, Icon};
     use crate::hangul_chrome::{Align, Font, Rect, rgb};
     let id = item.CtlID as u16;
@@ -707,11 +784,12 @@ fn draw_toolbar_button(window: HWND, item: &DRAWITEMSTRUCT) {
         SAVE_COPY => Icon::PdfDocument,
         SAVED_COPY => Icon::Open,
         CLOSE => Icon::Reject,
+        id if view::icon(id).is_some() => view::icon(id).unwrap_or(Icon::Preview),
         id if (MARGIN_FIRST..MARGIN_FIRST + MARGINS.len() as u16).contains(&id) => Icon::PageMargin,
         _ => Icon::EditPaper,
     };
     let disabled = item.itemState.0 & windows::Win32::UI::Controls::ODS_DISABLED.0 != 0;
-    let pressed = item.itemState.0 & windows::Win32::UI::Controls::ODS_SELECTED.0 != 0;
+    let pressed = item.itemState.0 & windows::Win32::UI::Controls::ODS_SELECTED.0 != 0 || state.look.get().chosen(id);
     let length = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextLengthW(item.hwndItem) }.max(0) as usize;
     let mut buffer = vec![0_u16; length + 1];
     let read = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(item.hwndItem, &mut buffer) }.max(0) as usize;
@@ -748,11 +826,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let command = word.0 as u16;
     let result = match message {
         WM_INITDIALOG => {
-            fill_owner(window);
+            fill_owner(window, state);
             if unsafe { SetTimer(Some(window), RENDER_TIMER, 30, None) } == 0 {
                 Err(Error::from_thread().into())
             } else {
-                state.request(window, 0, window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI))
+                state.request(window, state.first_sheet(), state.desired_dpi(window))
             }
         }
         WM_TIMER if word.0 == RENDER_TIMER => state.poll(window),
@@ -770,13 +848,16 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         WM_COMMAND if word.0 >> 16 == 0 && (MARGIN_FIRST..MARGIN_FIRST + MARGINS.len() as u16).contains(&command) => {
             state.change_margin(window, MARGINS[usize::from(command - MARGIN_FIRST)].1)
         }
+        WM_COMMAND if word.0 >> 16 == 0 && view::is_view_command(command) => state.view_command(window, command),
+        view::WM_MOUSEWHEEL => state.wheel(window, word),
+        view::WM_LBUTTONDOWN | view::WM_MOUSEMOVE | view::WM_LBUTTONUP => state.hand(window, message, parameter),
         WM_CLOSE | WM_COMMAND if message == WM_CLOSE || command == CLOSE => {
             if state.export.borrow().is_some() { Ok(()) }
             else { close_dialog(window, CLOSE as isize).map_err(Into::into) }
         }
         WM_DRAWITEM if word.0 != usize::from(VIEWPORT) => {
             if let Some(item) = unsafe { (parameter.0 as *const DRAWITEMSTRUCT).as_ref() } {
-                draw_toolbar_button(window, item);
+                draw_toolbar_button(window, item, state);
             }
             return 1;
         }
@@ -814,7 +895,7 @@ fn native_template() -> Vec<u32> {
         (CLOSE, BUTTON, [310, 250, 32, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let count = (controls.len() + STOCKS.len() + MARGINS.len()) as u16;
+    let count = (controls.len() + STOCKS.len() + MARGINS.len() + EXTRA_BUTTONS.len()) as u16;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, count, 0, 0, 352, 345, 0, 0];
     units.extend("인쇄 미리보기".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
@@ -824,7 +905,8 @@ fn native_template() -> Vec<u32> {
     let margin_controls = MARGINS.into_iter().enumerate().map(|(index, (id, _, label))| {
         (id, BUTTON, [10 + 110 * index as u16, 296, 104, 17], WS_TABSTOP.0, label)
     });
-    for (id, class, bounds, style, text) in controls.into_iter().chain(stock_controls).chain(margin_controls) {
+    let extra_controls = EXTRA_BUTTONS.into_iter().map(|(id, label)| (id, BUTTON, [0, 0, 10, 10], WS_TABSTOP.0, label));
+    for (id, class, bounds, style, text) in controls.into_iter().chain(stock_controls).chain(margin_controls).chain(extra_controls) {
         if units.len() % 2 != 0 { units.push(0); }
         let style = style | (WS_CHILD | WS_VISIBLE).0;
         units.extend([style as u16, (style >> 16) as u16, 0, 0]);

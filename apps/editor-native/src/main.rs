@@ -187,6 +187,12 @@ mod print_dialog;
 mod print_preview;
 #[cfg(windows)]
 mod print_extras;
+mod print_watermark;
+mod own_settings;
+mod pdf_finish;
+mod pdf_lock;
+mod wic_encode;
+mod page_grid_dialog;
 mod proof_marks;
 mod text_import;
 mod font_category;

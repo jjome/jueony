@@ -33,6 +33,8 @@ pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
 mod track_changes;
 #[path = "preview/document_info.rs"]
 mod document_info;
+#[path = "preview/output.rs"]
+mod output;
 pub(crate) use track_changes::ChangeMarks;
 #[path = "preview/paragraph_shape.rs"]
 mod paragraph_shape;

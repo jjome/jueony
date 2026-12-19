@@ -258,7 +258,7 @@ use crate::{
     pointer::ClientPoint,
     preview::{TextDrag, CharacterCommand, Preview},
     print_dialog::{select_printer, select_printer_with_order},
-    print_preview::show_print_preview,
+    print_preview::{PreviewOutcome, show_preview},
     print_sink::{PrintScale, QueuedPrintJob},
     print_workflow::{PageOrder, PrintWorkflowError, start_print_preview, start_print_with_options},
     profile_directory::{ProfileArea, ProfileDirectory, ProfileError},

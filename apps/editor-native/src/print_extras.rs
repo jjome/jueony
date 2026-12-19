@@ -15,7 +15,26 @@ use crate::print_raster::PrintRasterPage;
 pub(crate) const BINDER_CHOICES: [&str; 5] = ["없음", "왼쪽 2개", "왼쪽 3개", "위쪽 2개", "위쪽 3개"];
 
 /// 그림 워터마크's 채우기 유형.
-pub(crate) const PICTURE_FILLS: [&str; 3] = ["가운데로", "크기에 맞추어", "바둑판식으로"];
+pub(crate) const PICTURE_FILLS: [&str; 11] = [
+    "가운데로", "크기에 맞추어", "바둑판식으로", "가운데 위로", "가운데 아래로", "왼쪽 가운데로", "왼쪽 위로", "왼쪽 아래로",
+    "오른쪽 가운데로", "오른쪽 위로", "오른쪽 아래로",
+];
+
+/// Where a fill puts its one picture: the share of the free width on its left and of the free
+/// height above it.
+pub(crate) fn picture_anchor(fill: usize) -> (f64, f64) {
+    match fill {
+        3 => (0.5, 0.0),
+        4 => (0.5, 1.0),
+        5 => (0.0, 0.5),
+        6 => (0.0, 0.0),
+        7 => (0.0, 1.0),
+        8 => (1.0, 0.5),
+        9 => (1.0, 0.0),
+        10 => (1.0, 1.0),
+        _ => (0.5, 0.5),
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PrintExtras {
@@ -30,6 +49,12 @@ pub(crate) struct PrintExtras {
     /// 바인더 구멍: an index into [`BINDER_CHOICES`].
     pub(crate) binder: usize,
     pub(crate) watermark: Option<Watermark>,
+    /// 그림 워터마크's 크기 in percent of the picture's own size; 0 stands for 100.
+    pub(crate) mark_scale: u16,
+    /// 위치 › 쪽 기준: the watermark is placed in the body area, not on the whole paper.
+    pub(crate) mark_in_body: bool,
+    /// The preview's 컬러 (0), 회색조 (1) or 연한 회색조 (2).
+    pub(crate) colours: u8,
     pub(crate) document_name: String,
     pub(crate) date: String,
     /// The document's page count, for `&P`.
@@ -137,7 +162,7 @@ impl PrintExtras {
 
     pub(crate) fn is_empty(&self) -> bool {
         !self.toner_saving && self.header.is_none() && self.footer.is_none() && !self.paper_frame && self.binder == 0
-            && self.watermark.is_none() && self.marks.is_empty()
+            && self.watermark.is_none() && self.marks.is_empty() && self.colours == 0
     }
 
     /// Applies the choices to one page picture: `number` counts from 1 among `count` pages.
@@ -159,7 +184,7 @@ impl PrintExtras {
                 }
                 Watermark::Picture { width, height, bgra, fill, effect, brightness, contrast, transparency, washed, behind, .. } if !bgra.is_empty() && *width > 0 && *height > 0 => {
                     let source = adjusted_picture(bgra, *effect, *brightness, *contrast);
-                    let placed = place_picture((page.width, page.height), *width, *height, *fill, dpi);
+                    let placed = place_picture((page.width, page.height), *width, *height, *fill, dpi * f64::from(if self.mark_scale == 0 { 100 } else { self.mark_scale }) / 100.0);
                     let opacity = opacity(*transparency, *washed);
                     blend(page, |x, y| {
                         placed(x, y).map_or((0, [0, 0, 0]), |(sx, sy)| {
@@ -178,6 +203,15 @@ impl PrintExtras {
         if !shown.is_empty() {
             draw_screen_marks(page, &shown, self.memo_text, mm);
         }
+        if self.colours != 0 {
+            for row in page.bgrx.chunks_exact_mut(page.stride) {
+                for pixel in row.chunks_exact_mut(4) {
+                    let value = crate::wic_encode::luma(pixel);
+                    let value = if self.colours == 2 { 255 - (255 - value) / 2 } else { value };
+                    pixel[..3].fill(value);
+                }
+            }
+        }
         if self.toner_saving {
             for row in page.bgrx.chunks_exact_mut(page.stride) {
                 for value in row.iter_mut() {
@@ -195,7 +229,7 @@ impl PrintExtras {
 }
 
 /// How strongly a watermark shows, from its 투명도 and 워터마크 효과.
-fn opacity(transparency: u8, washed: bool) -> f32 {
+pub(crate) fn opacity(transparency: u8, washed: bool) -> f32 {
     let base = f32::from(100 - transparency.min(100)) / 100.0;
     if washed { base * 0.35 } else { base }
 }
@@ -321,7 +355,7 @@ fn text_mask(page: &PrintRasterPage, text: &str, face: &str, size_pt: f32, angle
 }
 
 /// The picture with its 효과, 밝기 and 대비 applied.
-fn adjusted_picture(bgra: &[u8], effect: u8, brightness: i32, contrast: i32) -> Vec<u8> {
+pub(crate) fn adjusted_picture(bgra: &[u8], effect: u8, brightness: i32, contrast: i32) -> Vec<u8> {
     let factor = (100.0 + contrast.clamp(-100, 100) as f32) / 100.0;
     let lift = brightness.clamp(-100, 100) as f32 * 2.55;
     bgra.chunks_exact(4).flat_map(|pixel| {
@@ -344,7 +378,8 @@ fn place_picture((pw, ph): (u32, u32), width: u32, height: u32, fill: usize, dpi
     // The picture's own size, read at 96 pixels an inch.
     let scale = dpi / 96.0;
     let (w, h) = (((f64::from(width) * scale).round() as u32).max(1), ((f64::from(height) * scale).round() as u32).max(1));
-    let (left, top) = ((i64::from(pw) - i64::from(w)) / 2, (i64::from(ph) - i64::from(h)) / 2);
+    let (x, y) = picture_anchor(fill);
+    let (left, top) = (((i64::from(pw) - i64::from(w)) as f64 * x) as i64, ((i64::from(ph) - i64::from(h)) as f64 * y) as i64);
     move |x, y| match fill {
         1 => Some(((u64::from(x) * u64::from(width) / u64::from(pw.max(1))) as u32, (u64::from(y) * u64::from(height) / u64::from(ph.max(1))) as u32)),
         2 => Some(((u64::from(x % w) * u64::from(width) / u64::from(w)) as u32, (u64::from(y % h) * u64::from(height) / u64::from(h)) as u32)),

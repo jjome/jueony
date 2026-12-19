@@ -238,11 +238,6 @@ impl WindowState {
         self.set_notice(hwnd, format!("이전·다음 찾아가기 단추가 {} 단위로 움직입니다.", ["쪽", "구역", "줄", "", "", "책갈피"][usize::from(mode)]));
     }
 
-    /// What 이전·다음 찾아가기 move by (0 쪽 … 5 책갈피), for the menu's check mark.
-    pub(super) fn browse_unit() -> u16 {
-        BROWSE.with_borrow(browse_mode)
-    }
-
     /// Hangul's 차례 만들기.
     pub(super) fn make_body_contents(&self, hwnd: HWND) {
         if !self.story_input_ready(hwnd) {
@@ -503,7 +498,7 @@ impl WindowState {
         if let Some(path) = &path {
             properties.push(("파일 이름".to_owned(), path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()));
             properties.push(("파일 이름과 경로".to_owned(), path.to_string_lossy().into_owned()));
-            properties.extend(crate::document_info::general_rows(Some(path), false).into_iter()
+            properties.extend(crate::document_info::general_rows(Some(path.as_path()), false).into_iter()
                 .filter(|(name, _)| matches!(*name, "종류" | "크기")).map(|(name, value)| (name.to_owned(), value)));
         }
         properties.push(("전체 쪽수".to_owned(), self.preview.borrow().page_count().unwrap_or(1).to_string()));

@@ -113,11 +113,11 @@ pub(crate) fn menu(window: HWND, button: u16, replace: bool) {
         // 바꿀 내용 keeps paragraphs apart as they are.
         add(index + 1, &format!("{name} ({code})"), false, !(replace && *code == "^n"));
     }
-    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, None) };
+    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
     add(11, &format!("{what} 글자 모양..."), format.character != Default::default(), true);
     add(12, &format!("{what} 문단 모양..."), format.paragraph != Default::default(), true);
     add(13, &format!("{what} 스타일..."), format.style.is_some(), true);
-    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, None) };
+    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
     add(14, &format!("{what} 내용 무시"), ignored, *format != StoryFormat::default());
     add(15, "서식 모두 해제", false, *format != StoryFormat::default());
     let mut area = RECT::default();

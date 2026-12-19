@@ -1,0 +1,279 @@
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index bb4bb12..ea1bfa7 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -37,6 +37,9 @@ pub(crate) mod picture_transform_journal;
+ pub mod page_extract;
+ mod table_ops;
+ mod text_editing;
++// [Jueony -zzzzzzs] changed paragraphs of any list laid out again.
++mod story_relayout;
++pub use story_relayout::{story_lists, story_lists_mut, StoryPlace};
+ mod section_ops;
+ mod multi_column_break;
+ // [#5769] Stage 4 — 구역 raw 저널. SectionRawCapture 타입이 DocumentCore 필드로
+diff --git a/src/document_core/commands/story_relayout.rs b/src/document_core/commands/story_relayout.rs
+new file mode 100644
+index 0000000..6e45e2b
+--- /dev/null
++++ b/src/document_core/commands/story_relayout.rs
+@@ -0,0 +1,233 @@
++//! [Jueony -zzzzzzs] Every paragraph list of a document under one address, and laying out again
++//! the paragraphs an edit of the model changed: 찾아 바꾸기 with formats, 조판 부호 지우기, 필드
++//! 지우기, 차례 and 참고 문헌 fields change paragraphs anywhere (body, cells, text boxes,
++//! captions, notes, 머리말/꼬리말, 숨은 설명, 메모, 바탕쪽) in the model itself, and this gives the
++//! changed paragraphs their lines back.
++
++use crate::document_core::DocumentCore;
++use crate::model::control::Control;
++use crate::model::paragraph::Paragraph;
++use crate::model::shape::ShapeObject;
++use crate::renderer::composer::{paragraph_flow_end, reflow_line_segs, ParagraphBox};
++
++/// Where a paragraph stands: a paragraph of a section's body (or of its `master`th 바탕쪽), then
++/// for each control gone into its index, the paragraph list in it (see [`story_lists`]) and the
++/// paragraph of that list.
++#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
++pub struct StoryPlace {
++    pub section: usize,
++    pub master: Option<usize>,
++    pub root: usize,
++    pub steps: Vec<(usize, usize, usize)>,
++}
++
++fn shape_lists<'a>(shape: &'a ShapeObject, lists: &mut Vec<&'a Vec<Paragraph>>) {
++    match shape {
++        ShapeObject::Group(group) => {
++            for child in &group.children {
++                shape_lists(child, lists);
++            }
++            lists.extend(group.caption.as_ref().map(|caption| &caption.paragraphs));
++        }
++        ShapeObject::Picture(picture) => lists.extend(picture.caption.as_ref().map(|caption| &caption.paragraphs)),
++        _ => {
++            let Some(drawing) = shape.drawing() else { return };
++            lists.extend(drawing.text_box.as_ref().map(|text_box| &text_box.paragraphs));
++            lists.extend(drawing.caption.as_ref().map(|caption| &caption.paragraphs));
++        }
++    }
++}
++
++/// The paragraph lists a control holds, in document order: a table's cells and its caption, a
++/// 글상자's text and a caption, a 머리말/꼬리말's or note's text, a 숨은 설명's and a 메모's.
++pub fn story_lists(control: &Control) -> Vec<&Vec<Paragraph>> {
++    let mut lists: Vec<&Vec<Paragraph>> = Vec::new();
++    match control {
++        Control::Table(table) => {
++            lists.extend(table.cells.iter().map(|cell| &cell.paragraphs));
++            lists.extend(table.caption.as_ref().map(|caption| &caption.paragraphs));
++        }
++        Control::Picture(picture) => lists.extend(picture.caption.as_ref().map(|caption| &caption.paragraphs)),
++        Control::Equation(equation) => lists.extend(equation.caption.as_ref().map(|caption| &caption.paragraphs)),
++        Control::Shape(shape) => shape_lists(shape, &mut lists),
++        Control::Header(story) => lists.push(&story.paragraphs),
++        Control::Footer(story) => lists.push(&story.paragraphs),
++        Control::Footnote(note) => lists.push(&note.paragraphs),
++        Control::Endnote(note) => lists.push(&note.paragraphs),
++        Control::HiddenComment(comment) => lists.push(&comment.paragraphs),
++        Control::Field(field) if !field.memo_paragraphs.is_empty() => lists.push(&field.memo_paragraphs),
++        _ => {}
++    }
++    lists
++}
++
++fn shape_lists_mut<'a>(shape: &'a mut ShapeObject, lists: &mut Vec<&'a mut Vec<Paragraph>>) {
++    match shape {
++        ShapeObject::Group(group) => {
++            for child in &mut group.children {
++                shape_lists_mut(child, lists);
++            }
++            lists.extend(group.caption.as_mut().map(|caption| &mut caption.paragraphs));
++        }
++        ShapeObject::Picture(picture) => lists.extend(picture.caption.as_mut().map(|caption| &mut caption.paragraphs)),
++        _ => {
++            let Some(drawing) = shape.drawing_mut() else { return };
++            lists.extend(drawing.text_box.as_mut().map(|text_box| &mut text_box.paragraphs));
++            lists.extend(drawing.caption.as_mut().map(|caption| &mut caption.paragraphs));
++        }
++    }
++}
++
++/// [`story_lists`], to change.
++pub fn story_lists_mut(control: &mut Control) -> Vec<&mut Vec<Paragraph>> {
++    let mut lists: Vec<&mut Vec<Paragraph>> = Vec::new();
++    match control {
++        Control::Table(table) => {
++            lists.extend(table.cells.iter_mut().map(|cell| &mut cell.paragraphs));
++            lists.extend(table.caption.as_mut().map(|caption| &mut caption.paragraphs));
++        }
++        Control::Picture(picture) => lists.extend(picture.caption.as_mut().map(|caption| &mut caption.paragraphs)),
++        Control::Equation(equation) => lists.extend(equation.caption.as_mut().map(|caption| &mut caption.paragraphs)),
++        Control::Shape(shape) => shape_lists_mut(shape, &mut lists),
++        Control::Header(story) => lists.push(&mut story.paragraphs),
++        Control::Footer(story) => lists.push(&mut story.paragraphs),
++        Control::Footnote(note) => lists.push(&mut note.paragraphs),
++        Control::Endnote(note) => lists.push(&mut note.paragraphs),
++        Control::HiddenComment(comment) => lists.push(&mut comment.paragraphs),
++        Control::Field(field) if !field.memo_paragraphs.is_empty() => lists.push(&mut field.memo_paragraphs),
++        _ => {}
++    }
++    lists
++}
++
++impl DocumentCore {
++    /// The paragraph list `place` stands in, to change.
++    pub fn story_list_mut(&mut self, place: &StoryPlace) -> Option<&mut Vec<Paragraph>> {
++        let section = self.document.sections.get_mut(place.section)?;
++        let mut list = match place.master {
++            Some(index) => &mut section.section_def.master_pages.get_mut(index)?.paragraphs,
++            None => &mut section.paragraphs,
++        };
++        let mut index = place.root;
++        for &(control, story, paragraph) in &place.steps {
++            let owner = list.get_mut(index)?.controls.get_mut(control)?;
++            list = story_lists_mut(owner).into_iter().nth(story)?;
++            index = paragraph;
++        }
++        Some(list)
++    }
++
++    /// The paragraph list `place` stands in.
++    pub fn story_list(&self, place: &StoryPlace) -> Option<&Vec<Paragraph>> {
++        let section = self.document.sections.get(place.section)?;
++        let mut list = match place.master {
++            Some(index) => &section.section_def.master_pages.get(index)?.paragraphs,
++            None => &section.paragraphs,
++        };
++        let mut index = place.root;
++        for &(control, story, paragraph) in &place.steps {
++            list = story_lists(list.get(index)?.controls.get(control)?).into_iter().nth(story)?;
++            index = paragraph;
++        }
++        Some(list)
++    }
++
++    /// Lays `places` out again after their paragraphs changed in the model, and everything that
++    /// follows from them: styles, the paragraphs below them, pages. `paragraphs_changed` says
++    /// body paragraphs were added or taken out.
++    pub fn relayout_story_places_native(&mut self, places: &[StoryPlace], paragraphs_changed: bool) {
++        self.rebuild_resolved_styles();
++        if paragraphs_changed {
++            self.para_column_map.clear();
++        }
++        let mut places = places.to_vec();
++        places.sort();
++        places.dedup();
++        // The lists inside first: an object's caption and cells before the line holding it.
++        for place in places.iter().filter(|place| !place.steps.is_empty() || place.master.is_some()) {
++            self.relayout_nested_story_paragraph(place);
++            if let Some(section) = self.document.sections.get_mut(place.section) {
++                section.raw_stream = None;
++            }
++        }
++        let hwp3 = self.document.layout_profile().hwp3_layout();
++        for place in places.iter().filter(|place| place.steps.is_empty() && place.master.is_none()) {
++            let Some(paragraph) = self.document.sections.get(place.section).and_then(|section| section.paragraphs.get(place.root)) else {
++                continue;
++            };
++            let stored_end = if paragraphs_changed { None } else { paragraph_flow_end(paragraph) };
++            self.reflow_paragraph(place.section, place.root);
++            let fresh = paragraphs_changed.then(|| place.root..place.root + 1);
++            let section = &mut self.document.sections[place.section];
++            section.raw_stream = None;
++            crate::renderer::composer::recalculate_section_vpos(
++                &mut section.paragraphs, place.root, fresh, stored_end, &self.styles, self.dpi, hwp3,
++            );
++        }
++        self.rebuild_derived_state();
++    }
++
++    /// A paragraph of a table cell takes its lines from the cell's width; one of any other list
++    /// keeps the box its stored lines had. The paragraphs below it move with its end.
++    fn relayout_nested_story_paragraph(&mut self, place: &StoryPlace) {
++        let index = place.steps.last().map_or(place.root, |step| step.2);
++        // `(control, cell, paragraph)` all the way down tables and 글상자.
++        let cells = place.master.is_none() && !place.steps.is_empty() && self.steps_are_cells(place);
++        if cells {
++            self.reflow_cell_paragraph_by_path(place.section, place.root, &place.steps, index);
++            self.recalculate_cell_paragraph_vpos_by_path(place.section, place.root, &place.steps, index, None);
++            return;
++        }
++        let styles = self.resolve_render_styles_for_section(place.section);
++        let dpi = self.dpi;
++        let Some(list) = self.story_list_mut(place) else { return };
++        let Some(paragraph) = list.get_mut(index) else { return };
++        let Some((start, width)) = paragraph.line_segs.first().map(|line| (line.column_start, line.segment_width)).filter(|(_, width)| *width > 0)
++        else {
++            paragraph.line_segs.clear();
++            return;
++        };
++        let before = paragraph_flow_end(paragraph);
++        let top = paragraph.line_segs.first().map_or(0, |line| line.vertical_pos);
++        reflow_line_segs(paragraph, ParagraphBox::content(start..start.saturating_add(width)), &styles, dpi);
++        if let Some(first) = paragraph.line_segs.first().map(|line| line.vertical_pos) {
++            for line in &mut paragraph.line_segs {
++                line.vertical_pos = line.vertical_pos.saturating_add(top.saturating_sub(first));
++            }
++        }
++        let after = paragraph_flow_end(paragraph);
++        if let (Some(before), Some(after)) = (before, after) {
++            let moved = after.saturating_sub(before);
++            if moved != 0 {
++                for below in list.iter_mut().skip(index + 1) {
++                    for line in &mut below.line_segs {
++                        line.vertical_pos = line.vertical_pos.saturating_add(moved);
++                    }
++                }
++            }
++        }
++    }
++
++    /// Whether each step goes into a table cell or the text of a plain drawing object, which the
++    /// cell path functions follow.
++    fn steps_are_cells(&self, place: &StoryPlace) -> bool {
++        let Some(mut list) = self.document.sections.get(place.section).map(|section| &section.paragraphs) else { return false };
++        let mut index = place.root;
++        for &(control, story, paragraph) in &place.steps {
++            let Some(owner) = list.get(index).and_then(|owner| owner.controls.get(control)) else { return false };
++            let plain = match owner {
++                Control::Table(table) => story < table.cells.len(),
++                Control::Shape(shape) => story == 0 && !matches!(shape.as_ref(), ShapeObject::Group(_))
++                    && shape.drawing().is_some_and(|drawing| drawing.text_box.is_some()),
++                _ => false,
++            };
++            if !plain {
++                return false;
++            }
++            let Some(next) = story_lists(owner).into_iter().nth(story) else { return false };
++            list = next;
++            index = paragraph;
++        }
++        true
++    }
++}
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index 6bdbb55..9bdd421 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -50,6 +50,7 @@ pub use commands::paragraph_block::{
+     TEMPLATE_REQUEST_MAX_BYTES,
+ };
+ pub use commands::{TableColumnWidths, TableCreationOptions};
++pub use commands::{story_lists, story_lists_mut, StoryPlace};
+ pub mod converters;
+ pub(crate) mod html_table_import;
+ /// 한글 클립보드 문서모델(hwpjson) → HWPX 변환
+diff --git a/src/parser/tags.rs b/src/parser/tags.rs
+index f4ffb97..c2059b9 100644
+--- a/src/parser/tags.rs
++++ b/src/parser/tags.rs
+@@ -269,6 +269,9 @@ pub const OWPML_EXTRA_FIELD_TYPES: &[(&str, u32)] = &[
+         "PROOFREADING_MARKS_SIMPLECHANGE",
+         FIELD_PROOFREADING_SIMPLECHANGE,
+     ),
++    // [Jueony -zzzzzzs] Hangul 2024's 인용 and 참고 문헌 목록.
++    ("CITATION", ctrl_id(b"%cit")),
++    ("BIBLIOGRAPHY", ctrl_id(b"%bib")),
+ ];
+ 
+ /// [#4896] HWP5 는 이 종류의 정체성을 **ctrl_id 가 아니라 command 문자열**로 들고 있다.

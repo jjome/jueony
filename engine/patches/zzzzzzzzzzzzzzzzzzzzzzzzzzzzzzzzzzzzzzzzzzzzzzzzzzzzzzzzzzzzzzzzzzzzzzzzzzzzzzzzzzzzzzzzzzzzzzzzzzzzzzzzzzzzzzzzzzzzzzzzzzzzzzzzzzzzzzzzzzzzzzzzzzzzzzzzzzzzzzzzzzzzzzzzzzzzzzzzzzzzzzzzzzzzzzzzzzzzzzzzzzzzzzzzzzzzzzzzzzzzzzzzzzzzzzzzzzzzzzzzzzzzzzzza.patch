@@ -1,5 +1,5 @@
 diff --git a/src/document_core/queries/cursor_nav.rs b/src/document_core/queries/cursor_nav.rs
-index 9f80e857b..2629ade90 100644
+index 288ca25..f526208 100644
 --- a/src/document_core/queries/cursor_nav.rs
 +++ b/src/document_core/queries/cursor_nav.rs
 @@ -24,7 +24,7 @@ fn cursor_positions_for_render_run(run: &TextRunNode, bbox_width: f64) -> Vec<f6
@@ -12,7 +12,7 @@ index 9f80e857b..2629ade90 100644
  }
  
 diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
-index f43c941dd..706fbe9a6 100644
+index dcfd847..1f6afb7 100644
 --- a/src/document_core/queries/cursor_rect.rs
 +++ b/src/document_core/queries/cursor_rect.rs
 @@ -198,7 +198,7 @@ fn find_cursor_in_cell_node(
@@ -114,37 +114,8 @@ index f43c941dd..706fbe9a6 100644
                          runs.push(FnCursorRun {
                              char_start: cs,
                              char_count: tr.text.chars().count(),
-diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
-index b72672122..8daacb903 100644
---- a/src/renderer/layout/paragraph_layout.rs
-+++ b/src/renderer/layout/paragraph_layout.rs
-@@ -5000,6 +5000,9 @@ impl LayoutEngine {
-         vertical_spacing: Option<ParagraphVerticalSpacing>,
-         current_fresh_wrap_policy: Option<crate::renderer::current_suffix_wrap148::CurrentPlainWrap148>,
-     ) -> f64 {
-+        // [Jueony] 현재 쪽·전체 쪽수 are drawn with the numbers of this page.
-+        let numbered = self.with_page_auto_numbers(para, composed);
-+        let composed = numbered.as_ref().unwrap_or(composed);
-         let mut y = y_start;
-         let end = end_line.min(composed.lines.len());
-         // Ownership is paragraph-wide and read-only; prove it once, not once per row.
-@@ -10929,6 +10932,14 @@ impl LayoutEngine {
-         // AutoNumber 컨트롤이 있는지 확인
-         for ctrl in &para.controls {
-             if let Control::AutoNumber(an) = ctrl {
-+                // [Jueony] 현재 쪽·전체 쪽수 are filled in with the page (`with_page_auto_numbers`).
-+                if matches!(
-+                    an.number_type,
-+                    crate::model::control::AutoNumberType::Page
-+                        | crate::model::control::AutoNumberType::TotalPage
-+                ) {
-+                    continue;
-+                }
-                 // 파싱 시점에 할당된 번호를 번호 형식에 맞게 변환 + 장식 문자 적용
-                 let num_fmt = NumFmt::from_hwp_format(an.format);
-                 let num_str = format_number(an.assigned_number, num_fmt);
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 4592861ad..ddbae85d5 100644
+index 2dfee31..674dbbb 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
 @@ -6568,25 +6568,87 @@ impl LayoutEngine {
@@ -252,8 +223,37 @@ index 4592861ad..ddbae85d5 100644
                  }
                  search_from = pos.saturating_add(1);
              }
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 65f5156..8084346 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -5000,6 +5000,9 @@ impl LayoutEngine {
+         vertical_spacing: Option<ParagraphVerticalSpacing>,
+         current_fresh_wrap_policy: Option<crate::renderer::current_suffix_wrap148::CurrentPlainWrap148>,
+     ) -> f64 {
++        // [Jueony] 현재 쪽·전체 쪽수 are drawn with the numbers of this page.
++        let numbered = self.with_page_auto_numbers(para, composed);
++        let composed = numbered.as_ref().unwrap_or(composed);
+         let mut y = y_start;
+         let end = end_line.min(composed.lines.len());
+         // Ownership is paragraph-wide and read-only; prove it once, not once per row.
+@@ -10929,6 +10932,14 @@ impl LayoutEngine {
+         // AutoNumber 컨트롤이 있는지 확인
+         for ctrl in &para.controls {
+             if let Control::AutoNumber(an) = ctrl {
++                // [Jueony] 현재 쪽·전체 쪽수 are filled in with the page (`with_page_auto_numbers`).
++                if matches!(
++                    an.number_type,
++                    crate::model::control::AutoNumberType::Page
++                        | crate::model::control::AutoNumberType::TotalPage
++                ) {
++                    continue;
++                }
+                 // 파싱 시점에 할당된 번호를 번호 형식에 맞게 변환 + 장식 문자 적용
+                 let num_fmt = NumFmt::from_hwp_format(an.format);
+                 let num_str = format_number(an.assigned_number, num_fmt);
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index caffce1ca..d1d963707 100644
+index 8a18d98..b270829 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
 @@ -81,6 +81,7 @@ pub mod supplemental_metrics;
@@ -265,7 +265,7 @@ index caffce1ca..d1d963707 100644
  pub mod typeset;
  #[cfg(target_arch = "wasm32")]
 diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
-index 4888c2a3d..1caa2927c 100644
+index eb52745..aa5c683 100644
 --- a/src/renderer/render_tree.rs
 +++ b/src/renderer/render_tree.rs
 @@ -1105,6 +1105,37 @@ impl TextRunNode {
@@ -308,7 +308,7 @@ index 4888c2a3d..1caa2927c 100644
      /// `prefix_replay_text`가 실제 replay 문자열의 scalar prefix가 아니거나 전체
 diff --git a/src/renderer/run_effects.rs b/src/renderer/run_effects.rs
 new file mode 100644
-index 000000000..0133c7601
+index 0000000..0133c76
 --- /dev/null
 +++ b/src/renderer/run_effects.rs
 @@ -0,0 +1,119 @@
@@ -432,7 +432,7 @@ index 000000000..0133c7601
 +    }
 +}
 diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
-index 64ca0e575..b95c095d0 100644
+index 0f940c1..145d05c 100644
 --- a/src/renderer/svg.rs
 +++ b/src/renderer/svg.rs
 @@ -3248,7 +3248,9 @@ impl Renderer for SvgRenderer {

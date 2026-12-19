@@ -30,6 +30,7 @@ pub(super) fn screen_notice(target: &HiddenCommentAddress) -> &'static str {
             HeaderFooterKind::Header => "<<머리말>> 편집 화면입니다. 닫기는 Shift+Esc, 이전·다음은 쪽 > 머리말/꼬리말 편집에 있습니다.",
             HeaderFooterKind::Footer => "<<꼬리말>> 편집 화면입니다. 닫기는 Shift+Esc, 이전·다음은 쪽 > 머리말/꼬리말 편집에 있습니다.",
         },
+        CommentParagraph::Whole(EditedStory::TextBox(_)) => super::window_text_boxes::BOX_NOTICE,
         _ => super::window_hidden_comment::SCREEN_NOTICE,
     }
 }
@@ -62,6 +63,7 @@ impl WindowState {
             self.set_notice(hwnd, match story {
                 EditedStory::MasterPage { .. } => "이 바탕쪽의 편집 화면을 열 수 없습니다.",
                 EditedStory::HeaderFooter(_) => "이 머리말·꼬리말의 편집 화면을 열 수 없습니다.",
+                EditedStory::TextBox(_) => "이 글상자는 편집할 수 없습니다.",
             });
             return false;
         };

@@ -1,7 +1,7 @@
 //! 바탕쪽 and 머리말/꼬리말 edited on the page, and 쪽 번호 넣기.
 
 use super::*;
-use crate::story_screens::{DocumentStories, EditedStory, MasterPageChange, MasterPageInfo, StoryScreen};
+use crate::story_screens::{DocumentStories, EditedStory, MasterPageChange, MasterPageInfo, StoryScreen, TextBoxPlace};
 
 impl Jueony {
     /// Every 바탕쪽 and 머리말/꼬리말 of the document, in order.
@@ -24,6 +24,17 @@ impl Jueony {
     /// drawn on. What is edited there goes back with [`Self::set_hidden_comment_story_in`].
     pub fn story_screen(&self, version: DocumentVersion, story: EditedStory, page: u32) -> Result<StoryScreen, DocumentError> {
         self.host.story_screen(version, story, page)
+    }
+
+    /// The text box drawn at a point of page `page`, in a group and in a turned one too; of linked
+    /// boxes the first, which holds their text.
+    pub fn text_box_at(&self, version: DocumentVersion, page: u32, x: f64, y: f64) -> Result<Option<TextBoxPlace>, DocumentError> {
+        self.host.text_box_at(version, page, x, y)
+    }
+
+    /// The place of the text box that is the object at `path`, or of the first one in that group.
+    pub fn text_box_of(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Result<Option<TextBoxPlace>, DocumentError> {
+        self.host.text_box_of(version, path)
     }
 
     /// One change of the document's 바탕쪽 as one undo step; gives the one it made or changed.

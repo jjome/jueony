@@ -565,6 +565,9 @@ mod window_hidden_comment;
 #[path = "window_story_screens.rs"]
 mod window_story_screens;
 
+#[path = "window_text_boxes.rs"]
+mod window_text_boxes;
+
 #[path = "window_print_output.rs"]
 mod window_print_output;
 
@@ -1318,6 +1321,8 @@ unsafe extern "system" fn window_proc(
         WM_SETCURSOR if state.table_pointer(hwnd, wparam, lparam) => return LRESULT(1),
         // Ctrl down or up shows or takes away the hand over an object's link at once (12-19).
         WM_KEYDOWN | windows::Win32::UI::WindowsAndMessaging::WM_KEYUP if state.refresh_link_pointer(hwnd, message, wparam, lparam) => {}
+        // A click beside the text box being edited goes back to the document first.
+        WM_LBUTTONDOWN if state.leave_text_box_on_click(hwnd, lparam) => {}
         WM_LBUTTONDOWN if state.begin_drawn_text_box(hwnd, lparam) => {}
         WM_MOUSEMOVE if state.extend_drawn_text_box(hwnd, lparam) => {}
         WM_LBUTTONUP if state.end_drawn_text_box(hwnd, lparam) => {}

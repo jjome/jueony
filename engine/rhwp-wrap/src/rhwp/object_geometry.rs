@@ -317,6 +317,20 @@ fn bake_size(shape: &mut ShapeObject, width: u32, height: u32) {
     own_size(shape.shape_attr_mut(), width, height);
 }
 
+/// An unturned shape made `height` high, its upper edge staying where it is.
+pub(super) fn grow_height(shape: &mut ShapeObject, height: u32) {
+    let attr = shape.shape_attr();
+    let width = if attr.current_width > 0 { attr.current_width } else { shape.common().width };
+    let growth = height as i32 - shape.common().height as i32;
+    let offset = vertical_offset(shape.common(), 0, growth);
+    bake_size(shape, width, height);
+    let common = shape.common_mut();
+    common.height = height;
+    if !common.treat_as_char {
+        common.vertical_offset = offset as u32;
+    }
+}
+
 /// The box around a `width` × `height` object turned by `angle` degrees.
 fn turned_box(width: u32, height: u32, angle: i16) -> (u32, u32) {
     if angle.rem_euclid(360) == 0 {

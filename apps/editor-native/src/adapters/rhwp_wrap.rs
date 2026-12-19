@@ -725,6 +725,14 @@ fn engine_story_paragraph(paragraph: crate::StoryParagraph) -> rhwp_wrap::StoryP
     }
 }
 
+fn engine_number_text(what: crate::PageNumberText) -> rhwp_wrap::PageNumberText {
+    match what {
+        crate::PageNumberText::Current => rhwp_wrap::PageNumberText::Current,
+        crate::PageNumberText::Total => rhwp_wrap::PageNumberText::Total,
+        crate::PageNumberText::CurrentOfTotal => rhwp_wrap::PageNumberText::CurrentOfTotal,
+    }
+}
+
 fn engine_comment_paragraph(paragraph: &crate::CommentParagraph) -> rhwp_wrap::CommentParagraph {
     match paragraph {
         crate::CommentParagraph::Body(anchor) => rhwp_wrap::CommentParagraph::Body(body_paragraph(*anchor)),
@@ -3415,12 +3423,13 @@ impl DocumentEngine for RhwpWrap {
     fn insert_page_number_text(
         &self, document: &mut Document, at: TextPosition, what: crate::PageNumberText, format: u8,
     ) -> Result<TextPosition, DocumentError> {
-        let what = match what {
-            crate::PageNumberText::Current => rhwp_wrap::PageNumberText::Current,
-            crate::PageNumberText::Total => rhwp_wrap::PageNumberText::Total,
-            crate::PageNumberText::CurrentOfTotal => rhwp_wrap::PageNumberText::CurrentOfTotal,
-        };
-        document.insert_page_number_text(engine_position(at), what, format).map(app_position).map_err(edit_error)
+        document.insert_page_number_text(engine_position(at), engine_number_text(what), format).map(app_position).map_err(edit_error)
+    }
+
+    fn insert_page_number_in(
+        &self, document: &mut Document, place: &crate::CommentParagraph, byte: usize, what: crate::PageNumberText, format: u8,
+    ) -> Result<usize, DocumentError> {
+        document.insert_page_number_in(&engine_comment_paragraph(place), byte, engine_number_text(what), format).map_err(edit_error)
     }
 
     fn paragraph_skips_line_numbers(&self, document: &Document, at: Paragraph) -> Result<bool, DocumentError> {
@@ -4070,6 +4079,14 @@ impl DocumentEngine for RhwpWrap {
 
     fn story_screen(&self, document: &Document, story: crate::EditedStory, page: u32) -> Result<crate::StoryScreen, DocumentError> {
         story_screen_calls::story_screen(document, story, page)
+    }
+
+    fn text_box_at(&self, document: &Document, page: u32, x: f64, y: f64) -> Option<crate::TextBoxPlace> {
+        story_screen_calls::text_box_at(document, page, x, y)
+    }
+
+    fn text_box_of(&self, document: &Document, path: &crate::ObjectPath) -> Option<crate::TextBoxPlace> {
+        story_screen_calls::text_box_of(document, path)
     }
 
     fn change_master_pages(&self, document: &mut Document, change: crate::MasterPageChange) -> Result<Option<crate::EditedStory>, DocumentError> {

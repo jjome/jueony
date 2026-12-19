@@ -1012,6 +1012,10 @@ impl Preview {
                     self.refresh_story_page(version);
                 }
             }
+            CommentParagraph::Whole(jueony_editor_native::EditedStory::TextBox(place)) => {
+                self.refresh_story_page(version);
+                self.choose_text_box_place(place);
+            }
             CommentParagraph::Story(_) | CommentParagraph::Whole(_) => self.refresh_story_page(version),
         }
     }

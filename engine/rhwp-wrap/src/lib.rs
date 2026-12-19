@@ -27,7 +27,7 @@ pub use annotation_types::*;
 
 mod rhwp;
 mod story_screens;
-pub use story_screens::{EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen};
+pub use story_screens::{EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen, TextBoxPlace};
 pub use rhwp::object_geometry::{ConnectorEnd, DrawnKind, DrawnShape, ObjectEdit, ObjectGeometry, ObjectKind as GeometryKind};
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;

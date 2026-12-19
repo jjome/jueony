@@ -234,6 +234,14 @@ impl Preview {
 
     /// 쪽 번호 넣기 at the caret, in number shape `format`.
     pub(crate) fn insert_page_number_text(&mut self, what: PageNumberText, format: u8) -> Result<(), DocumentError> {
+        // In a table cell, a nested cell or a chosen text box the number goes to the caret there.
+        if let Some(place) = self.hidden_comment_place() {
+            let (place, byte) = place?;
+            let (version, byte) = self.editor.insert_page_number_in(self.version, &place, byte, what, format)?;
+            self.cancel_pending_input();
+            self.return_to_hidden_comment(&jueony_editor_native::HiddenCommentAddress { paragraph: place, control: 0, byte }, version);
+            return Ok(());
+        }
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);
         }

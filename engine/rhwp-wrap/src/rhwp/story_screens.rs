@@ -14,6 +14,7 @@ use ::rhwp::parser::tags::HWPTAG_LIST_HEADER;
 
 use super::hidden_comment::info_grew;
 use super::modify_data::{keep_stored, keep_stored_added, stored_before};
+use super::text_box_screen;
 use super::{body_paragraph, EngineDocument};
 use crate::{
     BodyParagraph, EditDocumentError, EditedStory, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterTemplate,
@@ -180,6 +181,7 @@ fn paragraphs_of(model: &Model, story: EditedStory) -> Option<&Vec<Paragraph>> {
                 _ => None,
             }
         }
+        EditedStory::TextBox(place) => text_box_screen::paragraphs(model, &place),
     }
 }
 
@@ -193,6 +195,7 @@ fn paragraphs_of_mut(model: &mut Model, story: EditedStory) -> Option<&mut Vec<P
                 _ => None,
             }
         }
+        EditedStory::TextBox(place) => text_box_screen::paragraphs_mut(model, &place),
     }
 }
 
@@ -481,6 +484,7 @@ impl EngineDocument {
         match story {
             EditedStory::MasterPage { section, index } => self.page_master(page).is_some_and(|found| (found.section, found.index) == (section, index)),
             EditedStory::HeaderFooter(address) => self.shown_header_footer(page, address.kind) == Some(address),
+            EditedStory::TextBox(place) => self.text_box_on_page(place, page),
         }
     }
 
@@ -491,13 +495,19 @@ impl EngineDocument {
             return page;
         }
         let count = self.core.page_count();
+        if let EditedStory::TextBox(place) = story {
+            let near = self.core.find_pages_for_paragraph(place.anchor.section, place.anchor.paragraph).unwrap_or_default();
+            if let Some(page) = near.into_iter().find(|&page| self.story_on_page(story, page)) {
+                return page;
+            }
+        }
         let first = (0..count).find(|&page| self.page_place(page).is_some_and(|(section, _)| section >= story.section())).unwrap_or(0);
         (first..count.min(first.saturating_add(MAX_SEARCHED_PAGES))).find(|&page| self.story_on_page(story, page)).unwrap_or(first)
     }
 
     /// The section `story` is edited in: its own paper, with the body standing in the story's
-    /// area on a page numbered `number`. Also that area.
-    fn story_section(&self, story: EditedStory, number: u32) -> Result<(Section, [u32; 4]), EditDocumentError> {
+    /// area on page `shown`, numbered `number`. Also that area, and a text box's frame and turn.
+    fn story_section(&self, story: EditedStory, shown: u32, number: u32) -> Result<(Section, text_box_screen::BoxArea), EditDocumentError> {
         let around = self.core.document().sections.get(story.section()).ok_or(EditDocumentError::InvalidRange)?;
         let mut definition = around.section_def.clone();
         definition.master_pages.clear();
@@ -510,18 +520,34 @@ impl EngineDocument {
         definition.page_num = u16::try_from(number).unwrap_or(1);
         definition.page_num_type = 0;
         definition.flags &= !0x0030_0000;
+        // The paper as it is seen; only a 머리말/꼬리말 that turns with its vertical section keeps
+        // lying on its side while it is laid out.
+        let turned = matches!(story, EditedStory::HeaderFooter(_)) && definition.vertical_header && definition.text_direction != 0;
+        if !turned {
+            definition.page_def = ::rhwp::renderer::vertical_writing::seen_page(&definition.page_def);
+            definition.text_direction = 0;
+            definition.vertical_header = false;
+        }
         let page = &mut definition.page_def;
+        if let EditedStory::TextBox(place) = story {
+            let (width, height) = paper(page);
+            let found = self.text_box_area(place, shown, (width, height)).ok_or(EditDocumentError::UnsupportedContent)?;
+            definition.text_direction = self.text_box_paper(place, page, found.area, (width, height));
+            return Ok((Section { section_def: definition, paragraphs: Vec::new(), raw_stream: None, raw_provenance: None }, found));
+        }
         let areas = PageAreas::from_page_def_for_page(page, number);
         let (width, height) = paper(page);
+        // The areas of a turned one lie on the paper's side.
+        let (width, height) = if turned { (height, width) } else { (width, height) };
         let whole = match story {
             EditedStory::MasterPage { index, .. } => around.section_def.master_pages.get(index).is_some_and(|master| master.text_width + 75 >= width),
-            EditedStory::HeaderFooter(_) => false,
+            EditedStory::HeaderFooter(_) | EditedStory::TextBox(_) => false,
         };
         let (area, end) = match story {
             EditedStory::MasterPage { .. } => (&areas.body_area, areas.body_area.bottom),
             // A tall 머리말 goes on over the body, a 꼬리말 to the paper's end.
             EditedStory::HeaderFooter(address) if address.kind == HeaderFooterKind::Header => (&areas.header_area, areas.body_area.bottom),
-            EditedStory::HeaderFooter(_) => (&areas.footer_area, i32::try_from(height).unwrap_or(i32::MAX)),
+            EditedStory::HeaderFooter(_) | EditedStory::TextBox(_) => (&areas.footer_area, i32::try_from(height).unwrap_or(i32::MAX)),
         };
         let unsigned = |value: i32| u32::try_from(value).unwrap_or(0);
         let area = if whole { [0, 0, width, height] } else { [unsigned(area.left), unsigned(area.top), unsigned(area.right), unsigned(area.bottom)] };
@@ -536,7 +562,14 @@ impl EngineDocument {
         page.binding = BindingMethod::SingleSided;
         // The binding's bits, beside the paper's direction.
         page.attr &= !0x6;
-        Ok((Section { section_def: definition, paragraphs: Vec::new(), raw_stream: None, raw_provenance: None }, area))
+        if turned {
+            // 머리말/꼬리말에 세로쓰기 적용 has nothing left to say on this paper.
+            definition.vertical_header = false;
+            definition.page_def.writing = definition.text_direction;
+        }
+        let area = if turned { [height.saturating_sub(area[3]), area[0], height.saturating_sub(area[1]), area[2]] } else { area };
+        let found = text_box_screen::BoxArea { area, frame: area.map(|value| value as i32), turn: 0 };
+        Ok((Section { section_def: definition, paragraphs: Vec::new(), raw_stream: None, raw_provenance: None }, found))
     }
 
     pub(crate) fn story_screen(&self, story: EditedStory, page: u32) -> Result<StoryScreen, EditDocumentError> {
@@ -544,17 +577,20 @@ impl EngineDocument {
         if !self.edited_story_exists(story) {
             return Err(InvalidRange);
         }
+        if matches!(story, EditedStory::TextBox(place) if self.text_box_locked(place)) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
         let page = self.story_page(story, page);
         let number = self.page_place(page).map_or(1, |(_, number)| number);
-        let (around, area) = self.story_section(story, number)?;
+        let (around, text_box_screen::BoxArea { area, frame, turn }) = self.story_section(story, page, number)?;
         // 쪽 번호 and 파일 이름 in a 머리말/꼬리말 open as the controls Hangul writes for them.
         let lowered = match story {
             EditedStory::HeaderFooter(_) => Some(self.core.document_with_story_fields_native(self.opened_format != Some(crate::DocumentFormat::Hwp))),
-            EditedStory::MasterPage { .. } => None,
+            EditedStory::MasterPage { .. } | EditedStory::TextBox(_) => None,
         };
         let paragraphs = paragraphs_of(lowered.as_ref().unwrap_or_else(|| self.core.document()), story).cloned().ok_or(InvalidRange)?;
         let document = self.comment_screen_in(paragraphs, &around)?;
-        Ok(StoryScreen { document, backdrop: self.story_backdrop(story, page).unwrap_or_default(), page, area })
+        Ok(StoryScreen { document, backdrop: self.story_backdrop(story, page).unwrap_or_default(), page, area, frame, turn })
     }
 
     /// Page `page` as it prints without `story`, as a PDF.
@@ -578,11 +614,13 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let section = story.section();
-        let (around, _) = self.story_section(story, 1)?;
+        // A text box's lines are as long as its drawn frame, which needs its page.
+        let page = if matches!(story, EditedStory::TextBox(_)) { self.story_page(story, 0) } else { 0 };
+        let (around, _) = self.story_section(story, page, 1)?;
         let (mut paragraphs, merged) = self.story_paragraphs_in(&around, screen)?;
         restore_places(&mut paragraphs, screen);
         let kept = match story {
-            EditedStory::HeaderFooter(_) => stored_before(&self.core, section)?,
+            EditedStory::HeaderFooter(_) | EditedStory::TextBox(_) => stored_before(&self.core, section)?,
             EditedStory::MasterPage { .. } => None,
         };
         let mut staged = self.core.document().clone();
@@ -593,10 +631,17 @@ impl EngineDocument {
         *paragraphs_of_mut(&mut staged, story).ok_or(InvalidRange)? = paragraphs;
         match story {
             EditedStory::MasterPage { .. } => finish_masters(&mut staged.sections[section]),
-            EditedStory::HeaderFooter(_) => staged.sections[section].raw_stream = None,
+            EditedStory::HeaderFooter(_) | EditedStory::TextBox(_) => text_box_screen::forget_records(&mut staged.sections[section]),
         }
+        let grown = match story {
+            EditedStory::TextBox(place) => text_box_screen::grow_to_text(&mut staged, place),
+            _ => None,
+        };
         self.atomic_edit(|core| {
             core.set_document(staged);
+            if let Some((section, paragraph, inline)) = grown {
+                core.relayout_objects_native(&[(section, paragraph)], inline);
+            }
             if let Some(before) = &kept {
                 keep_stored(core, section, before, None);
             }
@@ -608,6 +653,8 @@ impl EngineDocument {
         let address = match story {
             EditedStory::MasterPage { section, index } => return self.change_master_pages(MasterPageChange::Delete { section, index }).map(drop),
             EditedStory::HeaderFooter(address) => address,
+            // 글상자 속성 없애기 is the way to take a box's text away.
+            EditedStory::TextBox(_) => return Err(EditDocumentError::UnsupportedContent),
         };
         if !self.edited_story_exists(story) {
             return Err(EditDocumentError::InvalidRange);

@@ -138,6 +138,11 @@ impl WindowState {
         self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.as_ref().is_some_and(|screen| is_comment(&screen.target)))
     }
 
+    /// What the screen shown edits.
+    pub(super) fn shown_screen_target(&self) -> Option<HiddenCommentAddress> {
+        self.hidden_comment_screen.try_borrow().ok()?.as_ref().map(|screen| screen.target.clone())
+    }
+
     /// What the outermost open screen edits: the one right over the document.
     pub(super) fn outermost_screen_target(&self) -> Option<HiddenCommentAddress> {
         let screen = self.hidden_comment_screen.try_borrow().ok()?;
@@ -347,7 +352,7 @@ impl WindowState {
                 self.set_notice(hwnd, if is_comment(&target) {
                     "숨은 설명 편집 화면의 내용을 숨은 설명에 넣지 못했습니다. 숨은 설명은 그대로입니다."
                 } else {
-                    "편집 화면의 내용을 문서에 넣지 못했습니다. 바탕쪽·머리말·꼬리말은 그대로입니다."
+                    "편집 화면의 내용을 문서에 넣지 못했습니다. 바탕쪽·머리말·꼬리말·글상자는 그대로입니다."
                 });
             }
         }

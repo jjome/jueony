@@ -422,6 +422,12 @@ impl WindowState {
             }
             return true;
         }
+        // Esc with nothing chosen goes out of the text box being edited, the box chosen.
+        if key == VK_ESCAPE.0 && !control && !shift && state.0 & PREVIOUS_KEY_STATE == 0 && !self.cell_has_focus()
+            && !self.cell_view_active() && self.leave_text_box_by_key(hwnd)
+        {
+            return true;
+        }
         // Shift+F5 also takes the current cell as a block (Hangul: 셀 블록 확장으로 시작).
         if key == VK_F5.0 && !control && (!shift || (self.cell_has_focus() && !self.cell_view_active())) {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {

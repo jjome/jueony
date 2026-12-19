@@ -1173,6 +1173,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// [`Self::insert_page_number_text`] in a table cell's, nested cell's or text box's paragraph;
+    /// gives the byte after what went in.
+    fn insert_page_number_in(
+        &self, _document: &mut Self::Document, _place: &crate::CommentParagraph, _byte: usize, _what: crate::PageNumberText, _format: u8,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Whether a body paragraph is left out of 줄 번호 (현재 문단 건너뜀).
     fn paragraph_skips_line_numbers(&self, _document: &Self::Document, _at: Paragraph) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
@@ -1937,6 +1945,16 @@ pub(crate) trait DocumentEngine {
     /// The editing screen of a whole 바탕쪽 or 머리말/꼬리말.
     fn story_screen(&self, _document: &Self::Document, _story: crate::EditedStory, _page: u32) -> Result<crate::StoryScreen, DocumentError> {
         Err(DocumentError::Unsupported)
+    }
+
+    /// The text box drawn at a point of a page, in a group and in a turned one too.
+    fn text_box_at(&self, _document: &Self::Document, _page: u32, _x: f64, _y: f64) -> Option<crate::TextBoxPlace> {
+        None
+    }
+
+    /// The place of the text box that is an object, or of the first one in a group.
+    fn text_box_of(&self, _document: &Self::Document, _path: &crate::ObjectPath) -> Option<crate::TextBoxPlace> {
+        None
     }
 
     /// One change of the document's 바탕쪽; gives the one it made or changed.

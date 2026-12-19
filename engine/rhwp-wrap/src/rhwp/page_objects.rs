@@ -18,7 +18,7 @@ use crate::{BodyObjectAddress, BodyParagraph, ObjectPath, ObjectStep, PageDrawin
 const MAX_DRAWINGS: usize = 1024;
 
 /// The paragraphs a control holds: a cell's, or a text box's or note's with `cell` 0.
-fn held_paragraphs(control: &Control, cell: usize) -> Option<&Vec<Paragraph>> {
+pub(super) fn held_paragraphs(control: &Control, cell: usize) -> Option<&Vec<Paragraph>> {
     match control {
         Control::Table(table) => Some(&table.cells.get(cell)?.paragraphs),
         Control::Shape(shape) => Some(&shape.drawing()?.text_box.as_ref()?.paragraphs),
@@ -151,6 +151,46 @@ struct Walk<'a> {
     pictures: Vec<BodyObjectAddress>,
     drawings: Vec<PageDrawing>,
     objects: Vec<PageObject>,
+    /// The text boxes met, when they are what is asked for: nothing is painted then.
+    boxes: Option<Vec<DrawnTextBox>>,
+}
+
+/// A text box on a page: the way to it, the children down to it when it is in a group, its own
+/// frame before it is turned, the turn in degrees and the box its lines take.
+pub(super) struct DrawnTextBox {
+    pub(super) path: ObjectPath,
+    pub(super) children: Vec<usize>,
+    pub(super) frame: Rect,
+    pub(super) turn: f64,
+    pub(super) lines: Option<Rect>,
+}
+
+fn union(a: Option<Rect>, b: Rect) -> Rect {
+    let Some(a) = a else { return b };
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect { x, y, width: (a.x + a.width).max(b.x + b.width) - x, height: (a.y + a.height).max(b.y + b.height) - y }
+}
+
+/// The text boxes the node of the object at `path` draws: its own, or those of a group's children.
+fn collect_boxes(node: &RenderNode, path: &ObjectPath, children: &[usize], found: &mut Vec<DrawnTextBox>) {
+    if matches!(node.node_type, RenderNodeType::Group(_)) {
+        for child in &node.children {
+            if let Some(index) = child.group_child {
+                let mut children = children.to_vec();
+                children.push(index);
+                collect_boxes(child, path, &children, found);
+            }
+        }
+        return;
+    }
+    let Some(text) = node.children.iter().find(|child| matches!(child.node_type, RenderNodeType::TextBox)) else { return };
+    let lines = text.children.iter()
+        .filter(|line| matches!(line.node_type, RenderNodeType::TextLine(_) | RenderNodeType::TextRun(_)))
+        .fold(None, |all, line| Some(union(all, page_rect(line.bbox))));
+    found.push(DrawnTextBox {
+        path: path.clone(), children: children.to_vec(), frame: page_rect(node.bbox),
+        turn: f64::from(transform_of(node).rotation), lines,
+    });
 }
 
 fn steps_of(context: &CellContext) -> Vec<ObjectStep> {
@@ -227,7 +267,10 @@ impl Walk<'_> {
             }
             _ if is_drawing(node) => {
                 let found = (!place.fixed).then(|| self.address(node, place)).flatten();
-                if !place.painted {
+                if let (Some(boxes), Some((path, _))) = (self.boxes.as_mut(), found.as_ref()) {
+                    collect_boxes(node, path, &[], boxes);
+                    inside.painted = true;
+                } else if !place.painted {
                     self.paint(node, place, found.as_ref().map(|(path, kind)| (path, *kind)));
                     inside.painted = true;
                 }
@@ -432,11 +475,20 @@ pub(super) fn collect(core: &DocumentCore, root: &RenderNode, page: &mut crate::
         core, size: (page.size.width, page.size.height),
         pictures: page.pictures.iter()
             .map(|picture| BodyObjectAddress { anchor: picture.address.anchor, control: picture.address.control }).collect(),
-        drawings: Vec::new(), objects: Vec::new(),
+        drawings: Vec::new(), objects: Vec::new(), boxes: None,
     };
     walk.node(root, &Place::default());
     page.drawings.items = walk.drawings;
     page.drawings.objects = walk.objects;
+}
+
+/// Every text box drawn under `root`, one drawn over another after it.
+pub(super) fn text_boxes(core: &DocumentCore, root: &RenderNode) -> Vec<DrawnTextBox> {
+    let mut walk = Walk {
+        core, size: (0.0, 0.0), pictures: Vec::new(), drawings: Vec::new(), objects: Vec::new(), boxes: Some(Vec::new()),
+    };
+    walk.node(root, &Place::default());
+    walk.boxes.unwrap_or_default()
 }
 
 impl EngineDocument {

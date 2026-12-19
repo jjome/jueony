@@ -434,6 +434,7 @@ fn configured_input_dialog(title: &str, filters: &[COMDLG_FILTERSPEC]) -> Result
     Ok(dialog)
 }
 
+pub(crate) mod exchange_files;
 mod workspace_save;
 pub(crate) use workspace_save::save_first_workspace_document;
 

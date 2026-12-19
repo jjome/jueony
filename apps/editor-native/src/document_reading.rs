@@ -1,5 +1,5 @@
 //! What XML 문서, 점자로 바꾸기 and DAISY로 저장하기 read from a document and change in it.
-use crate::model::{CellTextPosition, Paragraph, TableAddress, TextPosition};
+use crate::model::{CellTextPosition, Paragraph, TextPosition};
 
 /// The raw `Schema`, `Instance` and `_SchemaName` streams of an XML form document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -130,12 +130,4 @@ pub struct ReadingStyle {
     /// 왼쪽 여백 in HWPUNIT.
     pub margin_left: i32,
     pub center: bool,
-}
-
-/// The table and row of a field in a body table's cell.
-pub fn field_row(place: XmlFieldPlace) -> Option<(TableAddress, u16)> {
-    match place {
-        XmlFieldPlace::Cell(at) => Some((at.paragraph.table, at.paragraph.row)),
-        _ => None,
-    }
 }

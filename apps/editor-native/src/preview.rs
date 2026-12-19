@@ -18,6 +18,8 @@ mod story_conversion;
 pub(crate) use story_conversion::StoryBlockOwner;
 #[path = "preview/cell_paragraphs.rs"]
 mod cell_paragraphs;
+#[path = "preview/xml_reading.rs"]
+mod xml_reading;
 #[path = "preview/go_to.rs"]
 mod go_to;
 #[path = "preview/presentation_settings.rs"]

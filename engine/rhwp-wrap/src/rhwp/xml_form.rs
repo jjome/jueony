@@ -677,7 +677,6 @@ impl EngineDocument {
                     for paragraph in &source {
                         let mut paragraph = paragraph.clone();
                         renumber(&mut paragraph, map, next);
-                        paragraph.line_segs.clear();
                         added.push(paragraph);
                     }
                 }
@@ -687,6 +686,7 @@ impl EngineDocument {
         };
         staged.sections[section].raw_stream = None;
         self.core.set_document(staged);
+        self.core.relayout_section_body_native(section);
         for key in copies.iter().flatten() {
             self.set_xml_value(*key, "")?;
         }
@@ -724,6 +724,7 @@ impl EngineDocument {
         };
         staged.sections[section].raw_stream = None;
         self.core.set_document(staged);
+        self.core.relayout_section_body_native(section);
         Ok(())
     }
 

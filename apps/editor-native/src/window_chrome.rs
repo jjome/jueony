@@ -320,6 +320,10 @@ impl WindowState {
             MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana => preview.has_character_conversion_block(),
             MenuCommand::ConvertToHangul | MenuCommand::ConvertChinese => preview.has_character_conversion_block()
                 || preview.story_conversion_block().is_some(),
+            MenuCommand::XmlDocumentSave | MenuCommand::XmlValidate | MenuCommand::XmlFieldCreate | MenuCommand::XmlFieldRepeat
+            | MenuCommand::XmlFieldType | MenuCommand::XmlFieldDelete | MenuCommand::XmlGroupSet | MenuCommand::XmlGroupRelease
+            | MenuCommand::XmlGroupShow | MenuCommand::XmlGroupRepeat | MenuCommand::XmlGroupDelete => preview.has_xml_form(),
+            MenuCommand::BrailleSelection => preview.selected_plain_text().is_some(),
             MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
             MenuCommand::GroupObjects => preview.boxed_object_count() >= 2,
@@ -801,12 +805,13 @@ impl WindowState {
             Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ImportPdfCopy),
             // 호환 문서 sits where Hangul's 파일 command list has it, before XML 문서.
             Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), Item("호환 문서(&U)...", M::CompatibleDocument),
-            GreySub("XML 문서(&M)"), Separator,
+            Sub("XML 문서(&M)", &[M::XmlFormCreate, M::XmlFormMadang, M::XmlDocumentOpen, M::XmlDocumentSave, M::XmlValidate, M::XmlFieldCreate, M::XmlFieldRepeat,
+                M::XmlFieldType, M::XmlFieldDelete, M::XmlGroupSet, M::XmlGroupRelease, M::XmlGroupShow, M::XmlGroupRepeat, M::XmlGroupDelete]), Separator,
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
             Item("PDF로 저장하기(&F)...", M::ExportPdf), List("모바일 최적화 문서로 저장하기(&B)...", LIST_MOBILE_SAVE), Separator,
-            Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&N)...", M::DocumentLink), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
+            Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&N)...", M::DocumentLink), Sub("DAISY 문서(&W)", &[M::DaisySave, M::DaisyStyles]), List("CCL 넣기(&L)...", LIST_CCL),
             List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
-            GreySub("점자로 바꾸기(&L)"),
+            Sub("점자로 바꾸기(&L)", &[M::BrailleDocument, M::BrailleSelection, M::BrailleSettings]),
             Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
             Separator,
             Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("인쇄(&P)...", M::Print),

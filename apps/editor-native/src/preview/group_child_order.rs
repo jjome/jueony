@@ -109,6 +109,10 @@ impl Preview {
         if !picks.is_empty() {
             return picks;
         }
+        let spanned = self.span_object_bounds();
+        if !spanned.is_empty() {
+            return spanned;
+        }
         // A selected rotated text box has no unrotated outline in the renderer's text box path.
         self.selected_rotated_text_box_bounds().or_else(|| self.selected_cell_text_box_bounds())
             .or_else(|| self.restored_group_child_bounds()).or_else(|| self.selected_deep_group_bounds())

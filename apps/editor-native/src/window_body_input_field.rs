@@ -1828,6 +1828,11 @@ impl WindowState {
         if !matches!(WindowsClipboard::paste_format(), None | Some(PasteFormat::Png)) || !crate::ole_insert::clipboard_has_object() {
             return false;
         }
+        // A piece of a document or formatted text says more than the object's picture.
+        use crate::clipboard::Offer;
+        if crate::clipboard::offers(hwnd).iter().any(|offer| matches!(offer, Offer::Piece | Offer::Document | Offer::Rtf)) {
+            return false;
+        }
         if crate::phrases::preference(crate::phrases::OBJECT_PASTE_AS_PICTURE) {
             // Without a picture of it the clipboard's own picture, if any, goes in as usual.
             let Some(png) = crate::ole_insert::clipboard_picture() else { return false };
@@ -1837,18 +1842,23 @@ impl WindowState {
             });
             return true;
         }
+        self.embed_copied_object(hwnd);
+        true
+    }
+
+    /// The object on the clipboard, embedded at the caret.
+    pub(super) fn embed_copied_object(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return true;
+            return;
         }
         if !self.preview.borrow().can_insert_document() {
             self.set_notice(hwnd, "OLE 개체는 본문의 캐럿 자리에 붙입니다. 블록을 풀고 본문에 캐럿을 두세요.");
-            return true;
+            return;
         }
         match crate::ole_insert::paste_object() {
             Ok(embedding) => self.place_ole_object(hwnd, embedding),
             Err(_) => self.set_notice(hwnd, "복사한 개체를 붙이지 못했습니다. 그 개체를 만든 프로그램이 설치되어 있는지 확인하세요."),
         }
-        true
     }
 
     /// The object at the caret, placed 어울림 as in Hangul; a new one opens in its program.

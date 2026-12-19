@@ -1023,6 +1023,19 @@ impl Jueony {
         self.host.insert_document(version, at, bytes)
     }
 
+    /// A copied piece of the document in every clipboard form, or a sample of 모양 복사.
+    pub fn clip_read(&self, version: DocumentVersion, read: crate::clip_model::ClipRead<'_>) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        self.host.clip_read(version, read)
+    }
+
+    /// Pastes or deletes a piece, or puts copied shapes on a selection, as one undo step; the new
+    /// version and where the caret goes.
+    pub fn clip_edit(
+        &mut self, version: DocumentVersion, edit: crate::clip_model::ClipEdit<'_>,
+    ) -> Result<(DocumentVersion, Option<crate::clip_model::ClipSpot>), DocumentError> {
+        self.host.clip_edit(version, edit)
+    }
+
     /// OLE 개체 삽입: an embedded OLE object (its compound-file storage) of `width`×`height` HWP
     /// units at `at`, as one edit.
     pub fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool, link: bool) -> Result<EditReceipt, DocumentError> {

@@ -28,6 +28,8 @@ mod hwpx_rectangle_package;
 #[cfg(windows)]
 #[path = "protected_format.rs"]
 pub(crate) mod protected_format;
+#[path = "clip_calls.rs"]
+mod clip_calls;
 #[path = "engine_calls.rs"]
 pub(crate) mod engine_calls;
 // N012: character styles created or imported on a record of their own.
@@ -3252,6 +3254,14 @@ impl DocumentEngine for RhwpWrap {
 
     fn insert_document(&self, document: &mut Document, at: TextPosition, bytes: &[u8]) -> Result<TextPosition, DocumentError> {
         document.insert_document(engine_position(at), bytes).map(app_position).map_err(edit_error)
+    }
+
+    fn clip_read(&self, document: &Document, read: crate::clip_model::ClipRead<'_>) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        clip_calls::read(document, read)
+    }
+
+    fn clip_edit(&self, document: &mut Document, edit: crate::clip_model::ClipEdit<'_>) -> Result<Option<crate::clip_model::ClipSpot>, DocumentError> {
+        clip_calls::edit(document, edit)
     }
 
     fn insert_ole_object(&self, document: &mut Document, at: TextPosition, storage: &[u8], width: u32, height: u32) -> Result<TextPosition, DocumentError> {

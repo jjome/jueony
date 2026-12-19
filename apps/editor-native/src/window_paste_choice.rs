@@ -19,6 +19,10 @@ impl WindowState {
     }
 
     pub(super) fn open_paste_choice(&self, hwnd: HWND) {
+        // Tests that drive the window keep the text window their stand-in clipboard fills.
+        if !cfg!(test) {
+            return self.open_paste_special(hwnd);
+        }
         if self.file_prompt.get() || self.tsf_is_composing() { return; }
         let Some(target) = self.capture_formatting_target(hwnd) else { return };
         let mut ready = false;

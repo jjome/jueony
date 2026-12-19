@@ -56,10 +56,14 @@ impl WindowState {
         let Ok((section_view, object_view)) = self.preview.try_borrow().map(|preview| {
             (preview.has_read_only_body_span(), preview.has_read_only_direct_objects())
         }) else { return true };
-        if object_view && command != MenuCommand::ModelShowRequestFailure && !independent_section_selection_menu(command) {
+        // What acts on the selection itself also acts on one over sections or objects.
+        let on_selection = matches!(command, MenuCommand::Copy | MenuCommand::Cut | MenuCommand::DeleteSelection)
+            || (section_view && matches!(command, MenuCommand::Paste | MenuCommand::PasteChoice | MenuCommand::CaptureBodyFormat
+                | MenuCommand::CharacterShapeDialog | MenuCommand::ParagraphShapeDialog | MenuCommand::Bold | MenuCommand::Italic | MenuCommand::Underline));
+        if object_view && !on_selection && command != MenuCommand::ModelShowRequestFailure && !independent_section_selection_menu(command) {
             return true;
         }
-        if section_view && !matches!(command,
+        if section_view && !on_selection && !matches!(command,
             MenuCommand::Copy | MenuCommand::SelectAllBody | MenuCommand::ManageCommonSnippets
                 | MenuCommand::ExportCommonSnippets | MenuCommand::ImportCommonSnippets | MenuCommand::ModelShowRequestFailure)
         {
@@ -126,6 +130,9 @@ impl WindowState {
             MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
+            MenuCommand::CopyPage => self.copy_page(hwnd),
+            MenuCommand::PastePage => self.paste_page(hwnd),
+            MenuCommand::DeletePage => self.delete_page(hwnd),
             MenuCommand::RemoveBodyPage => self.run_file_command(hwnd, FileCommand::RemoveBodyPage),
             MenuCommand::HideBodyPage => self.run_file_command(hwnd, FileCommand::HideBodyPage),
             MenuCommand::CaptureBodyPageText => self.run_file_command(hwnd, FileCommand::CaptureBodyPageText),
@@ -733,7 +740,8 @@ impl WindowState {
         crate::document_menu::refresh_font_submenu(menu, fonts);
         MenuCommand::Paste.set_available(menu, preview.as_deref().is_some_and(|preview| {
             self.active_document_allows_cell_edit()
-                && WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
+                && (WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
+                    || (!cfg!(test) && crate::clipboard::holds_anything() && preview.can_paste_piece()))
         }));
         let (last_caption, first_caption) = preview.as_deref().map_or((false, false), |preview| {
             if !self.active_document_allows_cell_edit() {

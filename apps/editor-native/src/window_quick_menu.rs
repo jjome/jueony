@@ -539,7 +539,7 @@ impl WindowState {
         let history = |back| !facts.read_only_view && super::window_hangul_shortcuts::caret_history_has(document, back);
         for (command, available) in &mut states {
             *available = match *command {
-                MenuCommand::PasteChoice => holds(*command) && preview.can_paste_choice(),
+                MenuCommand::PasteChoice => (holds(*command) && preview.can_paste_choice()) || (!cfg!(test) && facts.editable && preview.can_paste_piece()),
                 MenuCommand::FindNext => searched && !facts.read_only_view,
                 MenuCommand::ToggleCellBlock => holds(*command) && (preview.cell_has_focus() || preview.cell_view_active()),
                 MenuCommand::ExpandBlockSelection => holds(*command) && !preview.cell_view_active() && preview.text_snapshot().is_ok(),
@@ -580,8 +580,10 @@ impl WindowState {
         // 열려 있는 동안의 판정이므로 메뉴 자체는 대화상자로 치지 않는다.
         let facts = CommandFacts { modal: false, ..facts };
         MenuCommand::Paste.set_available(popup.0, facts.editable
-            && WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format)));
-        MenuCommand::PasteChoice.set_available(popup.0, facts.editable && preview.can_paste_choice());
+            && (WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
+                || (!cfg!(test) && crate::clipboard::holds_anything() && preview.can_paste_piece())));
+        MenuCommand::PasteChoice.set_available(popup.0, facts.editable
+            && (preview.can_paste_choice() || (!cfg!(test) && preview.can_paste_piece())));
         let insertion = facts.editable && preview.body_insertion().is_ok();
         MenuCommand::AddFootnote.set_available(popup.0, insertion);
         MenuCommand::AddEndnote.set_available(popup.0, insertion);

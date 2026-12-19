@@ -84,7 +84,7 @@ impl EngineDocument {
                 return Err(EditDocumentError::InvalidRange);
             }
             let paragraphs = (from..to).map(|index| {
-                self.checked_body_slice(BodyParagraph { section: section_index, paragraph: index }, start, end)
+                self.shown_body_slice(BodyParagraph { section: section_index, paragraph: index }, start, end)
             }).collect::<Result<Vec<_>, _>>()?;
             sections.push(paragraphs);
         }
@@ -130,11 +130,14 @@ impl EngineDocument {
         &self, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
         let first = start.paragraph;
-        let mut paragraphs = Vec::new();
-        for slice in self.body_span_slices(start, end)? {
-            let slice = slice?;
-            paragraphs.push((slice.source, slice.scalar_range()));
+        if first.section != end.paragraph.section || first.paragraph >= end.paragraph.paragraph {
+            return Err(EditDocumentError::InvalidRange);
         }
+        // A block runs over tables, pictures and notes too; only the text it finds is marked here.
+        let paragraphs = (first.paragraph..=end.paragraph.paragraph).map(|paragraph| {
+            let slice = self.shown_body_slice(BodyParagraph { paragraph, ..first }, start, end)?;
+            Ok((slice.source, slice.scalar_range()))
+        }).collect::<Result<Vec<_>, EditDocumentError>>()?;
         let tree = self.core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
         Ok(page_fragments(&tree.root, page, |run, body| {
             if !body || run.cell_context.is_some() || run.section_index != Some(first.section) {
@@ -170,6 +173,18 @@ impl EngineDocument {
         Ok((first.paragraph..=last.paragraph).map(move |index| {
             self.checked_body_slice(BodyParagraph { paragraph: index, ..first }, start, end)
         }))
+    }
+
+    /// The selected text of any paragraph, whatever objects and fields it holds.
+    fn shown_body_slice(
+        &self, address: BodyParagraph, start: TextPosition, end: TextPosition,
+    ) -> Result<BodySlice<'_>, EditDocumentError> {
+        let source = body_paragraph(&self.core, address).ok_or(EditDocumentError::ParagraphNotFound)?.text.as_str();
+        let from = if address == start.paragraph { start.byte } else { 0 };
+        let to = if address == end.paragraph { end.byte } else { source.len() };
+        let prefix = source.get(..from).ok_or(EditDocumentError::InvalidRange)?;
+        let selected = source.get(from..to).ok_or(EditDocumentError::InvalidRange)?;
+        Ok(BodySlice { source, prefix, selected })
     }
 
     fn checked_body_slice(

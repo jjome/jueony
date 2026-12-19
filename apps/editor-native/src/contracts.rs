@@ -1029,6 +1029,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// A copied piece, or a sample of 모양 복사; the document stays as it is.
+    fn clip_read(&self, _document: &Self::Document, _read: crate::clip_model::ClipRead<'_>) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// One clipboard edit; returns where the caret goes.
+    fn clip_edit(&self, _document: &mut Self::Document, _edit: crate::clip_model::ClipEdit<'_>) -> Result<Option<crate::clip_model::ClipSpot>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// OLE 개체 삽입: an embedded OLE object (its compound-file storage) of `width`×`height` HWP units at `at`.
     fn insert_ole_object(&self, _document: &mut Self::Document, _at: TextPosition, _storage: &[u8], _width: u32, _height: u32) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)

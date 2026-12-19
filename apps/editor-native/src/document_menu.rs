@@ -99,6 +99,10 @@ pub(crate) enum MenuCommand {
     RemoveBodyPage = 1620,
     CaptureBodyPageText = 1621,
     PasteBodyPageText = 1622,
+    /// Hangul's 쪽 복사하기, 쪽 붙이기 and 쪽 지우기: whole pages with their tables, pictures and notes.
+    CopyPage = 10200,
+    PastePage = 10201,
+    DeletePage = 10202,
     HideBodyPage = 1623,
     PasteBodyPageWeight = 1624,
     CaptureInlinePng = 1625,
@@ -887,6 +891,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertMultiColumnBreak, w!("단 설정 나누기\tCtrl+Alt+Enter")),
         (MenuCommand::MultiColumnBreakDialog, w!("다단 설정 나누기…")),
         (MenuCommand::RemoveEmptySection, w!("현재 빈 구역 삭제...")),
+        (MenuCommand::CopyPage, w!("쪽 복사하기")),
+        (MenuCommand::PastePage, w!("쪽 붙이기")),
+        (MenuCommand::DeletePage, w!("쪽 지우기")),
         (MenuCommand::RemoveBodyPage, w!("현재 본문 쪽 삭제...")),
         (MenuCommand::HideBodyPage, w!("현재 쪽 감추기 설정…")),
         (MenuCommand::CaptureBodyPageText, w!("현재 쪽 본문 텍스트 복사 (앱 전용)")),
@@ -1417,7 +1424,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::Undo.set_available(menu, undo && allows_edit);
     MenuCommand::Redo.set_available(menu, redo && allows_edit);
 
-    MenuCommand::Cut.set_available(menu, preview.is_none_or(Preview::can_cut_selected_body_span));
+    MenuCommand::Cut.set_available(menu, preview.is_none_or(|preview| preview.can_cut_selected_body_span() || preview.clip_source().is_some()));
     MenuCommand::SelectAllBody.set_available(menu, preview.is_some_and(Preview::can_select_all_body));
     MenuCommand::ProtectObject.set_available(menu, preview.is_some_and(|preview| preview.focused_object().is_some()));
     MenuCommand::RomanizeSelection.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some_and(|text| crate::romanize::has_hangul(&text))));

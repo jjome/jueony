@@ -72,6 +72,7 @@ mod model;
 #[path = "domain/text_change.rs"]
 mod text_change;
 pub use text_change::{StoryPosition, TextChange};
+pub mod clip_model;
 #[cfg(windows)]
 pub mod model_runtime;
 #[cfg(windows)]

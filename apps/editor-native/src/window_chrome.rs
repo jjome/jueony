@@ -1153,8 +1153,8 @@ impl WindowState {
             Sub("단(&U)", &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionColumnsDialog]),
             Item("단 설정 나누기(&N)", M::InsertMultiColumnBreak), Item("구역 설정(&E)...", M::SectionSettings),
             Item("구역 나누기(&S)", M::InsertSectionBreak), Separator,
-            Item("쪽 복사하기(&K)", M::CaptureBodyPageText), Item("쪽 붙이기(&O)", M::PasteBodyPageText),
-            Item("쪽 지우기(&R)", M::RemoveBodyPage), Separator,
+            Item("쪽 복사하기(&K)", M::CopyPage), Item("쪽 붙이기(&O)", M::PastePage),
+            Item("쪽 지우기(&R)", M::DeletePage), Separator,
             Item("원고지(&A)...", M::ManuscriptDocument), Sub("라벨(&L)", &[M::LabelDocument, M::LabelAddPage]),
         ];
         const SECURITY: &[FileEntry] = &[

@@ -2585,6 +2585,27 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.delete_body_bookmark(document, version, address)
     }
 
+    pub(crate) fn annotations(&self, version: DocumentVersion) -> Result<crate::annotations::Annotations, DocumentError> {
+        Ok(self.editing.annotations(self.current_document(version)?))
+    }
+
+    pub(crate) fn page_annotations(&self, version: DocumentVersion, page: u32) -> Result<crate::annotations::PageAnnotations, DocumentError> {
+        Ok(self.editing.page_annotations(self.current_document(version)?, page))
+    }
+
+    pub(crate) fn form_font(
+        &self, version: DocumentVersion, place: &crate::annotations::ControlPlace,
+    ) -> Result<Option<crate::annotations::FormFont>, DocumentError> {
+        Ok(self.editing.form_font(self.current_document(version)?, place))
+    }
+
+    pub(crate) fn edit_annotation(
+        &mut self, version: DocumentVersion, edit: &crate::annotations::AnnotationEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_annotation(document, version, edit)
+    }
+
     pub(crate) fn body_memos(&self, version: DocumentVersion) -> Result<Vec<BodyMemo>, DocumentError> {
         self.editing.body_memos(self.current_document(version)?)
     }

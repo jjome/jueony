@@ -1,0 +1,1153 @@
+--- a/src/document_core/commands/object_ops/char_overlap_story.rs
++++ b/src/document_core/commands/object_ops/char_overlap_story.rs
+@@ -30,6 +30,21 @@
+     HwpError::RenderError(format!("글자 겹치기를 넣을 {what}이 없음"))
+ }
+ 
++impl DocumentCore {
++    /// [Jueony] Takes the control `index` out of a paragraph (an empty `path` for a body one) with
++    /// the place it took in the text; the caller lays the paragraph out again.
++    pub fn take_control_native(
++        &mut self, section: usize, para: usize, path: &[(usize, usize, usize)], index: usize,
++    ) -> Option<Control> {
++        let paragraph = if path.is_empty() {
++            self.document.sections.get_mut(section)?.paragraphs.get_mut(para)?
++        } else {
++            self.get_cell_paragraph_mut_by_path(section, para, path).ok()?
++        };
++        remove_control_slot(paragraph, index)
++    }
++}
++
+ /// 문단의 컨트롤 `index` 를 빼고 그 여덟 칸을 닫는다 (`delete_control_native` 와 같은 규칙에
+ /// 글자 모양·줄 시작·영역 태그·형광펜 자리와 필드 범위의 컨트롤 번호까지 함께 당긴다).
+ fn remove_control_slot(para: &mut Paragraph, index: usize) -> Option<Control> {
+--- a/src/document_core/queries/field_query.rs
++++ b/src/document_core/queries/field_query.rs
+@@ -4,6 +4,8 @@
+ 
+ #[path = "table_formula_field.rs"]
+ mod table_formula_field;
++#[path = "memo_ops.rs"]
++pub mod memo_ops;
+ 
+ use crate::document_core::DocumentCore;
+ use crate::error::HwpError;
+--- a/src/document_core/queries/form_query.rs
++++ b/src/document_core/queries/form_query.rs
+@@ -210,7 +210,7 @@
+                 let props_json = format!("{{{}}}", props.join(","));
+ 
+                 // ComboBox: 스크립트에서 InsertString 항목 추출
+-                let items_json = if f.form_type == FormType::ComboBox {
++                let items_json = if matches!(f.form_type, FormType::ComboBox | FormType::ListBox) {
+                     let items =
+                         extract_combobox_items_from_script(&self.document.extra_streams, &f.name);
+                     if items.is_empty() {
+@@ -303,6 +303,8 @@
+         FormType::ComboBox => "ComboBox",
+         FormType::RadioButton => "RadioButton",
+         FormType::Edit => "Edit",
++        FormType::ListBox => "ListBox",
++        FormType::ScrollBar => "ScrollBar",
+     }
+ }
+ 
+@@ -340,7 +342,7 @@
+ /// 스크립트에서 ComboBox InsertString 패턴을 추출하여 항목 목록을 반환한다.
+ ///
+ /// 패턴: `컨트롤이름.InsertString("항목텍스트", 인덱스);`
+-fn extract_combobox_items_from_script(
++pub(crate) fn extract_combobox_items_from_script(
+     extra_streams: &[(String, Vec<u8>)],
+     control_name: &str,
+ ) -> Vec<String> {
+--- a/src/document_core/queries/memo_ops.rs
++++ b/src/document_core/queries/memo_ops.rs
+@@ -0,0 +1,453 @@
++//! [Jueony] Memos the way Hangul 2024 keeps them: a field over the text it belongs to (a single
++//! point when there was none), in the body, a table cell or a text box, with its paragraphs in
++//! the memo list. Also where each memo's text lies on a page, and laying a paragraph out again
++//! after one of its controls changed.
++
++use super::*;
++use crate::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
++
++/// `%%me`, which Hangul writes as a memo's `fieldid`.
++const MEMO_FIELD_ID: u32 = 0x2525_6d65;
++/// FILETIME units from 1601 to 1970.
++const EPOCH: u64 = 116_444_736_000_000_000;
++
++#[derive(Debug, Clone)]
++pub struct MemoRecord {
++    pub location: FieldLocation,
++    pub control: usize,
++    pub field_id: u32,
++    pub number: u32,
++    pub author: String,
++    /// When it was made, as a Windows FILETIME.
++    pub created: Option<u64>,
++    pub text: String,
++    /// The scalars of its paragraph the memo is over; the same twice for a memo at a point.
++    pub start: usize,
++    pub end: usize,
++}
++
++pub fn is_memo(field: &Field) -> bool {
++    field.field_type == FieldType::Memo || (field.field_type == FieldType::Unknown && field.command.starts_with("MEMO/"))
++}
++
++fn command_time(command: &str) -> Option<u64> {
++    let mut parts = command.split('/').skip(3);
++    let low: u32 = parts.next()?.parse().ok()?;
++    let high: u32 = parts.next()?.parse().ok()?;
++    let time = u64::from(high) << 32 | u64::from(low);
++    // From 1990 to 2200; older Jueony memos wrote the field's number here.
++    (122_755_680_000_000_000..189_000_000_000_000_000).contains(&time).then_some(time)
++}
++
++/// `CreateDateTime` of a memo's command, as HWPX writes it.
++pub fn memo_created_text(command: &str) -> Option<String> {
++    let seconds = (command_time(command)? - EPOCH) / 10_000_000;
++    let (days, left) = ((seconds / 86_400) as i64, seconds % 86_400);
++    // Days to a civil date.
++    let z = days + 719_468;
++    let era = z.div_euclid(146_097);
++    let doe = z.rem_euclid(146_097);
++    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
++    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
++    let mp = (5 * doy + 2) / 153;
++    let day = doy - (153 * mp + 2) / 5 + 1;
++    let month = if mp < 10 { mp + 3 } else { mp - 9 };
++    let year = yoe + era * 400 + i64::from(month <= 2);
++    Some(format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", left / 3600, left / 60 % 60, left % 60))
++}
++
++fn path_of(location: &FieldLocation) -> Vec<(usize, usize, usize)> {
++    location.nested_path.iter().map(|entry| match entry {
++        NestedEntry::TableCell { control_index, cell_index, para_index } => (*control_index, *cell_index, *para_index),
++        NestedEntry::TextBox { control_index, para_index } => (*control_index, 0, *para_index),
++    }).collect()
++}
++
++fn refused(reason: &str) -> HwpError {
++    HwpError::InvalidField(reason.into())
++}
++
++impl DocumentCore {
++    /// Every memo of the document in reading order.
++    pub fn memo_records(&self) -> Vec<MemoRecord> {
++        self.collect_all_fields().into_iter().filter(|info| is_memo(&info.field)).filter_map(|info| {
++            let para = para_at_location(self, &info.location)?;
++            let range = para.field_ranges.get(info.field_range_index)?;
++            Some(MemoRecord {
++                control: range.control_idx,
++                field_id: info.field.field_id,
++                number: info.field.memo_index,
++                author: memo_author(&info.field.command).unwrap_or("").to_string(),
++                created: command_time(&info.field.command),
++                text: info.field.memo_paragraphs.iter().map(|para| para.text.as_str()).collect::<Vec<_>>().join("\n"),
++                start: range.start_char_idx,
++                end: range.end_char_idx.max(range.start_char_idx),
++                location: info.location,
++            })
++        }).collect()
++    }
++
++    /// Puts a memo over `start..end` of the paragraph at `location`; returns its field id.
++    pub fn memo_insert(
++        &mut self, location: &FieldLocation, start: usize, end: usize, text: &str, author: &str, created: u64,
++    ) -> Result<u32, HwpError> {
++        let author: String = author.chars().filter(|ch| !ch.is_control() && !matches!(ch, '/' | '\\' | ';')).take(128).collect();
++        let field_id = self.next_click_here_field_id();
++        let number = self.memo_records().iter().map(|memo| memo.number).max().unwrap_or(0) + 1;
++        let (shape, style) = self.memo_paragraph_look();
++        let para = self.get_para_mut_at_location(location)?;
++        let length = para.text.chars().count();
++        if start > end || end > length
++            || para.field_ranges.iter().any(|range| {
++                (range.start_char_idx < start && range.end_char_idx > start && range.end_char_idx < end)
++                    || (range.start_char_idx > start && range.start_char_idx < end && range.end_char_idx > end)
++            })
++        {
++            return Err(refused("메모를 달 수 없는 범위입니다."));
++        }
++        insert_memo_field_in_para(para, start, field_id, number, "메모", "Jueony")?;
++        if end > start {
++            widen_point_field(para, field_id, end)?;
++        }
++        let field = para.controls.iter_mut().find_map(|control| match control {
++            Control::Field(field) if field.field_id == field_id => Some(field),
++            _ => None,
++        }).ok_or_else(|| refused("삽입한 메모 필드를 찾을 수 없습니다."))?;
++        field.command = format!("MEMO/65535/{number}/{}/{}/{author}/\\;;", created as u32, (created >> 32) as u32);
++        field.instance_id = Some(MEMO_FIELD_ID);
++        if let Some(memo) = field.memo_paragraphs.first_mut() {
++            if let Some((para_shape, char_shape, style)) = shape.map(|(para, chars)| (para, chars, style)) {
++                memo.para_shape_id = para_shape;
++                memo.style_id = style;
++                memo.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: char_shape }];
++            }
++        }
++        set_memo_text(field, text);
++        self.relayout_location(location);
++        Ok(field_id)
++    }
++
++    /// The look of Hangul's 메모 style, when the document has it.
++    fn memo_paragraph_look(&self) -> (Option<(u16, u32)>, u8) {
++        self.document.doc_info.styles.iter().enumerate()
++            .find(|(_, style)| style.style_type == 0 && (style.local_name == "메모" || style.english_name == "Memo"))
++            .map_or((None, 0), |(index, style)| {
++                (Some((style.para_shape_id as _, style.char_shape_id as _)), index as u8)
++            })
++    }
++
++    fn memo_field_mut(&mut self, location: &FieldLocation, control: usize) -> Result<&mut Field, HwpError> {
++        match self.get_para_mut_at_location(location)?.controls.get_mut(control) {
++            Some(Control::Field(field)) if is_memo(field) => Ok(field),
++            _ => Err(refused("메모를 찾을 수 없습니다.")),
++        }
++    }
++
++    /// Gives a memo new text; each line becomes a paragraph with the look the memo had.
++    pub fn memo_replace_text(&mut self, location: &FieldLocation, control: usize, text: &str) -> Result<(), HwpError> {
++        let field = self.memo_field_mut(location, control)?;
++        set_memo_text(field, text);
++        if let Some(section) = self.document.sections.get_mut(location.section_index) {
++            section.raw_stream = None;
++        }
++        self.mark_section_dirty(location.section_index);
++        self.invalidate_page_tree_cache();
++        Ok(())
++    }
++
++    /// Takes a memo away; the text it is over stays.
++    pub fn memo_remove(&mut self, location: &FieldLocation, control: usize) -> Result<(), HwpError> {
++        self.memo_field_mut(location, control)?;
++        let para = self.get_para_mut_at_location(location)?;
++        remove_field_marks(para, control)?;
++        self.relayout_location(location);
++        Ok(())
++    }
++
++    /// Lays out again the paragraph at `location` after a control in it changed.
++    pub fn relayout_location(&mut self, location: &FieldLocation) {
++        let (section, para) = (location.section_index, location.para_index);
++        if let Some(section) = self.document.sections.get_mut(section) {
++            section.raw_stream = None;
++        }
++        let path = path_of(location);
++        if let Some(&(control, _, inner)) = path.first() {
++            let inner = path.last().map_or(inner, |step| step.2);
++            self.reflow_cell_paragraph_by_path(section, para, &path, inner);
++            self.recalculate_cell_paragraph_vpos_by_path(section, para, &path, inner, None);
++            self.mark_cell_control_dirty(section, para, control);
++            self.mark_section_dirty(section);
++        } else {
++            let Some(host) = self.document.sections.get(section).and_then(|section| section.paragraphs.get(para)) else { return };
++            let stored_end = crate::renderer::composer::paragraph_flow_end(host);
++            self.reflow_paragraph(section, para);
++            let hwp3_layout = self.document.layout_profile().hwp3_layout();
++            crate::renderer::composer::recalculate_section_vpos(
++                &mut self.document.sections[section].paragraphs, para, None, stored_end, &self.styles, self.dpi, hwp3_layout,
++            );
++        }
++        self.recompose_section(section);
++        self.paginate();
++        self.invalidate_page_tree_cache();
++    }
++
++    /// Every paragraph of the body with those its tables and text boxes hold, in reading order.
++    pub fn visit_places<'a>(&'a self, each: &mut dyn FnMut(&FieldLocation, &'a Paragraph)) {
++        for (section_index, section) in self.document.sections.iter().enumerate() {
++            for (para_index, para) in section.paragraphs.iter().enumerate() {
++                visit_place(&mut FieldLocation { section_index, para_index, nested_path: Vec::new() }, para, each);
++            }
++        }
++    }
++
++    pub fn paragraph_at(&self, location: &FieldLocation) -> Option<&Paragraph> {
++        para_at_location(self, location)
++    }
++
++    /// The paragraph at `location`, to be changed; [`Self::relayout_location`] must follow.
++    pub fn paragraph_at_mut(&mut self, location: &FieldLocation) -> Option<&mut Paragraph> {
++        self.get_para_mut_at_location(location).ok()
++    }
++
++    /// Takes a control out of its paragraph; [`Self::relayout_location`] must follow.
++    pub fn take_control_at(&mut self, location: &FieldLocation, control: usize) -> Option<Control> {
++        self.take_control_native(location.section_index, location.para_index, &path_of(location), control)
++    }
++
++    /// The character shape a form object gets for 양식 글자 모양: `base` in this font, size and weight.
++    pub fn form_character_shape(&mut self, base: u32, font: &str, size: i32, bold: bool, italic: bool) -> u32 {
++        let font = u16::try_from(self.find_or_create_font_id_native(font)).ok();
++        let id = self.document.find_or_create_char_shape(base, &crate::model::style::CharShapeMods {
++            font_id: font, base_size: Some(size), bold: Some(bold), italic: Some(italic), ..Default::default()
++        });
++        self.document.doc_info.raw_stream = None;
++        self.styles = crate::renderer::style_resolver::resolve_styles(&self.document.doc_info, self.dpi);
++        id
++    }
++
++    /// The items a document script gives a 콤보 상자 or 목록 상자, as older HWP files do.
++    pub fn form_script_items(&self, name: &str) -> Vec<String> {
++        crate::document_core::queries::form_query::extract_combobox_items_from_script(&self.document.extra_streams, name)
++    }
++
++    /// Gives the 각주 or 미주 at `control` its section's 주석 모양, as a new one gets.
++    pub fn apply_note_shape_at(&mut self, location: &FieldLocation, control: usize) {
++        let path = path_of(location);
++        if path.is_empty() {
++            self.apply_section_note_shape_to_new_note(location.section_index, location.para_index, control);
++        } else {
++            self.apply_section_note_shape_to_path_note(location.section_index, location.para_index, &path, control);
++        }
++    }
++
++    /// Where the text of each of `memos` lies on a page: the memo's place in the list and its
++    /// boxes, one a line. A memo at a point has one box without width.
++    pub fn memo_page_boxes(&self, page: u32, memos: &[MemoRecord]) -> Vec<(usize, Vec<BoundingBox>)> {
++        let Ok(tree) = self.build_page_render_tree(page) else { return Vec::new() };
++        let mut found: Vec<(usize, Vec<BoundingBox>)> = Vec::new();
++        collect_boxes(&tree.root, memos, &mut found);
++        found.sort_by_key(|(index, _)| *index);
++        found
++    }
++}
++
++fn collect_boxes(node: &RenderNode, memos: &[MemoRecord], found: &mut Vec<(usize, Vec<BoundingBox>)>) {
++    if !node.visible {
++        return;
++    }
++    if let RenderNodeType::TextRun(run) = &node.node_type {
++        if let (Some(section), Some(start)) = (run.section_index, run.char_start) {
++            let count = run.text.chars().count();
++            for (index, memo) in memos.iter().enumerate() {
++                let here = memo.location.section_index == section && match &run.cell_context {
++                    None => memo.location.nested_path.is_empty() && run.para_index == Some(memo.location.para_index),
++                    Some(context) => {
++                        let path = path_of(&memo.location);
++                        memo.location.para_index == context.parent_para_index && path.len() == context.path.len()
++                            && path.iter().zip(&context.path).all(|(step, entry)| {
++                                (step.0, step.1, step.2) == (entry.control_index, entry.cell_index, entry.cell_para_index)
++                            })
++                    }
++                };
++                let (from, to) = (memo.start.max(start), memo.end.min(start + count));
++                if !here || from > to || (from == to && memo.start != memo.end) {
++                    continue;
++                }
++                let known = found.iter().position(|(other, _)| *other == index);
++                // A point between two runs belongs to the first of them.
++                if memo.start == memo.end && known.is_some() {
++                    continue;
++                }
++                let positions = run.replay_positions_for(&run.text);
++                let at = |scalar: usize| positions.get(scalar - start).copied().unwrap_or(node.bbox.width);
++                let (left, right) = (at(from), at(to));
++                let bounds = if run.is_vertical {
++                    node.bbox
++                } else {
++                    BoundingBox::new(node.bbox.x + left, node.bbox.y, (right - left).max(0.0), node.bbox.height)
++                };
++                let boxes = match known {
++                    Some(known) => &mut found[known].1,
++                    None => {
++                        found.push((index, Vec::new()));
++                        &mut found.last_mut().expect("just added").1
++                    }
++                };
++                match boxes.last_mut().filter(|last| !run.is_vertical && (last.y - bounds.y).abs() < 1.0
++                    && (last.x + last.width - bounds.x).abs() < 1.0)
++                {
++                    Some(last) => last.width = bounds.x + bounds.width - last.x,
++                    None => boxes.push(bounds),
++                }
++            }
++        }
++    }
++    for child in &node.children {
++        collect_boxes(child, memos, found);
++    }
++}
++
++fn set_memo_text(field: &mut Field, text: &str) {
++    let mut template = field.memo_paragraphs.first().cloned().unwrap_or_default();
++    template.controls.clear();
++    template.ctrl_data_records.clear();
++    template.field_ranges.clear();
++    template.range_tags.clear();
++    template.markpen_marks.clear();
++    template.title_marks.clear();
++    template.tab_extended.clear();
++    template.orphan_field_ends.clear();
++    template.line_segs.clear();
++    template.control_mask = 0;
++    template.raw_header_extra = Vec::new();
++    let shape = template.char_shapes.first().map_or(0, |shape| shape.char_shape_id);
++    template.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: shape }];
++    field.memo_paragraphs = text.replace('\r', "").split('\n').map(|line| {
++        let line: String = line.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
++        let mut units = 0u32;
++        let mut para = template.clone();
++        para.char_offsets = line.chars().map(|ch| {
++            let at = units;
++            units += ch.len_utf16() as u32;
++            at
++        }).collect();
++        para.char_count = units + 1;
++        para.has_para_text = !line.is_empty();
++        para.text = line;
++        para.invalidate_layout_inputs();
++        para
++    }).collect();
++    field.memo_text_direction.get_or_insert_with(|| "HORIZONTAL".to_string());
++}
++
++/// Moves the end mark of the empty field `field_id` behind scalar `end - 1`.
++fn widen_point_field(para: &mut Paragraph, field_id: u32, end: usize) -> Result<(), HwpError> {
++    let control = para.controls.iter().position(|control| matches!(control, Control::Field(field) if field.field_id == field_id))
++        .ok_or_else(invalid_raw_slots)?;
++    let range = para.field_ranges.iter().position(|range| range.control_idx == control).ok_or_else(invalid_raw_slots)?;
++    let start = para.field_ranges[range].start_char_idx;
++    let last = para.text.chars().nth(end - 1).ok_or_else(invalid_raw_slots)?;
++    let first_unit = *para.char_offsets.get(start).ok_or_else(invalid_raw_slots)?;
++    let last_end = para.char_offsets[end - 1] + if last == '\t' { 8 } else { last.len_utf16() as u32 };
++    let shift = |position: &mut u32| {
++        if *position >= first_unit && *position < last_end {
++            *position -= 8;
++        }
++    };
++    para.char_offsets.iter_mut().for_each(shift);
++    para.char_shapes.iter_mut().for_each(|shape| shift(&mut shape.start_pos));
++    for tag in &mut para.range_tags {
++        shift(&mut tag.start);
++        shift(&mut tag.end);
++    }
++    for mark in &mut para.markpen_marks {
++        if let Some(position) = &mut mark.utf16_pos {
++            shift(position);
++        }
++    }
++    para.field_ranges[range].end_char_idx = end;
++    para.invalidate_layout_inputs();
++    Ok(())
++}
++
++/// Takes out the field at `control` with both of its marks and leaves its text.
++fn remove_field_marks(para: &mut Paragraph, control: usize) -> Result<(), HwpError> {
++    let gaps = raw_slot_gaps(para)?;
++    let index = para.field_ranges.iter().position(|range| range.control_idx == control).ok_or_else(invalid_raw_slots)?;
++    let (start, end) = (para.field_ranges[index].start_char_idx, para.field_ranges[index].end_char_idx);
++    let total = gaps[gaps.len() - 1].1.checked_sub(16).ok_or_else(invalid_raw_slots)?;
++    // The begin mark is the last slot before the text (the first of the pair at a point), the
++    // end mark the first slot after it.
++    let begin_at = gaps[start].1.checked_sub(if start == end { 16 } else { 8 }).filter(|at| *at >= gaps[start].0)
++        .ok_or_else(invalid_raw_slots)?;
++    let end_at = if start == end { begin_at + 8 } else { gaps[end].0 };
++    if end_at + 8 > gaps[end].1 {
++        return Err(invalid_raw_slots());
++    }
++    let shift = |position: &mut u32| {
++        let old = *position;
++        for mark in [begin_at, end_at] {
++            if old > mark {
++                *position -= 8.min(old - mark);
++            }
++        }
++    };
++    para.field_ranges.remove(index);
++    para.char_offsets.iter_mut().for_each(shift);
++    para.char_shapes.iter_mut().for_each(|shape| shift(&mut shape.start_pos));
++    for tag in &mut para.range_tags {
++        shift(&mut tag.start);
++        shift(&mut tag.end);
++    }
++    for mark in &mut para.markpen_marks {
++        if let Some(position) = &mut mark.utf16_pos {
++            shift(position);
++        }
++    }
++    // Where two looks now start at one place, the later one is the text's.
++    let shapes = std::mem::take(&mut para.char_shapes);
++    for shape in shapes {
++        if para.char_shapes.last().is_some_and(|last| last.start_pos == shape.start_pos) {
++            para.char_shapes.pop();
++        }
++        para.char_shapes.push(shape);
++    }
++    para.char_count = total + 1;
++    para.controls.remove(control);
++    if control < para.ctrl_data_records.len() {
++        para.ctrl_data_records.remove(control);
++    }
++    for range in &mut para.field_ranges {
++        if range.control_idx > control {
++            range.control_idx -= 1;
++        }
++    }
++    para.invalidate_layout_inputs();
++    Ok(())
++}
++
++fn visit_place<'a>(location: &mut FieldLocation, para: &'a Paragraph, each: &mut dyn FnMut(&FieldLocation, &'a Paragraph)) {
++    each(location, para);
++    for (control_index, control) in para.controls.iter().enumerate() {
++        match control {
++            Control::Table(table) => {
++                for (cell_index, cell) in table.cells.iter().enumerate() {
++                    for (para_index, inner) in cell.paragraphs.iter().enumerate() {
++                        location.nested_path.push(NestedEntry::TableCell { control_index, cell_index, para_index });
++                        visit_place(location, inner, each);
++                        location.nested_path.pop();
++                    }
++                }
++            }
++            Control::Shape(shape) => {
++                let Some(text_box) = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()) else { continue };
++                for (para_index, inner) in text_box.paragraphs.iter().enumerate() {
++                    location.nested_path.push(NestedEntry::TextBox { control_index, para_index });
++                    visit_place(location, inner, each);
++                    location.nested_path.pop();
++                }
++            }
++            _ => {}
++        }
++    }
++}
+--- a/src/model/control.rs
++++ b/src/model/control.rs
+@@ -1159,6 +1159,10 @@
+     RadioButton,
+     /// 입력 상자
+     Edit,
++    /// 목록 상자 [Jueony]
++    ListBox,
++    /// 스크롤 막대 [Jueony]
++    ScrollBar,
+ }
+ 
+ /// 양식 개체 ('form' 컨트롤, ctrl_id=0x666f726d)
+--- a/src/paint/json.rs
++++ b/src/paint/json.rs
+@@ -3207,6 +3207,8 @@
+         FormType::RadioButton => "radioButton",
+         FormType::ComboBox => "comboBox",
+         FormType::Edit => "edit",
++        FormType::ListBox => "listBox",
++        FormType::ScrollBar => "scrollBar",
+     }
+ }
+ 
+--- a/src/parser/body_text/memo_tail.rs
++++ b/src/parser/body_text/memo_tail.rs
+@@ -62,6 +62,12 @@
+                             if !resolve(&cell.paragraphs, lists, targets) { return false; }
+                         }
+                     }
++                    // [Jueony] Memos in text boxes.
++                    Control::Shape(shape) => {
++                        let mut kept = true;
++                        crate::serializer::memo_shapes::visit(shape, &mut |paragraphs| kept = kept && resolve(paragraphs, lists, targets));
++                        if !kept { return false; }
++                    }
+                     _ => {}
+                 }
+             }
+@@ -89,6 +95,7 @@
+                     Control::Table(table) => {
+                         for cell in &mut table.cells { assign(&mut cell.paragraphs, lists); }
+                     }
++                    Control::Shape(shape) => crate::serializer::memo_shapes::visit_mut(shape, &mut |paragraphs| assign(paragraphs, lists)),
+                     _ => {}
+                 }
+             }
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -1064,6 +1064,9 @@
+                 b"boc+" => FormType::ComboBox,
+                 b"tbr+" => FormType::RadioButton,
+                 b"tde+" => FormType::Edit,
++                // [Jueony] Hangul 2024's 목록 상자 and 스크롤 막대.
++                b"bsl+" => FormType::ListBox,
++                b"rcs+" => FormType::ScrollBar,
+                 _ => FormType::PushButton,
+             };
+ 
+@@ -1080,6 +1083,17 @@
+         }
+     }
+ 
++    // [Jueony] The list of a 콤보 상자 or 목록 상자, which HWP's property string has no room for.
++    if let Some(items) = child_records.iter()
++        .find(|r| r.tag_id == tags::HWPTAG_CTRL_DATA)
++        .and_then(|r| crate::serializer::form_items::read(&r.data))
++    {
++        for (index, (value, display)) in items.into_iter().enumerate() {
++            form.properties.insert(format!("listItem{index}"), value);
++            form.properties.insert(format!("listItemDisplay{index}"), display);
++        }
++    }
++
+     Control::Form(Box::new(form))
+ }
+ 
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -888,6 +888,16 @@
+                         text_parts.push("\u{0002}".to_string());
+                         para.controls.push(ctrl);
+                     }
++                    b"listBox" => {
++                        let ctrl = parse_form_object(FormType::ListBox, ce, reader)?;
++                        text_parts.push("\u{0002}".to_string());
++                        para.controls.push(ctrl);
++                    }
++                    b"scrollBar" => {
++                        let ctrl = parse_form_object(FormType::ScrollBar, ce, reader)?;
++                        text_parts.push("\u{0002}".to_string());
++                        para.controls.push(ctrl);
++                    }
+                     _ => {}
+                 }
+             }
+@@ -7196,6 +7206,19 @@
+             // [Task #TBD] value 는 UNCHECKED/CHECKED/INDETERMINATE 3상태 열거형
+             // (OWPML AbstractButtonObjectType). INDETERMINATE 를 UNCHECKED 로
+             // 뭉개면 라운드트립 시 tri-state 체크박스의 중간 상태가 유실된다.
++            // [Jueony] 스크롤 막대 and 목록 상자.
++            b"value" if form_type == FormType::ScrollBar => form.value = attr_str(&attr).parse().unwrap_or(0),
++            b"delay" | b"largeChange" | b"smallChange" | b"min" | b"max" | b"page" | b"type" | b"itemHeight" | b"topIdx" => {
++                let key = match attr.key.as_ref().as_bytes() {
++                    b"delay" => "Delay", b"largeChange" => "LargeChange", b"smallChange" => "SmallChange",
++                    b"min" => "Min", b"max" => "Max", b"page" => "Page", b"type" => "Type", b"itemHeight" => "ItemHeight",
++                    _ => "TopIndex",
++                };
++                let value = attr_str(&attr);
++                // 4294967295 is -1: no item is at the top.
++                let value = if key == "TopIndex" && value == "4294967295" { "-1".to_string() } else { value };
++                form.properties.insert(key.to_string(), value);
++            }
+             b"value" => {
+                 form.value = match attr_str(&attr).as_str() {
+                     "CHECKED" => 1,
+--- a/src/renderer/form_appearance.rs
++++ b/src/renderer/form_appearance.rs
+@@ -60,6 +60,7 @@
+         let caption = display_form_caption(&form.caption);
+         let label = match form.form_type {
+             FormType::PushButton | FormType::CheckBox | FormType::RadioButton => caption.as_ref(),
++            FormType::ListBox | FormType::ScrollBar => "",
+             _ => display.as_deref().unwrap_or(&form.text),
+         };
+         Self {
+@@ -116,9 +117,20 @@
+ pub struct FormDrawing {
+     pub primitives: Vec<FormPrimitive>,
+     pub label: Option<FormLabel>,
++    /// [Jueony] 목록 상자's visible items.
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    pub items: Vec<FormLabel>,
+ }
+ 
+-fn rect(out: &mut Vec<FormPrimitive>, b: BoundingBox, color: &str) {
++/// [Jueony] The items of a 콤보 상자 or 목록 상자 as they show: the display text, or the value.
++pub fn list_items(form: &FormObject) -> Vec<String> {
++    (0..).map_while(|index| {
++        let value = form.properties.get(&format!("listItem{index}"))?;
++        Some(form.properties.get(&format!("listItemDisplay{index}")).filter(|shown| !shown.is_empty()).unwrap_or(value).clone())
++    }).filter(|item| !item.is_empty()).collect()
++}
++
++pub(super) fn rect(out: &mut Vec<FormPrimitive>, b: BoundingBox, color: &str) {
+     if b.width > 0.0 && b.height > 0.0 {
+         out.push(FormPrimitive::Rect {
+             bbox: b,
+@@ -128,7 +140,7 @@
+ }
+ 
+ /// 두 겹 명암: 솟은 프레임의 좌상 밝음/우하 어두움, 들어간 프레임은 그 반대.
+-fn bevel(out: &mut Vec<FormPrimitive>, b: BoundingBox, s: f64, raised: bool) {
++pub(super) fn bevel(out: &mut Vec<FormPrimitive>, b: BoundingBox, s: f64, raised: bool) {
+     let colors = if raised {
+         ["#fafafa", "#404040", "#f6f6f6", "#a0a0a0"]
+     } else {
+@@ -169,8 +181,12 @@
+         return FormDrawing {
+             primitives: out,
+             label: None,
++            items: Vec::new(),
+         };
+     }
++    if matches!(form.form_type, FormType::ListBox | FormType::ScrollBar) {
++        return super::form_list_scroll::drawing(form, b);
++    }
+     let a = &form.appearance;
+     let s = a.pixel_scale;
+     let cy = b.y + b.height / 2.0;
+@@ -181,6 +197,7 @@
+         _ => form.display_or_text(),
+     };
+     match form.form_type {
++        FormType::ListBox | FormType::ScrollBar => {}
+         FormType::PushButton => {
+             rect(&mut out, b, &form.back_color);
+             if a.draw_frame {
+@@ -313,5 +330,6 @@
+     FormDrawing {
+         primitives: out,
+         label,
++        items: Vec::new(),
+     }
+ }
+--- a/src/renderer/form_list_scroll.rs
++++ b/src/renderer/form_list_scroll.rs
+@@ -0,0 +1,83 @@
++//! [Jueony] How a 목록 상자 and a 스크롤 막대 look: the sunken list with its items, and the bar
++//! with its two arrow buttons and thumb.
++use super::form_appearance::{bevel, rect, FormDrawing, FormLabel, FormPrimitive};
++use super::render_tree::{BoundingBox, FormObjectNode};
++use crate::model::control::FormType;
++
++pub(super) fn drawing(form: &FormObjectNode, b: BoundingBox) -> FormDrawing {
++    let mut out = Vec::new();
++    let mut items = Vec::new();
++    let s = form.appearance.pixel_scale;
++    rect(&mut out, b, &form.back_color);
++    if form.form_type == FormType::ListBox {
++        if form.appearance.draw_frame {
++            bevel(&mut out, b, s, false);
++        }
++        let font = form.appearance.font_size;
++        let row = font * 1.3;
++        let top = b.y + 2.0 * s;
++        for (index, item) in form.display_or_text().split('\n').enumerate() {
++            let y = top + row * index as f64;
++            if item.is_empty() || y + row > b.y + b.height - s {
++                break;
++            }
++            let chosen = !form.text.is_empty() && form.text == item;
++            if chosen {
++                rect(&mut out, BoundingBox::new(b.x + 2.0 * s, y, b.width - 4.0 * s, row), "#0078d7");
++            }
++            items.push(FormLabel {
++                text: item.to_string(),
++                x: b.x + 4.0 * s,
++                baseline: y + font,
++                font_family: form.appearance.font_family.clone(),
++                font_size: font,
++                bold: form.appearance.bold,
++                italic: form.appearance.italic,
++                color: if chosen {
++                    "#ffffff".into()
++                } else if form.enabled {
++                    form.fore_color.clone()
++                } else {
++                    "#a0a0a0".into()
++                },
++            });
++        }
++    } else {
++        scroll_bar(form, b, s, &mut out);
++    }
++    FormDrawing { primitives: out, label: None, items }
++}
++
++fn scroll_bar(form: &FormObjectNode, b: BoundingBox, s: f64, out: &mut Vec<FormPrimitive>) {
++    let numbers: Vec<f64> = form.display_or_text().split(' ').filter_map(|part| part.parse().ok()).collect();
++    let [sideways, min, max, page] = numbers[..] else { return };
++    let sideways = sideways != 0.0;
++    let (length, across) = if sideways { (b.width, b.height) } else { (b.height, b.width) };
++    let arrow = across.min(length / 2.0);
++    let part = |from: f64, size: f64| if sideways {
++        BoundingBox::new(b.x + from, b.y, size, b.height)
++    } else {
++        BoundingBox::new(b.x, b.y + from, b.width, size)
++    };
++    rect(out, b, "#f6f6f6");
++    let track = (length - 2.0 * arrow).max(0.0);
++    let span = (max - min).max(1.0);
++    let thumb = if page > 0.0 { (track * page / (span + page)).max(8.0 * s) } else { across }.min(track);
++    let at = ((f64::from(form.value) - min) / span).clamp(0.0, 1.0) * (track - thumb);
++    for (from, size) in [(0.0, arrow), (length - arrow, arrow), (arrow + at, thumb)] {
++        let button = part(from, size);
++        rect(out, button, "#f0f0f0");
++        bevel(out, button, s, true);
++    }
++    for (from, way) in [(0.0, -1.0), (length - arrow, 1.0)] {
++        let button = part(from, arrow);
++        let (cx, cy) = (button.x + button.width / 2.0, button.y + button.height / 2.0);
++        let d = (arrow * 0.18).min(4.0 * s);
++        let points = if sideways {
++            vec![[cx - d * way, cy - 2.0 * d], [cx - d * way, cy + 2.0 * d], [cx + d * way, cy]]
++        } else {
++            vec![[cx - 2.0 * d, cy - d * way], [cx + 2.0 * d, cy - d * way], [cx, cy + d * way]]
++        };
++        out.push(FormPrimitive::Polyline { points, color: "#000000".into(), width: 0.0, closed: true });
++    }
++}
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -30,6 +30,7 @@
+ #[path = "font_rule_projections/layout_name.rs"]
+ pub(crate) mod font_rule_layout_name_projection;
+ pub mod form_appearance;
++mod form_list_scroll;
+ pub(crate) mod form_caption;
+ pub mod hyperlinks;
+ // [gym_gpu_raster] GPU 가속 SVG 래스터화(vello/wgpu). 네이티브 + gpu feature 전용 —
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -737,6 +737,15 @@
+         if form.form_type == crate::model::control::FormType::ComboBox && form.text.is_empty() {
+             return form.properties.get("listItem0").cloned();
+         }
++        // [Jueony] A 목록 상자 shows its items, one a line; a 스크롤 막대 carries what its thumb needs.
++        if form.form_type == crate::model::control::FormType::ListBox {
++            return Some(super::form_appearance::list_items(form).join("\n"));
++        }
++        if form.form_type == crate::model::control::FormType::ScrollBar {
++            let number = |key: &str, default: i32| form.properties.get(key).and_then(|v| v.parse::<i32>().ok()).unwrap_or(default);
++            let sideways = form.properties.get("Type").is_some_and(|kind| kind == "1" || kind == "HORIZONTAL");
++            return Some(format!("{} {} {} {}", u8::from(sideways), number("Min", 0), number("Max", 100), number("Page", 0)));
++        }
+         if form.form_type != crate::model::control::FormType::Edit {
+             return None;
+         }
+--- a/src/renderer/skia/renderer.rs
++++ b/src/renderer/skia/renderer.rs
+@@ -1619,7 +1619,7 @@
+                 }
+             }
+         }
+-        if let Some(label) = drawing.label {
++        for label in drawing.label.into_iter().chain(drawing.items) {
+             let style = FontStyle::new(
+                 if label.bold {
+                     skia_safe::font_style::Weight::BOLD
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -2817,7 +2817,7 @@
+                 }
+             }
+         }
+-        if let Some(label) = drawing.label {
++        for label in drawing.label.into_iter().chain(drawing.items) {
+             if self.font_embed_mode != FontEmbedMode::None {
+                 self.font_codepoints
+                     .entry(label.font_family.clone())
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -2079,7 +2079,7 @@
+                 }
+             }
+         }
+-        if let Some(label) = drawing.label {
++        for label in drawing.label.into_iter().chain(drawing.items) {
+             let family = label.font_family.replace('\\', "\\\\").replace('\'', "\\'");
+             self.ctx.set_font(&format!(
+                 "{} {} {}px '{}'",
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -227,6 +227,8 @@
+                     Control::Table(table) => {
+                         for cell in &table.cells { collect(&cell.paragraphs, memo_lists); }
+                     }
++                    // [Jueony] Memos in text boxes.
++                    Control::Shape(shape) => super::memo_shapes::visit(shape, &mut |paragraphs| collect(paragraphs, memo_lists)),
+                     _ => {}
+                 }
+             }
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -207,7 +207,15 @@
+             }
+         }
+         // [Task #852 Stage 2.4] 양식 개체 직렬화 — CTRL_HEADER + HWPTAG_FORM_OBJECT
+-        Control::Form(form) => serialize_form_control(form, level, records),
++        Control::Form(form) => {
++            serialize_form_control(form, level, records);
++            if ctrl_data_record.is_none() {
++                if let Some(data) = super::form_items::write(form) {
++                    records.push(Record { tag_id: tags::HWPTAG_CTRL_DATA, level: level + 1, size: data.len() as u32, data });
++                }
++            }
++        }
++
+         // [#4397] 덧말('tdut') — CTRL_HEADER 에 스펙 표 151 payload 를 온전히 싣는다.
+         // #4677 은 짝(제어문자↔헤더)만 맞춰 한글의 본문 폐기를 막았고, 여기서
+         // 내용(mainText/subText/위치/크기비율/옵션/스타일/정렬)까지 옮겨 왕복
+@@ -3204,6 +3212,8 @@
+         FormType::ComboBox => b"boc+",
+         FormType::RadioButton => b"tbr+",
+         FormType::Edit => b"tde+",
++        FormType::ListBox => b"bsl+",
++        FormType::ScrollBar => b"rcs+",
+     };
+     let prop_str = build_form_prop_str(form, order);
+     let wchars: Vec<u16> = prop_str.encode_utf16().collect();
+@@ -3232,7 +3242,8 @@
+         FormType::CheckBox => 0,
+         FormType::RadioButton => 0,
+         FormType::ComboBox => 5,
+-        FormType::Edit => 5,
++        FormType::Edit | FormType::ListBox => 5,
++        FormType::ScrollBar => 4,
+     }
+ }
+ 
+@@ -3240,7 +3251,7 @@
+ fn prop_int(form: &FormObject, key: &str, fallback: i32) -> i32 {
+     form.properties
+         .get(key)
+-        .and_then(|v| v.parse::<i32>().ok())
++        .and_then(|v| v.parse::<i32>().ok().or_else(|| super::form_items::code(key, v)))
+         .unwrap_or(fallback)
+ }
+ 
+@@ -3419,6 +3430,31 @@
+                 ),
+             )
+         }
++        FormType::ListBox => (
++            "ListBoxSet",
++            format!(
++                "Text:wstring:{}:{} ItemHeight:int:{} TopIndex:int:{} ",
++                form.text.chars().count(),
++                form.text,
++                prop_int(form, "ItemHeight", 0),
++                prop_int(form, "TopIndex", -1),
++            ),
++        ),
++        FormType::ScrollBar => (
++            "ScrollBarSet",
++            format!(
++                "Delay:int:{} LargeChange:int:{} SmallChange:int:{} Min:int:{} Max:int:{} Page:int:{} \
++                 Value:int:{} Type:int:{} ",
++                prop_int(form, "Delay", 500),
++                prop_int(form, "LargeChange", 10),
++                prop_int(form, "SmallChange", 1),
++                prop_int(form, "Min", 0),
++                prop_int(form, "Max", 100),
++                prop_int(form, "Page", 0),
++                form.value,
++                prop_int(form, "Type", 0),
++            ),
++        ),
+     }
+ }
+ 
+--- a/src/serializer/form_items.rs
++++ b/src/serializer/form_items.rs
+@@ -0,0 +1,72 @@
++//! [Jueony] The items of a 콤보 상자 or 목록 상자 in HWP, and the names HWPX gives the numbers
++//! HWP stores for a form object's choices.
++//!
++//! HWPX lists the items as `hp:listItem`; HWP's property string has no place for them (Hangul
++//! fills them from a document script). They are kept in a CTRL_DATA parameter set of the same
++//! shape Hangul uses for an object's name, under an item number of Jueony's own, so a document
++//! saved as HWP opens again with its lists.
++use crate::model::control::FormObject;
++
++const SET: u16 = 0x021b;
++const ITEMS: u16 = 0x4f4a;
++const TEXT: u16 = 1;
++
++pub(crate) fn write(form: &FormObject) -> Option<Vec<u8>> {
++    let mut lines = Vec::new();
++    for index in 0.. {
++        let Some(value) = form.properties.get(&format!("listItem{index}")) else { break };
++        let display = form.properties.get(&format!("listItemDisplay{index}")).map_or("", |text| text.as_str());
++        lines.push(format!("{}\t{}", plain(value), plain(display)));
++    }
++    if lines.iter().all(|line| line == "\t") {
++        return None;
++    }
++    let text: Vec<u16> = lines.join("\n").encode_utf16().collect();
++    let length = u16::try_from(text.len()).ok()?;
++    let mut data = Vec::with_capacity(12 + text.len() * 2);
++    data.extend_from_slice(&SET.to_le_bytes());
++    data.extend_from_slice(&1u32.to_le_bytes());
++    data.extend_from_slice(&ITEMS.to_le_bytes());
++    data.extend_from_slice(&TEXT.to_le_bytes());
++    data.extend_from_slice(&length.to_le_bytes());
++    text.iter().for_each(|unit| data.extend_from_slice(&unit.to_le_bytes()));
++    Some(data)
++}
++
++pub(crate) fn read(data: &[u8]) -> Option<Vec<(String, String)>> {
++    let word = |at: usize| Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]));
++    if word(0)? != SET || word(6)? != ITEMS || word(8)? != TEXT {
++        return None;
++    }
++    let bytes = data.get(12..12 + usize::from(word(10)?) * 2)?;
++    let text = String::from_utf16_lossy(&bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>());
++    Some(text.split('\n').map(|line| {
++        let (value, display) = line.split_once('\t').unwrap_or((line, ""));
++        (value.to_string(), display.to_string())
++    }).collect())
++}
++
++fn plain(text: &str) -> String {
++    text.replace(['\t', '\n', '\r'], " ")
++}
++
++fn names(key: &str) -> &'static [&'static str] {
++    match key {
++        "BackStyle" => &["TRANSPARENT", "OPAQUE"],
++        "ScrollBars" => &["NONE", "VERTICAL", "HORIZONTAL", "BOTH"],
++        "TabKeyBehavior" => &["NEXT_OBJECT", "INSERT_TAB"],
++        "AlignText" => &["LEFT", "CENTER", "RIGHT"],
++        "Type" => &["VERTICAL", "HORIZONTAL"],
++        _ => &[],
++    }
++}
++
++/// The number HWP stores for an HWPX name.
++pub(crate) fn code(key: &str, value: &str) -> Option<i32> {
++    names(key).iter().position(|name| *name == value).and_then(|at| i32::try_from(at).ok())
++}
++
++/// The name HWPX uses for a number read from HWP.
++pub(crate) fn name(key: &str, value: &str) -> Option<&'static str> {
++    names(key).get(value.parse::<usize>().ok()?).copied()
++}
+--- a/src/serializer/hwpx/form.rs
++++ b/src/serializer/hwpx/form.rs
+@@ -48,6 +48,8 @@
+         FormType::RadioButton => "hp:radioBtn",
+         FormType::ComboBox => "hp:comboBox",
+         FormType::Edit => "hp:edit",
++        FormType::ListBox => "hp:listBox",
++        FormType::ScrollBar => "hp:scrollBar",
+     }
+ }
+ 
+@@ -62,7 +64,8 @@
+ fn prop<'a>(form: &'a FormObject, key: &str, default: &'a str) -> &'a str {
+     form.properties
+         .get(key)
+-        .map(|s| s.as_str())
++        // [Jueony] A value read from HWP is a number where HWPX writes a name.
++        .map(|s| crate::serializer::form_items::name(key, s).unwrap_or(s.as_str()))
+         .unwrap_or(default)
+ }
+ 
+@@ -90,6 +93,7 @@
+         _ => "UNCHECKED",
+     };
+ 
++    let value = form.value.to_string();
+     // 공통 속성 (모든 폼 타입). 순서는 한컴 산출물을 따른다.
+     let mut attrs: Vec<(&str, &str)> = Vec::new();
+ 
+@@ -124,6 +128,21 @@
+             attrs.push(("readOnly", prop(form, "ReadOnly", "0")));
+             attrs.push(("alignText", prop(form, "AlignText", "LEFT")));
+         }
++        FormType::ListBox => {
++            attrs.push(("itemHeight", prop(form, "ItemHeight", "0")));
++            attrs.push(("topIdx", match prop(form, "TopIndex", "4294967295") { "-1" => "4294967295", at => at }));
++            attrs.push(("selectedValue", &form.text));
++        }
++        FormType::ScrollBar => {
++            attrs.push(("delay", prop(form, "Delay", "500")));
++            attrs.push(("largeChange", prop(form, "LargeChange", "10")));
++            attrs.push(("smallChange", prop(form, "SmallChange", "1")));
++            attrs.push(("min", prop(form, "Min", "0")));
++            attrs.push(("max", prop(form, "Max", "100")));
++            attrs.push(("page", prop(form, "Page", "0")));
++            attrs.push(("value", &value));
++            attrs.push(("type", prop(form, "Type", "VERTICAL")));
++        }
+     }
+ 
+     // 공통 속성 (AbstractFormObjectType)
+@@ -143,7 +162,8 @@
+     start_tag_attrs(w, tag, &attrs)?;
+ 
+     // 자식: formCharPr → (listItem*/text) → sz → pos → outMargin (한컴 순서)
+-    empty_tag(
++    // [Jueony] Hangul's 스크롤 막대 has no text, so no formCharPr.
++    if form.form_type != FormType::ScrollBar { empty_tag(
+         w,
+         "hp:formCharPr",
+         &[
+@@ -152,10 +172,10 @@
+             ("autoSz", prop(form, "AutoSize", "0")),
+             ("wordWrap", prop(form, "WordWrap", "0")),
+         ],
+-    )?;
++    )?; }
+ 
+     match form.form_type {
+-        FormType::ComboBox => {
++        FormType::ComboBox | FormType::ListBox => {
+             for (i, item) in combo_items(form).into_iter().enumerate() {
+                 let display_key = format!("listItemDisplay{}", i);
+                 let display = prop(form, &display_key, "");
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -2834,18 +2834,22 @@
+         let shape = tokens.get(1).copied().unwrap_or("65535");
+         let number = tokens.get(2).copied().unwrap_or("1");
+         let author = tokens.get(5).copied().unwrap_or("");
++        // [Jueony] Hangul also writes when the memo was made, which the command holds.
++        let created = crate::document_core::queries::field_query::memo_ops::memo_created_text(&field.command);
++        let count = if created.is_some() { 7 } else { 6 };
++        let created = created.map(|time| format!(r#"<hp:stringParam name="CreateDateTime">{time}</hp:stringParam>"#)).unwrap_or_default();
+         return Some(format!(
+             concat!(
+-                r#"<hp:parameters cnt="6" name="">"#,
++                r#"<hp:parameters cnt="{}" name="">"#,
+                 r#"<hp:integerParam name="Prop">0</hp:integerParam>"#,
+                 r#"<hp:stringParam name="Command">{}</hp:stringParam>"#,
+                 r#"<hp:stringParam name="ID">memo{}</hp:stringParam>"#,
+                 r#"<hp:integerParam name="Number">{}</hp:integerParam>"#,
+                 r#"<hp:stringParam name="Author">{}</hp:stringParam>"#,
+-                r#"<hp:stringParam name="MemoShapeIDRef">{}</hp:stringParam></hp:parameters>"#,
++                r#"<hp:stringParam name="MemoShapeIDRef">{}</hp:stringParam>{}</hp:parameters>"#,
+             ),
+-            xml_escape(&field.command), xml_escape(number), xml_escape(number),
+-            xml_escape(author), xml_escape(shape),
++            count, xml_escape(&field.command), xml_escape(number), xml_escape(number),
++            xml_escape(author), xml_escape(shape), created,
+         ));
+     }
+     Some(format!(
+--- a/src/serializer/memo_shapes.rs
++++ b/src/serializer/memo_shapes.rs
+@@ -0,0 +1,19 @@
++//! [Jueony] The paragraphs text boxes hold, for the memos in them: HWP keeps a memo's text in
++//! the section's memo list wherever its field is.
++use crate::model::{paragraph::Paragraph, shape::ShapeObject};
++
++pub(crate) fn visit<'a>(shape: &'a ShapeObject, each: &mut dyn FnMut(&'a [Paragraph])) {
++    if let ShapeObject::Group(group) = shape {
++        group.children.iter().for_each(|child| visit(child, each));
++    } else if let Some(text_box) = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()) {
++        each(&text_box.paragraphs);
++    }
++}
++
++pub(crate) fn visit_mut(shape: &mut ShapeObject, each: &mut dyn FnMut(&mut [Paragraph])) {
++    if let ShapeObject::Group(group) = shape {
++        group.children.iter_mut().for_each(|child| visit_mut(child, each));
++    } else if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
++        each(&mut text_box.paragraphs);
++    }
++}
+--- a/src/serializer/mod.rs
++++ b/src/serializer/mod.rs
+@@ -11,6 +11,8 @@
+ pub mod control;
+ pub mod doc_info;
+ mod form_identity;
++pub(crate) mod form_items;
++pub(crate) mod memo_shapes;
+ mod paragraph_metadata_loss;
+ mod native_computed_rows;
+ pub mod header;

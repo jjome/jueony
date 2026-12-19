@@ -2887,6 +2887,29 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.delete_body_bookmark(version, address)
     }
 
+    /// Every memo, 각주/미주 and 양식 개체 of the body, table cells and text boxes.
+    pub fn annotations(&self, version: DocumentVersion) -> Result<crate::annotations::Annotations, DocumentError> {
+        self.host.annotations(version)
+    }
+
+    /// The memos and 양식 개체 on a page, with where they are drawn.
+    pub fn page_annotations(&self, version: DocumentVersion, page: u32) -> Result<crate::annotations::PageAnnotations, DocumentError> {
+        self.host.page_annotations(version, page)
+    }
+
+    pub fn form_font(
+        &self, version: DocumentVersion, place: &crate::annotations::ControlPlace,
+    ) -> Result<Option<crate::annotations::FormFont>, DocumentError> {
+        self.host.form_font(version, place)
+    }
+
+    /// One change to memos, notes or form objects, as one undo step.
+    pub fn edit_annotation(
+        &mut self, version: DocumentVersion, edit: &crate::annotations::AnnotationEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_annotation(version, edit)
+    }
+
     pub fn body_memos(&self, version: DocumentVersion) -> Result<Vec<BodyMemo>, DocumentError> {
         self.host.body_memos(version)
     }

@@ -124,6 +124,8 @@ mod go_to_dialog;
 mod table_property_dialog;
 mod table_flip_dialog;
 mod look_dialogs;
+mod memo_boxes;
+mod form_list_draw;
 mod preference_dialog;
 mod outline_number_dialog;
 mod track_display_dialog;

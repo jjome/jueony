@@ -2900,6 +2900,29 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    pub(crate) fn annotations(&self, document: &EngineDocument<E>) -> crate::annotations::Annotations {
+        self.engine.annotations(&document.document)
+    }
+
+    pub(crate) fn page_annotations(&self, document: &EngineDocument<E>, page: u32) -> crate::annotations::PageAnnotations {
+        self.engine.page_annotations(&document.document, page)
+    }
+
+    pub(crate) fn form_font(
+        &self, document: &EngineDocument<E>, place: &crate::annotations::ControlPlace,
+    ) -> Option<crate::annotations::FormFont> {
+        self.engine.form_font(&document.document, place)
+    }
+
+    pub(crate) fn edit_annotation(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: &crate::annotations::AnnotationEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.edit_annotation(document, edit)).map(|(version, ())| version)
+    }
+
     pub(crate) fn body_memos(&self, document: &EngineDocument<E>) -> Result<Vec<BodyMemo>, DocumentError> {
         self.engine.body_memos(&document.document)
     }

@@ -18,6 +18,8 @@ use rhwp_wrap::{
 use std::ops::Range;
 
 #[cfg(windows)]
+#[path = "annotations.rs"]
+mod annotation_calls;
 #[path = "cell_view.rs"]
 mod cell_view;
 #[cfg(windows)]
@@ -4634,6 +4636,22 @@ impl DocumentEngine for RhwpWrap {
 
     fn delete_body_bookmark(&self, document: &mut Document, address: BodyBookmarkAddress) -> Result<(), DocumentError> {
         document.delete_body_bookmark(engine_bookmark(address)).map_err(bookmark_error)
+    }
+
+    fn annotations(&self, document: &Document) -> crate::annotations::Annotations {
+        annotation_calls::annotations(document)
+    }
+
+    fn page_annotations(&self, document: &Document, page: u32) -> crate::annotations::PageAnnotations {
+        annotation_calls::page_annotations(document, page)
+    }
+
+    fn form_font(&self, document: &Document, place: &crate::annotations::ControlPlace) -> Option<crate::annotations::FormFont> {
+        annotation_calls::form_font(document, place)
+    }
+
+    fn edit_annotation(&self, document: &mut Document, edit: &crate::annotations::AnnotationEdit) -> Result<(), DocumentError> {
+        annotation_calls::edit(document, edit)
     }
 
     fn body_memos(&self, document: &Document) -> Result<Vec<BodyMemo>, DocumentError> {

@@ -456,6 +456,23 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Every memo, note and form object of the body, table cells and text boxes.
+    fn annotations(&self, _document: &Self::Document) -> crate::annotations::Annotations {
+        crate::annotations::Annotations::default()
+    }
+
+    fn page_annotations(&self, _document: &Self::Document, _page: u32) -> crate::annotations::PageAnnotations {
+        crate::annotations::PageAnnotations::default()
+    }
+
+    fn form_font(&self, _document: &Self::Document, _place: &crate::annotations::ControlPlace) -> Option<crate::annotations::FormFont> {
+        None
+    }
+
+    fn edit_annotation(&self, _document: &mut Self::Document, _edit: &crate::annotations::AnnotationEdit) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_memos(&self, _document: &Self::Document) -> Result<Vec<BodyMemo>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

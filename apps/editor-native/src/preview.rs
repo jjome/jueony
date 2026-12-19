@@ -11,6 +11,8 @@ mod character_shape;
 pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 #[path = "preview/search_list.rs"]
 mod search_list;
+#[path = "preview/annotations.rs"]
+pub(crate) mod annotations;
 #[path = "preview/ruby_editing.rs"]
 mod ruby_editing;
 #[path = "preview/story_conversion.rs"]

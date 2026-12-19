@@ -178,10 +178,10 @@ impl WindowState {
                 } else {
                     Vec::new()
                 });
-                renderer.set_memos(if self.chrome_attached() && crate::hangul_chrome::view_flag("메모") {
-                    preview.memo_marks()
+                renderer.set_memos(if self.chrome_attached() {
+                    preview.annotation_marks(crate::hangul_chrome::view_flag("메모"), crate::hangul_chrome::view_flag("메모 안내선"))
                 } else {
-                    Vec::new()
+                    Default::default()
                 });
                 renderer.set_quick_marks(self.quick_bookmark_marks(&preview));
                 renderer.set_field_guides(if self.chrome_attached() { preview.field_guide_marks() } else { Vec::new() });

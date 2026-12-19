@@ -1,0 +1,50 @@
+//! What 다른 이름으로 저장하기's other formats, 블록 저장 and 불러오기 need of the document shown.
+use super::*;
+use jueony_editor_native::CopyPart;
+
+impl Preview {
+    /// A document made from another program's file: untitled, so 저장 asks for a name and the
+    /// file it came from is never written.
+    pub(crate) fn new_converted(bytes: &[u8]) -> Result<Self, DocumentError> {
+        let mut preview = Self::new_with_defaults(Default::default())?;
+        let version = preview.editor.open_document(bytes)?;
+        preview.activate_document(version)?;
+        preview.saved_version = None;
+        Ok(preview)
+    }
+
+    /// The document as HWPX and the name its copies go by.
+    pub(crate) fn conversion_source(&self) -> Option<(Vec<u8>, String)> {
+        let title = self.file_path().and_then(Path::file_stem).map_or_else(|| "빈 문서".to_owned(), |stem| stem.to_string_lossy().into_owned());
+        Some((self.editor.conversion_hwpx(self.version)?, title))
+    }
+
+    pub(crate) fn document_copy(&self, bytes: &[u8], part: &CopyPart, format: DocumentFormat) -> Option<Vec<u8>> {
+        self.editor.document_copy(bytes, part, format)
+    }
+
+    /// The selected block: body text, text in one cell paragraph, a block of cells or one object.
+    pub(crate) fn selected_part(&self) -> Option<CopyPart> {
+        if let Some((path, CellViewLocation::Block { anchor, focus })) = self.cell_view_location() {
+            return path.owners().is_empty().then(|| CopyPart::Cells {
+                table: path.root(),
+                rows: (anchor.row.min(focus.row), anchor.row.max(focus.row)),
+                columns: (anchor.column.min(focus.column), anchor.column.max(focus.column)),
+            });
+        }
+        if let Some((version, _, object)) = self.picture_focus
+            && version == self.version
+        {
+            return Some(CopyPart::Object(object));
+        }
+        if let Some((rectangle, _)) = self.selected_rectangle() {
+            return Some(CopyPart::Object(rectangle.owner));
+        }
+        if let Some(focus) = self.cell_focus {
+            let (caret, anchor) = (focus.caret.byte, focus.anchor.filter(|anchor| *anchor != focus.caret.byte)?);
+            return Some(CopyPart::CellText { paragraph: focus.caret.paragraph, bytes: anchor.min(caret)..anchor.max(caret) });
+        }
+        let (from, to) = self.section_scope_selection()?;
+        Some(CopyPart::Text { from, to })
+    }
+}

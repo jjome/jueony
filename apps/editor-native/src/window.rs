@@ -866,11 +866,13 @@ mod window_document_audit;
 
 #[path = "window_document_open.rs"]
 mod window_document_open;
+#[path = "window_office_formats.rs"]
+mod window_office_formats;
 
 fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
-        New | NewWindow | DocumentInfo | DocumentMadang | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy | ProtectOriginal
+        New | NewWindow | DocumentInfo | DocumentMadang | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SaveBlock | SaveHangul97 | SavePhoneCopy | ConvertPdf | ConvertPictures | SavePasswordCopy | ProtectOriginal
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
         | FillBodyFormFields | BusinessTemplates | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent

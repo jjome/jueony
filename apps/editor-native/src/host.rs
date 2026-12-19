@@ -1541,6 +1541,14 @@ impl Host {
         self.engine().export_html(self.current_document(version).ok()?.engine_document(), title)
     }
 
+    pub(crate) fn conversion_hwpx(&self, version: DocumentVersion) -> Option<Vec<u8>> {
+        self.engine().conversion_hwpx(self.current_document(version).ok()?.engine_document())
+    }
+
+    pub(crate) fn document_copy(&self, bytes: &[u8], part: &crate::CopyPart, format: DocumentFormat) -> Option<Vec<u8>> {
+        self.engine().document_copy(bytes, part, format)
+    }
+
     pub(crate) fn body_object_description(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Option<String> {
         self.engine().body_object_description(self.current_document(version).ok()?.engine_document(), object)
     }

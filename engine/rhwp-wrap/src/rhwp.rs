@@ -88,6 +88,8 @@ mod table_caption_create;
 mod table_placement_edit;
 mod table_flip;
 mod document_insert;
+mod document_copies;
+pub use document_copies::{CopyPart, document_copy};
 mod table_border;
 pub use table_border::TableBorder;
 pub use cell_fill::TableGradient;

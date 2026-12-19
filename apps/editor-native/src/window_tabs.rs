@@ -124,6 +124,9 @@ impl WindowState {
         } else {
             None
         };
+        if path.as_deref().is_some_and(|path| self.open_office_document(hwnd, path)) {
+            return;
+        }
         if self.create_document_tab(hwnd, path) && open {
             self.record_recent_document(hwnd);
         }

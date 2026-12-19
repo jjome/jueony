@@ -180,6 +180,8 @@ use std::sync::Arc;
 pub(crate) mod body_font_menu;
 #[path = "preview/paste_choice.rs"]
 mod paste_choice;
+#[path = "preview/office_formats.rs"]
+mod office_formats;
 #[path = "preview/cell_block_span.rs"]
 mod cell_block_span;
 #[path = "preview/hangul_editing.rs"]

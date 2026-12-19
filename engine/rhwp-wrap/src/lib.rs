@@ -28,6 +28,7 @@ pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::DocumentSummary;
+pub use rhwp::{CopyPart, document_copy};
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.
@@ -4911,6 +4912,11 @@ impl Document {
     /// page cannot be drawn.
     pub fn export_html(&self, title: &str) -> Option<String> {
         self.inner.export_html(title)
+    }
+
+    /// The document as HWPX for a copy in another format, also when HWPX cannot hold all of it.
+    pub fn conversion_hwpx(&self) -> Option<Vec<u8>> {
+        self.inner.conversion_hwpx()
     }
 
     /// 개체 설명문: the description a body picture, table or drawing object carries; none when

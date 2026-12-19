@@ -45,6 +45,34 @@ pub enum TableDelimiter {
     LineDrawing,
 }
 
+/// One font the document names, for 문서 정보 › 글꼴 정보.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DocumentFont {
+    pub name: String,
+    /// The font the file names to stand in for it.
+    pub substitute: Option<String>,
+    /// Whether some text in the document is set in it.
+    pub used: bool,
+    /// Whether the file carries the font.
+    pub embedded: bool,
+}
+
+/// One picture file the document holds or links to, for 문서 정보 › 그림 정보.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DocumentPictureFile {
+    pub name: String,
+    /// The format in capitals ("PNG").
+    pub format: String,
+    pub bytes: u64,
+    /// Zero where the picture's header does not say.
+    pub pixels: (u32, u32),
+    pub linked: bool,
+    /// How many picture objects show it.
+    pub uses: u32,
+    /// The size of the first of them, in HWPUNIT.
+    pub shown: (u32, u32),
+}
+
 /// Hangul 2024's 호환 문서 programs, in its target code order (0 한글 문서 … 3 훈민정음).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompatibleProgram {
@@ -1402,6 +1430,31 @@ pub(crate) trait DocumentEngine {
 
     /// Replaces the six summary strings; true when they changed.
     fn set_document_summary(&self, _document: &mut Self::Document, _values: &[String; 6]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 문서 정보 › 글꼴 정보: every font the document names.
+    fn document_fonts(&self, _document: &Self::Document) -> Result<Vec<DocumentFont>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 문서 정보 › 그림 정보: every picture file the document holds or links to.
+    fn document_picture_files(&self, _document: &Self::Document) -> Result<Vec<DocumentPictureFile>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 문서 정보 › 사용자 지정: the document's own name and value pairs.
+    fn custom_properties(&self, _document: &Self::Document) -> Result<Vec<(String, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Replaces the 사용자 지정 pairs; true when they changed.
+    fn set_custom_properties(&self, _document: &mut Self::Document, _properties: &[(String, String)]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 한글 문서(*.hwp) 압축 저장 for the next HWP save; true when it changed. Not an edit.
+    fn set_hwp_compression(&self, _document: &mut Self::Document, _compressed: bool) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

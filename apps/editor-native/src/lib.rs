@@ -256,4 +256,4 @@ pub use model::{BulletChoice, NumberingChoice, ParagraphListChange, ParagraphLis
 pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use model::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
-pub use contracts::{CellConversionSpan, CellPadding, CharacterConversion, CharacterReplacement, CompatibleProgram, ConversionParagraph, ConversionPlace, ConversionScope, StoryCharacterReplacement, TableDelimiter, TablePageBreak, TablePagination};
+pub use contracts::{CellConversionSpan, CellPadding, CharacterConversion, CharacterReplacement, CompatibleProgram, DocumentFont, DocumentPictureFile, ConversionParagraph, ConversionPlace, ConversionScope, StoryCharacterReplacement, TableDelimiter, TablePageBreak, TablePagination};

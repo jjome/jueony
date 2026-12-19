@@ -806,19 +806,19 @@ impl WindowState {
         use FileEntry::*;
         use MenuCommand as M;
         const ENTRIES: &[FileEntry] = &[
-            Item("새 문서(&N)", M::NewWindow), Item("문서마당(&T)...", M::DocumentMadang), Item("문서 시작 도우미(&G)", M::BusinessTemplates),
+            Item("새 문서(&N)", M::NewWindow), Item("문서마당(&T)...", M::DocumentMadang), Item("문서 시작 도우미(&G)...", M::StartAssistant),
             Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ImportPdfCopy),
             // 호환 문서 sits where Hangul's 파일 command list has it, before XML 문서.
             Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), Item("호환 문서(&U)...", M::CompatibleDocument),
             GreySub("XML 문서(&M)"), Separator,
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
-            Item("PDF로 저장하기(&F)...", M::ExportPdf), List("모바일 최적화 문서로 저장하기(&B)...", LIST_MOBILE_SAVE), Separator,
+            Item("PDF로 저장하기(&F)...", M::ExportPdf), Item("그림으로 저장하기...", M::SavePagesAsPictures), Item("저장 설정...", M::SaveSettings), List("모바일 최적화 문서로 저장하기(&B)...", LIST_MOBILE_SAVE), Separator,
             Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&N)...", M::DocumentLink), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
             List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
             GreySub("점자로 바꾸기(&L)"),
             Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
             Separator,
-            Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("인쇄(&P)...", M::Print),
+            Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("워터마크...", M::PrintWatermark), Item("인쇄(&P)...", M::Print),
             Separator, Recent, Separator, Classic, Separator,
             Item("문서 닫기(&C)", M::CloseTab), Item("끝(&X)", M::Close),
         ];
@@ -1707,6 +1707,8 @@ fn file_menu_icon(command: MenuCommand) -> Option<crate::hangul_chrome::icons::I
         MenuCommand::CurrentDocumentHistory | MenuCommand::DocumentInfo => Icon::Info,
         MenuCommand::PageSetup => Icon::EditPaper,
         MenuCommand::PrintPreview => Icon::Preview,
+        MenuCommand::PrintWatermark => Icon::Glyph,
+        MenuCommand::SavePagesAsPictures => Icon::PictureDocument,
         MenuCommand::Print => Icon::Print,
         MenuCommand::Undo => Icon::Undo,
         MenuCommand::Redo => Icon::Redo,

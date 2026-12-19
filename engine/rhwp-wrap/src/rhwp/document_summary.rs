@@ -239,6 +239,7 @@ impl EngineDocument {
         let (current, fingerprint) = parse(&self.core.get_document_metadata_native())
             .ok_or(EditDocumentError::UnsupportedContent)?;
         let program_changed = self.stamp_saving_program();
+        self.carry_custom_properties();
         if !current.editable {
             return Ok(program_changed);
         }

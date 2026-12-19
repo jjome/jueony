@@ -176,8 +176,9 @@ pub(crate) fn booklet_order(pages: &[u32]) -> Vec<u32> {
 
 pub(crate) fn start_print_preview(
     pdf: std::sync::Arc<Vec<u8>>, settings: PrintSettings, layout: ApprovedPreviewLayout, name: String,
+    extras: crate::print_extras::PrintExtras,
 ) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
-    start_preview_output(pdf, settings, name, Some(layout), None)
+    start_preview_output(pdf, settings, name, Some(layout), None, extras)
 }
 
 #[cfg(test)]
@@ -187,11 +188,12 @@ pub(crate) fn start_virtual_preview_output_for_test(
     if settings.device_name_for_test() != "Microsoft Print to PDF" || !output.is_absolute() || output.exists() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "test requires Microsoft Print to PDF and a new absolute output path"));
     }
-    start_preview_output(pdf, settings, name, Some(layout), Some(output))
+    start_preview_output(pdf, settings, name, Some(layout), Some(output), Default::default())
 }
 
 fn start_preview_output(
     pdf: std::sync::Arc<Vec<u8>>, settings: PrintSettings, name: String, layout: Option<ApprovedPreviewLayout>, output: Option<PathBuf>,
+    extras: crate::print_extras::PrintExtras,
 ) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
     thread::Builder::new().name("jueony-print-preview-output".into()).spawn(move || {
         let pages = settings.pages();
@@ -200,12 +202,14 @@ fn start_preview_output(
                 .map_err(PrintWorkflowError::PreviewLayout)?
             {
                 let relative = (0..pages.end - pages.start).collect();
-                return submit_pdf(&sheet_pdf, settings, &name, NUpMode::One, relative,
-                    PrintScale::ActualSize, output.as_deref(), Some(stock));
+                // Marks made for a page do not fit a sheet of several; the colours do.
+                let extras = crate::print_extras::PrintExtras { colours: extras.colours, toner_saving: extras.toner_saving, ..Default::default() };
+                return submit_pdf_with(&sheet_pdf, settings, &name, NUpMode::One, relative,
+                    PrintScale::ActualSize, output.as_deref(), Some(stock), &extras);
             }
         }
-        submit_pdf(&pdf, settings, &name, NUpMode::One, pages.collect(),
-            PrintScale::ActualSize, output.as_deref(), None)
+        submit_pdf_with(&pdf, settings, &name, NUpMode::One, pages.collect(),
+            PrintScale::ActualSize, output.as_deref(), None, &extras)
     })
 }
 

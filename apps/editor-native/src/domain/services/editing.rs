@@ -2165,6 +2165,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    /// 사용자 지정 properties as one history entry; the version stays when nothing changed.
+    pub(crate) fn set_custom_properties(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, properties: &[(String, String)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_custom_properties(document, properties)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 한글 문서(*.hwp) 압축 저장 for the next save; not an edit.
+    pub(crate) fn set_hwp_compression(&self, document: &mut EngineDocument<E>, compressed: bool) -> Result<bool, DocumentError> {
+        self.engine.set_hwp_compression(&mut document.document, compressed)
+    }
+
     /// 문서 요약 of a document just made, before anything else happens to it. It is not an edit:
     /// the version and history stay as they are.
     pub(crate) fn stamp_document_summary(&self, document: &mut EngineDocument<E>, values: &[String; 6]) -> Result<(), DocumentError> {

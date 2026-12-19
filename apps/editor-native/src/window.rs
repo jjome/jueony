@@ -262,7 +262,7 @@ use crate::{
     pointer::ClientPoint,
     preview::{TextDrag, CharacterCommand, Preview},
     print_dialog::{select_printer, select_printer_with_order},
-    print_preview::show_print_preview,
+    print_preview::{PreviewOutcome, show_preview},
     print_sink::{PrintScale, QueuedPrintJob},
     print_workflow::{PageOrder, PrintWorkflowError, start_print_preview, start_print_with_options},
     profile_directory::{ProfileArea, ProfileDirectory, ProfileError},
@@ -885,6 +885,8 @@ mod window_shift_space;
 
 #[path = "window_hangul_file.rs"]
 mod window_hangul_file;
+#[path = "window_output_commands.rs"]
+mod window_output_commands;
 
 #[path = "window_document_audit.rs"]
 mod window_document_audit;
@@ -895,7 +897,7 @@ mod window_document_open;
 fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
-        New | NewWindow | DocumentInfo | DocumentMadang | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy | ProtectOriginal | ChangeDocumentPassword | UnlockWriting | SaveDistribution
+        New | NewWindow | DocumentInfo | DocumentMadang | StartAssistant | PrintWatermark | SavePagesAsPictures | SaveSettings | HelpPages | AboutJueony | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy | ProtectOriginal | ChangeDocumentPassword | UnlockWriting | SaveDistribution
         | EditDistribution | ChangeDistributionPassword | DocumentSecurityLevel | MacroSecurityLevel | DocumentMacros
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
         | FillBodyFormFields | BusinessTemplates | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
@@ -973,7 +975,10 @@ impl Window {
 
     fn open_initial_document(&self, launch: LaunchArguments) {
         match launch {
-            LaunchArguments::Blank => self.state.restore_on_startup(self.hwnd),
+            LaunchArguments::Blank => {
+                self.state.restore_on_startup(self.hwnd);
+                self.state.offer_start_assistant(self.hwnd);
+            }
             LaunchArguments::NewWindow => self.state.start_new_window(self.hwnd),
             LaunchArguments::Open(path) => self.open_launch_document(path, None),
             LaunchArguments::OpenAt(path, place) => self.open_launch_document(path, Some(place)),

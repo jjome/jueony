@@ -39,6 +39,7 @@ pub use rhwp::{
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, CellStart, TableGrid, TableGridCell, TableOp, TableOpOutcome, TableResize, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::{DocumentInsertOptions, PageNumberText};
+pub use rhwp::{DocumentFont, DocumentPictureFile};
 pub use rhwp::DocumentSummary;
 pub use rhwp::document_security::{DistributionLimits, DocumentScript, PrivateDetail, PrivateField, PrivatePlace, distribution_limits, open_distribution_document, open_password_document, release_distribution_document};
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
@@ -6437,6 +6438,31 @@ impl Document {
     /// `hh:compatibleDocument`.
     pub fn set_compatible_program(&mut self, program: CompatibleProgram) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_compatible_program(program)
+    }
+
+    /// 문서 정보 › 글꼴 정보: every font the document names.
+    pub fn document_fonts(&self) -> Vec<DocumentFont> {
+        self.inner.document_fonts()
+    }
+
+    /// 문서 정보 › 그림 정보: every picture file the document holds or links to.
+    pub fn document_picture_files(&self) -> Vec<DocumentPictureFile> {
+        self.inner.document_picture_files()
+    }
+
+    /// 문서 정보 › 사용자 지정: the document's own name and value pairs.
+    pub fn custom_properties(&self) -> Vec<(String, String)> {
+        self.inner.custom_properties()
+    }
+
+    /// Replaces the 사용자 지정 pairs as one undo step; HWP and HWPX both keep them.
+    pub fn set_custom_properties(&mut self, properties: &[(String, String)]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_custom_properties(properties)
+    }
+
+    /// 한글 문서(*.hwp) 압축 저장 for the next HWP save; true when it changed. Not an edit.
+    pub fn set_hwp_compression(&mut self, compressed: bool) -> bool {
+        self.inner.set_hwp_compression(compressed)
     }
 
     /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드, 설명 and 날짜, and whether they can

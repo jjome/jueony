@@ -96,6 +96,8 @@ const PICTURE_PATH: u16 = 1501;
 const PICTURE_BROWSE: u16 = 1502;
 const PICTURE_FILL: u16 = 1504;
 const PICTURE_EFFECTS: u16 = 1534;
+/// 크기: the picture's size in percent of its own.
+const PICTURE_SCALE: u16 = 1539;
 /// The 확장 tab's controls use 1430–1459 and the 워터마크 tab's 1460–1479.
 const EXT: u16 = 1430;
 const PARITY: u16 = 1440;
@@ -116,9 +118,11 @@ pub(crate) enum PrintChoice {
 /// The fonts 글꼴 offers for a 글자 워터마크.
 const WATERMARK_FONTS: [&str; 6] = ["맑은 고딕", "함초롬바탕", "함초롬돋움", "바탕", "돋움", "굴림"];
 /// The colours 글자 색 offers, as red, green, blue.
-const WATERMARK_COLOURS: [(&str, [u8; 3]); 6] = [
+const WATERMARK_COLOURS: [(&str, [u8; 3]); 14] = [
     ("회색", [128, 128, 128]), ("검정", [0, 0, 0]), ("빨강", [220, 0, 0]), ("파랑", [0, 70, 200]),
     ("초록", [0, 140, 60]), ("주황", [240, 130, 0]),
+    ("연한 회색", [192, 192, 192]), ("진한 회색", [80, 80, 80]), ("보라", [128, 0, 160]), ("하늘색", [0, 160, 220]),
+    ("남색", [0, 32, 96]), ("노랑", [230, 200, 0]), ("분홍", [230, 90, 150]), ("갈색", [130, 75, 30]),
 ];
 /// What `&p`, `&P`, `&f` and `&d` stand for in 인쇄용 머리말/꼬리말.
 const CODES: &str = "왼쪽|가운데|오른쪽 (&p 쪽 번호, &P 전체 쪽 수, &f 파일 이름, &d 날짜)";
@@ -141,6 +145,12 @@ struct State {
     footer: RefCell<[String; 3]>,
     /// 그림 워터마크's 효과 없음, 회색조, 흑백 or 원래 그림에서.
     effect: Cell<u8>,
+    /// 글꼴's list: [`WATERMARK_FONTS`], then the other installed fonts.
+    fonts: Vec<String>,
+    /// The tab shown first.
+    first_tab: usize,
+    /// 워터마크 alone (미리 보기's and PDF로 저장하기's button): 설정 keeps the watermark, prints nothing.
+    mark_only: bool,
 }
 
 static LAYOUT: Layout = Layout {
@@ -162,7 +172,7 @@ const PRESETS: &str = "print";
 /// lines of 인쇄용 머리말/꼬리말 and the 그림 파일 are kept beside them, see `extra_values`). The
 /// printer and 인쇄 범위 belong to this computer and this document. Each radio comes before the
 /// controls it enables, and 가로 세로 같은 비율 유지 before 가로, which fills 세로.
-const KEPT: [presets::Kept; 53] = [
+const KEPT: [presets::Kept; 54] = [
     (BASIC, "method.basic"), (SPLIT, "method.split"), (NUP, "method.nup"), (BOOKLET, "method.booklet"),
     (BASIC_KIND, "method.basic_kind"), (NUP_COUNT, "method.nup_count"), (SKIP_BLANK, "skip_blank"), (CHUNK, "chunk"),
     (REVERSE, "reverse"), (SAVING, "saving"), (TO_FILE, "to_file"), (COPIES, "copies"), (COLLATE, "collate"), (PAPER, "paper"),
@@ -173,13 +183,13 @@ const KEPT: [presets::Kept; 53] = [
     (WATERMARK_NONE, "watermark.none"), (PICTURE_ON, "watermark.picture"), (TEXT_ON, "watermark.text"),
     (PICTURE_FILL, "picture.fill"), (1534, "picture.effect.none"), (1535, "picture.effect.grey"), (1536, "picture.effect.mono"),
     (1537, "picture.effect.original"), (1510, "picture.brightness"), (1512, "picture.contrast"), (1514, "picture.transparency"),
-    (1515, "picture.washed"),
+    (1515, "picture.washed"), (PICTURE_SCALE, "picture.scale"),
     (1473, "text"), (1518, "text.font"), (1520, "text.size"), (1522, "text.colour"), (1524, "text.angle"), (1525, "text.washed"),
     (1527, "text.transparency"),
     (1529, "position.paper"), (1530, "position.page"), (1532, "placement.behind"), (1533, "placement.in_front"),
 ];
 
-static CONTROLS: [Control; 112] = {
+static CONTROLS: [Control; 114] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(729, 498);
     [
     c(PRINT, Kind::DefaultButton, [504, 12, 82, 28], "인쇄(&D)"),
@@ -271,6 +281,8 @@ static CONTROLS: [Control; 112] = {
     c(1513, Kind::Label, [266, 224, 38, 20], "투명도"),
     field(1514, [310, 225, 44, 18], "%"),
     c(1515, Kind::Check, [266, 252, 120, 20], "워터마크 효과"),
+    c(1538, Kind::Label, [266, 282, 36, 20], "크기"),
+    field(PICTURE_SCALE, [310, 283, 44, 18], "%"),
     c(TEXT_ON, Kind::Radio, [33, 341, 120, 20], "글자 워터마크"),
     c(1516, Kind::Label, [53, 364, 52, 20], "글자 입력"),
     field(1473, [111, 366, 356, 18], ""),
@@ -300,6 +312,24 @@ static CONTROLS: [Control; 112] = {
 
 /// Shows 인쇄. `current` is the zero-based page the editor shows.
 pub(crate) fn hangul_print(owner: HWND, page_count: u32, current: u32, section: Option<Range<u32>>) -> Result<Option<PrintChoice>, PrintDialogError> {
+    let tab = FIRST_TAB.replace(0);
+    show(owner, page_count, current, section, tab, false)
+}
+
+/// Opens the next 인쇄 on its 워터마크 tab, as 쪽 > 워터마크 does in Hangul.
+pub(crate) fn open_on_watermark() {
+    FIRST_TAB.set(2);
+}
+
+/// 워터마크 on its own, for 미리 보기 and PDF로 저장하기: 설정 keeps it in
+/// [`crate::print_watermark`]. True when it was pressed.
+pub(crate) fn watermark_settings(owner: HWND) -> bool {
+    show(owner, 1, 0, None, 2, true).is_ok() && MARK_CHANGED.take()
+}
+
+fn show(
+    owner: HWND, page_count: u32, current: u32, section: Option<Range<u32>>, first_tab: usize, mark_only: bool,
+) -> Result<Option<PrintChoice>, PrintDialogError> {
     if owner.is_invalid() || page_count == 0 {
         return Err(PrintDialogError::InvalidRequest);
     }
@@ -315,12 +345,19 @@ pub(crate) fn hangul_print(owner: HWND, page_count: u32, current: u32, section: 
         device_mode: RefCell::new(None),
         papers: RefCell::new(Vec::new()),
         result: RefCell::new(None),
-        tab: Cell::new(0),
+        tab: Cell::new(first_tab),
         header: RefCell::new(["&f".into(), String::new(), "&d".into()]),
         footer: RefCell::new([String::new(), "- &p -".into(), String::new()]),
         effect: Cell::new(0),
+        fonts: {
+            let mut fonts: Vec<String> = WATERMARK_FONTS.map(str::to_owned).to_vec();
+            fonts.extend(crate::font_check::installed_families().into_iter().filter(|font| !WATERMARK_FONTS.contains(&font.as_str())));
+            fonts
+        },
+        first_tab,
+        mark_only,
     };
-    let template = hd::template("인쇄", &LAYOUT);
+    let template = hd::template(if mark_only { "워터마크" } else { "인쇄" }, &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.map_err(PrintDialogError::Dialog)?;
     unsafe {
         DialogBoxIndirectParamW(
@@ -346,7 +383,7 @@ fn parse_range(text: &str, page_count: u32) -> Option<Range<u32>> {
 
 /// "1,3,5-7" (one-based) as zero-based pages: in the order typed when `keep_order`, otherwise
 /// sorted with repeats dropped.
-fn parse_list(text: &str, page_count: u32, keep_order: bool) -> Option<Vec<u32>> {
+pub(crate) fn parse_list(text: &str, page_count: u32, keep_order: bool) -> Option<Vec<u32>> {
     let mut pages = Vec::new();
     for part in text.split(',') {
         pages.extend(parse_range(part, page_count)?);
@@ -356,6 +393,13 @@ fn parse_list(text: &str, page_count: u32, keep_order: bool) -> Option<Vec<u32>>
         pages.dedup();
     }
     (!pages.is_empty() && pages.len() <= 4096).then_some(pages)
+}
+
+thread_local! {
+    /// The tab the next 인쇄 opens on.
+    static FIRST_TAB: Cell<usize> = const { Cell::new(0) };
+    /// Whether 설정 closed [`watermark_settings`].
+    static MARK_CHANGED: Cell<bool> = const { Cell::new(false) };
 }
 
 thread_local! {
@@ -507,17 +551,19 @@ fn initialize(window: HWND, state: &State) {
     show_lines(window, FOOTER_LIST, &state.footer.borrow());
     let _ = unsafe { CheckRadioButton(window, i32::from(WATERMARK_NONE), i32::from(WATERMARK_NONE + 2), i32::from(WATERMARK_NONE)) };
     hd::fill_combo(window, PICTURE_FILL, &PICTURE_FILLS, 0);
-    hd::fill_combo(window, 1518, &WATERMARK_FONTS, 0);
+    let fonts: Vec<&str> = state.fonts.iter().map(String::as_str).collect();
+    hd::fill_combo(window, 1518, &fonts, 0);
     let colours: Vec<&str> = WATERMARK_COLOURS.iter().map(|(name, _)| *name).collect();
     hd::fill_combo(window, 1522, &colours, 0);
-    for (id, value) in [(1510_u16, "0"), (1512, "0"), (1514, "50"), (1520, "60"), (1524, "45"), (1527, "50")] {
+    for (id, value) in [(1510_u16, "0"), (1512, "0"), (1514, "50"), (1520, "60"), (1524, "45"), (1527, "50"), (PICTURE_SCALE, "100")] {
         set_text(window, id, value);
     }
     let _ = unsafe { CheckRadioButton(window, 1529, 1530, 1529) };
     let _ = unsafe { CheckRadioButton(window, 1532, 1533, 1532) };
+    restore_mark(window, state);
     show_effect(window, state);
     enable_watermark(window);
-    show_tab(window, 0);
+    show_tab(window, state.first_tab);
     let _ = unsafe { CheckRadioButton(window, i32::from(ALL), i32::from(SOME), i32::from(ALL)) };
     let _ = unsafe { CheckRadioButton(window, i32::from(BASIC), i32::from(NUP), i32::from(BASIC)) };
     hd::fill_combo(window, BASIC_KIND, &["자동 인쇄", "공급 용지에 맞추어"], 0);
@@ -536,6 +582,11 @@ fn initialize(window: HWND, state: &State) {
     enable(window, SECTION, state.section.is_some());
     enable(window, SELECTED, selected_pages(state.page_count).is_some());
     enable(window, LINKED, LINKED_DOCUMENTS.get() > 0);
+    if state.mark_only {
+        set_text(window, PRINT, "설정(&D)");
+        enable(window, PRINT, true);
+        enable(window, PREVIEW, false);
+    }
     // Hangul opens with 인쇄 focused; this runs after the toolkit's first-field focus.
     if let Some(button) = item(window, PRINT) {
         const WM_NEXTDLGCTL: u32 = 0x0028;
@@ -553,6 +604,46 @@ fn show_lines(window: HWND, id: u16, lines: &[String; 3]) {
         let wide: Vec<u16> = format!("{side}: {}", line.replace('&', "&&")).encode_utf16().chain([0]).collect();
         unsafe { SendMessageW(list, 0x0180, None, Some(LPARAM(wide.as_ptr() as isize))) };
     }
+}
+
+/// Shows the watermark kept from the last 인쇄, 미리 보기 or 워터마크.
+fn restore_mark(window: HWND, state: &State) {
+    let Some(setting) = crate::print_watermark::current() else { return };
+    let select = |id: u16, index: usize| {
+        if let Some(combo) = item(window, id) {
+            // CB_SETCURSEL
+            unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(combo, 0x014E, Some(WPARAM(index)), None) };
+        }
+    };
+    let tick = |id: u16, on: bool| {
+        let _ = unsafe { CheckDlgButton(window, i32::from(id), if on { BST_CHECKED } else { windows::Win32::UI::Controls::BST_UNCHECKED }) };
+    };
+    let behind = match &setting.mark {
+        Watermark::Picture { source, fill, effect, brightness, contrast, transparency, washed, behind, .. } => {
+            let _ = unsafe { CheckRadioButton(window, i32::from(WATERMARK_NONE), i32::from(TEXT_ON), i32::from(PICTURE_ON)) };
+            set_text(window, PICTURE_PATH, &source.to_string_lossy());
+            select(PICTURE_FILL, *fill);
+            state.effect.set(*effect);
+            for (id, value) in [(1510_u16, *brightness), (1512, *contrast), (1514, i32::from(*transparency)), (PICTURE_SCALE, i32::from(setting.scale))] {
+                set_text(window, id, &value.to_string());
+            }
+            tick(1515, *washed);
+            *behind
+        }
+        Watermark::Text { text, font, size_pt, colour, angle, transparency, washed, behind } => {
+            let _ = unsafe { CheckRadioButton(window, i32::from(WATERMARK_NONE), i32::from(TEXT_ON), i32::from(TEXT_ON)) };
+            set_text(window, 1473, text);
+            select(1518, state.fonts.iter().position(|name| name == font).unwrap_or(0));
+            select(1522, WATERMARK_COLOURS.iter().position(|(_, value)| value == colour).unwrap_or(0));
+            for (id, value) in [(1520_u16, size_pt.to_string()), (1524, angle.to_string()), (1527, transparency.to_string())] {
+                set_text(window, id, &value);
+            }
+            tick(1525, *washed);
+            *behind
+        }
+    };
+    let _ = unsafe { CheckRadioButton(window, 1529, 1530, if setting.in_body { 1530 } else { 1529 }) };
+    let _ = unsafe { CheckRadioButton(window, 1532, 1533, if behind { 1532 } else { 1533 }) };
 }
 
 /// 편집: the three parts typed as 왼쪽|가운데|오른쪽.
@@ -607,7 +698,7 @@ fn draw_effect(draw: &DRAWITEMSTRUCT, state: &State) {
 fn enable_watermark(window: HWND) {
     let picture = checked(window, PICTURE_ON);
     let text = checked(window, TEXT_ON);
-    for id in [PICTURE_BROWSE, PICTURE_FILL, 1534, 1535, 1536, 1537, 1510, 1512, 1514, 1515] {
+    for id in [PICTURE_BROWSE, PICTURE_FILL, 1534, 1535, 1536, 1537, 1510, 1512, 1514, 1515, PICTURE_SCALE] {
         enable(window, id, picture);
     }
     for id in [1473_u16, 1518, 1520, 1522, 1524, 1525, 1527] {
@@ -706,7 +797,7 @@ fn read_extras(window: HWND, state: &State) -> Result<PrintExtras, &'static str>
             .filter(|size| (1.0..=500.0).contains(size)).ok_or("글자 크기에 1~500 사이의 수를 입력하세요.")?;
         Some(Watermark::Text {
             text,
-            font: WATERMARK_FONTS[hd::combo_selection(window, 1518).unwrap_or(0).min(WATERMARK_FONTS.len() - 1)].into(),
+            font: state.fonts[hd::combo_selection(window, 1518).unwrap_or(0).min(state.fonts.len() - 1)].clone(),
             size_pt: size,
             colour: WATERMARK_COLOURS[hd::combo_selection(window, 1522).unwrap_or(0).min(WATERMARK_COLOURS.len() - 1)].1,
             angle: number(window, 1524, -360..=360).ok_or("각도에 -360~360 사이의 수를 입력하세요.")?,
@@ -733,6 +824,8 @@ fn read_extras(window: HWND, state: &State) -> Result<PrintExtras, &'static str>
         footer: checked(window, FOOTER_ON).then(|| state.footer.borrow().clone()),
         paper_frame: checked(window, FRAME),
         binder: hd::combo_selection(window, BINDER).unwrap_or(0).min(BINDER_CHOICES.len() - 1),
+        mark_scale: if checked(window, PICTURE_ON) { number(window, PICTURE_SCALE, 1..=1000).ok_or("크기에 1~1000 사이의 수를 입력하세요.")? as u16 } else { 100 },
+        mark_in_body: checked(window, 1530),
         watermark,
         ..PrintExtras::default()
     })
@@ -758,6 +851,17 @@ fn chosen_pages(window: HWND, state: &State) -> Result<Range<u32>, &'static str>
 }
 
 fn accept(window: HWND, state: &State) {
+    if state.mark_only {
+        match read_extras(window, state) {
+            Ok(extras) => {
+                crate::print_watermark::keep(&extras);
+                MARK_CHANGED.set(true);
+                let _ = unsafe { EndDialog(window, PRINT as isize) };
+            }
+            Err(message) => warn(window, message),
+        }
+        return;
+    }
     // 일부분 with separate pages ("1,3,5-7") or 사용자가 입력한 순서대로: the span they lie in and
     // which of its pages to print, in order.
     let typed = match typed_range(window) {
@@ -806,6 +910,7 @@ fn accept(window: HWND, state: &State) {
         Ok(extras) => extras,
         Err(message) => return warn(window, message),
     };
+    crate::print_watermark::keep(&extras);
     extras.page_list = page_list;
     let to_file = checked(window, TO_FILE);
     let (Some(across), Some(down)) = (number(window, ACROSS, 10..=400), number(window, DOWN, 10..=400)) else {
@@ -917,7 +1022,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         WM_LBUTTONDOWN => {
             let (x, y) = ((parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32);
-            if let Some(tab) = hd::tab_at(window, x, y).filter(|&tab| tab != state.tab.get()) {
+            if let Some(tab) = hd::tab_at(window, x, y).filter(|&tab| tab != state.tab.get() && !state.mark_only) {
                 state.tab.set(tab);
                 show_tab(window, tab);
             }
@@ -939,6 +1044,17 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 (presets::CONFIGURE, 0) => presets::configure(window, PRESETS, &capture_values(window, state)),
                 (PRINT, 0) => accept(window, state),
                 (PREVIEW, 0) => {
+                    // 미리 보기 shows what this dialog adds to the pages.
+                    match read_extras(window, state) {
+                        Ok(extras) => {
+                            crate::print_watermark::keep(&extras);
+                            crate::print_watermark::offer_preview(extras);
+                        }
+                        Err(message) => {
+                            warn(window, message);
+                            return 1;
+                        }
+                    }
                     *state.result.borrow_mut() = Some(Ok(PrintChoice::Preview));
                     let _ = unsafe { EndDialog(window, PREVIEW as isize) };
                 }

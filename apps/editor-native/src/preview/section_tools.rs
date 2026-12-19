@@ -138,7 +138,10 @@ impl Preview {
         let section = at.paragraph.section;
         let setup = self.editor.section_page_setup(version, section).ok()?;
         let widths = self.editor.section_column_widths(version, section).ok()?;
-        let paper = setup.oriented_size().0.0;
+        let paper = match setup.orientation {
+            jueony_editor_native::PageOrientation::Portrait => setup.paper_width.0,
+            jueony_editor_native::PageOrientation::Landscape => setup.paper_height.0,
+        };
         if widths.len() < 2 || paper == 0 {
             return None;
         }

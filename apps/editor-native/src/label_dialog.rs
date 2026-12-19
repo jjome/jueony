@@ -118,8 +118,8 @@ thread_local! {
 /// `name|paper|columns|rows|left|top|label|gap` lines, every measure in mm.
 fn parse_own_sheets(source: &str) -> Vec<Sheet> {
     source.lines().filter_map(|line| {
-        let (name, values) = line.split_once(\x27|\x27)?;
-        let values: Vec<f32> = values.split(\x27|\x27).map(|value| value.trim().parse().ok()).collect::<Option<_>>()?;
+        let (name, values) = line.split_once('|')?;
+        let values: Vec<f32> = values.split('|').map(|value| value.trim().parse::<f32>().ok()).collect::<Option<_>>()?;
         let [paper_width, paper_height, columns, rows, left, top, width, height, across, down] = values.try_into().ok()?;
         // The names live as long as the program: a handful of sheets a person typed.
         let sheet = Sheet {
@@ -143,7 +143,7 @@ fn own_sheets() -> Vec<Sheet> {
 /// Keeps a sheet from 라벨 용지 만들기 for later documents.
 fn keep_own_sheet(name: &str, sheet: Sheet) {
     let mut sheets = own_sheets();
-    let name: String = name.chars().filter(|ch| *ch != \x27|\x27 && !ch.is_control()).collect();
+    let name: String = name.chars().filter(|ch| *ch != '|' && !ch.is_control()).collect();
     sheets.retain(|kept| kept.name != name);
     sheets.push(Sheet { name: Box::leak(name.into_boxed_str()), ..sheet });
     let source: String = sheets.iter().map(|sheet| format!(
@@ -158,13 +158,13 @@ fn keep_own_sheet(name: &str, sheet: Sheet) {
     }
 }
 
-/// The sheets of one group; the last group holds the user\x27s own.
+/// The sheets of one group; the last group holds the user's own.
 fn group_sheets(group: usize) -> Vec<Sheet> {
     GROUP_SHEETS.get(group).map_or_else(own_sheets, |(_, sheets)| sheets.to_vec())
 }
 
-fn group_name(group: usize) -> &\x27static str {
-    GROUP_SHEETS.get(group).map_or(OWN_GROUP, |(name, _)| name)
+fn group_name(group: usize) -> &'static str {
+    GROUP_SHEETS.get(group).map_or(OWN_GROUP, |(name, _)| *name)
 }
 
 fn sheet_at((group, sheet): (usize, usize)) -> Option<Sheet> {

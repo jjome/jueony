@@ -103,7 +103,7 @@ static LINE_NUMBERS: Layout = Layout {
     width: 372, height: 262, controls: &LINE_NUMBER_CONTROLS, decor: &[Decor::Frame([16, 11, 254, 238])],
 };
 
-static LINE_NUMBER_CONTROLS: [Control; 19] = [
+static LINE_NUMBER_CONTROLS: [Control; 17] = [
     c(SET, Kind::DefaultButton, [280, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [280, 45, 80, 28], "취소"),
     c(SHOW, Kind::Check, [32, 24, 160, 20], "줄 번호 표시(&L)"),
@@ -121,8 +121,6 @@ static LINE_NUMBER_CONTROLS: [Control; 19] = [
     c(RESTART, Kind::Radio, [42, 170, 210, 20], "쪽마다 새 번호 시작(&P)"),
     c(RESTART + 1, Kind::Radio, [42, 194, 210, 20], "구역마다 새 번호 시작(&E)"),
     c(RESTART + 2, Kind::Radio, [42, 218, 210, 20], "이전 번호에 이어서 매기기(&C)"),
-    c(0, Kind::Label, [280, 90, 80, 20], ""),
-    c(0, Kind::Label, [280, 110, 80, 20], ""),
 ];
 
 /// 줄 번호 설정: the section's numbering as 설정 leaves it.

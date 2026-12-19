@@ -1,18 +1,16 @@
 //! Memos typed in their boxes beside the page, 메모 내용 보기 and the 주석 commands. 양식 개체 are
 //! in `window_forms.rs`; its edit boxes are typed in here too.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HINSTANCE, RECT};
-use windows::Win32::Graphics::Gdi::{CreateFontIndirectW, DEFAULT_CHARSET, DeleteObject, GetStockObject, HBRUSH, HFONT, LOGFONTW, WHITE_BRUSH};
+use windows::Win32::Graphics::Gdi::{CreateFontIndirectW, DEFAULT_CHARSET, DeleteObject, HFONT, LOGFONTW};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetParent, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HMENU, LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT,
-    MoveWindow, PostMessageW, RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW,
-    ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW,
-    WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
+    GetParent, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HMENU, PostMessageW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
+    SetWindowPos, SetWindowTextW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WS_BORDER, WS_CHILD, WS_VISIBLE,
 };
 use windows::core::PCWSTR;
 
@@ -39,17 +37,8 @@ struct BoxEditor {
     original: String,
 }
 
-struct MemoPane {
-    window: HWND,
-    list: HWND,
-    fields: Vec<u32>,
-    shown: Option<jueony_editor_native::DocumentVersion>,
-}
-
 thread_local! {
     static EDITOR: RefCell<Option<BoxEditor>> = const { RefCell::new(None) };
-    static PANE: RefCell<Option<MemoPane>> = const { RefCell::new(None) };
-    static PANE_FONT: Cell<HFONT> = const { Cell::new(HFONT(std::ptr::null_mut())) };
 }
 
 pub(super) fn wide(text: &str) -> Vec<u16> {
@@ -82,6 +71,18 @@ unsafe extern "system" fn edit_proc(window: HWND, message: u32, word: WPARAM, pa
         if let Ok(parent) = unsafe { GetParent(window) } {
             let _ = unsafe { SetFocus(Some(parent)) };
         }
+        return LRESULT(0);
+    }
+    // Ctrl+S saves with what was typed so far.
+    if message == WM_KEYDOWN && word.0 == usize::from(b'S') && pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL.0) {
+        if let Ok(parent) = unsafe { GetParent(window) } {
+            let _ = unsafe { SetFocus(Some(parent)) };
+            let _ = unsafe { PostMessageW(Some(parent), WM_COMMAND, WPARAM(crate::document_menu::MenuCommand::Save as usize), LPARAM(0)) };
+        }
+        return LRESULT(0);
+    }
+    // Its letter is not typed.
+    if message == WM_CHAR && word.0 == 0x13 {
         return LRESULT(0);
     }
     if message == WM_NCDESTROY {
@@ -322,8 +323,25 @@ impl WindowState {
                 .or_else(|| preview.annotations().memos.iter().find_map(|memo| memo.shape.clone()));
             shape.as_ref().and_then(crate::phrases::MemoLook::of_shape)
         };
-        let Some((look, this_section)) = crate::look_dialogs::show_memo_shape(hwnd, look) else { return };
+        let Some((look, scope)) = crate::look_dialogs::show_memo_shape(hwnd, look) else { return };
         let _ = unsafe { SetFocus(Some(hwnd)) };
+        if scope == crate::look_dialogs::MemoScope::NewSection {
+            if !self.active_document_allows_cell_edit() {
+                return self.set_notice(hwnd, "보호된 문서에서는 구역을 나눌 수 없습니다.");
+            }
+            let result = self.preview.borrow_mut().set_memo_shape_in_new_section(look.to_shape());
+            return match result {
+                Ok(()) => {
+                    let mut view = self.view.get();
+                    view.reset_scroll();
+                    self.view.set(view);
+                    self.after_annotation(hwnd, Ok(()), "");
+                    self.set_notice(hwnd, "새 구역에 메모 모양을 적용했습니다.");
+                }
+                Err(_) => self.set_notice(hwnd, "현재 위치에서 구역을 나눌 수 없어 메모 모양을 적용하지 않았습니다."),
+            };
+        }
+        let this_section = scope == crate::look_dialogs::MemoScope::Section;
         let none = self.preview.borrow().annotations().memos.is_empty();
         if none || !self.active_document_allows_cell_edit() {
             return invalidate(hwnd);
@@ -341,83 +359,19 @@ impl WindowState {
         invalidate(hwnd);
     }
 
-    /// Opens or closes the list of memos under the document as its view flag says.
+    /// Opens or closes 메모 내용 보기 among the 작업 창 as its view flag says.
     pub(super) fn memo_view_changed(&self, hwnd: HWND) {
+        use super::window_task_panes::PaneKind;
         let wanted = crate::hangul_chrome::view_flag("메모 내용");
-        let open = PANE.with_borrow(|pane| pane.as_ref().map(|pane| pane.window));
-        match (wanted, open) {
-            (true, None) => self.open_memo_pane(hwnd),
-            (false, Some(window)) => {
-                let _ = unsafe { DestroyWindow(window) };
-            }
+        match (wanted, self.task_pane_open(PaneKind::Memos)) {
+            (true, false) => self.toggle_task_pane(hwnd, PaneKind::Memos),
+            (false, true) => self.close_task_pane(hwnd, PaneKind::Memos),
             _ => {}
         }
     }
 
-    fn open_memo_pane(&self, hwnd: HWND) {
-        let Ok(module) = (unsafe { GetModuleHandleW(None) }) else { return };
-        let instance = HINSTANCE(module.0);
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(pane_proc), hInstance: instance, lpszClassName: w!("JueonyMemoPane"),
-            hbrBackground: HBRUSH(unsafe { GetStockObject(WHITE_BRUSH) }.0), ..Default::default()
-        };
-        unsafe { RegisterClassW(&class) };
-        let mut owner = RECT::default();
-        let _ = unsafe { GetWindowRect(hwnd, &mut owner) };
-        let height = 180 * dpi(hwnd) as i32 / 96;
-        let window = unsafe {
-            CreateWindowExW(
-                WS_EX_TOOLWINDOW, w!("JueonyMemoPane"), w!("메모 내용 보기"),
-                WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN,
-                owner.left + 16, owner.bottom - height - 40, (owner.right - owner.left - 32).max(300), height, Some(hwnd), None, Some(instance), None,
-            )
-        };
-        let Ok(window) = window else { return };
-        // LBS_NOTIFY | LBS_NOINTEGRALHEIGHT.
-        let list = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE::default(), w!("LISTBOX"), None, WS_CHILD | WS_VISIBLE | WS_VSCROLL | WINDOW_STYLE(0x0001 | 0x0100),
-                0, 0, 0, 0, Some(window), Some(HMENU(std::ptr::without_provenance_mut(1))), Some(instance), None,
-            )
-        };
-        let Ok(list) = list else {
-            let _ = unsafe { DestroyWindow(window) };
-            return;
-        };
-        let font = ui_font(13 * dpi(hwnd) as i32 / 96);
-        PANE_FONT.set(font);
-        unsafe { SendMessageW(list, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0))) };
-        PANE.set(Some(MemoPane { window, list, fields: Vec::new(), shown: None }));
-        let mut area = RECT::default();
-        unsafe {
-            let _ = GetClientRect(window, &mut area);
-            let _ = MoveWindow(list, 0, 0, area.right, area.bottom, true);
-            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-        }
-        self.sync_memo_pane();
-    }
-
-    /// Lists the document's memos in 메모 내용 보기 when they may have changed; called after a paint.
-    pub(super) fn sync_memo_pane(&self) {
-        let Some((list, shown)) = PANE.with_borrow(|pane| pane.as_ref().map(|pane| (pane.list, pane.shown))) else { return };
-        let Ok(preview) = self.preview.try_borrow() else { return };
-        let version = preview.document_version();
-        if shown == Some(version) {
-            return;
-        }
-        let all = preview.annotations();
-        unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
-        for (index, memo) in all.memos.iter().enumerate() {
-            let line = wide(&format!("{}. {}: {}", index + 1, memo.author, memo.text.replace('\n', " ")));
-            unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(line.as_ptr() as isize))) };
-        }
-        PANE.with_borrow_mut(|pane| if let Some(pane) = pane {
-            pane.fields = all.memos.iter().map(|memo| memo.field_id).collect();
-            pane.shown = Some(version);
-        });
-    }
-
-    fn open_listed_memo(&self, hwnd: HWND, field: u32, edit: bool) {
+    /// A memo pressed in 메모 내용 보기: the caret goes to its text, or with `edit` its box opens.
+    pub(super) fn open_listed_memo(&self, hwnd: HWND, field: u32, edit: bool) {
         self.finish_box_editor(hwnd);
         let found = self.preview.borrow_mut().go_to_memo(field);
         if !found {
@@ -435,6 +389,9 @@ impl WindowState {
     /// 이전/다음 주석 from anywhere; `kind` keeps to 각주 or 미주.
     pub(super) fn step_note(&self, hwnd: HWND, kind: Option<BodyNoteKind>, forward: bool) {
         self.finish_box_editor(hwnd);
+        if self.step_edited_note(hwnd, kind, forward) {
+            return;
+        }
         let found = self.preview.borrow_mut().step_note(kind, forward);
         let (name, particle) = match kind {
             Some(BodyNoteKind::Footnote) => ("각주", "가"),
@@ -454,6 +411,9 @@ impl WindowState {
     }
 
     fn note_here(&self, hwnd: HWND) -> Option<NoteView> {
+        if self.edited_note().is_some() {
+            return self.leave_edited_note(hwnd);
+        }
         if !self.active_document_allows_cell_edit() {
             self.set_notice(hwnd, "보호된 문서의 주석은 바꿀 수 없습니다.");
             return None;
@@ -472,9 +432,13 @@ impl WindowState {
     }
 
     pub(super) fn convert_note_here(&self, hwnd: HWND) {
+        let inside = self.edited_note().is_some();
         let Some(note) = self.note_here(hwnd) else { return };
         let result = self.preview.borrow_mut().convert_note(&note);
         self.after_annotation(hwnd, result, "이 주석은 바꿀 수 없습니다.");
+        if inside {
+            self.open_note_screen(hwnd, &note.place, None);
+        }
     }
 
     /// 각주/미주 변환 over the whole document.
@@ -494,12 +458,19 @@ impl WindowState {
     }
 
     pub(super) fn restore_note_number_here(&self, hwnd: HWND) {
+        let inside = self.edited_note().is_some();
         let Some(note) = self.note_here(hwnd) else { return };
-        if note.numbered {
-            return self.set_notice(hwnd, "이 주석에는 번호가 있습니다.");
+        let numbered = note.numbered;
+        if !numbered {
+            let result = self.preview.borrow_mut().restore_note_number(&note);
+            self.after_annotation(hwnd, result, "이 주석에 번호를 다시 넣을 수 없습니다.");
         }
-        let result = self.preview.borrow_mut().restore_note_number(&note);
-        self.after_annotation(hwnd, result, "이 주석에 번호를 다시 넣을 수 없습니다.");
+        if inside {
+            self.open_note_screen(hwnd, &note.place, None);
+        }
+        if numbered {
+            self.set_notice(hwnd, "이 주석에는 번호가 있습니다.");
+        }
     }
 
     /// 주석 저장하기: every 각주 and 미주 with its number, as a text or Hangul file.
@@ -550,44 +521,6 @@ impl WindowState {
 
 /// A memo box with room to type in, for an empty or short memo.
 fn room_to_type([left, top, right, bottom]: WindowBox) -> WindowBox {
-    [left, top, right, bottom.max(top + 72.0 * memo_boxes::painted_zoom())]
+    [left, top, right, bottom.max(top + memo_boxes::TYPED_HEIGHT * memo_boxes::painted_zoom())]
 }
 
-unsafe extern "system" fn pane_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> LRESULT {
-    let (list, field) = PANE.with_borrow(|pane| pane.as_ref().filter(|pane| pane.window == window).map_or((None, None), |pane| {
-        let row = unsafe { SendMessageW(pane.list, LB_GETCURSEL, None, None) }.0;
-        (Some(pane.list), usize::try_from(row).ok().and_then(|row| pane.fields.get(row)).copied())
-    }));
-    match message {
-        WM_SIZE => {
-            if let Some(list) = list {
-                let _ = unsafe { MoveWindow(list, 0, 0, (parameter.0 & 0xffff) as i32, (parameter.0 >> 16 & 0xffff) as i32, true) };
-            }
-            return LRESULT(0);
-        }
-        // LBN_SELCHANGE goes to the memo; LBN_DBLCLK types it.
-        WM_COMMAND if matches!(word.0 >> 16, 1 | 2) => {
-            let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindow(window, windows::Win32::UI::WindowsAndMessaging::GW_OWNER) };
-            if let (Ok(owner), Some(field)) = (owner, field) {
-                let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
-                if let Some(state) = state {
-                    state.open_listed_memo(owner, field, word.0 >> 16 == 2);
-                }
-            }
-            return LRESULT(0);
-        }
-        WM_NCDESTROY => {
-            PANE.set(None);
-            let font = PANE_FONT.replace(HFONT(std::ptr::null_mut()));
-            if !font.is_invalid() {
-                let _ = unsafe { DeleteObject(font.into()) };
-            }
-            // Closed by its own button: the view's check mark goes too.
-            if crate::hangul_chrome::view_flag("메모 내용") {
-                crate::hangul_chrome::toggle_view_flag("메모 내용");
-            }
-        }
-        _ => {}
-    }
-    unsafe { DefWindowProcW(window, message, word, parameter) }
-}

@@ -567,6 +567,8 @@ mod window_hidden_comment;
 
 #[path = "window_story_screens.rs"]
 mod window_story_screens;
+#[path = "window_note_screens.rs"]
+mod window_note_screens;
 
 #[path = "window_print_output.rs"]
 mod window_print_output;
@@ -749,9 +751,9 @@ struct WindowState {
     /// 숨은 설명's editing screen, while it is open: the document waiting aside and the comment.
     hidden_comment_screen: RefCell<Option<window_hidden_comment::HiddenCommentScreen>>,
     /// The last 숨은 설명 screen closed with a change, opened again when that change is undone.
-    hidden_comment_closed: RefCell<Option<window_hidden_comment::ClosedHiddenCommentScreen>>,
+    hidden_comment_closed: RefCell<Vec<window_hidden_comment::ClosedHiddenCommentScreen>>,
     /// A 숨은 설명 screen undo left with redo steps of its own (redo goes back into it).
-    hidden_comment_left: RefCell<Option<window_hidden_comment::LeftHiddenCommentScreen>>,
+    hidden_comment_left: RefCell<Vec<window_hidden_comment::LeftHiddenCommentScreen>>,
     /// The section the 바탕쪽 commands work on: it may go on with the 바탕쪽 of a section before it.
     master_section: Cell<usize>,
     page_number_prefix: RefCell<Option<window_page_number_position::PageNumberPrefix>>,
@@ -1088,8 +1090,8 @@ impl Window {
             user_style_shortcuts: RefCell::new(None),
             file_prompt: Cell::new(false),
             hidden_comment_screen: RefCell::new(None),
-            hidden_comment_closed: RefCell::new(None),
-            hidden_comment_left: RefCell::new(None),
+            hidden_comment_closed: RefCell::new(Vec::new()),
+            hidden_comment_left: RefCell::new(Vec::new()),
             master_section: Cell::new(0),
             page_number_prefix: RefCell::new(None),
             page_number_prefix_key_held: Cell::new(false),
@@ -1335,6 +1337,8 @@ unsafe extern "system" fn window_proc(
         } => {}
         // A memo box is typed in and a form object used or chosen where it is pressed.
         WM_LBUTTONDOWN if state.annotation_click(hwnd, wparam, lparam) => {}
+        // A press on a 각주/미주 edits it there; one outside the note being edited leaves it.
+        WM_LBUTTONDOWN if state.note_click(hwnd, wparam, lparam) => {}
         // 도형 그리기, and moving, resizing and turning chosen objects.
         WM_LBUTTONDOWN if state.begin_object_mouse(hwnd, wparam, lparam) => {}
         WM_MOUSEMOVE if state.move_object_mouse(hwnd, wparam, lparam) => {}
@@ -1478,6 +1482,7 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam.0 == window_macro_run::MACRO_TIMER => state.macro_tick(hwnd),
         WM_TIMER if wparam.0 == BODY_DRAG_EDGE_TIMER => state.scroll_body_drag_edge(hwnd),
         WM_TIMER if wparam.0 == window_object_mouse::OBJECT_DRAG_TIMER => state.object_drag_timer(hwnd),
+        WM_TIMER if wparam.0 == window_note_screens::NOTE_TIMER => state.settle_note_place(hwnd),
         WM_TIMER if wparam.0 == window_page_number_position::PAGE_NUMBER_PREFIX_TIMER => state.expire_page_number_prefix(hwnd),
         WM_TIMER if wparam.0 == window_history_summary::SUMMARY_TIMER => state.check_history_summary(hwnd, true),
         WM_TIMER if wparam.0 == window_hangul_shortcuts::CLOSE_TAB_CHORD_TIMER => state.expire_close_tab_chord(hwnd),

@@ -276,7 +276,7 @@ impl WindowState {
         let _ = unsafe { EndPaint(hwnd, &paint) };
         self.recheck_ordered_restore_after_paint(hwnd);
         self.place_box_editor(hwnd);
-        self.sync_memo_pane();
+        self.follow_note_growth(hwnd);
         self.refresh_chrome();
     }
 

@@ -450,6 +450,8 @@ pub struct Preview {
     /// On a 바탕쪽 or 머리말/꼬리말 editing screen: the page behind it.
     #[cfg(windows)]
     story_backdrop: Option<Arc<StoryBackdrop>>,
+    /// On an editing screen, the step its history stood at when it opened.
+    story_opened: Option<u64>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -731,6 +733,7 @@ impl Preview {
             story_block: None,
             #[cfg(windows)]
             story_backdrop: None,
+            story_opened: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,

@@ -2070,6 +2070,14 @@ impl Jueony {
         self.host.insert_section_break_with_page_border(version, at, setting)
     }
 
+    /// 메모 모양의 적용 범위 새 구역으로: splits the section at `at` and gives the memos from there on
+    /// `shape`, as one undo step. The receipt's caret is at the start of the new section.
+    pub fn insert_section_break_with_memo_shape(
+        &mut self, version: DocumentVersion, at: TextPosition, shape: crate::annotations::MemoShape,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_section_break_with_memo_shape(version, at, shape)
+    }
+
     /// 주석 모양의 적용 범위 새 구역으로: splits the section at `at` and gives the new section
     /// `footnote` and `endnote` as its shapes, as one undo step (Hangul 2024 does both at once).
     /// The receipt's caret is at the start of the new section.

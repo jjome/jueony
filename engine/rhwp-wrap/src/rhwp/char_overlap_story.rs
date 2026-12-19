@@ -33,7 +33,7 @@ pub(super) enum Story {
     Note,
 }
 
-fn text_box_paragraphs(control: &Control) -> Option<&Vec<Paragraph>> {
+pub(super) fn text_box_paragraphs(control: &Control) -> Option<&Vec<Paragraph>> {
     match control {
         Control::Shape(shape) if !matches!(shape.as_ref(), ShapeObject::Chart(_) | ShapeObject::Ole(_)) => {
             Some(&shape.drawing()?.text_box.as_ref()?.paragraphs)

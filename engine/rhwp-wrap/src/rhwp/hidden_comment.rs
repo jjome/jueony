@@ -478,8 +478,21 @@ impl EngineDocument {
     /// [`Self::comment_screen`] on the paper of `around`, which need not be a section of this
     /// document.
     pub(super) fn comment_screen_in(&self, paragraphs: Vec<Paragraph>, around: &Section) -> Result<Vec<u8>, EditDocumentError> {
+        self.comment_screen_numbered(paragraphs, around, None)
+    }
+
+    /// [`Self::comment_screen_in`] where the first 각주 number (미주 with `true`) is the one given.
+    pub(super) fn comment_screen_numbered(
+        &self, paragraphs: Vec<Paragraph>, around: &Section, number: Option<(bool, u16)>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
         let document = self.core.document();
         let mut screen = without_sections(document);
+        if let Some((endnote, number)) = number {
+            let start = if endnote { &mut screen.doc_properties.endnote_start_num } else { &mut screen.doc_properties.footnote_start_num };
+            *start = number.max(1);
+            screen.doc_properties.raw_data = None;
+            screen.doc_info.raw_stream = None;
+        }
         screen.sections.push(screen_section(around, Vec::new())?);
         let mut story = EngineDocument::create(NewDocument::A4Portrait).map_err(|_| EditDocumentError::EditFailed)?;
         story.core.set_document(screen);

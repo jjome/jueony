@@ -790,9 +790,7 @@ impl Surface {
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
                 object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, false);
-                crate::review_notes::draw_changes(
-                    &self.target, &self.paper, status_format, &paper, page.zoom, &self.change_marks, !self.memos.memos.is_empty(),
-                );
+                crate::review_notes::draw_changes(&self.target, &self.paper, &paper, page.zoom, &self.change_marks);
                 if !self.control_marks.is_empty() {
                     // 조판 부호: the control code's name in small blue brackets just above its line.
                     self.paper.SetColor(&rgb(40, 90, 200));
@@ -1487,8 +1485,13 @@ impl Surface {
                 object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, true);
                 object_overlay::draw(&self.target, &self.paper, &page);
                 self.target.PopAxisAlignedClip();
+                let (memo_left, note_left) = crate::memo_boxes::columns(
+                    (paper.left, paper.right), page.zoom, viewport.right, self.memos.column_width(page.zoom),
+                    crate::review_notes::column_width(&self.change_marks, page.zoom),
+                );
+                crate::review_notes::draw_notes(&self.target, &self.paper, status_format, &paper, page.zoom, &self.change_marks, note_left);
                 crate::memo_boxes::draw(
-                    &self.target, &self.paper, &self.memos, &paper, page.zoom, viewport.right, content_left as f32 * dip_per_pixel,
+                    &self.target, &self.paper, &self.memos, &paper, page.zoom, memo_left, content_left as f32 * dip_per_pixel,
                 );
                 if clipped_viewport.is_some() {
                     self.target.PopAxisAlignedClip();

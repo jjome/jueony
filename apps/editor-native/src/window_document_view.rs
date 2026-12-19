@@ -1268,17 +1268,27 @@ impl WindowState {
     /// keeps the confirmed selection for that cell owner, page, drawn number,
     /// text and paragraph formats.
     pub(super) fn view_cell_footnote(&self, hwnd: HWND) {
+        if self.edit_note_here(hwnd, Some(jueony_editor_native::note_editing::BodyNoteKind::Footnote)) {
+            return;
+        }
         self.open_cell_footnote(hwnd, false);
     }
 
     /// Opens the cell footnote after the one this window last opened in the
     /// same cell, wrapping to the cell's first; without one, as `view_cell_footnote`.
     pub(super) fn view_next_cell_footnote(&self, hwnd: HWND) {
+        let footnote = Some(jueony_editor_native::note_editing::BodyNoteKind::Footnote);
+        if self.step_edited_note(hwnd, footnote, true) || self.edit_note_here(hwnd, footnote) {
+            return;
+        }
         self.open_cell_footnote(hwnd, true);
     }
 
     /// Menu entry for the footnote of the selected body text box.
     pub(super) fn view_text_box_footnote(&self, hwnd: HWND) {
+        if self.edit_note_here(hwnd, Some(jueony_editor_native::note_editing::BodyNoteKind::Footnote)) {
+            return;
+        }
         if !self.begin_file_prompt(hwnd) {
             return;
         }

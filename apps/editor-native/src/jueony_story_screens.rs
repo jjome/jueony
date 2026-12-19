@@ -26,6 +26,27 @@ impl Jueony {
         self.host.story_screen(version, story, page)
     }
 
+    /// The editing screen of the 각주 or 미주 at `place`, with the page it is drawn on behind it
+    /// (`page` when it is there). With `typed`, what its open screen holds now, only that page and
+    /// the note's place there. What is edited goes back with [`Self::set_hidden_comment_story_in`].
+    pub fn note_screen(
+        &self, version: DocumentVersion, place: &crate::annotations::ControlPlace, page: u32, typed: Option<&[u8]>,
+    ) -> Result<StoryScreen, DocumentError> {
+        self.host.note_screen(version, place, page, typed)
+    }
+
+    /// Moves the body of an editing screen's own document to `area` ([`StoryScreen::area`]); not
+    /// an edit.
+    pub fn set_story_area(&mut self, version: DocumentVersion, area: [u32; 4]) -> Result<(), DocumentError> {
+        self.host.set_story_area(version, area)
+    }
+
+    /// Which step of the document's history it stands at, and the step 다시 실행 would do. Steps
+    /// keep their numbers through undo and redo, and no two in any document share one.
+    pub fn history_place(&self, version: DocumentVersion) -> Result<(u64, Option<u64>), DocumentError> {
+        self.host.history_place(version)
+    }
+
     /// One change of the document's 바탕쪽 as one undo step; gives the one it made or changed.
     pub fn change_master_pages(&mut self, version: DocumentVersion, change: MasterPageChange) -> Result<(DocumentVersion, Option<EditedStory>), DocumentError> {
         self.host.change_master_pages(version, change)

@@ -1939,6 +1939,19 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The editing screen of the 각주 or 미주 at `place`; with `typed`, what its open screen holds
+    /// now, only the page behind it and the note's place there.
+    fn note_screen(
+        &self, _document: &Self::Document, _place: &crate::annotations::ControlPlace, _page: u32, _typed: Option<&[u8]>,
+    ) -> Result<crate::StoryScreen, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Moves the body of an editing screen's own document; the story stays as it is.
+    fn set_story_area(&self, _document: &mut Self::Document, _area: [u32; 4]) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// One change of the document's 바탕쪽; gives the one it made or changed.
     fn change_master_pages(&self, _document: &mut Self::Document, _change: crate::MasterPageChange) -> Result<Option<crate::EditedStory>, DocumentError> {
         Err(DocumentError::Unsupported)

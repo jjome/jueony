@@ -68,9 +68,10 @@ impl StoryBackdropPaint {
             }
         }
         if let Some(bitmap) = &self.bitmap {
-            unsafe { target.DrawBitmap(bitmap, Some(paper), DIMMED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+            let shown = if backdrop.note.is_some() { 1.0 } else { DIMMED };
+            unsafe { target.DrawBitmap(bitmap, Some(paper), shown, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
         }
-        if margin_guides() {
+        if margin_guides() && backdrop.note.is_none() {
             let [left, top, right, bottom] = backdrop.area.map(|value| value * zoom);
             let guide = D2D_RECT_F { left: paper.left + left, top: paper.top + top, right: paper.left + right, bottom: paper.top + bottom };
             unsafe {

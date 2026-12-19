@@ -42,12 +42,19 @@ pub(super) enum PaneKind {
     Objects,
     QuickRun,
     Dictionary,
+    /// 메모 내용 보기.
+    Memos,
 }
 
-pub(super) const PANES: [PaneKind; 8] = [
+pub(super) const PANES: [PaneKind; 9] = [
     PaneKind::Outline, PaneKind::Pages, PaneKind::Clipboard, PaneKind::Styles, PaneKind::Bookmarks, PaneKind::Objects,
-    PaneKind::QuickRun, PaneKind::Dictionary,
+    PaneKind::QuickRun, PaneKind::Dictionary, PaneKind::Memos,
 ];
+
+thread_local! {
+    /// The memo pressed last in 메모 내용 보기 and when: a second press soon after types it.
+    static PRESSED_MEMO: Cell<Option<(u32, Instant)>> = const { Cell::new(None) };
+}
 
 impl PaneKind {
     const fn key(self) -> &'static str {
@@ -60,6 +67,7 @@ impl PaneKind {
             Self::Objects => "objects",
             Self::QuickRun => "quick-run",
             Self::Dictionary => "dictionary",
+            Self::Memos => "memos",
         }
     }
 
@@ -73,6 +81,7 @@ impl PaneKind {
             Self::Objects => "개체 목록",
             Self::QuickRun => "빠른 실행",
             Self::Dictionary => "한자 사전",
+            Self::Memos => "메모 내용 보기",
         }
     }
 
@@ -86,6 +95,7 @@ impl PaneKind {
             Self::Objects => Icon::SelectObject,
             Self::QuickRun => Icon::Expand,
             Self::Dictionary => Icon::Dictionary,
+            Self::Memos => Icon::Memo,
         }
     }
 
@@ -99,6 +109,7 @@ impl PaneKind {
             Self::Clipboard => "모두 지우기",
             Self::Styles => "스타일 창...",
             Self::Bookmarks => "책갈피 넣기...",
+            Self::Memos => "새 메모",
             _ => "",
         }
     }
@@ -115,6 +126,8 @@ enum Target {
     Object(ListedObject),
     Command(MenuCommand),
     Word(String),
+    /// A memo by its field number.
+    Memo(u32),
 }
 
 struct Row {
@@ -258,10 +271,19 @@ impl WindowState {
         panes.shown.set(shown);
         self.show_dock(owner);
         self.note_open_panes();
+        self.mark_memo_pane();
+    }
+
+    /// 보기 > 메모 > 메모 내용 보기 is checked while its pane is open.
+    fn mark_memo_pane(&self) {
+        if crate::hangul_chrome::view_flag("메모 내용") != self.task_pane_open(PaneKind::Memos) {
+            crate::hangul_chrome::toggle_view_flag("메모 내용");
+        }
     }
 
     fn keep_task_panes(&self) {
         self.note_open_panes();
+        self.mark_memo_pane();
         let panes = &self.task_panes;
         let open: Vec<&str> = panes.open.borrow().iter().map(|pane| pane.key()).collect();
         crate::view_layout::set_value("task-panes", &open.join(","));
@@ -294,7 +316,7 @@ impl WindowState {
         }
     }
 
-    fn close_task_pane(&self, owner: HWND, kind: PaneKind) {
+    pub(super) fn close_task_pane(&self, owner: HWND, kind: PaneKind) {
         let panes = &self.task_panes;
         let next = {
             let mut open = panes.open.borrow_mut();
@@ -437,7 +459,7 @@ impl WindowState {
         let made = Made { kind, version: preview.document_version(), extra };
         let edited = panes.made.borrow().as_ref()
             .is_some_and(|old| old.kind == made.kind && old.extra == made.extra && old.version != made.version);
-        if edited && matches!(kind, PaneKind::Outline | PaneKind::Objects)
+        if edited && matches!(kind, PaneKind::Outline | PaneKind::Objects | PaneKind::Memos)
             && panes.made_at.get().is_some_and(|at| at.elapsed().as_millis() < u128::from(LIST_WAIT_MS))
         {
             unsafe { SetTimer(Some(hwnd), LIST_TIMER, LIST_WAIT_MS, None) };
@@ -494,6 +516,15 @@ impl WindowState {
                     let count = counts.entry(object.kind).or_default();
                     *count += 1;
                     Row { detail: format!("{}쪽", object.page + 1), ..row(format!("{} {count}", object.kind), Target::Object(object)) }
+                }).collect()
+            }
+            PaneKind::Memos => {
+                let all = preview.annotations();
+                if all.memos.is_empty() { return empty("문서에 메모가 없습니다.") }
+                all.memos.iter().enumerate().map(|(index, memo)| {
+                    let text = memo.text.replace('\n', " ");
+                    let shown = if text.trim().is_empty() { "(빈 메모)" } else { text.trim() };
+                    Row { detail: memo.author.clone(), height: 30.0, ..row(format!("{}. {shown}", index + 1), Target::Memo(memo.field_id)) }
                 }).collect()
             }
             PaneKind::QuickRun => {
@@ -586,6 +617,7 @@ impl WindowState {
         match &rows[index].target {
             Target::Page(page) => preview.page().is_some_and(|shown| shown.index == *page),
             Target::Style(name) => style == Some(name.as_str()),
+            Target::Memo(field) => preview.memo_at_caret().is_some_and(|memo| memo.field_id == *field),
             Target::Place(at) => {
                 let caret = preview.caret_paragraph();
                 let key = |paragraph: jueony_editor_native::Paragraph| (paragraph.section, paragraph.index);
@@ -697,7 +729,7 @@ impl WindowState {
                     if detail > 0.0 {
                         canvas.text(&row.detail, PaneRect::new(line.right - detail - 6.0, line.top, line.right - 12.0, line.bottom), Font::Label, Align::Right, muted);
                     }
-                    if kind == PaneKind::Clipboard {
+                    if matches!(kind, PaneKind::Clipboard | PaneKind::Memos) {
                         canvas.hline(line.left, line.right, line.bottom - 1.0, rgb(236, 236, 236));
                     }
                 }
@@ -815,6 +847,7 @@ impl WindowState {
                 }
                 PaneKind::Styles => { self.menu_command(owner, WPARAM(MenuCommand::ParagraphStyle as usize), LPARAM(0)); return; }
                 PaneKind::Bookmarks => { self.menu_command(owner, WPARAM(MenuCommand::BodyBookmarks as usize), LPARAM(0)); return; }
+                PaneKind::Memos => { self.menu_command(owner, WPARAM(MenuCommand::InsertBodyMemo as usize), LPARAM(0)); return; }
                 _ => {}
             }
         }
@@ -888,6 +921,12 @@ impl WindowState {
             Target::Command(command) => {
                 let _ = unsafe { SetFocus(Some(owner)) };
                 self.menu_command(owner, WPARAM(command as usize), LPARAM(0));
+            }
+            Target::Memo(field) => {
+                let now = Instant::now();
+                let again = PRESSED_MEMO.replace(Some((field, now)))
+                    .is_some_and(|(last, then)| last == field && now.duration_since(then).as_millis() < 500);
+                self.open_listed_memo(owner, field, again);
             }
             Target::Word(word) => {
                 let _ = unsafe { SetFocus(Some(owner)) };

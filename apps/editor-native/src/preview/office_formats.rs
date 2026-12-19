@@ -27,6 +27,14 @@ impl Preview {
         self.editor.document_copy(bytes, part, format)
     }
 
+    /// The selected block as a copy of its own, when it is of a kind [`Self::selected_part`] does
+    /// not name: several paragraphs of one cell, and text or cells of a table inside another.
+    pub(crate) fn selected_piece(&self) -> Option<Vec<u8>> {
+        use jueony_editor_native::clip_model::ClipRead;
+        let source = self.clip_source()?;
+        self.editor.clip_read(self.version, ClipRead::Piece(&source)).ok().map(|piece| piece.document)
+    }
+
     /// The selected block: body text, text in one cell paragraph, a block of cells or one object.
     pub(crate) fn selected_part(&self) -> Option<CopyPart> {
         if let Some((path, CellViewLocation::Block { anchor, focus })) = self.cell_view_location() {

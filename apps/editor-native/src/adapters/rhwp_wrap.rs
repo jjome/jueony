@@ -3403,13 +3403,13 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn insert_document_with(
-        &self, document: &mut Document, at: TextPosition, bytes: &[u8], options: &crate::DocumentInsertOptions,
+        &self, document: &mut Document, at: TextPosition, documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<TextPosition, DocumentError> {
-        let options = rhwp_wrap::DocumentInsertOptions {
+        let documents: Vec<_> = documents.iter().map(|(bytes, options)| (bytes.clone(), rhwp_wrap::DocumentInsertOptions {
             keep_characters: options.keep_characters, keep_paragraphs: options.keep_paragraphs, keep_styles: options.keep_styles,
             keep_pages: options.keep_pages, bookmark: options.bookmark.clone(),
-        };
-        document.insert_document_with(engine_position(at), bytes, &options).map(app_position).map_err(edit_error)
+        })).collect();
+        document.insert_documents(engine_position(at), &documents).map(app_position).map_err(edit_error)
     }
 
     fn insert_page_number_text(
@@ -4310,6 +4310,7 @@ impl DocumentEngine for RhwpWrap {
         use crate::CopyPart;
         let part = match part.clone() {
             CopyPart::Whole => rhwp_wrap::CopyPart::Whole,
+            CopyPart::Piece => rhwp_wrap::CopyPart::Piece,
             CopyPart::Text { from, to } => rhwp_wrap::CopyPart::Text { from: engine_position(from), to: engine_position(to) },
             CopyPart::CellText { paragraph, bytes } => rhwp_wrap::CopyPart::CellText { paragraph: engine_cell(paragraph), bytes },
             CopyPart::Cells { table, rows, columns } => rhwp_wrap::CopyPart::Cells { table: engine_table(table), rows, columns },

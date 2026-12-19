@@ -3,7 +3,7 @@
 //! Hangul's options say what comes along of the other document's styles and page layout.
 use super::section_content::split_offset;
 use super::EngineDocument;
-use crate::{BodyParagraph, EditDocumentError, TextPosition};
+use crate::{BodyParagraph, DocumentEdit, EditDocumentError, TextPosition};
 
 /// The choices of Hangul 2024's 문서 끼워 넣기 dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,6 +26,28 @@ impl EngineDocument {
     pub(crate) fn insert_document(&mut self, at: TextPosition, bytes: &[u8]) -> Result<TextPosition, EditDocumentError> {
         let options = DocumentInsertOptions { keep_characters: true, keep_paragraphs: true, ..Default::default() };
         self.insert_document_with(at, bytes, &options)
+    }
+
+    /// Puts several files in one after another, each from a paragraph of its own; all or none.
+    pub(crate) fn insert_documents(
+        &mut self, at: TextPosition, documents: &[(Vec<u8>, DocumentInsertOptions)],
+    ) -> Result<TextPosition, EditDocumentError> {
+        let checkpoint = self.checkpoint().map_err(|_| EditDocumentError::EditFailed)?;
+        let mut place = Ok(at);
+        for (index, (bytes, options)) in documents.iter().enumerate() {
+            place = place.and_then(|mut at: TextPosition| {
+                if index > 0 && at.byte > 0 {
+                    self.apply(DocumentEdit::SplitParagraph { at })?;
+                    at = TextPosition { paragraph: BodyParagraph { paragraph: at.paragraph.paragraph + 1, ..at.paragraph }, byte: 0 };
+                }
+                self.insert_document_with(at, bytes, options)
+            });
+        }
+        if place.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(EditDocumentError::RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| EditDocumentError::RecoveryFailed)?;
+        place
     }
 
     pub(crate) fn insert_document_with(

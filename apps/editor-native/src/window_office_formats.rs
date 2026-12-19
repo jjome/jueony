@@ -154,9 +154,14 @@ impl WindowState {
         if !self.plain_copy_allowed(hwnd) {
             return;
         }
-        let part = self.preview.borrow().selected_part();
+        let (part, piece) = {
+            let preview = self.preview.borrow();
+            let part = preview.selected_part();
+            let piece = if part.is_none() { preview.selected_piece() } else { None };
+            (part.or_else(|| piece.is_some().then_some(CopyPart::Piece)), piece)
+        };
         let Some(part) = part else {
-            return self.set_notice(hwnd, "저장할 블록을 먼저 잡으세요. 본문 글자, 한 셀의 글자, 셀 블록, 그림과 글상자를 저장할 수 있습니다.");
+            return self.set_notice(hwnd, "저장할 블록을 먼저 잡으세요. 본문과 셀의 글자, 셀 블록, 그림과 글상자를 저장할 수 있습니다.");
         };
         if !self.begin_file_prompt(hwnd) {
             return;
@@ -166,14 +171,14 @@ impl WindowState {
         let current = self.preview.borrow().is_current_version(version);
         match chosen {
             Ok(Some(_)) if !current => self.set_notice(hwnd, "저장 대화상자를 열었을 때의 문서가 변경되었습니다. 다시 저장하세요."),
-            Ok(Some((path, format))) => self.write_block(hwnd, &path, &part, format),
+            Ok(Some((path, format))) => self.write_block(hwnd, &path, &part, piece, format),
             Ok(None) => {}
             Err(error) => show_file_error(hwnd, &error.to_string()),
         }
         self.end_file_prompt(hwnd);
     }
 
-    fn write_block(&self, hwnd: HWND, path: &Path, part: &CopyPart, format: Option<OfficeFormat>) {
+    fn write_block(&self, hwnd: HWND, path: &Path, part: &CopyPart, piece: Option<Vec<u8>>, format: Option<OfficeFormat>) {
         const DONE: &str = "고른 블록만 담았습니다.";
         let native = match format {
             None if file_dialog::document_format(path) == Some(DocumentFormat::Hwp) => DocumentFormat::Hwp,
@@ -182,7 +187,9 @@ impl WindowState {
         let made = {
             let _busy = Busy::new();
             let preview = self.preview.borrow();
-            preview.conversion_source().and_then(|(bytes, title)| Some((preview.document_copy(&bytes, part, native)?, title)))
+            preview.conversion_source().and_then(|(bytes, title)| {
+                Some((preview.document_copy(piece.as_deref().unwrap_or(&bytes), part, native)?, title))
+            })
         };
         let Some((bytes, title)) = made else {
             return show_file_error(hwnd, "고른 블록을 따로 저장할 수 없습니다.");

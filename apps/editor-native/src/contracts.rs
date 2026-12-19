@@ -1161,7 +1161,7 @@ pub(crate) trait DocumentEngine {
 
     /// 문서 끼워 넣기 with Hangul's choices; returns the caret after what went in.
     fn insert_document_with(
-        &self, _document: &mut Self::Document, _at: TextPosition, _bytes: &[u8], _options: &crate::DocumentInsertOptions,
+        &self, _document: &mut Self::Document, _at: TextPosition, _documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }

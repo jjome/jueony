@@ -5739,6 +5739,13 @@ impl Document {
         self.inner.insert_document_with(at, bytes, options)
     }
 
+    /// Puts several documents in one after another as one change: all of them or none.
+    pub fn insert_documents(
+        &mut self, at: TextPosition, documents: &[(Vec<u8>, DocumentInsertOptions)],
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_documents(at, documents)
+    }
+
     /// 표 뒤집기: mirrors or turns a simple body table as Hangul does; false when nothing moved.
     pub fn flip_table(&mut self, table: TableAddress, flip: TableFlip) -> Result<bool, EditDocumentError> {
         self.inner.flip_table(table, flip)

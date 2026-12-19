@@ -1874,6 +1874,117 @@ mod layout_tests {
         assert_eq!(first_line_top(&document, 19, 119), Some(9920 + 12166));
     }
 
+    /// Where body paragraph `para` is drawn: (page, top in HWPUNIT from the page top) of its
+    /// first text line on each page, and of its tables.
+    fn text_and_table_pages(document: &Document, para: usize) -> (Vec<(u32, i64)>, Vec<(u32, i64)>) {
+        use ::rhwp::renderer::render_tree::RenderNodeType;
+        let (mut text, mut tables) = (Vec::new(), Vec::new());
+        for page in 0..document.inner.core.page_count() {
+            let tree = document.inner.core.build_page_render_tree(page).unwrap();
+            let mut lines = Vec::new();
+            let mut stack = vec![&tree.root];
+            while let Some(node) = stack.pop() {
+                let top = (node.bbox.y * 75.0).round() as i64;
+                match &node.node_type {
+                    RenderNodeType::TextLine(line) if line.para_index == Some(para) => lines.push(top),
+                    RenderNodeType::Table(table) => {
+                        if table.para_index == Some(para) {
+                            tables.push((page, top));
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+                stack.extend(node.children.iter());
+            }
+            if let Some(top) = lines.into_iter().min() {
+                text.push((page, top));
+            }
+        }
+        (text, tables)
+    }
+
+    fn near(found: &[(u32, i64)], page: u32, top: i64) -> bool {
+        found.len() == 1 && found[0].0 == page && (found[0].1 - top).abs() <= 3
+    }
+
+    #[test]
+    fn a_page_end_table_not_kept_with_its_anchor_moves_alone_in_a_hangul_document() {
+        // 12-18 (Hangul 2024 page images and line records of the overlap fixture saved as a 한글
+        // 문서): a 2×2 자리 차지 table of 10000 (outer margins 283) anchored in the text paragraph
+        // after 34 lines does not fit. Not kept with its anchor (H1 81, H4 192 placed 1000 below
+        // its anchor) and not to be split, it goes alone to the top of the next page (offset
+        // dropped) and the anchor line and the next paragraph stay at 56000 and 57600; the next
+        // paragraph's page break opens yet another page. Kept with its anchor (H2 118), the anchor
+        // line goes with it, 10566 below the top. (A splittable table, H6 266, Hangul also moves
+        // whole with its anchor line; Jueony splits it as before.)
+        let mut document = open_document(OVERLAP_HANGUL).unwrap();
+        document.inner.core.relayout_for_compatible_document();
+        for (para, page) in [(81usize, 16u32), (192, 22)] {
+            let (text, tables) = text_and_table_pages(&document, para);
+            assert!(near(&text, page, 9920 + 56000), "paragraph {para}: text {text:?}");
+            assert!(near(&tables, page + 1, 9920 + 283), "paragraph {para}: table {tables:?}");
+            let (next, _) = text_and_table_pages(&document, para + 1);
+            assert!(near(&next, page, 9920 + 57600), "paragraph {}: {next:?}", para + 1);
+            let (start, _) = text_and_table_pages(&document, para + 2);
+            assert!(near(&start, page + 2, 9920), "paragraph {}: {start:?}", para + 2);
+        }
+        let (text, tables) = text_and_table_pages(&document, 118);
+        assert!(near(&text, 19, 9920 + 10566), "paragraph 118: text {text:?}");
+        assert!(near(&tables, 19, 9920 + 283), "paragraph 118: table {tables:?}");
+    }
+
+    const TABLE_ANCHOR_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-table-anchor-word.hwpx");
+    const TABLE_ANCHOR_WORD_HELD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-table-anchor-word-held.hwp");
+
+    #[test]
+    fn a_page_end_table_stays_and_its_anchor_line_moves_under_do_not_hold_anchor_of_table() {
+        // 12-18: an MS 워드 호환 문서 (Hangul 2024 saved it; lines of 2708, body 9920..75682)
+        // with a 10000 자리 차지 table anchored in the paragraph after 20 lines (H1 22, kept with
+        // its anchor H2 45, 1000 below it H4 91). With `doNotHoldAnchorOfTable` the table stays at
+        // 56868 (+ offset + 283) running into the bottom margin and the anchor line goes to the
+        // top of the next page, the next paragraph 2708 below it. The same HWP less the switch
+        // moves the table to the next page and its anchor line below it (10566; 11566 for the table
+        // placed 1000 below its anchor, not followed yet).
+        let mut word = open_document(TABLE_ANCHOR_WORD).unwrap();
+        word.inner.core.relayout_for_compatible_document();
+        let mut held = open_document(TABLE_ANCHOR_WORD_HELD).unwrap();
+        held.inner.core.relayout_for_compatible_document();
+        for (para, offset) in [(22usize, 0i64), (45, 0), (91, 1000)] {
+            let (text, tables) = text_and_table_pages(&word, para);
+            assert_eq!(tables.len(), 1, "paragraph {para}: table {tables:?}");
+            let page = tables[0].0;
+            assert!(near(&tables, page, 9920 + 56868 + offset + 283), "paragraph {para}: table {tables:?}");
+            assert!(near(&text, page + 1, 9920), "paragraph {para}: text {text:?}");
+            let (next, _) = text_and_table_pages(&word, para + 1);
+            assert!(near(&next, page + 1, 9920 + 2708), "paragraph {}: {next:?}", para + 1);
+            if offset != 0 {
+                // Not followed yet: the engine draws this table on both pages (Hangul: 1000 below
+                // the top of the next page, the anchor line at 11566).
+                continue;
+            }
+            let (text, tables) = text_and_table_pages(&held, para);
+            assert_eq!(tables.len(), 1, "held paragraph {para}: table {tables:?}");
+            let page = tables[0].0;
+            assert!(near(&tables, page, 9920 + offset + 283), "held paragraph {para}: table {tables:?}");
+            assert!(near(&text, page, 9920 + 10566 + offset), "held paragraph {para}: text {text:?}");
+        }
+    }
+
+    #[test]
+    fn typing_in_an_hwp_table_anchor_keeps_its_line_below_the_table() {
+        // An HWP file edited in this session: typing into the anchor paragraph of a 자리 차지 table
+        // lays it out again; its line stands under the table (12-18) and is drawn, where before
+        // the edit session drew no line at all.
+        let mut held = open_document(TABLE_ANCHOR_WORD_HELD).unwrap();
+        held.inner.core.relayout_for_compatible_document();
+        held.inner.core.insert_text_native(0, 22, 0, "가").unwrap();
+        let (text, tables) = text_and_table_pages(&held, 22);
+        assert_eq!(tables.len(), 1, "table {tables:?}");
+        let (page, top) = tables[0];
+        assert!(near(&text, page, top - 283 + 10566), "text {text:?} under {tables:?}");
+    }
+
     #[test]
     fn a_paragraph_off_the_grid_gaining_a_line_moves_the_next_one_at_once() {
         // 12-18: paragraph 7 of the spacing fixtures is off the grid and paragraph 8 on it (500

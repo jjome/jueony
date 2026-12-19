@@ -108,11 +108,11 @@ impl EngineDocument {
 pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragraph) -> bool {
     use ::rhwp::model::control::FieldType;
     paragraph.controls.iter().any(|control| {
-        matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink
+        matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink
             || super::hyperlinks::is_proof_mark(&field.command))
     })
         && paragraph.controls.iter().all(|control| {
-            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_))
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))
         })
 }
 
@@ -120,7 +120,7 @@ pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragrap
 /// but not inside, so typing beside a form never removes it.
 pub(super) fn edit_keeps_forms(paragraph: &::rhwp::model::paragraph::Paragraph, start: usize, end: usize) -> bool {
     paragraph.controls.iter().zip(paragraph.control_text_positions())
-        .all(|(control, position)| !matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)) || start == end || position <= start || position >= end)
+        .all(|(control, position)| !matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_)) || start == end || position <= start || position >= end)
 }
 
 fn collect(node: &RenderNode, marks: &mut Vec<FormMark>) {
@@ -129,8 +129,7 @@ fn collect(node: &RenderNode, marks: &mut Vec<FormMark>) {
     }
     if let RenderNodeType::FormObject(form) = &node.node_type {
         let (label, checked) = match form.form_type {
-            // An empty combo or edit box shows its name, in red, as Hangul does while designing.
-            FormType::ComboBox | FormType::Edit if form.display_or_text().is_empty() => (form.name.clone(), true),
+            // A combo or edit box shows its text; an empty one stays blank (Hangul 2024, 12-20).
             FormType::ComboBox | FormType::Edit => (form.display_or_text().to_owned(), false),
             _ => (form.caption.clone(), form.value != 0),
         };

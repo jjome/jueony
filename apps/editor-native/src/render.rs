@@ -36,6 +36,7 @@ use self::picture::PictureCache;
 mod amd_display;
 mod equation;
 pub(crate) mod object_overlay;
+mod object_ink;
 mod page_gradient;
 mod run_effects;
 pub(crate) mod story_backdrop;
@@ -395,6 +396,7 @@ struct Surface {
     text: ID2D1SolidColorBrush,
     equation_ink: ID2D1SolidColorBrush,
     pictures: PictureCache,
+    inks: object_ink::ObjectInks,
     page_background: PictureCache,
     target: ID2D1HwndRenderTarget,
     size: D2D_SIZE_U,
@@ -445,6 +447,7 @@ impl Surface {
                 text: target.CreateSolidColorBrush(&rgb(29, 49, 69), None)?,
                 equation_ink: target.CreateSolidColorBrush(&rgb(0, 0, 0), None)?,
                 pictures: PictureCache::default(),
+                inks: object_ink::ObjectInks::default(),
                 page_background: PictureCache::default(),
                 target,
                 size,
@@ -666,7 +669,29 @@ impl Surface {
                     rgb(255, 255, 255)
                 }));
             }
-            self.target.SetTransform(&Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0));
+            let view = Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0);
+            self.target.SetTransform(&view);
+            let drawings = document_page.map(|document| &document.drawings);
+            // The drawing objects of one plane: 0 behind the text, 1 with it, 2 in front of it.
+            let show_pictures = crate::hangul_chrome::view_flag("그림");
+            let inks = &mut self.inks;
+            let (ink_target, ink_factory, ink_brush, ink_frame) = (&self.target, &self.factory, &self.paper, &self.outline);
+            let mut draw_plane = |plane: u8| -> Result<()> {
+                for item in drawings.into_iter().flat_map(|drawings| &drawings.items).filter(|item| item.plane == plane) {
+                    if item.picture && !show_pictures {
+                        // Hangul keeps the layout and shows only the picture's frame.
+                        ink_target.DrawRectangle(&document_rect(item.bounds, &page), ink_frame, 1.0, None::<&ID2D1StrokeStyle>);
+                    } else if item.native {
+                        for picture in pictures.iter().filter(|picture| picture.owner() == item.owner) {
+                            picture.draw(ink_target);
+                        }
+                    } else {
+                        inks.draw(ink_target, ink_factory, ink_brush, &page, view, item)?;
+                    }
+                }
+                Ok(())
+            };
+            let inked = |owner: jueony_editor_native::BodyObjectAddress| drawings.is_some_and(|drawings| drawings.paints(owner));
             if draw_body {
                 if let Some(clip) = &clipped_viewport {
                     self.target.PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -1034,6 +1059,7 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
+                draw_plane(0)?;
                 if let Some(document) = document_page {
                     for &(bounds, [r, g, b]) in document.cell_backgrounds.iter().chain(&document.paragraph_backgrounds) {
                         self.paper.SetColor(&rgb(r, g, b));
@@ -1085,17 +1111,19 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
+                draw_plane(1)?;
                 for rectangle in document_page.into_iter().flat_map(|document| {
                     document.basic_rectangle.into_iter().chain(document.basic_rectangle_pair.into_iter().flatten())
                         .chain(document.basic_rectangle_triple.into_iter().flatten())
                         .chain(document.basic_rectangle_set.iter().copied())
                 }) {
                     let bounds = document_rect(rectangle.bounds, &page);
-                    if let Some([r, g, b]) = rectangle.fill {
+                    let drawn = inked(rectangle.owner);
+                    if let Some([r, g, b]) = rectangle.fill.filter(|_| !drawn) {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.FillRectangle(&bounds, &self.paper);
                     }
-                    if let Some(([r, g, b], width)) = rectangle.stroke {
+                    if let Some(([r, g, b], width)) = rectangle.stroke.filter(|_| !drawn) {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.DrawRectangle(&bounds, &self.paper, width as f32 * page.zoom, None::<&ID2D1StrokeStyle>);
                     }
@@ -1111,9 +1139,10 @@ impl Surface {
                         self.target.DrawRectangle(&bounds, &self.focus, width, None::<&ID2D1StrokeStyle>);
                     }
                 }
-                let show_pictures = crate::hangul_chrome::view_flag("그림");
-                for picture in pictures {
-                    if show_pictures {
+                for picture in &pictures {
+                    if picture.owner().is_some_and(inked) {
+                        // Painted in its place among the drawing objects.
+                    } else if show_pictures {
                         picture.draw(&self.target);
                     } else {
                         // Hangul keeps the layout and shows only the picture's frame.
@@ -1125,17 +1154,6 @@ impl Surface {
                             Some(picture::PaintedPictureOwner::Floating(owner)) => painted_floating_pictures.push(owner),
                             None => {}
                         }
-                    }
-                }
-                for (index, &bounds) in frame.selected_object_bounds.iter().enumerate() {
-                    let width = if index + 1 == frame.selected_object_bounds.len() { 2.0 } else { 1.0 };
-                    let outline = document_rect(bounds, &page);
-                    self.target.DrawRectangle(&outline, &self.focus, width, None::<&ID2D1StrokeStyle>);
-                    // Hangul marks each chosen object with eight small handles on its outline.
-                    self.paper.SetColor(&rgb(255, 255, 255));
-                    for handle in object_handles(outline) {
-                        self.target.FillRectangle(&handle, &self.paper);
-                        self.target.DrawRectangle(&handle, &self.focus, 1.0, None::<&ID2D1StrokeStyle>);
                     }
                 }
                 if let Some([first, active]) = frame.selected_picture_pair {
@@ -1208,8 +1226,15 @@ impl Surface {
                     }
                 }
                 // Each run in its own colour (links, 글자 색); black runs keep the text brush.
-                let runs = document_page.into_iter().flat_map(|document| document.text.iter().filter(|run| !run.text.is_empty()));
-                for (span, run) in spans.iter().zip(runs).chain(note_marks.iter().map(|(span, run)| (span, *run))) {
+                // Text in a turned shape is painted turned, with its shape.
+                let runs = document_page.into_iter().flat_map(|document| {
+                    document.text.iter().enumerate().filter(|(_, run)| !run.text.is_empty())
+                        .map(|(index, run)| (run, document.drawings.paints_run(index)))
+                });
+                for (span, (run, own)) in spans.iter().zip(runs).chain(note_marks.iter().map(|(span, run)| (span, (*run, false)))) {
+                    if own {
+                        continue;
+                    }
                     run_effects::draw(&self.target, &self.factory, &self.text, &self.paper, span, run, &page);
                 }
                 self.paper.SetColor(&rgb(255, 255, 255));
@@ -1279,7 +1304,11 @@ impl Surface {
                     }
                 }
                 // Ellipses and straight lines in their own paint.
-                for shape in document_page.into_iter().flat_map(|document| &document.simple_shapes) {
+                for (index, shape) in document_page.into_iter().flat_map(|document| document.simple_shapes.iter().enumerate()) {
+                    // `simple_shape_owners` goes with the shapes that are objects, in order.
+                    if document_page.and_then(|document| document.simple_shape_owners.get(index).copied().flatten()).is_some_and(inked) {
+                        continue;
+                    }
                     match shape {
                         &jueony_editor_native::PageSimpleShape::Ellipse { bounds, fill, stroke } => {
                             let rect = document_rect(bounds, &page);
@@ -1331,7 +1360,7 @@ impl Surface {
                 }
                 // Text box frames, in each box's own line colour and width.
                 for item in document_page.into_iter().flat_map(|document| &document.text_boxes) {
-                    if let Some(([r, g, b], width)) = item.stroke {
+                    if let Some(([r, g, b], width)) = item.stroke.filter(|_| !inked(item.owner)) {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.DrawRectangle(
                             &document_rect(item.bounds, &page), &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>,
@@ -1403,6 +1432,13 @@ impl Surface {
                     for equation in &document.equations {
                         let bounds = document_rect(equation.bounds, &page);
                         let selected = frame.selected_equation == Some(equation.owner);
+                        if inked(equation.owner) {
+                            // Painted as Hangul shows it: no box until it is chosen.
+                            if selected {
+                                self.target.DrawRectangle(&bounds, &self.focus, 1.0, None::<&ID2D1StrokeStyle>);
+                            }
+                            continue;
+                        }
                         if selected {
                             self.target.FillRectangle(&bounds, &self.selection);
                         }
@@ -1411,8 +1447,22 @@ impl Surface {
                             1.0, None::<&ID2D1StrokeStyle>,
                         );
                     }
-                    for (_, ink) in &equations {
-                        ink.draw(&self.target, &self.equation_ink);
+                    for (equation, ink) in &equations {
+                        if !inked(equation.owner) {
+                            ink.draw(&self.target, &self.equation_ink);
+                        }
+                    }
+                }
+                draw_plane(2)?;
+                for (index, &bounds) in frame.selected_object_bounds.iter().enumerate() {
+                    let width = if index + 1 == frame.selected_object_bounds.len() { 2.0 } else { 1.0 };
+                    let outline = document_rect(bounds, &page);
+                    self.target.DrawRectangle(&outline, &self.focus, width, None::<&ID2D1StrokeStyle>);
+                    // Hangul marks each chosen object with eight small handles on its outline.
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                    for handle in object_handles(outline) {
+                        self.target.FillRectangle(&handle, &self.paper);
+                        self.target.DrawRectangle(&handle, &self.focus, 1.0, None::<&ID2D1StrokeStyle>);
                     }
                 }
                 if let Some(composition) = &composition {

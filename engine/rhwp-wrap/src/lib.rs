@@ -1724,6 +1724,87 @@ pub struct Page {
     /// 문단 무늬: the box, the pattern (1 가로줄, 2 세로줄, 3 역대각선, 4 대각선, 5 십자, 6 격자) and
     /// its colour, drawn over the box's background.
     pub paragraph_patterns: Vec<(Rect, u8, [u8; 3])>,
+    /// The page's objects, and what its drawing objects paint.
+    pub drawings: PageDrawings,
+}
+
+pub use ::rhwp::renderer::object_ink::{InkCommand, InkPaint, InkSegment, InkStroke};
+
+/// One step down from a paragraph: the control, its cell (0 for a text box or note) and the
+/// paragraph in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectStep {
+    pub control: usize,
+    pub cell: usize,
+    pub paragraph: usize,
+}
+
+/// Where an object is: a body paragraph, the steps down through cells, text boxes and notes,
+/// and the object's control in the paragraph reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectPath {
+    pub section: usize,
+    pub paragraph: usize,
+    pub steps: Vec<ObjectStep>,
+    pub control: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageObjectKind {
+    Table,
+    Picture,
+    Equation,
+    Chart,
+    Ole,
+    Group,
+    TextArt,
+    TextBox,
+    Rectangle,
+    /// 타원, 직선, 호, 다각형, 곡선 or 연결선.
+    Shape,
+    Form,
+}
+
+/// An object on a page, wherever it is, with the box it takes there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageObject {
+    pub path: ObjectPath,
+    pub kind: PageObjectKind,
+    pub bounds: Rect,
+}
+
+/// A drawing object as painted, in page DIPs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageDrawing {
+    /// Its control when it is directly in the body.
+    pub owner: Option<BodyObjectAddress>,
+    /// 0 behind the text, 1 with it, 2 in front of it.
+    pub plane: u8,
+    pub clip: Option<Rect>,
+    pub bounds: Rect,
+    /// A picture, which 보기 > 그림 can hide.
+    pub picture: bool,
+    /// Painted from `Page::pictures` at this place in the order; `ink` is empty.
+    pub native: bool,
+    pub ink: std::sync::Arc<Vec<InkCommand>>,
+}
+
+/// Pages compare equal whatever this holds: it only says again, for painting and choosing, what
+/// the page's document already has.
+impl PartialEq for PageDrawings {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PageDrawings {
+    /// In painting order.
+    pub items: Vec<PageDrawing>,
+    /// Every object of the page, an object in another after it.
+    pub objects: Vec<PageObject>,
+    /// Ranges of `Page::text` the drawings paint themselves (text in turned shapes).
+    pub own_text: Vec<(usize, usize)>,
 }
 
 /// A straight line in page DIPs, in one of the engine's dash styles.
@@ -3051,6 +3132,11 @@ impl Document {
     /// their page bounds and whether each is a group.
     pub fn page_drawing_objects(&self, page: u32) -> Vec<(BodyObjectAddress, Rect, bool)> {
         self.inner.page_drawing_objects(page)
+    }
+
+    /// What the object at `path` is; `None` when there is none.
+    pub fn object_kind(&self, path: &ObjectPath) -> Option<PageObjectKind> {
+        self.inner.object_kind(path)
     }
 
     /// How many body objects are 보호 (locked).
@@ -5126,6 +5212,27 @@ impl Document {
         original: &str, script: &str,
     ) -> Result<bool, EditDocumentError> {
         self.inner.replace_inline_equation_script(format, page, owner, original, script)
+    }
+
+    /// 수식 at `byte` of a body, cell, text box, 머리말/꼬리말, note or nested cell paragraph; its
+    /// control index.
+    pub fn insert_equation_in(&mut self, place: &CommentParagraph, byte: usize, script: &str) -> Result<usize, EditDocumentError> {
+        self.inner.insert_equation_in(place, byte, script)
+    }
+
+    /// The script of the equation at `path`.
+    pub fn equation_script(&self, path: &ObjectPath) -> Option<&str> {
+        self.inner.equation_script(path)
+    }
+
+    /// The equation at `path` takes `script`, or goes away with `None`. False when nothing changed.
+    pub fn set_equation_script(&mut self, path: &ObjectPath, script: Option<&str>) -> Result<bool, EditDocumentError> {
+        self.inner.set_equation_script(path, script)
+    }
+
+    /// The equations right at `byte` of the paragraph `place`, in order.
+    pub fn equations_at(&self, place: &CommentParagraph, byte: usize) -> Vec<ObjectPath> {
+        self.inner.equations_at(place, byte)
     }
 
     pub fn insert_clipboard_equation(

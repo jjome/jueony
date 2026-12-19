@@ -93,6 +93,8 @@ mod window_basic_list_agent;
 mod window_body_font;
 #[path = "window_equation_context.rs"]
 mod window_equation_context;
+#[path = "window_equation_edit.rs"]
+mod window_equation_edit;
 #[path = "window_picture_context.rs"]
 mod window_picture_context;
 #[path = "window_table_calculation.rs"]

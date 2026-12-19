@@ -2353,6 +2353,28 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.replace_inline_equation_script(doc, format, page, owner, original, script)
     }
 
+    pub(crate) fn insert_equation_in(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, script: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_equation_in(document, version, place, byte, script)
+    }
+
+    pub(crate) fn set_equation_script(
+        &mut self, version: DocumentVersion, path: &crate::ObjectPath, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_equation_script(document, version, path, script)
+    }
+
+    pub(crate) fn equation_script(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Option<String> {
+        self.engine().equation_script(self.current_document(version).ok()?.engine_document(), path)
+    }
+
+    pub(crate) fn equations_at(&self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize) -> Vec<crate::ObjectPath> {
+        self.current_document(version).map(|document| self.engine().equations_at(document.engine_document(), place, byte)).unwrap_or_default()
+    }
+
     pub(crate) fn insert_clipboard_equation(
         &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<DocumentVersion, DocumentError> {

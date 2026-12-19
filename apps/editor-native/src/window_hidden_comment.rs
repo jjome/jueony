@@ -186,6 +186,9 @@ impl WindowState {
         &self, hwnd: HWND, story: jueony_editor_native::StoryParagraph, text: &str, units: (usize, usize),
     ) {
         use crate::edit_box_conversion::BoxComment;
+        if self.equation_from_box(hwnd, story, text, units) {
+            return;
+        }
         let paragraph = jueony_editor_native::CommentParagraph::Story(story);
         match crate::edit_box_conversion::box_comment_target(text, units) {
             Some(BoxComment::Insert(byte)) => {

@@ -130,6 +130,8 @@ mod new_table_cell_shapes_tests;
 #[cfg(test)]
 mod text_to_table_tests;
 mod ole_object;
+mod page_objects;
+mod equation_edit;
 mod ole_edit;
 pub use ole_object::BodyOleObject;
 mod document_summary;
@@ -924,7 +926,7 @@ impl EngineDocument {
         let target = range.paragraph;
         let Some(paragraph) = body_paragraph(&self.core, target) else { return Ok(None) };
         let only_fields = paragraph.controls.iter().all(|control| {
-            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_))
         });
         let Some(at) = paragraph.text.get(..range.bytes.start).map(|prefix| prefix.chars().count()) else { return Ok(None) };
         let fields: Vec<(usize, usize)> = paragraph.field_ranges.iter().map(|field| (field.start_char_idx, field.end_char_idx)).collect();
@@ -1046,7 +1048,7 @@ impl EngineDocument {
             other => other?,
         };
         let inline_marks = |paragraph: &Paragraph| {
-            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_))).count()
+            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))).count()
         };
         let numbered = page_number_field::holds_numbers(original);
         let original_marks = (inline_marks(original), original.field_ranges.len());
@@ -1125,7 +1127,7 @@ impl EngineDocument {
         let following = marked_paragraph(&self.core, next)?;
         let numbered = page_number_field::holds_numbers(previous) || page_number_field::holds_numbers(following);
         let joint = previous.text.chars().count();
-        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_)))
+        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_)))
             || following.column_type != ColumnBreakType::None
             || following.raw_break_type != 0
             || following.numbering_restart.is_some()
@@ -1431,6 +1433,7 @@ impl EngineDocument {
             simple_shapes: Vec::new(),
             simple_shape_owners: Vec::new(),
             rules: Vec::new(), paragraph_patterns: Vec::new(),
+            drawings: crate::PageDrawings::default(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
@@ -1439,6 +1442,7 @@ impl EngineDocument {
             shape_outlines::draw_remaining(&self.core, &tree.root, &mut page);
             // Cell text boxes may lie under table cells, where the hit clip above stops.
             cell_text_box::collect_cell_text_boxes(&self.core, &tree.root, size, 0, &mut page.cell_text_boxes);
+            page_objects::collect(&self.core, &tree.root, &mut page);
         }
         Ok(page)
     }
@@ -2279,7 +2283,7 @@ fn only_rubies(paragraph: &Paragraph) -> bool {
 fn only_inline_marks(paragraph: &Paragraph) -> bool {
     !paragraph.controls.is_empty()
         && paragraph.controls.iter().all(|control| matches!(control,
-            Control::Ruby(_) | Control::CharOverlap(_) | Control::HiddenComment(_) | Control::Footnote(_) | Control::Endnote(_)))
+            Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_) | Control::HiddenComment(_) | Control::Footnote(_) | Control::Endnote(_)))
 }
 
 /// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell
@@ -2452,7 +2456,7 @@ fn typable_paragraph<'a>(
     }
     let only_fields = paragraph.controls.iter().all(|control| {
         // A 숨은 설명 takes no room on the line: text is typed beside it as beside a 글자 겹치기.
-        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_)
             | Control::HiddenComment(_) | Control::AutoNumber(_))
     });
     let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
@@ -2481,7 +2485,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
         Err(EditDocumentError::UnsupportedContent) => {
             let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
             let marked = paragraph.controls.iter().all(|control| {
-                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_))
+                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))
             }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t');
             marked.then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
         }
@@ -2490,7 +2494,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
 }
 
 fn inline_mark_count(paragraph: &Paragraph) -> (usize, usize) {
-    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_))).count(), paragraph.field_ranges.len())
+    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))).count(), paragraph.field_ranges.len())
 }
 
 /// The paragraph a table sits in: one table before all of its text and no other content
@@ -3058,6 +3062,9 @@ fn collect_preview(
     let (first_run, first_mark) = (page.text.len(), page.note_marks.len());
     for child in &node.children {
         collect_preview(child, core, page, hit_clip, include_content, picture_budget);
+    }
+    if include_content && page.text.len() > first_run && page_objects::paints_text(node) {
+        page.drawings.own_text.push((first_run, page.text.len()));
     }
     if let Some(drop) = line_drop {
         for run in page.text[first_run..].iter_mut().chain(&mut page.note_marks[first_mark..]) {

@@ -2636,6 +2636,30 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.replace_inline_equation_script(version, format, page, owner, original, script)
     }
 
+    /// 수식 at `byte` of a body, table cell, text box, 머리말/꼬리말, note or nested cell paragraph,
+    /// as one undo step. The new version and the equation's control index.
+    pub fn insert_equation_in(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, script: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_equation_in(version, place, byte, script)
+    }
+
+    /// 수식 고치기 on the equation at `path`, wherever it is, as one undo step; `None` deletes it.
+    pub fn set_equation_script(
+        &mut self, version: DocumentVersion, path: &crate::ObjectPath, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_equation_script(version, path, script)
+    }
+
+    pub fn equation_script(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Option<String> {
+        self.host.equation_script(version, path)
+    }
+
+    /// The equations right at `byte` of a paragraph, in order.
+    pub fn equations_at(&self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize) -> Vec<crate::ObjectPath> {
+        self.host.equations_at(version, place, byte)
+    }
+
     pub fn insert_clipboard_equation(
         &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<DocumentVersion, DocumentError> {

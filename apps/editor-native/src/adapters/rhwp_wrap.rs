@@ -16,7 +16,10 @@ use rhwp_wrap::{
     LayoutDocumentError, PageRange, ReadDocumentError,
 };
 use std::ops::Range;
+pub use rhwp_wrap::{InkCommand, InkPaint, InkSegment, InkStroke};
 
+#[path = "page_drawings.rs"]
+mod page_drawings;
 #[cfg(windows)]
 #[path = "cell_view.rs"]
 mod cell_view;
@@ -4525,6 +4528,22 @@ impl DocumentEngine for RhwpWrap {
         Ok(TextPosition { paragraph: Paragraph { section: at.paragraph.section, index: at.paragraph.paragraph }, byte: at.byte })
     }
 
+    fn insert_equation_in(&self, document: &mut Document, place: &crate::CommentParagraph, byte: usize, script: &str) -> Result<usize, DocumentError> {
+        document.insert_equation_in(&engine_comment_paragraph(place), byte, script).map_err(edit_error)
+    }
+
+    fn set_equation_script(&self, document: &mut Document, path: &crate::ObjectPath, script: Option<&str>) -> Result<bool, DocumentError> {
+        document.set_equation_script(&page_drawings::engine_path(path), script).map_err(edit_error)
+    }
+
+    fn equation_script(&self, document: &Document, path: &crate::ObjectPath) -> Option<String> {
+        document.equation_script(&page_drawings::engine_path(path)).map(str::to_owned)
+    }
+
+    fn equations_at(&self, document: &Document, place: &crate::CommentParagraph, byte: usize) -> Vec<crate::ObjectPath> {
+        document.equations_at(&engine_comment_paragraph(place), byte).iter().map(page_drawings::app_path).collect()
+    }
+
     fn insert_clipboard_equation(
         &self, document: &mut Document, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<(), DocumentError> {
@@ -5400,6 +5419,7 @@ fn run_effects(effects: rhwp_wrap::RunEffects) -> crate::RunEffects {
 
 fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
+            drawings: page_drawings::app_drawings(&page),
             gradient_background: page.gradient_background.map(|gradient| crate::PageGradientPaint {
                 bounds: page_rect(gradient.bounds), start: gradient.start, end: gradient.end, stops: gradient.stops,
             }),

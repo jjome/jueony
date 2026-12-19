@@ -133,6 +133,7 @@ impl WindowState {
                 let mut object_mix = preview.ordered_object_bounds();
                 // A chosen OLE object is framed with Hangul's eight handles, as other chosen objects.
                 object_mix.extend(preview.selected_ole_object().map(|ole| ole.bounds));
+                object_mix.extend(preview.inner_object_bounds());
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),

@@ -772,7 +772,7 @@ impl Surface {
                 }
                 object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, false);
                 crate::review_notes::draw_changes(
-                    &self.target, &self.paper, status_format, &paper, page.zoom, &self.change_marks, !self.memos.is_empty(),
+                    &self.target, &self.paper, status_format, &paper, page.zoom, &self.change_marks, !self.memos.memos.is_empty(),
                 );
                 if !self.control_marks.is_empty() {
                     // 조판 부호: the control code's name in small blue brackets just above its line.

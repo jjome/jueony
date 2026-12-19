@@ -553,6 +553,12 @@ mod window_story_screens;
 #[path = "window_print_output.rs"]
 mod window_print_output;
 
+#[path = "window_xml_form.rs"]
+mod window_xml_form;
+
+#[path = "window_reading.rs"]
+mod window_reading;
+
 #[path = "window_mail_merge_output.rs"]
 mod window_mail_merge_output;
 

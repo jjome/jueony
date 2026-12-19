@@ -1484,6 +1484,27 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    /// XML 문서: the schema streams an XML form document carries.
+    fn xml_form_streams(&self, _document: &Self::Document) -> Option<crate::document_reading::XmlFormStreams> { None }
+
+    /// XML 문서: every 누름틀 in document order.
+    fn xml_form_fields(&self, _document: &Self::Document) -> Vec<crate::document_reading::XmlFormField> { Vec::new() }
+
+    /// XML 문서: applies `edits` as one change, or nothing; true when the document changed.
+    fn edit_xml_form(&self, _document: &mut Self::Document, _edits: &[crate::document_reading::XmlFormEdit]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The body in reading order, for 점자로 바꾸기 and DAISY로 저장하기.
+    fn reading_content(&self, _document: &Self::Document) -> Result<crate::document_reading::ReadingContent, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// DAISY 스타일 가져오기: adds the styles the document lacks; returns how many.
+    fn add_reading_styles(&self, _document: &mut Self::Document, _styles: &[crate::document_reading::ReadingStyle]) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The web addresses linked in a body paragraph, with their byte ranges.
     /// 문서 연결: the next document's path; `None` without a link.
     fn linked_document(&self, _document: &Self::Document) -> Result<Option<String>, DocumentError> {

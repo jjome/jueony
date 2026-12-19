@@ -45,6 +45,8 @@ pub use rhwp::document_security::{DistributionLimits, DocumentScript, PrivateDet
 pub use rhwp::{CopyPart, document_copy};
 pub use rhwp::{DocumentDifference, KeptVersion, TrackedChange, TrackingChoice, TrackingSession, TrackingView};
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
+pub use rhwp::{XmlFieldSpec, XmlFormEdit, XmlFormField, XmlFormPart, XmlFormPlace, XmlFormStep, XmlFormStreams};
+pub use rhwp::{ReadingBlock, ReadingCell, ReadingContent, ReadingInline, ReadingNote, ReadingParagraph, ReadingStyle};
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.
 pub use rhwp::convert_characters;
@@ -6423,6 +6425,31 @@ impl Document {
     /// Sets the 형광펜 shade behind body text; white removes it.
     pub fn set_body_shade_color(&mut self, range: TextRange, rgb: [u8; 3]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_shade_color(range, rgb)
+    }
+
+    /// XML 문서: the schema streams the document carries, if it is an XML form.
+    pub fn xml_form_streams(&self) -> Option<XmlFormStreams> {
+        self.inner.xml_form_streams()
+    }
+
+    /// XML 문서: every 누름틀 of the body, its tables and text boxes, in document order.
+    pub fn xml_form_fields(&self) -> Vec<XmlFormField> {
+        self.inner.xml_form_fields()
+    }
+
+    /// XML 문서: applies `edits` in order as one change, or nothing.
+    pub fn edit_xml_form(&mut self, edits: &[XmlFormEdit]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.edit_xml_form(edits)
+    }
+
+    /// The body in reading order, for 점자로 바꾸기 and DAISY로 저장하기.
+    pub fn reading_content(&self) -> ReadingContent {
+        self.inner.reading_content()
+    }
+
+    /// DAISY 스타일 가져오기: adds the styles the document lacks; returns how many.
+    pub fn add_reading_styles(&mut self, styles: &[ReadingStyle]) -> Result<usize, EditDocumentError> {
+        self.inner.add_reading_styles(styles)
     }
 
     /// Links body text to `uri` in 하이퍼링크 글자 모양: `colour`, a matching underline when

@@ -4,9 +4,10 @@ use ::rhwp::model::{
     page::{ColumnDef, ColumnDirection, ColumnType},
 };
 
-use super::page_setup::{matches_updated_section, valid_geometry};
-use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
-use super::{supports_plain_body_edit, EngineDocument};
+use super::page_setup::valid_geometry;
+use super::preservation::{copy_section_model, document_resource_state, other_section_state};
+use super::section_content::laid_out_again;
+use super::EngineDocument;
 use crate::{EditDocumentError, PageLength, PageSetupError};
 
 impl EngineDocument {
@@ -38,15 +39,10 @@ impl EngineDocument {
         if current == (count, gap) && same {
             return Ok(false);
         }
-        if section.section_def.text_direction != 0
-            || !section.paragraphs.iter().all(supports_plain_body_edit)
-        {
+        if section.section_def.text_direction != 0 {
             return Err(unsupported);
         }
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) {
-            return Err(unsupported);
-        }
         let Control::ColumnDef(columns) = &mut expected.paragraphs[0].controls[owner] else {
             return Err(unsupported);
         };
@@ -63,7 +59,7 @@ impl EngineDocument {
             core.set_column_def_native(index, u16::from(count), column_kind, true, spacing).map_err(|_| failed)?;
             let document = core.document();
             let updated = document.sections.get(index).ok_or(failed)?;
-            if !matches_updated_section(expected, updated, true)
+            if !laid_out_again(&expected, updated)
                 || other_section_state(document, index) != neighbors
                 || document_resource_state(document) != resources
             {
@@ -108,14 +104,11 @@ impl EngineDocument {
         if line.is_some() && count < 2 {
             return Err(PageSetupError::InvalidGeometry);
         }
-        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+        if section.section_def.text_direction != 0 {
             return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) {
-            return Err(unsupported);
-        }
         let Control::ColumnDef(columns) = &mut expected.paragraphs[0].controls[owner] else {
             return Err(unsupported);
         };
@@ -145,7 +138,7 @@ impl EngineDocument {
             let document = core.document();
             let updated = document.sections.get(index).ok_or(failed)?;
             // The wrap width is unchanged, so the lines may be kept as they were or built again.
-            if !(matches_updated_section(expected.clone(), updated, false) || matches_updated_section(expected, updated, true))
+            if !laid_out_again(&expected, updated)
                 || other_section_state(document, index) != neighbors
                 || document_resource_state(document) != resources
             {
@@ -190,14 +183,11 @@ impl EngineDocument {
         if count < 2 {
             return Err(PageSetupError::InvalidGeometry);
         }
-        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+        if section.section_def.text_direction != 0 {
             return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) {
-            return Err(unsupported);
-        }
         let Control::ColumnDef(columns) = &mut expected.paragraphs[0].controls[owner] else {
             return Err(unsupported);
         };
@@ -222,7 +212,7 @@ impl EngineDocument {
             core.set_column_def_native(index, u16::from(count), column_kind, same, spacing).map_err(|_| failed)?;
             let document = core.document();
             let updated = document.sections.get(index).ok_or(failed)?;
-            if !(matches_updated_section(expected.clone(), updated, false) || matches_updated_section(expected, updated, true))
+            if !laid_out_again(&expected, updated)
                 || other_section_state(document, index) != neighbors
                 || document_resource_state(document) != resources
             {
@@ -277,14 +267,11 @@ impl EngineDocument {
         if count < 2 {
             return Err(PageSetupError::InvalidGeometry);
         }
-        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+        if section.section_def.text_direction != 0 {
             return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) {
-            return Err(unsupported);
-        }
         let Control::ColumnDef(columns) = &mut expected.paragraphs[0].controls[owner] else {
             return Err(unsupported);
         };
@@ -309,7 +296,7 @@ impl EngineDocument {
             core.set_column_def_native(index, u16::from(count), wanted_kind, same, spacing).map_err(|_| failed)?;
             let document = core.document();
             let updated = document.sections.get(index).ok_or(failed)?;
-            if !(matches_updated_section(expected.clone(), updated, false) || matches_updated_section(expected, updated, true))
+            if !laid_out_again(&expected, updated)
                 || other_section_state(document, index) != neighbors
                 || document_resource_state(document) != resources
             {
@@ -399,14 +386,11 @@ impl EngineDocument {
         if !current.same_width && column_dimensions(current, count, gap, body).is_ok_and(|have| close(&have)) {
             return Ok(false);
         }
-        if section.section_def.text_direction != 0 || !section.paragraphs.iter().all(supports_plain_body_edit) {
+        if section.section_def.text_direction != 0 {
             return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| geometry)?;
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) {
-            return Err(unsupported);
-        }
         let apply = |columns: &mut ColumnDef| {
             columns.same_width = false;
             columns.proportional_widths = true;
@@ -435,7 +419,7 @@ impl EngineDocument {
             let updated = document.sections.get(index).ok_or(failed)?;
             // The lines are built again for the new widths, or kept when the engine lays them
             // out only on the next draw.
-            if !(matches_updated_section(expected.clone(), updated, false) || matches_updated_section(expected, updated, true))
+            if !laid_out_again(&expected, updated)
                 || other_section_state(document, index) != neighbors
                 || document_resource_state(document) != resources
             {
@@ -515,10 +499,8 @@ pub(super) fn column_owner(section: &Section) -> Result<(usize, &ColumnDef), Pag
             _ => None,
         })
     });
+    // Later definitions open the zones 다단 설정 나누기 made; the first is the section's own.
     let Some((0, index, definition)) = columns.next() else { return Err(unsupported) };
-    if columns.next().is_some() {
-        return Err(unsupported);
-    }
     Ok((index, definition))
 }
 

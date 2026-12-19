@@ -2,6 +2,7 @@
 
 #[cfg(windows)]
 mod label_dialog;
+mod section_dialogs;
 mod column_dialog;
 mod table_look_dialog;
 mod manuscript_dialog;

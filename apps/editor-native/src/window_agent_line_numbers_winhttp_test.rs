@@ -543,6 +543,7 @@ fn exercise_line_number_release_menu(desktop: usize, restart: jueony_editor_nati
     LINE_NUMBER_INPUT.set(match restart {
         jueony_editor_native::LineNumberRestart::Page => windows::core::w!("1, 1, 7, 1, 450"),
         jueony_editor_native::LineNumberRestart::Section => windows::core::w!("1, 2, 7, 1, 450"),
+        jueony_editor_native::LineNumberRestart::Continue => windows::core::w!("1, 3, 7, 1, 450"),
     });
     {
         use windows::Win32::Foundation::HANDLE;

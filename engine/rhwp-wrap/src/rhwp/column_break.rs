@@ -13,7 +13,7 @@ use ::rhwp::model::{
 use ::rhwp::DocumentCore;
 
 use super::preservation::{
-    character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
+    character_shapes, copy_section_model, document_resource_state, other_section_state,
 };
 use super::{EngineDocument, parse_body_caret_rect, scalar_json_field, structurally_editable_paragraph};
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
@@ -66,7 +66,6 @@ impl EngineDocument {
         paragraph.column_type == ColumnBreakType::None && paragraph.raw_break_type & 0x0F == 0
             && section.section_def.text_direction == 0
             && self.section_page_setup(at.paragraph.section).is_ok_and(super::page_setup::valid_geometry)
-            && raw_section_can_rebuild(section, &copy_section_model(section))
     }
 
     fn mark_column_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
@@ -133,9 +132,6 @@ impl ColumnBreak {
     fn expected_section(&self, section: &Section) -> Result<Section, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) {
-            return Err(unsupported);
-        }
         let original = &section.paragraphs[self.at.paragraph.paragraph];
         let original_shapes = character_shapes(original).ok_or(unsupported)?;
         if !original.char_offsets.is_sorted()

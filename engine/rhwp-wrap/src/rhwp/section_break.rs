@@ -1,169 +1,67 @@
-use ::rhwp::model::{
-    control::Control,
-    paragraph::{ColumnBreakType, Paragraph},
-    raw_provenance::record_digest,
-};
+use ::rhwp::model::control::Control;
 
-use super::preservation::{
-    character_shapes, copy_section_model, doc_info_can_rebuild, document_resource_state,
-    raw_section_can_rebuild, resource_state,
-};
-use super::notes::structure::{
-    neighbors_kept, numbered_neighbors, paragraphs_digest_without_note_numbers, supports_structure_edit,
-};
-use super::{EngineDocument, parse_body_caret_rect, structurally_editable_paragraph};
+use super::preservation::{copy_section_model, document_resource_state, resource_state};
+use super::section_content::{flat_content, other_content, split_offset};
+use super::EngineDocument;
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
 
 impl EngineDocument {
     pub(crate) fn section_break_fingerprint(&self, at: TextPosition) -> Result<[u8; 32], EditDocumentError> {
-        self.section_break_source(at)?;
-        self.caret_rect(at).map_err(|_| EditDocumentError::UnsupportedContent)?;
+        self.section_break_offset(at)?;
         let section = &self.core.document().sections[at.paragraph.section];
         Ok(::rhwp::model::raw_provenance::section_model_digest(&copy_section_model(section)))
     }
 
-    /// The paragraph a section break at `at` splits. Like Hangul 2024 (12-14), the caret may sit
-    /// among footnotes and endnotes, which go with their text, and at the start of any paragraph
-    /// but the first, where the section ends before that paragraph.
-    fn section_break_source(&self, at: TextPosition) -> Result<&Paragraph, EditDocumentError> {
-        let unsupported = EditDocumentError::UnsupportedContent;
-        let paragraph = match structurally_editable_paragraph(&self.core, at.paragraph) {
-            Err(EditDocumentError::UnsupportedContent) => {
-                let paragraph = super::body_paragraph(&self.core, at.paragraph).ok_or(EditDocumentError::ParagraphNotFound)?;
-                supports_structure_edit(paragraph).then_some(paragraph).ok_or(unsupported)?
-            }
-            other => other?,
-        };
+    /// The core's offset for a section break at `at`. Like Hangul 2024, the caret may sit
+    /// anywhere in the body: in a blank document, at the start or end of a paragraph and among
+    /// notes, objects and fields, which go with their text.
+    fn section_break_offset(&self, at: TextPosition) -> Result<usize, EditDocumentError> {
+        let paragraph = super::body_paragraph(&self.core, at.paragraph).ok_or(EditDocumentError::ParagraphNotFound)?;
         let prefix = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?;
-        let suffix = &paragraph.text[at.byte..];
-        let section = at.paragraph.section;
-        let document = self.core.document();
-        let original = &document.sections[section];
-        let setup = self.section_page_setup(section).map_err(|_| unsupported)?;
-        if (prefix.is_empty() && at.paragraph.paragraph == 0) || suffix.is_empty()
-            || !super::page_setup::valid_geometry(setup)
-            || original.section_def.text_direction != 0
-            || original.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
-                !matches!(control, Control::SectionDef(_) | Control::Footnote(_) | Control::Endnote(_))
-                    && !matches!(control, Control::ColumnDef(columns) if columns.column_count == 1)
-            })
-            || !raw_section_can_rebuild(original, &copy_section_model(original))
-            || !doc_info_can_rebuild(document)
-        {
-            return Err(unsupported);
+        let section = &self.core.document().sections[at.paragraph.section];
+        if section.section_def.text_direction != 0 {
+            return Err(EditDocumentError::UnsupportedContent);
         }
-        Ok(paragraph)
+        Ok(split_offset(paragraph, prefix.chars().count()))
     }
 
     pub(crate) fn insert_section_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let failed = EditDocumentError::EditFailed;
-        let paragraph = self.section_break_source(at)?;
-        let (prefix, suffix) = paragraph.text.split_at(at.byte);
-        let scalar = prefix.chars().count();
-        // The core splits at a logical offset, where each note counts as one character.
-        let offset = super::notes::body_caret_offset(paragraph, scalar);
-        // At the start of a paragraph the section ends before it and nothing is split.
-        let whole = scalar == 0;
+        let offset = self.section_break_offset(at)?;
         let BodyParagraph { section, paragraph: index } = at.paragraph;
-        let document = self.core.document();
-        let original = &document.sections[section];
-        let prefix = prefix.to_owned();
-        let suffix = suffix.to_owned();
-        let shapes = character_shapes(paragraph).ok_or(unsupported)?;
-        let (left_shapes, right_shapes) = shapes.split_at(scalar);
-        let (left_shapes, right_shapes) = (left_shapes.to_vec(), right_shapes.to_vec());
-        let positions = paragraph.control_text_positions();
-        let notes = |after: bool| notes_digest(paragraph.controls.iter().zip(&positions)
-            .filter(|(_, position)| (**position >= scalar) == after).map(|(control, _)| control));
-        let (left_notes, right_notes) = (notes(false), notes(true));
-        let paragraph_shape = paragraph.para_shape_id;
-        let style = paragraph.style_id;
-        // Note numbers may change: the new section takes its numbering from the old one.
-        let earlier = paragraphs_digest_without_note_numbers(&original.paragraphs[..index]);
-        let later = paragraphs_digest_without_note_numbers(&original.paragraphs[index + 1..]);
-        let left_count = if whole { index } else { index + 1 };
-        let later_count = original.paragraphs.len() - index - 1;
-        let old_definition = record_digest(&original.section_def);
-        let mut new_definition = original.section_def.clone();
-        new_definition.page_num = 0;
-        new_definition.page_num_type = 0;
-        new_definition.flags &= !(3 << 20);
-        new_definition.picture_num = 0;
-        new_definition.table_num = 0;
-        new_definition.equation_num = 0;
         let next_section = section + 1;
+        let document = self.core.document();
         let mut properties = document.doc_properties.clone();
         properties.section_count = u16::try_from(document.sections.len() + 1).map_err(|_| unsupported)?;
         properties.raw_data = None;
-        let neighbors = numbered_neighbors(document, section);
         let resources = resource_state(document, &document.doc_info, &properties);
+        let content = flat_content(&document.sections[section..=section]);
+        let others = other_content(document, section..next_section);
 
-        self.atomic_edit(|core| {
-            core.insert_section_break_native(section, index, offset).map_err(|_| unsupported)?;
+        let caret = self.atomic_edit(|core| {
+            let reply = core.insert_section_break_native(section, index, offset).map_err(|_| unsupported)?;
+            let caret = serde_json::from_str::<serde_json::Value>(&reply).ok()
+                .and_then(|reply| reply["paraIdx"].as_u64()).and_then(|value| usize::try_from(value).ok()).ok_or(failed)?;
             let document = core.document();
-            let left = document.sections.get(section).ok_or(failed)?;
-            let right = document.sections.get(next_section).ok_or(failed)?;
-            let mut others = numbered_neighbors(document, section);
-            if others.len() > section {
-                others.remove(section);
-            }
-            if record_digest(&left.section_def) != old_definition
-                || record_digest(&right.section_def) != record_digest(&new_definition)
-                || left.paragraphs.len() != left_count
-                || right.paragraphs.len() != later_count + 1
-                || paragraphs_digest_without_note_numbers(&left.paragraphs[..index]) != earlier
-                || paragraphs_digest_without_note_numbers(&right.paragraphs[1..]) != later
-                || !neighbors_kept(&others, &neighbors)
+            let parts = document.sections.get(section..=next_section).ok_or(failed)?;
+            if parts.iter().any(|section| section.paragraphs.is_empty())
+                || !matches!(parts[1].paragraphs[0].controls.first(), Some(Control::SectionDef(_)))
+                || parts[1].paragraphs.get(caret).is_none()
+                || flat_content(parts) != content
+                || other_content(document, section..next_section + 1) != others
                 || document_resource_state(document) != resources
             {
                 return Err(failed);
             }
-            let first = &right.paragraphs[0];
-            let same_style = |paragraph: &Paragraph| paragraph.para_shape_id == paragraph_shape && paragraph.style_id == style;
-            if first.text != suffix || !same_style(first)
-                || character_shapes(first).as_deref() != Some(right_shapes.as_slice())
-                || first.column_type != ColumnBreakType::Section
-                || !matches!(first.controls.as_slice(), [Control::SectionDef(section), Control::ColumnDef(columns), ..]
-                    if record_digest(section.as_ref()) == record_digest(&new_definition) && columns.column_count == 1)
-                || notes_digest(first.controls[2..].iter()) != right_notes
-            {
-                return Err(failed);
-            }
-            if !whole {
-                let last = &left.paragraphs[index];
-                if last.text != prefix || !same_style(last)
-                    || character_shapes(last).as_deref() != Some(left_shapes.as_slice())
-                    || notes_digest(last.controls.iter()) != left_notes
-                {
-                    return Err(failed);
-                }
-            }
-            let page = |section, index, offset| {
-                core.get_cursor_rect_native(section, index, offset).ok()
-                    .and_then(|rect| parse_body_caret_rect(&rect)).map(|rect| rect.page_index)
-            };
-            let last = left.paragraphs.last().ok_or(failed)?;
-            let end = super::notes::body_caret_offset(last, last.text.chars().count());
-            let before = page(section, left.paragraphs.len() - 1, end).ok_or(failed)?;
-            if before.checked_add(1) != page(next_section, 0, 0) {
-                return Err(failed);
-            }
-            Ok(())
+            Ok(caret)
         })?;
         Ok(AppliedEdit {
             changed: true,
             affected_from: at.paragraph,
-            insertion_end: Some(TextPosition { paragraph: BodyParagraph { section: next_section, paragraph: 0 }, byte: 0 }),
+            insertion_end: Some(TextPosition { paragraph: BodyParagraph { section: next_section, paragraph: caret }, byte: 0 }),
         })
     }
-}
-
-/// The footnotes and endnotes among `controls`, numbers left out.
-fn notes_digest<'a>(controls: impl Iterator<Item = &'a Control>) -> [u8; 32] {
-    let mut holder = Paragraph::default();
-    holder.controls = controls.filter(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_))).cloned().collect();
-    paragraphs_digest_without_note_numbers(std::slice::from_ref(&holder))
 }
 
 #[cfg(test)]

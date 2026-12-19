@@ -27,7 +27,7 @@ impl LineNumberTarget {
             (if value.enabled { "표시" } else { "숨김" }).to_owned(),
             format!("{}마다 재시작", match value.restart {
                 jueony_editor_native::LineNumberRestart::Page => "쪽",
-                jueony_editor_native::LineNumberRestart::Section => "구역",
+                jueony_editor_native::LineNumberRestart::Section => "구역", jueony_editor_native::LineNumberRestart::Continue => "문서",
             }),
             format!("시작 {}", value.start),
             format!("주기 {}", value.interval),

@@ -1784,6 +1784,8 @@ mod window_section_columns_test;
 
 #[path = "window_section_design.rs"]
 mod window_section_design;
+#[path = "window_section_tools.rs"]
+mod window_section_tools;
 
 #[path = "window_section_agent.rs"]
 mod window_section_agent;

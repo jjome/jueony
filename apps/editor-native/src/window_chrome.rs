@@ -918,6 +918,10 @@ impl WindowState {
                     if let Ok(submenu) = unsafe { CreatePopupMenu() } {
                         for command in *commands {
                             append_command(submenu, *command, self.chrome_available(*command));
+                            if self.section_tool_checked(*command) {
+                                let checked = windows::Win32::UI::WindowsAndMessaging::MF_BYCOMMAND | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
+                                unsafe { windows::Win32::UI::WindowsAndMessaging::CheckMenuItem(submenu, *command as u32, checked.0) };
+                            }
                         }
                         let text = wide(label);
                         let _ = unsafe { AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(text.as_ptr())) };
@@ -1073,7 +1077,7 @@ impl WindowState {
             LIST_OLE => self.update_ole_links(owner),
             LIST_DISTRIBUTED => self.set_notice(owner, "지금 문서는 배포용 문서가 아닙니다. 배포용 문서로 저장한 뒤에 쓸 수 있습니다."),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
-            LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
+            LIST_INSERT_DOCUMENT => self.insert_document_file(owner),
             LIST_EDIT_OBJECT => self.modify_control(owner),
             LIST_OBJECT_PROPERTIES => {
                 if let Some(command) = self.object_properties_command(owner) {
@@ -1144,15 +1148,18 @@ impl WindowState {
             List("개체 속성(&P)...", LIST_OBJECT_PROPERTIES),
         ];
         const PAGE: &[FileEntry] = &[
-            Item("편집 용지(&J)...", M::PageSetup), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
+            Item("편집 용지(&J)...", M::PageSetup), Sub("용지 방향(&V)", &[M::PagePortrait, M::PageLandscape]),
+            Sub("쪽 여백(&Q)", &[M::PageMarginsBasic, M::PageMarginsNarrow, M::PageMarginsNormal, M::PageMarginsWide, M::PageMarginsCustom]), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
             Item("쪽 테두리/배경(&B)...", M::PageBorderDialog), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
             Item("머리말/꼬리말(&H)...", M::HeaderFooterDialog), Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
             Item("새 번호로 시작(&W)...", M::InsertNewNumber), Item("현재 쪽만 감추기(&I)...", M::HideBodyPage),
-            Sub("줄 번호(&M)", &[M::SectionLineNumbers]), Separator,
+            Sub("쪽 번호 넣기(&T)", &[M::InsertCurrentPageNumber, M::InsertPageCount, M::InsertPageNumberOfCount, M::InsertPageNumberDialog]),
+            Sub("줄 번호(&M)", &[M::LineNumbersShow, M::LineNumbersSkipParagraph, M::SectionLineNumbers]), Separator,
             Item("쪽 나누기(&P)", M::InsertPageBreak), Item("단 나누기(&D)", M::InsertColumnBreak), Separator,
-            Sub("단(&U)", &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionColumnsDialog]),
+            Sub("단(&U)", &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionThreeColumns, M::SectionLeftColumns, M::SectionRightColumns,
+                M::SectionColumnsDialog, M::MoveToLeftColumn, M::MoveToRightColumn]),
             Item("단 설정 나누기(&N)", M::InsertMultiColumnBreak), Item("구역 설정(&E)...", M::SectionSettings),
-            Item("구역 나누기(&S)", M::InsertSectionBreak), Separator,
+            Item("구역 나누기(&S)", M::InsertSectionBreak), Item("앞 구역과 합치기(&Z)", M::MergeBodySection), Separator,
             Item("쪽 복사하기(&K)", M::CaptureBodyPageText), Item("쪽 붙이기(&O)", M::PasteBodyPageText),
             Item("쪽 지우기(&R)", M::RemoveBodyPage), Separator,
             Item("원고지(&A)...", M::ManuscriptDocument), Sub("라벨(&L)", &[M::LabelDocument, M::LabelAddPage]),

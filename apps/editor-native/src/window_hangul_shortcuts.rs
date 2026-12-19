@@ -136,6 +136,8 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0 => HangulAlias::LineSpacing(-10),
         (true, false, true) if key == VK_RETURN.0 => HangulAlias::ColumnBreak,
         (true, true, false) if key == VK_RETURN.0 => HangulAlias::MultiColumnBreak,
+        (true, true, false) if key == VK_LEFT.0 => HangulAlias::Menu(MenuCommand::MoveToLeftColumn),
+        (true, true, false) if key == VK_RIGHT.0 => HangulAlias::Menu(MenuCommand::MoveToRightColumn),
         (true, false, false) if key == VK_OEM_PLUS.0 => HangulAlias::CaretHistory(true),
         (true, false, true) if key == VK_OEM_PLUS.0 => HangulAlias::CaretHistory(false),
         (false, false, true) if !system && key == VK_TAB.0 => HangulAlias::QuickIndent,

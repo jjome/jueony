@@ -1218,14 +1218,38 @@ pub struct PageMargins {
     pub gutter: PageLength,
 }
 
-/// Restart numbering at each page or at the beginning of the section.
+/// The choices of Hangul 2024's 문서 끼워 넣기 dialog.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocumentInsertOptions {
+    /// 스타일의 글자 모양 유지
+    pub keep_characters: bool,
+    /// 스타일의 문단 모양 유지
+    pub keep_paragraphs: bool,
+    /// 스타일 유지
+    pub keep_styles: bool,
+    /// 쪽 모양 유지
+    pub keep_pages: bool,
+    /// 파일 이름으로 책갈피 넣기
+    pub bookmark: Option<String>,
+}
+
+/// What 쪽 번호 넣기 puts at the caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageNumberText {
+    Current,
+    Total,
+    CurrentOfTotal,
+}
+
+/// Restart numbering at each page, at the beginning of the section, or go on from before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineNumberRestart {
     Page = 1,
     Section = 2,
+    Continue = 3,
 }
 
-/// Basic horizontal HWPX body line numbering for one section.
+/// Body line numbering for one section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionLineNumbers {
     pub enabled: bool,

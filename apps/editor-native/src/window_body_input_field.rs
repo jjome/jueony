@@ -418,7 +418,7 @@ impl WindowState {
                 });
                 self.refresh_file_view(hwnd);
             }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 표시를 넣을 수 없습니다. 블록을 풀고 본문 문단에 커서를 놓으세요."),
+            Err(_) => self.set_notice(hwnd, "블록을 풀고 본문 문단에 커서를 놓은 뒤 표시를 넣으세요."),
         }
     }
 
@@ -668,9 +668,12 @@ impl WindowState {
         }
         let length = |mm: f32| jueony_editor_native::PageLength((mm * 7200.0 / 25.4).round() as u32);
         let sheet = choice.sheet;
-        let (width, height) = sheet.label_size();
+        // Rounded down, so that the cells never add up to more than the paper.
+        let floor = |mm: f32| jueony_editor_native::PageLength((mm * 7200.0 / 25.4).floor() as u32);
+        let (width, height) = sheet.pitch();
         let result = self.preview.borrow_mut().build_label_sheet(
-            (length(sheet.side), length(sheet.top)), sheet.columns, sheet.rows, (length(width), length(height)), choice.pages,
+            (length(sheet.paper.0), length(sheet.paper.1)), (length(sheet.left), length(sheet.top)), sheet.columns, sheet.rows,
+            (floor(width), floor(height)), choice.pages,
         );
         match result {
             Ok(()) => {
@@ -1474,49 +1477,6 @@ impl WindowState {
         let Some(path) = chosen else { return };
         if self.confirm_document_change(hwnd) {
             self.open_document_path(hwnd, path);
-        }
-    }
-
-    /// Hangul's 문서 끼워 넣기: the chosen document's body text goes in at the caret, a
-    /// paragraph for a paragraph. Tables, pictures and shapes of that document stay behind.
-    pub(super) fn insert_body_document(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        if self.preview.borrow().body_insertion().is_err() {
-            return self.set_notice(hwnd, "문서를 끼워 넣을 본문 위치에 선택 없이 커서를 놓으세요.");
-        }
-        self.file_prompt.set(true);
-        let path = crate::file_dialog::open_document(hwnd);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Ok(Some(path)) = path else { return };
-        let lines = std::fs::read(&path).ok().and_then(|bytes| {
-            let mut other = jueony_editor_native::open();
-            let version = other.open_read_only_document(&bytes).ok()?;
-            let mut lines = Vec::new();
-            for section in 0.. {
-                if other.paragraph(version, jueony_editor_native::Paragraph { section, index: 0 }).is_err() {
-                    break;
-                }
-                for index in 0.. {
-                    let Ok(text) = other.paragraph(version, jueony_editor_native::Paragraph { section, index }) else { break };
-                    lines.push(text.chars().filter(|ch| !ch.is_control() || *ch == '\t').collect::<String>());
-                }
-            }
-            Some(lines)
-        });
-        let Some(lines) = lines.filter(|lines| lines.iter().any(|line| !line.is_empty())) else {
-            return self.set_notice(hwnd, "이 문서에서는 끼워 넣을 본문 글자를 읽지 못했습니다.");
-        };
-        let result = self.preview.borrow_mut().insert_lines(&lines);
-        match result {
-            Ok(count) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("문단 {count}개를 끼워 넣었습니다. 표·그림·모양은 가져오지 않습니다."));
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 문서를 끼워 넣을 수 없습니다."),
         }
     }
 

@@ -270,8 +270,8 @@ impl Preview {
     pub(crate) fn delete_chosen(&mut self) -> bool {
         let Some(source) = self.clip_source() else { return false };
         let plain = match &source {
-            ClipSource::Objects(_) => false,
-            ClipSource::Cells { .. } | ClipSource::Page(_) => true,
+            ClipSource::Objects(_) | ClipSource::Cells { .. } => false,
+            ClipSource::Page(_) => true,
             ClipSource::Text { start, end } => {
                 // Inside one paragraph the older commands know its fields and notes.
                 (start.anchor == end.anchor && start.path == end.path)
@@ -393,8 +393,8 @@ impl Preview {
             let _ = self.set_cell_view(path, location);
         } else if let Some(cell) = cell {
             match cell_anchor {
-                Some(anchor) => drop(self.set_cell_span(cell.caret, anchor)),
-                None => drop(self.set_cell_selection(cell.caret, cell.anchor.unwrap_or(cell.caret.byte))),
+                Some(anchor) => { let _ = self.set_cell_span(cell.caret, anchor); },
+                None => { let _ = self.set_cell_selection(cell.caret, cell.anchor.unwrap_or(cell.caret.byte)); },
             }
         } else {
             self.restore_body_block(anchor, caret);

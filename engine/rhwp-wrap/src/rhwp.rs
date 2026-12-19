@@ -2986,9 +2986,10 @@ fn collect_preview(
             // The boxes of bordered paragraphs in a header, a footer or a note (the engine puts
             // them straight in the story's area, 12-19 '머리말·주석의 상자'): fills and boxes
             // anywhere on the page, as Hangul 2024 draws a box past the story's area; the sides
-            // of other boxes in a header or footer (a note's area also holds its separator).
+            // of other boxes (dashed or partial) too, but not a note area's separator, its last
+            // child (12-19 '본문 상자의 나머지').
             if include_content {
-                story_paragraph_boxes(node, page, !matches!(node.node_type, RenderNodeType::FootnoteArea));
+                story_paragraph_boxes(node, page, matches!(node.node_type, RenderNodeType::FootnoteArea));
             }
             hit_clip = None;
         }
@@ -3430,19 +3431,20 @@ fn trim_tab_leaders(runs: &mut [PageTextRun]) {
     }
 }
 
-/// The fills, boxes and (with `sides`) border sides the engine put straight in a header, footer
-/// or note area `node` for its bordered paragraphs, cut at the page.
-fn story_paragraph_boxes(node: &RenderNode, page: &mut crate::Page, sides: bool) {
+/// The fills, boxes and border sides the engine put straight in a header, footer or note area
+/// `node` for its bordered paragraphs, cut at the page. A note area (`note`) ends with its separator
+/// (a line after its text, which the engine puts last), not a border side.
+fn story_paragraph_boxes(node: &RenderNode, page: &mut crate::Page, note: bool) {
     let clip = page.size;
-    for child in &node.children {
+    let separator = note && node.children.last().is_some_and(|child| matches!(child.node_type, RenderNodeType::Line(_)));
+    let children = &node.children[..node.children.len() - usize::from(separator)];
+    for child in children {
         if !child.visible || child.editor_only || child.layer.is_some() {
             continue;
         }
-        if sides {
-            if let Some(rule) = page_rule(child).filter(|rule| rule.from.1 == rule.to.1 || rule.from.0 == rule.to.0) {
-                if page.rules.len() < 1024 {
-                    page.rules.push(rule);
-                }
+        if let Some(rule) = page_rule(child).filter(|rule| rule.from.1 == rule.to.1 || rule.from.0 == rule.to.0) {
+            if page.rules.len() < 1024 {
+                page.rules.push(rule);
             }
         }
         let RenderNodeType::Rectangle(rectangle) = &child.node_type else { continue };

@@ -2,7 +2,8 @@
 //! bullet from a grid: none, the bullets the document already has, and the basic characters it
 //! can add. 문단 번호 picks the paragraph's numbering the same way: none, the numberings the
 //! document defines, and the basic patterns it can add, with 시작 번호 방식 for a new list.
-//! Picture bullets are not available.
+//! 그림 글머리표 picks one of the document's picture bullets. 사용자 정의 makes a new numbering, a
+//! bullet of any character or a picture bullet, whichever tab shows.
 
 use std::cell::Cell;
 
@@ -37,9 +38,12 @@ const CONTINUE: u16 = 2915;
 const PREVIOUS: u16 = 2916;
 const RESTART: u16 = 2917;
 const START: u16 = 2919;
+/// The twelve 그림 글머리표 모양 cells, and 사용자 정의.
+const PICTURE_CELL: u16 = 3000;
+const DEFINE: u16 = 2880;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const BULLET_TAB: std::ops::RangeInclusive<u16> = 2830..=2859;
-const PICTURE_TAB: std::ops::RangeInclusive<u16> = 2870..=2879;
+const PICTURE_TAB: std::ops::RangeInclusive<u16> = 3000..=3019;
 const NUMBER_TAB: std::ops::RangeInclusive<u16> = 2900..=2929;
 
 /// The dialog's tabs in Hangul's order.
@@ -47,6 +51,7 @@ const NUMBER_TAB: std::ops::RangeInclusive<u16> = 2900..=2929;
 pub(crate) enum Tab {
     Bullet,
     Numbering,
+    Picture,
 }
 
 const fn cell(index: u16) -> Control {
@@ -61,6 +66,10 @@ const fn number_cell(index: u16) -> Control {
     c(NUMBER_CELL + index, Kind::OwnerButton, [46 + (index % 4) as i32 * 96, 84 + (index / 4) as i32 * 96, 96, 96], "")
 }
 
+const fn picture_cell(index: u16) -> Control {
+    c(PICTURE_CELL + index, Kind::OwnerButton, [46 + (index % 4) as i32 * 96, 84 + (index / 4) as i32 * 96, 96, 96], "")
+}
+
 // Positions follow Hangul 2024's 글머리표 및 문단 번호 (582 x 612 with its title bar).
 static LAYOUT: Layout = Layout {
     width: 580,
@@ -69,7 +78,7 @@ static LAYOUT: Layout = Layout {
     decor: &[Decor::Tabs { x: 26, y: 11, labels: &["글머리표", "문단 번호", "그림 글머리표"] }, Decor::Frame([16, 40, 461, 486])],
 };
 
-static CONTROLS: [Control; 42] = [
+static CONTROLS: [Control; 54] = [
     c(SET, Kind::DefaultButton, [489, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [489, 45, 80, 28], "취소"),
     c(2856, Kind::Section, [35, 58, 426, 16], "글머리표 모양"),
@@ -85,8 +94,10 @@ static CONTROLS: [Control; 42] = [
     c(RESTART, Kind::Radio, [45, 458, 170, 20], "새 번호 목록 시작"),
     c(2918, Kind::Label, [65, 482, 84, 20], "1수준 시작 번호"),
     field(START, [152, 483, 62, 18], ""),
-    c(2870, Kind::Label, [35, 62, 420, 40], "그림 글머리표는 아직 넣을 수 없습니다."),
-    off(2880, Kind::Button, [16, 535, 82, 24], "사용자 정의"),
+    c(3018, Kind::Section, [35, 58, 426, 16], "그림 글머리표 모양"),
+    picture_cell(0), picture_cell(1), picture_cell(2), picture_cell(3), picture_cell(4), picture_cell(5),
+    picture_cell(6), picture_cell(7), picture_cell(8), picture_cell(9), picture_cell(10), picture_cell(11),
+    c(DEFINE, Kind::Button, [16, 535, 82, 24], "사용자 정의"),
     off(2881, Kind::Button, [104, 535, 24, 24], "×"),
 ];
 
@@ -110,6 +121,8 @@ pub(crate) enum Number {
     Existing(u16, String),
     /// A basic pattern the document can gain as a new numbering list.
     New(BasicNumberingPattern),
+    /// A new numbering with its own kind on every level.
+    Scheme(jueony_editor_native::text_format::NumberingSpec),
 }
 
 impl Number {
@@ -126,6 +139,7 @@ impl Number {
                 };
                 vec![level.to_owned(); 3]
             }
+            Self::Scheme(spec) => (0..5).map(|level| crate::numbering_define_dialog::shown_level(spec, level)).collect(),
         }
     }
 }
@@ -136,11 +150,18 @@ pub(crate) enum Choice {
     Bullet(Bullet),
     /// A 문단 번호 cell; for a new list, the number its first level starts from.
     Number(Number, u16),
+    /// A picture bullet the document defines, or none.
+    Picture(Option<u16>),
+    /// 사용자 정의 on a tab; on 문단 번호 with the chosen cell.
+    Define(Tab, Option<Number>),
 }
 
 struct State {
     cells: Vec<Bullet>,
     numbers: Vec<Number>,
+    /// The document's picture bullets, with each picture's pixels (width, height, BGRA).
+    pictures: Vec<(u16, Option<(i32, i32, Vec<u8>)>)>,
+    chosen_picture: Cell<usize>,
     chosen: Cell<usize>,
     chosen_number: Cell<usize>,
     tab: Cell<usize>,
@@ -178,17 +199,57 @@ pub(crate) fn number_cells(existing: &[(u16, String)], new: &[BasicNumberingPatt
     cells
 }
 
+/// The 문단 번호 grid with Jueony's level schemes between the new patterns and the document's
+/// numberings; the paragraph's own numbering keeps its cell.
+pub(crate) fn number_grid(existing: &[(u16, String)], new: &[BasicNumberingPattern], current: Option<u16>) -> Vec<Number> {
+    let schemes = [0, 2, 3, 4, 5, 8].into_iter().filter_map(crate::outline_number_dialog::engine_levels).map(|levels| {
+        Number::Scheme(jueony_editor_native::text_format::NumberingSpec {
+            levels: levels.map(|(text, code)| (text.to_owned(), code)), start: 1,
+        })
+    });
+    let mut cells = vec![Number::None];
+    cells.extend(new.iter().map(|pattern| Number::New(*pattern)));
+    cells.extend(schemes);
+    let room = 12_usize.saturating_sub(cells.len());
+    let own = existing.iter().filter(|(id, _)| Some(*id) == current);
+    let others = existing.iter().rev().filter(|(id, _)| Some(*id) != current);
+    cells.extend(own.chain(others).take(room).map(|(id, preview)| Number::Existing(*id, preview.clone())));
+    cells
+}
+
+/// The pixels of a PNG as StretchDIBits takes them, on white; None for another format.
+fn pixels(bytes: &[u8]) -> Option<(i32, i32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buffer = vec![0; reader.output_buffer_size().filter(|size| *size <= 64 * 1024 * 1024)?];
+    let frame = reader.next_frame(&mut buffer).ok()?;
+    let on_white = |value: u8, alpha: u8| (255 - (255 - u32::from(value)) * u32::from(alpha) / 255) as u8;
+    let data = &buffer[..frame.buffer_size()];
+    let out = match frame.color_type {
+        png::ColorType::Rgba => data.chunks_exact(4).flat_map(|p| [on_white(p[2], p[3]), on_white(p[1], p[3]), on_white(p[0], p[3]), 255]).collect(),
+        png::ColorType::GrayscaleAlpha => data.chunks_exact(2).flat_map(|p| { let g = on_white(p[0], p[1]); [g, g, g, 255] }).collect(),
+        _ => return None,
+    };
+    Some((frame.width as i32, frame.height as i32, out))
+}
+
 /// Shows the dialog on `tab` over the bullet `cells` and number cells with `current` and
 /// `current_number` marked; returns the choice on 설정.
 pub(crate) fn choose(
     owner: HWND, tab: Tab, cells: Vec<Bullet>, current: usize, numbers: Vec<Number>, current_number: usize,
+    pictures: &[(u16, Vec<u8>)], current_picture: Option<u16>,
 ) -> Option<Choice> {
+    // The newest eleven fit beside (없음).
+    let shown = &pictures[pictures.len().saturating_sub(11)..];
     let state = State {
+        pictures: shown.iter().map(|(id, bytes)| (*id, pixels(bytes))).collect(),
+        chosen_picture: Cell::new(shown.iter().position(|(id, _)| Some(*id) == current_picture).map_or(0, |index| index + 1)),
         chosen: Cell::new(current.min(cells.len().saturating_sub(1))),
         chosen_number: Cell::new(current_number.min(numbers.len().saturating_sub(1))),
         cells,
         numbers,
-        tab: Cell::new(match tab { Tab::Bullet => 0, Tab::Numbering => 1 }),
+        tab: Cell::new(match tab { Tab::Bullet => 0, Tab::Numbering => 1, Tab::Picture => 2 }),
         result: std::cell::RefCell::new(None),
     };
     let template = hd::template("글머리표 및 문단 번호", &LAYOUT);
@@ -228,7 +289,7 @@ fn show_tab(window: HWND, tab: usize) {
 /// 시작 번호 방식 follows the chosen cell: a document numbering continues its list, a new pattern
 /// starts one whose first number can be typed.
 fn refresh_start(window: HWND, state: &State) {
-    let new = matches!(state.numbers.get(state.chosen_number.get()), Some(Number::New(_)));
+    let new = matches!(state.numbers.get(state.chosen_number.get()), Some(Number::New(_) | Number::Scheme(_)));
     let existing = matches!(state.numbers.get(state.chosen_number.get()), Some(Number::Existing(..)));
     let checked = if new { RESTART } else { CONTINUE };
     let _ = unsafe { CheckRadioButton(window, i32::from(CONTINUE), i32::from(RESTART), i32::from(checked)) };
@@ -272,6 +333,13 @@ fn draw_cell(state: &State, item: &DRAWITEMSTRUCT) -> bool {
         let index = usize::from(id - NUMBER_CELL);
         let lines = state.numbers.get(index).map(Number::lines).unwrap_or_default();
         (lines, index == state.chosen_number.get() && index < state.numbers.len(), false)
+    } else if (PICTURE_CELL..PICTURE_CELL + 12).contains(&id) {
+        let index = usize::from(id - PICTURE_CELL);
+        let lines = match index.checked_sub(1) {
+            None => vec!["(없음)".to_owned()],
+            Some(at) => state.pictures.get(at).filter(|(_, pixels)| pixels.is_none()).map(|_| "그림".to_owned()).into_iter().collect(),
+        };
+        (lines, index == state.chosen_picture.get() && index <= state.pictures.len(), false)
     } else if (CHECK_CELL..CHECK_CELL + 4).contains(&id) {
         (Vec::new(), false, false)
     } else {
@@ -285,6 +353,11 @@ fn draw_cell(state: &State, item: &DRAWITEMSTRUCT) -> bool {
         let edge = CreateSolidBrush(COLORREF(if pressed { 0x00D7_9A4A } else { 0x00E0_E0E0 }));
         FrameRect(hdc, &area, edge);
         let _ = DeleteObject(HGDIOBJ(edge.0));
+    }
+    let picture = (PICTURE_CELL + 1..PICTURE_CELL + 12).contains(&id).then(|| state.pictures.get(usize::from(id - PICTURE_CELL - 1)))
+        .flatten().and_then(|(_, pixels)| pixels.as_ref());
+    if let Some((width, height, bytes)) = picture {
+        draw_picture(hdc, &area, *width, *height, bytes);
     }
     if lines.is_empty() {
         return true;
@@ -314,6 +387,24 @@ fn draw_cell(state: &State, item: &DRAWITEMSTRUCT) -> bool {
         let _ = DeleteObject(font);
     }
     true
+}
+
+/// A picture bullet in the middle of its cell, square as the page draws it.
+fn draw_picture(hdc: windows::Win32::Graphics::Gdi::HDC, area: &windows::Win32::Foundation::RECT, width: i32, height: i32, bytes: &[u8]) {
+    use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HALFTONE, SRCCOPY, SetStretchBltMode, StretchDIBits};
+    let side = (area.bottom - area.top) / 2;
+    let (left, top) = (area.left + (area.right - area.left - side) / 2, area.top + (area.bottom - area.top - side) / 2);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32,
+            biCompression: BI_RGB.0, ..Default::default()
+        },
+        ..Default::default()
+    };
+    unsafe {
+        SetStretchBltMode(hdc, HALFTONE);
+        StretchDIBits(hdc, left, top, side, side, 0, 0, width, height, Some(bytes.as_ptr().cast()), &info, DIB_RGB_COLORS, SRCCOPY);
+    }
 }
 
 fn repaint(window: HWND, first: u16) {
@@ -375,6 +466,19 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 repaint(window, NUMBER_CELL);
                 refresh_start(window, state);
             }
+            (id, 0) if (PICTURE_CELL..PICTURE_CELL + 12).contains(&id) && usize::from(id - PICTURE_CELL) <= state.pictures.len() => {
+                state.chosen_picture.set(usize::from(id - PICTURE_CELL));
+                repaint(window, PICTURE_CELL);
+            }
+            (DEFINE, 0) => {
+                let choice = match state.tab.get() {
+                    0 => Choice::Define(Tab::Bullet, None),
+                    1 => Choice::Define(Tab::Numbering, state.numbers.get(state.chosen_number.get()).cloned()),
+                    _ => Choice::Define(Tab::Picture, None),
+                };
+                *state.result.borrow_mut() = Some(choice);
+                let _ = unsafe { EndDialog(window, SET as isize) };
+            }
             (SET, 0) => {
                 let choice = match state.tab.get() {
                     0 => state.cells.get(state.chosen.get()).map(|bullet| Choice::Bullet(*bullet)),
@@ -391,7 +495,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                         };
                         number.map(|number| Choice::Number(number, start))
                     }
-                    _ => None,
+                    _ => Some(Choice::Picture(state.chosen_picture.get().checked_sub(1).and_then(|at| state.pictures.get(at)).map(|(id, _)| *id))),
                 };
                 *state.result.borrow_mut() = choice;
                 let _ = unsafe { EndDialog(window, SET as isize) };

@@ -18,6 +18,8 @@ const CHORD_MS: u32 = 500;
 const LEAD_N: u16 = VK_N.0;
 const LEAD_K: u16 = VK_K.0;
 const LEAD_G: u16 = VK_G.0;
+/// Ctrl+M: 글자 색 (Ctrl+M,R 빨강 …).
+const LEAD_M: u16 = VK_M.0;
 const LEAD_Q: u16 = windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0;
 /// Ctrl+W: Hangul's 창 lead (Ctrl+W,M 모두 아이콘으로). Alone it keeps Jueony's 탭 닫기, run when
 /// no second key follows within the chord time.
@@ -131,6 +133,14 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, true, false) if system && key == VK_DELETE.0 => HangulAlias::DeleteStrip,
         (false, true, true) if system && key == VK_RETURN.0 => HangulAlias::Menu(MenuCommand::InsertSectionBreak),
         (false, true, true) if system && key == VK_C.0 => HangulAlias::Menu(MenuCommand::NormalCharacterShape),
+        // 자간 좁게·넓게, 장평 좁게·넓게 and 스타일 11~20.
+        (false, true, true) if system && key == VK_N.0 => HangulAlias::Menu(MenuCommand::NarrowerSpacing),
+        (false, true, true) if system && key == LEAD_W => HangulAlias::Menu(MenuCommand::WiderSpacing),
+        (false, true, true) if system && key == VK_J.0 => HangulAlias::Menu(MenuCommand::NarrowerRatio),
+        (false, true, true) if system && key == VK_K.0 => HangulAlias::Menu(MenuCommand::WiderRatio),
+        (true, true, false) if (0x30..=0x39).contains(&key) => {
+            HangulAlias::Menu(super::window_text_format::LATER_STYLES[usize::from((key - 0x30 + 9) % 10)])
+        }
         (false, true, true) if system && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Z.0 => HangulAlias::LineSpacing(10),
         (false, true, true) if system && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_A.0 => HangulAlias::LineSpacing(-10),
         (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0 => HangulAlias::LineSpacing(-10),
@@ -264,6 +274,10 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_W, key) if key == H.0 => ChordAction::Menu(MenuCommand::SplitHorizontal),
         (LEAD_W, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_V.0 => ChordAction::Menu(MenuCommand::SplitVertical),
         (lead, key) if missing_chord(lead, key).is_some() => ChordAction::Missing(missing_chord(lead, key).unwrap_or_default()),
+        (LEAD_M, key) => {
+            let (_, command) = super::window_text_format::COLOUR_KEYS.iter().find(|(letter, _)| u16::from(*letter) == key)?;
+            ChordAction::Menu(*command)
+        }
         (LEAD_G, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::FitPage),
         (LEAD_G, key) if key == VK_W.0 => ChordAction::Menu(MenuCommand::FitWidth),
         (LEAD_G, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NextCellFootnote),
@@ -655,7 +669,7 @@ impl WindowState {
         let control = pressed(VK_CONTROL.0);
         let modified = pressed(VK_SHIFT.0) || pressed(VK_MENU.0) || flags & (1 << 29) != 0;
         let repeated = flags & PREVIOUS_KEY_STATE != 0;
-        let lead = control && !modified && [LEAD_N, LEAD_K, LEAD_G, LEAD_Q, LEAD_W].contains(&key);
+        let lead = control && !modified && [LEAD_N, LEAD_K, LEAD_G, LEAD_Q, LEAD_W, LEAD_M].contains(&key);
 
         if let Some(chord) = pending {
             if chord.chosen == Some(key) && repeated {
@@ -667,7 +681,7 @@ impl WindowState {
                     return false;
                 }
                 if lead && key == chord.lead && repeated {
-                    return chord.lead == LEAD_G || chord.lead == LEAD_W;
+                    return chord.lead == LEAD_G || chord.lead == LEAD_W || chord.lead == LEAD_M;
                 }
                 if !control && !modified && !repeated && !chord.expired(key_time)
                     && self.chord_for(chord.lead, key).is_some() && self.hangul_chord_current(hwnd, chord)
@@ -710,7 +724,7 @@ impl WindowState {
         // Ctrl+N과 Ctrl+K는 기존 처리기가 이어서 받는다. Ctrl+G는 다른 뜻이 없어 여기서 끝낸다.
         // 표 셀 안에서는 Ctrl+N을 기다리는 처리기가 없어 새 문서가 열리므로, 한글처럼 연속키로만 받는다.
         // 표를 고른 상태도 같다(Ctrl+N,C 캡션 넣기).
-        key == LEAD_G || (key == LEAD_N && self.preview.try_borrow().is_ok_and(|preview| {
+        key == LEAD_G || key == LEAD_M || (key == LEAD_N && self.preview.try_borrow().is_ok_and(|preview| {
             preview.cell_has_focus() || preview.cell_view_active() || preview.boxed_table().is_some()
         }))
     }

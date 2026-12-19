@@ -129,6 +129,7 @@ mod window_quick_bookmarks;
 mod window_toolbar;
 #[path = "window_shape_dialogs.rs"]
 mod window_shape_dialogs;
+mod window_text_format;
 #[path = "window_track_changes.rs"]
 mod window_track_changes;
 #[path = "window_find_pane.rs"]

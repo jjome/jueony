@@ -164,6 +164,12 @@ unsafe extern "system" fn conversion_edit_proc(
     if message == windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN || message == windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN {
         let window = HWND(box_window as *mut core::ffi::c_void);
         if let Some(state) = state(window) {
+            if let Some(command) = crate::edit_box_conversion::format_command(edit, word) {
+                // Enter's IDOK would split a paragraph in some boxes, so this one closes here.
+                finish(window, true);
+                crate::edit_box_conversion::run_on_owner(window, command);
+                return windows::Win32::Foundation::LRESULT(0);
+            }
             if crate::edit_box_conversion::shortcut(edit, window, word, &state.busy) {
                 let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON.0)) };
                 return windows::Win32::Foundation::LRESULT(0);

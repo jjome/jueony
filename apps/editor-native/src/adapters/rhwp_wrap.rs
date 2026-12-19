@@ -37,6 +37,8 @@ mod character_style_calls;
 pub(crate) mod form_projection;
 #[path = "recipe_engine_calls.rs"]
 mod recipe_engine_calls;
+#[path = "text_format_calls.rs"]
+mod text_format_calls;
 #[path = "engine_queries.rs"]
 mod engine_queries;
 
@@ -3891,6 +3893,50 @@ impl DocumentEngine for RhwpWrap {
         document.apply(DocumentEdit::ReplaceStoryCharacters { replacements: &replacements })
             .map(|applied| applied.changed)
             .map_err(edit_error)
+    }
+
+    fn text_look(&self, document: &Document, target: &crate::text_format::FormatTarget) -> Result<crate::text_format::TextLook, DocumentError> {
+        Self::read_text_look(document, target)
+    }
+
+    fn format_text(&self, document: &mut Document, request: &crate::text_format::FormatRequest) -> Result<bool, DocumentError> {
+        Self::change_text_shapes(document, request)
+    }
+
+    fn format_places(&self, document: &Document, target: &crate::text_format::FormatTarget) -> Result<Vec<(crate::ConversionPlace, Range<usize>)>, DocumentError> {
+        Self::list_format_places(document, target)
+    }
+
+    fn highlighted_runs(&self, document: &Document) -> Vec<(DocumentSourceLocation, Range<usize>)> {
+        document.highlighted_runs().into_iter().map(|(location, bytes)| (app_source_location(location), bytes)).collect()
+    }
+
+    fn tab_paragraphs(&self, document: &mut Document, places: &[crate::ConversionPlace], add: bool) -> Result<bool, DocumentError> {
+        let places: Vec<_> = places.iter().map(engine_conversion_place).collect();
+        document.tab_paragraphs(&places, add).map_err(edit_error)
+    }
+
+    fn apply_style_set(&self, document: &mut Document, entries: &[crate::text_format::StyleSetEntry]) -> Result<bool, DocumentError> {
+        let entries: Vec<_> = entries.iter().map(|entry| rhwp_wrap::StyleSetEntry {
+            name: entry.name.clone(), size: entry.size, bold: entry.bold, color: entry.color,
+            alignment: engine_paragraph_alignment(entry.alignment), margin_left: entry.margin_left, indent: entry.indent,
+            spacing_before: entry.spacing_before, spacing_after: entry.spacing_after, line_spacing: entry.line_spacing,
+        }).collect();
+        document.apply_style_set(&entries).map_err(edit_error)
+    }
+
+    fn numbering_spec(&self, document: &Document, id: u16) -> Option<crate::text_format::NumberingSpec> {
+        Self::read_numbering_spec(document, id)
+    }
+
+    fn picture_bullets(&self, document: &Document) -> Vec<(u16, Vec<u8>)> {
+        document.picture_bullets()
+    }
+
+    fn insert_in_story(
+        &self, document: &mut Document, place: &crate::ConversionPlace, byte: usize, object: &crate::text_format::StoryObject,
+    ) -> Result<usize, DocumentError> {
+        Self::put_in_story(document, place, byte, object)
     }
 
     fn replace_characters(&self, document: &mut Document, replacements: &[crate::CharacterReplacement]) -> Result<bool, DocumentError> {

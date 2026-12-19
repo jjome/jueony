@@ -68,6 +68,9 @@ impl WindowState {
             }
             self.release_read_only_section_selection(hwnd);
         }
+        if self.run_text_format_command(hwnd, command) {
+            return true;
+        }
         match command {
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
             MenuCommand::NewWindow => self.open_new_window(hwnd),

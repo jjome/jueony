@@ -35,7 +35,7 @@ fn css([red, green, blue]: [u8; 3]) -> String {
     format!("#{red:02X}{green:02X}{blue:02X}")
 }
 
-fn read_effects(shape: &CharShape) -> BodyCharacterEffects {
+pub(super) fn read_effects(shape: &CharShape) -> BodyCharacterEffects {
     BodyCharacterEffects {
         outline: shape.outline_type,
         shadow: shape.shadow_type,

@@ -7,7 +7,8 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if !self.preview.borrow().can_insert_document() {
+        let in_cell = self.preview.borrow().inserts_in_cell();
+        if !in_cell && !self.preview.borrow().can_insert_document() {
             return self.set_notice(hwnd, "필드는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
         }
         let files = self.preview.borrow().file_path().map(|path| crate::field_input_dialog::FileNames {
@@ -27,7 +28,7 @@ impl WindowState {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
-                if click_here {
+                if click_here && !in_cell {
                     // As after 누름틀 넣기, the new field's value can be typed straight away.
                     self.edit_body_input_field(hwnd);
                 }
@@ -41,6 +42,7 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        let in_cell = self.preview.borrow().inserts_in_cell();
         let result = self.preview.borrow_mut().insert_input_field("여기에 내용을 입력하세요.");
         match result {
             Ok(()) => {
@@ -48,6 +50,9 @@ impl WindowState {
                 self.set_notice(hwnd, "누름틀을 넣었습니다. 누름틀 바로 옆을 뺀 나머지 글자는 그대로 입력할 수 있습니다.");
                 self.refresh_file_view(hwnd);
                 // The caret sits in the new field, so its value can be typed straight away.
+                if in_cell {
+                    return;
+                }
                 self.edit_body_input_field(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "본문의 이 위치에는 누름틀을 넣을 수 없습니다. 선택을 풀고 본문 문단에 커서를 놓으세요."),
@@ -1804,7 +1809,7 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if !self.preview.borrow().can_insert_document() {
+        if !self.preview.borrow().inserts_in_cell() && !self.preview.borrow().can_insert_document() {
             return self.set_notice(hwnd, "OLE 개체는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
         }
         self.file_prompt.set(true);
@@ -1840,7 +1845,7 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return true;
         }
-        if !self.preview.borrow().can_insert_document() {
+        if !self.preview.borrow().inserts_in_cell() && !self.preview.borrow().can_insert_document() {
             self.set_notice(hwnd, "OLE 개체는 본문의 캐럿 자리에 붙입니다. 블록을 풀고 본문에 캐럿을 두세요.");
             return true;
         }

@@ -1886,6 +1886,78 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn text_look(
+        &self, document: &EngineDocument<E>, target: &crate::text_format::FormatTarget,
+    ) -> Result<crate::text_format::TextLook, DocumentError> {
+        self.engine.text_look(&document.document, target)
+    }
+
+    pub(crate) fn format_places(
+        &self, document: &EngineDocument<E>, target: &crate::text_format::FormatTarget,
+    ) -> Result<Vec<(crate::ConversionPlace, std::ops::Range<usize>)>, DocumentError> {
+        self.engine.format_places(&document.document, target)
+    }
+
+    pub(crate) fn highlighted_runs(&self, document: &EngineDocument<E>) -> Vec<(crate::DocumentSourceLocation, std::ops::Range<usize>)> {
+        self.engine.highlighted_runs(&document.document)
+    }
+
+    pub(crate) fn tab_paragraphs(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, places: &[crate::ConversionPlace], add: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.tab_paragraphs(document, places, add)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn apply_style_set(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, entries: &[crate::text_format::StyleSetEntry],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.apply_style_set(document, entries)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn numbering_spec(&self, document: &EngineDocument<E>, id: u16) -> Option<crate::text_format::NumberingSpec> {
+        self.engine.numbering_spec(&document.document, id)
+    }
+
+    pub(crate) fn picture_bullets(&self, document: &EngineDocument<E>) -> Vec<(u16, Vec<u8>)> {
+        self.engine.picture_bullets(&document.document)
+    }
+
+    pub(crate) fn format_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, request: &crate::text_format::FormatRequest,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.format_text(document, request)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn insert_in_story(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, place: &crate::ConversionPlace, byte: usize,
+        object: &crate::text_format::StoryObject,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            Ok((engine.insert_in_story(document, place, byte, object)?, true))
+        })
+    }
+
     pub(crate) fn delete_body_objects(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, objects: &[BodyObjectAddress],
     ) -> Result<DocumentVersion, DocumentError> {

@@ -2,7 +2,7 @@ use super::*;
 
 impl WindowState {
     pub(super) fn insert_png(&self, hwnd: HWND) {
-        let insertion = self.preview.borrow().picture_insertion();
+        let insertion = self.preview.borrow().picture_or_cell_insertion();
         let Ok((version, at, setup)) = insertion else {
             return self.set_notice(hwnd, "본문에 캐럿을 놓고 그림을 넣으세요.");
         };
@@ -17,7 +17,7 @@ impl WindowState {
 
     /// 차트: asks for labelled values, draws a bar chart and inserts it as a picture.
     pub(super) fn insert_chart(&self, hwnd: HWND) {
-        let insertion = self.preview.borrow().picture_insertion();
+        let insertion = self.preview.borrow().picture_or_cell_insertion();
         let Ok((version, at, setup)) = insertion else {
             return self.set_notice(hwnd, "본문에 캐럿을 놓고 차트를 넣으세요.");
         };
@@ -45,6 +45,9 @@ impl WindowState {
     }
 
     pub(super) fn insert_table(&self, hwnd: HWND) {
+        if self.preview.borrow().can_insert_table_in_cell() {
+            return self.insert_table_in_cell(hwnd);
+        }
         let base = self.preview.borrow().body_insertion();
         let Ok(base) = base else { return self.set_notice(hwnd, "본문에 캐럿을 놓고 표를 만드세요.") };
         let source_tab = self.active_document_tab();
@@ -149,7 +152,14 @@ impl WindowState {
             } else {
                 crate::picture_input::picture_dimensions(&png, setup)?
             };
-            self.preview.borrow_mut().insert_picture(version, at, size, &png)
+            let mut preview = self.preview.borrow_mut();
+            if preview.inserts_in_cell() {
+                if preview.document_version() != version {
+                    return Err(DocumentError::StaleVersion);
+                }
+                return preview.insert_cell_picture(size, &png);
+            }
+            preview.insert_picture(version, at, size, &png)
         });
         match inserted {
             Ok(()) => {

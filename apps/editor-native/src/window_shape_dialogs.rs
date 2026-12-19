@@ -35,6 +35,11 @@ impl WindowState {
         let tabs = self.preview.try_borrow().ok()
             .and_then(|preview| preview.current_paragraph_tabs().ok()).map(|(_, _, tabs)| tabs);
         let decoration = self.preview.try_borrow().ok().and_then(|preview| preview.paragraph_frame_target().ok()).map(|(_, frame)| frame);
+        let look = self.preview.try_borrow().ok().filter(|_| target.story).and_then(|preview| preview.format_look().ok());
+        let (tabs, decoration) = match &look {
+            Some(look) => (Some(look.tabs.clone()), Some(look.paragraph_frame)),
+            None => (tabs, decoration),
+        };
         // 문단 종류: 없음 and 개요 문단 follow the caret paragraph's 개요 수준.
         let outline = self.preview.try_borrow().ok().and_then(|preview| preview.current_paragraph_outline().ok());
         crate::paragraph_shape_dialog::offer_outline(outline.map(|(_, outline)| {
@@ -44,6 +49,17 @@ impl WindowState {
         let outline_choice = crate::paragraph_shape_dialog::take_outline_choice().zip(outline.map(|(paragraph, _)| paragraph));
         self.end_file_prompt(hwnd);
         if let Some((shape, tabs, chosen)) = result {
+            if target.story {
+                // A cell, text box, 머리말/꼬리말, note or several paragraphs: one undo step for it all.
+                return self.run_edit_key(hwnd, |preview| {
+                    if preview.format_look().ok() == look {
+                        let outline = outline_choice.map(|(level, _)| level);
+                        preview.apply_story_paragraph_shape(&target.shape, &shape, tabs, chosen, outline);
+                    } else {
+                        preview.show_notice("문서가 바뀌어 문단 모양을 적용하지 않았습니다.");
+                    }
+                });
+            }
             self.run_edit_key(hwnd, |preview| {
                 preview.apply_paragraph_shape(&target, &shape);
                 // 탭 설정 is stored after the shape, against the version that edit produced.

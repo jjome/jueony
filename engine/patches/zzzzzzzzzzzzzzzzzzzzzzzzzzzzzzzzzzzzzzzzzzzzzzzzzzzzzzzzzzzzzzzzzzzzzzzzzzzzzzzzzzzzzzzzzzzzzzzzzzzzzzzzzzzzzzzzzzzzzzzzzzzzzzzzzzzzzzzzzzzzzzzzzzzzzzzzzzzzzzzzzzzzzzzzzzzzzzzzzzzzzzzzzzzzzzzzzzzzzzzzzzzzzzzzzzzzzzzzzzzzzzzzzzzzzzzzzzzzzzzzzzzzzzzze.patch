@@ -1,0 +1,85 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2205,6 +2205,49 @@ impl DocumentCore {
+         self.restart_relaid_lines_on_pages(section_idx..section_idx + 1);
+     }
+ 
++    /// [Jueony -zzzzzze] 글자·문단 모양을 바꾼 본문 문단들(`paragraphs`, 오름차순)의 줄을 새로
++    /// 조판하고, 줄 수·높이·문단 간격이 바뀐 만큼 뒤 문단의 세로 위치를 다시 잇는다. 모양 ID 는
++    /// 호출자가 먼저 문단에 적어 둔다.
++    pub fn relayout_formatted_body_paragraphs_native(&mut self, section_idx: usize, paragraphs: &[usize]) {
++        if section_idx >= self.document.sections.len() {
++            return;
++        }
++        self.rebuild_resolved_styles();
++        let styles = self.resolve_render_styles_for_section(section_idx);
++        let hwp3_layout = self.document.layout_profile().hwp3_layout();
++        for &para_idx in paragraphs {
++            if para_idx >= self.document.sections[section_idx].paragraphs.len()
++                || self.keeps_uncached_hwpx_body(section_idx, para_idx)
++            {
++                continue;
++            }
++            let para = &self.document.sections[section_idx].paragraphs[para_idx];
++            let stored_end = crate::renderer::composer::paragraph_flow_end(para);
++            let first = para.line_segs.first().map_or(0, |line| line.vertical_pos);
++            let paragraph_box = body_paragraph_box_for_para_shape(self, section_idx, para.para_shape_id, &styles);
++            let dpi = self.dpi;
++            let paragraphs = &mut self.document.sections[section_idx].paragraphs;
++            paragraphs[para_idx].line_segs.clear();
++            reflow_line_segs(&mut paragraphs[para_idx], paragraph_box, &styles, dpi);
++            let moved = first - paragraphs[para_idx].line_segs.first().map_or(first, |line| line.vertical_pos);
++            for line in &mut paragraphs[para_idx].line_segs {
++                line.vertical_pos += moved;
++            }
++            crate::renderer::compat_line_metrics::snap_paragraph_to_grid(paragraphs, para_idx, &styles, dpi);
++            crate::renderer::composer::recalculate_section_vpos(
++                paragraphs,
++                para_idx,
++                None,
++                stored_end,
++                &styles,
++                dpi,
++                hwp3_layout,
++            );
++        }
++        self.document.sections[section_idx].raw_stream = None;
++        self.rebuild_section(section_idx);
++    }
++
+     pub fn relayout_for_compatible_document(&mut self) {
+         self.rebuild_resolved_styles();
+         for section_idx in 0..self.document.sections.len() {
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -258,6 +258,9 @@ pub(crate) fn expand_numbering_format(
+         } else {
+             start
+         };
++        if let Some(mark) = circled_number(num, fmt_code) {
++            return mark.to_string();
++        }
+         let num_fmt = numbering_format_to_number_format(fmt_code);
+         format_number(num as u16, num_fmt)
+     };
+@@ -299,6 +302,18 @@ pub(crate) fn expand_numbering_format(
+     result
+ }
+ 
++/// [Jueony -zzzzzze] 원 안의 번호 형식(표 41의 6 Ⓐ, 7 ⓐ, 11 ㉠, 14 ㊀). 원 문자가 없는 번호는 `None`.
++fn circled_number(number: u32, code: u8) -> Option<char> {
++    let (first, count) = match code {
++        6 => (0x24B6, 26),
++        7 => (0x24D0, 26),
++        11 => (0x3260, 14),
++        14 => (0x3280, 10),
++        _ => return None,
++    };
++    number.checked_sub(1).filter(|index| *index < count).and_then(|index| char::from_u32(first + index))
++}
++
+ /// HWP 표 41 번호 형식 코드 → NumberFormat 변환
+ pub(crate) fn numbering_format_to_number_format(code: u8) -> NumFmt {
+     match code {

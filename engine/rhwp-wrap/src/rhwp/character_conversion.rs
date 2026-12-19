@@ -207,7 +207,7 @@ impl crate::ConversionPlace {
         }
     }
 
-    fn child(&self, step: (usize, usize, usize)) -> Place {
+    pub(super) fn child(&self, step: (usize, usize, usize)) -> Place {
         let (anchor, mut path) = match self {
             Place::Body(target) => (*target, Vec::new()),
             Place::Story { anchor, path } => (*anchor, path.clone()),
@@ -439,7 +439,7 @@ fn conversion_breaks(paragraph: &Paragraph) -> Vec<usize> {
 
 /// The cells of `table` an F5 block between two (row, column) corners touches, merged ones
 /// included.
-fn block_cells(table: &Table, first: (u16, u16), last: (u16, u16)) -> Result<Vec<usize>, EditDocumentError> {
+pub(super) fn block_cells(table: &Table, first: (u16, u16), last: (u16, u16)) -> Result<Vec<usize>, EditDocumentError> {
     let rows = first.0.min(last.0)..=first.0.max(last.0);
     let columns = first.1.min(last.1)..=first.1.max(last.1);
     if *rows.end() >= table.row_count || *columns.end() >= table.col_count {
@@ -455,7 +455,7 @@ fn block_cells(table: &Table, first: (u16, u16), last: (u16, u16)) -> Result<Vec
 
 /// The paragraph a nested cell address names, as a place, with no limits on what the cells hold
 /// (글자 바꾸기 changes characters in place).
-fn nested_place(core: &DocumentCore, address: &crate::NestedCellAddress) -> Result<Place, EditDocumentError> {
+pub(super) fn nested_place(core: &DocumentCore, address: &crate::NestedCellAddress) -> Result<Place, EditDocumentError> {
     let missing = EditDocumentError::ParagraphNotFound;
     let mut place = Place::Body(address.anchor);
     for step in &address.path {

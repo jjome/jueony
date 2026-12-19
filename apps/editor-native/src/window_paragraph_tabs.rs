@@ -428,10 +428,12 @@ impl WindowState {
             let preview = self.preview.borrow();
             let version = preview.document_version();
             let new: &[_] = if preview.basic_numbering_target().is_some() { &crate::bullet_dialog::NEW_PATTERNS } else { &[] };
-            let numbers = crate::bullet_dialog::number_cells(&preview.numbering_previews(version), new);
-            let current = numbering.as_ref().ok().and_then(|(_, _, current, _)| *current).and_then(|current| {
-                numbers.iter().position(|cell| matches!(cell, Number::Existing(id, _) if *id == current.definition_id))
-            }).unwrap_or(0);
+            let current = match preview.format_look().map(|look| look.head) {
+                Ok(jueony_editor_native::text_format::ParagraphHead::Number(id, _)) => Some(id),
+                _ => None,
+            };
+            let numbers = crate::bullet_dialog::number_grid(&preview.numbering_previews(version), new, current);
+            let current = numbers.iter().position(|cell| matches!(cell, Number::Existing(id, _) if Some(*id) == current)).unwrap_or(0);
             (numbers, current)
         };
         let target = self.preview.borrow().bullet_target();
@@ -445,14 +447,71 @@ impl WindowState {
                 let at = current.and_then(|id| cells.iter().position(|cell| matches!(cell, Bullet::Existing(known, _) if *known == id))).unwrap_or(0);
                 (cells, at)
             }
-            Err(_) => (vec![Bullet::None], 0),
+            // A cell, text box, 머리말/꼬리말 or note: every bullet the document has and the basic ones.
+            Err(_) => {
+                let preview = self.preview.borrow();
+                let existing = preview.bullet_declarations(preview.document_version()).unwrap_or_default();
+                let new: Vec<char> = ['●', '○', '■', '□', '◆', '◇', '▶', '▷', '★', '☆', '※', '✓'].into_iter()
+                    .filter(|mark| existing.iter().all(|(_, known)| known != mark)).collect();
+                let cells = crate::bullet_dialog::cells(&existing, &new);
+                let current = preview.format_look().ok().and_then(|look| match look.head {
+                    jueony_editor_native::text_format::ParagraphHead::Bullet(id) => Some(id),
+                    _ => None,
+                });
+                let at = cells.iter().position(|cell| matches!(cell, Bullet::Existing(id, _) if Some(*id) == current)).unwrap_or(0);
+                (cells, at)
+            }
+        };
+        let (pictures, current_picture) = {
+            let preview = self.preview.borrow();
+            let current = preview.format_look().ok().and_then(|look| match look.head {
+                jueony_editor_native::text_format::ParagraphHead::Bullet(id) => Some(id),
+                _ => None,
+            });
+            (preview.picture_bullets(), current)
         };
         let scope = self.capture_formatting_target(hwnd);
         self.file_prompt.set(true);
-        let choice = crate::bullet_dialog::choose(hwnd, tab, cells, current, numbers, current_number);
+        let choice = crate::bullet_dialog::choose(hwnd, tab, cells, current, numbers, current_number, &pictures, current_picture);
         self.file_prompt.set(false);
         let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd)) };
+        use jueony_editor_native::text_format::{NewList, NumberingSpec, ParagraphHead};
+        let story = self.preview.borrow().story_format_target().is_some();
         match choice {
+            Some(Choice::Picture(id)) => self.put_paragraph_list(hwnd, Ok(id.map_or(ParagraphHead::None, ParagraphHead::Bullet))),
+            Some(Choice::Define(crate::bullet_dialog::Tab::Bullet, _)) => self.define_bullet(hwnd),
+            Some(Choice::Define(crate::bullet_dialog::Tab::Picture, _)) => self.define_picture_bullet(hwnd),
+            Some(Choice::Define(crate::bullet_dialog::Tab::Numbering, cell)) => {
+                let spec = match cell {
+                    Some(Number::Existing(id, _)) => self.preview.borrow().numbering_spec(id),
+                    Some(Number::Scheme(spec)) => Some(spec),
+                    _ => None,
+                };
+                let plain = || crate::outline_number_dialog::engine_levels(0).map(|levels| NumberingSpec {
+                    levels: levels.map(|(text, code)| (text.to_owned(), code)), start: 1,
+                });
+                if let Some(spec) = spec.or_else(plain) {
+                    self.define_numbering(hwnd, spec);
+                }
+            }
+            Some(Choice::Number(Number::Scheme(spec), start)) => {
+                self.put_paragraph_list(hwnd, Err(NewList::Numbering { spec: NumberingSpec { start, ..spec }, level: 0 }));
+            }
+            Some(Choice::Number(number @ (Number::None | Number::Existing(..)), _)) if story => {
+                let level = match self.preview.borrow().format_look().map(|look| look.head) {
+                    Ok(ParagraphHead::Number(_, level)) => level,
+                    _ => 0,
+                };
+                self.put_paragraph_list(hwnd, Ok(match number {
+                    Number::Existing(id, _) => ParagraphHead::Number(id, level),
+                    _ => ParagraphHead::None,
+                }));
+            }
+            Some(Choice::Bullet(bullet)) if story || target.is_err() => self.put_paragraph_list(hwnd, match bullet {
+                Bullet::None => Ok(ParagraphHead::None),
+                Bullet::Existing(id, _) => Ok(ParagraphHead::Bullet(id)),
+                Bullet::New(character) => Err(NewList::Bullet(character)),
+            }),
             Some(Choice::Number(number, start)) => {
                 let Some(scope) = scope else {
                     return self.set_notice(hwnd, "문단 번호를 넣을 일반 본문 문단에 커서를 놓으세요.");
@@ -469,7 +528,7 @@ impl WindowState {
                             }
                         });
                     }
-                    Number::None | Number::Existing(..) => {
+                    Number::None | Number::Existing(..) | Number::Scheme(_) => {
                         let Ok((version, paragraph, current, _)) = numbering else {
                             return self.set_notice(hwnd, "문단 번호를 넣을 일반 본문 문단에 커서를 놓으세요.");
                         };

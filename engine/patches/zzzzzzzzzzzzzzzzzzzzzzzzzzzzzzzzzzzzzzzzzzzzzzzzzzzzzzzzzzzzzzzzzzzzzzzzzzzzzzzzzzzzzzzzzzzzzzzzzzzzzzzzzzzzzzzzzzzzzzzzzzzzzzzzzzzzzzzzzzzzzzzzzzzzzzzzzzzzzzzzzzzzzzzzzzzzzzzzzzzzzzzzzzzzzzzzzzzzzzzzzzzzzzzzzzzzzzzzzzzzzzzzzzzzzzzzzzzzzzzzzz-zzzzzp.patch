@@ -1,0 +1,659 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2115,7 +2115,6 @@ impl DocumentCore {
+         let styles = self.resolve_render_styles_for_section(sec_idx);
+         let dpi = self.dpi;
+         let mut wrap_width = self.body_wrap_width(sec_idx);
+-        let first_wrap_width = wrap_width;
+         let hwp3_layout = self.document.layout_profile().hwp3_layout();
+         let Some(section) = self.document.sections.get_mut(sec_idx) else {
+             return;
+@@ -2152,8 +2151,12 @@ impl DocumentCore {
+             reflow_line_segs(para, paragraph_box, &styles, dpi);
+         }
+         // [Jueony] 어울림 objects narrow the lines beside them (Hangul 2024, 12-19).
+-        let body_left = PageLayoutInfo::from_page_def(&page_def, &Self::find_initial_column_def(&section.paragraphs), dpi).body_area.x;
+-        crate::renderer::composer::wrap_paragraphs_around_square_floats(&mut section.paragraphs, &|_| true, first_wrap_width, body_left, &styles, dpi);
++        // [Jueony -zzzzzp] objects placed from the page or the paper and later columns.
++        let wrap_page = crate::renderer::composer::SquareWrapPage::from_layout(
++            &PageLayoutInfo::from_page_def(&page_def, &Self::find_initial_column_def(&section.paragraphs), dpi),
++            dpi,
++        );
++        crate::renderer::composer::wrap_paragraphs_around_square_floats(&mut section.paragraphs, &|_| true, &wrap_page, &styles, dpi);
+         // [Jueony] 줄 격자: the lines stand on the section's line grid (Hangul 2024, 12-17).
+         for index in 0..section.paragraphs.len() {
+             crate::renderer::compat_line_metrics::snap_paragraph_to_grid(&mut section.paragraphs, index, &styles, dpi);
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1864,6 +1864,7 @@ impl DocumentCore {
+         let para_style = default_tab_styles
+             .para_styles
+             .get(para.para_shape_id as usize);
++        let rows_before = crate::renderer::composer::square_wrap_row_count(para);
+         // 본문: 열 상자를 그대로 넘긴다. 이 자리가 대화형 편집의 관문이고,
+         // 종전에 두 끝점을 버려 `column_start=0` 을 발행했던 지점이다.
+         reflow_line_segs(
+@@ -1873,14 +1874,41 @@ impl DocumentCore {
+             self.dpi,
+         );
+         // [Jueony] 어울림 objects narrow its lines beside them (Hangul 2024, 12-19).
++        let wrap_page = crate::renderer::composer::SquareWrapPage::from_layout(&layout, self.dpi);
+         crate::renderer::composer::wrap_paragraphs_around_square_floats(
+             &mut self.document.sections[section_idx].paragraphs,
+             &|index| index == para_idx,
+-            col_area.width,
+-            layout.body_area.x,
++            &wrap_page,
+             &default_tab_styles,
+             self.dpi,
+         );
++        // [Jueony -zzzzzp] When its row count changed, the paragraphs after it move into or out
++        // of the band of an object above them: they are laid out again beside it, up to the
++        // next paragraph holding 어울림 objects of its own (Hangul 2024 lays them out again).
++        let paragraphs = &self.document.sections[section_idx].paragraphs;
++        if crate::renderer::composer::square_wrap_row_count(&paragraphs[para_idx]) != rows_before {
++            let next_anchor = (para_idx + 1..paragraphs.len())
++                .find(|&index| crate::renderer::composer::holds_square_floats(&paragraphs[index]))
++                .unwrap_or(paragraphs.len());
++            let moved = crate::renderer::composer::wrap_paragraphs_around_square_floats(
++                &mut self.document.sections[section_idx].paragraphs,
++                &|index| para_idx <= index && index < next_anchor,
++                &wrap_page,
++                &default_tab_styles,
++                self.dpi,
++            );
++            // Their composed lines follow their new pieces (they were drawn at the old ones).
++            let aligned = self.composed.get(section_idx)
++                .is_some_and(|composed| composed.len() == self.document.sections[section_idx].paragraphs.len());
++            if aligned {
++                let mut moved = moved;
++                moved.sort_unstable();
++                moved.dedup();
++                for index in moved.into_iter().filter(|&index| index != para_idx) {
++                    self.recompose_paragraph(section_idx, index);
++                }
++            }
++        }
+         // [Jueony] 줄 격자 and 호환 문서 (MS 워드): the paragraph laid out again stands on the
+         // section's line grid and keeps the room of its bordered block, as laying the whole
+         // section out again gives them (12-17).
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -4658,7 +4658,7 @@ fn convert_pua_enclosed_numbers(composed: &mut ComposedParagraph) {
+ 
+ mod line_breaking;
+ mod square_wrap;
+-pub(crate) use square_wrap::{square_float_columns, wrap_paragraphs_around_square_floats};
++pub(crate) use square_wrap::{holds_square_floats, square_float_columns, square_wrap_row_count, wrap_paragraphs_around_square_floats, SquareWrapPage};
+ /// 금칙 문자 사용자 설정 for the layout that follows.
+ pub use line_breaking::set_custom_line_break_forbidden;
+ pub(crate) use line_breaking::{
+diff --git a/src/renderer/composer/square_wrap.rs b/src/renderer/composer/square_wrap.rs
+--- a/src/renderer/composer/square_wrap.rs
++++ b/src/renderer/composer/square_wrap.rs
+@@ -8,15 +8,76 @@
+ //! wider one for 큰 쪽, one side for 왼쪽·오른쪽. A piece narrower than 1440 (한글 문서) or 1 mm
+ //! (MS 워드 호환 문서, which still puts one character into a 300 piece) takes no text. Lines
+ //! below the object get the full width back.
++//!
++//! 12-19 `-zzzzzp` (Hangul 2024 laid out files with no saved lines again): an object placed
++//! from the page (the body) or the paper, at the top with an offset or aligned in the middle or
++//! at the bottom, narrows the lines of its anchor's column whose box runs into it alike; in the
++//! second column of a 2-column section the pieces are counted from that column (a paper-based
++//! object 35000 across stands 4104 into it); and of two objects that may not overlap (겹침 허용),
++//! the later goes right below the earlier and the lines wrap around it there.
+ 
+ use crate::model::control::Control;
+ use crate::model::paragraph::{ColumnBreakType, LineSeg, Paragraph};
+ use crate::model::shape::{CommonObjAttr, HorzAlign, HorzRelTo, TextFlow, TextWrap, VertAlign, VertRelTo};
+ use crate::renderer::float_placement::signed_hwpunit;
+ use crate::renderer::layout_frame::{FrameExclusion, FrameExclusionPolicy, ParagraphBox};
++use crate::renderer::page_layout::PageLayoutInfo;
+ use crate::renderer::px_to_hwpunit;
+ use crate::renderer::style_resolver::ResolvedStyleSet;
+ 
++/// The page a section's body paragraphs stand on, in HWPUNIT (columns also in px, for the
++/// paragraph boxes): what 어울림 objects placed from the page or the paper and paragraphs in
++/// later columns need.
++#[derive(Clone, Debug, PartialEq)]
++pub(crate) struct SquareWrapPage {
++    /// Each column: its width in px, its left from the paper's left and its width (HWPUNIT).
++    pub(crate) columns: Vec<(f64, i32, i32)>,
++    /// The body: left and top from the paper's top left, width and height.
++    pub(crate) body: (i32, i32, i32, i32),
++    /// The paper's width and height.
++    pub(crate) paper: (i32, i32),
++}
++
++impl SquareWrapPage {
++    pub(crate) fn from_layout(layout: &PageLayoutInfo, dpi: f64) -> Self {
++        let hu = |px: f64| px_to_hwpunit(px, dpi);
++        let body = &layout.body_area;
++        // A column's width snaps down to the column solver's quantum (`ParagraphBox::body`), and
++        // the next column starts after the snapped width and the gap (Hangul 2024, 12-19: two
++        // columns of 20124 with a gap of 2268 in a body of 42520 put the second at 22392).
++        let snap = |width: i32| width - width.rem_euclid(crate::renderer::layout_frame::COLUMN_WIDTH_QUANTUM_HWP);
++        let mut columns: Vec<(f64, i32, i32)> = Vec::new();
++        let mut previous: Option<(&crate::renderer::page_layout::LayoutRect, i32, i32)> = None;
++        for area in &layout.column_areas {
++            let left = match previous {
++                Some((before, left, width)) => left + width + (hu(area.x) - hu(before.x) - hu(before.width)),
++                None => hu(area.x),
++            };
++            let width = snap(hu(area.width));
++            columns.push((area.width, left, width));
++            previous = Some((area, left, width));
++        }
++        if columns.is_empty() {
++            columns.push((body.width, hu(body.x), hu(body.width)));
++        }
++        Self { columns, body: (hu(body.x), hu(body.y), hu(body.width), hu(body.height)), paper: (hu(layout.page_width), hu(layout.page_height)) }
++    }
++
++    fn column(&self, index: usize) -> (f64, i32, i32) {
++        self.columns.get(index).or(self.columns.first()).copied().unwrap_or((0.0, 0, 0))
++    }
++}
++
++/// Where a paragraph stands: its column (counted on through the pages, so a new page is a new
++/// column), the column's index on the page and the top of the paragraph (before its spacing)
++/// from the column's top.
++#[derive(Clone, Copy, Debug, PartialEq)]
++struct ColumnPlace {
++    serial: usize,
++    column: usize,
++    top: i32,
++}
++
+ /// The smallest piece beside an object that takes text in an MS 워드 호환 문서: 1 mm (Hangul
+ /// 2024, 12-19: a gap of 300 takes a character, one of 100 none).
+ const WORD_MINIMUM_PIECE_HU: i32 = 283;
+@@ -72,21 +133,29 @@ fn square_float(control: &Control) -> Option<(&CommonObjAttr, i32, i32)> {
+     (width > 0 && height > 0).then_some((common, width + margin_x.max(0), height + margin_y.max(0)))
+ }
+ 
+-/// The box an 어울림 object keeps free of text, in column coordinates across and from the top of
+-/// its anchor paragraph (`top`) down. Hangul stands the box with its outer margins at the offset.
+-fn exclusion_of(
+-    common: &CommonObjAttr,
+-    width: i32,
+-    height: i32,
+-    column: &std::ops::Range<i32>,
+-    paragraph_left: i32,
+-    body_left: i32,
++/// Where the box of a paragraph's 어울림 objects is counted from: its column on the page and the
++/// top of the paragraph (`top`, the walk's coordinates) with the top of the paragraph in its
++/// column (`top_in_column`).
++#[derive(Clone, Copy)]
++struct AnchorPlace<'a> {
++    page: &'a SquareWrapPage,
++    column: usize,
+     top: i32,
+-) -> Option<FrameExclusion> {
++    top_in_column: i32,
++}
++
++/// The box an 어울림 object keeps free of text, in column coordinates across and from the top of
++/// the walk down. Hangul stands the box with its outer margins at the offset; one placed from the
++/// page (the body) or the paper stands where it stands on the page (12-19: top with an offset,
++/// middle and bottom alike).
++fn exclusion_of(common: &CommonObjAttr, width: i32, height: i32, paragraph_left: i32, place: AnchorPlace) -> Option<FrameExclusion> {
++    let (_, column_left, column_width) = place.page.column(place.column);
++    let (body_left, body_top, body_width, body_height) = place.page.body;
+     let reference = match common.horz_rel_to {
+-        HorzRelTo::Column => column.clone(),
+-        HorzRelTo::Para => paragraph_left..column.end,
+-        HorzRelTo::Paper | HorzRelTo::Page => (-body_left)..column.end.saturating_sub(body_left),
++        HorzRelTo::Column => 0..column_width,
++        HorzRelTo::Para => paragraph_left..column_width,
++        HorzRelTo::Paper => (-column_left)..place.page.paper.0.saturating_sub(column_left),
++        HorzRelTo::Page => (body_left - column_left)..(body_left + body_width - column_left),
+     };
+     let offset = signed_hwpunit(common.horizontal_offset);
+     let left = match common.horz_align {
+@@ -100,7 +169,17 @@ fn exclusion_of(
+         TextFlow::RightOnly => FrameExclusionPolicy::RightSide,
+         TextFlow::LargestOnly => FrameExclusionPolicy::LargestSide,
+     };
+-    let vertical_top = top + signed_hwpunit(common.vertical_offset);
++    let offset_y = signed_hwpunit(common.vertical_offset);
++    let (reference_top, reference_height) = match common.vert_rel_to {
++        VertRelTo::Para => (place.top, 0),
++        VertRelTo::Page => (place.top - place.top_in_column, body_height),
++        VertRelTo::Paper => (place.top - place.top_in_column - body_top, place.page.paper.1),
++    };
++    let vertical_top = match (common.vert_rel_to, common.vert_align) {
++        (VertRelTo::Para, _) | (_, VertAlign::Top | VertAlign::Inside) => reference_top + offset_y,
++        (_, VertAlign::Center) => reference_top + (reference_height - height) / 2 + offset_y,
++        (_, VertAlign::Bottom | VertAlign::Outside) => reference_top + reference_height - height - offset_y,
++    };
+     Some(FrameExclusion {
+         horizontal: left..left + width,
+         vertical: vertical_top..vertical_top + height,
+@@ -108,10 +187,36 @@ fn exclusion_of(
+     })
+ }
+ 
+-/// The 어울림 objects of paragraph `para` whose top stands at `top`: only those placed from the
+-/// top of their paragraph unless `any_place`.
+-fn exclusions_in(para: &Paragraph, top: i32, column_width_px: f64, body_left: i32, styles: &ResolvedStyleSet, dpi: f64, any_place: bool) -> Vec<FrameExclusion> {
+-    let column = 0..px_to_hwpunit(column_width_px, dpi);
++/// An 어울림 object in the walk: its box free of text, its margins (left, right, top, bottom) and
++/// whether it allows overlapping (None: it takes no part in 겹침 허용).
++#[derive(Clone)]
++struct PlacedSquare {
++    exclusion: FrameExclusion,
++    margins: (i32, i32, i32, i32),
++    allow_overlap: Option<bool>,
++}
++
++impl PlacedSquare {
++    /// The drawn object's box (without its margins): across and down.
++    fn object(&self) -> (std::ops::Range<i32>, std::ops::Range<i32>) {
++        let (left, right, top, bottom) = self.margins;
++        let FrameExclusion { horizontal, vertical, .. } = &self.exclusion;
++        ((horizontal.start + left)..(horizontal.end - right), (vertical.start + top)..(vertical.end - bottom))
++    }
++}
++
++/// The margins of an 어울림 object's box (a table keeps its own outer margins).
++fn square_margins(control: &Control, common: &CommonObjAttr) -> (i32, i32, i32, i32) {
++    let margins = match control {
++        Control::Table(table) => (table.outer_margin_left, table.outer_margin_right, table.outer_margin_top, table.outer_margin_bottom),
++        _ => (common.margin.left, common.margin.right, common.margin.top, common.margin.bottom),
++    };
++    (i32::from(margins.0).max(0), i32::from(margins.1).max(0), i32::from(margins.2).max(0), i32::from(margins.3).max(0))
++}
++
++/// The 어울림 objects of paragraph `para` standing at `place`: only those placed from the top of
++/// their paragraph or from the page or the paper (any alignment) unless `any_place`.
++fn squares_in(para: &Paragraph, place: AnchorPlace, styles: &ResolvedStyleSet, dpi: f64, any_place: bool) -> Vec<PlacedSquare> {
+     let paragraph_left = styles
+         .para_styles
+         .get(para.para_shape_id as usize)
+@@ -119,38 +224,154 @@ fn exclusions_in(para: &Paragraph, top: i32, column_width_px: f64, body_left: i3
+         .unwrap_or(0);
+     para.controls
+         .iter()
+-        .filter_map(square_float)
+-        .filter(|(common, _, _)| any_place || (common.vert_rel_to == VertRelTo::Para && common.vert_align == VertAlign::Top))
+-        .filter_map(|(common, width, height)| exclusion_of(common, width, height, &column, paragraph_left, body_left, top))
++        .filter_map(|control| square_float(control).map(|found| (control, found)))
++        .filter(|(_, (common, _, _))| any_place || common.vert_rel_to != VertRelTo::Para || common.vert_align == VertAlign::Top)
++        .filter_map(|(control, (common, width, height))| {
++            let exclusion = exclusion_of(common, width, height, paragraph_left, place)?;
++            let takes_part = common.flow_with_text;
++            Some(PlacedSquare { exclusion, margins: square_margins(control, common), allow_overlap: takes_part.then_some(common.allow_overlap) })
++        })
+         .collect()
+ }
+ 
+-fn exclusions_of(para: &Paragraph, top: i32, column_width_px: f64, body_left: i32, styles: &ResolvedStyleSet, dpi: f64) -> Vec<FrameExclusion> {
+-    exclusions_in(para, top, column_width_px, body_left, styles, dpi, false)
++/// Whether paragraph `para` holds 어울림 objects.
++pub(crate) fn holds_square_floats(para: &Paragraph) -> bool {
++    para.controls.iter().any(|control| square_float(control).is_some())
+ }
+ 
+-/// The ranges across (column coordinates, HWPUNIT) of every 어울림 object of the paragraphs: a
+-/// saved line piece that ends at the left edge of one or starts at its right edge was narrowed
+-/// by it.
+-pub(crate) fn square_float_columns(
+-    paragraphs: &[Paragraph],
+-    column_width_px: f64,
+-    body_left_px: f64,
+-    styles: &ResolvedStyleSet,
+-    dpi: f64,
+-) -> Vec<std::ops::Range<i32>> {
+-    let body_left = px_to_hwpunit(body_left_px, dpi);
++/// The rows of a paragraph's lines (the pieces of one row share its vertical position).
++pub(crate) fn square_wrap_row_count(para: &Paragraph) -> usize {
++    let mut rows = 0;
++    let mut last = None;
++    for seg in &para.line_segs {
++        if last != Some(seg.vertical_pos) {
++            rows += 1;
++            last = Some(seg.vertical_pos);
++        }
++    }
++    rows
++}
++
++fn exclusions_of(para: &Paragraph, place: AnchorPlace, styles: &ResolvedStyleSet, dpi: f64) -> Vec<FrameExclusion> {
++    squares_in(para, place, styles, dpi, false).into_iter().map(|square| square.exclusion).collect()
++}
++
++/// Places `square` below every earlier object of the walk it may not overlap (겹침 허용, as
++/// `FloatOverlap` places the drawn objects: in a 한글 문서 two objects overlap when either allows
++/// it, in an MS 워드 호환 문서 only when both do; the later goes right below the earlier, the same
++/// left). Hangul 2024 wraps the lines around the object where it went (12-19: a rectangle 4000
++/// right and 2000 below another in the same paragraph or the next, both refusing, stands at
++/// 8504 and the lines from 8000 to 16000 are pieces 0+4000 and 12504+).
++fn place_square(placed: &[PlacedSquare], mut square: PlacedSquare, needs_both: bool) -> PlacedSquare {
++    let Some(allow) = square.allow_overlap else { return square };
++    let may_overlap = |other: bool| if needs_both { other && allow } else { other || allow };
++    for _ in 0..=placed.len() {
++        let (across, down) = square.object();
++        let below = placed
++            .iter()
++            .filter(|other| other.allow_overlap.is_some_and(|other| !may_overlap(other)))
++            .map(PlacedSquare::object)
++            .filter(|(other_across, other_down)| {
++                other_across.start < across.end && across.start < other_across.end && other_down.start < down.end && down.start < other_down.end
++            })
++            .map(|(_, other_down)| other_down.end)
++            .fold(down.start, i32::max);
++        if below <= down.start {
++            break;
++        }
++        let shift = below - down.start;
++        square.exclusion.vertical = (square.exclusion.vertical.start + shift)..(square.exclusion.vertical.end + shift);
++    }
++    square
++}
++
++/// The ranges across (column coordinates, HWPUNIT) of every 어울림 object of the paragraphs, in
++/// every column of the page: a saved line piece that ends at the left edge of one or starts at
++/// its right edge was narrowed by it.
++pub(crate) fn square_float_columns(paragraphs: &[Paragraph], page: &SquareWrapPage, styles: &ResolvedStyleSet, dpi: f64) -> Vec<std::ops::Range<i32>> {
+     let mut columns: Vec<std::ops::Range<i32>> = Vec::new();
+     for para in paragraphs {
+-        for exclusion in exclusions_in(para, 0, column_width_px, body_left, styles, dpi, true) {
+-            if !columns.contains(&exclusion.horizontal) {
+-                columns.push(exclusion.horizontal);
++        for column in 0..page.columns.len() {
++            let place = AnchorPlace { page, column, top: 0, top_in_column: 0 };
++            for square in squares_in(para, place, styles, dpi, true) {
++                if !columns.contains(&square.exclusion.horizontal) {
++                    columns.push(square.exclusion.horizontal);
++                }
+             }
+         }
+     }
+     columns
+ }
+ 
++/// Where each paragraph stands in its column, as Hangul pages the body: lines go on down the
++/// column and a line that does not fit above the body's bottom starts the next column (the next
++/// page after the last); a column or page break starts a new one. The lines Hangul saved (not
++/// laid out again here) give their own positions and first-line-of-column marks.
++fn column_places(paragraphs: &[Paragraph], relaid: &dyn Fn(usize) -> bool, page: &SquareWrapPage, styles: &ResolvedStyleSet, dpi: f64) -> Vec<ColumnPlace> {
++    let column_count = page.columns.len().max(1);
++    let body_height = page.body.3;
++    let mut places = Vec::with_capacity(paragraphs.len());
++    let (mut serial, mut column, mut y) = (0usize, 0usize, 0i32);
++    let next_column = |serial: &mut usize, column: &mut usize, new_page: bool| {
++        *serial += 1;
++        *column = if new_page { 0 } else { (*column + 1) % column_count };
++    };
++    for (index, para) in paragraphs.iter().enumerate() {
++        let style = styles.para_styles.get(para.para_shape_id as usize);
++        if index > 0 {
++            match para.column_type {
++                ColumnBreakType::Page | ColumnBreakType::Section | ColumnBreakType::MultiColumn => {
++                    next_column(&mut serial, &mut column, true);
++                    y = 0;
++                }
++                ColumnBreakType::Column => {
++                    next_column(&mut serial, &mut column, false);
++                    y = 0;
++                }
++                ColumnBreakType::None if style.is_some_and(|style| style.page_break_before) => {
++                    next_column(&mut serial, &mut column, true);
++                    y = 0;
++                }
++                ColumnBreakType::None => {}
++            }
++        }
++        let before = style.map(|style| px_to_hwpunit(style.spacing_before, dpi)).unwrap_or(0);
++        let after = style.map(|style| px_to_hwpunit(style.spacing_after, dpi)).unwrap_or(0);
++        let saved = !relaid(index) && para.line_segs.first().is_some_and(|seg| seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0);
++        let mut top = None;
++        let mut row_top = None;
++        for seg in &para.line_segs {
++            if row_top == Some(seg.vertical_pos) {
++                continue;
++            }
++            row_top = Some(seg.vertical_pos);
++            if saved {
++                let marked = seg.tag & (LineSeg::TAG_FIRST_LINE_OF_PAGE | LineSeg::TAG_FIRST_LINE_OF_COLUMN) != 0;
++                let first = index == 0 && top.is_none();
++                if !first && (marked || seg.vertical_pos + 2 < y) && y > 0 {
++                    next_column(&mut serial, &mut column, seg.tag & LineSeg::TAG_FIRST_LINE_OF_PAGE != 0);
++                }
++                y = seg.vertical_pos;
++            } else {
++                if top.is_none() {
++                    y += before;
++                }
++                if y > 0 && y + seg.line_height > body_height {
++                    next_column(&mut serial, &mut column, false);
++                    y = 0;
++                }
++            }
++            if top.is_none() {
++                top = Some(ColumnPlace { serial, column, top: (y - before).max(0) });
++            }
++            y += seg.line_height.max(seg.text_height) + seg.line_spacing;
++        }
++        places.push(top.unwrap_or(ColumnPlace { serial, column, top: y }));
++        y += after;
++    }
++    places
++}
++
+ /// Whether a paragraph moves the flow by more than its lines (objects pushing text, tables): the
+ /// band stops before it.
+ fn holds_flow_objects(para: &Paragraph) -> bool {
+@@ -190,43 +411,68 @@ fn lines_are_full_width(lines: &[LineSeg], box_width: i32) -> bool {
+ /// them or in the paragraphs before them, as Hangul 2024 does (module comment). Paragraphs are
+ /// walked from each anchor down while its objects reach: their tops follow from the lines of the
+ /// paragraphs before them and the paragraph spacing; a paragraph that moves the flow otherwise
+-/// (a column or page break, a table or a 자리 차지 object) ends the walk. Each paragraph laid out
+-/// again keeps the vertical position of its first line; its later lines follow its rows. Returns
+-/// the paragraphs whose lines changed.
++/// (a column or page break, a table or a 자리 차지 object) or goes on to the next column ends
++/// the walk, and the box of an object stops at the bottom of its anchor's column. Each
++/// paragraph laid out again keeps the vertical position of its first line; its later lines
++/// follow its rows. A paragraph laid out again after the walk whose lines are still the pieces
++/// of a wrap (it moved out of the object's band when a paragraph above it got fewer lines) gets
++/// the full width back. Returns the paragraphs whose lines changed.
+ pub(crate) fn wrap_paragraphs_around_square_floats(
+     paragraphs: &mut [Paragraph],
+     relaid: &dyn Fn(usize) -> bool,
+-    column_width_px: f64,
+-    body_left_px: f64,
++    page: &SquareWrapPage,
+     styles: &ResolvedStyleSet,
+     dpi: f64,
+ ) -> Vec<usize> {
+-    let body_left = px_to_hwpunit(body_left_px, dpi);
+     let minimum = if styles.layout_switches.narrow_wrap_pieces { WORD_MINIMUM_PIECE_HU } else { 1_440 };
++    let needs_both = styles.layout_switches.overlap_needs_both;
++    let places = column_places(paragraphs, relaid, page, styles, dpi);
++    let anchor_place = |index: usize, top: i32| {
++        let place = places[index];
++        AnchorPlace { page, column: place.column, top, top_in_column: place.top }
++    };
+     let mut changed = Vec::new();
+     let mut anchor = 0;
+     while anchor < paragraphs.len() {
+-        if exclusions_of(&paragraphs[anchor], 0, column_width_px, body_left, styles, dpi).is_empty() {
++        if exclusions_of(&paragraphs[anchor], anchor_place(anchor, 0), styles, dpi).is_empty() {
+             anchor += 1;
+             continue;
+         }
+-        let mut exclusions: Vec<FrameExclusion> = Vec::new();
++        let (column_width_px, _, _) = page.column(places[anchor].column);
++        // The bottom of the anchor's column, from the anchor's top.
++        let column_bottom = page.body.3.saturating_sub(places[anchor].top);
++        let mut squares: Vec<PlacedSquare> = Vec::new();
+         let mut y = 0;
+         let mut index = anchor;
+         while index < paragraphs.len() {
+             let para = &paragraphs[index];
+-            if index > anchor && (para.column_type != ColumnBreakType::None || holds_flow_objects(para)) {
++            if index > anchor && (para.column_type != ColumnBreakType::None || holds_flow_objects(para) || places[index].serial != places[anchor].serial) {
+                 break;
+             }
+             let style = styles.para_styles.get(para.para_shape_id as usize);
+             if index > anchor && style.is_some_and(|style| style.page_break_before) {
+                 break;
+             }
+-            exclusions.extend(exclusions_of(para, y, column_width_px, body_left, styles, dpi));
+-            let bottom = exclusions.iter().map(|exclusion| exclusion.vertical.end).max().unwrap_or(0);
++            for square in squares_in(para, anchor_place(index, y), styles, dpi, false) {
++                let square = place_square(&squares, square, needs_both);
++                squares.push(square);
++            }
++            let bottom = squares.iter().map(|square| square.exclusion.vertical.end).max().unwrap_or(0);
+             if index > anchor && y >= bottom {
+                 break;
+             }
++            // A line that does not fit above the column's bottom goes on to the next column,
++            // beside none of these objects.
++            let first_height = para.line_segs.first().map(|seg| seg.line_height.max(1)).unwrap_or(1);
++            let limit = column_bottom.saturating_sub(first_height).saturating_add(1);
++            let exclusions: Vec<FrameExclusion> = squares
++                .iter()
++                .filter_map(|square| {
++                    let mut exclusion = square.exclusion.clone();
++                    exclusion.vertical.end = exclusion.vertical.end.min(limit);
++                    (exclusion.vertical.start < exclusion.vertical.end).then_some(exclusion)
++                })
++                .collect();
+             let before = style.map(|style| px_to_hwpunit(style.spacing_before, dpi)).unwrap_or(0);
+             let after = style.map(|style| px_to_hwpunit(style.spacing_after, dpi)).unwrap_or(0);
+             let line_top = y + before;
+@@ -250,31 +496,68 @@ pub(crate) fn wrap_paragraphs_around_square_floats(
+             }
+             let para = &paragraphs[index];
+             if relaid(index) && paragraph_box.is_usable() && !para.text.is_empty() && supports_square_wrap_frame_controls(para) {
+-                let mut frame = paragraph_box.frame_with(line_top, exclusions.clone());
+-                frame.minimum_width = minimum;
+-                SQUARE_WRAP_FILL.with(|flag| flag.set(true));
+-                let laid = super::line_breaking::layout_paragraph_in_frame(para, &mut frame, styles, dpi);
+-                SQUARE_WRAP_FILL.with(|flag| flag.set(false));
+-                if let Some(mut lines) = laid {
+-                    let wrapped = !lines_are_full_width(&lines, paragraph_box.width_hwp());
+-                    if wrapped || !lines_are_full_width(&para.line_segs, paragraph_box.width_hwp()) {
+-                        let base = para.line_segs.first().map(|seg| seg.vertical_pos).unwrap_or(0);
+-                        let tag = para.line_segs.first().map(|seg| seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY).unwrap_or(0);
+-                        for line in &mut lines {
+-                            line.vertical_pos = base + (line.vertical_pos - line_top);
+-                            line.tag = (line.tag & !LineSeg::TAG_IMPLEMENTATION_PROPERTY) | tag;
+-                        }
+-                        let metrics = frame.project_space_metrics();
+-                        paragraphs[index].replace_line_segs_with_space_metrics(lines, metrics);
+-                        changed.push(index);
+-                        height = lines_height(&paragraphs[index]);
+-                    }
++                if let Some(new_height) = lay_out_in_frame(&mut paragraphs[index], paragraph_box, line_top, exclusions, minimum, styles, dpi) {
++                    changed.push(index);
++                    height = new_height;
+                 }
+             }
+             y = line_top + height + after;
+             index += 1;
+         }
++        // Paragraphs laid out again that left the band keep no pieces of it.
++        while index < paragraphs.len() && relaid(index) {
++            let para = &paragraphs[index];
++            let style = styles.para_styles.get(para.para_shape_id as usize);
++            let paragraph_box = ParagraphBox::body_for_style(column_width_px, style, dpi);
++            if para.column_type != ColumnBreakType::None
++                || holds_flow_objects(para)
++                || !squares_in(para, anchor_place(index, 0), styles, dpi, true).is_empty()
++                || para.text.is_empty()
++                || !paragraph_box.is_usable()
++                || !supports_square_wrap_frame_controls(para)
++                || lines_are_full_width(&para.line_segs, paragraph_box.width_hwp())
++            {
++                break;
++            }
++            if lay_out_in_frame(&mut paragraphs[index], paragraph_box, 0, Vec::new(), minimum, styles, dpi).is_some() {
++                changed.push(index);
++            }
++            index += 1;
++        }
+         anchor = index.max(anchor + 1);
+     }
+     changed
+ }
++
++/// Lays paragraph `para` out in `paragraph_box` from `line_top` beside `exclusions` and takes
++/// the lines when they are the pieces of a wrap or its old lines were: returns the height of
++/// its new lines.
++fn lay_out_in_frame(
++    para: &mut Paragraph,
++    paragraph_box: ParagraphBox,
++    line_top: i32,
++    exclusions: Vec<FrameExclusion>,
++    minimum: i32,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) -> Option<i32> {
++    let mut frame = paragraph_box.frame_with(line_top, exclusions);
++    frame.minimum_width = minimum;
++    SQUARE_WRAP_FILL.with(|flag| flag.set(true));
++    let laid = super::line_breaking::layout_paragraph_in_frame(para, &mut frame, styles, dpi);
++    SQUARE_WRAP_FILL.with(|flag| flag.set(false));
++    let mut lines = laid?;
++    let wrapped = !lines_are_full_width(&lines, paragraph_box.width_hwp());
++    if !wrapped && lines_are_full_width(&para.line_segs, paragraph_box.width_hwp()) {
++        return None;
++    }
++    let base = para.line_segs.first().map(|seg| seg.vertical_pos).unwrap_or(0);
++    let tag = para.line_segs.first().map(|seg| seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY).unwrap_or(0);
++    for line in &mut lines {
++        line.vertical_pos = base + (line.vertical_pos - line_top);
++        line.tag = (line.tag & !LineSeg::TAG_IMPLEMENTATION_PROPERTY) | tag;
++    }
++    let metrics = frame.project_space_metrics();
++    para.replace_line_segs_with_space_metrics(lines, metrics);
++    Some(lines_height(para))
++}
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -5472,10 +5472,8 @@ impl LayoutEngine {
+         // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
+         *self.body_float_carve_evidence.borrow_mut() =
+             super::float_placement::paper_or_page_float_carve_evidence(paragraphs);
+-        *self.square_float_columns.borrow_mut() = match layout.column_areas.first() {
+-            Some(column) => super::composer::square_float_columns(paragraphs, column.width, layout.body_area.x, styles, self.dpi),
+-            None => Vec::new(),
+-        };
++        *self.square_float_columns.borrow_mut() =
++            super::composer::square_float_columns(paragraphs, &super::composer::SquareWrapPage::from_layout(layout, self.dpi), styles, self.dpi);
+         let mut tree = PageRenderTree::new(
+             page_content.page_index,
+             layout.page_width,
+@@ -17659,16 +17657,23 @@ impl LayoutEngine {
+             let Some(para) = paragraphs.get(wp.para_index) else {
+                 continue;
+             };
++            // [Jueony -zzzzzp] Only the lines drawn beside the table: a paragraph whose first
++            // lines only stand in the band (`wrap_absorption::prefix`) goes on below them, its
++            // next line after the last one's spacing. The rest of the paragraph pushed the flow
++            // below its own last line (Hangul 2024, 12-19: the second line of the second
++            // paragraph after a table anchored in a paragraph with text stood 3800 lower).
++            let prefix = wp.end_line != usize::MAX;
+             let para_bottom = para
+                 .line_segs
+                 .iter()
++                .take(wp.end_line)
+                 .filter(|seg| {
+                     seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
+                 })
+                 .map(|seg| {
+                     seg.vertical_pos
+                         .saturating_add(seg.line_height)
+-                        .saturating_add(seg.line_spacing)
++                        .saturating_add(if prefix { 0 } else { seg.line_spacing })
+                 })
+                 .max();
+             if let Some(para_bottom) = para_bottom {

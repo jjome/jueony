@@ -1,39 +1,74 @@
-//! 문서 끼워 넣기 (Hangul's Ctrl+O): another HWP or HWPX file's body, tables and pictures go in at
-//! a body position, with their character and paragraph shapes. The engine refuses what it cannot
-//! carry (several sections, fields, headers, shapes); then nothing changes.
-use super::preservation::{copy_section_model, raw_section_can_rebuild};
+//! 문서 끼워 넣기 (Hangul's Ctrl+O): another document's whole content goes in at a body position:
+//! text, tables, pictures, shapes, notes, fields and 머리말·꼬리말, from one or more sections.
+//! Hangul's options say what comes along of the other document's styles and page layout.
+use super::section_content::split_offset;
 use super::EngineDocument;
-use crate::{BodyParagraph, DocumentFormat, EditDocumentError, TextPosition};
+use crate::{BodyParagraph, EditDocumentError, TextPosition};
+
+/// The choices of Hangul 2024's 문서 끼워 넣기 dialog.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocumentInsertOptions {
+    /// 스타일의 글자 모양 유지: text in a style both documents have keeps its own look.
+    pub keep_characters: bool,
+    /// 스타일의 문단 모양 유지: so do its paragraphs.
+    pub keep_paragraphs: bool,
+    /// 스타일 유지: a style of the same name but another look comes as `이름 사본(1)`.
+    pub keep_styles: bool,
+    /// 쪽 모양 유지: the document goes in as sections of its own, with its paper and columns.
+    pub keep_pages: bool,
+    /// 파일 이름으로 책갈피 넣기: a bookmark of this name where the document starts.
+    pub bookmark: Option<String>,
+}
 
 impl EngineDocument {
-    /// Inserts the file `bytes` at `at` and returns the position just after what went in. The
-    /// document must still save and open again in HWP and HWPX, or it is left as it was.
+    /// Inserts the file `bytes` at `at`, its text looking as it does there, and returns the
+    /// position just after what went in. The document must still save and open again.
     pub(crate) fn insert_document(&mut self, at: TextPosition, bytes: &[u8]) -> Result<TextPosition, EditDocumentError> {
+        let options = DocumentInsertOptions { keep_characters: true, keep_paragraphs: true, ..Default::default() };
+        self.insert_document_with(at, bytes, &options)
+    }
+
+    pub(crate) fn insert_document_with(
+        &mut self, at: TextPosition, bytes: &[u8], options: &DocumentInsertOptions,
+    ) -> Result<TextPosition, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
         let BodyParagraph { section, paragraph } = at.paragraph;
-        let document = self.core.document();
-        let body = document.sections.get(section).ok_or(InvalidRange)?;
-        let text = &body.paragraphs.get(paragraph).ok_or(InvalidRange)?.text;
-        let prefix = text.get(..at.byte).ok_or(InvalidRange)?;
-        if !raw_section_can_rebuild(body, &copy_section_model(body)) {
-            return Err(UnsupportedContent);
-        }
-        let char_offset = prefix.chars().count();
+        let body = self.core.document().sections.get(section).ok_or(InvalidRange)?;
+        body.paragraphs.get(paragraph).ok_or(InvalidRange)?.text.get(..at.byte).ok_or(InvalidRange)?;
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| -> Result<TextPosition, EditDocumentError> {
+            if let Some(name) = &options.bookmark {
+                // A name the document already has gets a number, as Hangul's list needs each once.
+                let taken: Vec<String> = self.core.document().sections.iter().flat_map(|section| &section.paragraphs)
+                    .flat_map(|paragraph| &paragraph.controls)
+                    .filter_map(|control| match control {
+                        ::rhwp::model::control::Control::Bookmark(bookmark) => Some(bookmark.name.clone()),
+                        _ => None,
+                    }).collect();
+                let free = std::iter::once(name.clone()).chain((2..).map(|number| format!("{name}({number})")))
+                    .find(|name| !taken.contains(name)).ok_or(EditFailed)?;
+                let owner = super::body_paragraph(&self.core, at.paragraph).ok_or(InvalidRange)?;
+                let scalar = owner.text.get(..at.byte).ok_or(InvalidRange)?.chars().count();
+                self.atomic_edit(|core| {
+                    core.add_bookmark_native(section, paragraph, scalar, &free).map_err(|_| UnsupportedContent).map(|_| ())
+                })?;
+            }
+            let owner = super::body_paragraph(&self.core, at.paragraph).ok_or(InvalidRange)?;
+            let offset = split_offset(owner, owner.text.get(..at.byte).ok_or(InvalidRange)?.chars().count());
+            let keep = [options.keep_characters, options.keep_paragraphs, options.keep_styles, options.keep_pages];
             let reply = self.atomic_edit(|core| {
-                core.insert_document_bytes_native(section, paragraph, char_offset, bytes).map_err(|_| UnsupportedContent)
+                core.insert_document_bytes_with_options_native(section, paragraph, offset, bytes, keep).map_err(|_| UnsupportedContent)
             })?;
             let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| EditFailed)?;
-            let after_paragraph = reply["paraIdx"].as_u64().and_then(|value| usize::try_from(value).ok()).ok_or(EditFailed)?;
-            let after_char = reply["charOffset"].as_u64().and_then(|value| usize::try_from(value).ok()).ok_or(EditFailed)?;
-            let text = &self.core.document().sections.get(section).ok_or(EditFailed)?
-                .paragraphs.get(after_paragraph).ok_or(EditFailed)?.text;
+            let place = |name: &str| reply[name].as_u64().and_then(|value| usize::try_from(value).ok()).ok_or(EditFailed);
+            let after = BodyParagraph { section: place("sectionIdx")?, paragraph: place("paraIdx")? };
+            let after_char = place("charOffset")?;
+            let text = &super::body_paragraph(&self.core, after).ok_or(EditFailed)?.text;
             let byte = text.char_indices().nth(after_char).map_or(text.len(), |(index, _)| index);
-            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-                EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?;
+            for format in self.saved_formats() {
+                EngineDocument::open(&self.encode(*format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?;
             }
-            Ok(TextPosition { paragraph: BodyParagraph { section, paragraph: after_paragraph }, byte })
+            Ok(TextPosition { paragraph: after, byte })
         })();
         if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
             return Err(RecoveryFailed);

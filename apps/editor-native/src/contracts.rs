@@ -1039,6 +1039,31 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 문서 끼워 넣기 with Hangul's choices; returns the caret after what went in.
+    fn insert_document_with(
+        &self, _document: &mut Self::Document, _at: TextPosition, _bytes: &[u8], _options: &crate::DocumentInsertOptions,
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 쪽 번호 넣기: page number controls at `at` in number shape `format`.
+    fn insert_page_number_text(
+        &self, _document: &mut Self::Document, _at: TextPosition, _what: crate::PageNumberText, _format: u8,
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Whether a body paragraph is left out of 줄 번호 (현재 문단 건너뜀).
+    fn paragraph_skips_line_numbers(&self, _document: &Self::Document, _at: Paragraph) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraphs_skip_line_numbers(
+        &self, _document: &mut Self::Document, _section: usize, _paragraphs: std::ops::RangeInclusive<usize>, _skip: bool,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// OLE 개체 삽입: an embedded OLE object (its compound-file storage) of `width`×`height` HWP units at `at`.
     fn insert_ole_object(&self, _document: &mut Self::Document, _at: TextPosition, _storage: &[u8], _width: u32, _height: u32) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)

@@ -1,3 +1,15 @@
+current_section_line_numbers 1
+apply_section_line_numbers 1
+apply_section_columns 1
+section_column_separator 1
+section_column_direction 1
+set_section_column_separator 1
+set_section_column_direction 1
+section_column_kind 1
+set_section_column_kind 1
+section_column_widths 1
+set_section_column_widths 1
+set_captured_section_columns 1
 #[derive(Clone, Copy)]
 pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground, MasterPosition, SectionTabs, SectionLineNumbers, SectionColumns, SectionColumnsRemap, MasterLine }
 
@@ -18,6 +30,9 @@ mod ruby_editing;
 mod story_screens;
 #[cfg(windows)]
 pub(crate) use story_screens::StoryBackdrop;
+#[path = "preview/section_tools.rs"]
+mod section_tools;
+pub(crate) use section_tools::MarginPreset;
 #[path = "preview/story_conversion.rs"]
 mod story_conversion;
 pub(crate) use story_conversion::StoryBlockOwner;
@@ -1182,7 +1197,7 @@ impl Preview {
     pub(crate) fn current_section_line_numbers(
         &self,
     ) -> Result<(DocumentVersion, usize, jueony_editor_native::SectionLineNumbers), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let section = at.paragraph.section;
         Ok((version, section, self.editor.section_line_numbers(version, section)?))
     }
@@ -1266,7 +1281,7 @@ impl Preview {
         if version == self.version {
             return Ok(false);
         }
-        self.refresh_formatted_body(version);
+        self.refresh_section_edit(version);
         Ok(true)
     }
 
@@ -1559,12 +1574,12 @@ impl Preview {
     }
 
     pub(crate) fn apply_section_columns(&mut self, count: u8, gap: PageLength) {
-        let Ok((version, at)) = self.body_insertion() else {
+        let Ok((version, at)) = self.section_target() else {
             self.show_notice("본문에 캐럿을 놓고 단을 설정하세요.");
             return;
         };
         match self.editor.set_section_columns(version, at.paragraph.section, count, gap) {
-            Ok(updated) if updated != version => self.refresh_formatted_body(updated),
+            Ok(updated) if updated != version => self.refresh_section_edit(updated),
             Ok(_) => {}
             Err(_) => self.show_notice("현재 구역의 단 설정을 바꿀 수 없습니다."),
         }
@@ -1642,7 +1657,7 @@ impl Preview {
 
     /// Whether the caret's section draws a 구분선 between its columns.
     pub(crate) fn section_column_separator(&self) -> Result<Option<(u8, u8, u32)>, DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         self.editor.section_column_separator(version, at.paragraph.section)
     }
 
@@ -1671,16 +1686,16 @@ impl Preview {
 
     /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
     pub(crate) fn section_column_direction(&self) -> Result<u8, DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         self.editor.section_column_direction(version, at.paragraph.section)
     }
 
     /// Draws or removes the 구분선 between the columns of the caret's section.
     pub(crate) fn set_section_column_separator(&mut self, line: Option<(u8, u8, u32)>) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let updated = self.editor.set_section_column_separator(version, at.paragraph.section, line)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
@@ -1697,42 +1712,42 @@ impl Preview {
 
     /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
     pub(crate) fn set_section_column_direction(&mut self, direction: u8) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let updated = self.editor.set_section_column_direction(version, at.paragraph.section, direction)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
 
     /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
     pub(crate) fn section_column_kind(&self) -> Result<u8, DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         self.editor.section_column_kind(version, at.paragraph.section)
     }
 
     /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
     pub(crate) fn set_section_column_kind(&mut self, kind: u8) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let updated = self.editor.set_section_column_kind(version, at.paragraph.section, kind)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
 
     /// 단별 너비: each column's width and the gap after it, in HWPUNIT; the last gap is 0.
     pub(crate) fn section_column_widths(&self) -> Result<Vec<(u32, u32)>, DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         self.editor.section_column_widths(version, at.paragraph.section)
     }
 
     /// Gives the caret section's columns widths of their own (단 너비 동일하게 off).
     pub(crate) fn set_section_column_widths(&mut self, columns: &[(u32, u32)]) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let updated = self.editor.set_section_column_widths(version, at.paragraph.section, columns)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
@@ -1740,13 +1755,13 @@ impl Preview {
     pub(crate) fn set_captured_section_columns(
         &mut self, target: (DocumentVersion, TextPosition), count: u8, gap: PageLength,
     ) -> Result<(), DocumentError> {
-        if self.body_insertion()? != target {
+        if self.section_target()? != target {
             return Err(DocumentError::StaleVersion);
         }
         let (version, at) = target;
         let updated = self.editor.set_section_columns(version, at.paragraph.section, count, gap)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
@@ -8723,7 +8738,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
         let TextPosition { paragraph, byte } = self.caret;
         if byte == 0 {
-            let Some(index) = paragraph.index.checked_sub(1) else { return false };
+            let Some(index) = paragraph.index.checked_sub(1) else { return self.join_section_backward() };
             let first = Paragraph { index, ..paragraph };
             let result = self.editor.join_paragraphs(self.version, first);
             self.apply_edit(result);
@@ -8819,7 +8834,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             // On a cell's 각주/미주 mark's back side the letter after it goes without the mark (12-18).
             Ok(Some(range)) if side == Some(true) && self.erase_after_cell_note(range.clone()) => {}
             Ok(Some(range)) => self.replace(range, ""),
-            Ok(None) => {}
+            Ok(None) => self.join_body_forward(),
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
         self.keep_ruby_side(side);

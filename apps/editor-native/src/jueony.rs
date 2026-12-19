@@ -37,6 +37,8 @@ pub mod workspace_history_restore;
 mod recipe_extension;
 #[path = "jueony_cell_looks.rs"]
 mod cell_looks;
+#[path = "jueony_section_tools.rs"]
+mod section_tools;
 #[path = "jueony_form_fill.rs"]
 mod form_fill;
 #[path = "jueony_story_screens.rs"]

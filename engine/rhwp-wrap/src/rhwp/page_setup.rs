@@ -2,12 +2,12 @@ use ::rhwp::model::{
     control::Control,
     document::Section,
     page::{BindingMethod, PageAreas, PageDef},
-    raw_provenance::{record_digest, section_model_digest},
+    raw_provenance::section_model_digest,
 };
 
-use super::columns::{column_owner, read_columns};
-use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
-use super::{supports_plain_body_edit, EngineDocument};
+use super::preservation::{copy_section_model, document_resource_state, other_section_state};
+use super::section_content::laid_out_again;
+use super::EngineDocument;
 use crate::{EditDocumentError, PageBinding, PageLength, PageMargins, PageOrientation, PageSetupError, SectionPageSetup};
 
 impl EngineDocument {
@@ -64,13 +64,10 @@ impl EngineDocument {
                 continue;
             }
             let current = read_page_setup(&original.section_def.page_def);
-            if !valid_geometry(current) || !supports_page_edit(original, current, current) {
+            if !valid_geometry(current) || !supports_page_edit(original) {
                 return Err(PageSetupError::UnsupportedContent);
             }
             let mut expected = copy_section_model(original);
-            if !raw_section_can_rebuild(original, &expected) {
-                return Err(PageSetupError::UnsupportedContent);
-            }
             let page = &mut expected.section_def.page_def;
             page.binding = match binding {
                 PageBinding::OneSide => BindingMethod::SingleSided,
@@ -98,7 +95,7 @@ impl EngineDocument {
                 core.set_page_def_native(index, &format!("{{\"binding\":{code}}}")).map_err(|_| failed)?;
                 let document = core.document();
                 let current = document.sections.get(index).ok_or(failed)?;
-                if !matches_updated_section(expected, current, false)
+                if !laid_out_again(&expected, current)
                     || other_section_state(document, index) != neighbors
                     || document_resource_state(document) != resources
                 {
@@ -137,13 +134,10 @@ impl EngineDocument {
                 continue;
             }
             let current = read_page_setup(&original.section_def.page_def);
-            if !valid_geometry(current) || !supports_page_edit(original, current, current) {
+            if !valid_geometry(current) || !supports_page_edit(original) {
                 return Err(PageSetupError::UnsupportedContent);
             }
             let mut expected = copy_section_model(original);
-            if !raw_section_can_rebuild(original, &expected) {
-                return Err(PageSetupError::UnsupportedContent);
-            }
             expected.section_def.line_grid = lines;
             expected.section_def.char_grid = characters;
             for control in &mut expected.paragraphs[0].controls {
@@ -186,7 +180,7 @@ impl EngineDocument {
                 }
                 let document = core.document();
                 let current = document.sections.get(index).ok_or(failed)?;
-                if !matches_updated_section(expected, current, regrid)
+                if !laid_out_again(&expected, current)
                     || other_section_state(document, index) != neighbors
                     || document_resource_state(document) != resources
                 {
@@ -215,17 +209,15 @@ impl EngineDocument {
             if !valid_geometry(setup) {
                 return Err(PageSetupError::InvalidGeometry);
             }
-            if !valid_geometry(current) || !supports_page_edit(original, current, setup) {
+            if !valid_geometry(current) || !supports_page_edit(original) {
                 return Err(PageSetupError::UnsupportedContent);
             }
             let mut expected = copy_section_model(original);
-            if !raw_section_can_rebuild(original, &expected) {
-                return Err(PageSetupError::UnsupportedContent);
-            }
             let old_width = PageAreas::from_page_def(&original.section_def.page_def).body_area.width();
             let json = apply_expected_setup(&mut expected, setup);
             let new_width = PageAreas::from_page_def(&expected.section_def.page_def).body_area.width();
-            plans.push((index, expected, json, old_width != new_width));
+            fit_stored_column_widths(&mut expected, old_width, new_width);
+            plans.push((index, expected, json, (old_width, new_width)));
         }
         if plans.is_empty() {
             return Ok(false);
@@ -234,12 +226,19 @@ impl EngineDocument {
         let resources = document_resource_state(document);
         self.atomic_edit(|core| {
             let failed = EditDocumentError::EditFailed;
-            for (index, expected, json, width_changed) in plans {
+            for (index, expected, json, (old_width, new_width)) in plans {
                 let neighbors = other_section_state(core.document(), index);
+                if let Some(section) = core.document_mut().sections.get_mut(index) {
+                    fit_stored_column_widths(section, old_width, new_width);
+                }
                 core.set_page_def_native(index, &json).map_err(|_| failed)?;
                 let document = core.document();
                 let current = document.sections.get(index).ok_or(failed)?;
-                if !matches_updated_section(expected, current, width_changed)
+                // A page too narrow for a paragraph's own margins leaves it without lines.
+                let lined = current.paragraphs.iter().all(|paragraph| {
+                    paragraph.text.is_empty() || !paragraph.line_segs.is_empty()
+                });
+                if !lined || !laid_out_again(&expected, current)
                     || other_section_state(document, index) != neighbors
                     || document_resource_state(document) != resources
                 {
@@ -294,43 +293,34 @@ pub(super) fn valid_geometry(setup: SectionPageSetup) -> bool {
         && u64::from(top) + u64::from(bottom) + u64::from(header) + u64::from(footer) < u64::from(height)
 }
 
-fn supports_page_edit(section: &Section, current: SectionPageSetup, setup: SectionPageSetup) -> bool {
-    let definition = &section.section_def;
-    if definition.text_direction != 0 || !definition.extra_child_records.is_empty()
-        || !definition.master_pages.is_empty()
-        || !section.paragraphs.iter().all(supports_plain_body_edit)
-    {
-        return false;
-    }
+/// Horizontal sections whose one definition sits in their first paragraph, whatever they hold.
+fn supports_page_edit(section: &Section) -> bool {
     let mut owners = section.paragraphs.iter().enumerate().flat_map(|(index, paragraph)| {
         paragraph.controls.iter().filter_map(move |control| match control {
             Control::SectionDef(owner) => Some((index, owner)),
             _ => None,
         })
     });
-    let Some((0, owner)) = owners.next() else { return false };
-    if owners.next().is_some() || record_digest(owner.as_ref()) != record_digest(definition) {
-        return false;
-    }
-    let has_multiple_columns = section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
-        .any(|control| matches!(control, Control::ColumnDef(columns) if columns.column_count > 1));
-    if !has_multiple_columns {
-        return true;
-    }
+    section.section_def.text_direction == 0 && matches!(owners.next(), Some((0, _))) && owners.next().is_none()
+}
 
-    // Keep the body width and the column definition fixed during repagination.
-    let vertical_only = SectionPageSetup {
-        margins: PageMargins {
-            top: setup.margins.top,
-            bottom: setup.margins.bottom,
-            header: setup.margins.header,
-            footer: setup.margins.footer,
-            ..current.margins
-        },
-        ..current
+/// Columns with widths of their own in HWPUNIT (HWPX) keep their shares of the new body width.
+fn fit_stored_column_widths(section: &mut Section, old: i32, new: i32) {
+    if old <= 0 || new <= 0 || old == new {
+        return;
+    }
+    let fit = |value: &mut i16| {
+        let scaled = (i64::from(*value) * i64::from(new) + i64::from(old) / 2) / i64::from(old);
+        *value = i16::try_from(scaled).unwrap_or(*value);
     };
-    setup == vertical_only && column_owner(section).and_then(|(_, columns)| read_columns(columns))
-        .is_ok_and(|(count, _)| count == 2)
+    for control in section.paragraphs.iter_mut().flat_map(|paragraph| &mut paragraph.controls) {
+        if let Control::ColumnDef(columns) = control {
+            if !columns.same_width && !columns.proportional_widths {
+                columns.widths.iter_mut().for_each(fit);
+                columns.gaps.iter_mut().for_each(fit);
+            }
+        }
+    }
 }
 
 fn apply_expected_setup(expected: &mut Section, setup: SectionPageSetup) -> String {

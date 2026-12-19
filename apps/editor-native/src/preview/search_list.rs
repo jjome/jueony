@@ -589,12 +589,17 @@ impl Preview {
         setup.paper_width = paper.0;
         setup.paper_height = paper.1;
         setup.orientation = jueony_editor_native::PageOrientation::Portrait;
-        self.apply_page_setup(version, section, setup)?;
         let margins = setup.margins;
         let body_width = paper.0.0.saturating_sub(margins.left.0 + margins.right.0 + margins.gutter.0);
         let body_height = paper.1.0.saturating_sub(margins.top.0 + margins.bottom.0 + margins.header.0 + margins.footer.0);
-        let cell = body_width / u32::from(columns.max(1));
-        let rows = rows.min(u16::try_from(body_height / cell.max(1)).unwrap_or(u16::MAX)).max(1);
+        // Every square of the sheet is on the page: the cells shrink to the tighter side and the
+        // grid stands in the middle of the paper. A little height is left for the line after it.
+        let rows = rows.max(1);
+        let cell = (body_width / u32::from(columns.max(1))).min(body_height.saturating_sub(600) / u32::from(rows));
+        let side = paper.0.0.saturating_sub(margins.gutter.0 + cell * u32::from(columns)) / 2;
+        setup.margins.left = PageLength(side);
+        setup.margins.right = PageLength(side);
+        self.apply_page_setup(version, section, setup)?;
         let updated = self.editor.make_manuscript(self.version, columns, rows, PageLength(cell), color)?;
         self.cancel_pending_input();
         let caret = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
@@ -602,17 +607,22 @@ impl Preview {
         Ok(())
     }
 
-    /// 라벨 문서 만들기 on a blank document: A4 with the sheet's margins and `pages` borderless
-    /// tables of `columns` × `rows` labels of `size` (each in 1/7200 inch), caret in the first label.
+    /// 라벨 문서 만들기 on a blank document: `paper` with the first label at `margins` (left, top)
+    /// and `pages` borderless tables of `columns` × `rows` labels, each `size` from the next (in
+    /// 1/7200 inch), caret in the first label.
     pub(crate) fn build_label_sheet(
-        &mut self, margins: (PageLength, PageLength), columns: u16, rows: u16, size: (PageLength, PageLength), pages: u16,
+        &mut self, paper: (PageLength, PageLength), margins: (PageLength, PageLength), columns: u16, rows: u16,
+        size: (PageLength, PageLength), pages: u16,
     ) -> Result<(), DocumentError> {
         let (version, section, mut setup) = self.current_page_setup()?;
-        setup.paper_width = PageLength(59528);
-        setup.paper_height = PageLength(84188);
+        setup.paper_width = paper.0;
+        setup.paper_height = paper.1;
         setup.orientation = jueony_editor_native::PageOrientation::Portrait;
+        // What the grid leaves free at the right and the bottom, at most as much as before it.
+        let free = |whole: u32, start: u32, used: u32| PageLength(whole.saturating_sub(start + used).min(start.max(283)));
         setup.margins = jueony_editor_native::PageMargins {
-            left: margins.0, right: margins.0, top: margins.1, bottom: margins.1,
+            left: margins.0, right: free(paper.0.0, margins.0.0, size.0.0 * u32::from(columns)),
+            top: margins.1, bottom: PageLength(free(paper.1.0, margins.1.0, size.1.0 * u32::from(rows) + 566).0),
             header: PageLength(0), footer: PageLength(0), gutter: PageLength(0),
         };
         self.apply_page_setup(version, section, setup)?;
@@ -1899,7 +1909,8 @@ mod label_sheet_tests {
     fn a_label_sheet_builds_pages_and_stays_saveable() {
         let mut preview = Preview::new().unwrap();
         let size = (PageLength(28346), PageLength(19488));
-        let built = preview.build_label_sheet((PageLength(1417), PageLength(2835)), 2, 4, size, 1);
+        let paper = (PageLength(59528), PageLength(84188));
+        let built = preview.build_label_sheet(paper, (PageLength(1417), PageLength(2835)), 2, 4, size, 1);
         assert_eq!(built, Ok(()));
         assert!(preview.recovery_snapshot(preview.document_version()).is_ok(), "one page");
         let edges = preview.cell_edge_styles();

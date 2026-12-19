@@ -1,0 +1,31 @@
+//! 쪽 메뉴 edits on the facade.
+use super::*;
+
+impl Jueony {
+    /// 문서 끼워 넣기 with the choices of Hangul's dialog, as one edit; the caret goes after it.
+    pub fn insert_document_with(
+        &mut self, version: DocumentVersion, at: TextPosition, bytes: &[u8], options: &crate::DocumentInsertOptions,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_document_with(version, at, bytes, options)
+    }
+
+    /// 쪽 번호 넣기: the page number, the page count or both at a body caret, in number shape
+    /// `format` (0: 1, 1: ①, 2: I, 3: i, 4: A, 5: a …).
+    pub fn insert_page_number_text(
+        &mut self, version: DocumentVersion, at: TextPosition, what: crate::PageNumberText, format: u8,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_page_number_text(version, at, what, format)
+    }
+
+    /// Whether 줄 번호 leaves the body paragraph out (현재 문단 건너뜀).
+    pub fn paragraph_skips_line_numbers(&self, version: DocumentVersion, at: Paragraph) -> Result<bool, DocumentError> {
+        self.host.paragraph_skips_line_numbers(version, at)
+    }
+
+    /// 현재 문단 건너뜀 on or off for a run of one section's paragraphs.
+    pub fn set_paragraphs_skip_line_numbers(
+        &mut self, version: DocumentVersion, section: usize, paragraphs: std::ops::RangeInclusive<usize>, skip: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraphs_skip_line_numbers(version, section, paragraphs, skip)
+    }
+}

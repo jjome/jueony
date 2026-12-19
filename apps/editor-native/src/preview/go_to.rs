@@ -617,6 +617,7 @@ impl Preview {
         self.plain_body_caret() && !self.has_body_span()
     }
 
+    #[cfg(test)]
     pub(crate) fn insert_document_file(&mut self, bytes: &[u8]) -> Result<(), DocumentError> {
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);

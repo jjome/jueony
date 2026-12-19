@@ -438,12 +438,6 @@ pub(crate) fn confirm_section_line_numbers_macro(
     confirm_section_line_numbers_target(owner, section, section, before, after)
 }
 
-pub(crate) fn confirm_manual_section_line_numbers(
-    owner: HWND, before: &str, after: &str,
-) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "본문 줄 번호 변경 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
-}
-
 pub(crate) fn confirm_section_line_numbers_target(
     owner: HWND, recorded: usize, section: usize, before: jueony_editor_native::SectionLineNumbers,
     after: jueony_editor_native::SectionLineNumbers,
@@ -452,7 +446,7 @@ pub(crate) fn confirm_section_line_numbers_target(
         let visible = if settings.enabled { "표시" } else { "숨김" };
         let restart = match settings.restart {
             jueony_editor_native::LineNumberRestart::Page => "쪽",
-            jueony_editor_native::LineNumberRestart::Section => "구역",
+            jueony_editor_native::LineNumberRestart::Section => "구역", jueony_editor_native::LineNumberRestart::Continue => "문서",
         };
         format!("구역 {} · 줄 번호 {visible}\n{restart}마다 다시 시작 · 시작 {} · 주기 {} · 거리 {} HWPUNIT",
             section + 1, settings.start, settings.interval, settings.distance)

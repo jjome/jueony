@@ -17,7 +17,7 @@ use ::rhwp::DocumentCore;
 
 use super::columns::read_columns;
 use super::preservation::{
-    character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
+    character_shapes, copy_section_model, document_resource_state, other_section_state,
 };
 use super::{EngineDocument, parse_body_caret_rect, scalar_json_field, structurally_editable_paragraph};
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, PageLength, TextPosition};
@@ -134,9 +134,6 @@ impl MultiColumnBreak {
     fn expected_section(&self, section: &Section) -> Result<Section, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) {
-            return Err(unsupported);
-        }
         let original = &section.paragraphs[self.at.paragraph.paragraph];
         let original_shapes = character_shapes(original).ok_or(unsupported)?;
         if !original.char_offsets.is_sorted()

@@ -1,18 +1,20 @@
 use ::rhwp::model::{control::Control, document::LineNumberSettings};
 
-use super::page_setup::matches_updated_section;
-use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
-use super::{has_unmapped_annotations, supports_body_text_edit, EngineDocument};
-use crate::{DocumentFormat, EditDocumentError, PageSetupError};
+use super::preservation::{copy_section_model, document_resource_state, other_section_state};
+use super::section_content::laid_out_again;
+use super::EngineDocument;
+use crate::{BodyParagraph, EditDocumentError, PageSetupError};
 
-/// Restart numbering at each page or at the beginning of the section.
+/// Restart numbering at each page, at the beginning of the section, or go on from the section
+/// before (이전 번호에 이어서 매기기).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineNumberRestart {
     Page = 1,
     Section = 2,
+    Continue = 3,
 }
 
-/// Basic horizontal HWPX body line numbering for one section.
+/// Body line numbering of one horizontal section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionLineNumbers {
     pub enabled: bool,
@@ -32,31 +34,25 @@ impl Default for SectionLineNumbers {
 impl EngineDocument {
     pub(crate) fn section_line_numbers(&self, index: usize) -> Result<SectionLineNumbers, PageSetupError> {
         let unsupported = PageSetupError::UnsupportedContent;
-        if self.opened_format != Some(DocumentFormat::Hwpx) {
-            return Err(unsupported);
-        }
+
         let section = self.core.document().sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
         let editable = self.core.get_line_number_settings_native(index).ok()
             .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
             .and_then(|raw| raw["editable"].as_bool()) == Some(true);
-        if !editable || !section.paragraphs.iter().all(|paragraph| {
-            supports_body_text_edit(paragraph) && !has_unmapped_annotations(paragraph)
-                && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
-        })
-            || !section.section_def.master_pages.is_empty() || !section.section_def.extra_child_records.is_empty()
-            || section.paragraphs.iter().flat_map(|p| &p.controls).any(|control| {
-                matches!(control, Control::ColumnDef(columns) if columns.column_count != 1)
-            })
-        {
+        if !editable {
             return Err(unsupported);
         }
         let settings = &section.section_def.line_numbers;
-        if settings == &LineNumberSettings::default() {
+        // Hangul writes zeros in places while the numbers are off: those read as the defaults.
+        if settings == &LineNumberSettings::default()
+            || (!settings.enabled && (settings.restart_type == 0 || settings.start_number == 0 || settings.count_by == 0))
+        {
             return Ok(SectionLineNumbers::default());
         }
         let restart = match settings.restart_type {
             1 => LineNumberRestart::Page,
             2 => LineNumberRestart::Section,
+            3 => LineNumberRestart::Continue,
             _ => return Err(unsupported),
         };
         Ok(SectionLineNumbers {
@@ -81,9 +77,6 @@ impl EngineDocument {
             return Ok(false);
         }
         let mut expected = copy_section_model(original);
-        if !raw_section_can_rebuild(original, &expected) {
-            return Err(PageSetupError::UnsupportedContent);
-        }
         let stored = LineNumberSettings {
             enabled: settings.enabled,
             restart_type: settings.restart as u32,
@@ -108,7 +101,7 @@ impl EngineDocument {
             core.set_line_number_settings_native(index, &json).map_err(|_| failed)?;
             let document = core.document();
             let actual = document.sections.get(index).ok_or(failed)?;
-            if !matches_updated_section(expected, actual, false)
+            if !laid_out_again(&expected, actual)
                 || other_section_state(document, index) != neighbors
                 || document_resource_state(document) != resources
             {
@@ -120,5 +113,31 @@ impl EngineDocument {
             _ => PageSetupError::UpdateFailed,
         })?;
         Ok(true)
+    }
+
+    /// Whether 현재 문단 건너뜀 is on for a body paragraph: its lines have no number and are not
+    /// counted.
+    pub(crate) fn paragraph_skips_line_numbers(&self, at: BodyParagraph) -> Result<bool, EditDocumentError> {
+        let paragraph = super::body_paragraph(&self.core, at).ok_or(EditDocumentError::ParagraphNotFound)?;
+        let shapes = &self.core.document().doc_info.para_shapes;
+        Ok(shapes.get(usize::from(paragraph.para_shape_id)).is_some_and(|shape| shape.suppress_line_numbers))
+    }
+
+    /// Turns 현재 문단 건너뜀 on or off for a run of body paragraphs of one section.
+    pub(crate) fn set_paragraphs_skip_line_numbers(
+        &mut self, section: usize, paragraphs: std::ops::RangeInclusive<usize>, skip: bool,
+    ) -> Result<bool, EditDocumentError> {
+        let texts = |document: &::rhwp::model::document::Document| document.sections.get(section).map(|section| {
+            section.paragraphs.iter().map(|paragraph| (paragraph.text.clone(), paragraph.controls.len())).collect::<Vec<_>>()
+        });
+        let before = texts(self.core.document()).ok_or(EditDocumentError::ParagraphNotFound)?;
+        self.atomic_edit(|core| {
+            let changed = core.set_paragraph_skips_line_numbers_native(section, paragraphs, skip)
+                .map_err(|_| EditDocumentError::InvalidRange)?;
+            if texts(core.document()) != Some(before) {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(changed)
+        })
     }
 }

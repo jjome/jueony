@@ -57,14 +57,12 @@ impl EngineDocument {
         if owner.title_marks.iter().any(|mark| mark.ignore == title) {
             return Ok(false);
         }
-        // Marks elsewhere in the paragraph keep their place through edits only in plain text
-        // (a join leaves them there, as in Hangul); with fields or objects beside them nothing
-        // changes.
-        if owner.char_offsets.len() != owner.text.chars().count()
-            || (owner.title_marks.iter().any(|mark| mark.char_idx != 0) && !super::title_marks_follow_text(owner))
-        {
+        // The mark's slot comes right before the first character, after the slots of the objects,
+        // notes and fields that open the paragraph.
+        if owner.char_offsets.len() != owner.text.chars().count() {
             return Err(UnsupportedContent);
         }
+        let slot = owner.char_offsets.first().copied().unwrap_or_else(|| owner.char_count.saturating_sub(1));
         let text = owner.text.clone();
         let mut expected = owner.title_marks.iter().map(|mark| (mark.char_idx, mark.ignore)).collect::<Vec<_>>();
         expected.insert(0, (0, title));
@@ -78,8 +76,19 @@ impl EngineDocument {
             for offset in &mut paragraph.char_offsets {
                 *offset = offset.checked_add(MARK_UNITS).ok_or(UnsupportedContent)?;
             }
-            for line in paragraph.line_segs.iter_mut().filter(|line| line.text_start > 0) {
+            for line in paragraph.line_segs.iter_mut().filter(|line| line.text_start > slot) {
                 line.text_start = line.text_start.checked_add(MARK_UNITS).ok_or(UnsupportedContent)?;
+            }
+            // Character shapes, highlights and tags stay on the text they were put on.
+            for run in paragraph.char_shapes.iter_mut().filter(|run| run.start_pos > slot) {
+                run.start_pos = run.start_pos.checked_add(MARK_UNITS).ok_or(UnsupportedContent)?;
+            }
+            for tag in &mut paragraph.range_tags {
+                tag.start = if tag.start > slot { tag.start + MARK_UNITS } else { tag.start };
+                tag.end = if tag.end > slot { tag.end + MARK_UNITS } else { tag.end };
+            }
+            for mark in &mut paragraph.markpen_marks {
+                mark.utf16_pos = mark.utf16_pos.map(|at| if at > slot { at + MARK_UNITS } else { at });
             }
             paragraph.char_count = paragraph.char_count.checked_add(MARK_UNITS).ok_or(UnsupportedContent)?;
             paragraph.has_para_text = true;
@@ -92,8 +101,8 @@ impl EngineDocument {
                     .then_some(()).ok_or(EditFailed)
             };
             check(self)?;
-            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            for format in self.saved_formats() {
+                check(&EngineDocument::open(&self.encode(*format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
             }
             Ok(())
         })();
@@ -102,6 +111,16 @@ impl EngineDocument {
         }
         self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
         result.map(|()| true)
+    }
+
+    /// The formats an edit is checked in: the opened file's own, both for a new document. The
+    /// other format may have no place for objects the document already holds.
+    pub(super) fn saved_formats(&self) -> &'static [DocumentFormat] {
+        match self.opened_format {
+            Some(DocumentFormat::Hwp) => &[DocumentFormat::Hwp],
+            Some(DocumentFormat::Hwpx) => &[DocumentFormat::Hwpx],
+            _ => &[DocumentFormat::Hwp, DocumentFormat::Hwpx],
+        }
     }
 
     /// The mark right after the caret `at` inside its paragraph's text. At the paragraph start
@@ -124,9 +143,6 @@ impl EngineDocument {
         let target = at.paragraph;
         let Some(title) = self.contents_mark_at(at) else { return Ok(false) };
         let owner = body_paragraph(&self.core, target).ok_or(ParagraphNotFound)?;
-        if !super::title_marks_follow_text(owner) {
-            return Err(UnsupportedContent);
-        }
         let scalar = owner.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?.chars().count();
         let index = owner.title_marks.iter().position(|mark| mark.char_idx == scalar && mark.ignore == title).ok_or(EditFailed)?;
         let text = owner.text.clone();
@@ -147,6 +163,16 @@ impl EngineDocument {
             for line in paragraph.line_segs.iter_mut().filter(|line| line.text_start > slot) {
                 line.text_start = line.text_start.checked_sub(MARK_UNITS).ok_or(UnsupportedContent)?;
             }
+            for run in paragraph.char_shapes.iter_mut().filter(|run| run.start_pos > slot) {
+                run.start_pos = run.start_pos.checked_sub(MARK_UNITS).ok_or(UnsupportedContent)?;
+            }
+            for tag in &mut paragraph.range_tags {
+                tag.start = if tag.start > slot { tag.start - MARK_UNITS } else { tag.start };
+                tag.end = if tag.end > slot { tag.end - MARK_UNITS } else { tag.end };
+            }
+            for mark in &mut paragraph.markpen_marks {
+                mark.utf16_pos = mark.utf16_pos.map(|at| if at > slot { at - MARK_UNITS } else { at });
+            }
             paragraph.char_count = paragraph.char_count.checked_sub(MARK_UNITS).ok_or(UnsupportedContent)?;
             body.raw_stream = None;
             self.core.set_document(staged);
@@ -156,8 +182,8 @@ impl EngineDocument {
                 (owner.text == text && marks == expected).then_some(()).ok_or(EditFailed)
             };
             check(self)?;
-            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            for format in self.saved_formats() {
+                check(&EngineDocument::open(&self.encode(*format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
             }
             Ok(())
         })();

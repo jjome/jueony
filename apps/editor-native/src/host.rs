@@ -32,6 +32,8 @@ type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <Rhwp
 mod recipe_extension;
 #[path = "host_cell_looks.rs"]
 mod cell_looks;
+#[path = "host_section_tools.rs"]
+mod section_tools;
 #[path = "host_form_fill.rs"]
 mod form_fill;
 #[path = "host_story_screens.rs"]

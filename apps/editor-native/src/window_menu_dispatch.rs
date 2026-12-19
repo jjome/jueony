@@ -437,6 +437,12 @@ impl WindowState {
             MenuCommand::SplitVertical => self.set_edit_split(hwnd, 2),
             MenuCommand::SplitBoth => self.set_edit_split(hwnd, 3),
             MenuCommand::ManuscriptDocument => self.make_manuscript_document(hwnd),
+            MenuCommand::PageMarginsBasic | MenuCommand::PageMarginsNarrow | MenuCommand::PageMarginsNormal | MenuCommand::PageMarginsWide
+            | MenuCommand::PageMarginsCustom | MenuCommand::SectionThreeColumns | MenuCommand::SectionLeftColumns
+            | MenuCommand::SectionRightColumns | MenuCommand::LineNumbersShow | MenuCommand::LineNumbersSkipParagraph
+            | MenuCommand::MoveToLeftColumn | MenuCommand::MoveToRightColumn | MenuCommand::InsertCurrentPageNumber
+            | MenuCommand::InsertPageCount | MenuCommand::InsertPageNumberOfCount | MenuCommand::InsertPageNumberDialog =>
+                self.run_section_tool(hwnd, command),
             MenuCommand::PagePortrait => self.set_page_orientation(hwnd, jueony_editor_native::PageOrientation::Portrait),
             MenuCommand::PageLandscape => self.set_page_orientation(hwnd, jueony_editor_native::PageOrientation::Landscape),
             MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),

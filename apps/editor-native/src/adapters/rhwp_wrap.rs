@@ -2561,6 +2561,7 @@ impl DocumentEngine for RhwpWrap {
             restart: match settings.restart {
                 rhwp_wrap::LineNumberRestart::Page => crate::LineNumberRestart::Page,
                 rhwp_wrap::LineNumberRestart::Section => crate::LineNumberRestart::Section,
+                rhwp_wrap::LineNumberRestart::Continue => crate::LineNumberRestart::Continue,
             },
             start: settings.start,
             interval: settings.interval,
@@ -2589,6 +2590,7 @@ impl DocumentEngine for RhwpWrap {
             restart: match settings.restart {
                 crate::LineNumberRestart::Page => rhwp_wrap::LineNumberRestart::Page,
                 crate::LineNumberRestart::Section => rhwp_wrap::LineNumberRestart::Section,
+                crate::LineNumberRestart::Continue => rhwp_wrap::LineNumberRestart::Continue,
             },
             start: settings.start,
             interval: settings.interval,
@@ -3267,6 +3269,37 @@ impl DocumentEngine for RhwpWrap {
 
     fn clip_edit(&self, document: &mut Document, edit: crate::clip_model::ClipEdit<'_>) -> Result<Option<crate::clip_model::ClipSpot>, DocumentError> {
         clip_calls::edit(document, edit)
+    }
+
+    fn insert_document_with(
+        &self, document: &mut Document, at: TextPosition, bytes: &[u8], options: &crate::DocumentInsertOptions,
+    ) -> Result<TextPosition, DocumentError> {
+        let options = rhwp_wrap::DocumentInsertOptions {
+            keep_characters: options.keep_characters, keep_paragraphs: options.keep_paragraphs, keep_styles: options.keep_styles,
+            keep_pages: options.keep_pages, bookmark: options.bookmark.clone(),
+        };
+        document.insert_document_with(engine_position(at), bytes, &options).map(app_position).map_err(edit_error)
+    }
+
+    fn insert_page_number_text(
+        &self, document: &mut Document, at: TextPosition, what: crate::PageNumberText, format: u8,
+    ) -> Result<TextPosition, DocumentError> {
+        let what = match what {
+            crate::PageNumberText::Current => rhwp_wrap::PageNumberText::Current,
+            crate::PageNumberText::Total => rhwp_wrap::PageNumberText::Total,
+            crate::PageNumberText::CurrentOfTotal => rhwp_wrap::PageNumberText::CurrentOfTotal,
+        };
+        document.insert_page_number_text(engine_position(at), what, format).map(app_position).map_err(edit_error)
+    }
+
+    fn paragraph_skips_line_numbers(&self, document: &Document, at: Paragraph) -> Result<bool, DocumentError> {
+        document.paragraph_skips_line_numbers(body_paragraph(at)).map_err(edit_error)
+    }
+
+    fn set_paragraphs_skip_line_numbers(
+        &self, document: &mut Document, section: usize, paragraphs: std::ops::RangeInclusive<usize>, skip: bool,
+    ) -> Result<bool, DocumentError> {
+        document.set_paragraphs_skip_line_numbers(section, paragraphs, skip).map_err(edit_error)
     }
 
     fn insert_ole_object(&self, document: &mut Document, at: TextPosition, storage: &[u8], width: u32, height: u32) -> Result<TextPosition, DocumentError> {

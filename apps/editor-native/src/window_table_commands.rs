@@ -318,9 +318,17 @@ impl WindowState {
             Ok(bytes) => bytes,
             Err(_) => return self.set_notice(hwnd, "고른 문서를 읽을 수 없습니다."),
         };
-        self.run_edit_key(hwnd, |preview| match preview.insert_document_file(&bytes) {
+        self.file_prompt.set(true);
+        let name = path.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let options = crate::section_dialogs::choose_insert_options(hwnd, &name);
+        self.end_file_prompt(hwnd);
+        let Some(options) = options else { return };
+        if self.active_document_tab() != document {
+            return self.set_notice(hwnd, "문서가 바뀌어 끼워 넣지 않았습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.insert_document_with(&bytes, &options) {
             Ok(()) => preview.show_notice("문서를 끼워 넣었습니다."),
-            Err(_) => preview.show_notice("이 문서는 끼워 넣을 수 없습니다. 구역이 하나이고 본문·표·그림만 있는 문서만 됩니다."),
+            Err(_) => preview.show_notice("이 문서를 읽을 수 없거나 커서 자리에 끼워 넣을 수 없습니다."),
         });
     }
 

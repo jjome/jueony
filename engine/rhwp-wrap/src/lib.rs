@@ -30,6 +30,7 @@ pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{CaptionEdit, CaptionPlace, CellDiagonal, CellFill, CellLook, CellSettings, CellsAt, CellsEdit, CellsState, GalleryPart, TableGallery, TableMargins};
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
+pub use rhwp::{DocumentInsertOptions, PageNumberText};
 pub use rhwp::DocumentSummary;
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
@@ -5342,6 +5343,22 @@ impl Document {
         self.inner.clip_apply_shapes(sample, parts, target)
     }
 
+    /// 쪽 번호 넣기: the page number, the page count or both at a body caret, in number shape
+    /// `format`; returns the caret after them.
+    pub fn insert_page_number_text(
+        &mut self, at: TextPosition, what: PageNumberText, format: u8,
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_page_number_text(at, what, format)
+    }
+
+    /// 문서 끼워 넣기 with the choices of Hangul's dialog: what comes along of the other
+    /// document's styles and page layout.
+    pub fn insert_document_with(
+        &mut self, at: TextPosition, bytes: &[u8], options: &DocumentInsertOptions,
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_document_with(at, bytes, options)
+    }
+
     /// 표 뒤집기: mirrors or turns a simple body table as Hangul does; false when nothing moved.
     pub fn flip_table(&mut self, table: TableAddress, flip: TableFlip) -> Result<bool, EditDocumentError> {
         self.inner.flip_table(table, flip)
@@ -6319,6 +6336,19 @@ impl Document {
 
     pub fn set_section_line_numbers(&mut self, section: usize, settings: SectionLineNumbers) -> Result<bool, PageSetupError> {
         self.inner.set_section_line_numbers(section, settings)
+    }
+
+    /// Whether a body paragraph is left out of 줄 번호 (현재 문단 건너뜀).
+    pub fn paragraph_skips_line_numbers(&self, at: BodyParagraph) -> Result<bool, EditDocumentError> {
+        self.inner.paragraph_skips_line_numbers(at)
+    }
+
+    /// 현재 문단 건너뜀 on or off for a run of one section's body paragraphs; false when they
+    /// all are that way already.
+    pub fn set_paragraphs_skip_line_numbers(
+        &mut self, section: usize, paragraphs: std::ops::RangeInclusive<usize>, skip: bool,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_paragraphs_skip_line_numbers(section, paragraphs, skip)
     }
 
     pub fn set_section_page_border_policy(&mut self, section: usize, settings: SectionPageBorderPolicy) -> Result<bool, PageSetupError> {

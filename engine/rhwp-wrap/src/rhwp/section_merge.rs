@@ -1,159 +1,62 @@
-use ::rhwp::model::{control::Control, document::Section, paragraph::ColumnBreakType, raw_provenance::record_digest};
-
-use super::page_setup::matches_updated_section;
-use super::preservation::{
-    character_shapes, copy_section_model, doc_info_can_rebuild, document_resource_state,
-    other_section_state, raw_section_can_rebuild, resource_state,
-};
-use super::table_rows::{simple_grid_page, simple_table_anchor, supports_unbroken_simple_table};
-use super::{EngineDocument, supports_plain_body_edit};
-use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TableAddress, TextPosition};
-
-#[derive(Clone, Copy)]
-struct MergeTable {
-    address: TableAddress,
-    rows: u16,
-    columns: u16,
-}
+use super::preservation::{copy_section_model, document_resource_state, resource_state};
+use super::section_content::{flat_content, other_content};
+use super::EngineDocument;
+use ::rhwp::model::raw_provenance::{record_digest, section_model_digest};
+use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
 
 impl EngineDocument {
     pub(crate) fn section_merge_fingerprint(&self, right: usize) -> Result<[u8; 32], EditDocumentError> {
-        let unsupported = EditDocumentError::UnsupportedContent;
-        let (left_model, right_model, _) = self.section_merge_pair(right)?;
-        let index = left_model.paragraphs.len().checked_sub(1).ok_or(unsupported)?;
-        let byte = left_model.paragraphs[index].text.len();
-        if byte == 0 || right_model.paragraphs.first().is_none_or(|p| p.text.is_empty()) {
-            return Err(unsupported);
-        }
-        let left = TextPosition { paragraph: BodyParagraph { section: right - 1, paragraph: index }, byte };
-        let next = TextPosition { paragraph: BodyParagraph { section: right, paragraph: 0 }, byte: 0 };
-        let left_page = self.caret_rect(left).map_err(|_| unsupported)?.page_index;
-        let right_page = self.caret_rect(next).map_err(|_| unsupported)?.page_index;
-        if left_page.checked_add(1) != Some(right_page) {
-            return Err(unsupported);
-        }
-        Ok(record_digest(&(right, index, byte, left_page, right_page,
-            ::rhwp::model::raw_provenance::section_model_digest(&left_model),
-            ::rhwp::model::raw_provenance::section_model_digest(&right_model))))
+        let (index, byte) = self.section_merge_end(right)?;
+        let sections = &self.core.document().sections;
+        Ok(record_digest(&(right, index, byte,
+            section_model_digest(&copy_section_model(&sections[right - 1])),
+            section_model_digest(&copy_section_model(&sections[right])))))
     }
 
-    fn section_merge_pair(&self, right: usize) -> Result<(Section, Section, Option<MergeTable>), EditDocumentError> {
+    /// The last paragraph of the section before `right` and its length: where the two join.
+    fn section_merge_end(&self, right: usize) -> Result<(usize, usize), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let left = right.checked_sub(1).ok_or(EditDocumentError::InvalidRange)?;
-        let document = self.core.document();
-        let right_model = document.sections.get(right).ok_or(EditDocumentError::InvalidRange)?;
-        let left_model = &document.sections[left];
-        let expected = copy_section_model(left_model);
-        let right_copy = copy_section_model(right_model);
-        let table = self.section_merge_table(right, right_model)?;
-        if [(left, left_model), (right, right_model)].into_iter().any(|(index, section)| {
-            let definition = &section.section_def;
-            definition.text_direction != 0 || !definition.master_pages.is_empty() || definition.line_numbers.enabled
-                || !definition.extra_child_records.is_empty()
-                || !section.paragraphs.iter().enumerate().all(|(paragraph, body)| {
-                    (index == right && paragraph == 1 && table.is_some()) || supports_plain_body_edit(body)
-                })
-                || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
-                    matches!(control, Control::ColumnDef(columns) if columns.column_count != 1)
-                })
-        })
-            || !doc_info_can_rebuild(document)
-            || !raw_section_can_rebuild(left_model, &expected)
-            || !raw_section_can_rebuild(right_model, &right_copy)
-        {
+        let sections = &self.core.document().sections;
+        let right = sections.get(right).ok_or(EditDocumentError::InvalidRange)?;
+        let left = &sections[left];
+        if left.section_def.text_direction != right.section_def.text_direction || right.paragraphs.is_empty() {
             return Err(unsupported);
         }
-        Ok((expected, right_copy, table))
+        let index = left.paragraphs.len().checked_sub(1).ok_or(unsupported)?;
+        Ok((index, left.paragraphs[index].text.len()))
     }
 
-    fn section_merge_table(&self, right: usize, section: &Section) -> Result<Option<MergeTable>, EditDocumentError> {
-        let Some(anchor) = section.paragraphs.get(1) else { return Ok(None) };
-        let [Control::Table(table)] = anchor.controls.as_slice() else { return Ok(None) };
-        let address = TableAddress { anchor: BodyParagraph { section: right, paragraph: 1 }, control: 0 };
-        let unsupported = EditDocumentError::UnsupportedContent;
-        if !simple_table_anchor(&self.core, address) || !supports_unbroken_simple_table(table) {
-            return Err(unsupported);
-        }
-        let owner_start = TextPosition { paragraph: BodyParagraph { section: right, paragraph: 0 }, byte: 0 };
-        let page = self.caret_rect(owner_start).map_err(|_| unsupported)?.page_index;
-        if simple_grid_page(&self.core, address, table.row_count, table.col_count)? != Some(page) {
-            return Err(unsupported);
-        }
-        Ok(Some(MergeTable { address, rows: table.row_count, columns: table.col_count }))
-    }
-
+    /// Takes the boundary before section `right` away, as Delete at the end of a section does in
+    /// Hangul 2024: its first paragraph goes on from the last one before it and everything
+    /// takes the settings of the section before, objects, notes and fields going along.
     pub(crate) fn merge_section_boundary(&mut self, right: usize) -> Result<AppliedEdit, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let failed = EditDocumentError::EditFailed;
-        let (mut expected, right_copy, table) = self.section_merge_pair(right)?;
+        let (index, byte) = self.section_merge_end(right)?;
         let left = right - 1;
         let document = self.core.document();
-        let paragraph = expected.paragraphs.len().checked_sub(1).ok_or(unsupported)?;
-        let prefix = &mut expected.paragraphs[paragraph];
-        let mut suffix = right_copy.paragraphs.first().cloned().ok_or(unsupported)?;
-        if prefix.text.is_empty() || suffix.text.is_empty() {
-            return Err(unsupported);
-        }
-        let byte = prefix.text.len();
-        let mut shapes = character_shapes(prefix).ok_or(unsupported)?;
-        shapes.extend(character_shapes(&suffix).ok_or(unsupported)?);
-        let definitions = suffix.controls.len();
-        let released = (definitions * 8) as u32;
-        if definitions > 2 || suffix.char_offsets.first() != Some(&released) || !suffix.char_offsets.is_sorted() {
-            return Err(unsupported);
-        }
-        suffix.controls.clear();
-        suffix.ctrl_data_records.clear();
-        if released != 0 {
-            for offset in &mut suffix.char_offsets {
-                *offset -= released;
-            }
-            if let Some(first) = suffix.char_shapes.iter().rposition(|shape| shape.start_pos <= released) {
-                suffix.char_shapes.drain(..first);
-            }
-            for shape in &mut suffix.char_shapes {
-                shape.start_pos = shape.start_pos.saturating_sub(released);
-            }
-            suffix.char_count = suffix.char_count.checked_sub(released).ok_or(unsupported)?;
-        }
-        suffix.column_type = ColumnBreakType::None;
-        suffix.raw_break_type = 0;
-        suffix.page_break_synthesized = false;
-        prefix.merge_from(&suffix);
-        prefix.invalidate_layout_inputs();
-        if character_shapes(prefix).as_deref() != Some(shapes.as_slice()) {
-            return Err(unsupported);
-        }
-        expected.paragraphs.extend(right_copy.paragraphs.into_iter().skip(1));
         let mut properties = document.doc_properties.clone();
         properties.section_count = u16::try_from(document.sections.len() - 1).map_err(|_| unsupported)?;
         properties.raw_data = None;
         let resources = resource_state(document, &document.doc_info, &properties);
-        let neighbors = other_section_state(document, right);
+        let content = flat_content(&document.sections[left..=right]);
+        let others = other_content(document, left..right + 1);
+        let paragraphs = document.sections[left].paragraphs.len() + document.sections[right].paragraphs.len() - 1;
         self.atomic_edit(|core| {
             core.merge_section_boundary_native(right).map_err(|_| unsupported)?;
             let document = core.document();
-            let actual = document.sections.get(left).ok_or(failed)?;
-            if !matches_updated_section(expected, actual, true)
-                || other_section_state(document, left).into_iter().ne(
-                    neighbors.into_iter().enumerate().filter(|(index, _)| *index != left).map(|(_, state)| state),
-                )
+            let joined = document.sections.get(left).ok_or(failed)?;
+            if joined.paragraphs.len() != paragraphs
+                || flat_content(std::slice::from_ref(joined)) != content
+                || other_content(document, left..right) != others
                 || document_resource_state(document) != resources
             {
                 return Err(failed);
             }
-            if let Some(table) = table {
-                let address = TableAddress {
-                    anchor: BodyParagraph { section: left, paragraph: paragraph + 1 },
-                    ..table.address
-                };
-                if simple_grid_page(core, address, table.rows, table.columns)?.is_none() {
-                    return Err(unsupported);
-                }
-            }
             Ok(())
         })?;
-        let paragraph = BodyParagraph { section: left, paragraph };
+        let paragraph = BodyParagraph { section: left, paragraph: index };
         Ok(AppliedEdit { changed: true, affected_from: paragraph, insertion_end: Some(TextPosition { paragraph, byte }) })
     }
 }

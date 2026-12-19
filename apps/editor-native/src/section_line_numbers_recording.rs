@@ -23,6 +23,7 @@ impl Settings {
         let restart = match self.restart {
             1 => LineNumberRestart::Page,
             2 => LineNumberRestart::Section,
+            3 => LineNumberRestart::Continue,
             _ => return None,
         };
         (self.start > 0 && self.interval > 0 && self.distance <= 14173).then_some(SectionLineNumbers {

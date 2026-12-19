@@ -23,61 +23,6 @@ impl WindowState {
         Ok(Some(target))
     }
 
-    pub(super) fn change_section_line_numbers(&self, hwnd: HWND) {
-        let captured = self.preview.borrow().current_section_line_numbers();
-        let Ok(captured) = captured else {
-            return self.set_notice(hwnd, "HWPX의 가로쓰기 한 단 일반 본문에서 줄 번호를 설정하세요.");
-        };
-        let tab = self.active_document_tab();
-        let owner = self.preview.borrow().story_view_owner();
-        let epoch = self.manual_model_tab_epoch.get();
-        let current = captured.2;
-        let value = format!("{}, {}, {}, {}, {}", u8::from(current.enabled), current.restart as u8,
-            current.start, current.interval, current.distance);
-        let label = format!("{}구역 · 표시(0/1), 재시작(쪽=1/구역=2), 시작 번호, 주기, 거리(HWPUNIT)", captured.1 + 1);
-        let input = match crate::story_dialog::edit_single_line(
-            hwnd, "본문 줄 번호 (HWPX)", &label, &value,
-        ) {
-            Ok(Some(input)) => input,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "줄 번호 설정 창을 열 수 없습니다."),
-        };
-        let Some(settings) = parse_settings(&input) else {
-            return self.set_notice(hwnd, "표시, 다시 시작 방식, 시작 번호, 표시 주기, 거리를 쉼표로 구분해 입력하세요.");
-        };
-        if settings == current { return; }
-        let target = crate::agent_review::LineNumberTarget { owner, tab: tab.map(|id| id.get()), current: captured, settings };
-        let is_current = || self.manual_model_tab_epoch.get() == epoch && !self.tsf_is_composing()
-            && self.preview.borrow().check_agent_line_numbers(self.active_document_tab().map(|id| id.get()), &target).is_ok();
-        let stale = "확인한 구역이나 문서가 바뀌어 줄 번호를 적용하지 않았습니다.";
-        if !is_current() { return self.set_notice(hwnd, stale); }
-        let verified = self.preview.borrow().preflight_agent_line_numbers(&target);
-        if verified.is_err() {
-            return self.set_notice(hwnd, "현재 구역에 이 줄 번호 설정을 안전하게 적용할 수 없습니다.");
-        }
-        let comparison = target.comparison();
-        match crate::model_dialog::confirm_manual_section_line_numbers(hwnd, &comparison.before, &comparison.after) {
-            Ok(true) => {}
-            Ok(false) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        }
-        if !self.drain_tsf(hwnd, true) || !is_current() { return self.set_notice(hwnd, stale); }
-        let source = {
-            let preview = self.preview.borrow();
-            preview.file_path().map(|_| preview.reference_editor().hold_verified_source(captured.0)).transpose()
-        };
-        let Ok(_source) = source else { return self.set_notice(hwnd, stale); };
-        let applied = self.preview.borrow_mut().apply_section_line_numbers(captured, settings);
-        match applied {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(jueony_editor_native::DocumentError::StaleVersion) => self.set_notice(hwnd, "확인한 구역이나 문서가 바뀌어 줄 번호를 적용하지 않았습니다."),
-            Err(_) => self.set_notice(hwnd, "현재 구역에 적용할 수 없습니다. 시작 번호와 표시 주기는 1 이상, 거리는 왼쪽 여백 미만으로 지정하세요."),
-        }
-    }
 }
 
 pub(super) fn parse_settings(input: &str) -> Option<SectionLineNumbers> {
@@ -86,6 +31,7 @@ pub(super) fn parse_settings(input: &str) -> Option<SectionLineNumbers> {
     let restart = match values.next()? {
         "1" => LineNumberRestart::Page,
         "2" => LineNumberRestart::Section,
+        "3" => LineNumberRestart::Continue,
         _ => return None,
     };
     let start = values.next()?.parse().ok()?;

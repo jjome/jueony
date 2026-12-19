@@ -37,7 +37,7 @@ impl Preview {
             .or_else(|| self.selected_rectangle().map(|(rectangle, _)| rectangle.owner))
     }
 
-    fn boxed_owners(&self) -> Vec<BodyObjectAddress> {
+    pub(super) fn boxed_owners(&self) -> Vec<BodyObjectAddress> {
         if !self.has_box_selection() {
             return Vec::new();
         }

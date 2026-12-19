@@ -2101,6 +2101,10 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        // A chosen picture or drawing object (or group) takes the link itself, as in Hangul 2024.
+        if self.preview.borrow().link_object().is_some() {
+            return self.link_chosen_object(hwnd);
+        }
         let selected = self.preview.borrow().selected_body_text().unwrap_or_default();
         let (places, folder) = self.hyperlink_places();
         self.file_prompt.set(true);
@@ -2130,6 +2134,49 @@ impl WindowState {
                 }
             }
             Err(_) => self.set_notice(hwnd, "이 위치에는 하이퍼링크를 넣을 수 없습니다. 본문 한 문단 안에서 누름틀이나 다른 링크와 떨어진 곳을 고르세요."),
+        }
+    }
+
+    /// 하이퍼링크 with a picture, drawing object or group chosen: the link goes on the object
+    /// (on a group, on every object in it), saved as Hangul 2024 saves it (HWPX `href`, HWP
+    /// CTRL_DATA; 12-19). An object that has a link opens 하이퍼링크 고치기, whose 링크 지우기
+    /// takes it away. Ctrl+클릭 on the object follows it.
+    fn link_chosen_object(&self, hwnd: HWND) {
+        use crate::hyperlink_dialog::{HyperlinkEdit, object_link_command};
+        let current = self.preview.borrow().link_object_command();
+        let (places, folder) = self.hyperlink_places();
+        self.file_prompt.set(true);
+        let read = |path: &std::path::Path| self.read_link_places(path);
+        let edit = match &current {
+            Some(command) => crate::hyperlink_dialog::edit_hyperlink(hwnd, "", command, &places, folder.as_deref(), &read),
+            None => crate::hyperlink_dialog::choose_hyperlink(hwnd, "", &places, folder.as_deref(), &read).map(HyperlinkEdit::Change),
+        };
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(edit) = edit else { return };
+        let (command, choice) = match edit {
+            HyperlinkEdit::Remove => (None, None),
+            HyperlinkEdit::Change(choice) => (Some(object_link_command(&choice.address)), Some(choice)),
+        };
+        if let Some((path, _)) = choice.as_ref().and_then(|choice| choice.new_document.as_ref()) {
+            if let Err(message) = self.make_linked_document(path) {
+                return self.set_notice(hwnd, message);
+            }
+        }
+        let result = self.preview.borrow_mut().set_object_link(command.as_deref());
+        match (result, &choice) {
+            (Ok(_), Some(choice)) => {
+                self.set_notice(hwnd, &format!("고른 개체에 {} 주소로 하이퍼링크를 넣었습니다. Ctrl을 누른 채 개체를 누르면 따라갑니다.", choice.label));
+                self.refresh_file_view(hwnd);
+                if let Some((path, true)) = &choice.new_document {
+                    self.edit_linked_document(hwnd, path);
+                }
+            }
+            (Ok(_), None) => {
+                self.set_notice(hwnd, "고른 개체의 하이퍼링크를 지웠습니다.");
+                self.refresh_file_view(hwnd);
+            }
+            (Err(_), _) => self.set_notice(hwnd, "고른 개체에는 하이퍼링크를 넣을 수 없습니다. 그림이나 그리기 개체를 고르세요."),
         }
     }
 

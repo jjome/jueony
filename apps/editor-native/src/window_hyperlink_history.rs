@@ -305,6 +305,15 @@ pub(super) fn opening(open: u8, in_tab: bool) -> Opening {
     }
 }
 
+/// Whether the other Jueony windows are asked for the document before it comes up `how`: for
+/// all three 여는 방법 when no tab of this window holds it. Hangul runs its windows in one
+/// program, which opens a document once, so a document open in another window is shown there
+/// for 새 탭으로 and 현재 탭으로 as well as 새 창으로 (12-19; how Hangul brings it up for the first
+/// two was not measured, its automation instance does not open linked documents).
+pub(super) fn asks_other_windows(how: Opening) -> bool {
+    how != Opening::Tab
+}
+
 /// How bringing up a linked file went.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Linked {
@@ -561,7 +570,8 @@ impl WindowState {
     /// Brings up the linked document at `path` as 연결 문서 열기 `open` says: the front document
     /// when it is that file, else a tab holding it, else 현재 탭으로 (0) in place of the front
     /// document, 새 탭으로 (1) in a new tab, 새 창으로 (2) in another Jueony window whose caret goes
-    /// to `place`.
+    /// to `place`. A document no tab of this window holds is first looked for in the other
+    /// Jueony windows, whatever `open` says ([`asks_other_windows`]).
     fn bring_linked_file(&self, hwnd: HWND, path: &Path, open: u8, place: Option<LaunchPlace>) -> Linked {
         if self.preview.borrow().file_path().is_some_and(|held| same_file(held, path)) {
             return Linked::Front;
@@ -571,29 +581,33 @@ impl WindowState {
             return Linked::Failed;
         }
         let ready = |front| if front == Front::Ready { Linked::Front } else { Linked::Failed };
-        match opening(open, self.link_tab(None, Some(path)).is_some()) {
-            Opening::Tab | Opening::NewTab => ready(self.front_link_document(hwnd, None, Some(path))),
-            Opening::CurrentTab => ready(self.replace_with_linked_file(hwnd, path)),
-            // A window that already holds the document shows it, as Hangul's own window did.
-            Opening::NewWindow => match show_in_other_window(hwnd, path, place.as_ref()) {
+        let how = opening(open, self.link_tab(None, Some(path)).is_some());
+        // A window that already holds the document shows it, as Hangul's own window did.
+        if asks_other_windows(how) {
+            match show_in_other_window(hwnd, path, place.as_ref()) {
                 OtherWindow::Shown => {
                     self.set_notice(hwnd, "연결된 문서가 열린 창으로 갑니다.");
-                    Linked::Elsewhere
+                    return Linked::Elsewhere;
                 }
                 OtherWindow::Busy => {
                     self.set_notice(hwnd, "연결된 문서가 열린 창이 지금은 문서를 보일 수 없습니다. 그 창의 대화 상자를 닫고 다시 누르세요.");
+                    return Linked::Failed;
+                }
+                OtherWindow::Missing => {}
+            }
+        }
+        match how {
+            Opening::Tab | Opening::NewTab => ready(self.front_link_document(hwnd, None, Some(path))),
+            Opening::CurrentTab => ready(self.replace_with_linked_file(hwnd, path)),
+            Opening::NewWindow => match launch_window_on(path, place.as_ref()) {
+                Ok(()) => {
+                    self.set_notice(hwnd, "연결된 문서를 새 창에서 엽니다.");
+                    Linked::Elsewhere
+                }
+                Err(_) => {
+                    self.set_notice(hwnd, "새 창을 열 수 없습니다.");
                     Linked::Failed
                 }
-                OtherWindow::Missing => match launch_window_on(path, place.as_ref()) {
-                    Ok(()) => {
-                        self.set_notice(hwnd, "연결된 문서를 새 창에서 엽니다.");
-                        Linked::Elsewhere
-                    }
-                    Err(_) => {
-                        self.set_notice(hwnd, "새 창을 열 수 없습니다.");
-                        Linked::Failed
-                    }
-                },
             },
         }
     }
@@ -952,6 +966,9 @@ mod tests {
     fn how_a_linked_document_comes_up() {
         assert_eq!([0, 1, 2, 7].map(|open| opening(open, true)), [Opening::Tab; 4]);
         assert_eq!([0, 1, 2].map(|open| opening(open, false)), [Opening::CurrentTab, Opening::NewTab, Opening::NewWindow]);
+        // Other windows are asked first for every 여는 방법, not only 새 창으로 (12-19).
+        assert_eq!([0, 1, 2].map(|open| asks_other_windows(opening(open, false))), [true; 3]);
+        assert!(!asks_other_windows(opening(1, true)));
     }
 
     /// Hangul 2024 (12-19, a window opened from the command line): a plain click follows a link,
@@ -1033,6 +1050,22 @@ mod tests {
         assert!(link_pointer_wanted(CONTROL, || false, || true));
         assert!(!link_pointer_wanted(0, || false, || true));
         assert!(!link_pointer_wanted(SHIFT, || true, || true));
+    }
+
+    /// Ctrl going down or up changes the pointer at once (12-19), once per press: auto-repeat
+    /// and other keys do not.
+    #[test]
+    fn ctrl_down_and_up_refresh_the_pointer() {
+        use super::super::window_pointer_drag::refreshes_link_pointer;
+        use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KEYUP};
+        const CONTROL: usize = 0x11;
+        const SHIFT: usize = 0x10;
+        assert!(refreshes_link_pointer(WM_KEYDOWN, CONTROL, 1));
+        assert!(refreshes_link_pointer(WM_KEYUP, CONTROL, 0xC000_0001_u32 as isize));
+        assert!(refreshes_link_pointer(WM_KEYDOWN, SHIFT, 1));
+        assert!(!refreshes_link_pointer(WM_KEYDOWN, CONTROL, 1 | (1 << 30)));
+        assert!(!refreshes_link_pointer(WM_KEYDOWN, 0x41, 1));
+        assert!(!refreshes_link_pointer(WM_KEYUP, 0x41, 0));
     }
 
     #[test]

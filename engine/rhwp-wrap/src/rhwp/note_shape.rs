@@ -1243,7 +1243,7 @@ mod tests {
         // 오른쪽 단 아래 set on the 각 단 아래 file breaks the columns again: both notes go under
         // the right column where Hangul draws them and only that column is shortened (33 lines
         // as in Hangul). The zones now start 1134 HWPUNIT apart as in Hangul (12-16), and since
-        // 12-19 (-zzzzzg) the lines laid out again fill the left column without the 4 px drift
+        // 12-19 (-zzzzzt) the lines laid out again fill the left column without the 4 px drift
         // margin: 36 lines as in Hangul (3 px to spare).
         let mut document = open_document(files[0].0).unwrap();
         let mut shape = document.note_shape(0, false).unwrap();

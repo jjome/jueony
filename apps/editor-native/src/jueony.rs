@@ -1665,6 +1665,20 @@ impl Jueony {
         self.host.set_object_lock(version, object, locked)
     }
 
+    /// 하이퍼링크 on a chosen picture or drawing object (on a group, every object in it):
+    /// `command` as Hangul's dialog stores it, `None` takes the link away.
+    pub fn set_object_link(
+        &mut self, version: DocumentVersion, object: BodyObjectAddress, command: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_object_link(version, object, command)
+    }
+
+    /// The link command on a body picture or drawing object, or with `child` on that direct
+    /// child of a body group; none without one.
+    pub fn body_object_link_command(&self, version: DocumentVersion, object: BodyObjectAddress, child: Option<usize>) -> Option<String> {
+        self.host.body_object_link_command(version, object, child)
+    }
+
     /// How many body objects are protected.
     pub fn locked_object_count(&self, version: DocumentVersion) -> Result<usize, DocumentError> {
         self.host.locked_object_count(version)

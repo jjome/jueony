@@ -163,22 +163,67 @@ fn marked_only(paragraph: &Paragraph, note: bool) -> bool {
 fn shown_in_box(paragraph: &Paragraph, note: bool) -> bool {
     let skip = usize::from(note && leading_note_number(paragraph));
     let marks = &paragraph.controls[skip..];
-    let fixed = marks.iter().any(fixed_control);
-    // A 새 번호 ending the paragraph after a blank: HWP gives it a place-holding blank and HWPX
-    // none, so whether the blank is its own is not told. (A 쪽 번호 always has one, below.)
+    // The end of a field begun in an earlier paragraph (Enter inside a field, engine patch
+    // `-zzzzzj`) is shown as a fixed mark too.
+    let fixed = marks.iter().any(fixed_control) || !paragraph.orphan_field_ends.is_empty();
+    // A 새 번호 ending the paragraph after a blank: whether the blank is its own place (read from
+    // a stream that gives it one) or a typed blank (HWPX `hp:newNum`, and Hangul 2024's HWP and
+    // HWPX of 12-19 alike) the paragraph's stream length tells (`trailing_new_number_owns_blank`).
+    // (A 쪽 번호 always has one, below.)
     let length = paragraph.text.chars().count();
-    let trailing_number = paragraph.text.ends_with(' ')
-        && paragraph.controls.iter().zip(story_positions(paragraph)).skip(skip)
-            .any(|(control, position)| position == length && matches!(control, Control::NewNumber(_)));
-    !trailing_number
+    let unknown_number = paragraph.text.ends_with(' ')
+        && paragraph.controls.iter().zip(paragraph.control_text_positions()).skip(skip)
+            .any(|(control, position)| position == length && matches!(control, Control::NewNumber(_)))
+        && trailing_new_number_owns_blank(paragraph).is_none();
+    let offsets_kept = paragraph.char_offsets.len() == length;
+    !unknown_number
         && marks.iter().all(|control| mark_of(control).is_some() || fixed_control(control))
         && if fixed {
-            // Fields keep their ranges as the text around them changes.
-            !super::has_unmapped_paragraph_metadata(paragraph) && paragraph.char_offsets.len() == paragraph.text.chars().count()
+            // Fields keep their ranges as the text around them changes; 차례 표식 and the ends of
+            // fields begun earlier keep their places too (engine patch `-zzzzzj`).
+            !box_unmapped_metadata(paragraph) && offsets_kept
         } else {
             !super::has_unmapped_annotations(paragraph)
+                || (paragraph.field_ranges.is_empty() && !box_unmapped_metadata(paragraph) && offsets_kept)
         }
         && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t' && ch != '\n')
+}
+
+/// What of a paragraph the box's edits cannot keep: range tags, 형광펜 and revision data. 차례
+/// 표식 and the ends of fields begun in an earlier paragraph are kept by the engine's gap edits
+/// (patch `-zzzzzj`), which the box uses for any paragraph holding them.
+fn box_unmapped_metadata(paragraph: &Paragraph) -> bool {
+    let extended_revision = paragraph.raw_header_extra.get(10..).is_some_and(|extension| extension.iter().any(|&byte| byte != 0));
+    !paragraph.range_tags.is_empty() || !paragraph.markpen_marks.is_empty() || extended_revision
+}
+
+/// Whether the blank ending `paragraph` is the place of the 새 번호 standing after it: `Some(true)`
+/// when the paragraph's stream (its `char_count`) gives that blank the number's eight units,
+/// `Some(false)` when the blank is a typed one before the number's own slot, `None` when there is
+/// no such number or the stream fits neither (engine patch `-zzzzzj`'s
+/// `trailing_number_placeholder`).
+pub(super) fn trailing_new_number_owns_blank(paragraph: &Paragraph) -> Option<bool> {
+    let length = paragraph.text.chars().count();
+    if length == 0 || paragraph.char_offsets.len() != length || !paragraph.text.ends_with(' ') {
+        return None;
+    }
+    let positions = paragraph.control_text_positions();
+    let index = positions.iter().position(|&position| position == length)?;
+    if !matches!(paragraph.controls.get(index), Some(Control::NewNumber(_))) {
+        return None;
+    }
+    let last = *paragraph.char_offsets.last()?;
+    let slots = (positions.iter().filter(|&&position| position == length).count()
+        + paragraph.field_ranges.iter().filter(|range| range.end_char_idx == length).count()
+        + paragraph.orphan_field_ends.iter().filter(|end| end.char_idx == length).count()
+        + paragraph.title_marks.iter().filter(|mark| mark.char_idx == length).count()) as u32;
+    if paragraph.char_count == last + slots * 8 + 1 {
+        Some(true)
+    } else if paragraph.char_count == last + 1 + slots * 8 + 1 {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Where the edit box sees each control of `paragraph`: as the core reads them, but a 쪽 번호
@@ -192,7 +237,8 @@ fn story_positions(paragraph: &Paragraph) -> Vec<usize> {
     let length = paragraph.text.chars().count();
     if length > 0 && paragraph.char_offsets.len() == length && paragraph.text.ends_with(' ') {
         if let Some(index) = positions.iter().position(|&position| position == length) {
-            if matches!(paragraph.controls[index], Control::AutoNumber(_)) {
+            // A 새 번호 only when the stream gives the blank its eight units (engine `-zzzzzj`).
+            if matches!(paragraph.controls[index], Control::AutoNumber(_)) || trailing_new_number_owns_blank(paragraph) == Some(true) {
                 positions[index] -= 1;
             }
         }
@@ -250,8 +296,11 @@ fn tokens(paragraph: &Paragraph, note: bool) -> Vec<Token> {
             positions[index] == scalar && !(index == 0 && numbered) && owns_placeholder(paragraph, &positions, index)
         })
     };
+    // The ends of fields begun in an earlier paragraph come first in their gap, then those of
+    // fields begun here (engine patch `-zzzzzj`); the box shows each as a mark.
     let ends = |scalar: usize| {
-        paragraph.field_ranges.iter().filter(|range| range.end_char_idx == scalar && range.start_char_idx != scalar).count()
+        paragraph.orphan_field_ends.iter().filter(|end| end.char_idx == scalar).count()
+            + paragraph.field_ranges.iter().filter(|range| range.end_char_idx == scalar && range.start_char_idx != scalar).count()
     };
     let empty_field = |index: usize| {
         paragraph.field_ranges.iter().any(|range| range.control_idx == index && range.start_char_idx == range.end_char_idx)
@@ -322,29 +371,39 @@ fn plain_line(paragraph: &Paragraph, note: bool) -> bool {
         && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')
 }
 
+/// Paragraph `index` of the story `target` belongs to.
+fn story_line(target: StoryParagraph, index: usize) -> StoryParagraph {
+    match target {
+        StoryParagraph::HeaderFooter { owner, .. } => StoryParagraph::HeaderFooter { owner, paragraph: index },
+        StoryParagraph::Note(note) => StoryParagraph::Note(crate::BodyNoteAddress { paragraph: index, ..note }),
+        StoryParagraph::TextBox { owner, .. } => StoryParagraph::TextBox { owner, paragraph: index },
+        StoryParagraph::Cell(cell) => StoryParagraph::Cell(crate::CellParagraph { paragraph: index, ..cell }),
+    }
+}
+
 /// The paragraphs the edit box of `target` shows: every paragraph of a 머리말/꼬리말 or note
 /// named by its first one, else `target` alone. A later paragraph of a 머리말/꼬리말 or note of
-/// several is no box of its own.
+/// several is no box of its own. A text box or table cell of several paragraphs named by its
+/// first shows them all as well (engine patch `-zzzzzj`: Enter there splits a paragraph as in a
+/// 머리말); a later paragraph of one stays a box of its own, as before.
 fn story_lines(core: &DocumentCore, target: StoryParagraph) -> Result<Vec<StoryParagraph>, EditDocumentError> {
-    let next = |index: usize| match target {
-        StoryParagraph::HeaderFooter { owner, .. } => Some(StoryParagraph::HeaderFooter { owner, paragraph: index }),
-        StoryParagraph::Note(note) => Some(StoryParagraph::Note(crate::BodyNoteAddress { paragraph: index, ..note })),
-        _ => None,
-    };
     let first = match target {
-        StoryParagraph::HeaderFooter { paragraph, .. } => paragraph,
+        StoryParagraph::HeaderFooter { paragraph, .. } | StoryParagraph::TextBox { paragraph, .. } => paragraph,
         StoryParagraph::Note(note) => note.paragraph,
-        _ => return resolve(core, target).map(|_| vec![target]),
+        StoryParagraph::Cell(cell) => cell.paragraph,
     };
     resolve(core, target)?;
-    let several = next(1).is_some_and(|second| resolve(core, second).is_ok());
+    let several = resolve(core, story_line(target, 1)).is_ok();
     if !several {
         return Ok(vec![target]);
     }
     if first != 0 {
-        return Err(EditDocumentError::UnsupportedContent);
+        return match target {
+            StoryParagraph::TextBox { .. } | StoryParagraph::Cell(_) => Ok(vec![target]),
+            _ => Err(EditDocumentError::UnsupportedContent),
+        };
     }
-    Ok((0..).map_while(|index| next(index).filter(|line| resolve(core, *line).is_ok())).collect())
+    Ok((0..).map_while(|index| Some(story_line(target, index)).filter(|line| resolve(core, *line).is_ok())).collect())
 }
 
 /// What the edit box changed in one paragraph: its marked controls taken out (index, control),
@@ -566,6 +625,7 @@ fn apply_line_edit(core: &mut DocumentCore, line: LineEdit) -> Result<(), EditDo
         // Beside a 조판 부호 the text goes on the side the box shows it on.
         let paragraph = read(core)?;
         let plain = paragraph.field_ranges.is_empty()
+            && gap_free(&paragraph)
             && paragraph.controls.iter().enumerate().all(|(at, control)| (at == 0 && line.numbered) || mark_of(control).is_some());
         if plain {
             edit_story_text(core, &line.story, line.address, *start, 0, inserted)?;
@@ -773,31 +833,40 @@ fn put_in(core: &mut DocumentCore, story: StoryParagraph, at: usize, ends: usize
         return Ok(());
     }
     let (address, kind, paragraph) = resolve(core, story).map_err(failed)?;
-    if paragraph.controls.is_empty() && paragraph.field_ranges.is_empty() {
+    if paragraph.controls.is_empty() && paragraph.field_ranges.is_empty() && gap_free(paragraph) {
         return edit_story_text(core, &kind, address, at, 0, text);
     }
     let Address { section, parent, control, cell, paragraph: row } = address;
     core.insert_text_in_story_gap_native(section, parent, control, cell, row, at, ends, before, text).map(drop).map_err(failed)
 }
 
-/// Splits the 머리말/꼬리말 or note paragraph `story` at letter `at` (Enter): the first `ends`
-/// field ends and `before` controls of the gap there stay in the first paragraph (engine patch
-/// `-zzzzw`; the core's split keeps most 조판 부호 in the first whatever their place).
-fn split(core: &mut DocumentCore, story: StoryParagraph, at: usize, ends: usize, before: usize) -> Result<(), EditDocumentError> {
-    let (Address { section, parent, control, paragraph: row, .. }, kind, _) = resolve(core, story).map_err(failed)?;
-    if let Story::Cell = kind {
-        return Err(EditDocumentError::UnsupportedContent);
-    }
-    core.split_story_paragraph_at_gap_native(section, parent, control, row, at, ends, before).map_err(failed)
+/// No hidden slot but the controls' in the paragraph's stream: no 차례 표식 and no end of a field
+/// begun in an earlier paragraph. Text typed into a paragraph holding one goes in by the engine's
+/// gap edit (patch `-zzzzzj`), which keeps them on the side the box shows.
+fn gap_free(paragraph: &Paragraph) -> bool {
+    paragraph.title_marks.is_empty() && paragraph.orphan_field_ends.is_empty()
 }
 
-/// Joins the 머리말/꼬리말 or note paragraph `story` onto the one before it.
+/// Splits the story paragraph `story` at letter `at` (Enter): the first `ends` field ends and
+/// `before` controls of the gap there stay in the first paragraph (engine patch `-zzzzw`; the
+/// core's split keeps most 조판 부호 in the first whatever their place). A field the break falls
+/// in goes on in the new paragraph, as Hangul 2024 splits a 누름틀 with Enter (patch `-zzzzzj`).
+/// Table cells and text boxes split as 머리말/꼬리말 and notes do (`-zzzzzj`).
+fn split(core: &mut DocumentCore, story: StoryParagraph, at: usize, ends: usize, before: usize) -> Result<(), EditDocumentError> {
+    let (Address { section, parent, control, cell, paragraph: row }, kind, _) = resolve(core, story).map_err(failed)?;
+    match kind {
+        Story::Cell => core.split_cell_story_paragraph_at_gap_native(section, parent, control, cell, row, at, ends, before),
+        _ => core.split_story_paragraph_at_gap_native(section, parent, control, row, at, ends, before),
+    }.map_err(failed)
+}
+
+/// Joins the story paragraph `story` onto the one before it.
 fn join_next(core: &mut DocumentCore, story: StoryParagraph) -> Result<(), EditDocumentError> {
-    let (Address { section, parent, control, paragraph: row, .. }, kind, _) = resolve(core, story).map_err(failed)?;
-    if let Story::Cell = kind {
-        return Err(EditDocumentError::UnsupportedContent);
-    }
-    core.merge_story_paragraph_at_gap_native(section, parent, control, row).map(drop).map_err(failed)
+    let (Address { section, parent, control, cell, paragraph: row }, kind, _) = resolve(core, story).map_err(failed)?;
+    match kind {
+        Story::Cell => core.merge_cell_story_paragraph_at_gap_native(section, parent, control, cell, row),
+        _ => core.merge_story_paragraph_at_gap_native(section, parent, control, row),
+    }.map(drop).map_err(failed)
 }
 
 impl EngineDocument {
@@ -957,9 +1026,12 @@ impl EngineDocument {
     /// breaks taken out join paragraphs and its line breaks typed split one (Hangul 2024, 12-18:
     /// Enter right after a 머리말's 숨은 설명 splits the paragraph there and the comment stays at
     /// the end of the first). A 조판 부호 ([`crate::CONTROL_MARK`]: a 쪽 번호, 날짜 코드 or 누름틀,
-    /// or a field's end) stays on the side of the break the box shows it on (12-19); a break
-    /// inside a field is refused. The marks keep their order and the letters around them, as one
-    /// edit.
+    /// or a field's end) stays on the side of the break the box shows it on (12-19). A break
+    /// inside a field, between two field ends at one letter too, makes the field go on into the
+    /// next paragraph, and joining the lines again closes it there (Hangul 2024, 12-19: Enter
+    /// inside a 누름틀 splits the paragraph and the field spans both; engine patch `-zzzzzj`). Text
+    /// boxes and table cells of several paragraphs split and join the same way. The marks keep
+    /// their order and the letters around them, as one edit.
     fn replace_story_line_count(
         &mut self, target: StoryParagraph, lines: &[StoryParagraph], original: &str, edited: &str,
     ) -> Result<bool, EditDocumentError> {
@@ -980,16 +1052,11 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let first_story = *lines.first().ok_or(InvalidRange)?;
-        if !matches!(first_story, StoryParagraph::HeaderFooter { .. } | StoryParagraph::Note(_)) {
+        // A later paragraph of a text box or cell is a box of its own: its line count stays.
+        if lines.len() == 1 && first_story != story_line(first_story, 0) {
             return Err(UnsupportedContent);
         }
-        let line_story = move |index: usize| -> StoryParagraph {
-            match first_story {
-                StoryParagraph::HeaderFooter { owner, .. } => StoryParagraph::HeaderFooter { owner, paragraph: index },
-                StoryParagraph::Note(note) => StoryParagraph::Note(crate::BodyNoteAddress { paragraph: index, ..note }),
-                other => other,
-            }
-        };
+        let line_story = move |index: usize| -> StoryParagraph { story_line(first_story, index) };
         let note = matches!(target, StoryParagraph::Note(_));
         // Every line's steps as the box read them.
         let mut steps: Vec<Vec<Token>> = Vec::with_capacity(lines.len());

@@ -5,10 +5,12 @@
 //! edit window): Enter with the caret inside a link's text (from just after the link's start to
 //! just before its end) follows it and the paragraph stays whole; Enter just before or after the
 //! link splits the paragraph. A plain click on a picture with a link chooses the picture and
-//! Ctrl+click follows its link. Neither counts as a change.
+//! Ctrl+click follows its link. Neither counts as a change. 하이퍼링크 with a picture or drawing
+//! object chosen puts the link on the object; with a group chosen, on every object in it, whose
+//! own link a Ctrl+click on it follows.
 
 use super::Preview;
-use jueony_editor_native::{DocumentSourceLocation, StoryPosition};
+use jueony_editor_native::{BodyObjectAddress, DocumentError, DocumentSourceLocation, StoryPosition};
 
 /// A link found on an object: where it leads, its 대상 종류, its 여는 방법 and where its object
 /// stands (its paragraph's start), for 하이퍼링크 이전.
@@ -23,6 +25,15 @@ impl Preview {
     /// The link of the picture or drawing object at page point (`x`, `y`): the smallest object
     /// there that carries one.
     pub(crate) fn object_link_at(&self, x: f64, y: f64) -> Option<ObjectLink> {
+        // An object inside a group carries its own link (Hangul puts a group's on each of them).
+        if let Some(hit) = self.direct_group_shape_hit(x, y) {
+            if let Some(command) = self.editor.body_object_link_command(self.version, hit.group, Some(hit.child)) {
+                let link = crate::hyperlink_dialog::LinkParts::parse(&command);
+                let from = StoryPosition { paragraph: DocumentSourceLocation::Body(hit.group.anchor), byte: 0 };
+                let open = u8::try_from(link.open.min(2)).unwrap_or(0);
+                return Some(ObjectLink { uri: link.target, target_type: link.target_type, open, from });
+            }
+        }
         let mut objects: Vec<_> = self.box_page_objects().into_iter()
             .filter(|(_, bounds)| x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height)
             .collect();
@@ -32,6 +43,48 @@ impl Preview {
             let from = StoryPosition { paragraph: DocumentSourceLocation::Body(owner.anchor), byte: 0 };
             Some(ObjectLink { uri, target_type, open, from })
         })
+    }
+
+    /// The chosen object 하이퍼링크 links (Hangul 2024, 12-19): a picture or drawing object
+    /// chosen by a click, or the one object 개체 선택's box holds (a group too). None when text
+    /// is to be linked.
+    pub(crate) fn link_object(&self) -> Option<BodyObjectAddress> {
+        let current = |focus: Option<(jueony_editor_native::DocumentVersion, u32, BodyObjectAddress)>| {
+            focus.filter(|(version, _, _)| *version == self.version).map(|(_, _, owner)| owner)
+        };
+        current(self.picture_focus)
+            .or_else(|| self.rectangle_focus.as_ref().filter(|(version, ..)| *version == self.version).map(|(_, _, rectangle, _)| rectangle.owner))
+            .or_else(|| match self.boxed_owners().as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            })
+    }
+
+    /// The link command the chosen object carries, for 하이퍼링크 고치기.
+    pub(crate) fn link_object_command(&self) -> Option<String> {
+        self.editor.body_object_link_command(self.version, self.link_object()?, None)
+    }
+
+    /// 하이퍼링크 on the chosen object: `command` (Hangul's link command) goes on it, on a group
+    /// on every object in it; `None` takes it away. As one undo step; the object stays chosen.
+    pub(crate) fn set_object_link(&mut self, command: Option<&str>) -> Result<bool, DocumentError> {
+        let object = self.link_object().ok_or(DocumentError::InvalidRange)?;
+        let version = self.version;
+        let updated = self.editor.set_object_link(version, object, command)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        if let Some(focus) = self.picture_focus.as_mut().filter(|focus| focus.0 == version) {
+            focus.0 = updated;
+        }
+        if let Some(focus) = self.rectangle_focus.as_mut().filter(|focus| focus.0 == version) {
+            focus.0 = updated;
+        }
+        if let Some(chosen) = self.box_selection.as_mut().filter(|chosen| chosen.0 == version) {
+            chosen.0 = updated;
+        }
+        Ok(true)
     }
 
     /// Whether a link (a 하이퍼링크's text or a 하이퍼링크로 연결 상호 참조) lies at page point
@@ -99,6 +152,40 @@ mod tests {
         // A selection over the link is no caret inside it.
         preview.set_pointer_selection(TextPosition { paragraph, byte: bytes.start }, inside).unwrap();
         assert_eq!(preview.visit_hyperlink_at_caret(), None);
+    }
+
+    /// 하이퍼링크 with a chosen group (Hangul 2024, 12-19): every object in it takes the link,
+    /// Ctrl+클릭 on one of them follows it, and 링크 지우기 takes it away.
+    #[test]
+    fn a_chosen_group_takes_a_link_on_each_object_and_follows_it() {
+        let fixture: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-object-link-group.hwpx");
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("group.hwpx");
+        std::fs::write(&source, fixture).unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.open_file(source).unwrap();
+        assert_eq!(preview.link_object(), None);
+        let objects = preview.box_page_objects();
+        let &(group, bounds) = objects.iter().find(|(owner, _)| preview.editor.body_object_link_command(preview.version, *owner, Some(0)).is_some())
+            .expect("the group");
+        let index = preview.page().unwrap().index;
+        preview.box_selection = Some((preview.version, index, vec![(group, bounds)]));
+        assert_eq!(preview.link_object(), Some(group));
+        assert_eq!(preview.link_object_command().as_deref(), Some("?갈피2;0;0;1;"));
+        // A point on one of its objects follows the link that object carries.
+        let hit = (0..20).flat_map(|row| (0..20).map(move |column| (row, column)))
+            .map(|(row, column)| (bounds.x + bounds.width * (f64::from(column) + 0.5) / 20.0, bounds.y + bounds.height * (f64::from(row) + 0.5) / 20.0))
+            .find(|&(x, y)| preview.direct_group_shape_hit(x, y).is_some())
+            .expect("a point on an object of the group");
+        let link = preview.object_link_at(hit.0, hit.1).expect("its link");
+        assert_eq!((link.uri.as_str(), link.target_type, link.open), ("?갈피2", 0, 1));
+        assert!(preview.set_object_link(Some("?갈피2;0;0;2;")).unwrap());
+        assert_eq!(preview.link_object(), Some(group), "the group stays chosen");
+        assert_eq!(preview.object_link_at(hit.0, hit.1).map(|link| link.open), Some(2));
+        assert!(!preview.set_object_link(Some("?갈피2;0;0;2;")).unwrap());
+        assert!(preview.set_object_link(None).unwrap());
+        assert_eq!(preview.link_object_command(), None);
+        assert!(preview.object_link_at(hit.0, hit.1).is_none());
     }
 
     #[test]

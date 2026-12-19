@@ -122,7 +122,126 @@ pub(super) fn grow_to_content(table: &mut Table) {
     }
 }
 
+/// The width text has in the paragraph's holder: a cell's or text box's inner width.
+fn holder_width(holder: &Control, cell: usize) -> Option<(i64, Option<i32>)> {
+    match holder {
+        Control::Table(table) => {
+            let cell = table.cells.get(cell)?;
+            let padding = if cell.apply_inner_margin { cell.padding } else { table.padding };
+            let inner = i64::from(cell.width) - i64::from(padding.left) - i64::from(padding.right);
+            Some((inner, hangul_line_width(i64::from(cell.width), padding.left, padding.right)))
+        }
+        Control::Shape(shape) => {
+            let drawing = shape.drawing()?;
+            let text_box = drawing.text_box.as_ref()?;
+            let width = if drawing.shape_attr.current_width > 0 { drawing.shape_attr.current_width } else { shape.common().width };
+            let inner = i64::from(width) - i64::from(text_box.margin_left) - i64::from(text_box.margin_right);
+            Some((inner, i32::try_from(inner - inner.rem_euclid(4)).ok()))
+        }
+        _ => None,
+    }
+}
+
 impl EngineDocument {
+    /// The same in any cell (merged, or of a table in a cell, at any depth) and in a text box,
+    /// whatever else its paragraph holds. Returns the paragraph of the holder that holds the new
+    /// table, which is its only control.
+    pub(crate) fn insert_table_in_story(
+        &mut self, place: &super::character_conversion::Place, byte: usize, rows: u16, columns: u16,
+    ) -> Result<usize, EditDocumentError> {
+        use super::character_conversion::{place_paragraph, Place};
+        use EditDocumentError::{EditFailed, InvalidRange, InvalidTableSize, ParagraphNotFound, UnsupportedContent};
+        if !(1..=MAX_ROWS).contains(&rows) || !(1..=MAX_COLUMNS).contains(&columns) {
+            return Err(InvalidTableSize);
+        }
+        let Place::Story { anchor, path } = place else { return Err(UnsupportedContent) };
+        let (&(control, cell, index), outer) = path.split_last().ok_or(InvalidRange)?;
+        let holder_at = match outer.split_last() {
+            Some(_) => Place::Story { anchor: *anchor, path: outer.to_vec() },
+            None => Place::Body(*anchor),
+        };
+        let target = place_paragraph(&self.core, place).ok_or(ParagraphNotFound)?;
+        let offset = super::story_object::logical_offset(target, byte).ok_or(InvalidRange)?;
+        let (empty, scalar) = (target.text.is_empty() && target.controls.is_empty(), target.text[..byte].chars().count());
+        let shape = target.char_shape_id_at(scalar.saturating_sub(1));
+        let holder = place_paragraph(&self.core, &holder_at).and_then(|host| host.controls.get(control)).ok_or(ParagraphNotFound)?;
+        if matches!(holder, Control::Table(table) if table.common.locked || table.cells.get(cell).is_some_and(|cell| cell.cell_protect())) {
+            return Err(UnsupportedContent);
+        }
+        let (inner, text_width) = holder_width(holder, cell).ok_or(UnsupportedContent)?;
+        // Hangul: the text width less the new table's outer margins (283 each side).
+        let column = u32::try_from(inner - 2 * 283).ok().filter(|width| *width >= u32::from(columns) * 600)
+            .ok_or(UnsupportedContent)? / u32::from(columns);
+        let section = anchor.section;
+        self.atomic_edit(|core| {
+            // The engine makes tables only in the body: one is made in a paragraph added at the end
+            // of the section, and what was added goes away again.
+            let body = &core.document().sections.get(section).ok_or(ParagraphNotFound)?.paragraphs;
+            let (count, last_lines) = (body.len(), body[body.len() - 1].line_segs.clone());
+            core.insert_paragraph_native(section, count).map_err(|_| EditFailed)?;
+            {
+                let added = &mut core.document_mut().sections[section].paragraphs[count];
+                (added.para_shape_id, added.style_id) = (0, 0);
+                added.set_single_char_shape(0);
+            }
+            let options = TableCreationOptions {
+                column_widths: Some(TableColumnWidths::Absolute(vec![column; usize::from(columns)])),
+                ..TableCreationOptions::default()
+            };
+            let reply = core.create_table_with_options_native(section, count, 0, rows, columns, &options).map_err(|_| UnsupportedContent)?;
+            let reply: serde_json::Value = serde_json::from_str(&reply).map_err(|_| EditFailed)?;
+            let made = reply["paraIdx"].as_u64().and_then(|index| usize::try_from(index).ok()).ok_or(EditFailed)?;
+            let mut host = core.document().sections[section].paragraphs.get(made).cloned().ok_or(EditFailed)?;
+            if made < count || !matches!(host.controls.as_slice(), [Control::Table(_)]) {
+                return Err(EditFailed);
+            }
+            while core.document().sections[section].paragraphs.len() > count {
+                let last = core.document().sections[section].paragraphs.len() - 1;
+                core.delete_paragraph_native(section, last).map_err(|_| EditFailed)?;
+            }
+            core.document_mut().sections[section].paragraphs[count - 1].line_segs = last_lines;
+            let shapes = core.document().doc_info.para_shapes.clone();
+            let steps: Vec<_> = outer.to_vec();
+            let control = core.inner_paragraph_mut_native(section, anchor.paragraph, &steps)
+                .and_then(|host| host.controls.get_mut(control)).ok_or(EditFailed)?;
+            let paragraphs = match &mut *control {
+                Control::Table(table) => &mut table.cells.get_mut(cell).ok_or(EditFailed)?.paragraphs,
+                Control::Shape(shape) => {
+                    &mut shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()).ok_or(EditFailed)?.paragraphs
+                }
+                _ => return Err(EditFailed),
+            };
+            let source = paragraphs.get_mut(index).ok_or(EditFailed)?;
+            host.para_shape_id = source.para_shape_id;
+            host.style_id = source.style_id;
+            if let (Some(first), Some(id)) = (host.char_shapes.first_mut(), shape) {
+                first.char_shape_id = id;
+            }
+            let (at, touched) = if empty {
+                let rest = source.clone();
+                paragraphs.splice(index..=index, [host, rest]);
+                (index, vec![index + 1])
+            } else {
+                source.align_ctrl_data_records();
+                let rest = source.split_at(offset);
+                paragraphs.splice(index + 1..index + 1, [host, rest]);
+                (index + 1, vec![index, index + 2])
+            };
+            place_in_cell(paragraphs, at, &touched, text_width, &shapes);
+            if let Control::Table(table) = control {
+                grow_to_content(table);
+            }
+            for row in touched {
+                let mut steps = path.clone();
+                if let Some(last) = steps.last_mut() {
+                    last.2 = row;
+                }
+                super::text_format::relayout_story(core, &Place::Story { anchor: *anchor, path: steps }, true)?;
+            }
+            Ok(at)
+        })
+    }
+
     /// Puts a `rows` × `columns` table in the cell paragraph of `at`, split at its caret. Returns
     /// where the new table is. It must survive HWP and HWPX saves, or nothing changes.
     pub(crate) fn insert_table_in_cell(

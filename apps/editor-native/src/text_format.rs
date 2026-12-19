@@ -154,6 +154,9 @@ pub enum StoryObject {
     InputField { guide: String },
     Hyperlink { text: String, uri: String },
     Equation { script: String },
+    /// A table in a paragraph of its own; the place given back is then that paragraph's number in
+    /// the cell or text box.
+    Table { rows: u16, columns: u16 },
 }
 
 /// One paragraph style of a 스타일마당 set. Lengths are 200 per point.

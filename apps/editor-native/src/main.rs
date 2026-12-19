@@ -40,6 +40,8 @@ mod hyperlink_dialog;
 mod field_input_dialog;
 mod color_palette;
 mod new_number_dialog;
+#[cfg(windows)]
+mod master_page_dialog;
 mod note_shape_dialog;
 mod page_border_dialog;
 mod dialog_presets;

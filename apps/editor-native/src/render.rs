@@ -37,6 +37,7 @@ mod amd_display;
 mod equation;
 mod page_gradient;
 mod run_effects;
+pub(crate) mod story_backdrop;
 
 mod text_formats;
 use self::text_formats::TextFormats;
@@ -172,6 +173,8 @@ pub struct Renderer {
     change_marks: crate::preview::ChangeMarks,
     /// Border edges per table cell (left, right, top, bottom drawn); empty draws every edge.
     cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
+    /// The page behind a 바탕쪽 or 머리말/꼬리말 being edited.
+    story_backdrop: story_backdrop::StoryBackdropPaint,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     target_probe: Option<target_loss_test::TargetProbe>,
 }
@@ -228,6 +231,7 @@ impl Renderer {
                 control_marks: Vec::new(),
                 change_marks: crate::preview::ChangeMarks::default(),
                 cell_edges: Vec::new(),
+                story_backdrop: story_backdrop::StoryBackdropPaint::default(),
                 hwnd_target_type: if amd_display::present() {
                     D2D1_RENDER_TARGET_TYPE_SOFTWARE
                 } else {
@@ -289,6 +293,11 @@ impl Renderer {
         self.form_marks = marks;
     }
 
+    /// Sets the page shown behind a 바탕쪽 or 머리말/꼬리말 being edited.
+    pub fn set_story_backdrop(&mut self, backdrop: Option<std::sync::Arc<crate::preview::StoryBackdrop>>) {
+        self.story_backdrop.set(backdrop);
+    }
+
     pub fn set_memos(&mut self, memos: Vec<([f32; 3], String)>) {
         self.memos = memos;
     }
@@ -319,6 +328,7 @@ impl Renderer {
         }
         if self.surface.is_none() {
             self.text_formats.clear_body_layouts();
+            self.story_backdrop.forget_bitmap();
             self.surface = Some(Surface::new(
                 &self.factory, hwnd, size, dpi, self.hwnd_target_type,
                 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -342,7 +352,7 @@ impl Renderer {
         let mut carets = Vec::new();
         for pane in 0..panes {
             let drawn = surface.paint(
-                &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width,
+                &mut self.text_formats, &self.status_format, frame, &mut self.story_backdrop, top_pixels, content_left, content_width,
                 direct_objects.filter(|_| pane == 0), (pane, panes),
                 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
                 self.target_probe.as_mut().filter(|_| pane + 1 == panes),
@@ -463,6 +473,7 @@ impl Surface {
         formats: &mut TextFormats,
         status_format: &IDWriteTextFormat,
         frame: &Frame<'_>,
+        story_backdrop: &mut story_backdrop::StoryBackdropPaint,
         top_pixels: u32,
         content_left: i32, content_width: u32,
         direct_objects: Option<&DirectObjectHighlight>,
@@ -706,6 +717,7 @@ impl Surface {
                     self.target.DrawRectangle(&edge, &self.outline, pixel, None::<&ID2D1StrokeStyle>);
                 }
                 self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                story_backdrop.draw(&self.target, &paper, page.zoom)?;
                 // 제본 belongs to the body.s outside: the left (맞쪽: right on even pages) or the top.
                 let even = frame.document_page.is_some_and(|shown| shown.index % 2 == 1);
                 let body_margins = self.body_margins.map(|[left, top, right, bottom]| match self.body_gutter {

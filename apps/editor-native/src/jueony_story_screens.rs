@@ -1,0 +1,45 @@
+//! 바탕쪽 and 머리말/꼬리말 edited on the page, and 쪽 번호 넣기.
+
+use super::*;
+use crate::story_screens::{DocumentStories, EditedStory, MasterPageChange, MasterPageInfo, StoryScreen};
+
+impl Jueony {
+    /// Every 바탕쪽 and 머리말/꼬리말 of the document, in order.
+    pub fn document_stories(&self, version: DocumentVersion) -> Result<DocumentStories, DocumentError> {
+        self.host.document_stories(version)
+    }
+
+    /// The 바탕쪽 drawn on page `page`: its section's own, or the one of a section before it that
+    /// it goes on with.
+    pub fn page_master(&self, version: DocumentVersion, page: u32) -> Result<Option<MasterPageInfo>, DocumentError> {
+        self.host.page_master(version, page)
+    }
+
+    /// The 머리말 or 꼬리말 drawn on page `page`, whatever it holds.
+    pub fn shown_header_footer(&self, version: DocumentVersion, page: u32, kind: HeaderFooterKind) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.host.shown_header_footer(version, page, kind)
+    }
+
+    /// The editing screen of `story` with page `page` behind it, or else the first page it is
+    /// drawn on. What is edited there goes back with [`Self::set_hidden_comment_story_in`].
+    pub fn story_screen(&self, version: DocumentVersion, story: EditedStory, page: u32) -> Result<StoryScreen, DocumentError> {
+        self.host.story_screen(version, story, page)
+    }
+
+    /// One change of the document's 바탕쪽 as one undo step; gives the one it made or changed.
+    pub fn change_master_pages(&mut self, version: DocumentVersion, change: MasterPageChange) -> Result<(DocumentVersion, Option<EditedStory>), DocumentError> {
+        self.host.change_master_pages(version, change)
+    }
+
+    /// A new 머리말/꼬리말 in `section` in one of the 마당 layouts, whatever else the section holds, as one undo step.
+    pub fn create_story_header_footer(
+        &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages, template: HeaderFooterTemplate,
+    ) -> Result<(DocumentVersion, HeaderFooterAddress), DocumentError> {
+        self.host.create_story_header_footer(version, section, kind, pages, template)
+    }
+
+    /// 쪽 번호 넣기 (or 전체 쪽수) at the body caret, as one undo step; gives the caret after it.
+    pub fn insert_page_number(&mut self, version: DocumentVersion, at: TextPosition, total: bool) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        self.host.insert_page_number(version, at, total)
+    }
+}

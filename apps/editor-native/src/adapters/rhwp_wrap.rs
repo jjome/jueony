@@ -33,6 +33,8 @@ pub(crate) mod engine_calls;
 // N012: character styles created or imported on a record of their own.
 #[path = "character_style_calls.rs"]
 mod character_style_calls;
+#[path = "story_screen_calls.rs"]
+mod story_screen_calls;
 #[path = "form_projection.rs"]
 pub(crate) mod form_projection;
 #[path = "recipe_engine_calls.rs"]
@@ -696,6 +698,7 @@ fn engine_comment_paragraph(paragraph: &crate::CommentParagraph) -> rhwp_wrap::C
         crate::CommentParagraph::Body(anchor) => rhwp_wrap::CommentParagraph::Body(body_paragraph(*anchor)),
         crate::CommentParagraph::Story(story) => rhwp_wrap::CommentParagraph::Story(engine_story_paragraph(*story)),
         crate::CommentParagraph::NestedCell(address) => rhwp_wrap::CommentParagraph::NestedCell(engine_nested_cell(address)),
+        crate::CommentParagraph::Whole(story) => rhwp_wrap::CommentParagraph::Whole(story_screen_calls::engine_story(*story)),
     }
 }
 
@@ -3798,6 +3801,36 @@ impl DocumentEngine for RhwpWrap {
 
     fn delete_hidden_comment_in(&self, document: &mut Document, comment: &crate::HiddenCommentAddress) -> Result<(), DocumentError> {
         document.delete_hidden_comment_in(&engine_comment_paragraph(&comment.paragraph), comment.control).map_err(edit_error)
+    }
+
+    fn document_stories(&self, document: &Document) -> crate::DocumentStories {
+        story_screen_calls::document_stories(document)
+    }
+
+    fn page_master(&self, document: &Document, page: u32) -> Option<crate::MasterPageInfo> {
+        story_screen_calls::page_master(document, page)
+    }
+
+    fn shown_header_footer(&self, document: &Document, page: u32, kind: HeaderFooterKind) -> Option<HeaderFooterAddress> {
+        story_screen_calls::shown_header_footer(document, page, kind)
+    }
+
+    fn story_screen(&self, document: &Document, story: crate::EditedStory, page: u32) -> Result<crate::StoryScreen, DocumentError> {
+        story_screen_calls::story_screen(document, story, page)
+    }
+
+    fn change_master_pages(&self, document: &mut Document, change: crate::MasterPageChange) -> Result<Option<crate::EditedStory>, DocumentError> {
+        story_screen_calls::change_master_pages(document, change)
+    }
+
+    fn create_story_header_footer(
+        &self, document: &mut Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages, template: HeaderFooterTemplate,
+    ) -> Result<HeaderFooterAddress, DocumentError> {
+        story_screen_calls::create_story_header_footer(document, section, kind, pages, template)
+    }
+
+    fn insert_page_number(&self, document: &mut Document, at: TextPosition, total: bool) -> Result<TextPosition, DocumentError> {
+        story_screen_calls::insert_page_number(document, at, total)
     }
 
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {

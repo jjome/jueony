@@ -540,6 +540,9 @@ mod window_body_input_field;
 #[path = "window_hidden_comment.rs"]
 mod window_hidden_comment;
 
+#[path = "window_story_screens.rs"]
+mod window_story_screens;
+
 #[path = "window_print_output.rs"]
 mod window_print_output;
 
@@ -711,6 +714,8 @@ struct WindowState {
     hidden_comment_closed: RefCell<Option<window_hidden_comment::ClosedHiddenCommentScreen>>,
     /// A 숨은 설명 screen undo left with redo steps of its own (redo goes back into it).
     hidden_comment_left: RefCell<Option<window_hidden_comment::LeftHiddenCommentScreen>>,
+    /// The section the 바탕쪽 commands work on: it may go on with the 바탕쪽 of a section before it.
+    master_section: Cell<usize>,
     page_number_prefix: RefCell<Option<window_page_number_position::PageNumberPrefix>>,
     page_number_prefix_key_held: Cell<bool>,
     calendar_prefix: Cell<Option<window_calendar_stamp::CalendarPrefix>>,
@@ -1010,6 +1015,7 @@ impl Window {
             hidden_comment_screen: RefCell::new(None),
             hidden_comment_closed: RefCell::new(None),
             hidden_comment_left: RefCell::new(None),
+            master_section: Cell::new(0),
             page_number_prefix: RefCell::new(None),
             page_number_prefix_key_held: Cell::new(false),
             calendar_prefix: Cell::new(None),

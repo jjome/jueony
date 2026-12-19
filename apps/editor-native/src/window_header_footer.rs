@@ -2,6 +2,10 @@ use super::*;
 
 impl WindowState {
     pub(super) fn edit_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        // Hangul edits it on the page; the text boxes below stay for what its screen cannot show.
+        if self.edit_shown_header_footer(hwnd, kind) {
+            return;
+        }
         let captured = self.preview.borrow().header_footer_for_edit(kind);
         let (version, address, original) = match captured {
             Ok(Some(captured)) => captured,
@@ -184,22 +188,33 @@ impl WindowState {
     /// 머리말/꼬리말 창을 열고 고른 머리말이나 꼬리말을 만든다. `edit_existing`이면(Ctrl+N,H)
     /// 한글처럼 그 자리에 이미 있는 것을 편집하러 들어간다.
     pub(super) fn create_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind, edit_existing: bool) {
+        if !self.finish_hidden_comment_screen(hwnd) {
+            return;
+        }
         let target = self.preview.borrow().header_footer_target();
         // Hangul's 머리말/꼬리말 dialog, which can also switch between header and footer.
         let Some((kind, pages, template)) = crate::header_footer_dialog::choose_header_footer(hwnd, kind) else { return };
         let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
-        let created = self.preview.borrow_mut().create_header_footer(target, kind, pages, template);
+        let mut created = self.preview.borrow_mut().create_header_footer(target, kind, pages, template);
+        // A section holding more than plain text still takes one, edited on the page.
+        if created.is_err() && created != Err(DocumentError::HeaderFooterAlreadyDeclared) {
+            created = self.preview.borrow_mut().create_story_header_footer(target.1, kind, pages, template).map(drop);
+        }
         match created {
             Ok(()) => {
                 self.set_notice(hwnd, format!("{name}을 만들었습니다."));
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
                 // Hangul moves straight into the new header or footer to type its text.
-                if template == jueony_editor_native::HeaderFooterTemplate::Empty {
+                if !self.edit_section_header_footer(hwnd, target.1, kind, pages) && template == jueony_editor_native::HeaderFooterTemplate::Empty {
                     self.edit_header_footer(hwnd, kind);
                 }
             }
-            Err(DocumentError::HeaderFooterAlreadyDeclared) if edit_existing => self.edit_header_footer(hwnd, kind),
+            Err(DocumentError::HeaderFooterAlreadyDeclared) if edit_existing => {
+                if !self.edit_section_header_footer(hwnd, target.1, kind, pages) {
+                    self.edit_header_footer(hwnd, kind);
+                }
+            }
             Err(DocumentError::HeaderFooterAlreadyDeclared) => self.set_notice(hwnd, format!("현재 구역에 {name}이 이미 있습니다.")),
             Err(_) => self.set_notice(hwnd, format!("현재 구역에 {name}을 만들 수 없습니다.")),
         }

@@ -23,6 +23,8 @@ pub use rhwp::presentation::{
 };
 
 mod rhwp;
+mod story_screens;
+pub use story_screens::{EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen};
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
@@ -995,6 +997,9 @@ pub enum CommentParagraph {
     Body(BodyParagraph),
     Story(StoryParagraph),
     NestedCell(NestedCellAddress),
+    /// No paragraph but a whole 바탕쪽 or 머리말/꼬리말, edited on a screen as a 숨은 설명 is: it is its
+    /// own only "comment", control 0.
+    Whole(EditedStory),
 }
 
 /// A table directly inside a paragraph of an unmerged body-table cell.

@@ -16,6 +16,12 @@ pub(crate) struct EquationTarget {
     place: Option<(CommentParagraph, usize)>,
 }
 
+/// Whether `path` leads to the text box `known` of a body table's cell.
+fn is_cell_box(known: &jueony_editor_native::CellTextBoxAddress, path: &ObjectPath) -> bool {
+    known.table.anchor == path.anchor && known.control == path.control
+        && path.steps[..] == [jueony_editor_native::ObjectStep { control: known.table.control, cell: known.cell, paragraph: known.paragraph }]
+}
+
 impl Preview {
     /// The one object chosen on the shown page; `None` with none or several chosen.
     pub(crate) fn selected_object(&self) -> Option<PageObject> {
@@ -38,6 +44,9 @@ impl Preview {
         }
         if self.has_box_selection() {
             let [owner] = self.boxed_owners()[..] else { return None };
+            if owner.is_inner() {
+                return self.page()?.drawings.objects.iter().find(|object| object.owner == owner).map(|object| object.path.clone());
+            }
             return Some(ObjectPath::body(owner));
         }
         let focus = |chosen: Option<(DocumentVersion, u32, BodyObjectAddress)>| {
@@ -76,10 +85,7 @@ impl Preview {
         let Some(page) = self.page().filter(|_| owner.is_inner()) else { return false };
         let index = page.index;
         let Some(path) = page.drawings.objects.iter().find(|object| object.owner == owner).map(|object| object.path.clone()) else { return false };
-        let text_box = page.cell_text_boxes.iter().map(|item| item.owner).find(|known| {
-            known.table.anchor == path.anchor && known.control == path.control
-                && path.steps[..] == [jueony_editor_native::ObjectStep { control: known.table.control, cell: known.cell, paragraph: known.paragraph }]
-        });
+        let text_box = page.cell_text_boxes.iter().map(|item| item.owner).find(|known| is_cell_box(known, &path));
         if !self.select_object(&path) {
             return false;
         }
@@ -148,7 +154,7 @@ impl Preview {
         let found = page.drawings.object_at(x, y, |object| match object.kind {
             // A text box in a body table's cell is chosen with its own editing, after this.
             PageObjectKind::TextBox => !object.path.steps.is_empty() && !over_text
-                && !page.cell_text_boxes.iter().any(|item| item.bounds == object.bounds),
+                && !page.cell_text_boxes.iter().any(|item| is_cell_box(&item.owner, &object.path)),
             PageObjectKind::Table | PageObjectKind::Form => false,
             PageObjectKind::Chart | PageObjectKind::TextArt => true,
             PageObjectKind::Equation | PageObjectKind::Picture | PageObjectKind::Ole | PageObjectKind::Group => !object.path.steps.is_empty(),

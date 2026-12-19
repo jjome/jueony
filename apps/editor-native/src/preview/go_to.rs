@@ -418,10 +418,10 @@ impl Preview {
     /// Whether the caret is in a cell (a merged one or one of a table in a cell too), where 표 안에
     /// 표 만들기 puts a table.
     pub(crate) fn can_insert_table_in_cell(&self) -> bool {
-        self.plain_cell_caret() || self.inserts_in_cell()
+        self.body_cell_caret() || self.inserts_in_cell()
     }
 
-    fn plain_cell_caret(&self) -> bool {
+    fn body_cell_caret(&self) -> bool {
         self.cell_focus.is_some() && !self.cell_view_active() && self.merged_cell.is_none()
     }
 
@@ -462,7 +462,7 @@ impl Preview {
         if !self.can_insert_table_in_cell() {
             return Err(DocumentError::Unsupported);
         }
-        if !self.plain_cell_caret() {
+        if !self.body_cell_caret() {
             return self.insert_table_in_any_cell(rows, columns);
         }
         let here = self.cell_focus.ok_or(DocumentError::Unsupported)?.caret.paragraph;

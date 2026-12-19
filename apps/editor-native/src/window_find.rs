@@ -194,7 +194,8 @@ impl WindowState {
     /// The search ends in a 머리말/꼬리말, 바탕쪽, 숨은 설명 or note: its editing screen opens with the
     /// found text selected, as Hangul leaves the caret there.
     pub(super) fn enter_found_story(&self, hwnd: HWND) {
-        use jueony_editor_native::{BodyNoteKind, CommentParagraph, EditedStory, HiddenCommentAddress, Paragraph};
+        use jueony_editor_native::note_editing::BodyNoteKind;
+        use jueony_editor_native::{CommentParagraph, EditedStory, HiddenCommentAddress, Paragraph};
         use jueony_editor_native::story_edits::StoryKind;
         if self.file_prompt.get() || !self.active_document_allows_cell_edit() {
             return;

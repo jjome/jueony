@@ -184,7 +184,7 @@ impl Preview {
             None => Vec::new(),
         };
         self.cell_search = Some(CellSearch {
-            version: self.version, scope, query: query.to_owned(), selected: Match::Story(info.place.clone(), bytes), fragments,
+            version: self.version, scope, query: query.to_owned(), selected: Match::Story(info.place.clone(), bytes.clone()), fragments,
         });
         if bounds.is_some() {
             // Cells and text boxes take the caret at once; the other places when the search ends.

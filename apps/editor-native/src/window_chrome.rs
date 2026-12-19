@@ -946,10 +946,10 @@ impl WindowState {
         let clean = |label: &str| label.split('\t').next().unwrap_or_default().split("(&").next().unwrap_or_default().to_owned();
         let rows = |entries: &[FileEntry]| -> Vec<MenuRow> {
             entries.iter().flat_map(|entry| match entry {
-                FileEntry::Item(label, command) => vec![MenuRow { id: *command as u16, label: clean(label) }],
-                FileEntry::List(label, id) => vec![MenuRow { id: *id as u16, label: clean(label) }],
+                FileEntry::Item(label, command) => vec![MenuRow { id: *command as u16, label: clean(*label) }],
+                FileEntry::List(label, id) => vec![MenuRow { id: *id as u16, label: clean(*label) }],
                 FileEntry::Sub(label, commands) => commands.iter()
-                    .map(|command| MenuRow { id: *command as u16, label: format!("{} › {}", clean(label), crate::customize::item_name(*command as u16)) })
+                    .map(|command| MenuRow { id: *command as u16, label: format!("{} › {}", clean(*label), crate::customize::item_name(*command as u16)) })
                     .collect(),
                 _ => Vec::new(),
             }).collect()

@@ -425,7 +425,7 @@ impl WindowState {
     }
 
     /// Page `index` with its marks, kept until the document or what is shown changes.
-    fn tile_page(&self, preview: &mut Preview, index: u32) -> Option<Rc<TilePage>> {
+    fn tile_page(&self, hwnd: HWND, preview: &mut Preview, index: u32) -> Option<Rc<TilePage>> {
         use crate::hangul_chrome::view_flag;
         let chrome = self.chrome_attached();
         let key = (preview.document_version(), index,
@@ -454,7 +454,7 @@ impl WindowState {
             memos: if chrome { preview.annotation_marks(view_flag("메모"), view_flag("메모 안내선")) } else { Default::default() },
             form_marks: preview.form_marks(),
             control_marks: if chrome && view_flag("조판 부호") { preview.control_mark_positions() } else { Vec::new() },
-            change_marks: if chrome { self.tracked_change_marks(preview) } else { Default::default() },
+            change_marks: if chrome { self.tracked_change_marks(hwnd, preview) } else { Default::default() },
             cell_edges: if chrome { preview.cell_edge_styles() } else { Vec::new() },
             table_colors: preview.table_line_colors(),
         });
@@ -502,14 +502,14 @@ impl WindowState {
                 }
                 parked[index].as_ref().map_or((shown, self.view.get()), |pane| (pane.place.page.min(count - 1), pane.view))
             };
-            let own = if edited { None } else { self.tile_page(&mut preview, page) };
+            let own = if edited { None } else { self.tile_page(hwnd, &mut preview, page) };
             let cell_sheet = own.as_ref().map_or_else(|| preview.sheet(), |page| page.sheet);
             let (width, height) = pane_size(rect, dpi);
             page_arrangement::set_current_page(page);
             let (cells, _) = view.cells(width, height, cell_sheet);
             let mut pages: Vec<Rc<TilePage>> = own.into_iter().collect();
             for (page, _, _) in cells.others(count) {
-                pages.extend(self.tile_page(&mut preview, page));
+                pages.extend(self.tile_page(hwnd, &mut preview, page));
             }
             tiles.extend(pages.into_iter().map(|page| PageTile {
                 page, view, cell_sheet, left: rect.left, width: (rect.right - rect.left) as u32, top: rect.top as u32,

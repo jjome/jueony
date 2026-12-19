@@ -37,7 +37,17 @@ impl PictureImageFormat {
             Self::Jpeg => "jpg",
             Self::Bmp => "bmp",
             Self::Tiff => "tif",
+            Self::Gif => "gif",
+            Self::WebP => "webp",
+            Self::Svg => "svg",
+            Self::Wmf => "wmf",
+            Self::Emf => "emf",
         }
+    }
+
+    /// The format a picture file's extension names.
+    pub(crate) fn extension_is_known(extension: &str) -> Option<Self> {
+        Self::of_extension(extension)
     }
 
     fn of_bytes(bytes: &[u8]) -> Option<Self> {
@@ -49,6 +59,16 @@ impl PictureImageFormat {
             Some(Self::Bmp)
         } else if bytes.starts_with(b"II*\x00") || bytes.starts_with(b"MM\x00*") {
             Some(Self::Tiff)
+        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            Some(Self::Gif)
+        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            Some(Self::WebP)
+        } else if bytes.starts_with(&[1, 0, 0, 0]) && bytes.get(40..44) == Some(b" EMF") {
+            Some(Self::Emf)
+        } else if bytes.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A]) || bytes.starts_with(&[1, 0, 9, 0, 0, 3]) || bytes.starts_with(&[1, 0, 9, 0, 0, 1]) {
+            Some(Self::Wmf)
+        } else if is_svg(bytes) {
+            Some(Self::Svg)
         } else {
             None
         }
@@ -60,6 +80,11 @@ impl PictureImageFormat {
             "jpg" | "jpeg" => Some(Self::Jpeg),
             "bmp" => Some(Self::Bmp),
             "tif" | "tiff" => Some(Self::Tiff),
+            "gif" => Some(Self::Gif),
+            "webp" => Some(Self::WebP),
+            "svg" => Some(Self::Svg),
+            "wmf" => Some(Self::Wmf),
+            "emf" => Some(Self::Emf),
             _ => None,
         }
     }
@@ -70,8 +95,81 @@ impl PictureImageFormat {
             Self::Jpeg => jpeg_size,
             Self::Bmp => bmp_size,
             Self::Tiff => tiff_size,
+            Self::Gif => gif_size,
+            Self::WebP => webp_size,
+            Self::Svg => svg_picture_size,
+            Self::Wmf => wmf_size,
+            Self::Emf => emf_size,
         }
     }
+}
+
+fn is_svg(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(4096)];
+    let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let first = head.iter().position(|byte| !byte.is_ascii_whitespace());
+    first.is_some_and(|at| head[at] == b'<') && head.windows(4).any(|part| part == b"<svg")
+}
+
+/// The pixel size in a GIF's screen descriptor.
+fn gif_size(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
+    let side = |at: usize| bytes.get(at..at + 2).map(|b| u32::from(u16::from_le_bytes([b[0], b[1]]))).ok_or(PictureError::InvalidPng);
+    checked_side(side(6)?, side(8)?)
+}
+
+/// The pixel size of a WebP: its extended, lossless or lossy header.
+fn webp_size(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
+    let invalid = PictureError::InvalidPng;
+    let at = |index: usize| bytes.get(index).copied().map(u32::from).ok_or(invalid);
+    match bytes.get(12..16).ok_or(invalid)? {
+        b"VP8X" => {
+            let side = |from: usize| Ok::<u32, PictureError>((at(from)? | at(from + 1)? << 8 | at(from + 2)? << 16) + 1);
+            checked_side(side(24)?, side(27)?)
+        }
+        b"VP8L" => {
+            let word = at(21)? | at(22)? << 8 | at(23)? << 16 | at(24)? << 24;
+            checked_side((word & 0x3FFF) + 1, (word >> 14 & 0x3FFF) + 1)
+        }
+        b"VP8 " => checked_side((at(26)? | at(27)? << 8) & 0x3FFF, (at(28)? | at(29)? << 8) & 0x3FFF),
+        _ => Err(invalid),
+    }
+}
+
+fn svg_picture_size(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
+    let (width, height) = super::super::svg_raster::svg_size(bytes).ok_or(PictureError::InvalidPng)?;
+    Ok(shrunk(f64::from(width), f64::from(height)))
+}
+
+/// A drawing has no pixels of its own: too big a one keeps its shape within the limit.
+fn shrunk(width: f64, height: f64) -> (u32, u32) {
+    let scale = (f64::from(MAX_PNG_SIDE) / width.max(height).max(1.0)).min(1.0);
+    let side = |value: f64| ((value * scale).round() as u32).max(1);
+    (side(width), side(height))
+}
+
+/// The size at 96 dots an inch in a WMF's placement header; without one, 480×360.
+fn wmf_size(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
+    if !bytes.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A]) {
+        return Ok((480, 360));
+    }
+    let word = |at: usize| bytes.get(at..at + 2).map(|b| i16::from_le_bytes([b[0], b[1]])).ok_or(PictureError::InvalidPng);
+    let (left, top, right, bottom, inch) = (word(6)?, word(8)?, word(10)?, word(12)?, word(14)? as u16);
+    if inch == 0 || left == right || top == bottom {
+        return Err(PictureError::InvalidPng);
+    }
+    let side = |from: i16, to: i16| f64::from((i32::from(to) - i32::from(from)).unsigned_abs()) * 96.0 / f64::from(inch);
+    Ok(shrunk(side(left, right), side(top, bottom)))
+}
+
+/// The size at 96 dots an inch of an EMF's frame (0.01 mm).
+fn emf_size(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
+    let word = |at: usize| bytes.get(at..at + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or(PictureError::InvalidPng);
+    let (left, top, right, bottom) = (word(24)?, word(28)?, word(32)?, word(36)?);
+    if right <= left || bottom <= top {
+        return Err(PictureError::InvalidPng);
+    }
+    let side = |from: i32, to: i32| (f64::from(to) - f64::from(from)) * 96.0 / 2540.0;
+    Ok(shrunk(side(left, right), side(top, bottom)))
 }
 
 /// NR-23 4차: the PNG the native preview layer paints for an embedded JPEG, BMP or TIFF.
@@ -88,6 +186,11 @@ pub(in crate::rhwp) fn preview_png(extension: &str, bytes: &[u8]) -> Option<Vec<
         PictureImageFormat::Jpeg => cmyk_jpeg_bytes_to_png_bytes(bytes)?,
         PictureImageFormat::Bmp => bmp_bytes_to_png_bytes(bytes)?,
         PictureImageFormat::Tiff => tiff_bytes_to_png_bytes(bytes)?,
+        PictureImageFormat::Gif => return super::super::svg_raster::picture_png("image/gif", bytes, size),
+        PictureImageFormat::WebP => return super::super::svg_raster::picture_png("image/webp", bytes, size),
+        PictureImageFormat::Svg => return super::super::svg_raster::picture_png("image/svg+xml", bytes, size),
+        // Windows draws a metafile better than any conversion: the app gets its bytes as they are.
+        PictureImageFormat::Wmf | PictureImageFormat::Emf => return Some(bytes.to_vec()),
     };
     let header = png.strip_prefix(b"\x89PNG\r\n\x1a\n")?.get(..16)?;
     let width = u32::from_be_bytes(header[8..12].try_into().ok()?);
@@ -428,7 +531,7 @@ mod tests {
         assert_eq!(tiff_size(&big_endian[..20]), Err(PictureError::InvalidPng));
         assert_eq!(PictureImageFormat::of_extension("TIFF"), Some(PictureImageFormat::Tiff));
 
-        assert_eq!(PictureImageFormat::of_bytes(b"GIF89a\x02\0\x01\0"), None);
+        assert_eq!(PictureImageFormat::of_bytes(b"GIF89a\x02\0\x01\0"), Some(PictureImageFormat::Gif));
         assert_eq!(PictureImageFormat::of_extension("JPEG"), Some(PictureImageFormat::Jpeg));
     }
 

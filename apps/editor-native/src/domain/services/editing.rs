@@ -1083,6 +1083,28 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn edit_pictures(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: &crate::picture_edits::PictureEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.edit_pictures(document, edit)).map(|(version, ())| version)
+    }
+
+    pub(crate) fn document_pictures(&self, document: &EngineDocument<E>) -> Vec<crate::picture_edits::DocumentPicture> {
+        self.engine.document_pictures(&document.document)
+    }
+
+    pub(crate) fn picture_query(&self, document: &EngineDocument<E>, query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        self.engine.picture_query(&document.document, query)
+    }
+
+    /// Not an edit: the version and history stay as they are.
+    pub(crate) fn refresh_linked_pictures(&self, document: &mut EngineDocument<E>, folder: Option<&std::path::Path>, again: bool) -> (usize, Vec<String>) {
+        self.engine.refresh_linked_pictures(&mut document.document, folder, again)
+    }
+
     pub(crate) fn body_ole_objects(&self, document: &EngineDocument<E>) -> Vec<crate::model::BodyOleObject> {
         self.engine.body_ole_objects(&document.document)
     }

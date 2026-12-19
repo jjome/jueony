@@ -37,6 +37,8 @@ mod character_style_calls;
 pub(crate) mod form_projection;
 #[path = "recipe_engine_calls.rs"]
 mod recipe_engine_calls;
+#[path = "picture_edits.rs"]
+mod picture_edits;
 #[path = "engine_queries.rs"]
 mod engine_queries;
 
@@ -3259,6 +3261,22 @@ impl DocumentEngine for RhwpWrap {
             .map(app_position).map_err(edit_error)
     }
 
+    fn edit_pictures(&self, document: &mut Document, edit: &crate::picture_edits::PictureEdit) -> Result<(), DocumentError> {
+        picture_edits::edit(document, edit)
+    }
+
+    fn document_pictures(&self, document: &Document) -> Vec<crate::picture_edits::DocumentPicture> {
+        picture_edits::pictures(document)
+    }
+
+    fn picture_query(&self, document: &Document, query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        picture_edits::query(document, query)
+    }
+
+    fn refresh_linked_pictures(&self, document: &mut Document, folder: Option<&std::path::Path>, again: bool) -> (usize, Vec<String>) {
+        document.refresh_linked_pictures(folder, again)
+    }
+
     fn body_ole_objects(&self, document: &Document) -> Vec<crate::model::BodyOleObject> {
         document.body_ole_objects().into_iter().map(|object| crate::model::BodyOleObject {
             owner: BodyObjectAddress { anchor: app_paragraph(object.paragraph), control: object.control },
@@ -5358,7 +5376,9 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     anchor: Paragraph { section: picture.address.anchor.section, index: picture.address.anchor.paragraph },
                     control: picture.address.control,
                 }),
-                bounds: page_rect(picture.bounds), png: picture.png,
+                bounds: page_rect(picture.bounds),
+                // A WMF or EMF picture comes as it is stored; Windows draws it.
+                png: crate::metafile_png::page_picture_png(picture.png, picture.bounds.width, picture.bounds.height),
             }).chain(page.bullet_pictures.into_iter().map(|picture| {
                 // A 그림 글머리표 is a paragraph head, not an object: painted, never selected.
                 PagePicture { owner: None, inline: true, bounds: page_rect(picture.bounds), png: picture.png }

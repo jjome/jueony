@@ -222,7 +222,7 @@ diff --git a/src/renderer/height_measurer.rs b/src/renderer/height_measurer.rs
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -4216,6 +4216,10 @@ pub struct LayoutEngine {
+@@ -4309,6 +4309,10 @@ pub struct LayoutEngine {
      /// [#6175] 현재 구역의 용지/쪽 기준 어울림 개체 흐름 증거 — 본문 저장 행 admission의
      /// 외부 증거. 조판(TypesetEngine)과 같은 값을 써야 측정·페인트가 갈리지 않는다.
      body_float_carve_evidence: std::cell::RefCell<Vec<super::float_placement::FloatCarveEvidence>>,
@@ -233,7 +233,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
      /// 총 쪽수 (머리말/꼬리말 필드 치환용)
      total_pages: std::cell::Cell<u32>,
      /// 현재 페이지 번호 (바탕쪽 글상자 쪽번호 치환용)
-@@ -4492,6 +4496,7 @@ impl LayoutEngine {
+@@ -4585,6 +4589,7 @@ impl LayoutEngine {
              hidden_header_footer: std::cell::RefCell::new(std::collections::HashSet::new()),
              cell_has_square_float: std::cell::Cell::new(false),
              body_float_carve_evidence: std::cell::RefCell::new(Vec::new()),
@@ -241,7 +241,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
              total_pages: std::cell::Cell::new(0),
              current_page_number: std::cell::Cell::new(0),
              current_page_is_section_first: std::cell::Cell::new(true),
-@@ -5347,6 +5352,10 @@ impl LayoutEngine {
+@@ -5440,6 +5445,10 @@ impl LayoutEngine {
          // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
          *self.body_float_carve_evidence.borrow_mut() =
              super::float_placement::paper_or_page_float_carve_evidence(paragraphs);
@@ -255,7 +255,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -6137,9 +6137,19 @@ impl LayoutEngine {
+@@ -6149,9 +6149,19 @@ impl LayoutEngine {
                          })
                  })
                  .unwrap_or(false);
@@ -276,7 +276,7 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
                          || (line_has_inline_tac_table && !inline_tac_segment_is_paragraph_width)
                          || precomputed_body_wrap_line
                          || empty_stored_wrap_line
-@@ -6371,7 +6381,10 @@ impl LayoutEngine {
+@@ -6383,7 +6393,10 @@ impl LayoutEngine {
                          }
                      }
                  };
@@ -288,7 +288,7 @@ diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/parag
                  let cs_px = crate::renderer::hwpunit_to_px(cs + mr, self.dpi);
                  if synthetic_zone {
                      // 합성 배제 존: 한글의 문단 왼 여백은 **열 기준** 들여쓰기라,
-@@ -7500,7 +7513,9 @@ impl LayoutEngine {
+@@ -7512,7 +7525,9 @@ impl LayoutEngine {
              // TAC 수식/개체가 있으면 실제 콘텐츠 줄이므로 높이를 보존한다.
              // The preceding visible fragment deferred its advance to this row's
              // last fragment. An empty right-hand fragment must still pay it.

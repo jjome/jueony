@@ -157,6 +157,9 @@ const READ_ONLY_ITEMS: &[QuickItem] = &[
 ];
 
 const OBJECT_ITEMS: &[QuickItem] = &[
+    Some((MenuCommand::ObjectProperties, w!("개체 속성…\tP"))),
+    Some((MenuCommand::ShapeAddText, w!("도형 안에 글자 넣기"))),
+    None,
     Some((MenuCommand::GroupObjects, w!("개체 묶기\tG"))),
     Some((MenuCommand::UngroupObjects, w!("개체 풀기\tU"))),
     None,
@@ -166,6 +169,21 @@ const OBJECT_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::ConnectorToStraight, w!("직선 연결선으로 바꾸기"))),
     Some((MenuCommand::ConnectorToBent, w!("꺾인 연결선으로 바꾸기"))),
     Some((MenuCommand::ConnectorToCurved, w!("구부러진 연결선으로 바꾸기"))),
+    None,
+    Some((MenuCommand::ObjectTreatAsChar, w!("글자처럼 취급"))),
+    Some((MenuCommand::ObjectWrapSquare, w!("어울림"))),
+    Some((MenuCommand::ObjectWrapTopBottom, w!("자리 차지"))),
+    Some((MenuCommand::ObjectWrapFront, w!("글 앞으로"))),
+    Some((MenuCommand::ObjectWrapBehind, w!("글 뒤로"))),
+    None,
+    Some((MenuCommand::ObjectForward, w!("앞으로"))),
+    Some((MenuCommand::ObjectToFront, w!("맨 앞으로"))),
+    Some((MenuCommand::ObjectBackward, w!("뒤로"))),
+    Some((MenuCommand::ObjectToBack, w!("맨 뒤로"))),
+    None,
+    Some((MenuCommand::CopyObjectLook, w!("개체 모양 복사…"))),
+    Some((MenuCommand::PasteObjectLook, w!("개체 모양 붙이기"))),
+    Some((MenuCommand::SetNewObjectLook, w!("새 그리기 속성으로"))),
 ];
 
 pub(super) const fn quick_items(context: QuickContext) -> &'static [QuickItem] {

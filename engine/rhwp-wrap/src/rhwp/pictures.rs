@@ -710,7 +710,7 @@ pub(super) fn preview_picture(
     };
     if *budget == 0 || !full_image || image.fill_mode.is_some() || image.transform.has_transform()
         || !matches!(image.effect, ImageEffect::RealPic) || image.opacity != 1.0
-        || image.brightness != 0 || image.contrast != 0 || image.header_footer_ref.is_some()
+        || image.brightness != 0 || image.contrast != 0 || image.effects.is_some() || image.header_footer_ref.is_some()
         || image.cell_context.is_some() || image.cell_index.is_some() || image.external_path.is_some()
     {
         return None;

@@ -329,6 +329,8 @@ impl WindowState {
             MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
             MenuCommand::GroupObjects => preview.boxed_object_count() >= 2,
+            MenuCommand::ResetNewObjectLook => true,
+            command if crate::object_commands::is_object_command(command) => preview.has_chosen_object(),
             MenuCommand::UngroupObjects => preview.boxed_group().is_some(),
             MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
                 .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
@@ -1174,6 +1176,10 @@ impl WindowState {
             List("한 수준 증가(&A)\tCtrl+Num -", LIST_OUTLINE_SHALLOWER), List("한 수준 감소(&C)\tCtrl+Num +", LIST_OUTLINE_DEEPER), Separator,
             Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::StyleMadang), Separator,
             List("개체 속성(&P)...", LIST_OBJECT_PROPERTIES),
+            Sub("개체 모양(&Q)", crate::object_commands::SHAPE), Sub("개체 그림자(&J)", crate::object_commands::SHADOW),
+            Sub("개체 배치(&I)", crate::object_commands::PLACE), Sub("개체 맞춤(&K)", crate::object_commands::ALIGN),
+            Sub("회전/대칭(&W)", crate::object_commands::TURN), Sub("글상자(&X)", crate::object_commands::TEXT_BOX),
+            Sub("그림(&G)", crate::object_commands::PICTURE),
         ];
         const PAGE: &[FileEntry] = &[
             Item("편집 용지(&J)...", M::PageSetup), Sub("용지 방향(&V)", &[M::PagePortrait, M::PageLandscape]),

@@ -1157,6 +1157,25 @@ impl Host {
         self.editing.set_ole_object_frame(document, version, owner, frame)
     }
 
+    pub(crate) fn object_look(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Result<crate::ObjectLook, DocumentError> {
+        self.editing.object_look(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn object_fill_picture(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Option<Vec<u8>> {
+        self.editing.object_fill_picture(self.current_document(version).ok()?, owner)
+    }
+
+    pub(crate) fn linked_text_boxes(
+        &self, version: DocumentVersion, owner: crate::BodyObjectAddress,
+    ) -> Result<(Option<crate::BodyObjectAddress>, Option<crate::BodyObjectAddress>), DocumentError> {
+        Ok(self.editing.linked_text_boxes(self.current_document(version)?, owner))
+    }
+
+    pub(crate) fn change_objects(&mut self, version: DocumentVersion, change: &crate::ObjectChange) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.change_objects(document, version, change)
+    }
+
     pub(crate) fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_mail_merge_field(document, version, at, name)

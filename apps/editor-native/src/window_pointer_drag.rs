@@ -356,6 +356,9 @@ impl WindowState {
         if self.double_click_object(hwnd) {
             return;
         }
+        if self.double_click_object(hwnd) {
+            return;
+        }
         // 두 번 누르기 on a 덧말 opens 덧말 고치기, as in Hangul.
         if self.double_click_ruby(hwnd, lparam) {
             return;

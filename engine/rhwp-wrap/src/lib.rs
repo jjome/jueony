@@ -28,10 +28,14 @@ pub use annotation_types::*;
 mod rhwp;
 mod story_screens;
 pub use story_screens::{EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen};
-pub use rhwp::object_geometry::{ConnectorEnd, DrawnKind, DrawnShape, ObjectEdit, ObjectGeometry, ObjectKind};
+pub use rhwp::object_geometry::{ConnectorEnd, DrawnKind, DrawnShape, ObjectEdit, ObjectGeometry, ObjectKind as GeometryKind};
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{CaptionEdit, CaptionPlace, CellDiagonal, CellFill, CellLook, CellSettings, CellsAt, CellsEdit, CellsState, GalleryPart, TableGallery, TableMargins};
+pub use rhwp::{
+    ObjectAlignment, ObjectEquation, ObjectFill, ObjectGradient, ObjectKind, ObjectLine, ObjectLook, ObjectPicture, ObjectShadow,
+    ObjectTextBox, PictureGlowLook, PictureReflectionLook, PictureShadowLook,
+};
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, CellStart, TableGrid, TableGridCell, TableOp, TableOpOutcome, TableResize, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::{DocumentInsertOptions, PageNumberText};
@@ -5510,6 +5514,61 @@ impl Document {
     /// Sets the 개체 속성 of the body OLE object at `object`; false when nothing changed.
     pub fn set_ole_object_frame(&mut self, object: BodyObjectAddress, frame: &OleFrame) -> Result<bool, EditDocumentError> {
         self.inner.set_ole_object_frame(object, frame)
+    }
+
+    /// 개체 속성 of any body drawing object, text box, picture, group, equation or OLE object.
+    pub fn object_look(&self, object: BodyObjectAddress) -> Option<ObjectLook> {
+        self.inner.object_look(object)
+    }
+
+    /// The picture a shape is filled with.
+    pub fn object_fill_picture(&self, object: BodyObjectAddress) -> Option<Vec<u8>> {
+        self.inner.object_fill_picture(object)
+    }
+
+    /// The object in front of all others in a section: the one just inserted.
+    pub fn front_object(&self, section: usize) -> Option<BodyObjectAddress> {
+        self.inner.front_object(section)
+    }
+
+    /// Gives body objects their looks as one edit; not changed when all had them already.
+    pub fn set_object_looks(&mut self, looks: &[(BodyObjectAddress, ObjectLook)]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_object_looks(looks)
+    }
+
+    /// 앞으로, 뒤로, 맨 앞으로, 맨 뒤로 for body objects of one section together.
+    pub fn reorder_objects(&mut self, objects: &[BodyObjectAddress], order: ObjectOrder) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.reorder_objects(objects, order)
+    }
+
+    /// 맞춤 and 간격 동일 for body objects laid out on `page`.
+    pub fn align_objects(&mut self, page: u32, objects: &[BodyObjectAddress], how: ObjectAlignment) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.align_objects(page, objects, how)
+    }
+
+    /// 도형에 글자 넣기: an empty text box in a shape.
+    pub fn add_shape_text_box(&mut self, object: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.add_shape_text_box(object)
+    }
+
+    /// 글상자 속성 없애기: the shape without its text box.
+    pub fn remove_shape_text_box(&mut self, object: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.remove_shape_text_box(object)
+    }
+
+    /// 글상자 연결: the text of `from` goes on in the empty box `to`.
+    pub fn link_text_boxes(&mut self, from: BodyObjectAddress, to: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.link_text_boxes(from, to)
+    }
+
+    /// 글상자 연결 끊기 after `object`.
+    pub fn unlink_text_box(&mut self, object: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.unlink_text_box(object)
+    }
+
+    /// 이전 글상자 and 다음 글상자 of a linked text box.
+    pub fn linked_text_boxes(&self, object: BodyObjectAddress) -> (Option<BodyObjectAddress>, Option<BodyObjectAddress>) {
+        self.inner.linked_text_boxes(object)
     }
 
     /// 아이콘으로 표시 (or the content again) for the body OLE object at `object`.

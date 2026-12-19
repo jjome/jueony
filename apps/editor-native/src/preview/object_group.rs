@@ -64,7 +64,7 @@ impl Preview {
     }
 
     /// The object a click at the point lands on: the smallest one that holds it.
-    fn object_at(&self, x: f64, y: f64) -> Option<BodyObjectAddress> {
+    pub(super) fn object_at(&self, x: f64, y: f64) -> Option<BodyObjectAddress> {
         self.box_page_objects().into_iter().rev().filter(|(_, bounds)| contains(*bounds, x, y))
             .min_by(|a, b| (a.1.width * a.1.height).total_cmp(&(b.1.width * b.1.height)))
             .map(|(owner, _)| owner)

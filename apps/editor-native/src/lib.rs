@@ -7,6 +7,13 @@ pub use model::{ParagraphStyleBasics, ParagraphStyleDetails, ParagraphStyleOwner
 pub use model::{BodyRuby, CellFormula, FieldInputSpec, ModifyData, ModifyKind, ModifyTarget, NoteShape, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, PageNumberLocation, PageNumberPlacement};
 pub use model::{CrossReferenceTarget, ReferencePlace};
 pub use model::{BodyOleObject, OleFrame, PageOleObject};
+#[path = "domain/object_change.rs"]
+mod object_change;
+pub use object_change::{NewObjectLook, ObjectChange, ObjectOrder, apply_new_object_look, has_new_object_look, set_new_object_look};
+pub use adapters::{
+    ObjectAlignment, ObjectEquation, ObjectFill, ObjectGradient, ObjectKind, ObjectLine, ObjectLook, ObjectPicture, ObjectShadow,
+    ObjectTextBox, PictureGlowLook, PictureReflectionLook, PictureShadowLook,
+};
 pub use model::{DeepGroupTextHit, DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit, NestedGroupTextHit};
 pub use model::{DirectCellEndnoteAddress, DirectCellEndnoteText};
 pub use model::{

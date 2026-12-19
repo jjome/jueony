@@ -419,6 +419,27 @@ impl WindowState {
                     });
                 }
             }
+            MenuCommand::ObjectProperties | MenuCommand::ObjectLineProperties | MenuCommand::ObjectFillProperties | MenuCommand::ObjectShadowProperties
+            | MenuCommand::ObjectTextBoxProperties | MenuCommand::PictureEffectProperties | MenuCommand::ObjectLineColour | MenuCommand::ObjectLineWidth
+            | MenuCommand::ObjectLineKind | MenuCommand::ObjectArrowKind | MenuCommand::ObjectFillColour | MenuCommand::ObjectNoFill
+            | MenuCommand::ObjectShadeLighter | MenuCommand::ObjectShadeDarker | MenuCommand::ObjectPattern | MenuCommand::ObjectGradation
+            | MenuCommand::ObjectShadowKind | MenuCommand::ObjectShadowLeft | MenuCommand::ObjectShadowRight | MenuCommand::ObjectShadowUp
+            | MenuCommand::ObjectShadowDown | MenuCommand::ObjectShadowColour | MenuCommand::TextBoxMargins | MenuCommand::TextBoxAlignTop
+            | MenuCommand::TextBoxAlignMiddle | MenuCommand::TextBoxAlignBottom | MenuCommand::ObjectSizeProtect | MenuCommand::ObjectDescription
+            | MenuCommand::ObjectRotateLeft | MenuCommand::ObjectRotateRight | MenuCommand::ObjectRotateAngle | MenuCommand::ObjectFlipHorizontal
+            | MenuCommand::ObjectFlipVertical | MenuCommand::ObjectSkewLeft | MenuCommand::ObjectSkewRight | MenuCommand::ObjectSkewUp
+            | MenuCommand::ObjectSkewDown | MenuCommand::ObjectTurnReset | MenuCommand::ObjectTreatAsChar | MenuCommand::ObjectWrapSquare
+            | MenuCommand::ObjectWrapTopBottom | MenuCommand::ObjectWrapFront | MenuCommand::ObjectWrapBehind | MenuCommand::ObjectForward
+            | MenuCommand::ObjectToFront | MenuCommand::ObjectBackward | MenuCommand::ObjectToBack | MenuCommand::ObjectSameWidth
+            | MenuCommand::ObjectSameHeight | MenuCommand::ObjectSameSize | MenuCommand::ObjectAlignTop | MenuCommand::ObjectAlignMiddle
+            | MenuCommand::ObjectAlignBottom | MenuCommand::ObjectAlignLeft | MenuCommand::ObjectAlignCenter | MenuCommand::ObjectAlignRight
+            | MenuCommand::ObjectSpreadAcross | MenuCommand::ObjectSpreadDown | MenuCommand::CopyObjectLook | MenuCommand::PasteObjectLook
+            | MenuCommand::SetNewObjectLook | MenuCommand::ResetNewObjectLook | MenuCommand::ShapeAddText | MenuCommand::RemoveTextBox
+            | MenuCommand::LinkTextBoxes | MenuCommand::UnlinkTextBoxes | MenuCommand::PreviousTextBox | MenuCommand::NextTextBox
+            | MenuCommand::PictureCrop | MenuCommand::PictureOriginal | MenuCommand::PictureBrightness | MenuCommand::PictureContrast
+            | MenuCommand::PictureGrayscale | MenuCommand::PictureBlackWhite | MenuCommand::PictureWatermark | MenuCommand::PictureTransparency
+            | MenuCommand::PictureShadow | MenuCommand::PictureReflection | MenuCommand::PictureGlow | MenuCommand::PictureSoftEdge
+            | MenuCommand::PictureMargins | MenuCommand::PictureStyle => self.run_object_command(hwnd, command),
             MenuCommand::ProtectObject => self.protect_body_object(hwnd),
             MenuCommand::ReleaseProtectedObjects => self.release_body_objects(hwnd),
             MenuCommand::ConvertHanja => self.convert_body_hanja(hwnd),

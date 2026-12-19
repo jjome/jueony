@@ -905,6 +905,89 @@ pub(crate) enum MenuCommand {
     /// 개체 묶기 (G) and 개체 풀기 (U) on 개체 선택's chosen objects.
     GroupObjects = 2662,
     UngroupObjects = 2663,
+    /// 개체 속성, 선, 채우기, 그림자, 글상자, 회전, 배치, 맞춤 and 그림 commands (`object_commands`).
+    ObjectProperties = 10700,
+    ObjectLineProperties = 10701,
+    ObjectFillProperties = 10702,
+    ObjectShadowProperties = 10703,
+    ObjectTextBoxProperties = 10704,
+    PictureEffectProperties = 10705,
+    ObjectLineColour = 10706,
+    ObjectLineWidth = 10707,
+    ObjectLineKind = 10708,
+    ObjectArrowKind = 10709,
+    ObjectFillColour = 10711,
+    ObjectNoFill = 10712,
+    ObjectShadeLighter = 10713,
+    ObjectShadeDarker = 10714,
+    ObjectPattern = 10715,
+    ObjectGradation = 10716,
+    ObjectShadowKind = 10717,
+    ObjectShadowLeft = 10718,
+    ObjectShadowRight = 10719,
+    ObjectShadowUp = 10720,
+    ObjectShadowDown = 10721,
+    ObjectShadowColour = 10722,
+    TextBoxMargins = 10723,
+    TextBoxAlignTop = 10724,
+    TextBoxAlignMiddle = 10725,
+    TextBoxAlignBottom = 10726,
+    ObjectSizeProtect = 10728,
+    ObjectDescription = 10729,
+    ObjectRotateLeft = 10730,
+    ObjectRotateRight = 10731,
+    ObjectRotateAngle = 10732,
+    ObjectFlipHorizontal = 10733,
+    ObjectFlipVertical = 10734,
+    ObjectSkewLeft = 10735,
+    ObjectSkewRight = 10736,
+    ObjectSkewUp = 10737,
+    ObjectSkewDown = 10738,
+    ObjectTurnReset = 10739,
+    ObjectTreatAsChar = 10740,
+    ObjectWrapSquare = 10741,
+    ObjectWrapTopBottom = 10742,
+    ObjectWrapFront = 10743,
+    ObjectWrapBehind = 10744,
+    ObjectForward = 10745,
+    ObjectToFront = 10746,
+    ObjectBackward = 10747,
+    ObjectToBack = 10748,
+    ObjectSameWidth = 10750,
+    ObjectSameHeight = 10751,
+    ObjectSameSize = 10752,
+    ObjectAlignTop = 10753,
+    ObjectAlignMiddle = 10754,
+    ObjectAlignBottom = 10755,
+    ObjectAlignLeft = 10756,
+    ObjectAlignCenter = 10757,
+    ObjectAlignRight = 10758,
+    ObjectSpreadAcross = 10759,
+    ObjectSpreadDown = 10760,
+    CopyObjectLook = 10761,
+    PasteObjectLook = 10762,
+    SetNewObjectLook = 10763,
+    ResetNewObjectLook = 10764,
+    ShapeAddText = 10765,
+    RemoveTextBox = 10766,
+    LinkTextBoxes = 10767,
+    UnlinkTextBoxes = 10768,
+    PreviousTextBox = 10769,
+    NextTextBox = 10770,
+    PictureCrop = 10775,
+    PictureOriginal = 10776,
+    PictureBrightness = 10777,
+    PictureContrast = 10778,
+    PictureGrayscale = 10779,
+    PictureBlackWhite = 10780,
+    PictureWatermark = 10781,
+    PictureTransparency = 10782,
+    PictureShadow = 10783,
+    PictureReflection = 10784,
+    PictureGlow = 10785,
+    PictureSoftEdge = 10786,
+    PictureMargins = 10787,
+    PictureStyle = 10788,
     /// 계산식 (표 > 계산식, Ctrl+N,F): Hangul 2024's 계산식 window for the caret cell, which also
     /// opens on 고치기 in a cell holding a 계산식.
     TableFormula = 2820,
@@ -1733,7 +1816,7 @@ impl MenuCommand {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;
         }
-        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items()).find_map(|(command, _)| {
+        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items()).chain(crate::object_commands::ITEMS).find_map(|(command, _)| {
             (*command as usize == wparam.0).then_some(*command)
         })
     }
@@ -1741,7 +1824,7 @@ impl MenuCommand {
 
 /// The command title shown in the classic menu table, with any shortcut after the tab removed.
 pub(crate) fn command_title(command: MenuCommand) -> Option<String> {
-    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items())
+    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items()).chain(crate::object_commands::ITEMS)
         .find(|(candidate, _)| *candidate == command)
         .and_then(|(_, title)| unsafe { title.to_string() }.ok())
         .map(|title| title.split('\t').next().unwrap_or_default().to_owned())
@@ -1749,7 +1832,7 @@ pub(crate) fn command_title(command: MenuCommand) -> Option<String> {
 
 /// The shortcut text after the tab of a classic menu title, if any.
 pub(crate) fn command_shortcut(command: MenuCommand) -> Option<String> {
-    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(crate::cell_menu::items())
+    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(crate::cell_menu::items()).chain(crate::object_commands::ITEMS)
         .find(|(candidate, _)| *candidate == command)
         .and_then(|(_, title)| unsafe { title.to_string() }.ok())
         .and_then(|title| title.split_once('\t').map(|(_, keys)| keys.to_owned()))

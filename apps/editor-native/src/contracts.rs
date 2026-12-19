@@ -1121,6 +1121,26 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 개체 속성 of the drawing object, picture, group, equation or OLE object at `owner`.
+    fn object_look(&self, _document: &Self::Document, _owner: BodyObjectAddress) -> Result<crate::ObjectLook, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The picture the shape at `owner` is filled with.
+    fn object_fill_picture(&self, _document: &Self::Document, _owner: BodyObjectAddress) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// 이전 글상자 and 다음 글상자 the text box at `owner` is linked to.
+    fn linked_text_boxes(&self, _document: &Self::Document, _owner: BodyObjectAddress) -> (Option<BodyObjectAddress>, Option<BodyObjectAddress>) {
+        (None, None)
+    }
+
+    /// Applies one change to body objects; false when nothing changed.
+    fn change_objects(&self, _document: &mut Self::Document, _change: &crate::ObjectChange) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 아이콘으로 표시 (or the content again) for the OLE object at `owner`.
     fn set_ole_object_icon(&self, _document: &mut Self::Document, _owner: BodyObjectAddress, _icon: bool) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

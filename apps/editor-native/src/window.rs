@@ -395,6 +395,8 @@ enum FileCommand {
     EditEquation,
     DeleteEquation,
     InspectRectangle,
+    /// 개체 속성 of the chosen drawing objects, pictures, groups or equations.
+    ObjectProperties,
     /// 개체 속성 of the chosen OLE object.
     OleObjectProperties,
     CreateStory(HeaderFooterKind),
@@ -847,6 +849,7 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
     configure_dpi()?;
     // 금칙 문자 설정 before the first document is laid out on this thread.
     crate::phrases::apply_line_break_rules();
+    window_object_looks::load_new_object_look();
     let window = Window::start(launch, Window::draw_initial_frame)?;
     unsafe {
         let mut message = MSG::default();
@@ -1547,6 +1550,9 @@ fn file_error_message(error: FileError) -> &'static str {
 
 #[path = "window_object_commands.rs"]
 mod window_object_commands;
+
+#[path = "window_object_looks.rs"]
+mod window_object_looks;
 
 #[path = "window_ole_object.rs"]
 mod window_ole_object;

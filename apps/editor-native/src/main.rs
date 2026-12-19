@@ -80,6 +80,12 @@ mod key_macro_dialog;
 mod document_info;
 mod document_info_dialog;
 mod ole_property_dialog;
+#[cfg(windows)]
+mod object_property_dialog;
+#[cfg(windows)]
+mod object_commands;
+#[cfg(windows)]
+mod object_copy_dialog;
 mod madang_dialog;
 mod romanize;
 mod phrases;

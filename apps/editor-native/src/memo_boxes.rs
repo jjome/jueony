@@ -60,6 +60,35 @@ pub(crate) struct MemoMark {
     pub(crate) paint: MemoPaint,
     /// The memo the caret is in, or whose text is being typed.
     pub(crate) chosen: bool,
+    /// Its text is being typed in its box, which has room for a few lines then.
+    pub(crate) typed: bool,
+}
+
+/// How tall the box of a memo being typed is at least, at 100%.
+pub(crate) const TYPED_HEIGHT: f32 = 72.0;
+
+/// Where the memo boxes and the 변경 안내문 beside a page begin: the memos next to the paper, the
+/// notes after them, neither over the other. `memos` and `notes` are how wide each column is, when
+/// there is one. With no room up to `view_right` both move in over the paper together, never
+/// further left than its own left edge.
+pub(crate) fn columns(paper: (f32, f32), zoom: f32, view_right: f32, memos: Option<f32>, notes: Option<f32>) -> (f32, f32) {
+    let memo_left = paper.1 + 12.0 * zoom;
+    let note_left = memos.map_or(paper.1 + 14.0, |width| memo_left + width + 10.0);
+    let end = match (memos, notes) {
+        (_, Some(width)) => note_left + width,
+        (Some(width), None) => memo_left + width,
+        (None, None) => return (memo_left, note_left),
+    };
+    let first = if memos.is_some() { memo_left } else { note_left };
+    let shift = (end + 4.0 - view_right).max(0.0).min((first - paper.0).max(0.0));
+    (memo_left - shift, note_left - shift)
+}
+
+impl AnnotationMarks {
+    /// The width of the memo boxes beside a page at `zoom`; none without any.
+    pub(crate) fn column_width(&self, zoom: f32) -> Option<f32> {
+        self.memos.iter().filter(|mark| !mark.boxes.is_empty()).map(|mark| mark.paint.width * zoom).reduce(f32::max)
+    }
 }
 
 /// What [`draw`] puts over and beside a page.
@@ -172,11 +201,10 @@ pub(crate) fn shade(target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush
     }
 }
 
-/// The memo boxes and guide lines beside the paper. `view_right` is where the window's document
-/// area ends: with no room right of the paper the boxes move in over its margin. `origin` is how
-/// far the target's drawing is moved right in the window.
+/// The memo boxes and guide lines beside the paper. The boxes begin at `left` ([`columns`]).
+/// `origin` is how far the target's drawing is moved right in the window.
 pub(crate) fn draw(
-    target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush, marks: &AnnotationMarks, paper: &D2D_RECT_F, zoom: f32, view_right: f32,
+    target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush, marks: &AnnotationMarks, paper: &D2D_RECT_F, zoom: f32, left: f32,
     origin: f32,
 ) {
     let mut painted = Painted { memos: Vec::new(), paper: (paper.left + origin, paper.top, zoom) };
@@ -186,12 +214,11 @@ pub(crate) fn draw(
     for mark in order {
         let paint = &mark.paint;
         let width = paint.width * zoom;
-        let left = (paper.right + 12.0 * zoom).min(view_right - width - 4.0).max(paper.left);
         let inset = 5.0 * zoom;
         let Some((text, height)) = layout(&mark.text, 12.0 * zoom, width - inset * 2.0) else { continue };
         let [_, y, _, line] = mark.boxes[0];
         let top = (paper.top + y * zoom).max(next_top);
-        let bounds = D2D_RECT_F { left, top, right: left + width, bottom: top + height.max(16.0 * zoom) + inset * 2.0 };
+        let bounds = D2D_RECT_F { left, top, right: left + width, bottom: top + (height.max(16.0 * zoom) + inset * 2.0).max(if mark.typed { TYPED_HEIGHT * zoom } else { 0.0 }) };
         next_top = bounds.bottom + 6.0 * zoom;
         let weight = paint.weight * zoom.clamp(0.5, 2.0);
         let style = stroke(target, paint.line);

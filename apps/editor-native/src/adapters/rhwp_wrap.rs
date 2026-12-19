@@ -740,6 +740,10 @@ fn engine_comment_paragraph(paragraph: &crate::CommentParagraph) -> rhwp_wrap::C
         crate::CommentParagraph::Story(story) => rhwp_wrap::CommentParagraph::Story(engine_story_paragraph(*story)),
         crate::CommentParagraph::NestedCell(address) => rhwp_wrap::CommentParagraph::NestedCell(engine_nested_cell(address)),
         crate::CommentParagraph::Whole(story) => rhwp_wrap::CommentParagraph::Whole(story_screen_calls::engine_story(*story)),
+        crate::CommentParagraph::InnerBox { holder, control, paragraph } => rhwp_wrap::CommentParagraph::InnerBox {
+            holder: Box::new(engine_comment_paragraph(holder)), control: *control, paragraph: *paragraph,
+        },
+        crate::CommentParagraph::Note(holder) => rhwp_wrap::CommentParagraph::Note(Box::new(engine_comment_paragraph(holder))),
     }
 }
 
@@ -3412,13 +3416,13 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn insert_document_with(
-        &self, document: &mut Document, at: TextPosition, bytes: &[u8], options: &crate::DocumentInsertOptions,
+        &self, document: &mut Document, at: TextPosition, documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<TextPosition, DocumentError> {
-        let options = rhwp_wrap::DocumentInsertOptions {
+        let documents: Vec<_> = documents.iter().map(|(bytes, options)| (bytes.clone(), rhwp_wrap::DocumentInsertOptions {
             keep_characters: options.keep_characters, keep_paragraphs: options.keep_paragraphs, keep_styles: options.keep_styles,
             keep_pages: options.keep_pages, bookmark: options.bookmark.clone(),
-        };
-        document.insert_document_with(engine_position(at), bytes, &options).map(app_position).map_err(edit_error)
+        })).collect();
+        document.insert_documents(engine_position(at), &documents).map(app_position).map_err(edit_error)
     }
 
     fn insert_page_number_text(
@@ -4090,6 +4094,16 @@ impl DocumentEngine for RhwpWrap {
         story_screen_calls::text_box_of(document, path)
     }
 
+    fn note_screen(
+        &self, document: &Document, place: &crate::annotations::ControlPlace, page: u32, typed: Option<&[u8]>,
+    ) -> Result<crate::StoryScreen, DocumentError> {
+        annotation_calls::note_screen(document, place, page, typed)
+    }
+
+    fn set_story_area(&self, document: &mut Document, area: [u32; 4]) -> Result<(), DocumentError> {
+        document.set_story_area(area).map_err(edit_error)
+    }
+
     fn change_master_pages(&self, document: &mut Document, change: crate::MasterPageChange) -> Result<Option<crate::EditedStory>, DocumentError> {
         story_screen_calls::change_master_pages(document, change)
     }
@@ -4328,6 +4342,7 @@ impl DocumentEngine for RhwpWrap {
         use crate::CopyPart;
         let part = match part.clone() {
             CopyPart::Whole => rhwp_wrap::CopyPart::Whole,
+            CopyPart::Piece => rhwp_wrap::CopyPart::Piece,
             CopyPart::Text { from, to } => rhwp_wrap::CopyPart::Text { from: engine_position(from), to: engine_position(to) },
             CopyPart::CellText { paragraph, bytes } => rhwp_wrap::CopyPart::CellText { paragraph: engine_cell(paragraph), bytes },
             CopyPart::Cells { table, rows, columns } => rhwp_wrap::CopyPart::Cells { table: engine_table(table), rows, columns },
@@ -5487,6 +5502,23 @@ impl DocumentEngine for RhwpWrap {
 
     fn preview_pdf_pages(&self, document: &Document, pages: &[u32]) -> Result<Vec<u8>, DocumentError> {
         document.preview_pdf_pages(pages).map_err(pdf_export_error)
+    }
+
+    fn pdf_pages_job(&self, document: &Document, pages: Vec<u32>) -> Result<crate::PagesJob, DocumentError> {
+        let job = document.pdf_pages_job(pages);
+        Ok(Box::new(move || job().map_err(pdf_export_error)))
+    }
+
+    fn encode_job(&self, document: &Document, format: DocumentFormat) -> Option<crate::PagesJob> {
+        let job = document.encode_job(match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        })?;
+        Some(Box::new(move || job().map_err(encode_error)))
+    }
+
+    fn conversion_job(&self, document: &Document) -> Option<crate::ConversionJob> {
+        Some(Box::new(document.conversion_job()))
     }
 
     fn caret_rect(&self, document: &Document, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {

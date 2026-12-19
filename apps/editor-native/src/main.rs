@@ -56,6 +56,8 @@ mod control_codes_dialog;
 mod quick_dialog;
 mod contents_field;
 mod loanword;
+#[cfg(windows)]
+mod long_work;
 mod roman_dialog;
 mod find_formats;
 mod find_format_dialog;

@@ -91,7 +91,7 @@ impl Drop for DialogStorage {
     }
 }
 
-use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field, off};
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field};
 use windows::Win32::UI::Controls::{chx2, psh1, psh2, rad1, rad2};
 
 const OK: u16 = 1;
@@ -106,6 +106,7 @@ const OPTION_WHOLE_WORD: u16 = 1914;
 const OPTION_SPACES: u16 = 1915;
 const OPTION_HANJA: u16 = 1916;
 const OPTION_PARTICLES: u16 = 1917;
+const OPTION_EXPRESSION: u16 = 1918;
 const WHOLE_DOCUMENT: u16 = 1918;
 const FIND_ALL: u16 = 1919;
 /// 찾기's 바꾸기 button: goes on to 찾아 바꾸기.
@@ -154,7 +155,7 @@ thread_local! {
     /// The last 선택 사항, kept between openings as Hangul does. 조사 자동 교정 starts on.
     static LAST_OPTIONS: Cell<SearchOptions> = const { Cell::new(SearchOptions {
         match_case: false, whole_word: false, multiple_words: false, wildcards: false, ignore_spaces: false,
-        hanja_by_reading: false, by_jamo: false, correct_particles: true,
+        hanja_by_reading: false, by_jamo: false, correct_particles: true, expression: false,
     }) };
 }
 
@@ -163,7 +164,7 @@ pub(crate) fn last_options() -> SearchOptions {
     LAST_OPTIONS.with(Cell::get)
 }
 
-fn option_boxes(options: &mut SearchOptions) -> [(u16, &mut bool); 8] {
+fn option_boxes(options: &mut SearchOptions) -> [(u16, &mut bool); 9] {
     [
         (OPTION_CASE, &mut options.match_case),
         (OPTION_WORDS, &mut options.multiple_words),
@@ -173,6 +174,7 @@ fn option_boxes(options: &mut SearchOptions) -> [(u16, &mut bool); 8] {
         (OPTION_HANJA, &mut options.hanja_by_reading),
         (OPTION_JAMO, &mut options.by_jamo),
         (OPTION_PARTICLES, &mut options.correct_particles),
+        (OPTION_EXPRESSION, &mut options.expression),
     ]
 }
 
@@ -193,7 +195,10 @@ fn show_options(window: HWND) {
 fn read_options(window: HWND) -> SearchOptions {
     let mut options = LAST_OPTIONS.with(Cell::get);
     for (id, on) in option_boxes(&mut options) {
-        *on = is_checked(window, id);
+        // 찾기 has no 조사 자동 교정, which keeps its state; 찾아 바꾸기 takes no expression.
+        if id == OPTION_EXPRESSION || unsafe { GetDlgItem(Some(window), i32::from(id)) }.is_ok() {
+            *on = is_checked(window, id);
+        }
     }
     LAST_OPTIONS.with(|last| last.set(options));
     options
@@ -250,8 +255,7 @@ static FIND_CONTROLS: [Control; 23] = [
     c(OPTION_WHOLE_WORD, Kind::Check, [160, 75, 120, 20], "온전한 낱말"),
     c(OPTION_SPACES, Kind::Check, [160, 99, 120, 20], "띄어쓰기 무시"),
     c(OPTION_HANJA, Kind::Check, [160, 123, 120, 20], "한글로 한자 찾기"),
-    // Hangul's 찾기 has 조건식 사용 here; Jueony has no search expressions yet.
-    off(OPTION_PARTICLES, Kind::Check, [160, 147, 120, 20], "조건식 사용"),
+    c(OPTION_EXPRESSION, Kind::Check, [160, 147, 120, 20], "조건식 사용"),
     c(0, Kind::Section, [32, 177, 384, 16], "찾을 방향"),
     c(rad2 as u16, Kind::Radio, [44, 197, 66, 20], "아래로"),
     c(rad1 as u16, Kind::Radio, [120, 197, 56, 20], "위로"),

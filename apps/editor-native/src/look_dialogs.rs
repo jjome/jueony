@@ -185,14 +185,22 @@ fn show(owner: HWND, title: &str, layout: &'static Layout, which: Which) {
 }
 
 thread_local! {
-    /// The look 메모 모양 opens with, and what 설정 took with whether it is for 현재 구역 only.
+    /// The look 메모 모양 opens with, and what 설정 took with its 적용 범위.
     static MEMO_ASKED: std::cell::Cell<Option<phrases::MemoLook>> = const { std::cell::Cell::new(None) };
-    static MEMO_ANSWER: std::cell::Cell<Option<(phrases::MemoLook, bool)>> = const { std::cell::Cell::new(None) };
+    static MEMO_ANSWER: std::cell::Cell<Option<(phrases::MemoLook, MemoScope)>> = const { std::cell::Cell::new(None) };
 }
 
-/// Shows 메모 모양 with `look`, or the way memos are drawn now; gives the look 설정 took and
-/// whether it is for 현재 구역 only.
-pub(crate) fn show_memo_shape(owner: HWND, look: Option<phrases::MemoLook>) -> Option<(phrases::MemoLook, bool)> {
+/// 메모 모양's 적용 범위, in the order the list shows them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MemoScope {
+    Document,
+    Section,
+    NewSection,
+}
+
+/// Shows 메모 모양 with `look`, or the way memos are drawn now; gives the look 설정 took and its
+/// 적용 범위.
+pub(crate) fn show_memo_shape(owner: HWND, look: Option<phrases::MemoLook>) -> Option<(phrases::MemoLook, MemoScope)> {
     MEMO_ASKED.set(look);
     MEMO_ANSWER.set(None);
     // 단위 표시: 메모 너비 takes the chosen unit.
@@ -324,7 +332,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 hd::fill_combo(window, MEMO_COMBO + 2, &phrases::MEMO_WEIGHTS.map(|(name, _)| name), usize::from(look.weight));
                 hd::fill_combo(window, MEMO_COMBO + 3, &phrases::MEMO_FILLS.map(|(name, _)| name), usize::from(look.fill));
                 hd::fill_combo(window, MEMO_COMBO + 4, &phrases::MEMO_ACTIVES.map(|(name, _)| name), usize::from(look.active));
-                hd::fill_combo(window, MEMO_COMBO + 5, &["문서 전체", "현재 구역"], 0);
+                hd::fill_combo(window, MEMO_COMBO + 5, &["문서 전체", "현재 구역", "새 구역으로"], 0);
             }
             Which::Skin => {
                 let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE + u16::from(phrases::skin_choice()))) };
@@ -395,7 +403,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         if word.0 as u16 == SET && matches!(state, Some((_, Which::Memo))) {
             let look = read_memo_look(window);
             phrases::save_memo_look(look);
-            MEMO_ANSWER.set(Some((look, hd::combo_selection(window, MEMO_COMBO + 5) == Some(1))));
+            MEMO_ANSWER.set(Some((look, match hd::combo_selection(window, MEMO_COMBO + 5) {
+                Some(1) => MemoScope::Section,
+                Some(2) => MemoScope::NewSection,
+                _ => MemoScope::Document,
+            })));
         }
         if word.0 as u16 == SET && matches!(state, Some((_, Which::DropCap))) {
             DROP_SET.set(true);

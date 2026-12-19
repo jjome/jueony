@@ -274,7 +274,9 @@ impl EngineDocument {
     /// measured (Hangul keeps 사용자 정보 in the user's registry). Returns how many fields changed.
     pub(crate) fn refresh_user_info_fields(&mut self, shown: &dyn Fn(&str) -> Option<String>) -> usize {
         let one_line = |command: &str| shown(command).map(|text| text.trim().chars().map(|unit| if unit.is_control() { ' ' } else { unit }).take(1024).collect());
-        self.refresh_fields(FieldType::UserInfo, &one_line, 1024)
+        // The stored items of 문서 속성 삽입 are 문서 요약 fields the six summary strings do not cover.
+        let stored = |command: &str| if STORED_ITEMS.contains(&command) { one_line(command) } else { None };
+        self.refresh_fields(FieldType::UserInfo, &one_line, 1024) + self.refresh_fields(FieldType::Summary, &stored, 1024)
     }
 
     /// Gives every field of `kind` the text `due` has for its command (None leaves it), at most
@@ -334,6 +336,9 @@ impl EngineDocument {
         changed
     }
 }
+
+/// 마지막 저장한 사람, 만든 날짜 and 마지막 저장한 날짜, as fields.
+const STORED_ITEMS: [&str; 3] = ["$lastsaveby", "$createtime", "$modifiedtime"];
 
 /// 문서 요약's commands and the summary string (제목, 주제, 지은이, 키워드, 설명, 날짜) each shows.
 const SUMMARY_VALUES: [(&str, usize); 6] =

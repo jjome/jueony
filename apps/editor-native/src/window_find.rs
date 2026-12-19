@@ -91,6 +91,10 @@ impl WindowState {
 
     pub(super) fn repeat_document_find(&self, hwnd: HWND, reverse: bool) {
         if !self.find_input_ready(hwnd) { return; }
+        // After 찾아가기 the keys go on to the next such place, as Hangul's 다시 찾기 does.
+        if super::window_story_tools::repeats_go_to() {
+            return self.browse_place(hwnd, !reverse);
+        }
         let mut inputs = self.find_inputs.borrow_mut();
         let Some((document, mut direction)) = inputs.last_search else { return; };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return; };
@@ -205,6 +209,9 @@ impl WindowState {
             dialog.notification(message, lparam).map(|event| (event, dialog.scope(), dialog.options()))
         });
         let Some((event, scope, options)) = event else { return false };
+        if !matches!(event, FindDialogEvent::Closed) {
+            super::window_story_tools::let_go_to_go();
+        }
         jueony_editor_native::search::install_hanja_reader(crate::hanja::reading);
         if matches!(event, FindDialogEvent::Closed) {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {

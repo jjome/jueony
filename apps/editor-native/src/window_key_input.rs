@@ -528,7 +528,13 @@ impl WindowState {
         }
         // 다시 실행 is Ctrl+Shift+Z: Hangul's Ctrl+Y is 한 줄 지우기.
         if control && key == VK_Z.0 {
-            if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
+            // On and around the editing screens the steps go through them.
+            if self.file_prompt.get()
+                || (if shift { self.redo_through_hidden_comment(hwnd) } else { self.undo_through_hidden_comment(hwnd) })
+            {
+                return true;
+            }
+            if self.drain_tsf(hwnd, true) {
                 if let Ok(mut preview) = self.preview.try_borrow_mut() {
                     preview.restore_history(shift);
                     self.sync_active_tsf(&mut preview);

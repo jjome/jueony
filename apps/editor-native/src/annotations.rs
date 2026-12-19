@@ -34,6 +34,9 @@ pub struct MemoView {
     pub text: String,
     /// The look the document gives it, if any.
     pub shape: Option<MemoShape>,
+    /// For a memo over several paragraphs, the ones after its first and the byte it ends at in
+    /// each.
+    pub tail: Vec<(CommentParagraph, usize)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,8 +103,11 @@ pub struct FormView {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AnnotationEdit {
-    /// With `word`, a memo at a point goes over the word there.
-    InsertMemo { paragraph: CommentParagraph, bytes: Range<usize>, word: bool, text: String, author: String, created: u64 },
+    /// With `word`, a memo at a point goes over the word there. `last` is where one over several
+    /// paragraphs ends instead: how many paragraphs on in the same list, and the byte there.
+    InsertMemo {
+        paragraph: CommentParagraph, bytes: Range<usize>, last: Option<(usize, usize)>, word: bool, text: String, author: String, created: u64,
+    },
     SetMemo { place: ControlPlace, text: String },
     DeleteMemo(ControlPlace),
     /// 메모 모양 for every memo, or those of `section`.
@@ -127,11 +133,13 @@ pub struct Annotations {
 /// A box on a page: left, top, width and height in page DIPs.
 pub type PageBox = [f32; 4];
 
-/// The memos whose text is on a page, with the boxes of that text, and the form objects there.
+/// The memos whose text is on a page, with the boxes of that text, the form objects there and the
+/// notes with the room each has.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageAnnotations {
     pub memos: Vec<(MemoView, Vec<PageBox>)>,
     pub forms: Vec<(ControlPlace, PageBox)>,
+    pub notes: Vec<(ControlPlace, PageBox)>,
 }
 
 /// The font, size (1/100 pt), 진하게 and 기울임 of a 양식 개체's text.

@@ -34,6 +34,9 @@ pub struct MemoView {
     pub text: String,
     /// The look the document gives it, if any.
     pub shape: Option<MemoShape>,
+    /// For a memo over several paragraphs, the ones after its first and the byte it ends at in
+    /// each.
+    pub tail: Vec<(CommentParagraph, usize)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -78,7 +81,11 @@ pub struct FormView {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AnnotationEdit {
     /// With `word`, a memo at a point goes over the word there.
-    InsertMemo { paragraph: CommentParagraph, bytes: Range<usize>, word: bool, text: String, author: String, created: u64 },
+    /// `last` is where a memo over several paragraphs ends instead: how many paragraphs on in the
+    /// same list, and the byte there.
+    InsertMemo {
+        paragraph: CommentParagraph, bytes: Range<usize>, last: Option<(usize, usize)>, word: bool, text: String, author: String, created: u64,
+    },
     SetMemo { place: ControlPlace, text: String },
     DeleteMemo(ControlPlace),
     /// 메모 모양 for every memo, or those of `section`.

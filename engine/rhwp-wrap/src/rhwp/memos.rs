@@ -60,11 +60,54 @@ pub(super) fn is_memo_control(control: &Control) -> bool {
     matches!(control, Control::Field(field) if field.field_type == FieldType::Memo)
 }
 
-/// Every field of the paragraph is a memo, each with its place in the text.
+/// Every field of the paragraph is a memo, each with its place in the text; one that goes on into
+/// the next paragraphs has no range of its own.
 pub(super) fn only_memo_ranges(paragraph: &Paragraph) -> bool {
     paragraph.field_ranges.iter().all(|range| paragraph.controls.get(range.control_idx).is_some_and(is_memo_control))
         && paragraph.controls.iter().enumerate().filter(|(_, control)| is_memo_control(control))
-            .all(|(index, _)| paragraph.field_ranges.iter().filter(|range| range.control_idx == index).count() == 1)
+            .all(|(index, _)| paragraph.field_ranges.iter().filter(|range| range.control_idx == index).count() <= 1)
+}
+
+/// Whether the paragraph holds an end of a memo (or other field) over several paragraphs.
+pub(super) fn holds_span_mark(paragraph: &Paragraph) -> bool {
+    !paragraph.orphan_field_ends.is_empty() || paragraph.controls.iter().enumerate().any(|(index, control)| {
+        is_memo_control(control) && !paragraph.field_ranges.iter().any(|range| range.control_idx == index)
+    })
+}
+
+impl EngineDocument {
+    /// Enter and joining in a body paragraph holding an end of a memo over several paragraphs:
+    /// the ends stay with their text. None for every other edit.
+    pub(super) fn apply_beside_spans(&mut self, edit: &crate::DocumentEdit<'_>) -> Option<Result<crate::AppliedEdit, EditDocumentError>> {
+        use crate::{AppliedEdit, BodyParagraph, DocumentEdit};
+        let core = &self.core;
+        let failed = |_| EditDocumentError::EditFailed;
+        let (target, end, at) = match edit {
+            DocumentEdit::SplitParagraph { at } => {
+                let paragraph = super::body_paragraph(core, at.paragraph).filter(|paragraph| holds_span_mark(paragraph))?;
+                let Some(before) = paragraph.text.get(..at.byte) else { return Some(Err(EditDocumentError::InvalidRange)) };
+                let next = BodyParagraph { paragraph: at.paragraph.paragraph + 1, ..at.paragraph };
+                (at.paragraph, TextPosition { paragraph: next, byte: 0 }, Some(before.chars().count()))
+            }
+            DocumentEdit::JoinParagraphs { first } => {
+                let paragraph = super::body_paragraph(core, *first)?;
+                let next = super::body_paragraph(core, BodyParagraph { paragraph: first.paragraph + 1, ..*first })?;
+                if !holds_span_mark(paragraph) && !holds_span_mark(next) {
+                    return None;
+                }
+                if next.controls.iter().any(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Table(_))) {
+                    return Some(Err(EditDocumentError::UnsupportedContent));
+                }
+                (*first, TextPosition { paragraph: *first, byte: paragraph.text.len() }, None)
+            }
+            _ => return None,
+        };
+        let done = self.atomic_edit(|core| match at {
+            Some(at) => core.split_body_at_gap_native(target.section, target.paragraph, at).map_err(failed),
+            None => core.join_body_at_gap_native(target.section, target.paragraph).map_err(failed),
+        });
+        Some(done.map(|()| AppliedEdit { changed: true, affected_from: target, insertion_end: Some(end) }))
+    }
 }
 
 #[cfg(test)]

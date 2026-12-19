@@ -11,10 +11,12 @@ pub struct DistributionLimits {
 }
 
 /// Where a protected detail is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrivatePlace {
     Body(Paragraph),
     Cell(CellParagraph),
+    /// 머리말/꼬리말, 각주/미주, 글상자, captions, 바탕쪽 and tables inside tables.
+    Story(crate::story_edits::StoryAddress),
 }
 
 /// A detail to protect: its place, the encrypted original and the mask it shows.

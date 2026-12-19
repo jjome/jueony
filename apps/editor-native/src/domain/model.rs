@@ -704,6 +704,11 @@ pub enum CommentParagraph {
     NestedCell(crate::NestedCellAddress),
     /// No paragraph but a whole 바탕쪽 or 머리말/꼬리말, edited on a screen as a 숨은 설명 is.
     Whole(crate::EditedStory),
+    /// A paragraph of a text box inside a cell paragraph (or inside another text box).
+    InnerBox { holder: Box<CommentParagraph>, control: usize, paragraph: usize },
+    /// No paragraph but the 각주 or 미주 that is the control named beside it, of the paragraph
+    /// inside: edited on a screen as a 숨은 설명 is.
+    Note(Box<CommentParagraph>),
 }
 
 /// A 숨은 설명: the paragraph holding it, its control index there and the byte the caret stands
@@ -719,6 +724,19 @@ impl HiddenCommentAddress {
     /// A whole 바탕쪽 or 머리말/꼬리말, edited on a screen of its own as a 숨은 설명 is.
     pub fn of_story(story: crate::EditedStory) -> Self {
         Self { paragraph: CommentParagraph::Whole(story), control: 0, byte: 0 }
+    }
+
+    /// The 각주 or 미주 at `place`, whose mark stands at `byte`, edited on a screen of its own.
+    pub fn of_note(place: &crate::annotations::ControlPlace, byte: usize) -> Self {
+        Self { paragraph: CommentParagraph::Note(Box::new(place.paragraph.clone())), control: place.control, byte }
+    }
+
+    /// The note this names, when it is one.
+    pub fn note(&self) -> Option<crate::annotations::ControlPlace> {
+        match &self.paragraph {
+            CommentParagraph::Note(holder) => Some(crate::annotations::ControlPlace { paragraph: (**holder).clone(), control: self.control }),
+            _ => None,
+        }
     }
 
     /// The 숨은 설명 a body 고치기 target names.

@@ -304,30 +304,42 @@ impl WindowState {
         }
         let document = self.active_document_tab();
         self.file_prompt.set(true);
-        let chosen = crate::file_dialog::open_document_to_insert(hwnd);
+        let chosen = crate::file_dialog::open_documents_to_insert(hwnd);
         self.file_prompt.set(false);
-        let path = match chosen {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
+        let paths = match chosen {
+            Ok(Some(paths)) if !paths.is_empty() => paths,
+            Ok(_) => return,
             Err(_) => return self.set_notice(hwnd, "문서 끼워 넣기 창을 열 수 없습니다."),
         };
         if self.active_document_tab() != document {
             return self.set_notice(hwnd, "문서가 바뀌어 끼워 넣지 않았습니다.");
         }
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => return self.set_notice(hwnd, "고른 문서를 읽을 수 없습니다."),
-        };
+        let mut files = Vec::with_capacity(paths.len());
+        for path in &paths {
+            let name = path.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            match std::fs::read(path) {
+                Ok(bytes) => files.push((bytes, name)),
+                Err(_) => return self.set_notice(hwnd, format!("고른 문서를 읽을 수 없습니다: {name}")),
+            }
+        }
         self.file_prompt.set(true);
-        let name = path.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = files[0].1.clone();
         let options = crate::section_dialogs::choose_insert_options(hwnd, &name);
         self.end_file_prompt(hwnd);
         let Some(options) = options else { return };
         if self.active_document_tab() != document {
             return self.set_notice(hwnd, "문서가 바뀌어 끼워 넣지 않았습니다.");
         }
-        self.run_edit_key(hwnd, |preview| match preview.insert_document_with(&bytes, &options) {
+        // The choices are asked once; each file's bookmark has its own name.
+        let documents: Vec<_> = files.into_iter().map(|(bytes, name)| {
+            let mut options = options.clone();
+            options.bookmark = options.bookmark.map(|_| name.trim().to_owned()).filter(|name| !name.is_empty());
+            (bytes, options)
+        }).collect();
+        self.run_edit_key(hwnd, |preview| match preview.insert_document_with(&documents) {
+            Ok(()) if documents.len() > 1 => preview.show_notice(format!("문서 {}개를 끼워 넣었습니다.", documents.len())),
             Ok(()) => preview.show_notice("문서를 끼워 넣었습니다."),
+            Err(_) if documents.len() > 1 => preview.show_notice("읽을 수 없거나 커서 자리에 끼워 넣을 수 없는 문서가 있어 하나도 끼워 넣지 않았습니다."),
             Err(_) => preview.show_notice("이 문서를 읽을 수 없거나 커서 자리에 끼워 넣을 수 없습니다."),
         });
     }

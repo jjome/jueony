@@ -18,7 +18,7 @@
 //! so the file port refuses later writes to that binding until the file is opened again.
 
 use super::Host;
-use crate::contracts::{DocumentError, DocumentFormat, FileError, SaveReceipt};
+use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat, FileError, SaveReceipt};
 use crate::file_storage::FileBinding;
 use crate::model::DocumentVersion;
 use std::path::PathBuf;
@@ -135,6 +135,32 @@ impl Host {
         let editing = &self.editing;
         let security = self.security.get(&version.document);
         save_to_binding(file, version, |format| super::security::encode_secured(editing, document, format, security), follow_up)
+    }
+
+    /// What encodes the exact revision for its bound file on another thread (백그라운드 저장); None
+    /// for a document whose password or limits only this thread applies.
+    pub(crate) fn bound_encode_job(&mut self, version: DocumentVersion) -> Option<crate::PagesJob> {
+        self.sync_write_record(version);
+        let protection = self.document_protection(version);
+        if protection.open_password || protection.write_password || protection.write_locked || protection.distribution.is_some() {
+            return None;
+        }
+        let format = self.files.get(&version.document)?.format();
+        let document = self.current_document(version).ok()?;
+        if document.content_read_only() {
+            return None;
+        }
+        self.engine().encode_job(document.engine_document(), format)
+    }
+
+    /// Publishes what `bound_encode_job` made of `version`, which may be older than the document is
+    /// now, through the same verified stages as any save.
+    pub(crate) fn save_encoded(&mut self, version: DocumentVersion, bytes: Vec<u8>) -> Result<SaveReceipt, FileError> {
+        if !self.documents.contains_key(&version.document) {
+            return Err(FileError::Document(DocumentError::DocumentNotFound));
+        }
+        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
+        save_to_binding(file, version, |_| Ok(bytes), |_, _, _, _| ()).map(|(receipt, ())| receipt)
     }
 
     /// Saves the exact revision to a new file and binds the document to it only after the

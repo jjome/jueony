@@ -38,9 +38,9 @@ impl WindowState {
             Ok(source) => source,
             Err(error) => return show_file_error(hwnd, file_error_message(error)),
         };
-        let pdf = self.preview.borrow().print_preview_pdf(&options.pages);
-        drop(source);
-        let Ok(pdf) = pdf else { return show_file_error(hwnd, "PDF로 저장할 쪽을 만들 수 없습니다.") };
+        let Ok(job) = self.preview.borrow().pdf_pages_job(&options.pages) else {
+            return show_file_error(hwnd, "PDF로 저장할 쪽을 만들 수 없습니다.");
+        };
         let (summary, bookmarks, body) = {
             let preview = self.preview.borrow();
             let summary = match preview.document_summary() {
@@ -59,7 +59,16 @@ impl WindowState {
             let body: Vec<[f32; 4]> = options.pages.iter().filter_map(|page| areas.get(*page as usize).copied()).collect();
             (summary, bookmarks, body)
         };
-        let written = crate::pdf_save_dialog::finish(pdf, &options, summary, &bookmarks, &body)
+        let made = crate::long_work::run(hwnd, "PDF로 저장하기", format!("{}쪽을 PDF로 만드는 중입니다.", options.pages.len()).as_str(), move |_| {
+            let pdf = job().map_err(|_| "PDF로 저장할 쪽을 만들 수 없습니다.".to_owned())?;
+            crate::pdf_save_dialog::finish(pdf, &options, summary, &bookmarks, &body)
+        });
+        drop(source);
+        let made = match made {
+            Ok(made) => made,
+            Err(stopped) => return self.set_notice(hwnd, stopped.notice()),
+        };
+        let written = made
             .and_then(|bytes| jueony_editor_native::write_new_pdf(path, &bytes).map_err(|error| file_error_message(error).to_owned()));
         match written {
             Ok(_) => self.set_notice(hwnd, "PDF를 내보냈습니다."),
@@ -70,7 +79,7 @@ impl WindowState {
 
     /// 그림으로 저장하기: the chosen pages as picture files.
     pub(super) fn save_pages_as_pictures(&self, hwnd: HWND) {
-        if !self.begin_file_prompt(hwnd) {
+        if !self.plain_copy_allowed(hwnd) || !self.begin_file_prompt(hwnd) {
             return;
         }
         self.save_pages_as_pictures_now(hwnd);
@@ -95,17 +104,25 @@ impl WindowState {
         if self.pdf_output_scope() != scope {
             return self.set_notice(hwnd, "그림으로 저장하는 중 문서가 바뀌었습니다. 다시 시도하세요.");
         }
-        let pdf = self.preview.borrow().print_preview_pdf(&options.pages);
-        let Ok(mut pdf) = pdf else { return show_file_error(hwnd, "그림으로 저장할 쪽을 만들 수 없습니다.") };
-        if let Some(mark) = crate::print_watermark::current().filter(|_| options.mark) {
+        let Ok(job) = self.preview.borrow().pdf_pages_job(&options.pages) else {
+            return show_file_error(hwnd, "그림으로 저장할 쪽을 만들 수 없습니다.");
+        };
+        let mark = crate::print_watermark::current().filter(|_| options.mark).map(|mark| {
             let areas = self.preview.borrow().page_body_areas();
-            let body: Vec<[f32; 4]> = options.pages.iter().filter_map(|page| areas.get(*page as usize).copied()).collect();
-            pdf = match crate::print_watermark::bake(pdf, &mark, &body) {
-                Ok(pdf) => pdf,
-                Err(error) => return show_file_error(hwnd, &error),
-            };
-        }
-        match options.write(&pdf, count) {
+            (mark, options.pages.iter().filter_map(|page| areas.get(*page as usize).copied()).collect::<Vec<[f32; 4]>>())
+        });
+        let made = crate::long_work::run(hwnd, "그림으로 저장하기", "쪽을 그림으로 만드는 중입니다.", move |progress| {
+            let mut pdf = job().map_err(|_| "그림으로 저장할 쪽을 만들 수 없습니다.".to_owned())?;
+            if let Some((mark, body)) = &mark {
+                pdf = crate::print_watermark::bake(pdf, mark, body)?;
+            }
+            options.write(&pdf, count, progress)
+        });
+        let written = match made {
+            Ok(written) => written,
+            Err(stopped) => return self.set_notice(hwnd, format!("{} 이미 만든 그림 파일은 그대로 있습니다.", stopped.notice())),
+        };
+        match written {
             Ok(written) => self.set_notice(hwnd, format!("{written}쪽을 그림으로 저장했습니다.")),
             Err(error) => show_file_error(hwnd, &error),
         }

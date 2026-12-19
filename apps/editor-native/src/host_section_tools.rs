@@ -3,10 +3,10 @@ use super::*;
 
 impl Host {
     pub(crate) fn insert_document_with(
-        &mut self, version: DocumentVersion, at: TextPosition, bytes: &[u8], options: &crate::DocumentInsertOptions,
+        &mut self, version: DocumentVersion, at: TextPosition, documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_document_with(document, version, at, bytes, options)
+        self.editing.insert_document_with(document, version, at, documents)
     }
 
     pub(crate) fn insert_page_number_text(

@@ -6,6 +6,9 @@
 use std::cell::Cell;
 use std::ops::Range;
 
+#[path = "search_expression.rs"]
+mod expression;
+
 /// The options of Hangul's 찾기 dialog that change what matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchOptions {
@@ -25,13 +28,15 @@ pub struct SearchOptions {
     pub by_jamo: bool,
     /// 조사 자동 교정: a replacement fixes the following particle (은/는, 이/가, 을/를, 과/와, 으로/로).
     pub correct_particles: bool,
+    /// 조건식 사용: the 찾을 내용 is an expression (`search_expression`).
+    pub expression: bool,
 }
 
 impl SearchOptions {
     /// Plain literal matching, used outside the 찾기 dialogs.
     pub const EXACT: Self = Self {
         match_case: true, whole_word: false, multiple_words: false, wildcards: false, ignore_spaces: false,
-        hanja_by_reading: false, by_jamo: false, correct_particles: false,
+        hanja_by_reading: false, by_jamo: false, correct_particles: false, expression: false,
     };
 }
 
@@ -219,6 +224,13 @@ pub fn search_matches(text: &str, needle: &str) -> Vec<Range<usize>> {
     let options = active_search_options();
     if options == SearchOptions::EXACT {
         return text.match_indices(needle).map(|(start, matched)| start..start + matched.len()).collect();
+    }
+    if options.expression {
+        return expression::matches(text, needle, options.match_case, |chars, start, end| {
+            !options.whole_word
+                || (start.checked_sub(1).is_none_or(|before| !is_word(chars[before].1))
+                    && chars.get(end).is_none_or(|(_, after)| !is_word(*after)))
+        });
     }
     let alternatives: Vec<&str> = if options.multiple_words {
         needle.split(',').map(str::trim).filter(|word| !word.is_empty()).collect()

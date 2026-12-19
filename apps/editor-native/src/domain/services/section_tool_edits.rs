@@ -3,13 +3,13 @@ use super::*;
 
 impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn insert_document_with(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, bytes: &[u8],
-        options: &crate::DocumentInsertOptions,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+        documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<EditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, caret) = self.record_change(document, |engine, document| engine.insert_document_with(document, at, bytes, options))?;
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_document_with(document, at, documents))?;
         Ok(EditReceipt { version, caret })
     }
 

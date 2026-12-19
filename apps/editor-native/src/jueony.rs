@@ -1873,6 +1873,26 @@ impl Jueony {
         self.host.export_html(version, title)
     }
 
+    /// Encodes `version` for its bound file on another thread; [`Self::save_encoded`] then saves it.
+    pub fn bound_encode_job(&mut self, version: DocumentVersion) -> Option<crate::PagesJob> {
+        self.host.bound_encode_job(version)
+    }
+
+    /// Saves what [`Self::bound_encode_job`] made; the document may have changed since.
+    pub fn save_encoded(&mut self, version: DocumentVersion, bytes: Vec<u8>) -> Result<SaveReceipt, FileError> {
+        self.host.save_encoded(version, bytes)
+    }
+
+    /// [`Self::conversion_hwpx`] as a job for another thread, of the document as it is now.
+    pub fn conversion_job(&self, version: DocumentVersion) -> Option<crate::ConversionJob> {
+        self.host.conversion_job(version)
+    }
+
+    /// [`Self::preview_pdf_pages`] as a job for another thread, of the document as it is now.
+    pub fn pdf_pages_job(&self, version: DocumentVersion, pages: Vec<u32>) -> Result<crate::PagesJob, DocumentError> {
+        self.host.pdf_pages_job(version, pages)
+    }
+
     /// The document as HWPX for a copy in another format, also when HWPX cannot hold all of it.
     pub fn conversion_hwpx(&self, version: DocumentVersion) -> Option<Vec<u8>> {
         self.host.conversion_hwpx(version)
@@ -2048,6 +2068,14 @@ impl Jueony {
         &mut self, version: DocumentVersion, at: TextPosition, setting: &crate::PageBorderSetting,
     ) -> Result<EditReceipt, DocumentError> {
         self.host.insert_section_break_with_page_border(version, at, setting)
+    }
+
+    /// 메모 모양의 적용 범위 새 구역으로: splits the section at `at` and gives the memos from there on
+    /// `shape`, as one undo step. The receipt's caret is at the start of the new section.
+    pub fn insert_section_break_with_memo_shape(
+        &mut self, version: DocumentVersion, at: TextPosition, shape: crate::annotations::MemoShape,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_section_break_with_memo_shape(version, at, shape)
     }
 
     /// 주석 모양의 적용 범위 새 구역으로: splits the section at `at` and gives the new section

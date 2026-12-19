@@ -569,8 +569,11 @@ impl EngineDocument {
             let stored = times[key].as_object().and_then(|value| value.values().filter_map(serde_json::Value::as_str).find(|text| text.ends_with('Z')));
             found.push((name.to_owned(), stored.unwrap_or("").to_owned()));
         }
+        // 사용자 지정, from Jueony's stream of an HWP file or the package, then the package's others.
+        found.extend(self.custom_properties());
         let package = self.core.document().hwpx_aux_entry("Contents/content.hpf").map(String::from_utf8_lossy);
-        found.extend(package.map(|xml| own_properties(&xml)).unwrap_or_default());
+        found.extend(package.map(|xml| own_properties(&xml)).unwrap_or_default().into_iter()
+            .filter(|(name, _)| !name.starts_with(super::document_details::META_PREFIX)));
         found
     }
 

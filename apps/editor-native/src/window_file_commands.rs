@@ -51,7 +51,7 @@ impl WindowState {
             FileCommand::OpenInNewTab => self.add_document_tab(hwnd, true),
             FileCommand::CloseTab => self.close_active_tab(hwnd),
             FileCommand::OpenRecent(index) => self.open_recent_document(hwnd, index),
-            FileCommand::Save => { self.save_file(hwnd, false); }
+            FileCommand::Save => self.save_by_command(hwnd),
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::SavePasswordCopy => self.save_password_copy(hwnd),
             FileCommand::ExportReviewBundle => self.export_business_review_bundle(hwnd),

@@ -15,7 +15,7 @@ use crate::{AppliedEdit, BodyParagraph, EditDocumentError};
 
 const STREAM: &str = "/JueonyCustomProperties";
 const PACKAGE: &str = "Contents/content.hpf";
-const META_PREFIX: &str = "jueony:custom:";
+pub(super) const META_PREFIX: &str = "jueony:custom:";
 const COUNT_LIMIT: usize = 64;
 const NAME_LIMIT: usize = 128;
 const VALUE_LIMIT: usize = 2048;

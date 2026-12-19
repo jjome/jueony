@@ -53,6 +53,13 @@ impl WindowState {
         if self.file_prompt.get() || self.view_command_first(hwnd, command) {
             return true;
         }
+        if super::window_hidden_comment::needs_whole_document(command) {
+            // What is being typed in a memo box or on an editing screen is part of the document.
+            self.finish_box_editor(hwnd);
+            if !self.finish_hidden_comment_screen(hwnd) {
+                return true;
+            }
+        }
         let Ok((section_view, object_view)) = self.preview.try_borrow().map(|preview| {
             (preview.has_read_only_body_span(), preview.has_read_only_direct_objects())
         }) else { return true };
@@ -598,6 +605,8 @@ impl WindowState {
             MenuCommand::RunPresentation => self.run_presentation(hwnd),
             MenuCommand::PresentationSettings => self.open_presentation_settings(hwnd),
             MenuCommand::PresentationRange => self.open_presentation_range(hwnd),
+            MenuCommand::PreviousPresentationSection => self.go_to_presentation_section(hwnd, false),
+            MenuCommand::NextPresentationSection => self.go_to_presentation_section(hwnd, true),
             MenuCommand::HanjaDictionary => self.open_hanja_dictionary(hwnd),
             MenuCommand::HancomDictionary => self.open_hancom_dictionary(hwnd, false),
             MenuCommand::Thesaurus => self.open_hancom_dictionary(hwnd, true),

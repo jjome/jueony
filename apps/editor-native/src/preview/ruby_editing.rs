@@ -12,6 +12,12 @@ use super::*;
 use crate::selection::Direction;
 use jueony_editor_native::StoryParagraph;
 
+/// Whether two places are in one text box of a cell.
+fn same_box(a: &jueony_editor_native::CommentParagraph, b: &jueony_editor_native::CommentParagraph) -> bool {
+    use jueony_editor_native::CommentParagraph::InnerBox;
+    matches!((a, b), (InnerBox { holder: a, control: first, .. }, InnerBox { holder: b, control: second, .. }) if a == b && first == second)
+}
+
 /// The caret a 덧말 side was chosen for: the body caret or a table cell's caret (12-15: the
 /// cell caret keeps its side of a 덧말 as the body caret does).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -815,13 +821,20 @@ impl Preview {
         preview.activate_document(version)?;
         preview.saved_version = Some(version);
         preview.recovered_format = Some(format);
+        preview.story_opened = Some(preview.history_place().0);
         Ok(preview)
+    }
+
+    /// Which step of the document's history it stands at, and the one 다시 실행 would do.
+    pub(crate) fn history_place(&self) -> (u64, Option<u64>) {
+        self.editor.history_place(self.version).unwrap_or_default()
     }
 
     /// What the editing screen of a 숨은 설명 holds now, to put back into the comment; none when
     /// nothing was changed there, or every change was undone (the screen opens with no history).
     pub(crate) fn hidden_comment_screen_story(&self) -> Result<Option<Vec<u8>>, DocumentError> {
-        if !self.has_unsaved_changes() || !self.editor.history_availability(self.version).0 {
+        // Changes whose steps no longer fit in the history are changes too.
+        if self.story_opened.is_none_or(|opened| opened == self.history_place().0) {
             return Ok(None);
         }
         let format = self.recovered_format.ok_or(DocumentError::Unsupported)?;
@@ -1015,6 +1028,29 @@ impl Preview {
             CommentParagraph::Whole(jueony_editor_native::EditedStory::TextBox(place)) => {
                 self.refresh_story_page(version);
                 self.choose_text_box_place(place);
+            }
+            CommentParagraph::InnerBox { .. } => {
+                self.refresh_story_page(version);
+                // The box's own number among its cell's objects finds it on the page again.
+                let place = &comment.paragraph;
+                let boxes: Vec<_> = self.page().map(|page| page.cell_text_boxes.iter().map(|item| (page.index, item.owner)).collect()).unwrap_or_default();
+                for (index, owner) in boxes {
+                    self.cell_text_box_focus = Some((version, index, owner));
+                    if self.chosen_cell_box_place().is_some_and(|(found, _)| same_box(&found, place)) {
+                        return;
+                    }
+                }
+                self.cell_text_box_focus = None;
+            }
+            // Beside the note's mark, where the caret stands after it.
+            CommentParagraph::Note(holder) => {
+                let mark = jueony_editor_native::HiddenCommentAddress { paragraph: (**holder).clone(), control: comment.control, byte: comment.byte };
+                self.return_to_hidden_comment(&mark, version);
+                match mark.paragraph {
+                    CommentParagraph::Story(StoryParagraph::Cell(_)) => self.leave_cell_note(),
+                    CommentParagraph::NestedCell(_) => self.leave_nested_cell_note(),
+                    _ => {}
+                }
             }
             CommentParagraph::Story(_) | CommentParagraph::Whole(_) => self.refresh_story_page(version),
         }

@@ -90,12 +90,15 @@ impl WindowState {
                 .map(|object| crate::ole_insert::link_source(&object.storage).unwrap_or_else(|| "원본을 알 수 없음".to_owned())).collect();
             let start = row.or_else(|| linked.iter().position(|object| Some(object.owner) == selected)).unwrap_or(0);
             self.file_prompt.set(true);
-            let action = crate::ole_link_dialog::show(hwnd, &sources, start);
+            let rows: Vec<(String, bool)> = linked.iter().zip(&sources)
+                .map(|(object, source)| (source.clone(), crate::ole_insert::link_is_automatic(&object.storage))).collect();
+            let action = crate::ole_link_dialog::show(hwnd, &rows, start);
             self.file_prompt.set(false);
             let _ = unsafe { SetFocus(Some(hwnd)) };
             let Some(action) = action else { return };
             let (chosen, changes) = match action {
-                OleLinkAction::Update(index) | OleLinkAction::Change(index) | OleLinkAction::Break(index) => (index, true),
+                OleLinkAction::Update(index) | OleLinkAction::Change(index) | OleLinkAction::Break(index)
+                | OleLinkAction::Mode(index, _) => (index, true),
                 OleLinkAction::Open(index) => (index, false),
                 OleLinkAction::UpdateAll => (start, true),
             };
@@ -108,7 +111,7 @@ impl WindowState {
             let outside = match action {
                 OleLinkAction::UpdateAll => Some(sources.join("\n")),
                 OleLinkAction::Update(_) | OleLinkAction::Open(_) | OleLinkAction::Break(_) => Some(sources[chosen].clone()),
-                OleLinkAction::Change(_) => None,
+                OleLinkAction::Change(_) | OleLinkAction::Mode(..) => None,
             };
             if outside.as_ref().is_some_and(|source| !self.security_allows(hwnd, crate::security_level::Act::OutsideObject, source)) {
                 return;
@@ -127,7 +130,52 @@ impl WindowState {
                 }
                 OleLinkAction::Change(_) => self.change_ole_source(hwnd, object),
                 OleLinkAction::Break(_) => self.break_ole_link(hwnd, object, &sources[chosen]),
+                OleLinkAction::Mode(_, automatic) => {
+                    let Some(storage) = crate::ole_insert::set_link_automatic(&object.storage, automatic) else {
+                        return self.set_notice(hwnd, "이 연결의 업데이트 방법은 바꿀 수 없습니다.");
+                    };
+                    let result = self.preview.borrow_mut().relink_ole_object(object, &storage, object.icon, true);
+                    self.ole_link_changed(hwnd, result, if automatic {
+                        "문서를 열 때 이 연결을 자동으로 업데이트합니다."
+                    } else {
+                        "이 연결은 업데이트를 명령할 때만 바뀝니다."
+                    }.to_owned());
+                }
             }
+        }
+    }
+
+    /// After a document opened: its links set to 자동 take their sources' current pictures, as
+    /// 문서 보안 수준 allows.
+    pub(super) fn update_automatic_ole_links(&self, hwnd: HWND) {
+        use crate::security_level::{Act, Decision, levels};
+        if cfg!(test) || !self.active_document_allows_cell_edit() {
+            return;
+        }
+        let linked: Vec<_> = self.preview.borrow().body_ole_objects().into_iter()
+            .filter(|object| object.link && crate::ole_insert::link_is_automatic(&object.storage)).collect();
+        if linked.is_empty() {
+            return;
+        }
+        let sources: Vec<String> = linked.iter().filter_map(|object| crate::ole_insert::link_source(&object.storage)).collect();
+        let allowed = match levels().decide(Act::OutsideObject) {
+            Decision::Block => {
+                return self.set_notice(hwnd, "문서 보안 수준이 높아 연결된 OLE 개체를 자동으로 업데이트하지 않았습니다.");
+            }
+            Decision::Allow => true,
+            Decision::Ask => self.security_allows(hwnd, Act::OutsideObject, &sources.join("\n")),
+        };
+        // A source whose picture is the same leaves the document as it was saved.
+        let changed: Vec<_> = if allowed {
+            linked.into_iter().filter(|object| {
+                let fresh = crate::ole_insert::update_link(&object.storage).ok().flatten();
+                fresh.is_some_and(|fresh| crate::ole_insert::shown_picture(&fresh.storage) != crate::ole_insert::shown_picture(&object.storage))
+            }).collect()
+        } else {
+            Vec::new()
+        };
+        if !changed.is_empty() {
+            self.update_ole_links(hwnd, changed);
         }
     }
 

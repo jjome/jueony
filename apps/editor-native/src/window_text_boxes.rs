@@ -79,9 +79,11 @@ impl WindowState {
             return false;
         }
         let Some(at) = self.seen_page_point(hwnd, lparam) else { return false };
+        let view = self.view.get();
         if self.preview.try_borrow().is_ok_and(|preview| preview.outside_edited_box(at)) && self.close_hidden_comment_screen(hwnd)
             && let Ok(mut preview) = self.preview.try_borrow_mut()
         {
+            self.view.set(view);
             // The click decides what is chosen now.
             preview.clear_box_selection();
         }

@@ -895,7 +895,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             return 1;
         }
         WM_MOUSEWHEEL if state.tab.get() == DATA_TAB => {
-            let down = ((word.0 >> 16) & 0xFFFF) as u16 as i16 < 0;
+            let down = ((word.0 >> 16) & 0xFFFF) as (u16 as i16) < 0;
             move_cell(window, state, if down { (3, 0) } else { (-3, 0) });
             return 1;
         }

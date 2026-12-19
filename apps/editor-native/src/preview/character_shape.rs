@@ -182,6 +182,12 @@ impl Preview {
             return self.show_notice("문서가 바뀌어 글자 모양을 적용하지 않았습니다.");
         }
         let before = &target.shape;
+        // A block takes every setting; the plainer way is for what that one refuses.
+        if let Some(story) = target.story.as_ref().filter(|story| !is_caret(story)) {
+            if self.apply_format(&FormatRequest::characters(story.clone(), change_between(before, after))).is_ok() {
+                return;
+            }
+        }
         if self.apply_block_character_shape(before, after) {
             return;
         }

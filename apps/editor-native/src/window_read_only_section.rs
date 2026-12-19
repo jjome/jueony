@@ -1,5 +1,19 @@
 use super::*;
 
+/// Commands that only change the shape of the block, which may run over tables and sections.
+pub(super) fn formats_selection(command: MenuCommand) -> bool {
+    use MenuCommand::*;
+    matches!(command,
+        CharacterShapeDialog | ParagraphShapeDialog | CaptureBodyFormat | Bold | Italic | Underline | Strikethrough
+        | BodySuperscript | BodySubscript | BodySizeLarger | BodySizeSmaller | NormalCharacterShape
+        | HighlightText | RemoveHighlight | HighlightColour | NarrowerSpacing | WiderSpacing | NarrowerRatio | WiderRatio | CharacterBorder
+        | TextColourBlack | TextColourRed | TextColourBlue | TextColourPurple | TextColourGreen | TextColourYellow | TextColourCyan | TextColourWhite
+        | ParagraphLeft | ParagraphCenter | ParagraphRight | ParagraphJustify | ParagraphDistribute | ParagraphSplit
+        | ParagraphFirstLineIndent | ParagraphSpacingAfter | SingleLineInput | KeepWithNextParagraph | ProtectParagraph
+        | ToggleNumbering | ToggleBullet | TogglePictureBullet | BulletDialog | PictureBulletDialog
+        | ApplyStyle11 | ApplyStyle12 | ApplyStyle13 | ApplyStyle14 | ApplyStyle15 | ApplyStyle16 | ApplyStyle17 | ApplyStyle18 | ApplyStyle19 | ApplyStyle20)
+}
+
 impl WindowState {
     pub(super) fn release_read_only_section_selection(&self, hwnd: HWND) {
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
@@ -27,6 +41,14 @@ impl WindowState {
             (preview.has_read_only_body_span(), preview.has_read_only_direct_objects())
         }) else { return false };
         if !section_view && !object_view {
+            return false;
+        }
+        // 글자 크기, 첨자, 글꼴 and 문단 여백 keys format the block wherever it runs.
+        if !object_view && (window_paragraph_measure::measure_shortcut(WM_KEYDOWN, input).is_some()
+            || window_body_size::body_size_shortcut(WM_KEYDOWN, input).is_some()
+            || window_body_size::body_script_shortcut(WM_KEYDOWN, input)
+            || window_body_size::direct_body_format_shortcut(WM_KEYDOWN, input).is_some())
+        {
             return false;
         }
         let key = input.0 as u16;

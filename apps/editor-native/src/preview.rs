@@ -5924,7 +5924,12 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                     }
                 }
                 Ok(_) => self.show_notice("현재 문단의 위치가 조절 한계에 있습니다."),
-                Err(_) => self.show_notice("선택한 문단의 여백 또는 첫 줄 위치를 함께 바꿀 수 없습니다."),
+                // Over tables, objects or sections each paragraph steps from its own measure.
+                Err(_) => {
+                    self.change_paragraphs(jueony_editor_native::text_format::ParagraphChange {
+                        measure_step: (left, right, indent), ..Default::default()
+                    });
+                }
             }
             return;
         }
@@ -5939,6 +5944,18 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         &mut self, update: impl FnOnce(&mut jueony_editor_native::ParagraphGeometry) -> Result<(), DocumentError>,
         unchanged_notice: &str, failure_notice: &str,
     ) {
+        if let Some(target) = self.story_format_target() {
+            let Ok(before) = self.look_at(&target).map(|look| look.geometry) else { return self.show_notice(failure_notice) };
+            let mut after = before;
+            if update(&mut after).is_err() {
+                return self.show_notice(failure_notice);
+            }
+            if after == before {
+                return self.show_notice(unchanged_notice);
+            }
+            self.change_paragraphs(jueony_editor_native::text_format::ParagraphChange { geometry: Some((before, after)), ..Default::default() });
+            return;
+        }
         if self.cell_focus.is_some() || self.cell_view_active() || self.selected_bytes().is_err() {
             return self.show_notice("서식을 바꿀 일반 본문 문단에 캐럿을 놓거나 본문을 선택하세요.");
         }

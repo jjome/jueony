@@ -779,7 +779,7 @@ impl WindowState {
         }
         if matches!(alias, HangulAlias::OutlineToggle | HangulAlias::ListLevel(_) | HangulAlias::ListToggle(_) | HangulAlias::RestartNumbering) {
             let Ok((read_only, bare)) = self.preview.try_borrow().map(|preview| {
-                (preview.has_read_only_body_span() || preview.has_read_only_direct_objects(), preview.list_key_bare_caret())
+                (preview.has_read_only_direct_objects(), preview.list_key_bare_caret())
             }) else { return false };
             // 읽기 선택 keeps its copy and zoom keys; a block or object makes Ctrl+Insert 복사하기.
             if read_only || (alias == HangulAlias::OutlineToggle && !bare) {
@@ -883,7 +883,8 @@ impl WindowState {
             _ => return None,
         };
         // 읽기 선택에서는 선택과 무관한 명령만 받는다. 나머지 키는 기존 처리기가 막는다.
-        (!read_only_view || independent_section_selection_menu(command)).then_some(command)
+        let formats = preview.has_read_only_body_span() && super::window_read_only_section::formats_selection(command);
+        (!read_only_view || formats || independent_section_selection_menu(command)).then_some(command)
     }
 }
 

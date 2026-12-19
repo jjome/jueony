@@ -906,12 +906,12 @@ impl EngineDocument {
         let mut out = Vec::new();
         let mut scan = |location: crate::DocumentSourceLocation, paragraph: &Paragraph| {
             let mut open: Option<usize> = None;
-            let mut pens = Vec::new();
+            let mut pens: Vec<(usize, usize)> = Vec::new();
             for mark in &paragraph.markpen_marks {
-                match (&mark.color, pens.last_mut()) {
-                    (None, Some((_, end))) => *end = mark.char_idx,
-                    (Some(_), _) => pens.push((mark.char_idx, usize::MAX)),
-                    _ => {}
+                if mark.color.is_some() {
+                    pens.push((mark.char_idx, usize::MAX));
+                } else if let Some((_, end)) = pens.last_mut() {
+                    *end = mark.char_idx;
                 }
             }
             for (scalar, (byte, _)) in paragraph.text.char_indices().enumerate() {
@@ -940,7 +940,7 @@ impl EngineDocument {
                     let Control::Table(table) = owner else { continue };
                     for cell in &table.cells {
                         for (index, paragraph) in cell.paragraphs.iter().enumerate() {
-                            let table = TableAddress { anchor, control };
+                            let table = crate::TableAddress { anchor, control };
                             scan(Cell(crate::CellParagraph { table, row: cell.row, column: cell.col, paragraph: index }), paragraph);
                         }
                     }

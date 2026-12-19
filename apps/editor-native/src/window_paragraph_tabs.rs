@@ -203,6 +203,9 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        if self.preview.borrow().story_format_target().is_some() {
+            return self.step_story_outline(hwnd, step);
+        }
         let numbered = self.preview.borrow().current_paragraph_numbering().is_ok_and(|(_, _, numbering, _)| numbering.is_some());
         if step != 0 && numbered {
             let Some(scope) = self.capture_formatting_target(hwnd) else { return };

@@ -68,9 +68,6 @@ impl WindowState {
             }
             self.release_read_only_section_selection(hwnd);
         }
-        if self.run_text_format_command(hwnd, command) {
-            return true;
-        }
         match command {
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
             MenuCommand::NewWindow => self.open_new_window(hwnd),
@@ -705,6 +702,19 @@ impl WindowState {
             | MenuCommand::PreviousCaretPosition | MenuCommand::NextCaretPosition | MenuCommand::ToggleBasicToolbar
             | MenuCommand::ToggleFormatToolbar | MenuCommand::CustomizeToolbars
             | MenuCommand::InsertMultiColumnBreak | MenuCommand::MultiColumnBreakDialog => self.run_hangul_menu_command(hwnd, command),
+            MenuCommand::HighlightText | MenuCommand::RemoveHighlight | MenuCommand::HighlightColour | MenuCommand::PreviousHighlight
+            | MenuCommand::NextHighlight | MenuCommand::NarrowerSpacing | MenuCommand::WiderSpacing | MenuCommand::NarrowerRatio
+            | MenuCommand::WiderRatio | MenuCommand::CharacterBorder | MenuCommand::Strikethrough | MenuCommand::TextColourBlack
+            | MenuCommand::TextColourRed | MenuCommand::TextColourBlue | MenuCommand::TextColourPurple | MenuCommand::TextColourGreen
+            | MenuCommand::TextColourYellow | MenuCommand::TextColourCyan | MenuCommand::TextColourWhite | MenuCommand::SingleLineInput
+            | MenuCommand::KeepWithNextParagraph | MenuCommand::ProtectParagraph | MenuCommand::ToggleNumbering | MenuCommand::ToggleBullet
+            | MenuCommand::TogglePictureBullet | MenuCommand::BulletDialog | MenuCommand::PictureBulletDialog | MenuCommand::InsertLineTabs
+            | MenuCommand::RemoveLineTabs | MenuCommand::StyleMadang | MenuCommand::InsertTableGrid | MenuCommand::ApplyStyle11
+            | MenuCommand::ApplyStyle12 | MenuCommand::ApplyStyle13 | MenuCommand::ApplyStyle14 | MenuCommand::ApplyStyle15
+            | MenuCommand::ApplyStyle16 | MenuCommand::ApplyStyle17 | MenuCommand::ApplyStyle18 | MenuCommand::ApplyStyle19
+            | MenuCommand::ApplyStyle20 => {
+                self.run_text_format_command(hwnd, command);
+            }
             MenuCommand::ShowProductLicense => self.show_license_notice(hwnd, crate::license_notices::NoticeView::Product),
             MenuCommand::ShowThirdPartyNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::ThirdParty),
             MenuCommand::ShowEngineNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::Engine),

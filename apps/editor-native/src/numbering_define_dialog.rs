@@ -156,7 +156,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         hd::fill_combo(window, LEVEL, &["1 수준", "2 수준", "3 수준", "4 수준", "5 수준", "6 수준", "7 수준"], 0);
         hd::fill_combo(window, NUMBER, &NUMBER_KINDS, 0);
         if let Some(state) = unsafe { (parameter.0 as *const State).as_ref() } {
-            set_text(window, START, &state.spec.borrow().start.to_string());
+            // Writing the field reports its change at once, which borrows the numbering again.
+            let start = state.spec.borrow().start.to_string();
+            set_text(window, START, &start);
             show_level(window, state);
             show_preview(window, state);
         }

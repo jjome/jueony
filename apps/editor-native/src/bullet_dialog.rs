@@ -191,6 +191,7 @@ pub(crate) const NEW_PATTERNS: [BasicNumberingPattern; 3] =
 
 /// The 문단 번호 grid: (없음), the new patterns (when the paragraph can take one), then the
 /// document's numberings; at most twelve. New patterns come first so they stay in the grid.
+#[cfg(test)]
 pub(crate) fn number_cells(existing: &[(u16, String)], new: &[BasicNumberingPattern]) -> Vec<Number> {
     let mut cells = vec![Number::None];
     cells.extend(new.iter().map(|pattern| Number::New(*pattern)));
@@ -542,7 +543,7 @@ mod tests {
         assert_eq!(tab_of(NUMBER_CELL + 11), Some(1));
         assert_eq!(tab_of(START), Some(1));
         assert_eq!(tab_of(START + SPIN), Some(1));
-        assert_eq!(tab_of(2870), Some(2));
+        assert_eq!(tab_of(3000), Some(2));
         assert_eq!(tab_of(SET), None);
     }
 }

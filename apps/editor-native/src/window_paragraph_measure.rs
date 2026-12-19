@@ -1,5 +1,4 @@
 use super::{FindDialog, HWND, WPARAM, WindowState, WM_KEYDOWN, invalidate, pressed};
-use jueony_editor_native::ParagraphAlignment;
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{VK_CONTROL, VK_D, VK_E, VK_F, VK_F5, VK_F6, VK_F7, VK_F8, VK_G, VK_I, VK_MENU, VK_O, VK_SHIFT},
     WindowsAndMessaging::WM_SYSKEYDOWN,

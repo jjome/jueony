@@ -8,7 +8,7 @@ use crate::preview::text_format::ParagraphSwitch;
 use jueony_editor_native::text_format::{NewList, NumberingSpec, ParagraphHead};
 
 /// Ctrl+M's colours in Hangul: K 검정, R 빨강, B 파랑, D 자주, G 초록, Y 노랑, C 청록, W 흰색.
-pub(super) const COLOUR_KEYS: [(u8, MenuCommand); 8] = [
+pub(super) static COLOUR_KEYS: [(u8, MenuCommand); 8] = [
     (b'K', MenuCommand::TextColourBlack), (b'R', MenuCommand::TextColourRed), (b'B', MenuCommand::TextColourBlue),
     (b'D', MenuCommand::TextColourPurple), (b'G', MenuCommand::TextColourGreen), (b'Y', MenuCommand::TextColourYellow),
     (b'C', MenuCommand::TextColourCyan), (b'W', MenuCommand::TextColourWhite),
@@ -147,6 +147,29 @@ impl WindowState {
             };
             if preview.apply_style_id(id).is_err() {
                 preview.show_notice(format!("현재 문단에 '{name}' 스타일을 적용할 수 없습니다."));
+            }
+        });
+    }
+
+    /// 개요 적용/해제 (`step` 0) and 한 수준 증가/감소 in a cell, text box, 머리말/꼬리말 or note.
+    pub(super) fn step_story_outline(&self, hwnd: HWND, step: i8) {
+        self.format_text_key(hwnd, |preview| {
+            let Ok(head) = preview.format_look().map(|look| look.head) else {
+                return preview.show_notice("현재 문단의 개요 수준을 바꿀 수 없습니다.");
+            };
+            let stepped = |level: u8| u8::try_from(i16::from(level) + i16::from(step)).ok().filter(|level| *level < 7);
+            let next = match head {
+                ParagraphHead::Outline(_) if step == 0 => Some(ParagraphHead::None),
+                _ if step == 0 => Some(ParagraphHead::Outline(0)),
+                ParagraphHead::Outline(level) => stepped(level).map(ParagraphHead::Outline),
+                ParagraphHead::Number(id, level) => stepped(level).map(|level| ParagraphHead::Number(id, level)),
+                _ => None,
+            };
+            let Some(next) = next else {
+                return preview.show_notice("더 바꿀 문단 수준이 없습니다.");
+            };
+            if preview.apply_list_head(next).is_err() {
+                preview.show_notice("현재 문단의 개요 수준을 바꿀 수 없습니다.");
             }
         });
     }

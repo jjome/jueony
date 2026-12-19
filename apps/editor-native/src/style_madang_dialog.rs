@@ -41,7 +41,9 @@ const TEAL: [u8; 3] = [0, 106, 113];
 const GRAY: [u8; 3] = [89, 89, 89];
 use ParagraphAlignment::{Center, Justify, Left};
 
-const SETS: [StyleSet; 8] = [
+const SET_COUNT: usize = 8;
+
+static SETS: [StyleSet; SET_COUNT] = [
     StyleSet { name: "기본", note: "10pt 본문에 개요 제목만 조금 굵은 차분한 모양", rows: &[
         ("바탕글", 10, false, BLACK, Justify, 0, 0, 0, 0, 160), ("본문", 10, false, BLACK, Justify, 15, 0, 0, 0, 160),
         ("개요 1", 10, true, BLACK, Justify, 10, 0, 0, 0, 160), ("개요 2", 10, false, BLACK, Justify, 20, 0, 0, 0, 160),
@@ -93,7 +95,7 @@ const SETS: [StyleSet; 8] = [
 ];
 
 /// The names of the sets, for a gallery.
-pub(crate) fn set_names() -> [&'static str; SETS.len()] {
+pub(crate) fn set_names() -> [&'static str; SET_COUNT] {
     SETS.each_ref().map(|set| set.name)
 }
 

@@ -6,10 +6,10 @@ diff --git a/src/document_core/commands/formatting.rs b/src/document_core/comman
          let dpi = self.dpi;
          let mut wrap_width = self.body_wrap_width(sec_idx);
 +        let first_wrap_width = wrap_width;
+         let hwp3_layout = self.document.layout_profile().hwp3_layout();
          let Some(section) = self.document.sections.get_mut(sec_idx) else {
              return;
-         };
-@@ -2149,6 +2150,9 @@ impl DocumentCore {
+@@ -2150,6 +2151,9 @@ impl DocumentCore {
              para.line_segs.clear();
              reflow_line_segs(para, paragraph_box, &styles, dpi);
          }
@@ -49,17 +49,17 @@ diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
 +    /// 어울림 object takes text from 1 mm, not from 1440 (Hangul 2024, 12-19: gaps of 300 hold a
 +    /// character in MS Word, a 한글 문서 needs 1440; the switch alone was not measured).
 +    pub narrow_wrap_pieces: bool,
-     /// [Jueony] Not a file switch: the section has a 글자 격자 and the document lays characters in
-     /// whole cells (no `char_spacing_on_grid`), so a line may break after any character (set by
-     /// `ResolvedStyleSet::for_section`).
-@@ -241,6 +245,7 @@ impl CompatibleDocument {
+     /// `doNotHoldAnchorOfTable` (word 3 bit 6; MS Word): a 자리 차지 table that does not fit at the
+     /// page bottom stays on its page (running into the bottom margin) and only its anchor line
+     /// goes to the next page. Without it the table goes to the next page: with its anchor line
+@@ -255,6 +259,7 @@ impl CompatibleDocument {
              char_spacing_on_grid: self.layout[2] & (1 << 1) != 0,
              overlap_needs_both: self.layout[3] & (1 << 3) != 0,
              prev_spacing_beneath_object: self.layout[1] & (1 << 6) != 0,
 +            narrow_wrap_pieces: self.layout[1] & (1 << 16) != 0,
+             table_anchor_not_held: self.layout[3] & (1 << 6) != 0,
+             anchor_line_follows_table: self.target == 2,
              char_cells: false,
-         }
-     }
 diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
 --- a/src/renderer/composer.rs
 +++ b/src/renderer/composer.rs

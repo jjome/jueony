@@ -916,6 +916,11 @@ impl WindowState {
 
     /// 두 번 누르기 on a chosen text box enters it; on a 다각형 or 곡선 it starts 다각형 편집.
     pub(super) fn double_click_object(&self, hwnd: HWND) -> bool {
+        if self.double_click_drawn_content(hwnd) {
+            HELD.set(None);
+            self.finish_drag(hwnd);
+            return true;
+        }
         let Ok(chosen) = self.preview.try_borrow().map(|preview| preview.chosen_objects()) else { return false };
         let [object] = chosen.as_slice() else { return false };
         match object.geometry.kind {

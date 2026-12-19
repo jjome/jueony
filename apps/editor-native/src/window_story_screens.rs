@@ -7,10 +7,10 @@
 //! nearest one before it, and asks what to make when there is none; a section without one goes on
 //! with the one before it (앞 구역 바탕쪽 연결).
 
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, MF_STRING,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, MF_STRING,
     MessageBoxW, TPM_RETURNCMD, TrackPopupMenu,
 };
 use windows::core::{HSTRING, w};
@@ -297,8 +297,7 @@ impl WindowState {
             let label = HSTRING::from(format!("{}구역 · {}", master.section + 1, master.kind.label()));
             let _ = unsafe { AppendMenuW(menu, MF_STRING, index + 1, &label) };
         }
-        let mut point = POINT::default();
-        let _ = unsafe { GetCursorPos(&mut point) };
+        let point = super::window_chrome::list_point();
         let chosen = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, None, hwnd, None) };
         let _ = unsafe { DestroyMenu(menu) };
         let Some(source) = usize::try_from(chosen.0).ok().and_then(|chosen| others.get(chosen.checked_sub(1)?)) else { return };
@@ -476,6 +475,11 @@ impl WindowState {
         match command {
             M::StoryScreenClose => return Some((self.edited_story().is_some(), false)),
             M::MasterShowMargins => return Some((self.edited_story().is_some(), crate::render::story_backdrop::margin_guides())),
+            M::MasterHideFirst => {
+                let section = self.master_section.get();
+                let hidden = self.waiting_document(|preview| preview.document_stories().hidden_on_first.get(section).copied());
+                return Some((true, hidden.flatten().unwrap_or(false)));
+            }
             M::HeaderFooterDelete => return Some((matches!(self.edited_story(), Some(EditedStory::HeaderFooter(_))), false)),
             M::MasterPageKinds | M::MasterKindBoth | M::MasterKindOdd | M::MasterKindEven | M::MasterKindLast | M::MasterKindPage
             | M::MasterPreviousSection | M::MasterNextSection | M::MasterPrevious | M::MasterNext | M::MasterToFront | M::MasterOverlap

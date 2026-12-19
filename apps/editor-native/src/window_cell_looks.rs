@@ -70,11 +70,8 @@ impl WindowState {
 
     fn cursor_in(hwnd: HWND) -> POINT {
         use windows::Win32::Graphics::Gdi::ScreenToClient;
-        let mut point = POINT::default();
-        unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
-            let _ = ScreenToClient(hwnd, &mut point);
-        }
+        let mut point = super::window_chrome::list_point();
+        let _ = unsafe { ScreenToClient(hwnd, &mut point) };
         point
     }
 
@@ -296,6 +293,19 @@ impl WindowState {
             return self.set_notice(hwnd, "표마당 창을 열었을 때의 대상이 변경되었습니다.");
         }
         self.change_cells(hwnd, &target, &[CellsEdit::Gallery(Box::new(design))], "표마당을 적용했습니다.");
+    }
+
+    /// A tile of the ribbon's 표 스타일 on the table holding the caret or the chosen table.
+    pub(super) fn apply_table_design(&self, hwnd: HWND, design: crate::table_look_dialog::TableLook) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서의 표는 바꿀 수 없습니다.");
+        }
+        let Some(target) = self.preview.borrow().cells_target() else { return self.set_notice(hwnd, NO_CELLS) };
+        self.change_cells(hwnd, &target, &[CellsEdit::Gallery(Box::new(design))], "표 스타일을 적용했습니다.");
     }
 
     /// 캡션 편집 for a caption the plain text editor cannot take: one with an automatic number, or

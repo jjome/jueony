@@ -2327,6 +2327,29 @@ pub(crate) trait DocumentEngine {
         None
     }
 
+    /// A new 차트 or 글맵시 of `width`×`height` (HWPUNIT) where text goes; its control index.
+    fn insert_drawn_content(
+        &self, _document: &mut Self::Document, _place: &crate::CommentParagraph, _byte: usize, _content: &crate::DrawnContent,
+        _width: u32, _height: u32,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The 차트 or 글맵시 at `path`.
+    fn drawn_content(&self, _document: &Self::Document, _path: &crate::ObjectPath) -> Option<crate::DrawnContent> {
+        None
+    }
+
+    /// The 차트 or 글맵시 at `path` becomes `content`. False when nothing changed.
+    fn set_drawn_content(&self, _document: &mut Self::Document, _path: &crate::ObjectPath, _content: &crate::DrawnContent) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The text of a rectangle of cells by row and column.
+    fn cells_text(&self, _document: &Self::Document, _at: &crate::cell_looks::CellsRange) -> Result<Vec<Vec<String>>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// The equations right at `byte` of a paragraph, in order.
     fn equations_at(&self, _document: &Self::Document, _place: &crate::CommentParagraph, _byte: usize) -> Vec<crate::ObjectPath> {
         Vec::new()

@@ -44,7 +44,7 @@ impl WindowState {
             if preview.selected_ole_object().is_some() {
                 return Some(FileCommand::OleObjectProperties);
             }
-            if !preview.chosen_objects().is_empty() {
+            if preview.has_chosen_object() {
                 return Some(FileCommand::ObjectProperties);
             }
             match (

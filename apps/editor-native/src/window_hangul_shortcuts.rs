@@ -811,6 +811,20 @@ impl WindowState {
             return true;
         }
         if let HangulAlias::FloatingObject(edit) = alias {
+            // 맨 앞·뒤 (Shift+PageUp/PageDown) and 글 앞·뒤 (Shift+Home/End) for any chosen object.
+            let placing = match edit {
+                FloatingPictureEdit::Forward => Some(MenuCommand::ObjectToFront),
+                FloatingPictureEdit::Backward => Some(MenuCommand::ObjectToBack),
+                FloatingPictureEdit::Front => Some(MenuCommand::ObjectWrapFront),
+                FloatingPictureEdit::Back => Some(MenuCommand::ObjectWrapBehind),
+                _ => None,
+            }.filter(|_| self.preview.try_borrow().is_ok_and(|preview| preview.has_chosen_object()));
+            if let Some(command) = placing {
+                if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+                    self.run_object_command(hwnd, command);
+                }
+                return true;
+            }
             // 떠 있는 그림을 고르지 않았으면 화살표·Shift+PageUp·Shift+Home 등은 기존 캐럿·선택 키다.
             if !self.preview.try_borrow().is_ok_and(|preview| preview.can_edit_selected_floating_picture()) {
                 return false;

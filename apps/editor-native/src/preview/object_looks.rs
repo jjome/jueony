@@ -65,6 +65,13 @@ impl Preview {
         owners
     }
 
+    /// Whether there is an object the commands of `object_commands` apply to.
+    pub(crate) fn has_chosen_object(&self) -> bool {
+        !self.has_body_span() && self.boxed_table().is_none()
+            && (self.has_box_selection() || self.clicked_object().is_some() || self.selected_equation().is_some()
+                || self.selected_ole_object().is_some())
+    }
+
     /// The look of each chosen object.
     pub(crate) fn chosen_looks(&self) -> Vec<(BodyObjectAddress, ObjectLook)> {
         self.chosen_objects().into_iter()

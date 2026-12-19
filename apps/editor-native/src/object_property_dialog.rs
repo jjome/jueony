@@ -220,7 +220,7 @@ fn pages(look: &ObjectLook) -> (&'static Layout, &'static [Page]) {
     }
 }
 
-static CONTROLS: [Control; 222] = [
+static CONTROLS: [Control; 255] = [
     c(OK, Kind::DefaultButton, [576, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [576, 45, 80, 28], "취소"),
     c(0x7001, Kind::Status, [16, 606, 640, 20], ""),
@@ -834,7 +834,9 @@ fn read(window: HWND, state: &State) -> Result<ObjectLook, u16> {
     look.margin = sides(MARGINS, look.margin)?;
     if let Some(line) = look.line.as_mut() {
         line.color = colour(state, LINE_COLOUR, line.color);
-        line.kind = combo(LINE_KIND, line.kind);
+        if combo(LINE_KIND, line.kind.min(11)) != line.kind.min(11) {
+            line.kind = combo(LINE_KIND, line.kind);
+        }
         line.cap = combo(LINE_CAP, line.cap);
         line.outline = combo(OUTLINE, line.outline);
         line.width = length(LINE_WIDTH, line.width, 0, 7200)?;

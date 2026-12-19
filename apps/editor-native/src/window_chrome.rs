@@ -324,7 +324,7 @@ impl WindowState {
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
             MenuCommand::GroupObjects => preview.boxed_object_count() >= 2,
             MenuCommand::ResetNewObjectLook => true,
-            command if crate::object_commands::is_object_command(command) => !preview.chosen_objects().is_empty(),
+            command if crate::object_commands::is_object_command(command) => preview.has_chosen_object(),
             MenuCommand::UngroupObjects => preview.boxed_group().is_some(),
             MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
                 .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
@@ -1206,7 +1206,7 @@ impl WindowState {
     }
 
     /// Shows a list as a popup under `anchor` and returns the chosen index.
-    fn chrome_choice(&self, source: HWND, anchor: POINT, items: &[String], checked: Option<usize>) -> Option<usize> {
+    pub(super) fn chrome_choice(&self, source: HWND, anchor: POINT, items: &[String], checked: Option<usize>) -> Option<usize> {
         use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, TPM_NONOTIFY, TPM_RETURNCMD};
         let menu = unsafe { CreatePopupMenu() }.ok()?;
         for (index, item) in items.iter().enumerate() {

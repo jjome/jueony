@@ -1345,31 +1345,18 @@ index 4888c2a..ec2e06d 100644
      }
  
 diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
-index 64ca0e5..0032f55 100644
+index 64ca0e5..80786b0 100644
 --- a/src/renderer/svg.rs
 +++ b/src/renderer/svg.rs
-@@ -887,6 +887,7 @@ impl SvgRenderer {
-                 ));
-             }
-             RenderNodeType::Rectangle(rect) => {
-+                self.draw_shape_shadow(node);
-                 self.open_shape_transform(&rect.transform, &node.bbox);
-                 self.draw_rect_with_gradient(
-                     node.bbox.x,
-@@ -899,10 +900,12 @@ impl SvgRenderer {
+@@ -899,6 +899,7 @@ impl SvgRenderer {
                  );
              }
              RenderNodeType::Line(line) => {
-+                self.draw_shape_shadow(node);
++                self.draw_line_shadow(node, line);
                  self.open_shape_transform(&line.transform, &node.bbox);
                  self.draw_line(line.x1, line.y1, line.x2, line.y2, &line.style);
              }
-             RenderNodeType::Ellipse(ellipse) => {
-+                self.draw_shape_shadow(node);
-                 self.open_shape_transform(&ellipse.transform, &node.bbox);
-                 let cx = node.bbox.x + node.bbox.width / 2.0;
-                 let cy = node.bbox.y + node.bbox.height / 2.0;
-@@ -918,13 +921,12 @@ impl SvgRenderer {
+@@ -918,9 +919,7 @@ impl SvgRenderer {
              RenderNodeType::Image(img) => {
                  // [shot 05] 회전 90/270° 시 bbox extent swap — 이중회전 방지.
                  // [#7193] 그림은 틀(node.bbox)에서 안쪽 여백을 뺀 자리에 그린다.
@@ -1380,65 +1367,23 @@ index 64ca0e5..0032f55 100644
                  self.open_shape_transform(&img.transform, &eff_bbox);
                  self.render_image_node(img, &eff_bbox);
              }
-             RenderNodeType::Path(path) => {
-+                self.draw_shape_shadow(node);
-                 self.open_shape_transform(&path.transform, &node.bbox);
-                 self.draw_path_with_gradient(&path.commands, &path.style, path.gradient.as_deref());
-                 self.draw_path_arrow_markers(path);
-@@ -1298,6 +1300,60 @@ impl SvgRenderer {
+@@ -1298,6 +1297,23 @@ impl SvgRenderer {
          }
      }
  
-+    /// [Jueony] 도형 그림자: 그림자 색 한 가지로 칠한 같은 모양을 옮겨 도형 아래에 그린다.
-+    fn draw_shape_shadow(&mut self, node: &RenderNode) {
-+        let (transform, shadow) = match &node.node_type {
-+            RenderNodeType::Rectangle(item) => (item.transform, item.style.shadow.clone()),
-+            RenderNodeType::Ellipse(item) => (item.transform, item.style.shadow.clone()),
-+            RenderNodeType::Path(item) => (item.transform, item.style.shadow.clone()),
-+            RenderNodeType::Line(item) => (item.transform, item.style.shadow.clone()),
-+            _ => return,
-+        };
-+        let Some(shadow) = shadow else { return };
++    /// [Jueony] 선 그림자: 같은 선을 그림자 색으로 옮겨 아래에 그린다. (다른 도형의 그림자는 `open_shape_shadow`.)
++    fn draw_line_shadow(&mut self, node: &RenderNode, line: &super::render_tree::LineNode) {
++        let Some(shadow) = line.style.shadow.clone() else { return };
 +        let shown = 1.0 - f64::from(shadow.alpha) / 255.0;
 +        if shown <= 0.0 {
 +            return;
 +        }
-+        let color = shadow.color & 0x00FF_FFFF;
-+        let dark = |style: &ShapeStyle, filled: bool| ShapeStyle {
-+            fill_color: filled.then_some(color),
-+            pattern: None,
-+            stroke_color: style.stroke_color.map(|_| color),
-+            shadow: None,
-+            opacity: 1.0,
-+            ..style.clone()
-+        };
-+        let filled = |style: &ShapeStyle, gradient: bool| style.fill_color.is_some() || style.pattern.is_some() || gradient;
 +        self.output.push_str(&format!(
 +            "<g transform=\"translate({},{})\" opacity=\"{shown:.3}\">\n", shadow.offset_x, shadow.offset_y,
 +        ));
-+        self.open_shape_transform(&transform, &node.bbox);
-+        let bbox = node.bbox;
-+        match &node.node_type {
-+            RenderNodeType::Rectangle(item) => {
-+                let picture = node.children.iter().any(|child| matches!(child.node_type, RenderNodeType::Image(_)));
-+                let style = dark(&item.style, picture || filled(&item.style, item.gradient.is_some()));
-+                self.draw_rect_with_gradient(bbox.x, bbox.y, bbox.width, bbox.height, item.corner_radius, &style, None);
-+            }
-+            RenderNodeType::Ellipse(item) => {
-+                let style = dark(&item.style, filled(&item.style, item.gradient.is_some()));
-+                let (rx, ry) = (bbox.width / 2.0, bbox.height / 2.0);
-+                self.draw_ellipse_with_gradient(bbox.x + rx, bbox.y + ry, rx, ry, &style, None);
-+            }
-+            RenderNodeType::Path(item) => {
-+                let style = dark(&item.style, filled(&item.style, item.gradient.is_some()));
-+                self.draw_path_with_gradient(&item.commands, &style, None);
-+            }
-+            RenderNodeType::Line(item) => {
-+                let style = LineStyle { color, shadow: None, ..item.style.clone() };
-+                self.draw_line(item.x1, item.y1, item.x2, item.y2, &style);
-+            }
-+            _ => {}
-+        }
++        self.open_shape_transform(&line.transform, &node.bbox);
++        let style = LineStyle { color: shadow.color & 0x00FF_FFFF, shadow: None, ..line.style.clone() };
++        self.draw_line(line.x1, line.y1, line.x2, line.y2, &style);
 +        self.close_shape_transform(&node.node_type);
 +        self.output.push_str("</g>\n");
 +    }
@@ -1446,7 +1391,7 @@ index 64ca0e5..0032f55 100644
      /// 도형 변환(회전/대칭)이 있으면 `<g transform="...">` 래퍼를 연다.
      fn open_shape_transform(&mut self, transform: &ShapeTransform, bbox: &BoundingBox) {
          if !transform.has_transform() {
-@@ -1325,6 +1381,13 @@ impl SvgRenderer {
+@@ -1325,6 +1341,13 @@ impl SvgRenderer {
              };
              parts.push(format!("rotate({},{},{})", effective_rotation, cx, cy));
          }
@@ -1460,7 +1405,7 @@ index 64ca0e5..0032f55 100644
          self.output
              .push_str(&format!("<g transform=\"{}\">\n", parts.join(" ")));
      }
-@@ -2057,6 +2120,16 @@ impl SvgRenderer {
+@@ -2057,6 +2080,16 @@ impl SvgRenderer {
          if img.crop.is_some_and(|(l, t, r, b)| r <= l || b <= t) {
              return;
          }

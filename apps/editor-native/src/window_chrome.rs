@@ -332,7 +332,7 @@ impl WindowState {
         if let Some((available, _)) = self.story_command_state(command) {
             return available;
         }
-        if let Some(available) = self.object_tool_available(command) {
+        if let Some(available) = self.object_tool_available(command).or_else(|| self.drawn_content_available(command)) {
             return available;
         }
         let Ok(preview) = self.preview.try_borrow() else { return true };
@@ -1216,6 +1216,15 @@ impl WindowState {
             M::TableMarginNone, M::TableMarginNarrow, M::TableMarginNormal, M::TableMarginWide, M::TableMarginDialog];
         const CAPTIONS: &[M] = &[M::CaptionTop, M::CaptionBottom, M::CaptionLeftTop, M::CaptionLeftMiddle, M::CaptionLeftBottom, M::CaptionRightTop,
             M::CaptionRightMiddle, M::CaptionRightBottom, M::CaptionNone, M::CaptionNumber, M::EditObjectCaption, M::EditFirstTableCaption];
+        const CHART: &[MenuCommand] = &[M::InsertChart, M::InsertChartFromTable, M::EditChartData, M::ChartTurnRows, M::ChangeChartKind, M::ChartParts,
+            M::ChartDesign, M::ChartFormat, M::ChartTitle, M::ChartAxisTitles, M::ChartLabels, M::ChartGridLines,
+            M::ChartLegendNone, M::ChartLegendRight, M::ChartLegendLeft, M::ChartLegendTop, M::ChartLegendBottom,
+            M::ChartLayout1, M::ChartLayout2, M::ChartLayout3, M::ChartLayout4, M::ChartLayout5, M::ChartLayout6,
+            M::ChartLayout7, M::ChartLayout8, M::ChartColours1, M::ChartColours2, M::ChartColours3, M::ChartColours4,
+            M::ChartColours5, M::ChartColours6, M::ChartColours7, M::ChartColours8, M::ChartColours9, M::ChartStyle1,
+            M::ChartStyle2, M::ChartStyle3, M::ChartStyle4, M::ChartStyle5, M::ChartStyle6, M::ChartStyle7, M::ChartStyle8];
+        const TEXT_ART: &[MenuCommand] = &[M::InsertTextArt, M::EditTextArt, M::TextArtLeft, M::TextArtRight, M::TextArtCenter, M::TextArtJustify,
+            M::TextArtDistribute, M::TextArtShadowNone, M::TextArtShadowApart, M::TextArtShadowJoined];
         const INSERT: &[FileEntry] = &[
             Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve, M::ShapeFreeLine, M::ShapeRoundRectangle, M::ShapePalette, M::DrawContinuously]),
             Sub("연결선(&Z)", &[M::ConnectorStraight, M::ConnectorStraightArrow, M::ConnectorStraightBoth, M::ConnectorBent, M::ConnectorBentArrow, M::ConnectorBentBoth,
@@ -1225,7 +1234,7 @@ impl WindowState {
             Sub("표(&T)", &[M::InsertTable, M::InsertTableGrid, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
                 M::InsertThousandsSeparators, M::RemoveThousandsSeparators]),
             Item("표/셀 속성(&2)...", M::TableProperties), Sub("셀 테두리(&3)", BORDERS), Sub("셀 배경(&4)", FILLS), Sub("셀 정렬(&5)", ALIGNS), Sub("표·셀 여백(&6)", MARGINS),
-            Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), Sub("멀티미디어(&R)", &[M::InsertVideo, M::InsertSound, M::PlayVideo]),
+            Sub("차트(&J)", CHART), Sub("글맵시(&W)", TEXT_ART), Item("글상자(&Q)", M::EditTextBox), Sub("멀티미디어(&R)", &[M::InsertVideo, M::InsertSound, M::PlayVideo]),
             Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject, M::EditOleObject, M::OleObjectProperties]),
             Sub("캡션 넣기(&M)", CAPTIONS), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),

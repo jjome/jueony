@@ -39,6 +39,10 @@ fn engine_cells(at: &CellsRange) -> rhwp_wrap::CellsAt {
     }
 }
 
+pub(super) fn cells_text(document: &Document, at: &CellsRange) -> Result<Vec<Vec<String>>, DocumentError> {
+    document.cells_text(&engine_cells(at)).map_err(edit_error)
+}
+
 pub(super) fn cells_state(document: &Document, at: &CellsRange) -> Result<CellsState, DocumentError> {
     document.cells_state(&engine_cells(at)).map_err(edit_error)
 }

@@ -134,7 +134,16 @@ impl EngineDocument {
                 front_pages = painted_rows(core, address).ok_or_else(|| failed_at(117))?;
                 rear_pages = painted_rows(core, rear).ok_or_else(|| failed_at(118))?;
             } else if front_pages.len() == 1 && !source.common.treat_as_char && !gap {
-                let rear_part_end = (rear_pages.len() > 1).then(|| body_table(core, rear).and_then(|table| last_part_end(table, &heights[usize::from(row)..], &rear_pages))).flatten();
+                // A second table not kept in the page that goes on to another page in columns leaves
+                // its later parts to the last column of the next pages, and the paragraphs after it
+                // start the next column at its top (Hangul 2024, 12-19: 90 rows after five lines in
+                // two columns split above row 20 → the empty paragraph after the tables at 0).
+                let rear_flows_on = in_columns && !source.common.flow_with_text && rear_pages.len() > 1;
+                let rear_part_end = if rear_flows_on {
+                    Some(0)
+                } else {
+                    (rear_pages.len() > 1).then(|| body_table(core, rear).and_then(|table| last_part_end(table, &heights[usize::from(row)..], &rear_pages))).flatten()
+                };
                 place_below_front_table(core, address, rear, rear_pages.len() == 1, rear_part_end);
                 balance_distributed_end(core, anchor.section, rear.anchor.paragraph, None);
                 if format == DocumentFormat::Hwp && (source.page_break == TablePageBreak::None || in_columns) {
@@ -1328,14 +1337,65 @@ mod tests {
     /// 안으로 제한 off) after five lines in two 신문 columns: above row 46 the first table goes on in
     /// the second column of page 2 and the second table starts the second column of page 1 (0, the
     /// empty paragraph after it at 58256); above row 20 the second table follows the first in the
-    /// first column (32924). Jueony splits the files Hangul saved before alike, with no empty
-    /// paragraph between the tables, and so the 12-17 files of such tables.
+    /// first column (32924), stores the 25 rows that fit there (32050) and the empty paragraph
+    /// after it starts the second column (0). Jueony splits the files Hangul saved before alike,
+    /// with no empty paragraph between the tables, and so the 12-17 files of such tables.
     #[test]
     fn tables_not_kept_in_the_page_split_in_columns_like_hanguls() {
+        tables_not_kept_in_the_page_split_in_columns();
+    }
+
+    /// Hangul's own file of the split above row 20 (12-19): a whole 19-row table at 8000 and the
+    /// second table at 32924 in the first column, 25 of its rows there. The engine drew both 3000
+    /// units higher and so painted 27 rows of the second table in the column.
+    #[test]
+    fn tables_not_kept_in_the_page_draw_where_their_lines_are_in_columns() {
+        use ::rhwp::renderer::render_tree::RenderNodeType;
+        let files: [&[u8]; 2] = [
+            include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-twenty.hwp"),
+            include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-twenty.hwpx"),
+        ];
+        for (index, bytes) in files.into_iter().enumerate() {
+            let document = open_document(bytes).unwrap();
+            let core = &document.inner.core;
+            let section = &core.document().sections[0];
+            let body = ::rhwp::model::page::PageAreas::from_page_def(&section.section_def.page_def).body_area;
+            let tree = core.build_page_render_tree(0).unwrap();
+            let mut tops = Vec::new();
+            let mut stack = vec![&tree.root];
+            while let Some(node) = stack.pop() {
+                if let RenderNodeType::Table(table) = &node.node_type {
+                    if table.cell_context.is_none() {
+                        tops.push((table.para_index.unwrap(), (node.bbox.y * 7200.0 / 96.0).round() as i64));
+                        continue;
+                    }
+                }
+                stack.extend(node.children.iter());
+            }
+            tops.sort();
+            let expected: Vec<(usize, i64)> = [5usize, 6].into_iter().map(|paragraph| {
+                let host = &section.paragraphs[paragraph];
+                let Some(Control::Table(table)) = host.controls.first() else { panic!("file {index}: no table in {paragraph}") };
+                (paragraph, i64::from(body.top) + i64::from(host.line_segs[0].vertical_pos) + i64::from(table.outer_margin_top))
+            }).collect();
+            assert_eq!(tops.len(), 2, "file {index}: {tops:?}");
+            for (found, wanted) in tops.iter().zip(&expected) {
+                assert!(found.0 == wanted.0 && (found.1 - wanted.1).abs() <= 8, "file {index}: {tops:?} != {expected:?}");
+            }
+            let second = TableAddress { anchor: BodyParagraph { section: 0, paragraph: 6 }, control: 0 };
+            assert_eq!(painted_rows(core, second).unwrap(), vec![(0, 0, 24), (1, 25, 70)], "file {index}");
+        }
+    }
+
+    fn tables_not_kept_in_the_page_split_in_columns() {
         splits_like_hanguls_file("at 46 hwpx", include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-forty-six-before.hwpx"),
             include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-forty-six.hwpx"), &[DocumentFormat::Hwpx]);
         splits_like_hanguls_file("at 46 hwp", include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-forty-six-before.hwp"),
             include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-forty-six.hwp"), &[DocumentFormat::Hwp]);
+        splits_like_hanguls_file("at 20 hwpx", include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-twenty-before.hwpx"),
+            include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-twenty.hwpx"), &[DocumentFormat::Hwpx]);
+        splits_like_hanguls_file("at 20 hwp", include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-twenty-before.hwp"),
+            include_bytes!("../../../tests/fixtures/hangul-table-split-flow-off-cols-at-twenty.hwp"), &[DocumentFormat::Hwp]);
         let files: [&[u8]; 5] = [
             include_bytes!("../../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-2col.hwpx"),
             include_bytes!("../../../../../apps/editor-native/tests/fixtures/long-table-split-flow0-2col-last.hwpx"),

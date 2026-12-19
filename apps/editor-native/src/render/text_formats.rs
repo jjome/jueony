@@ -356,7 +356,7 @@ mod tests {
                 font_weight: weight,
                 font_slant: slant,
                 underline: BodyUnderline::Off,
-                color: [0, 0, 0], highlight: None, letter_spacing: 0.0, width_ratio: 1.0,
+                color: [0, 0, 0], highlight: None, letter_spacing: 0.0, width_ratio: 1.0, effects: Default::default(),
             }
         }).collect();
         DocumentPage {
@@ -364,7 +364,7 @@ mod tests {
             cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             size: PageRect { x: 0.0, y: 0.0, width: f64::from(sheet.width), height: f64::from(sheet.height) },
-            text, tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new(), text_boxes: Vec::new(),
+            text, note_marks: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new(), text_boxes: Vec::new(),
         }
     }
 

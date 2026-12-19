@@ -36,6 +36,7 @@ use self::picture::PictureCache;
 mod amd_display;
 mod equation;
 mod page_gradient;
+mod run_effects;
 
 mod text_formats;
 use self::text_formats::TextFormats;
@@ -558,7 +559,7 @@ impl Surface {
                     .then_some(proof)
             });
             let preedit = frame.preedit.filter(|_| draw_body);
-            if preedit.is_some() || document_page.is_some_and(|page| !page.text.is_empty()) {
+            if preedit.is_some() || document_page.is_some_and(|page| !page.text.is_empty() || !page.note_marks.is_empty()) {
                 formats.refresh_system_fonts();
             }
             let body_caret = frame.caret.as_ref().and_then(|caret| {
@@ -588,6 +589,9 @@ impl Surface {
                 |document| document.text.iter().filter(|run| !run.text.is_empty())
                     .map(|run| TextSpan::with_formats(formats, run, &page)).collect::<Result<Vec<_>>>(),
             )?;
+            // 각주·미주 번호 in the text.
+            let note_marks = document_page.into_iter().flat_map(|document| &document.note_marks)
+                .map(|run| TextSpan::with_formats(formats, run, &page).map(|span| (span, run))).collect::<Result<Vec<_>>>()?;
             let mut canvas_caret = None;
             let shadow = D2D_RECT_F {
                 left: paper.left + 3.0,
@@ -1209,17 +1213,9 @@ impl Surface {
                     }
                 }
                 // Each run in its own colour (links, 글자 색); black runs keep the text brush.
-                let colors = document_page.into_iter()
-                    .flat_map(|document| document.text.iter().filter(|run| !run.text.is_empty()).map(|run| run.color));
-                for (span, color) in spans.iter().zip(colors.chain(std::iter::repeat([0, 0, 0]))) {
-                    let color = crate::hangul_chrome::view_ink(color);
-                    let brush = if color == [0, 0, 0] {
-                        &self.text
-                    } else {
-                        self.paper.SetColor(&rgb(color[0], color[1], color[2]));
-                        &self.paper
-                    };
-                    span.draw(&self.target, brush);
+                let runs = document_page.into_iter().flat_map(|document| document.text.iter().filter(|run| !run.text.is_empty()));
+                for (span, run) in spans.iter().zip(runs).chain(note_marks.iter().map(|(span, run)| (span, *run))) {
+                    run_effects::draw(&self.target, &self.factory, &self.text, &self.paper, span, run, &page);
                 }
                 self.paper.SetColor(&rgb(255, 255, 255));
                 if crate::hangul_chrome::view_flag("한자 발음 표시") {
@@ -1643,6 +1639,8 @@ struct TextSpan {
     origin: Vector2,
     /// 장평: the run is drawn narrowed (or widened) by this factor from its origin.
     width_ratio: f32,
+    /// 강조점 over the run.
+    marks: Vec<(IDWriteTextLayout, Vector2)>,
 }
 
 /// Isolated observation of the same TextSpan instances passed to DrawTextLayout.
@@ -1744,16 +1742,17 @@ pub(crate) mod rectangle_story_probe {
 impl TextSpan {
     /// Draws the run, narrowed about its origin by its 장평 (a 덧말 squeezed over a narrower
     /// 본말, or text whose 글자 모양 has 장평 other than 100 %).
-    fn draw(&self, target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush) {
+    fn draw_moved(&self, target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush, by: Vector2) {
+        let origin = Vector2::new(self.origin.X + by.X, self.origin.Y + by.Y);
         unsafe {
             if (self.width_ratio - 1.0).abs() < 1e-4 {
-                target.DrawTextLayout(self.origin, &self.layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                target.DrawTextLayout(origin, &self.layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
                 return;
             }
             let mut base = Matrix3x2::identity();
             target.GetTransform(&mut base);
-            target.SetTransform(&(Matrix3x2::scale_around(self.width_ratio, 1.0, self.origin) * base));
-            target.DrawTextLayout(self.origin, &self.layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            target.SetTransform(&(Matrix3x2::scale_around(self.width_ratio, 1.0, origin) * base));
+            target.DrawTextLayout(origin, &self.layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             target.SetTransform(&base);
         }
     }
@@ -1788,7 +1787,9 @@ impl TextSpan {
         // spacing is given unscaled.
         let width_ratio = if run.width_ratio.is_finite() && run.width_ratio > 0.0 { run.width_ratio as f32 } else { 1.0 };
         let family = if run.font_family.is_empty() { "Segoe UI" } else { &run.font_family };
-        let size = (run.font_size as f32 * page.zoom).max(1.0);
+        // 첨자 is drawn smaller, its baseline off the line's.
+        let (font_size, rise) = run.effects.script.unwrap_or((run.font_size, 0.0));
+        let size = (font_size as f32 * page.zoom).max(1.0);
         let weight = match run.font_weight {
             FontWeight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
             FontWeight::Bold => DWRITE_FONT_WEIGHT_BOLD,
@@ -1808,16 +1809,17 @@ impl TextSpan {
                     (page.bottom - page.top).max(1.0),
                     page.zoom,
                 ),
-                (run.underline == BodyUnderline::Single, (run.letter_spacing as f32 * page.zoom / width_ratio)),
+                (run.underline == BodyUnderline::Single && !run.effects.lines_underline, (run.letter_spacing as f32 * page.zoom / width_ratio)),
             )?;
             let mut line = [DWRITE_LINE_METRICS::default()];
             let mut line_count = 0;
             layout.GetLineMetrics(Some(&mut line), &mut line_count)?;
             let origin = Vector2::new(
                 page.left + run.bounds.x as f32 * page.zoom,
-                page.top + run.baseline_y as f32 * page.zoom - line[0].baseline,
+                page.top + (run.baseline_y + rise) as f32 * page.zoom - line[0].baseline,
             );
-            Ok(Self { layout, origin, width_ratio })
+            let marks = run_effects::marks(formats, run, page)?;
+            Ok(Self { layout, origin, width_ratio, marks })
         }
     }
 }
@@ -1878,7 +1880,7 @@ mod tests {
             font_weight: FontWeight::Regular,
             font_slant: FontSlant::Upright,
             underline: BodyUnderline::Off,
-            color: [0, 0, 0], highlight: None, letter_spacing: 0.0, width_ratio: 1.0,
+            color: [0, 0, 0], highlight: None, letter_spacing: 0.0, width_ratio: 1.0, effects: Default::default(),
         };
         for (font_weight, expected_weight) in [
             (FontWeight::Regular, DWRITE_FONT_WEIGHT_NORMAL),
@@ -1935,7 +1937,7 @@ mod tests {
             font_weight: FontWeight::Regular,
             font_slant: FontSlant::Upright,
             underline: BodyUnderline::Off,
-            color: [0, 0, 0], highlight: None, letter_spacing: 1.0, width_ratio: 1.0,
+            color: [0, 0, 0], highlight: None, letter_spacing: 1.0, width_ratio: 1.0, effects: Default::default(),
         };
         let natural = TextSpan::new(&write, &run, &page)?;
         let narrow = TextSpan::new(&write, &PageTextRun { width_ratio: 2.0 / 3.0, ..run.clone() }, &page)?;

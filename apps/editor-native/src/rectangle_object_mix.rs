@@ -254,7 +254,7 @@ mod tests {
             basic_rectangle: None, basic_rectangle_pair: Some([rectangle(1, 10.0), rectangle(2, 60.0)]),
             basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(), ole_objects: Vec::new(),
             cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(), paragraph_borders: Vec::new(),
-            text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
+            text: Vec::new(), note_marks: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
             pictures, equations, text_boxes: Vec::new(),
         }
     }

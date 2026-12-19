@@ -111,6 +111,7 @@ pub(crate) fn page(
             font_weight: super::app_weight(run.font_weight),
             font_slant: super::app_slant(run.font_slant),
             underline: super::app_underline(run.underline), color: run.color, highlight: run.highlight, letter_spacing: run.letter_spacing, width_ratio: run.width_ratio,
+            effects: super::run_effects(run.effects),
         }).collect(),
     }))
 }

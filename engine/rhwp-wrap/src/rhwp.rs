@@ -141,6 +141,7 @@ mod cell_subdivision;
 pub(crate) mod table_projection;
 mod body_line_range;
 mod ruby;
+mod run_effects;
 mod modify_target;
 mod modify_data;
 mod hidden_comment;
@@ -1375,7 +1376,7 @@ impl EngineDocument {
                 let [r, g, b, _] = background.background_color?.to_le_bytes();
                 Some((page_rect(node.bbox), [r, g, b]))
             }),
-            index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
+            index, size, text: Vec::new(), note_marks: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
             cell_backgrounds: Vec::new(),
             paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
@@ -2745,14 +2746,18 @@ fn collect_preview(
                     highlight: (run.style.shade_color >> 24 == 0 && run.style.shade_color & 0x00FF_FFFF != 0x00FF_FFFF).then(|| page_background::rgb(run.style.shade_color)),
                     letter_spacing: run.style.letter_spacing,
                     width_ratio: if run.style.ratio > 0.0 { run.style.ratio } else { 1.0 },
+                    effects: run_effects::of_run(node, run, text),
                 };
                 // 글자 격자: each character stands where the engine puts it (its pitches).
                 if run.style.char_grid.is_some() && !text.contains('\t') {
-                    page.text.extend(split_on_char_grid(base, &run.style));
+                    page.text.extend(run_effects::keep_whole(split_on_char_grid(base.clone(), &run.style), &base));
                 } else {
-                    page.text.extend(split_at_tabs(base, &run.style.tab_leaders));
+                    page.text.extend(run_effects::keep_whole(split_at_tabs(base.clone(), &run.style.tab_leaders), &base));
                 }
             }
+        }
+        RenderNodeType::FootnoteMarker(marker) if include_content && !marker.text.is_empty() => {
+            page.note_marks.push(run_effects::note_mark(node, marker));
         }
         RenderNodeType::Table(table) => {
             if include_content {
@@ -2856,7 +2861,10 @@ fn collect_preview(
         // 글자 테두리/배경 and 형광펜: the engine puts a run's background box and its border sides
         // in the text line, around the run.
         RenderNodeType::TextLine(_) if include_content => {
-            if let Some(clip) = hit_clip {
+            run_effects::enter_line(node);
+            // Table cells, boxes, notes and headers have no hit area, but their boxes show too.
+            {
+                let clip = hit_clip.unwrap_or(page.size);
                 for child in &node.children {
                     if !child.visible || child.editor_only {
                         continue;
@@ -3009,12 +3017,12 @@ fn collect_preview(
             .filter(|drop| *drop >= node.bbox.height.max(1.0)),
         _ => None,
     };
-    let first_run = page.text.len();
+    let (first_run, first_mark) = (page.text.len(), page.note_marks.len());
     for child in &node.children {
         collect_preview(child, core, page, hit_clip, include_content, picture_budget);
     }
     if let Some(drop) = line_drop {
-        for run in &mut page.text[first_run..] {
+        for run in page.text[first_run..].iter_mut().chain(&mut page.note_marks[first_mark..]) {
             run.baseline_y += drop;
             run.bounds.y += drop;
         }

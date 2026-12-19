@@ -99,6 +99,7 @@ pub(super) fn collect_page_items(node: &RenderNode, run: &TextRunNode, overlap: 
             highlight: None,
             letter_spacing: 0.0,
             width_ratio: 1.0,
+            effects: Default::default(),
         });
     }
     let format = super::character_format_from_flags(run.style.bold, run.style.italic);
@@ -116,6 +117,7 @@ pub(super) fn collect_page_items(node: &RenderNode, run: &TextRunNode, overlap: 
             highlight: None,
             letter_spacing: 0.0,
             width_ratio: letter.ratio,
+            effects: Default::default(),
         });
     }
 }

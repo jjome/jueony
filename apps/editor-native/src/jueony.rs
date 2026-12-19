@@ -41,6 +41,9 @@ mod recipe_extension;
 mod cell_looks;
 #[path = "jueony_section_tools.rs"]
 mod section_tools;
+// 변경 내용 추적, 문서 비교 and the versions kept in a document.
+#[path = "jueony_tracking.rs"]
+mod tracking;
 #[path = "jueony_form_fill.rs"]
 mod form_fill;
 #[path = "jueony_story_screens.rs"]
@@ -1072,6 +1075,27 @@ impl Jueony {
         self.host.apply_line_break_rule(version)
     }
 
+    /// 그림 넣기·바꾸기·연결·용량 줄이기, 동영상 and 그리기마당, as one edit.
+    pub fn edit_pictures(&mut self, version: DocumentVersion, edit: &crate::picture_edits::PictureEdit) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_pictures(version, edit)
+    }
+
+    /// Every picture in the document, in order.
+    pub fn document_pictures(&self, version: DocumentVersion) -> Result<Vec<crate::picture_edits::DocumentPicture>, DocumentError> {
+        self.host.document_pictures(version)
+    }
+
+    pub fn picture_query(&self, version: DocumentVersion, query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        self.host.picture_query(version, query)
+    }
+
+    /// 연결 그림 새로 고침: reads linked files again; not an edit.
+    pub fn refresh_linked_pictures(
+        &mut self, version: DocumentVersion, folder: Option<&std::path::Path>, again: bool,
+    ) -> Result<(usize, Vec<String>), DocumentError> {
+        self.host.refresh_linked_pictures(version, folder, again)
+    }
+
     /// Every OLE object directly in the body, with its storage, size and display.
     pub fn body_ole_objects(&self, version: DocumentVersion) -> Result<Vec<crate::BodyOleObject>, DocumentError> {
         self.host.body_ole_objects(version)
@@ -1083,6 +1107,14 @@ impl Jueony {
         &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.replace_ole_object(version, owner, storage, width, height)
+    }
+
+    /// OLE 연결's 원본 변경 and 연결 끊기: another storage, linked or embedded, as one edit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn relink_ole_object(
+        &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32, icon: bool, link: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.relink_ole_object(version, owner, storage, width, height, icon, link)
     }
 
     /// 개체 속성: the OLE object at `owner` takes `width`×`height` HWP units, as one edit.
@@ -1864,6 +1896,31 @@ impl Jueony {
     /// 하이퍼링크로 연결 상호 참조), for the pointer's hand shape.
     pub fn link_under_point(&self, version: DocumentVersion, page_index: u32, x: f64, y: f64) -> bool {
         self.host.link_under_point(version, page_index, x, y)
+    }
+
+    /// XML 문서: the schema streams the document carries, if it is an XML form.
+    pub fn xml_form_streams(&self, version: DocumentVersion) -> Result<Option<crate::document_reading::XmlFormStreams>, DocumentError> {
+        self.host.xml_form_streams(version)
+    }
+
+    /// XML 문서: every 누름틀 in document order.
+    pub fn xml_form_fields(&self, version: DocumentVersion) -> Result<Vec<crate::document_reading::XmlFormField>, DocumentError> {
+        self.host.xml_form_fields(version)
+    }
+
+    /// XML 문서: applies `edits` as one undo step; the version stays when nothing changed.
+    pub fn edit_xml_form(&mut self, version: DocumentVersion, edits: &[crate::document_reading::XmlFormEdit]) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_xml_form(version, edits)
+    }
+
+    /// The body in reading order, for 점자로 바꾸기 and DAISY로 저장하기.
+    pub fn reading_content(&self, version: DocumentVersion) -> Result<crate::document_reading::ReadingContent, DocumentError> {
+        self.host.reading_content(version)
+    }
+
+    /// DAISY 스타일 가져오기: adds the styles the document lacks as one undo step.
+    pub fn add_reading_styles(&mut self, version: DocumentVersion, styles: &[crate::document_reading::ReadingStyle]) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.add_reading_styles(version, styles)
     }
 
     /// The web addresses linked in a body paragraph, with their byte ranges.

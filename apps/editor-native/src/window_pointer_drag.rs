@@ -349,6 +349,9 @@ impl WindowState {
             return;
         }
         // 두 번 누르기 on an OLE object opens it in its program, as in Hangul.
+        if self.double_click_video(hwnd) {
+            return;
+        }
         if self.double_click_ole_object(hwnd) || self.double_click_equation(hwnd) {
             return;
         }
@@ -356,7 +359,8 @@ impl WindowState {
         if self.double_click_object(hwnd) {
             return;
         }
-        if self.double_click_object(hwnd) {
+        // On any other object it opens 개체 속성.
+        if self.double_click_object_properties(hwnd) {
             return;
         }
         // 두 번 누르기 on a 덧말 opens 덧말 고치기, as in Hangul.

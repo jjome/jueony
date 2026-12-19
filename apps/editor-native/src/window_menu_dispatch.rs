@@ -79,6 +79,15 @@ impl WindowState {
             self.set_notice(hwnd, "복사를 제한한 배포용 문서의 내용은 AI에 보낼 수 없습니다.");
             return true;
         }
+        // Nor may another file be made of it.
+        if matches!(command, MenuCommand::SavePagesAsPictures | MenuCommand::SavePicture | MenuCommand::SaveAllPictures
+            | MenuCommand::SaveObjectAsPicture | MenuCommand::RegisterDrawingPiece | MenuCommand::SaveNotes
+            | MenuCommand::XmlDocumentSave | MenuCommand::BrailleDocument | MenuCommand::BrailleSelection | MenuCommand::DaisySave)
+            && self.preview.try_borrow().is_ok_and(|preview| preview.protection().distribution.is_some())
+        {
+            self.set_notice(hwnd, "배포용 문서는 다른 파일로 저장할 수 없습니다.");
+            return true;
+        }
         match command {
             // 도형 그리기, 연결선, 다각형 편집, 격자와 안내선.
             MenuCommand::ShapeRectangle | MenuCommand::ShapeEllipse | MenuCommand::ShapeLine | MenuCommand::ShapeArc
@@ -245,6 +254,25 @@ impl WindowState {
             MenuCommand::BodyBookmarks => self.open_body_bookmarks(hwnd),
             MenuCommand::Preferences => self.open_preferences(hwnd),
             MenuCommand::DocumentLink => self.open_document_link(hwnd),
+            MenuCommand::XmlFormCreate => self.create_xml_form(hwnd),
+            MenuCommand::XmlFormMadang => self.open_xml_forms(hwnd),
+            MenuCommand::XmlDocumentOpen => self.open_xml_document(hwnd),
+            MenuCommand::XmlDocumentSave => self.save_xml_document(hwnd),
+            MenuCommand::XmlValidate => self.validate_xml_form(hwnd),
+            MenuCommand::XmlFieldCreate => self.create_xml_field(hwnd),
+            MenuCommand::XmlFieldRepeat => self.repeat_xml_field(hwnd, false),
+            MenuCommand::XmlFieldType => self.change_xml_field_type(hwnd),
+            MenuCommand::XmlFieldDelete => self.delete_xml_field(hwnd),
+            MenuCommand::XmlGroupSet => self.set_xml_group(hwnd),
+            MenuCommand::XmlGroupRelease => self.release_xml_group(hwnd),
+            MenuCommand::XmlGroupShow => self.show_xml_group(hwnd),
+            MenuCommand::XmlGroupRepeat => self.repeat_xml_field(hwnd, true),
+            MenuCommand::XmlGroupDelete => self.delete_xml_group(hwnd),
+            MenuCommand::BrailleDocument => self.convert_to_braille(hwnd, false),
+            MenuCommand::BrailleSelection => self.convert_to_braille(hwnd, true),
+            MenuCommand::BrailleSettings => self.open_braille_settings(hwnd),
+            MenuCommand::DaisySave => self.save_daisy(hwnd),
+            MenuCommand::DaisyStyles => self.import_daisy_styles(hwnd),
             MenuCommand::CompatibleDocument => self.open_compatible_document(hwnd),
             MenuCommand::GoTo => self.go_to_place(hwnd),
             MenuCommand::TableDefaultPadding => self.run_cell_command(hwnd, MenuCommand::TableInnerMarginDialog),
@@ -327,6 +355,21 @@ impl WindowState {
             MenuCommand::ViewTextBoxParagraphs => self.view_text_box_paragraphs(hwnd),
             MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
             MenuCommand::DeletePicture => self.run_file_command(hwnd, FileCommand::DeletePicture),
+            MenuCommand::ReplacePicture => self.replace_selected_picture(hwnd),
+            MenuCommand::SavePicture => self.save_selected_picture(hwnd),
+            MenuCommand::SaveAllPictures => self.save_all_pictures(hwnd),
+            MenuCommand::ReducePictures => self.reduce_pictures(hwnd),
+            MenuCommand::RefreshLinkedPictures => self.refresh_linked_pictures(hwnd),
+            MenuCommand::PictureInformation => self.picture_information(hwnd),
+            MenuCommand::InsertScreenShot => self.insert_screen_shot(hwnd),
+            MenuCommand::DrawingGallery => self.open_drawing_gallery(hwnd),
+            MenuCommand::RegisterDrawingPiece => self.register_drawing_piece(hwnd),
+            MenuCommand::SaveObjectAsPicture => self.save_object_as_picture(hwnd),
+            MenuCommand::InsertVideo => self.insert_video(hwnd),
+            MenuCommand::InsertSound => self.insert_sound(hwnd),
+            MenuCommand::PlayVideo => self.play_selected_video(hwnd),
+            MenuCommand::OleLinks => self.show_ole_links(hwnd),
+            MenuCommand::EmbedPicture => self.embed_selected_picture(hwnd),
             MenuCommand::InspectEquation => self.run_file_command(hwnd, FileCommand::InspectEquation),
             MenuCommand::EditEquation => self.run_file_command(hwnd, FileCommand::EditEquation),
             MenuCommand::DeleteEquation => self.run_file_command(hwnd, FileCommand::DeleteEquation),
@@ -398,6 +441,20 @@ impl WindowState {
             MenuCommand::RejectChangeAtCaret => self.reject_change_at_caret(hwnd),
             MenuCommand::PreviousTrackedChange => self.step_tracked_change(hwnd, false),
             MenuCommand::NextTrackedChange => self.step_tracked_change(hwnd, true),
+            MenuCommand::TrackShowText | MenuCommand::TrackShowFormats | MenuCommand::TrackShowNotes | MenuCommand::TrackShowMemos => {
+                self.toggle_shown_changes(hwnd, command)
+            }
+            MenuCommand::TrackUserName => self.change_track_author(hwnd),
+            MenuCommand::TrackProtection => self.protect_tracked_changes(hwnd),
+            MenuCommand::AcceptChangeNext => self.resolve_change_at_caret(hwnd, true, Some(true)),
+            MenuCommand::AcceptChangePrevious => self.resolve_change_at_caret(hwnd, true, Some(false)),
+            MenuCommand::RejectChangeNext => self.resolve_change_at_caret(hwnd, false, Some(true)),
+            MenuCommand::RejectChangePrevious => self.resolve_change_at_caret(hwnd, false, Some(false)),
+            MenuCommand::AcceptShownChanges => self.resolve_shown_changes(hwnd, true),
+            MenuCommand::RejectShownChanges => self.resolve_shown_changes(hwnd, false),
+            MenuCommand::TrackSyncView => self.sync_track_view(hwnd),
+            MenuCommand::DocumentVersions => self.manage_kept_versions(hwnd),
+            MenuCommand::CompareDocuments => self.compare_documents(hwnd),
             MenuCommand::InsertFormPushButton => self.insert_body_form_object(hwnd, 0),
             MenuCommand::InsertFormCheckBox => self.insert_body_form_object(hwnd, 1),
             MenuCommand::InsertFormComboBox => self.insert_body_form_object(hwnd, 2),
@@ -526,6 +583,18 @@ impl WindowState {
             MenuCommand::ProofMarkSymbol => self.insert_proof_mark(hwnd, 11),
             MenuCommand::ProofMarkLineBreak => self.insert_proof_mark(hwnd, 12),
             MenuCommand::ProofMarkLineSpace => self.insert_proof_mark(hwnd, 13),
+            MenuCommand::ProofMarkMemo => self.insert_proof_mark(hwnd, 14),
+            MenuCommand::ProofMarkLineLink => self.insert_proof_mark(hwnd, 15),
+            MenuCommand::ProofMarkTransfer => self.insert_proof_mark(hwnd, 16),
+            MenuCommand::ProofMarkLineTransfer => self.insert_proof_mark(hwnd, 17),
+            MenuCommand::ProofMarkRightMove => self.insert_proof_mark(hwnd, 18),
+            MenuCommand::ProofMarkLeftMove => self.insert_proof_mark(hwnd, 19),
+            MenuCommand::ProofMarkDataLink => self.insert_proof_mark(hwnd, 20),
+            MenuCommand::ToggleProofMarks => {
+                crate::hangul_chrome::toggle_view_flag("교정 부호");
+                invalidate(hwnd);
+                self.refresh_chrome();
+            }
             MenuCommand::SplitNone => self.set_edit_split(hwnd, 0),
             MenuCommand::SplitHorizontal => self.set_edit_split(hwnd, 1),
             MenuCommand::SplitVertical => self.set_edit_split(hwnd, 2),

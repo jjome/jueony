@@ -615,7 +615,7 @@ impl WindowState {
 
     /// 두 번 누르기 on a drawing object, picture or group opens its 개체 속성, as in Hangul; a text
     /// box and an equation keep what a click on them does.
-    pub(super) fn double_click_object(&self, hwnd: HWND) -> bool {
+    pub(super) fn double_click_object_properties(&self, hwnd: HWND) -> bool {
         let opens = self.preview.try_borrow().is_ok_and(|preview| {
             matches!(preview.chosen_looks().as_slice(), [(_, look)]
                 if look.text_box.is_none() && !matches!(look.kind, ObjectKind::Equation | ObjectKind::Ole))

@@ -348,6 +348,10 @@ impl WindowState {
             MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana => preview.has_character_conversion_block(),
             MenuCommand::ConvertToHangul | MenuCommand::ConvertChinese => preview.has_character_conversion_block()
                 || preview.story_conversion_block().is_some(),
+            MenuCommand::XmlDocumentSave | MenuCommand::XmlValidate | MenuCommand::XmlFieldCreate | MenuCommand::XmlFieldRepeat
+            | MenuCommand::XmlFieldType | MenuCommand::XmlFieldDelete | MenuCommand::XmlGroupSet | MenuCommand::XmlGroupRelease
+            | MenuCommand::XmlGroupShow | MenuCommand::XmlGroupRepeat | MenuCommand::XmlGroupDelete => preview.has_xml_form(),
+            MenuCommand::BrailleSelection => preview.selected_plain_text().is_some(),
             MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
             MenuCommand::GroupObjects => preview.boxed_object_count() >= 2,
@@ -857,13 +861,14 @@ impl WindowState {
             Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ConvertPdf),
             // 호환 문서 sits where Hangul's 파일 command list has it, before XML 문서.
             Item("그림을 오피스 문서로 변환하기(&H)...", M::ConvertPictures), Item("호환 문서(&U)...", M::CompatibleDocument),
-            GreySub("XML 문서(&M)"), Separator,
+            Sub("XML 문서(&M)", &[M::XmlFormCreate, M::XmlFormMadang, M::XmlDocumentOpen, M::XmlDocumentSave, M::XmlValidate, M::XmlFieldCreate, M::XmlFieldRepeat,
+                M::XmlFieldType, M::XmlFieldDelete, M::XmlGroupSet, M::XmlGroupRelease, M::XmlGroupShow, M::XmlGroupRepeat, M::XmlGroupDelete]), Separator,
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs), Item("블록 저장(&R)...", M::SaveBlock),
             Item("PDF로 저장하기(&F)...", M::ExportPdf), Item("그림으로 저장하기...", M::SavePagesAsPictures), Item("저장 설정...", M::SaveSettings),
             Item("모바일 최적화 문서로 저장하기(&B)...", M::SavePhoneCopy), Item("한글 97 문서로 저장하기(&7)...", M::SaveHangul97), Separator,
-            Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&N)...", M::DocumentLink), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
+            Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&N)...", M::DocumentLink), Sub("DAISY 문서(&W)", &[M::DaisySave, M::DaisyStyles]), List("CCL 넣기(&L)...", LIST_CCL),
             List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
-            GreySub("점자로 바꾸기(&L)"),
+            Sub("점자로 바꾸기(&L)", &[M::BrailleDocument, M::BrailleSelection, M::BrailleSettings]),
             Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
             Separator,
             Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("워터마크...", M::PrintWatermark), Item("인쇄(&P)...", M::Print),
@@ -1144,7 +1149,7 @@ impl WindowState {
                     }
                 }
             }
-            LIST_OLE => self.update_ole_links(owner),
+            LIST_OLE => self.show_ole_links(owner),
 
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
             LIST_INSERT_DOCUMENT => self.insert_document_file(owner),
@@ -1214,11 +1219,12 @@ impl WindowState {
             Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve, M::ShapeFreeLine, M::ShapeRoundRectangle, M::ShapePalette, M::DrawContinuously]),
             Sub("연결선(&Z)", &[M::ConnectorStraight, M::ConnectorStraightArrow, M::ConnectorStraightBoth, M::ConnectorBent, M::ConnectorBentArrow, M::ConnectorBentBoth,
                 M::ConnectorCurved, M::ConnectorCurvedArrow, M::ConnectorCurvedBoth]),
-            Sub("그림(&P)", &[M::InsertPng, M::InsertPictureByDrag, M::ResizePicture, M::DeletePicture]),
+            Sub("그림(&P)", &[M::InsertPng, M::InsertPictureByDrag, M::DrawingGallery, M::InsertScreenShot, M::ReplacePicture, M::SavePicture, M::SaveAllPictures, M::ReducePictures,
+                M::EmbedPicture, M::RefreshLinkedPictures, M::PictureInformation, M::RegisterDrawingPiece, M::SaveObjectAsPicture, M::ResizePicture, M::DeletePicture]),
             Sub("표(&T)", &[M::InsertTable, M::InsertTableGrid, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
                 M::InsertThousandsSeparators, M::RemoveThousandsSeparators]),
             Item("표/셀 속성(&2)...", M::TableProperties), Sub("셀 테두리(&3)", BORDERS), Sub("셀 배경(&4)", FILLS), Sub("셀 정렬(&5)", ALIGNS), Sub("표·셀 여백(&6)", MARGINS),
-            Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
+            Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), Sub("멀티미디어(&R)", &[M::InsertVideo, M::InsertSound, M::PlayVideo]),
             Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject, M::EditOleObject, M::OleObjectProperties]),
             Sub("캡션 넣기(&M)", CAPTIONS), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
@@ -1283,9 +1289,15 @@ impl WindowState {
             Item("문서 보안 설정(&S)...", M::DocumentSecurityLevel),
         ];
         const REVIEW: &[FileEntry] = &[
-            Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace]), Separator,
-            Item("변경 내용 추적(&C)", M::TrackChangesToggle), List("변경 내용 표시 설정(&S)...", LIST_TRACK_DISPLAY), Separator,
-            Item("문서 이력 관리(&V)...", M::CurrentDocumentHistory), Item("문서 비교(&D)...", M::CompareBody), Separator,
+            Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace, M::ProofMarkMemo, M::ProofMarkLineLink, M::ProofMarkTransfer, M::ProofMarkLineTransfer, M::ProofMarkRightMove, M::ProofMarkLeftMove]),
+            Item("자료 연결(&L)...", M::ProofMarkDataLink), Separator,
+            Item("변경 내용 추적(&C)", M::TrackChangesToggle), Item("사용자 이름 변경(&N)...", M::TrackUserName),
+            Item("변경 내용 보호(&P)...", M::TrackProtection), List("변경 내용 표시 설정(&S)...", LIST_TRACK_DISPLAY),
+            Sub("변경 내용 보기(&W)", &[M::ShowOriginalText, M::ShowOriginalWithChanges, M::ShowFinalWithChanges, M::ShowFinalText, M::TrackShowText, M::TrackShowFormats, M::TrackShowNotes, M::TrackShowMemos]),
+            Sub("변경 내용 적용(&A)", &[M::AcceptChangeAtCaret, M::AcceptChangeNext, M::AcceptChangePrevious, M::AcceptShownChanges, M::AcceptTrackedChanges]),
+            Sub("변경 내용 적용 안 함(&X)", &[M::RejectChangeAtCaret, M::RejectChangeNext, M::RejectChangePrevious, M::RejectShownChanges, M::RejectTrackedChanges]),
+            Sub("변경 내용 이동(&G)", &[M::PreviousTrackedChange, M::NextTrackedChange]), Separator,
+            Item("문서 이력 관리(&V)...", M::DocumentVersions), Item("문서 비교(&D)...", M::CompareDocuments), Separator,
             Item("새 메모(&M)", M::InsertBodyMemo), List("메모 모양(&F)...", LIST_MEMO_SHAPE), Flag("모든 메모 표시(&U)", "메모"),
         ];
         const TOOLS: &[FileEntry] = &[
@@ -1721,7 +1733,7 @@ fn append_command(menu: HMENU, command: MenuCommand, enabled: bool) {
     let Some(title) = crate::document_menu::command_title(command) else { return };
     let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
     let mut flags = if enabled && crate::optional_modules::allows(command) { MF_STRING } else { MF_STRING | MF_GRAYED };
-    if super::window_view_commands::checked(command) {
+    if super::window_view_commands::checked(command) || super::window_track_changes::review_command_checked(command) {
         flags |= windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
     }
     let _ = unsafe { AppendMenuW(menu, flags, command as usize, PCWSTR(title.as_ptr())) };

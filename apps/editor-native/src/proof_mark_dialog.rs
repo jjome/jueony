@@ -1,6 +1,6 @@
 //! Hangul 2024's 교정 부호 dialog: the twenty marks in Hangul's grid, the two 자리 옮김표 with
-//! their distances, and 내용 입력 for marks that carry wording. Marks Jueony does not place
-//! yet stay greyed, as do caret marks while text is selected and text marks while it is not.
+//! their distances, and 내용 입력 for marks that carry wording. Caret
+//! marks are greyed while text is selected and text marks while it is not.
 
 use std::cell::{Cell, RefCell};
 
@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDCANCEL, IDOK, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
 };
 
-use crate::hangul_dialog::{self as hd, Control, Kind, Layout, SPIN, c, field, off};
+use crate::hangul_dialog::{self as hd, Control, Kind, Layout, SPIN, c, field};
 
 const INSERT: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -25,17 +25,34 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 /// Hangul's grid, row by row: the label and Jueony's engine kind (None: not placed yet).
 pub(crate) const MARKS: [(&str, Option<u8>); 20] = [
     ("띄움표", Some(9)), ("넣음표", Some(10)), ("부호 넣음표", Some(11)),
-    ("줄 바꿈표", Some(12)), ("줄 비움표", Some(13)), ("메모 고침표", None),
+    ("줄 바꿈표", Some(12)), ("줄 비움표", Some(13)), ("메모 고침표", Some(14)),
     ("고침표", Some(1)), ("뺌표", Some(0)), ("지움표", Some(2)),
-    ("붙임표", Some(3)), ("줄 붙임표", Some(4)), ("줄 이음표", None),
+    ("붙임표", Some(3)), ("줄 붙임표", Some(4)), ("줄 이음표", Some(15)),
     ("톱니표", Some(5)), ("생각표", Some(6)), ("칭찬표", Some(7)),
-    ("줄표", Some(8)), ("자리 바꿈표", None), ("줄 서로 바꿈표", None),
-    ("오른 자리 옮김표", None), ("왼 자리 옮김표", None),
+    ("줄표", Some(8)), ("자리 바꿈표", Some(16)), ("줄 서로 바꿈표", Some(17)),
+    ("오른 자리 옮김표", Some(18)), ("왼 자리 옮김표", Some(19)),
 ];
 
 /// Engine kinds that need 내용 입력.
 pub(crate) fn needs_text(kind: u8) -> bool {
-    matches!(kind, 1 | 10 | 11)
+    matches!(kind, 1 | 10 | 11 | 14)
+}
+
+/// 자리 옮김표: their 시작 위치 and 간격 fields.
+fn distance_fields(kind: u8) -> Option<[u16; 2]> {
+    match kind {
+        18 => Some([3140, 3141]),
+        19 => Some([3142, 3143]),
+        _ => None,
+    }
+}
+
+/// The wording the engine keeps for a 자리 옮김표: start and distance in HWPUNIT.
+fn distance_text(start: &str, distance: &str) -> Option<String> {
+    let points = |text: &str| text.trim().trim_end_matches("pt").trim().parse::<f64>().ok()
+        .filter(|value| (0.0..=1000.0).contains(value)).map(|value| (value * 100.0).round() as u32);
+    let (start, distance) = (points(start)?, points(distance)?);
+    (distance > 0).then(|| format!("{start},{distance}"))
 }
 
 const fn mark(index: u16, column: i32, row: i32) -> Control {
@@ -55,21 +72,21 @@ static CONTROLS: [Control; 40] = [
     mark(12, 0, 4), mark(13, 1, 4), mark(14, 2, 4),
     mark(15, 0, 5), mark(16, 1, 5), mark(17, 2, 5),
     c(FIRST + 18, Kind::Radio, [46, 200, 180, 20], "오른 자리 옮김표"),
-    off(0, Kind::Label, [64, 226, 60, 20], "시작 위치"),
-    Control { enabled: false, unit: "pt", ..field(3140, [122, 224, 70, 22], "0.0") },
-    off(3140 + SPIN, Kind::Spin, [194, 222, 15, 25], ""),
-    off(0, Kind::Label, [214, 226, 30, 20], "부터"),
-    Control { enabled: false, unit: "pt", ..field(3141, [246, 224, 70, 22], "0.0") },
-    off(3141 + SPIN, Kind::Spin, [318, 222, 15, 25], ""),
-    off(0, Kind::Label, [338, 226, 90, 20], "간격만큼 옮김"),
+    c(0, Kind::Label, [64, 226, 60, 20], "시작 위치"),
+    Control { unit: "pt", ..field(3140, [122, 224, 70, 22], "") },
+    c(3140 + SPIN, Kind::Spin, [194, 222, 15, 25], ""),
+    c(0, Kind::Label, [214, 226, 30, 20], "부터"),
+    Control { unit: "pt", ..field(3141, [246, 224, 70, 22], "") },
+    c(3141 + SPIN, Kind::Spin, [318, 222, 15, 25], ""),
+    c(0, Kind::Label, [338, 226, 90, 20], "간격만큼 옮김"),
     c(FIRST + 19, Kind::Radio, [46, 254, 180, 20], "왼 자리 옮김표"),
-    off(0, Kind::Label, [64, 280, 60, 20], "시작 위치"),
-    Control { enabled: false, unit: "pt", ..field(3142, [122, 278, 70, 22], "0.0") },
-    off(3142 + SPIN, Kind::Spin, [194, 276, 15, 25], ""),
-    off(0, Kind::Label, [214, 280, 30, 20], "부터"),
-    Control { enabled: false, unit: "pt", ..field(3143, [246, 278, 70, 22], "0.0") },
-    off(3143 + SPIN, Kind::Spin, [318, 276, 15, 25], ""),
-    off(0, Kind::Label, [338, 280, 90, 20], "간격만큼 옮김"),
+    c(0, Kind::Label, [64, 280, 60, 20], "시작 위치"),
+    Control { unit: "pt", ..field(3142, [122, 278, 70, 22], "") },
+    c(3142 + SPIN, Kind::Spin, [194, 276, 15, 25], ""),
+    c(0, Kind::Label, [214, 280, 30, 20], "부터"),
+    Control { unit: "pt", ..field(3143, [246, 278, 70, 22], "") },
+    c(3143 + SPIN, Kind::Spin, [318, 276, 15, 25], ""),
+    c(0, Kind::Label, [338, 280, 90, 20], "간격만큼 옮김"),
     c(0, Kind::Section, [30, 310, 396, 16], "내용 입력"),
     c(0, Kind::Label, [46, 336, 70, 20], "입력할 내용"),
     field(TEXT, [116, 334, 300, 22], ""),
@@ -87,7 +104,7 @@ fn state(window: HWND) -> Option<&'static State> {
 }
 
 fn available(kind: Option<u8>, selection: bool) -> bool {
-    kind.is_some_and(|kind| (kind >= 9) != selection)
+    kind.is_some_and(|kind| !matches!(kind, 9..=13) == selection)
 }
 
 fn chosen(window: HWND) -> Option<u8> {
@@ -96,7 +113,11 @@ fn chosen(window: HWND) -> Option<u8> {
 }
 
 fn text(window: HWND) -> String {
-    let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(TEXT)) }) else { return String::new() };
+    field_text(window, TEXT)
+}
+
+fn field_text(window: HWND, id: u16) -> String {
+    let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { return String::new() };
     let length = unsafe { GetWindowTextLengthW(control) }.max(0) as usize;
     let mut buffer = vec![0_u16; length + 1];
     let read = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
@@ -111,7 +132,11 @@ fn enable(window: HWND, id: u16, enabled: bool) {
 
 /// 내용 입력 is open only for marks that carry wording.
 fn refresh(window: HWND) {
-    enable(window, TEXT, chosen(window).is_some_and(needs_text));
+    let kind = chosen(window);
+    enable(window, TEXT, kind.is_some_and(needs_text));
+    for (mark, ids) in [(18, [3140, 3141]), (19, [3142, 3143])] {
+        ids.into_iter().for_each(|id| enable(window, id, kind == Some(mark)));
+    }
 }
 
 /// Shows 교정 부호 with `initial` chosen; returns the engine kind and wording for 넣기.
@@ -162,6 +187,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         (INSERT, 0) => {
             let Some(kind) = chosen(window) else { return 1 };
+            if let Some([start, distance]) = distance_fields(kind) {
+                if let Some(text) = distance_text(&field_text(window, start), &field_text(window, distance)) {
+                    *state.result.borrow_mut() = Some((kind, text));
+                    let _ = unsafe { EndDialog(window, INSERT as isize) };
+                }
+                return 1;
+            }
             let wording = text(window).trim().to_owned();
             if needs_text(kind) && wording.is_empty() {
                 return 1;
@@ -183,7 +215,8 @@ mod tests {
     fn the_grid_offers_each_placed_mark_once_and_by_selection() {
         let mut kinds: Vec<u8> = MARKS.iter().filter_map(|(_, kind)| *kind).collect();
         kinds.sort_unstable();
-        assert_eq!(kinds, (0..14).collect::<Vec<u8>>());
+        assert_eq!(kinds, (0..20).collect::<Vec<u8>>());
+        assert_eq!(super::distance_text("10", "5.5 pt").as_deref(), Some("1000,550"));
         assert!(available(Some(0), true) && !available(Some(0), false));
         assert!(available(Some(9), false) && !available(Some(9), true));
         assert!(!available(None, true));

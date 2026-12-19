@@ -75,6 +75,11 @@ fn picture_extension(format: rhwp_wrap::PictureImageFormat) -> &'static str {
         rhwp_wrap::PictureImageFormat::Jpeg => "jpg",
         rhwp_wrap::PictureImageFormat::Bmp => "bmp",
         rhwp_wrap::PictureImageFormat::Tiff => "tif",
+        rhwp_wrap::PictureImageFormat::Gif => "gif",
+        rhwp_wrap::PictureImageFormat::WebP => "webp",
+        rhwp_wrap::PictureImageFormat::Svg => "svg",
+        rhwp_wrap::PictureImageFormat::Wmf => "wmf",
+        rhwp_wrap::PictureImageFormat::Emf => "emf",
     }
 }
 

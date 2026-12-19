@@ -10,6 +10,8 @@ resolver = "2"
 
 [dependencies]
 png = "=0.18.1"
+# SVG, GIF and WebP pictures in the editing view; the engine's PDF writer already brings it.
+resvg = { version = "=0.45.1", default-features = false, features = ["raster-images", "system-fonts", "text"] }
 serde = "=1.0.229"
 serde_json = "=1.0.151"
 sha2 = "=0.11.0"

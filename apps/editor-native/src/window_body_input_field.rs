@@ -633,11 +633,21 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if kind < 9 && self.preview.borrow().selected_body_range().is_none() {
+        let at_caret = |kind: u8| matches!(kind, 9..=13);
+        if !at_caret(kind) && self.preview.borrow().selected_body_range().is_none() {
             return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");
         }
         // Marks with wording open Hangul's 교정 부호 dialog for 내용 입력, as Hangul does.
-        let (kind, text) = if crate::proof_mark_dialog::needs_text(kind) {
+        let (kind, text) = if kind == 20 {
+            self.file_prompt.set(true);
+            let address = crate::story_dialog::edit_single_line(hwnd, "자료 연결", "연결할 문서 경로나 웹·전자 우편 주소", "");
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            match address {
+                Ok(Some(address)) if !address.trim().is_empty() => (kind, address.trim().to_owned()),
+                _ => return,
+            }
+        } else if crate::proof_mark_dialog::needs_text(kind) || matches!(kind, 18 | 19) {
             let selection = self.preview.borrow().selected_body_range().is_some();
             self.file_prompt.set(true);
             let chosen = crate::proof_mark_dialog::choose_mark(hwnd, selection, Some(kind));
@@ -650,9 +660,22 @@ impl WindowState {
         } else {
             (kind, String::new())
         };
-        if kind < 9 && self.preview.borrow().selected_body_range().is_none() {
+        if !at_caret(kind) && self.preview.borrow().selected_body_range().is_none() {
             return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");
         }
+        let text = if matches!(kind, 16 | 17) {
+            let second = self.preview.borrow().proof_mark_second_part(kind);
+            let Some(second) = second else {
+                return self.set_notice(hwnd, if kind == 16 {
+                    "서로 자리를 바꿀 두 낱말을 함께 선택하세요."
+                } else {
+                    "서로 바꿀 두 줄을 함께 선택하세요."
+                });
+            };
+            second.to_string()
+        } else {
+            text
+        };
         let result = self.preview.borrow_mut().insert_proof_mark(kind, &text);
         match result {
             Ok(()) => {
@@ -677,7 +700,7 @@ impl WindowState {
     }
 
     /// Puts `text` over the selection or at the caret.
-    fn put_body_text(&self, hwnd: HWND, text: &str) {
+    pub(super) fn put_body_text(&self, hwnd: HWND, text: &str) {
         let target = self.preview.borrow().selected_body_range().map(|(range, _)| range)
             .or_else(|| self.preview.borrow().text_before_caret().map(|(caret, _)| jueony_editor_native::TextRange { paragraph: caret.paragraph, bytes: caret.byte..caret.byte }));
         let Some(range) = target else { return self.set_notice(hwnd, "본문에 커서를 놓은 뒤 상용구를 넣으세요.") };
@@ -1262,9 +1285,8 @@ impl WindowState {
         let chosen = crate::kogl_dialog::choose(hwnd);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        if let Some(text) = chosen {
-            self.put_body_text(hwnd, &text);
-            self.set_notice(hwnd, "공공누리 유형을 글자로 넣었습니다. 그림 표시는 넣지 않습니다.");
+        if let Some(choice) = chosen {
+            self.insert_licence(hwnd, &choice);
         }
     }
 
@@ -1277,9 +1299,8 @@ impl WindowState {
         let chosen = crate::ccl_dialog::choose(hwnd);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        if let Some(text) = chosen {
-            self.put_body_text(hwnd, &text);
-            self.set_notice(hwnd, &format!("{text} 표시를 글자로 넣었습니다. 그림 표시는 넣지 않습니다."));
+        if let Some(choice) = chosen {
+            self.insert_licence(hwnd, &choice);
         }
     }
 
@@ -1612,6 +1633,8 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        // With an object chosen, the new one goes in its paragraph, as in Hangul.
+        self.preview.borrow_mut().release_object_for_insertion();
         if !self.preview.borrow().inserts_in_cell() && !self.preview.borrow().can_insert_document() {
             return self.set_notice(hwnd, "OLE 개체는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
         }

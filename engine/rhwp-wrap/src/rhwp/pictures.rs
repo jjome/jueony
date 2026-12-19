@@ -454,10 +454,8 @@ impl EngineDocument {
     }
 
     pub(crate) fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
+        // A linked picture is read from the bytes held to draw it; without its file there are none.
         let picture = body_picture(&self.core, address)?;
-        if picture.image_attr.external_path.is_some() {
-            return Err(PictureError::UnsupportedContent);
-        }
         let asset = picture_asset(&self.core, picture.image_attr.bin_data_id).ok_or(PictureError::ImageLoadFailed)?;
         let png = asset.data.load_limited(MAX_PNG_BYTES).ok_or(PictureError::ImageLoadFailed)?;
         let (natural_width_px, natural_height_px) = validate_static_png(&png)?;
@@ -711,7 +709,7 @@ pub(super) fn preview_picture(
     if *budget == 0 || !full_image || image.fill_mode.is_some() || image.transform.has_transform()
         || !matches!(image.effect, ImageEffect::RealPic) || image.opacity != 1.0
         || image.brightness != 0 || image.contrast != 0 || image.effects.is_some() || image.header_footer_ref.is_some()
-        || image.cell_context.is_some() || image.cell_index.is_some() || image.external_path.is_some()
+        || image.cell_context.is_some() || image.cell_index.is_some()
     {
         return None;
     }
@@ -722,17 +720,17 @@ pub(super) fn preview_picture(
     let picture = body_picture(core, address).ok()?;
     let inline = picture.common.treat_as_char;
     // The native preview paints PNGs before text and can faithfully show this floating layer.
-    if (!inline && !matches!(picture.common.text_wrap, ::rhwp::model::shape::TextWrap::BehindText))
-        || picture.image_attr.external_path.is_some()
-    {
-        return None;
-    }
+    // Pictures beside or over the text are painted in the same layer.
     let bounds = page_rect(image.paint_bbox(&node.bbox));
     let visible = intersect_rects(bounds, clip)?;
     if (visible.width - bounds.width).abs() > 0.02 || (visible.height - bounds.height).abs() > 0.02 {
         return None;
     }
     let asset = picture_asset(core, picture.image_attr.bin_data_id)?;
+    // A linked picture whose file was not found shows its place, as in Hangul.
+    if picture.image_attr.external_path.is_some() && asset.data.is_empty() {
+        return Some(PagePicture { address, inline, bounds, png: super::picture_tools::missing_picture_png() });
+    }
     let data = asset.data.load_limited_shared((*budget).min(MAX_PNG_BYTES))?;
     // NR-23 4차: an embedded JPEG, BMP or TIFF is shown through the engine's PNG conversion.
     let png = if data.starts_with(PNG_SIGNATURE) {

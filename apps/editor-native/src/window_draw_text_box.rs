@@ -25,6 +25,7 @@ impl WindowState {
         if self.preview.try_borrow().map_or(true, |preview| preview.body_insertion().is_err()) {
             return self.set_notice(hwnd, "이 위치에는 도형을 넣을 수 없습니다.");
         }
+        window_pictures::forget_pending_object();
         DRAW_MODE.set(true);
         DRAW_START.set(None);
         drawn_text_box::set_drawing_outline(None);
@@ -41,6 +42,7 @@ impl WindowState {
             let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture() };
         }
         drawn_text_box::set_drawing_outline(None);
+        window_pictures::forget_pending_object();
         self.set_notice(hwnd, "글상자 그리기를 그만두었습니다.");
         refresh_pointer();
         invalidate(hwnd);
@@ -88,6 +90,10 @@ impl WindowState {
         drawn_text_box::set_drawing_outline(None);
         refresh_pointer();
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            invalidate(hwnd);
+            return true;
+        }
+        if self.finish_object_drag(hwnd, start, end) {
             invalidate(hwnd);
             return true;
         }

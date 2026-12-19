@@ -25,11 +25,13 @@ mod adapters;
 mod metafile_png;
 /// A metafile (EMF or WMF) drawn on white as a PNG; the 붙이기 of a copied OLE object as a picture uses it too.
 pub use metafile_png::metafile_png;
+pub use metafile_png::metafile_file_png;
 pub use adapters::{PlainRectangleFragment, PlainTableFragment};
 pub mod cell_looks;
 /// Painted outlines and pictures of drawing objects, shared with the engine without copying.
 pub use adapters::{InkCommand, InkPaint, InkSegment, InkStroke};
 pub use model::{ObjectPath, ObjectStep, PageDrawing, PageDrawings, PageObject, PageObjectKind};
+pub mod picture_edits;
 pub mod bookmark_editing;
 pub mod floating_picture_editing;
 pub mod object_geometry;
@@ -54,6 +56,7 @@ pub mod agent_scope;
 pub mod agent_story;
 #[cfg(windows)]
 pub mod document_read_seed;
+pub mod document_reading;
 pub mod selection_read;
 pub mod table_ops;
 #[path = "domain/services/editing.rs"]
@@ -93,6 +96,7 @@ mod text_direction;
 pub use text_direction::{TextDirection, TextDirectionTarget};
 #[path = "domain/text_change.rs"]
 mod text_change;
+pub mod tracked_changes;
 pub use text_change::{StoryPosition, TextChange};
 pub mod clip_model;
 #[cfg(windows)]

@@ -6,8 +6,13 @@ mod fields;
 mod form_objects;
 mod hyperlinks;
 mod object_links;
+pub(crate) mod svg_raster;
+mod picture_tools;
+pub use picture_tools::{DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
 pub(crate) mod link_places;
 mod document_link;
+mod tracking;
+pub use tracking::{DocumentDifference, KeptVersion, TrackedChange, TrackingChoice, TrackingSession, TrackingView};
 mod compatible_document;
 #[cfg(test)]
 mod text_wrap;
@@ -165,6 +170,10 @@ mod document_summary;
 pub use document_summary::DocumentSummary;
 pub use mail_merge::{MailMergeField, ADDRESS_BOOK_FIELDS as MAIL_MERGE_ADDRESS_FIELDS, address_book_command as mail_merge_address_command};
 mod field_input;
+mod xml_form;
+pub use xml_form::{XmlFieldSpec, XmlFormEdit, XmlFormField, XmlFormPart, XmlFormPlace, XmlFormStep, XmlFormStreams};
+mod reading_content;
+pub use reading_content::{ReadingBlock, ReadingCell, ReadingContent, ReadingInline, ReadingNote, ReadingParagraph, ReadingStyle};
 pub use field_input::{FieldInput, LocalMoment, date_code_text};
 mod contents_marks;
 pub use contents_marks::ContentsMarks;
@@ -240,6 +249,8 @@ pub(super) struct EngineDocument {
     bound_hwpx_column_ids: Option<Arc<table_columns::HwpxColumnIds>>,
     /// The folder 상호 참조 paths starting with `.` are read from (`Document::set_reference_folder`).
     reference_folder: std::sync::Mutex<Option<std::path::PathBuf>>,
+    /// 변경 내용 추적: the whole document while the view hides a part of it.
+    track: tracking::TrackState,
 }
 
 pub(super) struct EngineCheckpoint(Arc<()>);
@@ -248,6 +259,7 @@ struct CheckpointEntry {
     snapshot: u32,
     token: Weak<()>,
     bound_hwpx_column_ids: Option<Arc<table_columns::HwpxColumnIds>>,
+    tracked: Option<Arc<::rhwp::model::document::Document>>,
 }
 
 impl EngineDocument {
@@ -258,7 +270,7 @@ impl EngineDocument {
                 .create_blank_document_native()
                 .map_err(|_| CreateDocumentError)?,
         };
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default() })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(), track: Default::default() })
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
@@ -275,9 +287,13 @@ impl EngineDocument {
             return Err(OpenDocumentError::ProtectedDocument);
         }
         ole_edit::normalize_ole_aspects(&mut core);
+        if !core.document().history_versions().is_empty() {
+            core.document_mut().mirror_history();
+        }
+        picture_tools::read_links_on_open(&mut core);
         // 금칙 문자 사용자 설정 reaches the lines the file stored, as in Hangul.
         core.reflow_custom_line_break_violations();
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default() })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(), track: Default::default() })
     }
 
     pub(super) fn breaks_line_break_rule(&self) -> bool {
@@ -1342,6 +1358,7 @@ impl EngineDocument {
             snapshot: self.core.save_snapshot_native(),
             token: Arc::downgrade(&token),
             bound_hwpx_column_ids: self.bound_hwpx_column_ids.clone(),
+            tracked: self.track.full.clone(),
         });
         Ok(EngineCheckpoint(token))
     }
@@ -1351,6 +1368,7 @@ impl EngineDocument {
         self.core.restore_snapshot_native(self.checkpoints[index].snapshot)
             .map_err(|_| CheckpointError::RestoreFailed)?;
         self.bound_hwpx_column_ids = self.checkpoints[index].bound_hwpx_column_ids.clone();
+        self.restore_tracked(self.checkpoints[index].tracked.clone());
         Ok(())
     }
 
@@ -1642,6 +1660,9 @@ impl EngineDocument {
     }
 
     pub(super) fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
+        if let Some(whole) = self.detached_whole() {
+            return whole.encode(format);
+        }
         self.check_encode_format(format)?;
         if format == DocumentFormat::Hwpx {
             if let Some(ids) = &self.bound_hwpx_column_ids {
@@ -1665,6 +1686,9 @@ impl EngineDocument {
     pub(super) fn encode_password_protected_copy(
         &self, format: DocumentFormat, password: &[u8],
     ) -> Result<Vec<u8>, EncodeDocumentError> {
+        if let Some(whole) = self.detached_whole() {
+            return whole.encode_password_protected_copy(format, password);
+        }
         self.check_encode_format(format)?;
         if password.is_empty() || (format == DocumentFormat::Hwpx && self.bound_hwpx_column_ids.is_some()) {
             return Err(EncodeDocumentError::SerializationFailed);
@@ -1734,7 +1758,7 @@ pub(super) fn authenticated_document(
     let core = reopen_password_protected_copy(bytes, format, password)?;
     Ok(EngineDocument {
         core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
-        bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(),
+        bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(),
     })
 }
 
@@ -2012,7 +2036,7 @@ fn authenticated_body_edit_reencodes_same_format_with_password() {
             checkpoints: Vec::new(),
             page_hide_identity: Arc::new(()),
             opened_format: Some(format),
-            bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(),
+            bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(),
         };
         authenticated.apply(crate::DocumentEdit::ReplaceText {
             range: crate::TextRange { paragraph, bytes: 0..0 },

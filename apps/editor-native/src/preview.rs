@@ -42,6 +42,8 @@ mod cell_insertion;
 pub(crate) use story_conversion::StoryBlockOwner;
 #[path = "preview/cell_paragraphs.rs"]
 mod cell_paragraphs;
+#[path = "preview/xml_reading.rs"]
+mod xml_reading;
 #[path = "preview/go_to.rs"]
 mod go_to;
 #[path = "preview/presentation_settings.rs"]
@@ -60,6 +62,8 @@ mod ole_objects;
 #[path = "preview/selected_object.rs"]
 mod selected_object;
 pub(crate) mod object_looks;
+#[path = "preview/pictures.rs"]
+mod pictures;
 pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
@@ -68,7 +72,7 @@ mod track_changes;
 mod document_info;
 #[path = "preview/output.rs"]
 mod output;
-pub(crate) use track_changes::ChangeMarks;
+pub(crate) use track_changes::{ChangeLine, ChangeMarks, ShownChanges};
 #[path = "preview/paragraph_shape.rs"]
 mod paragraph_shape;
 pub(crate) use paragraph_shape::{ParagraphShape, ParagraphShapeTarget};
@@ -8240,6 +8244,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.saved_version = Some(version);
         self.file = Some(path);
         self.recovered_format = None;
+        self.read_pictures_beside_document();
         self.show_notice("문서를 열었습니다.");
         Ok(())
     }
@@ -8584,6 +8589,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             if self.pending_high_surrogate.take().is_some() {
                 return false;
             }
+            self.leave_tracked_deletion(true);
             // BackSpace before a 덧말 leaves the caret before it; one that lands on a 덧말 took
             // what was after it.
             let side = self.caret_ruby_side();
@@ -8809,6 +8815,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if self.exit_empty_block_selection() {
             return;
         }
+        self.leave_tracked_deletion(false);
         if self.erase_in_nested_cell(false).is_some() {
             return;
         }

@@ -1143,6 +1143,27 @@ impl Host {
         self.editing.apply_line_break_rule(document, version)
     }
 
+    pub(crate) fn edit_pictures(&mut self, version: DocumentVersion, edit: &crate::picture_edits::PictureEdit) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_pictures(document, version, edit)
+    }
+
+    pub(crate) fn document_pictures(&self, version: DocumentVersion) -> Result<Vec<crate::picture_edits::DocumentPicture>, DocumentError> {
+        Ok(self.editing.document_pictures(self.current_document(version)?))
+    }
+
+    pub(crate) fn picture_query(&self, version: DocumentVersion, query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        self.editing.picture_query(self.current_document(version)?, query)
+    }
+
+    pub(crate) fn refresh_linked_pictures(
+        &mut self, version: DocumentVersion, folder: Option<&std::path::Path>, again: bool,
+    ) -> Result<(usize, Vec<String>), DocumentError> {
+        let document = self.documents.get_mut(&version.document).filter(|document| document.version() == version)
+            .ok_or(DocumentError::StaleVersion)?;
+        Ok(self.editing.refresh_linked_pictures(document, folder, again))
+    }
+
     pub(crate) fn body_ole_objects(&self, version: DocumentVersion) -> Result<Vec<crate::model::BodyOleObject>, DocumentError> {
         Ok(self.editing.body_ole_objects(self.current_document(version)?))
     }
@@ -1152,6 +1173,14 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_ole_object(document, version, owner, storage, width, height)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn relink_ole_object(
+        &mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32, icon: bool, link: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.relink_ole_object(document, version, owner, storage, width, height, icon, link)
     }
 
     pub(crate) fn resize_ole_object(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, width: u32, height: u32) -> Result<DocumentVersion, DocumentError> {
@@ -1689,6 +1718,28 @@ impl Host {
         self.current_document(version).is_ok_and(|document| self.engine().link_under_point(document.engine_document(), page_index, x, y))
     }
 
+    pub(crate) fn xml_form_streams(&self, version: DocumentVersion) -> Result<Option<crate::document_reading::XmlFormStreams>, DocumentError> {
+        Ok(self.engine().xml_form_streams(self.current_document(version)?.engine_document()))
+    }
+
+    pub(crate) fn xml_form_fields(&self, version: DocumentVersion) -> Result<Vec<crate::document_reading::XmlFormField>, DocumentError> {
+        Ok(self.engine().xml_form_fields(self.current_document(version)?.engine_document()))
+    }
+
+    pub(crate) fn edit_xml_form(&mut self, version: DocumentVersion, edits: &[crate::document_reading::XmlFormEdit]) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_xml_form(doc, version, edits)
+    }
+
+    pub(crate) fn reading_content(&self, version: DocumentVersion) -> Result<crate::document_reading::ReadingContent, DocumentError> {
+        self.engine().reading_content(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn add_reading_styles(&mut self, version: DocumentVersion, styles: &[crate::document_reading::ReadingStyle]) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_reading_styles(doc, version, styles)
+    }
+
     pub(crate) fn linked_document(&self, version: DocumentVersion) -> Result<Option<String>, DocumentError> {
         self.engine().linked_document(self.current_document(version)?.engine_document())
     }
@@ -2171,6 +2222,15 @@ impl Host {
 
     pub(crate) fn body_proof_marks(&self, version: DocumentVersion, paragraph: crate::Paragraph) -> Result<Vec<(std::ops::Range<usize>, u8, String)>, DocumentError> {
         Ok(self.editing.body_proof_marks(self.current_document(version)?, paragraph))
+    }
+
+    pub(crate) fn tracking_document(&mut self, version: DocumentVersion) -> Result<(&Editing<RhwpWrap>, &mut EngineDocument), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        Ok((&self.editing, doc))
+    }
+
+    pub(crate) fn tracked_document(&self, version: DocumentVersion) -> Result<(&Editing<RhwpWrap>, &EngineDocument), DocumentError> {
+        Ok((&self.editing, self.current_document(version)?))
     }
 
     pub(crate) fn form_marks(&self, version: DocumentVersion, page: u32) -> Result<Vec<([f32; 4], u8, String, bool)>, DocumentError> {

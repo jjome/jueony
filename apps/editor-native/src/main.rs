@@ -128,6 +128,13 @@ mod presentation_dialog;
 mod presentation_range_dialog;
 mod font_search_dialog;
 mod font_list_dialog;
+mod xml_schema;
+mod xml_pattern;
+mod xml_form;
+mod xml_form_store;
+mod braille;
+mod daisy;
+mod reading_dialogs;
 mod document_link_dialog;
 mod compatible_document_dialog;
 mod bookmark_dialog;
@@ -220,6 +227,16 @@ mod new_document_fonts_dialog;
 mod common_snippet_dialog;
 #[cfg(windows)]
 mod picture_input;
+mod picture_files;
+mod picture_form;
+mod picture_info_dialog;
+mod picture_reduce;
+mod drawing_gallery;
+mod licence_mark;
+mod object_image;
+mod ole_link_dialog;
+mod screen_shot;
+mod video_insert;
 #[cfg(windows)]
 mod pointer;
 #[cfg(windows)]
@@ -248,6 +265,14 @@ mod pdf_lock;
 mod wic_encode;
 mod page_grid_dialog;
 mod proof_marks;
+#[cfg(windows)]
+mod review_notes;
+#[cfg(windows)]
+mod review_dialogs;
+#[cfg(windows)]
+mod kept_versions_dialog;
+#[cfg(windows)]
+mod compare_window;
 mod text_import;
 mod font_category;
 mod font_check;

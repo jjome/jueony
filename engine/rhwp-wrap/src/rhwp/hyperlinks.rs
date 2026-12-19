@@ -488,6 +488,30 @@ mod tab_tests {
 /// Hangul's 교정 부호 kinds Jueony places, in Jueony's order: the command (고침표 adds
 /// `?<new text>` before its `;`), the HWPX field type, and the code Hangul writes for the
 /// field in HWP paragraph text. All were read from documents Hangul 2024 saved.
+/// Kinds 14 and up follow the caret marks: the two-part marks (자리 바꿈표, 줄 서로 바꿈표) keep
+/// their second part's length in front of `;`, the 자리 옮김표 where they start and how far they
+/// move (both in HWPUNIT), and 자료 연결 its address. Their names and codes are the ones the HWP
+/// 5.0 document and Hangul 2024 use.
+pub(crate) const MORE_MARKS: [(&str, &str, &[u8; 4]); 7] = [
+    ("$RevisionSimpleInsert", "PROOFREADING_MARKS_SIMPLEINSERT", b"%%*e"), // 14 메모 고침표
+    ("$RevisionLineLink", "PROOFREADING_MARKS_LINELINK", b"%%*i"), // 15 줄 이음표
+    ("$RevisionTransfer", "PROOFREADING_MARKS_TRANSFER", b"%%*n"), // 16 자리 바꿈표
+    ("$RevisionLineTransfer", "PROOFREADING_MARKS_LINETRANSFER", b"%%*t"), // 17 줄 서로 바꿈표
+    ("$RevisionRightMove", "PROOFREADING_MARKS_RIGHTMOVE", b"%%*r"), // 18 오른 자리 옮김표
+    ("$RevisionLeftMove", "PROOFREADING_MARKS_LEFTMOVE", b"%%*l"), // 19 왼 자리 옮김표
+    ("$RevisionHyperlink", "PROOFREADING_MARKS_HYPERLINK", b"%%*h"), // 20 자료 연결
+];
+
+/// Whether the mark of `kind` carries wording (or numbers, or an address).
+fn mark_has_text(kind: u8) -> bool {
+    matches!(kind, 1 | 10 | 11 | 14 | 16..=20)
+}
+
+/// Whether the mark of `kind` sits at one point.
+fn mark_at_caret(kind: u8) -> bool {
+    matches!(kind, 9..=13)
+}
+
 pub(crate) const PROOF_MARKS: [(&str, &str, &[u8; 4]); 9] = [
     ("$RevisionClipping", "PROOFREADING_MARKS_CLIPPING", b"%%*C"), // 뺌표
     ("$RevisionSimpleChange", "PROOFREADING_MARKS_SIMPLECHANGE", b"%%*c"), // 고침표
@@ -517,11 +541,11 @@ fn proof_kind(command: &str) -> Option<(u8, String)> {
         let index = SIGN_NUMBERS.iter().position(|value| *value == number)?;
         return Some((9 + index as u8, text.to_owned()));
     }
-    PROOF_MARKS.iter().position(|(stem, _, _)| {
+    PROOF_MARKS.iter().chain(&MORE_MARKS).position(|(stem, _, _)| {
         command.strip_prefix(stem).is_some_and(|rest| rest == ";" || rest.starts_with('?'))
-    }).map(|kind| {
+    }).map(|index| {
         let text = command.split_once('?').map_or("", |(_, rest)| rest.trim_end_matches(';'));
-        (kind as u8, text.to_owned())
+        (if index >= 9 { index as u8 + 5 } else { index as u8 }, text.to_owned())
     })
 }
 
@@ -530,9 +554,11 @@ impl EngineDocument {
     /// or places caret mark `kind` 9 to 13 (see `SIGN_NUMBERS`) at an empty `range`. `text` is
     /// the wording of 고침표, 넣음표 and 부호 넣음표. The text stays; the mark is a field.
     pub(super) fn insert_proof_mark(&mut self, range: TextRange, kind: u8, text: &str) -> Result<AppliedEdit, EditDocumentError> {
-        let sign = kind.checked_sub(9).map(usize::from);
-        let wording = matches!(kind, 1 | 10 | 11);
-        if text.contains([';', '?']) || text.chars().any(char::is_control) || wording == text.is_empty() {
+        let sign = mark_at_caret(kind).then(|| usize::from(kind - 9));
+        let wording = mark_has_text(kind);
+        // An address may hold a question mark; the command ends at its last semicolon.
+        let barred: &[char] = if kind == 20 { &[';'] } else { &[';', '?'] };
+        if text.contains(barred) || text.chars().any(char::is_control) || wording == text.is_empty() {
             return Err(EditDocumentError::InvalidRange);
         }
         let (command, raw_type, code) = match sign {
@@ -542,7 +568,8 @@ impl EngineDocument {
                 (command, "PROOFREADING_MARKS_SIGN", b"%sig")
             }
             None => {
-                let (stem, raw_type, code) = *PROOF_MARKS.get(usize::from(kind)).ok_or(EditDocumentError::InvalidRange)?;
+                let index = if kind >= 14 { usize::from(kind) - 5 } else { usize::from(kind) };
+                let (stem, raw_type, code) = *PROOF_MARKS.iter().chain(&MORE_MARKS).nth(index).ok_or(EditDocumentError::InvalidRange)?;
                 let command = if wording { format!("{stem}?{text};") } else { format!("{stem};") };
                 (command, raw_type, code)
             }
@@ -596,6 +623,11 @@ impl EngineDocument {
             Ok(())
         })?;
         Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })
+    }
+
+    /// The 자료 연결 marks in a body paragraph: their text and address.
+    pub(crate) fn body_data_links(&self, target: crate::BodyParagraph) -> Vec<(std::ops::Range<usize>, String)> {
+        self.body_proof_marks(target).into_iter().filter(|(_, kind, _)| *kind == 20).map(|(bytes, _, address)| (bytes, address)).collect()
     }
 
     /// The proofreading marks in a body paragraph: byte range, kind and 고침표 text.

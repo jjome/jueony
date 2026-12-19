@@ -50,14 +50,21 @@ mod character_style_calls;
 mod story_screen_calls;
 #[path = "form_projection.rs"]
 pub(crate) mod form_projection;
+#[path = "document_reading.rs"]
+mod document_reading;
 #[path = "recipe_engine_calls.rs"]
 mod recipe_engine_calls;
 #[path = "text_format_calls.rs"]
 mod text_format_calls;
+#[path = "picture_edits.rs"]
+mod picture_edits;
 #[path = "engine_queries.rs"]
 mod engine_queries;
 #[path = "engine_security.rs"]
 mod engine_security;
+// 변경 내용 추적, 문서 비교 and versions kept in the document.
+#[path = "tracking_calls.rs"]
+mod tracking;
 
 pub(crate) struct RhwpWrap;
 
@@ -3429,6 +3436,22 @@ impl DocumentEngine for RhwpWrap {
             .map(app_position).map_err(edit_error)
     }
 
+    fn edit_pictures(&self, document: &mut Document, edit: &crate::picture_edits::PictureEdit) -> Result<(), DocumentError> {
+        picture_edits::edit(document, edit)
+    }
+
+    fn document_pictures(&self, document: &Document) -> Vec<crate::picture_edits::DocumentPicture> {
+        picture_edits::pictures(document)
+    }
+
+    fn picture_query(&self, document: &Document, query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        picture_edits::query(document, query)
+    }
+
+    fn refresh_linked_pictures(&self, document: &mut Document, folder: Option<&std::path::Path>, again: bool) -> (usize, Vec<String>) {
+        document.refresh_linked_pictures(folder, again)
+    }
+
     fn body_ole_objects(&self, document: &Document) -> Vec<crate::model::BodyOleObject> {
         document.body_ole_objects().into_iter().map(|object| crate::model::BodyOleObject {
             owner: BodyObjectAddress { anchor: app_paragraph(object.paragraph), control: object.control },
@@ -4319,6 +4342,18 @@ impl DocumentEngine for RhwpWrap {
         document.link_under_point(page_index, x, y)
     }
 
+    fn xml_form_streams(&self, document: &Document) -> Option<crate::document_reading::XmlFormStreams> { document_reading::xml_form_streams(document) }
+    fn xml_form_fields(&self, document: &Document) -> Vec<crate::document_reading::XmlFormField> { document_reading::xml_form_fields(document) }
+    fn edit_xml_form(&self, document: &mut Document, edits: &[crate::document_reading::XmlFormEdit]) -> Result<bool, DocumentError> {
+        document_reading::edit_xml_form(document, edits)
+    }
+    fn reading_content(&self, document: &Document) -> Result<crate::document_reading::ReadingContent, DocumentError> {
+        Ok(document_reading::reading_content(document))
+    }
+    fn add_reading_styles(&self, document: &mut Document, styles: &[crate::document_reading::ReadingStyle]) -> Result<usize, DocumentError> {
+        document_reading::add_reading_styles(document, styles)
+    }
+
     fn linked_document(&self, document: &Document) -> Result<Option<String>, DocumentError> {
         Ok(document.linked_document())
     }
@@ -4466,6 +4501,76 @@ impl DocumentEngine for RhwpWrap {
 
     fn body_proof_marks(&self, document: &Document, paragraph: Paragraph) -> Vec<(std::ops::Range<usize>, u8, String)> {
         document.body_proof_marks(engine_position(TextPosition { paragraph, byte: 0 }).paragraph)
+    }
+
+    fn track_status(&self, document: &Document) -> crate::tracked_changes::TrackStatus {
+        tracking::status(document)
+    }
+
+    fn record_tracked_edit(&self, document: &mut Document, checkpoint: &DocumentCheckpoint) -> Result<(), DocumentError> {
+        tracking::record(document, checkpoint)
+    }
+
+    fn set_tracking(&self, document: &mut Document, on: bool) -> Result<(), DocumentError> {
+        document.set_tracking(on);
+        Ok(())
+    }
+
+    fn set_track_view(&self, document: &mut Document, view: crate::tracked_changes::TrackView) -> Result<(), DocumentError> {
+        tracking::set_view(document, view)
+    }
+
+    fn set_track_password(&self, document: &mut Document, password: Option<&str>) -> Result<(), DocumentError> {
+        document.set_tracking_password(password).map_err(edit_error)
+    }
+
+    fn track_password_matches(&self, document: &Document, password: &str) -> bool {
+        document.tracking_password_matches(password)
+    }
+
+    fn resolve_tracked(&self, document: &mut Document, choice: &crate::tracked_changes::TrackChoice, apply: bool) -> Result<bool, DocumentError> {
+        tracking::resolve(document, choice, apply)
+    }
+
+    fn tracked_changes(&self, document: &Document) -> Vec<crate::tracked_changes::TrackedChange> {
+        tracking::changes(document)
+    }
+
+    fn past_tracked_deletion(&self, document: &Document, at: DocumentSourceLocation, byte: usize, back: bool) -> Option<usize> {
+        match at {
+            DocumentSourceLocation::Body(paragraph) => document.past_tracked_deletion(
+                rhwp_wrap::TextPosition { paragraph: body_paragraph(paragraph), byte }, back),
+            DocumentSourceLocation::Cell(paragraph) => document.past_tracked_cell_deletion(
+                rhwp_wrap::CellTextPosition { paragraph: engine_cell(paragraph), byte }, back),
+        }
+    }
+
+    fn document_differences(&self, old: &Document, new: &Document) -> Vec<crate::tracked_changes::DocumentDifference> {
+        tracking::differences(old, new)
+    }
+
+    fn place_boxes(&self, document: &Document, place: &[usize], start: usize, end: usize) -> Vec<crate::tracked_changes::LineBox> {
+        tracking::line_boxes(document.place_boxes(place, start, end))
+    }
+
+    fn kept_versions(&self, document: &Document) -> Vec<crate::tracked_changes::KeptVersion> {
+        tracking::versions(document)
+    }
+
+    fn keep_version(&self, document: &mut Document, version: &crate::tracked_changes::KeptVersion, format: DocumentFormat) -> Result<(), DocumentError> {
+        tracking::keep_version(document, version, format)
+    }
+
+    fn remove_version(&self, document: &mut Document, number: u32) -> Result<bool, DocumentError> {
+        Ok(document.remove_version(number))
+    }
+
+    fn set_version_auto_save(&self, document: &mut Document, on: bool) -> Result<bool, DocumentError> {
+        Ok(document.set_version_auto_save(on))
+    }
+
+    fn version_bytes(&self, document: &Document, number: u32) -> Result<Vec<u8>, DocumentError> {
+        document.version_bytes(number).ok_or(DocumentError::HistoryUnavailable)
     }
 
     fn form_marks(&self, document: &Document, page: u32) -> Vec<([f32; 4], u8, String, bool)> {
@@ -5755,7 +5860,9 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     anchor: Paragraph { section: picture.address.anchor.section, index: picture.address.anchor.paragraph },
                     control: picture.address.control,
                 }),
-                bounds: page_rect(picture.bounds), png: picture.png,
+                bounds: page_rect(picture.bounds),
+                // A WMF or EMF picture comes as it is stored; Windows draws it.
+                png: crate::metafile_png::page_picture_png(picture.png, picture.bounds.width, picture.bounds.height),
             }).chain(page.bullet_pictures.into_iter().map(|picture| {
                 // A 그림 글머리표 is a paragraph head, not an object: painted, never selected.
                 PagePicture { owner: None, inline: true, bounds: page_rect(picture.bounds), png: picture.png }

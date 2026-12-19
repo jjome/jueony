@@ -92,17 +92,43 @@ impl WindowState {
                     owner == target.owner && bounds == target.bounds
                 })
         };
-        let actions = [
-            (MenuCommand::ResizePicture, label),
-            (MenuCommand::DeletePicture, w!("선택 그림 삭제…")),
-        ];
-        let actions = if self.preview.try_borrow().is_ok_and(|preview| selected_for_deletion(&preview)) {
-            &actions[..]
-        } else {
-            &actions[..1]
-        };
+        let mut actions = vec![(MenuCommand::ResizePicture, label)];
+        if self.preview.try_borrow().is_ok_and(|preview| selected_for_deletion(&preview)) {
+            actions.push((MenuCommand::DeletePicture, w!("선택 그림 삭제…")));
+        }
+        let picture = self.preview.try_borrow().ok()
+            .and_then(|preview| preview.document_pictures().into_iter().find(|picture| picture.owner == Some(target.owner)));
+        if let Some(picture) = &picture {
+            if picture.video.is_some() {
+                actions.insert(0, (MenuCommand::PlayVideo, w!("동영상 재생(&P)")));
+            }
+            actions.push((MenuCommand::ReplacePicture, w!("그림 바꾸기(&R)...")));
+            actions.push((MenuCommand::SavePicture, w!("삽입 그림 저장하기(&S)...")));
+            actions.push((MenuCommand::ReducePictures, w!("용량 줄이기 설정(&D)...")));
+            if picture.link.is_some() {
+                actions.push((MenuCommand::EmbedPicture, w!("문서에 포함(&E)")));
+            }
+            actions.push((MenuCommand::RegisterDrawingPiece, w!("그리기마당에 등록(&G)...")));
+            actions.push((MenuCommand::SaveObjectAsPicture, w!("그림 파일로 저장(&V)...")));
+        }
         self.file_prompt.set(true);
-        match choose_canvas_context_command(hwnd, point, actions) {
+        match choose_canvas_context_command(hwnd, point, &actions) {
+            Ok(Some(command)) if !matches!(command, MenuCommand::ResizePicture | MenuCommand::DeletePicture) => {
+                self.end_file_prompt(hwnd);
+                let chosen = self.preview.try_borrow_mut().is_ok_and(|mut preview| {
+                    let same = current(&preview, false);
+                    if same {
+                        preview.choose_picture_again(target.owner);
+                    }
+                    same
+                });
+                if chosen {
+                    self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
+                } else {
+                    self.set_notice(hwnd, "메뉴를 연 뒤 그림이나 문서 위치가 바뀌었습니다.");
+                }
+                return true;
+            }
             Ok(Some(command)) if self.drain_tsf(hwnd, false)
                 && self.preview.try_borrow().is_ok_and(|preview| {
                     current(&preview, true)

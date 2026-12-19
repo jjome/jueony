@@ -789,33 +789,9 @@ impl Surface {
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
                 object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, false);
-                if !self.change_marks.inserted.is_empty() || !self.change_marks.deleted.is_empty() {
-                    // 변경 내용 추적: inserted text is underlined in blue, removed text leaves a red mark.
-                    // 변경 내용 표시 설정 picks the colours, a double line and whether removals show.
-                    let display = crate::phrases::track_display();
-                    let [red, green, blue] = crate::track_display_dialog::mark_colour(display.colours[0], [30, 110, 220]);
-                    self.paper.SetColor(&rgb(red, green, blue));
-                    for [left, right, y, height] in &self.change_marks.inserted {
-                        let bottom = paper.top + (y + height) * page.zoom;
-                        for line in 0..display.inserted_lines() {
-                            let bottom = bottom + f32::from(line) * 3.0;
-                            self.target.FillRectangle(&D2D_RECT_F {
-                                left: paper.left + left * page.zoom, top: bottom - if display.inserted_lines() == 2 { 1.0 } else { 2.0 },
-                                right: paper.left + right * page.zoom, bottom,
-                            }, &self.paper);
-                        }
-                    }
-                    let [red, green, blue] = crate::track_display_dialog::mark_colour(display.colours[1], [220, 40, 40]);
-                    self.paper.SetColor(&rgb(red, green, blue));
-                    for [x, y, height] in self.change_marks.deleted.iter().filter(|_| display.shows_deleted()) {
-                        let left = paper.left + x * page.zoom;
-                        self.target.FillRectangle(&D2D_RECT_F {
-                            left: left - 1.0, top: paper.top + y * page.zoom,
-                            right: left + 1.0, bottom: paper.top + (y + height) * page.zoom,
-                        }, &self.paper);
-                    }
-                    self.paper.SetColor(&rgb(255, 255, 255));
-                }
+                crate::review_notes::draw_changes(
+                    &self.target, &self.paper, status_format, &paper, page.zoom, &self.change_marks, !self.memos.memos.is_empty(),
+                );
                 if !self.control_marks.is_empty() {
                     // 조판 부호: the control code's name in small blue brackets just above its line.
                     self.paper.SetColor(&rgb(40, 90, 200));
@@ -945,11 +921,12 @@ impl Surface {
                                 }
                                 text_left = left + mark + 4.0;
                             }
-                            100..=113 => {
+                            100..=120 => {
                                 // 교정 부호, in red as Hangul draws them round or beside the text.
                                 self.paper.SetColor(&rgb(230, 40, 40));
                                 let D2D_RECT_F { left, top, right, bottom } = bounds;
-                                for shape in crate::proof_marks::proof_shapes(kind - 100, [left, top, right, bottom], label, 1.0) {
+                                let label = crate::proof_marks::scaled_label(kind - 100, label, page.zoom);
+                                for shape in crate::proof_marks::proof_shapes(kind - 100, [left, top, right, bottom], &label, 1.0) {
                                     match shape {
                                         crate::proof_marks::ProofShape::Line(from, to) => line(&self.target, &self.paper, (from[0], from[1]), (to[0], to[1]), 1.0),
                                         crate::proof_marks::ProofShape::Rounded([left, top, right, bottom]) => {

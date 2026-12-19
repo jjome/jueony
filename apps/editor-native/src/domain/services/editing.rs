@@ -45,6 +45,9 @@ mod security_edits;
 // 문단 번호, 글머리표 and 개요 over a block as one edit.
 #[path = "paragraph_list_edits.rs"]
 mod paragraph_list_edits;
+// 변경 내용 추적 and the versions kept in the document.
+#[path = "tracking_edits.rs"]
+mod tracking_edits;
 
 const MAX_BODY_MATCHES: usize = 4096;
 
@@ -979,6 +982,7 @@ impl<E: DocumentEngine> Editing<E> {
             DocumentSourceLocation::Body(request.range.paragraph), request.range.bytes.clone(), request.replacement.len(),
         );
         let previous = self.engine.replace_with_checkpoint(&mut document.document, request.range, request.replacement)?;
+        self.engine.record_tracked_edit(&mut document.document, &previous)?;
         document.history.record_edit(previous);
         document.version = next;
         document.describe_edit(before, vec![change]);
@@ -1044,6 +1048,7 @@ impl<E: DocumentEngine> Editing<E> {
                 return Err(error);
             }
         }
+        self.engine.record_tracked_edit(&mut document.document, &previous)?;
         let projection = match project(&document.document) {
             Ok(value) => value,
             Err(error) => {
@@ -1131,6 +1136,28 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn edit_pictures(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: &crate::picture_edits::PictureEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.edit_pictures(document, edit)).map(|(version, ())| version)
+    }
+
+    pub(crate) fn document_pictures(&self, document: &EngineDocument<E>) -> Vec<crate::picture_edits::DocumentPicture> {
+        self.engine.document_pictures(&document.document)
+    }
+
+    pub(crate) fn picture_query(&self, document: &EngineDocument<E>, query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        self.engine.picture_query(&document.document, query)
+    }
+
+    /// Not an edit: the version and history stay as they are.
+    pub(crate) fn refresh_linked_pictures(&self, document: &mut EngineDocument<E>, folder: Option<&std::path::Path>, again: bool) -> (usize, Vec<String>) {
+        self.engine.refresh_linked_pictures(&mut document.document, folder, again)
+    }
+
     pub(crate) fn body_ole_objects(&self, document: &EngineDocument<E>) -> Vec<crate::model::BodyOleObject> {
         self.engine.body_ole_objects(&document.document)
     }
@@ -1157,6 +1184,23 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_change(document, |engine, document| engine.replace_ole_object(document, owner, storage, width, height))
             .map(|(version, ())| version)
+    }
+
+    /// OLE 연결's 원본 변경 and 연결 끊기: the object takes another storage and says whether that is a
+    /// link, as one edit.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn relink_ole_object(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::BodyObjectAddress, storage: &[u8], width: u32, height: u32,
+        icon: bool, link: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| {
+            engine.replace_ole_object(document, owner, storage, width, height)?;
+            engine.set_ole_object_icon(document, owner, icon)?;
+            engine.set_ole_object_link(document, owner, link)
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn resize_ole_object(
@@ -2124,6 +2168,29 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_change(document, |engine, document| engine.insert_hyperlink(document, range.clone(), uri))
             .map(|(version, ())| version)
+    }
+
+    /// XML 문서: a list of form edits as one history entry.
+    pub(crate) fn edit_xml_form(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edits: &[crate::document_reading::XmlFormEdit],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| Ok(((), engine.edit_xml_form(document, edits)?))).map(|(version, ())| version)
+    }
+
+    /// DAISY 스타일 가져오기 as one history entry; returns how many styles were added.
+    pub(crate) fn add_reading_styles(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, styles: &[crate::document_reading::ReadingStyle],
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let added = engine.add_reading_styles(document, styles)?;
+            Ok((added, added > 0))
+        })
     }
 
     /// 문서 연결 as one history entry; the version stays when the link is already `path`.
@@ -4366,6 +4433,7 @@ impl<E: DocumentEngine> Editing<E> {
         let previous = self.engine.checkpoint(&mut document.document)?;
         let edit = crate::model::TableSpanEdit::Split { cell: (cell.row, cell.column) };
         let result = self.engine.edit_table_span(&mut document.document, cell.table, edit)
+            .and_then(|()| self.engine.record_tracked_edit(&mut document.document, &previous))
             .and_then(|()| self.engine.layout(&document.document, page..end))
             .and_then(|layout| validate(layout, page));
         match result {
@@ -4631,6 +4699,7 @@ impl<E: DocumentEngine> Editing<E> {
         let previous = self.engine.checkpoint(&mut document.document)?;
         let (result, changed) = change(&self.engine, &mut document.document)?;
         if changed {
+            self.engine.record_tracked_edit(&mut document.document, &previous)?;
             document.history.record_edit(previous);
             document.version = next;
         }
@@ -4815,6 +4884,7 @@ impl<E: DocumentEngine> Editing<E> {
         if !changed {
             return Ok((version, None));
         }
+        self.engine.record_tracked_edit(&mut document.document, &previous)?;
         let projection = match project(&document.document) {
             Ok(projection) => projection,
             Err(error) => {
@@ -5098,6 +5168,7 @@ impl<E: DocumentEngine> Editing<E> {
         if !changed {
             return Ok(Ok(version));
         }
+        self.engine.record_tracked_edit(&mut document.document, &previous)?;
         if let Err(error) = publish() {
             self.engine.restore(&mut document.document, &previous)?;
             return Ok(Err(error));

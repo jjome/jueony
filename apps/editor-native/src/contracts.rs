@@ -426,6 +426,78 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// 변경 내용 추적: whether edits are recorded and how changes are shown.
+    fn track_status(&self, _document: &Self::Document) -> crate::tracked_changes::TrackStatus {
+        Default::default()
+    }
+
+    /// Carries tracked changes over the edit made since `checkpoint` and records it while tracking
+    /// is on. On an error the document is as it was at the checkpoint.
+    fn record_tracked_edit(&self, _document: &mut Self::Document, _checkpoint: &Self::Checkpoint) -> Result<(), DocumentError> {
+        Ok(())
+    }
+
+    fn set_tracking(&self, _document: &mut Self::Document, _on: bool) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_track_view(&self, _document: &mut Self::Document, _view: crate::tracked_changes::TrackView) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_track_password(&self, _document: &mut Self::Document, _password: Option<&str>) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn track_password_matches(&self, _document: &Self::Document, _password: &str) -> bool {
+        false
+    }
+
+    fn resolve_tracked(&self, _document: &mut Self::Document, _choice: &crate::tracked_changes::TrackChoice, _apply: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn tracked_changes(&self, _document: &Self::Document) -> Vec<crate::tracked_changes::TrackedChange> {
+        Vec::new()
+    }
+
+    /// The byte past the shown deletion right behind (`back`) or in front of a caret.
+    fn past_tracked_deletion(&self, _document: &Self::Document, _at: DocumentSourceLocation, _byte: usize, _back: bool) -> Option<usize> {
+        None
+    }
+
+    /// 문서 비교: every difference from `old` to `new`.
+    fn document_differences(&self, _old: &Self::Document, _new: &Self::Document) -> Vec<crate::tracked_changes::DocumentDifference> {
+        Vec::new()
+    }
+
+    /// The lines the characters `start..end` of the paragraph at `place` cover.
+    fn place_boxes(&self, _document: &Self::Document, _place: &[usize], _start: usize, _end: usize) -> Vec<crate::tracked_changes::LineBox> {
+        Vec::new()
+    }
+
+    /// 문서 이력: the versions kept inside the document, oldest first.
+    fn kept_versions(&self, _document: &Self::Document) -> Vec<crate::tracked_changes::KeptVersion> {
+        Vec::new()
+    }
+
+    fn keep_version(&self, _document: &mut Self::Document, _version: &crate::tracked_changes::KeptVersion, _format: DocumentFormat) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn remove_version(&self, _document: &mut Self::Document, _number: u32) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_version_auto_save(&self, _document: &mut Self::Document, _on: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A kept version as an HWP or HWPX file.
+    fn version_bytes(&self, _document: &Self::Document, _number: u32) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn form_marks(&self, _document: &Self::Document, _page: u32) -> Vec<([f32; 4], u8, String, bool)> {
         Vec::new()
     }
@@ -1117,6 +1189,25 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 그림 넣기·바꾸기·연결·용량 줄이기, 동영상 and 그리기마당: one edit.
+    fn edit_pictures(&self, _document: &mut Self::Document, _edit: &crate::picture_edits::PictureEdit) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Every picture in the document, in order.
+    fn document_pictures(&self, _document: &Self::Document) -> Vec<crate::picture_edits::DocumentPicture> {
+        Vec::new()
+    }
+
+    fn picture_query(&self, _document: &Self::Document, _query: crate::picture_edits::PictureQuery) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 연결 그림 새로 고침: reads linked files; not an edit. The pictures read and the paths not found.
+    fn refresh_linked_pictures(&self, _document: &mut Self::Document, _folder: Option<&std::path::Path>, _again: bool) -> (usize, Vec<String>) {
+        (0, Vec::new())
+    }
+
     /// Every OLE object directly in the body, with its storage, size and display.
     fn body_ole_objects(&self, _document: &Self::Document) -> Vec<crate::model::BodyOleObject> {
         Vec::new()
@@ -1410,6 +1501,27 @@ pub(crate) trait DocumentEngine {
     /// Whether page point (`x`, `y`) holds a 하이퍼링크's text or a 하이퍼링크로 연결 상호 참조.
     fn link_under_point(&self, _document: &Self::Document, _page_index: u32, _x: f64, _y: f64) -> bool {
         false
+    }
+
+    /// XML 문서: the schema streams an XML form document carries.
+    fn xml_form_streams(&self, _document: &Self::Document) -> Option<crate::document_reading::XmlFormStreams> { None }
+
+    /// XML 문서: every 누름틀 in document order.
+    fn xml_form_fields(&self, _document: &Self::Document) -> Vec<crate::document_reading::XmlFormField> { Vec::new() }
+
+    /// XML 문서: applies `edits` as one change, or nothing; true when the document changed.
+    fn edit_xml_form(&self, _document: &mut Self::Document, _edits: &[crate::document_reading::XmlFormEdit]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The body in reading order, for 점자로 바꾸기 and DAISY로 저장하기.
+    fn reading_content(&self, _document: &Self::Document) -> Result<crate::document_reading::ReadingContent, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// DAISY 스타일 가져오기: adds the styles the document lacks; returns how many.
+    fn add_reading_styles(&self, _document: &mut Self::Document, _styles: &[crate::document_reading::ReadingStyle]) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
     }
 
     /// The web addresses linked in a body paragraph, with their byte ranges.

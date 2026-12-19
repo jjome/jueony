@@ -41,6 +41,16 @@ impl Preview {
         Ok(())
     }
 
+    /// 원본 변경 and 연결 끊기: the object keeps its size and takes `storage`, linked or embedded.
+    pub(crate) fn relink_ole_object(
+        &mut self, object: &jueony_editor_native::BodyOleObject, storage: &[u8], icon: bool, link: bool,
+    ) -> Result<(), DocumentError> {
+        let updated = self.editor.relink_ole_object(self.version, object.owner, storage, object.width, object.height, icon, link)?;
+        self.cancel_pending_input();
+        self.refresh_ole_page(object.owner, updated);
+        Ok(())
+    }
+
     /// The 개체 속성 of the chosen OLE object, with its owner.
     pub(crate) fn selected_ole_frame(&self) -> Option<(BodyObjectAddress, jueony_editor_native::OleFrame)> {
         let selected = self.selected_ole_object()?;

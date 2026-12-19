@@ -133,6 +133,36 @@ pub(crate) enum MenuCommand {
     ParagraphStyleCreate = 1515,
     ResizePicture = 1516,
     DeletePicture = 1942,
+    /// 그림 바꾸기: another file in the chosen picture's frame.
+    ReplacePicture = 11400,
+    /// 삽입 그림 저장하기.
+    SavePicture = 11401,
+    /// 모든 삽입 그림 저장하기.
+    SaveAllPictures = 11402,
+    /// 용량 줄이기 설정.
+    ReducePictures = 11403,
+    /// 연결 그림 새로 고침.
+    RefreshLinkedPictures = 11404,
+    /// 그림 정보: the pictures with their links.
+    PictureInformation = 11405,
+    /// 스크린 샷.
+    InsertScreenShot = 11406,
+    /// 그리기마당.
+    DrawingGallery = 11407,
+    /// 그리기마당에 등록.
+    RegisterDrawingPiece = 11408,
+    /// 그림 파일로 저장: the chosen object as a picture file.
+    SaveObjectAsPicture = 11409,
+    /// 동영상 넣기.
+    InsertVideo = 11410,
+    /// 소리 넣기.
+    InsertSound = 11411,
+    /// 동영상 재생.
+    PlayVideo = 11412,
+    /// 편집 › OLE 연결.
+    OleLinks = 11413,
+    /// 문서에 포함 on a linked picture.
+    EmbedPicture = 11414,
     SectionColumnsDialog = 1517,
     SectionMasterLine = 1518,
     EditFootnote = 1550,
@@ -571,6 +601,28 @@ pub(crate) enum MenuCommand {
     RejectChangeAtCaret = 2417,
     PreviousTrackedChange = 2418,
     NextTrackedChange = 2419,
+    /// 변경 내용 보기: 삽입 및 삭제, 서식, 안내문에 표시 and 메모, each on its own.
+    TrackShowText = 11200,
+    TrackShowFormats = 11201,
+    TrackShowNotes = 11202,
+    TrackShowMemos = 11222,
+    /// 사용자 이름 변경 and 변경 내용 보호.
+    TrackUserName = 11203,
+    TrackProtection = 11204,
+    /// 적용하고 다음/이전으로 이동, 적용 안 하고 다음/이전으로 이동.
+    AcceptChangeNext = 11205,
+    AcceptChangePrevious = 11206,
+    RejectChangeNext = 11207,
+    RejectChangePrevious = 11208,
+    /// 표시된 변경 내용 모두 적용 and 적용 안 함.
+    AcceptShownChanges = 11209,
+    RejectShownChanges = 11210,
+    /// Posted by the window to itself when a document is not in the chosen view.
+    TrackSyncView = 11219,
+    /// 문서 이력 관리: the versions kept inside the document.
+    DocumentVersions = 11220,
+    /// 문서 비교: two documents side by side.
+    CompareDocuments = 11221,
     /// Hangul's 양식 개체 menu: 명령 단추, 선택 상자, 콤보 상자, 라디오 단추, 입력 상자.
     InsertFormPushButton = 2420,
     InsertFormCheckBox = 2421,
@@ -691,6 +743,16 @@ pub(crate) enum MenuCommand {
     ProofMarkSymbol = 2476,
     ProofMarkLineBreak = 2477,
     ProofMarkLineSpace = 2478,
+    /// The marks with two parts, 자리 옮김표, 줄 이음표, 메모 고침표 and 자료 연결 (engine kinds 14 to 20).
+    ProofMarkMemo = 11211,
+    ProofMarkLineLink = 11212,
+    ProofMarkTransfer = 11213,
+    ProofMarkLineTransfer = 11214,
+    ProofMarkRightMove = 11215,
+    ProofMarkLeftMove = 11216,
+    ProofMarkDataLink = 11217,
+    /// 보기 > 교정 부호.
+    ToggleProofMarks = 11218,
     /// Hangul's 편집 화면 나누기 menu.
     SplitNone = 2479,
     SplitHorizontal = 2480,
@@ -765,6 +827,28 @@ pub(crate) enum MenuCommand {
     Preferences = 2490,
     /// 문서 연결: the document this one goes on into when printed.
     DocumentLink = 2491,
+    /// 파일 › XML 문서.
+    XmlFormCreate = 12000,
+    XmlFormMadang = 12001,
+    XmlDocumentOpen = 12002,
+    XmlDocumentSave = 12003,
+    XmlValidate = 12004,
+    XmlFieldCreate = 12005,
+    XmlFieldRepeat = 12006,
+    XmlFieldType = 12007,
+    XmlFieldDelete = 12008,
+    XmlGroupSet = 12009,
+    XmlGroupRelease = 12010,
+    XmlGroupShow = 12011,
+    XmlGroupRepeat = 12012,
+    XmlGroupDelete = 12013,
+    /// 파일 › 점자로 바꾸기: 문서 전체, 선택 글자 and 설정.
+    BrailleDocument = 12020,
+    BrailleSelection = 12021,
+    BrailleSettings = 12022,
+    /// 파일 › DAISY 문서: DAISY로 저장하기 and DAISY 스타일 가져오기.
+    DaisySave = 12030,
+    DaisyStyles = 12031,
     /// 찾아가기 (Alt+G): the start of a page or section, or a bookmark.
     GoTo = 2492,
     /// 표/셀 속성: the table's margins, caption, fill, page breaks and padding.
@@ -1376,7 +1460,22 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::CapturePngBodyPage, w!("현재 본문 쪽 복사 (텍스트와 PNG)")),
         (MenuCommand::AppendPngBodyPage, w!("본문과 PNG를 문서 끝에 새 쪽으로 붙이기...")),
         (MenuCommand::InsertDocument, w!("문서 끼워 넣기...\tCtrl+O")),
-        (MenuCommand::InsertPng, w!("PNG 그림 넣기\tCtrl+N,I")),
+        (MenuCommand::InsertPng, w!("그림 넣기(&I)...\tCtrl+N,I")),
+        (MenuCommand::DrawingGallery, w!("그리기마당(&C)...")),
+        (MenuCommand::InsertScreenShot, w!("스크린 샷(&N)...")),
+        (MenuCommand::ReplacePicture, w!("그림 바꾸기(&R)...")),
+        (MenuCommand::SavePicture, w!("삽입 그림 저장하기(&S)...")),
+        (MenuCommand::SaveAllPictures, w!("모든 삽입 그림 저장하기(&A)...")),
+        (MenuCommand::ReducePictures, w!("용량 줄이기 설정(&D)...")),
+        (MenuCommand::EmbedPicture, w!("문서에 포함(&E)")),
+        (MenuCommand::RefreshLinkedPictures, w!("연결 그림 새로 고침(&F)")),
+        (MenuCommand::PictureInformation, w!("그림 정보(&T)...")),
+        (MenuCommand::RegisterDrawingPiece, w!("그리기마당에 등록(&G)...")),
+        (MenuCommand::SaveObjectAsPicture, w!("그림 파일로 저장(&V)...")),
+        (MenuCommand::InsertVideo, w!("동영상(&M)...")),
+        (MenuCommand::InsertSound, w!("소리(&U)...")),
+        (MenuCommand::PlayVideo, w!("동영상 재생(&P)")),
+        (MenuCommand::OleLinks, w!("OLE 연결(&L)...")),
         (MenuCommand::ResizePicture, w!("그림 크기 속성")),
         (MenuCommand::DeletePicture, w!("선택 그림 삭제…")),
         (MenuCommand::InsertEquation, w!("수식…\tCtrl+N,M")),
@@ -1499,8 +1598,22 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ShowOriginalText, w!("원본")),
         (MenuCommand::ShowFinalWithChanges, w!("최종본 및 변경 내용")),
         (MenuCommand::ShowFinalText, w!("최종본")),
-        (MenuCommand::AcceptChangeAtCaret, w!("현재 문단 변경 내용 적용")),
-        (MenuCommand::RejectChangeAtCaret, w!("현재 문단 변경 내용 적용 안 함")),
+        (MenuCommand::TrackShowText, w!("삽입 및 삭제(&I)")),
+        (MenuCommand::TrackShowFormats, w!("서식(&F)")),
+        (MenuCommand::TrackShowNotes, w!("안내문에 표시(&N)")),
+        (MenuCommand::TrackShowMemos, w!("메모(&M)")),
+        (MenuCommand::TrackUserName, w!("사용자 이름 변경(&U)...")),
+        (MenuCommand::TrackProtection, w!("변경 내용 보호(&P)...")),
+        (MenuCommand::AcceptChangeNext, w!("적용하고 다음으로 이동")),
+        (MenuCommand::AcceptChangePrevious, w!("적용하고 이전으로 이동")),
+        (MenuCommand::RejectChangeNext, w!("적용 안 하고 다음으로 이동")),
+        (MenuCommand::RejectChangePrevious, w!("적용 안 하고 이전으로 이동")),
+        (MenuCommand::AcceptShownChanges, w!("표시된 변경 내용 모두 적용")),
+        (MenuCommand::RejectShownChanges, w!("표시된 변경 내용 모두 적용 안 함")),
+        (MenuCommand::DocumentVersions, w!("문서 이력 관리(&V)...")),
+        (MenuCommand::CompareDocuments, w!("문서 비교(&D)...")),
+        (MenuCommand::AcceptChangeAtCaret, w!("변경 내용 적용")),
+        (MenuCommand::RejectChangeAtCaret, w!("변경 내용 적용 안 함")),
         (MenuCommand::PreviousTrackedChange, w!("이전 변경 내용")),
         (MenuCommand::NextTrackedChange, w!("다음 변경 내용")),
         (MenuCommand::InsertFormPushButton, w!("명령 단추")),
@@ -1633,6 +1746,14 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ProofMarkSymbol, w!("부호 넣음표...")),
         (MenuCommand::ProofMarkLineBreak, w!("줄 바꿈표")),
         (MenuCommand::ProofMarkLineSpace, w!("줄 비움표")),
+        (MenuCommand::ProofMarkMemo, w!("메모 고침표...")),
+        (MenuCommand::ProofMarkLineLink, w!("줄 이음표")),
+        (MenuCommand::ProofMarkTransfer, w!("자리 바꿈표")),
+        (MenuCommand::ProofMarkLineTransfer, w!("줄 서로 바꿈표")),
+        (MenuCommand::ProofMarkRightMove, w!("오른 자리 옮김표...")),
+        (MenuCommand::ProofMarkLeftMove, w!("왼 자리 옮김표...")),
+        (MenuCommand::ProofMarkDataLink, w!("자료 연결...")),
+        (MenuCommand::ToggleProofMarks, w!("교정 부호 보기")),
         (MenuCommand::SplitNone, w!("나누지 않음(&N)")),
         (MenuCommand::SplitHorizontal, w!("가로로 나누기(&H)")),
         (MenuCommand::SplitVertical, w!("세로로 나누기(&V)")),
@@ -1664,6 +1785,25 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::BodyBookmarks, w!("책갈피(&B)...")),
         (MenuCommand::Preferences, w!("환경 설정(&U)...")),
         (MenuCommand::DocumentLink, w!("문서 연결(&N)...")),
+        (MenuCommand::XmlFormCreate, w!("XML 서식 만들기(&C)...")),
+        (MenuCommand::XmlFormMadang, w!("XML 서식마당(&F)...")),
+        (MenuCommand::XmlDocumentOpen, w!("XML 문서 열기(&O)...")),
+        (MenuCommand::XmlDocumentSave, w!("XML 문서로 저장하기(&S)...")),
+        (MenuCommand::XmlValidate, w!("유효성 검사(&V)...")),
+        (MenuCommand::XmlFieldCreate, w!("XML 필드 생성(&N)...")),
+        (MenuCommand::XmlFieldRepeat, w!("XML 필드 반복(&R)")),
+        (MenuCommand::XmlFieldType, w!("XML 필드 종류 바꾸기(&T)...")),
+        (MenuCommand::XmlFieldDelete, w!("XML 필드 삭제(&D)...")),
+        (MenuCommand::XmlGroupSet, w!("필드 그룹 설정(&G)...")),
+        (MenuCommand::XmlGroupRelease, w!("필드 그룹 해제(&U)...")),
+        (MenuCommand::XmlGroupShow, w!("필드 그룹 표시(&H)...")),
+        (MenuCommand::XmlGroupRepeat, w!("필드 그룹 반복(&E)")),
+        (MenuCommand::XmlGroupDelete, w!("필드 그룹 삭제(&L)...")),
+        (MenuCommand::BrailleDocument, w!("점자로 바꾸기: 문서 전체(&A)")),
+        (MenuCommand::BrailleSelection, w!("점자로 바꾸기: 선택 글자(&S)")),
+        (MenuCommand::BrailleSettings, w!("점자로 바꾸기 설정(&O)...")),
+        (MenuCommand::DaisySave, w!("DAISY로 저장하기(&S)...")),
+        (MenuCommand::DaisyStyles, w!("DAISY 스타일 가져오기(&I)")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
@@ -1929,6 +2069,10 @@ impl MenuCommand {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;
         }
+        // Only the window itself sends this one; no menu lists it.
+        if wparam.0 == MenuCommand::TrackSyncView as usize {
+            return Some(MenuCommand::TrackSyncView);
+        }
         MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items()).chain(crate::object_commands::ITEMS).find_map(|(command, _)| {
             (*command as usize == wparam.0).then_some(*command)
         })
@@ -2015,7 +2159,10 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::PrivacyReplaceNow.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
     for command in [MenuCommand::ProofMarkClipping, MenuCommand::ProofMarkChange, MenuCommand::ProofMarkErase,
         MenuCommand::ProofMarkAttach, MenuCommand::ProofMarkLineAttach, MenuCommand::ProofMarkSawtooth,
-        MenuCommand::ProofMarkThinking, MenuCommand::ProofMarkPraise, MenuCommand::ProofMarkLine] {
+        MenuCommand::ProofMarkThinking, MenuCommand::ProofMarkPraise, MenuCommand::ProofMarkLine,
+        MenuCommand::ProofMarkMemo, MenuCommand::ProofMarkLineLink, MenuCommand::ProofMarkTransfer,
+        MenuCommand::ProofMarkLineTransfer, MenuCommand::ProofMarkRightMove, MenuCommand::ProofMarkLeftMove,
+        MenuCommand::ProofMarkDataLink] {
         command.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some()));
     }
     for command in [MenuCommand::RefreshContents, MenuCommand::MarkContentsTitle, MenuCommand::HideContents] {

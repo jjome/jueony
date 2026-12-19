@@ -1594,8 +1594,10 @@ impl Preview {
     pub(crate) fn form_marks(&self) -> Vec<([f32; 4], u8, String, bool)> {
         let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
         let mut marks = self.editor.form_marks(self.version, shown).unwrap_or_default();
-        // 교정 부호 ride along as kind 100 and up, drawn round their text.
-        marks.extend(self.proof_mark_bounds(Some(shown)).into_iter().map(|(_, bounds, kind, text)| (bounds, 100 + kind, text, false)));
+        // 교정 부호 ride along as kind 100 and up, drawn round their text while 보기 > 교정 부호 is on.
+        if crate::hangul_chrome::view_flag("교정 부호") {
+            marks.extend(self.proof_mark_bounds(Some(shown)).into_iter().map(|(_, bounds, kind, text)| (bounds, 100 + kind, text, false)));
+        }
         marks
     }
 
@@ -1614,6 +1616,10 @@ impl Preview {
                 }
                 let Ok(marks) = self.editor.body_proof_marks(self.version, paragraph) else { break };
                 for (bytes, kind, text) in marks {
+                    if kind >= 14 {
+                        self.more_proof_marks(paragraph, bytes, kind, &text, shown, &mut found);
+                        continue;
+                    }
                     let at = |byte: usize| self.editor.caret_rect(self.version, TextPosition { paragraph, byte }).ok();
                     let (Some(start), Some(end)) = (at(bytes.start), at(bytes.end)) else { continue };
                     if shown.is_some_and(|shown| start.page_index != shown) || end.page_index != start.page_index || (start.y - end.y).abs() > 0.5 {
@@ -1626,10 +1632,79 @@ impl Preview {
         found
     }
 
+    /// The marks from kind 14 on. Each line of the marked text gets its own box, 줄 이음표 and
+    /// 줄 서로 바꿈표 one over the lines they join; the second part of a two-part mark and the
+    /// distances of 자리 옮김표 go along in page DIPs.
+    fn more_proof_marks(
+        &self, paragraph: Paragraph, bytes: Range<usize>, kind: u8, text: &str, shown: Option<u32>,
+        found: &mut Vec<(u32, [f32; 4], u8, String)>,
+    ) {
+        let Ok(whole) = self.editor.paragraph(self.version, paragraph) else { return };
+        let (Some(before), Some(marked)) = (whole.get(..bytes.start), whole.get(bytes.clone())) else { return };
+        let start = before.chars().count();
+        let count = marked.chars().count();
+        let place = [paragraph.section, paragraph.index];
+        let Ok(lines) = self.editor.place_boxes(self.version, &place, start, start + count) else { return };
+        let lines: Vec<(u32, [f32; 4])> = lines.into_iter().filter(|(page, _)| shown.is_none_or(|shown| shown == *page)).collect();
+        let Some(&(page, [left, top, right, height])) = lines.first() else { return };
+        let boxed = |[left, top, right, height]: [f32; 4]| [left - 1.0, top, right - left + 2.0, height];
+        match kind {
+            15 | 17 => {
+                let same = lines.iter().filter(|(at, _)| *at == page);
+                let (mut x, mut far, mut bottom) = (left, right, top + height);
+                for (_, [l, t, r, h]) in same {
+                    x = x.min(*l);
+                    far = far.max(*r);
+                    bottom = bottom.max(t + h);
+                }
+                found.push((page, boxed([x, top, far, bottom - top]), kind, format!("{height}")));
+            }
+            16 => {
+                let second = text.parse::<usize>().unwrap_or(0).min(count);
+                let split = self.editor.place_boxes(self.version, &place, start + count - second, start + count - second).ok()
+                    .and_then(|boxes| boxes.first().map(|(_, [x, ..])| *x)).unwrap_or((left + right) / 2.0);
+                found.push((page, boxed([left, top, right, height]), kind, format!("{}", split - left + 1.0)));
+            }
+            18 | 19 => {
+                let mut numbers = text.split(',').map(|part| part.parse::<f32>().unwrap_or(0.0) / 75.0);
+                let (from, distance) = (numbers.next().unwrap_or(0.0), numbers.next().unwrap_or(0.0));
+                for (at, line) in &lines {
+                    found.push((*at, boxed(*line), kind, format!("{from},{distance}")));
+                }
+            }
+            _ => {
+                for (index, (at, line)) in lines.iter().enumerate() {
+                    found.push((*at, boxed(*line), kind, if index == 0 { text.to_owned() } else { String::new() }));
+                }
+            }
+        }
+    }
+
+    /// How many characters the second part of the selected text has for 자리 바꿈표 (`kind` 16:
+    /// divided at the space nearest the middle) and 줄 서로 바꿈표 (17: from the second line on).
+    pub(crate) fn proof_mark_second_part(&self, kind: u8) -> Option<usize> {
+        let (range, text) = self.selected_body_range()?;
+        let chars: Vec<char> = text.chars().collect();
+        if kind == 16 {
+            let middle = chars.len() / 2;
+            let space = (1..chars.len().saturating_sub(1)).filter(|&at| chars[at].is_whitespace()).min_by_key(|&at| at.abs_diff(middle));
+            let at = space.map_or(middle, |at| at + 1);
+            return (at > 0 && at < chars.len()).then(|| chars.len() - at);
+        }
+        let whole = self.editor.paragraph(self.version, range.paragraph).ok()?;
+        let start = whole.get(..range.bytes.start)?.chars().count();
+        let place = [range.paragraph.section, range.paragraph.index];
+        let line = |at: usize| self.editor.place_boxes(self.version, &place, start + at, start + at).ok()
+            .and_then(|boxes| boxes.first().map(|(page, [_, top, ..])| (*page, *top)));
+        let first = line(0)?;
+        (1..chars.len()).find(|&at| line(at).is_some_and(|here| here.0 != first.0 || (here.1 - first.1).abs() > 0.5))
+            .map(|at| chars.len() - at)
+    }
+
     /// 교정 부호: marks the selected body text with proofreading mark `kind` (0: 뺌표).
     pub(crate) fn insert_proof_mark(&mut self, kind: u8, text: &str) -> Result<(), DocumentError> {
         // Caret marks (9 and up) sit at the caret; the others cover the selection.
-        let range = if kind >= 9 {
+        let range = if matches!(kind, 9..=13) {
             let (at, _) = self.text_before_caret().ok_or(DocumentError::InvalidRange)?;
             TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }
         } else {

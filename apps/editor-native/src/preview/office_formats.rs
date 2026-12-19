@@ -16,7 +16,7 @@ impl Preview {
     /// The document as HWPX and the name its copies go by.
     pub(crate) fn conversion_source(&self) -> Option<(Vec<u8>, String)> {
         // No other file is made from a 배포용 문서.
-        if self.document_protection().distribution.is_some() {
+        if self.protection().distribution.is_some() {
             return None;
         }
         let title = self.file_path().and_then(Path::file_stem).map_or_else(|| "빈 문서".to_owned(), |stem| stem.to_string_lossy().into_owned());

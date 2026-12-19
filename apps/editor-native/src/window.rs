@@ -568,6 +568,12 @@ mod window_story_screens;
 #[path = "window_print_output.rs"]
 mod window_print_output;
 
+#[path = "window_xml_form.rs"]
+mod window_xml_form;
+
+#[path = "window_reading.rs"]
+mod window_reading;
+
 #[path = "window_mail_merge_output.rs"]
 mod window_mail_merge_output;
 
@@ -1616,6 +1622,8 @@ mod window_object_looks;
 
 #[path = "window_ole_object.rs"]
 mod window_ole_object;
+#[path = "window_pictures.rs"]
+mod window_pictures;
 
 #[path = "window_table_commands.rs"]
 mod window_table_commands;

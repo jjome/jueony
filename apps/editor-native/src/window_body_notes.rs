@@ -220,10 +220,13 @@ impl WindowState {
         let opened = self.open_body_note_view(version, address);
         // The box's context menu also offers 글자 겹치기 and 숨은 설명, as Hangul does in a note
         // being edited.
-        let (edited, overlap) = crate::edit_box_conversion::with_overlap_entry(|| crate::story_dialog::edit_tracked_note_line(
+        let session = super::window_box_format::BoxSession::new(
+            super::window_box_format::BoxStory::Note(kind), crate::preview::StoryBlockOwner::Note(address), version, &original,
+        );
+        let (edited, overlap) = session.run(|| crate::edit_box_conversion::with_overlap_entry(|| crate::story_dialog::edit_tracked_note_line(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
             opened.as_ref().map(|view| view.range),
-        ));
+        )));
         let comment = crate::edit_box_conversion::take_comment_request();
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let (edited, range) = match edited {
@@ -233,6 +236,8 @@ impl WindowState {
         if self.active_document_tab() != tab {
             return self.set_notice(hwnd, format!("본문 {name}를 열었을 때의 문서 탭이 변경되었습니다."));
         }
+        // 서식 keys in the box already changed the document.
+        let (version, original) = self.finish_box_format(hwnd, &session, edited.as_deref());
         if let (Some(opened), Some(range)) = (opened, range) {
             self.persist_body_note_view(opened, version, address, range);
         }

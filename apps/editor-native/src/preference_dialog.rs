@@ -43,7 +43,7 @@ static LAYOUT: Layout = Layout {
     decor: &[Decor::Tabs { x: 26, y: 11, labels: &["편집", "파일", "일반", "글꼴", "새 문서", "코드 형식", "개체", "기타"] }, Decor::Frame([16, 40, 552, 567])],
 };
 
-static CONTROLS: [Control; 232] = [
+static CONTROLS: [Control; 233] = [
     c(SET, Kind::DefaultButton, [580, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [580, 45, 80, 28], "취소"),
     c(RECOVERY, Kind::Button, [580, 93, 80, 28], "자동 복구..."),
@@ -93,7 +93,8 @@ static CONTROLS: [Control; 232] = [
     c(3107, Kind::Check, [250, 108, 215, 20], "임시 폴더에 저장할 때 안내문 띄우기"),
     c(3108, Kind::Check, [45, 132, 207, 20], "변경 내용 저장 시 최종본 함께 저장"),
     c(3109, Kind::Check, [250, 132, 143, 20], "미리 보기 이미지 저장"),
-    off(3110, Kind::Check, [45, 156, 174, 20], "한글 문서(*.hwp) 압축 저장"),
+    c(3110, Kind::Check, [45, 156, 174, 20], "한글 문서(*.hwp) 압축 저장"),
+    c(crate::phrases::REMOVE_PERSONAL, Kind::Check, [250, 156, 290, 20], "저장할 때 개인 정보(지은이 등) 지우기"),
     off(3111, Kind::Check, [45, 180, 238, 20], "한글 표준 문서(*.hwpx) 백그라운드 저장 : "),
     off(3112, Kind::Check, [45, 204, 329, 20], "개인 정보 보호가 동작 중인 문서를 저장할 때 개인 정보 검색"),
     c(3113, Kind::Check, [45, 231, 245, 20], "저장 파일 형식에 인터넷 문서(*.htm) 추가"),

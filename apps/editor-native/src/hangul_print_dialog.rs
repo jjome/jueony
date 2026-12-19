@@ -383,7 +383,7 @@ fn parse_range(text: &str, page_count: u32) -> Option<Range<u32>> {
 
 /// "1,3,5-7" (one-based) as zero-based pages: in the order typed when `keep_order`, otherwise
 /// sorted with repeats dropped.
-fn parse_list(text: &str, page_count: u32, keep_order: bool) -> Option<Vec<u32>> {
+pub(crate) fn parse_list(text: &str, page_count: u32, keep_order: bool) -> Option<Vec<u32>> {
     let mut pages = Vec::new();
     for part in text.split(',') {
         pages.extend(parse_range(part, page_count)?);

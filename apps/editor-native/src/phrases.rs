@@ -479,8 +479,28 @@ fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> b
     let temporary = plain(temporary);
     !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
 }
+/// 한글 문서(*.hwp) 압축 저장: a changed HWP document is saved with its streams deflated.
+pub(crate) const COMPRESS: u16 = 3110;
+/// 저장할 때 개인 정보 지우기: a save empties 지은이 and names no person as the last to save.
+pub(crate) const REMOVE_PERSONAL: u16 = 3145;
+
+/// Keeps the 환경 설정 choices in `ticks` and `texts`, leaving the others as they are (저장 설정).
+pub(crate) fn update_preferences(ticks: &[(u16, bool)], texts: &[(u16, String)]) -> bool {
+    let kept = PREFERENCES.map(|(id, _)| (id, ticks.iter().find(|(chosen, _)| *chosen == id).map_or_else(|| preference(id), |(_, on)| *on)));
+    let _ = preference_text(USER_NAME);
+    let mut all = TEXT_CACHE.with_borrow(|cache| cache.clone().unwrap_or_default());
+    for (id, text) in texts {
+        match all.iter_mut().find(|(kept, _)| kept == id) {
+            Some((_, value)) => value.clone_from(text),
+            None => all.push((*id, text.clone())),
+        }
+    }
+    save_preferences(&kept) && save_preference_texts(&all)
+}
+
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 33] = [
+pub(crate) const PREFERENCES: [(u16, bool); 35] = [
+    (COMPRESS, true), (REMOVE_PERSONAL, false),
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
     (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, true), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false), (PARTIAL_OBJECT_SELECT, false), (ALL_OFFICE, false), (ENGLISH_REPRESENTATIVE, true), (OBJECT_PASTE_AS_PICTURE, false),
 ];

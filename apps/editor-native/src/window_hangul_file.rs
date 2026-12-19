@@ -37,6 +37,9 @@ impl WindowState {
             summary,
             editable: editable && !preview.content_read_only(),
             statistics: preview.document_statistics(),
+            fonts: preview.font_rows(),
+            pictures: preview.picture_rows(),
+            custom: preview.custom_properties(),
             author,
             today: crate::document_info_dialog::now_summary_date(),
         };
@@ -45,18 +48,24 @@ impl WindowState {
         self.file_prompt.set(true);
         let chosen = crate::document_info_dialog::show(hwnd, info);
         self.file_prompt.set(false);
-        let Some(values) = chosen else { return };
+        let Some(choice) = chosen else { return };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
         if preview.document_version() != version {
             drop(preview);
             return self.set_notice(hwnd, "문서 정보를 보는 동안 문서가 바뀌어 문서 요약을 저장하지 않았습니다.");
         }
-        let result = preview.set_document_summary(&values);
+        let custom = preview.set_custom_properties(&choice.custom);
+        let summary = preview.set_document_summary(&choice.summary);
         drop(preview);
+        if custom.is_err() {
+            self.set_notice(hwnd, "사용자 지정 속성을 저장할 수 없습니다. 이름은 128자, 값은 2048자까지 쓸 수 있습니다.");
+            return invalidate(hwnd);
+        }
+        let result = summary.map(|changed| changed || matches!(custom, Ok(true)));
         match result {
             Ok(true) => {
                 self.refresh_file_view(hwnd);
-                self.set_notice(hwnd, "문서 요약을 고쳤습니다. 저장하면 파일에도 남습니다.");
+                self.set_notice(hwnd, "문서 정보를 고쳤습니다. 저장하면 파일에도 남습니다.");
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "문서 요약을 고칠 수 없습니다. 제어 문자나 너무 긴 내용이 있는지 확인하세요."),

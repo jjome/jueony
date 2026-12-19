@@ -44,6 +44,12 @@ impl WindowState {
         if matches!(self.preview.borrow_mut().fill_empty_summary(&crate::document_info_dialog::now_summary_date()), Ok(true)) {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
         }
+        if crate::phrases::preference(crate::phrases::REMOVE_PERSONAL)
+            && matches!(self.preview.borrow_mut().remove_personal_information(), Ok(true))
+        {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+        }
+        self.preview.borrow_mut().prepare_compression(crate::phrases::preference(crate::phrases::COMPRESS));
         // 미리 보기 이미지 저장: page 1's thumbnail goes into the file this save writes.
         if crate::phrases::preference(crate::phrases::PREVIEW_IMAGE) && !self.preview.borrow_mut().store_preview_image() {
             self.set_notice(hwnd, "미리 보기 이미지를 만들지 못해 이전 미리 보기로 저장합니다.");

@@ -356,7 +356,7 @@ impl WindowState {
     /// 저장할 때 모든 그림에 적용, before a save writes the document.
     pub(super) fn reduce_pictures_on_save(&self) {
         let settings = ReduceSettings::load();
-        if !settings.on_save || !self.active_document_allows_cell_edit() {
+        if !settings.on_save || !self.active_document_allows_cell_edit() || crate::phrases::preference(crate::phrases::KEEP_FINE_PICTURES) {
             return;
         }
         let assets: Vec<u16> = self.preview.borrow().document_pictures().iter().map(|picture| picture.asset).collect();

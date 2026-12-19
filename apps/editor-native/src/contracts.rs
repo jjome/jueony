@@ -3011,6 +3011,11 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// `encode` as a job for another thread; None when only the document itself can be written.
+    fn encode_job(&self, _document: &Self::Document, _format: DocumentFormat) -> Option<crate::PagesJob> {
+        None
+    }
+
     /// `conversion_hwpx` as a job for another thread.
     fn conversion_job(&self, _document: &Self::Document) -> Option<crate::ConversionJob> {
         None

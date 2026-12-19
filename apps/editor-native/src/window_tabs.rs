@@ -437,6 +437,7 @@ impl WindowState {
     }
 
     pub(super) fn confirm_document_change_with(&self, hwnd: HWND, ask: impl FnOnce(HWND) -> MESSAGEBOX_RESULT) -> bool {
+        self.end_background_save(hwnd, true);
         let tab = self.active_document_tab();
         let version = {
             let preview = self.preview.borrow();
@@ -501,6 +502,8 @@ impl WindowState {
     }
 
     pub(super) fn exchange_tab(&self, mut document: TabDocument) -> TabDocument {
+        // A 백그라운드 저장 ends in the tab it began in.
+        let _ = self.preview.borrow_mut().finish_background_save(true);
         self.approved_local_summary.take();
         self.cell_endnote_read.borrow_mut().take();
         self.clear_rectangle_caret();

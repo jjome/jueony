@@ -7205,6 +7205,18 @@ impl Document {
         }
     }
 
+    /// [`Self::encode`] as a job for another thread, of the document as it is now; None when only
+    /// the document itself can be written.
+    pub fn encode_job(&self, format: DocumentFormat) -> Option<impl FnOnce() -> Result<Vec<u8>, EncodeDocumentError> + Send + 'static> {
+        let mut copy = self.inner.encoding_copy()?;
+        Some(move || {
+            if !copy.lay_out_output_copy() {
+                return Err(EncodeDocumentError::SerializationFailed);
+            }
+            copy.encode(format)
+        })
+    }
+
     /// The document as an HWPX file, also when HWPX cannot hold all of it, made on any thread.
     pub fn conversion_job(&self) -> impl FnOnce() -> Option<Vec<u8>> + Send + 'static {
         let mut copy = self.inner.output_copy();

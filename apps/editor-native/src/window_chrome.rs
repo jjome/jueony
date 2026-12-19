@@ -920,6 +920,18 @@ impl WindowState {
         // the open document (other tabs get it when they come to the front).
         crate::phrases::apply_line_break_rules();
         self.apply_line_break_rule_to_document(owner);
+        if choice.line_rules_to_template {
+            let template = crate::phrases::preference_text(crate::phrases::TEMPLATE_DOCUMENT);
+            let told = match std::path::Path::new(template.trim()) {
+                path if path.is_file() => match Preview::apply_line_rules_to_file(path) {
+                    Ok(true) => "금칙 문자를 현재 문서와 바탕 문서에 적용했습니다.",
+                    Ok(false) => "금칙 문자를 현재 문서에 적용했습니다. 바탕 문서에는 고칠 줄이 없습니다.",
+                    Err(_) => "금칙 문자를 현재 문서에 적용했지만 바탕 문서는 고치지 못했습니다.",
+                },
+                _ => "금칙 문자를 현재 문서에 적용했습니다. 새 빈 문서도 이 설정으로 줄을 나눕니다.",
+            };
+            self.set_notice(owner, told);
+        }
         // 사용자 정보 changed: its fields show the new values (other tabs when they come to the front).
         self.catch_up_user_info(owner);
         if choice.restyle_links {
@@ -1966,9 +1978,27 @@ fn chrome_tip_text(action: Action) -> Option<String> {
     };
     let title = crate::document_menu::command_title(command)?.replace('&', "").replace("...", "").replace('…', "");
     let title = title.split('(').next().unwrap_or_default().trim().to_owned();
-    Some(match crate::document_menu::command_shortcut(command) {
+    let help = if crate::phrases::preference(crate::phrases::EASY_HELP) { easy_help(&title, command) } else { None };
+    let shown = match crate::document_menu::command_shortcut(command) {
         Some(keys) => format!("{title} ({keys})"),
         None => title,
+    };
+    Some(match help {
+        Some(help) => format!("{shown}\r\n{help}"),
+        None => shown,
+    })
+}
+
+/// 간편 도움말: the line of Jueony's own help that tells of the command, else its note in the list
+/// of shortcut keys.
+fn easy_help(title: &str, command: MenuCommand) -> Option<String> {
+    let line = crate::help_pages::HELP_PAGES.iter().flat_map(|page| page.text.lines())
+        .map(|line| line.trim().trim_start_matches('○').trim())
+        .filter(|line| line.split([':', '.', ',', '(']).next().is_some_and(|head| head.trim() == title) || line.contains(&format!(" > {title}")))
+        .min_by_key(|line| line.chars().count()).map(str::to_owned);
+    line.or_else(|| {
+        crate::shortcut_matrix::SHORTCUT_MATRIX.iter().find(|row| row.command == Some(command) && !row.note.is_empty())
+            .map(|row| row.note.to_owned())
     })
 }
 
@@ -1981,7 +2011,8 @@ pub(super) fn show_chrome_tip(owner: HWND, source: HWND, hit: Option<Hit>) {
         TTTOOLINFOW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_STYLE, WS_EX_TOPMOST, WS_POPUP};
-    let text = hit.filter(|_| crate::phrases::preference(crate::phrases::TOOLTIPS)).and_then(|hit| chrome_tip_text(hit.action).map(|text| (hit, text)));
+    let tips = crate::phrases::preference(crate::phrases::TOOLTIPS) || crate::phrases::preference(crate::phrases::EASY_HELP);
+    let text = hit.filter(|_| tips).and_then(|hit| chrome_tip_text(hit.action).map(|text| (hit, text)));
     let tip = CHROME_TIP.get().or_else(|| {
         // TTS_ALWAYSTIP | TTS_NOPREFIX
         let tip = unsafe {
@@ -1992,6 +2023,8 @@ pub(super) fn show_chrome_tip(owner: HWND, source: HWND, hit: Option<Hit>) {
             ..Default::default()
         };
         unsafe { SendMessageW(tip, TTM_ADDTOOLW, None, Some(LPARAM(&mut tool as *mut _ as isize))) };
+        // A width lets 간편 도움말 take a second line.
+        unsafe { SendMessageW(tip, windows::Win32::UI::Controls::TTM_SETMAXTIPWIDTH, None, Some(LPARAM((dpi(owner).max(96) * 4) as isize))) };
         CHROME_TIP.set(Some(tip));
         Some(tip)
     });

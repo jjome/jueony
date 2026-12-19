@@ -438,6 +438,18 @@ impl EngineDocument {
         }
     }
 
+    /// The whole document as one that can be written to a file on another thread; None when this
+    /// document's files need what only the document itself knows.
+    pub(crate) fn encoding_copy(&self) -> Option<Self> {
+        if self.bound_hwpx_body_ids.is_some() || self.bound_hwpx_column_ids.is_some() {
+            return None;
+        }
+        match self.track.full.as_deref() {
+            Some(full) => Some(self.detached(full)),
+            None => Some(self.output_copy()),
+        }
+    }
+
     pub(crate) fn lay_out_output_copy(&mut self) -> bool {
         self.core.lay_out_output_copy()
     }

@@ -5458,6 +5458,14 @@ impl DocumentEngine for RhwpWrap {
         Ok(Box::new(move || job().map_err(pdf_export_error)))
     }
 
+    fn encode_job(&self, document: &Document, format: DocumentFormat) -> Option<crate::PagesJob> {
+        let job = document.encode_job(match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        })?;
+        Some(Box::new(move || job().map_err(encode_error)))
+    }
+
     fn conversion_job(&self, document: &Document) -> Option<crate::ConversionJob> {
         Some(Box::new(document.conversion_job()))
     }

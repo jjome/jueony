@@ -1154,7 +1154,7 @@ mod tests {
         let look = MemoLook { width: 320, edge: 3, line: 1, weight: 2, fill: 4, active: 3 };
         assert_eq!(MemoLook::from_line(&look.to_line()), Some(look));
         assert_eq!(MemoLook::from_line(&MemoLook::default().to_line()), Some(MemoLook::default()));
-        for damaged in ["", "550 0 0 0", "550 0 0 0 0 0", "50 0 0 0 0", "550 9 0 0 0", "550 0 2 0 0", "550 0 0 3 0", "550 0 0 0 5", "x 0 0 0 0"] {
+        for damaged in ["", "550 0 0 0", "550 0 0 0 0 0 0", "50 0 0 0 0", "550 9 0 0 0", "550 0 12 0 0", "550 0 0 5 0", "550 0 0 0 5", "x 0 0 0 0"] {
             assert_eq!(MemoLook::from_line(damaged), None, "{damaged}");
         }
         assert_eq!(memo_look(), MemoLook::default());

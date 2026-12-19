@@ -10,7 +10,7 @@ use jueony_editor_native::annotations::{
     AnnotationEdit, Annotations, ControlPlace, FormData, FormFont, FormView, MemoShape, MemoView, NoteView, PageAnnotations, PageBox,
 };
 use jueony_editor_native::note_editing::BodyNoteKind;
-use jueony_editor_native::{CommentParagraph, HiddenCommentAddress};
+use jueony_editor_native::{CommentParagraph, HiddenCommentAddress, StoryParagraph};
 
 type Owner = (Arc<()>, DocumentVersion);
 
@@ -228,7 +228,10 @@ impl Preview {
     /// One change to memos, notes or form objects as one undo step; the caret goes to `byte` of
     /// the paragraph of `at`.
     pub(crate) fn apply_annotation(&mut self, edit: &AnnotationEdit, at: Option<(ControlPlace, usize)>) -> Result<(), DocumentError> {
-        let at = at.or_else(|| self.annotation_caret().map(|(paragraph, byte)| (ControlPlace { paragraph, control: 0 }, byte)));
+        // The text stays as it was, so a caret in the body or a cell does too, and the shown page.
+        let follows = self.text_box_focus.is_some() || self.merged_cell.is_some() || self.active_cell_view().is_some();
+        let at = at.or_else(|| self.annotation_caret().filter(|_| follows)
+            .map(|(paragraph, byte)| (ControlPlace { paragraph, control: 0 }, byte)));
         let version = self.editor.edit_annotation(self.version, edit)?;
         self.cancel_pending_input();
         match at {
@@ -422,4 +425,49 @@ impl Preview {
         self.choose_forms(chosen);
         Ok(())
     }
+}
+
+impl Preview {
+    /// Where the caret is drawn after [`Preview::go_to_annotation`]; the host paragraph's place
+    /// for a text box.
+    pub(crate) fn annotation_caret_rect(&self) -> Option<BodyCaretRect> {
+        let body = |anchor: Paragraph, byte: usize| self.editor.caret_rect(self.version, TextPosition { paragraph: anchor, byte }).ok();
+        match self.annotation_caret()? {
+            (CommentParagraph::Body(anchor), byte) => body(anchor, byte),
+            (CommentParagraph::Story(StoryParagraph::Cell(cell)), byte) =>
+                self.editor.cell_caret_rect(self.version, CellTextPosition { paragraph: cell, byte }).ok(),
+            (CommentParagraph::NestedCell(_), _) => self.active_cell_view()?.caret,
+            (CommentParagraph::Story(StoryParagraph::TextBox { owner, .. }), _) => body(owner.anchor, 0),
+            (CommentParagraph::Story(_), _) => None,
+        }
+    }
+
+    /// A new document holding `lines`, a paragraph each (주석 저장하기).
+    pub(crate) fn notes_document(lines: &[String], format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
+        let preview = Self::new_body_draft(Default::default(), &lines.join("\n"))?;
+        preview.editor.encode_document(preview.version, format)
+    }
+
+    /// What the caret or choice is in, for the 주석, 메모 and 양식 tabs.
+    pub(crate) fn annotation_context(&self) -> AnnotationContext {
+        AnnotationContext {
+            memo: TYPED_MEMO.get().is_some() || self.memo_at_caret().is_some(),
+            note: self.note_at_caret().map(|note| note.kind),
+            form: !self.chosen_forms().is_empty(),
+            form_design: form_design(),
+        }
+    }
+}
+
+/// [`Preview::annotation_context`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct AnnotationContext {
+    /// The caret is in a memo's text, or the memo is being typed.
+    pub(crate) memo: bool,
+    /// The caret is at the mark of a note of this kind.
+    pub(crate) note: Option<BodyNoteKind>,
+    /// Form objects are chosen.
+    pub(crate) form: bool,
+    /// 양식 편집 상태 is on.
+    pub(crate) form_design: bool,
 }

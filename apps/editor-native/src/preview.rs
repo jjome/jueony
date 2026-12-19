@@ -2868,27 +2868,6 @@ impl Preview {
         Ok(target)
     }
 
-    pub(crate) fn move_between_notes(
-        &mut self, kind: jueony_editor_native::note_editing::BodyNoteKind, forward: bool,
-    ) -> Result<bool, DocumentError> {
-        if self.cell_focus.is_some() || self.selection.anchor().is_some() {
-            return Err(DocumentError::InvalidRange);
-        }
-        let from = self.body_note_at(self.caret, kind)?.ok_or(DocumentError::InvalidRange)?;
-        let Some(target) = self.editor.adjacent_body_note(self.version, from, forward)? else {
-            return Ok(false);
-        };
-        let caret = self.editor.body_note_return_position(self.version, target)?;
-        if self.body_note_at(caret, kind)? != Some(target) {
-            return Err(DocumentError::Unsupported);
-        }
-        let page_index = self.editor.caret_rect(self.version, caret)?.page_index;
-        let page = document_page(&self.editor, self.version, page_index)?;
-        self.set_pointer_selection(caret, caret).ok_or(DocumentError::InvalidRange)?;
-        self.page = Some(page);
-        Ok(true)
-    }
-
     pub(crate) fn apply_body_note_text(
         &mut self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
         original: &str, edited: &str,
@@ -3039,6 +3018,7 @@ impl Preview {
         Ok(true)
     }
 
+    #[cfg(test)]
     pub(crate) fn body_memo_at_caret(
         &self,
     ) -> Result<Option<(DocumentVersion, jueony_editor_native::memo_editing::BodyMemo)>, DocumentError> {
@@ -3049,62 +3029,6 @@ impl Preview {
             return Err(DocumentError::Unsupported);
         }
         Ok(target.map(|memo| (version, memo)))
-    }
-
-    pub(crate) fn navigate_body_memo(
-        &mut self, query: Option<&str>, forward: bool,
-    ) -> Result<Option<BodyCaretRect>, DocumentError> {
-        let (version, caret) = self.body_insertion()?;
-        let mut memos = self.editor.body_memos(version)?;
-        memos.sort_by_key(|memo| body_order(memo.position));
-        let target = match query {
-            Some(query) => {
-                let query = query.trim().to_lowercase();
-                if query.is_empty() {
-                    return Err(DocumentError::InvalidRange);
-                }
-                memos.iter().find(|memo| {
-                    memo.text.to_lowercase().contains(&query) || memo.author.to_lowercase().contains(&query)
-                })
-            }
-            None if forward => memos.iter().find(|memo| body_order(memo.position) > body_order(caret)),
-            None => memos.iter().rev().find(|memo| body_order(memo.position) < body_order(caret)),
-        };
-        let Some(target) = target else { return Ok(None) };
-        let position = target.position;
-        if memos.iter().filter(|memo| memo.position == position).count() != 1 {
-            return Err(DocumentError::Unsupported);
-        }
-        let bounds = self.editor.caret_rect(version, position)?;
-        let page = document_page(&self.editor, version, bounds.page_index)?;
-        self.set_pointer_selection(position, position).ok_or(DocumentError::InvalidRange)?;
-        self.page = Some(page);
-        Ok(Some(bounds))
-    }
-
-    pub(crate) fn update_body_memo(
-        &mut self, version: DocumentVersion, memo: jueony_editor_native::memo_editing::BodyMemo, text: &str,
-    ) -> Result<bool, DocumentError> {
-        if !self.body_memo_at_caret()?.is_some_and(|(current, target)| current == version && target == memo) {
-            return Err(DocumentError::StaleVersion);
-        }
-        let updated = self.editor.update_body_memo(version, memo.address, text)?;
-        if updated == version {
-            return Ok(false);
-        }
-        self.apply_edit(Ok(EditReceipt { version: updated, caret: memo.position }));
-        Ok(true)
-    }
-
-    pub(crate) fn delete_body_memo(
-        &mut self, version: DocumentVersion, memo: jueony_editor_native::memo_editing::BodyMemo,
-    ) -> Result<(), DocumentError> {
-        if !self.body_memo_at_caret()?.is_some_and(|(current, target)| current == version && target == memo) {
-            return Err(DocumentError::StaleVersion);
-        }
-        let updated = self.editor.delete_body_memo(version, memo.address)?;
-        self.apply_edit(Ok(EditReceipt { version: updated, caret: memo.position }));
-        Ok(())
     }
 
     fn refresh_story_page(&mut self, updated: DocumentVersion) {

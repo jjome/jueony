@@ -161,23 +161,7 @@ impl WindowState {
     }
 
     pub(super) fn move_body_note(&self, hwnd: HWND, kind: BodyNoteKind, forward: bool) {
-        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
-        let result = self.preview.borrow_mut().move_between_notes(kind, forward);
-        match result {
-            Ok(true) => {
-                let _ = unsafe { SetFocus(Some(hwnd)) };
-                let mut view = self.view.get();
-                view.reset_scroll();
-                self.view.set(view);
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {
-                let boundary = if forward { "마지막" } else { "첫" };
-                self.set_notice(hwnd, format!("{boundary} {name}입니다."));
-            }
-            Err(_) => self.set_notice(hwnd, format!("본문 {name} 표시 위치에 캐럿을 놓고 이동하세요.")),
-        }
+        self.step_note(hwnd, Some(kind), forward);
     }
 
     pub(super) fn view_body_endnote(&self, hwnd: HWND) {

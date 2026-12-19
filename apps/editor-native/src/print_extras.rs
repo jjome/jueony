@@ -420,7 +420,6 @@ fn draw_screen_marks(page: &mut PrintRasterPage, marks: &[&PrintMark], memo_text
     }
     let scale = f64::from(page.width) / f64::from(page.source_width_dips).max(1.0);
     let px = |dips: f32| (f64::from(dips) * scale).round() as i32;
-    let colour = |[r, g, b]: [u8; 3]| COLORREF(u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16);
     let mut next_top = 0;
     unsafe {
         SetBkMode(surface.dc, TRANSPARENT);

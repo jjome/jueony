@@ -139,15 +139,6 @@ impl Preview {
         Ok(())
     }
 
-    /// 새 메모: a memo with `text` at the body caret.
-    pub(crate) fn insert_memo(&mut self, text: &str) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
-        let updated = self.editor.insert_memo(version, at, text, &crate::phrases::user_name())?;
-        self.cancel_pending_input();
-        self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
-        Ok(())
-    }
-
     /// What 한자 입력 converts: a selected single Hangul syllable, or the syllable just before the
     /// caret, with its range.
     pub(crate) fn hanja_target(&self) -> Option<(TextRange, char)> {

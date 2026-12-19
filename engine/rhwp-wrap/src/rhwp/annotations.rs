@@ -70,9 +70,10 @@ fn paragraph_of(core: &DocumentCore, location: &FieldLocation) -> Option<Comment
         path.push(CellPathStep { control: *control_index, row: cell.row, column: cell.col, paragraph: *para_index });
         host.nested_path.push(entry.clone());
     }
-    Some(match path[..] {
-        [] => CommentParagraph::Body(anchor),
-        [step] => CommentParagraph::Story(StoryParagraph::Cell(CellParagraph {
+    let first = path.first().copied();
+    Some(match (first, path.len()) {
+        (None, _) => CommentParagraph::Body(anchor),
+        (Some(step), 1) => CommentParagraph::Story(StoryParagraph::Cell(CellParagraph {
             table: TableAddress { anchor, control: step.control }, row: step.row, column: step.column, paragraph: step.paragraph,
         })),
         _ => CommentParagraph::NestedCell(NestedCellAddress { anchor, path }),

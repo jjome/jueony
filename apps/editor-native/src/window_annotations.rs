@@ -536,8 +536,12 @@ impl WindowState {
             // Text with a byte order mark, as Windows programs read it.
             _ => Some(format!("\u{feff}{}\r\n", lines.join("\r\n")).into_bytes()),
         };
-        let saved = bytes.is_some_and(|bytes| std::fs::write(&path, bytes).is_ok());
-        self.set_notice(hwnd, if saved { format!("주석을 저장했습니다: {}", path.display()) } else { "주석을 저장하지 못했습니다.".to_owned() });
+        // The save window does not ask before taking a name in use, so such a file is left alone.
+        let saved = bytes.is_some_and(|bytes| {
+            use std::io::Write;
+            std::fs::OpenOptions::new().write(true).create_new(true).open(&path).is_ok_and(|mut file| file.write_all(&bytes).is_ok())
+        });
+        self.set_notice(hwnd, if saved { format!("주석을 저장했습니다: {}", path.display()) } else { "주석을 저장하지 못했습니다. 같은 이름의 파일이 있으면 다른 이름을 고르세요.".to_owned() });
     }
 }
 

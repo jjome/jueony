@@ -455,7 +455,7 @@
 +        let old = *position;
 +        for mark in [begin_at, end_at] {
 +            if old > mark {
-+                *position -= 8.min(old - mark);
++                *position -= (old - mark).min(8);
 +            }
 +        }
 +    };

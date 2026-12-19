@@ -175,6 +175,23 @@ pub(crate) fn save_track_display(display: crate::track_display_dialog::Display) 
     named_file("track_display.txt").is_some_and(|path| std::fs::write(path, display.to_line()).is_ok())
 }
 
+/// 붙이기 옵션 단추 표시: a button beside what was pasted offers its text alone.
+pub(crate) const PASTE_BUTTON: u16 = 3012;
+/// 스크립트 실행 확인: a macro asks before it runs even where the security level would let it.
+pub(crate) const SCRIPT_CONFIRM: u16 = 3021;
+/// 저장할 때 개인 정보 검색.
+pub(crate) const PRIVACY_ON_SAVE: u16 = 3112;
+/// 입력기 언어 표시: the status bar says whether typing gives Hangul or Latin letters.
+pub(crate) const INPUT_LANGUAGE: u16 = 3710;
+/// 시작 설정: what opens first when Jueony starts without a document.
+pub(crate) const START_SETTING: u16 = 3024;
+pub(crate) const START_SETTINGS: [&str; 4] = ["빈 문서", "문서 시작 도우미", "마지막에 연 문서", "문서마당"];
+
+/// The chosen 시작 설정, as an index into `START_SETTINGS`.
+pub(crate) fn start_setting() -> usize {
+    preference_text(START_SETTING).trim().parse::<usize>().ok().filter(|index| *index < START_SETTINGS.len()).unwrap_or(0)
+}
+
 /// 환경 설정 choices Jueony acts on: 파일 메뉴에 최근 문서 보이기, 표 안에서 <Tab>으로 셀 이동,
 /// 확인하고 끝내기, 제목 표시줄에 파일 경로 표시.
 pub(crate) const SHOW_RECENT: u16 = 3003;
@@ -499,7 +516,8 @@ pub(crate) fn update_preferences(ticks: &[(u16, bool)], texts: &[(u16, String)])
 }
 
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 35] = [
+pub(crate) const PREFERENCES: [(u16, bool); 39] = [
+    (PASTE_BUTTON, false), (SCRIPT_CONFIRM, false), (PRIVACY_ON_SAVE, false), (INPUT_LANGUAGE, false),
     (COMPRESS, true), (REMOVE_PERSONAL, false),
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
     (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, true), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false), (PARTIAL_OBJECT_SELECT, false), (ALL_OFFICE, false), (ENGLISH_REPRESENTATIVE, true), (OBJECT_PASTE_AS_PICTURE, false),

@@ -39,6 +39,9 @@ impl WindowState {
             self.set_notice(hwnd, "읽기 전용 참고 원본 탭은 저장할 수 없습니다.");
             return false;
         }
+        if !self.privacy_check_before_save(hwnd) {
+            return false;
+        }
         let first_save = self.preview.borrow().file_path().is_none();
         // 저장할 때 자동 저장 of 문서 이력 관리.
         self.keep_version_on_save();

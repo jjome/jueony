@@ -122,6 +122,10 @@ impl WindowState {
                 typed = true;
             }
         }
+        // 글자판 자동 변경 looks at a word once a space or a mark ends it.
+        if typed && matches!(input.0, 0x20 | 0x21 | 0x2C | 0x2E | 0x3F) {
+            self.correct_keyboard_mistype(hwnd);
+        }
         // 빠른 교정 runs once a word is ended by a space.
         if typed && input.0 == 0x20 {
             self.apply_quick_correct(hwnd);

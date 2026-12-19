@@ -2411,15 +2411,15 @@ fn s015_native_zoom_menu_accepts_exact_percent_and_preserves_cancel() {
     use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow, IDOK, SetDlgItemTextW};
 
     unsafe extern "system" fn answer(owner: HWND, _: u32, timer: usize, _: u32) {
-        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("확대율 지정")) }) else { return };
+        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("확대/축소")) }) else { return };
         if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) { return; }
         let (text, button) = match timer {
             1861 => (w!("173"), IDOK),
-            1862 => (w!("301"), IDOK),
+            1862 => (w!("301"), IDCANCEL),
             _ => (w!("15"), IDCANCEL),
         };
         unsafe {
-            if SetDlgItemTextW(dialog, 610, text).is_err() { return; }
+            if SetDlgItemTextW(dialog, 4110, text).is_err() { return; }
             let _ = KillTimer(Some(owner), timer);
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
         }

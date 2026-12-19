@@ -127,8 +127,23 @@ mod window_view_keys;
 mod window_quick_menu;
 #[path = "window_quick_bookmarks.rs"]
 mod window_quick_bookmarks;
-#[path = "window_toolbar.rs"]
-mod window_toolbar;
+
+#[path = "window_split_view.rs"]
+mod window_split_view;
+#[path = "window_preference_actions.rs"]
+mod window_preference_actions;
+#[path = "window_ruler.rs"]
+mod window_ruler;
+#[path = "window_task_panes.rs"]
+mod window_task_panes;
+#[path = "window_view_commands.rs"]
+mod window_view_commands;
+#[path = "window_tool_rows.rs"]
+mod window_tool_rows;
+#[path = "window_own_keyboard.rs"]
+mod window_own_keyboard;
+#[path = "window_scroll_bars.rs"]
+mod window_scroll_bars;
 #[path = "window_shape_dialogs.rs"]
 mod window_shape_dialogs;
 #[path = "window_text_format.rs"]
@@ -716,6 +731,10 @@ struct WindowState {
     tab_height: Cell<u32>,
     chrome: window_chrome::Chrome,
     chat_pane: window_chat_pane::ChatPane,
+    split_view: window_split_view::SplitView,
+    task_panes: window_task_panes::TaskPanes,
+    tool_rows: window_tool_rows::ToolRows,
+    own_keyboard: window_own_keyboard::OwnKeyboard,
     view_profile: RefCell<Option<ProfileDirectory>>,
     document_protection: Cell<document_tab_session::TabProtection>,
     document_view: RefCell<Option<DocumentViewBinding>>,
@@ -919,6 +938,10 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | PreviousEndnote | NextEndnote | AuditCells | CompareBody
         | ZoomIn | ZoomOut | NextDocumentTab | PreviousDocumentTab | ShowShortcutMatrix | ShowHangulCommandMap
         | ToggleBasicToolbar | ToggleFormatToolbar | CustomizeToolbars
+        | NextSplitPane | ZoomLock | PagesSingle | PagesTwo | PagesFacing | PagesGrid | PagesAuto
+        | ToggleHorizontalScrollBar | ToggleVerticalScrollBar | ToggleHorizontalRuler | ToggleVerticalRuler
+        | PaneOutline | PanePages | PaneClipboard | PaneStyles | PaneBookmarks | PaneObjects | PaneQuickRun | PaneDictionary | PaneSide
+        | HanjaReadingSettings | ToggleUserToolbar | ToggleAutoKeyboard | OptionalModules
         | ShowProductLicense | ShowThirdPartyNotices | ShowEngineNotices | ShowSvg2PdfNotices
         | ShowRustCrateNotices | ShowRustLibraryNotices
         | FullScreen | MinimizeAllWindows | RunPresentation | HanjaDictionary | HancomDictionary | Thesaurus
@@ -975,9 +998,16 @@ impl Window {
         unsafe { let _ = ShowWindow(hwnd, show); }
         // Keep the window and its services inside startup until the first frame succeeds.
         draw_first_frame(&window)?;
+        let plain = matches!(launch, LaunchArguments::Blank);
         window.open_initial_document(launch);
         state.restore_chat_pane_view(hwnd);
         state.restore_workspace_pane(hwnd);
+        crate::view_layout::restore_arrangement();
+        state.restore_tool_rows(hwnd);
+        state.restore_task_panes(hwnd);
+        if plain {
+            state.run_start_setting(hwnd);
+        }
         Ok(window)
     }
 
@@ -1040,6 +1070,10 @@ impl Window {
             tab_height: Cell::new(0),
             chrome: window_chrome::Chrome::default(),
             chat_pane: window_chat_pane::ChatPane::default(),
+            split_view: Default::default(),
+            task_panes: Default::default(),
+            tool_rows: Default::default(),
+            own_keyboard: Default::default(),
             view_profile: RefCell::new(None),
             document_protection: Cell::default(),
             document_view: RefCell::new(None),
@@ -1190,12 +1224,15 @@ unsafe extern "system" fn window_proc(
     let Some(state) = state else {
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
-    // 편집 화면 나누기: a click or drag in another pane acts on the same spot in the document.
-    let lparam = if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONDOWN | 0x0203) {
-        crate::render::split_translate(lparam)
-    } else {
-        lparam
-    };
+    // 편집 화면 나누기 and 쪽 배열: the bars between panes, then the pane and page under a click.
+    if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_CAPTURECHANGED)
+        && state.split_divider_input(hwnd, message, lparam)
+    {
+        return LRESULT(0);
+    }
+    if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | 0x0203) {
+        state.point_at_view(hwnd, lparam);
+    }
 
     if matches!(message, WM_KILLFOCUS | WM_CANCELMODE | WM_ENTERMENULOOP | WM_INITMENUPOPUP | WM_COMMAND
         | WM_CLOSE | WM_NCDESTROY | WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_IME_STARTCOMPOSITION)
@@ -1247,6 +1284,7 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_KILLFOCUS => {
+            state.finish_own_keyboard(hwnd);
             state.page_number_prefix_key_held.set(false);
             state.cancel_shape_drawing(hwnd);
             state.cancel_object_mouse(hwnd);
@@ -1270,6 +1308,7 @@ unsafe extern "system" fn window_proc(
         windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA if window_hyperlink_history::is_link_request(lparam) =>
             return LRESULT(state.linked_document_request(hwnd, lparam)),
         message if message != 0 && message == window_hyperlink_history::show_linked_message() => state.show_linked_request(hwnd),
+        WM_SETCURSOR if state.split_divider_cursor(hwnd, wparam, lparam) => return LRESULT(1),
         // 글상자 (Ctrl+N,B): a drag on the page draws the box; Esc gives up.
         WM_SETCURSOR if state.text_box_draw_cursor(hwnd, wparam, lparam) => return LRESULT(1),
         // A hand over a link a click would follow, as Hangul shows it.
@@ -1386,6 +1425,7 @@ unsafe extern "system" fn window_proc(
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
         WM_COMMAND if state.box_editor_command(hwnd, wparam, lparam) => (),
+        WM_COMMAND if state.paste_button_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.history_summary_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.workspace_pane_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.full_screen_button_command(hwnd, wparam, lparam) => (),

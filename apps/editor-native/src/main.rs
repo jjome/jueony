@@ -207,6 +207,18 @@ mod model_launch;
 mod model_session;
 #[cfg(windows)]
 mod page;
+mod page_arrangement;
+mod clipboard_history;
+mod customize;
+mod customize_dialog;
+mod hanja_reading;
+mod keyboard_mistype;
+mod own_keyboard;
+mod keyboard_choice_dialog;
+mod optional_modules;
+mod simple_dialog;
+mod view_layout;
+mod zoom_dialog;
 #[cfg(windows)]
 mod page_setup_dialog;
 #[cfg(windows)]

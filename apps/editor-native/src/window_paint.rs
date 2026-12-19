@@ -29,6 +29,7 @@ impl WindowState {
         if let Ok(preview) = self.preview.try_borrow() {
             preview.record_painted_object_owners(None);
         }
+        let tiles = self.page_tiles(hwnd);
         let painted_object_owners = RefCell::new(crate::render::PaintedObjectOwners::default());
         let mut paint = PAINTSTRUCT::default();
         unsafe { BeginPaint(hwnd, &mut paint) };
@@ -67,7 +68,7 @@ impl WindowState {
                 let composing = self.tsf_is_composing();
                 let preedit = snapshot.and_then(|snapshot| {
                     self.tsf.try_borrow().ok()?.as_ref()?.appended_preedit_at(snapshot.version, snapshot.paragraph)
-                });
+                }).or_else(|| self.own_preedit(&snapshot?));
                 let caret = snapshot.and_then(|snapshot| {
                     if composing && preedit.is_none() {
                         return None;
@@ -169,6 +170,7 @@ impl WindowState {
                     text_box_caret_painted: Some(&self.rectangle_caret_painted),
                     painted_object_owners: Some(&painted_object_owners),
                 };
+                renderer.set_tiles(tiles);
                 self.prepare_object_overlay(&preview);
                 renderer.set_body_margins(self.chrome_body_margins(&preview));
                 renderer.set_body_gutter(self.chrome_body_gutter(&preview));

@@ -31,8 +31,8 @@ impl WindowState {
             strip.conceal();
         }
         let session = DocumentTabSession::new(&self.preview.borrow());
-        if let Some(size) = self.document_client_size(hwnd) {
-            strip.resize_at(self.document_client_left(hwnd), size.width, dpi(hwnd))?;
+        if let Some(size) = self.whole_document_size(hwnd) {
+            strip.resize_at(self.whole_document_left(hwnd), size.width, dpi(hwnd))?;
         }
         strip.replace(session.entries(), Some(session.active()))?;
         self.publish_strip_height(strip.height_px());
@@ -46,10 +46,10 @@ impl WindowState {
     }
 
     pub(super) fn resize_document_tabs(&self, hwnd: HWND) {
-        let Some(size) = self.document_client_size(hwnd) else { return };
+        let Some(size) = self.whole_document_size(hwnd) else { return };
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
         if let Some(tabs) = session.as_mut() {
-            if let Ok(height) = tabs.strip.resize_at(self.document_client_left(hwnd), size.width, dpi(hwnd)) {
+            if let Ok(height) = tabs.strip.resize_at(self.whole_document_left(hwnd), size.width, dpi(hwnd)) {
                 self.publish_strip_height(height);
             }
         }

@@ -2,6 +2,10 @@ use super::*;
 
 impl Window {
     pub(super) fn dispatch_message(&self, message: &MSG) {
+        self.state.watch_input(self.hwnd, message);
+        if self.state.route_customized_key(self.hwnd, message) || self.state.route_own_keyboard(self.hwnd, message) {
+            return;
+        }
         // In vertical text the arrow keys keep their places on the page.
         let turned = self.state.turned_arrow(self.hwnd, message);
         let message = turned.as_ref().unwrap_or(message);

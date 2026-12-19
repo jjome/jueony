@@ -94,22 +94,45 @@ impl View {
         self.scroll_y = 0.0;
     }
 
-    pub fn page(self, width: f32, height: f32, sheet: Sheet) -> Page {
-        let content_height = (height - crate::hangul_chrome::bottom_height()).max(1.0);
-        let zoom = match self.zoom {
-            Zoom::Fit => ((width - 2.0 * GUTTER).max(1.0) / sheet.width)
-                .min((content_height - 2.0 * GUTTER).max(1.0) / sheet.height)
+    /// The zoom when `columns` x `rows` pages share the view (쪽 배열).
+    fn zoom_for(self, width: f32, content_height: f32, sheet: Sheet, columns: u32, rows: u32) -> f32 {
+        let across = |length: f32, count: u32| (length - 2.0 * GUTTER - (count - 1) as f32 * crate::page_arrangement::GAP).max(1.0) / count as f32;
+        match self.zoom {
+            Zoom::Fit => (across(width, columns) / sheet.width)
+                .min(across(content_height, rows) / sheet.height)
                 .min(1.0),
-            Zoom::FitWidth => ((width - 2.0 * GUTTER).max(1.0) / sheet.width).min(3.0),
+            Zoom::FitWidth => (across(width, columns) / sheet.width).min(3.0),
             Zoom::ActualSize => 1.0,
             Zoom::Manual(scale) => scale,
-        };
+        }
+    }
+
+    /// 쪽 배열's cells in this view and the zoom they are shown at.
+    pub(crate) fn cells(self, width: f32, height: f32, sheet: Sheet) -> (crate::page_arrangement::Cells, f32) {
+        let content_height = (height - crate::hangul_chrome::bottom_height()).max(1.0);
+        // 자동 takes as many pages across as fit at the zoom one page has.
+        let single = self.zoom_for(width, content_height, sheet, 1, 1);
+        let fitting = (width - 2.0 * GUTTER + crate::page_arrangement::GAP) / (sheet.width * single + crate::page_arrangement::GAP);
+        let cells = crate::page_arrangement::cells(if fitting.is_finite() { fitting.max(1.0) as u32 } else { 1 });
+        let zoom = if crate::page_arrangement::arrangement() == crate::page_arrangement::Arrangement::Auto { single }
+            else { self.zoom_for(width, content_height, sheet, cells.columns, cells.rows) };
+        (cells, zoom)
+    }
+
+    /// Where the page being edited is in the view: the only page, or its cell of 쪽 배열.
+    pub fn page(self, width: f32, height: f32, sheet: Sheet) -> Page {
+        let content_height = (height - crate::hangul_chrome::bottom_height()).max(1.0);
+        let (cells, zoom) = self.cells(width, height, sheet);
         let page_width = sheet.width * zoom;
         let page_height = sheet.height * zoom;
-        let (left, _) = position(width, page_width, self.scroll_x);
+        let gap = crate::page_arrangement::GAP;
+        let (all_width, all_height) = (spread(page_width, cells.columns), spread(page_height, cells.rows));
+        let (left, _) = position(width, all_width, self.scroll_x);
         // Hangul centres a page that fits with its left gap 7 DIPs wider than the right one.
-        let left = if position(width, page_width, 0.0).1 == 0.0 { left + HORIZONTAL_BIAS / 2.0 } else { left };
-        let (top, _) = position(content_height, page_height, self.scroll_y);
+        let left = if position(width, all_width, 0.0).1 == 0.0 { left + HORIZONTAL_BIAS / 2.0 } else { left };
+        let (top, _) = position(content_height, all_height, self.scroll_y);
+        let left = left + cells.column as f32 * (page_width + gap);
+        let top = top + cells.row as f32 * (page_height + gap);
         Page {
             left,
             top,
@@ -188,10 +211,35 @@ impl View {
     }
 
     fn scroll_limits(self, width: f32, height: f32, sheet: Sheet) -> (f32, f32) {
-        let zoom = self.page(width, height, sheet).zoom;
+        let (cells, zoom) = self.cells(width, height, sheet);
         let content_height = (height - crate::hangul_chrome::bottom_height()).max(1.0);
-        (position(width, sheet.width * zoom, 0.0).1, position(content_height, sheet.height * zoom, 0.0).1)
+        (position(width, spread(sheet.width * zoom, cells.columns), 0.0).1,
+            position(content_height, spread(sheet.height * zoom, cells.rows), 0.0).1)
     }
+
+    /// The horizontal scroll thumb as (start, length) fractions of the scrollable width.
+    pub fn horizontal_thumb(self, width: f32, height: f32, sheet: Sheet) -> (f32, f32) {
+        let (max_x, _) = self.scroll_limits(width, height, sheet);
+        let total = width.max(1.0) + max_x;
+        (self.scroll_x.clamp(0.0, max_x) / total, width.max(1.0) / total)
+    }
+
+    /// Scrolls so the horizontal thumb starts at `fraction` of the scrollable width.
+    pub fn set_horizontal_fraction(&mut self, fraction: f32, width: f32, height: f32, sheet: Sheet) {
+        let (max_x, _) = self.scroll_limits(width, height, sheet);
+        self.scroll_x = (fraction * (width.max(1.0) + max_x)).clamp(0.0, max_x);
+    }
+
+    /// Whether the view can still move `steps` down (or up when negative).
+    pub fn can_scroll_vertically(self, steps: f32, width: f32, height: f32, sheet: Sheet) -> bool {
+        let (_, max_y) = self.scroll_limits(width, height, sheet);
+        if steps > 0.0 { self.scroll_y < max_y - 0.5 } else { self.scroll_y > 0.5 }
+    }
+}
+
+/// The length `count` pages of `length` take beside or under each other.
+fn spread(length: f32, count: u32) -> f32 {
+    length * count as f32 + count.saturating_sub(1) as f32 * crate::page_arrangement::GAP
 }
 
 fn position(viewport: f32, page: f32, scroll: f32) -> (f32, f32) {

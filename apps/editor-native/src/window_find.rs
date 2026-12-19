@@ -257,6 +257,9 @@ impl WindowState {
     }
 
     pub(super) fn reveal_search_match(&self, hwnd: HWND, page_index: u32, bounds: [BodyCaretRect; 2]) {
+        if self.reveal_at_this_zoom(hwnd, page_index, &bounds) {
+            return;
+        }
         self.change_view(hwnd, |view, width, height, sheet| {
             let page = view.page(width, height, sheet);
             let clipped = bounds.iter().filter(|bound| bound.page_index == page_index).any(|bound| {

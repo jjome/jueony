@@ -1,15 +1,21 @@
 //! Layout and painting of the Hangul-style chrome. Each paint function returns the clickable
-//! places it drew so the window can map a click back to a command without a second layout.
+//! places it drew so the window can map a click back to a command without a second layout. What the
+//! ribbon's tabs hold is in `items`.
+
+use jueony_editor_native::cell_looks::TableGallery;
 
 use crate::document_menu::MenuCommand;
 
 use super::icons::{self, Icon};
+use super::items::{
+    Act, Gallery, HIDDEN_COMMENT_TAB, Item, Large, NEW, OPEN, SAVE, SHAPE_CELLS, SHAPES, Small, TAB_KEYS, TABS, context_tab_name, group_face,
+    tab_groups,
+};
 use super::palette::*;
 use crate::custom_skin;
 use super::{custom_part, Align, Canvas, FORMAT_BAR, Font, MENU_ROW, RIBBON as RIBBON_HEIGHT, Rect, TITLE_ROW, rgb};
 
-/// Ribbon tab names after 파일, in Hangul 2024 order.
-pub(crate) const TABS: [&str; 8] = ["편집", "보기", "입력", "서식", "쪽", "보안", "검토", "도구"];
+use MenuCommand as M;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Action {
@@ -23,6 +29,14 @@ pub(crate) enum Action {
     Command(MenuCommand),
     /// Open a dropdown with the commands listed for one ribbon button.
     Dropdown(&'static [MenuCommand]),
+    /// Open the commands of group `.1` of tab `.0`, folded into one button for want of room.
+    Group(usize, usize),
+    /// Press one tile of a gallery.
+    Tile(Gallery, usize),
+    /// Show a gallery from this row.
+    GalleryScroll(Gallery, usize),
+    /// Open the whole gallery as a list.
+    GalleryList(Gallery),
     /// A Hangul command this editor does not offer yet; the label names it.
     Missing(&'static str),
     /// Collapse or expand the ribbon commands.
@@ -61,13 +75,12 @@ pub(crate) enum Action {
     TextDirectionList,
     /// 보기 > 창 배열: tile, cascade or minimise the editor windows.
     ArrangeList,
+    /// 보기 > 창 전환: the open editor windows.
+    WindowList,
     /// 도구 > 빠른 교정: the list and its switches.
     QuickCorrectList,
-    /// 서식 > the style gallery: apply this style to the caret paragraph.
-    ApplyStyle(&'static str),
     /// 도구 > 참고 문헌 스타일.
     CitationStyleList,
-    ToggleStrike,
     /// Flip a 보기 check box.
     ViewToggle(&'static str),
 }
@@ -78,357 +91,37 @@ pub(crate) struct Hit {
     pub(crate) action: Action,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Act {
-    Cmd(MenuCommand),
-    Menu(&'static [MenuCommand]),
-    Missing,
-    /// Shown greyed out, as Hangul does when the command does not apply.
-    Off,
-    /// Hangul's split button: the icon runs the command, the label and arrow open the list.
-    Split(MenuCommand, &'static [MenuCommand]),
-    /// A 보기 check box; the label names the flag.
-    View,
-    /// A chrome action such as the line spacing list.
-    Do(Action),
+/// What a gallery tile shows.
+#[derive(Clone, Debug)]
+pub(crate) enum TileLook {
+    /// A paragraph style's name with its letter size in hundredths of a point (0 when unknown).
+    Text { size: i32 },
+    Table(Box<TableGallery>),
+    /// A shape: its fill, its line and whether the line is thick.
+    Shape { fill: Option<[u8; 3]>, line: Option<[u8; 3]>, thick: bool },
+    /// A picture with its line and the effect beside it.
+    Picture { line: Option<[u8; 3]>, thick: bool, effect: PictureLook },
+    /// The colours of a chart's series, for the 차트 스타일 tiles.
+    #[allow(dead_code)]
+    Colours([[u8; 3]; 4]),
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Large {
-    icon: Icon,
-    label: &'static str,
-    act: Act,
-    arrow: bool,
-    pressed: bool,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PictureLook {
+    Plain,
+    Shadow,
+    Around,
+    Soft,
+    Reflection,
+    Glow,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Small {
-    icon: Option<Icon>,
-    label: &'static str,
-    act: Act,
-    arrow: bool,
-    check: Option<bool>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Item {
-    Large(Large),
-    Stack(&'static [Small]),
-    /// The 입력 tab's shape gallery.
-    Shapes,
-    /// The 서식 tab's style gallery.
-    Styles,
-    /// The 서식 tab's character format block (two rows).
-    CharacterBlock,
-    Sep,
-}
-
-const fn l(icon: Icon, label: &'static str, act: Act) -> Item {
-    Item::Large(Large { icon, label, act, arrow: false, pressed: false })
-}
-const fn la(icon: Icon, label: &'static str, act: Act) -> Item {
-    Item::Large(Large { icon, label, act, arrow: true, pressed: false })
-}
-const fn lp(icon: Icon, label: &'static str, act: Act) -> Item {
-    Item::Large(Large { icon, label, act, arrow: false, pressed: true })
-}
-const fn s(icon: Icon, label: &'static str, act: Act) -> Small {
-    Small { icon: Some(icon), label, act, arrow: false, check: None }
-}
-const fn sa(icon: Icon, label: &'static str, act: Act) -> Small {
-    Small { icon: Some(icon), label, act, arrow: true, check: None }
-}
-const fn chk(label: &'static str, checked: bool) -> Small {
-    Small { icon: None, label, act: Act::View, arrow: false, check: Some(checked) }
-}
-
-use Act::{Cmd, Menu, Missing, Off, Split};
-use MenuCommand as M;
-
-const PASTE: &[M] = &[M::Paste, M::PasteChoice];
-const STYLE: &[M] = &[M::ParagraphStyle, M::CharacterStyle, M::ParagraphStyleCreate, M::ParagraphStyleRename,
-    M::CharacterStyleCreate, M::ParagraphStyleImport, M::UserStyleShortcuts];
-const MARGIN: &[M] = &[M::PageSetup, M::AllSectionsPageSetup, M::SectionRangePageSetup];
-const COLUMNS: &[M] = &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionColumnsDialog];
-const PICTURE: &[M] = &[M::InsertPng, M::ResizePicture, M::DeletePicture];
-const TABLE: &[M] = &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::CalculateTableCell,
-    M::InsertThousandsSeparators, M::RemoveThousandsSeparators];
-const FIND: &[M] = &[M::Find, M::Replace, M::FindNext, M::MacroReplace];
-/// Hangul's 글자 바꾸기 button: 한자로 바꾸기 first, then 한글로 바꾸기 and the block conversions.
-const CHANGE_TEXT: &[M] = &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana, M::ConvertChinese];
-const EQUATION: &[M] = &[M::InsertEquation, M::EditEquation, M::InspectEquation, M::DeleteEquation];
-const FOOTNOTE: &[M] = &[M::AddFootnote, M::EditFootnote, M::PreviousFootnote, M::NextFootnote, M::NoteShape];
-const ENDNOTE: &[M] = &[M::AddEndnote, M::EditEndnote, M::PreviousEndnote, M::NextEndnote, M::NoteShape];
-const MEMO: &[M] = &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo];
-const BOOKMARK: &[M] = &[M::BodyBookmarks, M::AddBodyBookmark, M::FindBodyBookmark, M::RenameBodyBookmark, M::DeleteBodyBookmark,
-    M::PreviousBodyBookmark, M::NextBodyBookmark];
-const HEADER: &[M] = &[M::CreateHeader, M::EditHeader, M::CenterHeader, M::BoldHeader, M::DeleteHeader];
-const FOOTER: &[M] = &[M::CreateFooter, M::EditFooter, M::CenterFooter, M::BoldFooter, M::DeleteFooter];
-const MASTER: &[M] = &[M::SectionMasterLine, M::SectionMasterPosition];
-const NUMBERING: &[M] = &[M::ParagraphNumbering, M::CreateBasicNumbering, M::CloneBasicNumbering, M::ParagraphOutline];
-const BULLETS: &[M] = &[M::ParagraphBullet, M::CreateBasicBullet];
-const MACRO: &[M] = &[M::MacroLibrary, M::MacroReplace, M::BusinessTemplates];
-const SCROLL: &[M] = &[M::PreviousPage, M::NextPage];
-const PRINT: &[M] = &[M::Print, M::PrintFit, M::PrintOrdered, M::PrintTwoUp, M::PrintFourUp];
-const SAVE: &[M] = &[M::Save, M::SaveAs, M::SavePasswordCopy, M::ExportPdf];
-const NEW: &[M] = &[M::NewWindow, M::NewTab, M::New];
-const OPEN: &[M] = &[M::Open, M::OpenInNewTab, M::ReopenPreviousTabs];
-const ALIGN: &[M] = &[M::ParagraphJustify, M::ParagraphLeft, M::ParagraphCenter, M::ParagraphRight,
-    M::ParagraphDistribute, M::ParagraphSplit];
-const ASSISTANT: &[M] = &[M::ModelPrompt, M::ModelRewrite, M::ModelAgentLoop, M::ModelWithReference];
-
-const EDIT: &[Item] = &[
-    l(Icon::Cut, "오려\n두기", Cmd(M::Cut)),
-    l(Icon::Copy, "복사하기", Cmd(M::Copy)),
-    la(Icon::Paste, "붙이기", Split(M::Paste, PASTE)),
-    l(Icon::FormatPainter, "모양\n복사", Cmd(M::CaptureBodyFormat)),
-    l(Icon::ClearMarks, "조판 부호\n지우기", Cmd(M::RemoveControlCodes)),
-    Item::Sep,
-    l(Icon::CharShape, "글자\n모양", Cmd(M::CharacterShapeDialog)),
-    l(Icon::ParaShape, "문단\n모양", Cmd(M::ParagraphShapeDialog)),
-    la(Icon::Style, "스타일", Split(M::ParagraphStyle, STYLE)),
-    Item::Sep,
-    lp(Icon::Portrait, "세로", Cmd(M::PagePortrait)),
-    l(Icon::Landscape, "가로", Cmd(M::PageLandscape)),
-    la(Icon::PageMargin, "쪽\n여백", Split(M::PageSetup, MARGIN)),
-    l(Icon::MasterPage, "바탕쪽", Menu(MASTER)),
-    la(Icon::Columns, "단", Split(M::SectionColumnsDialog, COLUMNS)),
-    Item::Sep,
-    la(Icon::Shape, "도형", Menu(&[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve])),
-    la(Icon::Picture, "그림", Split(M::InsertPng, PICTURE)),
-    la(Icon::Table, "표", Split(M::InsertTable, TABLE)),
-    la(Icon::Chart, "차트", Split(M::InsertChart, &[M::InsertChart])),
-    Item::Sep,
-    la(Icon::SelectObject, "개체\n선택", Menu(&[M::SelectObjectMode, M::SelectAllBody, M::GroupObjects, M::UngroupObjects])),
-    la(Icon::ProtectObject, "개체\n보호", Menu(&[M::ProtectObject, M::ReleaseProtectedObjects])),
-    Item::Sep,
-    la(Icon::Find, "찾기", Split(M::Find, FIND)),
-    la(Icon::Replace, "글자\n바꾸기", Split(M::ConvertHanja, CHANGE_TEXT)),
-    l(Icon::Sort, "정렬", Cmd(M::SortParagraphs)),
-];
-
-const VIEW_MARKS: &[Small] = &[chk("문단 부호", false), chk("조판 부호", false), chk("교정 부호", true)];
-const VIEW_OBJECTS: &[Small] = &[chk("그림", true), chk("투명 선", true), chk("메모", true)];
-const VIEW_BARS: &[Small] = &[chk("상황 선", true), chk("문서 탭", true), chk("눈금자", true)];
-const VIEW_FIT: &[Small] = &[s(Icon::FitPage, "쪽 맞춤", Cmd(M::FitPage)), s(Icon::FitWidth, "폭 맞춤", Cmd(M::FitWidth))];
-
-const VIEW: &[Item] = &[
-    l(Icon::PageOutline, "쪽\n윤곽", Act::Do(Action::ViewToggle("쪽 윤곽"))),
-    Item::Sep,
-    la(Icon::DocumentColor, "문서\n보기 색", Act::Do(Action::DocumentColourList)),
-    Item::Sep,
-    Item::Stack(VIEW_MARKS),
-    Item::Stack(VIEW_OBJECTS),
-    Item::Sep,
-    Item::Stack(VIEW_BARS),
-    la(Icon::Grid, "격자", Act::Do(Action::ViewToggle("격자"))),
-    la(Icon::Guides, "안내선", Act::Do(Action::GuideList)),
-    Item::Sep,
-    la(Icon::HanjaShow, "한자\n발음 표시", Menu(&[M::ToggleHanjaReading])),
-    Item::Sep,
-    la(Icon::TaskPane, "작업\n창", Cmd(M::WorkspaceNavigationPane)),
-    Item::Sep,
-    la(Icon::SplitView, "편집 화면\n나누기", Menu(&[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth])),
-    la(Icon::Arrange, "창\n배열", Act::Do(Action::ArrangeList)),
-    la(Icon::SwitchWindow, "창\n전환", Menu(&[M::NextDocumentTab, M::PreviousDocumentTab])),
-    Item::Sep,
-    l(Icon::ZoomOut, "축소", Cmd(M::ZoomOut)),
-    l(Icon::ZoomIn, "확대", Cmd(M::ZoomIn)),
-    Item::Sep,
-    l(Icon::Zoom100, "100%", Cmd(M::ActualSize)),
-    Item::Stack(VIEW_FIT),
-];
-
-const INSERT_HELP: &[Small] = &[sa(Icon::InputHelper, "입력 도우미", Menu(&[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister])), sa(Icon::Hanja, "한자 입력", Cmd(M::ConvertHanja))];
-// 하이퍼링크 이전·다음, beside 하이퍼링크 as in Hangul 2024's 입력 tab.
-const INSERT_LINKS: &[Small] = &[s(Icon::PreviousChange, "", Cmd(M::HyperlinkBack)), s(Icon::NextChange, "", Cmd(M::HyperlinkForward))];
-
-const INSERT: &[Item] = &[
-    Item::Shapes,
-    Item::Sep,
-    la(Icon::Picture, "그림", Split(M::InsertPng, PICTURE)),
-    la(Icon::Table, "표", Split(M::InsertTable, TABLE)),
-    la(Icon::Chart, "차트", Split(M::InsertChart, &[M::InsertChart])),
-    la(Icon::Glyph, "글맵시", Missing),
-    la(Icon::Equation, "수식", Split(M::InsertEquation, EQUATION)),
-    l(Icon::Ole, "OLE\n개체", Cmd(M::InsertOleObject)),
-    Item::Sep,
-    la(Icon::FormObject, "양식\n개체", Menu(&[
-        M::InsertFormPushButton, M::InsertFormCheckBox, M::InsertFormComboBox, M::InsertFormRadioButton, M::InsertFormEdit,
-    ])),
-    la(Icon::Field, "누름틀", Split(M::InsertInputField, &[M::InsertInputField, M::EditBodyInputField])),
-    Item::Sep,
-    l(Icon::Footnote, "각주", Menu(FOOTNOTE)),
-    l(Icon::Endnote, "미주", Menu(ENDNOTE)),
-    l(Icon::Memo, "메모", Menu(MEMO)),
-    la(Icon::ProofMark, "교정\n부호", Menu(&[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace])),
-    Item::Sep,
-    l(Icon::Bookmark, "책갈피", Menu(BOOKMARK)),
-    l(Icon::CrossRef, "상호\n참조", Cmd(M::InsertCrossReference)),
-    Item::Sep,
-    l(Icon::Hyperlink, "하이퍼링크", Cmd(M::InsertHyperlink)),
-    Item::Stack(INSERT_LINKS),
-    Item::Sep,
-    la(Icon::Symbol, "문자표", Cmd(M::InsertSymbol)),
-    Item::Stack(INSERT_HELP),
-];
-
-const FORMAT_INDENT: &[Small] = &[
-    s(Icon::IndentMore, "", Cmd(M::ParagraphFirstLineIndent)),
-    s(Icon::IndentLess, "", Cmd(M::QuickHangingIndent)),
-];
-const FORMAT_LISTS: &[Small] = &[
-    sa(Icon::Numbering, "", Menu(NUMBERING)),
-    sa(Icon::Bullets, "", Menu(BULLETS)),
-];
-const FORMAT_SPACING: &[Small] = &[
-    s(Icon::LineSpacing, "", Act::Do(Action::LineSpacingList)),
-    s(Icon::LineSpacing, "", Cmd(M::ParagraphSpacingAfter)),
-];
-const FORMAT_STYLE_TOOLS: &[Small] = &[s(Icon::StyleAdd, "", Cmd(M::ParagraphStyleCreate)), s(Icon::Open, "", Cmd(M::ParagraphStyleImport))];
-
-const FORMAT: &[Item] = &[
-    Item::Styles,
-    Item::Stack(FORMAT_STYLE_TOOLS),
-    Item::Sep,
-    l(Icon::CharShape, "글자\n모양", Cmd(M::CharacterShapeDialog)),
-    Item::CharacterBlock,
-    Item::Sep,
-    l(Icon::ParaShape, "문단\n모양", Cmd(M::ParagraphShapeDialog)),
-    la(Icon::ParaAlign, "문단\n정렬", Menu(ALIGN)),
-    Item::Stack(FORMAT_INDENT),
-    Item::Sep,
-    la(Icon::Outline, "개요", Cmd(M::ParagraphOutline)),
-    Item::Stack(FORMAT_LISTS),
-    Item::Sep,
-    Item::Stack(FORMAT_SPACING),
-];
-
-const PAGE: &[Item] = &[
-    l(Icon::EditPaper, "편집\n용지", Cmd(M::PageSetup)),
-    lp(Icon::Portrait, "세로", Cmd(M::PagePortrait)),
-    l(Icon::Landscape, "가로", Cmd(M::PageLandscape)),
-    la(Icon::PageMargin, "쪽\n여백", Split(M::PageSetup, MARGIN)),
-    Item::Sep,
-    la(Icon::TextDirection, "글자\n방향", Act::Do(Action::TextDirectionList)),
-    Item::Sep,
-    l(Icon::MasterPage, "바탕쪽", Menu(MASTER)),
-    la(Icon::Header, "머리말", Split(M::CreateHeader, HEADER)),
-    la(Icon::Footer, "꼬리말", Split(M::CreateFooter, FOOTER)),
-    l(Icon::PageBorder, "쪽 테두리/\n배경", Cmd(M::PageBorderDialog)),
-    l(Icon::PageNumber, "쪽 번호\n매기기", Cmd(M::PageNumberPlacement)),
-    l(Icon::NewNumber, "새 번호로\n시작", Cmd(M::InsertNewNumber)),
-    l(Icon::HidePage, "현재 쪽만\n감추기", Cmd(M::HideBodyPage)),
-    la(Icon::LineNumbers, "줄\n번호", Cmd(M::SectionLineNumbers)),
-    Item::Sep,
-    l(Icon::PageBreak, "쪽\n나누기", Cmd(M::InsertPageBreak)),
-    l(Icon::ColumnBreak, "단\n나누기", Cmd(M::InsertColumnBreak)),
-    l(Icon::EraseBreak, "쪽\n지우기", Cmd(M::RemoveBodyPage)),
-    Item::Sep,
-    la(Icon::ColumnSetting, "단", Split(M::SectionColumnsDialog, COLUMNS)),
-    l(Icon::ColumnSetBreak, "단 설정\n나누기", Cmd(M::InsertMultiColumnBreak)),
-    Item::Sep,
-    l(Icon::SectionSetting, "구역\n설정", Cmd(M::SectionSettings)),
-    l(Icon::SectionBreak, "구역\n나누기", Cmd(M::InsertSectionBreak)),
-    Item::Sep,
-    la(Icon::Label, "라벨", Menu(&[M::LabelDocument, M::LabelAddPage])),
-    l(Icon::Manuscript, "원고지", Cmd(M::ManuscriptDocument)),
-];
-
-const SECURITY: &[Item] = &[
-    l(Icon::Password, "문서\n암호 설정", Cmd(M::ProtectOriginal)),
-    l(Icon::PasswordChange, "문서 암호\n변경/해제", Off),
-    Item::Sep,
-    l(Icon::Distribute, "배포용\n문서로 저장", Cmd(M::SavePasswordCopy)),
-    l(Icon::DistributeEdit, "배포용\n문서 편집", Off),
-    l(Icon::DistributePassword, "배포용 문서\n암호 변경/해제", Off),
-    Item::Sep,
-    l(Icon::ProtectText, "선택\n글자 보호", Off),
-    l(Icon::PrivacyFind, "개인 정보\n찾아서 보호", Cmd(M::PrivacyProtect)),
-    l(Icon::PrivacyRelease, "개인 정보\n보호 해제", Cmd(M::PrivacyRelease)),
-    l(Icon::PrivacyPassword, "개인 정보\n보호 암호 변경", Cmd(M::PrivacyPasswordChange)),
-    Item::Sep,
-    l(Icon::DocumentSecurity, "문서\n보안 설정", Cmd(M::ResolveInterruptedConversions)),
-];
-
-const REVIEW_STEPS: &[Small] = &[s(Icon::PreviousChange, "", Cmd(M::PreviousTrackedChange)), s(Icon::NextChange, "", Cmd(M::NextTrackedChange))];
-
-const REVIEW: &[Item] = &[
-    la(Icon::ProofMark, "교정\n부호", Menu(&[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace])),
-    Item::Sep,
-    l(Icon::History, "문서\n이력 관리", Cmd(M::CurrentDocumentHistory)),
-    l(Icon::Compare, "문서\n비교", Cmd(M::CompareBody)),
-    Item::Sep,
-    la(Icon::TrackChanges, "변경\n내용 추적", Split(M::TrackChangesToggle, &[M::TrackChangesToggle])),
-    l(Icon::ShowChanges, "안내문에\n표시", Cmd(M::ShowFinalWithChanges)),
-    la(Icon::ViewChanges, "변경\n내용 보기", Menu(&[M::ShowOriginalText, M::ShowOriginalWithChanges, M::ShowFinalWithChanges, M::ShowFinalText])),
-    Item::Sep,
-    l(Icon::Original, "원본", Cmd(M::ShowOriginalText)),
-    l(Icon::OriginalChanges, "원본 및\n변경 내용", Cmd(M::ShowOriginalWithChanges)),
-    l(Icon::FinalChanges, "최종본 및\n변경 내용", Cmd(M::ShowFinalWithChanges)),
-    l(Icon::Final, "최종본", Cmd(M::ShowFinalText)),
-    Item::Sep,
-    la(Icon::Apply, "적용", Split(M::AcceptChangeAtCaret, &[M::AcceptChangeAtCaret, M::AcceptTrackedChanges])),
-    la(Icon::Reject, "적용\n안 함", Split(M::RejectChangeAtCaret, &[M::RejectChangeAtCaret, M::RejectTrackedChanges])),
-    Item::Stack(REVIEW_STEPS),
-    Item::Sep,
-    l(Icon::NewMemo, "새\n메모", Cmd(M::InsertBodyMemo)),
-    la(Icon::MemoMenu, "메모", Menu(MEMO)),
-];
-
-const TOOLS_CITE: &[Small] = &[s(Icon::Citation, "", Cmd(M::CitationBibliography)), s(Icon::Citation, "", Act::Do(Action::CitationStyleList)), s(Icon::Citation, "", Off)];
-
-const TOOLS: &[Item] = &[
-    la(Icon::Index, "색인", Menu(&[M::IndexMake, M::IndexMark])),
-    la(Icon::Contents, "제목\n차례", Menu(&[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents])),
-    Item::Sep,
-    la(Icon::Citation, "인용", Menu(&[M::CitationAdd, M::CitationManage])),
-    Item::Stack(TOOLS_CITE),
-    Item::Sep,
-    l(Icon::BlockCalc, "블록\n계산", Cmd(M::CalculateTableCell)),
-    Item::Sep,
-    la(Icon::Macro, "스크립트\n매크로", Menu(MACRO)),
-    Item::Sep,
-    la(Icon::Spelling, "맞춤법", Split(M::SpellingCheck, &[M::SpellingCheck])),
-    la(Icon::QuickCorrect, "빠른\n교정", Act::Do(Action::QuickCorrectList)),
-    l(Icon::Dictionary, "낱말\n사전", Cmd(M::WordDictionary)),
-    Item::Sep,
-    la(Icon::Translate, "번역", Menu(&[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese])),
-    Item::Sep,
-    la(Icon::Presentation, "프레젠테이션", Cmd(M::RunPresentation)),
-    Item::Sep,
-    la(Icon::Keyboard, "글자판", Menu(&[M::ChangeKeyboardLayout, M::ShowKeyboardLayout, M::ShowShortcutMatrix])),
-    l(Icon::UserSettings, "사용자\n설정", Cmd(M::CustomizeToolbars)),
-    l(Icon::Preferences, "환경\n설정", Cmd(M::Preferences)),
-    Item::Sep,
-    la(Icon::PrivacyChange, "개인 정보\n바꾸기", Menu(&[M::PrivacyReplaceNow, M::PrivacyFindReplace])),
-    l(Icon::Asset, "업무\n관리", Cmd(M::Workspaces)),
-    la(Icon::Assistant, "AI\n도우미", Menu(ASSISTANT)),
-];
-
-/// The 숨은 설명 tab, shown first in the tab row while 숨은 설명's editing screen is open (Hangul
-/// 2024, 12-15): 숨은 설명 지우기 and 닫기.
-pub(crate) const HIDDEN_COMMENT_TAB: usize = 100;
-pub(crate) const HIDDEN_COMMENT_TAB_NAME: &str = "숨은 설명";
-
-const HIDDEN_COMMENT: &[Item] = &[
-    l(Icon::ClearMarks, "숨은 설명\n지우기", Cmd(M::DeleteHiddenComment)),
-    l(Icon::Original, "닫기", Cmd(M::CloseHiddenComment)),
-];
-
-pub(crate) fn tab_items(tab: usize) -> &'static [Item] {
-    match tab {
-        HIDDEN_COMMENT_TAB => HIDDEN_COMMENT,
-        0 => EDIT,
-        1 => VIEW,
-        2 => INSERT,
-        3 => FORMAT,
-        4 => PAGE,
-        5 => SECURITY,
-        6 => REVIEW,
-        _ => TOOLS,
-    }
+#[derive(Clone, Debug)]
+pub(crate) struct Tile {
+    pub(crate) name: String,
+    pub(crate) look: TileLook,
+    /// The one the caret or the chosen object has now.
+    pub(crate) current: bool,
 }
 
 /// What the top band shows besides the static command layout.
@@ -439,10 +132,14 @@ pub(crate) struct TopState<'a> {
     pub(crate) maximized: bool,
     pub(crate) active: bool,
     pub(crate) active_tab: usize,
+    /// The tabs that apply now besides the fixed ones, in their order.
+    pub(crate) context_tabs: &'a [usize],
     /// The menu row entry whose dropdown is open: usize::MAX for 파일.
     pub(crate) menu_open: Option<usize>,
     pub(crate) collapsed: bool,
     pub(crate) hot: Option<Rect>,
+    /// The place the keyboard stands on after Alt or F10; the tabs then show their letters.
+    pub(crate) focus: Option<Rect>,
     pub(crate) style: &'a str,
     /// 글꼴 언어 shown left of the font name.
     pub(crate) language: &'a str,
@@ -450,14 +147,15 @@ pub(crate) struct TopState<'a> {
     pub(crate) size: &'a str,
     pub(crate) line_spacing: &'a str,
     pub(crate) available: &'a dyn Fn(MenuCommand) -> bool,
-    /// Whether the caret's section is turned to 가로, for the 세로·가로 buttons.
-    pub(crate) landscape: bool,
+    /// Whether a command that stays on is on now: its button is shown pressed.
+    pub(crate) checked: &'a dyn Fn(MenuCommand) -> bool,
+    pub(crate) tiles: &'a dyn Fn(Gallery) -> Vec<Tile>,
+    /// The first row each gallery shows.
+    pub(crate) gallery_row: &'a dyn Fn(Gallery) -> usize,
     /// Bold, italic, underline and strike at the caret or selection, shown pressed as in Hangul.
     pub(crate) marks: [bool; 4],
     /// The caret paragraph's alignment button.
     pub(crate) alignment: Option<MenuCommand>,
-    /// 숨은 설명's editing screen is open: the 숨은 설명 tab leads the tab row.
-    pub(crate) hidden_comment: bool,
 }
 
 /// Height of the ribbon band for the collapse state.
@@ -470,28 +168,31 @@ fn push(hits: &mut Vec<Hit>, rect: Rect, action: Action) {
     hits.push(Hit { rect, action });
 }
 
-fn act_action(act: Act, label: &'static str) -> Action {
+pub(crate) fn act_action(act: Act, label: &'static str) -> Action {
     match act {
-        Act::Cmd(command) => Action::Command(command),
+        // A button whose list is empty does nothing when clicked, as a greyed one in Hangul.
+        Act::Menu(commands) if commands.is_empty() => Action::Disabled,
+        Act::Cmd(command) | Act::Split(command, _) => Action::Command(command),
         Act::Menu(commands) => Action::Dropdown(commands),
-        Act::Missing => Action::Missing(label),
-        // A greyed button does nothing when clicked, as in Hangul.
-        Act::Off => Action::Disabled,
-        Act::Split(command, _) => Action::Command(command),
         Act::View => Action::ViewToggle(label),
-        Act::Do(action) => action,
+        Act::Do(action) | Act::DoSplit(action, _) => action,
     }
 }
 
 fn act_enabled(act: Act, state: &TopState<'_>) -> bool {
     match act {
         Act::Cmd(command) => (state.available)(command),
-        Act::Menu(_) => true,
-        Act::Missing => true,
-        Act::Off => false,
-        Act::Split(command, _) => (state.available)(command),
-        Act::View => true,
-        Act::Do(_) => true,
+        Act::Menu(commands) => commands.iter().any(|command| (state.available)(*command)),
+        Act::Split(command, commands) => (state.available)(command) || commands.iter().any(|command| (state.available)(*command)),
+        Act::View | Act::Do(_) | Act::DoSplit(..) => true,
+    }
+}
+
+fn act_pressed(act: Act, state: &TopState<'_>) -> bool {
+    match act {
+        Act::Cmd(command) | Act::Split(command, _) => (state.checked)(command),
+        Act::Do(Action::ViewToggle(flag)) | Act::DoSplit(Action::ViewToggle(flag), _) => super::view_flag(flag),
+        _ => false,
     }
 }
 
@@ -535,6 +236,9 @@ pub(crate) fn paint_top(canvas: &Canvas<'_>, state: &TopState<'_>) -> Vec<Hit> {
         // Hot tracking is drawn last as a light frame so it never hides content.
         let edge = if hot.top < title + MENU_ROW { custom_part(custom_skin::HOT_EDGE).unwrap_or(PRESSED_EDGE) } else { PRESSED_EDGE };
         canvas.round_outline(hot, 2.0, edge, 1.0);
+    }
+    if let Some(focus) = state.focus {
+        canvas.round_outline(focus.inset(-1.0, -1.0), 3.0, ACCENT, 2.0);
     }
     hits
 }
@@ -587,7 +291,7 @@ fn paint_title_row(canvas: &Canvas<'_>, state: &TopState<'_>, hits: &mut Vec<Hit
         (Icon::Help, Action::HelpMenu),
         (Icon::Hand, Action::Missing("터치 모드")),
         (Icon::Expand, Action::Command(MenuCommand::FullScreen)),
-        (Icon::Gear, Action::Command(MenuCommand::AutoRecoverySettings)),
+        (Icon::Gear, Action::Command(MenuCommand::Preferences)),
     ] {
         let rect = Rect::new(x - 14.0, 4.0, x + 14.0, 30.0);
         icons::draw_inked(canvas, icon, x - 9.0, center - 9.0, 18.0, true, if state.active { custom_part(custom_skin::GLYPH) } else { None });
@@ -612,6 +316,14 @@ fn paint_menu_row(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mu
     let text_bottom = top + 23.0;
     let center = (text_top + text_bottom) / 2.0;
     let underline = top + MENU_ROW - 5.0;
+    // After Alt each tab carries the letter that opens its menu.
+    let key_tip = |x: f32, key: &str| {
+        if state.focus.is_some() {
+            let tip = Rect::sized(x - 12.0, text_bottom - 7.0, 13.0, 13.0);
+            canvas.round_fill(tip, 2.0, rgb(51, 51, 51));
+            canvas.text(key, tip, Font::Ruler, Align::Center, PAPER);
+        }
+    };
     // 파일
     let file = Rect::new(8.0, text_top, 58.0, text_bottom);
     let file_open = state.menu_open == Some(usize::MAX);
@@ -622,19 +334,28 @@ fn paint_menu_row(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mu
         canvas.fill(Rect::new(8.0, underline, 58.0, underline + 3.0), ACCENT);
     }
     push(hits, file, Action::FileMenu);
+    key_tip(20.0, "F");
     canvas.vline(70.0, center - 8.0, center + 8.0, custom_part(custom_skin::SEPARATOR).unwrap_or(PRESSED_EDGE));
     let mut x = 91.0;
-    // The 숨은 설명 tab comes first while its editing screen is open; it has no dropdown.
-    if state.hidden_comment {
-        let text_width = canvas.text_width(HIDDEN_COMMENT_TAB_NAME, Font::Menu);
-        let active = state.active_tab == HIDDEN_COMMENT_TAB;
-        canvas.text(HIDDEN_COMMENT_TAB_NAME, Rect::new(x, text_top, x + text_width + 2.0, text_bottom), Font::Menu, Align::Left,
+    // A tab that comes and goes has no dropdown of its own.
+    let context_tab = |x: f32, tab: usize, number: usize, hits: &mut Vec<Hit>| -> f32 {
+        let name = context_tab_name(tab);
+        let text_width = canvas.text_width(name, Font::Menu);
+        let active = state.active_tab == tab;
+        canvas.text(name, Rect::new(x, text_top, x + text_width + 2.0, text_bottom), Font::Menu, Align::Left,
             if active { ACCENT } else { menu_text });
         if active && !file_open {
             canvas.fill(Rect::new(x - 10.0, underline, x + text_width + 10.0, underline + 3.0), ACCENT);
         }
-        push(hits, Rect::new(x - 10.0, text_top, x + text_width + 10.0, underline), Action::Tab(HIDDEN_COMMENT_TAB));
-        x += text_width + 32.0;
+        push(hits, Rect::new(x - 10.0, text_top, x + text_width + 10.0, underline), Action::Tab(tab));
+        key_tip(x, &number.to_string());
+        x + text_width + 32.0
+    };
+    // The 숨은 설명 tab comes first while its editing screen is open; the others follow 도구.
+    let mut number = 1;
+    for &tab in state.context_tabs.iter().filter(|tab| **tab == HIDDEN_COMMENT_TAB) {
+        x = context_tab(x, tab, number, hits);
+        number += 1;
     }
     for (index, name) in TABS.iter().enumerate() {
         let text_width = canvas.text_width(name, Font::Menu);
@@ -650,7 +371,12 @@ fn paint_menu_row(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mu
         }
         push(hits, label, Action::Tab(index));
         push(hits, arrow, Action::TabMenu(index));
+        key_tip(x, &TAB_KEYS[index].to_string());
         x = chevron_x + 26.0;
+    }
+    for &tab in state.context_tabs.iter().filter(|tab| **tab != HIDDEN_COMMENT_TAB) {
+        x = context_tab(x, tab, number, hits);
+        number += 1;
     }
     // The people icon after the tabs opens Jueony's 업무 (workspace) manager.
     icons::draw(canvas, Icon::UserSettings, x - 9.0, center - 8.0, 16.0, true);
@@ -672,11 +398,72 @@ fn paint_menu_row(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mu
     }
     push(hits, collapse, Action::ToggleRibbon);
     let search = Rect::new(collapse.left - 170.0, top + 2.0, collapse.left - 12.0, top + 25.0);
-    canvas.fill(search, RIBBON);
-    canvas.round_outline(search, 3.0, rgb(225, 225, 225), 1.0);
-    canvas.text("찾을 내용", Rect::new(search.left + 8.0, search.top, search.right - 20.0, search.bottom), Font::Label, Align::Left, rgb(200, 200, 200));
-    canvas.chevron(search.right - 12.0, (search.top + search.bottom) / 2.0, DISABLED);
-    push(hits, search, Action::Command(MenuCommand::Find));
+    // The tabs of a narrow window need the box's place.
+    if search.left > x + 16.0 {
+        canvas.fill(search, RIBBON);
+        canvas.round_outline(search, 3.0, rgb(225, 225, 225), 1.0);
+        canvas.text("찾을 내용", Rect::new(search.left + 8.0, search.top, search.right - 20.0, search.bottom), Font::Label, Align::Left, rgb(200, 200, 200));
+        canvas.chevron(search.right - 12.0, (search.top + search.bottom) / 2.0, DISABLED);
+        push(hits, search, Action::Command(MenuCommand::Find));
+    }
+}
+
+/// Tiles across, rows, and one tile's size; `compact` in a window short of room.
+fn gallery_grid(gallery: Gallery, compact: bool) -> (usize, usize, f32, f32) {
+    match gallery {
+        Gallery::ParagraphStyles => (if compact { 1 } else { 2 }, 2, 197.0, 34.0),
+        Gallery::ChartStyles => (if compact { 3 } else { 5 }, 2, 46.0, 34.0),
+        _ => (if compact { 3 } else { 6 }, 2, 42.0, 34.0),
+    }
+}
+
+/// Whether an item is left out: an empty button or gallery of a tab that comes and goes.
+fn left_out(item: &Item, tab: usize, tiles: &Tiles) -> bool {
+    match item {
+        Item::Large(large) => tab >= TABS.len() && matches!(large.act, Act::Menu(commands) if commands.is_empty()),
+        Item::Gallery(gallery) => tiles.of(*gallery).is_empty(),
+        _ => false,
+    }
+}
+
+/// The tiles of the galleries on the shown tab.
+struct Tiles(Vec<(Gallery, Vec<Tile>)>);
+
+impl Tiles {
+    fn of(&self, gallery: Gallery) -> &[Tile] {
+        self.0.iter().find(|(known, _)| *known == gallery).map_or(&[][..], |(_, tiles)| tiles.as_slice())
+    }
+}
+
+fn large_width(canvas: &Canvas<'_>, label: &str, arrow: bool) -> f32 {
+    let lines = label.split('\n').count();
+    let widest = label.split('\n').map(|line| canvas.text_width(line, Font::Label)).fold(0.0_f32, f32::max);
+    let arrow_extra = if arrow && lines > 1 { 18.0 } else { 0.0 };
+    (widest + arrow_extra + 8.0).max(38.0).round()
+}
+
+fn stack_width(canvas: &Canvas<'_>, rows: &[Small]) -> f32 {
+    // A column is its box or icon, the label and 9 DIPs of padding.
+    let widest = rows.iter().map(|row| {
+        let lead = if row.check { 23.0 } else if row.icon.is_some() { 22.0 } else { 0.0 };
+        let text = if row.label.is_empty() { 0.0 } else { canvas.text_width(row.label, Font::Label) };
+        lead + text + if row.arrow { 14.0 } else { 0.0 }
+    }).fold(0.0_f32, f32::max);
+    (widest + 9.0).round()
+}
+
+fn item_width(canvas: &Canvas<'_>, item: &Item, compact: bool) -> f32 {
+    match item {
+        Item::Large(large) => large_width(canvas, large.label, large.arrow),
+        Item::Stack(rows) => stack_width(canvas, rows),
+        Item::Shapes => 149.0,
+        Item::Gallery(gallery) => {
+            let (columns, _, width, _) = gallery_grid(*gallery, compact);
+            columns as f32 * width + 25.0
+        }
+        Item::CharacterBlock => 333.0,
+        Item::Sep => 13.0,
+    }
 }
 
 fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut Vec<Hit>) {
@@ -685,256 +472,376 @@ fn paint_ribbon(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &mut 
     let mut x = 15.0;
     let inner_top = top + 6.0;
     let inner_bottom = top + RIBBON_HEIGHT - 4.0;
-    for item in tab_items(state.active_tab) {
-        match *item {
-            Item::Sep => {
-                x += 6.0;
-                canvas.vline(x, inner_top + 2.0, inner_bottom - 2.0, SEPARATOR);
-                x += 7.0;
+    let tab = state.active_tab;
+    let groups = tab_groups(tab);
+    let tiles = Tiles(groups.iter().flat_map(|group| group.iter()).filter_map(|item| match item {
+        Item::Gallery(gallery) => Some((*gallery, (state.tiles)(*gallery))),
+        _ => None,
+    }).collect());
+    // In a narrow window the galleries shrink first; then groups fold into one button each, from
+    // the right, until the rest has room.
+    let widths = |compact: bool| -> Vec<f32> {
+        groups.iter().map(|group| group.iter().filter(|item| !left_out(item, tab, &tiles)).map(|item| item_width(canvas, item, compact)).sum()).collect()
+    };
+    let room = canvas.width - x - 4.0;
+    let separators = 13.0 * groups.len().saturating_sub(1) as f32;
+    let mut compact = false;
+    let mut sizes: Vec<f32> = widths(false);
+    if sizes.iter().sum::<f32>() + separators > room {
+        compact = true;
+        sizes = widths(true);
+    }
+    let mut folded = vec![false; groups.len()];
+    for index in (0..groups.len()).rev() {
+        if sizes.iter().sum::<f32>() + separators <= room {
+            break;
+        }
+        let width = large_width(canvas, group_face(groups[index]).1, true);
+        if width < sizes[index] {
+            (folded[index], sizes[index]) = (true, width);
+        }
+    }
+    let mut first = true;
+    for (index, group) in groups.iter().enumerate() {
+        if group.iter().all(|item| left_out(item, tab, &tiles)) {
+            continue;
+        }
+        if !first {
+            x += 6.0;
+            canvas.vline(x, inner_top + 2.0, inner_bottom - 2.0, SEPARATOR);
+            x += 7.0;
+        }
+        first = false;
+        if folded[index] {
+            let (icon, label) = group_face(group);
+            let rect = Rect::new(x, inner_top, x + sizes[index], inner_bottom);
+            paint_large(canvas, rect, icon, label, true, true, false);
+            push(hits, rect, Action::Group(tab, index));
+            x = rect.right;
+            continue;
+        }
+        for item in group.iter().filter(|item| !left_out(item, tab, &tiles)) {
+            let width = item_width(canvas, item, compact);
+            let rect = Rect::new(x, inner_top, x + width, inner_bottom);
+            match *item {
+                Item::Large(large) => large_item(canvas, state, rect, large, hits),
+                Item::Stack(rows) => paint_stack(canvas, state, rect, rows, hits),
+                Item::Shapes => paint_shapes(canvas, state, rect, hits),
+                Item::Gallery(gallery) => paint_gallery(canvas, state, rect, gallery, compact, tiles.of(gallery), hits),
+                Item::CharacterBlock => paint_character_block(canvas, state, rect, hits),
+                Item::Sep => {}
             }
-            Item::Large(large) => {
-                let lines: Vec<&str> = large.label.split('\n').collect();
-                let widest = lines.iter().map(|line| canvas.text_width(line, Font::Label)).fold(0.0_f32, f32::max);
-                let arrow_extra = if large.arrow && lines.len() > 1 { 18.0 } else { 0.0 };
-                let width = (widest + arrow_extra + 8.0).max(38.0).round();
-                let rect = Rect::new(x, inner_top, x + width, inner_bottom);
-                let enabled = act_enabled(large.act, state);
-                let pressed = match large.act {
-                    Act::Cmd(MenuCommand::PagePortrait) => !state.landscape,
-                    Act::Cmd(MenuCommand::PageLandscape) => state.landscape,
-                    Act::Cmd(
-                        view @ (MenuCommand::ShowOriginalText | MenuCommand::ShowOriginalWithChanges | MenuCommand::ShowFinalText),
-                    ) => crate::hangul_chrome::review_view() == view,
-                    Act::Cmd(MenuCommand::ShowFinalWithChanges) if large.label.starts_with("최종본") => {
-                        crate::hangul_chrome::review_view() == MenuCommand::ShowFinalWithChanges
-                    }
-                    _ => large.pressed,
-                };
-                if pressed || matches!(large.act, Act::Do(Action::ViewToggle(flag)) if crate::hangul_chrome::view_flag(flag)) {
-                    canvas.round_fill(rect, 3.0, PRESSED);
-                    canvas.round_outline(rect, 3.0, PRESSED_EDGE, 1.0);
-                }
-                let icon_x = x + (width - 24.0) / 2.0;
-                icons::draw(canvas, large.icon, icon_x.round(), inner_top + 6.0, 24.0, enabled);
-                let colour = if enabled { TEXT } else { DISABLED };
-                let first = inner_top + 40.0;
-                for (row, line) in lines.iter().enumerate() {
-                    let y = first + row as f32 * 15.0;
-                    let last = row + 1 == lines.len();
-                    if last && large.arrow && lines.len() > 1 {
-                        let line_width = canvas.text_width(line, Font::Label);
-                        let left = x + (width - line_width - 12.0) / 2.0;
-                        canvas.text(line, Rect::new(left, y, left + line_width + 1.0, y + 15.0), Font::Label, Align::Left, colour);
-                        canvas.chevron(left + line_width + 6.0, y + 8.0, colour);
-                    } else {
-                        canvas.text(line, Rect::new(x, y, x + width, y + 15.0), Font::Label, Align::Center, colour);
-                    }
-                }
-                if large.arrow && lines.len() == 1 {
-                    canvas.chevron(x + width / 2.0, first + 15.0 + 7.0, colour);
-                }
-                if let Act::Split(command, list) = large.act {
-                    // Icon half runs the command; label and arrow open the list, as in Hangul.
-                    let split = inner_top + 36.0;
-                    push(hits, Rect::new(rect.left, rect.top, rect.right, split), Action::Command(command));
-                    push(hits, Rect::new(rect.left, split, rect.right, rect.bottom), Action::Dropdown(list));
-                } else {
-                    push(hits, rect, act_action(large.act, large.label));
-                }
-                x += width;
-            }
-            Item::Stack(rows) => {
-                // Hangul stacks rows 26 apart with the first centred 18 below the ribbon top; a
-                // column is its box or icon, the label and 9 DIPs of padding.
-                let widest = rows.iter().map(|row| {
-                    let lead = if row.check.is_some() { 23.0 } else if row.icon.is_some() { 22.0 } else { 0.0 };
-                    let text = if row.label.is_empty() { 0.0 } else { canvas.text_width(row.label, Font::Label) };
-                    lead + text + if row.arrow { 14.0 } else { 0.0 }
-                }).fold(0.0_f32, f32::max);
-                let width = (widest + 9.0).round();
-                let row_height = 26.0;
-                for (index, row) in rows.iter().enumerate() {
-                    let y = inner_top - 1.0 + index as f32 * row_height;
-                    let rect = Rect::new(x, y, x + width, y + row_height);
-                    let enabled = act_enabled(row.act, state);
-                    let colour = if enabled { TEXT } else { DISABLED };
-                    let mut cursor = x;
-                    if row.check.is_some() {
-                        let checked = super::view_flag(row.label);
-                        let box_rect = Rect::sized(cursor, (y + (row_height - 14.0) / 2.0).round(), 14.0, 14.0);
-                        canvas.round_fill(box_rect, 3.0, RIBBON);
-                        canvas.round_outline(box_rect, 3.0, rgb(190, 190, 190), 1.0);
-                        if checked {
-                            canvas.path(&[(box_rect.left + 3.0, box_rect.top + 7.0), (box_rect.left + 6.0, box_rect.top + 10.0),
-                                (box_rect.left + 11.0, box_rect.top + 4.0)], ACCENT, false, false, 1.4);
-                        }
-                        cursor += 23.0;
-                    } else if let Some(icon) = row.icon {
-                        icons::draw(canvas, icon, cursor, y + (row_height - 16.0) / 2.0, 16.0, enabled);
-                        cursor += 20.0;
-                    }
-                    if !row.label.is_empty() {
-                        let text_width = canvas.text_width(row.label, Font::Label);
-                        canvas.text(row.label, Rect::new(cursor, y, cursor + text_width + 2.0, y + row_height), Font::Label, Align::Left, colour);
-                        cursor += text_width + 4.0;
-                    }
-                    if row.arrow {
-                        canvas.chevron(cursor + 4.0, y + row_height / 2.0, colour);
-                    }
-                    push(hits, rect, act_action(row.act, if row.label.is_empty() { "명령" } else { row.label }));
-                }
-                x += width;
-            }
-            Item::Shapes => {
-                let rect = Rect::new(x + 1.0, inner_top + 2.0, x + 143.0, inner_bottom - 2.0);
-                canvas.outline(rect, FIELD_EDGE, 1.0);
-                let shapes = [Icon::Table, Icon::Portrait, Icon::Shape, Icon::FitPage, Icon::Cut];
-                for row in 0..3 {
-                    for (col, icon) in shapes.iter().enumerate() {
-                        let cell = Rect::sized(rect.left + 4.0 + col as f32 * 22.0, rect.top + 4.0 + row as f32 * 22.0, 20.0, 20.0);
-                        if row == 0 && col < 4 {
-                            mini_shape(canvas, col, cell);
-                            // 가로 글상자, 직사각형, 타원 and 직선, as in Hangul's first row.
-                            let action = match col {
-                                0 => Action::Command(M::ShapeTextBox),
-                                1 => Action::Command(M::ShapeRectangle),
-                                2 => Action::Command(M::ShapeEllipse),
-                                _ => Action::Command(M::ShapeLine),
-                            };
-                            push(hits, cell, action);
-                        } else if row == 1 {
-                            mini_curve(canvas, col, cell);
-                        } else {
-                            mini_connector(canvas, col, cell);
-                        }
-                        let _ = icon;
-                    }
-                }
-                let scroll = Rect::new(rect.right - 16.0, rect.top, rect.right, rect.bottom);
-                canvas.vline(scroll.left, scroll.top, scroll.bottom, FIELD_EDGE);
-                for (index, y) in [scroll.top + 10.0, scroll.top + 34.0, scroll.bottom - 12.0].into_iter().enumerate() {
-                    if index == 0 {
-                        canvas.path(&[(scroll.left + 4.0, y + 2.0), (scroll.left + 8.0, y - 2.0), (scroll.left + 12.0, y + 2.0)], MUTED, false, false, 1.0);
-                    } else {
-                        canvas.chevron(scroll.left + 8.0, y, MUTED);
-                    }
-                }
-                push(hits, rect, Action::Dropdown(&[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve]));
-                x = rect.right + 6.0;
-            }
-            Item::Styles => {
-                let rect = Rect::new(x + 1.0, inner_top + 2.0, x + 413.0, inner_bottom - 2.0);
-                canvas.outline(rect, FIELD_EDGE, 1.0);
-                let names = ["바탕글", "본문", "개요 1", "개요 2"];
-                let cell_width = (rect.width() - 18.0) / 2.0;
-                for (index, name) in names.iter().enumerate() {
-                    let col = (index % 2) as f32;
-                    let row = (index / 2) as f32;
-                    let cell = Rect::sized(rect.left + 1.0 + col * cell_width, rect.top + 1.0 + row * 34.0, cell_width, 34.0);
-                    // Hangul marks the caret paragraph's style in the gallery.
-                    let current = *name == state.style;
-                    if current {
-                        canvas.fill(cell, PRESSED);
-                    }
-                    icons::draw(canvas, if current { Icon::Style } else { Icon::StyleMark }, cell.left + 8.0, cell.top + 9.0, 16.0, true);
-                    let font = if current { Font::Glyph } else { Font::Label };
-                    canvas.text(name, Rect::new(cell.left + 30.0, cell.top, cell.right, cell.bottom), font, Align::Left, TEXT);
-                    push(hits, cell, Action::ApplyStyle(*name));
-                }
-                let scroll = Rect::new(rect.right - 16.0, rect.top, rect.right, rect.bottom);
-                canvas.vline(scroll.left, scroll.top, scroll.bottom, FIELD_EDGE);
-                canvas.path(&[(scroll.left + 4.0, scroll.top + 12.0), (scroll.left + 8.0, scroll.top + 8.0), (scroll.left + 12.0, scroll.top + 12.0)], MUTED, false, false, 1.0);
-                canvas.chevron(scroll.left + 8.0, scroll.top + 36.0, MUTED);
-                canvas.chevron(scroll.left + 8.0, scroll.bottom - 14.0, MUTED);
-                canvas.chevron(scroll.left + 8.0, scroll.bottom - 9.0, MUTED);
-                push(hits, scroll, Action::Dropdown(STYLE));
-                x = rect.right + 6.0;
-            }
-            Item::CharacterBlock => {
-                let row1 = inner_top + 6.0;
-                let mut cx = x + 4.0;
-                for (index, (label, width)) in [(state.language, 90.0), (state.font, 116.0), (state.size, 90.0)].into_iter().enumerate() {
-                    let field = Rect::sized(cx, row1, width, 22.0);
-                    match index {
-                        0 => combo(canvas, field, label, None),
-                        1 => combo(canvas, field, label, Some(Icon::FontMark)),
-                        _ => spin_field(canvas, field, label, "pt", None),
-                    }
-                    push(hits, field, match index {
-                        0 => Action::FontLanguageList,
-                        1 => Action::FontList,
-                        _ => Action::SizeList,
-                    });
-                    cx = field.right + 9.0;
-                }
-                let row2 = inner_top + 40.0;
-                let mut bx = x;
-                for (icon, action, arrow) in [
-                    (Icon::Bold, Action::Command(MenuCommand::Bold), false), (Icon::Italic, Action::Command(MenuCommand::Italic), false),
-                    (Icon::Underline, Action::Command(MenuCommand::Underline), true), (Icon::Strike, Action::ToggleStrike, true),
-                    (Icon::Superscript, Action::Command(MenuCommand::BodySuperscript), false),
-                    (Icon::Subscript, Action::Command(MenuCommand::BodySubscript), false),
-                    (Icon::Highlight, Action::HighlightList, true), (Icon::FontColor, Action::ColorList, true),
-                ] {
-                    let button = Rect::sized(bx, row2, if arrow { 30.0 } else { 22.0 }, 22.0);
-                    let on = match action {
-                        Action::Command(MenuCommand::Bold) => state.marks[0],
-                        Action::Command(MenuCommand::Italic) => state.marks[1],
-                        Action::Command(MenuCommand::Underline) => state.marks[2],
-                        Action::ToggleStrike => state.marks[3],
-                        _ => false,
-                    };
-                    if on {
-                        let pressed = Rect::sized(bx, row2, 22.0, 22.0);
-                        canvas.fill(pressed, PRESSED);
-                        canvas.outline(pressed, PRESSED_EDGE, 1.0);
-                    }
-                    let enabled = match action { Action::Command(command) => (state.available)(command), _ => true };
-                    icons::draw(canvas, icon, bx + 3.0, row2 + 3.0, 16.0, enabled);
-                    if arrow {
-                        canvas.chevron(bx + 24.0, row2 + 11.0, MUTED);
-                    }
-                    push(hits, button, action);
-                    bx = button.right + 2.0;
-                }
-                x = cx.max(bx) + 6.0;
-            }
+            x += width;
         }
     }
 }
 
-fn mini_shape(canvas: &Canvas<'_>, kind: usize, cell: Rect) {
-    let r = cell.inset(3.0, 3.0);
-    match kind {
-        0 => canvas.outline(Rect::new(r.left, r.top + 2.0, r.right, r.bottom - 2.0), INK, 1.0),
-        1 => canvas.outline(r, INK, 1.0),
-        2 => canvas.ellipse((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0, r.width() / 2.0, r.height() / 2.0 - 1.0, INK, false, 1.0),
-        _ => canvas.line(r.left, r.bottom, r.right, r.top, INK, 1.0),
+/// A large button: its icon above one or two lines of label, with the chevron of a list.
+fn paint_large(canvas: &Canvas<'_>, rect: Rect, icon: Icon, label: &str, arrow: bool, enabled: bool, pressed: bool) {
+    let (x, width, inner_top) = (rect.left, rect.width(), rect.top);
+    let lines: Vec<&str> = label.split('\n').collect();
+    if pressed {
+        canvas.round_fill(rect, 3.0, PRESSED);
+        canvas.round_outline(rect, 3.0, PRESSED_EDGE, 1.0);
     }
-}
-
-fn mini_curve(canvas: &Canvas<'_>, kind: usize, cell: Rect) {
-    let r = cell.inset(3.0, 4.0);
-    match kind {
-        0 => canvas.path(&[(r.left, r.bottom), (r.left + 3.0, r.top), (r.right, r.top + 3.0)], INK, false, false, 1.0),
-        1 => canvas.path(&[(r.left, r.bottom), (r.left + 5.0, r.top), (r.right - 3.0, r.bottom), (r.right, r.top)], INK, false, false, 1.0),
-        2 => canvas.path(&[(r.left, r.bottom), (r.left + 4.0, r.top + 2.0), (r.right - 4.0, r.bottom - 2.0), (r.right, r.top)], INK, false, false, 1.0),
-        3 => canvas.path(&[(r.left, r.bottom), (r.right, r.top)], INK, false, false, 1.6),
-        _ => canvas.path(&[(r.left, r.top), (r.right, r.bottom)], INK, false, false, 1.0),
-    }
-}
-
-fn mini_connector(canvas: &Canvas<'_>, kind: usize, cell: Rect) {
-    let r = cell.inset(3.0, 4.0);
-    match kind {
-        0 => canvas.path(&[(r.left, r.top), (r.right, r.bottom)], INK, false, false, 1.0),
-        1 => canvas.path(&[(r.left, r.top), (r.left + 5.0, r.top), (r.left + 5.0, r.bottom), (r.right, r.bottom)], INK, false, false, 1.0),
-        2 => canvas.path(&[(r.left, r.top), (r.right - 4.0, r.top), (r.right - 4.0, r.bottom)], INK, false, false, 1.0),
-        3 => canvas.path(&[(r.left, r.bottom), (r.left + 4.0, r.top), (r.right, r.top)], INK, false, false, 1.0),
-        _ => {
-            canvas.chevron((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0 - 2.0, INK);
-            canvas.chevron((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0 + 2.0, INK);
+    let icon_x = x + (width - 24.0) / 2.0;
+    icons::draw(canvas, icon, icon_x.round(), inner_top + 6.0, 24.0, enabled);
+    let colour = if enabled { TEXT } else { DISABLED };
+    let first = inner_top + 40.0;
+    for (row, line) in lines.iter().enumerate() {
+        let y = first + row as f32 * 15.0;
+        let last = row + 1 == lines.len();
+        if last && arrow && lines.len() > 1 {
+            let line_width = canvas.text_width(line, Font::Label);
+            let left = x + (width - line_width - 12.0) / 2.0;
+            canvas.text(line, Rect::new(left, y, left + line_width + 1.0, y + 15.0), Font::Label, Align::Left, colour);
+            canvas.chevron(left + line_width + 6.0, y + 8.0, colour);
+        } else {
+            canvas.text(line, Rect::new(x, y, x + width, y + 15.0), Font::Label, Align::Center, colour);
         }
+    }
+    if arrow && lines.len() == 1 {
+        canvas.chevron(x + width / 2.0, first + 15.0 + 7.0, colour);
+    }
+}
+
+fn large_item(canvas: &Canvas<'_>, state: &TopState<'_>, rect: Rect, large: Large, hits: &mut Vec<Hit>) {
+    paint_large(canvas, rect, large.icon, large.label, large.arrow, act_enabled(large.act, state), act_pressed(large.act, state));
+    let action = act_action(large.act, large.label);
+    if let Act::Split(_, list) | Act::DoSplit(_, list) = large.act {
+        // Icon half runs the command; label and arrow open the list, as in Hangul.
+        let split = rect.top + 36.0;
+        push(hits, Rect::new(rect.left, rect.top, rect.right, split), action);
+        push(hits, Rect::new(rect.left, split, rect.right, rect.bottom), Action::Dropdown(list));
+    } else {
+        push(hits, rect, action);
+    }
+}
+
+fn paint_stack(canvas: &Canvas<'_>, state: &TopState<'_>, column: Rect, rows: &[Small], hits: &mut Vec<Hit>) {
+    // Hangul stacks rows 26 apart with the first centred 18 below the ribbon top.
+    let row_height = 26.0;
+    for (index, row) in rows.iter().enumerate() {
+        let y = column.top - 1.0 + index as f32 * row_height;
+        let rect = Rect::new(column.left, y, column.right, y + row_height);
+        let enabled = act_enabled(row.act, state);
+        let colour = if enabled { TEXT } else { DISABLED };
+        let mut cursor = column.left;
+        if !row.check && act_pressed(row.act, state) {
+            let pressed = Rect::new(rect.left - 2.0, rect.top + 1.0, rect.right - 3.0, rect.bottom - 1.0);
+            canvas.round_fill(pressed, 3.0, PRESSED);
+            canvas.round_outline(pressed, 3.0, PRESSED_EDGE, 1.0);
+        }
+        if row.check {
+            let checked = super::view_flag(row.label);
+            let box_rect = Rect::sized(cursor, (y + (row_height - 14.0) / 2.0).round(), 14.0, 14.0);
+            canvas.round_fill(box_rect, 3.0, RIBBON);
+            canvas.round_outline(box_rect, 3.0, rgb(190, 190, 190), 1.0);
+            if checked {
+                canvas.path(&[(box_rect.left + 3.0, box_rect.top + 7.0), (box_rect.left + 6.0, box_rect.top + 10.0),
+                    (box_rect.left + 11.0, box_rect.top + 4.0)], ACCENT, false, false, 1.4);
+            }
+            cursor += 23.0;
+        } else if let Some(icon) = row.icon {
+            icons::draw(canvas, icon, cursor, y + (row_height - 16.0) / 2.0, 16.0, enabled);
+            cursor += 20.0;
+        }
+        if !row.label.is_empty() {
+            let text_width = canvas.text_width(row.label, Font::Label);
+            canvas.text(row.label, Rect::new(cursor, y, cursor + text_width + 2.0, y + row_height), Font::Label, Align::Left, colour);
+            cursor += text_width + 4.0;
+        }
+        if row.arrow {
+            canvas.chevron(cursor + 4.0, y + row_height / 2.0, colour);
+        }
+        let action = act_action(row.act, row.label);
+        if let Act::Split(_, list) = row.act {
+            push(hits, Rect::new(cursor - 2.0, y, rect.right, rect.bottom), Action::Dropdown(list));
+        }
+        push(hits, rect, action);
+    }
+}
+
+/// The scroll column at a gallery's right: up, down, and the whole list.
+fn gallery_scroll(canvas: &Canvas<'_>, rect: Rect) -> [Rect; 3] {
+    let scroll = Rect::new(rect.right - 16.0, rect.top, rect.right, rect.bottom);
+    canvas.vline(scroll.left, scroll.top, scroll.bottom, FIELD_EDGE);
+    let third = scroll.height() / 3.0;
+    let zones = [0.0, 1.0, 2.0].map(|index| Rect::new(scroll.left, scroll.top + index * third, scroll.right, scroll.top + (index + 1.0) * third));
+    let middle = |zone: Rect| (zone.top + zone.bottom) / 2.0;
+    let y = middle(zones[0]);
+    canvas.path(&[(scroll.left + 4.0, y + 2.0), (scroll.left + 8.0, y - 2.0), (scroll.left + 12.0, y + 2.0)], MUTED, false, false, 1.0);
+    canvas.chevron(scroll.left + 8.0, middle(zones[1]), MUTED);
+    canvas.chevron(scroll.left + 8.0, middle(zones[2]) - 2.0, MUTED);
+    canvas.chevron(scroll.left + 8.0, middle(zones[2]) + 3.0, MUTED);
+    zones
+}
+
+fn paint_shapes(canvas: &Canvas<'_>, state: &TopState<'_>, item: Rect, hits: &mut Vec<Hit>) {
+    let rect = Rect::new(item.left + 1.0, item.top + 2.0, item.left + 143.0, item.bottom - 2.0);
+    canvas.outline(rect, FIELD_EDGE, 1.0);
+    for (index, command) in SHAPE_CELLS.into_iter().enumerate() {
+        let cell = Rect::sized(rect.left + 4.0 + (index % 5) as f32 * 22.0, rect.top + 1.0 + (index / 5) as f32 * 22.0, 20.0, 21.0);
+        mini_shape(canvas, command, cell, if (state.available)(command) { INK } else { DISABLED });
+        push(hits, cell, Action::Command(command));
+    }
+    gallery_scroll(canvas, rect);
+    push(hits, rect, Action::Dropdown(SHAPES));
+}
+
+fn paint_gallery(canvas: &Canvas<'_>, state: &TopState<'_>, item: Rect, gallery: Gallery, compact: bool, tiles: &[Tile], hits: &mut Vec<Hit>) {
+    let (columns, rows, width, height) = gallery_grid(gallery, compact);
+    let rect = Rect::new(item.left + 1.0, item.top + 2.0, item.left + 1.0 + columns as f32 * width + 18.0, item.bottom - 2.0);
+    canvas.outline(rect, FIELD_EDGE, 1.0);
+    let last = tiles.len().div_ceil(columns).saturating_sub(rows);
+    let row = (state.gallery_row)(gallery).min(last);
+    for (place, (index, tile)) in tiles.iter().enumerate().skip(row * columns).take(columns * rows).enumerate() {
+        let cell = Rect::sized(rect.left + 1.0 + (place % columns) as f32 * width, rect.top + 1.0 + (place / columns) as f32 * height, width, height);
+        if tile.current {
+            canvas.fill(cell, PRESSED);
+        }
+        paint_tile(canvas, cell, tile);
+        push(hits, cell, Action::Tile(gallery, index));
+    }
+    let [up, down, more] = gallery_scroll(canvas, rect);
+    push(hits, up, Action::GalleryScroll(gallery, row.saturating_sub(1)));
+    push(hits, down, Action::GalleryScroll(gallery, (row + 1).min(last)));
+    push(hits, more, Action::GalleryList(gallery));
+}
+
+fn colour([red, green, blue]: [u8; 3]) -> windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+    rgb(red, green, blue)
+}
+
+fn paint_tile(canvas: &Canvas<'_>, cell: Rect, tile: &Tile) {
+    let inner = cell.inset(5.0, 5.0);
+    match &tile.look {
+        TileLook::Text { size } => {
+            // Hangul marks the caret paragraph's style in the gallery.
+            icons::draw(canvas, if tile.current { Icon::Style } else { Icon::StyleMark }, cell.left + 8.0, cell.top + 9.0, 16.0, true);
+            let font = if tile.current { Font::Glyph } else { Font::Label };
+            canvas.text(&tile.name, Rect::new(cell.left + 30.0, cell.top, cell.right - 40.0, cell.bottom), font, Align::Left, TEXT);
+            if *size > 0 {
+                let points = if size % 100 == 0 { format!("{}pt", size / 100) } else { format!("{:.1}pt", f64::from(*size) / 100.0) };
+                canvas.text(&points, Rect::new(cell.right - 46.0, cell.top, cell.right - 6.0, cell.bottom), Font::Label, Align::Right, MUTED);
+            }
+        }
+        TileLook::Table(design) => {
+            let (wide, tall) = (inner.width() / 4.0, inner.height() / 4.0);
+            let part = |left: usize, top: usize, right: usize, bottom: usize| Rect::new(
+                inner.left + left as f32 * wide, inner.top + top as f32 * tall, inner.left + right as f32 * wide, inner.top + bottom as f32 * tall,
+            );
+            canvas.fill(inner, PAPER);
+            for row in [1, 3] {
+                if let Some(fill) = design.band_rows {
+                    canvas.fill(part(0, row, 4, row + 1), colour(fill));
+                }
+                if let Some(fill) = design.band_columns {
+                    canvas.fill(part(row, 0, row + 1, 4), colour(fill));
+                }
+            }
+            if let Some(fill) = design.header.fill {
+                canvas.fill(part(0, 0, 4, 1), colour(fill));
+            }
+            for step in 1..4 {
+                if design.horizontal.kind != 0 {
+                    canvas.hline(inner.left, inner.right, (inner.top + step as f32 * tall).round(), colour(design.horizontal.color));
+                }
+                if design.vertical.kind != 0 {
+                    canvas.vline((inner.left + step as f32 * wide).round(), inner.top, inner.bottom, colour(design.vertical.color));
+                }
+            }
+            if design.outer.kind != 0 {
+                canvas.outline(inner, colour(design.outer.color), if design.outer.width >= 7 { 2.0 } else { 1.0 });
+            } else if design.horizontal.kind == 0 {
+                canvas.outline(inner, SEPARATOR, 1.0);
+            }
+        }
+        TileLook::Shape { fill, line, thick } => {
+            let shape = inner.inset(1.0, 2.0);
+            if let Some(fill) = fill {
+                canvas.round_fill(shape, 3.0, colour(*fill));
+            }
+            if let Some(line) = line {
+                canvas.round_outline(shape, 3.0, colour(*line), if *thick { 2.5 } else { 1.0 });
+            }
+        }
+        TileLook::Picture { line, thick, effect } => {
+            let mut picture = inner.inset(2.0, 1.0);
+            match effect {
+                PictureLook::Shadow => canvas.fill(Rect::new(picture.left + 3.0, picture.top + 3.0, picture.right + 3.0, picture.bottom + 3.0), PRESSED_EDGE),
+                PictureLook::Around => canvas.round_fill(Rect::new(picture.left - 2.0, picture.top - 2.0, picture.right + 2.0, picture.bottom + 2.0), 3.0, PRESSED_EDGE),
+                PictureLook::Soft => canvas.round_fill(Rect::new(picture.left - 2.0, picture.top - 2.0, picture.right + 2.0, picture.bottom + 2.0), 4.0, HOT),
+                PictureLook::Glow => canvas.round_fill(Rect::new(picture.left - 3.0, picture.top - 3.0, picture.right + 3.0, picture.bottom + 3.0), 4.0, SKY),
+                PictureLook::Reflection => {
+                    let mirror = picture.bottom;
+                    picture.bottom -= 8.0;
+                    canvas.fill(Rect::new(picture.left, picture.bottom + 1.0, picture.right, mirror), HOT);
+                }
+                PictureLook::Plain => {}
+            }
+            canvas.fill(picture, SKY);
+            canvas.path(&[(picture.left, picture.bottom), (picture.left + picture.width() * 0.35, picture.top + picture.height() * 0.45),
+                (picture.left + picture.width() * 0.6, picture.top + picture.height() * 0.75), (picture.left + picture.width() * 0.75, picture.top + picture.height() * 0.55),
+                (picture.right, picture.bottom)], GREEN, true, true, 1.0);
+            if let Some(line) = line {
+                canvas.outline(picture, colour(*line), if *thick { 2.5 } else { 1.0 });
+                if *line == [255; 3] {
+                    canvas.outline(Rect::new(picture.left - 1.0, picture.top - 1.0, picture.right + 1.0, picture.bottom + 1.0), FIELD_EDGE, 1.0);
+                }
+            }
+        }
+        TileLook::Colours(series) => {
+            let wide = inner.width() / series.len() as f32;
+            for (index, shade) in series.iter().enumerate() {
+                let left = inner.left + index as f32 * wide;
+                let rise = [0.55, 0.9, 0.7, 0.4][index % 4];
+                canvas.fill(Rect::new(left + 1.0, inner.bottom - inner.height() * rise, left + wide - 1.0, inner.bottom), colour(*shade));
+            }
+            canvas.hline(inner.left, inner.right, inner.bottom, INK);
+        }
+    }
+}
+
+fn paint_character_block(canvas: &Canvas<'_>, state: &TopState<'_>, item: Rect, hits: &mut Vec<Hit>) {
+    let row1 = item.top + 6.0;
+    let mut cx = item.left + 4.0;
+    for (index, (label, width)) in [(state.language, 90.0), (state.font, 116.0), (state.size, 90.0)].into_iter().enumerate() {
+        let field = Rect::sized(cx, row1, width, 22.0);
+        match index {
+            0 => combo(canvas, field, label, None),
+            1 => combo(canvas, field, label, Some(Icon::FontMark)),
+            _ => spin_field(canvas, field, label, "pt", None),
+        }
+        push(hits, field, match index {
+            0 => Action::FontLanguageList,
+            1 => Action::FontList,
+            _ => Action::SizeList,
+        });
+        cx = field.right + 9.0;
+    }
+    let row2 = item.top + 40.0;
+    let mut bx = item.left;
+    for (icon, action, arrow, on) in [
+        (Icon::Bold, Action::Command(M::Bold), false, state.marks[0]), (Icon::Italic, Action::Command(M::Italic), false, state.marks[1]),
+        (Icon::Underline, Action::Command(M::Underline), true, state.marks[2]), (Icon::Strike, Action::Command(M::Strikethrough), true, state.marks[3]),
+        (Icon::Superscript, Action::Command(M::BodySuperscript), false, false),
+        (Icon::Subscript, Action::Command(M::BodySubscript), false, false),
+        (Icon::Highlight, Action::HighlightList, true, false), (Icon::FontColor, Action::ColorList, true, false),
+    ] {
+        let button = Rect::sized(bx, row2, if arrow { 30.0 } else { 22.0 }, 22.0);
+        if on {
+            let pressed = Rect::sized(bx, row2, 22.0, 22.0);
+            canvas.fill(pressed, PRESSED);
+            canvas.outline(pressed, PRESSED_EDGE, 1.0);
+        }
+        let enabled = match action { Action::Command(command) => (state.available)(command), _ => true };
+        icons::draw(canvas, icon, bx + 3.0, row2 + 3.0, 16.0, enabled);
+        if arrow {
+            canvas.chevron(bx + 24.0, row2 + 11.0, MUTED);
+        }
+        push(hits, button, action);
+        bx = button.right + 2.0;
+    }
+}
+
+/// One cell of the shape gallery: the outline its command draws.
+fn mini_shape(canvas: &Canvas<'_>, command: MenuCommand, cell: Rect, ink: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F) {
+    let r = cell.inset(3.0, 4.0);
+    let open = |points: &[(f32, f32)]| canvas.path(points, ink, false, false, 1.0);
+    let arrow = |x: f32, y: f32| canvas.path(&[(x - 4.0, y - 3.0), (x, y), (x - 4.0, y + 3.0)], ink, false, false, 1.0);
+    let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+    match command {
+        M::ShapeTextBox | M::ShapeVerticalTextBox => {
+            canvas.outline(r, ink, 1.0);
+            if command == M::ShapeTextBox {
+                canvas.hline(r.left + 3.0, r.right - 3.0, r.top + 4.0, ink);
+                canvas.hline(r.left + 3.0, r.right - 5.0, r.top + 7.0, ink);
+            } else {
+                canvas.vline(r.right - 5.0, r.top + 3.0, r.bottom - 3.0, ink);
+                canvas.vline(r.right - 8.0, r.top + 3.0, r.bottom - 5.0, ink);
+            }
+        }
+        M::ShapeRectangle => canvas.outline(r, ink, 1.0),
+        M::ShapeRoundRectangle => canvas.round_outline(r, 4.0, ink, 1.0),
+        M::ShapeEllipse => canvas.ellipse(cx, cy, r.width() / 2.0, r.height() / 2.0, ink, false, 1.0),
+        M::ShapeLine | M::ConnectorStraight => open(&[(r.left, r.bottom), (r.right, r.top)]),
+        M::ShapeArc => open(&[(r.left, r.bottom), (r.left + 1.0, r.top + 5.0), (r.left + 5.0, r.top + 1.0), (r.right, r.top)]),
+        M::ShapePolygon => canvas.path(&[(r.left, r.bottom), (r.left + 4.0, r.top), (r.right, r.top + 3.0), (r.right - 3.0, r.bottom)], ink, false, true, 1.0),
+        M::ShapeCurve => open(&[(r.left, r.bottom), (r.left + 2.0, r.top + 3.0), (r.left + 5.0, r.top + 1.0), (cx + 1.0, cy), (r.right - 4.0, r.bottom - 1.0),
+            (r.right - 1.0, r.bottom - 4.0), (r.right, r.top)]),
+        M::ShapeFreeLine => open(&[(r.left, cy), (r.left + 2.0, r.top), (r.left + 4.0, r.bottom), (cx, r.top + 2.0), (cx + 2.0, r.bottom - 2.0), (r.right, r.top + 4.0)]),
+        M::ConnectorStraightArrow => {
+            canvas.line(r.left, cy, r.right, cy, ink, 1.0);
+            arrow(r.right, cy);
+        }
+        M::ConnectorBent | M::ConnectorBentArrow => {
+            open(&[(r.left, r.top + 1.0), (cx, r.top + 1.0), (cx, r.bottom - 1.0), (r.right, r.bottom - 1.0)]);
+            if command == M::ConnectorBentArrow {
+                arrow(r.right, r.bottom - 1.0);
+            }
+        }
+        _ => open(&[(r.left, r.top), (cx - 1.0, r.top + 1.0), (cx, cy), (cx + 1.0, r.bottom - 1.0), (r.right, r.bottom)]),
     }
 }
 
@@ -993,7 +900,7 @@ fn paint_format_bar(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &
     button(canvas, hits, 264.0, Some(283.0), Icon::Redo, Action::Command(MenuCommand::Redo), available(MenuCommand::Redo));
     let style = field(296.0, 401.0);
     combo(canvas, style, state.style, Some(Icon::StyleMark));
-    push(hits, style, Action::Dropdown(STYLE));
+    push(hits, style, Action::GalleryList(Gallery::ParagraphStyles));
     let language = field(406.0, 497.0);
     combo(canvas, language, state.language, None);
     push(hits, language, Action::FontLanguageList);
@@ -1015,7 +922,7 @@ fn paint_format_bar(canvas: &Canvas<'_>, state: &TopState<'_>, top: f32, hits: &
     button(canvas, hits, 744.0, None, Icon::Bold, Action::Command(MenuCommand::Bold), true);
     button(canvas, hits, 772.0, None, Icon::Italic, Action::Command(MenuCommand::Italic), true);
     button(canvas, hits, 800.0, Some(818.0), Icon::Underline, Action::Command(MenuCommand::Underline), true);
-    button(canvas, hits, 844.0, Some(862.0), Icon::Strike, Action::ToggleStrike, true);
+    button(canvas, hits, 844.0, Some(862.0), Icon::Strike, Action::Command(MenuCommand::Strikethrough), true);
     button(canvas, hits, 887.0, Some(906.0), Icon::FontColor, Action::ColorList, true);
     for (icon_x, icon, command) in [
         (931.0, Icon::AlignJustify, MenuCommand::ParagraphJustify), (959.0, Icon::AlignLeft, MenuCommand::ParagraphLeft),
@@ -1384,6 +1291,7 @@ pub(crate) fn paint_bottom(canvas: &Canvas<'_>, state: &BottomState<'_>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hangul_chrome::items::tab_items;
 
     fn large(tab: usize, label: &str) -> Large {
         tab_items(tab).iter().find_map(|item| match item {
@@ -1401,7 +1309,7 @@ mod tests {
         assert!(matches!(large(edit, "글자\n바꾸기").act, Act::Split(M::ConvertHanja, list)
             if list == [M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana, M::ConvertChinese]));
         assert!(matches!(large(edit, "찾기").act, Act::Split(M::Find, list) if list.contains(&M::Replace)));
-        assert!(matches!(large(insert, "OLE\n개체").act, Act::Cmd(M::InsertOleObject)));
+        assert!(matches!(large(insert, "OLE\n개체").act, Act::Split(M::InsertOleObject, _)));
     }
 
     /// 숨은 설명's editing screen has its own tab (Hangul 2024, 12-15): 숨은 설명 지우기 and 닫기.

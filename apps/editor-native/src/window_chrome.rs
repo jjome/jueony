@@ -16,6 +16,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+#[path = "window_ribbon.rs"]
+mod window_ribbon;
+pub(super) use window_ribbon::list_point;
+
 const CHROME_CLASS: PCWSTR = w!("JueonyHangulChrome");
 const FIRST_PART_ID: i32 = 0x5a01;
 const WM_MOUSELEAVE: u32 = 0x02a3;
@@ -52,8 +56,19 @@ pub(super) struct Chrome {
     painter: RefCell<Option<ChromePainter>>,
     windows: Cell<Option<[HWND; 5]>>,
     active_tab: Cell<usize>,
-    /// The tab shown before the 숨은 설명 tab took its place.
-    tab_before_hidden_comment: Cell<usize>,
+    /// The tab shown before one that comes and goes took its place.
+    tab_before_context: Cell<usize>,
+    /// The tabs shown besides the fixed ones, and the one an editing screen brought.
+    context_tabs: RefCell<Vec<usize>>,
+    screen_tab: Cell<Option<usize>>,
+    /// Whether the document of this version has an XML form.
+    xml_form: Cell<Option<(DocumentVersion, bool)>>,
+    /// The first row each gallery shows, and the paragraph styles read for theirs.
+    gallery_rows: Cell<[usize; crate::hangul_chrome::items::GALLERY_COUNT]>,
+    style_tiles: RefCell<Option<(DocumentVersion, Vec<(u8, String, i32)>)>>,
+    /// Where the keyboard stands after Alt or F10, and whether Alt went down alone.
+    key_focus: Cell<Option<ChromeRect>>,
+    alt_alone: Cell<bool>,
     /// 글꼴 언어: 0 for 대표, otherwise the language slot plus one.
     font_language: Cell<usize>,
     collapsed: Cell<bool>,
@@ -314,13 +329,12 @@ impl WindowState {
     /// 설명's editing screen is open (12-15), or takes it away again, going back to the tab shown
     /// before it.
     pub(super) fn show_hidden_comment_tab(&self, shown: bool) {
-        let tab = ribbon::HIDDEN_COMMENT_TAB;
+        let tab = crate::hangul_chrome::items::HIDDEN_COMMENT_TAB;
         if shown {
-            if self.chrome.active_tab.get() != tab {
-                self.chrome.tab_before_hidden_comment.set(self.chrome.active_tab.replace(tab));
-            }
+            self.activate_tab(tab);
+            self.chrome.screen_tab.set(Some(tab));
         } else if self.chrome.active_tab.get() == tab {
-            self.chrome.active_tab.set(self.chrome.tab_before_hidden_comment.get());
+            self.chrome.active_tab.set(self.chrome.tab_before_context.get());
         }
         self.refresh_chrome();
     }
@@ -343,6 +357,13 @@ impl WindowState {
             MenuCommand::TableFormula => preview.caret_cell_formula().is_some(),
             // Hangul's 자릿점 넣기·빼기 do nothing without an F5 cell block.
             MenuCommand::InsertThousandsSeparators | MenuCommand::RemoveThousandsSeparators => preview.thousands_separator_target().is_some(),
+            command if is_caption_command(command) => preview.caption_state().is_some_and(|caption| {
+                caption.is_some() || !matches!(command, MenuCommand::CaptionNone | MenuCommand::CaptionNumber)
+            }),
+            command if is_table_command(command) => preview.cells_range().is_some(),
+            MenuCommand::ReplacePicture | MenuCommand::SavePicture | MenuCommand::EmbedPicture | MenuCommand::RegisterDrawingPiece
+            | MenuCommand::SaveObjectAsPicture => preview.has_chosen_object() || preview.selected_object().is_some(),
+            MenuCommand::InsertPageNumberField | MenuCommand::InsertPageCountField => self.edited_story().is_some(),
             // Hangul runs 글자 바꾸기 only on a block (한자로 바꾸기 works at the caret too).
             // They also work on a block in a table (an F5 cell block too), as in Hangul.
             MenuCommand::ConvertCase | MenuCommand::ConvertWidth | MenuCommand::ConvertKana => preview.has_character_conversion_block(),
@@ -545,32 +566,39 @@ impl WindowState {
                 [origin.x <= 0, origin.y <= 0, origin.x + client.right >= owner_client.right, origin.y + client.bottom >= owner_client.bottom]
             }
         };
+        let context_tabs = if part == Part::Top { self.follow_context_tabs() } else { Vec::new() };
         let mut painter = self.chrome.painter.borrow_mut();
         if let Some(painter) = painter.as_mut() {
             let _skin = crate::hangul_chrome::SkinScope::enter();
             let hits = painter.paint(hdc, client.right, client.bottom, dpi, |canvas| { let hits = match part {
                 Part::Top => {
                     let available = |command: MenuCommand| self.chrome_available(command);
+                    let facts = self.shown_facts();
+                    let checked = |command: MenuCommand| facts.checked(command);
+                    let tiles = |gallery| self.gallery_tiles(gallery);
+                    let gallery_row = |gallery| self.gallery_row(gallery);
                     ribbon::paint_top(canvas, &TopState {
                         custom_frame: true,
                         title: &title,
                         maximized: unsafe { IsZoomed(owner) }.as_bool(),
                         active: unsafe { GetForegroundWindow() } == owner,
                         active_tab: self.chrome.active_tab.get(),
+                        context_tabs: &context_tabs,
                         menu_open: self.chrome.menu_open.get(),
                         collapsed: self.ribbon_collapsed(),
                         hot,
+                        focus: self.chrome.key_focus.get(),
                         style: &style_name,
                         language: FONT_LANGUAGES[self.chrome.font_language.get().min(7)],
                         font: &format_font,
                         size: &format_size,
                         line_spacing: &format_spacing,
                         available: &available,
+                        checked: &checked,
+                        tiles: &tiles,
+                        gallery_row: &gallery_row,
                         marks: format_marks,
                         alignment: format_alignment,
-                        hidden_comment: self.hidden_comment_shown(),
-                        landscape: self.preview.try_borrow().ok().and_then(|preview| preview.current_page_setup().ok())
-                            .is_some_and(|(_, _, setup)| setup.orientation == jueony_editor_native::PageOrientation::Landscape),
                     })
                 }
                 Part::HRuler => {
@@ -659,11 +687,16 @@ impl WindowState {
             }
             return;
         };
+        self.run_chrome_hit(owner, hwnd, part, hit, y);
+    }
+
+    /// Does what a press on `hit` does; `y` is where it was pressed. Lists open under it.
+    fn run_chrome_hit(&self, owner: HWND, hwnd: HWND, part: Part, hit: Hit, y: f32) {
         let scale = dpi(owner).max(1) as f32 / 96.0;
         let anchor = POINT { x: (hit.rect.left * scale) as i32, y: (hit.rect.bottom * scale) as i32 };
         match hit.action {
             Action::Tab(index) => {
-                self.chrome.active_tab.set(index);
+                self.activate_tab(index);
                 if self.chrome.collapsed.replace(false) {
                     self.layout_chat_pane(owner);
                 }
@@ -679,16 +712,12 @@ impl WindowState {
                 self.chrome.menu_open.set(Some(usize::MAX));
                 self.show_file_menu(owner, hwnd, below);
             }
-            Action::Command(command) => self.send_chrome_command(owner, command),
-            Action::Dropdown(commands) => {
-                if let Ok(menu) = unsafe { CreatePopupMenu() } {
-                    for command in commands {
-                        append_command(menu, *command, self.chrome_available(*command));
-                    }
-                    self.track_menu(owner, hwnd, menu, anchor);
-                    let _ = unsafe { DestroyMenu(menu) };
-                }
-            }
+            Action::Command(command) => self.send_anchored_command(owner, hwnd, anchor, command),
+            Action::Dropdown(commands) => self.open_command_list(owner, hwnd, anchor, commands),
+            Action::Group(tab, group) => self.open_group(owner, hwnd, hit, tab, group),
+            Action::Tile(gallery, index) => self.run_tile(owner, gallery, index),
+            Action::GalleryScroll(gallery, row) => self.scroll_gallery(gallery, row),
+            Action::GalleryList(gallery) => self.open_gallery_list(owner, hwnd, anchor, gallery),
             Action::Missing(label) => {
                 let name = label.replace('\n', " ");
                 let text: Vec<u16> = format!("'{name}' 기능은 아직 지원하지 않습니다.").encode_utf16().chain([0]).collect();
@@ -713,8 +742,8 @@ impl WindowState {
             Action::GuideList => self.chrome_guide_list(owner, hwnd, anchor),
             Action::TextDirectionList => self.chrome_text_direction_list(hwnd, anchor),
             Action::ArrangeList => self.chrome_arrange_list(owner, hwnd, anchor),
+            Action::WindowList => self.chrome_window_list(owner, hwnd, anchor),
             Action::QuickCorrectList => self.chrome_quick_correct_list(owner, hwnd, anchor),
-            Action::ApplyStyle(name) => self.apply_named_body_style(owner, name),
             Action::CitationStyleList => {
                 let items: Vec<String> = crate::citations::STYLES.iter().map(|name| (*name).to_owned()).collect();
                 let now = self.preview.borrow().citation_style().unwrap_or_else(crate::citations::style);
@@ -722,10 +751,12 @@ impl WindowState {
                     self.change_citation_style(owner, style);
                 }
             }
-            Action::ToggleStrike => self.chrome_change_shape(owner, |shape, _| shape.strike = !shape.strike),
             Action::ViewToggle(label) => {
                 // 눈금자, 상황 선 and 문서 탭 change the layout; every flag repaints its box.
                 hangul_chrome::toggle_view_flag(label);
+                if label.starts_with("메모") {
+                    self.memo_view_changed(owner);
+                }
                 self.layout_chat_pane(owner);
                 self.layout_chrome(owner);
                 let _ = unsafe { InvalidateRect(Some(owner), None, false) };
@@ -864,14 +895,14 @@ impl WindowState {
             Sub("XML 문서(&M)", &[M::XmlFormCreate, M::XmlFormMadang, M::XmlDocumentOpen, M::XmlDocumentSave, M::XmlValidate, M::XmlFieldCreate, M::XmlFieldRepeat,
                 M::XmlFieldType, M::XmlFieldDelete, M::XmlGroupSet, M::XmlGroupRelease, M::XmlGroupShow, M::XmlGroupRepeat, M::XmlGroupDelete]), Separator,
             Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs), Item("블록 저장(&R)...", M::SaveBlock),
-            Item("PDF로 저장하기(&F)...", M::ExportPdf), Item("그림으로 저장하기...", M::SavePagesAsPictures), Item("저장 설정...", M::SaveSettings),
+            Item("PDF로 저장하기(&F)...", M::ExportPdf), Item("그림으로 저장하기(&Z)...", M::SavePagesAsPictures), Item("저장 설정(&Y)...", M::SaveSettings),
             Item("모바일 최적화 문서로 저장하기(&B)...", M::SavePhoneCopy), Item("한글 97 문서로 저장하기(&7)...", M::SaveHangul97), Separator,
-            Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&N)...", M::DocumentLink), Sub("DAISY 문서(&W)", &[M::DaisySave, M::DaisyStyles]), List("CCL 넣기(&L)...", LIST_CCL),
+            Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&Q)...", M::DocumentLink), Sub("DAISY 문서(&W)", &[M::DaisySave, M::DaisyStyles]), List("CCL 넣기(&L)...", LIST_CCL),
             List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
-            Sub("점자로 바꾸기(&L)", &[M::BrailleDocument, M::BrailleSelection, M::BrailleSettings]),
+            Sub("점자로 바꾸기(&2)", &[M::BrailleDocument, M::BrailleSelection, M::BrailleSettings]),
             Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
             Separator,
-            Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("워터마크...", M::PrintWatermark), Item("인쇄(&P)...", M::Print),
+            Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("워터마크(&3)...", M::PrintWatermark), Item("인쇄(&P)...", M::Print),
             Separator, Recent, Separator, Classic, Separator,
             Item("문서 닫기(&C)", M::CloseTab), Item("끝(&X)", M::Close),
         ];
@@ -955,7 +986,7 @@ impl WindowState {
             }).collect()
         };
         std::iter::once(("파일".to_owned(), rows(Self::file_menu_entries())))
-            .chain(ribbon::TABS.iter().enumerate().map(|(index, name)| ((*name).to_owned(), rows(Self::hangul_menu_entries(index)))))
+            .chain(crate::hangul_chrome::items::TABS.iter().enumerate().map(|(index, name)| ((*name).to_owned(), rows(Self::hangul_menu_entries(index)))))
             .collect()
     }
 
@@ -965,6 +996,7 @@ impl WindowState {
         let recent = self.recent_menu.get();
         let mut borrowed: Vec<HMENU> = recent.into_iter().collect();
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+        let facts = self.shown_facts();
         let entries_iter = entries;
         let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
         for entry in entries_iter {
@@ -972,7 +1004,10 @@ impl WindowState {
                 Item(label, command) => {
                     let shortcut = crate::document_menu::command_shortcut(*command);
                     let text = wide(&match shortcut { Some(keys) => format!("{label}\t{keys}"), None => (*label).to_owned() });
-                    let flags = if self.chrome_available(*command) { MF_STRING } else { MF_STRING | MF_GRAYED };
+                    let mut flags = if self.chrome_available(*command) { MF_STRING } else { MF_STRING | MF_GRAYED };
+                    if facts.checked(*command) {
+                        flags |= windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
+                    }
                     let _ = unsafe { AppendMenuW(menu, flags, *command as usize, PCWSTR(text.as_ptr())) };
                     if let Some(icon) = file_menu_icon(*command) {
                         self.set_menu_icon(owner, menu, *command, icon);
@@ -1001,11 +1036,7 @@ impl WindowState {
                 Sub(label, commands) => {
                     if let Ok(submenu) = unsafe { CreatePopupMenu() } {
                         for command in *commands {
-                            append_command(submenu, *command, self.chrome_available(*command));
-                            if self.section_tool_checked(*command) {
-                                let checked = windows::Win32::UI::WindowsAndMessaging::MF_BYCOMMAND | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
-                                unsafe { windows::Win32::UI::WindowsAndMessaging::CheckMenuItem(submenu, *command as u32, checked.0) };
-                            }
+                            append_command(submenu, *command, self.chrome_available(*command), facts.checked(*command));
                         }
                         let text = wide(label);
                         let _ = unsafe { AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(text.as_ptr())) };
@@ -1014,7 +1045,7 @@ impl WindowState {
                 Separator => unsafe { let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()); },
                 Recent => {
                     if let Some(recent) = recent.filter(|_| crate::phrases::preference(crate::phrases::SHOW_RECENT)) {
-                        let text = wide("최근 작업 문서(&R)");
+                        let text = wide("최근 작업 문서(&4)");
                         let _ = unsafe { AppendMenuW(menu, MF_POPUP, recent.0 as usize, PCWSTR(text.as_ptr())) };
                     }
                 }
@@ -1023,7 +1054,7 @@ impl WindowState {
                         for (command, title) in crate::document_menu::menu_items(0) {
                             let _ = unsafe { AppendMenuW(submenu, MF_STRING, *command as usize, *title) };
                         }
-                        let text = wide("기타 파일 명령");
+                        let text = wide("기타 파일 명령(&5)");
                         let _ = unsafe { AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(text.as_ptr())) };
                     }
                 }
@@ -1190,7 +1221,7 @@ impl WindowState {
             Sub("찾기(&F)", &[M::Find, M::Replace, M::FindNext, M::GoTo, M::PreviousCaretPosition, M::NextCaretPosition, M::MacroReplace]),
             Sub("찾아가기 단위(&G)", &[M::BrowsePrevious, M::BrowseNext, M::BrowseByPage, M::BrowseBySection, M::BrowseByLine, M::BrowseByStyle, M::BrowseByCode, M::BrowseByBookmark]),
             Sub("글자 바꾸기(&N)", &[M::ConvertHanja, M::ConvertToHangul, M::ConvertCase, M::ConvertWidth, M::ConvertKana, M::ConvertChinese]), List("정렬(&B)...", LIST_SORT), Separator,
-            List("고치기(&M)...\tCtrl+N,K", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&L)...", LIST_OLE), Item("OLE 개체 속성(&E)...", M::OleObjectProperties), Separator,
+            List("고치기(&M)...\tCtrl+N,K", LIST_EDIT_OBJECT), Separator, List("OLE 연결(&O)...", LIST_OLE), Item("OLE 개체 속성(&I)...", M::OleObjectProperties), Separator,
             Attach("기타 편집 명령", 1),
         ];
         const VIEW: &[FileEntry] = &[
@@ -1230,10 +1261,10 @@ impl WindowState {
             Sub("캡션 넣기(&M)", CAPTIONS), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("상용구 항목(&V)", &[M::ItemPageNumber, M::ItemPageCount, M::ItemPageOfCount, M::ItemAuthor, M::ItemTitle, M::ItemLastSavedBy, M::ItemCreated, M::ItemLastSaved, M::ItemLastPrinted, M::ItemFileName, M::ItemFilePath, M::ItemAuthorPageDate]),
-            Item("문서 속성 삽입(&Z)...", M::InsertDocumentProperty),
+            Item("문서 속성 삽입(&W)...", M::InsertDocumentProperty),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
             Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape, M::PreviousNote, M::NextNote, M::DeleteNote, M::ConvertNote, M::ConvertFootnotes, M::ConvertEndnotes, M::ExchangeNotes, M::RestoreNoteNumber, M::SaveNotes, M::InsertHiddenComment]),
-            Sub("양식 개체(&Z)", &[M::InsertFormPushButton, M::InsertFormCheckBox, M::InsertFormComboBox, M::InsertFormListBox, M::InsertFormRadioButton, M::InsertFormEdit, M::InsertFormScrollBar, M::FormDesignMode, M::FormProperties, M::FormCharacterShape, M::FormRadioGroup]),
+            Sub("양식 개체(&X)", &[M::InsertFormPushButton, M::InsertFormCheckBox, M::InsertFormComboBox, M::InsertFormListBox, M::InsertFormRadioButton, M::InsertFormEdit, M::InsertFormScrollBar, M::FormDesignMode, M::FormProperties, M::FormCharacterShape, M::FormRadioGroup]),
             Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStampNow, M::InsertCalendarCode, M::InsertCalendarStamp]), List("덧말 넣기(&A)...", LIST_RUBY),
             List("문서 끼워 넣기(&F)...", LIST_INSERT_DOCUMENT), Separator,
             Item("문자표(&C)...", M::InsertSymbol), Sub("한자 입력(&H)", &[M::ConvertHanja, M::RegisterHanjaWord, M::InputHanjaByRadical, M::InputHanjaByMeaning]), Separator,
@@ -1254,10 +1285,10 @@ impl WindowState {
             List("한 수준 증가(&A)\tCtrl+Num -", LIST_OUTLINE_SHALLOWER), List("한 수준 감소(&C)\tCtrl+Num +", LIST_OUTLINE_DEEPER), Separator,
             Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::StyleMadang), Separator,
             List("개체 속성(&P)...", LIST_OBJECT_PROPERTIES),
-            Sub("개체 모양(&Q)", crate::object_commands::SHAPE), Sub("개체 그림자(&J)", crate::object_commands::SHADOW),
-            Sub("개체 배치(&I)", crate::object_commands::PLACE), Sub("개체 맞춤(&K)", crate::object_commands::ALIGN),
+            Sub("개체 모양(&Q)", crate::object_commands::SHAPE), Sub("개체 그림자(&R)", crate::object_commands::SHADOW),
+            Sub("개체 배치(&V)", crate::object_commands::PLACE), Sub("개체 맞춤(&Z)", crate::object_commands::ALIGN),
             Sub("회전/대칭(&W)", crate::object_commands::TURN), Sub("글상자(&X)", crate::object_commands::TEXT_BOX),
-            Sub("그림(&G)", crate::object_commands::PICTURE),
+            Sub("그림(&1)", crate::object_commands::PICTURE),
         ];
         const PAGE: &[FileEntry] = &[
             Item("편집 용지(&J)...", M::PageSetup), Sub("용지 방향(&V)", &[M::PagePortrait, M::PageLandscape]),
@@ -1732,14 +1763,28 @@ fn draw_window_edges(canvas: &crate::hangul_chrome::Canvas<'_>, edges: [bool; 4]
     if edges[3] { canvas.fill(ChromeRect::new(0.0, height - pixel, width, height), colour); }
 }
 
-fn append_command(menu: HMENU, command: MenuCommand, enabled: bool) {
+fn append_command(menu: HMENU, command: MenuCommand, enabled: bool, checked: bool) {
     let Some(title) = crate::document_menu::command_title(command) else { return };
     let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
     let mut flags = if enabled && crate::optional_modules::allows(command) { MF_STRING } else { MF_STRING | MF_GRAYED };
-    if super::window_view_commands::checked(command) || super::window_track_changes::review_command_checked(command) {
+    if checked {
         flags |= windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
     }
     let _ = unsafe { AppendMenuW(menu, flags, command as usize, PCWSTR(title.as_ptr())) };
+}
+
+/// The 캡션 넣기 commands, which need an object or table that can take a caption.
+fn is_caption_command(command: MenuCommand) -> bool {
+    crate::cell_menu::CAPTION_ITEMS.iter().any(|(known, _)| *known == command)
+}
+
+/// The commands of the 표 tabs that work on the table holding the caret, a cell block or a chosen table.
+fn is_table_command(command: MenuCommand) -> bool {
+    use MenuCommand as M;
+    crate::cell_menu::items().any(|(known, _)| *known == command)
+        || matches!(command, M::TableProperties | M::TableGallery | M::InsertTableStrips | M::DeleteTableStrips | M::DeleteTableCells
+            | M::SplitTableCells | M::TableBlockSum | M::TableBlockAverage | M::TableBlockProduct | M::AutoFillTable | M::TallerTableRows
+            | M::ShorterTableRows | M::WiderTableColumns | M::NarrowerTableColumns | M::EqualTableRows | M::EqualTableColumns)
 }
 
 fn track_fraction(hwnd: HWND, owner: HWND, y_dip: f32) -> f32 {
@@ -1961,6 +2006,7 @@ fn chrome_tip_text(action: Action) -> Option<String> {
     let command = match action {
         Action::Command(command) => command,
         Action::Dropdown(commands) => *commands.first()?,
+        Action::Tile(gallery, _) | Action::GalleryList(gallery) => return Some(gallery.name().to_owned()),
         Action::Missing(name) => return Some(name.replace('\n', " ")),
         _ => return None,
     };

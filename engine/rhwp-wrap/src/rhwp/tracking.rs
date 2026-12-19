@@ -66,6 +66,8 @@ pub struct TrackedChange {
     pub end: usize,
     /// Page, left, top, right, height of each line, in page pixels.
     pub boxes: Vec<(u32, f64, f64, f64, f64)>,
+    /// Whether its lines run down the page.
+    pub turned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -338,8 +340,9 @@ impl EngineDocument {
                 _ => String::new(),
             };
             let boxes = self.core.place_boxes(&item.place, item.start, if item.hidden { item.start } else { item.end });
+            let turned = self.core.place_is_turned(&item.place);
             Some(TrackedChange {
-                id: item.id, kind: item.kind, hidden: item.hidden, author: author.clone(), time: record.time,
+                turned, id: item.id, kind: item.kind, hidden: item.hidden, author: author.clone(), time: record.time,
                 text: item.text, note, place: item.place, start: item.start, end: item.end, boxes,
             })
         }).collect()

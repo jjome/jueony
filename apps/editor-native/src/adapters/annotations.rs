@@ -32,8 +32,8 @@ fn app_paragraph_place(paragraph: rhwp_wrap::CommentParagraph) -> crate::Comment
 }
 
 pub(super) fn note_screen(document: &Document, place: &app::ControlPlace, page: u32, typed: Option<&[u8]>) -> Result<crate::StoryScreen, DocumentError> {
-    let rhwp_wrap::StoryScreen { document, backdrop, page, area } = document.note_screen(&engine_place(place), page, typed).map_err(edit_error)?;
-    Ok(crate::StoryScreen { document, backdrop, page, area })
+    let rhwp_wrap::StoryScreen { document, backdrop, page, area, frame, turn } = document.note_screen(&engine_place(place), page, typed).map_err(edit_error)?;
+    Ok(crate::StoryScreen { document, backdrop, page, area, frame, turn })
 }
 
 fn engine_place(place: &app::ControlPlace) -> rhwp_wrap::ControlPlace {

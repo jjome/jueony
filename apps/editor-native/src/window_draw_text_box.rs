@@ -102,7 +102,11 @@ impl WindowState {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
-                // Hangul types into the new box at once; where Jueony can, its caret goes there.
+                // Hangul types into the new box at once.
+                if self.open_chosen_text_box(hwnd) {
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some(target) = self.rectangle_caret_target(hwnd) {
                     self.enter_rectangle_caret(hwnd, target, 0);
                 }

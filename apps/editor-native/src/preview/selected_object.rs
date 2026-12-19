@@ -30,7 +30,7 @@ impl Preview {
             })
     }
 
-    fn focused_object_path(&self, page: u32) -> Option<ObjectPath> {
+    pub(super) fn focused_object_path(&self, page: u32) -> Option<ObjectPath> {
         if let Some((version, index, path, caret)) = &self.object_focus {
             if *version == self.version && *index == page && *caret == self.caret && !self.has_body_span() {
                 return Some(path.clone());

@@ -983,7 +983,10 @@ impl WindowState {
                 self.active_document_allows_cell_edit()
                     && (self.selected_group_text_box_view(hwnd, preview)
                         .is_some_and(|(selected, hit, _)| selected.frame.page == 0 && hit.root_bounds.is_some())
-                        || self.selected_nested_group_text_box_view(hwnd, preview).is_some())
+                        || self.selected_nested_group_text_box_view(hwnd, preview).is_some()
+                        || self.group_text_highlight.borrow().as_ref().is_some_and(|selected| {
+                            preview.text_box_place_at(selected.point.0, selected.point.1).is_some()
+                        }))
             }));
             MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.as_deref().is_some_and(|preview| {
                 self.selected_group_text_box_view(hwnd, preview).is_some()

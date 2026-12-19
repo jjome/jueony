@@ -9,6 +9,9 @@ impl WindowState {
         if super::window_hidden_comment::leaves_screen(&command) && !self.finish_hidden_comment_screen(hwnd) {
             return;
         }
+        if command == FileCommand::EditTextBox && self.open_chosen_text_box(hwnd) {
+            return;
+        }
         if command == FileCommand::EditTextBox && self.group_text_highlight.borrow().is_some() {
             return self.edit_selected_group_text_line(hwnd);
         }

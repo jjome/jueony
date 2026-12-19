@@ -4,7 +4,7 @@
 use super::*;
 use jueony_editor_native::annotations::ControlPlace;
 use jueony_editor_native::note_editing::BodyNoteKind;
-use jueony_editor_native::{DocumentStories, EditedStory, HiddenCommentAddress, MasterPageChange, MasterPageInfo, StoryScreen};
+use jueony_editor_native::{DocumentStories, EditedStory, HiddenCommentAddress, MasterPageChange, MasterPageInfo, StoryScreen, TextBoxPlace};
 
 /// Dots per inch of the page drawn behind a story.
 const BACKDROP_DPI: u32 = 144;
@@ -17,6 +17,10 @@ pub(crate) struct StoryBackdrop {
     pub(crate) stride: u32,
     pub(crate) bgrx: Vec<u8>,
     pub(crate) area: [f32; 4],
+    /// A text box's own frame and how far it is turned about the frame's middle (degrees
+    /// clockwise): the text is drawn turned with it, over the page as it is.
+    pub(crate) frame: [f32; 4],
+    pub(crate) turn: f32,
     /// Behind a 각주 or 미주 (which) the page shows as it is, with no lines round the note.
     pub(crate) note: Option<BodyNoteKind>,
     /// That page of the document, from 0.
@@ -28,7 +32,7 @@ pub(crate) struct StoryBackdrop {
 impl StoryBackdrop {
     /// The page behind a note: the note's own room on it is left empty for the text edited there.
     fn of_note(pdf: Vec<u8>, area: [u32; 4], page: u32, kind: BodyNoteKind) -> Self {
-        let mut made = Self::new(pdf, area, page);
+        let mut made = Self::new(pdf, area, page, area.map(|value| value as i32), 0);
         made.note = Some(kind);
         let scale = BACKDROP_DPI as f32 / 96.0;
         let [left, top, right, bottom] = made.area;
@@ -44,7 +48,7 @@ impl StoryBackdrop {
         made
     }
 
-    fn new(pdf: Vec<u8>, area: [u32; 4], page: u32) -> Self {
+    fn new(pdf: Vec<u8>, area: [u32; 4], page: u32, frame: [i32; 4], turn: i32) -> Self {
         // The PDF reader needs a thread of its own apartment.
         let drawn = (!pdf.is_empty()).then(|| {
             std::thread::spawn(move || {
@@ -60,14 +64,79 @@ impl StoryBackdrop {
         Self {
             width, height, stride: u32::try_from(stride).unwrap_or(0), bgrx,
             area: area.map(|value| value as f32 * 96.0 / 7200.0),
+            frame: frame.map(|value| value as f32 * 96.0 / 7200.0),
+            turn: turn as f32 / 100.0,
             note: None, page, text_height: 0.0,
         }
+    }
+
+    /// The middle the text turns about, in page DIPs.
+    pub(crate) fn pivot(&self) -> (f32, f32) {
+        let [left, top, right, bottom] = self.frame;
+        ((left + right) / 2.0, (top + bottom) / 2.0)
+    }
+
+    /// A point of the page as it is seen, on the text as it was before it was turned.
+    fn unturned(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        if self.turn == 0.0 {
+            return (x, y);
+        }
+        let (center_x, center_y) = self.pivot();
+        let (dx, dy) = (x - f64::from(center_x), y - f64::from(center_y));
+        let (sin, cos) = f64::from(self.turn).to_radians().sin_cos();
+        (f64::from(center_x) + dx * cos + dy * sin, f64::from(center_y) + dy * cos - dx * sin)
     }
 }
 
 impl Preview {
     pub(crate) fn story_backdrop(&self) -> Option<Arc<StoryBackdrop>> {
         self.story_backdrop.clone()
+    }
+
+    /// A point under the pointer on the page shown, where the text of a turned text box being
+    /// edited lies.
+    pub(crate) fn unturned_point(&self, at: (f64, f64)) -> (f64, f64) {
+        self.story_backdrop.as_ref().map_or(at, |backdrop| backdrop.unturned(at))
+    }
+
+    /// The text box at a point of the shown page, in a group and in a turned one too.
+    pub(crate) fn text_box_place_at(&self, x: f64, y: f64) -> Option<TextBoxPlace> {
+        self.editor.text_box_at(self.version, self.shown_page_index(), x, y).ok().flatten()
+    }
+
+    /// The text box chosen: a 글상자 anywhere, a shape that holds text, the one clicked in a group, or
+    /// the first one in the chosen group.
+    pub(crate) fn chosen_text_box_place(&self) -> Option<TextBoxPlace> {
+        if let Some((version, page, (x, y), _)) = &self.deep_group_focus {
+            if *version == self.version && *page == self.shown_page_index() {
+                return self.text_box_place_at(*x, *y);
+            }
+        }
+        let path = self.focused_object_path(self.shown_page_index())?;
+        self.editor.text_box_of(self.version, &path).ok().flatten()
+    }
+
+    /// Whether a point (as it is seen) is off the text box being edited and off the text that has
+    /// grown out of it: a click there goes back to the document.
+    pub(crate) fn outside_edited_box(&self, at: (f64, f64)) -> bool {
+        let Some(backdrop) = &self.story_backdrop else { return false };
+        let (x, y) = self.unturned_point(at);
+        let within = |left: f64, top: f64, right: f64, bottom: f64| x >= left - 2.0 && x <= right + 2.0 && y >= top - 2.0 && y <= bottom + 2.0;
+        let [left, top, right, bottom] = backdrop.frame.map(f64::from);
+        if within(left, top, right, bottom) {
+            return false;
+        }
+        let text = self.page().into_iter().flat_map(|page| page.text.iter().map(|run| run.bounds))
+            .filter(|bounds| bounds.width > 0.0).map(|bounds| (bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height))
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+        !text.is_some_and(|(text_left, text_top, text_right, text_bottom)| {
+            within(left.min(text_left), top.min(text_top), right.max(text_right), bottom.max(text_bottom))
+        })
+    }
+
+    /// Chooses the text box `place` names (or the group it is in) after its screen closed.
+    pub(crate) fn choose_text_box_place(&mut self, place: &TextBoxPlace) {
+        self.select_object(&place.path());
     }
 
     pub(crate) fn document_stories(&self) -> DocumentStories {
@@ -95,16 +164,16 @@ impl Preview {
     /// The editing screen of `story` as a document with nothing to save yet, the shown page (or
     /// the first page the story is on) dimmed behind it.
     pub(crate) fn new_story_screen(&self, story: EditedStory) -> Result<Self, DocumentError> {
-        let StoryScreen { document, backdrop, area, page } = self.editor.story_screen(self.version, story, self.shown_page_index())?;
+        let StoryScreen { document, backdrop, area, page, frame, turn } = self.editor.story_screen(self.version, story, self.shown_page_index())?;
         let mut screen = Self::new_hidden_comment_screen(&document)?;
-        screen.story_backdrop = Some(Arc::new(StoryBackdrop::new(backdrop, area, page)));
+        screen.story_backdrop = Some(Arc::new(StoryBackdrop::new(backdrop, area, page, frame, turn)));
         Ok(screen)
     }
 
     /// The editing screen of the 각주 or 미주 at `place`, in its own place on the page it is drawn
     /// on; the caret stands after its number.
     pub(crate) fn new_note_screen(&self, place: &ControlPlace) -> Result<Self, DocumentError> {
-        let StoryScreen { document, backdrop, area, page } = self.editor.note_screen(self.version, place, self.shown_page_index(), None)?;
+        let StoryScreen { document, backdrop, area, page, .. } = self.editor.note_screen(self.version, place, self.shown_page_index(), None)?;
         let mut screen = Self::new_hidden_comment_screen(&document)?;
         let note = self.note_at(place);
         let kind = note.as_ref().map_or(BodyNoteKind::Footnote, |note| note.kind);
@@ -190,6 +259,14 @@ impl Preview {
 
     /// 쪽 번호 넣기 (or 전체 쪽수) at the body caret, as one undo step; the caret goes after it.
     pub(crate) fn insert_page_number(&mut self, total: bool) -> Result<(), DocumentError> {
+        if let Some(place) = self.hidden_comment_place() {
+            let (place, byte) = place?;
+            let what = if total { jueony_editor_native::PageNumberText::Total } else { jueony_editor_native::PageNumberText::Current };
+            let (version, byte) = self.editor.insert_page_number_in(self.version, &place, byte, what, 0)?;
+            self.cancel_pending_input();
+            self.return_to_hidden_comment(&HiddenCommentAddress { paragraph: place, control: 0, byte }, version);
+            return Ok(());
+        }
         let (version, at) = self.body_insertion()?;
         let (updated, caret) = self.editor.insert_page_number(version, at, total)?;
         self.cancel_pending_input();

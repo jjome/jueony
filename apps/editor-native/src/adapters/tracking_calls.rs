@@ -83,6 +83,7 @@ pub(super) fn changes(document: &Document) -> Vec<TrackedChange> {
         start: change.start,
         end: change.end,
         boxes: line_boxes(change.boxes),
+        turned: change.turned,
     }).collect()
 }
 

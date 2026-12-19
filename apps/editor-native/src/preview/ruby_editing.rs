@@ -1025,6 +1025,10 @@ impl Preview {
                     self.refresh_story_page(version);
                 }
             }
+            CommentParagraph::Whole(jueony_editor_native::EditedStory::TextBox(place)) => {
+                self.refresh_story_page(version);
+                self.choose_text_box_place(place);
+            }
             CommentParagraph::InnerBox { .. } => {
                 self.refresh_story_page(version);
                 // The box's own number among its cell's objects finds it on the page again.

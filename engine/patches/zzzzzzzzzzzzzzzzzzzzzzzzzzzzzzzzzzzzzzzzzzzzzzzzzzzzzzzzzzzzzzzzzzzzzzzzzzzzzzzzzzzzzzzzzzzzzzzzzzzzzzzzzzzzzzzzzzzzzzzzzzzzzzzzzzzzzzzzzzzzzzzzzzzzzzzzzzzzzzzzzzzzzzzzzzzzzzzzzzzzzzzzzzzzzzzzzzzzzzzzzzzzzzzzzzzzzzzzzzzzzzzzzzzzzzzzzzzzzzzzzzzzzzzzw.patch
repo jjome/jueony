@@ -1,0 +1,1145 @@
+diff --git a/src/document_core/commands/line_numbers.rs b/src/document_core/commands/line_numbers.rs
+index a5cbd7f..6f7aad2 100644
+--- a/src/document_core/commands/line_numbers.rs
++++ b/src/document_core/commands/line_numbers.rs
+@@ -20,7 +20,7 @@ fn valid(numbers: &LineNumberSettings) -> bool {
+ 
+ impl DocumentCore {
+     pub(crate) fn line_number_section_supported(&self, section: usize) -> bool {
+-        self.document.sections.get(section).is_some_and(|section| section.section_def.text_direction == 0)
++        self.document.sections.get(section).is_some()
+     }
+ 
+     pub fn get_line_number_settings_native(&self, section: usize) -> Result<String, HwpError> {
+@@ -57,7 +57,7 @@ impl DocumentCore {
+         if numbers.enabled
+             && (!self.line_number_section_supported(section) || numbers.distance as u32 >= found.section_def.page_def.margin_left)
+         {
+-            return Err(fail("줄 번호는 가로쓰기 본문과 왼쪽 여백 안의 간격만 지원합니다."));
++            return Err(fail("줄 번호의 간격이 왼쪽 여백보다 큽니다."));
+         }
+         if numbers == found.section_def.line_numbers {
+             return self.get_line_number_settings_native(section);
+@@ -95,14 +95,15 @@ impl DocumentCore {
+         }).sum()
+     }
+ 
+-    pub(crate) fn line_number_markers(&self, tree: &PageRenderTree, page_num: u32) -> Vec<(u64, f64, f64)> {
+-        /// Each body line's left edge, baseline and paragraph.
+-        fn lines(node: &RenderNode, body: bool, out: &mut Vec<(f64, f64, Option<usize>)>) {
++    /// Each number with its right edge, its baseline and the middle of its line.
++    pub(crate) fn line_number_markers(&self, tree: &PageRenderTree, page_num: u32) -> Vec<(u64, f64, f64, f64)> {
++        /// Each body line's left edge, baseline, paragraph and middle.
++        fn lines(node: &RenderNode, body: bool, out: &mut Vec<(f64, f64, Option<usize>, f64)>) {
+             match &node.node_type {
+                 RenderNodeType::Header | RenderNodeType::Footer | RenderNodeType::MasterPage | RenderNodeType::FootnoteArea
+                 | RenderNodeType::Table(_) | RenderNodeType::TextBox | RenderNodeType::Group(_) => return,
+                 RenderNodeType::TextLine(line) if body && line.caption_owner.is_none() => {
+-                    out.push((node.bbox.x, node.bbox.y + line.baseline, line.para_index));
++                    out.push((node.bbox.x, node.bbox.y + line.baseline, line.para_index, node.bbox.y + node.bbox.height / 2.0));
+                     return;
+                 }
+                 _ => {}
+@@ -138,20 +139,32 @@ impl DocumentCore {
+         let Some((section, numbers)) = current else { return Vec::new() };
+         let mut body = Vec::new();
+         lines(&tree.root, false, &mut body);
+-        body.retain(|(_, _, paragraph)| paragraph.is_none_or(|paragraph| self.counts_lines(section, paragraph)));
+-        body.into_iter().enumerate().filter_map(|(at, (x, y, _))| {
++        body.retain(|(_, _, paragraph, _)| paragraph.is_none_or(|paragraph| self.counts_lines(section, paragraph)));
++        body.into_iter().enumerate().filter_map(|(at, (x, y, _, middle))| {
+             let value = next + at as u64;
+             (value % u64::from(numbers.count_by) == 0)
+-                .then_some((value, x - f64::from(numbers.distance) * self.dpi / 7200.0, y))
++                .then_some((value, x - f64::from(numbers.distance) * self.dpi / 7200.0, y, middle))
+         }).collect()
+     }
+ 
+     pub(crate) fn append_line_numbers(&self, tree: &mut PageRenderTree, page_num: u32) {
+-        for (value, right, baseline) in self.line_number_markers(tree, page_num) {
++        let numbers = self.line_number_markers(tree, page_num);
++        self.append_number_runs(tree, numbers.into_iter().map(|(value, right, baseline, _)| (value, right, baseline, 1.0)).collect());
++    }
++
++    /// The numbers of a vertical section's page, found on it as it lies (`line_number_markers`):
++    /// upright over the middle of their columns.
++    pub(crate) fn append_turned_line_numbers(&self, tree: &mut PageRenderTree, numbers: Vec<(u64, f64, f64, f64)>, page_width: f64) {
++        self.append_number_runs(tree, numbers.into_iter().map(|(value, right, _, middle)| (value, page_width - middle, right, 0.5)).collect());
++    }
++
++    /// Draws each number at a place and baseline, `share` of it before the place.
++    fn append_number_runs(&self, tree: &mut PageRenderTree, numbers: Vec<(u64, f64, f64, f64)>) {
++        for (value, at, baseline, share) in numbers {
+             let style = crate::renderer::TextStyle { font_family: "함초롬바탕".into(), font_size: self.dpi * 8.0 / 72.0, ..Default::default() };
+             let text = value.to_string();
+             let width = crate::renderer::layout::compute_char_positions(&text, &style).last().copied().unwrap_or(0.0);
+-            let bbox = BoundingBox::new(right - width, baseline - style.font_size, width, style.font_size);
++            let bbox = BoundingBox::new(at - width * share, baseline - style.font_size, width, style.font_size);
+             let node = RenderNode::new(tree.next_id(), RenderNodeType::TextRun(TextRunNode {
+                 text, baseline: style.font_size, style, char_shape_id: None, para_shape_id: None, section_index: None,
+                 para_index: None, char_start: None, cell_context: None, is_para_end: false, is_line_break_end: false,
+@@ -165,7 +178,7 @@ impl DocumentCore {
+     pub fn get_page_line_numbers_native(&self, page: u32) -> Result<String, HwpError> {
+         let tree = self.build_page_tree(page)?;
+         let markers: Vec<serde_json::Value> = self.line_number_markers(&tree, page).iter()
+-            .map(|(number, x, y)| serde_json::json!({ "number": number, "right": x, "baseline": y })).collect();
++            .map(|(number, x, y, _)| serde_json::json!({ "number": number, "right": x, "baseline": y })).collect();
+         Ok(serde_json::json!({ "ok": true, "markers": markers }).to_string())
+     }
+ 
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index 821007f..9811c05 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -6198,7 +6198,7 @@ impl DocumentCore {
+     // ─── Phase 2 Native: 커서/히트 테스트 API ────────────────────
+ 
+     /// 문단이 포함된 글로벌 페이지 번호 목록을 반환한다.
+-    pub(crate) fn find_pages_for_paragraph(
++    pub fn find_pages_for_paragraph(
+         &self,
+         section_idx: usize,
+         para_idx: usize,
+diff --git a/src/document_core/document_compare.rs b/src/document_core/document_compare.rs
+index 0e8556a..eb83510 100644
+--- a/src/document_core/document_compare.rs
++++ b/src/document_core/document_compare.rs
+@@ -522,16 +522,35 @@ impl DocumentCore {
+     /// gives one box without width.
+     pub fn place_boxes(&self, place: &[usize], start: usize, end: usize) -> Vec<PlaceBox> {
+         let mut out: Vec<PlaceBox> = Vec::new();
++        // [Jueony] In vertical text the caret is a level bar and the text runs down its column.
++        let turned = self.place_is_turned(place);
+         for offset in (start..=end.max(start)).take(2000) {
+             let Some((page, x, y, height)) = self.place_rect(place, offset) else { continue };
++            if turned {
++                match out.last_mut() {
++                    Some(last) if last.0 == page && (last.1 - x).abs() < 0.5 => last.4 = last.4.max(y - last.2),
++                    _ => out.push((page, x, y, x + height, 0.0)),
++                }
++                continue;
++            }
+             match out.last_mut() {
+                 Some(last) if last.0 == page && (last.2 - y).abs() < 0.5 => last.3 = last.3.max(x),
+                 _ => out.push((page, x, y, x, height)),
+             }
+         }
+         if out.len() > 1 {
+-            out.retain(|found| found.3 > found.1);
++            out.retain(|found| if turned { found.4 > 0.0 } else { found.3 > found.1 });
+         }
+         out
+     }
++
++    /// [Jueony] Whether the text of the paragraph at `place` is written down the page.
++    pub fn place_is_turned(&self, place: &[usize]) -> bool {
++        let (Some(&section), Some(&first)) = (place.first(), place.get(1)) else { return false };
++        let path: Vec<(usize, usize, usize)> = place[2..].chunks_exact(3).map(|part| (part[0], part[1], part[2])).collect();
++        if path.is_empty() {
++            return self.section_is_vertical(section);
++        }
++        self.story_text_direction(section, first, &path) != 0
++    }
+ }
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+index 6da2cff..115f282 100644
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -5340,6 +5340,10 @@ impl DocumentCore {
+     ) -> Result<String, HwpError> {
+         use crate::renderer::render_tree::RenderNodeType;
+ 
++        // [Jueony] The notes of a vertical section are looked up on its lying page.
++        if let Some(width) = self.turned_page_width(page_num) {
++            return self.on_lying_pages(|core| core.hit_test_footnote_native(page_num, y, width - x));
++        }
+         let tree = self.build_page_tree(page_num)?;
+ 
+         for child in &tree.root.children {
+@@ -5388,6 +5392,10 @@ impl DocumentCore {
+     ) -> Result<String, HwpError> {
+         use crate::renderer::render_tree::{RenderNode, RenderNodeType};
+ 
++        if let Some(width) = self.turned_page_width(page_num) {
++            let json = self.on_lying_pages(|core| core.hit_test_in_footnote_native(page_num, y, width - x))?;
++            return self.turned_hit_json(&json);
++        }
+         let tree = self.build_page_tree(page_num)?;
+ 
+         let fn_node = footnote_area_at(&tree.root, x, y);
+@@ -5607,6 +5615,12 @@ impl DocumentCore {
+     ) -> Result<String, HwpError> {
+         use crate::renderer::render_tree::{RenderNode, RenderNodeType};
+ 
++        if let Some(width) = self.turned_page_width(page_num) {
++            let json = self.on_lying_pages(|core| core.get_selection_rects_in_footnote_native(
++                page_num, footnote_index, start_fn_para_idx, start_char_offset, end_fn_para_idx, end_char_offset,
++            ))?;
++            return Ok(super::vertical_pages::turned_rects_json(&json, width));
++        }
+         let tree = self.build_page_tree(page_num)?;
+         let Some(fn_node) = footnote_area_for_index(&tree.root, footnote_index) else {
+             return Ok("[]".to_string());
+@@ -5960,6 +5974,12 @@ impl DocumentCore {
+         note_para_idx: usize,
+         char_offset: usize,
+     ) -> Result<String, HwpError> {
++        if !self.lying_pages.get() && self.section_is_vertical(section_idx) {
++            let json = self.on_lying_pages(|core| {
++                core.get_cursor_rect_in_note_native(section_idx, para_idx, control_idx, note_para_idx, char_offset)
++            })?;
++            return self.turned_caret_json(&json);
++        }
+         let section = self.document.sections.get(section_idx).ok_or_else(|| {
+             HwpError::RenderError(format!("구역 인덱스 {} 범위 초과", section_idx))
+         })?;
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index 912f4c7..df8d8d7 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -8283,7 +8283,8 @@ impl DocumentCore {
+             if self.lying_pages.get() {
+                 return Ok(tree);
+             }
+-            return Ok(self.turn_page(tree, crate::document_core::queries::vertical_pages::UprightPage {
++            let line_numbers = self.line_number_markers(&tree, page_num);
++            let mut upright = self.turn_page(tree, crate::document_core::queries::vertical_pages::UprightPage {
+                 content: upright_content,
+                 header_paragraphs,
+                 footer_paragraphs,
+@@ -8293,7 +8294,10 @@ impl DocumentCore {
+                 extra_master_pages: &extra_mps,
+                 page_border_fill,
+                 outline_numbering_id: outline_num_id,
+-            }));
++            });
++            let page_width = upright.root.bbox.width;
++            self.append_turned_line_numbers(&mut upright, line_numbers, page_width);
++            return Ok(upright);
+         }
+         // 확장 바탕쪽 추가 렌더링
+         for ext_mp in &extra_mps {
+diff --git a/src/document_core/queries/vertical_pages.rs b/src/document_core/queries/vertical_pages.rs
+index a3f68ba..9b7868a 100644
+--- a/src/document_core/queries/vertical_pages.rs
++++ b/src/document_core/queries/vertical_pages.rs
+@@ -100,6 +100,14 @@ fn story_runs<'a>(node: &'a RenderNode, out: &mut Vec<StoryRun<'a>>) {
+     }
+ }
+ 
++/// Gives the nodes of a tree laid out apart numbers of their own.
++fn renumber(node: &mut RenderNode, next_id: &mut dyn FnMut() -> u32) {
++    node.id = next_id();
++    for child in &mut node.children {
++        renumber(child, next_id);
++    }
++}
++
+ struct LyingPages<'a>(&'a DocumentCore, bool);
+ 
+ impl Drop for LyingPages<'_> {
+@@ -169,12 +177,18 @@ impl DocumentCore {
+             last_id += 1;
+             last_id
+         };
++        let divided = |(paragraph, control): (usize, usize)| {
++            matches!(self.document.sections[section].paragraphs.get(paragraph).and_then(|host| host.controls.get(control)),
++                Some(Control::Table(table)) if !vertical_writing::table_parts(table, definition).is_empty())
++        };
+         let mut turner = Turner {
+             page_width: layout.page_width,
+             rotate_latin: writing & 3 == vertical_writing::ROTATED_LATIN,
+             next_id: &mut next_id,
+             section_index: section,
+             objects: Vec::new(),
++            divided: &divided,
++            parts: Vec::new(),
+         };
+         let mut turned = Vec::new();
+         for node in lying.root.children {
+@@ -185,6 +199,7 @@ impl DocumentCore {
+             }
+         }
+         let objects = std::mem::take(&mut turner.objects);
++        let parts = std::mem::take(&mut turner.parts);
+         drop(_scope);
+ 
+         let _upright = vertical_writing::measure_in(vertical_writing::HORIZONTAL);
+@@ -215,6 +230,7 @@ impl DocumentCore {
+             }));
+         }
+         items.sort_by_key(|(order, _)| *order);
++        let parts: Vec<RenderNode> = parts.into_iter().flat_map(|part| self.table_part(part, &page, &layout, definition)).collect();
+         let mut content = page.content.clone();
+         content.layout = layout;
+         content.footnotes.clear();
+@@ -269,12 +285,103 @@ impl DocumentCore {
+         }
+         if let Some(body) = turned.iter_mut().find(|node| matches!(node.node_type, RenderNodeType::Body { .. })) {
+             body.children.extend(kept);
++            body.children.extend(parts.into_iter().map(|mut part| {
++                renumber(&mut part, &mut next_id);
++                part
++            }));
+         }
+         upright.root.children.splice(at..at, turned);
+         upright.clip_overlapping_same_bin_images();
+         upright
+     }
+ 
++    /// The rows of one part of a divided table, laid out upright where its stand-in lies on the
++    /// page.
++    fn table_part(
++        &self, ((paragraph, control), part, place): vertical_writing::PlacedPart, page: &UprightPage<'_>,
++        layout: &crate::renderer::page_layout::PageLayoutInfo, definition: &PageDef,
++    ) -> Vec<RenderNode> {
++        let section = page.content.section_index;
++        let source = &self.document.sections[section].paragraphs;
++        let Some(host) = source.get(paragraph) else { return Vec::new() };
++        let Some(Control::Table(table)) = host.controls.get(control) else { return Vec::new() };
++        let Some(&(start_row, end_row)) = vertical_writing::table_parts(table, definition).get(part) else { return Vec::new() };
++        let mut flowing = table.clone();
++        let common = &mut flowing.common;
++        // The first part starts as far down its line as the table does.
++        let down = if part == 0 {
++            crate::renderer::hwpunit_to_px((common.vertical_offset as i32).max(0), self.dpi)
++        } else {
++            0.0
++        };
++        common.treat_as_char = false;
++        common.text_wrap = crate::model::shape::TextWrap::TopAndBottom;
++        common.vert_rel_to = crate::model::shape::VertRelTo::Para;
++        common.vert_align = crate::model::shape::VertAlign::Top;
++        common.vertical_offset = 0;
++        common.horz_rel_to = crate::model::shape::HorzRelTo::Column;
++        common.horz_align = crate::model::shape::HorzAlign::Left;
++        common.horizontal_offset = 0;
++        let mut paragraphs = vec![Paragraph::default(); source.len()];
++        let shown = &mut paragraphs[paragraph];
++        shown.controls = host.controls.clone();
++        shown.para_shape_id = host.para_shape_id;
++        shown.char_shapes = host.char_shapes.iter().take(1).cloned().collect();
++        shown.controls[control] = Control::Table(flowing);
++        let composed: Vec<ComposedParagraph> = paragraphs.iter()
++            .map(|paragraph| crate::renderer::composer::compose_paragraph_in_context(paragraph, page.styles)).collect();
++        let area = crate::renderer::page_layout::LayoutRect {
++            x: place.x, y: place.y + down, width: place.width, height: (place.height - down).max(1.0),
++        };
++        let mut content = page.content.clone();
++        content.layout = layout.clone();
++        content.layout.body_area = area;
++        content.layout.column_areas = vec![area];
++        content.footnotes.clear();
++        content.ladder_band_tables.clear();
++        content.active_header = None;
++        content.active_footer = None;
++        content.page_hide = Some(crate::model::control::PageHide {
++            hide_header: true, hide_footer: true, hide_master_page: true, hide_border: true, hide_fill: true, hide_page_num: true,
++        });
++        content.column_contents = vec![ColumnContent {
++            paragraph_float_placements: Default::default(),
++            inline_flow_plans: Default::default(),
++            inline_placements: Default::default(),
++            column_index: 0,
++            start_height: 0.0,
++            endnote_flow: false,
++            items: vec![PageItem::PartialTable {
++                para_index: paragraph, control_index: control, start_row, end_row, is_continuation: part > 0,
++                start_cut: Vec::new(), end_cut: Vec::new(), is_block_split: false, start_cut_is_block: false,
++                row_cursor_is_nested: false, end_row_height_override: None, start_row_height_override: None,
++            }],
++            zone_layout: None,
++            zone_y_offset: 0.0,
++            wrap_around_paras: Vec::new(),
++            used_height: 0.0,
++            wrap_anchors: Default::default(),
++            overlay_continuations: Vec::new(),
++            overlay_cuts: Vec::new(),
++        }];
++        let tree = self.layout_engine.build_render_tree(
++            &content, &paragraphs, page.header_paragraphs, page.footer_paragraphs, &composed, page.styles,
++            page.footnote_shape, &self.document.bin_data_content, None, &[], None, page.outline_numbering_id, &[],
++        );
++        fn tables(node: RenderNode, found: &mut Vec<RenderNode>) {
++            if matches!(node.node_type, RenderNodeType::Table(_)) {
++                found.push(node);
++                return;
++            }
++            for child in node.children {
++                tables(child, found);
++            }
++        }
++        let mut found = Vec::new();
++        tables(tree.root, &mut found);
++        found
++    }
++
+     /// `json`'s caret on the lying page `page` as a level bar on the upright page.
+     pub(crate) fn turned_caret_json(&self, json: &str) -> Result<String, HwpError> {
+         let failed = || HwpError::RenderError("세로쓰기 캐럿 자리를 읽지 못했습니다".into());
+@@ -305,12 +412,21 @@ impl DocumentCore {
+             return Ok(None);
+         }
+         let json = self.on_lying_pages(|core| core.hit_test_native(page, y, width - x))?;
+-        // The cursor rectangle in the answer is turned as well.
+-        let Some(start) = json.find("\"cursorRect\":") else { return Ok(Some(json)) };
++        self.turned_hit_json(&json).map(Some)
++    }
++
++    /// `json`, a hit on a lying page, with its cursor rectangle turned upright.
++    pub(crate) fn turned_hit_json(&self, json: &str) -> Result<String, HwpError> {
++        let Some(start) = json.find("\"cursorRect\":") else { return Ok(json.to_owned()) };
+         let start = start + "\"cursorRect\":".len();
+-        let Some(end) = json[start..].find('}').map(|end| start + end + 1) else { return Ok(Some(json)) };
++        let Some(end) = json[start..].find('}').map(|end| start + end + 1) else { return Ok(json.to_owned()) };
+         let caret = self.turned_caret_json(&json[start..end])?;
+-        Ok(Some(format!("{}{}{}", &json[..start], caret, &json[end..])))
++        Ok(format!("{}{}{}", &json[..start], caret, &json[end..]))
++    }
++
++    /// [`Self::vertical_page_width`] unless the question is already asked of lying pages.
++    pub(crate) fn turned_page_width(&self, page: u32) -> Option<f64> {
++        if self.lying_pages.get() { None } else { self.vertical_page_width(page) }
+     }
+ 
+     /// The caret at `char_offset` of the paragraph at the end of `path` when that cell or text
+@@ -396,6 +512,22 @@ impl DocumentCore {
+     }
+ }
+ 
++/// Rectangles of a lying page of a vertical section, turned upright.
++pub(crate) fn turned_rects_json(json: &str, page_width: f64) -> String {
++    let Ok(serde_json::Value::Array(mut rects)) = serde_json::from_str::<serde_json::Value>(json) else { return json.to_owned() };
++    for rect in &mut rects {
++        let number = |name: &str| rect.get(name).and_then(serde_json::Value::as_f64);
++        let (Some(x), Some(y), Some(width), Some(height)) = (number("x"), number("y"), number("width"), number("height")) else { continue };
++        if let Some(fields) = rect.as_object_mut() {
++            fields.insert("x".into(), serde_json::json!(page_width - y - height));
++            fields.insert("y".into(), serde_json::json!(x));
++            fields.insert("width".into(), serde_json::json!(height));
++            fields.insert("height".into(), serde_json::json!(width));
++        }
++    }
++    serde_json::Value::Array(rects).to_string()
++}
++
+ /// A `VerticalStoryHit` in the form `hit_test_native` answers in.
+ pub(crate) fn story_hit_json(hit: &VerticalStoryHit, page: u32) -> Option<String> {
+     let &(control, cell, inner) = hit.path.first()?;
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+index 481f7db..d5a5c63 100644
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -13,7 +13,7 @@ use super::text_measurement::{
+     estimate_text_width, resolved_to_text_style,
+ };
+ use super::super::vertical_writing::{
+-    decorations, empty_column_run, glyph_box, glyph_style, vertical_advance, vertical_glyph,
++    decorations, emphasis, empty_column_run, glyph_box, glyph_style, vertical_advance, vertical_glyph,
+ };
+ use super::utils::{
+     drawing_to_line_style, drawing_to_shape_style, extract_shape_transform, find_bin_data,
+@@ -2204,6 +2204,7 @@ impl LayoutEngine {
+                 );
+                 for (child_index, child) in group.children.iter().enumerate() {
+                     let sa = child.shape_attr();
++                    let first_node = group_node.children.len();
+                     let has_rotation = sa.render_b.abs() > 1e-6 || sa.render_c.abs() > 1e-6;
+ 
+                     if has_rotation {
+@@ -2343,6 +2344,9 @@ impl LayoutEngine {
+                             }
+                         }
+                     }
++                    for node in &mut group_node.children[first_node..] {
++                        node.group_child = Some(child_index);
++                    }
+                 }
+                 parent.children.push(group_node);
+             }
+@@ -3229,6 +3233,7 @@ impl LayoutEngine {
+                     para_index,
+                     control_index,
+                     parent_cell_path,
++                    bin_data_content,
+                 );
+             } else {
+                 // 이 텍스트박스는 연결된 텍스트박스의 타겟: 오버플로우 문단 렌더링
+@@ -3355,6 +3360,7 @@ impl LayoutEngine {
+                 para_index,
+                 control_index,
+                 parent_cell_path,
++                bin_data_content,
+             );
+             if !textbox_node.children.is_empty() {
+                 if parent_treat_as_char {
+@@ -4143,6 +4149,7 @@ impl LayoutEngine {
+         para_index: usize,
+         control_index: usize,
+         parent_cell_path: &[CellPathEntry],
++        bin_data_content: &[BinDataContent],
+     ) {
+         use super::super::composer::compose_paragraph;
+ 
+@@ -4155,6 +4162,8 @@ impl LayoutEngine {
+             cell_para_index: usize,
+             char_offset: usize,
+             is_para_end: bool,
++            /// [Jueony] An object standing among the letters: its control, width and height.
++            object: Option<(usize, f64, f64)>,
+         }
+ 
+         struct ColumnInfo {
+@@ -4168,6 +4177,16 @@ impl LayoutEngine {
+             absorbed_spacing: f64, // 흡수된 line_spacing (px) — 마지막 칼럼 후처리용
+         }
+ 
++        // [Jueony] The objects a paragraph holds as letters, with their places in its text, and
++        // those that float over the box.
++        let letters_of = |para: &Paragraph| -> Vec<(usize, usize, f64, f64)> {
++            let positions = para.control_text_positions();
++            para.controls.iter().enumerate().filter_map(|(index, control)| {
++                let (width, height) = self.vertical_object_size(control, true)?;
++                Some((positions.get(index).copied().unwrap_or(0), index, width, height))
++            }).collect()
++        };
++
+         // [Jueony -zzzzzzk] 줄은 글상자 안쪽 높이를 넘지 않는다(셀과 같은 계약).
+         let _upright_scope = crate::renderer::vertical_writing::measure_in(text_direction);
+         let composed_paras: Vec<_> = paragraphs
+@@ -4205,8 +4224,13 @@ impl LayoutEngine {
+         for (cp_idx, composed) in composed_paras.iter().enumerate() {
+             let para = &paragraphs[cp_idx];
+             let alignment = get_alignment(composed.para_style_id);
++            let mut waiting = letters_of(para).into_iter().peekable();
++            let object_info = |(at, index, width, height): (usize, usize, f64, f64)| CharInfo {
++                ch: '\u{fffc}', style: TextStyle::default(), char_style_id: 0, para_style_id: composed.para_style_id, cell_para_index: cp_idx,
++                char_offset: at, is_para_end: false, object: Some((index, width, height)),
++            };
+ 
+-            if composed.lines.is_empty() {
++            if composed.lines.is_empty() && waiting.peek().is_none() {
+                 // 빈 문단: 빈 열 추가
+                 // 칼럼 너비 = line_height + line_spacing (전체 피치를 칼럼에 흡수)
+                 let ls = para.line_segs.first();
+@@ -4234,7 +4258,7 @@ impl LayoutEngine {
+             for (line_idx, line) in composed.lines.iter().enumerate() {
+                 let ls = para.line_segs.get(line_idx).or_else(|| para.line_segs.last());
+                 // 칼럼 너비 = line_height + line_spacing (전체 피치 흡수)
+-                let col_width = ls
++                let mut col_width = ls
+                     .map(|l| hwpunit_to_px(l.line_height.saturating_add(l.line_spacing), self.dpi))
+                     .unwrap_or(13.0);
+                 let col_spacing = 0.0;
+@@ -4253,11 +4277,17 @@ impl LayoutEngine {
+                     let shown = run.display_text.as_deref().unwrap_or(&run.text);
+                     for (shown_index, ch) in shown.chars().enumerate() {
+                         char_offset = run_start + shown_index.min(own_length.saturating_sub(1));
++                        while let Some(object) = waiting.next_if(|(at, ..)| *at <= char_offset) {
++                            col_height += object.3;
++                            col_width = col_width.max(object.2);
++                            chars.push(object_info(object));
++                        }
+                         if ch == '\n' || ch == '\r' {
+                             continue;
+                         }
+                         let advance = vertical_advance(ch, text_direction == 1, &text_style);
+                         chars.push(CharInfo {
++                            object: None,
+                             ch,
+                             style: text_style.clone(),
+                             char_style_id: run.char_style_id,
+@@ -4272,6 +4302,11 @@ impl LayoutEngine {
+                 }
+ 
+                 if line_idx == composed.lines.len() - 1 {
++                    for object in waiting.by_ref() {
++                        col_height += object.3;
++                        col_width = col_width.max(object.2);
++                        chars.push(object_info(object));
++                    }
+                     if let Some(last) = chars.last_mut() {
+                         if last.cell_para_index == cp_idx {
+                             last.is_para_end = true;
+@@ -4292,6 +4327,30 @@ impl LayoutEngine {
+             }
+         }
+ 
++        // [Jueony] A paragraph of objects alone has no composed line of its own.
++        for (cp_idx, composed) in composed_paras.iter().enumerate().filter(|(_, composed)| composed.lines.is_empty()) {
++            let letters = letters_of(&paragraphs[cp_idx]);
++            if letters.is_empty() {
++                continue;
++            }
++            // It goes before the columns of the paragraphs after it.
++            let place = columns.iter().position(|column| column.cell_para_index > cp_idx).unwrap_or(columns.len());
++            let start = chars.len();
++            let (mut width, mut height) = (0.0_f64, 0.0);
++            for (at, index, object_width, object_height) in letters {
++                width = width.max(object_width);
++                height += object_height;
++                chars.push(CharInfo {
++                    ch: '\u{fffc}', style: TextStyle::default(), char_style_id: 0, para_style_id: composed.para_style_id,
++                    cell_para_index: cp_idx, char_offset: at, is_para_end: false, object: Some((index, object_width, object_height)),
++                });
++            }
++            columns.insert(place, ColumnInfo {
++                cell_para_index: cp_idx, start_idx: start, end_idx: chars.len(), col_width: width, col_spacing: 0.0,
++                total_height: height, alignment: get_alignment(composed.para_style_id), absorbed_spacing: 0.0,
++            });
++        }
++
+         // 마지막 칼럼은 뒤에 간격이 불필요하므로 흡수된 line_spacing분 제거
+         if let Some(last_col) = columns.last_mut() {
+             last_col.col_width -= last_col.absorbed_spacing;
+@@ -4355,6 +4414,18 @@ impl LayoutEngine {
+             }
+             for i in col.start_idx..col.end_idx {
+                 let ci = &chars[i];
++                if let Some((object, width, height)) = ci.object {
++                    let spacing = if last_column { 0.0 } else { col.absorbed_spacing };
++                    let left = col_x + spacing + (col.col_width - spacing - width) / 2.0;
++                    if let Some(control) = paragraphs.get(ci.cell_para_index).and_then(|para| para.controls.get(object)) {
++                        self.layout_vertical_object(
++                            tree, shape_node, control, LayoutRect { x: left, y: char_y, width, height }, styles, bin_data_content,
++                            (section_index, para_index, control_index, ci.cell_para_index, object), text_direction, parent_cell_path,
++                        );
++                    }
++                    char_y += height;
++                    continue;
++                }
+                 let advance = vertical_advance(ci.ch, text_direction == 1, &ci.style);
+ 
+                 // 열 높이 초과 시 렌더링 중단
+@@ -4434,6 +4505,7 @@ impl LayoutEngine {
+                 line_node.children.push(run_node);
+ 
+                 line_node.children.extend(over);
++                line_node.children.extend(emphasis(&ci.style, ci.ch, middle, char_y, advance, &mut || tree.next_id()));
+                 shape_node.children.push(line_node);
+ 
+                 char_y += advance;
+@@ -4441,6 +4513,88 @@ impl LayoutEngine {
+ 
+             col_x -= col.col_spacing;
+         }
++        // [Jueony] Objects that float stand where their offsets say, from the box's corner.
++        for (index, para) in paragraphs.iter().enumerate() {
++            for (object, control) in para.controls.iter().enumerate() {
++                let Some((width, height)) = self.vertical_object_size(control, false) else { continue };
++                let common = match control {
++                    Control::Picture(picture) => &picture.common,
++                    Control::Shape(shape) => shape.common(),
++                    Control::Table(table) => &table.common,
++                    _ => continue,
++                };
++                let place = LayoutRect {
++                    x: inner_area.x + hwpunit_to_px(common.horizontal_offset as i32, self.dpi),
++                    y: inner_area.y + hwpunit_to_px(common.vertical_offset as i32, self.dpi),
++                    width, height,
++                };
++                self.layout_vertical_object(
++                    tree, shape_node, control, place, styles, bin_data_content,
++                    (section_index, para_index, control_index, index, object), text_direction, parent_cell_path,
++                );
++            }
++        }
++    }
++
++    /// [Jueony] The width and height of an object in vertical text that stands among the letters
++    /// (`inline`) or floats; None for anything else.
++    fn vertical_object_size(&self, control: &Control, inline: bool) -> Option<(f64, f64)> {
++        let (treat_as_char, width, height) = match control {
++            Control::Picture(picture) => (picture.common.treat_as_char, picture.common.width, picture.common.height),
++            Control::Shape(shape) => (shape.common().treat_as_char, shape.common().width, shape.common().height),
++            Control::Table(table) => (table.common.treat_as_char, table.common.width, table.common.height),
++            Control::Equation(equation) => (
++                true, crate::renderer::equation::flow_width_hwp(equation), crate::renderer::equation::flow_height_hwp(equation),
++            ),
++            _ => return None,
++        };
++        (treat_as_char == inline).then(|| (hwpunit_to_px(width as i32, self.dpi), hwpunit_to_px(height as i32, self.dpi)))
++    }
++
++    /// [Jueony] Draws one object of a vertical text box at `place`. `at` is (section, paragraph,
++    /// the box's control, the box's paragraph, the object's control).
++    #[allow(clippy::too_many_arguments)]
++    fn layout_vertical_object(
++        &self, tree: &mut PageLayoutContext, node: &mut RenderNode, control: &Control, place: LayoutRect, styles: &ResolvedStyleSet,
++        bin_data_content: &[BinDataContent], at: (usize, usize, usize, usize, usize), text_direction: u8, parent_cell_path: &[CellPathEntry],
++    ) {
++        let (section_index, para_index, control_index, cell_para_index, object) = at;
++        let mut path = parent_cell_path.to_vec();
++        path.push(CellPathEntry { control_index, cell_index: 0, cell_para_index, text_direction });
++        match control {
++            Control::Shape(shape) => self.layout_shape_object(
++                tree, node, shape.as_ref(), place.x, place.y, place.width, place.height, section_index, para_index, object, styles,
++                bin_data_content, &std::collections::HashMap::new(), &path, None, false,
++            ),
++            Control::Picture(picture) => {
++                let context = CellContext { in_textbox: true, parent_para_index: para_index, path };
++                self.layout_picture(
++                    tree, node, picture, &place, bin_data_content, Alignment::Left, Some(section_index), Some(para_index), Some(object),
++                    Some(&context), styles,
++                );
++            }
++            Control::Table(table) => {
++                self.layout_embedded_table(
++                    tree, node, table, styles, &place, place.y, Some((section_index, para_index, &path, object)), bin_data_content,
++                    Alignment::Left, Some(place.x),
++                );
++            }
++            Control::Equation(equation) => {
++                let tokens = super::super::equation::tokenizer::tokenize(&equation.script);
++                let ast = super::super::equation::parser::EqParser::new(tokens).parse();
++                let font_size = hwpunit_to_px(equation.font_size as i32, self.dpi);
++                let layout_box = super::super::equation::layout::EqLayout::for_equation(equation, self.dpi).layout(&ast);
++                let color_str = super::super::equation::svg_render::eq_color_to_svg(equation.color);
++                let svg_content = super::super::equation::svg_render::render_equation_svg(&layout_box, &color_str, font_size);
++                let id = tree.next_id();
++                node.children.push(RenderNode::new(id, RenderNodeType::Equation(EquationNode {
++                    svg_content, layout_box, color_str, color: equation.color, script: equation.script.clone(), font_size,
++                    section_index: Some(section_index), para_index: Some(para_index), control_index: Some(object),
++                    cell_index: None, cell_para_index: None, note_ref: None,
++                }), BoundingBox::new(place.x, place.y, place.width, place.height)));
++            }
++            _ => {}
++        }
+     }
+ 
+     pub(crate) fn curve_to_path_commands_scaled(
+diff --git a/src/renderer/layout/table_cell_content.rs b/src/renderer/layout/table_cell_content.rs
+index 7415ae3..8c88d06 100644
+--- a/src/renderer/layout/table_cell_content.rs
++++ b/src/renderer/layout/table_cell_content.rs
+@@ -13,7 +13,7 @@ use super::text_measurement::{
+     resolved_to_text_style,
+ };
+ use super::super::vertical_writing::{
+-    decorations, empty_column_run, glyph_box, glyph_style, vertical_advance, vertical_glyph,
++    decorations, emphasis, empty_column_run, glyph_box, glyph_style, vertical_advance, vertical_glyph,
+ };
+ use super::utils::{extract_shape_transform, find_bin_data_bytes};
+ use super::{CellContext, CellPathEntry, LayoutEngine};
+@@ -662,6 +662,7 @@ impl LayoutEngine {
+                 line_node.children.push(run_node);
+ 
+                 line_node.children.extend(over);
++                line_node.children.extend(emphasis(&ci.style, ci.ch, middle, char_y, advance, &mut || tree.next_id()));
+                 cell_node.children.push(line_node);
+ 
+                 char_y += advance;
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index 243fe91..b4663c1 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -186,6 +186,9 @@ pub struct RenderNode {
+     /// Model provenance of a text box Rectangle three or more group levels below a root body group.
+     #[serde(skip)]
+     pub(crate) deep_group_rectangle_source: Option<DeepGroupRectangleSource>,
++    /// [Jueony] The child of the surrounding group this node was drawn for.
++    #[serde(skip)]
++    pub group_child: Option<usize>,
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -237,6 +240,7 @@ impl RenderNode {
+             nested_group_rectangle_source: None,
+             direct_group_child_source: None,
+             deep_group_rectangle_source: None,
++            group_child: None,
+         }
+     }
+ 
+diff --git a/src/renderer/text_art.rs b/src/renderer/text_art.rs
+index 1a1f9b2..c03e68b 100644
+--- a/src/renderer/text_art.rs
++++ b/src/renderer/text_art.rs
+@@ -125,72 +125,106 @@ fn lines(art: &TextArt, fonts: &usvg::fontdb::Database) -> Vec<Line> {
+     }).collect()
+ }
+ 
+-/// Where the point `u` along and `v` down the whole text goes in the unit box.
++/// A strip of a ring from left to right, its upper edge rising `rise` (of the width) over its
++/// ends and `height` thick: the letters fan out as they stand on it. Fitted into the unit box.
++fn fan(u: f64, v: f64, rise: f64, height: f64) -> (f64, f64) {
++    let radius = (0.25 + rise * rise) / (2.0 * rise);
++    let half = (0.5 / radius).asin();
++    let angle = (2.0 * u - 1.0) * half;
++    let at = radius - v * height;
++    let lowest = radius - (radius - height) * half.cos();
++    (0.5 + at * angle.sin(), (radius - at * angle.cos()) / lowest)
++}
++
++/// `fan` hanging down: its lower edge sinks in the middle.
++fn hanging_fan(u: f64, v: f64, sink: f64, height: f64) -> (f64, f64) {
++    let (x, y) = fan(u, 1.0 - v, sink, height);
++    (x, 1.0 - y)
++}
++
++/// Where the point `u` along and `v` down the whole text goes in the unit box: between the
++/// upper and the lower edge its shape's name draws.
+ fn warp(shape: u32, u: f64, v: f64) -> (f64, f64) {
+     use std::f64::consts::PI;
+-    // 0 at both ends and 1 in the middle, round and pointed.
++    // 0 at both ends and 1 in the middle: a shallow arc, a point and a half ellipse.
+     let bow = 4.0 * u * (1.0 - u);
+     let peak = 1.0 - (2.0 * u - 1.0).abs();
+-    let wave = |cycles: f64| (2.0 * PI * cycles * u).sin();
+     let round = bow.max(0.0).sqrt();
++    // A quarter ellipse from 0 at the left to 1 at the right, and the other way round.
++    let opening = (1.0 - (1.0 - u) * (1.0 - u)).max(0.0).sqrt();
++    let closing = (1.0 - u * u).max(0.0).sqrt();
++    let wave = |cycles: f64| (2.0 * PI * cycles * u).sin();
+     // Most shapes keep x and place y between an upper and a lower edge.
+     let between = |top: f64, bottom: f64| (u, top + v * (bottom - top));
+     let shifted = |top: f64, height: f64| (u, top + v * height);
++    // Straight slanting sides: `side` is how far in they stand at this height.
+     let sided = |side: f64, (_, y): (f64, f64)| (side + u * (1.0 - 2.0 * side), y);
+     let ramp = |from: f64, to: f64| ((u - from) / (to - from)).clamp(0.0, 1.0);
+     let ribbon = ramp(0.25, 0.32) - ramp(0.68, 0.75);
+     match shape {
+-        0 => shifted(0.4 * (1.0 - u), 0.6),
+-        1 => shifted(0.4 * u, 0.6),
+-        2 => between(0.3 * (1.0 - u), 1.0 - 0.55 * u),
+-        3 => between(0.3 * u, 0.45 + 0.55 * u),
+-        4 => between(0.55 * (1.0 - u), 1.0 - 0.3 * u),
+-        5 => between(0.55 * u, 0.7 + 0.3 * u),
+-        6 => between(0.3 * u, 1.0 - 0.3 * u),
+-        7 => between(0.3 * (1.0 - u), 0.7 + 0.3 * u),
+-        8 => sided(0.25 * (1.0 - v), (u, v)),
+-        9 => sided(0.25 * v, (u, v)),
++        // 평행사변형: one height all along, the ends at the box's corners.
++        0 => shifted(0.5 * (1.0 - u), 0.5),
++        1 => shifted(0.5 * u, 0.5),
++        // 계단식: slanting and growing (2, 3: shrinking) on the way.
++        2 => between(0.3 * (1.0 - u), 1.0 - 0.6 * u),
++        3 => between(0.3 * u, 0.4 + 0.6 * u),
++        4 => between(0.6 * (1.0 - u), 1.0 - 0.3 * u),
++        5 => between(0.6 * u, 0.7 + 0.3 * u),
++        6 => between(u / 3.0, 1.0 - u / 3.0),
++        7 => between((1.0 - u) / 3.0, (2.0 + u) / 3.0),
++        8 => sided((1.0 - v) / 4.0, (u, v)),
++        9 => sided(v / 4.0, (u, v)),
++        // 리본: the middle part stands above (below) the two ends.
+         10 => shifted(0.2 * (1.0 - ribbon), 0.8),
+         11 => shifted(0.2 * ribbon, 0.8),
++        // 갈매기표, 나비넥타이 and 육각형: straight edges that turn in the middle.
+         12 => shifted(0.3 * (1.0 - peak), 0.7),
+         13 => shifted(0.3 * peak, 0.7),
+         14 => between(0.3 * peak, 1.0 - 0.3 * peak),
+         15 => between(0.3 * (1.0 - peak), 0.7 + 0.3 * peak),
++        // 물결: one wave of a sixth of the height, or two half as high.
+         16 => shifted((1.0 + wave(1.0)) / 6.0, 2.0 / 3.0),
+         17 => shifted((1.0 - wave(1.0)) / 6.0, 2.0 / 3.0),
+-        18 => shifted((1.0 + wave(2.0)) / 6.0, 2.0 / 3.0),
+-        19 => shifted((1.0 - wave(2.0)) / 6.0, 2.0 / 3.0),
+-        20 => shifted(0.15 * bow + 0.25 * u, 0.6),
+-        21 => shifted(0.15 * bow + 0.25 * (1.0 - u), 0.6),
+-        22 => sided(0.12 * (1.0 - v), shifted(0.25 * bow, 0.75)),
+-        23 => sided(0.12 * v, shifted(0.25 * bow, 0.75)),
+-        24 => shifted(0.35 * (1.0 - bow), 0.65),
+-        25 => between(0.35 * (1.0 - bow), 1.0 - 0.15 * bow),
+-        26 => shifted(0.35 * bow, 0.65),
+-        27 => between(0.15 * bow, 0.65 + 0.35 * bow),
+-        28 => between(0.15 * round, 0.6 + 0.4 * round),
+-        29 => between(0.4 * (1.0 - round), 1.0 - 0.15 * round),
+-        30 => sided(0.25 * v, between(0.3 * (1.0 - round), 1.0 - 0.2 * round)),
+-        31 => sided(0.25 * (1.0 - v), between(0.2 * round, 0.7 + 0.3 * round)),
++        18 => shifted((1.0 + wave(2.0)) / 12.0, 5.0 / 6.0),
++        19 => shifted((1.0 - wave(2.0)) / 12.0, 5.0 / 6.0),
++        // 원통: the edges are the near halves of the can's rims.
++        20 => shifted(0.2 * round + 0.25 * u, 0.55),
++        21 => shifted(0.2 * round + 0.25 * (1.0 - u), 0.55),
++        22 => sided(0.15 * (1.0 - v), between(0.2 * round, 0.75 + 0.25 * round)),
++        23 => sided(0.15 * v, between(0.25 * round, 0.8 + 0.2 * round)),
++        // 얇은 곡선: the letters stand on an arc; the second of each pair thins out at its ends.
++        24 => fan(u, v, 0.2, 0.3),
++        25 => between(0.5 * (1.0 - bow), 1.0 - 0.35 * bow),
++        26 => hanging_fan(u, v, 0.2, 0.3),
++        27 => between(0.35 * bow, 0.5 + 0.5 * bow),
++        // 손톱: one edge a half ellipse, the other a shallow arc the same way.
++        28 => between(0.2 * bow, 0.5 + 0.5 * round),
++        29 => between(0.5 * (1.0 - round), 1.0 - 0.2 * bow),
++        // 은행잎: a fan, wide above (below).
++        30 => fan(u, v, 0.3, 0.45),
++        31 => hanging_fan(u, v, 0.3, 0.45),
++        // One end bulges.
+         32 => between(0.3 * (1.0 - (u * PI / 2.0).sin()), 0.7 + 0.3 * (u * PI / 2.0).sin()),
+         33 => between(0.3 * (1.0 - (u * PI / 2.0).cos()), 0.7 + 0.3 * (u * PI / 2.0).cos()),
+         34 => between(0.4 * (1.0 - bow), 1.0 - 0.2 * bow),
+         35 => between(0.2 * bow, 0.6 + 0.4 * bow),
+-        36 => between(0.4 * bow, 1.0),
+-        37 => between(0.0, 1.0 - 0.4 * bow),
++        // 수축 and 팽창 of the upper, the lower or both edges.
++        36 => between(0.5 * bow, 1.0),
++        37 => between(0.0, 1.0 - 0.5 * bow),
+         38 => between(0.25 * bow, 1.0 - 0.25 * bow),
+         39 => between(0.25 * (1.0 - bow), 0.75 + 0.25 * bow),
+         40 => between(0.4 * (1.0 - bow), 1.0),
+         41 => between(0.0, 0.6 + 0.4 * bow),
+-        43 => between(0.25 * u * u, 1.0 - 0.25 * (1.0 - u) * (1.0 - u)),
+-        44 => shifted(0.25 * bow, 0.75),
+-        45 => between(0.25 * (1.0 - u) * (1.0 - u), 1.0 - 0.25 * u * u),
++        // 원통 seen from the left, the front and the right.
++        43 => shifted(0.25 * opening, 0.75),
++        44 => shifted(0.25 * round, 0.75),
++        45 => shifted(0.25 * closing, 0.75),
+         46 => between(0.5 - 0.5 * round, 0.5 + 0.5 * round),
+-        47 => shifted(0.4 * bow, 0.6),
+-        48 => arch(u, 1.0 - 0.5 * v, true, (1.0, 1.0)),
+-        49 => arch(u, 0.5 + 0.5 * v, false, (1.0, 0.0)),
+-        50 => ring(u, 1.0 - 0.4 * v, true),
+-        51 => ring(u, 0.6 + 0.4 * v, false),
++        47 => shifted(0.4 * round, 0.6),
++        48 => arch(u, 1.0 - 0.45 * v, true, (1.0, 1.0)),
++        49 => arch(u, 0.55 + 0.45 * v, false, (1.0, 0.0)),
++        50 => ring(u, 1.0 - 0.35 * v, true),
++        51 => ring(u, 0.65 + 0.35 * v, false),
+         _ => (u, v),
+     }
+ }
+diff --git a/src/renderer/vertical_writing.rs b/src/renderer/vertical_writing.rs
+index ecc0e0a..b39e918 100644
+--- a/src/renderer/vertical_writing.rs
++++ b/src/renderer/vertical_writing.rs
+@@ -17,6 +17,7 @@ use crate::model::document::{Document, SectionDef};
+ use crate::model::image::Picture;
+ use crate::model::page::{BindingMethod, PageDef};
+ use crate::model::paragraph::Paragraph;
++use crate::model::table::{Cell as TableCell, Table, TablePageBreak};
+ use crate::model::shape::{
+     Caption, CaptionDirection, CommonObjAttr, HorzAlign, HorzRelTo, TextWrap, VertAlign, VertRelTo,
+ };
+@@ -218,7 +219,123 @@ fn turned_common(common: &CommonObjAttr, extent: (u32, u32), page: &PageDef) ->
+     turned
+ }
+ 
++/// The rows (first, end) of each part of a table that stands upright in vertical text and is
++/// taller than its lines are long, where it may be divided between pages: a part is no taller
++/// than a line is long. Empty for a table that stays whole.
++pub(crate) fn table_parts(table: &Table, page: &PageDef) -> Vec<(usize, usize)> {
++    let rows = usize::from(table.row_count);
++    if table.common.treat_as_char || table.page_break == TablePageBreak::None || rows < 2
++        || table.common.vert_rel_to != VertRelTo::Para || !matches!(table.common.text_wrap, TextWrap::TopAndBottom | TextWrap::Square)
++    {
++        return Vec::new();
++    }
++    let length = i64::from(flow_width(page)) - i64::from(table.outer_margin_top) - i64::from(table.outer_margin_bottom);
++    let mut heights = vec![0_i64; rows];
++    for cell in table.cells.iter().filter(|cell| cell.row_span <= 1) {
++        if let Some(height) = heights.get_mut(usize::from(cell.row)) {
++            *height = (*height).max(i64::from(cell.height as i32));
++        }
++    }
++    // A row only cells over several rows stand in has their share.
++    for cell in table.cells.iter().filter(|cell| cell.row_span > 1) {
++        let span = usize::from(cell.row)..(usize::from(cell.row) + usize::from(cell.row_span)).min(rows);
++        let known: i64 = heights[span.clone()].iter().sum();
++        let open: Vec<usize> = span.filter(|row| heights[*row] == 0).collect();
++        for row in &open {
++            heights[*row] = ((i64::from(cell.height as i32) - known) / open.len() as i64).max(0);
++        }
++    }
++    // The table may stand taller than its cells say, its text having grown.
++    let sum: i64 = heights.iter().sum();
++    let tall = i64::from(table.common.height);
++    if sum > 0 && tall > sum {
++        for height in &mut heights {
++            *height = *height * tall / sum;
++        }
++    }
++    let first = length - i64::from(table.common.vertical_offset as i32).max(0);
++    if length <= 0 || heights.iter().sum::<i64>() <= first {
++        return Vec::new();
++    }
++    let header: i64 = if table.repeat_header {
++        table.leading_header_rows().iter().filter_map(|row| heights.get(*row)).sum()
++    } else {
++        0
++    };
++    let next = if header * 2 < length { length - header } else { length };
++    // No part ends inside a cell that goes on below, when it can be helped.
++    let crossed = |end: usize| table.cells.iter().any(|cell| {
++        usize::from(cell.row) < end && usize::from(cell.row) + usize::from(cell.row_span.max(1)) > end
++    });
++    let mut parts = Vec::new();
++    let mut start = 0;
++    while start < rows {
++        let room = if start == 0 { first.max(length / 4) } else { next };
++        let mut end = start;
++        let mut used = 0;
++        while end < rows && (end == start || used + heights[end] <= room) {
++            used += heights[end];
++            end += 1;
++        }
++        if end < rows {
++            if let Some(whole) = (start + 1..=end).rev().find(|end| !crossed(*end)) {
++                end = whole;
++            }
++        }
++        parts.push((start, end));
++        start = end;
++    }
++    if parts.len() < 2 { Vec::new() } else { parts }
++}
++
++/// The stand-in of a table of several `table_parts`: each part is a row of it as thick as the
++/// table is wide, so that the parts go on over the pages as rows do.
++fn divided_table(table: &Table, page: &PageDef) -> Option<Table> {
++    let parts = table_parts(table, page);
++    if parts.is_empty() {
++        return None;
++    }
++    let page_flow = logical_page(page);
++    let flow = page_flow.height.saturating_sub(page_flow.margin_top).saturating_sub(page_flow.margin_bottom).max(1);
++    let length = u32::try_from(flow_width(page)).unwrap_or(1).max(1);
++    let thickness = table.common.width.clamp(1, flow);
++    let mut common = turned_common(&table.common, (table.common.width, table.common.height), page);
++    common.width = length;
++    common.height = thickness.saturating_mul(parts.len() as u32);
++    common.text_wrap = TextWrap::TopAndBottom;
++    common.vert_rel_to = VertRelTo::Para;
++    common.vert_align = VertAlign::Top;
++    common.vertical_offset = 0;
++    common.horz_rel_to = HorzRelTo::Column;
++    common.horz_align = HorzAlign::Left;
++    common.horizontal_offset = 0;
++    common.flow_with_text = true;
++    common.attr = crate::serializer::control::pack_common_attr_bits(&common);
++    let cells = (0..parts.len()).map(|row| TableCell {
++        row: row as u16, col: 0, row_span: 1, col_span: 1, width: length, height: thickness,
++        paragraphs: vec![Paragraph {
++            line_segs: vec![crate::model::paragraph::LineSeg {
++                line_height: 100, text_height: 100, baseline_distance: 85, segment_width: length as i32, ..Default::default()
++            }],
++            ..Paragraph::new_empty()
++        }],
++        ..TableCell::default()
++    }).collect();
++    let mut divided = Table {
++        row_count: parts.len() as u16, col_count: 1, row_sizes: vec![1; parts.len()], page_break: TablePageBreak::CellBreak, common,
++        cells, outer_margin_top: table.outer_margin_right, outer_margin_bottom: table.outer_margin_left,
++        ..Table::default()
++    };
++    divided.rebuild_grid();
++    Some(divided)
++}
++
+ fn turned_control(control: &Control, page: &PageDef) -> Option<Control> {
++    if let Control::Table(table) = control {
++        if let Some(divided) = divided_table(table, page) {
++            return Some(Control::Table(Box::new(divided)));
++        }
++    }
+     if let Control::Equation(equation) = control {
+         let mut turned = equation.clone();
+         (turned.common.width, turned.common.height) = (equation.common.height, equation.common.width);
+@@ -342,6 +459,7 @@ pub(crate) fn glyph_style(style: &TextStyle) -> TextStyle {
+     plain.right_tab_block_width_override = None;
+     plain.underline = crate::model::style::UnderlineType::None;
+     plain.strikethrough = false;
++    plain.emphasis_dot = 0;
+     plain.shade_color = crate::model::color::NONE;
+     plain
+ }
+@@ -355,6 +473,10 @@ pub(crate) fn glyph_box(glyph: &VerticalGlyph, font_size: f64, middle: f64, top:
+     (BoundingBox::new(middle - font_size / 2.0, top, font_size, advance), advance / 2.0 + 0.35 * font_size)
+ }
+ 
++/// One part of a divided table found in the flow: (paragraph, control), which of its
++/// `table_parts` and its box on the upright page.
++pub(crate) type PlacedPart = ((usize, usize), usize, BoundingBox);
++
+ pub(crate) struct Turner<'a> {
+     /// The upright page's width.
+     pub page_width: f64,
+@@ -362,6 +484,9 @@ pub(crate) struct Turner<'a> {
+     pub next_id: &'a mut dyn FnMut() -> u32,
+     pub section_index: usize,
+     pub objects: Vec<PlacedObject>,
++    /// Whether a (paragraph, control) is a divided table, and its parts met.
++    pub divided: &'a dyn Fn((usize, usize)) -> bool,
++    pub parts: Vec<PlacedPart>,
+ }
+ 
+ impl Turner<'_> {
+@@ -404,6 +529,18 @@ impl Turner<'_> {
+             self.objects.push((object, place));
+             return;
+         }
++        if let RenderNodeType::Table(table) = &node.node_type {
++            let owner = table.section_index.filter(|section| *section == self.section_index && table.cell_context.is_none())
++                .and(table.para_index.zip(table.control_index));
++            if let Some(owner) = owner.filter(|owner| (self.divided)(*owner)) {
++                for cell in &node.children {
++                    if let RenderNodeType::TableCell(part) = &cell.node_type {
++                        self.parts.push((owner, usize::from(part.row), self.turned_box(cell.bbox)));
++                    }
++                }
++                return;
++            }
++        }
+         let children = std::mem::take(&mut node.children);
+         let logical = node.bbox;
+         node.id = (self.next_id)();
+@@ -443,7 +580,14 @@ impl Turner<'_> {
+                     place.x + (place.width - width) / 2.0, place.y + (place.height - height) / 2.0, width, height,
+                 );
+             }
+-            RenderNodeType::Image(_) | RenderNodeType::FormObject(_) | RenderNodeType::FootnoteMarker(_)
++            // A note's number stands at the upper right of the letter before it.
++            RenderNodeType::FootnoteMarker(_) => {
++                let kept = self.kept_box(logical);
++                let line = line.unwrap_or(logical);
++                let middle = self.page_width - line.y - line.height / 2.0;
++                node.bbox = BoundingBox::new(middle + line.height * 0.2 - kept.width / 2.0, kept.y, kept.width, kept.height);
++            }
++            RenderNodeType::Image(_) | RenderNodeType::FormObject(_)
+             | RenderNodeType::RawSvg(_) | RenderNodeType::Placeholder(_) => node.bbox = self.kept_box(logical),
+             _ => node.bbox = self.turned_box(logical),
+         }
+@@ -510,11 +654,34 @@ impl Turner<'_> {
+             node.visible = source.visible;
+             node.editor_only = source.editor_only;
+             out.push(node);
++            out.extend(emphasis(&run.style, ch, middle, start + top, (bottom - top).max(0.0), &mut *self.next_id));
+         }
+         out.extend(over);
+     }
+ }
+ 
++/// 강조점 of a letter in vertical text: beside it on the right, in the middle of its place from
++/// `top` for `advance`.
++pub(crate) fn emphasis(
++    style: &TextStyle, ch: char, middle: f64, top: f64, advance: f64, next_id: &mut dyn FnMut() -> u32,
++) -> Option<RenderNode> {
++    let mark = crate::renderer::run_effects::emphasis_mark(style.emphasis_dot).filter(|_| !ch.is_whitespace())?;
++    let size = if style.font_size > 0.0 { style.font_size } else { 12.0 };
++    let mut plain = glyph_style(style);
++    plain.font_size = size * 0.3;
++    plain.ratio = 1.0;
++    let text = mark.to_string();
++    let width = estimate_text_width_exact(&text, &plain).max(plain.font_size * 0.3);
++    let (across, down) = (middle + size * 0.68, top + advance / 2.0);
++    let bbox = BoundingBox::new(across - width / 2.0, down - plain.font_size / 2.0, width, plain.font_size);
++    Some(RenderNode::new(next_id(), RenderNodeType::TextRun(TextRunNode {
++        text, baseline: plain.font_size * 0.85, style: plain, char_shape_id: None, para_shape_id: None, section_index: None,
++        para_index: None, char_start: None, cell_context: None, is_para_end: false, is_line_break_end: false,
++        rotation: 0.0, is_vertical: false, char_overlap: None, border_fill_id: 0,
++        field_marker: FieldMarkerType::None, layout_positions: None, display_text: None,
++    }), bbox))
++}
++
+ /// 형광펜 behind vertical text, and its 밑줄 down the left of the column (below the line as it
+ /// is laid out) and 취소선 through the middle over it, from `top` for `length`.
+ pub(crate) fn decorations(
+@@ -582,7 +749,7 @@ pub(crate) fn upright_layout(page: &PageDef, page_number: u32, dpi: f64) -> Page
+ }
+ 
+ /// The page as the reader sees it: `page` itself unless its section is vertical.
+-pub(crate) fn seen_page(page: &PageDef) -> PageDef {
++pub fn seen_page(page: &PageDef) -> PageDef {
+     if page.writing == HORIZONTAL { page.clone() } else { upright_page(page) }
+ }
+ 

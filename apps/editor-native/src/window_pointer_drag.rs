@@ -152,6 +152,7 @@ impl WindowState {
         point.x -= self.document_client_left(hwnd);
         let (x, y) = point
             .on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
+        let (x, y) = preview.unturned_point((x, y));
         let selected = select(&mut preview, x, y)?;
         invalidate(hwnd);
         Some(selected)
@@ -355,6 +356,10 @@ impl WindowState {
         if self.double_click_ole_object(hwnd) || self.double_click_equation(hwnd) {
             return;
         }
+        // 두 번 누르기 puts the caret in a text box, also one in a group.
+        if self.double_click_text_box(hwnd, lparam) {
+            return;
+        }
         // 두 번 누르기 enters a text box and starts 다각형 편집.
         if self.double_click_object(hwnd) {
             return;
@@ -478,8 +483,15 @@ pub(super) fn object_box_start() -> Option<(f64, f64)> {
 }
 
 impl WindowState {
-    /// A mouse position as a point on the shown page, in page DIPs.
+    /// A mouse position as a point on the shown page, in page DIPs; on the text of a turned text
+    /// box being edited, where it was before it was turned.
     pub(super) fn page_point(&self, hwnd: HWND, lparam: LPARAM) -> Option<(f64, f64)> {
+        let at = self.seen_page_point(hwnd, lparam)?;
+        Some(self.preview.try_borrow().ok()?.unturned_point(at))
+    }
+
+    /// A mouse position as a point on the shown page as it is seen, in page DIPs.
+    pub(super) fn seen_page_point(&self, hwnd: HWND, lparam: LPARAM) -> Option<(f64, f64)> {
         let size = self.document_client_size(hwnd)?;
         let preview = self.preview.try_borrow().ok()?;
         let mut point = ClientPoint::from_mouse_parameter(lparam.0);

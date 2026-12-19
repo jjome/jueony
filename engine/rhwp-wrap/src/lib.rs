@@ -22,6 +22,9 @@ pub use rhwp::presentation::{
     EFFECT_NAMES as PRESENTATION_EFFECT_NAMES, IMAGE_MODE_NAMES as PRESENTATION_IMAGE_MODES, PRESENTATION_SHOW_TIME,
 };
 
+mod annotation_types;
+pub use annotation_types::*;
+
 mod rhwp;
 mod story_screens;
 pub use story_screens::{EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen};
@@ -3763,6 +3766,41 @@ impl Document {
 
     pub fn delete_body_bookmark(&mut self, address: BodyBookmarkAddress) -> Result<(), BodyBookmarkError> {
         self.inner.delete_body_bookmark(address)
+    }
+
+    /// Every memo of the body, table cells and text boxes, in reading order.
+    pub fn memo_views(&self) -> Vec<MemoView> {
+        self.inner.memo_views()
+    }
+
+    /// The memos whose text is drawn on a page, with the boxes of that text.
+    pub fn page_memos(&self, page_index: u32) -> Vec<(MemoView, Vec<Rect>)> {
+        self.inner.page_memos(page_index)
+    }
+
+    /// Every 각주 and 미주 of the body, table cells and text boxes, in reading order.
+    pub fn note_views(&self) -> Vec<NoteView> {
+        self.inner.note_views()
+    }
+
+    /// Every 양식 개체 of the body, table cells and text boxes, in reading order.
+    pub fn form_views(&self) -> Vec<FormView> {
+        self.inner.form_views()
+    }
+
+    /// The 양식 개체 drawn on a page.
+    pub fn page_forms(&self, page_index: u32) -> Vec<PlacedControl> {
+        self.inner.page_forms(page_index)
+    }
+
+    /// The font, size (1/100 pt), 진하게 and 기울임 of a 양식 개체.
+    pub fn form_font(&self, place: &ControlPlace) -> Option<(String, i32, bool, bool)> {
+        self.inner.form_font(place)
+    }
+
+    /// One change to memos, notes or form objects.
+    pub fn edit_annotation(&mut self, edit: &AnnotationEdit) -> Result<(), EditDocumentError> {
+        self.inner.edit_annotation(edit)
     }
 
     pub fn body_memos(&self) -> Result<Vec<BodyMemo>, BodyMemoError> {

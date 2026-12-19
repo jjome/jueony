@@ -65,7 +65,7 @@ pub(crate) enum PrintMark {
     /// An empty 누름틀's prompt, in red where the field is.
     FieldGuide { page: u32, at: [f32; 3], text: String },
     /// A memo's anchor, with its text for 메모 내용's box in the right margin.
-    Memo { page: u32, at: [f32; 3], text: String },
+    Memo { page: u32, at: [f32; 3], text: String, paint: crate::memo_boxes::MemoPaint },
     /// A 교정 부호 of `kind` round text in `bounds` (x, y, width, height), with its wording.
     Proof { page: u32, bounds: [f32; 4], kind: u8, text: String },
 }
@@ -420,10 +420,6 @@ fn draw_screen_marks(page: &mut PrintRasterPage, marks: &[&PrintMark], memo_text
     }
     let scale = f64::from(page.width) / f64::from(page.source_width_dips).max(1.0);
     let px = |dips: f32| (f64::from(dips) * scale).round() as i32;
-    let colour = |[r, g, b]: [u8; 3]| COLORREF(u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16);
-    let look = crate::phrases::memo_look();
-    let edge = colour(crate::phrases::MEMO_EDGES[usize::from(look.edge)].1);
-    let fill = colour(crate::phrases::MEMO_FILLS[usize::from(look.fill)].1);
     let mut next_top = 0;
     unsafe {
         SetBkMode(surface.dc, TRANSPARENT);
@@ -439,13 +435,14 @@ fn draw_screen_marks(page: &mut PrintRasterPage, marks: &[&PrintMark], memo_text
                     SelectObject(surface.dc, old_font);
                     let _ = DeleteObject(HGDIOBJ(handle.0));
                 }
-                PrintMark::Memo { at: [x, y, height], text, .. } => {
+                PrintMark::Memo { at: [x, y, height], text, paint, .. } => {
+                    let (edge, fill) = (COLORREF(paint.edge), COLORREF(paint.fill));
                     let side = mm(1.5).max(2);
                     let anchor = RECT { left: px(*x) - side / 2, top: px(*y) - side / 2, right: px(*x) + side / 2, bottom: px(*y) + side / 2 };
                     let brush = CreateSolidBrush(edge);
                     FillRect(surface.dc, &anchor, brush);
                     if memo_text {
-                        let width = mm(f64::from(look.width) / 10.0).max(mm(20.0));
+                        let width = mm(f64::from(paint.width) * 25.4 / 96.0).max(mm(20.0));
                         let right = page.width as i32 - mm(4.0);
                         let handle = font("맑은 고딕", mm(2.8).max(1), 0);
                         let old_font = SelectObject(surface.dc, HGDIOBJ(handle.0));
@@ -563,7 +560,7 @@ mod tests {
         extras.apply(&mut shown, 2, 2);
         assert!(red(&shown) > 20, "the prompt prints in red");
 
-        let memo = PrintMark::Memo { page: 0, at: [50.0, 60.0, 20.0], text: "메모 내용입니다".into() };
+        let memo = PrintMark::Memo { page: 0, at: [50.0, 60.0, 20.0], text: "메모 내용입니다".into(), paint: crate::memo_boxes::MemoPaint::chosen() };
         let mut anchor_only = blank(800, 800);
         PrintExtras { marks: vec![memo.clone()], ..PrintExtras::default() }.apply(&mut anchor_only, 1, 1);
         let mut with_text = blank(800, 800);

@@ -143,15 +143,6 @@ impl Preview {
         Ok(())
     }
 
-    /// 새 메모: a memo with `text` at the body caret.
-    pub(crate) fn insert_memo(&mut self, text: &str) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
-        let updated = self.editor.insert_memo(version, at, text, &crate::phrases::user_name())?;
-        self.cancel_pending_input();
-        self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
-        Ok(())
-    }
-
     /// What 한자 입력 converts: a selected single Hangul syllable, or the syllable just before the
     /// caret, with its range.
     pub(crate) fn hanja_target(&self) -> Option<(TextRange, char)> {
@@ -1726,16 +1717,6 @@ impl Preview {
         out
     }
 
-    /// Memos anchored on the shown page: their anchor caret and text, for the margin boxes.
-    pub(crate) fn memo_marks(&self) -> Vec<([f32; 3], String)> {
-        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
-        let Ok(memos) = self.editor.body_memos(self.version) else { return Vec::new() };
-        memos.into_iter().filter_map(|memo| {
-            let rect = self.editor.caret_rect(self.version, memo.position).ok()?;
-            (rect.page_index == shown).then(|| ([rect.x as f32, rect.y as f32, rect.height as f32], memo.text))
-        }).collect()
-    }
-
     /// The caret's body paragraph on the shown page: its top and bottom in page DIPs, cut to the
     /// page when it runs over from or onto another.
     pub(crate) fn caret_paragraph_extent(&self) -> Option<(f64, f64)> {
@@ -1808,11 +1789,7 @@ impl Preview {
             }
         }
         if memos {
-            for memo in self.editor.body_memos(self.version).unwrap_or_default() {
-                if let Ok(rect) = self.editor.caret_rect(self.version, memo.position) {
-                    marks.push(PrintMark::Memo { page: rect.page_index, at: [rect.x as f32, rect.y as f32, rect.height as f32], text: memo.text });
-                }
-            }
+            marks.extend(self.memo_print_marks());
         }
         if proofs {
             for (page, bounds, kind, text) in self.proof_mark_bounds(None) {

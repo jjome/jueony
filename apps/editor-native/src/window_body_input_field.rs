@@ -60,15 +60,17 @@ impl WindowState {
     }
 
     /// Hangul's 양식 개체 menu: puts a 명령 단추 (0), 선택 상자 (1), 콤보 상자 (2), 라디오 단추 (3)
-    /// or 입력 상자 (4) at the caret.
+    ///, 입력 상자 (4), 목록 상자 (5) or 스크롤 막대 (6) at the caret.
     pub(super) fn insert_body_form_object(&self, hwnd: HWND, kind: u8) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let name = ["명령 단추", "선택 상자", "콤보 상자", "라디오 단추", "입력 상자"][usize::from(kind.min(4))];
+        let name = ["명령 단추", "선택 상자", "콤보 상자", "라디오 단추", "입력 상자", "목록 상자", "스크롤 막대"][usize::from(kind.min(6))];
         let result = self.preview.borrow_mut().insert_form_object(kind);
         match result {
             Ok(()) => {
+                // As in Hangul, a new object can be chosen and changed at once.
+                crate::preview::annotations::set_form_design(true);
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.set_notice(hwnd, &format!("{name}를 넣었습니다."));
                 self.refresh_file_view(hwnd);
@@ -2155,34 +2157,6 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             (Err(_), _) => self.set_notice(hwnd, "고른 개체에는 하이퍼링크를 넣을 수 없습니다. 그림이나 그리기 개체를 고르세요."),
-        }
-    }
-
-    /// Hangul's 새 메모: asks for the memo text and attaches it at the caret.
-    pub(super) fn insert_body_memo(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        if self.preview.borrow().body_insertion().is_err() {
-            return self.set_notice(hwnd, "메모는 선택을 풀고 본문 문단에 커서를 놓은 뒤 넣을 수 있습니다.");
-        }
-        self.file_prompt.set(true);
-        let text = crate::story_dialog::edit_single_line(hwnd, "새 메모", "메모 내용", "");
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let text = match text {
-            Ok(Some(text)) if !text.trim().is_empty() => text,
-            Ok(_) => return,
-            Err(_) => return self.set_notice(hwnd, "새 메모 창을 열 수 없습니다."),
-        };
-        let result = self.preview.borrow_mut().insert_memo(text.trim());
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, "메모를 넣었습니다. 메모 바로 옆을 뺀 나머지 글자는 그대로 입력할 수 있습니다.");
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "본문의 이 위치에는 메모를 넣을 수 없습니다."),
         }
     }
 

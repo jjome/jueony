@@ -653,6 +653,7 @@ impl WindowState {
                         windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
                     )
                 };
+                self.memo_view_changed(owner);
                 self.refresh_chrome();
             }
             Action::FontLanguageList => self.chrome_font_language_list(hwnd, anchor),
@@ -1045,8 +1046,7 @@ impl WindowState {
             }
             LIST_PREFERENCES => self.open_preferences(owner),
             LIST_MEMO_SHAPE => {
-                crate::look_dialogs::show_memo_shape(owner);
-                invalidate(owner);
+                self.memo_shape_dialog(owner);
             }
             LIST_SKIN => {
                 if crate::look_dialogs::show_skin(owner) {
@@ -1093,6 +1093,7 @@ impl WindowState {
             flag if (FLAG_BASE..FLAG_BASE + hangul_chrome::VIEW_FLAGS.len()).contains(&flag) => {
                 // As the 보기 tab's check boxes: some flags change the layout, all repaint.
                 hangul_chrome::toggle_view_flag(hangul_chrome::VIEW_FLAGS[flag - FLAG_BASE].0);
+                self.memo_view_changed(owner);
                 self.layout_chat_pane(owner);
                 self.layout_chrome(owner);
                 let _ = unsafe { InvalidateRect(Some(owner), None, false) };
@@ -1120,7 +1121,7 @@ impl WindowState {
         ];
         const VIEW: &[FileEntry] = &[
             Item("확대/축소(&S)...", M::SetZoomPercent), Flag("쪽 윤곽(&A)", "쪽 윤곽"), FlagSub("표시/숨기기(&H)", &[("문단 부호(&P)", "문단 부호"), ("조판 부호(&C)", "조판 부호"), ("교정 부호(&R)", "교정 부호"), ("그림(&G)", "그림"), ("투명 선(&T)", "투명 선"), ("메모(&M)", "메모")]),
-            Sub("메모(&E)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo]),
+            FlagSub("메모(&E)", &[("모든 메모 표시(&A)", "메모"), ("메모 안내선 표시(&L)", "메모 안내선"), ("메모 내용 보기(&C)", "메모 내용")]),
             Sub("한자 발음(&P)", &[M::ToggleHanjaReading]), List("격자 보기(&G)", LIST_GRID), Item("격자 설정(&I)...", M::GridSettings), List("안내선(&D)...", LIST_GUIDES), List("문서 보기 색(&C)...", LIST_VIEW_COLOUR), Separator,
             Sub("도구 상자(&T)", &[M::ToggleBasicToolbar, M::ToggleFormatToolbar, M::CustomizeToolbars]),
             Sub("작업 창(&W)", &[M::WorkspaceNavigationPane, M::WorkspaceChatPane, M::DocumentFocusView]),
@@ -1151,11 +1152,12 @@ impl WindowState {
             Sub("캡션 넣기(&M)", CAPTIONS), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
-            Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape, M::InsertHiddenComment]),
+            Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape, M::PreviousNote, M::NextNote, M::DeleteNote, M::ConvertNote, M::ConvertFootnotes, M::ConvertEndnotes, M::ExchangeNotes, M::RestoreNoteNumber, M::SaveNotes, M::InsertHiddenComment]),
+            Sub("양식 개체(&Z)", &[M::InsertFormPushButton, M::InsertFormCheckBox, M::InsertFormComboBox, M::InsertFormListBox, M::InsertFormRadioButton, M::InsertFormEdit, M::InsertFormScrollBar, M::FormDesignMode, M::FormProperties, M::FormCharacterShape, M::FormRadioGroup]),
             Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStampNow, M::InsertCalendarCode, M::InsertCalendarStamp]), List("덧말 넣기(&A)...", LIST_RUBY),
             List("문서 끼워 넣기(&F)...", LIST_INSERT_DOCUMENT), Separator,
             Item("문자표(&C)...", M::InsertSymbol), Sub("한자 입력(&H)", &[M::ConvertHanja, M::RegisterHanjaWord, M::InputHanjaByRadical, M::InputHanjaByMeaning]), Separator,
-            Sub("메모(&U)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo]),
+            Sub("메모(&U)", &[M::InsertBodyMemo, M::MemoShapeDialog, M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo]),
             Item("상호 참조(&E)...", M::InsertCrossReference), List("책갈피(&B)...", LIST_BOOKMARKS), Item("하이퍼링크(&Y)...", M::InsertHyperlink),
         ];
         const FORMAT: &[FileEntry] = &[

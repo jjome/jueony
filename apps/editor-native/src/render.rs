@@ -168,7 +168,7 @@ pub struct Renderer {
     /// Empty 누름틀 prompts (x, y, height in page DIPs, text), drawn in red as Hangul does.
     field_guides: Vec<([f32; 3], String)>,
     /// Memos (anchor x, y, height in page DIPs, text) drawn in the right margin.
-    memos: Vec<([f32; 3], String)>,
+    memos: crate::memo_boxes::AnnotationMarks,
     form_marks: Vec<([f32; 4], u8, String, bool)>,
     /// 조판 부호 markers (caret x, y, height in page DIPs, label).
     control_marks: Vec<([f32; 3], String)>,
@@ -229,7 +229,7 @@ impl Renderer {
                 quick_marks: Vec::new(),
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
-                memos: Vec::new(),
+                memos: Default::default(),
                 form_marks: Vec::new(),
                 control_marks: Vec::new(),
                 change_marks: crate::preview::ChangeMarks::default(),
@@ -301,7 +301,7 @@ impl Renderer {
         self.story_backdrop.set(backdrop);
     }
 
-    pub fn set_memos(&mut self, memos: Vec<([f32; 3], String)>) {
+    pub(crate) fn set_memos(&mut self, memos: crate::memo_boxes::AnnotationMarks) {
         self.memos = memos;
     }
 
@@ -381,7 +381,7 @@ struct Surface {
     paragraph_marks: Vec<[f32; 3]>,
     quick_marks: Vec<([f32; 3], char)>,
     field_guides: Vec<([f32; 3], String)>,
-    memos: Vec<([f32; 3], String)>,
+    memos: crate::memo_boxes::AnnotationMarks,
     form_marks: Vec<([f32; 4], u8, String, bool)>,
     control_marks: Vec<([f32; 3], String)>,
     change_marks: crate::preview::ChangeMarks,
@@ -433,7 +433,7 @@ impl Surface {
                 paragraph_marks: Vec::new(),
                 quick_marks: Vec::new(),
                 field_guides: Vec::new(),
-                memos: Vec::new(),
+                memos: Default::default(),
                 form_marks: Vec::new(),
                 control_marks: Vec::new(),
                 change_marks: crate::preview::ChangeMarks::default(),
@@ -844,44 +844,8 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
-                if !self.memos.is_empty() {
-                    // Hangul's memo: a yellow box in the right margin, joined to its anchor.
-                    let right_margin = self.body_margins.map_or(85.0, |[_, _, right, _]| right);
-                    // 메모 모양: the chosen width, kept inside the margin the box sits in.
-                    let look = crate::phrases::memo_look();
-                    let [edge, fill] = [crate::phrases::MEMO_EDGES[usize::from(look.edge)].1, crate::phrases::MEMO_FILLS[usize::from(look.fill)].1];
-                    let weight = crate::phrases::MEMO_WEIGHTS[usize::from(look.weight)].1;
-                    let width = (f32::from(look.width) / 10.0 * 96.0 / 25.4).min(right_margin - 12.0).max(0.0);
-                    let box_right = paper.right - 6.0 * page.zoom;
-                    let box_left = box_right - width * page.zoom;
-                    let mut next_top = paper.top;
-                    for ([x, y, height], text) in &self.memos {
-                        let anchor_x = paper.left + x * page.zoom;
-                        let anchor_y = paper.top + (y + height) * page.zoom;
-                        let top = (paper.top + y * page.zoom).max(next_top);
-                        let bounds = D2D_RECT_F { left: box_left, top, right: box_right, bottom: top + 44.0 * page.zoom };
-                        self.paper.SetColor(&rgb(edge[0], edge[1], edge[2]));
-                        self.target.DrawLine(
-                            windows_numerics::Vector2 { X: anchor_x, Y: anchor_y },
-                            windows_numerics::Vector2 { X: box_left, Y: anchor_y },
-                            &self.paper, 1.0, None::<&ID2D1StrokeStyle>,
-                        );
-                        self.paper.SetColor(&rgb(fill[0], fill[1], fill[2]));
-                        self.target.FillRectangle(&bounds, &self.paper);
-                        if look.line == 0 {
-                            self.paper.SetColor(&rgb(edge[0], edge[1], edge[2]));
-                            self.target.DrawRectangle(&bounds, &self.paper, weight, None::<&ID2D1StrokeStyle>);
-                        }
-                        self.paper.SetColor(&rgb(60, 60, 60));
-                        let inner = D2D_RECT_F { left: bounds.left + 4.0, top: bounds.top + 2.0, right: bounds.right - 4.0, bottom: bounds.bottom - 2.0 };
-                        let wide: Vec<u16> = text.encode_utf16().collect();
-                        self.target.DrawText(&wide, status_format, &inner, &self.paper,
-                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
-                        next_top = bounds.bottom + 4.0 * page.zoom;
-                    }
-                    self.paper.SetColor(&rgb(255, 255, 255));
-                }
+                crate::memo_boxes::shade(&self.target, &self.paper, &self.memos, (paper.left, paper.top), page.zoom);
+                self.paper.SetColor(&rgb(255, 255, 255));
                 if !self.field_guides.is_empty() {
                     // An empty 누름틀 shows its prompt in red until something is typed in it.
                     self.paper.SetColor(&rgb(220, 40, 40));
@@ -914,6 +878,10 @@ impl Surface {
                         let mark = ((bounds.bottom - bounds.top) * 0.62).min(13.0 * page.zoom);
                         let mut text_left = bounds.left + 4.0;
                         let mut text_right = bounds.right - 4.0;
+                        if matches!(kind, 5 | 6) {
+                            crate::form_list_draw::draw(&self.target, &self.paper, status_format, &bounds, page.zoom, *kind, label);
+                            continue;
+                        }
                         match kind {
                             0 => {
                                 self.paper.SetColor(&rgb(240, 240, 240));
@@ -1516,6 +1484,9 @@ impl Surface {
                 object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, true);
                 object_overlay::draw(&self.target, &self.paper, &page);
                 self.target.PopAxisAlignedClip();
+                crate::memo_boxes::draw(
+                    &self.target, &self.paper, &self.memos, &paper, page.zoom, viewport.right, content_left as f32 * dip_per_pixel,
+                );
                 if clipped_viewport.is_some() {
                     self.target.PopAxisAlignedClip();
                 }

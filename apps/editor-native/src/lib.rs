@@ -2,6 +2,7 @@
 pub mod mutation_lock_store;
 pub mod mutation_policy;
 pub mod memo_editing;
+pub mod annotations;
 pub use model::{ParagraphStyleBasics, ParagraphStyleDetails, ParagraphStyleOwners, ParagraphTabStop, ParagraphTabs};
 pub use model::{BodyRuby, CellFormula, FieldInputSpec, ModifyData, ModifyKind, ModifyTarget, NoteShape, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, PageNumberLocation, PageNumberPlacement};
 pub use model::{CrossReferenceTarget, ReferencePlace};

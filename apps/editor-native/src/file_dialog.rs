@@ -146,6 +146,18 @@ pub(crate) fn save_mail_merge(owner: HWND) -> Result<Option<PathBuf>, FileDialog
     show_new_document_dialog(&dialog, owner)
 }
 
+/// 주석 저장하기: a text file or a Hangul document.
+pub(crate) fn save_notes(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [
+        COMDLG_FILTERSPEC { pszName: w!("텍스트 문서 (*.txt)"), pszSpec: w!("*.txt") },
+        COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") },
+        COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") },
+    ];
+    let dialog = configured_output_dialog(&filters, 1, w!("txt"), w!("주석 저장하기"))?;
+    show_new_document_dialog(&dialog, owner)
+}
+
 pub(crate) fn save_text_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }];

@@ -382,7 +382,6 @@ enum FileCommand {
     AddBodyBookmark,
     NavigateBookmark(crate::preview::BookmarkNavigation),
     EditBodyInputField,
-    EditBodyMemo,
     DeleteBodyMemo,
     FindBodyMemo,
     MoveBodyMemo { forward: bool },
@@ -922,8 +921,10 @@ fn section_selection_keeps_independent_menu_commands_available() {
 #[path = "window_group_highlight.rs"]
 mod window_group_highlight;
 
-#[path = "window_body_memos.rs"]
-mod window_body_memos;
+#[path = "window_annotations.rs"]
+mod window_annotations;
+#[path = "window_forms.rs"]
+mod window_forms;
 
 fn configure_dpi() -> Result<()> {
     match unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
@@ -1259,6 +1260,8 @@ unsafe extern "system" fn window_proc(
             state.cancel_text_box_draw(hwnd);
             false
         } => {}
+        // A memo box is typed in and a form object used or chosen where it is pressed.
+        WM_LBUTTONDOWN if state.annotation_click(hwnd, wparam, lparam) => {}
         // 도형 그리기, and moving, resizing and turning chosen objects.
         WM_LBUTTONDOWN if state.begin_object_mouse(hwnd, wparam, lparam) => {}
         WM_MOUSEMOVE if state.move_object_mouse(hwnd, wparam, lparam) => {}
@@ -1328,6 +1331,7 @@ unsafe extern "system" fn window_proc(
             || state.text_box_read_context_menu(hwnd, wparam, lparam)
             || state.table_cell_size_context_menu(hwnd, wparam, lparam)
             || state.quick_context_menu(hwnd, wparam, lparam) => (),
+        WM_KEYDOWN if state.annotation_key(hwnd, wparam) => (),
         WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
         WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),
         windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN if state.rectangle_caret.get().is_some() =>
@@ -1353,6 +1357,7 @@ unsafe extern "system" fn window_proc(
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
+        WM_COMMAND if state.box_editor_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.history_summary_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.workspace_pane_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.full_screen_button_command(hwnd, wparam, lparam) => (),

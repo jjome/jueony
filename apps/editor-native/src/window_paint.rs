@@ -180,10 +180,10 @@ impl WindowState {
                 } else {
                     Vec::new()
                 });
-                renderer.set_memos(if self.chrome_attached() && crate::hangul_chrome::view_flag("메모") {
-                    preview.memo_marks()
+                renderer.set_memos(if self.chrome_attached() {
+                    preview.annotation_marks(crate::hangul_chrome::view_flag("메모"), crate::hangul_chrome::view_flag("메모 안내선"))
                 } else {
-                    Vec::new()
+                    Default::default()
                 });
                 renderer.set_story_backdrop(preview.story_backdrop());
                 renderer.set_quick_marks(self.quick_bookmark_marks(&preview));
@@ -273,6 +273,8 @@ impl WindowState {
         }
         let _ = unsafe { EndPaint(hwnd, &paint) };
         self.recheck_ordered_restore_after_paint(hwnd);
+        self.place_box_editor(hwnd);
+        self.sync_memo_pane();
         self.refresh_chrome();
     }
 

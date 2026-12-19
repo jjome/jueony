@@ -1,5 +1,5 @@
 //! Hangul 2024's 메모 모양 and 스킨 설정 dialogs, laid out as Hangul measures them. Choices
-//! Jueony cannot keep (such as 메모's 선택 색) stay greyed; 사용자 정의 skins and 스킨 그림 live in [`crate::custom_skin`].
+//! Jueony cannot keep stay greyed; 사용자 정의 skins and 스킨 그림 live in [`crate::custom_skin`].
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -41,10 +41,10 @@ static MEMO_CONTROLS: [Control; 20] = [
     c(0, Kind::Section, [30, 216, 194, 16], "메모 색"),
     c(0, Kind::Label, [39, 246, 42, 20], "배경 색"),
     c(MEMO_COMBO + 3, Kind::Combo, [92, 242, 132, 23], ""),
-    off(0, Kind::Label, [39, 276, 42, 20], "선택 색"),
-    off(MEMO_COMBO + 4, Kind::Combo, [92, 272, 132, 23], ""),
-    off(0, Kind::Label, [39, 306, 52, 20], "적용 범위"),
-    off(MEMO_COMBO + 5, Kind::Combo, [92, 302, 132, 23], ""),
+    c(0, Kind::Label, [39, 276, 42, 20], "선택 색"),
+    c(MEMO_COMBO + 4, Kind::Combo, [92, 272, 132, 23], ""),
+    c(0, Kind::Label, [39, 306, 52, 20], "적용 범위"),
+    c(MEMO_COMBO + 5, Kind::Combo, [92, 302, 132, 23], ""),
 ];
 
 const SKIN_MODE: u16 = 2980;
@@ -184,11 +184,21 @@ fn show(owner: HWND, title: &str, layout: &'static Layout, which: Which) {
     };
 }
 
-/// Shows 메모 모양 with the way memos are drawn now.
-pub(crate) fn show_memo_shape(owner: HWND) {
+thread_local! {
+    /// The look 메모 모양 opens with, and what 설정 took with whether it is for 현재 구역 only.
+    static MEMO_ASKED: std::cell::Cell<Option<phrases::MemoLook>> = const { std::cell::Cell::new(None) };
+    static MEMO_ANSWER: std::cell::Cell<Option<(phrases::MemoLook, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Shows 메모 모양 with `look`, or the way memos are drawn now; gives the look 설정 took and
+/// whether it is for 현재 구역 only.
+pub(crate) fn show_memo_shape(owner: HWND, look: Option<phrases::MemoLook>) -> Option<(phrases::MemoLook, bool)> {
+    MEMO_ASKED.set(look);
+    MEMO_ANSWER.set(None);
     // 단위 표시: 메모 너비 takes the chosen unit.
     let _units = hd::LengthUnits::enter();
     show(owner, "메모 모양", &MEMO_LAYOUT, Which::Memo);
+    MEMO_ANSWER.take()
 }
 
 /// 메모 너비 (tenths of a millimetre) as the field shows it: mm to 0.1, or 단위 표시's unit.
@@ -304,7 +314,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         hd::place(window, owner, layout);
         match which {
             Which::Memo => {
-                let look = phrases::memo_look();
+                let look = MEMO_ASKED.get().unwrap_or_else(phrases::memo_look);
                 if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(MEMO_WIDTH)) } {
                     let wide: Vec<u16> = memo_width_text(look.width).encode_utf16().chain([0]).collect();
                     let _ = unsafe { SetWindowTextW(control, PCWSTR(wide.as_ptr())) };
@@ -313,8 +323,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 hd::fill_combo(window, MEMO_COMBO + 1, &phrases::MEMO_LINES, usize::from(look.line));
                 hd::fill_combo(window, MEMO_COMBO + 2, &phrases::MEMO_WEIGHTS.map(|(name, _)| name), usize::from(look.weight));
                 hd::fill_combo(window, MEMO_COMBO + 3, &phrases::MEMO_FILLS.map(|(name, _)| name), usize::from(look.fill));
-                hd::fill_combo(window, MEMO_COMBO + 4, &["노랑"], 0);
-                hd::fill_combo(window, MEMO_COMBO + 5, &["문서 전체"], 0);
+                hd::fill_combo(window, MEMO_COMBO + 4, &phrases::MEMO_ACTIVES.map(|(name, _)| name), usize::from(look.active));
+                hd::fill_combo(window, MEMO_COMBO + 5, &["문서 전체", "현재 구역"], 0);
             }
             Which::Skin => {
                 let _ = unsafe { CheckRadioButton(window, i32::from(SKIN_MODE), i32::from(SKIN_MODE + 4), i32::from(SKIN_MODE + u16::from(phrases::skin_choice()))) };
@@ -383,7 +393,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_COMMAND && matches!(word.0 as u16, SET | CANCEL) && (word.0 >> 16) as u16 == 0 {
         let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const (&'static Layout, Which)).as_ref() };
         if word.0 as u16 == SET && matches!(state, Some((_, Which::Memo))) {
-            phrases::save_memo_look(read_memo_look(window));
+            let look = read_memo_look(window);
+            phrases::save_memo_look(look);
+            MEMO_ANSWER.set(Some((look, hd::combo_selection(window, MEMO_COMBO + 5) == Some(1))));
         }
         if word.0 as u16 == SET && matches!(state, Some((_, Which::DropCap))) {
             DROP_SET.set(true);
@@ -415,13 +427,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 fn read_memo_look(window: HWND) -> phrases::MemoLook {
     let mut look = phrases::memo_look();
     let pick = |offset: u16, fallback: u8| hd::combo_selection(window, MEMO_COMBO + offset).map_or(fallback, |index| index as u8);
-    (look.edge, look.line, look.weight, look.fill) = (pick(0, look.edge), pick(1, look.line), pick(2, look.weight), pick(3, look.fill));
+    (look.edge, look.line, look.weight, look.fill, look.active) = (pick(0, look.edge), pick(1, look.line), pick(2, look.weight), pick(3, look.fill), pick(4, look.active));
     if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(MEMO_WIDTH)) } {
         let mut buffer = [0_u16; 16];
         let length = unsafe { GetWindowTextW(control, &mut buffer) }.max(0) as usize;
         if let Some(mm) = memo_width_mm(&String::from_utf16_lossy(&buffer[..length])) {
             if mm.is_finite() {
-                look.width = ((mm * 10.0).round() as i64).clamp(100, 1000) as u16;
+                look.width = ((mm * 10.0).round() as i64).clamp(100, 2100) as u16;
             }
         }
     }

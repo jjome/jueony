@@ -1,5 +1,7 @@
 mod outline_scheme;
 mod memos;
+mod annotations;
+mod annotation_edits;
 mod fields;
 mod form_objects;
 mod hyperlinks;
@@ -1188,10 +1190,15 @@ impl EngineDocument {
             .ok_or(EditDocumentError::InvalidRange)?
             .chars()
             .count();
-        self.atomic_edit(|core| {
-            core.insert_comment_at_cursor_v1(target.section, target.paragraph, start, text, author)
-                .map_err(|_| EditDocumentError::EditFailed)?;
-            Ok(())
+        let refused = |text: &str| text.is_empty() || text.chars().any(char::is_control);
+        if refused(text) || refused(author) || text.encode_utf16().count() > 4000 {
+            return Err(EditDocumentError::EditFailed);
+        }
+        let _ = start;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64 / 100);
+        self.edit_annotation(&crate::AnnotationEdit::InsertMemo {
+            paragraph: crate::CommentParagraph::Body(target), bytes: at.byte..at.byte, word: false, text: text.to_owned(), author: author.to_owned(),
+            created: now + 116_444_736_000_000_000,
         })?;
         Ok(AppliedEdit {
             changed: true,
@@ -2486,7 +2493,9 @@ fn typable_paragraph<'a>(
     };
     // Keep one character of distance from each field so the core never has to decide
     // whether new text belongs inside or outside it.
-    let clear = paragraph.field_ranges.iter().all(|field| end < field.start_char_idx || start > field.end_char_idx);
+    let clear = paragraph.field_ranges.iter().all(|field| end < field.start_char_idx || start > field.end_char_idx
+        // The text a memo is over is typed in as any other, inside it.
+        || (start > field.start_char_idx && end < field.end_char_idx && paragraph.controls.get(field.control_idx).is_some_and(memos::is_memo_control)));
     (only_fields && clear && form_objects::edit_keeps_forms(paragraph, start, end) && !has_unmapped_paragraph_metadata(paragraph)).then_some(paragraph)
         .ok_or(EditDocumentError::UnsupportedContent)
 }

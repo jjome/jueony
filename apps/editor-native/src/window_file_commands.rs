@@ -2,6 +2,8 @@ use super::*;
 
 impl WindowState {
     pub(super) fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
+        // What is being typed in a memo box or form object belongs to the document first.
+        self.finish_box_editor(hwnd);
         // A 숨은 설명 editing screen closes, as 닫기 does, before the document is saved, printed or
         // closed or another is shown.
         if super::window_hidden_comment::leaves_screen(&command) && !self.finish_hidden_comment_screen(hwnd) {
@@ -100,7 +102,6 @@ impl WindowState {
             FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
             FileCommand::AddBodyBookmark => self.add_body_bookmark(hwnd),
             FileCommand::NavigateBookmark(mode) => self.navigate_bookmark(hwnd, mode),
-            FileCommand::EditBodyMemo => self.edit_body_memo(hwnd),
             FileCommand::DeleteBodyMemo => self.delete_body_memo(hwnd),
             FileCommand::FindBodyMemo => self.find_body_memo(hwnd),
             FileCommand::MoveBodyMemo { forward } => self.navigate_body_memo(hwnd, None, forward),

@@ -51,7 +51,7 @@ pub(crate) const TAB_ROW: f32 = 29.0;
 pub(crate) const STATUS_ROW: f32 = 26.0;
 
 /// The 보기 tab's check boxes and their Hangul defaults.
-pub(crate) const VIEW_FLAGS: [(&str, bool); 14] = [
+pub(crate) const VIEW_FLAGS: [(&str, bool); 16] = [
     ("문단 부호", false), ("조판 부호", false), ("교정 부호", true),
     ("그림", true), ("투명 선", true), ("메모", true),
     ("상황 선", true), ("문서 탭", true), ("눈금자", true),
@@ -61,13 +61,15 @@ pub(crate) const VIEW_FLAGS: [(&str, bool); 14] = [
     ("쪽 윤곽", true),
     // 한자 발음 표시: the reading drawn above each Hanja.
     ("한자 발음 표시", false),
+    // The guide lines between memos and their text, and the list of memos under the document.
+    ("메모 안내선", true), ("메모 내용", false),
 ];
 
 thread_local! {
-    static VIEW_STATE: std::cell::Cell<[bool; 14]> = const {
-        let mut state = [false; 14];
+    static VIEW_STATE: std::cell::Cell<[bool; 16]> = const {
+        let mut state = [false; 16];
         let mut index = 0;
-        while index < 14 {
+        while index < 16 {
             state[index] = VIEW_FLAGS[index].1;
             index += 1;
         }

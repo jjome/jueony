@@ -10,7 +10,7 @@ use jueony_editor_native::annotations::{
     AnnotationEdit, Annotations, ControlPlace, FormData, FormFont, FormView, MemoShape, MemoView, NoteView, PageAnnotations, PageBox,
 };
 use jueony_editor_native::note_editing::BodyNoteKind;
-use jueony_editor_native::{CommentParagraph, HiddenCommentAddress, StoryParagraph};
+use jueony_editor_native::{CommentParagraph, EditedStory, HiddenCommentAddress, StoryParagraph};
 
 type Owner = (Arc<()>, DocumentVersion);
 
@@ -51,6 +51,9 @@ pub(crate) fn set_form_design(on: bool) {
 fn order(paragraph: &CommentParagraph, byte: usize) -> Vec<usize> {
     let host = |anchor: Paragraph| vec![anchor.section, anchor.index];
     match paragraph {
+        // 바탕쪽 and 머리말/꼬리말 come before the section's body.
+        CommentParagraph::Whole(EditedStory::MasterPage { section, .. }) => vec![*section, 0, 0, byte],
+        CommentParagraph::Whole(EditedStory::HeaderFooter(address)) => vec![address.anchor.section, 0, 0, byte],
         CommentParagraph::Body(anchor) => [host(*anchor), vec![0, byte]].concat(),
         CommentParagraph::Story(StoryParagraph::Cell(cell)) => [host(cell.table.anchor),
             vec![1, cell.table.control, cell.row.into(), cell.column.into(), cell.paragraph, 0, byte]].concat(),
@@ -194,7 +197,7 @@ impl Preview {
             }
             CommentParagraph::Story(StoryParagraph::TextBox { owner, .. }) => owner.anchor,
             CommentParagraph::NestedCell(address) => address.anchor,
-            CommentParagraph::Story(_) => return false,
+            CommentParagraph::Story(_) | CommentParagraph::Whole(_) => return false,
         };
         if let Ok(rect) = self.editor.caret_rect(version, TextPosition { paragraph: host, byte: 0 }) {
             if let Ok(page) = document_page(&self.editor, version, rect.page_index) {
@@ -438,7 +441,7 @@ impl Preview {
                 self.editor.cell_caret_rect(self.version, CellTextPosition { paragraph: cell, byte }).ok(),
             (CommentParagraph::NestedCell(_), _) => self.active_cell_view()?.caret,
             (CommentParagraph::Story(StoryParagraph::TextBox { owner, .. }), _) => body(owner.anchor, 0),
-            (CommentParagraph::Story(_), _) => None,
+            (CommentParagraph::Story(_) | CommentParagraph::Whole(_), _) => None,
         }
     }
 

@@ -309,7 +309,7 @@ impl Preview {
     }
 
     /// The document as a file of its own format, for 문서 비교 and 버전 비교.
-    pub(crate) fn document_bytes(&self) -> Option<Vec<u8>> {
+    pub(crate) fn own_document_bytes(&self) -> Option<Vec<u8>> {
         self.editor.encode_document(self.version, self.preferred_format()).ok()
     }
 }

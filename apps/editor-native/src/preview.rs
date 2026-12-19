@@ -6920,7 +6920,6 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok(())
     }
 
-    #[cfg(test)]
     pub fn clipboard(&mut self, command: ClipboardCommand, clipboard: &mut impl TextClipboard) {
         self.clipboard_with_tab_guard(command, clipboard, || true);
     }

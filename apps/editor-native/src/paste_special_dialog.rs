@@ -76,7 +76,7 @@ pub(crate) fn choose_form(owner: HWND, offers: Vec<Offer>) -> Option<Offer> {
 /// 셀 붙이기; None when cancelled.
 pub(crate) fn choose_cells(owner: HWND) -> Option<CellPaste> {
     CELL_CHOICE.set(None);
-    open(owner, "셀 붙이기", &CELL_CHOICES, Some(cell_procedure), LPARAM(1)).then(CELL_CHOICE.take).flatten()
+    open(owner, "셀 붙이기", &CELL_CHOICES, Some(cell_procedure), LPARAM(1)).then(|| CELL_CHOICE.take()).flatten()
 }
 
 fn selected(window: HWND, state: &Forms) -> Option<Offer> {

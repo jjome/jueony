@@ -374,7 +374,7 @@ impl WindowState {
             Some(Action::Compare(first, second)) => {
                 let (old, new) = {
                     let preview = self.preview.borrow();
-                    let new = second.map_or_else(|| preview.document_bytes(), |number| preview.kept_version_bytes(number));
+                    let new = second.map_or_else(|| preview.own_document_bytes(), |number| preview.kept_version_bytes(number));
                     (preview.kept_version_bytes(first), new)
                 };
                 let newer = second.map_or_else(|| "현재 문서".to_owned(), |number| format!("버전 {number}"));
@@ -419,7 +419,7 @@ impl WindowState {
                 // The document in the window is compared as it is now, saved or not.
                 let read = |path: &Path| {
                     let preview = self.preview.borrow();
-                    if preview.file_path() == Some(path) { preview.document_bytes() } else { std::fs::read(path).ok() }
+                    if preview.file_path() == Some(path) { preview.own_document_bytes() } else { std::fs::read(path).ok() }
                 };
                 match (read(&old), read(&new)) {
                     (Some(left), Some(right)) => crate::compare_window::compare(

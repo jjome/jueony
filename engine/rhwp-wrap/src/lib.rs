@@ -28,6 +28,7 @@ pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::DocumentSummary;
+pub use rhwp::{StoryAddress, StoryCharacterFormat, StoryControl, StoryEdit, StoryEditOutcome, StoryField, StoryFormat, StoryKind, StoryLine, StoryLineTabs, StoryParagraphFormat, StoryParagraphInfo, STORY_CONTROL_LABELS};
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.
@@ -5272,6 +5273,41 @@ impl Document {
     /// The body paragraphs carrying 제목 차례 표시 or 차례 숨기기, in document order.
     pub fn body_contents_marks(&self) -> Vec<(BodyParagraph, ContentsMarks)> {
         self.inner.body_contents_marks()
+    }
+
+    /// Every paragraph anywhere in the document with its 조판 부호, in document order.
+    pub fn story_paragraphs(&self) -> Vec<StoryParagraphInfo> {
+        self.inner.story_paragraphs()
+    }
+
+    /// Whether each range and its paragraph have `format` (찾을 글자 모양·문단 모양·스타일).
+    pub fn story_format_matches(&self, ranges: &[(StoryAddress, std::ops::Range<usize>)], format: &StoryFormat) -> Vec<bool> {
+        self.inner.story_format_matches(ranges, format)
+    }
+
+    /// The place of a body table's cell paragraph for a [`StoryEdit`].
+    pub fn cell_story_address(&self, at: CellParagraph) -> Option<StoryAddress> {
+        self.inner.cell_story_address(at)
+    }
+
+    /// Whether the paragraph at `place` can be rewritten by a [`StoryEdit`].
+    pub fn story_is_editable(&self, place: &StoryAddress) -> bool {
+        self.inner.story_is_editable(place)
+    }
+
+    /// Where each line of the body starts, in order (찾아가기's 줄).
+    pub fn body_line_starts(&self) -> Vec<(BodyParagraph, usize)> {
+        self.inner.body_line_starts()
+    }
+
+    /// The styles in number order: (number, name, whether it is a character style).
+    pub fn story_styles(&self) -> Vec<(u8, String, bool)> {
+        self.inner.story_styles()
+    }
+
+    /// Makes `edit` as one change; nothing changes when it fails.
+    pub fn apply_story_edit(&mut self, edit: &StoryEdit) -> Result<StoryEditOutcome, EditDocumentError> {
+        self.inner.apply_story_edit(edit)
     }
 
     /// 문서 끼워 넣기: another HWP or HWPX file's body, tables and pictures go in at `at`, with their

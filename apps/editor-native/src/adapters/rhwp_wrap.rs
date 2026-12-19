@@ -39,6 +39,8 @@ pub(crate) mod form_projection;
 mod recipe_engine_calls;
 #[path = "engine_queries.rs"]
 mod engine_queries;
+#[path = "story_edits.rs"]
+pub mod story_edits;
 
 pub(crate) struct RhwpWrap;
 

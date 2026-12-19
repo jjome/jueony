@@ -32,6 +32,8 @@ type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <Rhwp
 mod recipe_extension;
 #[path = "host_form_fill.rs"]
 mod form_fill;
+#[path = "host_story_edits.rs"]
+mod story_edits;
 // N012: stored character style link and definition edits.
 #[path = "host_character_style_definition.rs"]
 mod character_style_definition;

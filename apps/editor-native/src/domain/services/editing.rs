@@ -37,6 +37,8 @@ mod gallery_before_save;
 // 문단 번호, 글머리표 and 개요 over a block as one edit.
 #[path = "paragraph_list_edits.rs"]
 mod paragraph_list_edits;
+#[path = "story_edits.rs"]
+mod story_edits;
 
 const MAX_BODY_MATCHES: usize = 4096;
 

@@ -18,6 +18,8 @@ mod metafile_png;
 /// A metafile (EMF or WMF) drawn on white as a PNG; the 붙이기 of a copied OLE object as a picture uses it too.
 pub use metafile_png::metafile_png;
 pub use adapters::{PlainRectangleFragment, PlainTableFragment};
+/// Every paragraph of a document and the changes 찾아 바꾸기, 조판 부호 지우기 and 차례 make to them.
+pub use adapters::story_edits;
 pub mod bookmark_editing;
 pub mod floating_picture_editing;
 mod contracts;

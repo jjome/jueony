@@ -200,8 +200,7 @@ fn missing_chord(lead: u16, key: u16) -> Option<&'static str> {
     Some(match (lead, key) {
         // 필드 반복 생성 구간 반복(R)·삭제(D): XML 서식 문서의 부분 편집 모드에만 있다.
         (LEAD_G, key) if key == VK_R.0 || key == VK_D.0 => "필드 그룹",
-        // 화면 이동 between 편집 화면 나누기 panes: Jueony's extra panes only scroll.
-        (LEAD_W, key) if key == VK_N.0 => "나눈 화면 이동",
+
         _ => return None,
     })
 }
@@ -263,6 +262,7 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         // 편집 화면 나누기: 가로로 나누기(Ctrl+W,H)·세로로 나누기(Ctrl+W,V).
         (LEAD_W, key) if key == H.0 => ChordAction::Menu(MenuCommand::SplitHorizontal),
         (LEAD_W, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_V.0 => ChordAction::Menu(MenuCommand::SplitVertical),
+        (LEAD_W, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NextSplitPane),
         (lead, key) if missing_chord(lead, key).is_some() => ChordAction::Missing(missing_chord(lead, key).unwrap_or_default()),
         (LEAD_G, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::FitPage),
         (LEAD_G, key) if key == VK_W.0 => ChordAction::Menu(MenuCommand::FitWidth),
@@ -1110,7 +1110,7 @@ mod key_tests {
         assert_eq!(chord_action(LEAD_G, VK_Z.0), menu(MenuCommand::FullScreen));
         assert_eq!(chord_action(LEAD_K, VK_P.0), menu(MenuCommand::RunPresentation));
         assert_eq!(chord_action(LEAD_W, VK_M.0), menu(MenuCommand::MinimizeAllWindows));
-        assert_eq!(chord_action(LEAD_W, VK_N.0), Some(ChordAction::Missing("나눈 화면 이동")));
+        assert_eq!(chord_action(LEAD_W, VK_N.0), menu(MenuCommand::NextSplitPane));
         // 편집 화면 나누기: 가로로 나누기 (Ctrl+W,H) and 세로로 나누기 (Ctrl+W,V), as Hangul's help lists them.
         assert_eq!(chord_action(LEAD_W, windows::Win32::UI::Input::KeyboardAndMouse::VK_H.0), menu(MenuCommand::SplitHorizontal));
         assert_eq!(chord_action(LEAD_W, windows::Win32::UI::Input::KeyboardAndMouse::VK_V.0), menu(MenuCommand::SplitVertical));

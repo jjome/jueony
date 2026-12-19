@@ -50,7 +50,7 @@ impl WindowState {
             return true;
         }
         let Some(command) = MenuCommand::from_window_message(wparam, lparam) else { return false };
-        if self.file_prompt.get() {
+        if self.file_prompt.get() || self.view_command_first(hwnd, command) {
             return true;
         }
         let Ok((section_view, object_view)) = self.preview.try_borrow().map(|preview| {
@@ -498,7 +498,13 @@ impl WindowState {
             MenuCommand::FitPage => self.change_view(hwnd, |view, _, _, _| *view = View::fit()),
             MenuCommand::FitWidth => self.change_view(hwnd, |view, _, _, _| *view = View::from_preference(ViewPreferences::FitWidth)),
             MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
-            MenuCommand::SetZoomPercent => self.prompt_zoom_percent(hwnd),
+            MenuCommand::SetZoomPercent => self.open_zoom_dialog(hwnd),
+            MenuCommand::NextSplitPane | MenuCommand::ZoomLock | MenuCommand::PagesSingle | MenuCommand::PagesTwo | MenuCommand::PagesFacing
+            | MenuCommand::PagesGrid | MenuCommand::PagesAuto | MenuCommand::ToggleHorizontalScrollBar | MenuCommand::ToggleVerticalScrollBar
+            | MenuCommand::ToggleHorizontalRuler | MenuCommand::ToggleVerticalRuler | MenuCommand::PaneOutline | MenuCommand::PanePages
+            | MenuCommand::PaneClipboard | MenuCommand::PaneStyles | MenuCommand::PaneBookmarks | MenuCommand::PaneObjects
+            | MenuCommand::PaneQuickRun | MenuCommand::PaneDictionary | MenuCommand::PaneSide | MenuCommand::HanjaReadingSettings
+            | MenuCommand::ToggleUserToolbar | MenuCommand::ToggleAutoKeyboard | MenuCommand::OptionalModules => self.run_view_command(hwnd, command),
             MenuCommand::SaveStartupView => self.save_startup_view(hwnd, self.view.get().preference(),
                 "현재 배율을 시작 보기로 저장했습니다."),
             MenuCommand::ResetStartupView => self.save_startup_view(hwnd, ViewPreferences::FitPage,

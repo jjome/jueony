@@ -30,7 +30,7 @@ enum Part {
 }
 
 /// Hangul's 글꼴 언어 list: 대표 changes every script, the rest one language slot each.
-const FONT_LANGUAGES: [&str; 8] = ["대표", "한글", "영문", "한자", "일어", "외국어", "기호", "사용자"];
+pub(super) const FONT_LANGUAGES: [&str; 8] = ["대표", "한글", "영문", "한자", "일어", "외국어", "기호", "사용자"];
 const PARTS: [Part; 5] = [Part::Top, Part::HRuler, Part::VRuler, Part::VScroll, Part::Bottom];
 
 impl Part {
@@ -235,13 +235,29 @@ impl WindowState {
         }
     }
 
-    /// Height in pixels of the ribbon band above the ruler.
+    /// Height in pixels of the ribbon band and the bars of 사용자 설정 above the ruler.
     pub(super) fn chrome_band_px(&self, owner: HWND) -> i32 {
+        self.ribbon_band_px(owner) + self.tool_rows_px(owner)
+    }
+
+    /// Height in pixels of the title row, menu row and the two built-in tool bars.
+    fn ribbon_band_px(&self, owner: HWND) -> i32 {
         // 전체 화면 hides the title row, menu row and toolbox.
         if self.chrome.windows.get().is_none() || self.is_full_screen() {
             return 0;
         }
-        px(ribbon::band_height(self.chrome.collapsed.get(), true), dpi(owner))
+        // 서식 is the lowest row, so without it the band just ends above it.
+        let format_bar = if crate::customize::built_in_shown(crate::customize::FORMAT) { 0.0 } else { hangul_chrome::FORMAT_BAR };
+        px(ribbon::band_height(self.ribbon_collapsed(), true) - format_bar, dpi(owner))
+    }
+
+    /// Whether the icon band is away: folded, or 기본 is hidden or has buttons of its own.
+    fn ribbon_collapsed(&self) -> bool {
+        self.chrome.collapsed.get() || !crate::customize::built_in_shown(crate::customize::BASIC)
+    }
+
+    pub(super) fn chrome_font_language(&self) -> usize {
+        self.chrome.font_language.get()
     }
 
     /// Height in pixels of everything above the document: band and horizontal ruler.
@@ -269,7 +285,7 @@ impl WindowState {
         let area_left = left - ruler;
         let area_right = left + document_width + scroll;
         let places = [
-            (0, 0, width, band),
+            (0, 0, width, self.ribbon_band_px(owner)),
             (area_left, band, area_right - area_left - scroll, top - band),
             (area_left, top, ruler, (height - bottom - top).max(0)),
             (left + document_width, band, scroll, (height - bottom - band).max(0)),
@@ -279,6 +295,7 @@ impl WindowState {
             let _ = unsafe { SetWindowPos(handle, None, x, y, w.max(0), h.max(0), SWP_NOACTIVATE | SWP_NOZORDER) };
             let _ = unsafe { InvalidateRect(Some(handle), None, false) };
         }
+        self.layout_tool_rows(owner, self.ribbon_band_px(owner), width);
         self.tab_height.set(self.pane_top(owner, top));
         self.place_full_screen_button(owner, top, left + document_width);
     }
@@ -290,6 +307,7 @@ impl WindowState {
             let _ = unsafe { InvalidateRect(Some(handles[part.index()]), None, false) };
         }
         self.refresh_task_panes(HWND::default());
+        self.refresh_tool_rows();
     }
 
     /// Shows the 숨은 설명 tab first in the tab row and selects it, as Hangul 2024 does while 숨은
@@ -308,6 +326,9 @@ impl WindowState {
     }
 
     pub(super) fn chrome_available(&self, command: MenuCommand) -> bool {
+        if !crate::optional_modules::allows(command) {
+            return false;
+        }
         let Ok(preview) = self.preview.try_borrow() else { return true };
         match command {
             MenuCommand::Undo => preview.history_menu_availability().0,
@@ -525,7 +546,7 @@ impl WindowState {
                         active: unsafe { GetForegroundWindow() } == owner,
                         active_tab: self.chrome.active_tab.get(),
                         menu_open: self.chrome.menu_open.get(),
-                        collapsed: self.chrome.collapsed.get(),
+                        collapsed: self.ribbon_collapsed(),
                         hot,
                         style: &style_name,
                         language: FONT_LANGUAGES[self.chrome.font_language.get().min(7)],
@@ -637,7 +658,7 @@ impl WindowState {
                 let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
             }
             Action::TabMenu(index) => {
-                let below = POINT { x: ((hit.rect.left - 8.0) * scale) as i32, y: (self.chrome_band_px(owner) as f32 - (hangul_chrome::RIBBON + hangul_chrome::FORMAT_BAR) * scale) as i32 };
+                let below = POINT { x: ((hit.rect.left - 8.0) * scale) as i32, y: ((hangul_chrome::TITLE_ROW + hangul_chrome::MENU_ROW) * scale) as i32 };
                 self.chrome.menu_open.set(Some(index));
                 self.show_tab_menu(owner, hwnd, index, below);
             }
@@ -709,7 +730,7 @@ impl WindowState {
                 self.refresh_chrome();
             }
             Action::ZoomPrompt => {
-                self.prompt_zoom_percent(owner);
+                self.open_zoom_dialog(owner);
                 self.refresh_chrome();
             }
             Action::PageStep(step) if step.abs() >= 10 => {
@@ -816,6 +837,10 @@ impl WindowState {
     /// The 파일 menu in Hangul 2024's order. Hangul commands this editor lacks are greyed; every
     /// classic file command stays reachable under 기타 파일 명령.
     fn show_file_menu(&self, owner: HWND, source: HWND, anchor: POINT) {
+        self.show_hangul_menu(owner, source, anchor, Self::file_menu_entries(), 0);
+    }
+
+    fn file_menu_entries() -> &'static [FileEntry] {
         use FileEntry::*;
         use MenuCommand as M;
         const ENTRIES: &[FileEntry] = &[
@@ -835,7 +860,7 @@ impl WindowState {
             Separator, Recent, Separator, Classic, Separator,
             Item("문서 닫기(&C)", M::CloseTab), Item("끝(&X)", M::Close),
         ];
-        self.show_hangul_menu(owner, source, anchor, ENTRIES);
+        ENTRIES
     }
 
     /// Builds a Hangul-ordered dropdown. Borrowed classic popups (recent documents and attached
@@ -897,7 +922,26 @@ impl WindowState {
         }
     }
 
-    fn show_hangul_menu(&self, owner: HWND, source: HWND, anchor: POINT, entries: &[FileEntry]) {
+    /// The menus 사용자 설정 can change, with each one's rows.
+    pub(super) fn customizable_menus(&self) -> Vec<(String, Vec<crate::customize_dialog::MenuRow>)> {
+        use crate::customize_dialog::MenuRow;
+        let clean = |label: &str| label.split('\t').next().unwrap_or_default().split("(&").next().unwrap_or_default().to_owned();
+        let rows = |entries: &[FileEntry]| -> Vec<MenuRow> {
+            entries.iter().flat_map(|entry| match entry {
+                FileEntry::Item(label, command) => vec![MenuRow { id: *command as u16, label: clean(label) }],
+                FileEntry::List(label, id) => vec![MenuRow { id: *id as u16, label: clean(label) }],
+                FileEntry::Sub(label, commands) => commands.iter()
+                    .map(|command| MenuRow { id: *command as u16, label: format!("{} › {}", clean(label), crate::customize::item_name(*command as u16)) })
+                    .collect(),
+                _ => Vec::new(),
+            }).collect()
+        };
+        std::iter::once(("파일".to_owned(), rows(Self::file_menu_entries())))
+            .chain(ribbon::TABS.iter().enumerate().map(|(index, name)| ((*name).to_owned(), rows(Self::hangul_menu_entries(index)))))
+            .collect()
+    }
+
+    fn show_hangul_menu(&self, owner: HWND, source: HWND, anchor: POINT, entries: &[FileEntry], menu_index: usize) {
         use FileEntry::*;
         let classic = crate::document_menu::document_menu(owner);
         let recent = self.recent_menu.get();
@@ -991,6 +1035,7 @@ impl WindowState {
                 }
             }
         }
+        crate::customize::apply_menu(menu, menu_index, &borrowed);
         // The choice comes back here so that List rows can open their own lists.
         let mut point = anchor;
         let _ = unsafe { ClientToScreen(source, &mut point) };
@@ -1091,7 +1136,7 @@ impl WindowState {
                 self.set_notice(owner, "모바일용 변환은 따로 없어 다른 이름으로 저장하기를 엽니다.");
                 let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::SaveAs as usize), windows::Win32::Foundation::LPARAM(0)) };
             }
-            LIST_COM_ADDINS => self.set_notice(owner, "COM 추가 기능은 지원하지 않아 설정할 것이 없습니다."),
+
             LIST_OLE => self.update_ole_links(owner),
             LIST_DISTRIBUTED => self.set_notice(owner, "지금 문서는 배포용 문서가 아닙니다. 배포용 문서로 저장한 뒤에 쓸 수 있습니다."),
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
@@ -1118,6 +1163,10 @@ impl WindowState {
 
     /// Hangul 2024's 편집 and 보기 dropdowns; the classic menus hang below them.
     fn show_hangul_tab_menu(&self, owner: HWND, source: HWND, index: usize, anchor: POINT) {
+        self.show_hangul_menu(owner, source, anchor, Self::hangul_menu_entries(index), index + 1);
+    }
+
+    fn hangul_menu_entries(index: usize) -> &'static [FileEntry] {
         use FileEntry::*;
         use MenuCommand as M;
         const EDIT: &[FileEntry] = &[
@@ -1133,11 +1182,14 @@ impl WindowState {
         const VIEW: &[FileEntry] = &[
             Item("확대/축소(&S)...", M::SetZoomPercent), Flag("쪽 윤곽(&A)", "쪽 윤곽"), FlagSub("표시/숨기기(&H)", &[("문단 부호(&P)", "문단 부호"), ("조판 부호(&C)", "조판 부호"), ("교정 부호(&R)", "교정 부호"), ("그림(&G)", "그림"), ("투명 선(&T)", "투명 선"), ("메모(&M)", "메모")]),
             Sub("메모(&E)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo]),
-            Sub("한자 발음(&P)", &[M::ToggleHanjaReading]), List("격자(&G)", LIST_GRID), List("안내선(&D)...", LIST_GUIDES), List("문서 보기 색(&C)...", LIST_VIEW_COLOUR), Separator,
-            Sub("도구 상자(&T)", &[M::ToggleBasicToolbar, M::ToggleFormatToolbar, M::CustomizeToolbars]),
-            Sub("작업 창(&W)", &[M::WorkspaceNavigationPane, M::WorkspaceChatPane, M::DocumentFocusView]),
+            Sub("한자 발음(&P)", &[M::ToggleHanjaReading, M::HanjaReadingSettings]), List("격자(&G)", LIST_GRID), List("안내선(&D)...", LIST_GUIDES), List("문서 보기 색(&C)...", LIST_VIEW_COLOUR), Separator,
+            Sub("도구 상자(&T)", &[M::ToggleBasicToolbar, M::ToggleFormatToolbar, M::ToggleUserToolbar, M::CustomizeToolbars]),
+            Sub("작업 창(&W)", &[M::PaneOutline, M::PanePages, M::PaneClipboard, M::PaneStyles, M::PaneBookmarks, M::PaneObjects, M::PaneQuickRun, M::PaneDictionary, M::PaneSide,
+                M::WorkspaceNavigationPane, M::WorkspaceChatPane, M::DocumentFocusView]),
+            Sub("쪽 배열(&Z)", &[M::PagesAuto, M::PagesSingle, M::PagesTwo, M::PagesFacing, M::PagesGrid, M::ZoomLock]),
+            Sub("이동 막대/눈금자(&R)", &[M::ToggleHorizontalScrollBar, M::ToggleVerticalScrollBar, M::ToggleHorizontalRuler, M::ToggleVerticalRuler]),
             Sub("문서 창(&N)", &[M::NextDocumentTab, M::PreviousDocumentTab]), Separator,
-            Sub("편집 화면 나누기(&B)", &[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth]), List("창 배열(&O)...", LIST_ARRANGE), List("창 목록(&F)...", LIST_WINDOWS), Separator,
+            Sub("편집 화면 나누기(&B)", &[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth, M::NextSplitPane]), List("창 배열(&O)...", LIST_ARRANGE), List("창 목록(&F)...", LIST_WINDOWS), Separator,
             Tabs, Separator, Attach("기타 보기 명령", 2),
         ];
         const INSERT: &[FileEntry] = &[
@@ -1203,12 +1255,12 @@ impl WindowState {
             List("문서 찾기(&F)...", LIST_FIND_DOCUMENT), Sub("개인 정보 바꾸기(&E)", &[M::PrivacyReplaceNow, M::PrivacyFindReplace]), Separator,
             Sub("프레젠테이션(&P)", &[M::RunPresentation, M::PresentationSettings, M::PresentationRange]), Separator,
             Item("AI 도우미(&1)", M::ModelPrompt), Separator,
-            Sub("글자판(&K)", &[M::ChangeKeyboardLayout, M::ShowKeyboardLayout, M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
-            List("COM 추가 기능 설정(&A)...", LIST_COM_ADDINS), Item("사용자 설정(&Z)...", M::CustomizeToolbars),
+            Sub("글자판(&K)", &[M::ChangeKeyboardLayout, M::ShowKeyboardLayout, M::ToggleAutoKeyboard, M::ShowShortcutMatrix, M::ShowHangulCommandMap]), Separator,
+            Item("추가 기능 설정(&A)...", M::OptionalModules), Item("사용자 설정(&Z)...", M::CustomizeToolbars),
             List("환경 설정(&U)...", LIST_PREFERENCES), List("스킨 설정(&I)...", LIST_SKIN), Separator,
             Attach("업무", 3), Attach("AI", 4), Attach("도움말", 5),
         ];
-        let entries = match index {
+        match index {
             0 => EDIT,
             1 => VIEW,
             2 => INSERT,
@@ -1217,8 +1269,7 @@ impl WindowState {
             5 => SECURITY,
             6 => REVIEW,
             _ => TOOLS,
-        };
-        self.show_hangul_menu(owner, source, anchor, entries);
+        }
     }
 
     /// Shows a list as a popup under `anchor` and returns the chosen index.
@@ -1299,14 +1350,14 @@ impl WindowState {
         self.refresh_chrome();
     }
 
-    fn chrome_font_language_list(&self, source: HWND, anchor: POINT) {
+    pub(super) fn chrome_font_language_list(&self, source: HWND, anchor: POINT) {
         let items: Vec<String> = FONT_LANGUAGES.iter().map(|name| (*name).to_owned()).collect();
         let Some(index) = self.chrome_choice(source, anchor, &items, Some(self.chrome.font_language.get())) else { return };
         self.chrome.font_language.set(index);
         self.refresh_chrome();
     }
 
-    fn chrome_font_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+    pub(super) fn chrome_font_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         let Ok(Ok(target)) = self.preview.try_borrow().map(|preview| preview.character_shape_target()) else {
             return self.set_notice(owner, "글꼴을 바꿀 본문에 캐럿을 놓으세요.");
         };
@@ -1389,7 +1440,7 @@ impl WindowState {
         });
     }
 
-    fn chrome_size_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+    pub(super) fn chrome_size_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         const SIZES: [i32; 20] = [8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 48, 72];
         let current = self.preview.try_borrow().ok().and_then(|preview| preview.caret_format_summary()).map(|(_, size, _)| size);
         let items: Vec<String> = SIZES.iter().map(|size| size.to_string()).collect();
@@ -1399,7 +1450,7 @@ impl WindowState {
         self.chrome_change_shape(owner, |shape, _| shape.size = size);
     }
 
-    fn chrome_line_spacing_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+    pub(super) fn chrome_line_spacing_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         const SPACINGS: [i32; 9] = [100, 130, 150, 160, 180, 200, 250, 300, 400];
         let Ok(Ok(target)) = self.preview.try_borrow().map(|preview| preview.paragraph_shape_target()) else {
             return self.set_notice(owner, "줄 간격을 바꿀 본문 문단에 캐럿을 놓으세요.");
@@ -1413,7 +1464,7 @@ impl WindowState {
         self.refresh_chrome();
     }
 
-    fn chrome_color_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+    pub(super) fn chrome_color_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         // Hangul's palette of theme colours, their shades and the standard colours.
         let mut point = anchor;
         let _ = unsafe { ClientToScreen(source, &mut point) };
@@ -1592,7 +1643,7 @@ impl WindowState {
     }
 
     /// Hangul's 형광펜: the same palette; white takes the shade away.
-    fn chrome_highlight_list(&self, owner: HWND, source: HWND, anchor: POINT) {
+    pub(super) fn chrome_highlight_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         let mut point = anchor;
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
@@ -1645,7 +1696,10 @@ fn draw_window_edges(canvas: &crate::hangul_chrome::Canvas<'_>, edges: [bool; 4]
 fn append_command(menu: HMENU, command: MenuCommand, enabled: bool) {
     let Some(title) = crate::document_menu::command_title(command) else { return };
     let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
-    let flags = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
+    let mut flags = if enabled && crate::optional_modules::allows(command) { MF_STRING } else { MF_STRING | MF_GRAYED };
+    if super::window_view_commands::checked(command) {
+        flags |= windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
+    }
     let _ = unsafe { AppendMenuW(menu, flags, command as usize, PCWSTR(title.as_ptr())) };
 }
 
@@ -1691,7 +1745,7 @@ fn vruler_page(page: &crate::page::Page, setup: Option<&SectionPageSetup>) -> VR
     }
 }
 
-fn file_menu_icon(command: MenuCommand) -> Option<crate::hangul_chrome::icons::Icon> {
+pub(super) fn file_menu_icon(command: MenuCommand) -> Option<crate::hangul_chrome::icons::Icon> {
     use crate::hangul_chrome::icons::Icon;
     Some(match command {
         MenuCommand::New | MenuCommand::NewWindow => Icon::New,
@@ -1770,7 +1824,7 @@ const LIST_PASSWORD_CHANGE: usize = 0xE11A;
 const LIST_KOGL: usize = 0xE11B;
 const LIST_DROP_CAP: usize = 0xE11C;
 const LIST_MOBILE_SAVE: usize = 0xE11D;
-const LIST_COM_ADDINS: usize = 0xE11E;
+
 const LIST_OLE: usize = 0xE11F;
 const LIST_DISTRIBUTED: usize = 0xE120;
 /// 서식 › 문단 번호·글머리표 적용/해제: toggled straight away, as Hangul's Ctrl+Shift+Insert and Ctrl+Shift+Delete.
@@ -1882,7 +1936,7 @@ fn chrome_tip_text(action: Action) -> Option<String> {
 }
 
 /// Shows 도구 상자 풍선 도움말 under the button `hit` of `source`, or hides it.
-fn show_chrome_tip(owner: HWND, source: HWND, hit: Option<Hit>) {
+pub(super) fn show_chrome_tip(owner: HWND, source: HWND, hit: Option<Hit>) {
     // The tool record without `lpReserved`, which every common controls version accepts.
     const TIP_INFO_SIZE: u32 = (size_of::<windows::Win32::UI::Controls::TTTOOLINFOW>() - size_of::<*mut core::ffi::c_void>()) as u32;
     use windows::Win32::UI::Controls::{
@@ -1938,7 +1992,7 @@ fn preview_font(name: &str, height: i32) -> windows::Win32::Graphics::Gdi::HFONT
     unsafe { CreateFontIndirectW(&font) }
 }
 
-fn measure_font_item(source: HWND, lparam: LPARAM) -> bool {
+pub(super) fn measure_font_item(source: HWND, lparam: LPARAM) -> bool {
     use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetTextExtentPoint32W, HGDIOBJ, ReleaseDC, SelectObject};
     use windows::Win32::UI::Controls::{MEASUREITEMSTRUCT, ODT_MENU};
     let item = unsafe { &mut *(lparam.0 as *mut MEASUREITEMSTRUCT) };
@@ -1965,7 +2019,7 @@ fn measure_font_item(source: HWND, lparam: LPARAM) -> bool {
     true
 }
 
-fn draw_font_item(lparam: LPARAM) -> bool {
+pub(super) fn draw_font_item(lparam: LPARAM) -> bool {
     use windows::Win32::Graphics::Gdi::{
         CreateSolidBrush, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, FillRect, HGDIOBJ, SelectObject,
         SetBkMode, SetTextColor, TRANSPARENT,

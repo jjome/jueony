@@ -395,8 +395,8 @@ impl WindowState {
             MenuCommand::MultiColumnBreakDialog => self.insert_multi_column_break(hwnd),
             MenuCommand::PreviousCaretPosition => self.jump_caret_history(hwnd, true),
             MenuCommand::NextCaretPosition => self.jump_caret_history(hwnd, false),
-            MenuCommand::ToggleBasicToolbar => self.toggle_toolbar(hwnd, super::window_toolbar::Toolbar::Basic),
-            MenuCommand::ToggleFormatToolbar => self.toggle_toolbar(hwnd, super::window_toolbar::Toolbar::Format),
+            MenuCommand::ToggleBasicToolbar => self.toggle_tool_bar(hwnd, crate::customize::BASIC),
+            MenuCommand::ToggleFormatToolbar => self.toggle_tool_bar(hwnd, crate::customize::FORMAT),
             MenuCommand::CustomizeToolbars => self.customize_toolbars(hwnd),
             _ => {}
         }

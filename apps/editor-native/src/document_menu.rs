@@ -580,6 +580,38 @@ pub(crate) enum MenuCommand {
     SplitHorizontal = 2480,
     SplitVertical = 2481,
     SplitBoth = 2482,
+    /// 나눈 화면 이동 (Ctrl+W,N): the next pane of 편집 화면 나누기.
+    NextSplitPane = 11706,
+    /// 화면 잠금 and 쪽 배열 (보기 > 확대/축소).
+    ZoomLock = 11700,
+    PagesSingle = 11701,
+    PagesTwo = 11702,
+    PagesFacing = 11703,
+    PagesGrid = 11704,
+    PagesAuto = 11705,
+    /// 이동 막대 and 눈금자, each by itself.
+    ToggleHorizontalScrollBar = 11707,
+    ToggleVerticalScrollBar = 11708,
+    ToggleHorizontalRuler = 11709,
+    ToggleVerticalRuler = 11710,
+    /// 작업 창: each list docked beside the document, and the side they are on.
+    PaneOutline = 11711,
+    PanePages = 11712,
+    PaneClipboard = 11713,
+    PaneStyles = 11714,
+    PaneBookmarks = 11715,
+    PaneObjects = 11716,
+    PaneQuickRun = 11717,
+    PaneDictionary = 11718,
+    PaneSide = 11719,
+    /// 한자 발음 표시 설정.
+    HanjaReadingSettings = 11730,
+    /// The first tool bar made in 사용자 설정.
+    ToggleUserToolbar = 11731,
+    /// 글자판 자동 변경: a word typed with 한/영 the wrong way round is typed again the right way.
+    ToggleAutoKeyboard = 11740,
+    /// 추가 기능 설정.
+    OptionalModules = 11750,
     ManuscriptDocument = 2483,
     /// 쪽 탭의 세로·가로: turn the current section's paper without the dialog.
     PagePortrait = 2484,
@@ -1138,7 +1170,31 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PreviousDocumentTab, w!("이전 문서 탭\tCtrl+Shift+Tab")),
         (MenuCommand::ToggleBasicToolbar, w!("기본 도구 상자")),
         (MenuCommand::ToggleFormatToolbar, w!("서식 도구 상자")),
-        (MenuCommand::CustomizeToolbars, w!("도구 상자 사용자 설정…")),
+        (MenuCommand::ToggleUserToolbar, w!("사용자 도구 상자")),
+        (MenuCommand::CustomizeToolbars, w!("사용자 설정…")),
+        (MenuCommand::ZoomLock, w!("화면 잠금(&L)")),
+        (MenuCommand::PagesAuto, w!("쪽 배열 자동(&A)")),
+        (MenuCommand::PagesSingle, w!("한 쪽(&1)")),
+        (MenuCommand::PagesTwo, w!("두 쪽(&2)")),
+        (MenuCommand::PagesFacing, w!("맞쪽(&F)")),
+        (MenuCommand::PagesGrid, w!("여러 쪽(&M)...")),
+        (MenuCommand::NextSplitPane, w!("나눈 화면 이동(&M)\tCtrl+W,N")),
+        (MenuCommand::ToggleHorizontalScrollBar, w!("가로 이동 막대(&H)")),
+        (MenuCommand::ToggleVerticalScrollBar, w!("세로 이동 막대(&V)")),
+        (MenuCommand::ToggleHorizontalRuler, w!("가로 눈금자(&R)")),
+        (MenuCommand::ToggleVerticalRuler, w!("세로 눈금자(&L)")),
+        (MenuCommand::PaneOutline, w!("개요 보기(&O)")),
+        (MenuCommand::PanePages, w!("쪽 모양 보기(&P)")),
+        (MenuCommand::PaneClipboard, w!("클립보드(&C)")),
+        (MenuCommand::PaneStyles, w!("스타일 작업 창(&S)")),
+        (MenuCommand::PaneBookmarks, w!("책갈피 작업 창(&B)")),
+        (MenuCommand::PaneObjects, w!("개체 목록(&J)")),
+        (MenuCommand::PaneQuickRun, w!("빠른 실행(&Q)")),
+        (MenuCommand::PaneDictionary, w!("한자 사전 작업 창(&D)")),
+        (MenuCommand::PaneSide, w!("작업 창을 왼쪽에 놓기(&L)")),
+        (MenuCommand::HanjaReadingSettings, w!("한자 발음 표시 설정(&S)...")),
+        (MenuCommand::ToggleAutoKeyboard, w!("글자판 자동 변경(&A)")),
+        (MenuCommand::OptionalModules, w!("추가 기능 설정(&A)...")),
         (MenuCommand::ShowShortcutMatrix, w!("단축키 일람…")),
         (MenuCommand::ShowHangulCommandMap, w!("한글 명령 대응표…")),
         (MenuCommand::SaveStartupView, w!("현재 배율을 시작 보기로 저장")),
@@ -1356,10 +1412,12 @@ pub(crate) fn command_title(command: MenuCommand) -> Option<String> {
 
 /// The shortcut text after the tab of a classic menu title, if any.
 pub(crate) fn command_shortcut(command: MenuCommand) -> Option<String> {
-    MENUS.iter().flat_map(|(_, items)| items.iter())
+    let own = MENUS.iter().flat_map(|(_, items)| items.iter())
         .find(|(candidate, _)| *candidate == command)
         .and_then(|(_, title)| unsafe { title.to_string() }.ok())
-        .and_then(|title| title.split_once('\t').map(|(_, keys)| keys.to_owned()))
+        .and_then(|title| title.split_once('\t').map(|(_, keys)| keys.to_owned()));
+    // 사용자 설정 may have given it another key.
+    crate::customize::shortcut_text(command as u16, own)
 }
 
 /// The commands of one classic top-level menu, in menu order.

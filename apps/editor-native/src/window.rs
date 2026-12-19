@@ -125,8 +125,7 @@ mod window_view_keys;
 mod window_quick_menu;
 #[path = "window_quick_bookmarks.rs"]
 mod window_quick_bookmarks;
-#[path = "window_toolbar.rs"]
-mod window_toolbar;
+
 #[path = "window_split_view.rs"]
 mod window_split_view;
 #[path = "window_ruler.rs"]
@@ -901,6 +900,10 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | PreviousEndnote | NextEndnote | AuditCells | CompareBody
         | ZoomIn | ZoomOut | NextDocumentTab | PreviousDocumentTab | ShowShortcutMatrix | ShowHangulCommandMap
         | ToggleBasicToolbar | ToggleFormatToolbar | CustomizeToolbars
+        | NextSplitPane | ZoomLock | PagesSingle | PagesTwo | PagesFacing | PagesGrid | PagesAuto
+        | ToggleHorizontalScrollBar | ToggleVerticalScrollBar | ToggleHorizontalRuler | ToggleVerticalRuler
+        | PaneOutline | PanePages | PaneClipboard | PaneStyles | PaneBookmarks | PaneObjects | PaneQuickRun | PaneDictionary | PaneSide
+        | HanjaReadingSettings | ToggleUserToolbar | ToggleAutoKeyboard | OptionalModules
         | ShowProductLicense | ShowThirdPartyNotices | ShowEngineNotices | ShowSvg2PdfNotices
         | ShowRustCrateNotices | ShowRustLibraryNotices
         | FullScreen | MinimizeAllWindows | RunPresentation | HanjaDictionary | HancomDictionary | Thesaurus

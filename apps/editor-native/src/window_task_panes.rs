@@ -252,9 +252,11 @@ impl WindowState {
         panes.open.replace(open);
         panes.shown.set(shown);
         self.show_dock(owner);
+        self.note_open_panes();
     }
 
     fn keep_task_panes(&self) {
+        self.note_open_panes();
         let panes = &self.task_panes;
         let open: Vec<&str> = panes.open.borrow().iter().map(|pane| pane.key()).collect();
         crate::view_layout::set_value("task-panes", &open.join(","));

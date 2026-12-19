@@ -1239,7 +1239,11 @@ impl Surface {
                 if crate::hangul_chrome::view_flag("한자 발음 표시") {
                     // 한자 발음 표시: each Hanja's Korean reading in small blue type just above it.
                     let texts = document_page.into_iter().flat_map(|document| document.text.iter().filter(|run| !run.text.is_empty()));
-                    self.paper.SetColor(&rgb(40, 90, 200));
+                    // 한자 발음 표시 설정 gives the place, size and colour.
+                    let look = crate::hanja_reading::look();
+                    let [red, green, blue] = crate::hanja_reading::COLOURS[usize::from(look.colour)].1;
+                    self.paper.SetColor(&rgb(red, green, blue));
+                    let reading_size = f32::from(look.size) * 96.0 / 72.0 * page.zoom;
                     for (span, run) in spans.iter().zip(texts) {
                         let mut utf16 = 0_u32;
                         for ch in run.text.chars() {
@@ -1247,13 +1251,16 @@ impl Surface {
                                 let (mut x, mut y) = (0.0_f32, 0.0_f32);
                                 let mut hit = windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS::default();
                                 if span.layout.HitTestTextPosition(utf16, false.into(), &mut x, &mut y, &mut hit).is_ok() {
-                                    let left = span.origin.X + x;
-                                    let top = span.origin.Y + y - 13.0;
-                                    let bounds = D2D_RECT_F { left, top, right: left + hit.width.max(14.0), bottom: top + 14.0 };
+                                    // A Hangul syllable is as wide as its size: centred over the Hanja.
+                                    let left = span.origin.X + x + (hit.width - reading_size) / 2.0;
+                                    let line = reading_size * 1.35;
+                                    let top = span.origin.Y + y + if look.below { hit.height - reading_size * 0.15 } else { reading_size * 0.15 - line };
                                     let wide: Vec<u16> = reading.to_string().encode_utf16().collect();
-                                    self.target.DrawText(&wide, status_format, &bounds, &self.paper,
-                                        windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                                        windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                                    if let Ok(layout) = formats.layout(&wide, "맑은 고딕", reading_size.max(1.0),
+                                        (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL), (reading_size * 2.0, line * 2.0))
+                                    {
+                                        self.target.DrawTextLayout(Vector2::new(left, top), &layout, &self.paper, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                                    }
                                 }
                             }
                             utf16 += ch.len_utf16() as u32;

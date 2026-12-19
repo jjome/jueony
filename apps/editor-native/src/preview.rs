@@ -1,15 +1,3 @@
-current_section_line_numbers 1
-apply_section_line_numbers 1
-apply_section_columns 1
-section_column_separator 1
-section_column_direction 1
-set_section_column_separator 1
-set_section_column_direction 1
-section_column_kind 1
-set_section_column_kind 1
-section_column_widths 1
-set_section_column_widths 1
-set_captured_section_columns 1
 #[derive(Clone, Copy)]
 pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground, MasterPosition, SectionTabs, SectionLineNumbers, SectionColumns, SectionColumnsRemap, MasterLine }
 

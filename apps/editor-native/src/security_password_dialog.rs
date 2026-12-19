@@ -325,7 +325,7 @@ fn set_text(window: HWND, id: u16, value: &str) {
 }
 
 fn checked(window: HWND, id: u16) -> bool {
-    unsafe { IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0
+    (unsafe { IsDlgButtonChecked(window, i32::from(id)) }) == BST_CHECKED.0
 }
 
 fn set_checked(window: HWND, id: u16, on: bool) {

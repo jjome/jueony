@@ -45,7 +45,7 @@ const STORED_FIELDS: [(&str, &str); 3] = [("마지막 저장한 사람", "$lasts
 
 impl WindowState {
     /// Runs a dialog with the window's input held, as every dialog here does.
-    fn ask<T>(&self, hwnd: HWND, dialog: impl FnOnce() -> Option<T>) -> Option<T> {
+    fn ask_story_tool<T>(&self, hwnd: HWND, dialog: impl FnOnce() -> Option<T>) -> Option<T> {
         self.file_prompt.set(true);
         let answer = dialog();
         self.file_prompt.set(false);
@@ -70,7 +70,7 @@ impl WindowState {
             return;
         }
         let kinds = self.preview.borrow().control_kinds();
-        let Some(choice) = self.ask(hwnd, || crate::control_codes_dialog::choose_control_codes(hwnd, kinds)) else { return };
+        let Some(choice) = self.ask_story_tool(hwnd, || crate::control_codes_dialog::choose_control_codes(hwnd, kinds)) else { return };
         let marks = self.preview.borrow().marks_of(&choice.labels);
         if marks.is_empty() {
             return self.set_notice(hwnd, "지울 조판 부호가 없습니다.");
@@ -92,7 +92,7 @@ impl WindowState {
             invalidate(hwnd);
             let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(hwnd) };
             let question = format!("{}의 [{}]을(를) 지울까요? ({} / {count})", Preview::mark_place_name(&mark), mark.control.label, index + 1);
-            match self.ask(hwnd, || confirm(hwnd, &question, title)) {
+            match self.ask_story_tool(hwnd, || confirm(hwnd, &question, title)) {
                 Some(true) => chosen.push(mark),
                 Some(false) => {}
                 None => break,
@@ -126,7 +126,7 @@ impl WindowState {
             let preview = self.preview.borrow();
             (preview.field_at_caret(), preview.has_marked_area())
         };
-        let Some((scope, keep)) = self.ask(hwnd, || crate::control_codes_dialog::choose_fields(hwnd, here.is_some(), block)) else { return };
+        let Some((scope, keep)) = self.ask_story_tool(hwnd, || crate::control_codes_dialog::choose_fields(hwnd, here.is_some(), block)) else { return };
         let marks = match scope {
             FieldScope::Here => here.into_iter().collect(),
             FieldScope::Block => self.preview.borrow().fields_in_area(),
@@ -171,7 +171,7 @@ impl WindowState {
             };
             (places, lines, preview.bookmark_navigation_owner())
         };
-        let Some(chosen) = self.ask(hwnd, || crate::go_to_dialog::choose(hwnd, places)) else { return };
+        let Some(chosen) = self.ask_story_tool(hwnd, || crate::go_to_dialog::choose(hwnd, places)) else { return };
         let (by, result) = {
             let mut preview = self.preview.borrow_mut();
             match chosen {
@@ -247,7 +247,7 @@ impl WindowState {
             return self.set_notice(hwnd, "차례를 만들 본문 위치에 선택 없이 커서를 놓으세요.");
         }
         let styles = self.preview.borrow().document_styles().into_iter().filter(|(_, _, character)| !character).map(|(id, name, _)| (id, name)).collect();
-        let Some(choice) = self.ask(hwnd, || crate::contents_dialog::choose_contents(hwnd, styles)) else { return };
+        let Some(choice) = self.ask_story_tool(hwnd, || crate::contents_dialog::choose_contents(hwnd, styles)) else { return };
         if self.preview.borrow().gather_contents(&choice.contents).is_empty() {
             return self.set_notice(hwnd, "차례로 모을 제목이나 표·그림·수식이 없습니다. 제목 문단에 개요 수준이나 스타일을 정하거나 제목 차례 표시를 넣으세요.");
         }
@@ -313,7 +313,7 @@ impl WindowState {
             return;
         }
         let mut sources = crate::citations::load();
-        let Some(source) = self.ask(hwnd, || crate::citations_dialog::add_source(hwnd, sources.clone())) else { return };
+        let Some(source) = self.ask_story_tool(hwnd, || crate::citations_dialog::add_source(hwnd, sources.clone())) else { return };
         sources.push(source.clone());
         if !crate::citations::save(&sources) {
             self.set_notice(hwnd, "참고 문헌을 저장하지 못했습니다.");
@@ -329,7 +329,7 @@ impl WindowState {
         }
         let used = self.preview.borrow().cited_sources();
         let before = crate::citations::load();
-        let chosen = self.ask(hwnd, || crate::citations_dialog::manage_sources(hwnd, used));
+        let chosen = self.ask_story_tool(hwnd, || crate::citations_dialog::manage_sources(hwnd, used));
         if crate::citations::load() != before {
             self.refresh_citations_in(hwnd, self.citation_style(), false);
         }
@@ -505,7 +505,7 @@ impl WindowState {
         let rows: Vec<String> = properties.iter().map(|(name, value)| {
             if value.trim().is_empty() { format!("{name}: (비어 있음)") } else { format!("{name}: {value}") }
         }).collect();
-        let Some(row) = self.ask(hwnd, || crate::roman_dialog::choose_item(hwnd, "문서 속성 삽입", &rows)) else { return };
+        let Some(row) = self.ask_story_tool(hwnd, || crate::roman_dialog::choose_item(hwnd, "문서 속성 삽입", &rows)) else { return };
         let Some((name, value)) = properties.get(row).cloned() else { return };
         let command = STORED_FIELDS.iter().find(|(known, _)| *known == name).map(|(_, command)| *command)
             .or_else(|| summaries.get(row).copied().filter(|_| ["제목", "주제", "지은이", "키워드", "기타", "날짜"].get(row) == Some(&name.as_str())))
@@ -534,7 +534,7 @@ impl WindowState {
         let Some((range, text)) = selected else {
             return self.set_notice(hwnd, "로마자로 바꿀 한글을 먼저 선택하세요.");
         };
-        let Some(romanized) = self.ask(hwnd, || crate::roman_dialog::convert(hwnd, &text)) else { return };
+        let Some(romanized) = self.ask_story_tool(hwnd, || crate::roman_dialog::convert(hwnd, &text)) else { return };
         let result = self.preview.borrow_mut().replace_body_range(range, &romanized);
         match result {
             Ok(()) => self.story_changed(hwnd, format!("{text} → {romanized}")),
@@ -549,7 +549,7 @@ impl WindowState {
         }
         let word = self.preview.borrow().selected_body_text().unwrap_or_default().trim().to_owned();
         let word = if crate::romanize::has_hangul(&word) && !word.contains(char::is_whitespace) { word } else { String::new() };
-        self.ask(hwnd, || {
+        self.ask_story_tool(hwnd, || {
             crate::roman_dialog::register(hwnd, &word);
             Some(())
         });
@@ -567,7 +567,7 @@ impl WindowState {
         let key = text.trim().to_lowercase();
         let mut loanwords = crate::phrases::load_loanwords();
         let known = loanwords.iter().find(|entry| entry.short == key).map(|entry| entry.text.clone());
-        let Some((spelling, keep)) = self.ask(hwnd, || crate::roman_dialog::loanword(hwnd, text.trim(), known.as_deref())) else { return };
+        let Some((spelling, keep)) = self.ask_story_tool(hwnd, || crate::roman_dialog::loanword(hwnd, text.trim(), known.as_deref())) else { return };
         if keep {
             crate::phrases::upsert(&mut loanwords, &key, &spelling);
             let _ = crate::phrases::save_loanwords(&loanwords);

@@ -6,6 +6,8 @@ use windows::Win32::UI::WindowsAndMessaging::{IDNO, IDOK, IDYES, IsChild, IsWind
 use windows::core::{PCWSTR, w};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus};
 
+use jueony_editor_native::{DocumentError, FileError};
+
 use crate::auto_recovery::AutoRecovery;
 use crate::document_tabs::{DocumentTabId, DocumentTabs, DocumentTabsError};
 use crate::file_dialog;

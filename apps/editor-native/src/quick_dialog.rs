@@ -108,7 +108,7 @@ pub(crate) fn enable(window: HWND, id: u16, on: bool) {
 }
 
 pub(crate) fn checked(window: HWND, id: u16) -> bool {
-    unsafe { IsDlgButtonChecked(window, i32::from(id)) } == BST_CHECKED.0
+    (unsafe { IsDlgButtonChecked(window, i32::from(id)) }) == BST_CHECKED.0
 }
 
 pub(crate) fn set_checked(window: HWND, id: u16, on: bool) {

@@ -35,6 +35,8 @@ pub(crate) mod engine_calls;
 mod character_style_calls;
 #[path = "form_projection.rs"]
 pub(crate) mod form_projection;
+#[path = "document_reading.rs"]
+mod document_reading;
 #[path = "recipe_engine_calls.rs"]
 mod recipe_engine_calls;
 #[path = "engine_queries.rs"]
@@ -3978,6 +3980,18 @@ impl DocumentEngine for RhwpWrap {
 
     fn link_under_point(&self, document: &Document, page_index: u32, x: f64, y: f64) -> bool {
         document.link_under_point(page_index, x, y)
+    }
+
+    fn xml_form_streams(&self, document: &Document) -> Option<crate::document_reading::XmlFormStreams> { document_reading::xml_form_streams(document) }
+    fn xml_form_fields(&self, document: &Document) -> Vec<crate::document_reading::XmlFormField> { document_reading::xml_form_fields(document) }
+    fn edit_xml_form(&self, document: &mut Document, edits: &[crate::document_reading::XmlFormEdit]) -> Result<bool, DocumentError> {
+        document_reading::edit_xml_form(document, edits)
+    }
+    fn reading_content(&self, document: &Document) -> Result<crate::document_reading::ReadingContent, DocumentError> {
+        Ok(document_reading::reading_content(document))
+    }
+    fn add_reading_styles(&self, document: &mut Document, styles: &[crate::document_reading::ReadingStyle]) -> Result<usize, DocumentError> {
+        document_reading::add_reading_styles(document, styles)
     }
 
     fn linked_document(&self, document: &Document) -> Result<Option<String>, DocumentError> {

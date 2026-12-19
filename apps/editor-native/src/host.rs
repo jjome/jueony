@@ -1553,6 +1553,28 @@ impl Host {
         self.current_document(version).is_ok_and(|document| self.engine().link_under_point(document.engine_document(), page_index, x, y))
     }
 
+    pub(crate) fn xml_form_streams(&self, version: DocumentVersion) -> Result<Option<crate::document_reading::XmlFormStreams>, DocumentError> {
+        Ok(self.engine().xml_form_streams(self.current_document(version)?.engine_document()))
+    }
+
+    pub(crate) fn xml_form_fields(&self, version: DocumentVersion) -> Result<Vec<crate::document_reading::XmlFormField>, DocumentError> {
+        Ok(self.engine().xml_form_fields(self.current_document(version)?.engine_document()))
+    }
+
+    pub(crate) fn edit_xml_form(&mut self, version: DocumentVersion, edits: &[crate::document_reading::XmlFormEdit]) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_xml_form(doc, version, edits)
+    }
+
+    pub(crate) fn reading_content(&self, version: DocumentVersion) -> Result<crate::document_reading::ReadingContent, DocumentError> {
+        self.engine().reading_content(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn add_reading_styles(&mut self, version: DocumentVersion, styles: &[crate::document_reading::ReadingStyle]) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_reading_styles(doc, version, styles)
+    }
+
     pub(crate) fn linked_document(&self, version: DocumentVersion) -> Result<Option<String>, DocumentError> {
         self.engine().linked_document(self.current_document(version)?.engine_document())
     }

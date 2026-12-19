@@ -129,7 +129,7 @@ fn new_outline_ids(core: &DocumentCore) -> Vec<(BodyParagraph, u32)> {
 
 /// The body outline paragraphs as the renderer numbers them: (paragraph, level from 0, number,
 /// text). Outline paragraphs in table cells are left out.
-fn outline_entries(core: &DocumentCore) -> Vec<(BodyParagraph, u8, String, String)> {
+pub(super) fn outline_entries(core: &DocumentCore) -> Vec<(BodyParagraph, u8, String, String)> {
     let Ok(json) = core.get_outline_navigation_native() else { return Vec::new() };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) else { return Vec::new() };
     let Some(items) = value.get("outline").and_then(|outline| outline.as_array()) else { return Vec::new() };

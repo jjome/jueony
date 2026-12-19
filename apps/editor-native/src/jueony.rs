@@ -1721,6 +1721,31 @@ impl Jueony {
         self.host.link_under_point(version, page_index, x, y)
     }
 
+    /// XML 문서: the schema streams the document carries, if it is an XML form.
+    pub fn xml_form_streams(&self, version: DocumentVersion) -> Result<Option<crate::document_reading::XmlFormStreams>, DocumentError> {
+        self.host.xml_form_streams(version)
+    }
+
+    /// XML 문서: every 누름틀 in document order.
+    pub fn xml_form_fields(&self, version: DocumentVersion) -> Result<Vec<crate::document_reading::XmlFormField>, DocumentError> {
+        self.host.xml_form_fields(version)
+    }
+
+    /// XML 문서: applies `edits` as one undo step; the version stays when nothing changed.
+    pub fn edit_xml_form(&mut self, version: DocumentVersion, edits: &[crate::document_reading::XmlFormEdit]) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_xml_form(version, edits)
+    }
+
+    /// The body in reading order, for 점자로 바꾸기 and DAISY로 저장하기.
+    pub fn reading_content(&self, version: DocumentVersion) -> Result<crate::document_reading::ReadingContent, DocumentError> {
+        self.host.reading_content(version)
+    }
+
+    /// DAISY 스타일 가져오기: adds the styles the document lacks as one undo step.
+    pub fn add_reading_styles(&mut self, version: DocumentVersion, styles: &[crate::document_reading::ReadingStyle]) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.add_reading_styles(version, styles)
+    }
+
     /// The web addresses linked in a body paragraph, with their byte ranges.
     /// 문서 연결: the next document's path, as the file names it; `None` without a link.
     pub fn linked_document(&self, version: DocumentVersion) -> Result<Option<String>, DocumentError> {

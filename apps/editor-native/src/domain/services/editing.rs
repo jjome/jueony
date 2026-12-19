@@ -1966,6 +1966,29 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    /// XML 문서: a list of form edits as one history entry.
+    pub(crate) fn edit_xml_form(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edits: &[crate::document_reading::XmlFormEdit],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| Ok(((), engine.edit_xml_form(document, edits)?))).map(|(version, ())| version)
+    }
+
+    /// DAISY 스타일 가져오기 as one history entry; returns how many styles were added.
+    pub(crate) fn add_reading_styles(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, styles: &[crate::document_reading::ReadingStyle],
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let added = engine.add_reading_styles(document, styles)?;
+            Ok((added, added > 0))
+        })
+    }
+
     /// 문서 연결 as one history entry; the version stays when the link is already `path`.
     pub(crate) fn set_linked_document(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, path: Option<&str>,

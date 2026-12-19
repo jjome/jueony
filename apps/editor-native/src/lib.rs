@@ -40,6 +40,7 @@ pub mod agent_scope;
 pub mod agent_story;
 #[cfg(windows)]
 pub mod document_read_seed;
+pub mod document_reading;
 pub mod selection_read;
 #[path = "domain/services/editing.rs"]
 mod editing;

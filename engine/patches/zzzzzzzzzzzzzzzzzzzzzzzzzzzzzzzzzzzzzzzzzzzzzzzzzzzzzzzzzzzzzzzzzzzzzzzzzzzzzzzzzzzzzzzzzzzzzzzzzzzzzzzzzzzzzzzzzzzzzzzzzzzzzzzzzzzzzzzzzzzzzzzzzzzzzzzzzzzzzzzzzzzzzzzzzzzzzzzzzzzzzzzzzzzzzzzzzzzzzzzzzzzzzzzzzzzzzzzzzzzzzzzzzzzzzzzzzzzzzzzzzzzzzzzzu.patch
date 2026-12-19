@@ -1,0 +1,114 @@
+diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
+index dd8a381..05db99c 100644
+--- a/src/document_core/converters/hwpx_to_hwp.rs
++++ b/src/document_core/converters/hwpx_to_hwp.rs
+@@ -2572,9 +2572,9 @@ pub fn convert_if_hwpx_source(doc: &mut Document, source_format: FileFormat) ->
+         doc.provenance.format == crate::model::provenance::SourceFormat::Hwpx
+             && !doc.provenance.hwp3_lineage
+             && !doc.provenance.hwpx_lineage
+-            && doc.extra_streams.len() == 6
++            && doc.extra_streams.iter().filter(|(path, _)| !crate::model::xml_template::owns(path)).count() == 6
+             && doc.extra_streams.iter().all(|(path, _)| {
+-                matches!(
++                crate::model::xml_template::owns(path) || matches!(
+                     path.as_str(),
+                     "/PrvText"
+                         | "/PrvImage"
+diff --git a/src/model/mod.rs b/src/model/mod.rs
+index 4ad6e92..a799d38 100644
+--- a/src/model/mod.rs
++++ b/src/model/mod.rs
+@@ -13,6 +13,7 @@ pub mod footnote;
+ pub mod header_footer;
+ pub mod hyperlink;
+ pub mod hyperlink_format;
++pub mod xml_template;
+ pub(crate) mod identity;
+ pub mod image;
+ pub mod page;
+diff --git a/src/model/xml_template.rs b/src/model/xml_template.rs
+new file mode 100644
+index 0000000..9c6fd61
+--- /dev/null
++++ b/src/model/xml_template.rs
+@@ -0,0 +1,50 @@
++//! [Jueony] XML 문서 서식의 세 흐름(`/XMLTemplate/Schema`·`Instance`·`_SchemaName`)을 HWPX 에
++//! 싣는 봉투. HWP 는 한글이 쓰는 세 흐름을 그대로 두고(모델의 유일한 소유자는
++//! `Document::extra_streams`), HWPX 에는 대응 자리가 없어 전용 보조 엔트리 하나에 담는다.
++//! 흐름의 바이트는 해석하지 않는다.
++use super::document::Document;
++
++pub const HWPX_ENTRY: &str = "META-INF/jueony-xml-template.bin";
++pub const STREAMS: [&str; 3] = ["/XMLTemplate/Schema", "/XMLTemplate/Instance", "/XMLTemplate/_SchemaName"];
++pub const LIMIT: usize = 8 * 1024 * 1024;
++const MAGIC: &[u8; 8] = b"JXMLT\x01\0\0";
++
++/// 문서가 XML 서식 흐름을 가지면 그 봉투.
++pub(crate) fn encode(doc: &Document) -> Option<Vec<u8>> {
++    let find = |path: &str| doc.extra_streams.iter().find(|(name, _)| name == path).map(|(_, data)| data.as_slice());
++    if STREAMS.iter().all(|path| find(path).is_none()) {
++        return None;
++    }
++    let mut out = MAGIC.to_vec();
++    for path in STREAMS {
++        let data = find(path);
++        out.extend(data.map_or(u32::MAX, |data| data.len() as u32).to_le_bytes());
++        out.extend(data.unwrap_or_default());
++    }
++    (out.len() <= LIMIT).then_some(out)
++}
++
++/// 봉투를 세 흐름으로 되돌린다. 모양이 다르면 아무것도 넣지 않는다.
++pub(crate) fn decode(doc: &mut Document, bytes: &[u8]) {
++    let Some(mut rest) = bytes.strip_prefix(MAGIC.as_slice()) else { return };
++    let mut streams = Vec::new();
++    for path in STREAMS {
++        let Some((head, tail)) = rest.split_first_chunk::<4>() else { return };
++        let length = u32::from_le_bytes(*head);
++        rest = tail;
++        if length == u32::MAX {
++            continue;
++        }
++        let Some((data, tail)) = usize::try_from(length).ok().and_then(|length| rest.split_at_checked(length)) else { return };
++        streams.push((path.to_string(), data.to_vec()));
++        rest = tail;
++    }
++    if rest.is_empty() && !doc.extra_streams.iter().any(|(path, _)| STREAMS.contains(&path.as_str())) {
++        doc.extra_streams.extend(streams);
++    }
++}
++
++/// 문서의 조판 출처를 바꾸지 않는 흐름인지.
++pub(crate) fn owns(path: &str) -> bool {
++    STREAMS.contains(&path)
++}
+diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
+index 0ff0412..e9bfca7 100644
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -750,6 +750,11 @@ pub fn parse_hwpx(data: &[u8]) -> Result<Document, HwpxError> {
+     {
+         crate::model::hyperlink_format::decode(&mut doc, &bytes);
+     }
++    if let Ok(bytes) =
++        reader.read_file_bytes_limited(crate::model::xml_template::HWPX_ENTRY, crate::model::xml_template::LIMIT)
++    {
++        crate::model::xml_template::decode(&mut doc, &bytes);
++    }
+     if paragraph_axis && computed_entries_exact_utf8
+         && raw_zip_authority::unique_private_entry(data,crate::model::native_computed_rows::PATH)
+         && reader.has_unique_exact_entry(crate::model::native_computed_rows::PATH)
+diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
+index ad7c376..5e102b7 100644
+--- a/src/serializer/hwpx/mod.rs
++++ b/src/serializer/hwpx/mod.rs
+@@ -371,6 +371,9 @@ fn serialize_hwpx_with_checked_body_ids(
+     if let Some(bytes) = crate::model::hyperlink_format::encode(doc) {
+         z.write_deflated(crate::model::hyperlink_format::HWPX_ENTRY, &bytes)?;
+     }
++    if let Some(bytes) = crate::model::xml_template::encode(doc) {
++        z.write_deflated(crate::model::xml_template::HWPX_ENTRY, &bytes)?;
++    }
+ 
+     // 7. META-INF/container.rdf — header + every section part.
+     // Hancom uses this RDF graph alongside content.hpf; a stale one-section

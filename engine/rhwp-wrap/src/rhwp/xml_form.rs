@@ -609,7 +609,14 @@ impl EngineDocument {
             field.root.section == first.root.section && (depth == 0 || field.root == first.root) && boxes(field) == boxes(first)
         });
         if !same {
-            return Err(EditDocumentError::UnsupportedContent);
+            // Lines and tables together: the body paragraphs that hold them all.
+            if found.iter().any(|field| field.root.section != first.root.section) {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let roots = || found.iter().map(|field| field.root.paragraph);
+            return Ok(Unit::Paragraphs {
+                root: first.root, prefix: Vec::new(), first: roots().min().unwrap_or(0), last: roots().max().unwrap_or(0),
+            });
         }
         let places = || found.iter().map(|field| field.steps.last().map_or(field.root.paragraph, |step| step.paragraph()));
         Ok(Unit::Paragraphs {
@@ -652,6 +659,8 @@ impl EngineDocument {
                         }
                         table.cells.push(cell);
                     }
+                    table.cells.sort_by_key(|cell| (cell.row, cell.col));
+                    table.rebuild_grid();
                 }
                 table.cells.sort_by_key(|cell| (cell.row, cell.col));
                 let mut sizes = vec![0; usize::from(table.row_count)];

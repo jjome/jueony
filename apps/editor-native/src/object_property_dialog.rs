@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field, off};
+use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field};
 use crate::ole_property_dialog::{kept_or_read, mm_text};
 use jueony_editor_native::{
     ObjectFill, ObjectGradient, ObjectKind, ObjectLook, ObjectPicture, PictureGlowLook, PictureReflectionLook, PictureShadowLook,
@@ -220,7 +220,7 @@ fn pages(look: &ObjectLook) -> (&'static Layout, &'static [Page]) {
     }
 }
 
-static CONTROLS: [Control; 255] = [
+static CONTROLS: [Control; 254] = [
     c(OK, Kind::DefaultButton, [576, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [576, 45, 80, 28], "취소"),
     c(0x7001, Kind::Status, [16, 606, 640, 20], ""),
@@ -486,7 +486,6 @@ static CONTROLS: [Control; 255] = [
     c(E + 45, Kind::Label, [44, 165, 60, 24], "기준선"),
     field(EQ_BASELINE, [106, 168, 80, 18], "%"),
     c(EQ_LINE_MODE, Kind::Check, [44, 199, 200, 18], "줄 단위로 놓기(&L)"),
-    off(E + 46, Kind::Label, [44, 227, 460, 24], ""),
 ];
 
 /// What the dialog was closed with.
@@ -503,7 +502,6 @@ struct State {
     colours: RefCell<Vec<(u16, [u8; 3])>>,
     description: RefCell<String>,
     picture: RefCell<Option<Vec<u8>>>,
-    /// The three or more colours and places of the shown gradation while its ends are unchanged.
     tab: Cell<usize>,
     first: usize,
     chosen: RefCell<Option<Edited>>,

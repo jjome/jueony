@@ -3535,7 +3535,8 @@ impl DocumentEngine for RhwpWrap {
             if let Some(object) = document.front_object(at.paragraph.section) {
                 if let Some(mut look) = document.object_look(object) {
                     crate::apply_new_object_look(&mut look);
-                    document.set_object_looks(&[(object, look)]).map_err(edit_error)?;
+                    // A shape that cannot take it keeps the look it was drawn with.
+                    let _ = document.set_object_looks(&[(object, look)]);
                 }
             }
         }

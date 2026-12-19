@@ -172,6 +172,7 @@ impl WindowState {
         }
         if published {
             self.ask_linked_pictures(hwnd);
+            self.update_automatic_ole_links(hwnd);
         }
         published
     }

@@ -195,6 +195,20 @@ impl WindowState {
             Ok(bytes) => bytes,
             Err(error) => return show_file_error(hwnd, &format!("인쇄할 쪽을 만들 수 없습니다. {error:?}")),
         };
+        // As 인쇄 does: the watermark goes into the pages, on 종이 or 쪽 기준 of the merged document.
+        let pdf = match crate::print_watermark::setting(&extras) {
+            Some(mark) => {
+                let areas = preview.page_body_areas();
+                let span = settings.pages();
+                let body = areas.get(span.start as usize..span.end as usize).unwrap_or(&[]);
+                match crate::print_watermark::bake(pdf, &mark, body) {
+                    Ok(pdf) => pdf,
+                    Err(error) => return show_file_error(hwnd, &error),
+                }
+            }
+            None => pdf,
+        };
+        extras.watermark = None;
         extras.page_total = pages;
         extras.document_name = "메일 머지".to_owned();
         extras.date = super::window_calendar_stamp::today_iso();

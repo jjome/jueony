@@ -15,6 +15,8 @@ pub(crate) enum OleLinkAction {
     Open(usize),
     Change(usize),
     Break(usize),
+    /// 자동 or 수동 업데이트 of one link.
+    Mode(usize, bool),
 }
 
 const LIST: u16 = 11440;
@@ -24,9 +26,11 @@ const UPDATE_ALL: u16 = 11443;
 const OPEN: u16 = 11444;
 const CHANGE: u16 = 11445;
 const BREAK: u16 = 11446;
+const AUTOMATIC: u16 = 11447;
 
 static LAYOUT: Layout = Layout { width: 520, height: 260, controls: &CONTROLS, decor: &[] };
-static CONTROLS: [Control; 9] = [
+static CONTROLS: [Control; 10] = [
+    c(AUTOMATIC, Kind::Check, [396, 218, 116, 22], "자동 업데이트(&M)"),
     c(2, Kind::DefaultButton, [396, 11, 112, 28], "닫기"),
     c(UPDATE, Kind::Button, [396, 45, 112, 28], "지금 업데이트(&U)"),
     c(UPDATE_ALL, Kind::Button, [396, 79, 112, 28], "모두 업데이트(&A)"),
@@ -38,21 +42,23 @@ static CONTROLS: [Control; 9] = [
     c(SOURCE, Kind::Status, [16, 206, 364, 44], ""),
 ];
 
-/// Shows the links; each is its source path. `chosen` starts on that row.
-pub(crate) fn show(owner: HWND, sources: &[String], chosen: usize) -> Option<OleLinkAction> {
+/// Shows the links; each is its source path and whether it updates by itself when the document
+/// opens. `chosen` starts on that row.
+pub(crate) fn show(owner: HWND, sources: &[(String, bool)], chosen: usize) -> Option<OleLinkAction> {
     let action: RefCell<Option<OleLinkAction>> = RefCell::new(None);
     let refresh = |window: HWND| {
         let row = form::list_row(window, LIST).and_then(|row| sources.get(row));
-        form::set_text(window, SOURCE, &row.map(|source| format!("원본: {source}")).unwrap_or_default());
-        for id in [UPDATE, OPEN, CHANGE, BREAK] {
+        form::set_text(window, SOURCE, &row.map(|(source, _)| format!("원본: {source}")).unwrap_or_default());
+        form::set_checked(window, AUTOMATIC, row.is_some_and(|(_, automatic)| *automatic));
+        for id in [UPDATE, OPEN, CHANGE, BREAK, AUTOMATIC] {
             form::enable(window, id, row.is_some());
         }
     };
     let open = |window: HWND| {
-        let rows: Vec<String> = sources.iter().map(|source| {
+        let rows: Vec<String> = sources.iter().map(|(source, automatic)| {
             let name = source.rsplit(['\\', '/']).next().unwrap_or(source);
             let kind = name.rsplit_once('.').map_or("파일", |(_, extension)| extension).to_uppercase();
-            format!("{name} · {kind} · 수동")
+            format!("{name} · {kind} · {}", if *automatic { "자동" } else { "수동" })
         }).collect();
         form::fill_list(window, LIST, &rows, Some(chosen.min(rows.len().saturating_sub(1))));
         refresh(window);
@@ -69,6 +75,7 @@ pub(crate) fn show(owner: HWND, sources: &[String], chosen: usize) -> Option<Ole
             (OPEN, 0, Some(row)) | (LIST, 2, Some(row)) => OleLinkAction::Open(row),
             (CHANGE, 0, Some(row)) => OleLinkAction::Change(row),
             (BREAK, 0, Some(row)) => OleLinkAction::Break(row),
+            (AUTOMATIC, 0, Some(row)) => OleLinkAction::Mode(row, form::checked(window, AUTOMATIC)),
             _ => return false,
         };
         *action.borrow_mut() = Some(asked);

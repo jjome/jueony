@@ -1260,6 +1260,18 @@ pub(crate) trait DocumentEngine {
         None
     }
 
+    /// The link command on a body picture or drawing object, or with `child` on that direct
+    /// child of a body group; a group's own is the one all its objects share.
+    fn body_object_link_command(&self, _document: &Self::Document, _object: crate::BodyObjectAddress, _child: Option<usize>) -> Option<String> {
+        None
+    }
+
+    /// 하이퍼링크 on a chosen picture or drawing object (on a group, every object in it):
+    /// `command` as Hangul's dialog stores it, `None` takes the link away. Whether it changed.
+    fn set_object_link(&self, _document: &mut Self::Document, _object: crate::BodyObjectAddress, _command: Option<&str>) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Whether page point (`x`, `y`) holds a 하이퍼링크's text or a 하이퍼링크로 연결 상호 참조.
     fn link_under_point(&self, _document: &Self::Document, _page_index: u32, _x: f64, _y: f64) -> bool {
         false

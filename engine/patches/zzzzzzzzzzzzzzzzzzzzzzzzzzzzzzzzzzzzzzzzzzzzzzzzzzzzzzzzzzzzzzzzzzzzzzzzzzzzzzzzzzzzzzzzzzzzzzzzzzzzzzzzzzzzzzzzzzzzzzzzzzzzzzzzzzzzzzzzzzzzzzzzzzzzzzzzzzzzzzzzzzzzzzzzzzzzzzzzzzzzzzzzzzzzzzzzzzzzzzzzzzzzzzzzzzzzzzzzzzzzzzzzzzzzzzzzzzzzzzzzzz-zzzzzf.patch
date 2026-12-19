@@ -608,7 +608,7 @@ diff --git a/src/renderer/composer/square_wrap.rs b/src/renderer/composer/square
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -5445,10 +5445,8 @@ impl LayoutEngine {
+@@ -5472,10 +5472,8 @@ impl LayoutEngine {
          // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
          *self.body_float_carve_evidence.borrow_mut() =
              super::float_placement::paper_or_page_float_carve_evidence(paragraphs);
@@ -621,7 +621,7 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
          let mut tree = PageRenderTree::new(
              page_content.page_index,
              layout.page_width,
-@@ -17594,16 +17592,23 @@ impl LayoutEngine {
+@@ -17635,16 +17633,23 @@ impl LayoutEngine {
              let Some(para) = paragraphs.get(wp.para_index) else {
                  continue;
              };

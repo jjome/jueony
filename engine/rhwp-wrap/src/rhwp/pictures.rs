@@ -454,10 +454,8 @@ impl EngineDocument {
     }
 
     pub(crate) fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
+        // A linked picture is read from the bytes held to draw it; without its file there are none.
         let picture = body_picture(&self.core, address)?;
-        if picture.image_attr.external_path.is_some() {
-            return Err(PictureError::UnsupportedContent);
-        }
         let asset = picture_asset(&self.core, picture.image_attr.bin_data_id).ok_or(PictureError::ImageLoadFailed)?;
         let png = asset.data.load_limited(MAX_PNG_BYTES).ok_or(PictureError::ImageLoadFailed)?;
         let (natural_width_px, natural_height_px) = validate_static_png(&png)?;

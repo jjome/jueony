@@ -7,8 +7,8 @@ use std::rc::Rc;
 use jueony_editor_native::tracked_changes::{TrackChoice, TrackStatus, TrackedChange, TrackedKind};
 
 /// A stretch of text on the shown page: left, top, right, height in page DIPs, and whose it is
-/// (the author's place among the document's).
-pub(crate) type ChangeLine = ([f32; 4], usize);
+/// (the author's place among the document's). With true its text runs down the page.
+pub(crate) type ChangeLine = ([f32; 4], usize, bool);
 
 /// One 변경 안내문 beside the page.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -29,6 +29,8 @@ pub(crate) struct ChangeMarks {
     pub(crate) formats: Vec<ChangeLine>,
     /// Changed lines, top and bottom in page DIPs, for the bar beside them.
     pub(crate) bars: Vec<[f32; 2]>,
+    /// Changed lines of vertical text, left and right in page DIPs, for the bar over them.
+    pub(crate) level_bars: Vec<[f32; 2]>,
     pub(crate) notes: Vec<ChangeNote>,
 }
 
@@ -113,10 +115,10 @@ impl Preview {
                 continue;
             }
             let lines: Vec<[f32; 4]> = change.boxes.iter().filter(|(at, _)| *at == page).map(|(_, line)| *line).collect();
-            for &[_, top, _, height] in &lines {
-                let bar = [top, top + height];
-                if marks.bars.last() != Some(&bar) {
-                    marks.bars.push(bar);
+            for &[left, top, right, height] in &lines {
+                let (bars, bar) = if change.turned { (&mut marks.level_bars, [left, right]) } else { (&mut marks.bars, [top, top + height]) };
+                if bars.last() != Some(&bar) {
+                    bars.push(bar);
                 }
             }
             if !change.hidden {
@@ -127,7 +129,7 @@ impl Preview {
                 };
                 // A paragraph's own change has no text to mark; its bar and 안내문 show it.
                 if change.kind != TrackedKind::ParagraphShape {
-                    target.extend(lines.iter().map(|line| (*line, author)));
+                    target.extend(lines.iter().map(|line| (*line, author, change.turned)));
                 }
             }
             let first = change.boxes.first().filter(|(at, _)| *at == page);
@@ -196,7 +198,10 @@ impl Preview {
         }
         let (page, x, y, height) = self.caret_line()?;
         let changes = self.tracked_changes();
-        changes.iter().find(|change| change.boxes.iter().any(|(at, [left, top, right, _])| {
+        changes.iter().find(|change| change.boxes.iter().any(|(at, [left, top, right, length])| {
+            if change.turned {
+                return *at == page && (*left - x).abs() < height / 2.0 && *top - 1.5 <= y && y <= *top + *length + 1.5;
+            }
             *at == page && (*top - y).abs() < height / 2.0 && *left - 1.5 <= x && x <= *right + 1.5
         })).map(|change| change.id)
     }

@@ -25,6 +25,8 @@ pub enum CopyPart {
     Cells { table: TableAddress, rows: (u16, u16), columns: (u16, u16) },
     /// One table, picture or drawing object.
     Object(BodyObjectAddress),
+    /// A clipboard piece without its first paragraph, which only holds the section's settings.
+    Piece,
     /// The whole document on paper of this width and height with this margin, in HWPUNIT, in one
     /// column, wide tables and pictures drawn in to fit.
     Phone { width: u32, height: u32, margin: u32 },
@@ -66,6 +68,17 @@ pub fn document_copy(bytes: &[u8], part: &CopyPart, format: DocumentFormat) -> O
 fn apply(model: &mut EngineModel, part: &CopyPart) -> Option<()> {
     match part {
         CopyPart::Whole => {}
+        CopyPart::Piece => {
+            let section = model.sections.first_mut()?;
+            if section.paragraphs.len() < 2 {
+                return None;
+            }
+            let lead = section_lead(section.paragraphs.first()?);
+            section.paragraphs.remove(0);
+            let start = section.paragraphs.first_mut()?;
+            lead_with(start, lead);
+            (start.column_type, start.raw_break_type) = (ColumnBreakType::None, 0);
+        }
         CopyPart::Text { from, to } => keep_text(model, *from, *to)?,
         CopyPart::CellText { paragraph, bytes } => {
             let table = table_at(model, paragraph.table)?;

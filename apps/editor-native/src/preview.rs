@@ -386,6 +386,8 @@ pub struct Preview {
     saved_version: Option<DocumentVersion>,
     /// Typed for the encrypted draft about to be restored; taken by the restore.
     draft_password: Option<zeroize::Zeroizing<Vec<u8>>>,
+    /// 백그라운드 저장 at work, and the version it writes.
+    background_save: Option<(std::thread::JoinHandle<Result<Vec<u8>, DocumentError>>, DocumentVersion)>,
     bookmark_history: bookmark_navigation::BookmarkHistory,
     caret: TextPosition,
     selection: BodySelection,
@@ -448,6 +450,8 @@ pub struct Preview {
     /// On a 바탕쪽 or 머리말/꼬리말 editing screen: the page behind it.
     #[cfg(windows)]
     story_backdrop: Option<Arc<StoryBackdrop>>,
+    /// On an editing screen, the step its history stood at when it opened.
+    story_opened: Option<u64>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -690,6 +694,7 @@ impl Preview {
             version,
             saved_version: Some(version),
             draft_password: None,
+            background_save: None,
             bookmark_history: bookmark_navigation::BookmarkHistory::default(),
             caret: START,
             selection: BodySelection::default(),
@@ -728,6 +733,7 @@ impl Preview {
             story_block: None,
             #[cfg(windows)]
             story_backdrop: None,
+            story_opened: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,
@@ -8142,6 +8148,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub(crate) fn prepare_file_open(&self, path: PathBuf) -> Result<jueony_editor_native::PreparedFileOpen, FileError> {
+        crate::security_level::follow_for_linked_pictures();
         self.editor.prepare_file_open(path)
     }
 
@@ -8245,6 +8252,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), FileError> {
+        crate::security_level::follow_for_linked_pictures();
         let version = self.editor.open_file(path.clone())?;
         self.activate_open_file(version, path)
     }
@@ -8370,6 +8378,43 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let receipt = self.editor.save_document(self.version)?;
         self.mark_saved(receipt);
         Ok(())
+    }
+
+    /// 한글 표준 문서(*.hwpx) 백그라운드 저장: the changed document is written on another thread while
+    /// editing goes on; `finish_background_save` puts it into the file.
+    pub(crate) fn start_background_save(&mut self) -> Result<(), FileError> {
+        self.refresh_cross_references();
+        self.stamp_summary_for_save();
+        let version = self.version;
+        let job = self.editor.bound_encode_job(version).ok_or(FileError::NoFileBinding)?;
+        let worker = std::thread::Builder::new().name("background-save".to_owned()).spawn(job).map_err(|_| FileError::WriteFailed)?;
+        self.background_save = Some((worker, version));
+        Ok(())
+    }
+
+    /// Ends a 백그라운드 저장 whose bytes are ready, or with `wait` any; None while there is nothing
+    /// to end. Changes made since it began stay unsaved.
+    pub(crate) fn finish_background_save(&mut self, wait: bool) -> Option<Result<(), FileError>> {
+        if !wait && self.background_save.as_ref().is_some_and(|(worker, _)| !worker.is_finished()) {
+            return None;
+        }
+        let (worker, version) = self.background_save.take()?;
+        let encoded = worker.join().unwrap_or(Err(DocumentError::EngineFailure)).map_err(FileError::Document);
+        let saved = encoded.and_then(|bytes| self.editor.save_encoded(version, bytes));
+        Some(match saved {
+            Ok(receipt) => {
+                self.mark_saved(receipt);
+                Ok(())
+            }
+            Err(error) => {
+                self.show_notice("백그라운드 저장을 끝내지 못했습니다. 문서를 다시 저장하세요.");
+                Err(error)
+            }
+        })
+    }
+
+    pub(crate) fn background_saving(&self) -> bool {
+        self.background_save.is_some()
     }
 
     pub const HISTORY_SAVE_WARNING: &str = "문서를 저장했지만 업무 문서 이력을 기록하지 못했습니다.";
@@ -8504,7 +8549,22 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     /// 인터넷 문서로 저장: writes the document as HTML at `path`; the document stays bound to its
     /// own file.
+    /// 금칙 문자's lists on the stored lines of the file at `path` (the 바탕 문서); true when it changed.
+    pub(crate) fn apply_line_rules_to_file(path: &Path) -> Result<bool, FileError> {
+        let mut editor = jueony_editor_native::open();
+        let version = editor.open_file(path.to_path_buf())?;
+        match editor.apply_line_break_rule(version).map_err(FileError::Document)? {
+            Some(version) => editor.save_document(version).map(|_| true),
+            None => Ok(false),
+        }
+    }
+
     pub(crate) fn save_html_copy(&self, path: &Path) -> bool {
+        if crate::phrases::preference_text(crate::phrases::HTML_SAVE_KIND).trim() == "1" {
+            use jueony_editor_native::office_formats::{OfficeFormat, export};
+            return self.conversion_source().and_then(|(bytes, title)| export(&bytes, &title, OfficeFormat::Html).ok())
+                .is_some_and(|made| std::fs::write(path, made.bytes).is_ok());
+        }
         let title = self.file_path().and_then(Path::file_stem).map_or_else(|| "빈 문서".to_owned(), |stem| stem.to_string_lossy().into_owned());
         self.editor.export_html(self.version, &title).is_some_and(|html| std::fs::write(path, html).is_ok())
     }
@@ -8566,6 +8626,15 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     /// The number each page prints, for 쪽 번호 기준으로 인쇄.
     pub fn printed_page_numbers(&self) -> Result<Vec<u32>, DocumentError> {
         self.editor.printed_page_numbers(self.version)
+    }
+
+    /// [`Self::print_preview_pdf`] as a job for another thread.
+    pub(crate) fn pdf_pages_job(&self, pages: &[u32]) -> Result<jueony_editor_native::PagesJob, DocumentError> {
+        if cfg!(test) {
+            let made = self.print_preview_pdf(pages);
+            return Ok(Box::new(move || made));
+        }
+        self.editor.pdf_pages_job(self.version, pages.to_vec())
     }
 
     pub fn print_preview_pdf(&self, pages: &[u32]) -> Result<Vec<u8>, DocumentError> {

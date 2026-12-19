@@ -71,7 +71,7 @@ impl Preview {
             self.clear_pointer_object_focus();
             self.text_box_focus = Some((self.version, page, owner));
         }
-        self.show_notice("글상자를 넣었습니다. F2를 누르면 내용을 입력합니다.");
+        self.show_notice("글상자를 넣었습니다. 두 번 누르거나 F2를 누르면 내용을 입력합니다.");
         Ok(())
     }
 }

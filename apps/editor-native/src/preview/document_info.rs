@@ -45,8 +45,25 @@ impl Preview {
         if let Some((user, now)) = save_stamp() {
             // 저장할 때 개인 정보 지우기: the file names the program, not the person.
             let user = if crate::phrases::preference(crate::phrases::REMOVE_PERSONAL) { "Jueony".to_owned() } else { user };
+            self.refresh_stored_items(&user, now);
             self.stamp_summary_with(&user, now);
         }
+    }
+
+    /// 마지막 저장한 사람, 마지막 저장한 날짜 and 만든 날짜 fields (문서 속성 삽입) show what this save
+    /// stores, as one undo step of a document that has one that differs.
+    fn refresh_stored_items(&mut self, user: &str, now: u64) {
+        if self.content_read_only() {
+            return;
+        }
+        let created = self.document_properties().into_iter().find(|(name, _)| name == "만든 날짜")
+            .and_then(|(_, value)| crate::document_info::stored_time(&value));
+        let now = crate::document_info::ticks_time(now);
+        let mut shown = vec![("$createtime".to_owned(), created.unwrap_or_else(|| now.clone())), ("$modifiedtime".to_owned(), now)];
+        if !user.trim().is_empty() {
+            shown.push(("$lastsaveby".to_owned(), user.trim().to_owned()));
+        }
+        let _ = self.refresh_fields_keeping_caret(|editor, version| editor.refresh_user_info_fields(version, &shown));
     }
 
     /// 저장할 때 개인 정보 지우기: empties 지은이 before a save, as one undo step.

@@ -1113,6 +1113,10 @@ pub(crate) enum MenuCommand {
     PresentationSettings = 2618,
     /// 프레젠테이션 범위: which sections the show goes through (문서 전체 or 일부분).
     PresentationRange = 2619,
+    /// 앞 구역 and 뒤 구역 프레젠테이션 설정: the caret goes to the section before or after it that
+    /// holds 프레젠테이션 설정.
+    PreviousPresentationSection = 12350,
+    NextPresentationSection = 12351,
     /// 글자 바꾸기 (편집 메뉴): 대문자/소문자, 전각/반각 and 일어 바꾸기 over the block.
     ConvertCase = 2620,
     ConvertWidth = 2621,
@@ -1578,7 +1582,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SubdivideBodyCell, w!("셀을 지정한 행·열로 나누기…")),
         (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
         (MenuCommand::EditFirstTableCaption, w!("표 캡션 첫 문단 편집")),
-        (MenuCommand::EditTextBox, w!("글상자 마지막 문단 편집")),
+        (MenuCommand::EditTextBox, w!("글상자 편집")),
         (MenuCommand::ViewTextBoxParagraphs, w!("글상자 문단 보기")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
@@ -1848,6 +1852,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::RunPresentation, w!("프레젠테이션 실행\tCtrl+K,P")),
         (MenuCommand::PresentationSettings, w!("프레젠테이션 설정...")),
         (MenuCommand::PresentationRange, w!("프레젠테이션 범위...")),
+        (MenuCommand::PreviousPresentationSection, w!("앞 구역 프레젠테이션 설정")),
+        (MenuCommand::NextPresentationSection, w!("뒤 구역 프레젠테이션 설정")),
         (MenuCommand::ChangeKeyboardLayout, w!("글자판 바꾸기...\tAlt+F2")),
         (MenuCommand::ShowKeyboardLayout, w!("글자판 보기\tAlt+F1")),
         (MenuCommand::LabelDocument, w!("라벨 문서 만들기(&L)...")),

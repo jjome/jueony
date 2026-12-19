@@ -1,6 +1,6 @@
 //! 바탕쪽 and 머리말/꼬리말 edited on the page: what names them and what can be asked of them.
 
-use crate::HeaderFooterAddress;
+use crate::{HeaderFooterAddress, ObjectPath, ObjectStep, Paragraph};
 
 /// A story edited on a screen of its own, whole: a section's 바탕쪽 by its place among that
 /// section's, or a 머리말/꼬리말.
@@ -8,6 +8,47 @@ use crate::HeaderFooterAddress;
 pub enum EditedStory {
     MasterPage { section: usize, index: usize },
     HeaderFooter(HeaderFooterAddress),
+    /// The text of a 글상자 or of a shape that holds text.
+    TextBox(TextBoxPlace),
+}
+
+/// A text box anywhere: the way to its object, and for one in a group the children down to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TextBoxPlace {
+    pub anchor: Paragraph,
+    steps: [ObjectStep; Self::MAX_STEPS],
+    depth: u8,
+    pub control: usize,
+    children: [usize; Self::MAX_CHILDREN],
+    level: u8,
+}
+
+impl TextBoxPlace {
+    pub const MAX_STEPS: usize = 6;
+    pub const MAX_CHILDREN: usize = 8;
+
+    /// None when the box lies deeper than can be named.
+    pub fn new(path: &ObjectPath, children: &[usize]) -> Option<Self> {
+        if path.steps.len() > Self::MAX_STEPS || children.len() > Self::MAX_CHILDREN {
+            return None;
+        }
+        let mut place = Self {
+            anchor: path.anchor, steps: [ObjectStep { control: 0, cell: 0, paragraph: 0 }; Self::MAX_STEPS], depth: path.steps.len() as u8,
+            control: path.control, children: [0; Self::MAX_CHILDREN], level: children.len() as u8,
+        };
+        place.steps[..path.steps.len()].copy_from_slice(&path.steps);
+        place.children[..children.len()].copy_from_slice(children);
+        Some(place)
+    }
+
+    /// The box's object, or the group it is in.
+    pub fn path(&self) -> ObjectPath {
+        ObjectPath { anchor: self.anchor, steps: self.steps[..usize::from(self.depth)].to_vec(), control: self.control }
+    }
+
+    pub fn children(&self) -> &[usize] {
+        &self.children[..usize::from(self.level)]
+    }
 }
 
 /// 바탕쪽 종류. `Page` is 구역 임의 쪽, by the page's place in its section (1 is the first).
@@ -86,4 +127,10 @@ pub struct StoryScreen {
     pub page: u32,
     /// The story's own area from the paper's corner: left, top, right, bottom in HWP units.
     pub area: [u32; 4],
+    /// The frame of a text box on that page before it is turned, in HWP units (left, top, right,
+    /// bottom); the area for the others.
+    pub frame: [i32; 4],
+    /// How far the text box is turned about its frame's middle, in hundredths of a degree
+    /// clockwise.
+    pub turn: i32,
 }

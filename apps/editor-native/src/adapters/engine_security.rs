@@ -63,9 +63,10 @@ impl DocumentSecurityEngine for RhwpWrap {
 
     fn protect_private(&self, document: &mut Document, details: &[PrivateDetail]) -> Result<(), DocumentError> {
         let details: Vec<rhwp_wrap::PrivateDetail> = details.iter().map(|detail| rhwp_wrap::PrivateDetail {
-            place: match detail.place {
-                PrivatePlace::Body(paragraph) => rhwp_wrap::PrivatePlace::Body(body_paragraph(paragraph)),
-                PrivatePlace::Cell(paragraph) => rhwp_wrap::PrivatePlace::Cell(engine_cell(paragraph)),
+            place: match &detail.place {
+                PrivatePlace::Body(paragraph) => rhwp_wrap::PrivatePlace::Body(body_paragraph(*paragraph)),
+                PrivatePlace::Cell(paragraph) => rhwp_wrap::PrivatePlace::Cell(engine_cell(*paragraph)),
+                PrivatePlace::Story(place) => rhwp_wrap::PrivatePlace::Story(place.clone()),
             },
             bytes: detail.bytes.clone(),
             sealed: detail.sealed.clone(),

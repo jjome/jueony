@@ -43,6 +43,20 @@ fn confirm(owner: HWND, question: &str, title: &str) -> Option<bool> {
 /// What Hangul's fields of stored times are named.
 const STORED_FIELDS: [(&str, &str); 3] = [("마지막 저장한 사람", "$lastsaveby"), ("만든 날짜", "$createtime"), ("마지막 저장한 날짜", "$modifiedtime")];
 
+thread_local! {
+    /// 찾아가기 was used after the last 찾기, so 다시 찾기 repeats it.
+    static REPEATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn repeats_go_to() -> bool {
+    REPEATS.get()
+}
+
+/// A search began: 다시 찾기 repeats that.
+pub(super) fn let_go_to_go() {
+    REPEATS.set(false);
+}
+
 impl WindowState {
     /// Runs a dialog with the window's input held, as every dialog here does.
     fn ask_story_tool<T>(&self, hwnd: HWND, dialog: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -191,6 +205,7 @@ impl WindowState {
             }
         };
         BROWSE.set(by);
+        REPEATS.set(true);
         self.finish_browse(hwnd, result);
     }
 

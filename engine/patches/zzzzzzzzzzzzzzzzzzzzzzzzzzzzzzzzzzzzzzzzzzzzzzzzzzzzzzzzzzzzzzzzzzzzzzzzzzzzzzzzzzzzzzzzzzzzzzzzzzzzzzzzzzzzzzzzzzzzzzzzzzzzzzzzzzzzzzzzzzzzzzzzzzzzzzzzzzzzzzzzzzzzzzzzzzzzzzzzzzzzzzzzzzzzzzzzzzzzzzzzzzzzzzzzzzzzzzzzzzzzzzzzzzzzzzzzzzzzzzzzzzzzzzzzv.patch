@@ -367,10 +367,10 @@ index 0000000..af18a99
 +    }
 +}
 diff --git a/src/document_core/commands/object_ops/mod.rs b/src/document_core/commands/object_ops/mod.rs
-index c316369..1342284 100644
+index 9a13d41..bd49173 100644
 --- a/src/document_core/commands/object_ops/mod.rs
 +++ b/src/document_core/commands/object_ops/mod.rs
-@@ -14,6 +14,8 @@ mod connector;
+@@ -16,6 +16,8 @@ mod connector;
  mod equation;
  /// [Jueony] 개체 옮기기·복사·표 크기와 도형 편집 뒤의 재조판.
  mod geometry;

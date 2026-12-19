@@ -578,7 +578,7 @@ impl WindowState {
         let document = preview.document_version().document;
         let searched = self.find_inputs.try_borrow().is_ok_and(|inputs| {
             !inputs.query.is_empty() && inputs.last_search.is_some_and(|(searched, _)| searched == document)
-        });
+        }) || super::window_story_tools::repeats_go_to();
         let format = holds(MenuCommand::BodySuperscript);
         let block = facts.editable && !facts.composing && preview.direct_cell_block_for_size_shortcut();
         let history = |back| !facts.read_only_view && super::window_hangul_shortcuts::caret_history_has(document, back);

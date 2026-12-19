@@ -54,6 +54,7 @@ fn order(paragraph: &CommentParagraph, byte: usize) -> Vec<usize> {
         // 바탕쪽 and 머리말/꼬리말 come before the section's body.
         CommentParagraph::Whole(EditedStory::MasterPage { section, .. }) => vec![*section, 0, 0, byte],
         CommentParagraph::Whole(EditedStory::HeaderFooter(address)) => vec![address.anchor.section, 0, 0, byte],
+        CommentParagraph::Whole(EditedStory::TextBox(place)) => vec![place.anchor.section, place.anchor.index, 1, place.control, byte],
         CommentParagraph::Body(anchor) => [host(*anchor), vec![0, byte]].concat(),
         CommentParagraph::Story(StoryParagraph::Cell(cell)) => [host(cell.table.anchor),
             vec![1, cell.table.control, cell.row.into(), cell.column.into(), cell.paragraph, 0, byte]].concat(),
@@ -67,8 +68,55 @@ fn order(paragraph: &CommentParagraph, byte: usize) -> Vec<usize> {
             key.extend([0, byte]);
             key
         }
+        // After the holding paragraph's own text, as its other boxes and tables.
+        CommentParagraph::InnerBox { holder, control, paragraph } => {
+            let mut key = order(holder, 0);
+            key.truncate(key.len().saturating_sub(2));
+            key.extend([1, *control, 0, 0, *paragraph, 0, byte]);
+            key
+        }
+        CommentParagraph::Note(holder) => order(holder, byte),
         CommentParagraph::Story(_) => Vec::new(),
     }
+}
+
+/// The body paragraph `paragraph` is in.
+fn host_of(paragraph: &CommentParagraph) -> Option<Paragraph> {
+    Some(match paragraph {
+        CommentParagraph::Body(anchor) => *anchor,
+        CommentParagraph::Story(StoryParagraph::Cell(cell)) => cell.table.anchor,
+        CommentParagraph::Story(StoryParagraph::TextBox { owner, .. }) => owner.anchor,
+        CommentParagraph::NestedCell(address) => address.anchor,
+        CommentParagraph::InnerBox { holder, .. } => return host_of(holder),
+        CommentParagraph::Note(holder) => return host_of(holder),
+        CommentParagraph::Story(_) | CommentParagraph::Whole(_) => return None,
+    })
+}
+
+/// Whether two paragraphs are in one cell or one text box.
+fn same_holder(a: &CommentParagraph, b: &CommentParagraph) -> bool {
+    match (a, b) {
+        (CommentParagraph::Story(StoryParagraph::Cell(a)), CommentParagraph::Story(StoryParagraph::Cell(b))) =>
+            (a.table, a.row, a.column) == (b.table, b.row, b.column),
+        (CommentParagraph::Story(StoryParagraph::TextBox { owner: a, .. }), CommentParagraph::Story(StoryParagraph::TextBox { owner: b, .. })) => a == b,
+        (CommentParagraph::NestedCell(a), CommentParagraph::NestedCell(b)) => {
+            let last = a.path.len().saturating_sub(1);
+            a.anchor == b.anchor && a.path.len() == b.path.len() && a.path.iter().zip(&b.path).enumerate().all(|(index, (a, b))| {
+                (a.control, a.row, a.column) == (b.control, b.row, b.column) && (index == last || a.paragraph == b.paragraph)
+            })
+        }
+        (CommentParagraph::InnerBox { holder: a, control: first, .. }, CommentParagraph::InnerBox { holder: b, control: second, .. }) =>
+            a == b && first == second,
+        _ => false,
+    }
+}
+
+/// What a new memo goes over: the text `bytes` of a paragraph, or from `bytes.start` there to
+/// `last`, how many paragraphs on in the same list and the byte there.
+struct MemoPlace {
+    paragraph: CommentParagraph,
+    bytes: std::ops::Range<usize>,
+    last: Option<(usize, usize)>,
 }
 
 /// The next or previous of `keys` (in any order) from `from`.
@@ -114,6 +162,12 @@ impl Preview {
 
     /// The paragraph and byte the caret is at: in the body, a cell, a nested cell or a chosen box.
     pub(crate) fn annotation_caret(&self) -> Option<(CommentParagraph, usize)> {
+        if self.cell_text_box_focus.is_some() {
+            if let Some((place, capture)) = self.chosen_cell_box_place() {
+                let byte = self.cell_text_box_draft_range(&capture).map_or(capture.original.len(), |(_, focus)| focus);
+                return Some((place, byte));
+            }
+        }
         match self.hidden_comment_place() {
             Some(place) => place.ok(),
             None => Some((CommentParagraph::Body(self.caret.paragraph), self.caret.byte)),
@@ -124,9 +178,10 @@ impl Preview {
     pub(crate) fn memo_at_caret(&self) -> Option<MemoView> {
         let (paragraph, byte) = self.annotation_caret()?;
         let all = self.annotations();
-        let here = |memo: &&MemoView| memo.place.paragraph == paragraph && memo.bytes.start <= byte && byte <= memo.bytes.end;
+        let here = |memo: &&MemoView| (memo.place.paragraph == paragraph && memo.bytes.start <= byte && byte <= memo.bytes.end)
+            || memo.tail.iter().any(|(later, end)| *later == paragraph && byte <= *end);
         // The tightest one, when one memo is inside another.
-        all.memos.iter().filter(here).min_by_key(|memo| memo.bytes.len()).cloned()
+        all.memos.iter().filter(here).min_by_key(|memo| (memo.tail.len(), memo.bytes.len())).cloned()
     }
 
     pub(crate) fn memo_of(&self, field: u32) -> Option<MemoView> {
@@ -138,13 +193,15 @@ impl Preview {
         let shown = self.shown_annotations();
         let chosen = TYPED_MEMO.get().or_else(|| {
             let (paragraph, byte) = if shown.memos.is_empty() { return None } else { self.annotation_caret()? };
-            shown.memos.iter().find(|(memo, _)| memo.place.paragraph == paragraph && memo.bytes.contains(&byte)).map(|(memo, _)| memo.field_id)
+            shown.memos.iter().find(|(memo, _)| (memo.place.paragraph == paragraph && memo.bytes.contains(&byte))
+                || memo.tail.iter().any(|(later, end)| *later == paragraph && byte < *end)).map(|(memo, _)| memo.field_id)
         });
         let default = MemoPaint::chosen();
         AnnotationMarks {
             memos: shown.memos.iter().filter(|_| memos).map(|(memo, boxes)| MemoMark {
                 field: memo.field_id, boxes: boxes.clone(), text: memo.text.clone(),
                 paint: memo.shape.as_ref().map_or(default, MemoPaint::of_shape), chosen: chosen == Some(memo.field_id),
+                typed: TYPED_MEMO.get() == Some(memo.field_id),
             }).collect(),
             guides,
             chosen_forms: self.chosen_forms().iter()
@@ -197,7 +254,11 @@ impl Preview {
             }
             CommentParagraph::Story(StoryParagraph::TextBox { owner, .. }) => owner.anchor,
             CommentParagraph::NestedCell(address) => address.anchor,
-            CommentParagraph::Story(_) | CommentParagraph::Whole(_) => return false,
+            CommentParagraph::InnerBox { .. } => {
+                let Some(anchor) = host_of(&place.paragraph) else { return false };
+                anchor
+            }
+            CommentParagraph::Story(_) | CommentParagraph::Whole(_) | CommentParagraph::Note(_) => return false,
         };
         if let Ok(rect) = self.editor.caret_rect(version, TextPosition { paragraph: host, byte: 0 }) {
             if let Ok(page) = document_page(&self.editor, version, rect.page_index) {
@@ -208,6 +269,9 @@ impl Preview {
             return self.show_nested_cell(address, byte).is_some();
         }
         self.return_to_hidden_comment(&HiddenCommentAddress { paragraph: place.paragraph.clone(), control: place.control, byte }, version);
+        if matches!(place.paragraph, CommentParagraph::InnerBox { .. }) {
+            return self.page.is_some();
+        }
         self.text_box_focus.is_some()
     }
 
@@ -246,8 +310,54 @@ impl Preview {
         Ok(())
     }
 
-    /// The text chosen for a new memo: the block in one paragraph, or just the caret.
-    fn memo_target(&self) -> Option<(CommentParagraph, std::ops::Range<usize>)> {
+    /// The text box chosen in a table cell as a place for memos: its last paragraph, the one its
+    /// text is edited in, and that paragraph's text.
+    pub(crate) fn chosen_cell_box_place(&self) -> Option<(CommentParagraph, super::cell_text_box::CellTextBoxEdit)> {
+        let capture = self.selected_cell_text_box_for_edit()?;
+        let owner = capture.owner;
+        let table = jueony_editor_native::TableAddress { anchor: owner.table.anchor, control: owner.table.control };
+        let grid = self.editor.table_grid(self.version, &CellTablePath::new(table, &[]).ok()?).ok()?;
+        let cell = grid.cells.get(owner.cell)?;
+        let holder = CommentParagraph::Story(StoryParagraph::Cell(CellParagraph {
+            table, row: cell.row, column: cell.column, paragraph: owner.paragraph,
+        }));
+        Some((CommentParagraph::InnerBox { holder: Box::new(holder), control: owner.control, paragraph: capture.paragraph }, capture))
+    }
+
+    /// The text chosen for a new memo: the block, over several paragraphs too, or just the caret.
+    fn memo_target(&self) -> Option<MemoPlace> {
+        let place = self.one_paragraph_memo_target();
+        if self.active_cell_view().is_none_or(|focus| focus.path.owners().is_empty()) {
+            if let Some((start, end)) = self.cell_span().filter(|(start, end)| start.paragraph.paragraph != end.paragraph.paragraph) {
+                return Some(MemoPlace {
+                    paragraph: CommentParagraph::Story(StoryParagraph::Cell(start.paragraph)), bytes: start.byte..start.byte,
+                    last: Some((end.paragraph.paragraph - start.paragraph.paragraph, end.byte)),
+                });
+            }
+        }
+        if matches!(place, Some((CommentParagraph::Body(_), _))) {
+            let anchor = self.selection.anchor().filter(|anchor| anchor.paragraph != self.caret.paragraph);
+            if let Some(anchor) = anchor {
+                let (start, end) = if body_order(anchor) < body_order(self.caret) { (anchor, self.caret) } else { (self.caret, anchor) };
+                if start.paragraph.section == end.paragraph.section {
+                    return Some(MemoPlace {
+                        paragraph: CommentParagraph::Body(start.paragraph), bytes: start.byte..start.byte,
+                        last: Some((end.paragraph.index - start.paragraph.index, end.byte)),
+                    });
+                }
+            }
+        }
+        place.map(|(paragraph, bytes)| MemoPlace { paragraph, bytes, last: None })
+    }
+
+    fn one_paragraph_memo_target(&self) -> Option<(CommentParagraph, std::ops::Range<usize>)> {
+        if self.cell_text_box_focus.is_some() {
+            let (paragraph, capture) = self.chosen_cell_box_place()?;
+            // The block its edit window left, or the text it holds.
+            let (anchor, focus) = self.cell_text_box_draft_range(&capture).filter(|(anchor, focus)| anchor != focus)
+                .unwrap_or((0, capture.original.len()));
+            return Some((paragraph, anchor.min(focus)..anchor.max(focus)));
+        }
         if let Some(focus) = self.active_cell_view().filter(|focus| !focus.path.owners().is_empty()) {
             let (address, byte) = super::body_style_selection::nested_text_position(&focus.path, focus.location)?;
             let anchor = focus.text_anchor.map_or(byte, |anchor| anchor as usize);
@@ -258,9 +368,12 @@ impl Preview {
             let anchor = cell.anchor.unwrap_or(byte);
             return Some((CommentParagraph::Story(StoryParagraph::Cell(cell.caret.paragraph)), anchor.min(byte)..anchor.max(byte)));
         }
-        if self.text_box_focus.is_some() {
-            let (paragraph, byte) = self.hidden_comment_place()?.ok()?;
-            return Some((paragraph, byte..byte));
+        if let Some((.., owner)) = self.text_box_focus {
+            let capture = self.selected_text_box_for_edit().ok()?;
+            let length = capture.original.len();
+            let (anchor, focus) = self.draft_text_box_range(&capture).unwrap_or((length, length));
+            let paragraph = CommentParagraph::Story(StoryParagraph::TextBox { owner, paragraph: capture.paragraph });
+            return Some((paragraph, anchor.min(focus)..anchor.max(focus)));
         }
         let paragraph = self.caret.paragraph;
         let caret = self.caret.byte;
@@ -277,13 +390,13 @@ impl Preview {
     /// 새 메모 over the block, or the word at the caret as Hangul does without one; gives the new
     /// memo, still empty.
     pub(crate) fn add_memo(&mut self, text: &str) -> Result<MemoView, DocumentError> {
-        let (paragraph, bytes) = self.memo_target().ok_or(DocumentError::Unsupported)?;
+        let MemoPlace { paragraph, bytes, last } = self.memo_target().ok_or(DocumentError::Unsupported)?;
         let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_nanos() as u64 / 100) + 116_444_736_000_000_000;
         let at = (ControlPlace { paragraph: paragraph.clone(), control: 0 }, bytes.end);
         let known: Vec<u32> = self.annotations().memos.iter().map(|memo| memo.field_id).collect();
         self.apply_annotation(&AnnotationEdit::InsertMemo {
-            paragraph, word: bytes.is_empty(), bytes, text: text.to_owned(), author: crate::phrases::user_name(), created,
+            paragraph, word: last.is_none() && bytes.is_empty(), bytes, last, text: text.to_owned(), author: crate::phrases::user_name(), created,
         }, Some(at))?;
         self.annotations().memos.iter().find(|memo| !known.contains(&memo.field_id)).cloned().ok_or(DocumentError::EngineFailure)
     }
@@ -328,6 +441,57 @@ impl Preview {
     pub(crate) fn set_memo_shape(&mut self, shape: MemoShape, this_section: bool) -> Result<(), DocumentError> {
         let section = this_section.then(|| self.active_section());
         self.apply_annotation(&AnnotationEdit::MemoShape { shape, section }, None)
+    }
+
+    /// 메모 모양's 새 구역으로: the section is divided at the body caret and the memos from there on
+    /// take the look, as one undo step.
+    pub(crate) fn set_memo_shape_in_new_section(&mut self, shape: MemoShape) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let receipt = self.editor.insert_section_break_with_memo_shape(version, at, shape)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
+    /// The note drawn at the point (x, y) of the shown page, with the byte its mark stands at.
+    pub(crate) fn note_drawn_at(&self, x: f64, y: f64) -> Option<(ControlPlace, usize)> {
+        let (x, y) = (x as f32, y as f32);
+        let shown = self.shown_annotations();
+        let (place, _) = shown.notes.iter().find(|(_, [left, top, width, height])| {
+            (*left..left + width).contains(&x) && (*top..top + height).contains(&y)
+        })?;
+        Some((place.clone(), self.note_at(place)?.byte))
+    }
+
+    pub(crate) fn note_at(&self, place: &ControlPlace) -> Option<NoteView> {
+        self.annotations().notes.iter().find(|note| note.place == *place).cloned()
+    }
+
+    /// The note 각주/미주 편집 opens: the one whose mark is at the caret (a new, empty one before
+    /// the others there), or else the first in the caret's cell or the chosen text box.
+    pub(crate) fn note_for_screen(&self, kind: Option<BodyNoteKind>) -> Option<NoteView> {
+        let (paragraph, byte) = self.annotation_caret()?;
+        let all = self.annotations();
+        let wanted = |note: &&NoteView| kind.is_none_or(|kind| note.kind == kind);
+        let here: Vec<&NoteView> = all.notes.iter().filter(wanted)
+            .filter(|note| note.byte == byte && note.place.paragraph == paragraph).collect();
+        here.iter().find(|note| note.text.trim().is_empty()).or(here.first()).copied()
+            .or_else(|| all.notes.iter().filter(wanted).find(|note| same_holder(&note.place.paragraph, &paragraph))).cloned()
+    }
+
+    /// Whether an object is drawn at the point (x, y) of the shown page.
+    pub(crate) fn object_drawn_at(&self, x: f64, y: f64) -> bool {
+        self.page().is_some_and(|page| page.drawings.object_at(x, y, |_| true).is_some())
+    }
+
+    /// The 각주 or 미주 before or after `current` in the document.
+    pub(crate) fn note_beside(&self, current: &ControlPlace, kind: Option<BodyNoteKind>, forward: bool) -> Option<NoteView> {
+        let all = self.annotations();
+        let own = all.notes.iter().find(|note| note.place == *current)?;
+        let notes: Vec<&NoteView> = all.notes.iter().filter(|note| kind.is_none_or(|kind| note.kind == kind)).collect();
+        let key = |note: &NoteView| [order(&note.place.paragraph, note.byte), vec![note.place.control]].concat();
+        let keys: Vec<Vec<usize>> = notes.iter().map(|note| key(note)).collect();
+        notes.get(neighbour(&keys, &key(own), forward)?).copied().cloned()
     }
 
     /// The 각주 or 미주 whose mark is at the caret.
@@ -441,7 +605,8 @@ impl Preview {
                 self.editor.cell_caret_rect(self.version, CellTextPosition { paragraph: cell, byte }).ok(),
             (CommentParagraph::NestedCell(_), _) => self.active_cell_view()?.caret,
             (CommentParagraph::Story(StoryParagraph::TextBox { owner, .. }), _) => body(owner.anchor, 0),
-            (CommentParagraph::Story(_) | CommentParagraph::Whole(_), _) => None,
+            (paragraph @ CommentParagraph::InnerBox { .. }, _) => body(host_of(&paragraph)?, 0),
+            (CommentParagraph::Story(_) | CommentParagraph::Whole(_) | CommentParagraph::Note(_), _) => None,
         }
     }
 
@@ -455,7 +620,7 @@ impl Preview {
     pub(crate) fn annotation_context(&self) -> AnnotationContext {
         AnnotationContext {
             memo: TYPED_MEMO.get().is_some() || self.memo_at_caret().is_some(),
-            note: self.note_at_caret().map(|note| note.kind),
+            note: self.edited_note_kind().or_else(|| self.note_at_caret().map(|note| note.kind)),
             form: !self.chosen_forms().is_empty(),
             form_design: form_design(),
         }
@@ -467,7 +632,7 @@ impl Preview {
 pub(crate) struct AnnotationContext {
     /// The caret is in a memo's text, or the memo is being typed.
     pub(crate) memo: bool,
-    /// The caret is at the mark of a note of this kind.
+    /// The caret is in a note of this kind or at its mark.
     pub(crate) note: Option<BodyNoteKind>,
     /// Form objects are chosen.
     pub(crate) form: bool,

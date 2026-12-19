@@ -164,6 +164,35 @@ fn read_file(path: &Path) -> Option<Vec<u8>> {
     (!bytes.is_empty() && bytes.len() <= MAX_FILE_BYTES).then_some(bytes)
 }
 
+/// 문서 보안 수준 for linked pictures: whether opening a document reads every file its pictures
+/// name, and the files the person allowed or chose themself, which are read either way.
+static LINK_RULE: std::sync::Mutex<(bool, std::collections::BTreeSet<String>)> =
+    std::sync::Mutex::new((true, std::collections::BTreeSet::new()));
+
+fn link_rule() -> std::sync::MutexGuard<'static, (bool, std::collections::BTreeSet<String>)> {
+    LINK_RULE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether opening a document reads its linked pictures by itself. With `forget` the files
+/// allowed so far are asked about again.
+pub fn read_linked_pictures_on_open(free: bool, forget: bool) {
+    let mut rule = link_rule();
+    rule.0 = free;
+    if forget {
+        rule.1.clear();
+    }
+}
+
+/// The person put in, or asked to read, these files.
+fn allow_links(paths: impl IntoIterator<Item = String>) {
+    link_rule().1.extend(paths);
+}
+
+fn link_allowed(path: &str) -> bool {
+    let rule = link_rule();
+    rule.0 || rule.1.contains(path)
+}
+
 /// The bytes that draw a linked picture: a WebP as the PNG every view can draw.
 fn shown_bytes(bytes: Vec<u8>, extension: &str) -> (Vec<u8>, String) {
     if matches!(PictureImageFormat::measure(&bytes), Ok((PictureImageFormat::WebP, _, _))) {
@@ -193,6 +222,11 @@ fn read_links(document: &mut EngineModel, folder: Option<&Path>, again: bool, ne
         let extension = extension_of(&path);
         // A video is played from its file, never held.
         if PictureImageFormat::extension_is_known(&extension).is_none() || (!again && !slot.data.is_empty()) {
+            continue;
+        }
+        // What nobody asked for follows 문서 보안 수준.
+        if !again && !link_allowed(&path) {
+            missing.push(path);
             continue;
         }
         let name = path.rsplit('\\').next().unwrap_or("");
@@ -227,6 +261,7 @@ fn add_asset(document: &mut EngineModel, source: &PictureSource) -> Result<u16, 
         .checked_add(1).filter(|id| *id < 60_000).ok_or(EditDocumentError::UnsupportedContent)?;
     let extension = source.extension.to_ascii_lowercase();
     let linked = source.link.is_some();
+    allow_links(source.link.iter().map(|path| link_path(path)));
     let (bytes, shown) = if linked { shown_bytes(source.bytes.clone(), &extension) } else { (source.bytes.clone(), extension.clone()) };
     let index = document.doc_info.bin_data_list.len().min(document.bin_data_content.len());
     let index = if document.bin_data_content.get(index).is_some_and(|item| item.extension != "ooxml_chart") {
@@ -493,6 +528,7 @@ impl EngineDocument {
                     (*asset, None)
                 }
                 PictureAssetChange::Link { asset, path, bytes, extension } => {
+                    allow_links([link_path(path)]);
                     set_asset(&mut staged, *asset, Some(path.clone()), bytes, extension)?;
                     (*asset, Some(path.clone()))
                 }
@@ -586,6 +622,9 @@ impl EngineDocument {
     pub(crate) fn refresh_linked_pictures(&mut self, folder: Option<&Path>, again: bool) -> (usize, Vec<String>) {
         if picture_links(self.core.document()).is_empty() {
             return (0, Vec::new());
+        }
+        if again {
+            allow_links(picture_links(self.core.document()).into_iter().map(|(_, path)| path));
         }
         let mut staged = self.core.document().clone();
         let (read, missing) = read_links(&mut staged, folder, again, again);

@@ -422,6 +422,12 @@ impl WindowState {
             }
             return true;
         }
+        // Esc with nothing chosen goes out of the text box being edited, the box chosen.
+        if key == VK_ESCAPE.0 && !control && !shift && state.0 & PREVIOUS_KEY_STATE == 0 && !self.cell_has_focus()
+            && !self.cell_view_active() && self.leave_text_box_by_key(hwnd)
+        {
+            return true;
+        }
         // Shift+F5 also takes the current cell as a block (Hangul: 셀 블록 확장으로 시작).
         if key == VK_F5.0 && !control && (!shift || (self.cell_has_focus() && !self.cell_view_active())) {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
@@ -522,7 +528,13 @@ impl WindowState {
         }
         // 다시 실행 is Ctrl+Shift+Z: Hangul's Ctrl+Y is 한 줄 지우기.
         if control && key == VK_Z.0 {
-            if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
+            // On and around the editing screens the steps go through them.
+            if self.file_prompt.get()
+                || (if shift { self.redo_through_hidden_comment(hwnd) } else { self.undo_through_hidden_comment(hwnd) })
+            {
+                return true;
+            }
+            if self.drain_tsf(hwnd, true) {
                 if let Ok(mut preview) = self.preview.try_borrow_mut() {
                     preview.restore_history(shift);
                     self.sync_active_tsf(&mut preview);

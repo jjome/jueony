@@ -27,7 +27,7 @@ pub use annotation_types::*;
 
 mod rhwp;
 mod story_screens;
-pub use story_screens::{EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen};
+pub use story_screens::{EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen, TextBoxPlace};
 pub use rhwp::object_geometry::{ConnectorEnd, DrawnKind, DrawnShape, ObjectEdit, ObjectGeometry, ObjectKind as GeometryKind};
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
@@ -41,6 +41,7 @@ pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQU
 pub use rhwp::{DocumentInsertOptions, PageNumberText};
 pub use rhwp::{DocumentFont, DocumentPictureFile};
 pub use rhwp::svg_raster::{svg_outlines, svg_to_png, OutlineSegment, OutlineStep};
+pub use rhwp::read_linked_pictures_on_open;
 pub use rhwp::{DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
 pub use rhwp::DocumentSummary;
 pub use rhwp::document_security::{DistributionLimits, DocumentScript, PrivateDetail, PrivateField, PrivatePlace, distribution_limits, open_distribution_document, open_password_document, release_distribution_document};
@@ -1049,6 +1050,11 @@ pub enum CommentParagraph {
     /// No paragraph but a whole 바탕쪽 or 머리말/꼬리말, edited on a screen as a 숨은 설명 is: it is its
     /// own only "comment", control 0.
     Whole(EditedStory),
+    /// A paragraph of a text box inside a cell paragraph (or inside another text box).
+    InnerBox { holder: Box<CommentParagraph>, control: usize, paragraph: usize },
+    /// No paragraph but the 각주 or 미주 that is the control named beside it, of the paragraph
+    /// inside: edited on a screen as a 숨은 설명 is.
+    Note(Box<CommentParagraph>),
 }
 
 /// A table directly inside a paragraph of an unmerged body-table cell.
@@ -3847,6 +3853,24 @@ impl Document {
         self.inner.note_views()
     }
 
+    /// The 각주 and 미주 drawn on a page, each with the room it has there: from its first line to
+    /// the next note's, over the width of its column.
+    pub fn page_notes(&self, page_index: u32) -> Vec<PlacedControl> {
+        self.inner.page_notes(page_index)
+    }
+
+    /// The editing screen of the note `place`, with page `page_index` behind it when the note is
+    /// drawn there, or else the page it is on. With `typed` (what its open screen holds now)
+    /// there is no new document: the page and the note's place are as they become with that.
+    pub fn note_screen(&self, place: &ControlPlace, page_index: u32, typed: Option<&[u8]>) -> Result<StoryScreen, EditDocumentError> {
+        self.inner.note_screen(place, page_index, typed)
+    }
+
+    /// Moves the body of an editing screen's document to `area` ([`StoryScreen::area`]). No edit.
+    pub fn set_story_area(&mut self, area: [u32; 4]) -> Result<(), EditDocumentError> {
+        self.inner.set_story_area(area)
+    }
+
     /// Every 양식 개체 of the body, table cells and text boxes, in reading order.
     pub fn form_views(&self) -> Vec<FormView> {
         self.inner.form_views()
@@ -5808,6 +5832,13 @@ impl Document {
         self.inner.insert_document_with(at, bytes, options)
     }
 
+    /// Puts several documents in one after another as one change: all of them or none.
+    pub fn insert_documents(
+        &mut self, at: TextPosition, documents: &[(Vec<u8>, DocumentInsertOptions)],
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_documents(at, documents)
+    }
+
     /// 표 뒤집기: mirrors or turns a simple body table as Hangul does; false when nothing moved.
     pub fn flip_table(&mut self, table: TableAddress, flip: TableFlip) -> Result<bool, EditDocumentError> {
         self.inner.flip_table(table, flip)
@@ -7255,6 +7286,36 @@ impl Document {
     }
 
     /// Render zero-based document pages in the supplied order.
+    /// The same pages made elsewhere: the job may run on another thread while the document is
+    /// looked at or changed.
+    pub fn pdf_pages_job(&self, pages: Vec<u32>) -> impl FnOnce() -> Result<Vec<u8>, PdfExportError> + Send + 'static {
+        let mut copy = self.inner.output_copy();
+        move || {
+            if !copy.lay_out_output_copy() {
+                return Err(PdfExportError::RenderFailed);
+            }
+            copy.preview_pdf_pages(&pages)
+        }
+    }
+
+    /// [`Self::encode`] as a job for another thread, of the document as it is now; None when only
+    /// the document itself can be written.
+    pub fn encode_job(&self, format: DocumentFormat) -> Option<impl FnOnce() -> Result<Vec<u8>, EncodeDocumentError> + Send + 'static> {
+        let mut copy = self.inner.encoding_copy()?;
+        Some(move || {
+            if !copy.lay_out_output_copy() {
+                return Err(EncodeDocumentError::SerializationFailed);
+            }
+            copy.encode(format)
+        })
+    }
+
+    /// The document as an HWPX file, also when HWPX cannot hold all of it, made on any thread.
+    pub fn conversion_job(&self) -> impl FnOnce() -> Option<Vec<u8>> + Send + 'static {
+        let mut copy = self.inner.output_copy();
+        move || copy.lay_out_output_copy().then(|| copy.conversion_hwpx()).flatten()
+    }
+
     pub fn preview_pdf_pages(&self, pages: &[u32]) -> Result<Vec<u8>, PdfExportError> {
         self.inner.preview_pdf_pages(pages)
     }

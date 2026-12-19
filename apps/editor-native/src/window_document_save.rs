@@ -34,7 +34,38 @@ impl WindowState {
         }
     }
 
+    /// 저장하기 itself: in the background when 환경 설정 says so and nothing else follows the save.
+    pub(super) fn save_by_command(&self, hwnd: HWND) {
+        use crate::phrases::{BACKGROUND_SAVE, FINAL_COPY, SIM_SAVE, preference};
+        self.end_background_save(hwnd, true);
+        let hwpx = self.preview.borrow().file_path().and_then(file_dialog::document_format) == Some(jueony_editor_native::DocumentFormat::Hwpx);
+        let more = preference(SIM_SAVE) || (self.tracking_changes() && preference(FINAL_COPY));
+        self.background_save_wanted.set(hwpx && !more && !cfg!(test) && preference(BACKGROUND_SAVE));
+        self.save_file(hwnd, false);
+        self.background_save_wanted.set(false);
+    }
+
+    /// Takes a finished 백그라운드 저장 in, or waits for it with `wait`.
+    pub(super) fn end_background_save(&self, hwnd: HWND, wait: bool) {
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+        let ended = preview.finish_background_save(wait);
+        let going = preview.background_saving();
+        drop(preview);
+        if !going {
+            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), BACKGROUND_SAVE_TIMER) };
+        }
+        match ended {
+            Some(Ok(())) => {
+                self.refresh_file_view(hwnd);
+                self.record_recent_document(hwnd);
+            }
+            Some(Err(error)) => show_file_error(hwnd, file_error_message(error)),
+            None => {}
+        }
+    }
+
     pub(super) fn save_file(&self, hwnd: HWND, new_path: bool) -> bool {
+        self.end_background_save(hwnd, true);
         if self.preview.borrow().content_read_only() {
             self.set_notice(hwnd, "읽기 전용 참고 원본 탭은 저장할 수 없습니다.");
             return false;
@@ -102,6 +133,9 @@ impl WindowState {
                 }
                 // 텍스트 문서 (*.txt): the body text; the document keeps its own file.
                 Ok(Some(path)) if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("txt")) => {
+                    if !self.plain_copy_allowed(hwnd) {
+                        return false;
+                    }
                     let written = self.preview.borrow().save_text_copy(&path, crate::phrases::text_save_code());
                     match written {
                         Ok(()) => self.set_notice(hwnd, "텍스트 문서로 저장했습니다. 편집 중인 문서는 원래 파일에 그대로 연결되어 있습니다."),
@@ -113,6 +147,9 @@ impl WindowState {
                 Ok(Some(path)) if path.extension().is_some_and(|extension| {
                     extension.eq_ignore_ascii_case("htm") || extension.eq_ignore_ascii_case("html")
                 }) => {
+                    if !self.plain_copy_allowed(hwnd) {
+                        return false;
+                    }
                     let written = self.preview.borrow().save_html_copy(&path);
                     self.set_notice(hwnd, if written { "인터넷 문서로 저장했습니다. 편집 중인 문서는 원래 파일에 그대로 연결되어 있습니다." } else { "인터넷 문서로 저장하지 못했습니다." });
                     return written;
@@ -140,6 +177,11 @@ impl WindowState {
                             self.set_notice(hwnd, "백업 파일을 만들지 못했습니다. 저장 경로를 확인하세요.");
                         }
                     }
+                }
+                if self.background_save_wanted.get() && session.begin_background_save() {
+                    unsafe { windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), BACKGROUND_SAVE_TIMER, 100, None) };
+                    self.set_notice(hwnd, "문서를 저장하는 중입니다. 계속 편집할 수 있습니다.");
+                    return true;
                 }
                 session.save(None)
             }

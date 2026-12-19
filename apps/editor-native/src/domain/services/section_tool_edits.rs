@@ -3,13 +3,13 @@ use super::*;
 
 impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn insert_document_with(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, bytes: &[u8],
-        options: &crate::DocumentInsertOptions,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+        documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<EditReceipt, DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, caret) = self.record_change(document, |engine, document| engine.insert_document_with(document, at, bytes, options))?;
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_document_with(document, at, documents))?;
         Ok(EditReceipt { version, caret })
     }
 
@@ -21,6 +21,16 @@ impl<E: DocumentEngine> Editing<E> {
         }
         let (version, caret) = self.record_change(document, |engine, document| engine.insert_page_number_text(document, at, what, format))?;
         Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn insert_page_number_in(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize,
+        what: crate::PageNumberText, format: u8,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_page_number_in(document, place, byte, what, format))
     }
 
     pub(crate) fn paragraph_skips_line_numbers(&self, document: &EngineDocument<E>, at: Paragraph) -> Result<bool, DocumentError> {

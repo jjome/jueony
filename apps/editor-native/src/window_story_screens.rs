@@ -30,12 +30,14 @@ pub(super) fn screen_notice(target: &HiddenCommentAddress) -> &'static str {
             HeaderFooterKind::Header => "<<머리말>> 편집 화면입니다. 닫기는 Shift+Esc, 이전·다음은 쪽 > 머리말/꼬리말 편집에 있습니다.",
             HeaderFooterKind::Footer => "<<꼬리말>> 편집 화면입니다. 닫기는 Shift+Esc, 이전·다음은 쪽 > 머리말/꼬리말 편집에 있습니다.",
         },
+        CommentParagraph::Whole(EditedStory::TextBox(_)) => super::window_text_boxes::BOX_NOTICE,
+        CommentParagraph::Note(_) => "주석을 편집합니다. 본문으로 돌아가기는 Shift+Esc 또는 본문 누르기, 다른 주석은 이전 주석·다음 주석입니다.",
         _ => super::window_hidden_comment::SCREEN_NOTICE,
     }
 }
 
 pub(super) fn is_comment(target: &HiddenCommentAddress) -> bool {
-    !matches!(target.paragraph, CommentParagraph::Whole(_))
+    !matches!(target.paragraph, CommentParagraph::Whole(_) | CommentParagraph::Note(_))
 }
 
 fn story_of(master: &MasterPageInfo) -> EditedStory {
@@ -62,6 +64,7 @@ impl WindowState {
             self.set_notice(hwnd, match story {
                 EditedStory::MasterPage { .. } => "이 바탕쪽의 편집 화면을 열 수 없습니다.",
                 EditedStory::HeaderFooter(_) => "이 머리말·꼬리말의 편집 화면을 열 수 없습니다.",
+                EditedStory::TextBox(_) => "이 글상자는 편집할 수 없습니다.",
             });
             return false;
         };
@@ -395,8 +398,8 @@ impl WindowState {
                 super::invalidate(hwnd);
             }
             M::StoryScreenClose => {
-                if self.edited_story().is_none() || !self.finish_hidden_comment_screen(hwnd) {
-                    self.set_notice(hwnd, "바탕쪽·머리말·꼬리말 편집 화면이 열려 있지 않습니다.");
+                if (self.edited_story().is_none() && self.edited_note().is_none()) || !self.finish_hidden_comment_screen(hwnd) {
+                    self.set_notice(hwnd, "바탕쪽·머리말·꼬리말·주석 편집 화면이 열려 있지 않습니다.");
                 }
             }
             M::HeaderFooterPrevious => self.go_to_header_footer(hwnd, false),
@@ -471,7 +474,7 @@ impl WindowState {
     pub(super) fn story_command_state(&self, command: MenuCommand) -> Option<(bool, bool)> {
         use MenuCommand as M;
         match command {
-            M::StoryScreenClose => return Some((self.edited_story().is_some(), false)),
+            M::StoryScreenClose => return Some((self.edited_story().is_some() || self.edited_note().is_some(), false)),
             M::MasterShowMargins => return Some((self.edited_story().is_some(), crate::render::story_backdrop::margin_guides())),
             M::MasterHideFirst => {
                 let section = self.master_section.get();

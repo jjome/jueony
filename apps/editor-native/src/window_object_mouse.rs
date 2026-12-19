@@ -135,7 +135,8 @@ impl WindowState {
         let y = point.y as f32 * dip - self.tab_height.get() as f32 * dip;
         let sheet = self.preview.try_borrow().ok()?.sheet();
         let page = self.view.get().page(width, height, sheet);
-        Some((f64::from((x - page.left) / page.zoom), f64::from((y - page.top) / page.zoom)))
+        let at = (f64::from((x - page.left) / page.zoom), f64::from((y - page.top) / page.zoom));
+        Some(self.preview.try_borrow().ok()?.unturned_point(at))
     }
 
     fn in_document_view(&self, hwnd: HWND, lparam: LPARAM) -> bool {
@@ -900,6 +901,9 @@ impl WindowState {
 
     /// Enter or 두 번 누르기 on a text box: the caret goes into it.
     pub(super) fn enter_chosen_text_box(&self, hwnd: HWND) -> bool {
+        if self.open_chosen_text_box(hwnd) {
+            return true;
+        }
         if let Some(target) = self.rectangle_caret_target(hwnd) {
             self.enter_rectangle_caret(hwnd, target, 0);
             return true;

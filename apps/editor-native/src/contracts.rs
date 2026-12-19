@@ -1161,7 +1161,7 @@ pub(crate) trait DocumentEngine {
 
     /// 문서 끼워 넣기 with Hangul's choices; returns the caret after what went in.
     fn insert_document_with(
-        &self, _document: &mut Self::Document, _at: TextPosition, _bytes: &[u8], _options: &crate::DocumentInsertOptions,
+        &self, _document: &mut Self::Document, _at: TextPosition, _documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -1170,6 +1170,14 @@ pub(crate) trait DocumentEngine {
     fn insert_page_number_text(
         &self, _document: &mut Self::Document, _at: TextPosition, _what: crate::PageNumberText, _format: u8,
     ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// [`Self::insert_page_number_text`] in a table cell's, nested cell's or text box's paragraph;
+    /// gives the byte after what went in.
+    fn insert_page_number_in(
+        &self, _document: &mut Self::Document, _place: &crate::CommentParagraph, _byte: usize, _what: crate::PageNumberText, _format: u8,
+    ) -> Result<usize, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -1941,6 +1949,29 @@ pub(crate) trait DocumentEngine {
 
     /// The editing screen of a whole 바탕쪽 or 머리말/꼬리말.
     fn story_screen(&self, _document: &Self::Document, _story: crate::EditedStory, _page: u32) -> Result<crate::StoryScreen, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The text box drawn at a point of a page, in a group and in a turned one too.
+    fn text_box_at(&self, _document: &Self::Document, _page: u32, _x: f64, _y: f64) -> Option<crate::TextBoxPlace> {
+        None
+    }
+
+    /// The place of the text box that is an object, or of the first one in a group.
+    fn text_box_of(&self, _document: &Self::Document, _path: &crate::ObjectPath) -> Option<crate::TextBoxPlace> {
+        None
+    }
+
+    /// The editing screen of the 각주 or 미주 at `place`; with `typed`, what its open screen holds
+    /// now, only the page behind it and the note's place there.
+    fn note_screen(
+        &self, _document: &Self::Document, _place: &crate::annotations::ControlPlace, _page: u32, _typed: Option<&[u8]>,
+    ) -> Result<crate::StoryScreen, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Moves the body of an editing screen's own document; the story stays as it is.
+    fn set_story_area(&self, _document: &mut Self::Document, _area: [u32; 4]) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -3032,6 +3063,21 @@ pub(crate) trait DocumentEngine {
 
     fn preview_pdf_pages(&self, _document: &Self::Document, _pages: &[u32]) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)
+    }
+
+    /// `preview_pdf_pages` as a job for another thread.
+    fn pdf_pages_job(&self, _document: &Self::Document, _pages: Vec<u32>) -> Result<crate::PagesJob, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// `encode` as a job for another thread; None when only the document itself can be written.
+    fn encode_job(&self, _document: &Self::Document, _format: DocumentFormat) -> Option<crate::PagesJob> {
+        None
+    }
+
+    /// `conversion_hwpx` as a job for another thread.
+    fn conversion_job(&self, _document: &Self::Document) -> Option<crate::ConversionJob> {
+        None
     }
 
     fn page_number_placement(&self, _: &Self::Document) -> Result<Option<crate::PageNumberPlacement>, DocumentError> {

@@ -3,10 +3,10 @@ use super::*;
 
 impl Host {
     pub(crate) fn insert_document_with(
-        &mut self, version: DocumentVersion, at: TextPosition, bytes: &[u8], options: &crate::DocumentInsertOptions,
+        &mut self, version: DocumentVersion, at: TextPosition, documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.insert_document_with(document, version, at, bytes, options)
+        self.editing.insert_document_with(document, version, at, documents)
     }
 
     pub(crate) fn insert_page_number_text(
@@ -14,6 +14,13 @@ impl Host {
     ) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_page_number_text(document, version, at, what, format)
+    }
+
+    pub(crate) fn insert_page_number_in(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, what: crate::PageNumberText, format: u8,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_page_number_in(document, version, place, byte, what, format)
     }
 
     pub(crate) fn paragraph_skips_line_numbers(&self, version: DocumentVersion, at: Paragraph) -> Result<bool, DocumentError> {

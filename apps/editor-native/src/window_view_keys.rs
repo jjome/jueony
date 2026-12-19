@@ -190,6 +190,37 @@ impl WindowState {
         }
     }
 
+    /// 앞 구역 and 뒤 구역 프레젠테이션 설정: the caret goes to the start of the section before or after
+    /// it that has settings of its own, where 프레젠테이션 설정 then opens on them.
+    pub(super) fn go_to_presentation_section(&self, hwnd: HWND, forward: bool) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let (sections, here) = {
+            let preview = self.preview.borrow();
+            (preview.presentation_sections(), preview.presentation_target().1)
+        };
+        let Ok(sections) = sections else {
+            return self.set_notice(hwnd, "이 문서의 프레젠테이션 설정을 읽을 수 없습니다.");
+        };
+        let mut set = sections.iter().enumerate().filter(|(_, settings)| settings.is_some()).map(|(index, _)| index);
+        let found = if forward { set.find(|index| *index > here) } else { set.filter(|index| *index < here).last() };
+        let Some(section) = found else {
+            return self.set_notice(hwnd, if forward { "뒤에 프레젠테이션 설정이 있는 구역이 없습니다." } else { "앞에 프레젠테이션 설정이 있는 구역이 없습니다." });
+        };
+        let moved = {
+            let mut preview = self.preview.borrow_mut();
+            preview.section_start_position(section).and_then(|at| preview.go_to_body_position(at)).map(|()| true)
+        };
+        match moved {
+            Err(_) => self.set_notice(hwnd, "그 구역으로 갈 수 없습니다."),
+            moved => {
+                self.finish_bookmark_navigation(hwnd, moved);
+                self.set_notice(hwnd, format!("{}구역의 프레젠테이션 설정입니다.", section + 1));
+            }
+        }
+    }
+
     /// 프레젠테이션 범위 (도구 > 프레젠테이션): 문서 전체 or the chosen sections take part in the show,
     /// stored as one undo step. A double click on a section opens 프레젠테이션 설정 for it and then
     /// this window again.
@@ -330,10 +361,15 @@ impl WindowState {
             Ok(source) => source,
             Err(error) => return show_file_error(hwnd, file_error_message(error)),
         };
-        let pdf = self.preview.borrow().print_preview_pdf(&all);
-        drop(source);
-        let Ok(pdf) = pdf else {
+        let Ok(job) = self.preview.borrow().pdf_pages_job(&all) else {
             return self.set_notice(hwnd, "프레젠테이션으로 보일 쪽을 만들 수 없습니다.");
+        };
+        let made = crate::long_work::run(hwnd, "프레젠테이션", "화면에 보일 쪽을 만드는 중입니다.", move |_| job());
+        drop(source);
+        let pdf = match made {
+            Ok(Ok(pdf)) => pdf,
+            Ok(Err(_)) => return self.set_notice(hwnd, "프레젠테이션으로 보일 쪽을 만들 수 없습니다."),
+            Err(stopped) => return self.set_notice(hwnd, stopped.notice()),
         };
         self.file_prompt.set(true);
         let result = crate::presentation::run(hwnd, pdf, pages, show_sections, first);

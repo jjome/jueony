@@ -238,6 +238,9 @@ impl WindowState {
             return;
         }
         let Some(picture) = self.chosen_picture_or_notice(hwnd) else { return };
+        if !self.plain_copy_allowed(hwnd) {
+            return;
+        }
         let Some(bytes) = self.preview.borrow().picture_bytes(picture.asset) else {
             return self.set_notice(hwnd, "그림의 원본을 읽을 수 없습니다.");
         };
@@ -272,6 +275,9 @@ impl WindowState {
 
     /// Saves each stored picture once, numbered after the name chosen; the path each item got.
     fn save_pictures_to_folder(&self, hwnd: HWND, pictures: &[DocumentPicture]) -> Option<Vec<(u16, PathBuf)>> {
+        if !self.plain_copy_allowed(hwnd) {
+            return None;
+        }
         let chosen = self.picture_prompt(hwnd, || picture_files::choose_save(hwnd, "모든 삽입 그림 저장하기 (이름 뒤에 번호가 붙습니다)", "image", &[("그림", "*.*")]));
         let base = match chosen {
             Ok(path) => path?,
@@ -350,13 +356,40 @@ impl WindowState {
     /// 저장할 때 모든 그림에 적용, before a save writes the document.
     pub(super) fn reduce_pictures_on_save(&self) {
         let settings = ReduceSettings::load();
-        if !settings.on_save || !self.active_document_allows_cell_edit() {
+        if !settings.on_save || !self.active_document_allows_cell_edit() || crate::phrases::preference(crate::phrases::KEEP_FINE_PICTURES) {
             return;
         }
         let assets: Vec<u16> = self.preview.borrow().document_pictures().iter().map(|picture| picture.asset).collect();
         let (changes, _) = self.reductions(&assets, settings);
         if !changes.is_empty() && self.preview.borrow_mut().change_picture_storage(changes).is_ok() {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
+        }
+    }
+
+    /// After a document opened: its linked pictures that were not read follow 문서 보안 수준.
+    pub(super) fn ask_linked_pictures(&self, hwnd: HWND) {
+        use crate::security_level::{Act, Decision, levels};
+        if cfg!(test) {
+            return;
+        }
+        let unread: Vec<String> = {
+            let preview = self.preview.borrow();
+            preview.document_pictures().into_iter().filter(|picture| preview.picture_bytes(picture.asset).is_none())
+                .filter_map(|picture| picture.link).collect()
+        };
+        let Some(first) = unread.first() else { return };
+        let more = if unread.len() > 1 { format!(" 외 {}개", unread.len() - 1) } else { String::new() };
+        match levels().decide(Act::OutsideObject) {
+            Decision::Block => self.set_notice(hwnd, format!("문서 보안 수준이 높아 연결 그림을 읽지 않았습니다: {first}{more}")),
+            Decision::Ask if self.security_allows(hwnd, Act::OutsideObject, &format!("연결 그림 {first}{more}")) => {
+                let outcome = self.preview.borrow_mut().refresh_linked_pictures();
+                if let Ok((_, missing)) = outcome && !missing.is_empty() {
+                    self.set_notice(hwnd, format!("연결 그림 {}개는 파일을 찾지 못했습니다: {}", missing.len(), missing[0]));
+                }
+                invalidate(hwnd);
+            }
+            // At 낮음 every file there was read when the document opened.
+            _ => {}
         }
     }
 
@@ -557,6 +590,9 @@ impl WindowState {
         let Some(_) = self.preview.borrow().chosen_object() else {
             return self.set_notice(hwnd, "등록할 개체 하나를 선택하세요.");
         };
+        if !self.plain_copy_allowed(hwnd) {
+            return;
+        }
         let picture = self.preview.borrow().chosen_picture().filter(|picture| picture.video.is_none());
         let title = if picture.is_some() { "클립아트 등록" } else { "그리기 조각 등록" };
         let name = match self.picture_prompt(hwnd, || crate::story_dialog::edit_single_line(hwnd, title, "등록할 이름", "새 개체")) {
@@ -590,6 +626,9 @@ impl WindowState {
         }
         if self.preview.borrow().chosen_object().is_none() {
             return self.set_notice(hwnd, "그림 파일로 저장할 개체 하나를 선택하세요.");
+        }
+        if !self.plain_copy_allowed(hwnd) {
+            return;
         }
         let Some(svg) = self.preview.borrow().chosen_object_svg() else {
             return self.set_notice(hwnd, "이 개체는 그림으로 저장할 수 없습니다.");

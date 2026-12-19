@@ -472,6 +472,53 @@ pub(super) fn insert_field(core: &mut DocumentCore, at: &(StoryPlace, usize), fi
     Ok(StoryEditOutcome { changed: 1, kept: 0, after: Some((place.clone(), byte + shown.len())) })
 }
 
+/// Puts `field` around `shown` where the characters `bytes` of `place` stood (개인 정보 보호).
+pub(super) fn cover_with_field(
+    core: &mut DocumentCore, place: &StoryPlace, bytes: &std::ops::Range<usize>, mut field: Field, shown: &str,
+) -> Result<(), EditDocumentError> {
+    field.field_id = fresh_field_id(core);
+    let paragraph = paragraph_at(core, place).ok_or(EditDocumentError::ParagraphNotFound)?;
+    let scalars = byte_scalar(&paragraph.text, bytes.start).zip(byte_scalar(&paragraph.text, bytes.end));
+    let (start, end) = scalars.ok_or(EditDocumentError::InvalidRange)?;
+    let mut flow = Flow::read(paragraph).ok_or(EditDocumentError::UnsupportedContent)?;
+    let first = flow.text_slot(start);
+    let shape = flow.slots.get(first).map_or(flow.end_shape, |slot| slot.shape);
+    if flow.slots[first..flow.text_slot(end)].iter().any(|slot| !slot.is_text()) || !flow.replace_text(start, end, "") {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let slot = flow.insertion_slot(start);
+    let id = flow.fresh_id();
+    let mut new = vec![field_slot(id, field, shape)];
+    new.extend(text_slots(shown, shape));
+    new.push(Slot { item: Item::End { id, end_field_id: 0 }, shape });
+    flow.slots.splice(slot..slot, new);
+    flow.write(paragraph_at_mut(core, place).ok_or(EditDocumentError::EditFailed)?);
+    core.relayout_story_places_native(std::slice::from_ref(place), false);
+    Ok(())
+}
+
+/// Takes the field at control `control` of `place` away and puts `original` in place of its text.
+pub(super) fn uncover_field(core: &mut DocumentCore, place: &StoryPlace, control: usize, original: &str) -> Result<(), EditDocumentError> {
+    let paragraph = paragraph_at(core, place).ok_or(EditDocumentError::ParagraphNotFound)?;
+    let mut flow = Flow::read(paragraph).ok_or(EditDocumentError::UnsupportedContent)?;
+    let begin = flow.slots.iter().position(|slot| matches!(&slot.item, Item::Control { id, .. } if *id == control));
+    let end = flow.slots.iter().position(|slot| matches!(&slot.item, Item::End { id, .. } if *id == control));
+    let (Some(begin), Some(end)) = (begin, end) else { return Err(EditDocumentError::UnsupportedContent) };
+    if end <= begin || flow.slots[begin + 1..end].iter().any(|slot| !matches!(slot.item, Item::Char { .. })) {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let shape = flow.slots[if begin + 1 < end { begin + 1 } else { begin }].shape;
+    flow.slots.splice(begin..=end, text_slots(original, shape));
+    flow.write(paragraph_at_mut(core, place).ok_or(EditDocumentError::EditFailed)?);
+    core.relayout_story_places_native(std::slice::from_ref(place), false);
+    Ok(())
+}
+
+/// The paragraph at `place`, to change a control of it without touching its text.
+pub(super) fn story_paragraph_mut<'a>(core: &'a mut DocumentCore, place: &StoryPlace) -> Option<&'a mut Paragraph> {
+    paragraph_at_mut(core, place)
+}
+
 pub(super) fn set_fields(core: &mut DocumentCore, fields: &[(StoryPlace, usize, String, Option<String>)]) -> Outcome {
     let mut outcome = StoryEditOutcome::default();
     let mut touched: Vec<StoryPlace> = Vec::new();

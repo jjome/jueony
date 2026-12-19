@@ -8,7 +8,7 @@ mod hyperlinks;
 mod object_links;
 pub(crate) mod svg_raster;
 mod picture_tools;
-pub use picture_tools::{DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
+pub use picture_tools::{read_linked_pictures_on_open, DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
 pub(crate) mod link_places;
 mod document_link;
 mod tracking;
@@ -31,6 +31,7 @@ pub use story_edit::{StoryAddress, StoryCharacterFormat, StoryControl, StoryEdit
 mod bookmarks;
 mod cell_geometry;
 mod cell_paragraphs;
+mod cell_page_numbers;
 mod cell_fields;
 mod cell_view;
 mod body_paste;
@@ -50,6 +51,8 @@ pub(crate) mod header_footer_view;
 pub(crate) mod story_evidence;
 mod master_page;
 mod story_screens;
+mod text_box_screen;
+mod note_screens;
 mod page_number_beside;
 mod page_background;
 mod page_background_png;
@@ -466,6 +469,18 @@ impl EngineDocument {
         if cell_fields::is_field_paragraph(resolved.paragraph) {
             return cell_fields::replace_field_cell_text(core, range, replacement);
         }
+        if cell_page_numbers::holds(resolved.paragraph) {
+            let (before, selected) = replacement_source(&resolved.paragraph.text, &range.bytes, replacement)?;
+            let first = before.chars().count();
+            let last = first + selected.chars().count();
+            let changed = selected != replacement;
+            let byte = range.bytes.start + replacement.len();
+            if changed {
+                let place = cell_page_numbers::cell_place(core, target)?;
+                cell_page_numbers::replace(core, &place, (first, last), replacement)?;
+            }
+            return Ok(AppliedCellEdit { changed, caret: CellTextPosition { paragraph: target, byte } });
+        }
         if has_unmapped_annotations(resolved.paragraph) && !is_text_with_formula(resolved.paragraph) {
             return Err(EditDocumentError::UnsupportedContent);
         }
@@ -576,7 +591,7 @@ impl EngineDocument {
     }
 
     pub(super) fn apply(&mut self, edit: DocumentEdit<'_>) -> Result<AppliedEdit, EditDocumentError> {
-        if let Some(done) = self.apply_beside_page_numbers(&edit) {
+        if let Some(done) = self.apply_beside_page_numbers(&edit).or_else(|| self.apply_beside_spans(&edit)) {
             return done;
         }
         match edit {
@@ -1236,7 +1251,7 @@ impl EngineDocument {
         let _ = start;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64 / 100);
         self.edit_annotation(&crate::AnnotationEdit::InsertMemo {
-            paragraph: crate::CommentParagraph::Body(target), bytes: at.byte..at.byte, word: false, text: text.to_owned(), author: author.to_owned(),
+            paragraph: crate::CommentParagraph::Body(target), bytes: at.byte..at.byte, last: None, word: false, text: text.to_owned(), author: author.to_owned(),
             created: now + 116_444_736_000_000_000,
         })?;
         Ok(AppliedEdit {
@@ -1510,7 +1525,7 @@ impl EngineDocument {
     pub(super) fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
         let target = position.paragraph;
         let paragraph = body_paragraph(&self.core, target).ok_or(CaretRectError::ParagraphNotFound)?;
-        if has_unmapped_paragraph_metadata(paragraph)
+        if has_unmapped_beside_field_ends(paragraph)
             || !(notes::supports_body_caret(paragraph)
                 || fields::supports_body_caret(paragraph)
                 || form_objects::supports_body_caret(paragraph)
@@ -2359,7 +2374,7 @@ fn only_inline_marks(paragraph: &Paragraph) -> bool {
         && paragraph.controls.iter().all(|control| matches!(control,
             Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_) | Control::HiddenComment(_) | Control::Footnote(_) | Control::Endnote(_)
                 // Objects put in a cell: the core keeps each at its place as text changes beside it.
-                | Control::Picture(_) | Control::Shape(_) | Control::Equation(_) | Control::Form(_)))
+                | Control::Picture(_) | Control::Shape(_) | Control::Equation(_) | Control::Form(_)) || cell_page_numbers::is_page_number(control))
 }
 
 /// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell
@@ -2388,7 +2403,7 @@ fn resolve_typing_cell_paragraph(
     // A paragraph whose only controls are fields (a 상호 참조 put in a cell, 12-17) is typed
     // around them too (`cell_fields`).
     if !paragraph.controls.is_empty() && !is_text_with_formula(paragraph) && !only_inline_marks(paragraph)
-        && cell_fields::field_spans(paragraph).is_none()
+        && cell_fields::field_spans(paragraph).is_none() && !cell_page_numbers::holds(paragraph)
     {
         return Err(EditDocumentError::UnsupportedContent);
     }
@@ -2544,7 +2559,7 @@ fn typable_paragraph<'a>(
     let clear = paragraph.field_ranges.iter().all(|field| end < field.start_char_idx || start > field.end_char_idx
         // The text a memo is over is typed in as any other, inside it.
         || (start > field.start_char_idx && end < field.end_char_idx && paragraph.controls.get(field.control_idx).is_some_and(memos::is_memo_control)));
-    (only_fields && clear && form_objects::edit_keeps_forms(paragraph, start, end) && !has_unmapped_paragraph_metadata(paragraph)).then_some(paragraph)
+    (only_fields && clear && form_objects::edit_keeps_forms(paragraph, start, end) && !has_unmapped_beside_field_ends(paragraph)).then_some(paragraph)
         .ok_or(EditDocumentError::UnsupportedContent)
 }
 
@@ -2564,7 +2579,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
             let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
             let marked = paragraph.controls.iter().all(|control| {
                 matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))
-            }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t');
+            }) && !has_unmapped_beside_field_ends(paragraph) && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t');
             marked.then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
         }
         other => other,
@@ -2692,7 +2707,7 @@ fn character_format_from_flags(bold: bool, italic: bool) -> BodyCharacterFormat 
 /// caret offsets, since neither counts as a logical character the way a note does.
 fn clickable_annotated_paragraph(paragraph: &Paragraph) -> bool {
     let no_notes = !paragraph.controls.iter().any(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_)));
-    !has_unmapped_paragraph_metadata(paragraph)
+    !has_unmapped_beside_field_ends(paragraph)
         && (fields::supports_body_caret(paragraph) || form_objects::supports_body_caret(paragraph) || (no_notes && page_number_field::supports_body_caret(paragraph)) || (no_notes && notes::supports_body_caret(paragraph)))
 }
 
@@ -2701,14 +2716,19 @@ fn has_unmapped_annotations(paragraph: &Paragraph) -> bool {
 }
 
 fn has_unmapped_paragraph_metadata(paragraph: &Paragraph) -> bool {
+    !paragraph.orphan_field_ends.is_empty() || has_unmapped_beside_field_ends(paragraph)
+}
+
+/// [`has_unmapped_paragraph_metadata`] apart from the ends of fields begun in paragraphs before
+/// (a memo over several paragraphs), which the core moves with the text.
+fn has_unmapped_beside_field_ends(paragraph: &Paragraph) -> bool {
     // The ten standard header bytes contain counters and the paragraph instance ID.
     // Nonzero trailing bytes can describe revision metadata that a join would discard.
     let extended_revision = paragraph
         .raw_header_extra
         .get(10..)
         .is_some_and(|extension| extension.iter().any(|&byte| byte != 0));
-    !paragraph.orphan_field_ends.is_empty()
-        || !paragraph.range_tags.is_empty()
+    !paragraph.range_tags.is_empty()
         || (paragraph.title_marks.iter().any(|mark| mark.char_idx != 0) && !title_marks_follow_text(paragraph))
         || !paragraph.markpen_marks.is_empty()
         || extended_revision

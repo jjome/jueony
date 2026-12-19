@@ -207,8 +207,8 @@ impl PictureSaveOptions {
     }
 
     /// Draws each page of `pdf` (which holds `self.pages` in order) and writes its file. Returns
-    /// how many were written. Runs on its own thread.
-    pub(crate) fn write(&self, pdf: &[u8], count: u32) -> Result<usize, String> {
+    /// how many were written. Runs on its own thread; `progress` may stop it between two pages.
+    pub(crate) fn write(&self, pdf: &[u8], count: u32, progress: &crate::long_work::Progress) -> Result<usize, String> {
         let files = self.files(count);
         let work = || -> Result<usize, String> {
             let mut failure = None;
@@ -221,7 +221,9 @@ impl PictureSaveOptions {
                 match saved {
                     Ok(()) => {
                         written += 1;
-                        ControlFlow::Continue(())
+                        progress.step(written as u32, self.pages.len() as u32);
+                        progress.tell(format!("{}쪽 가운데 {written}쪽을 그림으로 저장했습니다.", self.pages.len()));
+                        if progress.stopped() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
                     }
                     Err(error) => {
                         failure = Some(error);

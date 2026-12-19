@@ -462,6 +462,15 @@ pub(crate) const FONT_PREVIEW: u16 = 3301;
 pub(crate) const FINAL_COPY: u16 = 3108;
 /// 저장 파일 형식에 인터넷 문서(*.htm) 추가: 다른 이름으로 저장 also offers an HTML copy.
 pub(crate) const HTML_TYPE: u16 = 3113;
+/// 저장 파일 형식에 인터넷 문서 추가's list: the pages as they look, or text that flows in a browser.
+pub(crate) const HTML_SAVE_KIND: u16 = 3114;
+pub(crate) const HTML_SAVE_KINDS: [&str; 2] = ["쪽 모양 그대로", "웹 문서(글이 흐름)"];
+/// 한글 표준 문서(*.hwpx) 백그라운드 저장: 저장하기 writes the file while editing goes on.
+pub(crate) const BACKGROUND_SAVE: u16 = 3111;
+/// 고화질 그림 압축 안 함: 그림 용량 줄이기 leaves pictures alone when they go in or are saved.
+pub(crate) const KEEP_FINE_PICTURES: u16 = 3615;
+/// 간편 도움말 표시: a button's balloon also says what the command does.
+pub(crate) const EASY_HELP: u16 = 3709;
 /// 동시 저장: each save also writes the document as 형식 ((3116: 0 PDF, 1 HWP, 2 HWPX, 3 HTML)) beside it
 /// or, with 3117 at 1, in 저장 경로 (3119).
 pub(crate) const SIM_SAVE: u16 = 3115;
@@ -516,8 +525,8 @@ pub(crate) fn update_preferences(ticks: &[(u16, bool)], texts: &[(u16, String)])
 }
 
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 39] = [
-    (PASTE_BUTTON, false), (SCRIPT_CONFIRM, false), (PRIVACY_ON_SAVE, false), (INPUT_LANGUAGE, false),
+pub(crate) const PREFERENCES: [(u16, bool); 42] = [
+    (BACKGROUND_SAVE, false), (KEEP_FINE_PICTURES, false), (EASY_HELP, false), (PASTE_BUTTON, false), (SCRIPT_CONFIRM, false), (PRIVACY_ON_SAVE, false), (INPUT_LANGUAGE, false),
     (COMPRESS, true), (REMOVE_PERSONAL, false),
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
     (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, true), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false), (PARTIAL_OBJECT_SELECT, false), (ALL_OFFICE, false), (ENGLISH_REPRESENTATIVE, true), (OBJECT_PASTE_AS_PICTURE, false),

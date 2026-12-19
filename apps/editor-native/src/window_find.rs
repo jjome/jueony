@@ -91,6 +91,10 @@ impl WindowState {
 
     pub(super) fn repeat_document_find(&self, hwnd: HWND, reverse: bool) {
         if !self.find_input_ready(hwnd) { return; }
+        // After 찾아가기 the keys go on to the next such place, as Hangul's 다시 찾기 does.
+        if super::window_story_tools::repeats_go_to() {
+            return self.browse_place(hwnd, !reverse);
+        }
         let mut inputs = self.find_inputs.borrow_mut();
         let Some((document, mut direction)) = inputs.last_search else { return; };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return; };
@@ -191,7 +195,7 @@ impl WindowState {
         closed
     }
 
-    /// The search ends in a 머리말/꼬리말, 바탕쪽, 숨은 설명 or note: its editing screen opens with the
+    /// The search ends in a 머리말/꼬리말, 바탕쪽, 글상자, 숨은 설명 or note: its editing screen opens with the
     /// found text selected, as Hangul leaves the caret there.
     pub(super) fn enter_found_story(&self, hwnd: HWND) {
         use jueony_editor_native::note_editing::BodyNoteKind;
@@ -213,6 +217,8 @@ impl WindowState {
         };
         let control = place.steps.first().map_or(0, |step| step.0);
         let opened = match kind {
+            // The search chose the box already.
+            StoryKind::TextBox => self.open_chosen_text_box(hwnd),
             StoryKind::MasterPage => place.master.is_some_and(|master| {
                 self.open_story_screen(hwnd, EditedStory::MasterPage { section: place.section, index: master })
             }),
@@ -227,6 +233,9 @@ impl WindowState {
                     paragraph: CommentParagraph::Body(anchor), control, byte,
                 }))
             }
+            StoryKind::Footnote | StoryKind::Endnote if self.open_note_screen(hwnd, &jueony_editor_native::annotations::ControlPlace {
+                paragraph: CommentParagraph::Body(anchor), control,
+            }, None) => true,
             StoryKind::Footnote | StoryKind::Endnote => {
                 let stands = self.preview.borrow_mut().stand_at_control(anchor, control);
                 if stands {
@@ -259,6 +268,9 @@ impl WindowState {
             dialog.notification(message, lparam).map(|event| (event, dialog.scope(), dialog.options()))
         });
         let Some((event, scope, options)) = event else { return false };
+        if !matches!(event, FindDialogEvent::Closed) {
+            super::window_story_tools::let_go_to_go();
+        }
         jueony_editor_native::search::install_hanja_reader(crate::hanja::reading);
         if matches!(event, FindDialogEvent::Closed) {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {

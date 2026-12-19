@@ -46,16 +46,25 @@ pub(super) fn location_of(core: &DocumentCore, paragraph: &CommentParagraph) -> 
             section_index: owner.anchor.section, para_index: owner.anchor.paragraph,
             nested_path: vec![NestedEntry::TextBox { control_index: owner.control, para_index: *paragraph }],
         }),
-        CommentParagraph::Story(_) | CommentParagraph::Whole(_) => None,
+        CommentParagraph::InnerBox { holder, control, paragraph } => {
+            let mut location = location_of(core, holder)?;
+            location.nested_path.push(NestedEntry::TextBox { control_index: *control, para_index: *paragraph });
+            Some(location)
+        }
+        CommentParagraph::Story(_) | CommentParagraph::Whole(_) | CommentParagraph::Note(_) => None,
     }?;
     core.paragraph_at(&location)?;
     Some(location)
 }
 
-/// The paragraph the engine's `location` is; none for a text box inside a table or another box,
-/// which has no address here.
-fn paragraph_of(core: &DocumentCore, location: &FieldLocation) -> Option<CommentParagraph> {
+/// The paragraph the engine's `location` is; none for a table inside a text box, which has no
+/// address here.
+pub(super) fn paragraph_of(core: &DocumentCore, location: &FieldLocation) -> Option<CommentParagraph> {
     let anchor = BodyParagraph { section: location.section_index, paragraph: location.para_index };
+    if let ([outer @ .., NestedEntry::TextBox { control_index, para_index }], true) = (&location.nested_path[..], location.nested_path.len() > 1) {
+        let holder = paragraph_of(core, &FieldLocation { nested_path: outer.to_vec(), ..location.clone() })?;
+        return Some(CommentParagraph::InnerBox { holder: Box::new(holder), control: *control_index, paragraph: *para_index });
+    }
     if let [NestedEntry::TextBox { control_index, para_index }] = location.nested_path[..] {
         return Some(CommentParagraph::Story(StoryParagraph::TextBox {
             owner: BodyObjectAddress { anchor, control: control_index }, paragraph: para_index,
@@ -172,6 +181,9 @@ impl EngineDocument {
                 field_id: memo.field_id,
                 bytes: byte_of(&holder.text, memo.start)..byte_of(&holder.text, memo.end),
                 author: memo.author.clone(), created: memo.created, text: memo.text.clone(), shape,
+                tail: memo.tail.iter().filter_map(|(location, end)| {
+                    Some((paragraph_of(&self.core, location)?, byte_of(&self.core.paragraph_at(location)?.text, *end)))
+                }).collect(),
             };
             Some((memo, view))
         }).collect()

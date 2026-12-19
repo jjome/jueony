@@ -243,7 +243,7 @@ impl Preview {
         let search = self.cell_search.as_ref().filter(|search| search.version == self.version)?;
         let Match::Story(place, bytes) = &search.selected else { return None };
         let info = self.editor.story_paragraphs(self.version).ok()?.into_iter().find(|info| info.place == *place)?;
-        matches!(info.kind, StoryKind::Header | StoryKind::Footer | StoryKind::MasterPage | StoryKind::HiddenComment | StoryKind::Footnote | StoryKind::Endnote)
+        matches!(info.kind, StoryKind::TextBox | StoryKind::Header | StoryKind::Footer | StoryKind::MasterPage | StoryKind::HiddenComment | StoryKind::Footnote | StoryKind::Endnote)
             .then(|| (info.kind, place.clone(), bytes.clone()))
     }
 

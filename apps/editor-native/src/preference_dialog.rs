@@ -95,10 +95,10 @@ static CONTROLS: [Control; 233] = [
     c(3109, Kind::Check, [250, 132, 143, 20], "미리 보기 이미지 저장"),
     c(3110, Kind::Check, [45, 156, 174, 20], "한글 문서(*.hwp) 압축 저장"),
     c(crate::phrases::REMOVE_PERSONAL, Kind::Check, [250, 156, 290, 20], "저장할 때 개인 정보(지은이 등) 지우기"),
-    off(3111, Kind::Check, [45, 180, 238, 20], "한글 표준 문서(*.hwpx) 백그라운드 저장 : "),
+    c(crate::phrases::BACKGROUND_SAVE, Kind::Check, [45, 180, 238, 20], "한글 표준 문서(*.hwpx) 백그라운드 저장"),
     c(3112, Kind::Check, [45, 204, 329, 20], "문서를 저장할 때 보호하지 않은 개인 정보 검색"),
     c(3113, Kind::Check, [45, 231, 245, 20], "저장 파일 형식에 인터넷 문서(*.htm) 추가"),
-    off(3114, Kind::Combo, [288, 229, 150, 23], ""),
+    c(crate::phrases::HTML_SAVE_KIND, Kind::Combo, [288, 229, 150, 23], ""),
     c(3115, Kind::Check, [45, 258, 82, 20], "동시 저장"),
     c(3116, Kind::Combo, [65, 280, 244, 23], ""),
     c(3117, Kind::Combo, [315, 280, 150, 23], ""),
@@ -160,8 +160,8 @@ static CONTROLS: [Control; 233] = [
     Control { enabled: true, ..field(3229, [151, 395, 383, 18], "") },
     c(3230, Kind::Label, [65, 424, 85, 20], "줄 뒤 금칙 문자"),
     Control { enabled: true, ..field(3231, [151, 425, 383, 18], "") },
-    off(3232, Kind::Check, [45, 451, 182, 20], "현재 설정 값을 새 문서에 적용"),
-    off(3233, Kind::Label, [45, 485, 504, 20], "[줄 앞/뒤 금칙 문자]를 변경하고 [현재 설정 값을 새 문서에 적용]을 선택하면 현재 문서와 바탕 문서에 금칙 문자를 적용해 주고 이 항목은 자동으로 꺼집니다."),
+    c(APPLY_LINE_RULES, Kind::Check, [45, 451, 182, 20], "현재 설정 값을 새 문서에 적용"),
+    c(3233, Kind::Label, [45, 485, 504, 20], "[줄 앞/뒤 금칙 문자]를 변경하고 [현재 설정 값을 새 문서에 적용]을 선택하면 현재 문서와 바탕 문서에 금칙 문자를 적용해 주고 이 항목은 자동으로 꺼집니다."),
     c(3300, Kind::Section, [35, 57, 517, 16], "글꼴 보기"),
     c(3301, Kind::Check, [45, 78, 204, 20], "서식 도구 상자에서 글꼴 미리 보기"),
     c(RECENT_FONTS, Kind::Check, [45, 105, 165, 20], "최근에 사용한 글꼴 보이기"),
@@ -253,7 +253,7 @@ static CONTROLS: [Control; 233] = [
     c(3612, Kind::Label, [170, 206, 32, 20], "세로"),
     c(3613, Kind::Combo, [198, 204, 91, 23], ""),
     c(3614, Kind::Section, [35, 237, 517, 16], "그림 개체"),
-    off(3615, Kind::Check, [45, 258, 146, 20], "고화질 그림 압축 안 함"),
+    c(crate::phrases::KEEP_FINE_PICTURES, Kind::Check, [45, 258, 146, 20], "고화질 그림 압축 안 함"),
     off(3616, Kind::Button, [45, 283, 92, 24], "WMF 그림 보정"),
     off(3617, Kind::Label, [45, 315, 504, 20], "(이전 판 글 문서에 포함된 WMF 그림 중 비정상적으로 표시되는 그림에 대한 보정을 실행합니다. 정상적으로 표시된 WMF 그림에 영향을 줄 수 있으므로 보정 후 문서에 포함된 WMF 그림의 보정 상태를 확인해야합니다.)"),
     c(3618, Kind::Section, [35, 374, 517, 16], "붙이기"),
@@ -267,7 +267,7 @@ static CONTROLS: [Control; 233] = [
     c(3706, Kind::Check, [45, 181, 168, 20], "도구 상자 풍선 도움말 표시"),
     c(3707, Kind::Check, [45, 205, 248, 20], "편집 영역에서 마우스로 가리키면 설명 표시"),
     c(3708, Kind::Check, [59, 229, 118, 20], "개체 설명문 표시"),
-    off(3709, Kind::Check, [45, 253, 118, 20], "간편 도움말 표시"),
+    c(crate::phrases::EASY_HELP, Kind::Check, [45, 253, 118, 20], "간편 도움말 표시"),
     c(3710, Kind::Check, [45, 277, 118, 20], "입력기 언어 표시"),
     c(3711, Kind::Check, [45, 301, 179, 20], "제목 표시줄에 파일 경로 표시"),
     c(3712, Kind::Label, [45, 328, 57, 20], "단위 표시"),
@@ -300,6 +300,8 @@ pub(crate) struct PreferenceChoice {
     pub(crate) recent_fonts: Option<Option<u8>>,
     /// 하이퍼링크 글자 모양's 문서 전체 적용: every link in the document takes the chosen look.
     pub(crate) restyle_links: bool,
+    /// 금칙 문자's 현재 설정 값을 새 문서에 적용: the 바탕 문서 takes the lists too.
+    pub(crate) line_rules_to_template: bool,
     /// 대표 글꼴 등록하기: the document's block gives the representative fonts.
     pub(crate) register_representative: bool,
 }
@@ -312,6 +314,8 @@ const PAPERS: [(&str, f64, f64); 7] = [
 ];
 /// 용지 여백's fields in [`PageMargins`] order: 왼쪽, 오른쪽, 위쪽, 아래쪽, 머리말, 꼬리말, 제본.
 const MARGINS: [u16; 7] = [3420, 3424, 3416, 3428, 3418, 3426, 3422];
+/// 현재 설정 값을 새 문서에 적용; it is off again the next time 환경 설정 opens.
+const APPLY_LINE_RULES: u16 = 3232;
 const PAPER_KIND: u16 = 3402;
 const PAPER_WIDTH: u16 = 3404;
 const PAPER_LENGTH: u16 = 3406;
@@ -441,6 +445,8 @@ fn initialize_values(window: HWND, state: &State) {
     let code = crate::phrases::preference_text(crate::phrases::TEXT_READ_CODE).trim().parse::<usize>().ok()
         .filter(|code| *code < crate::text_import::TEXT_CODES.len()).unwrap_or(0);
     hd::fill_combo(window, crate::phrases::TEXT_READ_CODE, &crate::text_import::TEXT_CODES, code);
+    let kind = usize::from(crate::phrases::preference_text(crate::phrases::HTML_SAVE_KIND).trim() == "1");
+    hd::fill_combo(window, crate::phrases::HTML_SAVE_KIND, &crate::phrases::HTML_SAVE_KINDS, kind);
     // HTML 문서 붙이기 형식 지정's choice.
     let kind = usize::from(crate::phrases::preference_text(crate::phrases::HTML_PASTE_KIND).trim() == "1");
     hd::fill_combo(window, crate::phrases::HTML_PASTE_KIND, &crate::phrases::HTML_PASTE_KINDS, kind);
@@ -581,6 +587,7 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     }
     texts.push((crate::phrases::TEXT_READ_FIXED, if ticked(window, 3501) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_READ_CODE, hd::combo_selection(window, crate::phrases::TEXT_READ_CODE).unwrap_or(0).to_string()));
+    texts.push((crate::phrases::HTML_SAVE_KIND, hd::combo_selection(window, crate::phrases::HTML_SAVE_KIND).unwrap_or(0).min(1).to_string()));
     texts.push((crate::phrases::HTML_PASTE_KIND, hd::combo_selection(window, crate::phrases::HTML_PASTE_KIND).unwrap_or(0).min(1).to_string()));
     texts.push((crate::phrases::HTML_READ_FIXED, if ticked(window, 3511) { "1" } else if ticked(window, 3514) { "2" } else { "0" }.to_owned()));
     texts.push((crate::phrases::HTML_READ_CODE, hd::combo_selection(window, crate::phrases::HTML_READ_CODE).unwrap_or(0).to_string()));
@@ -631,6 +638,7 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     choice.paper = (paper != state.offer.paper).then_some(paper);
     choice.recovery = (schedule != state.offer.recovery).then_some(schedule);
     choice.restyle_links = ticked(window, 3035);
+    choice.line_rules_to_template = ticked(window, APPLY_LINE_RULES);
     let (was_shown, was_count) = state.offer.recent_fonts;
     choice.recent_fonts = (shown != was_shown || (shown && count != was_count)).then_some(shown.then_some(count));
     state.choice.set(choice);

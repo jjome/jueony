@@ -2,11 +2,12 @@
 use super::*;
 
 impl Jueony {
-    /// 문서 끼워 넣기 with the choices of Hangul's dialog, as one edit; the caret goes after it.
+    /// 문서 끼워 넣기 of one or more files in order with the choices of Hangul's dialog, as one
+    /// edit; the caret goes after the last.
     pub fn insert_document_with(
-        &mut self, version: DocumentVersion, at: TextPosition, bytes: &[u8], options: &crate::DocumentInsertOptions,
+        &mut self, version: DocumentVersion, at: TextPosition, documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<EditReceipt, DocumentError> {
-        self.host.insert_document_with(version, at, bytes, options)
+        self.host.insert_document_with(version, at, documents)
     }
 
     /// 쪽 번호 넣기: the page number, the page count or both at a body caret, in number shape
@@ -15,6 +16,14 @@ impl Jueony {
         &mut self, version: DocumentVersion, at: TextPosition, what: crate::PageNumberText, format: u8,
     ) -> Result<EditReceipt, DocumentError> {
         self.host.insert_page_number_text(version, at, what, format)
+    }
+
+    /// [`Self::insert_page_number_text`] in a table cell, a nested cell or a text box; gives the
+    /// byte after what went in.
+    pub fn insert_page_number_in(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, what: crate::PageNumberText, format: u8,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_page_number_in(version, place, byte, what, format)
     }
 
     /// Whether 줄 번호 leaves the body paragraph out (현재 문단 건너뜀).

@@ -224,7 +224,7 @@ impl WindowState {
         match self.edited_story() {
             Some(EditedStory::MasterPage { .. }) => tabs.push(items::MASTER_TAB),
             Some(EditedStory::HeaderFooter(_)) => tabs.push(items::HEADER_FOOTER_TAB),
-            None => {}
+            Some(EditedStory::TextBox(_)) | None => {}
         }
         let annotations = preview.annotation_context();
         if annotations.note.is_some() {

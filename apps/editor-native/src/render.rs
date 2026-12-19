@@ -691,6 +691,8 @@ impl Surface {
             }
             let view = Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0);
             self.target.SetTransform(&view);
+            // The text of a turned text box being edited is drawn turned over the page behind it.
+            let text_view = story_backdrop.turned(view, &paper, page.zoom);
             let drawings = document_page.map(|document| &document.drawings);
             // The drawing objects of one plane: 0 behind the text, 1 with it, 2 in front of it.
             let show_pictures = crate::hangul_chrome::view_flag("그림");
@@ -706,7 +708,7 @@ impl Surface {
                             picture.draw(ink_target);
                         }
                     } else {
-                        inks.draw(ink_target, ink_factory, ink_brush, &page, view, item)?;
+                        inks.draw(ink_target, ink_factory, ink_brush, &page, text_view, item)?;
                     }
                 }
                 Ok(())
@@ -763,7 +765,8 @@ impl Surface {
                     self.target.DrawRectangle(&edge, &self.outline, pixel, None::<&ID2D1StrokeStyle>);
                 }
                 self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                story_backdrop.draw(&self.target, &paper, page.zoom)?;
+                story_backdrop.draw(&self.target, &paper, page.zoom, view, text_view)?;
+                self.target.SetTransform(&text_view);
                 // 제본 belongs to the body.s outside: the left (맞쪽: right on even pages) or the top.
                 let even = frame.document_page.is_some_and(|shown| shown.index % 2 == 1);
                 let body_margins = self.body_margins.map(|[left, top, right, bottom]| match self.body_gutter {
@@ -790,9 +793,7 @@ impl Surface {
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
                 object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, false);
-                crate::review_notes::draw_changes(
-                    &self.target, &self.paper, status_format, &paper, page.zoom, &self.change_marks, !self.memos.memos.is_empty(),
-                );
+                crate::review_notes::draw_changes(&self.target, &self.paper, &paper, page.zoom, &self.change_marks);
                 if !self.control_marks.is_empty() {
                     // 조판 부호: the control code's name in small blue brackets just above its line.
                     self.paper.SetColor(&rgb(40, 90, 200));
@@ -1486,9 +1487,15 @@ impl Surface {
                 }
                 object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, true);
                 object_overlay::draw(&self.target, &self.paper, &page);
+                self.target.SetTransform(&view);
                 self.target.PopAxisAlignedClip();
+                let (memo_left, note_left) = crate::memo_boxes::columns(
+                    (paper.left, paper.right), page.zoom, viewport.right, self.memos.column_width(page.zoom),
+                    crate::review_notes::column_width(&self.change_marks, page.zoom),
+                );
+                crate::review_notes::draw_notes(&self.target, &self.paper, status_format, &paper, page.zoom, &self.change_marks, note_left);
                 crate::memo_boxes::draw(
-                    &self.target, &self.paper, &self.memos, &paper, page.zoom, viewport.right, content_left as f32 * dip_per_pixel,
+                    &self.target, &self.paper, &self.memos, &paper, page.zoom, memo_left, content_left as f32 * dip_per_pixel,
                 );
                 if clipped_viewport.is_some() {
                     self.target.PopAxisAlignedClip();

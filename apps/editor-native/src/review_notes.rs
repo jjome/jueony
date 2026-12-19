@@ -14,8 +14,6 @@ const AUTHOR_COLOURS: [[u8; 3]; 6] =
 const GAP: f32 = 14.0;
 const TITLE: f32 = 16.0;
 const LINE: f32 = 15.0;
-/// Where the notes go when memos stand beside the page too.
-const MEMO_COLUMN: f32 = 230.0;
 
 fn colour([red, green, blue]: [u8; 3]) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: f32::from(red) / 255.0, g: f32::from(green) / 255.0, b: f32::from(blue) / 255.0, a: 1.0 }
@@ -95,24 +93,31 @@ impl Pen<'_> {
     }
 }
 
-/// Draws the marks of the shown page, whose paper is `paper` at `zoom`. The brush is left white.
-pub(crate) fn draw_changes(
-    target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush, format: &IDWriteTextFormat,
-    paper: &D2D_RECT_F, zoom: f32, marks: &ChangeMarks, beside_memos: bool,
-) {
+/// Draws the marks on the text of the shown page, whose paper is `paper` at `zoom`. The brush is
+/// left white.
+pub(crate) fn draw_changes(target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush, paper: &D2D_RECT_F, zoom: f32, marks: &ChangeMarks) {
     if *marks == ChangeMarks::default() {
         return;
     }
     let display = crate::phrases::track_display();
     let pen = Pen { target, brush };
-    let place = |(line, _): &ChangeLine| {
+    let place = |(line, ..): &ChangeLine| {
         let [left, top, right, height] = *line;
         [paper.left + left * zoom, paper.top + top * zoom, paper.left + right * zoom, paper.top + (top + height) * zoom]
     };
 
     for line in &marks.inserted {
         pen.colour(author_colour(display.colours[0], line.1));
-        let [left, _, right, bottom] = place(line);
+        let [left, top, right, bottom] = place(line);
+        if line.2 {
+            // Down the left of a column, where vertical text has its 밑줄.
+            let bottom = bottom.max(top + 2.0);
+            pen.fill(left, top, left + 1.0, bottom);
+            if display.inserted_lines() == 2 {
+                pen.fill(left - 2.5, top, left - 1.5, bottom);
+            }
+            continue;
+        }
         let right = right.max(left + 2.0);
         pen.fill(left, bottom - 1.0, right, bottom);
         if display.inserted_lines() == 2 {
@@ -122,6 +127,18 @@ pub(crate) fn draw_changes(
     for line in marks.deleted.iter().filter(|_| display.shows_deleted()) {
         pen.colour(author_colour(display.colours[1], line.1));
         let [left, top, right, bottom] = place(line);
+        if line.2 {
+            let middle = (left + right) / 2.0;
+            if bottom - top < 1.0 {
+                pen.fill(left, top - 1.0, right, top + 1.0);
+            } else if display.shapes[1] == 1 {
+                pen.fill(middle - 2.0, top, middle - 1.0, bottom);
+                pen.fill(middle + 1.0, top, middle + 2.0, bottom);
+            } else {
+                pen.fill(middle - 0.5, top, middle + 0.5, bottom);
+            }
+            continue;
+        }
         if right - left < 1.0 {
             pen.fill(left - 1.0, top, left + 1.0, bottom);
             continue;
@@ -136,7 +153,15 @@ pub(crate) fn draw_changes(
     }
     for line in marks.formats.iter().filter(|_| display.shapes[3] != 0) {
         pen.colour(author_colour(display.colours[3], line.1));
-        let [left, _, right, bottom] = place(line);
+        let [left, top, right, bottom] = place(line);
+        if line.2 {
+            let mut at = top;
+            while at < bottom {
+                pen.fill(left - 1.0, at, left, (at + 2.0).min(bottom));
+                at += 4.0;
+            }
+            continue;
+        }
         let mut at = left;
         while at < right {
             pen.fill(at, bottom, (at + 2.0).min(right), bottom + 1.0);
@@ -150,10 +175,33 @@ pub(crate) fn draw_changes(
         for [top, bottom] in &marks.bars {
             pen.fill(at, paper.top + top * zoom, at + 2.0, paper.top + bottom * zoom);
         }
+        // Over the columns of vertical text.
+        let at = paper.top + 8.0 * zoom.max(0.5);
+        for [left, right] in &marks.level_bars {
+            pen.fill(paper.left + left * zoom, at, paper.left + right * zoom, at + 2.0);
+        }
     }
+    pen.colour([255, 255, 255]);
+}
 
+/// How wide the notes beside the page are; none without any.
+pub(crate) fn column_width(marks: &ChangeMarks, zoom: f32) -> Option<f32> {
+    (!marks.notes.is_empty()).then(|| note_width(crate::phrases::track_display(), zoom))
+}
+
+/// Draws the 변경 안내문 beside the paper from `left` on ([`crate::memo_boxes::columns`]), outside
+/// the page's own clip and before the memo boxes, which lie over their lines. The brush is left
+/// white.
+pub(crate) fn draw_notes(
+    target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush, format: &IDWriteTextFormat,
+    paper: &D2D_RECT_F, zoom: f32, marks: &ChangeMarks, left: f32,
+) {
+    if marks.notes.is_empty() {
+        return;
+    }
+    let display = crate::phrases::track_display();
+    let pen = Pen { target, brush };
     let width = note_width(display, zoom);
-    let left = paper.right + GAP + if beside_memos { MEMO_COLUMN } else { 0.0 };
     let columns = ((width - 12.0) / 6.5) as usize;
     let texts: Vec<Vec<String>> = marks.notes.iter().map(|note| note_lines(&note.text, columns)).collect();
     let heights: Vec<f32> = texts.iter().map(|lines| TITLE + LINE * lines.len() as f32 + 6.0).collect();
@@ -165,7 +213,7 @@ pub(crate) fn draw_changes(
             pen.colour(own);
             let [x, y, height] = note.anchor;
             let base = paper.top + (y + height) * zoom;
-            let bend = paper.right + GAP / 2.0;
+            let bend = (paper.right + GAP / 2.0).min(left);
             let middle = top + TITLE / 2.0;
             pen.fill(paper.left + x * zoom, base, bend, base + 1.0);
             pen.fill(bend, base.min(middle), bend + 1.0, base.max(middle) + 1.0);

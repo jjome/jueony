@@ -185,6 +185,12 @@ pub(crate) fn stored_time(text: &str) -> Option<String> {
     Some(local_time(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds))).filter(|shown| !shown.is_empty())
 }
 
+/// FILETIME ticks (UTC) as [`stored_time`] shows a stored time.
+pub(crate) fn ticks_time(ticks: u64) -> String {
+    let since = std::time::Duration::from_nanos(ticks.saturating_sub(116_444_736_000_000_000).saturating_mul(100));
+    local_time(SystemTime::UNIX_EPOCH + since)
+}
+
 /// "2026년 12월 12일 토요일 오후 3:01:40" in local time.
 #[cfg(windows)]
 pub(crate) fn local_time(time: SystemTime) -> String {

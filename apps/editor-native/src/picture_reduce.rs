@@ -223,7 +223,7 @@ pub(crate) fn reduce(uses: &[&DocumentPicture], bytes: &[u8], settings: ReduceSe
 /// 그림 삽입할 때 적용 on a picture about to go in at `size` on the page.
 pub(crate) fn reduce_new(file: jueony_editor_native::picture_edits::PictureFile, size: (u32, u32)) -> jueony_editor_native::picture_edits::PictureFile {
     let settings = ReduceSettings::load();
-    if !settings.on_insert || file.link.is_some() {
+    if !settings.on_insert || file.link.is_some() || crate::phrases::preference(crate::phrases::KEEP_FINE_PICTURES) {
         return file;
     }
     let one = DocumentPicture {

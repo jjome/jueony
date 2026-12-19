@@ -5,6 +5,9 @@ impl WindowState {
         if !self.active_document_allows_cell_edit() {
             return;
         }
+        if self.edited_note().is_some() || self.edited_story().is_some() {
+            return self.set_notice(hwnd, "주석·머리말·꼬리말·바탕쪽 안에는 각주나 미주를 넣을 수 없습니다.");
+        }
         let result = self.preview.borrow_mut().add_note(kind);
         let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
         match result {
@@ -12,8 +15,11 @@ impl WindowState {
                 let _ = unsafe { SetFocus(Some(hwnd)) };
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
-                // Hangul 2024 takes the caret into a note it puts in a table cell to type it
-                // (12-17/12-18); Jueony opens the new note's box there.
+                // Hangul 2024 takes the caret into a new note to type it.
+                if self.edit_note_here(hwnd, Some(kind)) {
+                    return;
+                }
+                // One that cannot be edited on the page opens its box.
                 // A cell of a table inside a table cell too (12-18).
                 let nested = self.preview.borrow().nested_cell_note_for_edit();
                 if let Some(nested) = nested {
@@ -165,6 +171,9 @@ impl WindowState {
     }
 
     pub(super) fn view_body_endnote(&self, hwnd: HWND) {
+        if self.edit_note_here(hwnd, Some(BodyNoteKind::Endnote)) {
+            return;
+        }
         let captured = self.preview.borrow().body_note_for_edit(BodyNoteKind::Endnote);
         let text = match captured {
             Ok(Some((_, _, text))) => text,
@@ -181,6 +190,10 @@ impl WindowState {
     }
 
     pub(super) fn edit_body_note(&self, hwnd: HWND, kind: BodyNoteKind) {
+        // On the page; the boxes below are for a note that cannot be edited there.
+        if self.edit_note_here(hwnd, Some(kind)) {
+            return;
+        }
         // With a body text box selected, the footnote command opens that box's footnote.
         if kind == BodyNoteKind::Footnote && self.show_text_box_footnote(hwnd) {
             return;

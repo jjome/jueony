@@ -95,7 +95,7 @@ impl WindowState {
         match turned {
             Ok(_) => self.after_section_edit(hwnd),
             Err(_) if paragraph => self.set_notice(hwnd, "본문 문단에 커서를 놓고 줄 번호를 건너뛰세요."),
-            Err(_) => self.set_notice(hwnd, "세로쓰기 구역에는 줄 번호를 표시할 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, "현재 구역에는 줄 번호를 표시할 수 없습니다."),
         }
     }
 
@@ -137,7 +137,7 @@ impl WindowState {
     pub(super) fn change_section_line_numbers(&self, hwnd: HWND) {
         let captured = self.preview.borrow().current_section_line_numbers();
         let Ok(captured) = captured else {
-            return self.set_notice(hwnd, "세로쓰기 구역에는 줄 번호를 표시할 수 없습니다.");
+            return self.set_notice(hwnd, "현재 구역에는 줄 번호를 표시할 수 없습니다.");
         };
         if !self.section_tool_ready(hwnd) {
             return;

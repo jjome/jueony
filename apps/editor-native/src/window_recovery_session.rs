@@ -99,6 +99,7 @@ impl WindowState {
             return;
         }
         self.poll_background_tabs(now);
+        self.poll_waiting_recovery(now);
         let schedule = self.auto_recovery_schedule.get();
         let Ok(mut recovery) = self.recovery.try_borrow_mut() else { return };
         let Some(recovery) = recovery.as_mut() else { return };

@@ -324,6 +324,7 @@ const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
 const PRINT_POLL_TIMER: usize = 1;
 const RECOVERY_TIMER: usize = 2;
+const BACKGROUND_SAVE_TIMER: usize = 0x4A57_2B10;
 const BODY_DRAG_EDGE_TIMER: usize = 4;
 const BODY_DRAG_EDGE_INTERVAL_MS: u32 = 55;
 const BODY_DRAG_EDGE_INSET: f32 = 18.0;
@@ -784,6 +785,8 @@ struct WindowState {
     recent_profile: RefCell<Option<ProfileDirectory>>,
     recent_paths: RefCell<Vec<PathBuf>>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
+    /// 저장하기 may go on in the background while this is set.
+    background_save_wanted: Cell<bool>,
     recovery: RefCell<Option<AutoRecovery>>,
     recovery_catalog: RefCell<Option<ProfileDirectory>>,
     auto_recovery_schedule: Cell<AutoRecoverySchedule>,
@@ -1115,6 +1118,7 @@ impl Window {
             recent_profile: RefCell::new(None),
             recent_paths: RefCell::new(Vec::new()),
             print_job: RefCell::new(None),
+            background_save_wanted: Cell::new(false),
             recovery: RefCell::new(None),
             recovery_catalog: RefCell::new(None),
             auto_recovery_schedule: Cell::new(AutoRecoverySchedule::DEFAULT),
@@ -1470,6 +1474,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
+        WM_TIMER if wparam.0 == BACKGROUND_SAVE_TIMER => state.end_background_save(hwnd, false),
         WM_TIMER if wparam.0 == window_macro_run::MACRO_TIMER => state.macro_tick(hwnd),
         WM_TIMER if wparam.0 == BODY_DRAG_EDGE_TIMER => state.scroll_body_drag_edge(hwnd),
         WM_TIMER if wparam.0 == window_object_mouse::OBJECT_DRAG_TIMER => state.object_drag_timer(hwnd),

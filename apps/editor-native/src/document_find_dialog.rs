@@ -254,8 +254,26 @@ fn search(window: HWND, state: &State) {
     }
     set_text(window, STATUS, "찾는 중입니다...");
     let inside = unsafe { IsDlgButtonChecked(window, i32::from(INSIDE)) } == BST_CHECKED.0;
-    let (candidates, cut) = documents(&folder, inside);
-    let found: Vec<PathBuf> = candidates.iter().filter(|path| fits(path, &words, &conditions)).cloned().collect();
+    let place = folder.clone();
+    let searched = crate::long_work::run(window, "문서 찾기", "문서를 찾는 중입니다.", move |progress| {
+        let (candidates, cut) = documents(&place, inside);
+        let mut found = Vec::new();
+        for (index, path) in candidates.iter().enumerate() {
+            if progress.stopped() {
+                break;
+            }
+            progress.step(index as u32, candidates.len() as u32);
+            progress.tell(path.file_name().unwrap_or_default().to_string_lossy());
+            if fits(path, &words, &conditions) {
+                found.push(path.clone());
+            }
+        }
+        (candidates, cut, found)
+    });
+    let (candidates, cut, found) = match searched {
+        Ok(searched) => searched,
+        Err(stopped) => return set_text(window, STATUS, stopped.notice()),
+    };
     if let Ok(list) = unsafe { GetDlgItem(Some(window), i32::from(LIST)) } {
         unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
         for path in &found {

@@ -205,22 +205,31 @@ impl WindowState {
                 return false;
             }
         };
-        let pdf = self.preview.borrow().print_preview_pdf(&pages);
-        drop(source);
-        let Ok(mut pdf) = pdf else {
+        let Ok(job) = self.preview.borrow().pdf_pages_job(&pages) else {
             self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다.");
             return false;
         };
         let body = self.preview.borrow().page_body_areas();
-        if let Some(mark) = crate::print_watermark::current() {
-            pdf = match crate::print_watermark::bake(pdf, &mark, &body) {
-                Ok(pdf) => pdf,
-                Err(error) => {
-                    show_file_error(hwnd, &error);
-                    return false;
-                }
-            };
-        }
+        let mark = crate::print_watermark::current().map(|mark| (mark, body.clone()));
+        let made = crate::long_work::run(hwnd, "미리 보기", "미리 볼 쪽을 만드는 중입니다.", move |_| {
+            let pdf = job().map_err(|_| "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다.".to_owned())?;
+            match &mark {
+                Some((mark, body)) => crate::print_watermark::bake(pdf, mark, body),
+                None => Ok(pdf),
+            }
+        });
+        drop(source);
+        let pdf = match made {
+            Ok(Ok(pdf)) => pdf,
+            Ok(Err(error)) => {
+                self.set_notice(hwnd, error);
+                return false;
+            }
+            Err(stopped) => {
+                self.set_notice(hwnd, stopped.notice());
+                return false;
+            }
+        };
         let mut extras = extras.clone();
         extras.page_total = count;
         extras.document_name = self.preview.borrow().file_path()

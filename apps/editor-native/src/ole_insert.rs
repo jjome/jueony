@@ -568,6 +568,64 @@ pub(crate) fn open_link(owner: HWND, data: &[u8]) -> Result<(), String> {
     (opened > 32).then_some(()).ok_or_else(|| format!("연결된 파일을 열지 못했습니다: {source}"))
 }
 
+/// Whether the linked object in `data` follows its source by itself (자동) rather than when told to.
+pub(crate) fn link_is_automatic(data: &[u8]) -> bool {
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    // [MS-OLEDS] OLEStream: version, flags, then how the link is updated (1 always, 3 on call).
+    let read = || -> Option<u32> {
+        let (_bytes, storage) = open_storage(data).ok()?;
+        let stream = unsafe { storage.OpenStream(w!("\u{1}Ole"), None, STGM_READ | STGM_SHARE_EXCLUSIVE, 0) }.ok()?;
+        let mut head = [0_u8; 12];
+        let mut length = 0_u32;
+        unsafe { stream.Read(head.as_mut_ptr().cast(), head.len() as u32, Some(&mut length)) }.ok().ok()?;
+        (length == 12).then(|| u32::from_le_bytes([head[8], head[9], head[10], head[11]]))
+    };
+    read() == Some(1)
+}
+
+/// 자동 or 수동 업데이트: the linked object of `data` with that choice in its OLE stream. Its source
+/// is not looked at.
+pub(crate) fn set_link_automatic(data: &[u8], automatic: bool) -> Option<Vec<u8>> {
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let (bytes, storage) = open_storage(data).ok()?;
+    let open = || unsafe { storage.OpenStream(w!("\u{1}Ole"), None, STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0) }.ok();
+    let mut head = [0_u8; 12];
+    let mut length = 0_u32;
+    {
+        let stream = open()?;
+        unsafe { stream.Read(head.as_mut_ptr().cast(), head.len() as u32, Some(&mut length)) }.ok().ok()?;
+    }
+    if length != 12 {
+        return None;
+    }
+    head[8..].copy_from_slice(&(if automatic { 1_u32 } else { 3 }).to_le_bytes());
+    {
+        let stream = open()?;
+        unsafe { stream.Write(head.as_ptr().cast(), head.len() as u32, None) }.ok().ok()?;
+    }
+    unsafe { storage.Commit(STGC_DEFAULT.0 as u32) }.ok()?;
+    storage_bytes(&bytes).ok()
+}
+
+/// The metafile the object in `data` shows, to tell whether an update changed it.
+pub(crate) fn shown_picture(data: &[u8]) -> Option<Vec<u8>> {
+    let _serial = serial();
+    let _ = unsafe { OleInitialize(None) };
+    let (_bytes, storage) = open_storage(data).ok()?;
+    (0..10).find_map(|index| {
+        let name = presentation_name(index);
+        let stream = unsafe { storage.OpenStream(PCWSTR(name.as_ptr()), None, STGM_READ | STGM_SHARE_EXCLUSIVE, 0) }.ok()?;
+        let mut stat = STATSTG::default();
+        unsafe { stream.Stat(&mut stat, STATFLAG_NONAME) }.ok()?;
+        let mut picture = vec![0_u8; usize::try_from(stat.cbSize).ok().filter(|size| *size > 0 && *size < 64 << 20)?];
+        let mut length = 0_u32;
+        unsafe { stream.Read(picture.as_mut_ptr().cast(), picture.len() as u32, Some(&mut length)) }.ok().ok()?;
+        (length as usize == picture.len()).then_some(picture)
+    })
+}
+
 /// OLE 연결's 지금 갱신: a linked object (`data`) brings its picture up to date from its source file
 /// and is saved again; `None` for an object that is not linked.
 pub(crate) fn update_link(data: &[u8]) -> Result<Option<OleEmbedding>, String> {

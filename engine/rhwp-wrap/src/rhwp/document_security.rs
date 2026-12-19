@@ -6,12 +6,13 @@
 //!   it in the root stream `JueonyWriteProtection`, HWPX in `Scripts/JueonyWriteProtection.txt`.
 //! - A protected detail is a PRIVATE_INFO field (`%cpr`), the field Hangul uses for it, showing the
 //!   mask. Its command is `JueonyPrivate:1:` and the encrypted original, which only Jueony releases.
-use ::rhwp::model::control::{Control, FieldType, Parameter, ParameterList};
+use ::rhwp::model::control::{Control, Field, FieldType, Parameter, ParameterList};
 use ::rhwp::model::document::Document as Model;
 use ::rhwp::model::paragraph::Paragraph;
 use ::rhwp::serializer::distribution;
 
-use super::{authenticated_document, EngineDocument};
+use super::{authenticated_document, story_change, EngineDocument};
+use super::story_edit::StoryAddress as StoryPlace;
 use crate::{
     BodyParagraph, CellParagraph, DocumentEdit, DocumentFormat, EditDocumentError, EncodeDocumentError,
     OpenDocumentError, TableAddress, TextRange,
@@ -20,6 +21,8 @@ use crate::{
 const HWP_WRITE_RECORD: &str = "/JueonyWriteProtection";
 const HWPX_WRITE_RECORD: &str = "Scripts/JueonyWriteProtection.txt";
 const PRIVATE_CTRL_ID: u32 = u32::from_be_bytes(*b"%cpr");
+/// How the list of every paragraph names such a field.
+const PRIVATE_LABEL: &str = "개인 정보 보호";
 const CLICK_HERE_CTRL_ID: u32 = u32::from_be_bytes(*b"%clk");
 /// How the command of a detail Jueony protected starts.
 pub const PRIVATE_COMMAND: &str = "JueonyPrivate:1:";
@@ -85,10 +88,12 @@ fn engine_document(core: ::rhwp::DocumentCore, format: DocumentFormat) -> Engine
 }
 
 /// Where a protected detail is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrivatePlace {
     Body(BodyParagraph),
     Cell(CellParagraph),
+    /// Anywhere else: 머리말/꼬리말, 각주/미주, 글상자, captions, 바탕쪽 and tables inside tables.
+    Story(StoryPlace),
 }
 
 /// A detail to protect: its place and byte range, the encrypted original and the mask it shows.
@@ -130,24 +135,34 @@ impl Home {
 }
 
 struct Found {
-    home: Home,
+    place: StoryPlace,
     control: usize,
+    /// Characters of the paragraph before the field.
     start: usize,
     command: String,
     shown: String,
 }
 
-fn collect(paragraph: &Paragraph, home: Home, found: &mut Vec<Found>) {
-    for range in &paragraph.field_ranges {
-        let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { continue };
-        if field.field_type != FieldType::PrivateInfoSecurity {
-            continue;
+/// The body or body table home `place` names; None for any other.
+fn home_of(model: &Model, place: &StoryPlace) -> Option<Home> {
+    let section = place.section;
+    match (place.master, place.steps.as_slice()) {
+        (None, []) => Some(Home::Body { section, paragraph: place.root }),
+        (None, &[(control, cell, paragraph)]) => {
+            let host = model.sections.get(section)?.paragraphs.get(place.root)?;
+            let Some(Control::Table(table)) = host.controls.get(control) else { return None };
+            (cell < table.cells.len()).then_some(Home::Cell { section, parent: place.root, control, cell, paragraph })
         }
-        found.push(Found {
-            home, control: range.control_idx, start: range.start_char_idx, command: field.command.clone(),
-            shown: paragraph.text.chars().skip(range.start_char_idx)
-                .take(range.end_char_idx.saturating_sub(range.start_char_idx)).collect(),
-        });
+        _ => None,
+    }
+}
+
+/// The field that shows `sealed`'s mask.
+fn private_field(sealed: &str) -> Field {
+    let command = format!("{PRIVATE_COMMAND}{sealed}");
+    Field {
+        field_type: FieldType::PrivateInfoSecurity, ctrl_id: PRIVATE_CTRL_ID, parameters: command_list(&command), command,
+        extra_properties: 0x8, ..Default::default()
     }
 }
 
@@ -197,17 +212,13 @@ impl EngineDocument {
 
     fn private_found(&self) -> Vec<Found> {
         let mut found = Vec::new();
-        for (section, body) in self.core.document().sections.iter().enumerate() {
-            for (index, paragraph) in body.paragraphs.iter().enumerate() {
-                collect(paragraph, Home::Body { section, paragraph: index }, &mut found);
-                for (control, item) in paragraph.controls.iter().enumerate() {
-                    let Control::Table(table) = item else { continue };
-                    for (cell, holder) in table.cells.iter().enumerate() {
-                        for (inner, text) in holder.paragraphs.iter().enumerate() {
-                            collect(text, Home::Cell { section, parent: index, control, cell, paragraph: inner }, &mut found);
-                        }
-                    }
-                }
+        for info in self.listed_story_paragraphs() {
+            for control in &info.controls {
+                let Some(bytes) = control.text.clone().filter(|_| control.is_field && control.label == PRIVATE_LABEL) else { continue };
+                found.push(Found {
+                    place: info.place.clone(), control: control.slot, start: info.text[..bytes.start].chars().count(),
+                    command: control.command.clone(), shown: info.text.get(bytes).unwrap_or_default().to_owned(),
+                });
             }
         }
         found
@@ -250,9 +261,14 @@ impl EngineDocument {
         if !plain_line(&detail.shown) || !plain_line(&detail.sealed) || detail.bytes.is_empty() {
             return Err(InvalidRange);
         }
-        let home = match detail.place {
-            PrivatePlace::Body(at) => Home::Body { section: at.section, paragraph: at.paragraph },
-            PrivatePlace::Cell(at) => {
+        let home = match &detail.place {
+            PrivatePlace::Story(place) => {
+                return self.atomic_edit(|core| {
+                    story_change::cover_with_field(core, place, &detail.bytes, private_field(&detail.sealed), &detail.shown)
+                });
+            }
+            &PrivatePlace::Body(at) => Home::Body { section: at.section, paragraph: at.paragraph },
+            &PrivatePlace::Cell(at) => {
                 let TableAddress { anchor, control } = at.table;
                 let table = super::body_table(&self.core, at.table).ok_or(ParagraphNotFound)?;
                 let cell = table.cell_index_at(at.row, at.column).ok_or(ParagraphNotFound)?;
@@ -265,15 +281,15 @@ impl EngineDocument {
             text.get(detail.bytes.clone()).ok_or(InvalidRange)?;
             text[..detail.bytes.start].chars().count()
         };
-        let reply = match (home, detail.place) {
-            (Home::Cell { section, parent, control, cell, paragraph }, PrivatePlace::Cell(at)) => {
+        let reply = match (home, &detail.place) {
+            (Home::Cell { section, parent, control, cell, paragraph }, &PrivatePlace::Cell(at)) => {
                 self.replace_cell_text(crate::CellTextRange { paragraph: at, bytes: detail.bytes.clone() }, "")?;
                 self.atomic_edit(|core| {
                     core.insert_click_here_field_at_in_cell(section, parent, control, cell, paragraph, start, false, "", "", "", true)
                         .map_err(|_| UnsupportedContent)
                 })?
             }
-            (Home::Body { section, paragraph }, PrivatePlace::Body(at)) => {
+            (Home::Body { section, paragraph }, &PrivatePlace::Body(at)) => {
                 self.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: at, bytes: detail.bytes.clone() }, replacement: "" })?;
                 self.atomic_edit(|core| {
                     core.insert_click_here_field_at(section, paragraph, start, "", "", "", true).map_err(|_| UnsupportedContent)
@@ -306,17 +322,20 @@ impl EngineDocument {
     /// Puts `original` where the protected detail `found` stands, as ordinary text.
     fn release_one(&mut self, found: &Found, original: &str) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, UnsupportedContent};
+        let Some(home) = home_of(self.core.document(), &found.place) else {
+            return self.atomic_edit(|core| story_change::uncover_field(core, &found.place, found.control, original));
+        };
         // The engine removes only 누름틀 fields, so the field becomes one first.
         let mut staged = self.core.document().clone();
-        let paragraph = paragraph_at(&mut staged, found.home).ok_or(EditFailed)?;
+        let paragraph = paragraph_at(&mut staged, home).ok_or(EditFailed)?;
         let Some(Control::Field(field)) = paragraph.controls.get_mut(found.control) else { return Err(EditFailed) };
         field.field_type = FieldType::ClickHere;
         field.ctrl_id = CLICK_HERE_CTRL_ID;
         field.extra_properties = 0x09;
-        staged.sections[found.home.section()].raw_stream = None;
+        staged.sections[home.section()].raw_stream = None;
         self.core.set_document(staged);
         let start = found.start;
-        match found.home {
+        match home {
             Home::Body { section, paragraph } => {
                 self.atomic_edit(|core| core.remove_field_at(section, paragraph, start).map(|_| ()).map_err(|_| UnsupportedContent))?;
                 let text = &self.core.document().sections[section].paragraphs[paragraph].text;
@@ -408,7 +427,7 @@ impl crate::Document {
         }
     }
 
-    /// Every protected detail in the body and in the cells of its tables, in order.
+    /// Every protected detail of the document, in order.
     pub fn private_fields(&self) -> Vec<PrivateField> {
         self.inner.private_found().into_iter().map(|found| PrivateField {
             sealed: found.command.strip_prefix(PRIVATE_COMMAND).map(str::to_owned), shown: found.shown,
@@ -421,8 +440,14 @@ impl crate::Document {
             return Err(EditDocumentError::InvalidRange);
         }
         let mut ordered: Vec<&PrivateDetail> = details.iter().collect();
-        // Later ranges of one paragraph first, so the earlier ones stay where they are.
-        ordered.sort_by_key(|detail| std::cmp::Reverse(detail.bytes.start));
+        // What stands deepest first, for a field changes the numbers of the controls after it, and
+        // later ranges of one paragraph before earlier ones, so those stay where they are.
+        let depth = |place: &PrivatePlace| match place {
+            PrivatePlace::Body(_) => 0,
+            PrivatePlace::Cell(_) => 1,
+            PrivatePlace::Story(place) => place.steps.len(),
+        };
+        ordered.sort_by_key(|detail| std::cmp::Reverse((depth(&detail.place), detail.bytes.start)));
         self.inner.private_edit(|document| ordered.into_iter().try_for_each(|detail| document.place_private(detail)))
     }
 
@@ -448,21 +473,23 @@ impl crate::Document {
             return Err(EditDocumentError::InvalidRange);
         }
         self.inner.private_edit(|document| {
-            let mut staged = document.core.document().clone();
-            for (found, sealed) in found.iter().zip(sealed) {
-                let Some(sealed) = sealed else { continue };
-                let paragraph = paragraph_at(&mut staged, found.home).ok_or(EditDocumentError::EditFailed)?;
-                let Some(Control::Field(field)) = paragraph.controls.get_mut(found.control) else {
-                    return Err(EditDocumentError::EditFailed);
-                };
-                let command = format!("{PRIVATE_COMMAND}{sealed}");
-                field.parameters = command_list(&command);
-                field.raw_parameters_xml = None;
-                field.command = command;
-                staged.sections[found.home.section()].raw_stream = None;
-            }
-            document.core.set_document(staged);
-            Ok(())
+            document.atomic_edit(|core| {
+                for (found, sealed) in found.iter().zip(sealed) {
+                    let Some(sealed) = sealed else { continue };
+                    let paragraph = story_change::story_paragraph_mut(core, &found.place).ok_or(EditDocumentError::EditFailed)?;
+                    let Some(Control::Field(field)) = paragraph.controls.get_mut(found.control) else {
+                        return Err(EditDocumentError::EditFailed);
+                    };
+                    let command = format!("{PRIVATE_COMMAND}{sealed}");
+                    field.parameters = command_list(&command);
+                    field.raw_parameters_xml = None;
+                    field.command = command;
+                    if let Some(section) = core.document_mut().sections.get_mut(found.place.section) {
+                        section.raw_stream = None;
+                    }
+                }
+                Ok(())
+            })
         })
     }
 

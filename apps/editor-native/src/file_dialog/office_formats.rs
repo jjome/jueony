@@ -114,7 +114,12 @@ pub(crate) fn open_pictures(owner: HWND) -> Result<Option<Vec<PathBuf>>, FileDia
         pszName: w!("그림 파일 (*.png; *.jpg; *.jpeg; *.bmp; *.tif; *.tiff; *.gif)"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.gif"),
     }])?;
     unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_ALLOWMULTISELECT)?; }
-    if !show_filesystem_dialog(&dialog, owner)? {
+    chosen_files(&dialog, owner)
+}
+
+/// The files chosen in a dialog that takes several.
+pub(super) fn chosen_files(dialog: &IFileOpenDialog, owner: HWND) -> Result<Option<Vec<PathBuf>>, FileDialogError> {
+    if !show_filesystem_dialog(dialog, owner)? {
         return Ok(None);
     }
     let items = unsafe { dialog.GetResults()? };

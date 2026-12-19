@@ -508,6 +508,9 @@ impl WindowState {
         if all.notes.is_empty() {
             return self.set_notice(hwnd, "저장할 주석이 없습니다.");
         }
+        if !self.plain_copy_allowed(hwnd) {
+            return;
+        }
         let mut lines: Vec<String> = Vec::new();
         for (kind, title) in [(BodyNoteKind::Footnote, "각주"), (BodyNoteKind::Endnote, "미주")] {
             let notes: Vec<&NoteView> = all.notes.iter().filter(|note| note.kind == kind).collect();

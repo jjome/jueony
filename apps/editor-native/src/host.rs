@@ -1700,6 +1700,15 @@ impl Host {
         self.engine().export_html(self.current_document(version).ok()?.engine_document(), title)
     }
 
+    pub(crate) fn conversion_job(&self, version: DocumentVersion) -> Option<crate::ConversionJob> {
+        self.engine().conversion_job(self.current_document(version).ok()?.engine_document())
+    }
+
+    pub(crate) fn pdf_pages_job(&self, version: DocumentVersion, pages: Vec<u32>) -> Result<crate::PagesJob, DocumentError> {
+        self.check_print(version)?;
+        self.engine().pdf_pages_job(self.current_document(version)?.engine_document(), pages)
+    }
+
     pub(crate) fn conversion_hwpx(&self, version: DocumentVersion) -> Option<Vec<u8>> {
         self.engine().conversion_hwpx(self.current_document(version).ok()?.engine_document())
     }

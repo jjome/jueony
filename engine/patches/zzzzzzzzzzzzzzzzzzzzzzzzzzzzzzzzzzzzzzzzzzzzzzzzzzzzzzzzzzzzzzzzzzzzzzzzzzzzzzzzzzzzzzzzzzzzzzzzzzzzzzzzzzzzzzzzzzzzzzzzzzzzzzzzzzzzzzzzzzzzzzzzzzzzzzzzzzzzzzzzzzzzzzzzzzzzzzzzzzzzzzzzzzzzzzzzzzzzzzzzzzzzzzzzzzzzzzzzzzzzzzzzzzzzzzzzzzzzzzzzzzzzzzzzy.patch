@@ -1,0 +1,335 @@
+diff --git a/src/document_core/track_changes.rs b/src/document_core/track_changes.rs
+index 193dd5f..31867a2 100644
+--- a/src/document_core/track_changes.rs
++++ b/src/document_core/track_changes.rs
+@@ -107,6 +107,8 @@ struct Mark {
+ enum What {
+     Char(char),
+     Control(Discriminant<Control>),
++    /// [Jueony -y] The control with this index, changed so that it counts as another one.
++    Changed(usize),
+     End,
+ }
+ 
+@@ -300,6 +302,146 @@ fn list_text(list: &[Paragraph]) -> Vec<&str> {
+     list.iter().map(|paragraph| paragraph.text.as_str()).collect()
+ }
+ 
++/// [Jueony -y] Objects whose own properties or cells one edit changed while every text around and
++/// inside them stayed: neither format has a mark for that, so such an object is recorded as the
++/// old one deleted and the new one inserted.
++fn changed_objects(before: &Document, after: &Document, properties: bool) -> Vec<Vec<usize>> {
++    let mut found = ObjectChanges { places: Vec::new(), alike: Vec::new() };
++    let same = before.sections.len() == after.sections.len()
++        && before.sections.iter().zip(&after.sections).enumerate()
++            .all(|(index, (one, other))| found.list(&one.paragraphs, &other.paragraphs, &[index]));
++    if !same {
++        return Vec::new();
++    }
++    let ObjectChanges { mut places, alike } = found;
++    if properties {
++        places.extend(alike.into_iter().filter(|(_, one, other)| frame_differs(one, other)).map(|(place, _, _)| place));
++    }
++    places
++}
++
++struct ObjectChanges<'a> {
++    places: Vec<Vec<usize>>,
++    /// Objects of the same build, whose properties are still to be compared.
++    alike: Vec<(Vec<usize>, &'a Control, &'a Control)>,
++}
++
++impl<'a> ObjectChanges<'a> {
++    /// False when the lists differ in text, shapes or number, which the stream marks record.
++    fn list(&mut self, before: &'a [Paragraph], after: &'a [Paragraph], prefix: &[usize]) -> bool {
++        before.len() == after.len()
++            && before.iter().zip(after).enumerate().all(|(index, (one, other))| {
++                same_stream(one, other) && same_shapes(one, other)
++                    && one.controls.iter().zip(&other.controls).enumerate().all(|(position, (one, other))| {
++                        let mut place = prefix.to_vec();
++                        place.extend([index, position]);
++                        self.control(one, other, place)
++                    })
++            })
++    }
++
++    fn control(&mut self, before: &'a Control, after: &'a Control, place: Vec<usize>) -> bool {
++        let object = matches!(before, Control::Table(_) | Control::Shape(_) | Control::Picture(_) | Control::Equation(_));
++        let (old, new) = (control_lists(before), control_lists(after));
++        let rebuilt = match (before, after) {
++            (Control::Table(one), Control::Table(other)) => {
++                one.row_count != other.row_count || one.col_count != other.col_count || one.cells.len() != other.cells.len()
++                    || one.cells.iter().zip(&other.cells).any(|(a, b)| {
++                        (a.row, a.col, a.row_span, a.col_span) != (b.row, b.col, b.row_span, b.col_span)
++                    })
++            }
++            _ => false,
++        };
++        if object && (rebuilt || old.len() != new.len()) {
++            self.places.push(place);
++            return true;
++        }
++        if old.len() != new.len() {
++            return false;
++        }
++        for (number, (one, other)) in old.into_iter().zip(new).enumerate() {
++            let mut inner = place.clone();
++            inner.push(number);
++            if !self.list(one, other, &inner) {
++                return false;
++            }
++        }
++        if object {
++            self.alike.push((place, before, after));
++        }
++        true
++    }
++}
++
++/// Whether a person would see another property: raw copies, identities and stacking numbers,
++/// which other edits renew, do not count.
++fn frame_differs(before: &Control, after: &Control) -> bool {
++    fn plain(value: &mut serde_json::Value) {
++        match value {
++            serde_json::Value::Object(map) => {
++                map.retain(|key, _| {
++                    !key.starts_with("raw_") && !key.starts_with("render")
++                        && !matches!(key.as_str(), "attr" | "instance_id" | "inst_id" | "z_order" | "paragraphs" | "cells" | "cell_grid" | "row_sizes")
++                });
++                map.values_mut().for_each(plain);
++            }
++            serde_json::Value::Array(items) => items.iter_mut().for_each(plain),
++            _ => {}
++        }
++    }
++    fn frame(control: &Control) -> Option<serde_json::Value> {
++        let mut bare = control.clone();
++        control_lists_mut(&mut bare).into_iter().for_each(Vec::clear);
++        let mut value = match &bare {
++            Control::Table(table) => serde_json::to_value(table),
++            Control::Shape(shape) => serde_json::to_value(shape),
++            Control::Picture(picture) => serde_json::to_value(picture),
++            Control::Equation(equation) => serde_json::to_value(equation),
++            _ => return None,
++        }.ok()?;
++        plain(&mut value);
++        Some(value)
++    }
++    if let (Control::Table(one), Control::Table(other)) = (before, after) {
++        let cells = one.cells.iter().zip(&other.cells).any(|(a, b)| {
++            (a.width, a.height, a.border_fill_id, a.text_direction, a.line_wrap, a.apply_inner_margin, a.is_header)
++                != (b.width, b.height, b.border_fill_id, b.text_direction, b.line_wrap, b.apply_inner_margin, b.is_header)
++                || a.vertical_align != b.vertical_align || a.field_name != b.field_name
++                || (a.padding.left, a.padding.right, a.padding.top, a.padding.bottom)
++                    != (b.padding.left, b.padding.right, b.padding.top, b.padding.bottom)
++        });
++        if cells {
++            return true;
++        }
++        // The cells were compared; a copy without them is quick to make.
++        let bare = |table: &crate::model::table::Table| {
++            let mut common = serde_json::to_value((
++                &table.common, &table.zones, &table.padding, table.border_fill_id, table.cell_spacing, table.repeat_header,
++            )).unwrap_or_default();
++            plain(&mut common);
++            common
++        };
++        return one.page_break != other.page_break || bare(one) != bare(other)
++            || (one.outer_margin_left, one.outer_margin_right, one.outer_margin_top, one.outer_margin_bottom)
++                != (other.outer_margin_left, other.outer_margin_right, other.outer_margin_top, other.outer_margin_bottom);
++    }
++    frame(before) != frame(after)
++}
++
++/// The deleted copy of an object has an identity of its own.
++fn give_identity(control: &mut Control, add: u32) {
++    let common = match control {
++        Control::Table(table) => &mut table.common,
++        Control::Shape(shape) => shape.common_mut(),
++        Control::Picture(picture) => &mut picture.common,
++        Control::Equation(equation) => &mut equation.common,
++        _ => return,
++    };
++    if common.instance_id != 0 {
++        common.instance_id = common.instance_id.wrapping_add(add).max(1);
++    }
++}
++
+ /// Takes the paragraph's own shape, style and header tail from `source`.
+ fn copy_shape(target: &mut Paragraph, source: &Paragraph) {
+     target.para_shape_id = source.para_shape_id;
+@@ -312,7 +454,7 @@ fn copy_shape(target: &mut Paragraph, source: &Paragraph) {
+ fn split_offset(paragraph: &Paragraph, tokens: &[Token], index: usize) -> usize {
+     tokens[..index].iter().filter(|token| match token.what {
+         What::Char(_) => true,
+-        What::Control(_) => Paragraph::is_split_movable_control(&paragraph.controls[token.index]),
++        What::Control(_) | What::Changed(_) => Paragraph::is_split_movable_control(&paragraph.controls[token.index]),
+         What::End => false,
+     }).count()
+ }
+@@ -379,7 +521,7 @@ fn strip(paragraph: &mut Paragraph, keep: &[bool]) -> bool {
+             continue;
+         }
+         match all[index].what {
+-            What::Control(_) => remove_control(paragraph, all[index].index),
++            What::Control(_) | What::Changed(_) => remove_control(paragraph, all[index].index),
+             What::Char(_) => {
+                 let last = all[index].index;
+                 while index > 0 && !keep[index - 1] && matches!(all[index - 1].what, What::Char(_)) {
+@@ -410,6 +552,10 @@ struct Work {
+     /// Shape changes this edit made: (kind, new, old, number).
+     shapes: Vec<(u8, u32, u32, u32)>,
+     touched: Vec<TrackPlace>,
++    /// [Jueony -y] Objects this edit changed as such: section, paragraph, control and deeper.
++    objects: Vec<Vec<usize>>,
++    /// The changed controls of the one paragraph being merged.
++    changed: Vec<usize>,
+     /// Text was put back, so the shown document needs laying out again.
+     rebuilt: bool,
+     failed: bool,
+@@ -537,11 +683,31 @@ impl Work {
+             session,
+             shapes: Vec::new(),
+             touched: Vec::new(),
++            objects: Vec::new(),
++            changed: Vec::new(),
+             rebuilt: false,
+             failed: false,
+         }
+     }
+ 
++    /// [Jueony -y] The controls of the paragraph at `prefix`, `index` to record as replaced: not
++    /// one this author put in since tracking began, nor one already deleted.
++    fn replaced_controls(&self, before: &Paragraph, prefix: &[usize], index: usize) -> Vec<usize> {
++        let here: Vec<usize> = self.objects.iter()
++            .filter(|place| place.len() == prefix.len() + 2 && place.starts_with(prefix) && place[prefix.len()] == index)
++            .map(|place| place[prefix.len() + 1]).collect();
++        if here.is_empty() {
++            return here;
++        }
++        let own = tokens(before);
++        let marks = marks(before, &own);
++        here.into_iter().filter(|control| {
++            own.iter().zip(&marks).any(|(token, mark)| {
++                matches!(token.what, What::Control(_)) && token.index == *control && mark.del == 0 && !(mark.ins != 0 && self.own(mark.ins))
++            })
++        }).collect()
++    }
++
+     fn own(&self, id: u32) -> bool {
+         self.author != 0 && self.record(id).is_some_and(|record| record.author == self.author)
+     }
+@@ -644,6 +810,20 @@ impl Work {
+             }
+             return;
+         }
++        let replaced = if self.objects.is_empty() { Vec::new() } else { self.replaced_controls(before, prefix, index) };
++        if !replaced.is_empty() {
++            let mut old = before.clone();
++            let add = 0x0100_0000_u32.wrapping_add(self.records.len() as u32);
++            for control in &replaced {
++                give_identity(&mut old.controls[*control], add);
++            }
++            let taken = std::mem::take(after);
++            self.changed = replaced;
++            if let Some(merged) = self.merge_region(std::slice::from_ref(&old), vec![taken], prefix, index, false).pop() {
++                *after = merged;
++            }
++            return;
++        }
+         if after.track != before.track {
+             after.track.clone_from(&before.track);
+         }
+@@ -690,6 +870,7 @@ impl Work {
+     ) -> Vec<Paragraph> {
+         let old = flatten(before, true);
+         let new = flatten(&after, false);
++        let changed = std::mem::take(&mut self.changed);
+         let view = self.session.view;
+         let recording = self.session.recording;
+         let count = old.tokens.len();
+@@ -698,7 +879,10 @@ impl Work {
+             .collect();
+         let visible: Vec<usize> = (0..count).filter(|&index| !hidden[index]).collect();
+         let old_what: Vec<What> = visible.iter().map(|&index| old.tokens[index].1.what).collect();
+-        let new_what: Vec<What> = new.tokens.iter().map(|(_, token)| token.what).collect();
++        let new_what: Vec<What> = new.tokens.iter().map(|(_, token)| match token.what {
++            What::Control(_) if changed.contains(&token.index) => What::Changed(token.index),
++            what => what,
++        }).collect();
+         let parts = differences(&old_what, &new_what, |index| old.marks[visible[index]].del != 0);
+ 
+         let mut out: Vec<(Mark, Origin)> = Vec::with_capacity(new.tokens.len());
+@@ -1286,7 +1470,7 @@ impl Listing<'_> {
+                     if item.text.len() < 600 {
+                         item.text.push(match token.what {
+                             What::Char(ch) => ch,
+-                            What::Control(_) => '□',
++                            What::Control(_) | What::Changed(_) => '□',
+                             What::End => '\n',
+                         });
+                     }
+@@ -1299,7 +1483,7 @@ impl Listing<'_> {
+                 }
+                 match token.what {
+                     What::Char(_) => char_at += 1,
+-                    What::Control(_) => {
++                    What::Control(_) | What::Changed(_) => {
+                         for (number, inner) in control_lists(&paragraph.controls[token.index]).into_iter().enumerate() {
+                             let mut place = prefix.to_vec();
+                             place.extend([paragraph_at, control_at, number]);
+@@ -1391,6 +1575,9 @@ impl DocumentCore {
+         let sections = before.sections.len().min(after.sections.len());
+         // Sections that came or went move the others; line them up from both ends.
+         let same = before.sections.len() == after.sections.len();
++        if work.session.recording && !view.hides() {
++            work.objects = changed_objects(before, &after, work.session.shapes);
++        }
+         let head = if same {
+             sections
+         } else {
+@@ -1478,6 +1665,44 @@ impl DocumentCore {
+         }
+     }
+ 
++    /// [Jueony -y] A core of its own that will draw this document as it is now, to make pages on
++    /// another thread. It is laid out there, by [`Self::lay_out_output_copy`].
++    pub fn output_copy(&self) -> Self {
++        let mut core = Self::new_empty();
++        core.source_format = self.source_format;
++        core.hangul2024_compat = self.hangul2024_compat;
++        core.respect_vpos_reset = self.respect_vpos_reset;
++        core.opened_with_password = self.opened_with_password;
++        core.file_name.clone_from(&self.file_name);
++        core.hidden_header_footer.clone_from(&self.hidden_header_footer);
++        core.pending_cell_format_vpos = self.pending_cell_format_vpos;
++        core.snapshot_store = vec![(
++            u32::MAX,
++            self.document.clone(),
++            self.text_reflowed_table_paths_for_snapshot(),
++            self.native_endnote_color_paint,
++            self.nested_tac_spacing.clone(),
++            self.ordinary_tac_successor.clone(),
++        )];
++        core
++    }
++
++    /// Lays out a core made by [`Self::output_copy`], the way an undo lays out what it brings back.
++    pub fn lay_out_output_copy(&mut self) -> bool {
++        if self.snapshot_store.is_empty() {
++            return true;
++        }
++        let pending = self.pending_cell_format_vpos;
++        let laid_out = self.restore_snapshot_native(u32::MAX).is_ok();
++        self.snapshot_store.clear();
++        if pending {
++            self.pending_cell_format_vpos = true;
++            self.flush_cell_format_vpos();
++            self.rebuild_derived_state();
++        }
++        laid_out
++    }
++
+     /// A core of its own holding `full`, to write it to a file while a view hides a part of it.
+     pub fn detached_tracked(&self, full: &Document) -> Self {
+         let mut core = Self::new_empty();

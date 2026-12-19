@@ -99,6 +99,9 @@ impl WindowState {
             }
             BrailleOutput::Brf | BrailleOutput::Text => {
                 let kind = if output == BrailleOutput::Brf { ExchangeFile::Brf } else { ExchangeFile::BrailleText };
+                if !self.plain_copy_allowed(hwnd) {
+                    return;
+                }
                 let path = match self.with_dialog(hwnd, || save_exchange_file(hwnd, kind)) {
                     Ok(Some(path)) => path,
                     Ok(None) => return,
@@ -119,7 +122,7 @@ impl WindowState {
 
     /// DAISY로 저장하기: the settings, then a new folder that holds the book.
     pub(super) fn save_daisy(&self, hwnd: HWND) {
-        if !self.reading_command_ready(hwnd) {
+        if !self.reading_command_ready(hwnd) || !self.plain_copy_allowed(hwnd) {
             return;
         }
         let Ok(content) = self.preview.borrow().reading_content() else {

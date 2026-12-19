@@ -1161,7 +1161,7 @@ pub(crate) trait DocumentEngine {
 
     /// 문서 끼워 넣기 with Hangul's choices; returns the caret after what went in.
     fn insert_document_with(
-        &self, _document: &mut Self::Document, _at: TextPosition, _bytes: &[u8], _options: &crate::DocumentInsertOptions,
+        &self, _document: &mut Self::Document, _at: TextPosition, _documents: &[(Vec<u8>, crate::DocumentInsertOptions)],
     ) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -3027,6 +3027,21 @@ pub(crate) trait DocumentEngine {
 
     fn preview_pdf_pages(&self, _document: &Self::Document, _pages: &[u32]) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)
+    }
+
+    /// `preview_pdf_pages` as a job for another thread.
+    fn pdf_pages_job(&self, _document: &Self::Document, _pages: Vec<u32>) -> Result<crate::PagesJob, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// `encode` as a job for another thread; None when only the document itself can be written.
+    fn encode_job(&self, _document: &Self::Document, _format: DocumentFormat) -> Option<crate::PagesJob> {
+        None
+    }
+
+    /// `conversion_hwpx` as a job for another thread.
+    fn conversion_job(&self, _document: &Self::Document) -> Option<crate::ConversionJob> {
+        None
     }
 
     fn page_number_placement(&self, _: &Self::Document) -> Result<Option<crate::PageNumberPlacement>, DocumentError> {

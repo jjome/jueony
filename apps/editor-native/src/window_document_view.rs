@@ -1562,6 +1562,18 @@ impl DocumentFileSession<'_> {
         Ok(FileSaveOutcome::Written)
     }
 
+    /// Starts a 백그라운드 저장 of a document that belongs to no workspace; false leaves the saving
+    /// to `save`.
+    pub(super) fn begin_background_save(&self) -> bool {
+        let path = {
+            let preview = self.preview.borrow();
+            preview.file_path().filter(|_| preview.has_unsaved_changes()).map(Path::to_path_buf)
+        };
+        path.is_some_and(|path| self.with_file_policy(
+            &path, false, |_: &Path| self.preview.borrow_mut().start_background_save(), |_, _, _| Err(FileError::NoFileBinding),
+        ).is_ok())
+    }
+
     fn with_save_policy(
         &self, path: &Path, new_file: bool,
     ) -> std::result::Result<(), FileError> {

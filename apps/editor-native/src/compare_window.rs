@@ -584,25 +584,47 @@ fn register() -> bool {
     })
 }
 
+/// What the window shows of both documents, made away from the window's thread.
+struct Compared {
+    /// Each one's name, its PDF and its pages' sizes.
+    sides: [(String, Vec<u8>, Vec<(f32, f32)>); 2],
+    differences: Vec<DocumentDifference>,
+}
+
 /// Reads both documents and compares them.
-fn prepare(old: (String, &[u8]), new: (String, &[u8])) -> Result<View, &'static str> {
+fn prepare(old: (String, Vec<u8>), new: (String, Vec<u8>), progress: &crate::long_work::Progress) -> Result<Compared, &'static str> {
     const UNREADABLE: &str = "비교할 문서를 읽을 수 없습니다.";
     let mut editor = jueony_editor_native::open();
-    let first = editor.open_document(old.1).map_err(|_| "원본 문서를 열 수 없습니다.")?;
-    let second = editor.open_document(new.1).map_err(|_| "수정한 문서를 열 수 없습니다.")?;
+    let first = editor.open_document(&old.1).map_err(|_| "원본 문서를 열 수 없습니다.")?;
+    progress.step(1, 5);
+    let second = editor.open_document(&new.1).map_err(|_| "수정한 문서를 열 수 없습니다.")?;
+    progress.step(2, 5);
+    progress.tell("다른 곳을 찾는 중입니다.");
     let differences = editor.document_differences(first, second).map_err(|_| UNREADABLE)?;
-    let side = |name: String, version| -> Result<Side, &'static str> {
+    progress.step(3, 5);
+    progress.tell("나란히 보일 쪽을 만드는 중입니다.");
+    let side = |name: String, version| -> Result<_, &'static str> {
+        if progress.stopped() {
+            return Err(UNREADABLE);
+        }
         let total = editor.page_layout(version, 0..1).map_err(|_| UNREADABLE)?.total_pages;
         let layout = editor.page_layout(version, 0..total).map_err(|_| UNREADABLE)?;
         let pages = layout.pages.iter().map(|page| (page.size.width as f32, page.size.height as f32)).collect();
         let pdf = editor.pdf_bytes(version, 0..total).map_err(|_| UNREADABLE)?;
-        Ok(Side::new(name, pdf, pages))
+        Ok((name, pdf, pages))
     };
-    let sides = [side(old.0, first)?, side(new.0, second)?];
-    Ok(View {
-        sides, differences, current: Cell::new(None), memos: Cell::new(true), together: Cell::new(true),
-        zoom: Cell::new(1.0), done: Cell::new(false),
-    })
+    let left = side(old.0, first)?;
+    progress.step(4, 5);
+    Ok(Compared { sides: [left, side(new.0, second)?], differences })
+}
+
+impl Compared {
+    fn view(self) -> View {
+        View {
+            sides: self.sides.map(|(name, pdf, pages)| Side::new(name, pdf, pages)), differences: self.differences,
+            current: Cell::new(None), memos: Cell::new(true), together: Cell::new(true), zoom: Cell::new(1.0), done: Cell::new(false),
+        }
+    }
 }
 
 /// Shows the two documents side by side until the window closes; `Err` says why it could not.
@@ -612,7 +634,9 @@ pub(crate) fn compare(owner: HWND, old: (String, &[u8]), new: (String, &[u8])) -
         return Err(NO_WINDOW);
     }
     let title: Vec<u16> = format!("문서 비교 — {} ↔ {} [읽기 전용]", old.0, new.0).encode_utf16().chain([0]).collect();
-    let view = prepare(old, new)?;
+    let (old, new) = ((old.0, old.1.to_vec()), (new.0, new.1.to_vec()));
+    let view = crate::long_work::run(owner, "문서 비교", "두 문서를 읽는 중입니다.", move |progress| prepare(old, new, progress))
+        .map_err(crate::long_work::NoResult::notice)??.view();
     let instance = unsafe { GetModuleHandleW(None) }.ok().map(|module| HINSTANCE(module.0));
     let window = unsafe {
         CreateWindowExW(

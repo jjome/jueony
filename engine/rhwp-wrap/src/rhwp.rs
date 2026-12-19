@@ -8,7 +8,7 @@ mod hyperlinks;
 mod object_links;
 pub(crate) mod svg_raster;
 mod picture_tools;
-pub use picture_tools::{DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
+pub use picture_tools::{read_linked_pictures_on_open, DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
 pub(crate) mod link_places;
 mod document_link;
 mod tracking;

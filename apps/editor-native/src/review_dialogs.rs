@@ -328,7 +328,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         (CHANGE | RELEASE, 0) => refresh(window, state.form),
         (id @ (BROWSE_FIRST | BROWSE_SECOND), 0) => {
-            if let Ok(Some(path)) = crate::file_dialog::open_document_to_insert(window) {
+            if let Ok(Some(path)) = crate::file_dialog::open_one_document(window) {
                 set_text(window, if id == BROWSE_FIRST { FIRST } else { SECOND }, &path.to_string_lossy());
                 refresh(window, state.form);
             }

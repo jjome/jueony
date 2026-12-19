@@ -251,6 +251,14 @@ pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, File
     selected_filesystem_path(&dialog, owner)
 }
 
+/// One HWP or HWPX file, for 문서 비교's 원본 and 수정한 문서.
+pub(crate) fn open_one_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp; *.hwpx)"), pszSpec: w!("*.hwp;*.hwpx") }];
+    let dialog = configured_input_dialog("문서 고르기", &filters)?;
+    selected_path(&dialog, owner)
+}
+
 /// 문서 끼워 넣기 (Ctrl+O): HWP or HWPX files whose bodies go in at the caret, in the list's order.
 pub(crate) fn open_documents_to_insert(owner: HWND) -> Result<Option<Vec<PathBuf>>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;

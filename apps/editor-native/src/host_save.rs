@@ -18,7 +18,7 @@
 //! so the file port refuses later writes to that binding until the file is opened again.
 
 use super::Host;
-use crate::contracts::{DocumentError, DocumentFormat, FileError, SaveReceipt};
+use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat, FileError, SaveReceipt};
 use crate::file_storage::FileBinding;
 use crate::model::DocumentVersion;
 use std::path::PathBuf;

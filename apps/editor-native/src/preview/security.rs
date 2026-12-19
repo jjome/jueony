@@ -224,7 +224,7 @@ impl Preview {
         &mut self, details: &[FoundDetail], mask: char, key: &crate::sealed_text::SealKey,
     ) -> Result<usize, DocumentError> {
         let sealed = details.iter().map(|detail| Some(PrivateDetail {
-            place: detail.place, bytes: detail.bytes.clone(), sealed: key.seal(&detail.text)?,
+            place: detail.place.clone(), bytes: detail.bytes.clone(), sealed: key.seal(&detail.text)?,
             // Hangul masks every character of a protected detail.
             shown: detail.text.chars().map(|_| mask).collect(),
         })).collect::<Option<Vec<_>>>().ok_or(DocumentError::EngineFailure)?;

@@ -20,6 +20,8 @@ use std::ops::Range;
 #[cfg(windows)]
 #[path = "cell_view.rs"]
 mod cell_view;
+#[path = "table_ops.rs"]
+mod table_ops;
 #[cfg(windows)]
 pub use cell_view::DocumentCellViewResolver;
 #[cfg(windows)]
@@ -2263,6 +2265,23 @@ impl DocumentEngine for RhwpWrap {
         use rhwp_wrap::TableFlip::{Columns, Rows, Transpose, TurnHalf, TurnLeft, TurnRight};
         let flip = [Rows, Columns, Transpose, TurnLeft, TurnHalf, TurnRight].get(usize::from(flip)).copied().ok_or(DocumentError::InvalidRange)?;
         document.flip_table(engine_table(table), flip).map_err(edit_error)
+    }
+
+    fn table_grid(&self, document: &Document, path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        table_ops::grid(document, path)
+    }
+
+    fn table_sort_rows(&self, document: &Document, path: &crate::view_preferences::CellTablePath, first: (u16, u16), last: (u16, u16)) -> Result<Vec<Vec<String>>, DocumentError> {
+        table_ops::sort_rows(document, path, first, last)
+    }
+
+    fn apply_table_op(&self, document: &mut Document, path: &crate::view_preferences::CellTablePath, op: &crate::table_ops::TableOp) -> Result<crate::table_ops::TableOpOutcome, DocumentError> {
+        table_ops::apply(document, path, op)
+    }
+
+    fn insert_drawn_table(&self, document: &mut Document, at: Paragraph, offset: (i32, i32), size: (u32, u32)) -> Result<TableAddress, DocumentError> {
+        document.insert_drawn_table(body_paragraph(at), offset, (rhwp_wrap::PageLength(size.0), rhwp_wrap::PageLength(size.1)))
+            .map(app_table).map_err(edit_error)
     }
 
     fn move_table_to_edge(&self, document: &mut Document, table: TableAddress, front: bool) -> Result<bool, DocumentError> {

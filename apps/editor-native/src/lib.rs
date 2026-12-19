@@ -41,6 +41,7 @@ pub mod agent_story;
 #[cfg(windows)]
 pub mod document_read_seed;
 pub mod selection_read;
+pub mod table_ops;
 #[path = "domain/services/editing.rs"]
 mod editing;
 mod factory;

@@ -40,7 +40,7 @@ impl TableFlip {
     }
 
     /// The engine transpose, then mirrors, that make this choice.
-    fn steps(self) -> (bool, bool, bool) {
+    pub(super) fn steps(self) -> (bool, bool, bool) {
         // (transpose first, mirror rows, mirror columns)
         match self {
             Self::Rows => (false, true, false),

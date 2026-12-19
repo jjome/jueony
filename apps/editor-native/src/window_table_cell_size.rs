@@ -315,15 +315,15 @@ impl WindowState {
             let preview = self.preview.borrow();
             if by_rows { preview.equal_rows_target() } else { preview.equal_columns_target() }
         };
-        let Some(target) = target else {
-            return self.set_notice(hwnd, if by_rows {
-                "한 쪽 일반 HWPX 표에서 높이가 다른 행 두 개 이상을 전체 열에 걸쳐 선택하세요."
-            } else {
-                "한 쪽 일반 HWPX 표에서 너비가 다른 열 두 개 이상을 전체 행에 걸쳐 선택하세요."
-            });
-        };
         self.run_edit_key(hwnd, |preview| {
-            let result = if by_rows { preview.apply_equal_rows(target) } else { preview.apply_equal_columns(target) };
+            // Any block goes: with merged cells, over pages, or part of the rows and columns.
+            let result = match target {
+                Some(target) => {
+                    let exact = if by_rows { preview.apply_equal_rows(target) } else { preview.apply_equal_columns(target) };
+                    exact.or_else(|error| if error == DocumentError::StaleVersion { Err(error) } else { preview.equalize_table_block(by_rows) })
+                }
+                None => preview.equalize_table_block(by_rows),
+            };
             match result {
                 Ok(true) => preview.show_notice(if by_rows { "선택한 행의 높이를 같게 했습니다." } else { "선택한 열의 너비를 같게 했습니다." }),
                 Ok(false) => {}

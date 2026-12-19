@@ -1440,8 +1440,11 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        if self.sort_table_block(hwnd) {
+            return;
+        }
         if !self.preview.borrow().has_body_span() {
-            return self.set_notice(hwnd, "정렬할 문단을 두 개 이상 걸쳐 선택하세요.");
+            return self.set_notice(hwnd, "정렬할 문단을 두 개 이상 걸쳐 선택하세요. 표에서는 줄을 두 줄 이상 셀 블록으로 잡으세요.");
         }
         self.file_prompt.set(true);
         let order = crate::sort_dialog::choose_order(hwnd);

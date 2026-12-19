@@ -25,7 +25,7 @@ pub use rhwp::presentation::{
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, CellStart, TableGrid, TableGridCell, TableOp, TableOpOutcome, TableResize, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::DocumentSummary;
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
@@ -5240,6 +5240,26 @@ impl Document {
     /// 표 뒤집기: mirrors or turns a simple body table as Hangul does; false when nothing moved.
     pub fn flip_table(&mut self, table: TableAddress, flip: TableFlip) -> Result<bool, EditDocumentError> {
         self.inner.flip_table(table, flip)
+    }
+
+    /// The grid of a body or nested table, with every cell's place, shown size and text.
+    pub fn table_grid(&self, root: TableAddress, owners: &[NestedTableOwner]) -> Option<TableGrid> {
+        self.inner.table_grid(root, owners)
+    }
+
+    /// The rows 정렬 can move in a cell block, each with its cells' texts.
+    pub fn table_sort_rows(&self, root: TableAddress, owners: &[NestedTableOwner], first: CellStart, last: CellStart) -> Option<Vec<Vec<String>>> {
+        self.inner.table_sort_rows(root, owners, first, last)
+    }
+
+    /// One command on a table's rows, columns or cells, merged cells included.
+    pub fn apply_table_op(&mut self, root: TableAddress, owners: &[NestedTableOwner], op: &TableOp) -> Result<TableOpOutcome, EditDocumentError> {
+        self.inner.apply_table_op(root, owners, op)
+    }
+
+    /// 표 그리기 on the page: a one-cell table of that size, `offset` from the paper's top left corner.
+    pub fn insert_drawn_table(&mut self, at: BodyParagraph, offset: (i32, i32), size: (PageLength, PageLength)) -> Result<TableAddress, EditDocumentError> {
+        self.inner.insert_drawn_table(at, offset, size)
     }
 
     /// A body table's 글자처럼 취급 and 본문과의 배치 (Hangul's button order).

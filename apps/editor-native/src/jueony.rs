@@ -3684,6 +3684,32 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.flip_table(version, table, flip)
     }
 
+    /// The grid of a body or nested table: every cell's place, shown size and text.
+    pub fn table_grid(&self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        self.host.table_grid(version, path)
+    }
+
+    /// The rows 정렬 can move in a cell block, each with its cells' texts.
+    pub fn table_sort_rows(
+        &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, first: (u16, u16), last: (u16, u16),
+    ) -> Result<Vec<Vec<String>>, DocumentError> {
+        self.host.table_sort_rows(version, path, first, last)
+    }
+
+    /// One command on a table's rows, columns or cells, merged cells included, as one edit.
+    pub fn apply_table_op(
+        &mut self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, op: &crate::table_ops::TableOp,
+    ) -> Result<(DocumentVersion, crate::table_ops::TableOpOutcome), DocumentError> {
+        self.host.apply_table_op(version, path, op)
+    }
+
+    /// 표 그리기 on the page: a one-cell table of that size (HWPUNIT), as one edit.
+    pub fn insert_drawn_table(
+        &mut self, version: DocumentVersion, at: Paragraph, offset: (i32, i32), size: (u32, u32),
+    ) -> Result<(DocumentVersion, TableAddress), DocumentError> {
+        self.host.insert_drawn_table(version, at, offset, size)
+    }
+
     /// 맨 앞으로 (`front`) or 맨 뒤로 for a body table, as one edit.
     pub fn move_table_to_edge(&mut self, version: DocumentVersion, table: TableAddress, front: bool) -> Result<DocumentVersion, DocumentError> {
         self.host.move_table_to_edge(version, table, front)

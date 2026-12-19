@@ -1228,6 +1228,7 @@ unsafe extern "system" fn window_proc(
         WM_SETCURSOR if state.text_box_draw_cursor(hwnd, wparam, lparam) => return LRESULT(1),
         // A hand over a link a click would follow, as Hangul shows it.
         WM_SETCURSOR if state.link_cursor(hwnd, wparam, lparam) => return LRESULT(1),
+        WM_SETCURSOR if state.table_pointer(hwnd, wparam, lparam) => return LRESULT(1),
         // Ctrl down or up shows or takes away the hand over an object's link at once (12-19).
         WM_KEYDOWN | windows::Win32::UI::WindowsAndMessaging::WM_KEYUP if state.refresh_link_pointer(hwnd, message, wparam, lparam) => {}
         WM_LBUTTONDOWN if state.begin_drawn_text_box(hwnd, lparam) => {}
@@ -1242,6 +1243,15 @@ unsafe extern "system" fn window_proc(
         // 개체 선택: a box drag chooses objects instead of placing the caret.
         WM_LBUTTONDOWN if state.begin_object_box(hwnd, lparam) => {}
         WM_LBUTTONUP if state.end_object_box(hwnd, lparam) => {}
+        // A cell border dragged, and 표 그리기 and 표 지우개.
+        WM_LBUTTONDOWN if state.begin_table_drag(hwnd, wparam, lparam) => {}
+        WM_MOUSEMOVE if state.extend_table_drag(hwnd, lparam) => {}
+        WM_LBUTTONUP if state.end_table_drag(hwnd, lparam) => {}
+        WM_KEYDOWN if wparam.0 == usize::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0) && state.end_table_tool(hwnd) => (),
+        WM_CANCELMODE | WM_CAPTURECHANGED if window_table_ops::table_drag_active() && {
+            state.drop_table_drag(hwnd);
+            false
+        } => {}
         WM_LBUTTONDOWN if {
             if state.clear_rectangle_caret() { invalidate(hwnd); }
             state.begin_text_drag(hwnd, wparam, lparam)
@@ -1666,6 +1676,8 @@ mod window_link_save_box;
 
 #[path = "window_draw_text_box.rs"]
 mod window_draw_text_box;
+#[path = "window_table_ops.rs"]
+mod window_table_ops;
 
 #[path = "window_model_completion.rs"]
 mod window_model_completion;

@@ -602,6 +602,31 @@ pub(crate) enum MenuCommand {
     TableProperties = 2493,
     /// 표 뒤집기: mirror or turn the table.
     TableFlip = 2494,
+    /// 줄/칸 추가하기 (Alt+Insert) and 줄/칸 지우기 (Alt+Delete).
+    InsertTableStrips = 10600,
+    DeleteTableStrips = 10601,
+    /// 셀 지우기 (Ctrl+E on a block): the contents, or the cells with them.
+    DeleteTableCells = 10602,
+    /// 셀 나누기 (S): the window with rows, columns and Hangul's two choices.
+    SplitTableCells = 10603,
+    /// 블록 합계·평균·곱 (Ctrl+Shift+S·A·P on a cell block).
+    TableBlockSum = 10604,
+    TableBlockAverage = 10605,
+    TableBlockProduct = 10606,
+    /// 표 그리기 and 표 지우개: on until Esc or the command again.
+    DrawTable = 10607,
+    EraseTable = 10608,
+    /// 표 자동 채우기 (A) and 자동 채우기 내용.
+    AutoFillTable = 10609,
+    AutoFillContents = 10610,
+    /// 블록 계산 on selected text.
+    TextBlockSum = 10611,
+    TextBlockAverage = 10612,
+    /// 줄 높이·칸 너비 늘이기·줄이기 (Ctrl+arrow on a cell block).
+    TallerTableRows = 10613,
+    ShorterTableRows = 10614,
+    WiderTableColumns = 10615,
+    NarrowerTableColumns = 10616,
     /// 문서 끼워 넣기 (Ctrl+O): another HWP or HWPX file's body goes in at the caret.
     InsertDocument = 2495,
     /// 한자 단어 등록 (Ctrl+Alt+F9): the user's Hangul → Hanja words for 한자로 바꾸기.
@@ -917,6 +942,21 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::TableProperties, w!("표/셀 속성(&Q)...")),
         (MenuCommand::TableFlip, w!("표 뒤집기...")),
+        (MenuCommand::DrawTable, w!("표 그리기")),
+        (MenuCommand::EraseTable, w!("표 지우개")),
+        (MenuCommand::InsertTableStrips, w!("줄/칸 추가하기...\tAlt+Insert")),
+        (MenuCommand::DeleteTableStrips, w!("줄/칸 지우기...\tAlt+Delete")),
+        (MenuCommand::DeleteTableCells, w!("셀 지우기")),
+        (MenuCommand::SplitTableCells, w!("셀 나누기(S)...")),
+        (MenuCommand::TallerTableRows, w!("줄 높이 늘이기")),
+        (MenuCommand::ShorterTableRows, w!("줄 높이 줄이기")),
+        (MenuCommand::WiderTableColumns, w!("칸 너비 늘이기")),
+        (MenuCommand::NarrowerTableColumns, w!("칸 너비 줄이기")),
+        (MenuCommand::TableBlockSum, w!("블록 합계")),
+        (MenuCommand::TableBlockAverage, w!("블록 평균")),
+        (MenuCommand::TableBlockProduct, w!("블록 곱")),
+        (MenuCommand::AutoFillTable, w!("표 자동 채우기")),
+        (MenuCommand::AutoFillContents, w!("자동 채우기 내용...")),
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
         (MenuCommand::ToggleCellBlock, w!("셀 블록\tF5")),
@@ -1102,6 +1142,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ShowOriginalWithChanges, w!("원본 및 변경 내용(&W)")),
         (MenuCommand::TableGallery, w!("표마당(&A)...")),
         (MenuCommand::SortParagraphs, w!("정렬(&B)...")),
+        (MenuCommand::TextBlockSum, w!("블록 계산: 블록 합계...")),
+        (MenuCommand::TextBlockAverage, w!("블록 계산: 블록 평균...")),
         (MenuCommand::BodyBookmarks, w!("책갈피(&B)...")),
         (MenuCommand::Preferences, w!("환경 설정(&U)...")),
         (MenuCommand::DocumentLink, w!("문서 연결(&N)...")),
@@ -1476,8 +1518,21 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
     MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
     MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
-    MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
-    MenuCommand::EqualTableRows.set_available(menu, preview.is_some_and(|preview| preview.equal_rows_target().is_some()));
+    let table_target = preview.and_then(Preview::table_op_target).filter(|_| allows_edit);
+    let several_cells = table_target.as_ref().is_some_and(|target| target.block && target.several());
+    MenuCommand::EqualTableColumns.set_available(menu, several_cells);
+    MenuCommand::EqualTableRows.set_available(menu, several_cells);
+    MenuCommand::AutoFillTable.set_available(menu, several_cells);
+    for command in [MenuCommand::InsertTableStrips, MenuCommand::DeleteTableStrips, MenuCommand::SplitTableCells, MenuCommand::TallerTableRows,
+        MenuCommand::ShorterTableRows, MenuCommand::WiderTableColumns, MenuCommand::NarrowerTableColumns] {
+        command.set_available(menu, table_target.is_some());
+    }
+    for command in [MenuCommand::DeleteTableCells, MenuCommand::TableBlockSum, MenuCommand::TableBlockAverage, MenuCommand::TableBlockProduct] {
+        command.set_available(menu, table_target.as_ref().is_some_and(|target| target.block));
+    }
+    let text_selected = preview.is_some_and(|preview| preview.selected_text_to_add_up().is_some());
+    MenuCommand::TextBlockSum.set_available(menu, text_selected);
+    MenuCommand::TextBlockAverage.set_available(menu, text_selected);
     let separators_available = allows_edit && preview.is_some_and(|preview| preview.thousands_separator_target().is_some());
     MenuCommand::InsertThousandsSeparators.set_available(menu, separators_available);
     MenuCommand::RemoveThousandsSeparators.set_available(menu, separators_available);

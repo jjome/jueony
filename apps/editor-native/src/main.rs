@@ -130,6 +130,11 @@ mod track_display_dialog;
 mod page_hide_dialog;
 mod overlap_dialog;
 mod sort_dialog;
+mod table_sort_dialog;
+mod table_strip_dialog;
+mod auto_fill;
+mod auto_fill_dialog;
+mod block_sum;
 mod document_menu;
 #[cfg(windows)]
 mod document_tabs;

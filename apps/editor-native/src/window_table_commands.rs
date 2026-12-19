@@ -284,21 +284,21 @@ impl WindowState {
             return;
         }
         self.cancel_text_drag(hwnd);
-        if self.preview.borrow().table_properties().is_none() {
-            return self.set_notice(hwnd, "뒤집을 본문 표를 고르거나 표 안에 캐럿을 두세요.");
+        if self.preview.borrow().table_op_target().is_none() && self.preview.borrow().boxed_table().is_none() {
+            return self.set_notice(hwnd, "뒤집을 표를 고르거나 표 안에 캐럿을 두세요.");
         }
         let document = self.active_document_tab();
         self.file_prompt.set(true);
         let chosen = crate::table_flip_dialog::choose(hwnd);
         self.file_prompt.set(false);
-        let Some(flip) = chosen else { return };
+        let Some((flip, margins)) = chosen else { return };
         if self.active_document_tab() != document {
             return self.set_notice(hwnd, "문서가 바뀌어 표를 뒤집지 않았습니다.");
         }
-        self.run_edit_key(hwnd, |preview| match preview.flip_properties_table(flip) {
+        self.run_edit_key(hwnd, |preview| match preview.flip_whole_table(flip, margins) {
             Ok(true) => preview.show_notice("표를 뒤집었습니다."),
             Ok(false) => preview.show_notice("뒤집어도 표가 그대로입니다."),
-            Err(_) => preview.show_notice("이 표는 뒤집을 수 없습니다. 병합된 셀이나 제목 셀이 없는 단순한 표에서 쓰세요."),
+            Err(_) => preview.show_notice("크기가 고정되었거나 보호된 표는 뒤집을 수 없습니다."),
         });
     }
 

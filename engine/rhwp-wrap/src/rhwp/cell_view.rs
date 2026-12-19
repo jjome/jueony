@@ -347,7 +347,7 @@ impl EngineDocument {
         None
     }
 
-    fn view_path(&self, root: TableAddress, owners: &[NestedTableOwner]) -> Option<(Vec<PathEntry>, usize)> {
+    pub(super) fn view_path(&self, root: TableAddress, owners: &[NestedTableOwner]) -> Option<(Vec<PathEntry>, usize)> {
         let mut table = body_table(&self.core, root)?;
         let mut control = root.control;
         let mut path = Vec::new();

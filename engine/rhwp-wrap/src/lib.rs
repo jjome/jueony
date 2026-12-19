@@ -1124,6 +1124,13 @@ pub enum DocumentEdit<'a> {
         object: Option<(BodyParagraph, usize)>,
         locked: bool,
     },
+    /// 하이퍼링크 on a chosen body picture or drawing object (anchor paragraph, control index):
+    /// `command` is the link command Hangul's dialog stores, `None` takes the link away. On a
+    /// group every object in it takes the link, as Hangul 2024 does (12-19).
+    SetObjectLink {
+        object: (BodyParagraph, usize),
+        command: Option<&'a str>,
+    },
     /// 덧말 넣기: `main` (본말) with `ruby` (덧말) over it, or under it when `below`, replacing
     /// the text in `range` as one edit. The caret goes after it. `style` is the dialog's 적용할
     /// 스타일 (a style ID, 0 바탕글), which Hangul stores with it.
@@ -4916,6 +4923,13 @@ impl Document {
     /// its 대상 종류 and 여는 방법 (0 현재 탭으로, 1 새 탭으로, 2 새 창으로); none without one.
     pub fn body_object_link(&self, address: BodyObjectAddress) -> Option<(String, u32, u32)> {
         self.inner.body_object_link(address)
+    }
+
+    /// The link command on a body picture or drawing object, or with `child` on that object of
+    /// a body group (its direct child); none without one. A group's own command is the one all
+    /// its objects share.
+    pub fn body_object_link_command(&self, address: BodyObjectAddress, child: Option<usize>) -> Option<String> {
+        self.inner.body_object_link_command(address, child)
     }
 
     /// Whether body text position `at` holds a 하이퍼링크's text or a 하이퍼링크로 연결 상호 참조,

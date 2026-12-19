@@ -3966,6 +3966,16 @@ impl DocumentEngine for RhwpWrap {
         document.body_object_link(engine_body_object(object)).map(|(target, kind, open)| (target, kind, u8::try_from(open.min(2)).unwrap_or(0)))
     }
 
+    fn body_object_link_command(&self, document: &Document, object: crate::BodyObjectAddress, child: Option<usize>) -> Option<String> {
+        document.body_object_link_command(engine_body_object(object), child)
+    }
+
+    fn set_object_link(&self, document: &mut Document, object: crate::BodyObjectAddress, command: Option<&str>) -> Result<bool, DocumentError> {
+        document.apply(DocumentEdit::SetObjectLink { object: (body_paragraph(object.anchor), object.control), command })
+            .map(|applied| applied.changed)
+            .map_err(edit_error)
+    }
+
     fn link_under_point(&self, document: &Document, page_index: u32, x: f64, y: f64) -> bool {
         document.link_under_point(page_index, x, y)
     }

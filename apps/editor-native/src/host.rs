@@ -1507,6 +1507,17 @@ impl Host {
         self.editing.set_object_lock(doc, version, object, locked)
     }
 
+    pub(crate) fn set_object_link(
+        &mut self, version: DocumentVersion, object: BodyObjectAddress, command: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_object_link(doc, version, object, command)
+    }
+
+    pub(crate) fn body_object_link_command(&self, version: DocumentVersion, object: BodyObjectAddress, child: Option<usize>) -> Option<String> {
+        self.engine().body_object_link_command(self.current_document(version).ok()?.engine_document(), object, child)
+    }
+
     pub(crate) fn locked_object_count(&self, version: DocumentVersion) -> Result<usize, DocumentError> {
         Ok(self.editing.locked_object_count(self.current_document(version)?))
     }

@@ -1,0 +1,372 @@
+diff --git a/src/model/hyperlink.rs b/src/model/hyperlink.rs
+--- a/src/model/hyperlink.rs
++++ b/src/model/hyperlink.rs
+@@ -196,10 +196,84 @@ pub fn open_name(open: u32) -> Option<&'static str> {
+         .copied()
+ }
+ 
++/// [Jueony] HWP 개체 CTRL_DATA 의 매개변수 집합: 한글 2024(12-19 실측)는 그림·그리기 개체에 단
++/// 링크를 집합 `0x021b` 안의 집합 `0x026f` 안 문자열 항목 `0x0265` 로 쓴다.
++const OBJECT_SET: u16 = 0x021b;
++const OBJECT_LINK_SET: u16 = 0x026f;
++const OBJECT_LINK_ITEM: u16 = 0x0265;
++const SET_ITEM_TYPE: u16 = 0x8000;
++const STRING_ITEM_TYPE: u16 = 0x0001;
++
++/// [Jueony] 개체 CTRL_DATA 바이트에 든 링크 Command. 집합 안 어디에 있든 첫 `0x0265` 문자열을
++/// 읽고, 크기를 모르는 항목을 만나면 읽지 않는다.
++pub fn object_link_from_ctrl_data(data: &[u8]) -> Option<String> {
++    struct Reader<'a> {
++        data: &'a [u8],
++        at: usize,
++    }
++    impl Reader<'_> {
++        fn u16(&mut self) -> Option<u16> {
++            let bytes = self.data.get(self.at..self.at + 2)?;
++            self.at += 2;
++            Some(u16::from_le_bytes([bytes[0], bytes[1]]))
++        }
++        fn set_items(&mut self) -> Option<String> {
++            let count = self.u16()?;
++            self.u16()?;
++            for _ in 0..count {
++                let id = self.u16()?;
++                match self.u16()? {
++                    SET_ITEM_TYPE => {
++                        self.u16()?;
++                        if let Some(found) = self.set_items() {
++                            return Some(found);
++                        }
++                    }
++                    STRING_ITEM_TYPE => {
++                        let length = usize::from(self.u16()?);
++                        let units = (0..length).map(|_| self.u16()).collect::<Option<Vec<u16>>>()?;
++                        if id == OBJECT_LINK_ITEM {
++                            return Some(String::from_utf16_lossy(&units));
++                        }
++                    }
++                    _ => return None,
++                }
++            }
++            None
++        }
++    }
++    let mut reader = Reader { data, at: 0 };
++    if reader.u16()? != OBJECT_SET {
++        return None;
++    }
++    reader.set_items().filter(|command| !command.trim().is_empty())
++}
++
++/// [Jueony] 한글 2024 가 개체 링크 `command` 로 쓰는 CTRL_DATA 바이트.
++pub fn object_link_ctrl_data(command: &str) -> Vec<u8> {
++    let units: Vec<u16> = command.encode_utf16().collect();
++    let mut words = vec![
++        OBJECT_SET, 1, 0, OBJECT_LINK_SET, SET_ITEM_TYPE, OBJECT_LINK_SET, 1, 0, OBJECT_LINK_ITEM, STRING_ITEM_TYPE,
++        units.len() as u16,
++    ];
++    words.extend(units);
++    words.into_iter().flat_map(u16::to_le_bytes).collect()
++}
++
+ #[cfg(test)]
+ mod jueony_tests {
+     use super::*;
+ 
++    #[test]
++    fn object_links_read_and_write_hangul_s_ctrl_data() {
++        let data = object_link_ctrl_data("?갈피2;0;0;0;");
++        assert_eq!(&data[..22], &[0x1b, 0x02, 1, 0, 0, 0, 0x6f, 0x02, 0, 0x80, 0x6f, 0x02, 1, 0, 0, 0, 0x65, 0x02, 1, 0, 11, 0]);
++        assert_eq!(object_link_from_ctrl_data(&data).as_deref(), Some("?갈피2;0;0;0;"));
++        assert_eq!(object_link_from_ctrl_data(&data[..data.len() - 2]), None);
++        assert_eq!(object_link_from_ctrl_data(&object_link_ctrl_data("")), None);
++        assert_eq!(object_link_from_ctrl_data(&[]), None);
++    }
++
+     /// 한글 2024 하이퍼링크 창이 만든 Command 들(12-14 실측)을 읽고 같게 다시 쓴다.
+     #[test]
+     fn hangul_commands_read_and_write_back_the_same() {
+diff --git a/src/model/shape.rs b/src/model/shape.rs
+--- a/src/model/shape.rs
++++ b/src/model/shape.rs
+@@ -274,6 +274,10 @@ pub struct ShapeComponentAttr {
+     /// 아핀 행렬 비대각 요소 (회전/전단 성분)
+     pub render_b: f64,
+     pub render_c: f64,
++    /// [Jueony] 개체에 단 하이퍼링크 Command (HWPX `href`, HWP CTRL_DATA 0x021b 집합).
++    /// 그림은 `Picture::href` 를 쓴다.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub href: Option<String>,
+ }
+ 
+ impl Default for ShapeComponentAttr {
+@@ -306,6 +310,7 @@ impl Default for ShapeComponentAttr {
+             render_sy: 1.0,
+             render_b: 0.0,
+             render_c: 0.0,
++            href: None,
+         }
+     }
+ }
+diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
+--- a/src/parser/body_text.rs
++++ b/src/parser/body_text.rs
+@@ -347,10 +347,16 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+                     section_def_ctrl_data_index(&ctrl_records[1..], ctrl_records[0].level)
+                         .map(|index| &ctrl_records[index + 1])
+                 } else {
++                    // [Jueony] 묶음의 CTRL_DATA 는 묶음 자신의 것(머리 바로 아래나 묶음
++                    // SHAPE_COMPONENT 바로 아래)만이다. 더 깊은 것은 묶음 안 개체의 링크다
++                    // (한글 2024, 12-19) — 개체 파서가 그 개체의 href 로 읽는다.
++                    let group = matches!(&control, Control::Shape(shape)
++                        if matches!(shape.as_ref(), crate::model::shape::ShapeObject::Group(_)));
++                    let deepest = if group { ctrl_records[0].level.saturating_add(2) } else { u16::MAX };
+                     ctrl_records[1..]
+                         .iter()
+                         .take_while(|r| r.tag_id != tags::HWPTAG_CTRL_HEADER)
+-                        .find(|r| r.tag_id == tags::HWPTAG_CTRL_DATA)
++                        .find(|r| r.tag_id == tags::HWPTAG_CTRL_DATA && r.level <= deepest)
+                 };
+                 let ctrl_data = ctrl_data_record.map(|r| r.data.clone());
+ 
+@@ -370,6 +376,28 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+                     }
+                 }
+ 
++                // [Jueony] 개체에 단 하이퍼링크 — 한글 2024 는 CTRL_DATA 집합 0x021b 에 쓴다
++                // (12-19 실측). HWPX `href` 와 같은 자리에 두어 HWPX 저장에서도 남게 한다.
++                // CTRL_DATA 원본은 그대로 두어 HWP 저장 바이트가 바뀌지 않는다.
++                if let Some(link) = ctrl_data
++                    .as_deref()
++                    .and_then(crate::model::hyperlink::object_link_from_ctrl_data)
++                {
++                    match &mut control {
++                        Control::Picture(picture) if picture.href.is_none() => picture.href = Some(link),
++                        Control::Shape(shape) => match shape.as_mut() {
++                            crate::model::shape::ShapeObject::Picture(picture) if picture.href.is_none() => {
++                                picture.href = Some(link)
++                            }
++                            crate::model::shape::ShapeObject::Picture(_)
++                            | crate::model::shape::ShapeObject::Group(_) => {}
++                            other if other.shape_attr().href.is_none() => other.shape_attr_mut().href = Some(link),
++                            _ => {}
++                        },
++                        _ => {}
++                    }
++                }
++
+                 para.controls.push(control);
+                 para.ctrl_data_records.push(ctrl_data);
+                 continue; // i는 이미 전진됨
+diff --git a/src/parser/control/shape.rs b/src/parser/control/shape.rs
+--- a/src/parser/control/shape.rs
++++ b/src/parser/control/shape.rs
+@@ -747,6 +747,12 @@ fn parse_container_children(child_records: &[Record], depth: u32) -> Vec<ShapeOb
+             text_box: None,
+             caption: None,
+         };
++        // [Jueony] 묶음 안 개체의 하이퍼링크 — 한글 2024 는 개체 SHAPE_COMPONENT 바로 아래
++        // CTRL_DATA(집합 0x021b)에 쓴다(12-19 실측).
++        child_drawing.shape_attr.href = child_slice[1..]
++            .iter()
++            .find(|r| r.tag_id == tags::HWPTAG_CTRL_DATA && r.level == child_slice[0].level + 1)
++            .and_then(|r| crate::model::hyperlink::object_link_from_ctrl_data(&r.data));
+         // tb_attr: SHAPE_COMPONENT 인라인 텍스트 속성 (미구현, 항상 None)
+         let tb_attr: Option<(i16, i16, i16, i16, u32, u32)> = None;
+ 
+@@ -898,11 +904,13 @@ fn parse_container_children(child_records: &[Record], depth: u32) -> Vec<ShapeOb
+                 ShapeObject::Curve(curve)
+             }
+             Some(tags::HWPTAG_SHAPE_COMPONENT_PICTURE) => {
+-                let picture = parse_picture(
++                let mut picture = parse_picture(
+                     CommonObjAttr::default(),
+                     child_drawing.shape_attr.clone(),
+                     shape_tag_data,
+                 );
++                // [Jueony] 그림의 링크는 `Picture::href` 에 둔다.
++                picture.href = picture.shape_attr.href.take();
+                 ShapeObject::Picture(Box::new(picture))
+             }
+             _ => {
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -3764,6 +3764,14 @@ fn parse_object_element_attrs(
+             }
+             b"instid" => ids.instid = parse_u32(&attr),
+             b"groupLevel" => shape_attr.group_level = attr_str(&attr).parse().unwrap_or(0),
++            // [Jueony] 개체에 단 하이퍼링크 Command — 한글 2024 는 그리기 개체·묶음 안 개체에도
++            // `href="?갈피2;0;0;0;"` 를 쓴다(12-19 실측). 종전에는 그림만 읽었다.
++            b"href" => {
++                let value = attr_str(&attr);
++                if !value.is_empty() {
++                    shape_attr.href = Some(value);
++                }
++            }
+             b"ratio" => ids.round_rate = parse_u8(&attr).min(100),
+             // [Task #1379] numberingType (캡션 번호 범주) 보존 — exam_kor 등 광범위 사용.
+             b"numberingType" => {
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -1232,6 +1232,22 @@ fn serialize_picture_control(
+     );
+     records.push(make_ctrl_record(tags::CTRL_GEN_SHAPE, level, &pic_ctrl));
+ 
++    // [Jueony] 원본 CTRL_DATA 가 없고 그림에 링크가 있으면 한글 2024 처럼 링크 집합을
++    // 머리 바로 아래와 SHAPE_COMPONENT 아래 두 곳에 쓴다(12-19 실측).
++    let link_ctrl_data = if ctrl_data_record.is_none() {
++        object_link_ctrl_data(pic.href.as_deref())
++    } else {
++        None
++    };
++    if let Some(data) = link_ctrl_data.as_deref() {
++        records.push(Record {
++            tag_id: tags::HWPTAG_CTRL_DATA,
++            level: level + 1,
++            size: data.len() as u32,
++            data: data.to_vec(),
++        });
++    }
++
+     // 캡션 (SHAPE_COMPONENT 앞, level+1)
+     if let Some(ref caption) = pic.caption {
+         serialize_caption(caption, level + 1, records);
+@@ -1246,7 +1262,7 @@ fn serialize_picture_control(
+     });
+ 
+     // CTRL_DATA: SHAPE_COMPONENT 자식으로 배치 (level+2)
+-    if let Some(data) = ctrl_data_record {
++    if let Some(data) = ctrl_data_record.or(link_ctrl_data.as_deref()) {
+         records.push(Record {
+             tag_id: tags::HWPTAG_CTRL_DATA,
+             level: level + 2,
+@@ -1358,6 +1374,12 @@ fn picture_raw_extra_with_transparency(pic: &Picture) -> Vec<u8> {
+ // 도형 ('gso ' + Shape)
+ // ============================================================
+ 
++/// [Jueony] 개체 링크 Command 의 CTRL_DATA (빈 링크는 없음).
++fn object_link_ctrl_data(link: Option<&str>) -> Option<Vec<u8>> {
++    link.filter(|command| !command.trim().is_empty())
++        .map(crate::model::hyperlink::object_link_ctrl_data)
++}
++
+ fn synthesize_hwpx_shape_ctrl_data(shape: &ShapeObject) -> Option<Vec<u8>> {
+     let ShapeObject::Rectangle(rect) = shape else {
+         return None;
+@@ -1387,8 +1409,15 @@ fn serialize_shape_control(
+     ctrl_data_record: Option<&[u8]>,
+     records: &mut Vec<Record>,
+ ) {
++    // [Jueony] 원본 CTRL_DATA 가 없고 개체에 링크가 있으면 한글 2024 처럼 링크 집합을
++    // 머리 바로 아래와 SHAPE_COMPONENT 아래 두 곳에 쓴다(12-19 실측). 묶음 자신의 링크도
++    // 같은 자리다(묶음을 골라 넣은 링크는 안 개체마다 붙는다).
+     let synthesized_ctrl_data = if ctrl_data_record.is_none() {
+-        synthesize_hwpx_shape_ctrl_data(shape)
++        let link = match shape {
++            ShapeObject::Picture(picture) => picture.href.as_deref(),
++            other => other.shape_attr().href.as_deref(),
++        };
++        object_link_ctrl_data(link).or_else(|| synthesize_hwpx_shape_ctrl_data(shape))
+     } else {
+         None
+     };
+@@ -1846,7 +1875,37 @@ fn group_container_component_data(
+ }
+ 
+ /// 그룹 자식 개체 직렬화 (CTRL_HEADER 없이 SHAPE_COMPONENT + 도형별 태그)
++/// [Jueony] 묶음 안 개체 하나: 그 레코드 뒤, 개체에 링크가 있으면 한글 2024 처럼 개체
++/// SHAPE_COMPONENT 바로 아래에 링크 CTRL_DATA 를 둔다(12-19 실측).
+ fn serialize_group_child(
++    child: &ShapeObject,
++    comp_level: u16,
++    type_level: u16,
++    records: &mut Vec<Record>,
++) {
++    let start = records.len();
++    serialize_group_child_records(child, comp_level, type_level, records);
++    let link = match child {
++        ShapeObject::Picture(picture) => picture.href.as_deref(),
++        other => other.shape_attr().href.as_deref(),
++    };
++    let component = records
++        .get(start)
++        .is_some_and(|r| r.tag_id == tags::HWPTAG_SHAPE_COMPONENT && r.level == comp_level);
++    if let (Some(data), true) = (object_link_ctrl_data(link), component) {
++        records.insert(
++            start + 1,
++            Record {
++                tag_id: tags::HWPTAG_CTRL_DATA,
++                level: comp_level + 1,
++                size: data.len() as u32,
++                data,
++            },
++        );
++    }
++}
++
++fn serialize_group_child_records(
+     child: &ShapeObject,
+     comp_level: u16, // SHAPE_COMPONENT level
+     type_level: u16, // 도형별 태그 level
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -3583,7 +3583,7 @@ fn render_common_shape_xml(
+         .unwrap_or(c.instance_id);
+     let mut out = format!(
+         concat!(
+-            r#"<hp:{tag} id="{id}" zOrder="{zo}" numberingType="{nt}" textWrap="{tw}" textFlow="{tf}" lock="{lock}" dropcapstyle="None" href="" groupLevel="{gl}" instid="{iid}"{extra}>"#,
++            r#"<hp:{tag} id="{id}" zOrder="{zo}" numberingType="{nt}" textWrap="{tw}" textFlow="{tf}" lock="{lock}" dropcapstyle="None" href="{href}" groupLevel="{gl}" instid="{iid}"{extra}>"#,
+             "{block}",
+             "{geometry}",
+             r#"<hp:sz width="{w}" height="{h}" widthRelTo="{wrt}" heightRelTo="{hrt}" protect="{prot}"/>"#,
+@@ -3601,6 +3601,8 @@ fn render_common_shape_xml(
+         lock = if c.locked { "1" } else { "0" },
+         gl = group_level,
+         iid = instid,
++        // [Jueony] 개체에 단 하이퍼링크 Command (12-19, 한글은 타원 등에도 href 를 쓴다).
++        href = xml_escape(drawing.and_then(|d| d.shape_attr.href.as_deref()).unwrap_or("")),
+         tw = text_wrap_to_hwpx(c.text_wrap),
+         // [#2790] textFlow(글 흐름) — 종전 "BOTH_SIDES" 리터럴은 파서
+         // (parse_object_element_attrs:2962)가 IR 에 적재한 값을 저장에서만 버리는 순손실이었다.
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -73,7 +73,7 @@ pub fn write_rect<W: Write>(
+             // [#2840] lock(개체 잠금) — 파서가 읽기 시작했으므로 IR 값을 방출한다.
+             ("lock", bool01(c.locked)),
+             ("dropcapstyle", "None"),
+-            ("href", ""),
++            ("href", sa.href.as_deref().unwrap_or("")),
+             ("groupLevel", &group_level),
+             ("instid", &instid),
+             ("ratio", &ratio),
+@@ -176,7 +176,7 @@ pub fn write_line<W: Write>(
+         // [#2840] lock(개체 잠금) — IR 보존 값 방출.
+         ("lock", bool01(c.locked)),
+         ("dropcapstyle", "None"),
+-        ("href", ""),
++        ("href", sa.href.as_deref().unwrap_or("")),
+         ("groupLevel", &group_level),
+         ("instid", &instid),
+     ];
+@@ -302,7 +302,7 @@ pub fn write_container_open<W: Write>(
+             // [#2840] lock(개체 잠금) — IR 보존 값 방출.
+             ("lock", bool01(common.locked)),
+             ("dropcapstyle", "None"),
+-            ("href", ""),
++            ("href", sa.href.as_deref().unwrap_or("")),
+             ("groupLevel", &group_level),
+             ("instid", &id_str),
+         ],
+@@ -396,7 +396,7 @@ pub(crate) fn write_ole<W: Write>(
+             // [#2840] lock(개체 잠금) — IR 보존 값 방출.
+             ("lock", bool01(c.locked)),
+             ("dropcapstyle", "None"),
+-            ("href", ""),
++            ("href", ole.drawing.shape_attr.href.as_deref().unwrap_or("")),
+             ("groupLevel", &group_level),
+             ("instid", &instid_str),
+             ("objectType", ole.object_type.hwpx_name()),

@@ -449,6 +449,13 @@ pub(crate) fn edit_hyperlink(
     state.result.into_inner().map(HyperlinkEdit::Change)
 }
 
+/// The command a link on an object stores for what the dialog returned (`address`): always the
+/// whole link command, also for a plain web address (`http\://…;1;0;0;`), as Hangul 2024 writes
+/// an object's `href` and CTRL_DATA (12-19).
+pub(crate) fn object_link_command(address: &str) -> String {
+    LinkParts::parse(address).command()
+}
+
 fn layout(state: &State) -> &'static Layout {
     if state.address.is_some() { &EDIT_LAYOUT } else { &LAYOUT }
 }
@@ -1076,6 +1083,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An object's link keeps the whole command, as Hangul 2024 writes it (12-19).
+    #[test]
+    fn an_object_link_stores_the_whole_command() {
+        assert_eq!(object_link_command("http://example.com/a"), "http\\://example.com/a;1;0;0;");
+        assert_eq!(object_link_command("?갈피2;0;0;0;"), "?갈피2;0;0;0;");
+        assert_eq!(object_link_command("C\\:\\a\\t.hwp?책1;0;0;2;"), "C\\:\\a\\t.hwp?책1;0;0;2;");
+        assert_eq!(object_link_command("mailto\\:b@example.com;2;0;0;"), "mailto\\:b@example.com;2;0;0;");
+    }
 
     #[test]
     fn the_edit_layout_has_hangul_s_buttons_and_every_control_once() {

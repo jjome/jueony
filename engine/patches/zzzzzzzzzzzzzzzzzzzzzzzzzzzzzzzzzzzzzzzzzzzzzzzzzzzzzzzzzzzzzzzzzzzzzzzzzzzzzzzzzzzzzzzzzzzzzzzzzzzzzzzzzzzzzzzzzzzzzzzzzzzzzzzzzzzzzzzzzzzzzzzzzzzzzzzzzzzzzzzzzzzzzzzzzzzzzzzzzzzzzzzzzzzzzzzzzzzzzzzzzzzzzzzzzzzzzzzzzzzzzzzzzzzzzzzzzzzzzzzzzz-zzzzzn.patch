@@ -1,0 +1,323 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2199,6 +2199,7 @@
+         self.recompose_all_with_horizontal_shaping();
+         self.mark_all_sections_dirty();
+         self.paginate();
++        self.restart_relaid_lines_on_pages(section_idx..section_idx + 1);
+     }
+ 
+     pub fn relayout_for_compatible_document(&mut self) {
+@@ -2215,6 +2216,12 @@
+                     };
+                     self.reflow_table_cell_paragraphs(section_idx, para_idx, control_idx, &cells);
+                     self.widen_cell_border_blocks(section_idx, para_idx, control_idx);
++                    // [Jueony -zzzzzh] The cells on a 줄 격자 (한글 문서) go on it as Hangul saves them.
++                    if self.document.sections[section_idx].section_def.line_grid > 0 && !self.styles.layout_switches.line_spacing_on_grid {
++                        for (cell_idx, _) in &cells {
++                            self.recalculate_cell_paragraph_vpos_native(section_idx, para_idx, control_idx, *cell_idx, 0, None);
++                        }
++                    }
+                 }
+             }
+             self.document.sections[section_idx].raw_stream = None;
+@@ -2222,6 +2229,56 @@
+         self.recompose_all_with_horizontal_shaping();
+         self.mark_all_sections_dirty();
+         self.paginate();
++        self.restart_relaid_lines_on_pages(0..self.document.sections.len());
++    }
++
++    /// [Jueony -zzzzzh] After a whole section was laid out again, its line records restart at 0
++    /// on every page as Hangul 2024 saves them (12-19: the grid footnote fixtures saved by
++    /// Hangul, the body of each page from 0, a page's first paragraph after its spacing before
++    /// it, on the 줄 격자 whole pitches of it: 1500 → 2000; a paragraph cut by the page goes on
++    /// from 0), instead of running on over the whole section. Only 줄 격자 sections of a 한글 문서 are
++    /// restarted: without the grid each relaid paragraph keeps its lines from 0 (they never ran
++    /// on), which the page breaks beside objects rely on. Only single-column
++    /// sections are restarted (multi-column zones keep their own resets); a page that starts
++    /// with a table or object part keeps the positions of the page before.
++    fn restart_relaid_lines_on_pages(&mut self, sections: std::ops::Range<usize>) {
++        use crate::renderer::pagination::PageItem;
++        let dpi = self.dpi;
++        let mut changed = false;
++        for sec_idx in sections {
++            let styles = self.resolve_render_styles_for_section(sec_idx);
++            if styles.line_grid <= 0 || styles.layout_switches.line_spacing_on_grid {
++                continue;
++            }
++            let Some(pagination) = self.pagination.get(sec_idx) else { continue };
++            if pagination.pages.iter().any(|page| page.column_contents.len() > 1) {
++                continue;
++            }
++            let mut starts: Vec<(usize, usize)> = Vec::new();
++            for page in &pagination.pages {
++                let Some(column) = page.column_contents.first() else { continue };
++                let first = column.items.iter().find_map(|item| match item {
++                    PageItem::FullParagraph { para_index } => Some((*para_index, 0)),
++                    PageItem::PartialParagraph { para_index, start_line, .. } => Some((*para_index, *start_line)),
++                    PageItem::Table { para_index, .. } | PageItem::Shape { para_index, .. } => Some((*para_index, 0)),
++                    PageItem::PartialTable { .. } => Some((usize::MAX, 0)),
++                    _ => None,
++                });
++                match first {
++                    Some(start) if start.0 != usize::MAX && starts.last().map_or(true, |last| start > *last) => starts.push(start),
++                    _ => {}
++                }
++            }
++            let Some(section) = self.document.sections.get_mut(sec_idx) else { continue };
++            if section.paragraphs.is_empty() {
++                continue;
++            }
++            changed |= crate::renderer::compat_line_metrics::restart_lines_at_page_tops(&mut section.paragraphs, &starts, &styles, dpi);
++        }
++        if changed {
++            self.mark_all_sections_dirty();
++            self.paginate();
++        }
+     }
+ 
+     /// [Jueony] 호환 문서 (MS 워드): after the cells of the table at `control_idx` of body
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -3619,6 +3619,9 @@
+         start_para: usize,
+         ignore_reset_at: Option<usize>,
+     ) {
++        // [Jueony -zzzzzh] A table cell on the section's 줄 격자 is placed on it as Hangul saves it.
++        let grid_styles = (self.styles.section_line_grids.get(section_idx).copied().unwrap_or(0) > 0)
++            .then(|| self.styles.for_section(section_idx));
+         let styles = &self.styles;
+         let dpi = self.dpi;
+         let is_hwp3_variant = self.document.layout_profile().hwp3_layout();
+@@ -3628,6 +3631,7 @@
+         else {
+             return;
+         };
++        let mut is_cell = false;
+         let paragraphs = match control {
+             Control::Table(table) if cell_idx == 65534 => {
+                 let Some(caption) = table.caption.as_mut() else {
+@@ -3639,6 +3643,7 @@
+                 let Some(cell) = table.cells.get_mut(cell_idx) else {
+                     return;
+                 };
++                is_cell = true;
+                 &mut cell.paragraphs
+             }
+             Control::Shape(shape) => {
+@@ -3663,6 +3668,9 @@
+             dpi,
+             is_hwp3_variant,
+         );
++        if let Some(grid_styles) = grid_styles.as_ref().filter(|_| is_cell) {
++            crate::renderer::compat_line_metrics::place_cell_lines_on_grid(paragraphs, grid_styles, dpi);
++        }
+     }
+ 
+     /// [#6639] 각 셀을 한 번 순회한다. 저장 RowBreak 원점은 유지하고 변경된 조각만 갱신한다.
+@@ -3908,6 +3916,8 @@
+                 dpi,
+                 is_hwp3_variant,
+             );
++            // [Jueony -zzzzzh] A table cell on the section's 줄 격자 is placed on it as Hangul saves it.
++            crate::renderer::compat_line_metrics::place_cell_lines_on_grid(paras, &styles, dpi);
+         }
+     }
+ 
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -2763,7 +2763,25 @@
+         if start >= end {
+             return None;
+         }
+-        let utf16_start = *self.char_offsets.get(start)?;
++        let mut utf16_start = *self.char_offsets.get(start)?;
++        // [Jueony -zzzzzh] A range from the paragraph's first character also takes the section and
++        // column definitions before it, as a selection from the paragraph start does in Hangul
++        // 2024 (12-19: a new document's first paragraph selected from its start and set to 9pt
++        // saves the run holding secPr/colPr at 9pt too). Their shape sizes the first line.
++        if start == 0 && utf16_start > 0 {
++            let leading: Vec<&Control> = self
++                .controls
++                .iter()
++                .zip(self.control_text_positions())
++                .filter(|(_, position)| *position == 0)
++                .map(|(control, _)| control)
++                .collect();
++            if !leading.is_empty()
++                && leading.iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
++            {
++                utf16_start = 0;
++            }
++        }
+         let last_idx = self.char_offsets.len() - 1;
+         let text_end = self.char_offsets[last_idx]
+             + self
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -1051,6 +1051,37 @@
+     Some((tops, lines, end))
+ }
+ 
++/// [Jueony -zzzzzh] 줄 격자 (한글 문서) in a table cell: Hangul 2024 saves the plain lines of a
++/// cell (1000 + 600) with their tops on the grid from the cell's top as it lays them out
++/// ([`grid_story_layout`]; 12-17 objects fixture on 2000: a cell's lines at 0, 2000, 4000 …), and
++/// the engine draws such lines on the grid as stored (`stored_grid_line`). The lines of a cell
++/// laid out again get the same records, so a cell edited or laid out again goes to files as
++/// Hangul saves it and stands where a cell read from Hangul's file does. Cells cut by a page
++/// (a stored reset) keep their records. Returns whether a line moved.
++pub(crate) fn place_cell_lines_on_grid(paragraphs: &mut [Paragraph], styles: &ResolvedStyleSet, dpi: f64) -> bool {
++    if styles.line_grid <= 0 || styles.layout_switches.line_spacing_on_grid {
++        return false;
++    }
++    if paragraphs.iter().any(|para| para.cell_vpos_reset == Some(true) || !para.grid_folds.is_empty()) {
++        return false;
++    }
++    let Some((_, lines, _)) = grid_story_layout(paragraphs, styles, dpi) else { return false };
++    let origin = paragraphs.first().and_then(|para| para.line_segs.first()).map_or(0, |seg| seg.vertical_pos);
++    let mut tops = lines.iter().map(|(top, _)| *top);
++    let mut moved = false;
++    for para in paragraphs.iter_mut() {
++        for seg in &mut para.line_segs {
++            let Some(top) = tops.next() else { return moved };
++            let top = origin.saturating_add(top);
++            if seg.vertical_pos != top {
++                seg.vertical_pos = top;
++                moved = true;
++            }
++        }
++    }
++    moved
++}
++
+ /// The height with its outer margins (HWPUNIT) of the tallest table or picture in `para` that is
+ /// not 글자처럼 취급 and takes its own place above and below the text (자리 차지, anchored to the
+ /// paragraph); 0 without one.
+@@ -1127,6 +1158,52 @@
+     (pitches(off_grid) - off_grid.max(0)) + (pitches(spacing) - spacing.max(0))
+ }
+ 
++/// [Jueony -zzzzzh] Where Hangul 2024 records the top of `para` when it starts a page: after its
++/// spacing before it, on the 줄 격자 (한글 문서) whole pitches of it (12-19: the grid footnote
++/// fixture's paragraph with 1500 before at the top of its page at 2000).
++pub(crate) fn page_top_of(para: &Paragraph, styles: &ResolvedStyleSet, dpi: f64) -> i32 {
++    let spacing = paragraph_spacing(para, styles, dpi, false).max(0);
++    let grid = styles.line_grid;
++    if grid > 0 && !styles.layout_switches.line_spacing_on_grid && grid_style(para, styles).is_some() {
++        return (spacing + grid - 1) / grid * grid;
++    }
++    spacing
++}
++
++/// [Jueony -zzzzzh] The line records of a section laid out again restart at each page (`starts`:
++/// the first paragraph and line of each page in order), as Hangul 2024 saves them: the lines of
++/// a page move by the same amount, so the page's first line stands at its page top
++/// ([`page_top_of`], 0 for a line of a paragraph cut by the page). A line folded onto the 줄 격자
++/// is placed by the plain line it goes to files as (its fold's shift lower). The first page
++/// keeps its positions. Returns whether a line moved.
++pub(crate) fn restart_lines_at_page_tops(paragraphs: &mut [Paragraph], starts: &[(usize, usize)], styles: &ResolvedStyleSet, dpi: f64) -> bool {
++    let mut moved = false;
++    for (k, &(para_index, line)) in starts.iter().enumerate() {
++        if k == 0 && (para_index, line) == (0, 0) {
++            continue;
++        }
++        let Some(para) = paragraphs.get(para_index) else { continue };
++        let Some(seg) = para.line_segs.get(line) else { continue };
++        let shift = if para.holds_grid_folds() { para.grid_folds.get(line).map_or(0, |fold| fold.vpos_shift) } else { 0 };
++        let top = seg.vertical_pos.saturating_add(shift);
++        let target = if line == 0 { page_top_of(para, styles, dpi) } else { 0 };
++        let delta = target - top;
++        if delta == 0 {
++            continue;
++        }
++        let end = starts.get(k + 1).copied().unwrap_or((paragraphs.len(), 0));
++        for index in para_index..paragraphs.len().min(end.0 + 1) {
++            let from = if index == para_index { line } else { 0 };
++            let to = if index == end.0 { end.1 } else { usize::MAX };
++            for seg in paragraphs[index].line_segs.iter_mut().skip(from).take(to.saturating_sub(from)) {
++                seg.vertical_pos = seg.vertical_pos.saturating_add(delta);
++                moved = true;
++            }
++        }
++    }
++    moved
++}
++
+ /// 줄 격자 (한글 문서): the paragraph on the grid whose start ([`grid_start_room`]) depends on
+ /// `paragraphs[index]`, to lay out again after it: the first one after it when it does not take
+ /// the grid, or when paragraphs without the grid stand between them (it may just have changed
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -2981,6 +2981,31 @@
+         .collect()
+ }
+ 
++/// [Jueony -zzzzzh] The characters of the section and column definitions (구역·단 정의) and
++/// their font sizes (px) by text position: Hangul 2024 sizes their line with their own char
++/// shape as it sizes the stored line (12-19: the 20pt run holding them in the first paragraph
++/// of the 줄 격자 fixtures gives 2000 + 1200 before 10pt text, saved as HWP and HWPX).
++fn definition_mark_font_sizes(para: &Paragraph, styles: &ResolvedStyleSet) -> Vec<(usize, f64)> {
++    if para.controls.is_empty() || para.char_shapes.is_empty() {
++        return Vec::new();
++    }
++    para.controls
++        .iter()
++        .zip(para.control_text_positions())
++        .zip(para.control_utf16_positions())
++        .filter(|((ctrl, _), _)| matches!(ctrl, Control::SectionDef(_) | Control::ColumnDef(_)))
++        .filter_map(|((_, text_pos), utf16_pos)| {
++            let id = find_active_char_shape(&para.char_shapes, utf16_pos);
++            styles
++                .char_styles
++                .get(id as usize)
++                .map(|style| style.font_size)
++                .filter(|fs| *fs > 0.0)
++                .map(|fs| (text_pos, fs))
++        })
++        .collect()
++}
++
+ /// `range` 줄에 놓인 개체 기준 문자의 가장 큰 글꼴 크기(px). 문단 끝 기준 문자는 마지막 줄 소속이다.
+ fn floating_anchor_font_size_px(
+     anchors: &[(usize, f64)],
+@@ -3894,6 +3919,7 @@
+     });
+     let letter_spacing_px =
+         resolved_letter_spacing_px(&text_chars, &para.char_offsets, &para.char_shapes, styles);
++    let definition_marks = definition_mark_font_sizes(para, styles);
+     let fallback_font_size = if para.text.is_empty() {
+         para.char_shapes
+             .first()
+@@ -4098,6 +4124,15 @@
+                     };
+                     let line = &filled.line;
+                     maximum_font_size = maximum_font_size.max(line.max_font_size);
++                    // [Jueony -zzzzzh] The section and column definitions stand on the line as
++                    // characters of their own shape (Hangul 2024, 12-19: a 20pt run holding
++                    // them before 10pt text gives the line 2000 + 1200).
++                    maximum_font_size = maximum_font_size.max(floating_anchor_font_size_px(
++                        &definition_marks,
++                        line.start_idx..line.end_idx,
++                        line.end_idx == text_chars.len(),
++                        text_chars.len(),
++                    ));
+                     row_chars = Some(match row_chars.take() {
+                         Some(range) => range.start.min(line.start_idx)..range.end.max(line.end_idx),
+                         None => line.start_idx..line.end_idx,
+@@ -5405,7 +5440,9 @@
+             )
+         })
+         .flatten();
+-    let floating_anchors = floating_anchor_char_font_sizes(para, styles);
++    let mut floating_anchors = floating_anchor_char_font_sizes(para, styles);
++    // [Jueony -zzzzzh] The section and column definitions also count with their own shape.
++    floating_anchors.extend(definition_mark_font_sizes(para, styles));
+     let preserved_prefix_len = preserved_prefix.len();
+     let mut new_line_segs: Vec<LineSeg> = preserved_prefix;
+     for (line_idx, lb) in line_breaks.iter().enumerate() {

@@ -1582,3 +1582,40 @@ fn enter_in_the_one_line_box_of_a_header_holding_a_comment_splits_it() {
     preview.restore_history(false);
     assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(marked), "a step each");
 }
+
+/// 12-19: Enter inside a 날짜 코드's field in the box of a 머리말 holding a 숨은 설명 splits the
+/// paragraph and the field goes on into the next, as Hangul 2024 splits a 누름틀 with Enter (engine
+/// patch `-zzzzzj`); one undo step. A text box holding a comment splits in its box as well.
+#[test]
+fn enter_inside_a_field_or_in_a_text_box_box_splits_the_paragraph() {
+    use jueony_editor_native::{CommentParagraph, HeaderFooterKind, StoryParagraph, HIDDEN_COMMENT_MARK as COMMENT};
+    const DATE: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-date-code-places.hwp");
+    let mut preview = Preview::new().unwrap();
+    let version = preview.editor.open_document(DATE).unwrap();
+    preview.refresh_story_page(version);
+    let header = HeaderFooterKind::Header;
+    let owner = preview.editor.page_header_footer(preview.version, 0, header).unwrap().expect("the page's 머리말");
+    let story = StoryParagraph::HeaderFooter { owner, paragraph: 0 };
+    let end = preview.editor.story_paragraph_text(preview.version, story).unwrap().len();
+    preview.insert_hidden_comment_in_story(CommentParagraph::Story(story), end).unwrap();
+    let (version, address, marked) = preview.overlap_header_footer_for_edit(header).expect("the box opens");
+    let inside = marked.replacen("12월", "12월\n", 1);
+    assert_ne!(inside, marked);
+    assert_eq!(preview.apply_overlap_header_footer_text(version, address, &marked, &inside), Ok(true));
+    assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(inside));
+    preview.restore_history(false);
+    assert_eq!(preview.overlap_header_footer_for_edit(header).map(|(_, _, text)| text), Some(marked), "one undo step");
+
+    const BOX: &[u8] = include_bytes!("../../../../engine/rhwp-wrap/tests/fixtures/hangul-hidden-comment-textbox.hwpx");
+    let mut preview = Preview::new().unwrap();
+    let version = preview.editor.open_document(BOX).unwrap();
+    preview.refresh_story_page(version);
+    let owner = preview.page().unwrap().text_boxes.first().map(|item| item.owner).expect("the text box");
+    let story = StoryParagraph::TextBox { owner, paragraph: 0 };
+    let marked = preview.editor.story_overlap_text(preview.version, story).unwrap();
+    assert_eq!(marked, format!("상자{COMMENT}끝"));
+    let split = format!("상자{COMMENT}\n끝");
+    let updated = preview.editor.replace_story_overlap_text(preview.version, story, &marked, &split).unwrap();
+    assert_eq!(preview.editor.story_overlap_text(updated, story).unwrap(), split);
+    assert_eq!(preview.editor.story_paragraph_text(updated, StoryParagraph::TextBox { owner, paragraph: 1 }), Ok("끝".to_owned()));
+}

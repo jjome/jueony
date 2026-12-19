@@ -117,6 +117,7 @@ mod tests {
 
     #[test]
     fn point_memo_update_and_delete_preserve_text_author_and_anchor() {
+        use crate::BodyParagraph;
         let mut fixture = new_document(NewDocument::default()).unwrap();
         let core = &mut fixture.inner.core;
         core.insert_text_native(0, 0, 0, "가😀나다다른구역").unwrap();

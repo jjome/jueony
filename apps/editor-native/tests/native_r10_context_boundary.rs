@@ -20,8 +20,19 @@ mod reference_citation_edit;
 // The staged edits name the document structures they change for the approval window.
 #[path = "../src/review_structure.rs"]
 mod review_structure;
+#[path = "../src/translation.rs"]
+mod translation;
 #[path = "support/excel_fixture.rs"]
 mod workbook_fixture;
+
+// `translation.rs` keeps the last choice in the window's view settings.
+mod view_layout {
+    pub(crate) fn value(_key: &str) -> Option<String> {
+        None
+    }
+
+    pub(crate) fn set_value(_key: &str, _value: &str) {}
+}
 
 // These imports also carry Win32-only table fill reviews. R10 has no way to create them.
 mod window {
@@ -32,6 +43,7 @@ mod window {
 
     // Local model outputs carry these window scopes. R10 never starts those jobs.
     pub(crate) enum LocalConnectionScope {}
+    pub(crate) enum TranslationTarget {}
     pub(crate) enum LocalSelectionSummaryScope {}
 }
 

@@ -13,8 +13,17 @@ mod reference_selection_dialog;
 #[path = "../src/story_dialog.rs"]
 mod story_dialog;
 // `clipboard.rs` and `story_dialog.rs` refer to these crate-root modules of the editor binary.
+#[path = "../src/chart_image.rs"]
+#[allow(dead_code)]
+mod chart_image;
+#[path = "../src/ole_insert.rs"]
+#[allow(dead_code)]
+mod ole_insert;
 #[path = "../src/picture_input.rs"]
 mod picture_input;
+#[path = "../src/print_raster.rs"]
+#[allow(dead_code)]
+mod print_raster;
 
 // `clipboard.rs` reads one 코드 형식 choice from the editor's preferences; these tests keep HTML.
 mod phrases {

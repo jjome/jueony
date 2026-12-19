@@ -353,7 +353,41 @@ impl EngineDocument {
                 return layout_caret;
             }
         }
-        None
+        self.caret_beside_objects(position, cell, paragraph, scalar)
+    }
+
+    /// The caret in a nested cell's paragraph that holds objects: where the engine puts it in the
+    /// text, or at the edge of the object standing there.
+    fn caret_beside_objects(
+        &self, position: &CellViewPosition, cell: &::rhwp::model::table::Cell, paragraph: &::rhwp::model::paragraph::Paragraph, scalar: usize,
+    ) -> Option<CaretRect> {
+        if position.owners.is_empty() || paragraph.controls.is_empty() {
+            return None;
+        }
+        let (mut path, control) = self.view_path(position.root, &position.owners)?;
+        let index = self.view_table(position.root, &position.owners)?.cells.iter().position(|candidate| std::ptr::eq(candidate, cell))?;
+        path.push((control, index, position.paragraph));
+        let anchor = position.root.anchor;
+        let in_text = self.core.inner_cursor_rect_native(anchor.section, anchor.paragraph, &path, scalar).ok()
+            .and_then(|reply| super::inner_address::caret_of(&reply));
+        if in_text.is_some() {
+            return in_text;
+        }
+        // After the last object standing at the caret, or before the first one past it.
+        let places = paragraph.control_text_positions();
+        let (object, after) = match places.iter().rposition(|place| *place <= scalar) {
+            Some(object) => (object, true),
+            None => (0, false),
+        };
+        (0..self.core.page_count()).find_map(|page_index| {
+            let tree = self.core.build_page_render_tree(page_index).ok()?;
+            let shown = super::page_objects::listed(&self.core, &tree.root).into_iter().find(|known| {
+                known.path.control == object && (known.path.section, known.path.paragraph) == (anchor.section, anchor.paragraph)
+                    && super::inner_address::steps_of(&known.path) == path
+            })?;
+            let x = shown.bounds.x + if after { shown.bounds.width } else { 0.0 };
+            Some(CaretRect { page_index, x, y: shown.bounds.y, height: shown.bounds.height.max(1.0), turned: false })
+        })
     }
 
     pub(super) fn view_path(&self, root: TableAddress, owners: &[NestedTableOwner]) -> Option<(Vec<PathEntry>, usize)> {

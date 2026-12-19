@@ -169,6 +169,7 @@ mod new_table_cell_shapes_tests;
 mod text_to_table_tests;
 mod ole_object;
 mod page_objects;
+mod inner_address;
 mod equation_edit;
 mod drawn_content;
 mod ink_metafile;
@@ -222,6 +223,7 @@ pub(crate) mod cross_reference;
 mod note_shape;
 pub(super) mod object_geometry;
 mod object_group;
+mod object_group_inner;
 mod shape_outlines;
 
 use ::rhwp::model::{

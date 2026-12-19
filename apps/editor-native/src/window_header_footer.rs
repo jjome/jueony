@@ -21,8 +21,11 @@ impl WindowState {
         // editor laid over its band; longer ones keep the separate editor.
         let band = (!original.contains('\n'))
             .then(|| self.header_band_screen_rect(hwnd, kind == HeaderFooterKind::Footer)).flatten();
+        let session = super::window_box_format::BoxSession::new(
+            super::window_box_format::BoxStory::HeaderFooter(kind), crate::preview::StoryBlockOwner::HeaderFooter(address), version, &original,
+        );
         // The box's context menu also offers 글자 겹치기, as Hangul does in a header being edited.
-        let (shown, overlap) = crate::edit_box_conversion::with_overlap_entry(|| match band {
+        let (shown, overlap) = session.run(|| crate::edit_box_conversion::with_overlap_entry(|| match band {
             Some((rect, zoom)) => {
                 let font = (10.0 * 96.0 / 72.0 * zoom).round() as i32;
                 // The box on the page keeps the header's selection between visits too (G099);
@@ -40,12 +43,14 @@ impl WindowState {
             }
             None => edit_story_text(hwnd, kind, address.pages, &original,
                 restored.map(|selection| (selection.anchor, selection.focus))),
-        });
+        }));
         let comment = crate::edit_box_conversion::take_comment_request();
         let (edited, range) = match shown {
             Ok(result) => result,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
+        // 서식 keys in the box already changed the document.
+        let (version, original) = self.finish_box_format(hwnd, &session, edited.as_deref());
         let current = self.preview.borrow();
         let same_target = Arc::ptr_eq(&owner, &current.story_view_owner())
             && current.header_footer_for_edit(kind).ok().flatten().is_some_and(|(found_version, found_owner, found_text)| {

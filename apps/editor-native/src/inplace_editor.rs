@@ -164,7 +164,10 @@ unsafe extern "system" fn conversion_edit_proc(
     if message == windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN || message == windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN {
         let window = HWND(box_window as *mut core::ffi::c_void);
         if let Some(state) = state(window) {
-            if let Some(command) = crate::edit_box_conversion::format_command(edit, word) {
+            // A 머리말 box runs it in the document and stays open (`shortcut` below).
+            if let Some(command) = crate::edit_box_conversion::format_command(edit, word)
+                .filter(|_| !crate::window::window_box_format::formats_open_box())
+            {
                 // Enter's IDOK would split a paragraph in some boxes, so this one closes here.
                 finish(window, true);
                 crate::edit_box_conversion::run_on_owner(window, command);

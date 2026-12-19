@@ -229,6 +229,7 @@ impl RhwpWrap {
             StoryObject::InputField { guide } => rhwp_wrap::StoryObject::InputField { guide },
             StoryObject::Hyperlink { text, uri } => rhwp_wrap::StoryObject::Hyperlink { text, uri },
             StoryObject::Equation { script } => rhwp_wrap::StoryObject::Equation { script },
+            StoryObject::Table { rows, columns } => rhwp_wrap::StoryObject::Table { rows: *rows, columns: *columns },
         };
         document.insert_in_story(&engine_conversion_place(place), byte, object).map_err(edit_error)
     }

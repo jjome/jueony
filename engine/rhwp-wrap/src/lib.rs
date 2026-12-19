@@ -1864,6 +1864,8 @@ pub enum PageObjectKind {
 /// An object on a page, wherever it is, with the box it takes there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageObject {
+    /// Its address for the object commands.
+    pub owner: BodyObjectAddress,
     pub path: ObjectPath,
     pub kind: PageObjectKind,
     pub bounds: Rect,
@@ -2059,7 +2061,8 @@ pub struct PageOlePreview {
     pub storage: Vec<u8>,
 }
 
-/// Direct body object identity within the current document state.
+/// Direct body object identity within the current document state. An object inside a cell, a text
+/// box or a story has one too, its `control` standing for the way in: [`ObjectPath::address`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BodyObjectAddress {
     pub anchor: BodyParagraph,
@@ -3231,6 +3234,11 @@ impl Document {
     /// their page bounds and whether each is a group.
     pub fn page_drawing_objects(&self, page: u32) -> Vec<(BodyObjectAddress, Rect, bool)> {
         self.inner.page_drawing_objects(page)
+    }
+
+    /// Where the caret before `byte` of a paragraph in the body, a cell, a text box or a note is drawn.
+    pub fn place_caret_rect(&self, place: &CommentParagraph, byte: usize) -> Option<CaretRect> {
+        self.inner.place_caret_rect(place, byte)
     }
 
     /// What the object at `path` is; `None` when there is none.
@@ -5740,6 +5748,11 @@ impl Document {
     /// The place of a body table's cell paragraph for a [`StoryEdit`].
     pub fn cell_story_address(&self, at: CellParagraph) -> Option<StoryAddress> {
         self.inner.cell_story_address(at)
+    }
+
+    /// The caret's own address of a paragraph in the body, a cell or a body text box.
+    pub fn story_text_place(&self, at: &StoryAddress) -> Option<CommentParagraph> {
+        self.inner.story_text_place(at)
     }
 
     /// Whether the paragraph at `place` can be rewritten by a [`StoryEdit`].

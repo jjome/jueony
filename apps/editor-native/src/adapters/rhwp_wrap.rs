@@ -1154,7 +1154,7 @@ fn engine_object_edit(edit: &crate::object_geometry::ObjectEdit) -> rhwp_wrap::O
     match edit {
         App::Move { objects, dx, dy, page, at, copy } => Engine::Move {
             objects: objects.iter().map(|object| engine_body_object(*object)).collect(), dx: *dx, dy: *dy, page: *page,
-            at: at.map(engine_position), copy: *copy,
+            at: at.as_ref().map(|(place, byte)| (engine_comment_paragraph(place), *byte)), copy: *copy,
         },
         App::Resize { object, dx, dy, width, height } =>
             Engine::Resize { object: engine_body_object(*object), dx: *dx, dy: *dy, width: *width, height: *height },
@@ -4052,6 +4052,10 @@ impl DocumentEngine for RhwpWrap {
 
     fn hidden_comments_in(&self, document: &Document, paragraph: &crate::CommentParagraph) -> Vec<(usize, usize)> {
         document.hidden_comments_in(&engine_comment_paragraph(paragraph))
+    }
+
+    fn place_caret_rect(&self, document: &Document, place: &crate::CommentParagraph, byte: usize) -> Option<crate::BodyCaretRect> {
+        document.place_caret_rect(&engine_comment_paragraph(place), byte).map(app_caret)
     }
 
     fn insert_hidden_comment_in(&self, document: &mut Document, paragraph: &crate::CommentParagraph, byte: usize) -> Result<usize, DocumentError> {

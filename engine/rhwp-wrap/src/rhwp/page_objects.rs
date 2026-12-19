@@ -151,6 +151,8 @@ struct Walk<'a> {
     pictures: Vec<BodyObjectAddress>,
     drawings: Vec<PageDrawing>,
     objects: Vec<PageObject>,
+    /// Only the objects are wanted, not what they paint.
+    list_only: bool,
     /// The text boxes met, when they are what is asked for: nothing is painted then.
     boxes: Option<Vec<DrawnTextBox>>,
 }
@@ -305,13 +307,13 @@ impl Walk<'_> {
                     height: (known.y + known.height).max(bounds.y + bounds.height) - y,
                 };
             }
-            None if room => self.objects.push(PageObject { path, kind, bounds }),
+            None if room => self.objects.push(PageObject { owner: path.address(), path, kind, bounds }),
             None => {}
         }
     }
 
     fn paint(&mut self, node: &RenderNode, place: &Place, object: Option<(&ObjectPath, PageObjectKind)>) {
-        if self.drawings.len() >= MAX_DRAWINGS {
+        if self.list_only || self.drawings.len() >= MAX_DRAWINGS {
             return;
         }
         let owner = object.and_then(|(path, _)| path.body_owner());
@@ -368,7 +370,27 @@ impl Walk<'_> {
         if let Some(context) = context {
             tries.push(ObjectPath { section, paragraph: context.parent_para_index, steps: steps_of(context), control });
         }
+        if place.note && place.path.is_none() {
+            // An object in a 각주/미주 says only its own paragraph and control there.
+            for (section, body) in self.core.document().sections.iter().enumerate() {
+                for (paragraph_index, host) in body.paragraphs.iter().enumerate() {
+                    for (note, held) in host.controls.iter().enumerate() {
+                        let lines = match held {
+                            Control::Footnote(note) => note.paragraphs.len(),
+                            Control::Endnote(note) => note.paragraphs.len(),
+                            _ => continue,
+                        };
+                        for line in inner.into_iter().chain(std::iter::once(paragraph)).chain(0..lines).filter(|line| *line < lines) {
+                            tries.push(ObjectPath {
+                                section, paragraph: paragraph_index, steps: vec![ObjectStep { control: note, cell: 0, paragraph: line }], control,
+                            });
+                        }
+                    }
+                }
+            }
+        }
         match &place.path {
+            None if place.note => {}
             None => tries.push(ObjectPath { section, paragraph, steps: Vec::new(), control }),
             Some((section, outer, steps)) => {
                 // The innermost paragraph: as the node says, or the only one that fits.
@@ -475,17 +497,24 @@ pub(super) fn collect(core: &DocumentCore, root: &RenderNode, page: &mut crate::
         core, size: (page.size.width, page.size.height),
         pictures: page.pictures.iter()
             .map(|picture| BodyObjectAddress { anchor: picture.address.anchor, control: picture.address.control }).collect(),
-        drawings: Vec::new(), objects: Vec::new(), boxes: None,
+        drawings: Vec::new(), objects: Vec::new(), list_only: false, boxes: None,
     };
     walk.node(root, &Place::default());
     page.drawings.items = walk.drawings;
     page.drawings.objects = walk.objects;
 }
 
+/// Every object of a page with its box.
+pub(super) fn listed(core: &DocumentCore, root: &RenderNode) -> Vec<PageObject> {
+    let mut walk = Walk { core, size: (0.0, 0.0), pictures: Vec::new(), drawings: Vec::new(), objects: Vec::new(), list_only: true, boxes: None };
+    walk.node(root, &Place::default());
+    walk.objects
+}
+
 /// Every text box drawn under `root`, one drawn over another after it.
 pub(super) fn text_boxes(core: &DocumentCore, root: &RenderNode) -> Vec<DrawnTextBox> {
     let mut walk = Walk {
-        core, size: (0.0, 0.0), pictures: Vec::new(), drawings: Vec::new(), objects: Vec::new(), boxes: Some(Vec::new()),
+        core, size: (0.0, 0.0), pictures: Vec::new(), drawings: Vec::new(), objects: Vec::new(), list_only: false, boxes: Some(Vec::new()),
     };
     walk.node(root, &Place::default());
     walk.boxes.unwrap_or_default()

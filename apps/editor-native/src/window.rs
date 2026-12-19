@@ -1424,13 +1424,15 @@ unsafe extern "system" fn window_proc(
                 preview.has_read_only_body_span() || preview.has_read_only_direct_objects()
             })
                 && (window_special_input::special_character(message, wparam).is_some()
-                    || window_paragraph_measure::measure_shortcut(message, wparam).is_some()
-                    || window_body_size::body_size_shortcut(message, wparam).is_some()
-                    || window_body_size::body_script_shortcut(message, wparam)
-                    || window_body_size::direct_body_format_shortcut(message, wparam).is_some()
+                    || (state.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_direct_objects())
+                        && (window_paragraph_measure::measure_shortcut(message, wparam).is_some()
+                            || window_body_size::body_size_shortcut(message, wparam).is_some()
+                            || window_body_size::body_script_shortcut(message, wparam)
+                            || window_body_size::direct_body_format_shortcut(message, wparam).is_some()))
                     || window_paste_choice::paste_choice_shortcut(message, wparam)) => (),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
         message if state.handle_paste_choice(hwnd, message, wparam, lparam) => (),
+        window_box_format::BOX_FORMAT => state.format_from_box(hwnd, wparam, lparam),
         message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
         message if state.handle_body_size(hwnd, message, wparam) => (),
         message if state.handle_body_script(hwnd, message, wparam, lparam) => (),
@@ -1608,6 +1610,8 @@ fn confirm_text_import(hwnd: HWND, title: PCWSTR, message: &str) -> bool {
 
 #[path = "window_body_notes.rs"]
 mod window_body_notes;
+#[path = "window_box_format.rs"]
+pub(crate) mod window_box_format;
 
 #[path = "window_file_commands.rs"]
 mod window_file_commands;

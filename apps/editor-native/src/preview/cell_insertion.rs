@@ -17,7 +17,7 @@ impl Preview {
         self.cell_insertion_point().is_some()
     }
 
-    fn cell_insertion_point(&self) -> Option<(ConversionPlace, usize)> {
+    pub(super) fn cell_insertion_point(&self) -> Option<(ConversionPlace, usize)> {
         let target = match self.story_format_target()? {
             FormatTarget::Cell(span @ (CellConversionSpan::Text(_) | CellConversionSpan::NestedText { .. })) => FormatTarget::Cell(span),
             _ => return None,

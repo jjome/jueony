@@ -1906,6 +1906,11 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// Where the caret before `byte` of a paragraph in the body, a cell, a text box or a note is drawn.
+    fn place_caret_rect(&self, _document: &Self::Document, _place: &crate::CommentParagraph, _byte: usize) -> Option<crate::BodyCaretRect> {
+        None
+    }
+
     /// 입력 > 주석 > 숨은 설명 at `byte` of `paragraph`: a new, empty 숨은 설명 stored as Hangul
     /// stores one; gives its control index.
     fn insert_hidden_comment_in(&self, _document: &mut Self::Document, _paragraph: &crate::CommentParagraph, _byte: usize) -> Result<usize, DocumentError> {

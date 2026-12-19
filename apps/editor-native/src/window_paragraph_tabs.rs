@@ -490,9 +490,7 @@ impl WindowState {
                     Some(Number::Scheme(spec)) => Some(spec),
                     _ => None,
                 };
-                let plain = || crate::outline_number_dialog::engine_levels(0).map(|levels| NumberingSpec {
-                    levels: levels.map(|(text, code)| (text.to_owned(), code)), start: 1,
-                });
+                let plain = || crate::outline_number_dialog::engine_levels(0).map(NumberingSpec::of_seven);
                 if let Some(spec) = spec.or_else(plain) {
                     self.define_numbering(hwnd, spec);
                 }

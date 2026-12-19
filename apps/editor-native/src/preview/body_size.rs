@@ -69,7 +69,10 @@ impl Preview {
         match self.edit_selected_body_font(forward) {
             Ok(version) if version != self.version => self.refresh_formatted_body(version),
             Ok(_) => {}
-            Err(_) => self.show_notice("한글 또는 라틴의 동일 글자 모양과 저장 글꼴을 확인하세요."),
+            // Several shapes or paragraphs, a block over tables, or a story.
+            Err(_) => if !self.step_story_font(0, |declarations, current| adjacent_declaration(declarations, current, forward)).unwrap_or(false) {
+                self.show_notice("바꿀 다른 글꼴이 문서에 없거나 이 글자의 글꼴은 바꿀 수 없습니다.");
+            },
         }
     }
 

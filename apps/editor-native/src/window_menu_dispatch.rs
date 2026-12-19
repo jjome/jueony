@@ -66,7 +66,8 @@ impl WindowState {
         // What acts on the selection itself also acts on one over sections or objects.
         let on_selection = matches!(command, MenuCommand::Copy | MenuCommand::Cut | MenuCommand::DeleteSelection)
             || (section_view && matches!(command, MenuCommand::Paste | MenuCommand::PasteChoice | MenuCommand::CaptureBodyFormat
-                | MenuCommand::CharacterShapeDialog | MenuCommand::ParagraphShapeDialog | MenuCommand::Bold | MenuCommand::Italic | MenuCommand::Underline));
+                | MenuCommand::CharacterShapeDialog | MenuCommand::ParagraphShapeDialog | MenuCommand::Bold | MenuCommand::Italic | MenuCommand::Underline))
+            || (section_view && super::window_read_only_section::formats_selection(command));
         if object_view && !on_selection && command != MenuCommand::ModelShowRequestFailure && !independent_section_selection_menu(command) {
             return true;
         }

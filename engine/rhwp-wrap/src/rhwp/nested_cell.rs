@@ -558,6 +558,8 @@ fn resolve_leaf_model_with<'a>(
     if !sources::supports_cell_paragraph_source(host) && !(overlaps && super::char_overlap_story::marks_only(host))
         && !(fields && super::cell_fields::is_field_paragraph(host))
         && !(overlaps && super::cell_notes::notes_and_marks(host))
+        // Pictures, shapes and equations are passed and typed beside as in a body table's cell.
+        && !(overlaps && host.field_ranges.is_empty() && sources::supports_ruby_cell_paragraph(host))
     {
         return Err(unsupported);
     }

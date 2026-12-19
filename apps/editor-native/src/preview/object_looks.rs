@@ -95,6 +95,11 @@ impl Preview {
 
     /// Chooses `owners` again after an edit, going to their page when they left the shown one.
     fn choose_again(&mut self, owners: &[BodyObjectAddress], text_box: Option<BodyObjectAddress>) {
+        if let [owner] = owners {
+            if self.choose_inner_object(*owner) {
+                return;
+            }
+        }
         if self.choose_objects(owners) == 0 {
             let Some(last) = owners.last() else { return };
             let receipt = EditReceipt { version: self.version, caret: TextPosition { paragraph: last.anchor, byte: 0 } };

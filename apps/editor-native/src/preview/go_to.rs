@@ -471,9 +471,45 @@ impl Preview {
         self.editor.caret_rect(self.version, target).ok()
     }
 
-    /// Whether the caret is in a plain cell of a body table, where 표 안에 표 만들기 puts a table.
+    /// Whether the caret is in a cell (a merged one or one of a table in a cell too), where 표 안에
+    /// 표 만들기 puts a table.
     pub(crate) fn can_insert_table_in_cell(&self) -> bool {
+        self.body_cell_caret() || self.inserts_in_cell()
+    }
+
+    fn body_cell_caret(&self) -> bool {
         self.cell_focus.is_some() && !self.cell_view_active() && self.merged_cell.is_none()
+    }
+
+    /// A table at the caret of any cell, at any depth; the caret goes to its first cell.
+    fn insert_table_in_any_cell(&mut self, rows: u16, columns: u16) -> Result<(), DocumentError> {
+        use jueony_editor_native::view_preferences::NestedTableOwner;
+        let (place, byte) = self.cell_insertion_point().ok_or(DocumentError::Unsupported)?;
+        let (root, mut owners, cell) = match (self.active_cell_view(), self.cell_focus) {
+            (Some(view), _) => match view.location {
+                CellViewLocation::Caret { cell, .. } => (view.path.root(), view.path.owners().to_vec(), cell),
+                CellViewLocation::Block { .. } => return Err(DocumentError::Unsupported),
+            },
+            (None, Some(focus)) => {
+                let at = focus.caret.paragraph;
+                (at.table, Vec::new(), CellCoordinate { row: at.row, column: at.column })
+            }
+            (None, None) => return Err(DocumentError::Unsupported),
+        };
+        let object = jueony_editor_native::text_format::StoryObject::Table { rows, columns };
+        let (version, paragraph) = self.editor.insert_in_story(self.version, &place, byte, &object)?;
+        self.cancel_pending_input();
+        owners.push(NestedTableOwner { cell, paragraph: u32::try_from(paragraph).map_err(|_| DocumentError::InvalidRange)?, control: 0 });
+        self.cell_view = None;
+        self.cell_focus = None;
+        self.refresh_story_page(version);
+        let path = CellTablePath::new(root, &owners).map_err(|_| DocumentError::InvalidRange)?;
+        let first = CellViewLocation::Caret { cell: CellCoordinate { row: 0, column: 0 }, paragraph: 0, byte: 0 };
+        if self.set_cell_view(path, first).is_none() {
+            self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: root.anchor, byte: 0 } }));
+            self.show_notice("표를 만들었지만 새 표로 캐럿을 옮기지 못했습니다.");
+        }
+        Ok(())
     }
 
     /// 표 안에 표 만들기 (Ctrl+N,T in a cell): a table in the caret's cell, split at the caret as
@@ -482,9 +518,16 @@ impl Preview {
         if !self.can_insert_table_in_cell() {
             return Err(DocumentError::Unsupported);
         }
+        if !self.body_cell_caret() {
+            return self.insert_table_in_any_cell(rows, columns);
+        }
         let here = self.cell_focus.ok_or(DocumentError::Unsupported)?.caret.paragraph;
         let at = CellTextPosition { paragraph: here, byte: self.active_byte() };
-        let (version, holder) = self.editor.insert_table_in_cell(self.version, at, rows, columns)?;
+        let (version, holder) = match self.editor.insert_table_in_cell(self.version, at, rows, columns) {
+            // A merged cell, or a paragraph with objects or fields in it.
+            Err(DocumentError::Unsupported) => return self.insert_table_in_any_cell(rows, columns),
+            made => made?,
+        };
         self.cancel_pending_input();
         self.version = version;
         let owner = jueony_editor_native::view_preferences::NestedTableOwner {

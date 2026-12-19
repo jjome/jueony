@@ -486,7 +486,7 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let mut staged = self.core.document().clone();
-        let current = match body_paragraph(&self.core, picture.anchor).and_then(|host| host.controls.get(picture.control)) {
+        let current = match super::inner_address::object_control(&self.core, picture) {
             Some(Control::Picture(current)) if !current.common.locked => current.image_attr.bin_data_id,
             Some(Control::Picture(_)) => return Err(UnsupportedContent),
             _ => return Err(InvalidRange),
@@ -503,7 +503,7 @@ impl EngineDocument {
             add_asset(&mut staged, source)?
         };
         let Some(Control::Picture(target)) = staged.sections.get_mut(section).and_then(|body| body.paragraphs.get_mut(paragraph))
-            .and_then(|host| host.controls.get_mut(picture.control))
+            .and_then(|host| super::object_caption::held_control(host, &picture.path()))
         else {
             return Err(InvalidRange);
         };
@@ -572,6 +572,10 @@ impl EngineDocument {
         for (section, body) in document.sections.iter().enumerate() {
             for (paragraph, host) in body.paragraphs.iter().enumerate() {
                 let anchor = BodyParagraph { section, paragraph };
+                let mut inner = Vec::new();
+                super::inner_address::inner_pictures(
+                    host, &mut crate::ObjectPath { section, paragraph, steps: Vec::new(), control: 0 }, &mut inner,
+                );
                 for (control, node) in host.controls.iter().enumerate() {
                     let direct = matches!(node, Control::Picture(_));
                     visit_control(node, &mut |picture: &Picture| {
@@ -593,7 +597,8 @@ impl EngineDocument {
                             bytes: content.map_or(0, |item| item.data.load_limited(MAX_FILE_BYTES).map_or(0, |bytes| bytes.len())),
                             link: picture.image_attr.external_path.as_deref().map(link_path).or_else(|| asset_link(document, asset)),
                             anchor,
-                            owner: direct.then_some(BodyObjectAddress { anchor, control }),
+                            owner: direct.then_some(BodyObjectAddress { anchor, control })
+                                .or_else(|| inner.iter().find(|(known, _)| std::ptr::eq(*known, picture)).map(|(_, owner)| *owner)),
                             size: (PageLength(picture.common.width), PageLength(picture.common.height)),
                             crop: (crop.right > crop.left && crop.bottom > crop.top)
                                 .then_some(([crop.left, crop.top, crop.right, crop.bottom], picture.img_dim)),
@@ -638,7 +643,7 @@ impl EngineDocument {
     fn piece_document(&self, object: BodyObjectAddress) -> Result<EngineDocument, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange};
         let source = self.core.document();
-        let control = body_paragraph(&self.core, object.anchor).and_then(|host| host.controls.get(object.control))
+        let control = super::inner_address::object_control(&self.core, object)
             .filter(|control| object_common(control).is_some()).ok_or(InvalidRange)?.clone();
         // A blank page with a placeholder where the object goes, then the object with the whole
         // document's tables; pasting that into another blank page keeps only what it uses.

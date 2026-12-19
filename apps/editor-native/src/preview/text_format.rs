@@ -86,8 +86,13 @@ impl Preview {
     /// Where a shape change goes when it is not one body paragraph: a cell, an F5 block, a chosen
     /// merged cell, a text box, the block a story box left, or a body block across paragraphs.
     pub(crate) fn story_format_target(&self) -> Option<FormatTarget> {
-        if self.pending_high_surrogate.is_some() || self.has_read_only_body_span() || self.has_read_only_direct_objects() {
+        if self.pending_high_surrogate.is_some() || self.has_read_only_direct_objects() {
             return None;
+        }
+        // A block over tables, pictures or sections: the body text it runs over.
+        if self.has_read_only_body_span() {
+            let (start, end) = self.read_only_body_endpoints()?;
+            return Some(FormatTarget::Body { start, end });
         }
         if let Some(view) = self.active_cell_view() {
             return Some(FormatTarget::Cell(match view.location {
@@ -261,6 +266,12 @@ impl Preview {
             self.refresh_story_page(version);
         } else {
             let anchor = self.selection.anchor().filter(|_| self.has_body_span());
+            if self.has_read_only_body_span() {
+                let caret = self.caret;
+                self.read_only_body_span = None;
+                self.refresh_formatted_body(version);
+                return self.restore_body_block(anchor, caret);
+            }
             self.refresh_formatted_body(version);
             if anchor.is_some_and(|anchor| self.set_body_selection(self.caret, anchor, true).is_none()) {
                 self.selection.clear();
@@ -367,6 +378,17 @@ impl Preview {
         self.change_characters(CharacterChange { size_step: delta, ..Default::default() }, |shape| {
             shape.size = (shape.size + delta).clamp(100, 409_600);
         });
+    }
+
+    /// 다음 글꼴, 이전 글꼴 over several paragraphs or in a story: from the first letter's face of
+    /// `language`, the one the list has next for every letter.
+    pub(super) fn step_story_font(&mut self, language: usize, next: impl Fn(&[(u16, String)], u16) -> Option<u16>) -> Result<bool, DocumentError> {
+        let target = self.format_target()?;
+        let current = self.look_at(&target)?.fonts[language];
+        let declarations = self.editor.font_declarations(self.version, language)?;
+        let chosen = next(&declarations, current).ok_or(DocumentError::Unsupported)?;
+        let fonts = std::array::from_fn(|slot| (slot == language).then_some(chosen));
+        self.apply_format(&FormatRequest::characters(target, CharacterChange { fonts, ..Default::default() }))
     }
 
     /// 글자 테두리: a thin solid box round the block, or none when its first letter has one.
@@ -499,7 +521,7 @@ impl Preview {
 
     /// The document's newest 문단 번호 with Hangul's own levels, or that numbering to add.
     fn default_numbering(&self) -> std::result::Result<ParagraphHead, NewList> {
-        let spec = NumberingSpec { levels: DEFAULT_LEVELS.map(|(text, code)| (text.to_owned(), code)), start: 1 };
+        let spec = NumberingSpec::of_seven(DEFAULT_LEVELS);
         let known = self.editor.paragraph_numbering_previews(self.version).unwrap_or_default().into_iter().rev()
             .find(|(id, _)| self.editor.numbering_spec(self.version, *id).as_ref() == Some(&spec));
         known.map(|(id, _)| ParagraphHead::Number(id, 0)).ok_or(NewList::Numbering { spec, level: 0 })
@@ -643,8 +665,8 @@ impl Preview {
     /// 문단 번호 새 번호로 시작 in a story: the paragraph's numbering again as a new list from 1.
     pub(super) fn restart_story_numbering(&mut self) -> Result<(), DocumentError> {
         let (spec, level) = match self.format_look()?.head {
-            ParagraphHead::Number(id, level) => (self.numbering_spec(id).ok_or(DocumentError::Unsupported)?, level.min(6)),
-            _ => (NumberingSpec { levels: DEFAULT_LEVELS.map(|(text, code)| (text.to_owned(), code)), start: 1 }, 0),
+            ParagraphHead::Number(id, level) => (self.numbering_spec(id).ok_or(DocumentError::Unsupported)?, level.min(9)),
+            _ => (NumberingSpec::of_seven(DEFAULT_LEVELS), 0),
         };
         self.apply_new_list(NewList::Numbering { spec: NumberingSpec { start: 1, ..spec }, level })
     }

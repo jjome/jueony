@@ -15,10 +15,11 @@ const FORMAT_NAMES: [&str; NUMBER_FORMAT_COUNT as usize] = [
     "HANGUL_PHONETIC", "IDEOGRAPH", "CIRCLED_IDEOGRAPH",
 ];
 
-/// A numbering of 사용자 정의: each level's text (`^1` is level 1's number) with its number kind.
+/// A numbering of 사용자 정의: each of its ten levels' text (`^1` is level 1's number,
+/// `^:` level 10's) with its number kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberingSpec {
-    pub levels: [(String, u8); 7],
+    pub levels: [(String, u8); 10],
     /// 1수준 시작 번호.
     pub start: u16,
 }
@@ -36,10 +37,12 @@ fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// The definition of `spec`, its levels 8 to 10 blank as in Hangul's own new numbering.
+/// The definition of `spec`. A document of seven levels keeps levels 8 to 10 only when they say
+/// something; blank ones are as in Hangul's own new numbering.
 fn numbering(spec: &NumberingSpec, extended: bool) -> Numbering {
+    let extended = extended || spec.levels[7..].iter().any(|(text, _)| !text.is_empty());
     let mut definition = super::paragraph_alignment::hangul_default_numbering(extended);
-    for (level, (format, code)) in spec.levels.iter().enumerate() {
+    for (level, (format, code)) in spec.levels.iter().take(7).enumerate() {
         let head = &mut definition.heads[level];
         head.number_format = *code;
         head.attr = (head.attr & !(0x0f << 5)) | (u32::from(*code) << 5);
@@ -77,7 +80,7 @@ impl EngineDocument {
                 let fits = |(text, code): &(String, u8)| {
                     text.chars().count() <= 500 && !text.chars().any(char::is_control) && *code < NUMBER_FORMAT_COUNT
                 };
-                if *level > 6 || spec.start == 0 || !spec.levels.iter().all(fits) {
+                if *level > 9 || spec.start == 0 || !spec.levels.iter().all(fits) {
                     return Err(invalid);
                 }
             }
@@ -131,13 +134,13 @@ impl EngineDocument {
         })
     }
 
-    /// The seven first levels of numbering `id` (1-based), for 사용자 정의 to start from.
+    /// The ten levels of numbering `id` (1-based), for 사용자 정의 to start from.
     pub(crate) fn numbering_spec(&self, id: u16) -> Option<NumberingSpec> {
         let definition = self.core.document().doc_info.numberings.get(usize::from(id.checked_sub(1)?))?;
         Some(NumberingSpec {
-            levels: std::array::from_fn(|level| (
-                definition.level_formats[level].clone(), definition.heads[level].number_format.min(NUMBER_FORMAT_COUNT - 1),
-            )),
+            levels: std::array::from_fn(|level| definition.level(level).map_or((String::new(), 0), |level| {
+                (level.format, level.head.number_format.min(NUMBER_FORMAT_COUNT - 1))
+            })),
             start: u16::try_from(definition.level_start_numbers[0]).unwrap_or(1).max(1),
         })
     }

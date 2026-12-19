@@ -788,10 +788,20 @@ mod tests {
                 // The marks cannot be typed or taken out; letters around them can.
                 assert!(document.replace_story_overlap_text(story, &edited, &format!("{edited}{FIXED}")).is_err(), "{label}");
                 assert!(document.replace_story_overlap_text(story, &edited, &edited.replacen(FIXED, "", 1)).is_err(), "{label}");
-                // Enter inside the field is refused; right after its end it splits the paragraph
-                // there, the field staying whole in the first, and taking the break out joins them.
-                assert!(document.replace_story_overlap_text(story, &edited, &edited.replacen("12월", "12월\n", 1)).is_err(), "{label}");
+                // Enter inside the field splits the paragraph and the field goes on into the next
+                // (12-19: Hangul splits a 누름틀 so, engine patch `-zzzzzj`); joining closes it again.
+                let inside = edited.replacen("12월", "12월\n", 1);
+                assert_eq!(document.replace_story_overlap_text(story, &edited, &inside), Ok(true), "{label} {story:?}");
+                assert_eq!(document.story_overlap_text(story).unwrap(), inside, "{label} {story:?}");
+                assert!(field_text(&document, story).is_empty(), "{label} {story:?}: the field spans two paragraphs");
+                for &format in formats {
+                    assert_eq!(reopen(&document, format).story_overlap_text(story).unwrap(), inside, "{label} {story:?} {format:?}");
+                }
+                assert_eq!(document.replace_story_overlap_text(story, &inside, &edited), Ok(true), "{label} {story:?}");
                 assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{label} {story:?}");
+                assert_eq!(field_text(&document, story), ["Y2026년 12월 13일Z"], "{label} {story:?}: one paragraph's field again");
+                // Right after its end it splits the paragraph there, the field staying whole in
+                // the first, and taking the break out joins them.
                 let split = edited.replacen(&format!("Z{FIXED}W"), &format!("Z{FIXED}\nW"), 1);
                 assert_eq!(document.replace_story_overlap_text(story, &edited, &split), Ok(true), "{label} {story:?}");
                 assert_eq!(document.story_overlap_text(story).unwrap(), split, "{label} {story:?}");
@@ -964,6 +974,288 @@ mod tests {
             assert_eq!(comment_text(&document, &first, control), "설명");
             for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 assert_eq!(reopen(&document, format).story_overlap_text(story).unwrap(), joined, "{format:?}");
+            }
+        }
+    }
+
+    /// The story paragraph `story` as the engine holds it.
+    fn story_paragraph(document: &Document, story: StoryParagraph) -> ::rhwp::model::paragraph::Paragraph {
+        super::super::char_overlap_story::resolve(&document.inner.core, story).unwrap().2.clone()
+    }
+
+    /// The text of each field of `paragraph` that begins and ends there.
+    fn fields_of(paragraph: &::rhwp::model::paragraph::Paragraph) -> Vec<String> {
+        let chars: Vec<char> = paragraph.text.chars().collect();
+        paragraph.field_ranges.iter().map(|range| chars[range.start_char_idx..range.end_char_idx].iter().collect()).collect()
+    }
+
+    /// The header paragraph `story` in the document's own model, to be changed in place.
+    fn header_paragraph_mut(document: &mut Document, story: StoryParagraph) -> &mut ::rhwp::model::paragraph::Paragraph {
+        let StoryParagraph::HeaderFooter { owner, paragraph } = story else { unreachable!() };
+        let host = &mut document.inner.core.document_mut().sections[owner.anchor.section].paragraphs[owner.anchor.paragraph];
+        match &mut host.controls[owner.control] {
+            Control::Header(header) => &mut header.paragraphs[paragraph],
+            Control::Footer(footer) => &mut footer.paragraphs[paragraph],
+            _ => unreachable!(),
+        }
+    }
+
+    /// Wraps the one field of `paragraph` in a second of its kind (another id) that begins and
+    /// ends at the same letters: its begin right before the first's, its end right after the
+    /// first's end, as a 누름틀 holding a 날짜 코드 and nothing else.
+    fn nest_field(paragraph: &mut ::rhwp::model::paragraph::Paragraph) {
+        let range = paragraph.field_ranges[0].clone();
+        let Control::Field(field) = paragraph.controls[range.control_idx].clone() else { panic!("a field") };
+        let mut outer = field;
+        outer.field_id = outer.field_id.wrapping_add(7);
+        let old = paragraph.char_offsets.clone();
+        let begin_unit = old[range.start_char_idx] - 8;
+        let end_unit = old.get(range.end_char_idx).copied().unwrap_or(paragraph.char_count - 1);
+        if paragraph.ctrl_data_records.len() >= range.control_idx {
+            paragraph.ctrl_data_records.insert(range.control_idx, None);
+        }
+        paragraph.controls.insert(range.control_idx, Control::Field(outer));
+        for other in &mut paragraph.field_ranges {
+            if other.control_idx >= range.control_idx {
+                other.control_idx += 1;
+            }
+        }
+        paragraph.field_ranges.push(::rhwp::model::paragraph::FieldRange {
+            control_idx: range.control_idx,
+            inner_slot_count: range.inner_slot_count + 1,
+            end_field_id: 0,
+            ..range
+        });
+        let shift = |unit: u32| unit + if unit >= end_unit { 16 } else if unit >= begin_unit { 8 } else { 0 };
+        for (index, offset) in paragraph.char_offsets.iter_mut().enumerate() {
+            *offset += if index >= range.end_char_idx { 16 } else if index >= range.start_char_idx { 8 } else { 0 };
+        }
+        for shape in &mut paragraph.char_shapes {
+            if shape.start_pos > 0 {
+                shape.start_pos = shift(shape.start_pos);
+            }
+        }
+        for seg in &mut paragraph.line_segs {
+            if seg.text_start > 0 {
+                seg.text_start = shift(seg.text_start);
+            }
+        }
+        paragraph.char_count += 16;
+    }
+
+    /// Hangul 2024 saved this (12-19, a private COM instance): a 누름틀 made by `CreateField`, `가나`
+    /// typed in it, Enter (`BreakPara`) and `다라`. The field spans both paragraphs (its text
+    /// `가나\n다라`): its begin and `가나` in the first, `다라` and its end in the second (HWPX
+    /// `fieldEnd` there). The box's Enter inside a field makes the same, between the ends of two
+    /// fields closing at one letter too, typing between those ends goes into the outer one, and
+    /// joining the lines closes the field in one paragraph again.
+    #[test]
+    fn enter_inside_a_field_leaves_it_spanning_two_paragraphs() {
+        use crate::{CONTROL_MARK as FIXED, HIDDEN_COMMENT_MARK as COMMENT};
+        for bytes in [include_bytes!("../../tests/fixtures/hangul-field-enter.hwp").as_slice(),
+            include_bytes!("../../tests/fixtures/hangul-field-enter.hwpx").as_slice()]
+        {
+            let document = open_document(bytes).unwrap();
+            let body = &document.inner.core.document().sections[0].paragraphs;
+            assert_eq!((body[0].text.as_str(), body[1].text.as_str()), ("가나", "다라"));
+            assert!(body[0].controls.iter().any(|control| matches!(control, Control::Field(_))) && body[0].field_ranges.is_empty());
+            assert_eq!(body[1].orphan_field_ends.iter().map(|end| end.char_idx).collect::<Vec<_>>(), [2]);
+        }
+        const DATE_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-date-code-places.hwp");
+        let mut document = open_document(DATE_HWP).unwrap();
+        let place = header(&document);
+        let CommentParagraph::Story(story) = place.clone() else { unreachable!() };
+        let end = document.story_paragraph_text(story).unwrap().len();
+        document.insert_hidden_comment_in(&place, end).unwrap();
+        nest_field(header_paragraph_mut(&mut document, story));
+        let marked = document.story_overlap_text(story).unwrap();
+        assert!(marked.contains(&format!("{FIXED}{FIXED}2026년 12월 13일{FIXED}{FIXED}{COMMENT}")), "{marked:?}");
+        assert_eq!(fields_of(&story_paragraph(&document, story)), ["2026년 12월 13일", "2026년 12월 13일"]);
+        // Typed between the two ends: into the outer field only.
+        let between = marked.replacen(&format!("13일{FIXED}{FIXED}"), &format!("13일{FIXED}Q{FIXED}"), 1);
+        assert_eq!(document.replace_story_overlap_text(story, &marked, &between), Ok(true));
+        assert_eq!(document.story_overlap_text(story).unwrap(), between);
+        assert_eq!(fields_of(&story_paragraph(&document, story)), ["2026년 12월 13일", "2026년 12월 13일Q"]);
+        // Enter between the two ends: the inner field closes in the first paragraph, the outer
+        // goes on into the second.
+        let split = between.replacen(&format!("13일{FIXED}Q{FIXED}"), &format!("13일{FIXED}Q\n{FIXED}"), 1);
+        assert_eq!(document.replace_story_overlap_text(story, &between, &split), Ok(true));
+        assert_eq!(document.story_overlap_text(story).unwrap(), split);
+        let first = story_paragraph(&document, story);
+        let StoryParagraph::HeaderFooter { owner, .. } = story else { unreachable!() };
+        let second = story_paragraph(&document, StoryParagraph::HeaderFooter { owner, paragraph: 1 });
+        assert_eq!(fields_of(&first), ["2026년 12월 13일"]);
+        assert_eq!(first.controls.iter().filter(|control| matches!(control, Control::Field(_))).count(), 2);
+        assert_eq!(second.orphan_field_ends.iter().map(|end| end.char_idx).collect::<Vec<_>>(), [0]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = reopen(&document, format);
+            assert_eq!(reopened.story_overlap_text(story).unwrap(), split, "{format:?}");
+            assert_eq!(fields_of(&story_paragraph(&reopened, story)), ["2026년 12월 13일"], "{format:?}");
+        }
+        // Text typed in the second line before the end goes into the outer field; joining closes
+        // it in one paragraph again.
+        let typed = split.replacen(&format!("\n{FIXED}"), &format!("\nR{FIXED}"), 1);
+        assert_eq!(document.replace_story_overlap_text(story, &split, &typed), Ok(true));
+        let joined = typed.replacen('\n', "", 1);
+        assert_eq!(document.replace_story_overlap_text(story, &typed, &joined), Ok(true));
+        assert_eq!(document.story_overlap_text(story).unwrap(), joined);
+        let one = story_paragraph(&document, story);
+        assert!(one.orphan_field_ends.is_empty());
+        assert_eq!(fields_of(&one), ["2026년 12월 13일", "2026년 12월 13일QR"]);
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = reopen(&document, format);
+            assert_eq!(reopened.story_overlap_text(story).unwrap(), joined, "{format:?}");
+            assert_eq!(fields_of(&story_paragraph(&reopened, story)), ["2026년 12월 13일", "2026년 12월 13일QR"], "{format:?}");
+        }
+    }
+
+    /// Text boxes and table cells holding a 숨은 설명 split and join paragraphs in their box as
+    /// 머리말 and notes do (Hangul 2024 types Enter in a box or cell with a comment as in the body):
+    /// Enter after the mark leaves it in the first, Enter before it carries it down, taking the
+    /// breaks out joins them back, and each stays through saving.
+    #[test]
+    fn enter_in_a_text_box_or_cell_box_splits_and_joins_paragraphs() {
+        use crate::HIDDEN_COMMENT_MARK as COMMENT;
+        const BOX_HWP: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-textbox.hwp");
+        const BOX_HWPX: &[u8] = include_bytes!("../../tests/fixtures/hangul-hidden-comment-textbox.hwpx");
+        let cases: [(&str, &[u8], bool); 4] = [("box hwp", BOX_HWP, true), ("box hwpx", BOX_HWPX, true), ("cell hwp", CELL_HWP, false), ("cell hwpx", CELL_HWPX, false)];
+        for (label, bytes, is_box) in cases {
+            let mut document = open_document(bytes).unwrap();
+            let story = if is_box {
+                let (anchor, control) = find(&document, |control| matches!(control, Control::Shape(shape) if shape.drawing().is_some_and(|drawing| drawing.text_box.is_some())));
+                StoryParagraph::TextBox { owner: crate::BodyObjectAddress { anchor, control }, paragraph: 0 }
+            } else {
+                let CommentParagraph::Story(story) = first_cell(&document) else { unreachable!() };
+                story
+            };
+            let line = |index: usize| match story {
+                StoryParagraph::TextBox { owner, .. } => StoryParagraph::TextBox { owner, paragraph: index },
+                StoryParagraph::Cell(cell) => StoryParagraph::Cell(CellParagraph { paragraph: index, ..cell }),
+                _ => unreachable!(),
+            };
+            let (front, back) = if is_box { ("상자", "끝") } else { ("칸", "뒤") };
+            let marked = document.story_overlap_text(story).unwrap();
+            assert_eq!(marked, format!("{front}{COMMENT}{back}"), "{label}");
+            let split = format!("{front}{COMMENT}\n{back}");
+            assert_eq!(document.replace_story_overlap_text(story, &marked, &split), Ok(true), "{label}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), split, "{label}");
+            assert_eq!(document.story_paragraph_text(line(1)), Ok(back), "{label}");
+            assert!(document.story_overlap_text(line(1)).is_err(), "{label}: the second line holds no mark of its own");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                assert_eq!(reopen(&document, format).story_overlap_text(story).unwrap(), split, "{label} {format:?}");
+            }
+            // Enter before the mark carries it into the new paragraph.
+            let (head, rest) = front.split_at(front.chars().next().unwrap().len_utf8());
+            let moved = format!("{head}\n{rest}{COMMENT}\n{back}");
+            assert_eq!(document.replace_story_overlap_text(story, &split, &moved), Ok(true), "{label}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), moved, "{label}");
+            let [(at, control)] = document.hidden_comments_in(&CommentParagraph::Story(line(1)))[..] else { panic!("{label}: the comment went down") };
+            assert_eq!(at, rest.len(), "{label}");
+            assert_eq!(comment_text(&document, &CommentParagraph::Story(line(1)), control), "설명", "{label}");
+            // Joined back into one paragraph.
+            assert_eq!(document.replace_story_overlap_text(story, &moved, &marked), Ok(true), "{label}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), marked, "{label}");
+            assert!(document.story_paragraph_text(line(1)).is_err(), "{label}: one paragraph again");
+            let [(at, _)] = document.hidden_comments_in(&CommentParagraph::Story(story))[..] else { panic!("{label}") };
+            assert_eq!(at, front.len(), "{label}");
+        }
+    }
+
+    /// Hangul 2024 saved these (12-19, a private COM instance): a 머리말 `첫` / 제목 차례 표시 + `둘`
+    /// (`MarkTitle`), and the same after Delete at the end of `첫` and `X` typed there: the joined
+    /// paragraph keeps the mark at the joined place and `X` goes in front of it (`첫X` + mark +
+    /// `둘`). The box joins such lines the same way (the core's old join did; the box's join refused
+    /// them), typing there goes in front of the mark, and Enter there carries the mark down.
+    #[test]
+    fn joining_box_lines_keeps_a_title_mark_where_hangul_does() {
+        use crate::HIDDEN_COMMENT_MARK as COMMENT;
+        let marks = |paragraph: &::rhwp::model::paragraph::Paragraph| paragraph.title_marks.iter().map(|mark| mark.char_idx).collect::<Vec<_>>();
+        let cases = [
+            (include_bytes!("../../tests/fixtures/hangul-header-title-mark-2.hwp").as_slice(), include_bytes!("../../tests/fixtures/hangul-header-title-mark-joined.hwp").as_slice()),
+            (include_bytes!("../../tests/fixtures/hangul-header-title-mark-2.hwpx").as_slice(), include_bytes!("../../tests/fixtures/hangul-header-title-mark-joined.hwpx").as_slice()),
+        ];
+        for (two, joined_by_hangul) in cases {
+            let hangul = open_document(joined_by_hangul).unwrap();
+            let CommentParagraph::Story(hangul_story) = header(&hangul) else { unreachable!() };
+            let hangul_joined = story_paragraph(&hangul, hangul_story);
+            assert_eq!((hangul_joined.text.as_str(), marks(&hangul_joined)), ("첫X둘", vec![2]));
+            let mut document = open_document(two).unwrap();
+            let CommentParagraph::Story(story) = header(&document) else { unreachable!() };
+            let StoryParagraph::HeaderFooter { owner, .. } = story else { unreachable!() };
+            let second = StoryParagraph::HeaderFooter { owner, paragraph: 1 };
+            assert_eq!(marks(&story_paragraph(&document, second)), [0]);
+            document.insert_hidden_comment_in(&CommentParagraph::Story(second), "둘".len()).unwrap();
+            let marked = document.story_overlap_text(story).unwrap();
+            assert_eq!(marked, format!("첫\n둘{COMMENT}"));
+            let joined = format!("첫둘{COMMENT}");
+            assert_eq!(document.replace_story_overlap_text(story, &marked, &joined), Ok(true));
+            assert_eq!(marks(&story_paragraph(&document, story)), [1]);
+            let typed = format!("첫X둘{COMMENT}");
+            assert_eq!(document.replace_story_overlap_text(story, &joined, &typed), Ok(true));
+            let one = story_paragraph(&document, story);
+            assert_eq!((one.text.as_str(), marks(&one)), ("첫X둘", vec![2]), "as Hangul joined and typed");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = reopen(&document, format);
+                assert_eq!(reopened.story_overlap_text(story).unwrap(), typed, "{format:?}");
+                assert_eq!(marks(&story_paragraph(&reopened, story)), [2], "{format:?}");
+            }
+            // Enter at the mark carries it down with the text after it.
+            let split = format!("첫X\n둘{COMMENT}");
+            assert_eq!(document.replace_story_overlap_text(story, &typed, &split), Ok(true));
+            assert!(marks(&story_paragraph(&document, story)).is_empty());
+            assert_eq!(marks(&story_paragraph(&document, second)), [0]);
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let reopened = reopen(&document, format);
+                assert_eq!(reopened.story_overlap_text(story).unwrap(), split, "{format:?}");
+                assert_eq!(marks(&story_paragraph(&reopened, second)), [0], "{format:?}");
+            }
+        }
+    }
+
+    /// A 새 번호 ending a story paragraph after a blank. Hangul 2024 puts a 새 번호 typed in a 머리말
+    /// into the body paragraph (12-19, `NewNumber` there saves `hp:newNum` in the body), and after
+    /// `앞 ` in the body it saves no place-holding blank in HWP or HWPX: the blank is a typed one and
+    /// the number has its own slot after it. A stream that gives the blank the number's eight units
+    /// (as the HWP reader does for a 0x12 number) is told apart by the paragraph's stream length; the
+    /// box opens either: the typed blank shows as a letter, the number's own blank does not.
+    #[test]
+    fn a_new_number_ending_a_story_paragraph_after_a_blank_opens_in_its_box() {
+        use crate::{CONTROL_MARK as FIXED, HIDDEN_COMMENT_MARK as COMMENT};
+        use super::super::char_overlap_story::trailing_new_number_owns_blank as owns_blank;
+        for bytes in [include_bytes!("../../tests/fixtures/hangul-new-number-blank.hwp").as_slice(),
+            include_bytes!("../../tests/fixtures/hangul-new-number-blank.hwpx").as_slice()]
+        {
+            let document = open_document(bytes).unwrap();
+            let body = &document.inner.core.document().sections[0].paragraphs[0];
+            assert_eq!(body.text, "앞 ", "{:?} {} {:?}", body.char_offsets, body.char_count, body.control_text_positions());
+            assert!(matches!(body.controls.last(), Some(Control::NewNumber(_))));
+            assert_eq!(owns_blank(body), Some(false), "{:?} {}", body.char_offsets, body.char_count);
+        }
+        for owned in [false, true] {
+            let mut document = open_document(HEADER_HWPX).unwrap();
+            let CommentParagraph::Story(story) = header(&document) else { unreachable!() };
+            let marked = document.story_overlap_text(story).unwrap();
+            assert_eq!(marked, format!("머리{COMMENT}"));
+            let blank = format!("머리{COMMENT} ");
+            assert_eq!(document.replace_story_overlap_text(story, &marked, &blank), Ok(true));
+            {
+                let paragraph = header_paragraph_mut(&mut document, story);
+                if paragraph.ctrl_data_records.len() == paragraph.controls.len() {
+                    paragraph.ctrl_data_records.push(None);
+                }
+                paragraph.controls.push(Control::NewNumber(Default::default()));
+                paragraph.char_count += if owned { 7 } else { 8 };
+            }
+            assert_eq!(owns_blank(&story_paragraph(&document, story)), Some(owned));
+            let shown = if owned { format!("머리{COMMENT}{FIXED}") } else { format!("머리{COMMENT} {FIXED}") };
+            assert_eq!(document.story_overlap_text(story).unwrap(), shown, "{owned}");
+            let edited = format!("{shown}끝").replacen(FIXED, &format!("가{FIXED}"), 1);
+            assert_eq!(document.replace_story_overlap_text(story, &shown, &edited), Ok(true), "{owned}");
+            assert_eq!(document.story_overlap_text(story).unwrap(), edited, "{owned}");
+            if !owned {
+                for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                    assert_eq!(reopen(&document, format).story_overlap_text(story).unwrap(), edited, "{format:?}");
+                }
             }
         }
     }

@@ -174,6 +174,7 @@ mod customize_dialog;
 mod hanja_reading;
 mod keyboard_mistype;
 mod own_keyboard;
+mod keyboard_choice_dialog;
 mod optional_modules;
 mod simple_dialog;
 mod view_layout;

@@ -12,6 +12,9 @@
 //! 글자판 바꾸기 lists the layouts Windows already has and switches Jueony alone to one of them
 //! (`ActivateKeyboardLayout` for this process); no Windows setting or registry value changes.
 
+//! Either can also be one of Jueony's own layouts (`own_keyboard`): 글자판 바꾸기 offers them beside the
+//! Windows input methods, and 글자판 보기 then draws their keys.
+
 use std::cell::Cell;
 
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -29,16 +32,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DLGTEMPLATE, DefWindowProcW, DestroyWindow, DialogBoxIndirectParamW,
-    EndDialog, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HMENU, IDC_ARROW, IDCANCEL, IDOK, KillTimer, LoadCursorW,
+    BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HMENU, IDC_ARROW, KillTimer, LoadCursorW,
     RegisterClassW, SW_SHOWNOACTIVATE, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow,
-    WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_INITDIALOG, WM_LBUTTONDOWN, WM_MOUSEACTIVATE,
+    WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEACTIVATE,
     WM_PAINT, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU,
     WS_VISIBLE,
 };
 use windows::core::{PCWSTR, w};
 
-use crate::hangul_dialog::{self as hd, Control, Kind, Layout, c};
 
 const KOREAN: u16 = 0x0412;
 const VIEW_CLASS: PCWSTR = w!("JueonyKeyboardView");
@@ -270,6 +272,10 @@ fn key_text(vk: u16, shift: bool, hkl: HKL) -> String {
 }
 
 fn caps(hkl: HKL) -> Vec<Vec<Cap>> {
+    if crate::own_keyboard::choice().on {
+        let face = |vk, shift| crate::own_keyboard::key_face(vk, shift).map(String::from).unwrap_or_default();
+        return ROWS.iter().map(|row| row.iter().map(|(vk, _)| Cap { plain: face(*vk, false), shifted: face(*vk, true), jamo: None }).collect()).collect();
+    }
     let korean = (hkl.0 as isize & 0xffff) as u16 == KOREAN;
     ROWS.iter().map(|row| row.iter().map(|(vk, letter)| {
         if korean {
@@ -314,6 +320,9 @@ fn register() -> bool {
 }
 
 fn view_title(hkl: HKL) -> String {
+    if crate::own_keyboard::choice().on {
+        return format!("글자판 보기 - {}", crate::own_keyboard::layout_name());
+    }
     let language = (hkl.0 as isize & 0xffff) as u16;
     if language == KOREAN {
         "글자판 보기 - 한국어 두벌식".to_owned()
@@ -368,6 +377,8 @@ pub(crate) fn open_view(owner: HWND) -> Option<HWND> {
 
 thread_local! {
     static BUTTON_FONT: Cell<isize> = const { Cell::new(0) };
+    /// The title the view was last drawn under: it changes with the layout.
+    static SHOWN_TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 fn rgb(red: u8, green: u8, blue: u8) -> COLORREF {
@@ -409,7 +420,8 @@ fn paint_view(view: HWND) {
         SelectObject(dc, HGDIOBJ(edge.0));
     }
     let s = |dip: f32| scaled(dip, dpi);
-    let korean = (hkl.0 as isize & 0xffff) as u16 == KOREAN;
+    let own = crate::own_keyboard::choice().on;
+    let korean = !own && (hkl.0 as isize & 0xffff) as u16 == KOREAN;
     let shift = unsafe { GetWindowLongPtrW(view, SHIFT_SLOT) } != 0;
     let down_brush = unsafe { CreateSolidBrush(rgb(204, 228, 247)) };
     let caps = caps(hkl);
@@ -452,11 +464,14 @@ fn paint_view(view: HWND) {
     let bar_top = MARGIN + 4.0 * (KEY + GAP);
     let note = if korean {
         "글쇠를 누르면 입력합니다. 한/영 키로 한글과 영문을 바꿉니다. 초록은 자음, 파랑은 모음입니다."
+    } else if own {
+        "글쇠를 누르면 입력합니다. 한/영 키나 왼쪽 Shift+Space로 한글과 영문을 바꿉니다."
     } else {
         "Windows 입력기의 글쇠 배열입니다. 글쇠를 누르면 입력합니다."
     };
     let name_line = RECT { left: s(MARGIN), top: s(bar_top + KEY + 4.0), right: client.right - s(MARGIN), bottom: s(bar_top + KEY + 26.0) };
-    draw_text(dc, name_line, &format!("{}  ·  {note}", layout_name(hkl.0 as isize)), DT_LEFT | DT_VCENTER, label, rgb(70, 76, 86));
+    let name = if own { crate::own_keyboard::layout_name() } else { layout_name(hkl.0 as isize) };
+    draw_text(dc, name_line, &format!("{name}  ·  {note}"), DT_LEFT | DT_VCENTER, label, rgb(70, 76, 86));
     unsafe {
         let _ = DeleteObject(HGDIOBJ(small.0));
         let _ = DeleteObject(HGDIOBJ(large.0));
@@ -476,7 +491,9 @@ unsafe extern "system" fn view_proc(view: HWND, message: u32, word: WPARAM, para
         WM_LBUTTONDOWN => click(view, (parameter.0 & 0xFFFF) as i16 as i32, ((parameter.0 >> 16) & 0xFFFF) as i16 as i32),
         WM_TIMER if word.0 == WATCH_TIMER => {
             let now = current_layout();
-            if unsafe { GetWindowLongPtrW(view, GWLP_USERDATA) } != now.0 as isize {
+            let title = view_title(now);
+            let renamed = SHOWN_TITLE.with_borrow_mut(|shown| std::mem::replace(shown, title.clone()) != title);
+            if unsafe { GetWindowLongPtrW(view, GWLP_USERDATA) } != now.0 as isize || renamed {
                 unsafe { SetWindowLongPtrW(view, GWLP_USERDATA, now.0 as isize) };
                 let title: Vec<u16> = view_title(now).encode_utf16().chain([0]).collect();
                 let _ = unsafe { SetWindowTextW(view, PCWSTR(title.as_ptr())) };
@@ -501,27 +518,6 @@ unsafe extern "system" fn view_proc(view: HWND, message: u32, word: WPARAM, para
     LRESULT(0)
 }
 
-const LIST: u16 = 2990;
-const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
-
-static LAYOUT: Layout = Layout { width: 430, height: 176, controls: &CONTROLS, decor: &[] };
-
-static CONTROLS: [Control; 6] = [
-    c(IDOK.0 as u16, Kind::DefaultButton, [334, 12, 84, 26], "확인"),
-    c(IDCANCEL.0 as u16, Kind::Button, [334, 44, 84, 26], "취소"),
-    c(0, Kind::Section, [16, 14, 304, 16], "현재 글자판"),
-    c(0, Kind::LabelRight, [16, 44, 60, 23], "글자판:"),
-    c(LIST, Kind::Combo, [84, 44, 236, 23], ""),
-    c(0, Kind::Status, [16, 84, 402, 80],
-        "Windows에 설치된 입력기 가운데서 고릅니다. Jueony에만 적용하며 Windows 입력기 설정은 바꾸지 않습니다. 다른 입력기를 쓰려면 Windows 설정의 언어 및 지역에서 더하세요."),
-];
-
-struct Choose {
-    layouts: Vec<isize>,
-    current: usize,
-    chosen: Cell<Option<usize>>,
-}
-
 /// The input layouts Windows has for this session.
 fn installed_layouts() -> Vec<isize> {
     let count = unsafe { GetKeyboardLayoutList(None) }.max(0) as usize;
@@ -531,64 +527,25 @@ fn installed_layouts() -> Vec<isize> {
     list.into_iter().map(|hkl| hkl.0 as isize).collect()
 }
 
-/// 글자판 바꾸기: switches Jueony to the chosen installed layout and returns its name, or None
-/// when nothing changed.
+/// 글자판 바꾸기: switches Jueony to a Windows input method or to its own layouts and returns the
+/// name of what is used now, or None when nothing changed.
 pub(crate) fn choose(owner: HWND) -> Option<String> {
     let layouts = installed_layouts();
-    if layouts.is_empty() {
-        return None;
-    }
     let now = current_layout().0 as isize;
     let current = layouts.iter().position(|hkl| *hkl == now).unwrap_or(0);
-    let state = Choose { layouts, current, chosen: Cell::new(None) };
-    let template = hd::template("글자판 바꾸기", &LAYOUT);
-    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
-    unsafe {
-        DialogBoxIndirectParamW(
-            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
-            Some(choose_proc), LPARAM((&state as *const Choose) as isize),
-        )
-    };
-    let chosen = state.chosen.get().filter(|index| *index != state.current)?;
-    let hkl = *state.layouts.get(chosen)?;
-    unsafe { ActivateKeyboardLayout(HKL(hkl as *mut _), KLF_SETFORPROCESS) }.ok()?;
-    Some(layout_name(hkl))
-}
-
-unsafe extern "system" fn choose_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
-    if message == WM_INITDIALOG {
-        unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
-        let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
-        hd::place(window, owner, &LAYOUT);
-        if let Some(state) = unsafe { (parameter.0 as *const Choose).as_ref() } {
-            let names: Vec<String> = state.layouts.iter().map(|hkl| layout_name(*hkl)).collect();
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            hd::fill_combo(window, LIST, &names, state.current);
-        }
-        return 1;
+    let before = crate::own_keyboard::choice();
+    let (index, choice) = crate::keyboard_choice_dialog::show(owner, layouts.iter().map(|hkl| layout_name(*hkl)).collect(), current)?;
+    if choice != before {
+        crate::own_keyboard::choose(choice);
     }
-    let Some(state) = (unsafe { (GetWindowLongPtrW(window, STATE) as *const Choose).as_ref() }) else { return 0 };
-    if let Some(result) = hd::handle(window, message, word, parameter) {
-        return result;
+    if choice.on {
+        return (choice != before).then(crate::own_keyboard::layout_name);
     }
-    if message == WM_CLOSE {
-        let _ = unsafe { EndDialog(window, IDCANCEL.0 as isize) };
-        return 1;
+    let hkl = *layouts.get(index)?;
+    if index != current {
+        unsafe { ActivateKeyboardLayout(HKL(hkl as *mut _), KLF_SETFORPROCESS) }.ok()?;
     }
-    if message != WM_COMMAND {
-        return 0;
-    }
-    match (word.0 & 0xffff) as i32 {
-        id if id == IDOK.0 => {
-            state.chosen.set(hd::combo_selection(window, LIST));
-            let _ = unsafe { EndDialog(window, IDOK.0 as isize) };
-        }
-        id if id == IDCANCEL.0 && (word.0 >> 16) == 0 => {
-            let _ = unsafe { EndDialog(window, IDCANCEL.0 as isize) };
-        }
-        _ => return 0,
-    }
-    1
+    (index != current || before.on).then(|| layout_name(hkl))
 }
 
 #[cfg(test)]

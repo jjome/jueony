@@ -68,7 +68,7 @@ impl WindowState {
                 let composing = self.tsf_is_composing();
                 let preedit = snapshot.and_then(|snapshot| {
                     self.tsf.try_borrow().ok()?.as_ref()?.appended_preedit_at(snapshot.version, snapshot.paragraph)
-                });
+                }).or_else(|| self.own_preedit(&snapshot?));
                 let caret = snapshot.and_then(|snapshot| {
                     if composing && preedit.is_none() {
                         return None;

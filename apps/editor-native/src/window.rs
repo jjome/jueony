@@ -1234,6 +1234,7 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_KILLFOCUS => {
+            state.finish_own_keyboard(hwnd);
             state.page_number_prefix_key_held.set(false);
             state.cancel_text_box_draw(hwnd);
             if state.tsf_attaching.get() {
